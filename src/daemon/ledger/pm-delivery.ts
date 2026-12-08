@@ -1,9 +1,9 @@
-import type { MessageId, PmId, SessionId } from "../../shared/domain.ts";
+import { workerEventOf, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
 import { pendingAsksNote } from "../../shared/pending-asks.ts";
 import { PM_AGENDA_BUSY_LINE } from "../../shared/pm-agenda.ts";
-import { deliveryParts } from "../../shared/worker.ts";
+import { deliveryParts, projectDeliveredWorkerReport } from "../../shared/worker.ts";
 import { workerRoleMemoryDirNote } from "../prompt.ts";
 import type { Db } from "../store/index.ts";
 import type { LedgerContext } from "./context.ts";
@@ -74,6 +74,12 @@ export function createPmDelivery(
       const pmId = db.get<{ pm_id: PmId | null }>("SELECT pm_id FROM conversations WHERE id = ? AND kind = 'pm'", message.conversationId)?.pm_id;
       const note = pmId == null ? null : pendingAsksNote(pendingAsksOfPm(db, pmId), now());
       if (note !== null) parts.prefixes = [...parts.prefixes, note];
+    }
+    if (message.sender === "system" && message.kind === "worker") {
+      const event = workerEventOf(message);
+      if (event?.event === "report") {
+        parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title });
+      }
     }
     return parts;
   };

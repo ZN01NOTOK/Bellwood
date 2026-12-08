@@ -90,6 +90,20 @@ export const lastAgentTextMessage = (w: WorkersCtx, sessionId: SessionId, turnSt
     ),
   );
 
+function scheduleHeadReconcile(w: WorkersCtx, p: Pending, worker: WorkerDbRow): void {
+  if (worker.workspace !== "worktree" || worker.review_json !== null || worker.base_commit === null) return;
+  const reconcile = w.options.reconcileWorkerGraph;
+  if (reconcile === undefined) return;
+  p.after.push(() => {
+    const pending = reconcile(worker.id);
+    if (pending !== null) {
+      void pending.catch((error) => {
+        w.options.log?.(`worktree head reconcile failed for worker #${worker.id}: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+  });
+}
+
 export function insertReport(
   w: WorkersCtx,
   p: Pending,
@@ -128,13 +142,16 @@ export function insertReport(
     const id = insertLine(w, p, worker, { ...report, deliver: body, wakePm: graphHandling.wakePmWithReport, completedStep: true });
     endWorkerIn(w, p, worker, { notifyGraph: false, ...(id === undefined ? {} : { excludeMessageIds: new Set([id]) }) });
     graphHandling.completeStep();
+    scheduleHeadReconcile(w, p, worker);
     return;
   }
   if (graphHandling.outcome === "waiting_user") {
     insertLine(w, p, worker, { ...report, deliver: body, wakePm: false });
+    scheduleHeadReconcile(w, p, worker);
     return;
   }
   insertLine(w, p, worker, { ...report, deliver: graphHandling.pmDeliverBody, wakePm: true });
+  scheduleHeadReconcile(w, p, worker);
 }
 
 export const reportMessageOf = (w: WorkersCtx, id: MessageId | null): ReportMessage | null =>

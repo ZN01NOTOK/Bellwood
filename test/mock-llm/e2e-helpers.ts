@@ -49,13 +49,6 @@ export function buildWorkerReport(summary: string, body = "worker-completed"): s
     REPORT_START,
     "状态: 做完了",
     `摘要: ${summary}`,
-    "PR: 无",
-    "提交: 无",
-    "测试: 无",
-    "偏离: 无",
-    "交棒: 无",
-    "文件: 无",
-    "问题: 无",
     REPORT_END,
   ].join("\n");
 }

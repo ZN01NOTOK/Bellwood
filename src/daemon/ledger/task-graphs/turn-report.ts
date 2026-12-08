@@ -44,7 +44,7 @@ function mergeReportArtifact(node: TaskNodeDbRow, worker: ReportWorker, parsed: 
     ...prevArtifact,
     ...(reportDeliverables.length > 0 ? { deliverables: reportDeliverables } : {}),
     ...(worker.branch ? { branch: worker.branch } : {}),
-    ...(parsed.kind === "ok" && parsed.report.commit ? { commit: parsed.report.commit } : {}),
+    ...(parsed.kind === "ok" && parsed.report.legacyCommit ? { commit: parsed.report.legacyCommit } : {}),
     ...(prUrl ? { prUrl } : {}),
     ...(parsed.kind === "ok" ? { summary: truncateChars(parsed.report.summary, MAX_NODE_ARTIFACT_SUMMARY_CHARS) } : {}),
     ...(worker.review !== null && parsed.kind === "ok"
@@ -68,9 +68,11 @@ function saveArtifactOnlyIn(g: TaskGraphCtx, p: Pending, run: TurnRun, waitForCa
 
 function reviewStopOf(worker: ReportWorker, parsed: ParsedWorkerReport, forcedNote: string | null, opts: TurnReportOpts | undefined): ReviewStop | null {
   if (worker.review === null || forcedNote !== null || parsed.kind !== "ok") return null;
+  if (parsed.report.verdict === "FAIL") return { label: "审查判 FAIL", detail: null };
+  // A reviewer unable to complete the review may report status=problem/gave_up without a verdict.
+  if (parsed.report.status !== "done" && parsed.report.verdict === null) return null;
   const problem = reviewReportProblem(parsed.report, worker.review);
   const changed = opts?.reviewVerified?.problems ?? [];
-  if (parsed.report.verdict === "FAIL") return { label: "审查判 FAIL", detail: null };
   if (problem !== null) return { label: problem, detail: null };
   if (changed.length > 0) return { label: "被审分支在审查期间被动过", detail: reviewVerifyFailedText(changed) };
   return null;

@@ -10,7 +10,7 @@ import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { SentFile } from "../../../shared/sent-files.ts";
 import { HUB_LIMITS, formatHubLimitViolations, splitAskCardText } from "../../../shared/hub-limits.ts";
 import { userBlockerText } from "../../../shared/user-blockers.ts";
-import { isReportFieldNone, parseWorkerReport } from "../../../shared/worker.ts";
+import { parseWorkerReport, unwrapWorkerReportText } from "../../../shared/worker.ts";
 import { assertHubLimit, fail, type Pending } from "../context.ts";
 import { executeStepDecisionIn, gateDecideWakeupKey, workerDecisionDedupeKey, type DecisionResult } from "./decision.ts";
 import { stopQueuedDeliveryNotesIn } from "./delivery.ts";
@@ -42,12 +42,15 @@ type AskOnStepArgs = Omit<HubArgs<"ask">, "files"> & {
 function checkpointContext(g: TaskGraphCtx, node: TaskNodeDbRow, conversationId: TaskGraphDbRow["conversation_id"]): string[] {
   const workerId = workerIdsOf(node).at(-1);
   const text = workerId === undefined ? undefined : lastReportText(g.db, conversationId, workerId);
-  const parsed = text === undefined ? null : parseWorkerReport(text);
-  if (parsed?.kind !== "ok") return [];
-  const { summary, handoff, commit, pr } = parsed.report;
+  if (text === undefined || workerId === undefined) return [];
+  const title = g.db.get<{ title: string }>("SELECT title FROM workers WHERE id = ?", workerId)?.title;
+  const parsed = parseWorkerReport(title === undefined ? text : unwrapWorkerReportText({ id: workerId, title }, text));
+  if (parsed.kind !== "ok") return [];
+  const { summary, body, pr, legacyCommit } = parsed.report;
+  const commit = readStoredArtifact(node.artifact_json).artifact?.commit?.trim() || legacyCommit;
   return [
     `**摘要**：${summary.trim().replace(/\n\s*\n/gu, "\n")}`,
-    ...(!isReportFieldNone(handoff) ? [`**交棒要点**：\n${handoff}`] : []),
+    ...(body !== "" ? [`**交棒要点**：\n${body}`] : []),
     ...[commit ? `提交 \`${commit}\`` : "", pr ? `PR ${pr}` : ""].filter(Boolean),
   ];
 }

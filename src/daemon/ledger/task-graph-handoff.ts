@@ -66,9 +66,8 @@ export interface UpstreamSourceInfo {
   summary: string | null;
   commit: string | null;
   pr: string | null;
-  tests: string | null;
   branch: string | null;
-  handoff: string;
+  body: string;
   pmNote: string | null;
   fullReportMarkdown: string;
   decision: TaskDecision | null;
@@ -136,7 +135,7 @@ function writeUpstreamReportFile(
 
 function extractShownHandoff(source: UpstreamSourceInfo): string {
   const handoffParts: string[] = [];
-  if (source.handoff.trim() !== "") handoffParts.push(source.handoff.trim());
+  if (source.body.trim() !== "") handoffParts.push(source.body.trim());
   if (source.pmNote !== null && source.pmNote.trim() !== "") {
     handoffParts.push(
       handoffParts.length > 0 ? `项目经理放行补充：\n${source.pmNote.trim()}` : source.pmNote.trim(),
@@ -169,7 +168,6 @@ function formatSourceBlock(
   if (source.commit) commitAndPr.push(`提交：${source.commit}`);
   if (source.pr) commitAndPr.push(`PR：${source.pr}`);
   if (commitAndPr.length > 0) metaLines.push(`- ${commitAndPr.join("　")}`);
-  if (source.tests) metaLines.push(`- 测试：${source.tests.replace(/\s+/gu, " ").trim()}`);
   if (source.branch) {
     const inherited = opts.inheritedFromWorkerId !== null && source.workerId === opts.inheritedFromWorkerId;
     metaLines.push(

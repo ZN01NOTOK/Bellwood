@@ -15,22 +15,67 @@ PR: https://github.com/example/bellwood/pull/441
 问题: 无
 === 汇报结束 ===`;
 
+const SLIM_REPORT_WITH_BODY = `Changed \`src/shared/worker.ts\` and added regression tests.
+
+- Dropped legacy fields from the report prompt
+- Kept backward-compatible parsing
+
+=== 汇报 ===
+状态: 做完了
+摘要: Slimmed the Worker report format and added parser fallback.
+PR: https://github.com/example/bellwood/pull/512
+=== 汇报结束 ===`;
+
 describe("leanReportOf", () => {
   it("returns null for text that is not a formatted Worker report", () => {
     expect(leanReportOf("Just a normal assistant reply.")).toBeNull();
     expect(leanReportOf("=== 汇报 ===\n状态: 做完了\n=== 汇报结束 ===")).toBeNull();
   });
 
-  it("keeps the summary and drops status, commit, PR, tests, deviation, and handoff", () => {
+  it("keeps summary and distinct body while dropping status, commit, PR, tests, and deviation", () => {
+    const report = leanReportOf(SLIM_REPORT_WITH_BODY);
+    expect(report).toEqual({
+      summary: "Slimmed the Worker report format and added parser fallback.",
+      body: "Changed `src/shared/worker.ts` and added regression tests.\n\n- Dropped legacy fields from the report prompt\n- Kept backward-compatible parsing",
+      question: null,
+    });
+    expect(JSON.stringify(report)).not.toContain("pull/512");
+  });
+
+  it("falls back to legacy handoff in body on historical rows while dropping commit, PR, and tests", () => {
     const report = leanReportOf(FULL_REPORT);
     expect(report).toEqual({
       summary: "Rewrote Info tab and Worker detail header to match the work panel spec.",
+      body: "这里是一段开场白。\n\n下一步可以直接删掉旧侧栏组件。",
       question: null,
     });
     expect(JSON.stringify(report)).not.toContain("a1b2c3d4");
     expect(JSON.stringify(report)).not.toContain("pull/441");
-    expect(JSON.stringify(report)).not.toContain("交棒");
     expect(JSON.stringify(report)).not.toContain("测试");
+  });
+
+  it("returns body: null when prose is empty or identical to summary modulo whitespace", () => {
+    const noProse = `=== 汇报 ===
+状态: 做完了
+摘要: Done.
+=== 汇报结束 ===`;
+    expect(leanReportOf(noProse)).toEqual({
+      summary: "Done.",
+      body: null,
+      question: null,
+    });
+
+    const duplicated = `  Finished   updating\n  the parser.
+
+=== 汇报 ===
+状态: 做完了
+摘要: Finished updating the parser.
+=== 汇报结束 ===`;
+    expect(leanReportOf(duplicated)).toEqual({
+      summary: "Finished updating the parser.",
+      body: null,
+      question: null,
+    });
   });
 
   it("keeps the question as one line and returns null when it says there is none", () => {
@@ -42,6 +87,7 @@ describe("leanReportOf", () => {
 === 汇报结束 ===`;
     expect(leanReportOf(withQuestion)).toEqual({
       summary: "Need a decision on the narrow breakpoint.",
+      body: null,
       question: "Should the phone tier use a full page or a bottom sheet?",
     });
 

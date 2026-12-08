@@ -1,6 +1,6 @@
-import type { PmId, SessionId, TaskGraphId, WorkerId } from "../../../shared/domain.ts";
+import { truncateChars, type PmId, type SessionId, type TaskGraphId, type WorkerId } from "../../../shared/domain.ts";
 import type { HubCommand } from "../../../shared/hub.ts";
-import { WORKER_LIST_RECENT_ENDED, WORKTREE_BRANCH_CACHE_MAX } from "../../../shared/limits.ts";
+import { MAX_NODE_ARTIFACT_COMMIT_CHARS, WORKER_LIST_RECENT_ENDED, WORKTREE_BRANCH_CACHE_MAX } from "../../../shared/limits.ts";
 import { createWorktreeBranchProbe, type WorktreeBranchProbe } from "../../git/worktree-branch.ts";
 import type { Db } from "../../store/index.ts";
 import { getAgentSession } from "../../store/index.ts";
@@ -91,6 +91,44 @@ export function syncWorktreeBranchIn(
   return { updatedWorkerIds: rows.map(({ id }) => id), updatedGraphIds };
 }
 
+// Match only the latest tracked Worker on this worktree so an inherited downstream step never overwrites an upstream step's commit.
+const COMMIT_SYNC_WHERE = `EXISTS (
+  SELECT 1 FROM workers w WHERE ${TRACKED}
+    AND w.worktree_path = ?
+    AND w.base_commit <> ?
+    AND w.id = (SELECT max(w2.id) FROM workers w2 WHERE ${TRACKED} AND w2.worktree_path = ?)
+    AND ${MEMBERSHIP}
+    AND w.id = json_extract(s.worker_ids_json, '$[#-1]')
+    AND COALESCE(json_extract(s.artifact_json, '$.commit'), '') <> ?
+)`;
+
+function needsWorktreeCommitSync(db: Db, worktreePath: string, headCommit: string): boolean {
+  return db.get(
+    `SELECT 1 FROM task_graph_steps AS s WHERE ${COMMIT_SYNC_WHERE} LIMIT 1`,
+    worktreePath, headCommit, worktreePath, headCommit,
+  ) !== undefined;
+}
+
+export function syncWorktreeCommitIn(
+  db: Db, p: Pending, now: () => number, worktreePath: string, headCommit: string, publishGraph?: PublishGraph,
+): TaskGraphId[] {
+  const commit = truncateChars(headCommit.trim(), MAX_NODE_ARTIFACT_COMMIT_CHARS);
+  if (commit === "") return [];
+  const t = now();
+  const steps = db.all<{ graph_id: TaskGraphId }>(
+    `UPDATE task_graph_steps AS s
+        SET artifact_json = json_set(COALESCE(s.artifact_json, '{}'), '$.commit', ?), updated_at = ?
+      WHERE ${COMMIT_SYNC_WHERE} RETURNING graph_id`,
+    commit, t, worktreePath, commit, worktreePath, commit,
+  );
+  const updatedGraphIds = [...new Set(steps.map(({ graph_id }) => graph_id))];
+  for (const graphId of updatedGraphIds) {
+    db.run("UPDATE task_graphs SET updated_at = ? WHERE id = ?", t, graphId);
+    publishGraph?.(p, graphId);
+  }
+  return updatedGraphIds;
+}
+
 const BRANCH_COMMANDS = new Set<HubCommand>([
   "status", "worker.show", "worker.list", "worker.start", "graph.show", "graph.list",
   "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.finish",
@@ -103,18 +141,29 @@ export function createLedgerBranchSync(
   const { db, now, write } = ctx;
   const list = (scope?: WorktreeBranchScope) => listWorktreeBranchTargets(db, scope);
   const sync = (path: string, branch: string) => write((p) => syncWorktreeBranchIn(db, p, now, path, branch, publishGraph));
+  const syncCommit = (path: string, headCommit: string) => {
+    const commit = truncateChars(headCommit.trim(), MAX_NODE_ARTIFACT_COMMIT_CHARS);
+    if (commit === "" || !needsWorktreeCommitSync(db, path, commit)) return;
+    write((p) => syncWorktreeCommitIn(db, p, now, path, commit, publishGraph));
+  };
   const reconcile = (scope: WorktreeBranchScope, callerSignal?: AbortSignal): Promise<void> | null => {
     const signal = callerSignal === undefined ? closing : AbortSignal.any([closing, callerSignal]);
     if (signal.aborted) return null;
     const targets = list(scope);
     if (targets.length === 0) return null;
     return Promise.all(targets.map(async ({ worktreePath, branch: previous }) => {
-      const branch = await probe.readBranch(worktreePath);
-      if (signal.aborted || branch === null || branch === previous) return;
-      const current = db.get<{ branch: string | null }>(
-        `SELECT w.branch FROM workers w WHERE ${TRACKED} AND w.worktree_path = ? ORDER BY w.id DESC LIMIT 1`, worktreePath,
-      );
-      if (current?.branch === previous) sync(worktreePath, branch);
+      const [branch, headCommit] = await Promise.all([
+        probe.readBranch(worktreePath),
+        probe.readHead?.(worktreePath, signal) ?? Promise.resolve(null),
+      ]);
+      if (signal.aborted) return;
+      if (branch !== null && branch !== previous) {
+        const current = db.get<{ branch: string | null }>(
+          `SELECT w.branch FROM workers w WHERE ${TRACKED} AND w.worktree_path = ? ORDER BY w.id DESC LIMIT 1`, worktreePath,
+        );
+        if (current?.branch === previous) sync(worktreePath, branch);
+      }
+      if (headCommit !== null) syncCommit(worktreePath, headCommit);
     })).then(() => undefined);
   };
   return {

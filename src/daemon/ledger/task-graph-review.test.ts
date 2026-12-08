@@ -631,4 +631,52 @@ describe("审查步骤只查不修", () => {
     expect(docs.branch).toBe(impl.branch);
     expect(docs.review_json).toBeNull();
   });
+
+  it("审查正常完成判 FAIL 写状态=做完了：停在 waiting:pm 并标 review_failed，正文缺陷直接交棒给后续修复步骤", async () => {
+    const { graph, wReview, sha } = await startReview();
+    const slimFailReport = [
+      "发现 1 个阻塞缺陷：",
+      "- `a.ts:1` 游标翻页在最后一页重复返回上一条。",
+      "",
+      REPORT_START,
+      "状态: 做完了",
+      "摘要: 审查发现 1 个阻塞缺陷",
+      "结论: FAIL",
+      `验证提交: ${sha}`,
+      REPORT_END,
+    ].join("\n");
+    await reportTurn(wReview, slimFailReport);
+    const g = graphNow(graph.id);
+    expect(g.nodes.map(stateOf)).toEqual(["done", "waiting:pm", "pending"]);
+    expect(g.nodes[1]!.waitReason).toBe("review_failed");
+    expect(pmTexts()[0]).toContain(`Worker #${wReview}：审查判 FAIL`);
+
+    // 放行审查后，下游步骤首消息直接收到审查正文（不再依赖旧“交棒:”栏）
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review" });
+    const docsWorkerId = graphNow(graph.id).nodes[2]!.activeWorkerId!;
+    const firstDocsMsg = db.get<{ text: string }>(
+      "SELECT text FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1",
+      sessionOf(docsWorkerId).conversation_id,
+    )!.text;
+    expect(firstDocsMsg).toContain("`a.ts:1` 游标翻页在最后一页重复返回上一条。");
+  });
+
+  it("审查因环境/分支异常无法完成时写状态=有问题且省略结论：按汇报有问题停下，不误报缺少结论", async () => {
+    const { graph, wReview } = await startReview();
+    const blockedReview = [
+      "无法运行测试环境，缺少本地依赖。",
+      "",
+      REPORT_START,
+      "状态: 有问题",
+      "摘要: 环境损坏无法完成审查",
+      "问题: 请确认是否补装依赖后重审",
+      REPORT_END,
+    ].join("\n");
+    await reportTurn(wReview, blockedReview);
+    const g = graphNow(graph.id);
+    expect(g.nodes.map(stateOf)).toEqual(["done", "waiting:pm", "pending"]);
+    expect(g.nodes[1]!.waitReason).toBe("flagged");
+    expect(pmTexts()[0]).toContain(`Worker #${wReview}：汇报有问题`);
+    expect(pmTexts()[0]).not.toContain("审查没写“结论”");
+  });
 });

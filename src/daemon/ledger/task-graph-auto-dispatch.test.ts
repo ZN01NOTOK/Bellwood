@@ -31,7 +31,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
-import { buildStepFirstMessage, upstreamReportFilePath } from "./task-graph-handoff.ts";
+import { buildStepFirstMessage, refreshHandoffBranch, upstreamReportFilePath } from "./task-graph-handoff.ts";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -1010,5 +1010,73 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(takeoverMsg).toContain(`你在新开的审查目录 ${wRev2.worktreePath} 里，detached 在被审分支 ${implRow.branch} 上`);
     expect(takeoverMsg.split("整张图共享目标：零回归合并。")).toHaveLength(2);
     expect(takeoverMsg.split("补跑边界用例")).toHaveLength(2);
+  });
+
+  it("同图相邻步骤 User Msg 1 的 L2 共享前缀字节一致（审查步共享 Goal + REVIEW_CHECKLIST），动态尾区（setupNote / workspaceCheckoutNote / snapshotDir）落末尾", async () => {
+    const sharedGoal = "整张图统一目标：保留共享前缀以最大化跨步缓存命中。";
+    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "前缀重排验证",
+        goal: sharedGoal,
+        steps: [
+          { key: "impl", title: "实现", brief: "完成第一步改动" },
+          { key: "verify", title: "验证", brief: "跑第二步验证" },
+          { key: "rev1", title: "初审", review: true, brief: "核查首轮改动" },
+          { key: "rev2", title: "复审", review: true, deps: ["impl"], brief: "核查复审增量" },
+        ],
+      }),
+    }).data.graph;
+
+    const w1Id = graph.nodes[0]!.activeWorkerId!;
+    ledger.noteWorkspaceCheckout(w1Id, { branch: "main", commit: "1111222233334444", findings: [{ kind: "no_remote" }] });
+    ledger.onWorktreeCreated(w1Id, "1111222233334444", {
+      kind: "ok",
+      command: "echo ok",
+      exitCode: 0,
+      signal: null,
+      durationMs: 4_000,
+      timeoutMs: 60_000,
+      tail: "",
+      logPath: workerSetupLogPath(join(dataHome, "state", "logs", "setup"), w1Id),
+      error: null,
+      logError: null,
+    });
+    const w1Msg = firstWorkerMessageOf(w1Id).text;
+    const expectedL2Normal = `## 目标（整张图共用，每一步看到的都一样）\n\n${sharedGoal}\n\n`;
+    expect(w1Msg.startsWith(expectedL2Normal)).toBe(true);
+    expect(w1Msg.indexOf("【系统：开工】")).toBeGreaterThanOrEqual(expectedL2Normal.length);
+    expect(w1Msg.indexOf("# 在哪干活")).toBeGreaterThan(w1Msg.indexOf("【系统：开工】"));
+    expect(w1Msg.indexOf("## 你这一步：实现")).toBeGreaterThan(w1Msg.indexOf("# 在哪干活"));
+    expect(w1Msg.indexOf("【系统】开工前核对了分支")).toBeGreaterThan(w1Msg.indexOf("## 你这一步：实现"));
+    expect(w1Msg.indexOf("【系统】已经在这个 worktree 里跑过项目的准备命令")).toBeGreaterThan(w1Msg.indexOf("【系统】开工前核对了分支"));
+
+    runWorkerReportTurn(w1Id, buildReportBlock({ status: "做完了", summary: "实现完成", handoff: "已提交实现" }));
+    const gAfterW1 = ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).data.graph;
+    const w2Id = gAfterW1.nodes.find((n) => n.key === "verify")!.activeWorkerId!;
+    const wRev2Id = gAfterW1.nodes.find((n) => n.key === "rev2")!.activeWorkerId!;
+    ledger.onWorktreeSynced(w2Id, { branch: "hub/1-实现", commit: "1111222233334444", findings: [{ kind: "no_remote" }] });
+    const w2Msg = firstWorkerMessageOf(w2Id).text;
+    expect(w2Msg.startsWith(expectedL2Normal)).toBe(true);
+    expect(w1Msg.slice(0, expectedL2Normal.length)).toBe(w2Msg.slice(0, expectedL2Normal.length));
+    expect(w2Msg.indexOf("## 上一步交给你的话")).toBeGreaterThan(w2Msg.indexOf("## 你这一步：验证"));
+    expect(w2Msg.indexOf("【系统】开工前核对了分支")).toBeGreaterThan(w2Msg.indexOf("## 上一步交给你的话"));
+
+    runWorkerReportTurn(w2Id, buildReportBlock({ status: "做完了", summary: "验证完成", handoff: "全部通过" }));
+    const gAfterW2 = ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).data.graph;
+    const wRev1Id = gAfterW2.nodes.find((n) => n.key === "rev1")!.activeWorkerId!;
+    const rev1Msg = firstWorkerMessageOf(wRev1Id).text;
+    const rev2Msg = firstWorkerMessageOf(wRev2Id).text;
+    const expectedL2Review = `${expectedL2Normal}${REVIEW_CHECKLIST}\n\n`;
+    expect(rev1Msg.startsWith(expectedL2Review)).toBe(true);
+    expect(rev2Msg.startsWith(expectedL2Review)).toBe(true);
+    expect(rev1Msg.slice(0, expectedL2Review.length)).toBe(rev2Msg.slice(0, expectedL2Review.length));
+    expect(rev1Msg.indexOf("【系统：交棒】")).toBeGreaterThanOrEqual(expectedL2Review.length);
+    expect(rev1Msg.indexOf("项目经理点名要看的：\n核查首轮改动")).toBeGreaterThan(rev1Msg.indexOf("# 在哪干活"));
+
+    // refreshHandoffBranch remains intact even when a trailing 【系统】 note is appended.
+    const withTrailingSystemNote = `${rev1Msg}\n\n【系统】开工前核对了分支 feat/a，现在在提交 abcdef123456：\n- 仓库没有配远端，用的是本地分支。`;
+    const verifyBranch = db.get<{ branch: string }>("SELECT branch FROM workers WHERE id = ?", w2Id)!.branch;
+    const refreshed = refreshHandoffBranch(withTrailingSystemNote, verifyBranch, "hub/renamed-branch");
+    expect(refreshed).toContain("- 分支：hub/renamed-branch");
   });
 });

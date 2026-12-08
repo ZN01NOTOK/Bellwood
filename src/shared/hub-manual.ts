@@ -40,7 +40,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`${HUB} worker end <编号>\`：收工；\`${HUB} worker max-time <编号> <时长>\`：重计时
   - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）和历史`,
     what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",
-    when: `要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 ${WORKER_SEND_MAX_TOKENS / 1_000}K 就收工，新派一个接手。`,
+    when: `要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 ${WORKER_SEND_MAX_TOKENS / 1_000}K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。`,
     visible: "工作台多一张 Worker 卡片；它每干完一轮你会收到 `【Worker #编号（标题）的汇报】`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。",
   },
   {

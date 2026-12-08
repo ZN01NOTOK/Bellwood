@@ -135,6 +135,7 @@ export interface LedgerOptions {
   personasDir?: string;
   pmMemoryDir?: string;
   roleMemoryDir?: string;
+  roleMemoryDirOf?: (sessionId: SessionId) => string | null;
   pmEnvDir?: string;
   roleEnvDir?: string;
   memoryEnv?: MemoryEnvStore;
@@ -581,7 +582,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     });
 
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
-  const pmDelivery = createPmDelivery(ctx);
+  const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
     if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") {
       if (event.parentToolUseId !== undefined) return;

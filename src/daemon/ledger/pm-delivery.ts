@@ -4,6 +4,8 @@ import type { Ledger } from "../../shared/ledger.ts";
 import { pendingAsksNote } from "../../shared/pending-asks.ts";
 import { PM_AGENDA_BUSY_LINE } from "../../shared/pm-agenda.ts";
 import { deliveryParts } from "../../shared/worker.ts";
+import { workerRoleMemoryDirNote } from "../prompt.ts";
+import type { Db } from "../store/index.ts";
 import type { LedgerContext } from "./context.ts";
 import {
   memoryAuditReminderFor,
@@ -13,7 +15,36 @@ import {
 import { pendingAsksOfPm } from "./pending-asks.ts";
 import { invalidateReclaimedAgendaIn, pmAgendaFooterFor, recordAgendaDeliveredIn } from "./pm-agenda.ts";
 
-export function createPmDelivery({ db, now }: Pick<LedgerContext, "db" | "now">) {
+function roleMemoryDirLineFor(
+  db: Db,
+  sessionId: SessionId,
+  messageIds: readonly MessageId[],
+  roleMemoryDirOf?: (sessionId: SessionId) => string | null,
+): string | null {
+  if (roleMemoryDirOf === undefined) return null;
+  const hasFirstTaskMessage = db.get(
+    `SELECT 1
+       FROM messages m
+       JOIN workers w ON w.id = m.worker_id
+       JOIN worker_role_assignments wra ON wra.worker_id = w.id
+      WHERE m.id IN (SELECT value FROM json_each(?))
+        AND m.session_id = ?
+        AND m.sender = 'pm'
+        AND w.kind = 'task'
+        AND m.dedupe_key = 'pm:worker:' || w.id || ':task'
+      LIMIT 1`,
+    JSON.stringify(messageIds),
+    sessionId,
+  ) !== undefined;
+  if (!hasFirstTaskMessage) return null;
+  const dir = roleMemoryDirOf(sessionId);
+  return dir === null ? null : workerRoleMemoryDirNote(dir);
+}
+
+export function createPmDelivery(
+  { db, now }: Pick<LedgerContext, "db" | "now">,
+  options?: { readonly roleMemoryDirOf?: (sessionId: SessionId) => string | null },
+) {
   const deliverySuffix = (sessionId: SessionId, messageIds: readonly MessageId[], preamble?: string): DeliverySuffix => {
     if (messageIds.length === 0) return { text: "" };
     const t = now();
@@ -24,8 +55,14 @@ export function createPmDelivery({ db, now }: Pick<LedgerContext, "db" | "now">)
     ) !== undefined;
     const footer = pmAgendaFooterFor(db, sessionId, t, preamble);
     const memory = memoryAuditReminderFor(db, sessionId, t);
+    const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
-      text: [busy ? PM_AGENDA_BUSY_LINE : "", footer.kind === "none" ? "" : footer.text, memory?.text ?? ""].filter(Boolean).join("\n"),
+      text: [
+        busy ? PM_AGENDA_BUSY_LINE : "",
+        footer.kind === "none" ? "" : footer.text,
+        memory?.text ?? "",
+        roleMemoryDir ?? "",
+      ].filter(Boolean).join("\n"),
       ...(footer.kind === "snapshot" || footer.kind === "delta" ? { agenda: footer } : {}),
       ...(memory !== null ? { memoryReminder: memory.owners } : {}),
     };

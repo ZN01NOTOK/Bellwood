@@ -147,7 +147,8 @@ export interface WorkerBindTarget {
       inheritedFromWorkerId: WorkerId | null;
       worker: WorkerRecord;
       project: ProjectCard;
-      task: string;
+      brief: string;
+      pmNote?: string | null;
     },
   ) => string;
   buildUpstreamHandoff: (sessionId: SessionId, inheritedFromWorkerId: WorkerId | null) => string | null;

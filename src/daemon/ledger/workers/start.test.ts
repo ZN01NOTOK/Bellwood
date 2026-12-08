@@ -559,7 +559,8 @@ describe("end-to-end Worker dispatch & launch.ts Section 3 boundaries", () => {
     expect(delivered).not.toContain("sandbox-exec");
 
     const prompt = await launchSystemPrompt(db, ledger, worker, "darwin");
-    expect(prompt).toContain(worker.worktreePath!);
+    expect(prompt).toContain("仅限在当前工作目录（路径见开工消息）与会话临时目录内写入");
+    expect(prompt).not.toContain(worker.worktreePath!);
     expect(prompt).toContain("附加文件夹（未挂载为本次可写目录）");
     expect(prompt).not.toContain("附加文件夹（也能读写）");
     expect(prompt).not.toContain("、附加文件夹");

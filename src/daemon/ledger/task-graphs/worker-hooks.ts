@@ -110,15 +110,23 @@ export function prepareWorkerBind(g: TaskGraphCtx, pmId: PmId, rawNodeKey: TaskN
     workspacePlan,
     buildFirstMessage: (sessionId, opts) =>
       buildStepFirstMessage({
-        graph: { id: graphRow.id, title: graphRow.title },
-        step: { key: node.node_key, title: node.title, ...pos, decision: decisionOf(node), gateQuestion: node.gate_question },
+        graph: { id: graphRow.id, title: graphRow.title, goal: graphRow.goal },
+        step: {
+          key: node.node_key,
+          title: node.title,
+          ...pos,
+          brief: opts.brief,
+          review: node.review === 1,
+          decision: decisionOf(node),
+          gateQuestion: node.gate_question,
+        },
         worker: opts.worker,
         project: opts.project,
-        task: opts.task,
         directUpstreams,
         inheritedFromWorkerId: opts.inheritedFromWorkerId,
         sessionId,
         launchDir,
+        pmNote: opts.pmNote,
       }),
     buildUpstreamHandoff: (sessionId, inheritedFromWorkerId) =>
       formatStepUpstreamForTakeover({

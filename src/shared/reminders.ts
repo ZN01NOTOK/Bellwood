@@ -30,7 +30,7 @@ export interface ReminderState {
   seq: number;
   pms: Pm[];
   projects?: Project[];
-  conversations: Record<ConversationId, { conversation: Conversation; messages: Message[]; workerKind?: "task" | "side_chat" }>;
+  conversations: Record<ConversationId, { conversation: Conversation; messages: Message[]; workerKind?: "task" | "side_chat"; workerEnded?: boolean }>;
   sessions: SessionState[];
   router?: RouterSlice;
   activeTaskGraphs?: TaskGraph[];
@@ -82,8 +82,8 @@ function runningWorkersByPm(state: Pick<ReminderState, "sessions" | "conversatio
   const hit = bySessions.get(state.sessions);
   if (hit !== undefined) return hit;
   const counts = new Map<PmId | null, number>();
-  for (const { conversation, workerKind } of Object.values(state.conversations)) {
-    if (conversation.kind !== "worker" || workerKind === "side_chat") continue;
+  for (const { conversation, workerKind, workerEnded } of Object.values(state.conversations)) {
+    if (conversation.kind !== "worker" || workerKind === "side_chat" || workerEnded === true) continue;
     if ((sessionOf(state, conversation.id)?.activity ?? "idle") === "idle") continue;
     counts.set(conversation.pmId, (counts.get(conversation.pmId) ?? 0) + 1);
   }
@@ -389,9 +389,14 @@ export function reminderStateFrom(
     pms: snapshot.pms,
     projects: snapshot.projects ?? [],
     conversations: Object.fromEntries(
-      snapshot.conversations.map(({ conversation, messages, workerKind }) => [
+      snapshot.conversations.map(({ conversation, messages, workerKind, workerEnded }) => [
         conversation.id,
-        { conversation, ...(workerKind ? { workerKind } : {}), messages: conversation.kind === "worker" ? [] : messages },
+        {
+          conversation,
+          ...(workerKind ? { workerKind } : {}),
+          ...(workerEnded ? { workerEnded: true } : {}),
+          messages: conversation.kind === "worker" ? [] : messages,
+        },
       ]),
     ),
     sessions: snapshot.sessions.map(({ streamingText: _, ...s }) => s),
@@ -481,6 +486,12 @@ export function applyReminderChange(state: ReminderState, change: Change): Remin
       }
       if (state.conversations[conversation.id]) return next;
       return { ...next, conversations: { ...state.conversations, [conversation.id]: { conversation, messages: [] } } };
+    }
+    case "worker.ended": {
+      const { conversationId } = change.data;
+      const view = state.conversations[conversationId];
+      if (!view || view.workerEnded === true) return next;
+      return { ...next, conversations: { ...state.conversations, [conversationId]: { ...view, workerEnded: true } } };
     }
     case "router.settings.updated":
       return { ...next, router: { ...curRouter, settings: change.data.settings } };

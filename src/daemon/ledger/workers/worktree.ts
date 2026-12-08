@@ -6,6 +6,7 @@ import { parseReviewTarget, reviewTakeoverWorkspaceNote, reviewVerifyErrorProble
 import { setupNote, workspaceCheckoutNote, workspaceSyncFailedNote } from "../../prompt.ts";
 import type { Pending } from "../context.ts";
 import { recordWorkerEnded } from "../completed-work.ts";
+import { pushWorkerEndedIn } from "./lifecycle.ts";
 import { toMessage } from "../rows.ts";
 import type { MessageDbRow, WorkerDbRow } from "../rows.ts";
 import { idle } from "../sessions.ts";
@@ -275,6 +276,7 @@ function worktreeCreateFailedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, e
   const t = w.now();
   w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);
   recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
+  pushWorkerEndedIn(p, worker, t);
   w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
   w.appApprovals.store.revokeForWorkerIn(p, worker.id);
   const session = workerSession(w, worker.id);

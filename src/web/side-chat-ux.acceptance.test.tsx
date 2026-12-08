@@ -1,19 +1,39 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_OPEN_SIDE_CHATS_PER_PM,
   buildSideChatIntroMessage,
   defaultLookOf,
+  serverInfoFor,
+  type CompletedWorkPage,
   type StartSideChatRequest,
   type StartSideChatResponse,
 } from "../shared/index.ts";
+import { useStore } from "zustand";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { SideChatActionBar, SideChatReturnPanel } from "./components/SideChatActionBar.tsx";
 import { SideChatDraftPane, SideChatIntroMessage } from "./components/SideChatDraftPane.tsx";
 import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
+import { WorkPanelTabsSheet } from "./components/WorkPanel.tsx";
+import { createClient } from "./client.ts";
+import { DeviceHub } from "./device-hub.ts";
+import { DeviceScope } from "./device-scope.tsx";
+import { LOCAL_DEVICE } from "./devices.ts";
 import { MAX_SIDE_CHAT_RETURN_TARGETS } from "./limits.ts";
-import type { WorkerEntry } from "./selectors.ts";
+import { workersOf, type WorkerEntry } from "./selectors.ts";
+import {
+  FakeWebSocket,
+  changeOf,
+  installFakeWebSocket,
+  makeConvSnapshot,
+  makePm,
+  makeSession,
+  makeSnapshot,
+  makeWorkerConversation,
+} from "./test-utils.ts";
 import {
   activeSideChatDraftFor,
   createReturnTargetStore,
@@ -338,5 +358,100 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     fireEvent.click(quickClose);
     expect(closeSideChat).toHaveBeenCalledWith(201);
     expect(openWorker).not.toHaveBeenCalled();
+  });
+
+  it("removes a closed side chat from Active and refreshes Completed immediately on worker.ended before session.end completes, staying consistent across snapshot reload", async () => {
+    installFakeWebSocket();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const pm = makePm({ id: 1, name: "Lin" });
+    const sideChatConv = makeWorkerConversation({ id: 201, pmId: 1, title: "慢关闭复现" });
+    const runningSession = makeSession({ sessionId: 901, conversationId: 201, pmId: 1, status: "running", activity: "working" });
+    let endedInDb = false;
+
+    const snapshotNow = (seq: number) =>
+      makeSnapshot({
+        seq,
+        pms: [pm],
+        conversations: [
+          makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "Lin" } }),
+          {
+            ...makeConvSnapshot([], { workerId: 88, workerEnded: endedInDb, conversation: sideChatConv }),
+            workerKind: "side_chat" as const,
+          },
+        ],
+        // Session remains running until async session.end finishes.
+        sessions: [runningSession],
+      });
+
+    const completedPage = (): CompletedWorkPage =>
+      endedInDb
+        ? {
+            items: [{ kind: "worker", conversationId: 201, workerId: 88, workerKind: "side_chat", title: "慢关闭复现", outcome: "done", finishedAt: 50_000, prUrl: null }],
+            total: 1,
+            next: null,
+          }
+        : { items: [], total: 0, next: null };
+
+    const client = {
+      ...createClient(null),
+      fetchState: vi.fn(async () => snapshotNow(endedInDb ? 11 : 10)),
+      fetchCompletedWork: vi.fn(async () => completedPage()),
+      postEndWorker: vi.fn(async () => {
+        endedInDb = true;
+        // Transactional worker.ended arrives immediately while session.end has not finished.
+        FakeWebSocket.last.push(changeOf(11, "worker.ended", { conversationId: 201, workerId: 88, pmId: 1, endedAt: 50_000 }));
+      }),
+    };
+
+    const hub = new DeviceHub(LOCAL_DEVICE, client, () => {}, qc);
+    hub.start();
+    try {
+      await waitFor(() => expect(hub.state.phase).toBe("ready"));
+      FakeWebSocket.last.open();
+
+      function LiveWorkPanel() {
+        const state = useStore(hub.store);
+        const [tab, setTab] = useState<"active" | "completed" | "info">("active");
+        return (
+          <WorkPanelTabsSheet
+            layout="side"
+            tab={tab}
+            pmId={1}
+            graphs={[]}
+            workers={workersOf(state, 1)}
+            onSelectTab={setTab}
+            onClose={vi.fn()}
+            onOpenWorker={vi.fn()}
+            onOpenAsk={vi.fn()}
+            onNeedWorkers={vi.fn(async () => {})}
+          />
+        );
+      }
+
+      render(
+        <QueryClientProvider client={qc}>
+          <DeviceScope client={client} server={serverInfoFor("darwin")}>
+            <LiveWorkPanel />
+          </DeviceScope>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Completed 0" })).toBeTruthy());
+      expect(screen.getByRole("tab", { name: "Active 1" })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: /Close side chat 慢关闭复现/i }));
+
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Active 0" })).toBeTruthy());
+      expect(screen.getByText("Nothing running")).toBeTruthy();
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Completed 1" })).toBeTruthy());
+
+      // Even after a snapshot reload while session.end is still running, state remains consistent.
+      await hub.reload();
+      expect(screen.getByRole("tab", { name: "Active 0" })).toBeTruthy();
+      expect(screen.getByRole("tab", { name: "Completed 1" })).toBeTruthy();
+    } finally {
+      hub.dispose();
+      qc.clear();
+    }
   });
 });

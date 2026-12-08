@@ -295,6 +295,7 @@ export class DeviceHub {
       }
     }
     if (change.type === "session.status") this.streams.applyLegacySessionStatus(change.data.session);
+    if (change.type === "worker.ended") this.streams.clearConversation(change.data.conversationId);
     this.dispatch({ type: "change", change });
     if (change.type === "folders.updated") {
       const projectId = change.data.projectId;
@@ -320,11 +321,15 @@ export class DeviceHub {
 
   private completedWorkPmOf(change: Change): PmId | null {
     if (change.type === "task_graph.updated" && change.data.graph.status !== "active") return change.data.graph.pmId;
+    if (change.type === "worker.ended") {
+      const view = this.state.conversations[change.data.conversationId];
+      return view?.workerEnded === true || view?.workerLine?.endedAt != null ? null : change.data.pmId;
+    }
     if (change.type === "session.status") {
       const session = change.data.session;
       if (session.status !== "ended" || session.conversationId === null) return null;
       const view = this.state.conversations[session.conversationId];
-      return view?.workerKind === "side_chat" && view.workerLine?.endedAt == null ? view.conversation.pmId : null;
+      return view?.workerKind === "side_chat" && view.workerLine?.endedAt == null && view.workerEnded !== true ? view.conversation.pmId : null;
     }
     if (change.type !== "message.created") return null;
     const { message } = change.data;

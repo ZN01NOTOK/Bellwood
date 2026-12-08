@@ -97,7 +97,11 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/web/m2.test.tsx",
-    include: ["src/web/components/Messages.tsx"],
+    include: [
+      "src/web/components/Messages.tsx",
+      "src/web/components/MemoryEditor.tsx",
+      "src/web/memory-model.ts",
+    ],
   },
   {
     testFile: "src/web/schedules.test.tsx",
@@ -236,6 +240,26 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   {
     testFile: "src/web/settings-model.test.ts",
     include: ["src/web/ui/button.tsx"],
+  },
+  {
+    testFile: "src/web/mobile/new-pm-dialog-mobile.test.tsx",
+    include: ["src/web/ui/dialog.tsx"],
+  },
+  {
+    testFile: "src/shared/memory-audit.test.ts",
+    include: ["src/shared/memory-index-audit.ts"],
+  },
+  {
+    testFile: "src/shared/memory-shared.test.ts",
+    include: ["src/shared/memory-index-audit.ts", "src/shared/memory-audit.ts"],
+  },
+  {
+    testFile: "src/web/selectors-cache.test.ts",
+    include: ["src/shared/memory-index-audit.ts", "src/shared/memory-audit.ts"],
+  },
+  {
+    testFile: "test/eval/checks.test.ts",
+    include: ["src/shared/memory-index-audit.ts", "src/shared/memory-audit.ts"],
   },
   {
     testFile: "scripts/staged-lockfile.test.ts",

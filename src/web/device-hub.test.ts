@@ -15,6 +15,7 @@ import {
   FakeWebSocket,
   OTHER_BOOT_ID,
   TEST_BOOT_ID,
+  changeOf,
   healthChange,
   installFakeNotification,
   installFakeWebSocket,
@@ -156,6 +157,73 @@ describe("DeviceHub change stream recovery", () => {
       socket.push(mode === "return" ? returned(12, true) : sessionChange(12, makeSession({ conversationId: 30, status: "ended" })));
       expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     } finally {
+      hub.dispose();
+      qc.clear();
+    }
+  });
+
+  it("marks side chat workerEnded, clears stream, and invalidates completed history immediately on worker.ended without redundant invalidation when session.status ends later", async () => {
+    installFakeWebSocket();
+    const qc = new QueryClient();
+    const key = completedWorkKey(LOCAL_DEVICE, 1);
+    qc.setQueryData(key, []);
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const sideChat = {
+      ...makeConvSnapshot([], { workerId: 77, conversation: makeWorkerConversation({ id: 30, pmId: 1 }) }),
+      workerKind: "side_chat" as const,
+    };
+    const liveSession = makeSession({ sessionId: 300, conversationId: 30, pmId: 1, status: "running", activity: "working" });
+    const { hub } = await readyHub(null, makeSnapshot({ seq: 10, conversations: [makeConvSnapshot([]), sideChat], sessions: [liveSession] }), qc);
+    try {
+      const socket = socketsFor(null).at(-1)!;
+      socket.open();
+      socket.push({ type: "session.stream", sessionId: 300, conversationId: 30, streamSeq: 1, mode: "reset", delta: "正在回答…" });
+      expect(hub.streams.getSnapshot(30).text).toBe("正在回答…");
+
+      // Push worker.ended while session.end has not finished yet (session still running).
+      socket.push(changeOf(11, "worker.ended", { conversationId: 30, workerId: 77, pmId: 1, endedAt: 50_000 }));
+      expect(hub.state.conversations[30]?.workerEnded).toBe(true);
+      expect(hub.streams.getSnapshot(30).text).toBe("");
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+      // When session.end finishes 5-10s later and pushes session.status ended, no redundant refetch occurs.
+      socket.push(sessionChange(12, { ...liveSession, status: "ended", activity: "idle" }));
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      invalidateSpy.mockRestore();
+      hub.dispose();
+      qc.clear();
+    }
+  });
+
+  it("does not double-invalidate completed history when side_chat_returned (endAfterSend) is followed by worker.ended", async () => {
+    installFakeWebSocket();
+    const qc = new QueryClient();
+    const key = completedWorkKey(LOCAL_DEVICE, 1);
+    qc.setQueryData(key, []);
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const sideChat = {
+      ...makeConvSnapshot([], { workerId: 77, conversation: makeWorkerConversation({ id: 30, pmId: 1 }) }),
+      workerKind: "side_chat" as const,
+    };
+    const { hub } = await readyHub(null, makeSnapshot({ seq: 10, conversations: [makeConvSnapshot([]), sideChat] }), qc);
+    try {
+      const socket = socketsFor(null).at(-1)!;
+      socket.open();
+      socket.push(
+        messageChange(
+          11,
+          "message.created",
+          makeWorkerLine({ id: 11, conversationId: 1, line: { event: "side_chat_returned", workerKind: "side_chat", endAfterSend: true } }),
+        ),
+      );
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+      socket.push(changeOf(12, "worker.ended", { conversationId: 30, workerId: 77, pmId: 1, endedAt: 50_000 }));
+      expect(hub.state.conversations[30]?.workerEnded).toBe(true);
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      invalidateSpy.mockRestore();
       hub.dispose();
       qc.clear();
     }

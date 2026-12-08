@@ -184,7 +184,7 @@ export const WorkerConversation = memo(function WorkerConversation({
     if (id !== undefined) onLoadOlder(id);
   }, [onLoadOlder, id]);
   const handleSend = useCallback((text: string, files: File[]) => (id === undefined ? undefined : onSend(id, text, files)), [onSend, id]);
-  const statusNode = useAgentStatusNode(session);
+  const statusNode = useAgentStatusNode(phase === "ended" ? null : session);
   const trailingFailure = useMemo(() => {
     if (view === undefined || view.conversation.purgedAt !== undefined) return null;
     const last = outcomes.at(-1);
@@ -236,8 +236,8 @@ export const WorkerConversation = memo(function WorkerConversation({
                 status={statusNode}
                 stepStartedAt={actionStartedAt(session)}
                 statusAgent={identity}
-                streamSource={streamSource}
-                streamingText={session?.streamingText ?? null}
+                streamSource={phase === "ended" ? undefined : streamSource}
+                streamingText={phase === "ended" ? null : (session?.streamingText ?? null)}
                 footer={failureFooter}
                 leanReports
               />

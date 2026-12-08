@@ -23,6 +23,7 @@ import { openTestDb } from "../../store/test-helpers.ts";
 import { createUiCtx } from "../../ui-server/context.ts";
 import { registerSideChatRoutes } from "../../ui-server/routes-side-chats.ts";
 import { createLedger, type SqliteLedger } from "../index.ts";
+import { completedWorkPage } from "../completed-work.ts";
 import { buildSideChatPreamble } from "../pm-context-snapshot.ts";
 
 let root: string;
@@ -183,6 +184,92 @@ describe("side chat UX redesign daemon unchanged regression rules", () => {
     expect(
       db.all("SELECT id FROM messages WHERE conversation_id = ? AND json_extract(meta, '$.event') = 'side_chat_returned'", fx.pmConvId),
     ).toEqual([]);
+  });
+
+  it("emits worker.ended in the same transaction as workers.status='ended' across side-chat close, return-and-close, archivePm, and task worker end without clearing session pid or adding PM ended lines for side chats", () => {
+    const fx = createPmWithProject("Lin");
+    const created = ledger.startSideChat({ pmId: fx.pmId, clientId: "instant-close-1", initialText: "先聊聊延迟" });
+    const sessionRow = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ?", created.conversationId)!;
+    db.run("UPDATE agent_sessions SET status = 'running', pid = 42424 WHERE id = ?", sessionRow.id);
+
+    const changes: Array<{ type: string; data: unknown }> = [];
+    const actions: Array<{ type: string; params: unknown }> = [];
+    const offChanges = ledger.onChange((change) => changes.push({ type: change.type, data: change.data }));
+    const offActions = ledger.onActionEnqueued((action) => actions.push({ type: action.type, params: action.params }));
+    try {
+      clock += 500;
+      ledger.endWorkerConversation(created.conversationId);
+
+      // 1. Real-time worker.ended is published immediately before session.end runs.
+      expect(changes).toContainEqual({
+        type: "worker.ended",
+        data: { conversationId: created.conversationId, workerId: created.workerId, pmId: fx.pmId, endedAt: clock },
+      });
+      // 2. No extra ended system message row in PM main conversation.
+      expect(
+        db.all("SELECT id FROM messages WHERE conversation_id = ? AND kind = 'worker' AND json_extract(meta, '$.event') = 'ended'", fx.pmConvId),
+      ).toEqual([]);
+      // 3. agent_sessions.pid and status stay intact for session.end / cleanupStale / orphan reaping.
+      expect(db.get("SELECT status, pid FROM agent_sessions WHERE id = ?", sessionRow.id)).toEqual({
+        status: "running",
+        pid: 42424,
+      });
+      // 4. session.end action is enqueued, snapshot reflects workerEnded, and completed work already includes it.
+      expect(actions).toContainEqual(expect.objectContaining({ type: "session.end", params: expect.objectContaining({ sessionId: sessionRow.id }) }));
+      const snapConv = ledger.snapshot().conversations.find((c) => c.conversation.id === created.conversationId);
+      expect(snapConv?.workerEnded).toBe(true);
+      expect(completedWorkPage(db, fx.pmId, null, 20).items.some((item) => item.kind === "worker" && item.workerId === created.workerId)).toBe(true);
+
+      // 5. Repeat endWorkerConversation is idempotent and does not emit duplicate worker.ended.
+      changes.length = 0;
+      ledger.endWorkerConversation(created.conversationId);
+      expect(changes).toEqual([]);
+
+      // 6. returnSideChatToPm (endAfterSend: true) emits message.created (side_chat_returned) before worker.ended.
+      const retChat = ledger.startSideChat({ pmId: fx.pmId, clientId: "instant-close-return", initialText: "调研一下" });
+      const retSession = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ?", retChat.conversationId)!;
+      db.run("UPDATE agent_sessions SET status = 'running', pid = 42425 WHERE id = ?", retSession.id);
+      changes.length = 0;
+      clock += 500;
+      ledger.returnSideChatToPm({ conversationId: retChat.conversationId, clientId: "ret-1", summary: "结论明确", endAfterSend: true });
+      const retTypes = changes.map((c) => c.type);
+      expect(retTypes.indexOf("message.created")).toBeGreaterThanOrEqual(0);
+      expect(retTypes.indexOf("worker.ended")).toBeGreaterThan(retTypes.indexOf("message.created"));
+      expect(db.get("SELECT pid FROM agent_sessions WHERE id = ?", retSession.id)).toEqual({ pid: 42425 });
+
+      // 7. Task worker endIn (hub worker end) emits worker.ended in the same transaction without clearing pid.
+      const taskStart = ledger.hubCall(fx.pmSessionId, "worker.start", { title: "任务工", task: "跑一下", noWorktree: true });
+      const taskWorker = taskStart.data.worker;
+      const taskSession = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", taskWorker.id)!;
+      db.run("UPDATE agent_sessions SET status = 'running', pid = 42426 WHERE id = ?", taskSession.id);
+      changes.length = 0;
+      clock += 500;
+      ledger.hubCall(fx.pmSessionId, "worker.end", { workerId: taskWorker.id });
+      expect(changes).toContainEqual({
+        type: "worker.ended",
+        data: { conversationId: taskWorker.workerConversationId, workerId: taskWorker.id, pmId: fx.pmId, endedAt: clock },
+      });
+      expect(db.get("SELECT pid FROM agent_sessions WHERE id = ?", taskSession.id)).toEqual({ pid: 42426 });
+
+      // 8. archivePm (endOpenWorkersIn) emits worker.ended for open side chats without PM ended line or clearing pid.
+      const archChat = ledger.startSideChat({ pmId: fx.pmId, clientId: "instant-close-archive", initialText: "归档前开着" });
+      const archSession = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ?", archChat.conversationId)!;
+      db.run("UPDATE agent_sessions SET status = 'running', pid = 42427 WHERE id = ?", archSession.id);
+      changes.length = 0;
+      clock += 500;
+      ledger.archivePm(fx.pmId);
+      expect(changes).toContainEqual({
+        type: "worker.ended",
+        data: { conversationId: archChat.conversationId, workerId: archChat.workerId, pmId: fx.pmId, endedAt: clock },
+      });
+      expect(db.get("SELECT pid FROM agent_sessions WHERE id = ?", archSession.id)).toEqual({ pid: 42427 });
+      expect(
+        db.all("SELECT id FROM messages WHERE worker_id = ? AND kind = 'worker' AND json_extract(meta, '$.event') = 'ended'", archChat.workerId),
+      ).toEqual([]);
+    } finally {
+      offChanges();
+      offActions();
+    }
   });
 });
 

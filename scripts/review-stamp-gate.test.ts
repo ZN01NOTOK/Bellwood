@@ -292,6 +292,25 @@ describe("matchStampPaths", () => {
     expect(
       matchStampPaths(["src/daemon/router/sandbox.ts"], globsOf("### Launch fingerprints stay stable across unrelated sessions and background edits")),
     ).toEqual([]);
+    for (const file of ["src/daemon/memory/snapshot.ts", "src/daemon/memory/fs-helpers.ts"]) {
+      expect(matchStampPaths([file], parseStampPaths(review))).toEqual([file]);
+      expect(matchStampPaths([file], globsOf("### Worker sandboxes keep the data directory out of reach"))).toEqual([file]);
+    }
+    expect(matchStampPaths(["src/daemon/memory/snapshot.ts"], globsOf("### Growing data has a cap in limits.ts"))).toEqual([
+      "src/daemon/memory/snapshot.ts",
+    ]);
+    expect(matchStampPaths(["src/daemon/handlers.ts"], globsOf("### Async work stops touching the ledger after shutdown starts"))).toEqual([
+      "src/daemon/handlers.ts",
+    ]);
+    expect(matchStampPaths(["src/daemon/sent-files.ts"], globsOf("### Database transactions stay synchronous"))).toEqual([]);
+    for (const file of [
+      "src/daemon/ledger/task-graphs/workspace.ts",
+      "src/daemon/ledger/task-graphs/upstream.ts",
+      "src/daemon/ledger/workers/worktree.ts",
+      "src/daemon/git/handoff-nav.ts",
+    ]) {
+      expect(matchStampPaths([file], globsOf("### Task-graph branch, commit, and worktree provenance stay paired"))).toEqual([file]);
+    }
   });
 
   it("requires execution evidence for each changed read-only MCP entry point", () => {

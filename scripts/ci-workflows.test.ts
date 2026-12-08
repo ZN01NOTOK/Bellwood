@@ -74,6 +74,7 @@ const SANDBOX_BOUNDARY_ENTRIES = [
   "src/daemon/driver/sandbox-runtime.ts",
   "src/daemon/driver/npx-launch.ts",
   "src/daemon/driver/npm-cache-query.ts",
+  "src/daemon/memory/snapshot.ts",
   "src/shared/write-scope.ts",
   "src/shared/readonly-policy.ts",
 ] as const;
@@ -633,8 +634,16 @@ describe(".github/workflows", () => {
     const sources = productionSrcFiles();
     expect(findUncoveredSandboxModules(SANDBOX_BOUNDARY_ENTRIES, sources, prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs)).toEqual([]);
     expect(findUncoveredVendorSandboxModules(sources, prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs)).toEqual([]);
-    for (const name of ["sandbox-runtime", "npx-cache", "npx-launch", "npm-config", "npm-cache-query", "secret-scan"]) {
-      const file = `src/daemon/driver/${name}.ts`;
+    for (const file of [
+      "src/daemon/driver/sandbox-runtime.ts",
+      "src/daemon/driver/npx-cache.ts",
+      "src/daemon/driver/npx-launch.ts",
+      "src/daemon/driver/npm-config.ts",
+      "src/daemon/driver/npm-cache-query.ts",
+      "src/daemon/driver/secret-scan.ts",
+      "src/daemon/memory/snapshot.ts",
+      "src/daemon/memory/fs-helpers.ts",
+    ]) {
       for (const paths of [prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs]) {
         expect(matchStampPaths([file], paths)).toContain(file);
       }

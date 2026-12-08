@@ -6,6 +6,7 @@ import {
   AGENT_VENDORS,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
+  PM_AUTO_COMPACT_WINDOW,
   REVIEW_HOOKS_DIR,
   REVIEW_PRE_PUSH_HOOK,
   SANDBOX_PLATFORMS,
@@ -138,7 +139,11 @@ describe("prepareLaunch（M2、M3）", () => {
     const prompt = readFileSync(files.promptFile, "utf8");
     const settings = readFileSync(files.settingsFile!, "utf8");
     expect(prompt).toBe(promptOf(projectContext(), dir, base));
-    expect(JSON.parse(settings)).toEqual(buildSessionSettings({ role: "pm", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
+    expect(JSON.parse(settings)).toEqual(
+      buildSessionSettings({ role: "pm", hubSock, stateDir: join(dir, "state"), osSandboxed: true, autoCompactWindow: PM_AUTO_COMPACT_WINDOW }),
+    );
+    expect(JSON.parse(settings).env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
+    expect(files.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
     expect(files.fingerprint).toBe(
       launchFingerprint({ prompt: fingerprintOf(projectContext(), dir, base), settings, skills: taskGraphSkillCatalogEntry() }),
     );
@@ -309,6 +314,8 @@ describe("prepareLaunch（M2、M3）", () => {
     const settings = JSON.parse(readFileSync(files.settingsFile!, "utf8"));
     expect(settings.permissions.defaultMode).toBe("auto");
     expect(settings.permissions.deny).toBeUndefined();
+    expect(settings.env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
+    expect(files.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
     for (const key of Object.keys(WORKER_ENV)) expect(files.env[key]).toBeUndefined();
   });
 
@@ -338,7 +345,10 @@ describe("prepareLaunch（M2、M3）", () => {
     };
     expect(prompt).toBe(promptOf(workerContext({ worktreePath: worktree }), worktree, undefined, expectedRuntime));
     expect(prompt).not.toContain("先问用户的事");
-    expect(JSON.parse(readFileSync(files.settingsFile!, "utf8"))).toEqual(buildSessionSettings({ role: "worker", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
+    const workerSettings = JSON.parse(readFileSync(files.settingsFile!, "utf8"));
+    expect(workerSettings).toEqual(buildSessionSettings({ role: "worker", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
+    expect("env" in workerSettings).toBe(false);
+    expect(files.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
     expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
     expect(files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
     // 可写范围：数据目录里只有自己的 worktree
@@ -410,6 +420,8 @@ describe("prepareLaunch（M2、M3）", () => {
       buildSessionSettings({ role: "worker", readonly: { policy, denyWrite: [realpathSync(wt), realpathSync(extra), join(dir, "not-created-yet")] }, hubSock, stateDir: join(dir, "state"), osSandboxed: true }),
     );
     expect(settings.permissions.defaultMode).toBe("default");
+    expect("env" in settings).toBe(false);
+    expect(readonly.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
     if (process.platform === "win32") {
       expect(settings.sandbox).toMatchObject({ enabled: false });
     } else {

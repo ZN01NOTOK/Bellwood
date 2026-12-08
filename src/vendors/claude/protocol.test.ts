@@ -391,12 +391,23 @@ describe("启动参数", () => {
 });
 
 describe("子进程环境", () => {
-  it("去掉父 Claude 会话留下的变量，加上额外的", () => {
+  it("去掉父 Claude 会话留下的变量（含 CLAUDE_CODE_AUTO_COMPACT_WINDOW），加上额外的", () => {
     const env = buildChildEnv(
-      { PATH: "/bin", HOME: "/h", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ID: "x", T3CODE_THREAD_ID: "t" },
+      {
+        PATH: "/bin",
+        HOME: "/h",
+        CLAUDECODE: "1",
+        CLAUDE_CODE_ENTRYPOINT: "cli",
+        CLAUDE_CODE_SESSION_ID: "x",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",
+        T3CODE_THREAD_ID: "t",
+      },
       { CLAUDE_CONFIG_DIR: "/c" },
     );
     expect(env).toEqual({ PATH: "/bin", HOME: "/h", CLAUDE_CONFIG_DIR: "/c" });
+    expect(
+      buildChildEnv({ Path: "C:\\bin", claude_code_auto_compact_window: "400000" }, undefined, "win32"),
+    ).toEqual({ Path: "C:\\bin" });
   });
 
   it("守护进程自己环境里的 HUB_TOKEN、HUB_SOCK 不往下传，只认 extra 里给的", () => {

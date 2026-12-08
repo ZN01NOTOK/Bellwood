@@ -53,6 +53,7 @@ const WORKFLOW_DIR = join(REPO_ROOT, ".github", "workflows");
 const SANDBOX_RUNTIME_SYMBOLS = new Set([
   "wrapInOsSandbox",
   "wrapInReadonlyOsSandbox",
+  "prepareReadonlyOsSandbox",
   "prepareOsSandboxForLaunch",
   "spawnInWriteScope",
   "workerWriteScope",
@@ -77,7 +78,7 @@ const SANDBOX_BOUNDARY_ENTRIES = [
   "src/shared/readonly-policy.ts",
 ] as const;
 const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
-const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^_/][^/]*\/(?:readonly[^/]*|acp-config|settings)\.ts$/u;
+const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^/]+\/(?:readonly[^/]*|acp-config|settings|gemini-dir)\.ts$/u;
 const SANDBOX_BOUNDARY_MODULES = SANDBOX_BOUNDARY_ENTRIES.map((entry) => basename(entry, ".ts"));
 const SANDBOX_SYMBOL_STEMS = [
   "Sandbox",
@@ -647,17 +648,23 @@ describe(".github/workflows", () => {
     const pushPaths = win.on.push?.paths ?? [];
     const synthetic = new Map<string, string>([
       ["src/vendors/pi/readonly.ts", "export const x = 1;"],
+      ["src/vendors/_common/readonly-stage.ts", "export const x = 1;"],
       ["src/vendors/claude/readonly-settings.ts", "export const x = 1;"],
       ["src/vendors/agy/acp-config.ts", "export const x = 1;"],
+      ["src/vendors/agy/gemini-dir.ts", "export const x = 1;"],
       ["src/vendors/claude/settings.ts", "export const x = 1;"],
       ["src/vendors/acme/readonly-hook.ts", "export const x = 1;"],
       ["src/vendors/codex/catalog.ts", "export const x = 1;"],
     ]);
     expect(findUncoveredVendorSandboxModules(synthetic, prPaths, pushPaths, ["src/vendors/*/launch.ts"], ["src/vendors/*/launch.ts"])).toEqual([
+      "REVIEW.md stamp paths missing src/vendors/_common/readonly-stage.ts",
+      "REVIEW.md sandbox Trigger missing src/vendors/_common/readonly-stage.ts",
       "REVIEW.md stamp paths missing src/vendors/acme/readonly-hook.ts",
       "REVIEW.md sandbox Trigger missing src/vendors/acme/readonly-hook.ts",
       "REVIEW.md stamp paths missing src/vendors/agy/acp-config.ts",
       "REVIEW.md sandbox Trigger missing src/vendors/agy/acp-config.ts",
+      "REVIEW.md stamp paths missing src/vendors/agy/gemini-dir.ts",
+      "REVIEW.md sandbox Trigger missing src/vendors/agy/gemini-dir.ts",
       "REVIEW.md stamp paths missing src/vendors/claude/readonly-settings.ts",
       "REVIEW.md sandbox Trigger missing src/vendors/claude/readonly-settings.ts",
       "REVIEW.md stamp paths missing src/vendors/claude/settings.ts",
@@ -779,6 +786,10 @@ describe(".github/workflows", () => {
         "src/daemon/jobs/concat-destructure.ts",
         'import * as ws from "../driver/write-scope.ts"; const { ["wrapInReadonly" + "OsSandbox"]: wrap } = ws; export const run = () => wrap();',
       ],
+      [
+        "src/daemon/jobs/prepare-readonly.ts",
+        'import { prepareReadonlyOsSandbox } from "../driver/write-scope.ts"; export const run = () => prepareReadonlyOsSandbox();',
+      ],
     ]);
     expect(findUncoveredSandboxCallers(synthetic, prPaths, pushPaths, stampGlobs)).toEqual([
       "windows.yml pull_request.paths missing src/daemon/jobs/launch.ts",
@@ -820,6 +831,9 @@ describe(".github/workflows", () => {
       "windows.yml pull_request.paths missing src/daemon/jobs/concat-destructure.ts",
       "windows.yml push.paths missing src/daemon/jobs/concat-destructure.ts",
       "REVIEW.md stamp paths missing src/daemon/jobs/concat-destructure.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/prepare-readonly.ts",
+      "windows.yml push.paths missing src/daemon/jobs/prepare-readonly.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/prepare-readonly.ts",
     ]);
   });
 

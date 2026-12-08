@@ -8,6 +8,7 @@ import {
   ENV_HUB_TOKEN,
   ENV_SESSION_OWNER_TAG,
   INHERIT_WORKER_CAPABILITIES,
+  PM_AUTO_COMPACT_WINDOW,
   READONLY_PRE_PUSH_HOOK,
   REVIEW_HOOKS_DIR,
   REVIEW_PRE_PUSH_HOOK,
@@ -625,6 +626,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       stateDir,
       osSandboxed: outerSandbox === "enforced" && osSandboxed,
       platform,
+      ...(role === "pm" ? { autoCompactWindow: PM_AUTO_COMPACT_WINDOW } : {}),
     };
     const vendorFiles = buildVendorFiles?.({ ...vendorInput, capabilities });
     const settings = vendorFiles?.settings;

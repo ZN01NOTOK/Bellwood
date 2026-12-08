@@ -54,19 +54,19 @@ Before a PR that changes any path below can merge into `main`, branch protection
 
 ### Worker sandboxes keep the data directory out of reach
 
-Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
+Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/kimi/driver.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 
-Check: Normal and read-only Workers cannot read `state/`, `~/.npmrc`, or `run/admin.sock` on macOS, Linux `bwrap`, or Windows. Keep `dataDirDenied` static (never split `state/` into per-launch sibling listings). Resolve symlinks, missing tails, and dangling links before `scopeAllowsWrite` or `extraReadable` checks so links to `state/` cannot enter writable prompts or carve exceptions out of `state/`. Expand `~/` and match Windows env var names case-insensitively on overridden config paths; reject symlinks, hardlinks (`nlink > 1`), and `secretGlobs` when snapshotting read-only files outside `state/`. Fail closed (`osSandboxed: false`) when the deny list cannot be built or Windows MXC is unavailable, forward `baseEnv` to sandbox preparation, and align sandbox prompt boundary text with actual OS vs `vendor_native` enforcement and effective writable `addDirs`. Keep read-only package caches and logs inside the session temp dir while resolving the same npm installation as native `npx` on PATH. Run `src/shared/write-scope.test.ts` and keep Linux `bwrap` and Windows CI green.
+Check: Normal and read-only Workers cannot read `state/`, `~/.npmrc`, or `run/admin.sock` on macOS, Linux `bwrap`, or Windows. Keep `dataDirDenied` static (never split `state/` into per-launch sibling listings). Resolve symlinks, missing tails, and dangling links before `scopeAllowsWrite` or `extraReadable` checks so links to `state/` cannot enter writable prompts or carve exceptions out of `state/`. Expand `~/` and match Windows env var names case-insensitively on overridden config paths; when snapshotting read-only files outside `state/`, stage into a fresh `mkdtempSync` directory (`O_CREAT|O_EXCL`, never a fixed path with `rmSync`) and reject symlinks, hardlinks (`nlink > 1`), and `secretGlobs`. Fail closed (`osSandboxed: false`) when the deny list cannot be built; keep `hub watch` and `mcp-probe` strictly MXC-only on Windows, and when read-only Workers or `side_chat` use `win32_fusa_fallback`, enforce `--worker readonly` (never `allowWin32WorkerWorktreeAcl`) with vendor-level write-tool/MCP denial. Forward `baseEnv` to sandbox preparation, align sandbox prompt boundary text with actual OS vs `vendor_native` enforcement and effective writable `addDirs`, and keep read-only package caches and logs inside the session temp dir while resolving the same npm installation as native `npx` on PATH. Run `src/shared/write-scope.test.ts` and keep Linux `bwrap` and Windows CI green.
 
-Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #576, #588, #602
+Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #576, #588, #602, #626
 
 ### Vendor launch arguments never widen the permission tier
 
-Trigger: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`
+Trigger: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
 
-Check: No per-call or RPC argument (for example codex `sandbox` or `sandboxPolicy`, an approval mode, an extra writable directory) overrides the permission profile chosen for a read-only or normal Worker. Launch arguments stay in `src/vendors/<vendor>/`.
+Check: No per-call or RPC argument (for example codex `sandbox` or `sandboxPolicy`, an approval mode, an extra writable directory) overrides the permission profile chosen for a read-only or normal Worker. Derive `launchArgs` and `launchEnv` from the finalized sandbox/readonly mode rather than a pre-wrap probe that can flip before spawn.
 
-Seen in: #108, #369
+Seen in: #108, #369, #626
 
 ### Read-only Workers never reach a write-capable MCP tool
 
@@ -74,7 +74,7 @@ Trigger: `src/vendors/*/driver.ts`, `src/vendors/*/spec.ts`, `src/vendors/_commo
 
 Check: Trace each changed MCP entry point to the decision for the original server and tool in `evaluateReadonlyMcpTool`, its compiled hook plan, or a launch configuration that disables MCP. Check that user and project overrides, plugin sources, OAuth credentials and subagent delegation cannot bypass the Worker policy. Require a test or a real CLI run showing that a write-capable tool never executes through each changed entry point.
 
-Seen in: `bdb85632`, `c067de52`/`2a421897`, `717eeb06`, #501, #539
+Seen in: `bdb85632`, `c067de52`/`2a421897`, `717eeb06`, #501, #539, #626
 
 ### Async work stops touching the ledger after shutdown starts
 
@@ -146,9 +146,9 @@ Trigger: `src/web/**`
 
 Check: When replacing, moving, or rebuilding a component, hook, or layout path, keep every guarantee of the old version or name it as intentionally dropped in the PR body: unknown-value fallbacks (such as an unknown vendor), read-only and archived states, unsaved-draft guards on every navigation surface (including persistent top bars), cached local target revalidation against current entities on reopen or retry, breakpoint DOM and state preservation, return-target and preview navigation, existing actions, scroll-follow contracts, and guarded performance limits. Sync `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, sibling tests, and deleted guards for any changed contract. Restoring a banned technique requires before-and-after measurements proving no regression.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624
 
-### Feishu operations route through transport.ts and settle error and replay state
+### Feishu replay and transient-error paths settle cleanly
 
 Trigger: `src/daemon/feishu/**`
 
@@ -184,13 +184,13 @@ Seen in: `01ec18ad`, `9c3254de`, #541
 
 Trigger: `src/daemon/launch.ts`, `src/daemon/handlers.ts`, `src/daemon/setup/**`, `src/daemon/driver/**`, `src/daemon/terminal/**`, `src/daemon/git/branches.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/platform/win32/fs-safe.ts`, `src/daemon/session-tmp.ts`, `src/daemon/session-tmp-paths.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/daemon/worktree-cleanup.ts`, `src/daemon/resources/**`, `scripts/**`, `src/daemon/git/relay-carry.ts`
 
-Check: Trace each detached descendant to its session tag, private temp dir, and Windows kill-on-close job. Recovery must distinguish data directories across restarts. Reap only verified session-owned targets: strip POSIX trailing slashes before `lstatSync` (trailing `/` follows symlinks), avoid `existsSync` pre-checks that skip dangling symlinks past symlink guards, recheck identity at deletion, and distinguish an absent repo from a failed scan. For git cleanup, verify merge evidence survives reverts and custom merge drivers without running repo code, and surface failures or dirty worktrees to the user.
+Check: Trace each detached descendant to its session tag, private temp dir, and Windows kill-on-close job. Recovery must distinguish data directories across restarts. Reap only verified session-owned targets: strip POSIX trailing slashes before `lstatSync` (trailing `/` follows symlinks), avoid cross-function `existsSync` pre-checks that skip dangling symlinks past symlink guards (`src/daemon/resources/registry.test.ts` guards same-scope `existsSync`-gated `lstatSync`), recheck identity at deletion, and distinguish an absent repo from a failed scan. For git cleanup, verify merge evidence survives reverts and custom merge drivers without running repo code, and surface failures or dirty worktrees to the user.
 
 Seen in: `600067d6`, `60e0ab75`, `ac55c10f`, `ba599181`/`ea9ff72f`, `ba599181`/`12815bc8`, `e3da4c13`, #497, #523, #536, #549, #598, #600
 
 ### Launch fingerprints stay stable across unrelated sessions and background edits
 
-Trigger: `src/daemon/launch.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/side-chat-memory.ts`, `src/shared/launch.ts`, `src/shared/readonly-policy.ts`
+Trigger: `src/daemon/launch.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/side-chat-memory.ts`, `src/shared/launch.ts`, `src/shared/readonly-policy.ts`
 
 Check: Verify that every input hashed into `launchFingerprint` (prompt prefix, settings, skills, `readonlyPolicy`, `dataDirDenied`) depends only on this session's own configuration, never on sibling sessions, directory listings under `state/`, or routine background edits (such as memory or external plugin updates) that would kill and relaunch live sessions on the next `deliverNext`.
 
@@ -240,17 +240,17 @@ Seen in: #480, #505, #519, #561, #579, #600, #607, #616
 
 Trigger: `src/vendors/**`, `test/eval/**`, `test/blind-walkthrough/**`, `test/fixtures/**`
 
-Check: Verify that launch arguments, capability and effort values, split or effort-baked stored model IDs (such as `${model}-${effort}` when `configOptions` is empty), wire-level tool and background signals, session or transcript directory layouts, resume error-fallback whitelists, error shapes, and test doubles match each targeted vendor's real CLI implementation (using shared vendor-parameterized helpers such as `checklistLaunchArgs` and `checkEffort`). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
+Check: Verify that launch arguments, capability and effort values, split or effort-baked stored model IDs (such as `${model}-${effort}` when `configOptions` is empty), wire payloads (including tool and background signals), session or transcript directory layouts, resume error-fallback whitelists, error shapes, and test doubles match each targeted vendor's real CLI implementation (using shared vendor-parameterized helpers such as `checklistLaunchArgs` and `checkEffort`). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
 
-Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616
+Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626
 
 ### A guard detects changes to the behavior it protects
 
 Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`, `REVIEW.md`
 
-Check: When changing a guard or regression test, run an isolated negative control on a fixture or temporary copy of the guarded input (removing the copy step, index, or inspected branch) and verify each branch fails on its own rather than being masked by a sibling branch, `settle()`, or `runControl`. Use decreasing per-file count caps for legacy waivers, never file-level allowlists that hide new violations. `test/ast-guard.test.ts` forbids only inline wrapper sets, comparisons, and branches in `oxc-parser` guards, not missing `unwrapExpression` calls; verify that new or changed AST guards unwrap every inspected expression, argument, option, and member read through `test/ast-guard.ts` (including `TSInstantiationExpression`), and cover destructured/default `params`, nested callbacks, sibling APIs, import/namespace aliases, comments, duplicated queries, keywords elsewhere, balanced block parsing, and filesystem order. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded. For growing release or evidence histories, also test appending a valid record.
+Check: When changing a guard or regression test, run an isolated negative control on a fixture or temporary copy of the guarded input (removing the copy step, index, or inspected branch) and verify each branch fails on its own rather than being masked by a sibling branch, `settle()`, `runControl`, or a default fallback. Use decreasing per-file count caps for legacy waivers, never file-level allowlists that hide new violations. `test/ast-guard.test.ts` forbids only inline wrapper sets, comparisons, and branches in `oxc-parser` guards, not missing `unwrapExpression` calls; verify AST guards unwrap every inspected expression, argument, option, and member read through `test/ast-guard.ts` (including `TSInstantiationExpression`), keep early-return ordering sound, and cover destructured/default `params`, nested callbacks, conditional/aliased options (`AssignmentExpression`, `export const`, `Object.assign`, `.apply`), import/`ns.default` aliases, comments, duplicated queries, and filesystem order. For CSS/TSX guards, also check Tailwind arbitrary values, modifiers, `_` space escapes, balanced block parsing, and tight selector allowlists. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded; for growing release or evidence histories, also test appending a valid record.
 
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612
+Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626
 
 ### A passing verification result identifies the check that ran
 

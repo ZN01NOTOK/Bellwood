@@ -268,7 +268,7 @@ describe("matchStampPaths", () => {
     ).toEqual(["stamp: src/daemon/store/session-store.ts <= src/daemon/store/**"]);
   });
 
-  it("triggers guard, vendor-contract, and limits rules on REVIEW.md, test fixtures, and terminal sessions", () => {
+  it("triggers guard, vendor-contract, sandbox, launch-arg, and limits rules and excludes unsandboxed router from worker rules", () => {
     const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
     const globsOf = (heading: string): string[] => {
       const trigger = sectionText(review, heading).split("\n").find((line) => line.startsWith("Trigger: ")) ?? "";
@@ -281,6 +281,17 @@ describe("matchStampPaths", () => {
     expect(matchStampPaths(["src/daemon/terminal/session.ts"], globsOf("### Growing data has a cap in limits.ts"))).toEqual([
       "src/daemon/terminal/session.ts",
     ]);
+    expect(matchStampPaths(["src/vendors/kimi/driver.ts"], globsOf("### Worker sandboxes keep the data directory out of reach"))).toEqual([
+      "src/vendors/kimi/driver.ts",
+    ]);
+    expect(matchStampPaths(["src/vendors/_common/acp/driver.ts"], globsOf("### Vendor launch arguments never widen the permission tier"))).toEqual([
+      "src/vendors/_common/acp/driver.ts",
+    ]);
+    expect(matchStampPaths(["src/daemon/router/sandbox.ts"], parseStampPaths(review))).toEqual(["src/daemon/router/sandbox.ts"]);
+    expect(matchStampPaths(["src/daemon/router/sandbox.ts"], globsOf("### Worker sandboxes keep the data directory out of reach"))).toEqual([]);
+    expect(
+      matchStampPaths(["src/daemon/router/sandbox.ts"], globsOf("### Launch fingerprints stay stable across unrelated sessions and background edits")),
+    ).toEqual([]);
   });
 
   it("requires execution evidence for each changed read-only MCP entry point", () => {

@@ -223,7 +223,7 @@ function workspaceLines(
 }
 
 function memoryDirLine(dir: string, copy: boolean): string {
-  return `- 记忆目录${copy ? "（只读副本）" : ""}：${dir}。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`repo:\` 前缀的相对你的工作目录。`;
+  return `- 记忆目录${copy ? "（只读副本）" : ""}：${dir}。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（${copy ? "项目共享只读副本" : "项目共享参考区"}），带 \`repo:\` 前缀的相对你的工作目录。`;
 }
 
 function trimToChars(text: string, maxChars: number): string {

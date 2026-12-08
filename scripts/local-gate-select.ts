@@ -234,6 +234,10 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/shared/task-graph-skill.ts", "src/shared/hub.ts", "src/hub/registry.ts"],
   },
   {
+    testFile: "src/web/settings-model.test.ts",
+    include: ["src/web/ui/button.tsx"],
+  },
+  {
     testFile: "scripts/staged-lockfile.test.ts",
     include: ["pnpm-lock.yaml"],
   },

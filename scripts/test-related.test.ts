@@ -456,4 +456,25 @@ process.exit(code);
     expect(ALWAYS_RUN_TESTS).not.toContain("src/web/ui-contract.test.ts");
   });
 
+  it("selects src/web/settings-model.test.ts when src/web/ui/button.tsx changes without widening to unrelated primitives", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    const buttonPlan = selectFastLocalTests({
+      changedFiles: ["src/web/ui/button.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(buttonPlan.testFiles).toContain("src/web/settings-model.test.ts");
+    const switchPlan = selectFastLocalTests({
+      changedFiles: ["src/web/ui/switch.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(switchPlan.testFiles).not.toContain("src/web/settings-model.test.ts");
+  });
+
 });

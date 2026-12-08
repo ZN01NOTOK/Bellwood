@@ -5,13 +5,18 @@ import {
   MEMORY_PM_TREE_MAX_BYTES,
   MEMORY_RESIDENT_MAX_BYTES,
   MEMORY_ROLE_TREE_MAX_BYTES,
+  MEMORY_RULES,
+  MEMORY_SHARED_REF_PREFIX,
   PM_MEMORY_SOFT_WARN_RATIO,
   auditMemory,
+  extractSharedMemoryRefs,
   formatMemoryBytes,
   groupMemoryFindings,
   isMemoryFileIndexed,
   isMemoryHeadingLine,
   memoryOwnerKey,
+  sharedRelPathFromTreePath,
+  toNfc,
   type LocalDay,
   type MemoryAudit,
   type MemoryFileDetail,
@@ -19,6 +24,7 @@ import {
   type MemoryFindingGroup,
   type MemoryFindingKind,
   type MemoryOwner,
+  type MemorySharedFileInfo,
   type MemoryTreeItem,
   type MemoryTreeResponse,
 } from "../shared/index.ts";
@@ -97,6 +103,19 @@ export interface MemoryTreeRow {
   readonly bytes: number;
   readonly updatedAt: number;
   readonly indexed: boolean;
+  readonly sharedRoleRefCount: number;
+}
+
+export interface MemoryAuditSharedContext {
+  readonly sharedFiles?: readonly string[] | null;
+  readonly externallyIndexedPaths?: readonly string[] | null;
+}
+
+export interface RoleSharedRefRow {
+  readonly path: string;
+  readonly ref: string;
+  readonly status: "valid" | "missing" | "loading";
+  readonly bytes: number | null;
 }
 
 interface TreeSkeletonRow {
@@ -110,13 +129,17 @@ interface TreeSkeletonRow {
 
 interface TreeCacheEntry {
   readonly skeleton: readonly TreeSkeletonRow[];
+  readonly sharedPathsDesc: readonly string[];
   mask: string;
   rows: readonly MemoryTreeRow[];
 }
 
+export const EMPTY_SHARED_REFS: readonly RoleSharedRefRow[] = [];
 const treeRowCache = new WeakMap<readonly MemoryTreeItem[], TreeCacheEntry>();
 const treeAuditCache = new WeakMap<readonly MemoryTreeItem[], LRUCache<string, MemoryAuditView>>();
 const nullTreeAuditCache = new LRUCache<string, MemoryAuditView>({ max: MEMORY_AUDIT_CACHE_MAX });
+const roleSharedRefsCache = new WeakMap<readonly MemorySharedFileInfo[], LRUCache<string, readonly RoleSharedRefRow[]>>();
+const loadingSharedRefsCache = new LRUCache<string, readonly RoleSharedRefRow[]>({ max: MEMORY_AUDIT_CACHE_MAX });
 
 export function memoryOwnerTreeLimit(owner: MemoryOwner): number {
   return owner.kind === "pm" ? MEMORY_PM_TREE_MAX_BYTES : MEMORY_ROLE_TREE_MAX_BYTES;
@@ -161,8 +184,10 @@ export function formatWebMemoryFinding(finding: MemoryFinding, resident?: string
       return `Line ${finding.line}: [until ${finding.day}] is over ${finding.limit} days away; shorten or use [rule]`;
     case "until_expired":
       return `Line ${finding.line}: [until ${finding.day}] expired; update the date or remove it`;
-    case "index_missing_file":
-      return `Line ${finding.line}: ${finding.path} does not exist in memory files; fix the path or remove the link`;
+    case "index_missing_file": {
+      const isShared = finding.path.startsWith(MEMORY_SHARED_REF_PREFIX);
+      return `Line ${finding.line}: ${finding.path} does not exist in ${isShared ? "shared/" : "memory"} files; fix the path or remove the link`;
+    }
     case "index_multi_file":
       return `Line ${finding.line}: lists ${finding.count} files in one [index] entry; split into one file per entry`;
     case "index_vague_trigger":
@@ -175,6 +200,10 @@ export function formatWebMemoryFinding(finding: MemoryFinding, resident?: string
       return `Memory files total ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}); trim or remove stale files`;
     case "tree_over_count":
       return `Memory folder has ${finding.count} files (limit ${finding.limit}); merge or remove unused files`;
+    case "shared_file_drift":
+      return finding.reason === "diverged"
+        ? `${finding.path} differs across ${finding.owners.join(", ")}; consolidate into shared/${finding.path} and cite shared:${finding.path}`
+        : `${finding.path} (${formatMemoryBytes(finding.bytes, "en")}) is duplicated across ${finding.owners.join(", ")}; move to shared/${finding.path} and cite shared:${finding.path}`;
   }
 }
 
@@ -238,6 +267,8 @@ function formatWebFindingDetail(finding: MemoryFinding, resident?: string): stri
       return finding.path;
     case "file_too_large":
       return `${finding.path} (${formatMemoryBytes(finding.bytes, "en")})`;
+    case "shared_file_drift":
+      return `${finding.path} (${finding.reason === "diverged" ? "differs" : formatMemoryBytes(finding.bytes, "en")}: ${finding.owners.join(", ")})`;
   }
 }
 
@@ -302,6 +333,11 @@ function groupLabelAndHint(group: MemoryFindingGroup, resident?: string): { labe
         label: `Memory files over ${formatMemoryBytes(group.findings[0]!.limit, "en")}`,
         hint: "Split or trim these files.",
       };
+    case "shared_file_drift":
+      return {
+        label: "Duplicated or drifted files across roles",
+        hint: "Move shared references to shared/ and cite them as shared:<file> in role memory.",
+      };
   }
 }
 
@@ -348,13 +384,49 @@ export function buildWebMemoryFindingGroups(
   });
 }
 
+export function mergeWebMemoryFindings(
+  auditView: MemoryAuditView,
+  ownerKind: MemoryOwner["kind"],
+  text: string,
+  hasTreeData: boolean,
+  dirty: boolean,
+  initialFindings: readonly MemoryFinding[] | undefined,
+): { readonly findingGroups: readonly MemoryFindingGroupView[]; readonly warningCount: number } {
+  if (!initialFindings || initialFindings.length === 0) {
+    return { findingGroups: auditView.groups, warningCount: auditView.warningCount };
+  }
+  const extra =
+    !hasTreeData && !dirty
+      ? initialFindings.filter((f) => MEMORY_RULES[f.kind].scope === "tree")
+      : ownerKind === "pm"
+        ? initialFindings.filter((f) => f.kind === "shared_file_drift")
+        : [];
+  if (extra.length === 0) {
+    return { findingGroups: auditView.groups, warningCount: auditView.warningCount };
+  }
+  return {
+    findingGroups: buildWebMemoryFindingGroups([...auditView.audit.findings, ...extra], text),
+    warningCount: auditView.warningCount + extra.length,
+  };
+}
+
 function buildAuditView(
   ownerKind: MemoryOwner["kind"],
   resident: string,
   tree: readonly MemoryTreeItem[] | null,
   today: LocalDay,
+  sharedContext?: MemoryAuditSharedContext,
 ): MemoryAuditView {
-  const audit = auditMemory({ owner: ownerKind, resident, tree, today });
+  const audit = auditMemory({
+    owner: ownerKind,
+    resident,
+    tree,
+    today,
+    ...(sharedContext?.sharedFiles !== undefined ? { sharedFiles: sharedContext.sharedFiles } : {}),
+    ...(sharedContext?.externallyIndexedPaths !== undefined
+      ? { externallyIndexedPaths: sharedContext.externallyIndexedPaths }
+      : {}),
+  });
   const groups = buildWebMemoryFindingGroups(audit.findings, resident);
   let blockingCount = 0;
   for (const group of groups) {
@@ -374,12 +446,17 @@ export function memoryAuditViewOf(
   resident: string,
   tree: readonly MemoryTreeItem[] | null,
   today: LocalDay,
+  sharedContext?: MemoryAuditSharedContext,
 ): MemoryAuditView {
-  const key = `${ownerKind}\u0000${today}\u0000${resident}`;
+  const sharedFilesKey =
+    sharedContext?.sharedFiles == null ? "-" : `=${sharedContext.sharedFiles.join("\u0001")}`;
+  const externalKey =
+    sharedContext?.externallyIndexedPaths == null ? "-" : `=${sharedContext.externallyIndexedPaths.join("\u0001")}`;
+  const key = `${ownerKind}\u0000${today}\u0000${sharedFilesKey}\u0000${externalKey}\u0000${resident}`;
   if (tree === null) {
     const cached = nullTreeAuditCache.get(key);
     if (cached !== undefined) return cached;
-    const computed = buildAuditView(ownerKind, resident, null, today);
+    const computed = buildAuditView(ownerKind, resident, null, today, sharedContext);
     nullTreeAuditCache.set(key, computed);
     return computed;
   }
@@ -390,9 +467,57 @@ export function memoryAuditViewOf(
   }
   const cached = perTree.get(key);
   if (cached !== undefined) return cached;
-  const computed = buildAuditView(ownerKind, resident, tree, today);
+  const computed = buildAuditView(ownerKind, resident, tree, today, sharedContext);
   perTree.set(key, computed);
   return computed;
+}
+
+export function roleSharedRefsOf(
+  resident: string,
+  sharedFiles: readonly MemorySharedFileInfo[] | undefined,
+): readonly RoleSharedRefRow[] {
+  if (!resident.includes(MEMORY_SHARED_REF_PREFIX)) return EMPTY_SHARED_REFS;
+  if (sharedFiles === undefined) {
+    const cached = loadingSharedRefsCache.get(resident);
+    if (cached !== undefined) return cached;
+    const refs = extractSharedMemoryRefs(resident, null);
+    const rows: readonly RoleSharedRefRow[] =
+      refs.length === 0
+        ? EMPTY_SHARED_REFS
+        : refs.map((path) => ({
+            path,
+            ref: `${MEMORY_SHARED_REF_PREFIX}${path}`,
+            status: "loading",
+            bytes: null,
+          }));
+    loadingSharedRefsCache.set(resident, rows);
+    return rows;
+  }
+  let perShared = roleSharedRefsCache.get(sharedFiles);
+  if (perShared === undefined) {
+    perShared = new LRUCache<string, readonly RoleSharedRefRow[]>({ max: MEMORY_TREE_AUDIT_CACHE_MAX });
+    roleSharedRefsCache.set(sharedFiles, perShared);
+  }
+  const cached = perShared.get(resident);
+  if (cached !== undefined) return cached;
+  const byNfc = new Map<string, number>();
+  for (const file of sharedFiles) {
+    const nfc = toNfc(file.path);
+    if (!byNfc.has(nfc)) byNfc.set(nfc, file.bytes);
+  }
+  const knownDesc = [...byNfc.keys()].sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  const refs = extractSharedMemoryRefs(resident, knownDesc);
+  const rows: readonly RoleSharedRefRow[] =
+    refs.length === 0
+      ? EMPTY_SHARED_REFS
+      : refs.map((path) => {
+          const bytes = byNfc.get(path);
+          return bytes !== undefined
+            ? { path, ref: `${MEMORY_SHARED_REF_PREFIX}${path}`, status: "valid", bytes }
+            : { path, ref: `${MEMORY_SHARED_REF_PREFIX}${path}`, status: "missing", bytes: null };
+        });
+  perShared.set(resident, rows);
+  return rows;
 }
 
 function compareTreeNodes(a: { isDir: boolean; name: string }, b: { isDir: boolean; name: string }): number {
@@ -448,24 +573,76 @@ function buildTreeSkeleton(items: readonly MemoryTreeItem[]): readonly TreeSkele
   return out;
 }
 
-export function memoryTreeNodesOf(items: readonly MemoryTreeItem[], resident: string): readonly MemoryTreeRow[] {
+function sharedPathsDescFromSkeleton(skeleton: readonly TreeSkeletonRow[]): readonly string[] {
+  const out: string[] = [];
+  for (const row of skeleton) {
+    if (row.isDir) continue;
+    const rel = sharedRelPathFromTreePath(toNfc(row.path));
+    if (rel !== null) out.push(rel);
+  }
+  return out.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function buildTreeRowsState(
+  skeleton: readonly TreeSkeletonRow[],
+  sharedPathsDesc: readonly string[],
+  resident: string,
+  sharedRoleRefCounts?: Readonly<Record<string, number>>,
+): { readonly mask: string; readonly states: ReadonlyArray<{ readonly indexed: boolean; readonly count: number }> } {
+  const pmSharedRefs =
+    sharedPathsDesc.length > 0 && resident.includes(MEMORY_SHARED_REF_PREFIX)
+      ? new Set(extractSharedMemoryRefs(resident, sharedPathsDesc))
+      : null;
+  const states: Array<{ readonly indexed: boolean; readonly count: number }> = [];
+  const parts: string[] = [];
+  for (const row of skeleton) {
+    if (row.isDir) {
+      states.push({ indexed: false, count: 0 });
+      parts.push(".");
+      continue;
+    }
+    const count = sharedRoleRefCounts?.[row.path] ?? 0;
+    const sharedRel = pmSharedRefs !== null ? sharedRelPathFromTreePath(toNfc(row.path)) : null;
+    const indexed =
+      isMemoryFileIndexed(resident, row.path) ||
+      (sharedRel !== null && pmSharedRefs !== null && pmSharedRefs.has(sharedRel)) ||
+      count > 0;
+    states.push({ indexed, count });
+    parts.push(`${indexed ? 1 : 0}:${count}`);
+  }
+  return { mask: parts.join(","), states };
+}
+
+export function memoryTreeNodesOf(
+  items: readonly MemoryTreeItem[],
+  resident: string,
+  sharedRoleRefCounts?: Readonly<Record<string, number>>,
+): readonly MemoryTreeRow[] {
   let entry = treeRowCache.get(items);
   if (entry === undefined) {
     const skeleton = buildTreeSkeleton(items);
-    const mask = skeleton.map((row) => (row.isDir ? "." : isMemoryFileIndexed(resident, row.path) ? "1" : "0")).join("");
+    const sharedPathsDesc = sharedPathsDescFromSkeleton(skeleton);
+    const { mask, states } = buildTreeRowsState(skeleton, sharedPathsDesc, resident, sharedRoleRefCounts);
     const rows: MemoryTreeRow[] = skeleton.map((row, idx) => ({
       ...row,
-      indexed: !row.isDir && mask[idx] === "1",
+      indexed: states[idx]!.indexed,
+      sharedRoleRefCount: states[idx]!.count,
     }));
-    entry = { skeleton, mask, rows };
+    entry = { skeleton, sharedPathsDesc, mask, rows };
     treeRowCache.set(items, entry);
     return rows;
   }
-  const nextMask = entry.skeleton.map((row) => (row.isDir ? "." : isMemoryFileIndexed(resident, row.path) ? "1" : "0")).join("");
+  const { mask: nextMask, states } = buildTreeRowsState(
+    entry.skeleton,
+    entry.sharedPathsDesc,
+    resident,
+    sharedRoleRefCounts,
+  );
   if (nextMask === entry.mask) return entry.rows;
   const rows: MemoryTreeRow[] = entry.skeleton.map((row, idx) => ({
     ...row,
-    indexed: !row.isDir && nextMask[idx] === "1",
+    indexed: states[idx]!.indexed,
+    sharedRoleRefCount: states[idx]!.count,
   }));
   entry.mask = nextMask;
   entry.rows = rows;
@@ -506,7 +683,12 @@ export function upsertMemoryTreeItem(
   }
   byPath.set(file.path, { path: file.path, bytes: file.bytes, isDir: false, updatedAt: file.updatedAt });
   const items = [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { items, totalBytes };
+  return {
+    items,
+    totalBytes,
+    ...(prev?.sharedRoleRefCounts !== undefined ? { sharedRoleRefCounts: prev.sharedRoleRefCounts } : {}),
+    ...(prev?.sharedFiles !== undefined ? { sharedFiles: prev.sharedFiles } : {}),
+  };
 }
 
 export function removeMemoryTreeItem(
@@ -521,7 +703,25 @@ export function removeMemoryTreeItem(
     return remaining.some((other) => !other.isDir && other.path.startsWith(prefix));
   });
   const totalBytes = pruned.reduce((sum, item) => (item.isDir ? sum : sum + item.bytes), 0);
-  return { items: pruned, totalBytes };
+  let nextCounts = prev.sharedRoleRefCounts;
+  if (nextCounts !== undefined && path in nextCounts) {
+    const copy: Record<string, number> = {};
+    for (const [k, v] of Object.entries(nextCounts)) {
+      if (k !== path) copy[k] = v;
+    }
+    nextCounts = Object.keys(copy).length > 0 ? copy : undefined;
+  }
+  return {
+    items: pruned,
+    totalBytes,
+    ...(nextCounts !== undefined ? { sharedRoleRefCounts: nextCounts } : {}),
+    ...(prev.sharedFiles !== undefined ? { sharedFiles: prev.sharedFiles } : {}),
+  };
+}
+
+export function invalidateMemoryTree(qc: QueryClient, device: string | null, owner: MemoryOwner): Promise<void> {
+  advanceMemoryGeneration(queryGenerationOf(qc, memoryTreeGenId(device, owner)));
+  return qc.invalidateQueries({ queryKey: memoryTreeQueryKey(device, owner) });
 }
 
 export function commitMemoryFileWrite(

@@ -913,4 +913,99 @@ describe("MemoryEditor", () => {
     expect(box.value).toBe("- [rule] Second PM resident memory.");
     expect(document.activeElement).not.toBe(box);
   });
+
+  it("shows PM shared/ role counts, hides not-indexed on role-referenced shared files, warns on delete, and preserves server shared_file_drift", async () => {
+    const user = userEvent.setup();
+    const items: MemoryTreeItem[] = [
+      { path: "shared", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "shared/ui-style.md", bytes: 2_048, isDir: false, updatedAt: 1_000 },
+      { path: "shared/single.md", bytes: 512, isDir: false, updatedAt: 1_000 },
+      { path: "shared/orphan.md", bytes: 256, isDir: false, updatedAt: 1_000 },
+    ];
+    renderEditor(
+      {
+        owner: PM_OWNER,
+        savedText: "- [rule] Keep PM memory focused.",
+        initialFindings: [
+          { kind: "shared_file_drift", path: "ui-style.md", reason: "diverged", owners: ["PM", "frontend"], bytes: 2_048 },
+          { kind: "shared_file_drift", path: "guide.md", reason: "duplicate", owners: ["builder", "reviewer"], bytes: 6_144 },
+        ],
+      },
+      {
+        fetchMemoryTree: vi.fn().mockResolvedValue({
+          items,
+          totalBytes: 2_816,
+          sharedRoleRefCounts: { "shared/ui-style.md": 2, "shared/single.md": 1 },
+        }),
+      },
+    );
+
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await within(filesRegion).findByText("ui-style.md");
+
+    expect(within(filesRegion).getByText("2 roles")).toBeTruthy();
+    expect(within(filesRegion).getByText("1 role")).toBeTruthy();
+    expect(within(filesRegion).getAllByText("not indexed")).toHaveLength(1);
+    expect(within(filesRegion).queryByRole("button", { name: "Add index entry for shared/ui-style.md" })).toBeNull();
+    expect(within(filesRegion).getByRole("button", { name: "Add index entry for shared/orphan.md" })).toBeTruthy();
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete shared/ui-style.md" }));
+    expect(within(filesRegion).getByText("Referenced by 2 roles. Deleting breaks those shared: links.")).toBeTruthy();
+
+    // Server-side shared_file_drift findings stay visible even after treeData loads.
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    expect(within(findingsList).getByText("Duplicated or drifted files across roles")).toBeTruthy();
+    await user.click(within(findingsList).getByRole("button", { name: /Duplicated or drifted files across roles/ }));
+    expect(findingsList).toHaveTextContent("ui-style.md (differs: PM, frontend)");
+    expect(findingsList).toHaveTextContent("guide.md (6 KB: builder, reviewer)");
+  });
+
+  it("renders read-only role Shared files section with valid/missing states, updates live on draft edits, and blocks role New file under shared/", async () => {
+    const user = userEvent.setup();
+    const roleOwner: MemoryOwner = { kind: "role", roleId: 7 };
+    renderEditor(
+      {
+        owner: roleOwner,
+        savedText: [
+          "- [index] Read shared:ui-style.md only when editing UI styles (skip for backend).",
+          "- [index] Read shared:gone.md only when preparing releases.",
+          "- [index] Read checks.md only when running checks.",
+        ].join("\n"),
+      },
+      {
+        fetchMemoryTree: vi.fn().mockResolvedValue({
+          items: [{ path: "checks.md", bytes: 128, isDir: false, updatedAt: 1_000 }],
+          totalBytes: 128,
+          sharedFiles: [{ path: "ui-style.md", bytes: 2_048 }],
+        }),
+      },
+    );
+
+    const sharedList = await screen.findByRole("list", { name: "Shared files" });
+    await within(sharedList).findByText("valid");
+    expect(sharedList).toHaveTextContent("shared:ui-style.md");
+    expect(sharedList).toHaveTextContent("2 KB");
+    expect(sharedList).toHaveTextContent("shared:gone.md");
+    expect(sharedList).toHaveTextContent("missing");
+    // Read-only rows have no delete or edit buttons.
+    expect(within(sharedList).queryAllByRole("button")).toEqual([]);
+
+    // Broken shared: link appears in role findings.
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    expect(findingsList).toHaveTextContent("Line 2: shared:gone.md does not exist in shared/ files");
+
+    // Clearing shared: references hides the Shared files section cleanly.
+    const box = screen.getByRole("textbox", { name: "Memory" });
+    await user.clear(box);
+    await user.type(box, "- [index] Read checks.md only when running checks.");
+    expect(screen.queryByRole("list", { name: "Shared files" })).toBeNull();
+
+    // New file form on a role rejects shared/... paths inline.
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await user.click(within(filesRegion).getByRole("button", { name: "New" }));
+    const pathInput = within(filesRegion).getByLabelText("File path");
+    await user.type(pathInput, "shared/blocked.md");
+    expect(within(filesRegion).getByText("shared/ is reserved for project shared files in PM memory")).toBeTruthy();
+    expect(within(filesRegion).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
 });

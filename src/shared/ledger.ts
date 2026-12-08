@@ -11,6 +11,7 @@ import type {
   CompletedCursor,
   CompletedWorkPage,
   LedgerSnapshot,
+  MemoryTreeResponse,
   MessagesPage,
   ResolveRouterItemRequest,
   ResolveRouterItemResponse,
@@ -348,6 +349,7 @@ export interface Ledger extends LedgerHandoverWork {
   roleCatalogForProject(projectId: ProjectId): RoleCatalogLine[];
   activeRoleIdsForPm(pmId: PmId): WorkerRoleId[];
   listMemoryTree(owner: MemoryOwner): MemoryTreeItem[];
+  getMemoryTree(owner: MemoryOwner): MemoryTreeResponse;
   getMemoryFile(owner: MemoryOwner, path: string): MemoryFileDetail;
   putMemoryFile(
     owner: MemoryOwner,

@@ -191,7 +191,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     summary: "写回完整记忆",
     usage: `  ${hub} memory set [--reason <理由>] (--stdin | --text <新的完整记忆>)
                                                           正文是改完以后的完整记忆，不是增量；改完马上生效。
-                                                          每条须以 - [rule]、- [index] 或 - [until YYYY-MM-DD]（${MEMORY_UNTIL_MAX_DAYS} 天内）开头，长材料存记忆目录，1 文件 1 条目，用 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）索引；
+                                                          每条须以 - [rule]、- [index] 或 - [until YYYY-MM-DD]（${MEMORY_UNTIL_MAX_DAYS} 天内）开头，长材料存记忆目录，1 文件 1 条目，用 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）索引；与角色共用的参考文件放 shared/，角色里用 shared:<文件> 引用；
                                                           旧超限记忆只要全文变短且不新增不合格项，可分步缩减保存`,
     allowedFlags: ["reason", "stdin", "text"],
     minPositionals: 0,
@@ -230,7 +230,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     cli: "role set",
     summary: "新建或更新角色完整记忆",
     usage: `  ${hub} role set <名字> [--summary <简介>] --reason <理由> (--stdin | --text <正文>)
-                                                          幂等新建或更新角色记忆（新建必传 --summary，写何时选用且不含括号），记忆格式同 memory set，下一次派活生效`,
+                                                          幂等新建或更新角色记忆（新建必传 --summary，写何时选用且不含括号），记忆格式同 memory set，可用 shared:<文件> 引用项目经理 shared/ 下的只读参考文件，下一次派活生效`,
     allowedFlags: ["summary", "reason", "stdin", "text"],
     minPositionals: 1,
     maxPositionals: 1,

@@ -166,6 +166,7 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(memHelp.stdout).toContain(`${MEMORY_UNTIL_MAX_DAYS} 天内`);
     expect(memHelp.stdout).toContain("1 文件 1 条目");
     expect(memHelp.stdout).toContain("仅在<具体场景>时读 <文件>（<日常场景>不读）");
+    expect(memHelp.stdout).toContain("与角色共用的参考文件放 shared/，角色里用 shared:<文件> 引用");
     expect(memHelp.stdout).not.toContain("\u2014");
     expect(memHelp.stdout).toContain("分步缩减");
     expect(memHelp.stdout).toContain("常驻记忆 6 KB");
@@ -175,6 +176,8 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(roleHelp.code).toBe(HUB_EXIT.ok);
     expect(roleHelp.stdout).toContain("何时选用");
     expect(roleHelp.stdout).toContain("不含括号");
+    expect(roleHelp.stdout).toContain("可用 shared:<文件> 引用项目经理 shared/ 下的只读参考文件");
+    expect(roleHelp.stdout).not.toContain("\u2014");
     expect(roleHelp.stdout).toContain("活跃角色 12 个");
     expect(roleHelp.stdout).not.toContain("32 KB");
 

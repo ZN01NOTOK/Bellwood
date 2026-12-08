@@ -323,9 +323,19 @@ export interface EditPersonaResponse {
   persona: PersonaView;
 }
 
+export interface MemorySharedFileInfo {
+  /** Relative path inside PM's shared/ directory (without leading shared/). */
+  readonly path: string;
+  readonly bytes: number;
+}
+
 export interface MemoryTreeResponse {
   items: MemoryTreeItem[];
   totalBytes: number;
+  /** PM owner only: map from PM tree path (shared/<relPath>) to active role reference count (> 0). */
+  sharedRoleRefCounts?: Readonly<Record<string, number>>;
+  /** Role owner only: available files in the owning PM's shared/ directory (relPath without leading shared/). */
+  sharedFiles?: readonly MemorySharedFileInfo[];
 }
 
 export type MemoryFileResponse = MemoryFileDetail;

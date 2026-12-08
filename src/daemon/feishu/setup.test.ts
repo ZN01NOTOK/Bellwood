@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FEISHU_BIND_CODE_TTL_MS } from "../../shared/limits.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
-import type { Db } from "../store/index.ts";
+import type { Db, SqlValue } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { FEISHU_GROUP_MSG_SCOPE, FEISHU_REQUIRED_SCOPES } from "./scopes.ts";
 import type { FeishuRegistrationResult, registerFeishuApp } from "./sdk.ts";
@@ -293,19 +293,18 @@ function createTrackedDb(target: Db): { db: Db; startTracking(): void; accessesA
     if (tracking) count++;
   };
   const wrapped: Db = {
-    get raw() {
-      countAccess();
-      return target.raw;
+    get inTransaction() {
+      return target.inTransaction;
     },
-    get<T = Record<string, unknown>>(sql: string, ...params: unknown[]) {
+    get<T = Record<string, unknown>>(sql: string, ...params: SqlValue[]) {
       countAccess();
       return target.get<T>(sql, ...params);
     },
-    all<T = Record<string, unknown>>(sql: string, ...params: unknown[]) {
+    all<T = Record<string, unknown>>(sql: string, ...params: SqlValue[]) {
       countAccess();
       return target.all<T>(sql, ...params);
     },
-    run(sql: string, ...params: unknown[]) {
+    run(sql: string, ...params: SqlValue[]) {
       countAccess();
       return target.run(sql, ...params);
     },

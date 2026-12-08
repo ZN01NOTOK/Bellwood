@@ -89,7 +89,7 @@ export function DialogContent({
               ? "shell-group fixed top-[var(--topbar-height)] bottom-[var(--frame-inset)] left-18 z-50 flex w-[min(20rem,calc(100%-4.5rem-var(--frame-inset)))] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
               : workspace === "page"
                 ? "wood shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
-                : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-48px)] w-[calc(100%-48px)] max-w-130 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-sm border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
+                : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
           className,
         )}
         {...props}
@@ -102,7 +102,7 @@ export function DialogContent({
         ) : fullScreen ? (
           <>
             {fullScreenHeader ? <><DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>{fullScreenHeader}</> : <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
-              <DialogPrimitive.Title className={cn("min-w-0 truncate text-title font-semibold", titleClassName)}>{title}</DialogPrimitive.Title>
+              <DialogPrimitive.Title className={cn("min-w-0 truncate type-page-title", titleClassName)}>{title}</DialogPrimitive.Title>
               <DialogPrimitive.Close asChild>
                 <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label="Close">
                   <X aria-hidden="true" />
@@ -113,13 +113,18 @@ export function DialogContent({
           </>
         ) : (
           <>
-            <DialogPrimitive.Title className={cn("shrink-0 pr-8 text-title leading-7 font-semibold", titleClassName)}>{title}</DialogPrimitive.Title>
+            <DialogPrimitive.Title className={cn("shrink-0 pr-8 type-page-title", titleClassName)}>{title}</DialogPrimitive.Title>
             {children}
-            <DialogPrimitive.Close
-              aria-label="Close"
-              className="touch-target absolute top-5 right-4 flex size-7 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px]"
-            >
-              <X className="size-4" aria-hidden="true" />
+            <DialogPrimitive.Close asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close"
+                className="absolute top-4 right-3 text-muted-foreground focus-visible:outline-offset-[-2px]"
+              >
+                <X aria-hidden="true" />
+              </Button>
             </DialogPrimitive.Close>
           </>
         )}

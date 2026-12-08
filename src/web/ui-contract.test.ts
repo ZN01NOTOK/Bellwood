@@ -3,20 +3,29 @@ import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import {
+  ALLOWED_LINE_HEIGHTS,
   ALLOWED_TAILWIND_RADII,
+  AVATAR_SIZE_REM,
+  CONCENTRIC_RADIUS_TOLERANCE_PX,
   CONTRAST_PAIRS,
+  CONTROL_HEIGHT_REM,
   DEFAULT_UI_SCALE,
   FONT_STACKS,
   FONT_WEIGHTS,
   FORBIDDEN_SCARLET_HEXES,
   GRAPH_EDGE_COLORS,
+  ICON_SIZE_REM,
   MOTION_EASING,
   MOTION_MS,
   OPTICAL_ALPHA_ALLOWLIST,
+  PHYSICAL_PX_ALLOWLIST,
   RADII_PX,
+  SEMANTIC_SPACING_REM,
   SHELL_GEOMETRY_PX,
   SOLID_COLOR_TOKENS,
+  SPACE_REM,
   STROKE_PX,
+  TYPE_ROLES,
   TYPE_SCALE_REM,
   UI_SCALE_LABELS,
   UI_SCALE_ROOT_PX,
@@ -24,7 +33,10 @@ import {
   WORK_STATUS_ICON_COLORS,
   type ContrastPair,
   type OpticalAlphaEntry,
+  type SemanticSpacingToken,
   type SolidColorToken,
+  type SpaceToken,
+  type TypeRole,
   type TypeTier,
 } from "../shared/ui-tokens.ts";
 import {
@@ -52,6 +64,13 @@ import {
   stripCssComments,
   type CssBlockSegment,
 } from "../../test/css-guard.ts";
+import {
+  TRANSITIONAL_CSS_BASELINE,
+  evaluateTightBaseline,
+  findCssMotionViolations,
+  findCssNoTextBodyHijack,
+  findCssPhysicalPxViolations,
+} from "../../test/ui-hig-guard.ts";
 import { contrastRatio } from "./lib/palette.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
@@ -124,6 +143,7 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
 
   const rootDecls = new Map<string, string>();
   const themeDecls = new Map<string, string>();
+  const typeUtilityDecls = new Map<string, Map<string, string>>();
   const scalePercents = new Map<string, number>();
   let hasDefaultScaleSelector = false;
 
@@ -134,6 +154,12 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
     }
     if (ancestors.length === 0 && header === "@theme") {
       for (const decl of block.declarations) themeDecls.set(decl.prop, decl.value);
+    }
+    const utilMatch = /^@utility\s+(type-[a-z0-9-]+)$/.exec(header);
+    if (ancestors.length === 0 && utilMatch !== null) {
+      const map = new Map<string, string>();
+      for (const decl of block.declarations) map.set(decl.prop, decl.value);
+      typeUtilityDecls.set(utilMatch[1]!, map);
     }
     const defaultMatch = new RegExp(`^html\\s*,\\s*html\\[data-ui-scale="${DEFAULT_UI_SCALE}"\\]$`).test(header);
     if (defaultMatch) hasDefaultScaleSelector = true;
@@ -184,14 +210,58 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
     }
   }
 
-  // 4. Type scale in @theme (xs is Tailwind's built-in 0.75rem)
+  // 4. Bidirectional type scale in @theme (xs is Tailwind's built-in 0.75rem)
   const themeTiers: readonly TypeTier[] = ["minor", "body", "title"];
+  const allowedThemeTextProps = new Set(themeTiers.map((tier) => `--text-${tier}`));
   for (const tier of themeTiers) {
     const prop = `--text-${tier}`;
     const expected = `${TYPE_SCALE_REM[tier]}rem`;
     const actual = themeDecls.get(prop);
     if (actual !== expected) {
       errors.push(`styles.css @theme ${prop} is "${actual ?? "<missing>"}", expected "${expected}"`);
+    }
+  }
+  for (const [prop, value] of themeDecls) {
+    if (prop.startsWith("--text-") && !allowedThemeTextProps.has(prop)) {
+      errors.push(`styles.css @theme declares extra ${prop}: ${value} outside TYPE_SCALE_REM`);
+    }
+  }
+
+  // 4b. Bidirectional SEMANTIC_SPACING_REM and --card-inner-radius sync against :root
+  for (const [token, rem] of Object.entries(SEMANTIC_SPACING_REM) as [SemanticSpacingToken, number][]) {
+    const expected = `${rem}rem`;
+    const actual = rootDecls.get(token);
+    if (actual !== expected) {
+      errors.push(`styles.css :root ${token} is "${actual ?? "<missing>"}", expected "${expected}"`);
+    }
+  }
+  if (rootDecls.get("--card-inner-radius") !== "calc(var(--radius-panel) - 1px)") {
+    errors.push(`styles.css :root --card-inner-radius is "${rootDecls.get("--card-inner-radius") ?? "<missing>"}", expected "calc(var(--radius-panel) - 1px)"`);
+  }
+
+  // 4c. Bidirectional @utility type-* sync against TYPE_ROLES
+  const expectedTypeUtilities = new Set<string>();
+  for (const spec of Object.values(TYPE_ROLES)) {
+    expectedTypeUtilities.add(spec.utility);
+    const decls = typeUtilityDecls.get(spec.utility);
+    if (decls === undefined) {
+      errors.push(`styles.css is missing @utility ${spec.utility} declared in TYPE_ROLES`);
+      continue;
+    }
+    const expectedFont = `var(--text-${spec.tier})`;
+    if (decls.get("font-size") !== expectedFont) {
+      errors.push(`styles.css @utility ${spec.utility} font-size is "${decls.get("font-size") ?? "<missing>"}", expected "${expectedFont}"`);
+    }
+    if (decls.get("font-weight") !== String(spec.weight)) {
+      errors.push(`styles.css @utility ${spec.utility} font-weight is "${decls.get("font-weight") ?? "<missing>"}", expected "${spec.weight}"`);
+    }
+    if (decls.get("line-height") !== String(spec.lineHeight)) {
+      errors.push(`styles.css @utility ${spec.utility} line-height is "${decls.get("line-height") ?? "<missing>"}", expected "${spec.lineHeight}"`);
+    }
+  }
+  for (const utility of typeUtilityDecls.keys()) {
+    if (!expectedTypeUtilities.has(utility)) {
+      errors.push(`styles.css declares @utility ${utility} missing from TYPE_ROLES`);
     }
   }
 
@@ -344,7 +414,7 @@ function splitCssRadiusTokens(value: string): string[] {
 }
 
 const ALLOWED_RADIUS_TOKEN_RE =
-  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|tile|panel)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|tile|panel)\)[^)]*\))$/i;
+  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|panel)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|panel)\)[^)]*\))$/i;
 
 function findCssOffScaleRadius(file: string, rawCss: string): ContractHit[] {
   const css = stripCssComments(rawCss);
@@ -990,7 +1060,20 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(Object.keys(UI_SCALE_LABELS)).toEqual([...UI_SCALES]);
     expect(FONT_WEIGHTS).toEqual([400, 500, 600]);
     expect(STROKE_PX.hairline).toBe(1);
-    expect(ALLOWED_TAILWIND_RADII.length).toBeGreaterThanOrEqual(6);
+    expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12 });
+    expect(CONCENTRIC_RADIUS_TOLERANCE_PX).toBe(2);
+    expect(ALLOWED_TAILWIND_RADII.length).toBeGreaterThanOrEqual(8);
+    expect(ALLOWED_TAILWIND_RADII).not.toContain("rounded-tile");
+    const spaceKeys = Object.keys(SPACE_REM) as SpaceToken[];
+    const typeRoleKeys = Object.keys(TYPE_ROLES) as TypeRole[];
+    expect(spaceKeys.length).toBe(9);
+    expect(Object.keys(SEMANTIC_SPACING_REM).length).toBe(12);
+    expect(PHYSICAL_PX_ALLOWLIST.length).toBe(6);
+    expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(5);
+    expect(typeRoleKeys.length).toBe(11);
+    expect(CONTROL_HEIGHT_REM.header).toBe(2.75);
+    expect(ICON_SIZE_REM).toEqual({ micro: 0.75, standard: 1, rail: 1.25, hero: 2 });
+    expect(AVATAR_SIZE_REM).toEqual({ xs: 1, sm: 1.5, md: 2, lg: 2.75 });
 
     const scarletSet = new Set(FORBIDDEN_SCARLET_HEXES.map((h) => h.toLowerCase()));
     const assertValidNonScarletHex = (label: string, hex: string): void => {
@@ -1024,7 +1107,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       ]),
     );
 
-    expect(UI_RULES.length).toBeGreaterThanOrEqual(13);
+    expect(UI_RULES.length).toBeGreaterThanOrEqual(19);
     expect(UI_RULE_ID_SET.size).toBe(UI_RULE_IDS.length);
     for (const rule of UI_RULES as readonly UiRule[]) {
       expect(rule.id).toMatch(/^ui:[a-z][a-z0-9-]*$/);
@@ -1066,12 +1149,22 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(evaluateZeroTolerance(hits)).toEqual([]);
   });
 
+  it("HIG CSS guards: bans new --text-body hijacks and locks physical px and raw motion durations to zero-slack monotonic baselines", () => {
+    expect(findCssNoTextBodyHijack("src/web/styles.css", stylesCss)).toEqual([]);
+    const baselineHits = [
+      ...findCssPhysicalPxViolations("src/web/styles.css", stylesCss),
+      ...findCssMotionViolations("src/web/styles.css", stylesCss),
+    ];
+    expect(evaluateTightBaseline(baselineHits, TRANSITIONAL_CSS_BASELINE)).toEqual([]);
+  });
+
   describe("isolated negative controls", () => {
     it("Check 1 negative control: catches drifted :root hex, extra undocumented :root hex, wrong @theme radius/font, wrong motion, wrong scale %, and Swift/limits mismatch", () => {
       const mutatedCss = stylesCss
         .replace("--danger: #9c3b2e;", "--danger: #9c3b2f;\n  --undocumented-hex: #112233;")
+        .replace("--panel-pad-x: 1.25rem;", "--panel-pad-x: 1rem;")
         .replace("--radius-sm: 8px;", "--radius-sm: 6px;")
-        .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;")
+        .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;\n  --text-display: 1.375rem;")
         .replace("--motion-press: 120ms;", "--motion-press: 140ms;")
         .replace("--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);", "--ease-standard: cubic-bezier(0.5, 0, 0.5, 1);\n  --ease-extra: cubic-bezier(0.1, 0.2, 0.3, 1);")
         .replace("font-size: 128.125%;", "font-size: 130%;");
@@ -1083,8 +1176,10 @@ describe("UI TypeScript contract and enforcement guards", () => {
         expect.arrayContaining([
           expect.stringContaining("--danger"),
           expect.stringContaining("--undocumented-hex"),
+          expect.stringContaining("--panel-pad-x"),
           expect.stringContaining("--radius-sm"),
           expect.stringContaining("--text-body"),
+          expect.stringContaining("--text-display"),
           expect.stringContaining("--motion-press"),
           expect.stringContaining("--ease-standard"),
           expect.stringContaining("--ease-extra"),
@@ -1344,6 +1439,44 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(evaluateZeroTolerance([])).toEqual([]);
       expect(evaluateZeroTolerance(hits)).toEqual([
         "src/web/a.tsx#tsx-bare-hex: found 2 (zero tolerance) [L10:#111, L12:#222]",
+      ]);
+    });
+
+    it("HIG CSS guards negative controls: catches --text-body hijack, layout physical px, raw motion durations, and loose/exceeded baselines", () => {
+      const okCss = `
+        :root { --topbar-height: 40px; --motion-press: 120ms; }
+        .topbar-router { height: calc(var(--topbar-height) - 12px); }
+        .pane-handle { width: 6px; margin-inline: -3px; }
+        .panel { padding: var(--panel-pad-top) var(--panel-pad-x); transition: color var(--motion-press) ease-out; }
+        @media (pointer: coarse) { .touch-target::after { min-width: 44px; min-height: 44px; } }
+        [data-shell="desktop"] .chat-text { --text-body: var(--text-minor); }
+      `;
+      expect(findCssNoTextBodyHijack("ok.css", okCss)).toEqual([]);
+      expect(findCssPhysicalPxViolations("ok.css", okCss)).toEqual([]);
+      expect(findCssMotionViolations("ok.css", okCss)).toEqual([]);
+
+      const badCss = `
+        .settings-sheet { --text-body: var(--text-minor); }
+        .settings-sheet { [data-router-quick] { --text-body: var(--text-minor); } }
+        .panel-box { padding: 12px 20px; width: 28px; }
+        .topbar-router-popover { padding: 12px; }
+        .shell-topbar-custom { height: 48px; }
+        .pane-handle-custom { width: 12px; }
+        .topbar-router .popover-card { padding: 12px; }
+        .turn-progress-item-custom { width: 1.35px; }
+        .fade { transition: opacity 150ms ease; animation: pop 240ms linear; }
+      `;
+      expect(findCssNoTextBodyHijack("bad.css", badCss)).toHaveLength(2);
+      expect(findCssPhysicalPxViolations("bad.css", badCss)).toHaveLength(7);
+      expect(findCssMotionViolations("bad.css", badCss)).toHaveLength(2);
+
+      const sampleHits = findCssPhysicalPxViolations("bad.css", badCss);
+      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 7 })).toEqual([]);
+      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 6 })).toEqual([
+        expect.stringContaining("found 7 > baseline 6"),
+      ]);
+      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 8 })).toEqual([
+        expect.stringContaining("found 7 < baseline 8"),
       ]);
     });
   });

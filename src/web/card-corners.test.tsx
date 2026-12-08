@@ -164,7 +164,8 @@ afterEach(() => {
 describe("concentric inner corners acceptance suite (new and changed behavior)", () => {
   it("defines --card-inner-radius and .card-reply-row focus, invalid, and reduced-motion recipes in styles.css", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/--card-inner-radius:\s*calc\(var\(--radius-sm\)\s*-\s*1px\);/);
+    expect(css).toMatch(/--card-inner-radius:\s*calc\(var\(--radius-panel\)\s*-\s*1px\);/);
+    expect(css).toMatch(/\.rounded-sm\s+\.card-reply-row\s*\{\s*--card-inner-radius:\s*calc\(var\(--radius-sm\)\s*-\s*1px\);/);
     expect(css).toMatch(/\.card-reply-row\s*\{[^}]*border-end-start-radius:\s*var\(--card-inner-radius\);[^}]*border-end-end-radius:\s*var\(--card-inner-radius\);/s);
     expect(css).toMatch(/\.card-reply-row:focus-within\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--border-focus\);/s);
     expect(css).toMatch(/\.card-reply-row\[data-invalid="true"\][^{]*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--danger\);/s);

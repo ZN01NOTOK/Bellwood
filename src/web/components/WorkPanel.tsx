@@ -44,7 +44,7 @@ export function WorkPanelHeader({
     >
       <div className="flex h-full min-w-0 items-center gap-2">
         {onBack !== undefined && (
-          <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+          <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
             <ArrowLeft {...HEADER_ICON} aria-hidden="true" />
           </Button>
         )}
@@ -65,7 +65,7 @@ export function WorkPanelHeader({
       {onBack === undefined && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="work-panel-close shrink-0"
           aria-label="Close work panel"
           title="Close work panel"
@@ -99,7 +99,7 @@ export function WorkPanelDetailHeader({
 }: WorkPanelDetailHeaderProps): React.ReactElement {
   return (
     <header data-window-drag className="work-panel-header flex h-11 shrink-0 items-center gap-2 px-3">
-      {onBack && <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+      {onBack && <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
         <ArrowLeft {...HEADER_ICON} aria-hidden="true" />
       </Button>}
       <div className="min-w-0 flex-1">{title}</div>
@@ -107,7 +107,7 @@ export function WorkPanelDetailHeader({
       {onClose !== undefined && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="work-panel-close shrink-0"
           aria-label={closeLabel}
           title={closeLabel}
@@ -163,7 +163,7 @@ export function WorkPanelToggle({
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="icon"
       aria-label={label}
       aria-expanded={open}
       title={label}

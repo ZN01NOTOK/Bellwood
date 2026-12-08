@@ -37,7 +37,7 @@ export interface ProjectTerminalPaneProps {
 
 export function ProjectTerminalTrigger({ state, onToggle }: ProjectTerminalTriggerProps): ReactElement | null {
   if (!state.visible) return null;
-  return <Button variant="ghost" size="icon-sm" data-terminal-trigger aria-label={state.label} title={state.label}
+  return <Button variant="ghost" size="icon" data-terminal-trigger aria-label={state.label} title={state.label}
     aria-expanded={state.expanded} disabled={state.disabled} onClick={onToggle}
     className={cn(HEADER_TOOL_CLASS, "relative w-7 pointer-coarse:w-8", state.expanded && "bg-hover text-foreground")}>
     <Terminal {...HEADER_ICON} />
@@ -86,7 +86,7 @@ function TerminalHeader(p: ProjectTerminalPaneProps) {
     <div className="ml-auto flex shrink-0 items-center gap-2">
       {!p.mobile && <button className="info-action" onClick={p.onClear}>Clear</button>}
       {p.state.phase === "running" && <button className={cn("info-action info-action-danger", p.mobile && "min-h-11 min-w-11")} onClick={p.onEnd}>End</button>}
-      <Button variant="ghost" size="icon-sm" aria-label="Hide terminal" title="Hide terminal" className={p.mobile ? "size-11" : "size-7"} onClick={p.onHide}><X {...HEADER_ICON} /></Button>
+      <Button variant="ghost" size="icon" aria-label="Hide terminal" title="Hide terminal" className={p.mobile ? "size-11" : "size-7"} onClick={p.onHide}><X {...HEADER_ICON} /></Button>
     </div>
   </div>;
 }

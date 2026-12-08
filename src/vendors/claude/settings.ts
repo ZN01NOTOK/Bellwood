@@ -37,12 +37,14 @@ export interface SessionSettingsInput {
   // Native Windows claude has no built-in sandbox.
   platform?: string;
   capabilities?: SessionCapabilities;
+  autoCompactWindow?: number;
 }
 
 export interface SessionSettings extends ClaudeCapabilitySettings {
   permissions: { defaultMode: PermissionMode; allow: string[]; deny?: string[] };
   sandbox: PlainSandbox | ClaudeReadonlySandbox;
   autoMemoryEnabled?: false;
+  env?: Record<string, string>;
 }
 
 interface PlainSandbox {
@@ -78,6 +80,11 @@ export function buildSessionSettings(input: SessionSettingsInput): SessionSettin
     network: { allowUnixSockets: platform === "win32" || input.hubSock === undefined ? [] : [input.hubSock] },
   };
   const settings: SessionSettings = { permissions: { defaultMode: DEFAULT_PERMISSION_MODE, allow: hubAllow }, sandbox };
+  if (input.role === "pm" && typeof input.autoCompactWindow === "number" && Number.isFinite(input.autoCompactWindow)) {
+    const windowTokens = Math.trunc(input.autoCompactWindow);
+    // Settings env outranks user settings.json env, keeps key-level merge, and is inherited by buildForkSettings.
+    if (windowTokens > 0) settings.env = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(windowTokens) };
+  }
   if (input.role === "worker") {
     settings.permissions.deny = [...(settings.permissions.deny ?? []), stateDirDenyRule(input.stateDir)];
     settings.autoMemoryEnabled = false;

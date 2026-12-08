@@ -233,7 +233,7 @@ function EarlierWorkersPopover({
             const labelParts = [`Open Worker #${wid}`, showTitle ? title : statusText].filter(Boolean);
             const content = (
               <>
-                {status !== null && <WorkStatusIcon status={status} />}
+                {status !== null && <WorkStatusIcon status={status} workerId={wid} statusSource="popover" />}
                 <span className="shrink-0 font-medium text-foreground tabular-nums">#{wid}</span>
                 {showTitle ? (
                   <span className="min-w-0 flex-1 truncate text-muted-foreground" title={title}>
@@ -308,6 +308,8 @@ function LiveStepCard({
 }): React.ReactElement {
   const pill = WORK_STATUS_META[step.status].pillLabel;
   const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
+  const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
+  const statusSource = wide ? "expanded-card" : "card";
   const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
   const canSkip = node !== null && onSkipStep !== undefined && isStepSkippable(node, graphStatus);
   const hasActions = earlierWorkerIds.length > 0 || pill !== null || canSkip;
@@ -346,6 +348,8 @@ function LiveStepCard({
     <div
       data-live-step={step.key}
       data-status={step.status}
+      data-worker-id={currentWorkerId != null ? String(currentWorkerId) : undefined}
+      data-worker-status-source={currentWorkerId != null ? statusSource : undefined}
       data-selected={selected ? "true" : undefined}
       data-hovered={hovered ? "true" : undefined}
       data-causal={causalRole}
@@ -370,7 +374,7 @@ function LiveStepCard({
           onActivateStep(step.key);
         }}
       >
-        <WorkStatusIcon status={step.status} />
+        <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource={statusSource} />
         <span className="work-live-card-body" data-wide={wide ? "true" : undefined}>
           <span className="work-live-card-title" title={step.title}>
             {step.title}

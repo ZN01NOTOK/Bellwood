@@ -209,6 +209,7 @@ interface VendorLaunchInput {
   platform?: NodeJS.Platform;
   readonly?: { policy: ReadonlyPolicy; denyWrite: string[] };
   capabilities?: SessionCapabilities;
+  autoCompactWindow?: number;
 }
 
 interface VendorLaunchFiles {

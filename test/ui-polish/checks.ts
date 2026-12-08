@@ -6,7 +6,17 @@ import { TYPE_SCALE_REM } from "../../src/shared/ui-tokens.ts";
 import { inPage } from "./in-page-api.ts";
 import { CONTRAST_SEVERITY_LINES, FINDING_TEXT_MAX_CHARS } from "./limits.ts";
 import type { Finding, Severity } from "./rubric.ts";
-import { composerRowHits, nestedFrameHits, raggedEdgeHits, thickLineHits } from "./structure-checks.ts";
+import {
+  composerRowHits,
+  concentricRadiusHits,
+  headerButtonUniformityHits,
+  headerKeylineSyncHits,
+  nestedFrameHits,
+  raggedEdgeHits,
+  statusIconSyncHits,
+  thickLineHits,
+  typeRoleComboHits,
+} from "./structure-checks.ts";
 
 export const MACHINE_CHECKS = [
   { id: "clipped", severity: "P0", what: "元素的内容超出了会裁切它的祖先，露不全（没有截断样式的）", fix: "让装它的容器在这个方向上放得下（grid-cols-1、min-w-0、换行），或者给它截断样式和 title" },
@@ -19,8 +29,13 @@ export const MACHINE_CHECKS = [
   { id: "dot-joined", severity: "P2", what: "界面外壳的字里用“·”“|”拼接", fix: "拆成两个元素，用间距或换行分开，不用符号拼接" },
   { id: "thick-line", severity: "P1", what: "线比 1px 粗（实线边框或内描边超过 1.5px；虚线拖放框、Markdown 引用竖条和圆点的隔离圈除外）", fix: "改成 1px：结构线用 --border，控件描边用 --border-strong，选中用 1px --select-line 内描边" },
   { id: "box-in-box", severity: "P1", what: "带框的盒子套在另一个带框的盒子里（框套框；弹窗、浮层、工作区纸面不算外框，按钮和输入框不算盒子）", fix: "去掉里面那层框，用间距或一条细分隔线分开；里面是标签就改成平的色块" },
-  { id: "ragged-edge", severity: "P2", what: "同一栏里几行的起点只差一两个像素（差 1.5 到 8px，不像缩进，像没对齐）", fix: "让标题、图标、头像和行文字落在同一条左边缘上，或者明确缩进一档（12px 以上）" },
+  { id: "ragged-edge", severity: "P2", what: "同一栏里几行的起点只差几个像素（差 1.5 到 12px，不像缩进，像没对齐）", fix: "让标题、图标、头像和行文字落在同一条左边缘上，或者明确缩进一档（1rem / 16px 以上）" },
   { id: "composer-row", severity: "P1", what: "并排的两个输入框（对话和右栏 Worker）顶边或底边没对齐（差 0.5px 以上）", fix: "两边都用同一个 composer-dock 底座，让两块面板的底边落在同一条线上" },
+  { id: "concentric-radius", severity: "P1", what: "嵌套圆角违背同心几何公式 R_in = max(4px, R_out - inset)（或贴边全出血未取 R_out - inset）", fix: "按 4/8/12px 谐波圆角调整内件圆角（12px 外 + 8px 内距配 4px 内，8px 外 + 4px 内距配 4px 内，贴边全出血用 --card-inner-radius）" },
+  { id: "header-keyline-sync", severity: "P1", what: "面板顶栏首内容与下方正文首内容左缘错位超过 1.5px", fix: "顶栏与正文共享 --panel-pad-x 与 --header-pad-start/--header-pad-icon-edge，不在容器查询里单改某一边内边距" },
+  { id: "header-button-uniformity", severity: "P1", what: "同一顶栏内的图标按钮外框尺寸或内图标 SVG 尺寸不一致（极差超 0.5px）", fix: "同一顶栏所有图标按钮统一使用 Button size=\"icon\"（size-8）配 size-4 图标" },
+  { id: "type-role-combo", severity: "P2", what: "外壳文本的 (字号, 字重, 行高) 组合不在 TYPE_ROLES 语义角色表内", fix: "改用 styles.css 定义的 @utility type-* 语义排版类，不手工拼零散字号和行高" },
+  { id: "status-icon-sync", severity: "P1", what: "同一 Worker 在任务图卡片与详情头等跨视图中呈现了互相矛盾的状态图标", fix: "统一通过 resolveWorkerHeaderStatus() 委托 nodeWorkStatusOf() 作为唯一状态真源" },
 ] as const;
 export type MachineCheckId = (typeof MACHINE_CHECKS)[number]["id"];
 
@@ -53,6 +68,14 @@ export async function runMachineChecks(page: Page, options: { touch: boolean }):
   });
   const structure = await page.evaluate(inPage.collectStructureInPage);
   hits.push(...thickLineHits(structure.frames), ...nestedFrameHits(structure.frames), ...raggedEdgeHits(structure.edges), ...composerRowHits(structure.composers));
+  const hig = await page.evaluate(inPage.collectHigGeometryInPage);
+  hits.push(
+    ...concentricRadiusHits(hig.radiiPairs),
+    ...headerKeylineSyncHits(hig.headerKeylines),
+    ...headerButtonUniformityHits(hig.headerGroups),
+    ...typeRoleComboHits(hig.typeSamples, hig.rootPx),
+    ...statusIconSyncHits(hig.statusSamples),
+  );
   hits.push(...(await contrastHits(page)));
   const seen = new Set<string>();
   const findings: MachineFinding[] = [];

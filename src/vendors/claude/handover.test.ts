@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { LaunchFiles } from "../../shared/driver.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN } from "../../shared/hub.ts";
-import { buildForkSettings } from "./settings.ts";
+import { PM_AUTO_COMPACT_WINDOW } from "../../shared/limits.ts";
+import { buildForkSettings, buildSessionSettings } from "./settings.ts";
 import { createClaudeForker, claudeProjectDirName, CLAUDE_FORKERS } from "./handover.ts";
 import { ForkUnsupportedError, type ForkSource } from "../../daemon/handover/forker.ts";
 import { FORKERS } from "../../daemon/handover/forkers.ts";
@@ -160,6 +161,30 @@ describe("write：claude -p --resume 原编号 --fork-session --no-session-persi
     expect(argv.filter((a) => a === "--settings")).toHaveLength(1);
     expect(JSON.parse(valueOf(argv, "--settings")!)).toEqual(buildForkSettings(PM_SETTINGS));
     expect(argv).not.toContain("--permission-mode");
+  });
+
+  it("PM settings 携带 autoCompactWindow 时 fork --settings 原样继承 env.CLAUDE_CODE_AUTO_COMPACT_WINDOW，且子进程剥离宿主同名变量", async () => {
+    const pmSettings = buildSessionSettings({
+      role: "pm",
+      hubSock: "/s.sock",
+      stateDir: join(dir, "state"),
+      osSandboxed: false,
+      platform: "darwin",
+      autoCompactWindow: PM_AUTO_COMPACT_WINDOW,
+    });
+    const src = source();
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(pmSettings));
+    process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "200000";
+    try {
+      const f = createClaudeForker();
+      await f.write(src, await f.fork(src, never), "p", never);
+    } finally {
+      delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    }
+    const { argv, env } = call();
+    const forkSettings = JSON.parse(valueOf(argv, "--settings")!) as { env?: Record<string, string> };
+    expect(forkSettings.env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
+    expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
   });
 
   it("项目经理没有设置文件：照样带上禁写三层", async () => {

@@ -248,7 +248,7 @@ function RecentWorkersSection({
             const openId = worker.conversationId ?? null;
             const content = (
               <>
-                <WorkStatusIcon status={view.iconStatus} className="size-3.5 shrink-0" />
+                <WorkStatusIcon status={view.iconStatus} workerId={worker.workerId} statusSource="role-row" className="size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-minor text-foreground" title={worker.title}>
                   {worker.title}
                 </span>
@@ -268,7 +268,7 @@ function RecentWorkersSection({
               </>
             );
             return (
-              <li key={worker.workerId}>
+              <li key={worker.workerId} data-worker-id={String(worker.workerId)} data-worker-status-source="role-row">
                 {openId !== null && onOpenWorker !== undefined ? (
                   <button
                     type="button"

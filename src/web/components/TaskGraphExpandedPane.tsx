@@ -74,14 +74,17 @@ function StepUserActionCard({
 }): React.ReactElement {
   const client = useClient();
   const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
+  const boundWorkerId = node.activeWorkerId ?? node.workerIds.at(-1) ?? null;
   return (
     <div
       data-decision-key={node.key}
+      data-worker-id={boundWorkerId != null ? String(boundWorkerId) : undefined}
+      data-worker-status-source={boundWorkerId != null ? "user-action" : undefined}
       tabIndex={-1}
       className="grid scroll-mt-2 grid-cols-1 gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-border-focus"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <WorkStatusIcon status="waiting" />
+        <WorkStatusIcon status="waiting" workerId={boundWorkerId} statusSource="user-action" />
         <span className="min-w-0 truncate text-minor font-medium text-foreground">{node.title}</span>
         <span className="work-status-pill" data-status="waiting">
           Waiting on you
@@ -365,7 +368,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
         !mobile ? (
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="work-panel-close shrink-0"
             aria-label="Return to side panel"
             title="Return to side panel"

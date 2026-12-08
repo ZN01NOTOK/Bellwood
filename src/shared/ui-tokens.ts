@@ -25,7 +25,176 @@ export const TYPE_SCALE_REM = {
 } as const;
 export type TypeTier = keyof typeof TYPE_SCALE_REM;
 
+export const SPACE_REM = {
+  0: 0,
+  px2: 0.125,
+  1: 0.25,
+  2: 0.5,
+  3: 0.75,
+  4: 1,
+  5: 1.25,
+  6: 1.5,
+  8: 2,
+} as const;
+export type SpaceToken = keyof typeof SPACE_REM;
+
+export const SEMANTIC_SPACING_REM = {
+  "--panel-pad-x": 1.25,
+  "--panel-pad-top": 1,
+  "--panel-pad-bottom": 1.5,
+  "--header-height": 2.75,
+  "--popover-header-height": 2.5,
+  "--header-pad-start": 1.25,
+  "--header-pad-icon-edge": 0.75,
+  "--row-bleed-x": 0.5,
+  "--section-pad-y": 0.75,
+  "--section-pad-y-lg": 1,
+  "--card-pad": 1,
+  "--card-pad-compact": 0.75,
+} as const;
+export type SemanticSpacingToken = keyof typeof SEMANTIC_SPACING_REM;
+
+export interface PhysicalPxAllowlistEntry {
+  readonly id:
+    | "strokes-and-indicators"
+    | "native-topbar-hardware-lock"
+    | "shell-wood-frame-inset"
+    | "pane-resize-handle"
+    | "viewport-and-coarse-floor"
+    | "radii-shadows-and-masks";
+  readonly description: string;
+  readonly examples: readonly string[];
+}
+
+export const PHYSICAL_PX_ALLOWLIST: readonly PhysicalPxAllowlistEntry[] = [
+  {
+    id: "strokes-and-indicators",
+    description: "1px hairlines, 2px focus/dashed/halo/tab-indicator strokes, 3px blockquote bar, and 1.35px checklist rail.",
+    examples: ["1px", "2px", "3px", "1.35px"],
+  },
+  {
+    id: "native-topbar-hardware-lock",
+    description: "40px native top bar matching macOS traffic lights (webTopBarHeight = 40), its 28px Router field, and 22px nested send cap.",
+    examples: ["--topbar-height: 40px", ".topbar-router", ".topbar-router [data-topbar-send]"],
+  },
+  {
+    id: "shell-wood-frame-inset",
+    description: "Optical wood frame inset (6px) and column seam gap (4px).",
+    examples: ["--frame-inset: 6px", "--shell-gap: 4px"],
+  },
+  {
+    id: "pane-resize-handle",
+    description: "Zero-width optical drag handle hitbox, bar, and grip dots between shell columns.",
+    examples: ['.pane-handle[data-seam="joint"]', "6px", "-3px", "11px", "32px"],
+  },
+  {
+    id: "viewport-and-coarse-floor",
+    description: "Desktop minimum window bounds (960x560), 719px/720px media breakpoints, and coarse-pointer 44px touch target / 16px input floor.",
+    examples: ["719px", "720px", "44px", "max(16px, var(--text-body))"],
+  },
+  {
+    id: "radii-shadows-and-masks",
+    description: "Harmonic border radii (4/8/12px), elevation shadows, scroll fade masks, and -2px inset focus outline offsets.",
+    examples: ["4px", "8px", "12px", "9999px", "outline-offset: -2px"],
+  },
+];
+
 export const FONT_WEIGHTS = [400, 500, 600] as const;
+
+export const ALLOWED_LINE_HEIGHTS = {
+  tight: "1rem",
+  single: "1.25rem",
+  pageTitle: "1.5rem",
+  prose: 1.625,
+  code: 1.5,
+} as const;
+export type AllowedLineHeightKey = keyof typeof ALLOWED_LINE_HEIGHTS;
+
+export interface TypeRoleSpec {
+  readonly utility: `type-${string}`;
+  readonly tier: TypeTier;
+  readonly weight: (typeof FONT_WEIGHTS)[number];
+  readonly lineHeight: (typeof ALLOWED_LINE_HEIGHTS)[AllowedLineHeightKey];
+  readonly letterSpacing?: string;
+  readonly tabularNums?: boolean;
+  readonly fontFamily?: "ui" | "code";
+}
+
+export const TYPE_ROLES = {
+  pageTitle: {
+    utility: "type-page-title",
+    tier: "title",
+    weight: 600,
+    lineHeight: ALLOWED_LINE_HEIGHTS.pageTitle,
+    letterSpacing: "-0.01em",
+  },
+  panelTitle: {
+    utility: "type-panel-title",
+    tier: "body",
+    weight: 600,
+    lineHeight: ALLOWED_LINE_HEIGHTS.single,
+    letterSpacing: "-0.005em",
+  },
+  prose: {
+    utility: "type-prose",
+    tier: "minor",
+    weight: 400,
+    lineHeight: ALLOWED_LINE_HEIGHTS.prose,
+  },
+  control: {
+    utility: "type-control",
+    tier: "minor",
+    weight: 500,
+    lineHeight: ALLOWED_LINE_HEIGHTS.single,
+  },
+  row: {
+    utility: "type-row",
+    tier: "minor",
+    weight: 400,
+    lineHeight: ALLOWED_LINE_HEIGHTS.single,
+  },
+  sectionLabel: {
+    utility: "type-section-label",
+    tier: "xs",
+    weight: 600,
+    lineHeight: ALLOWED_LINE_HEIGHTS.tight,
+    letterSpacing: "0.01em",
+  },
+  meta: {
+    utility: "type-meta",
+    tier: "xs",
+    weight: 400,
+    lineHeight: ALLOWED_LINE_HEIGHTS.tight,
+    tabularNums: true,
+  },
+  metaWrap: {
+    utility: "type-meta-wrap",
+    tier: "xs",
+    weight: 400,
+    lineHeight: ALLOWED_LINE_HEIGHTS.single,
+  },
+  metaAction: {
+    utility: "type-meta-action",
+    tier: "xs",
+    weight: 500,
+    lineHeight: ALLOWED_LINE_HEIGHTS.tight,
+  },
+  pill: {
+    utility: "type-pill",
+    tier: "xs",
+    weight: 600,
+    lineHeight: ALLOWED_LINE_HEIGHTS.tight,
+  },
+  code: {
+    utility: "type-code",
+    tier: "xs",
+    weight: 400,
+    lineHeight: ALLOWED_LINE_HEIGHTS.code,
+    tabularNums: true,
+    fontFamily: "code",
+  },
+} as const satisfies Record<string, TypeRoleSpec>;
+export type TypeRole = keyof typeof TYPE_ROLES;
 
 export const FONT_STACKS = {
   ui: '"Lato", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
@@ -35,18 +204,48 @@ export const FONT_STACKS = {
 export const RADII_PX = {
   xs: 4,
   sm: 8,
-  tile: 11,
   panel: 12,
 } as const;
+
+export const CONCENTRIC_RADIUS_TOLERANCE_PX = 2;
 
 export const ALLOWED_TAILWIND_RADII = [
   "rounded-xs",
   "rounded-sm",
   "rounded-t-sm",
-  "rounded-tile",
+  "rounded-panel",
+  "rounded-t-panel",
+  "rounded-b-panel",
   "rounded-full",
   "rounded-none",
 ] as const;
+
+export const CONTROL_HEIGHT_REM = {
+  header: 2.75,
+  popoverHeader: 2.5,
+  buttonDefault: 2.25,
+  buttonSm: 2,
+  iconButton: 2,
+  iconButtonXs: 1.5,
+  input: 2,
+  switchTrack: 1.5,
+  rowStandard: 2,
+  rowComfortableMin: 2.5,
+} as const;
+
+export const ICON_SIZE_REM = {
+  micro: 0.75,
+  standard: 1,
+  rail: 1.25,
+  hero: 2,
+} as const;
+
+export const AVATAR_SIZE_REM = {
+  xs: 1,
+  sm: 1.5,
+  md: 2,
+  lg: 2.75,
+} as const;
 
 export const STROKE_PX = {
   hairline: 1,

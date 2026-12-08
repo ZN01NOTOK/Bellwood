@@ -186,7 +186,7 @@ function QuickRouter({
               data-topbar-send
               type="button"
               variant="send"
-              size="icon-sm"
+              size="icon-xs"
               aria-label="Send to Router"
               className="size-5.5 rounded-xs"
               onClick={submitTop}

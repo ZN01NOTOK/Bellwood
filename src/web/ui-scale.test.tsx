@@ -57,7 +57,8 @@ describe("Interface scale", () => {
       const percent = new RegExp(`html\\[data-ui-scale="${scale}"\\]\\s*\\{\\s*font-size:\\s*([0-9.]+)%`).exec(css)?.[1];
       expect(Number(percent), scale).toBe((UI_SCALE_ROOT_PX[scale] / 16) * 100);
     }
-    for (const token of ["display", "title", "body", "minor"]) expect(css).toMatch(new RegExp(`--text-${token}: [0-9.]+rem;`));
+    for (const token of ["title", "body", "minor"]) expect(css).toMatch(new RegExp(`--text-${token}: [0-9.]+rem;`));
+    expect(css).not.toMatch(/--text-display:/);
   });
 
   it("keeps four type sizes (12, 13.5, 15, 16 at a 16px root) with no 14px label size and no old text-small name", () => {

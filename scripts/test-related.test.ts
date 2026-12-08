@@ -267,6 +267,15 @@ process.exit(code);
     }
   });
 
+  it("selects src/web/ui-contract.test.ts when only test/ui-hig-guard.ts changes", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    const plan = selectFastLocalTests({ changedFiles: ["test/ui-hig-guard.ts"], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+    expect(plan.testFiles).toContain("src/web/ui-contract.test.ts");
+  });
+
   it("selects all scroll-follow and virtual-list suites when scroll modules change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })

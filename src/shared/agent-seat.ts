@@ -29,7 +29,6 @@ export interface SeatMemory {
 export interface SeatRole {
   readonly name: string;
   readonly revision: number;
-  readonly snapshotDir: string;
   readonly resident: string;
 }
 

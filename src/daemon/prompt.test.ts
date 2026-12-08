@@ -37,6 +37,7 @@ import {
   buildWorkerFirstMessage,
   needsAgentsNote,
   setupNote,
+  workerRoleMemoryDirNote,
   workerWorkspaceSection,
   type RuntimeEnvironmentBoundary,
 } from "./prompt.ts";
@@ -608,7 +609,8 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
             }
           } else {
             expect(wsBlock, tag).not.toContain("全盘只读");
-            expect(wsBlock, tag).toContain("仅限在当前工作目录（/data/worktrees/1/5）与会话临时目录内写入");
+            expect(wsBlock, tag).toContain("仅限在当前工作目录（路径见开工消息）与会话临时目录内写入");
+            expect(wsBlock, tag).not.toContain("/data/worktrees/1/5");
             expect(wsBlock, tag).not.toContain("、附加文件夹");
             expect(wsBlock, tag).toContain("附加文件夹（未挂载为本次可写目录）");
             expect(wsBlock, tag).toContain(`OS 沙箱禁止写入 ${PRODUCT_NAME} 数据目录`);
@@ -767,6 +769,65 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
       },
     });
     expect(allBlockedPrompt).toContain("点名的外接能力（mcp:blocked）在项目设置中未开启，本次未挂载任何外部 MCP、Skill 或连接器。");
+  });
+
+  it("同项目同角色同沙箱同能力的两个 Worker（不同 worktree / review cwd）生成 100% 字节一致的 System Prompt，同时保留可写附加目录与无沙箱路径指引", () => {
+    const sharedRole = { name: "builder", revision: 3, resident: "- [rule] 先写先红后绿回归测试" };
+    const capabilities = deriveCapabilitiesBoundary({ mode: "none" });
+    for (const vendor of AGENT_VENDORS) {
+      for (const platform of SANDBOX_PLATFORMS) {
+        const normalSandbox = deriveSandboxBoundary({ vendor, platform, readonly: false, osSandboxed: true });
+        for (const wsKind of ["worktree", "review"] as const) {
+          const seat: AgentSeat = { kind: "worker", pm: { id: 1, name: "小林" }, workspace, role: sharedRole };
+          const writableAddDirs = wsKind === "review" ? [] : ["/work/foo-docs"];
+          const promptA = buildSystemPrompt(seat, vendor, {
+            cwd: "/data/worktrees/1/101",
+            runtime: {
+              workspace: { kind: wsKind, cwd: "/data/worktrees/1/101", mainFolder: "/work/foo", writableAddDirs },
+              sandbox: normalSandbox,
+              capabilities,
+            },
+          });
+          const promptB = buildSystemPrompt(seat, vendor, {
+            cwd: "/data/worktrees/1/202",
+            runtime: {
+              workspace: { kind: wsKind, cwd: "/data/worktrees/1/202", mainFolder: "/work/foo", writableAddDirs },
+              sandbox: normalSandbox,
+              capabilities,
+            },
+          });
+          const tag = `${vendor}/${platform}/${wsKind}`;
+          expect(Buffer.from(promptA, "utf8").equals(Buffer.from(promptB, "utf8")), tag).toBe(true);
+          expect(promptA, tag).not.toContain("/data/worktrees/1/101");
+          expect(promptA, tag).toContain("记忆目录（只读副本）：路径见开工消息末尾");
+          expect(promptA, tag).toContain(wsKind === "review" ? "当前审查目录（路径见开工消息）" : "当前工作目录（路径见开工消息）");
+          expect(promptA, tag).toContain("/work/foo");
+          if (wsKind === "worktree") expect(promptA, tag).toContain("、附加文件夹（/work/foo-docs）");
+          expect(promptA, tag).toContain(`OS 沙箱禁止写入 ${PRODUCT_NAME} 数据目录`);
+        }
+      }
+    }
+
+    // Unsandboxed branches still keep literal workspace.cwd.
+    const unsandboxedSeat: AgentSeat = { kind: "worker", pm: { id: 1, name: "小林" }, workspace };
+    for (const sandbox of [
+      deriveSandboxBoundary({ vendor: "claude", platform: "darwin", readonly: false, osSandboxed: false }),
+      deriveSandboxBoundary({ vendor: "claude", platform: "darwin", readonly: false, osSandboxed: true, outerSandbox: "vendor_only" }),
+    ]) {
+      const prompt = buildSystemPrompt(unsandboxedSeat, "claude", {
+        cwd: "/data/worktrees/1/55",
+        runtime: {
+          workspace: { kind: "worktree", cwd: "/data/worktrees/1/55", mainFolder: "/work/foo", writableAddDirs: ["/work/foo-docs"] },
+          sandbox,
+          capabilities,
+        },
+      });
+      expect(prompt).toContain("请在当前工作目录（/data/worktrees/1/55）、附加文件夹（/work/foo-docs）与会话临时目录内写入");
+    }
+
+    expect(workerRoleMemoryDirNote("/tmp/bw-scmem/abc123")).toBe(
+      "【系统】你的只读记忆目录：/tmp/bw-scmem/abc123（记忆里不带前缀的文件在此目录，`shared:` 在 `shared/` 子目录）。",
+    );
   });
 
   it("PM 的 buildSystemPrompt 忽略 runtime 且在全注册厂商下保持字节级不变", () => {

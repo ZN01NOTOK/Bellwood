@@ -1385,7 +1385,8 @@ describe("prepareLaunch（M2、M3）", () => {
           networkAccess: true,
           writableRoots: [reviewSession.cwd],
         });
-        expect(reviewPrompt).toContain(reviewSession.cwd);
+        expect(reviewPrompt).toContain("当前审查目录（路径见开工消息）");
+        expect(reviewPrompt).not.toContain(reviewSession.cwd);
         expect(reviewPrompt).not.toContain("附加文件夹（也能读写）");
         expect(reviewPrompt).not.toContain("、附加文件夹");
 

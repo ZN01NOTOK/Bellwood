@@ -132,7 +132,7 @@ describe("worktree 准备命令端到端", { timeout: 60_000 }, () => {
     const [worker] = workerRows();
     const text = await firstTextOf(client, worker!);
     expect(text).toMatch(
-      /^【系统】已经在这个 worktree 里跑过项目的准备命令（用时 \d+ 秒，日志：.*worker-1\.log）。\n\n你是 Worker #1（修 X）。\n\n# 在哪干活\n\n[\s\S]*\n\n# 你的任务\n\n把 X 修好$/,
+      /^你是 Worker #1（修 X）。\n\n# 在哪干活\n\n[\s\S]*\n\n# 你的任务\n\n把 X 修好\n\n【系统】已经在这个 worktree 里跑过项目的准备命令（用时 \d+ 秒，日志：.*worker-1\.log）。$/,
     );
     const log = readFileSync(setupLog(1), "utf8");
     expect(log).toContain(`prepared in ${worker!.worktree_path} from ${dir}`);
@@ -156,10 +156,10 @@ describe("worktree 准备命令端到端", { timeout: 60_000 }, () => {
     await client.post(pm.conversationId, "派活");
     await waitLines(client, pm.conversationId, "report");
     const text = (await firstTextOf(client, workerRows()[0]!))!;
-    expect(text).toContain("准备命令没成功（退出码 2");
+    expect(text.startsWith("你是 Worker #1（修 X）。\n\n# 在哪干活")).toBe(true);
+    expect(text).toContain("# 你的任务\n\n把 X 修好\n\n【系统】建好 worktree 后跑项目的准备命令没成功（退出码 2");
     expect(text).toContain("boom-lockfile");
-    expect(text).toContain("下面是任务说明。\n\n你是 Worker #1（修 X）。");
-    expect(text.endsWith("\n\n# 你的任务\n\n把 X 修好")).toBe(true);
+    expect(text.endsWith("要不要先处理（比如自己装依赖）你自己判断。")).toBe(true);
     await terminate(daemon);
   });
 
@@ -251,7 +251,7 @@ describe("worktree 准备命令端到端", { timeout: 60_000 }, () => {
     await waitLines(client, pm.conversationId, "report");
     const procs = env.procsOf((await workerSessionOf(client, worker!)).sessionId);
     expect(env.stdinTextsOf(procs[0]!.pid)).toHaveLength(1);
-    expect(env.stdinTextsOf(procs[0]!.pid)[0]).toMatch(/^【系统】已经在这个 worktree 里跑过[\s\S]*\n\n把 X 修好$/);
+    expect(env.stdinTextsOf(procs[0]!.pid)[0]).toMatch(/^你是 Worker #1（修 X）。[\s\S]*\n\n# 你的任务\n\n把 X 修好\n\n【系统】已经在这个 worktree 里跑过/);
     await terminate(daemon);
   });
 
@@ -286,7 +286,7 @@ describe("worktree 准备命令端到端", { timeout: 60_000 }, () => {
     const client = first.client.withPort(daemon.port);
     await waitLines(client, pm.conversationId, "report", 1, 30_000);
     expect(env.bashRuns().at(-1)).toMatchObject({ command: "test -f ready", exitCode: 0 });
-    expect(await firstTextOf(client, worker!)).toMatch(/^【系统】已经在这个 worktree 里跑过/);
+    expect(await firstTextOf(client, worker!)).toMatch(/\n\n【系统】已经在这个 worktree 里跑过/);
     // 日志里两段：被关机打断的那次和重启后的那次
     expect(readFileSync(setupLog(1), "utf8").match(/跑准备命令 ===/g)).toHaveLength(2);
     await terminate(daemon);

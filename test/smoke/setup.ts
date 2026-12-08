@@ -57,7 +57,7 @@ export async function runSetup(outcomes: Outcome[], only: (name: string) => bool
     expect(log.includes("结束（ok，退出码 0）"), `准备命令没跑成功，日志最后：${log.slice(-800)}`);
     expect(existsSync(join(worker!.worktree_path!, "node_modules", ".bin", "vitest")), "worktree 里没有 node_modules/.bin/vitest");
     const task = smoke.query<{ text: string }>("SELECT text FROM messages WHERE conversation_id = ? AND sender = 'pm' ORDER BY id LIMIT 1", worker!.worker_conversation_id)[0]!;
-    expect(task.text.startsWith("【系统】已经在这个 worktree 里跑过项目的准备命令"), `任务说明前面没有“已经跑过”：${task.text.slice(0, 200)}`);
+    expect(task.text.includes("\n\n【系统】已经在这个 worktree 里跑过项目的准备命令"), `任务说明末尾没有“已经跑过”：${task.text.slice(-200)}`);
     const sessionId = smoke.query<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ?", worker!.worker_conversation_id)[0]!.id;
     const commands = smoke.bashCommands(sessionId);
     expect(commands.some((c) => c.includes("vitest")), `Worker 没跑测试：${JSON.stringify(commands)}`);

@@ -1588,7 +1588,7 @@ describe("worktree 准备命令（hub project setup）", () => {
     expect(taskMessage(worker).text).toContain("被用户停止了");
   });
 
-  it("20 失败：任务说明前面加上原因、命令、输出最后几行和日志，推 message.updated；登记第一轮；workers.task 是原文", () => {
+  it("20 失败：任务说明末尾附上原因、命令、输出最后几行和日志，推 message.updated；登记第一轮；workers.task 是原文", () => {
     repos.add(main);
     const worker = start().data.worker;
     ledger.onSetupStarted(worker.id);
@@ -1596,11 +1596,11 @@ describe("worktree 准备命令（hub project setup）", () => {
     enqueued = [];
     ledger.onWorktreeCreated(worker.id, "c0ffee", outcome({ kind: "failed", exitCode: 1, tail: "ERR_PNPM_OUTDATED_LOCKFILE\n第二行" }));
     const task = taskMessage(worker);
-    expect(task.text.startsWith("【系统】建好 worktree 后跑项目的准备命令没成功（退出码 1，用时 23 秒，日志：/data/state/logs/setup/worker-1.log）")).toBe(true);
+    expect(task.text.startsWith("你是 Worker #1（修 X）。")).toBe(true);
+    expect(task.text).toContain("# 你的任务\n\n把 X 修好，测试要过\n\n【系统】建好 worktree 后跑项目的准备命令没成功（退出码 1，用时 23 秒，日志：/data/state/logs/setup/worker-1.log）");
     expect(task.text).toContain("```\npnpm install\n```");
     expect(task.text).toContain("```\nERR_PNPM_OUTDATED_LOCKFILE\n第二行\n```");
-    expect(task.text).toContain("下面是任务说明。\n\n你是 Worker #1（修 X）。");
-    expect(task.text.endsWith("# 你的任务\n\n把 X 修好，测试要过")).toBe(true);
+    expect(task.text.endsWith("要不要先处理（比如自己装依赖）你自己判断。")).toBe(true);
     expect(task.status).toBe("queued");
     expect(changes.filter((c) => c.type === "message.updated")).toEqual([{ type: "message.updated", seq: expect.any(Number), data: { message: task } }]);
     expect(enqueued.map((a) => a.type)).toEqual(["session.start", "session.send"]);
@@ -1616,15 +1616,15 @@ describe("worktree 准备命令（hub project setup）", () => {
     expect(note(outcome({ kind: "failed", exitCode: 2, tail: "" }))).toContain("（没有输出）");
   });
 
-  it("21 成功：任务说明前面只加一行（用时、日志），登记第一轮", () => {
+  it("21 成功：任务说明末尾只加一行（用时、日志），登记第一轮", () => {
     repos.add(main);
     const worker = start().data.worker;
     enqueued = [];
     ledger.onWorktreeCreated(worker.id, "c0ffee", outcome());
-    expect(taskMessage(worker).text.startsWith(
-      "【系统】已经在这个 worktree 里跑过项目的准备命令（用时 23 秒，日志：/data/state/logs/setup/worker-1.log）。\n\n你是 Worker #1（修 X）。",
+    expect(taskMessage(worker).text.startsWith("你是 Worker #1（修 X）。")).toBe(true);
+    expect(taskMessage(worker).text.endsWith(
+      "# 你的任务\n\n把 X 修好，测试要过\n\n【系统】已经在这个 worktree 里跑过项目的准备命令（用时 23 秒，日志：/data/state/logs/setup/worker-1.log）。",
     )).toBe(true);
-    expect(taskMessage(worker).text.endsWith("# 你的任务\n\n把 X 修好，测试要过")).toBe(true);
     expect(enqueued.map((a) => a.type)).toEqual(["session.start", "session.send"]);
     // 重复调用（重启恢复撞上）不再加一遍
     ledger.onWorktreeCreated(worker.id, "c0ffee", outcome());

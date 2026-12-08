@@ -58,11 +58,11 @@ it("shows the channel mark and resolves each group avatar by its local PM ID", a
     undefined,
     (device, id) => device === "" && id === 5 ? custom : defaultLookOf(id),
   );
-  const heading = (name: string) => screen.getByRole("heading", { name });
+  const region = (name: string) => screen.getByRole("region", { name });
   await screen.findByText("Connected");
-  expect(heading("Lark / Feishu").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-  expect(heading("Group 5").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(custom));
-  expect(heading("Group 9").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(defaultLookOf(9)));
+  expect(region("Lark / Feishu").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(region("Group 5").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(custom));
+  expect(region("Group 9").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(defaultLookOf(9)));
 });
 
 it("shows the registration URL as a QR code, refreshes its expiry and cancels registration", async () => {
@@ -137,7 +137,7 @@ it("preserves leading zeroes and removes the binding code after owner binding", 
   bound = true;
   await waitFor(() => expect(screen.getByText("Refresh")).toBeEnabled());
   fireEvent.click(screen.getByText("Refresh"));
-  expect(await screen.findByText("Alex")).toBeVisible();
+  expect(await screen.findByText("Owner Alex")).toBeVisible();
   expect(screen.queryByText("001234")).toBeNull();
 });
 

@@ -110,10 +110,15 @@ describe("AccountSettings", () => {
     expect(api.callsTo("POST", new RegExp(`^/api/account/approvals/${LINUX}/begin$`))).toHaveLength(1);
 
     const order = screen.getByRole("region", { name: "Hub order" });
+    const ranked = () =>
+      Array.from(order.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [
+        r.querySelector(".settings-rank")?.textContent,
+        r.querySelector("label")?.textContent,
+      ]);
     expect(within(order).getByText("Hosting the Feishu bot now")).toBeInTheDocument();
     expect(within(order).getByRole("button", { name: "Move Mac up" })).toBeDisabled();
     fireEvent.click(within(order).getByRole("button", { name: "Move Win up" }));
-    await waitFor(() => expect(within(order).getByText("1. Win")).toBeInTheDocument());
+    await waitFor(() => expect(ranked()).toEqual([["1", "Win"], ["2", "Mac"]]));
     expect(api.callsTo("PUT", /^\/api\/account\/priority$/)[0]?.body).toEqual({ priority: [WIN, MAC] });
   });
 
@@ -129,9 +134,12 @@ describe("AccountSettings", () => {
       }),
     );
     const order = await screen.findByRole("region", { name: "Hub order" });
-    expect(within(order).getByText("1. Tokyo")).toBeInTheDocument();
+    const ranked = Array.from(order.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [
+      r.querySelector(".settings-rank")?.textContent,
+      r.querySelector("label")?.textContent,
+    ]);
+    expect(ranked).toEqual([["1", "Tokyo"], ["2", "Win"]]);
     expect(within(order).getByText("Offline")).toBeInTheDocument();
-    expect(within(order).getByText("2. Win")).toBeInTheDocument();
     expect(within(order).getByText("Hosting the Feishu bot now")).toBeInTheDocument();
   });
 

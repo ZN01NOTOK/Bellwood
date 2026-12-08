@@ -73,6 +73,7 @@ export interface Principle {
   check: string;
 }
 
+const TYPE_TIER_COUNT = Object.keys(TYPE_SCALE_REM).length;
 const TYPE_TIER_PX_LIST = Object.values(TYPE_SCALE_REM)
   .map((rem) => rem * 16)
   .join("、");
@@ -87,14 +88,14 @@ export const PRINCIPLES: readonly Principle[] = [
     dimension: "style",
     title: "配色",
     source: "基准图的风格说明；src/shared/ui-tokens.ts；src/shared/ui-rules.ts",
-    check: `暖木外框（${SOLID_COLOR_TOKENS["--wood-top"]}）+ 年轮木列表（${SOLID_COLOR_TOKENS["--rings-top"]}）+ 纯白（${SOLID_COLOR_TOKENS["--background"]}）/暖纸（${SOLID_COLOR_TOKENS["--panel"]}）内容面；PM 作用域主发送与等待卡采用 PM 淡色体系，非 PM 保持中性或 Router 蜜金；破坏性动作统一暖砖红淡色体系（${SOLID_COLOR_TOKENS["--danger-soft"]} / ${SOLID_COLOR_TOKENS["--danger"]}，禁 #d92d20 与实心大红）；内容、状态点、空态与禁用态一律 100% 不透明实色（禁半透明淡化）；像素风仅限角色头像与品牌插画；颜色跑出这套气质才记，对比度不在这里记`,
+    check: `暖木外框（${SOLID_COLOR_TOKENS["--wood-top"]}）+ 年轮木列表（${SOLID_COLOR_TOKENS["--rings-top"]}）+ 纯白（${SOLID_COLOR_TOKENS["--background"]}）/暖纸（${SOLID_COLOR_TOKENS["--panel"]}）工作台面，设置页采用中性浅灰底（${SOLID_COLOR_TOKENS["--settings-sheet"]}）配纯白卡片与钴蓝选中/翠绿正向控件强调色；PM 作用域主发送与等待卡采用 PM 淡色体系，非 PM 保持中性或 Router 蜜金；破坏性动作统一暖砖红淡色体系（${SOLID_COLOR_TOKENS["--danger-soft"]} / ${SOLID_COLOR_TOKENS["--danger"]}，禁 #d92d20 与实心大红）；内容、状态点、空态与禁用态一律 100% 不透明实色（禁半透明淡化）；像素风仅限角色头像与品牌插画；颜色跑出这套气质才记，对比度不在这里记`,
   },
   {
     id: "S2",
     dimension: "style",
     title: "字号层级",
     source: "基准图的风格说明；src/shared/ui-tokens.ts",
-    check: `一屏外壳字号只有 ${TYPE_TIER_PX_LIST} 四档（16px 根字号基准），字重只有 ${FONT_WEIGHT_LIST}，固定行高仅限 ${LINE_HEIGHT_LIST}，全部外壳文字绑定至 TYPE_ROLES（${TYPE_ROLE_COUNT} 个语义角色）`,
+    check: `一屏外壳字号仅用已登记的 ${TYPE_TIER_COUNT} 档（${TYPE_TIER_PX_LIST}，16px 根字号基准），字重只有 ${FONT_WEIGHT_LIST}，固定行高仅限 ${LINE_HEIGHT_LIST}，全部外壳文字绑定至 TYPE_ROLES（${TYPE_ROLE_COUNT} 个语义角色）`,
   },
   {
     id: "S3",

@@ -75,6 +75,9 @@ describe("ResourcesSettings", () => {
     renderPanel();
 
     const overview = await screen.findByRole("region", { name: "Summary" });
+    const grid = overview.querySelector(".settings-grid") as HTMLElement;
+    expect(grid).toHaveAttribute("data-cols", "4");
+    expect(grid).toHaveAttribute("data-kind", "stats");
     expect(within(overview).getByText("Chat & app data")).toBeVisible();
     expect(within(overview).getByText("Files & workspaces")).toBeVisible();
     expect(within(overview).getByText("Worker workspaces")).toBeVisible();
@@ -87,6 +90,22 @@ describe("ResourcesSettings", () => {
     expect(within(breakdown).getByText("Worker workspaces")).toBeVisible();
     expect(within(breakdown).getByText("Chat messages")).toBeVisible();
     expect(within(breakdown).getByText("12,000 records")).toBeVisible();
+  });
+
+  it("keeps explicit running semantics alongside leftover processes in the Background processes stat tile", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const withLeaked: ResourcesSnapshot = {
+      ...makeResources([]),
+      processes: { trackedCount: 2, leakedCount: 1 },
+    };
+    api.resources = () => ({ status: 200, body: withLeaked });
+    api.install();
+    renderPanel();
+
+    const tile = await screen.findByRole("group", { name: "Background processes" });
+    expect(within(tile).getByText("2")).toBeVisible();
+    expect(within(tile).getByText("2 running")).toBeVisible();
+    expect(within(tile).getByText("1 leftover")).toBeVisible();
   });
 
   it("renders unacknowledged held items in Needs review with Keep and Delete actions", async () => {

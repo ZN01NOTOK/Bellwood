@@ -10,9 +10,20 @@ import { FeishuLogo } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.tsx";
 import { CredentialsForm, ProjectPolicy } from "./FeishuForms.tsx";
 import { QrCode } from "./QrCode.tsx";
-import { InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { cn } from "../lib/utils.ts";
+import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
-const channelIcon = <FeishuLogo className="size-5 shrink-0" />;
+const CHANNEL = "Lark / Feishu";
+const STATE_DOT: Record<FeishuConnectionState, string> = {
+  unconfigured: "bg-disabled-foreground",
+  registering: "bg-caution",
+  connecting: "bg-caution",
+  awaiting_owner: "bg-caution",
+  connected: "bg-success",
+  needs_permission: "bg-caution",
+  auth_failed: "bg-danger",
+  disabled: "bg-disabled-foreground",
+};
 const QUERY_KEY = ["feishu-setup"] as const;
 const LABELS: Record<FeishuConnectionState, string> = {
   unconfigured: "Not connected",
@@ -74,20 +85,54 @@ function FeishuChannel({ status, refresh, refreshing }: { status: FeishuStatusVi
   const projects = status.chats.filter((chat) => chat.target.kind === "pm" && !chat.archived);
   return (
     <>
-      <SettingsGroup
-        title="Lark / Feishu"
-        titleIcon={channelIcon}
-        action={
-          <InfoAction disabled={busy || refreshing} onClick={refresh}>
-            Refresh
-          </InfoAction>
-        }
-      >
-        <SettingsRow label="Status">{(id) => <ReadonlyValue id={id}>{LABELS[status.state]}</ReadonlyValue>}</SettingsRow>
-        {status.botName && <SettingsRow label="Bot">{(id) => <ReadonlyValue id={id}>{status.botName}</ReadonlyValue>}</SettingsRow>}
-        {status.ownerOpenId && (
-          <SettingsRow label="Owner">
-            {(id) => <ReadonlyValue id={id}>{status.ownerName ?? status.ownerOpenId}</ReadonlyValue>}
+      <SettingsGroup title={CHANNEL}>
+        <div className={cn(INFO_ROW, "flex-wrap justify-between gap-x-4")}>
+          <div className="info-lead flex min-w-40 flex-1 items-center">
+            <FeishuLogo className="size-8 shrink-0" />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="info-label truncate text-foreground">{status.botName ?? CHANNEL}</span>
+              <span className="info-detail flex min-w-0 flex-wrap items-center gap-x-3 text-muted-foreground">
+                <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                  <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", STATE_DOT[status.state])} />
+                  {LABELS[status.state]}
+                </span>
+                {status.ownerOpenId && <span className="truncate">Owner {status.ownerName ?? status.ownerOpenId}</span>}
+              </span>
+            </div>
+          </div>
+          <span className="info-actions shrink-0">
+            {confirm ? (
+              <>
+                <InfoAction
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirm(false);
+                    setDissolve(false);
+                  }}
+                >
+                  Cancel
+                </InfoAction>
+                <InfoAction danger disabled={busy} onClick={() => change(() => feishuSetup.disconnect(dissolve))}>
+                  Confirm disconnect
+                </InfoAction>
+              </>
+            ) : (
+              <>
+                <InfoAction disabled={busy || refreshing} onClick={refresh}>
+                  Refresh
+                </InfoAction>
+                {status.appId && (
+                  <InfoAction danger disabled={busy} onClick={() => setConfirm(true)}>
+                    Disconnect…
+                  </InfoAction>
+                )}
+              </>
+            )}
+          </span>
+        </div>
+        {confirm && (
+          <SettingsRow label="Also dissolve project groups">
+            {(id) => <Switch id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
           </SettingsRow>
         )}
         {status.lastError && status.state !== "connected" && (
@@ -149,49 +194,10 @@ function FeishuChannel({ status, refresh, refreshing }: { status: FeishuStatusVi
             </InfoAction>
           }
         >
-          {projects.length === 0 && <p className="py-2 text-minor">No project groups yet.</p>}
-        </SettingsGroup>
-      )}
-      {ready &&
-        projects.map((chat) => (
-          <ProjectPolicy
-            key={chat.chatId}
-            chat={chat}
-            busy={busy}
-            save={(policy) => change(() => feishuSetup.policy(policy))}
-          />
-        ))}
-      {status.appId && (
-        <SettingsGroup label="Connection">
-          <SettingsRow label={confirm ? "Disconnect this app?" : "Connection"}>
-            {(id) =>
-              confirm ? (
-                <>
-                  <InfoAction
-                    disabled={busy}
-                    onClick={() => {
-                      setConfirm(false);
-                      setDissolve(false);
-                    }}
-                  >
-                    Cancel
-                  </InfoAction>
-                  <InfoAction id={id} danger disabled={busy} onClick={() => change(() => feishuSetup.disconnect(dissolve))}>
-                    Confirm disconnect
-                  </InfoAction>
-                </>
-              ) : (
-                <InfoAction id={id} danger disabled={busy} onClick={() => setConfirm(true)}>
-                  Disconnect…
-                </InfoAction>
-              )
-            }
-          </SettingsRow>
-          {confirm && (
-            <SettingsRow label="Also dissolve project groups">
-              {(id) => <Switch id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
-            </SettingsRow>
-          )}
+          {projects.length === 0 && <p className="py-4 text-minor text-muted-foreground">No project groups yet.</p>}
+          {projects.map((chat) => (
+            <ProjectPolicy key={chat.chatId} chat={chat} busy={busy} save={(policy) => change(() => feishuSetup.policy(policy))} />
+          ))}
         </SettingsGroup>
       )}
     </>
@@ -202,8 +208,8 @@ export function ChannelsSettings() {
   const client = useClient();
   if (client.device !== null)
     return (
-      <SettingsGroup title="Lark / Feishu" titleIcon={channelIcon}>
-        <p className="py-2 text-minor">Open Channels on the host computer.</p>
+      <SettingsGroup title={CHANNEL}>
+        <p className="py-4 text-minor text-muted-foreground">Open Channels on the host computer.</p>
       </SettingsGroup>
     );
   return <LocalChannelsSettings />;
@@ -223,8 +229,7 @@ function LocalChannelsSettings() {
   if (query.error || !query.data)
     return (
       <SettingsGroup
-        title="Lark / Feishu"
-        titleIcon={channelIcon}
+        title={CHANNEL}
         action={
           query.error && (
             <InfoAction disabled={query.isFetching} onClick={() => void query.refetch()}>
@@ -236,7 +241,7 @@ function LocalChannelsSettings() {
         {query.error ? (
           <RowError>{unavailable(query.error) ?? "Could not load Feishu settings."}</RowError>
         ) : (
-          <p role="status" className="py-2 text-minor">
+          <p role="status" className="py-4 text-minor text-muted-foreground">
             Loading…
           </p>
         )}

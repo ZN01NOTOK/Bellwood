@@ -7,7 +7,7 @@ import { createClient } from "./client.ts";
 import { AppRail } from "./components/AppRail.tsx";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { DeviceScope } from "./device-scope.tsx";
-import { UpdateSettings } from "./components/UpdateSettings.tsx";
+import { AboutSettings, UpdateSettings } from "./components/UpdateSettings.tsx";
 import { queryClient } from "./query-client.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makePm, makeSnapshot } from "./test-utils.ts";
 import { UPDATE_DISMISSED_KEY, UPDATE_QUERY_KEY, useCheckForUpdates } from "./update-model.ts";
@@ -248,6 +248,17 @@ describe("badge to Settings", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Update to v0.3.0" }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(dialog).getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
-    expect(within(within(dialog).getByRole("region", { name: "Updates" })).getByRole("link", { name: "Download for macOS" })).toBeInTheDocument();
+    expect(within(within(dialog).getByRole("region", { name: "About" })).getByRole("link", { name: "Download for macOS" })).toBeInTheDocument();
+  });
+
+  it("AboutSettings renders version, source badge, status indicator, release notes, and check action", async () => {
+    serve({ ...upToDate, installKind: "source" });
+    render(<AboutSettings />);
+    const about = screen.getByRole("region", { name: "About" });
+    expect(await within(about).findByText("Up to date")).toBeInTheDocument();
+    expect(within(about).getByText("v0.2.0")).toBeInTheDocument();
+    expect(within(about).getByText("Source")).toHaveClass("tool-badge");
+    expect(within(about).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", `${RELEASES}/tag/v0.2.0`);
+    expect(within(about).getByRole("button", { name: "Check for updates" })).toBeEnabled();
   });
 });

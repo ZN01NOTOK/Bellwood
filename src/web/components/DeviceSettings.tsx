@@ -14,7 +14,7 @@ function RenameRow({ device, draft, onDone }: { device: DeviceView; draft: { nam
   const { name, setName, clean, problem, busy, error, save } = useDeviceRename(device, () => onDone(true), draft);
   return (
     <form
-      className="py-1"
+      className="py-3"
       onSubmit={(e) => {
         e.preventDefault();
         void save().then((res) => {
@@ -67,13 +67,13 @@ function DeviceMeta({ device }: { device: DeviceView }) {
   );
 }
 
-function DeviceRow({ device, onChanged, rename, padded = false }: { device: DeviceView; onChanged: () => void; rename: ComputerRenameApi; padded?: boolean }) {
+function DeviceRow({ device, onChanged, rename }: { device: DeviceView; onChanged: () => void; rename: ComputerRenameApi }) {
   const [confirming, setConfirming] = useState(false);
   const { busy, error, remove } = useDeviceRemove(device, onChanged);
   const { info } = device;
   if (rename.rename?.deviceKey === device.key) {
     return (
-      <div data-testid="device-row" className={padded ? "py-1" : undefined}>
+      <div data-testid="device-row">
         <RenameRow
           device={device}
           draft={{ name: rename.rename.name, setName: rename.setName }}
@@ -86,9 +86,10 @@ function DeviceRow({ device, onChanged, rename, padded = false }: { device: Devi
     );
   }
   return (
-    <div data-testid="device-row" className={padded ? "py-1" : undefined}>
+    <div data-testid="device-row">
       <SettingsRow
         label={info.name}
+        badge={info.self ? <span className="tool-badge type-pill shrink-0 px-2 py-0.5">This computer</span> : undefined}
         icon={<PlatformIcon platform={info.platform} size="inherit" />}
         detail={<DeviceMeta device={device} />}
         error={error}
@@ -133,26 +134,14 @@ function DeviceRow({ device, onChanged, rename, padded = false }: { device: Devi
 }
 
 export function ComputersSection({ devices, onChanged, account, rename }: DeviceSettings & { account: ReactNode; rename: ComputerRenameApi }) {
-  const mine = devices.filter((d) => d.info.self);
-  const others = devices.filter((d) => !d.info.self);
+  const ordered = [...devices.filter((d) => d.info.self), ...devices.filter((d) => !d.info.self)];
   return (
     <>
       {account}
-      <SettingsGroup title="This computer">
-        {mine.map((device) => (
+      <SettingsGroup title="Your computers">
+        {ordered.map((device) => (
           <DeviceRow key={device.key} device={device} onChanged={onChanged} rename={rename} />
         ))}
-      </SettingsGroup>
-      <SettingsGroup title="Your computers">
-        {others.length === 0 ? (
-          <p className="py-1.5 text-minor text-muted-foreground">No other computers</p>
-        ) : (
-          <div className="divide-y divide-border">
-            {others.map((device) => (
-              <DeviceRow key={device.key} device={device} onChanged={onChanged} rename={rename} padded />
-            ))}
-          </div>
-        )}
       </SettingsGroup>
     </>
   );

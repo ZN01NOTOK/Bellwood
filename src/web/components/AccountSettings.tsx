@@ -2,12 +2,13 @@ import { ArrowDown, ArrowUp, ExternalLink, Loader2 } from "../ui/icons.ts";
 import { useId, useState } from "react";
 import type { DeviceId, MeshApprovalView, MeshDeviceView, RelayConnectionState } from "../../shared/index.ts";
 import { platformLabel } from "../devices.ts";
+import { cn } from "../lib/utils.ts";
 import { movePriority, useAccount } from "../settings-model.ts";
 import type { RelayDraftApi } from "../settings-drafts.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { PlatformIcon } from "./DeviceBadges.tsx";
-import { InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const RELAY_TEXT: Readonly<Record<RelayConnectionState, string>> = {
   connecting: "Connecting to relay…",
@@ -17,9 +18,27 @@ const RELAY_TEXT: Readonly<Record<RelayConnectionState, string>> = {
 
 type Account = ReturnType<typeof useAccount>;
 
+const RELAY_DOT: Readonly<Record<RelayConnectionState, string>> = {
+  connecting: "bg-caution",
+  connected: "bg-success",
+  unreachable: "bg-disabled-foreground",
+};
+
+function RelayStatus({ relay, waiting = false }: { relay: RelayConnectionState; waiting?: boolean }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-3">
+      {waiting && <span>Waiting for approval</span>}
+      <span className="inline-flex items-center gap-2">
+        <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", RELAY_DOT[relay])} />
+        {RELAY_TEXT[relay]}
+      </span>
+    </span>
+  );
+}
+
 function SasCode({ code }: { code: string }) {
   return (
-    <span data-testid="sas-code" className="font-mono text-title tabular-nums tracking-widest">
+    <span data-testid="sas-code" className="mr-2 type-pairing-code tracking-widest">
       {code.slice(0, 3)} {code.slice(3)}
     </span>
   );
@@ -48,9 +67,9 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
             <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, false)}>
               Doesn't match
             </InfoAction>
-            <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, true)}>
+            <Button size="sm" disabled={busy} onClick={() => void account.answerApproval(requestId, true)}>
               Match
-            </InfoAction>
+            </Button>
           </span>
         )
       }
@@ -147,7 +166,7 @@ function PriorityGroup({
 }) {
   const busy = account.busy === "priority";
   return (
-    <SettingsGroup title="Hub order">
+    <SettingsGroup title="Hub order" className="order-last">
       {priority.length === 0 ? (
         <p className="py-1.5 text-minor text-muted-foreground">No computer can host the Feishu bot</p>
       ) : (
@@ -156,15 +175,15 @@ function PriorityGroup({
           const name = device?.name ?? id.slice(0, 8);
           const detail = id === holder ? "Hosting the Feishu bot now" : device?.online === false ? "Offline" : undefined;
           return (
-            <SettingsRow key={id} label={`${index + 1}. ${name}`} detail={detail}>
+            <SettingsRow key={id} label={name} icon={<span className="settings-rank">{index + 1}</span>} detail={detail}>
               {() => (
-                <span className="flex items-center gap-1 pointer-coarse:gap-3.5">
-                  <Button variant="ghost" size="icon-xs" aria-label={`Move ${name} up`} disabled={busy || index === 0} onClick={() => void account.setPriority(movePriority(priority, id, -1))}>
+                <span className="flex items-center gap-2 pointer-coarse:gap-3.5">
+                  <Button variant="outline" size="icon" aria-label={`Move ${name} up`} disabled={busy || index === 0} onClick={() => void account.setPriority(movePriority(priority, id, -1))}>
                     <ArrowUp aria-hidden="true" />
                   </Button>
                   <Button
-                    variant="ghost"
-                    size="icon-xs"
+                    variant="outline"
+                    size="icon"
                     aria-label={`Move ${name} down`}
                     disabled={busy || index === priority.length - 1}
                     onClick={() => void account.setPriority(movePriority(priority, id, 1))}
@@ -223,22 +242,11 @@ export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
   if (status.state === "awaiting_approval") {
     return (
       <SettingsGroup title="Account">
-        <SettingsRow
-          label={status.login.login}
-          error={account.error}
-        >
+        <SettingsRow label={status.login.login} detail={<RelayStatus relay={status.relay} waiting />} error={account.error}>
           {() => (
-            <span className="flex min-w-0 items-center gap-4.5">
-              <ReadonlyValue>
-                <span className="inline-flex flex-wrap items-center justify-end gap-x-3">
-                  <span>Waiting for approval</span>
-                  <span>{RELAY_TEXT[status.relay]}</span>
-                </span>
-              </ReadonlyValue>
-              <InfoAction disabled={account.busy !== null} onClick={() => void account.signOut()}>
-                Sign out
-              </InfoAction>
-            </span>
+            <InfoAction disabled={account.busy !== null} onClick={() => void account.signOut()}>
+              Sign out
+            </InfoAction>
           )}
         </SettingsRow>
         {status.approval !== null && <ApprovalRow account={account} approval={status.approval} joining />}
@@ -249,20 +257,17 @@ export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
   return (
     <>
       <SettingsGroup title="Account">
-        <SettingsRow label={status.login.login} error={account.error}>
+        <SettingsRow label={status.login.login} detail={<RelayStatus relay={status.relay} />} error={account.error}>
           {() => (
-            <span className="flex min-w-0 items-center gap-4.5">
-              <ReadonlyValue>{RELAY_TEXT[status.relay]}</ReadonlyValue>
-              <InfoAction disabled={account.busy !== null} onClick={() => void account.signOut()}>
-                {account.busy === "logout" && <Loader2 className="size-3.5" aria-hidden="true" />}
-                Sign out
-              </InfoAction>
-            </span>
+            <InfoAction disabled={account.busy !== null} onClick={() => void account.signOut()}>
+              {account.busy === "logout" && <Loader2 className="size-3.5" aria-hidden="true" />}
+              Sign out
+            </InfoAction>
           )}
         </SettingsRow>
       </SettingsGroup>
       {status.approvals.length > 0 && (
-        <SettingsGroup title="Waiting to join">
+        <SettingsGroup title="Waiting to join" attention className="order-first">
           {status.approvals.map((approval) => (
             <ApprovalRow key={approval.requestId} account={account} approval={approval} joining={false} />
           ))}

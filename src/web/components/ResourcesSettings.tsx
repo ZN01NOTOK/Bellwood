@@ -150,6 +150,27 @@ function HeldItemRow({
   );
 }
 
+function Flagged({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-2 text-foreground">
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-caution" />
+      <span>{children}</span>
+    </span>
+  );
+}
+
+function StatTile({ label, value, detail }: { label: string; value: string; detail?: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="settings-tile">
+      <div className="settings-tile-body">
+        <span className="settings-stat">{value}</span>
+        <span className="settings-name">{label}</span>
+        {detail !== undefined && <span className="settings-meta flex flex-wrap gap-x-3 tabular-nums">{detail}</span>}
+      </div>
+    </div>
+  );
+}
+
 function OverviewGroup({
   snapshot,
   refreshing,
@@ -174,29 +195,23 @@ function OverviewGroup({
   const heldBranches = snapshot.branches.reduce((sum, r) => sum + r.unmergedHeldCount, 0);
   const heldWorktrees = snapshot.held.filter((h) => h.kind === "worktree").length;
 
-  const workspaceSummaryParts: string[] = [];
-  if (activeBranches > 0) workspaceSummaryParts.push(`${activeBranches} active`);
-  if (cleanableBranches > 0) workspaceSummaryParts.push(`${cleanableBranches} ready to clean`);
-  if (heldWorktrees + heldBranches > 0) workspaceSummaryParts.push(`${heldWorktrees + heldBranches} to review`);
+  const workspaceParts: string[] = [];
+  if (activeBranches > 0) workspaceParts.push(`${activeBranches} active`);
+  if (cleanableBranches > 0) workspaceParts.push(`${cleanableBranches} ready to clean`);
+  if (heldWorktrees + heldBranches > 0) workspaceParts.push(`${heldWorktrees + heldBranches} to review`);
 
   const dbDetail = dbWarnTable ? (
-    <span className="inline-flex items-center gap-1.5 tabular-nums">
-      <span aria-hidden="true" className="size-2 rounded-full shrink-0 bg-caution" />
-      <span>{`${humanTableName(dbWarnTable.table)} ${dbWarnTable.rows.toLocaleString("en-US")} / ${dbWarnTable.rowLimit?.toLocaleString("en-US")}`}</span>
-    </span>
+    <Flagged>{`${humanTableName(dbWarnTable.table)} ${dbWarnTable.rows.toLocaleString("en-US")} / ${dbWarnTable.rowLimit?.toLocaleString("en-US")}`}</Flagged>
   ) : snapshot.database.freelistBytes >= 1024 * 1024 ? (
-    <span className="tabular-nums">{`${formatBytes(snapshot.database.freelistBytes)} freeable`}</span>
+    `${formatBytes(snapshot.database.freelistBytes)} freeable`
   ) : undefined;
 
   const storageDetail = storageWarn ? (
-    <span className="inline-flex items-center gap-1.5 tabular-nums">
-      <span aria-hidden="true" className="size-2 rounded-full shrink-0 bg-caution" />
-      <span>
-        {storageWarn.maxBytes !== null
-          ? `${humanDirectoryLabel(storageWarn)} ${formatBytes(storageWarn.bytes)} / ${formatBytes(storageWarn.maxBytes)}`
-          : `${humanDirectoryLabel(storageWarn)} ${storageWarn.fileCount} / ${storageWarn.maxFiles} files`}
-      </span>
-    </span>
+    <Flagged>
+      {storageWarn.maxBytes !== null
+        ? `${humanDirectoryLabel(storageWarn)} ${formatBytes(storageWarn.bytes)} / ${formatBytes(storageWarn.maxBytes)}`
+        : `${humanDirectoryLabel(storageWarn)} ${storageWarn.fileCount} / ${storageWarn.maxFiles} files`}
+    </Flagged>
   ) : undefined;
 
   const actionBar = (
@@ -213,44 +228,27 @@ function OverviewGroup({
   );
 
   return (
-    <SettingsGroup title="Summary" action={actionBar}>
-      <SettingsRow label="Chat & app data" detail={dbDetail}>
-        {(id) => <ReadonlyValue id={id}><span className="tabular-nums">{formatBytes(dbBytes)}</span></ReadonlyValue>}
-      </SettingsRow>
-      <SettingsRow label="Files & workspaces" detail={storageDetail}>
-        {(id) => <ReadonlyValue id={id}><span className="tabular-nums">{formatBytes(storageBytes)}</span></ReadonlyValue>}
-      </SettingsRow>
-      <SettingsRow label="Worker workspaces">
-        {(id) => (
-          <ReadonlyValue id={id}>
-            <span className="inline-flex flex-wrap items-center justify-end gap-x-3 tabular-nums">
-              {workspaceSummaryParts.length === 0 ? (
-                <span>None</span>
-              ) : (
-                workspaceSummaryParts.map((part) => <span key={part}>{part}</span>)
-              )}
-            </span>
-          </ReadonlyValue>
-        )}
-      </SettingsRow>
-      <SettingsRow label="Background processes">
-        {(id) => (
-          <ReadonlyValue id={id}>
-            <span className="inline-flex items-center gap-3 tabular-nums">
+    <SettingsGroup title="Summary" action={actionBar} bare>
+      <div className="settings-grid" data-cols="4" data-kind="stats">
+        <StatTile label="Chat & app data" value={formatBytes(dbBytes)} detail={dbDetail} />
+        <StatTile label="Files & workspaces" value={formatBytes(storageBytes)} detail={storageDetail} />
+        <StatTile
+          label="Worker workspaces"
+          value={String(activeBranches + cleanableBranches + heldWorktrees + heldBranches)}
+          detail={workspaceParts.length === 0 ? undefined : workspaceParts.map((part) => <span key={part}>{part}</span>)}
+        />
+        <StatTile
+          label="Background processes"
+          value={String(snapshot.processes.trackedCount)}
+          detail={
+            <>
               <span>{`${snapshot.processes.trackedCount} running`}</span>
-              {snapshot.processes.leakedCount > 0 && (
-                <span className="inline-flex items-center gap-1.5 text-foreground">
-                  <span aria-hidden="true" className="size-2 rounded-full bg-caution" />
-                  <span>{`${snapshot.processes.leakedCount} leftover`}</span>
-                </span>
-              )}
-            </span>
-          </ReadonlyValue>
-        )}
-      </SettingsRow>
-      {lastCleanup !== null && (
-        <div className="py-1 text-xs text-muted-foreground tabular-nums">{summarizeCleanup(lastCleanup)}</div>
-      )}
+              {snapshot.processes.leakedCount > 0 && <Flagged>{`${snapshot.processes.leakedCount} leftover`}</Flagged>}
+            </>
+          }
+        />
+      </div>
+      {lastCleanup !== null && <p className="settings-meta mt-3 tabular-nums">{summarizeCleanup(lastCleanup)}</p>}
     </SettingsGroup>
   );
 }
@@ -459,7 +457,7 @@ export function ResourcesSettings({
       {model.snapshot !== null && (
         <>
           {model.partitioned.needsDecision.length > 0 && (
-            <SettingsGroup title="Needs review">
+            <SettingsGroup title="Needs review" attention>
               {model.partitioned.needsDecision.map((item) => {
                 const key = `${item.kind}:${item.targetKey}`;
                 return (

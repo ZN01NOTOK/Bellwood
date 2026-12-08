@@ -15,7 +15,7 @@ export function RadioMark({ checked }: { checked: boolean }) {
       className={cn(
         "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors motion-reduce:transition-none",
         checked
-          ? "border-primary bg-primary group-disabled:border-disabled-foreground group-disabled:bg-disabled-foreground"
+          ? "border-control-selected bg-control-selected group-disabled:border-disabled-foreground group-disabled:bg-disabled-foreground"
           : "border-border-strong bg-background group-disabled:border-disabled-border group-disabled:bg-disabled",
       )}
     >

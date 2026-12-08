@@ -41,7 +41,6 @@ async function openSecurity() {
   render(<TestSettingsDialog />);
   await user.click(screen.getByRole("tab", { name: "Security & Access" }));
   const panel = screen.getByRole("tabpanel", { name: "Security & Access" });
-  await user.click(within(panel).getByRole("button", { name: /Signed-in browsers/ }));
   await within(panel).findByText("Android Chrome");
   return panel;
 }
@@ -51,20 +50,21 @@ const rowOf = (el: HTMLElement) => el.closest("[data-slot='settings-row']") as H
 const controlsOf = (row: HTMLElement) => row.children[1] as HTMLElement;
 
 describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", () => {
-  it("右栏 min-w-0、分组那一列 grid-cols-1：内容再长也撑不开右栏（长内容曾把按钮挤到弹窗外面）", async () => {
+  it("右栏 min-w-0、内容列 settings-col + info-list grid-cols-1：内容再长也撑不开右栏", async () => {
     const panel = await openSecurity();
     expect(classOf(panel)).toContain("min-w-0");
     const scroller = panel.lastElementChild as HTMLElement;
-    expect(classOf(scroller)).toContain("overflow-y-auto");
-    // The content column is capped at max-w-160, centered, and grid-cols-1 so long content cannot stretch it
-    expect(classOf(scroller.firstElementChild as HTMLElement)).toEqual(expect.arrayContaining(["grid-cols-1", "max-w-160", "mx-auto"]));
+    expect(classOf(scroller)).toEqual(expect.arrayContaining(["settings-scroll", "overflow-y-auto"]));
+    const col = scroller.firstElementChild as HTMLElement;
+    expect(classOf(col)).toContain("settings-col");
+    const list = col.querySelector(".info-list") as HTMLElement;
+    expect(classOf(list)).toContain("grid-cols-1");
     for (const group of within(panel).getAllByRole("region")) {
-      // 自己是 grid 的分组（带标题的）列宽也不跟内容走
       if (classOf(group).includes("grid")) expect(classOf(group)).toContain("grid-cols-1");
     }
   });
 
-  it("设置是工作台里的一页：盖住最左栏右边，没有遮罩、外框和阴影；内容是白纸面，关闭在表头里，分组不画框", () => {
+  it("设置是工作台里的一页：盖住最左栏右边，没有遮罩、外框和阴影；内容是中性浅灰面配白卡，分组采用 .info-card 或平铺网格", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={devices} section="general" />);
     const page = screen.getByRole("dialog", { name: "Settings" });
     expect(page).toHaveAttribute("data-page");
@@ -72,11 +72,12 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
     expect(page.className).not.toMatch(/shadow|(^|\s)border(\s|$)|rounded/);
     expect(document.querySelector("[data-slot='dialog-overlay']")).toHaveClass("bg-transparent");
     const panel = screen.getByRole("tabpanel", { name: "General" });
-    expect(panel).toHaveClass("shell-sheet");
-    expect(within(panel.querySelector("header")!).getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(panel).toHaveClass("settings-sheet", "settings-ui", "shell-sheet");
+    expect(within(panel).getByRole("button", { name: "Close" })).toBeInTheDocument();
     const groups = within(panel).getAllByRole("region");
     expect(groups.length).toBeGreaterThan(0);
-    for (const group of groups) expect(group.lastElementChild?.className).not.toMatch(/(^|\s)(border|rounded-\S+|bg-\S+)(\s|$)/);
+    expect(within(panel).getByRole("region", { name: "Notifications" }).querySelector(".info-card")).not.toBeNull();
+    expect(within(panel).getByRole("region", { name: "Interface scale" }).querySelector(".settings-grid")).not.toBeNull();
   });
 
   it("会话那一行：Sign out 在行右边那块里，那块靠右、不收缩、不比行宽；左边名字和小字能收（截断、换行）让路", async () => {
@@ -93,12 +94,14 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
     expect(label).toHaveAttribute("title", "Android Chrome");
   });
 
-  it("所有行的右边块（Sign out、Sign out all、Show QR code）都是同一套：靠右、不收缩、不比行宽", async () => {
+  it("所有行的右边块（Show QR code、Sign out）都是同一套，Sign out all 挂在 Signed-in browsers 组头", async () => {
     const panel = await openSecurity();
-    for (const name of ["Show QR code", "Sign out Mac Chrome", "Sign out all"]) {
+    for (const name of ["Show QR code", "Sign out Mac Chrome"]) {
       const controls = controlsOf(rowOf(within(panel).getByRole("button", { name })));
       expect(classOf(controls)).toEqual(expect.arrayContaining(["ml-auto", "shrink-0", "max-w-full"]));
     }
+    const browsers = within(panel).getByRole("region", { name: "Signed-in browsers" });
+    expect(within(browsers).getByRole("button", { name: "Sign out all" }).closest(".info-heading")).not.toBeNull();
   });
 
   it("切到别的分类（General、Capabilities、Resources、Computers）右栏同一套约束", async () => {
@@ -108,7 +111,7 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
       await user.click(screen.getByRole("tab", { name }));
       const panel = screen.getByRole("tabpanel", { name });
       expect(classOf(panel)).toContain("min-w-0");
-      await waitFor(() => expect(classOf(panel.lastElementChild!.firstElementChild!)).toContain("grid-cols-1"));
+      await waitFor(() => expect(classOf(panel.querySelector(".info-list")!)).toContain("grid-cols-1"));
     }
   });
 

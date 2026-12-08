@@ -98,26 +98,26 @@ describe("T2 SettingsGroup draws no box anywhere", () => {
     expectNoBoxInside(group);
   });
 
-  it("draws no box on the Settings page", () => {
+  it("uses .info-card containers on the Settings page without nested utility boxes inside cards", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
     const panel = screen.getByRole("tabpanel", { name: "General" });
     const groups = within(panel).getAllByRole("region");
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) {
       expect(group).toHaveClass("info-sec");
-      expectNoBoxInside(group);
+      for (const card of group.querySelectorAll<HTMLElement>(".info-card")) expectNoBoxInside(card);
     }
   });
 });
 
-describe("T3 Settings categories read like PM list rows", () => {
-  it("renders every category trigger at h-6.5 text-minor", () => {
+describe("T3 Settings categories use aligned 32px desktop rows", () => {
+  it("renders every category trigger at h-8 text-body", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
     const tabs = within(screen.getByRole("tablist", { name: "Settings categories" })).getAllByRole("tab");
     expect(tabs.length).toBeGreaterThan(0);
     for (const tab of tabs) {
-      expect(tab).toHaveClass("h-6.5", "text-minor");
-      expect(tab).not.toHaveClass("h-9", "text-body");
+      expect(tab).toHaveClass("h-8", "text-body");
+      expect(tab).not.toHaveClass("h-6.5");
     }
   });
 });
@@ -140,11 +140,9 @@ describe("T4 row actions are text actions", () => {
   });
 
   it("Show QR code and Sign out on Security & Access", async () => {
-    const user = userEvent.setup();
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="security" />);
     const panel = screen.getByRole("tabpanel", { name: "Security & Access" });
     expectTextAction(within(panel).getByRole("button", { name: "Show QR code" }));
-    await user.click(within(panel).getByRole("button", { name: /Signed-in browsers/ }));
     expectTextAction(await within(panel).findByRole("button", { name: "Sign out Android Chrome" }));
   });
 });

@@ -57,9 +57,9 @@ export const UI_RULES = [
   {
     id: "ui:warm-wood-pixel-boundary",
     category: "invariants",
-    rule: "Warm dark wood frame, lighter year-ring wood lists, and white/warm-paper content sheets; pixel art stays strictly on character avatars and brand illustrations while every UI control and icon uses smooth line art (lucide-react).",
-    whenToUse: ["All shell chrome, navigation rails, content sheets, and icon choices."],
-    neverUse: ["Pixel-art icons inside buttons, menus, or badges", "Cool gray chrome replacing warm wood and paper"],
+    rule: "Warm dark wood frame, lighter year-ring wood lists, white/warm-paper workbench sheets, and neutral gray-white settings sheets (--settings-sheet) with crisp white cards and cobalt/emerald control accents; pixel art stays strictly on character avatars and brand illustrations while every UI control and icon uses smooth line art (lucide-react).",
+    whenToUse: ["All shell chrome, navigation rails, content sheets, settings cards, and icon choices."],
+    neverUse: ["Pixel-art icons inside buttons, menus, or badges", "Cool gray chrome replacing warm wood rails or workbench sheets"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui/icons.test.ts" },
       { kind: "visual-rubric", principleId: "S1" },
@@ -138,7 +138,7 @@ export const UI_RULES = [
   {
     id: "ui:token-and-scale-discipline",
     category: "foundations",
-    rule: `Zero bare hex literals outside :root tokens, radii limited to ${RADII_SUMMARY}px, four rem type tiers (${TYPE_PX_SUMMARY}px at 16px root), font weights 400/500/600 only, standard easing curves, and ${STROKE_PX.hairline}px borders.`,
+    rule: `Zero bare hex literals outside :root tokens, radii limited to ${RADII_SUMMARY}px, registered rem type tiers (${TYPE_PX_SUMMARY}px at 16px root), Lato font weights 400/500/600/700/900 only, standard easing curves, and ${STROKE_PX.hairline}px borders.`,
     whenToUse: ["Every stylesheet declaration and component className in src/web/."],
     neverUse: ["Arbitrary hex colors in components or CSS rules", "Off-scale radii (1px/3px/6px/10px)", "Fixed px font sizes or widths"],
     enforcedBy: [
@@ -220,7 +220,7 @@ export const UI_RULES = [
   {
     id: "ui:semantic-type-roles",
     category: "foundations",
-    rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600), and line height (1rem/1.25rem/1.5rem/1.625/1.5) without --text-body overrides.",
+    rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600/700/900), and line height (1rem/1.25rem/1.375rem/1.5rem/1.75rem/2rem/1.625/1.5) without --text-body overrides.",
     whenToUse: ["Every page title, panel title, prose block, control, list row, section label, meta caption, and code surface."],
     neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Section actions larger than their sectionLabel"],
     enforcedBy: [
@@ -261,7 +261,7 @@ export const UI_RULES = [
   {
     id: "ui:keyline-and-rem-bleed",
     category: "layout",
-    rule: "Panel headers, content, and interactive rows share the --panel-pad-x keyline across all scales and container widths via rem-symmetric --row-bleed-x hover bleed and left-aligned settings columns (max-w-160), eliminating 1.5px-12px near-miss edge drift.",
+    rule: "Panel headers, content, and interactive rows share the --panel-pad-x keyline across all scales and container widths via rem-symmetric --row-bleed-x hover bleed, while Settings uses a centered clamped card column (.settings-col) with aligned page and detail headers, eliminating 1.5px-12px near-miss edge drift.",
     whenToUse: ["Right WorkPanel views, virtual lists, navigation columns, and Settings pages."],
     neverUse: ["Physical -8px / calc(100% + 16px) hover bleed", "Container queries overriding header padding without updating --panel-pad-x", "1.5px-12px near-miss left edges"],
     enforcedBy: [
@@ -331,7 +331,7 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   {
     surface: "Full-Workspace Page",
     scrim: "none",
-    whenToUse: "Settings categories on year-ring wood joined to a white sheet, or full Router workbench.",
+    whenToUse: "Settings categories on year-ring wood joined to a neutral --settings-sheet canvas with white cards, or full Router workbench.",
     neverUse: "Framing Settings as a centered floating modal over a dark backdrop.",
   },
   {
@@ -349,11 +349,11 @@ export interface ActionTier {
 }
 
 export const ACTION_HIERARCHY: readonly ActionTier[] = [
-  { variant: "default", role: "Single primary commitment or pastel send action", surface: "Solid --send/--primary with high-contrast ink" },
-  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "White --background with 1px --border-strong" },
+  { variant: "default", role: "Single primary commitment, PM pastel send action, or emerald Settings primary action", surface: "Solid --send outside Settings, solid --control-positive with white ink inside Settings" },
+  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "White --background with 1px --border-strong (--settings-border in Settings)" },
   { variant: "ghost", role: "Tertiary toolbar trigger or quiet icon action", surface: "Transparent rest, solid --hover on hover" },
-  { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action, solid --hover fill" },
-  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Warm brick --danger text, solid --danger-soft hover" },
+  { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action in Info; crisp bordered white button in Settings cards" },
+  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Warm brick --danger text, --danger-line border in Settings, solid --danger-soft hover" },
   { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill, --danger-line border, --danger text (never scarlet)" },
 ];
 
@@ -367,7 +367,7 @@ export const INTERACTION_STATES: readonly InteractionStateSpec[] = [
   { state: "Hover", visualRule: "Shift fill one solid step (--hover, --send-hover, --danger-hover); never lift with glow." },
   { state: "Focus-Visible", visualRule: "2px solid --border-focus outline (offset 1px) or field-focus ring; never suppressed by outline-none." },
   { state: "Pressed", visualRule: "Shift fill one solid darker step (--send-press, --danger-press, or subtle solid mix) at 120ms." },
-  { state: "Selected", visualRule: "Flat fill change (--row-selected on wood, tile-open with 1px --select-line on paper); font weight stays unchanged." },
+  { state: "Selected", visualRule: "Flat fill change (--row-selected on wood, tile-open with 1px --select-line on workbench paper, --control-selected cobalt blue for active filter tabs, radio marks, and selected option tiles)." },
   { state: "Disabled", visualRule: "100% opaque muted fill and accessible ink (never opacity-40/50/60)." },
   { state: "Invalid", visualRule: "1px --danger border and concise inline error text in --danger." },
   { state: "Read-Only / Offline", visualRule: "Solid neutral fill and solid muted indicator token; never faded avatar or translucent dot." },

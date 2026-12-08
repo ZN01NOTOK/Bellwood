@@ -28,28 +28,26 @@ describe("Interface scale", () => {
     expect(readUiScale()).toBe("sm");
   });
 
-  it("Settings offers Compact, Default, Large, and XL in a menu showing Default, and a pick applies and saves the scale", async () => {
+  it("Settings offers Compact, Default, Large, and XL option cards with Default checked, and a pick applies and saves the scale", async () => {
     const user = userEvent.setup();
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} />);
-    const trigger = screen.getByRole("combobox", { name: "Interface scale" });
-    expect(trigger).toHaveTextContent("Default");
-    await user.click(trigger);
-    const listbox = await screen.findByRole("listbox");
-    expect(within(listbox).getAllByRole("option").map((o) => o.textContent)).toEqual(["Compact", "Default", "Large", "XL"]);
-    expect(within(listbox).getByRole("option", { name: "Default" })).toHaveAttribute("aria-selected", "true");
+    const group = screen.getByRole("radiogroup", { name: "Interface scale" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios.map((r) => r.querySelector(".settings-name")?.textContent)).toEqual(["Compact", "Default", "Large", "XL"]);
+    expect(within(group).getByRole("radio", { name: /Default/ })).toHaveAttribute("aria-checked", "true");
 
-    await user.click(within(listbox).getByRole("option", { name: "XL" }));
+    await user.click(within(group).getByRole("radio", { name: /XL/ }));
     expect(document.documentElement.dataset.uiScale).toBe("xl");
     expect(localStorage.getItem(UI_SCALE_KEY)).toBe("xl");
-    expect(screen.getByRole("combobox", { name: "Interface scale" })).toHaveTextContent("XL");
+    expect(within(group).getByRole("radio", { name: /XL/ })).toHaveAttribute("aria-checked", "true");
 
-    await user.click(screen.getByRole("combobox", { name: "Interface scale" }));
-    await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: "Compact" }));
+    await user.click(within(group).getByRole("radio", { name: /Compact/ }));
     expect(document.documentElement.dataset.uiScale).toBe("sm");
     expect(localStorage.getItem(UI_SCALE_KEY)).toBe("sm");
+    expect(within(group).getByRole("radio", { name: /Compact/ })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("sets Default to 17.5px with the other scales 1.5px apart, as percentages in styles.css, and an unset scale renders as Default", () => {
+  it("sets Default to 17.5px with the other scales 1.5px apart, as percentages in styles.css, and registers every theme type tier", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(UI_SCALES.map((scale) => UI_SCALE_ROOT_PX[scale])).toEqual([16, 17.5, 19, 20.5]);
     expect(css).toMatch(/html,\s*html\[data-ui-scale="md"\]\s*\{/);
@@ -57,14 +55,15 @@ describe("Interface scale", () => {
       const percent = new RegExp(`html\\[data-ui-scale="${scale}"\\]\\s*\\{\\s*font-size:\\s*([0-9.]+)%`).exec(css)?.[1];
       expect(Number(percent), scale).toBe((UI_SCALE_ROOT_PX[scale] / 16) * 100);
     }
-    for (const token of ["title", "body", "minor"]) expect(css).toMatch(new RegExp(`--text-${token}: [0-9.]+rem;`));
-    expect(css).not.toMatch(/--text-display:/);
+    for (const token of ["minor", "body", "title", "heading", "pairing", "display", "stat"]) {
+      expect(css).toMatch(new RegExp(`--text-${token}: [0-9.]+rem;`));
+    }
   });
 
-  it("keeps four type sizes (12, 13.5, 15, 16 at a 16px root) with no 14px label size and no old text-small name", () => {
+  it("keeps registered rem type sizes (13.5, 15, 16, 18, 20, 22, 24 at a 16px root) with no 14px label size and no old text-small name", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     const rem = (token: string) => Number(new RegExp(`--text-${token}: ([0-9.]+)rem;`).exec(css)?.[1]) * 16;
-    expect([rem("minor"), rem("body"), rem("title")]).toEqual([13.5, 15, 16]);
+    expect([rem("minor"), rem("body"), rem("title"), rem("heading"), rem("pairing"), rem("display"), rem("stat")]).toEqual([13.5, 15, 16, 18, 20, 22, 24]);
     expect(css).not.toMatch(/--text-small:/);
     expect(css).not.toMatch(/--text-label:/);
     for (const dir of ["src/web/components", "src/web/ui"]) {
@@ -92,5 +91,7 @@ describe("Interface scale", () => {
   it("自定义字号不会被 tailwind-merge 当成颜色吃掉", () => {
     expect(cn("text-body", "text-muted-foreground")).toBe("text-body text-muted-foreground");
     expect(cn("text-body", "text-minor")).toBe("text-minor");
+    expect(cn("text-display", "text-foreground")).toBe("text-display text-foreground");
+    expect(cn("text-stat", "text-heading")).toBe("text-heading");
   });
 });

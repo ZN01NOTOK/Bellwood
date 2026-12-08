@@ -73,7 +73,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     usage: () => `
   - \`${HUB} memory show\`：看正文与体检
   - \`${HUB} memory set --reason "<理由>" --stdin\`：写回**完整**记忆（马上生效）`,
-    what: `跨会话长期记忆（${MEMORY_RESIDENT_MAX_BYTES / 1024} KB、单条 ${MEMORY_ENTRY_MAX_BYTES} B），每条以 \`- [rule]\`、\`- [index]\` 或 \`- [until YYYY-MM-DD]\` 开头，只写结论、理由放 \`--reason\`；长材料存记忆目录，写 \`- [index] 做什么前先读 <文件>\`。`,
+    what: `跨会话长期记忆（${MEMORY_RESIDENT_MAX_BYTES / 1024} KB、单条 ${MEMORY_ENTRY_MAX_BYTES} B），每条以 \`- [rule]\`、\`- [index]\` 或 \`- [until YYYY-MM-DD]\` 开头，只写结论、理由放 \`--reason\`；长材料存记忆目录，1 文件 1 条目，写 \`- [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）\`。`,
     when: "记长期规矩、有时效事实或文件入口，改前先 `show`。Worker 读不到，要它守的写进任务说明、角色或项目规矩文件。",
     visible: "资料页的 Memory，用户能看、改和撤销。",
   },

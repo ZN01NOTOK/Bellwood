@@ -210,8 +210,8 @@ describe("auditMemory finding coverage", () => {
   it("detects file_not_indexed, file_too_large, tree_over_budget, and tree_over_count with PM vs role budgets", () => {
     const resident = [
       "- [index] notes/release.md: read before releasing",
-      "- [index] ./notes/local.md.",
-      "- [index] 见notes/zh-ref.md",
+      "- [index] ./notes/local.md: read when updating local config.",
+      "- [index] 改本地脚本前见notes/zh-ref.md",
       "- [index] repo:REVIEW.md: repository checklist",
       "- [index] repo:docs/nested.md: nested repo file",
       "- [index] notes/prefix.md.bak: backup copy",
@@ -311,7 +311,12 @@ describe("auditMemory finding coverage", () => {
         expect(isMemoryFileIndexed(line, relPath), `${relPath} in ${line}`).toBe(true);
       }
       const tree: MemoryTreeItem[] = [{ path: relPath, bytes: 64, isDir: false }];
-      const audit = auditMemory({ owner: "pm", resident: `- [index] ${relPath}`, tree, today: TODAY });
+      const audit = auditMemory({
+        owner: "pm",
+        resident: `- [index] Read \`${relPath}\` only when updating this topic (skip for routine edits).`,
+        tree,
+        today: TODAY,
+      });
       expect(audit.findings, relPath).toEqual([]);
     }
 
@@ -351,6 +356,120 @@ describe("auditMemory finding coverage", () => {
       "entry_untagged@7",
       "file_not_indexed",
     ]);
+  });
+
+  it("detects index_missing_file for missing local paths while ignoring repo:, URLs, and non-local paths", () => {
+    expect(MEMORY_RULES.index_missing_file).toEqual({ scope: "tree", blocksAgentWrite: false });
+    const tree: MemoryTreeItem[] = [
+      { path: "notes/live.md", bytes: 128, isDir: false },
+      { path: "notes/space name.md", bytes: 128, isDir: false },
+      { path: "notes/cafe\u0301.md", bytes: 128, isDir: false },
+      { path: "notes/no-ext", bytes: 64, isDir: false },
+    ];
+    const resident = [
+      "- [index] Read notes/live.md only when updating live configs (skip for routine edits).",
+      "- [index] Read [spaced](notes/space%20name.md#section) only when editing spaces.",
+      "- [index] Read notes/caf\u00e9.md only when editing cafe settings.",
+      "- [index] Read notes/no-ext only when running legacy checks.",
+      "- [index] Read repo:docs/does-not-exist.md only when checking repo docs.",
+      "- [index] Read https://example.com/docs/missing.md only when checking external specs.",
+      "- [index] Read ../outside.md or /tmp/local.md or ~/home.md or C:\\win\\a.md only when debugging.",
+      "- [index] Read shared:ui-taste.md or skill:frontend-rules or MEMORY.md only when styling.",
+      "- [index] Read notes/missing.md only when preparing releases (skip for routine edits).",
+      "- [index] Read `notes/gone note.md` and `notes/gone note.md` only when updating notes.",
+      "- [index] 仅在发版时读 ./notes/old-guide（日常不读）",
+      "- [index] 仅在排查时读 notes/缺失文档.md（常规任务不读）",
+      "- [index] [broken](notes/missing%20link.md) only when checking links.",
+    ].join("\n");
+
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+    expect(audit.findings).toEqual([
+      { kind: "index_missing_file", line: 9, path: "notes/missing.md" },
+      { kind: "index_missing_file", line: 10, path: "notes/gone note.md" },
+      { kind: "index_missing_file", line: 11, path: "notes/old-guide" },
+      { kind: "index_missing_file", line: 12, path: "notes/缺失文档.md" },
+      { kind: "index_missing_file", line: 13, path: "notes/missing link.md" },
+    ]);
+
+    expect(auditMemory({ owner: "pm", resident, tree: null, today: TODAY }).findings).toEqual([]);
+    expect(agentMemoryWriteVerdict("", resident, TODAY)).toEqual({ ok: true });
+
+    const emptyTreeAudit = auditMemory({
+      owner: "pm",
+      resident: "- [index] Read ghost.md only when preparing releases.",
+      tree: [],
+      today: TODAY,
+    });
+    expect(emptyTreeAudit.findings).toEqual([{ kind: "index_missing_file", line: 1, path: "ghost.md" }]);
+  });
+
+  it("detects index_multi_file when a single [index] entry references 2+ distinct files (local or repo:)", () => {
+    expect(MEMORY_RULES.index_multi_file).toEqual({ scope: "entry", blocksAgentWrite: false });
+    const tree: MemoryTreeItem[] = [
+      { path: "a.md", bytes: 64, isDir: false },
+      { path: "b.md", bytes: 64, isDir: false },
+      { path: "notes/no-ext-1", bytes: 64, isDir: false },
+      { path: "notes/no-ext-2", bytes: 64, isDir: false },
+    ];
+    const resident = [
+      "- [index] Read a.md and ./a.md only when checking A (skip for routine edits).",
+      "- [index] Read a.md and https://example.com/b.md only when checking A.",
+      "- [index] Read a.md only when editing src/web/Button.tsx (skip for backend).",
+      "- [index] Read a.md and b.md only when doing migrations (skip for bugfixes).",
+      "- [index] 仅在改前端时读 a.md 和 repo:docs/ui-standard.md（不碰前端不读）",
+      "- [index] Read repo:docs/a.md, repo:docs/b.md, and repo:docs/c.md only when releasing.",
+      "- [index] Read notes/no-ext-1 and notes/no-ext-2 only when checking raw notes.",
+    ].join("\n");
+
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+    expect(audit.findings).toEqual([
+      { kind: "index_multi_file", line: 4, count: 2 },
+      { kind: "index_multi_file", line: 5, count: 2 },
+      { kind: "index_multi_file", line: 6, count: 3 },
+      { kind: "index_multi_file", line: 7, count: 2 },
+    ]);
+    expect(agentMemoryWriteVerdict("", resident, TODAY)).toEqual({ ok: true });
+  });
+
+  it("detects index_vague_trigger conservatively on very short or catch-all triggers without false positives", () => {
+    expect(MEMORY_RULES.index_vague_trigger).toEqual({ scope: "entry", blocksAgentWrite: false });
+    const tree: MemoryTreeItem[] = [{ path: "guide.md", bytes: 128, isDir: false }];
+    const shouldFlag = [
+      "- [index] guide.md",
+      "- [index] guide.md: notes",
+      "- [index] guide.md：规范",
+      "- [index] guide.md (see guide.md)",
+      "- [index] guide.md：按需查阅这份参考资料",
+      "- [index] guide.md：需要时读一下",
+      "- [index] guide.md：相关时查看说明",
+      "- [index] guide.md：当需要时读这份文档",
+      "- [index] guide.md：做开发前先读一遍",
+      "- [index] Read guide.md as needed.",
+      "- [index] Read guide.md when needed.",
+      "- [index] Read guide.md when relevant.",
+      "- [index] Read guide.md only when needed.",
+      "- [index] Read guide.md before coding.",
+    ];
+    for (const line of shouldFlag) {
+      const audit = auditMemory({ owner: "pm", resident: line, tree, today: TODAY });
+      expect(audit.findings, line).toEqual([{ kind: "index_vague_trigger", line: 1 }]);
+      expect(agentMemoryWriteVerdict("", line, TODAY), line).toEqual({ ok: true });
+    }
+
+    const shouldPass = [
+      "- [index] 仅在改前端样式时读 guide.md（改后端不读）",
+      "- [index] Read guide.md only when changing billing (skip for routine edits).",
+      "- [index] 仅在做跨模块重构时按需读 guide.md（单点修复不读）",
+      "- [index] 当排查断连问题时按需查阅 guide.md",
+      "- [index] Read guide.md as needed only when debugging timeouts.",
+      "- [index] Read guide.md when needed for migration work (skip for UI fixes).",
+      "- [index] guide.md: read before releasing a new build.",
+      "- [index] 改数据库表结构前先读 guide.md",
+    ];
+    for (const line of shouldPass) {
+      const audit = auditMemory({ owner: "pm", resident: line, tree, today: TODAY });
+      expect(audit.findings, line).toEqual([]);
+    }
   });
 });
 
@@ -446,6 +565,9 @@ describe("formatMemoryFindings", () => {
     { kind: "until_bad_date", line: 8, raw: "2026-02-30" },
     { kind: "until_too_far", line: 9, day: parseLocalDay("2027-02-01")!, limit: MEMORY_UNTIL_MAX_DAYS },
     { kind: "until_expired", line: 10, day: parseLocalDay("2026-11-28")! },
+    { kind: "index_missing_file", line: 11, path: "notes/missing.md" },
+    { kind: "index_multi_file", line: 12, count: 3 },
+    { kind: "index_vague_trigger", line: 13 },
     { kind: "file_not_indexed", path: "notes/a/b.md" },
     { kind: "file_too_large", path: "notes/big.md", bytes: 92_160, limit: MEMORY_FILE_MAX_BYTES },
     { kind: "tree_over_budget", bytes: 1_200_000, limit: MEMORY_PM_TREE_MAX_BYTES },
@@ -459,25 +581,35 @@ describe("formatMemoryFindings", () => {
     expect(zh.split("\n")).toHaveLength(allFindings.length);
     expect(zh).toContain("12.9 KB");
     expect(zh).toContain("精简结论");
-    expect(zh).toContain("做什么前先读");
+    expect(zh).toContain("仅在<具体场景>时读");
     expect(zh).toContain("第 3 行");
     expect(zh).toContain("并入上面条目");
     expect(zh).toContain("[index]");
+    expect(zh).toContain("notes/missing.md");
+    expect(zh).toContain("1 文件 1 条目");
+    expect(zh).toContain("触发条件过短或过于宽泛");
     expect(zh).toContain("[user] 和 [feedback] 改 [rule]");
     expect(zh).toContain("[reference] 改 [index]");
     expect(zh).toContain("[project] 改 [until YYYY-MM-DD] 或 [rule]");
+    expect(zh).not.toContain("\u2014");
+    expect(zh).not.toContain("\u00b7");
 
     const en = formatMemoryFindings(allFindings, "en");
     expect(en.split("\n")).toHaveLength(allFindings.length);
     expect(en).toContain("12.9 KB");
     expect(en).toContain("keep only conclusions");
-    expect(en).toContain("Read <file> before");
+    expect(en).toContain("Read <file> only when");
     expect(en).toContain("Line 3");
     expect(en).toContain("merge it into the entry above");
     expect(en).toContain("[index]");
+    expect(en).toContain("notes/missing.md");
+    expect(en).toContain("one file per entry");
+    expect(en).toContain("too short or vague");
     expect(en).toContain("[user] and [feedback] -> [rule]");
     expect(en).toContain("[reference] -> [index]");
     expect(en).toContain("[project] -> [until YYYY-MM-DD] or [rule]");
+    expect(en).not.toContain("\u2014");
+    expect(en).not.toContain("\u00b7");
 
     const rejected = formatMemoryWriteRejection(allFindings.slice(0, 2), "zh");
     expect(rejected).toContain("记忆没有保存");
@@ -550,5 +682,27 @@ describe("formatMemoryFindings", () => {
 
     const cappedOne = formatMemoryFindings(small, "en", { maxItemsPerKind: 1 });
     expect(cappedOne).toContain("First 1: Line 2 (1 more folded, 2 total)");
+
+    const groupedIndexFindings: readonly MemoryFinding[] = [
+      { kind: "index_missing_file", line: 1, path: "a.md" },
+      { kind: "index_missing_file", line: 2, path: "b.md" },
+      { kind: "index_multi_file", line: 3, count: 2 },
+      { kind: "index_multi_file", line: 4, count: 3 },
+      { kind: "index_vague_trigger", line: 5 },
+      { kind: "index_vague_trigger", line: 6 },
+    ];
+    const groupedZh = formatMemoryFindings(groupedIndexFindings, "zh");
+    expect(groupedZh).toContain("失效索引路径（2 处）");
+    expect(groupedZh).toContain("单条索引多个文件（2 处）");
+    expect(groupedZh).toContain("[index] 触发条件过短或宽泛（2 处）");
+    expect(groupedZh).not.toContain("\u2014");
+    expect(groupedZh).not.toContain("\u00b7");
+
+    const groupedEn = formatMemoryFindings(groupedIndexFindings, "en");
+    expect(groupedEn).toContain("Broken [index] links (2)");
+    expect(groupedEn).toContain("[index] entries listing multiple files (2)");
+    expect(groupedEn).toContain("Vague [index] triggers (2)");
+    expect(groupedEn).not.toContain("\u2014");
+    expect(groupedEn).not.toContain("\u00b7");
   });
 });

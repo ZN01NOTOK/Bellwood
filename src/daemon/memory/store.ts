@@ -3,9 +3,6 @@ import {
   closeSync,
   fstatSync,
   lstatSync,
-  mkdirSync,
-  opendirSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmdirSync,
@@ -21,18 +18,10 @@ import {
   MAX_PERSONA_BYTES,
   MEMORY_FILE_MAX_BYTES,
   MEMORY_MAX_FILES,
-  MEMORY_PM_TREE_MAX_BYTES,
-  MEMORY_ROLE_TREE_MAX_BYTES,
-  MEMORY_TREE_MAX_DEPTH,
-  MEMORY_TREE_MAX_ITEMS,
   PM_MEMORY_HASH_CACHE_MAX,
   PM_MEMORY_INDEX_FILE,
-  PM_MEMORY_MAX_DIR_SCAN,
-  PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
   auditMemory,
   checkMemoryFilePath,
-  checkMemoryPathSegment,
-  isSecretFileName,
   localDayFromMs,
   memoryOwnerKey,
   utf8Bytes,
@@ -44,20 +33,40 @@ import {
   type MemoryTreeItem,
 } from "../../shared/index.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
-import { pmMemoryDirPath, roleMemoryDirPath } from "../../shared/paths.ts";
 import {
+  isPathStrictlyInside,
   normalizePathForComparison,
   openRegularFileNoFollowSync,
   renameSyncWithWindowsRetry,
 } from "../platform/index.ts";
+import {
+  isMissingError,
+  memoryOwnerDirPath,
+  ownerTreeMaxBytes,
+  readFileForSnapshot,
+  resolveSafeOwnerDir,
+  resolveSafeParentDir,
+  scanTreeInRealDir,
+  type MemoryStoreRoots,
+} from "./fs-helpers.ts";
+import {
+  materializeMemorySnapshot,
+  readPinnedMemorySnapshot,
+  ROLE_SNAPSHOT_REVISION_FILE,
+  type MaterializeSnapshotOptions,
+} from "./snapshot.ts";
+
+export {
+  memoryOwnerDirPath,
+  materializeMemorySnapshot,
+  readPinnedMemorySnapshot,
+  ROLE_SNAPSHOT_REVISION_FILE,
+  type MaterializeSnapshotOptions,
+  type MemoryStoreRoots,
+};
 
 function contentHash(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
-}
-
-export interface MemoryStoreRoots {
-  readonly pmMemoryDir: string;
-  readonly roleMemoryDir?: string;
 }
 
 export type MemoryIndexRead = { readonly text: string } | { readonly oversize: true };
@@ -83,6 +92,11 @@ export interface WriteMemoryFileOptions {
   readonly createOnly?: boolean;
 }
 
+export interface MemoryFileHash {
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
 export interface MemoryStore {
   ownerDirPath(owner: MemoryOwner): string;
   ensureDir(owner: MemoryOwner): string;
@@ -102,105 +116,14 @@ export interface MemoryStore {
     options?: WriteMemoryFileOptions,
   ): { file: MemoryFileDetail; totalBytes: number };
   deleteFile(owner: MemoryOwner, relPath: string): void;
-  materializeSnapshot(owner: MemoryOwner, target: string): void;
+  hashFile(owner: MemoryOwner, relPath: string): MemoryFileHash | null;
+  materializeSnapshot(owner: MemoryOwner, target: string, options?: MaterializeSnapshotOptions): void;
 }
 
-function isMissingError(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException)?.code === "ENOENT";
-}
-
-function ownerRootDir(roots: MemoryStoreRoots, owner: MemoryOwner): string {
-  if (owner.kind === "pm") return roots.pmMemoryDir;
-  return roots.roleMemoryDir ?? join(dirname(roots.pmMemoryDir), "role-memory");
-}
-
-function ownerIdOf(owner: MemoryOwner): number {
-  const id = owner.kind === "pm" ? owner.pmId : owner.roleId;
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new LedgerRequestError("invalid", `Invalid ${owner.kind} memory owner id`);
-  }
-  return id;
-}
-
-export function memoryOwnerDirPath(roots: MemoryStoreRoots, owner: MemoryOwner): string {
-  const root = ownerRootDir(roots, owner);
-  const id = ownerIdOf(owner);
-  return owner.kind === "pm" ? pmMemoryDirPath(root, id) : roleMemoryDirPath(root, id);
-}
-
-function ownerTreeMaxBytes(owner: MemoryOwner): number {
-  return owner.kind === "pm" ? MEMORY_PM_TREE_MAX_BYTES : MEMORY_ROLE_TREE_MAX_BYTES;
-}
-
-function resolveSafeOwnerDir(roots: MemoryStoreRoots, owner: MemoryOwner, opts: { create: boolean }): string | null {
-  const rootDir = ownerRootDir(roots, owner);
-  const id = ownerIdOf(owner);
-  try {
-    const rootStat = lstatSync(rootDir);
-    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      throw new LedgerRequestError("invalid", "Memory root directory is invalid");
-    }
-  } catch (err) {
-    if (err instanceof LedgerRequestError) throw err;
-    if (!isMissingError(err)) throw err;
-    if (!opts.create) return null;
-    mkdirSync(rootDir, { recursive: true, mode: 0o700 });
-  }
-
-  const realRoot = realpathSync.native(rootDir);
-  const targetDir = owner.kind === "pm" ? pmMemoryDirPath(realRoot, id) : roleMemoryDirPath(realRoot, id);
-  try {
-    const dirStat = lstatSync(targetDir);
-    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-      throw new LedgerRequestError("invalid", "Memory directory cannot be a symlink");
-    }
-  } catch (err) {
-    if (err instanceof LedgerRequestError) throw err;
-    if (!isMissingError(err)) throw err;
-    if (!opts.create) return null;
-    mkdirSync(targetDir, { mode: 0o700 });
-  }
-
-  const realDir = realpathSync.native(targetDir);
-  if (normalizePathForComparison(realDir) !== normalizePathForComparison(targetDir)) {
-    throw new LedgerRequestError("invalid", "Memory directory escaped root");
-  }
-  return realDir;
-}
-
-function assertValidFilePath(relPath: string): string[] {
-  const err = checkMemoryFilePath(relPath);
+function assertValidFilePath(relPath: string, options?: { readonly ownerKind?: MemoryOwner["kind"] }): string[] {
+  const err = checkMemoryFilePath(relPath, options);
   if (err !== null) throw new LedgerRequestError("invalid", err);
   return relPath.split("/");
-}
-
-function resolveSafeParentDir(realOwnerDir: string, parentSegments: readonly string[], opts: { create: boolean }): string | null {
-  let current = realOwnerDir;
-  for (let i = 0; i < parentSegments.length; i++) {
-    const seg = parentSegments[i]!;
-    const next = join(current, seg);
-    try {
-      const st = lstatSync(next);
-      if (st.isSymbolicLink()) {
-        throw new LedgerRequestError("invalid", "Memory subdirectory cannot be a symlink");
-      }
-      if (!st.isDirectory()) {
-        if (!opts.create) return null;
-        throw new LedgerRequestError("conflict", `A file already exists at ${parentSegments.slice(0, i + 1).join("/")}`);
-      }
-    } catch (err) {
-      if (err instanceof LedgerRequestError) throw err;
-      if (!isMissingError(err)) throw err;
-      if (!opts.create) return null;
-      mkdirSync(next, { mode: 0o700 });
-    }
-    const realNext = realpathSync.native(next);
-    if (normalizePathForComparison(realNext) !== normalizePathForComparison(next)) {
-      throw new LedgerRequestError("invalid", "Memory subdirectory escaped owner directory");
-    }
-    current = realNext;
-  }
-  return current;
 }
 
 function readRegularFileNoFollow(target: string, maxBytes: number): { text: string; mtimeMs: number } | { oversize: true } {
@@ -275,149 +198,6 @@ function atomicWriteRegularFile(
   } catch (err) {
     rmSync(tmp, { force: true });
     throw err;
-  }
-}
-
-function openDirOrNull(dirPath: string) {
-  try {
-    return opendirSync(dirPath);
-  } catch {
-    return null;
-  }
-}
-
-function readNextEntryOrNull(dir: ReturnType<typeof opendirSync>) {
-  try {
-    return dir.readSync();
-  } catch {
-    return null;
-  }
-}
-
-function isSkippableEntryName(name: string, depth: number): boolean {
-  if (name.includes("/") || checkMemoryPathSegment(name) !== null) return true;
-  if (depth === 1 && name.toLowerCase() === PM_MEMORY_INDEX_FILE.toLowerCase()) return true;
-  return false;
-}
-
-function scanTreeInRealDir(realDir: string): MemoryTreeItem[] {
-  const items: MemoryTreeItem[] = [];
-  let remaining = MEMORY_TREE_MAX_ITEMS;
-
-  const walk = (dirPath: string, relPrefix: string, depth: number): boolean => {
-    if (remaining <= 0) return false;
-    const dir = openDirOrNull(dirPath);
-    if (dir === null) return false;
-    let foundFile = false;
-    try {
-      for (let scanned = 0; scanned < PM_MEMORY_MAX_DIR_SCAN && remaining > 0; scanned++) {
-        const entry = readNextEntryOrNull(dir);
-        if (entry === null) break;
-        if (isSkippableEntryName(entry.name, depth)) continue;
-        const full = join(dirPath, entry.name);
-        let st;
-        try {
-          st = lstatSync(full);
-          if (st.isSymbolicLink()) continue;
-          if (normalizePathForComparison(realpathSync.native(full)) !== normalizePathForComparison(full)) continue;
-        } catch {
-          continue;
-        }
-        const rel = relPrefix === "" ? entry.name : `${relPrefix}/${entry.name}`;
-        if (st.isDirectory()) {
-          if (depth < MEMORY_TREE_MAX_DEPTH) {
-            const startIdx = items.length;
-            items.push({ path: rel, bytes: 0, isDir: true, updatedAt: Math.trunc(st.mtimeMs) });
-            remaining--;
-            if (walk(full, rel, depth + 1)) {
-              foundFile = true;
-            } else {
-              const removed = items.length - startIdx;
-              items.length = startIdx;
-              remaining += removed;
-            }
-          }
-        } else if (st.isFile()) {
-          items.push({ path: rel, bytes: st.size, isDir: false, updatedAt: Math.trunc(st.mtimeMs) });
-          remaining--;
-          foundFile = true;
-        }
-      }
-    } finally {
-      dir.closeSync();
-    }
-    return foundFile;
-  };
-
-  walk(realDir, "", 1);
-  items.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return items;
-}
-
-function fileIdentityKey(st: { dev: bigint; ino: bigint }): string | null {
-  return st.ino !== 0n ? `${st.dev}:${st.ino}` : null;
-}
-
-function readFileForSnapshot(path: string, maxBytes: number): { bytes: Buffer; fileId: string | null } | null {
-  try {
-    const fd = openRegularFileNoFollowSync(path);
-    try {
-      const st = fstatSync(fd, { bigint: true });
-      // Reject hard links (nlink > 1) so files outside the memory boundary cannot leak into a snapshot.
-      if (!st.isFile() || st.nlink > 1n || st.size > BigInt(maxBytes)) return null;
-      const buf = readFileSync(fd);
-      return buf.length <= maxBytes ? { bytes: buf, fileId: fileIdentityKey(st) } : null;
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return null;
-  }
-}
-
-function isSameFileIdentity(path: string, expectedId: string | null): boolean {
-  if (expectedId === null) return false;
-  try {
-    const st = lstatSync(path, { bigint: true });
-    return !st.isSymbolicLink() && fileIdentityKey(st) === expectedId;
-  } catch {
-    return false;
-  }
-}
-
-function prepareSnapshotTarget(target: string): void {
-  try {
-    const st = lstatSync(target);
-    if (!st.isSymbolicLink() && st.isDirectory()) {
-      // Empty children in place so a locked (0o100) parent directory never needs write access to recreate target.
-      for (const name of readdirSync(target)) {
-        rmSync(join(target, name), { recursive: true, force: true });
-      }
-      return;
-    }
-  } catch (err) {
-    if (!isMissingError(err)) throw err;
-  }
-  rmSync(target, { recursive: true, force: true });
-  mkdirSync(target, { recursive: true, mode: 0o700 });
-}
-
-function writeExclusiveOrSkip(dest: string, bytes: Buffer): boolean {
-  try {
-    writeFileSync(dest, bytes, { mode: 0o600, flag: "wx" });
-    return true;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return false;
-    throw err;
-  }
-}
-
-function isSafeSubdir(path: string): boolean {
-  try {
-    const st = lstatSync(path);
-    return !st.isSymbolicLink() && st.isDirectory() && normalizePathForComparison(realpathSync.native(path)) === normalizePathForComparison(path);
-  } catch {
-    return false;
   }
 }
 
@@ -543,7 +323,7 @@ export function writeMemoryFile(
   content: string,
   options?: WriteMemoryFileOptions,
 ): { file: MemoryFileDetail; totalBytes: number } {
-  const segments = assertValidFilePath(relPath);
+  const segments = assertValidFilePath(relPath, { ownerKind: owner.kind });
   const bytes = utf8Bytes(content);
   if (bytes > MEMORY_FILE_MAX_BYTES) {
     throw new LedgerRequestError("invalid", "Memory file must be 64 KB or smaller");
@@ -625,111 +405,43 @@ export function deleteMemoryFile(roots: MemoryStoreRoots, owner: MemoryOwner, re
   }
 }
 
-export const ROLE_SNAPSHOT_REVISION_FILE = ".revision";
-
-export interface MaterializeSnapshotOptions {
-  readonly pinnedIndex?: {
-    readonly text: string;
-    readonly revision: number;
-  };
-}
-
-export function readPinnedMemorySnapshot(target: string, expectedRevision: number): { resident: string } | null {
+export function hashMemoryFile(
+  roots: MemoryStoreRoots,
+  owner: MemoryOwner,
+  relPath: string,
+): MemoryFileHash | null {
+  if (checkMemoryFilePath(relPath) !== null) return null;
+  let realDir: string | null;
   try {
-    const dirSt = lstatSync(target);
-    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return null;
-    const revPath = join(target, ROLE_SNAPSHOT_REVISION_FILE);
-    const revSt = lstatSync(revPath);
-    if (revSt.isSymbolicLink() || !revSt.isFile()) return null;
-    if (readFileSync(revPath, "utf8").trim() !== String(expectedRevision)) return null;
-    const memPath = join(target, PM_MEMORY_INDEX_FILE);
-    const memSt = lstatSync(memPath);
-    if (memSt.isSymbolicLink() || !memSt.isFile() || memSt.size > MAX_PERSONA_BYTES) return null;
-    return { resident: readFileSync(memPath, "utf8") };
+    realDir = resolveSafeOwnerDir(roots, owner, { create: false });
   } catch {
     return null;
   }
-}
-
-/** Replaces `target` with a bounded copy of the owner's memory tree; symlinks, hard links, secret files, unreadable dirs, and anything past the depth, entry, or byte caps are skipped. */
-export function materializeMemorySnapshot(
-  roots: MemoryStoreRoots,
-  owner: MemoryOwner,
-  target: string,
-  options?: MaterializeSnapshotOptions,
-): void {
-  prepareSnapshotTarget(target);
-  let budget = ownerTreeMaxBytes(owner);
-  let remainingEntries = PM_MEMORY_SNAPSHOT_MAX_ENTRIES;
-  let indexCopied = false;
-  let indexFileId: string | null = null;
-  if (options?.pinnedIndex !== undefined) {
-    const pinnedBytes = Buffer.from(options.pinnedIndex.text, "utf8");
-    writeFileSync(join(target, PM_MEMORY_INDEX_FILE), pinnedBytes, { mode: 0o600 });
-    writeFileSync(join(target, ROLE_SNAPSHOT_REVISION_FILE), String(options.pinnedIndex.revision), { encoding: "utf8", mode: 0o600 });
-    budget = Math.max(0, budget - pinnedBytes.length);
-    remainingEntries = Math.max(0, remainingEntries - 1);
-    indexCopied = true;
+  if (realDir === null) return null;
+  const segments = relPath.split("/");
+  let parentDir: string | null;
+  try {
+    parentDir = resolveSafeParentDir(realDir, segments.slice(0, -1), { create: false });
+  } catch {
+    return null;
   }
-  const realDir = resolveSafeOwnerDir(roots, owner, { create: false });
-  if (realDir === null) return;
-  if (!indexCopied) {
-    const indexRead = readFileForSnapshot(join(realDir, PM_MEMORY_INDEX_FILE), budget);
-    if (indexRead !== null && remainingEntries > 0) {
-      if (writeExclusiveOrSkip(join(target, PM_MEMORY_INDEX_FILE), indexRead.bytes)) {
-        budget -= indexRead.bytes.length;
-        remainingEntries--;
-        indexCopied = true;
-        indexFileId = indexRead.fileId;
-      }
-    }
+  if (parentDir === null) return null;
+  const target = join(parentDir, segments.at(-1)!);
+  try {
+    const st = lstatSync(target);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    const realTarget = realpathSync.native(target);
+    if (normalizePathForComparison(realTarget) !== normalizePathForComparison(target)) return null;
+    if (!isPathStrictlyInside(realDir, realTarget)) return null;
+  } catch {
+    return null;
   }
-  const indexNameLower = PM_MEMORY_INDEX_FILE.toLowerCase();
-  const copyDir = (from: string, to: string, depth: number, createDest: boolean) => {
-    if (remainingEntries <= 0) return;
-    const dir = openDirOrNull(from);
-    if (dir === null) return;
-    if (createDest) {
-      try {
-        mkdirSync(to, { mode: 0o700 });
-      } catch (err) {
-        dir.closeSync();
-        if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return;
-        throw err;
-      }
-      remainingEntries--;
-    }
-    try {
-      for (let scanned = 0; scanned < PM_MEMORY_MAX_DIR_SCAN && remainingEntries > 0; scanned++) {
-        const entry = readNextEntryOrNull(dir);
-        if (entry === null) break;
-        const source = join(from, entry.name);
-        if (
-          depth === 1 &&
-          indexCopied &&
-          (entry.name === PM_MEMORY_INDEX_FILE ||
-            (entry.name.toLowerCase() === indexNameLower && isSameFileIdentity(source, indexFileId)))
-        ) {
-          continue;
-        }
-        if ((entry.name.startsWith(".pm-mem-") && entry.name.endsWith(".tmp")) || isSecretFileName(entry.name)) continue;
-        const dest = join(to, entry.name);
-        if (entry.isDirectory() && depth < MEMORY_TREE_MAX_DEPTH && isSafeSubdir(source)) {
-          copyDir(source, dest, depth + 1, true);
-        } else if (entry.isFile()) {
-          const fileRead = readFileForSnapshot(source, budget);
-          if (fileRead === null) continue;
-          if (indexFileId !== null && fileRead.fileId === indexFileId) continue;
-          if (!writeExclusiveOrSkip(dest, fileRead.bytes)) continue;
-          remainingEntries--;
-          budget -= fileRead.bytes.length;
-        }
-      }
-    } finally {
-      dir.closeSync();
-    }
+  const read = readFileForSnapshot(target, MEMORY_FILE_MAX_BYTES);
+  if (read === null) return null;
+  return {
+    sha256: createHash("sha256").update(read.bytes).digest("hex"),
+    bytes: read.bytes.length,
   };
-  copyDir(realDir, target, 1, false);
 }
 
 export function createMemoryStore(roots: MemoryStoreRoots): MemoryStore {
@@ -817,6 +529,7 @@ export function createMemoryStore(roots: MemoryStoreRoots): MemoryStore {
     readFile: (owner, relPath) => readMemoryFile(roots, owner, relPath),
     writeFile: (owner, relPath, content, options) => writeMemoryFile(roots, owner, relPath, content, options),
     deleteFile: (owner, relPath) => deleteMemoryFile(roots, owner, relPath),
-    materializeSnapshot: (owner, target) => materializeMemorySnapshot(roots, owner, target),
+    hashFile: (owner, relPath) => hashMemoryFile(roots, owner, relPath),
+    materializeSnapshot: (owner, target, options) => materializeMemorySnapshot(roots, owner, target, options),
   };
 }

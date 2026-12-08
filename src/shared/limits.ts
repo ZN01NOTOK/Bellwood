@@ -476,6 +476,8 @@ export const MEMORY_TREE_MAX_ITEMS = 256;
 export const MEMORY_FINDING_CLI_ITEMS_PER_KIND = 5;
 export const MEMORY_REMINDER_REPEAT_MS = 7 * 24 * 60 * 60 * 1000;
 export const MEMORY_AUDIT_TICK_MS = 60 * 60 * 1000;
+export const MEMORY_SHARED_DUPLICATE_MIN_BYTES = 4 * 1024;
+export const MEMORY_DRIFT_SCAN_MAX_FILES = 256;
 
 export const WORKER_ROLES_MAX_PER_PROJECT = 12;
 export const WORKER_ROLE_NAME_MAX_CHARS = 24;
@@ -491,6 +493,8 @@ export const MEMORY_ENV_VALUE_MAX_BYTES = 4 * 1024;
 export const MEMORY_ENV_REDACT_MIN_CHARS = 6;
 
 export const PM_MEMORY_INDEX_FILE = "MEMORY.md";
+export const MEMORY_SHARED_DIR = "shared";
+export const MEMORY_SHARED_REF_PREFIX = "shared:";
 export const PM_MEMORY_MAX_TOTAL_BYTES = MEMORY_PM_TREE_MAX_BYTES;
 export const PM_MEMORY_SOFT_WARN_RATIO = 0.8;
 export const MAX_PM_MEMORY_FILE_NAME_CHARS = 80;

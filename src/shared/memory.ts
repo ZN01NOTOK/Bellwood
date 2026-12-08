@@ -2,6 +2,7 @@ import { utf8Bytes, type PmId } from "./domain.ts";
 import {
   MAX_PM_MEMORY_FILE_NAME_CHARS,
   MEMORY_HEADING_MAX_BYTES,
+  MEMORY_SHARED_DIR,
   MEMORY_TREE_MAX_DEPTH,
   PM_MEMORY_INDEX_FILE,
 } from "./limits.ts";
@@ -127,7 +128,10 @@ export function checkMemoryPathSegment(seg: string): string | null {
   return null;
 }
 
-export function checkMemoryFilePath(raw: string): string | null {
+export function checkMemoryFilePath(
+  raw: string,
+  options?: { readonly ownerKind?: MemoryOwner["kind"] },
+): string | null {
   if (raw.trim() === "") return "Enter a relative file path";
   if (raw !== raw.trim()) return "File path can't start or end with spaces";
   if (ILLEGAL_PATH_CHARS_RE.test(raw)) {
@@ -145,7 +149,26 @@ export function checkMemoryFilePath(raw: string): string | null {
   if (segments.length === 1 && segments[0]!.toLowerCase() === PM_MEMORY_INDEX_FILE.toLowerCase()) {
     return `${PM_MEMORY_INDEX_FILE} is managed as resident memory`;
   }
+  if (options?.ownerKind === "role" && segments[0]!.toLowerCase() === MEMORY_SHARED_DIR) {
+    return "shared/ is reserved for project shared files in PM memory";
+  }
   return null;
+}
+
+export function sharedTreePathOf(sharedRelPath: string): string {
+  return `${MEMORY_SHARED_DIR}/${sharedRelPath}`;
+}
+
+export function sharedRelPathFromTreePath(treePath: string): string | null {
+  const prefix = `${MEMORY_SHARED_DIR}/`;
+  return treePath.startsWith(prefix) ? treePath.slice(prefix.length) : null;
+}
+
+export function checkSharedMemoryRefPath(relPath: string): string | null {
+  if (relPath.trim() === "") return "Enter a relative file path";
+  if (relPath !== relPath.trim()) return "File path can't start or end with spaces";
+  if (relPath.startsWith("/") || relPath.endsWith("/")) return "File path can't start or end with /";
+  return checkMemoryFilePath(sharedTreePathOf(relPath));
 }
 
 function parseEntryTag(line: string): MemoryTag | null {

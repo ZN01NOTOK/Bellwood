@@ -357,4 +357,125 @@ describe("role memory snapshots, version pinning, PM catalog bounds, and withMem
     expect(withMemoryAddDirs(workerRow, pmMemoryDir, { roleMemoryDir, roleIds: [3, 9] }).addDirs).toEqual([]);
     expect(withMemoryAddDirs(assistantRow, pmMemoryDir, { roleMemoryDir, roleIds: [3, 9] }).addDirs).toEqual([]);
   });
+
+  it("projects referenced PM shared/ files into role snapshots, keeps frozen copies immutable on resume, and keeps state/ statically denied", async () => {
+    const db = openTestDb();
+    let now = 2_000_000;
+    const ledger = createLedger(db, {
+      now: () => now,
+      pmHomeRoot: join(dataDir, "pm-home"),
+      personasDir: join(stateDir, "personas"),
+      pmMemoryDir,
+      roleMemoryDir,
+      dataHome: dataDir,
+      userHome: root,
+    });
+    try {
+      const { pm, project, conversation } = ledger.createPm({ name: "阿青", persona: "- [rule] PM规则", folder: repo });
+      ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "shared/ui-style.md", "STYLE_V1");
+      ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "shared/unreferenced.md", "DO_NOT_PROJECT");
+
+      const role = ledger.setWorkerRole({ kind: "user" }, project!.id, "前端", {
+        summary: "处理界面改动",
+        text: "- [index] 仅在改前端样式时读 shared:ui-style.md（后端不读）",
+      }).role;
+
+      const makeWorkerSession = (wid: number, sid: number, rev: number) => {
+        const wConv = db.get<{ id: number }>(
+          "INSERT INTO conversations (kind, pm_id, title, created_at) VALUES ('worker', ?, ?, ?) RETURNING id",
+          pm.id,
+          `W${wid}`,
+          now,
+        )!.id;
+        db.run(
+          `INSERT INTO workers (id, project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 't', 0, 'main', 'open', ?, ?)`,
+          wid,
+          project!.id,
+          pm.id,
+          conversation.id,
+          wConv,
+          `Worker ${wid}`,
+          now,
+          now,
+        );
+        db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, ?)", wid, role.id, rev);
+        db.run(
+          `INSERT INTO agent_sessions (id, role, conversation_id, worker_id, vendor, vendor_session_id, cwd, add_dirs, status, created_at, updated_at)
+           VALUES (?, 'worker', ?, ?, 'claude', ?, ?, '[]', 'idle', ?, ?)`,
+          sid,
+          wConv,
+          wid,
+          `00000000-0000-4000-8000-${String(sid).padStart(12, "0")}`,
+          repo,
+          now,
+          now,
+        );
+      };
+
+      const makePrepare = (memStore: SideChatMemoryStore) =>
+        createLaunchPreparer({
+          launchDir,
+          dataDir,
+          stateDir,
+          pmMemoryDir,
+          roleMemoryDir,
+          homeDir,
+          worktreesDir,
+          osSandboxed: true,
+          workerPlatform: "linux",
+          getLaunchContext: (sid) => ledger.getLaunchContext(sid),
+          tokens: { issue: (sid) => `tok-${sid}` },
+          hubSock,
+          hubBinDir: join(dataDir, "run", "bin"),
+          sessionTmp: makeSessionTmp(),
+          sideChatMemory: memStore,
+          prepareOsSandbox: async () => {},
+        });
+
+      makeWorkerSession(20, 201, 1);
+      const prepare = makePrepare(sideChatMemory);
+      const turn1 = await prepare(sessionRow(201, 20));
+      const snap1 = sideChatMemory.get(201)!;
+
+      expect(readFileSync(join(snap1, "shared", "ui-style.md"), "utf8")).toBe("STYLE_V1");
+      expect(existsSync(join(snap1, "shared", "unreferenced.md"))).toBe(false);
+
+      // Sandbox still denies dataDir (including state/pm-memory) and only allows the single snapshot directory.
+      const sb = seatbeltProfile(turn1.writeScope!);
+      expect(sb).toContain(`(deny file-read* (subpath ${JSON.stringify(dataDir)}))`);
+      expect(sb).toContain(`(allow file-read* (subpath ${JSON.stringify(snap1)}))`);
+      expect(sb).not.toContain(JSON.stringify(pmMemoryDir));
+      const bw = bwrapArgs({ command: "cli", args: [] }, turn1.writeScope!, { uid: 1000 });
+      expect(bw).toContain(snap1);
+      expect(bw).not.toContain(pmMemoryDir);
+
+      // PM edits shared/ui-style.md to V2; resuming Worker 20 keeps V1 frozen and preserves launch fingerprint.
+      ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "shared/ui-style.md", "STYLE_V2");
+      const restartedStore = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: scmemTmpRoot });
+      const prepareAfterEdit = makePrepare(restartedStore);
+      const turn2 = await prepareAfterEdit(sessionRow(201, 20));
+      expect(turn2.fingerprint).toBe(turn1.fingerprint);
+      expect(readFileSync(join(snap1, "shared", "ui-style.md"), "utf8")).toBe("STYLE_V1");
+
+      // A newly dispatched Worker gets V2.
+      makeWorkerSession(21, 202, 1);
+      await prepareAfterEdit(sessionRow(202, 21));
+      const snap2 = restartedStore.get(202)!;
+      expect(readFileSync(join(snap2, "shared", "ui-style.md"), "utf8")).toBe("STYLE_V2");
+      expect(existsSync(join(snap2, "shared", "unreferenced.md"))).toBe(false);
+
+      // If /tmp snapshot vanishes (OS reboot), rebuilding from pinned revision re-projects shared/ui-style.md cleanly.
+      if (process.platform !== "win32") chmodSync(restartedStore.root, 0o700);
+      rmSync(snap1, { recursive: true, force: true });
+      const wipedStore = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: scmemTmpRoot });
+      await makePrepare(wipedStore)(sessionRow(201, 20));
+      const rebuilt1 = wipedStore.get(201)!;
+      expect(readFileSync(join(rebuilt1, "shared", "ui-style.md"), "utf8")).toBe("STYLE_V2");
+      expect(existsSync(join(rebuilt1, "shared", "unreferenced.md"))).toBe(false);
+    } finally {
+      ledger.close();
+      db.close();
+    }
+  });
 });

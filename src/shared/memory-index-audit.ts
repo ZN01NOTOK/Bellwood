@@ -1,6 +1,6 @@
 import { utf8Bytes } from "./domain.ts";
-import { MEMORY_INDEX_MIN_DESC_BYTES } from "./limits.ts";
-import { checkMemoryFilePath } from "./memory.ts";
+import { MEMORY_INDEX_MIN_DESC_BYTES, MEMORY_SHARED_REF_PREFIX } from "./limits.ts";
+import { checkMemoryFilePath, checkSharedMemoryRefPath } from "./memory.ts";
 
 const INDEX_TAG_PREFIX = "- [index] ";
 const ASCII_PATH_LEAD_RE = /[A-Za-z0-9_.:/-]/;
@@ -20,16 +20,24 @@ const DELIMITED_REPO_RES: readonly RegExp[] = [
 ];
 const MARKDOWN_REPO_RE = /\]\(\s*repo:([^)\n]+?)\s*\)/gu;
 const BARE_REPO_RE = /(?<![A-Za-z0-9_.:/-])repo:([^\s<>`"'()[\]{}，。；：、（）【】《》！？]+)/gu;
+const DELIMITED_SHARED_RES: readonly RegExp[] = [
+  /`shared:([^`\n]+)`/gu,
+  /<shared:([^>\n]+)>/gu,
+  /"shared:([^"\n]+)"/gu,
+];
+const MARKDOWN_ANGLE_SHARED_RE = /\]\(\s*<shared:([^>\n]+)>\s*\)/gu;
+const MARKDOWN_SHARED_RE = /\]\(\s*shared:([^)\n]+?)\s*\)/gu;
+const BARE_SHARED_RE = /(?<![A-Za-z0-9_.:/-])shared:([^\s<>`"'()[\]{}，。；：、（）【】《》！？]+)/gu;
 const DELIMITED_SPAN_RES: readonly RegExp[] = [
   /`([^`\n]+)`/gu,
   /<([^>\n]+)>/gu,
   /"([^"\n]+)"/gu,
 ];
 const MARKDOWN_LINK_TARGET_RE = /\]\(\s*([^)\s][^)\n]*?)\s*\)/gu;
-const NON_LOCAL_DELIMITED_PREFIX_RE = /^(?:(?:shared|skill|mcp|connector):|[A-Za-z]:[\\/]|\\\\|\.\.[\\/]|~[\\/]|\s*\/)/iu;
+const NON_LOCAL_DELIMITED_PREFIX_RE = /^(?:(?:skill|mcp|connector):|[A-Za-z]:[\\/]|\\\\|\.\.[\\/]|~[\\/]|\s*\/)/iu;
 const DELIMITED_GLOB_RE = /\*|[\\/].*\?|^[^\s]*\?[^\s]*\.[A-Za-z0-9_-]+$/u;
 const BARE_NON_LOCAL_RES: readonly RegExp[] = [
-  /(?<![A-Za-z0-9_.:/-])(?:shared|skill|mcp|connector):[^\s<>`"'()[\]{}，。；：、（）【】《》！？]+/giu,
+  /(?<![A-Za-z0-9_.:/-])(?:skill|mcp|connector):[^\s<>`"'()[\]{}，。；：、（）【】《》！？]+/giu,
   /(?<![A-Za-z0-9_/-])[A-Za-z]:[\\/][^\s<>`"'()[\]{}，。；：、（）【】《》！？]+/gu,
   /(?<![A-Za-z0-9_.:/\\-])\\\\[^\s<>`"'()[\]{}，。；：、（）【】《》！？]+/gu,
   /(?<![A-Za-z0-9_.:/\\-])\.\.[\\/][^\s<>`"'()[\]{}，。；：、（）【】《》！？]+/gu,
@@ -111,7 +119,7 @@ const NARROW_INDEX_SCOPE_RE =
   /(?:仅在|只在|仅当|只当)(?!需要时|相关时|有需要时|必要时)|当(?!需要时|相关时|有需要时|必要时)[^\n，。；、]{1,24}(?:时|前)|不读|跳过|无需读|不用读|免读|\b(?:only when(?!\s+(?:needed|relevant)\b)|only if(?!\s+(?:needed|relevant)\b)|only for|only before|skip|do not read|don't read|not for|unless)\b/iu;
 
 export interface IndexPathRef {
-  readonly kind: "local" | "repo";
+  readonly kind: "local" | "shared" | "repo";
   readonly path: string;
   readonly existsInTree: boolean | undefined;
 }
@@ -238,10 +246,91 @@ function isCommonRepoConfigPath(path: string): boolean {
   return COMMON_REPO_CONFIG_NAMES.has(base) || TSCONFIG_VARIANT_RE.test(base);
 }
 
+function extractSharedSpans(
+  norm: string,
+  sharedPathsDesc: readonly string[] | null,
+  overlaps: (start: number, end: number) => boolean,
+  claim: (start: number, end: number, strip?: boolean) => void,
+  onRef: (path: string) => void,
+): void {
+  if (!norm.includes(MEMORY_SHARED_REF_PREFIX)) return;
+  const found: Array<{ start: number; path: string }> = [];
+  const accept = (start: number, end: number, raw: string): void => {
+    claim(start, end, true);
+    const path = normalizeExtractedPath(raw);
+    if (path === "" || path.endsWith("/") || path.includes("<") || path.includes(">")) return;
+    found.push({ start, path });
+  };
+
+  for (const re of [MARKDOWN_ANGLE_SHARED_RE, MARKDOWN_SHARED_RE]) {
+    for (const m of norm.matchAll(re)) {
+      const start = m.index + 1;
+      const end = m.index + m[0].length;
+      if (overlaps(start, end)) continue;
+      accept(start, end, m[1]!);
+    }
+  }
+  for (const re of DELIMITED_SHARED_RES) {
+    for (const m of norm.matchAll(re)) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (overlaps(start, end)) continue;
+      accept(start, end, m[1]!);
+    }
+  }
+  if (sharedPathsDesc !== null) {
+    for (const sharedPath of sharedPathsDesc) {
+      const target = `${MEMORY_SHARED_REF_PREFIX}${sharedPath}`;
+      for (const [start, end] of findMemoryPathSpans(norm, target)) {
+        if (end < norm.length && norm[end] === "#") continue;
+        if (overlaps(start, end)) continue;
+        accept(start, end, sharedPath);
+      }
+    }
+  }
+  for (const m of norm.matchAll(BARE_SHARED_RE)) {
+    const cleaned = m[1]!.replace(TRAILING_SENTENCE_PUNCT_RE, "");
+    const start = m.index;
+    const end = start + MEMORY_SHARED_REF_PREFIX.length + cleaned.length;
+    if (cleaned === "" || overlaps(start, end)) continue;
+    accept(start, end, cleaned);
+  }
+  found.sort((a, b) => a.start - b.start);
+  for (const item of found) onRef(item.path);
+}
+
+export function extractSharedMemoryRefs(
+  text: string,
+  knownSharedPathsDesc?: readonly string[] | null,
+): readonly string[] {
+  if (!text.includes(MEMORY_SHARED_REF_PREFIX)) return [];
+  const norm = toNfc(text);
+  const occupied: Array<[number, number]> = [];
+  const overlaps = (start: number, end: number): boolean => occupied.some(([s, e]) => start < e && end > s);
+  const claim = (start: number, end: number): void => {
+    occupied.push([start, end]);
+  };
+  for (const m of norm.matchAll(URL_SPAN_RE)) {
+    const raw = m[0].replace(TRAILING_SENTENCE_PUNCT_RE, "");
+    if (raw === "" || overlaps(m.index, m.index + raw.length)) continue;
+    claim(m.index, m.index + raw.length);
+  }
+  const refs: string[] = [];
+  const seen = new Set<string>();
+  extractSharedSpans(norm, knownSharedPathsDesc ?? null, overlaps, claim, (path) => {
+    if (checkSharedMemoryRefPath(path) !== null || seen.has(path)) return;
+    seen.add(path);
+    refs.push(path);
+  });
+  return refs;
+}
+
 export function analyzeIndexEntry(
   entryText: string,
   treePathsDesc: readonly string[] | null,
   treeFileSet: ReadonlySet<string> | null,
+  sharedPathsDesc: readonly string[] | null = null,
+  sharedFileSet: ReadonlySet<string> | null = null,
 ): IndexEntryAnalysis {
   const body = entryText.startsWith(INDEX_TAG_PREFIX) ? entryText.slice(INDEX_TAG_PREFIX.length) : entryText;
   const norm = toNfc(body);
@@ -255,7 +344,7 @@ export function analyzeIndexEntry(
     occupied.push([start, end]);
     if (strip) stripSpans.push([start, end]);
   };
-  const recordRef = (kind: "local" | "repo", path: string, existsInTree: boolean | undefined): void => {
+  const recordRef = (kind: IndexPathRef["kind"], path: string, existsInTree: boolean | undefined): void => {
     const key = `${kind}:${path}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -305,6 +394,10 @@ export function analyzeIndexEntry(
     if (raw === "" || overlaps(m.index, m.index + raw.length)) continue;
     claim(m.index, m.index + raw.length, true);
   }
+  extractSharedSpans(norm, sharedPathsDesc, overlaps, claim, (path) => {
+    const valid = checkSharedMemoryRefPath(path) === null;
+    recordRef("shared", path, sharedFileSet !== null ? valid && sharedFileSet.has(path) : undefined);
+  });
   for (const m of norm.matchAll(BARE_REPO_RE)) {
     const cleaned = m[1]!.replace(TRAILING_SENTENCE_PUNCT_RE, "");
     const start = m.index;

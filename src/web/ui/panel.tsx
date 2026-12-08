@@ -40,7 +40,7 @@ export function PanelHeader({
       >
         <div className="flex h-full min-w-0 items-center gap-2">
           {hasBack && (
-            <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+            <Button variant="ghost" size="icon" embedded className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
               <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
             </Button>
           )}
@@ -51,6 +51,7 @@ export function PanelHeader({
           <Button
             variant="ghost"
             size="icon"
+            embedded
             className="shrink-0"
             aria-label={closeLabel}
             title={closeLabel}
@@ -70,7 +71,7 @@ export function PanelHeader({
       className={cn("work-panel-header flex h-11 shrink-0 items-center gap-2", startPad, endPad, className)}
     >
       {hasBack && (
-        <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+        <Button variant="ghost" size="icon" embedded className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
           <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
         </Button>
       )}
@@ -80,6 +81,7 @@ export function PanelHeader({
         <Button
           variant="ghost"
           size="icon"
+          embedded
           className="shrink-0"
           aria-label={closeLabel}
           title={closeLabel}

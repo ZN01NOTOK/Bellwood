@@ -62,14 +62,14 @@ function renderRow() {
   );
 }
 
-describe("T1 SettingsRow is a 30px Info row", () => {
-  it("renders the row at h-7.5 with a text-minor label", () => {
+describe("T1 SettingsRow is a 32px Info row", () => {
+  it("renders the row at min-h-8 with a type-row label", () => {
     renderRow();
     const label = screen.getByText("Notifications");
-    expect(label).toHaveClass("text-minor");
+    expect(label).toHaveClass("type-row");
     const row = label.closest<HTMLElement>("[data-slot='settings-row']")!;
     expect(row).toHaveClass("info-row");
-    expect(row.className).toMatch(/(^|\s)(min-)?h-7\.5(\s|$)/);
+    expect(row.className).toMatch(/(^|\s)(min-)?h-8(\s|$)/);
     expect(row.className).not.toMatch(/(^|\s)(py-2|py-3|min-h-9)(\s|$)/);
   });
 });

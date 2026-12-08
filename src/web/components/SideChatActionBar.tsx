@@ -53,14 +53,14 @@ export function SideChatReturnPanel({ pmName, initialSummary, drafting, draftErr
   }
   const switchId = useId();
   return <section aria-label={`Send summary to ${pmName}`} aria-busy={drafting || pending}
-    className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-border px-3 py-2">
+    className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-border px-[var(--panel-pad-x)] py-3">
     <Textarea aria-label="Summary" aria-invalid={invalid} placeholder={drafting ? "Preparing summary…" : "Summary"}
       className="min-h-16 shrink-0" value={summary} disabled={pending}
       onChange={event => { setEdit(event.target.value); setError(""); setInvalid(false); }} />
-    <label htmlFor={switchId} className="flex items-center justify-between gap-2 text-minor pointer-coarse:min-h-11">
+    <label htmlFor={switchId} className="type-row flex items-center justify-between gap-2 pointer-coarse:min-h-11">
       Close side chat after sending<Switch id={switchId} checked={endAfterSend} onCheckedChange={setEnd} disabled={pending} />
     </label>
-    {(error || (!edit && draftError)) && <div role="alert" className="text-minor text-danger">{error || draftError}</div>}
+    {(error || (!edit && draftError)) && <div role="alert" className="type-row text-danger">{error || draftError}</div>}
     <div className="flex flex-wrap justify-end gap-2 pointer-coarse:[&>button]:min-h-11">
       <Button variant="ghost" size="sm" disabled={pending} onClick={onCancel}>Cancel</Button>
       <Button size="sm" disabled={drafting || pending || !summary.trim()} onClick={() => void submit()}>
@@ -112,13 +112,13 @@ export function SideChatActionBar({ conversationId, pmName, closing, disabled, o
     }
   }
   return <>
-    <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-[var(--panel-pad-x)] py-2">
       <Button variant="outline" size="sm" aria-expanded={editing} disabled={disabled || closing || pending || editing}
         onClick={() => { setError(""); setEditing(true); }}>Send to PM</Button>
       <Button variant="ghost" size="sm" disabled={disabled || closing || pending || editing}
         onClick={() => void close()}>Close without sending</Button>
     </div>
-    {error && <div role="alert" className="px-3 text-minor text-danger">{error}</div>}
+    {error && <div role="alert" className="type-row px-[var(--panel-pad-x)] py-2 text-danger">{error}</div>}
     {editing && <ReturnEditor conversationId={conversationId} pmName={pmName} onCancel={() => setEditing(false)} onExited={onExited} />}
   </>;
 }

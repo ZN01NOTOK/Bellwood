@@ -3,12 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey } from "../../shared/index.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
-import { cn } from "../lib/utils.ts";
-import { HEADER_ICON } from "../limits.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ArrowLeft, X } from "../ui/icons.ts";
+import { PanelHeader } from "../ui/panel.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs.tsx";
 import { useCompletedWork } from "../useCompletedWork.ts";
 import type { NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
@@ -38,16 +36,12 @@ export function WorkPanelHeader({
   backLabel = "Back",
 }: WorkPanelHeaderProps): React.ReactElement {
   return (
-    <header
-      data-window-drag
-      className={cn("work-panel-header flex h-11 shrink-0 items-center justify-between gap-2", onBack !== undefined ? "pl-3 pr-3" : "pl-5 pr-3")}
-    >
-      <div className="flex h-full min-w-0 items-center gap-2">
-        {onBack !== undefined && (
-          <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
-            <ArrowLeft {...HEADER_ICON} aria-hidden="true" />
-          </Button>
-        )}
+    <PanelHeader
+      variant="tabs"
+      onClose={onClose}
+      onBack={onBack}
+      backLabel={backLabel}
+      leading={
         <TabsList aria-label="Work panel tabs" className="flex h-full items-stretch gap-5">
           <TabsTrigger value="active" aria-label={`Active ${activeCount}`} className="work-panel-tab touch-target">
             <span>Active</span>
@@ -61,20 +55,8 @@ export function WorkPanelHeader({
             <span>Info</span>
           </TabsTrigger>
         </TabsList>
-      </div>
-      {onBack === undefined && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="work-panel-close shrink-0"
-          aria-label="Close work panel"
-          title="Close work panel"
-          onClick={onClose}
-        >
-          <X {...HEADER_ICON} aria-hidden="true" />
-        </Button>
-      )}
-    </header>
+      }
+    />
   );
 }
 
@@ -98,25 +80,15 @@ export function WorkPanelDetailHeader({
   closeLabel = "Close work panel",
 }: WorkPanelDetailHeaderProps): React.ReactElement {
   return (
-    <header data-window-drag className="work-panel-header flex h-11 shrink-0 items-center gap-2 px-3">
-      {onBack && <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
-        <ArrowLeft {...HEADER_ICON} aria-hidden="true" />
-      </Button>}
-      <div className="min-w-0 flex-1">{title}</div>
-      {actions}
-      {onClose !== undefined && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="work-panel-close shrink-0"
-          aria-label={closeLabel}
-          title={closeLabel}
-          onClick={onClose}
-        >
-          <X {...HEADER_ICON} aria-hidden="true" />
-        </Button>
-      )}
-    </header>
+    <PanelHeader
+      variant="detail"
+      title={title}
+      backLabel={backLabel}
+      onBack={onBack}
+      onClose={onClose}
+      closeLabel={closeLabel}
+      actions={actions}
+    />
   );
 }
 
@@ -170,12 +142,12 @@ export function WorkPanelToggle({
       onClick={onToggle}
       className="relative shrink-0"
     >
-      <Avatar look={look} size={22} neutral />
+      <Avatar look={look} size={24} neutral />
       {attention && !open && (
         <span
           aria-hidden="true"
           data-testid="work-panel-attention"
-          className="absolute top-0.5 right-0.5 size-2 rounded-full bg-status-active shadow-[0_0_0_2px_var(--background)]"
+          className="absolute top-1 right-1 size-2 rounded-full bg-status-active shadow-[0_0_0_2px_var(--background)]"
         />
       )}
     </Button>
@@ -357,7 +329,7 @@ export function WorkPanelTabsSheet({
       tabs={{ value: tab, onSelect: onSelectTab }}
     >
       <TabsContent value="active" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
-        {closeError && <div role="alert" className="px-3 py-2 text-minor text-danger">{closeError}</div>}
+        {closeError && <div role="alert" className="px-[var(--panel-pad-x)] py-2 type-row text-danger">{closeError}</div>}
         <ActiveTab
           onCloseSideChat={readOnly ? undefined : closeSideChat}
           closingSideChatIds={closing}

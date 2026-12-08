@@ -254,7 +254,7 @@ export function PmWorkPanel({
     body: renderInfoTab(model, c, pm, closePanel, openFiles, openWorker, guard),
     detailHeader: page === null ? undefined : (
       <WorkPanelDetailHeader
-        title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">{infoPageTitle(page)}</h1>}
+        title={<h1 className="type-panel-title truncate text-foreground">{infoPageTitle(page)}</h1>}
         backLabel="Back to Info"
         onBack={() => guard(() => c.openProfile(pm.id))}
         {...(mobile ? {} : { onClose: closePanel })}

@@ -21,7 +21,7 @@ export function WorkPanelReader({ layout, file, onBack, backLabel, onClose }: Re
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   return (
     <WorkPanel layout={layout} label={file.name} header={
-      <WorkPanelDetailHeader title={<h1 title={file.name} className="truncate text-minor font-semibold">{file.name}</h1>}
+      <WorkPanelDetailHeader title={<h1 title={file.name} className="type-panel-title truncate text-foreground">{file.name}</h1>}
         onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel={backLabel ?? "Back"} onClose={layout !== "page" ? onClose : undefined}
         actions={<><div ref={setToolbar} className="flex shrink-0 items-center gap-1" />
           {layout !== "page" && <Button size="icon" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 {...HEADER_ICON} /></Button>}</>} />

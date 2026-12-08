@@ -433,9 +433,16 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
       bottomRight: parseFloat(st.borderBottomRightRadius) || 0,
       bottomLeft: parseFloat(st.borderBottomLeftRadius) || 0,
     };
-    const hasChildRadius = Math.max(childRadii.topLeft, childRadii.topRight, childRadii.bottomRight, childRadii.bottomLeft) > 0;
-    const hasSurface = st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent";
-    if (!hasChildRadius && !hasSurface) continue;
+    const hasSurface =
+      (st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent") ||
+      el.matches("img, video, canvas");
+    const hasBorder =
+      (parseFloat(st.borderTopWidth) || 0) > 0 ||
+      (parseFloat(st.borderRightWidth) || 0) > 0 ||
+      (parseFloat(st.borderBottomWidth) || 0) > 0 ||
+      (parseFloat(st.borderLeftWidth) || 0) > 0;
+    // Transparent borderless controls (e.g. resting ghost icon buttons) paint no corner edge.
+    if (!hasSurface && !hasBorder) continue;
 
     let parent: Element | null = el.parentElement;
     while (parent !== null && parent !== document.body) {
@@ -464,6 +471,8 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
           const minInset = Math.max(0, Math.min(ia, ib));
           const maxCornerInset = Math.max(0, Math.max(ia, ib));
           if (rIn === 0 && !(minInset <= 2 && maxCornerInset <= 2 && hasSurface)) continue;
+          const parentClips = pst.overflowX !== "visible" && pst.overflowY !== "visible";
+          if (rIn === 0 && parentClips && minInset <= 2 && maxCornerInset <= 2) continue;
           radiiPairs.push({
             label: describe(el),
             parentLabel: describe(parent).split(" “")[0]!,
@@ -485,7 +494,7 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
   const firstContentLeft = (root: Element): { left: number; label: string } | null => {
     let best: { left: number; label: string; top: number } | null = null;
     for (const el of root.querySelectorAll("*")) {
-      if (el.closest(".markdown, [data-panel-state]") !== null) continue;
+      if (el.closest(".markdown, [data-panel-state], .info-heading.justify-end") !== null) continue;
       const graphic = el.matches("svg, img, [data-slot='avatar']");
       const drawn = graphic ? el.getBoundingClientRect().width >= 2 && getComputedStyle(el).visibility !== "hidden" : visible(el);
       if (!drawn) continue;
@@ -513,7 +522,8 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
   for (const panel of document.querySelectorAll(".work-panel, [data-panel-root]")) {
     if (!visible(panel)) continue;
     const header = panel.querySelector(":scope > header");
-    const body = panel.querySelector(":scope > [data-panel-body], :scope > .right-rail-scroll, :scope > .info-list");
+    const body =
+      [...panel.querySelectorAll('[data-panel-body="scroll"], [data-panel-body="virtual"], .right-rail-scroll, .info-list')].find(visible) ?? null;
     if (header === null || body === null || !visible(header) || !visible(body)) continue;
     if (body.querySelector("[data-panel-state]") !== null) continue;
     const backBtn = header.querySelector("button[aria-label^='Back'] svg");

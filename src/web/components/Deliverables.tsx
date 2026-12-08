@@ -32,7 +32,7 @@ function DocumentLink({ item }: { item: Deliverable }) {
   return (
     <>
       <button type="button" data-file-link className={INLINE_LINK_CLASS} onClick={() => openFile(preview)}>
-        <FileText className="size-pixel-sm shrink-0" aria-hidden="true" />
+        <FileText className="size-3 shrink-0" aria-hidden="true" />
         <span>{item.label}</span>
       </button>
       {dialog}
@@ -65,7 +65,7 @@ function MediaThumb({ item }: { item: Deliverable }) {
         )}
         {video && (
           <span data-play-badge className="absolute inset-0 m-auto flex size-9 items-center justify-center rounded-full bg-foreground text-primary-foreground ring-1 ring-primary-foreground">
-            <Play className="size-pixel translate-x-px fill-current" aria-hidden="true" />
+            <Play className="size-4 translate-x-px fill-current" aria-hidden="true" />
           </span>
         )}
       </button>
@@ -132,7 +132,7 @@ export const CardBody = memo(function CardBody({
   return (
     <div data-card-body className={cn("flex min-w-0 flex-col items-start gap-2", className)}>
       {layout.segments.map((segment, index) => (
-        <div key={index} className="flex w-full min-w-0 flex-col gap-1.5">
+        <div key={index} className="flex w-full min-w-0 flex-col gap-2">
           <div className={cn("w-full min-w-0", textClassName)}>
             <Markdown text={segment.markdown} files={files} messageId={messageId} />
           </div>
@@ -216,13 +216,13 @@ export function CardNoteForm({
       data-invalid={invalid === undefined ? undefined : "true"}
       data-disabled={disabled ? "true" : undefined}
       className={cn(
-        "card-reply-row -mx-4 -mb-4 flex items-end gap-3 border-t border-border py-1.5 pr-1.5 pl-4",
+        "card-reply-row -mx-4 -mb-4 flex items-end gap-3 border-t border-border p-2 pl-4",
         disabled && "bg-disabled",
         className,
       )}
     >
-      <span aria-hidden="true" className={cn("mt-1 flex w-4 shrink-0 items-center self-start", disabled ? "text-disabled-foreground" : "text-muted-foreground", small ? "h-5" : "h-6")}>
-        <PencilLine className="size-pixel-sm" />
+      <span aria-hidden="true" className={cn("flex h-8 w-4 shrink-0 items-center self-start", disabled ? "text-disabled-foreground" : "text-muted-foreground")}>
+        <PencilLine className="size-4" />
       </span>
       <label htmlFor={id} className="sr-only">
         {label}
@@ -239,8 +239,8 @@ export function CardNoteForm({
         aria-invalid={invalid === undefined ? undefined : true}
         title={invalid}
         className={cn(
-          "max-h-36 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground pointer-coarse:min-h-11 pointer-coarse:py-2.5",
-          small ? "min-h-7 py-1 text-minor leading-5" : "min-h-8 py-1 text-body leading-6",
+          "max-h-36 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground pointer-coarse:min-h-11 pointer-coarse:py-3",
+          small ? "card-reply-input-sm type-row min-h-8" : "min-h-8 py-1 text-body leading-6",
           inputClassName,
         )}
         onKeyDown={(e) => {
@@ -250,7 +250,7 @@ export function CardNoteForm({
           }
         }}
       />
-      <Button type="button" variant="send" size="icon" aria-label="Send" disabled={!canSend} onClick={() => onSubmitNote(note)} className={cn("shrink-0", small ? "size-7" : "size-7.5")}>
+      <Button type="button" variant="send" size="icon" embedded aria-label="Send" disabled={!canSend} onClick={() => onSubmitNote(note)} className="shrink-0">
         {pending ? <Loader2 className="size-4" aria-hidden="true" /> : <ArrowUp className="size-4" strokeWidth={1.75} aria-hidden="true" />}
       </Button>
     </div>
@@ -275,14 +275,14 @@ export function UnsentDraftBanner({
   return (
     <div
       data-unsent-draft
-      className={cn("rounded-sm bg-panel", compact ? "mt-2 p-2" : "mt-3 p-2.5", className)}
+      className={cn("rounded-panel bg-panel", compact ? "mt-2 p-2" : "mt-3 p-3", className)}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-1.5 text-minor font-medium text-foreground">
-          <PencilLine className="size-pixel-sm shrink-0 text-brand-ink" aria-hidden="true" />
+        <span className="type-control flex min-w-0 items-center gap-2 text-foreground">
+          <PencilLine className="size-4 shrink-0 text-brand-ink" aria-hidden="true" />
           <span>Unsent reply</span>
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -295,7 +295,7 @@ export function UnsentDraftBanner({
               });
             }}
           >
-            <CopyIcon className="size-pixel-sm" aria-hidden="true" />
+            <CopyIcon className="size-4" aria-hidden="true" />
             {copied ? "Copied" : "Copy"}
           </Button>
           <Button type="button" variant="ghost" size="sm" onClick={onDismiss}>
@@ -303,7 +303,7 @@ export function UnsentDraftBanner({
           </Button>
         </div>
       </div>
-      <p className="mt-1.5 rounded-sm border border-border bg-background px-2.5 py-1.5 text-minor whitespace-pre-wrap select-text [overflow-wrap:anywhere] text-foreground">
+      <p className="type-row mt-2 rounded-xs border border-border bg-background px-3 py-2 whitespace-pre-wrap select-text [overflow-wrap:anywhere] text-foreground">
         {draft}
       </p>
     </div>

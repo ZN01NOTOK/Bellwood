@@ -71,8 +71,8 @@ function EnvVarRow({
 }) {
   const keyLabel = row.key.trim() || "variable";
   return (
-    <li className="py-1.5">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <li className="py-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           ref={inputRef}
           type="text"
@@ -85,7 +85,7 @@ function EnvVarRow({
           autoCorrect="off"
           spellCheck={false}
           onChange={(e) => onChangeKey(e.target.value)}
-          className="h-8 min-w-32 flex-[1_1_9rem] font-mono text-minor"
+          className="h-8 min-w-32 flex-[1_1_9rem] font-mono type-row"
         />
         <div className="flex min-w-36 flex-[1.2_1_10rem] items-center gap-1">
           <Input
@@ -99,7 +99,7 @@ function EnvVarRow({
             autoCorrect="off"
             spellCheck={false}
             onChange={(e) => onChangeValue(e.target.value)}
-            className="h-8 min-w-0 flex-1 font-mono text-minor"
+            className="h-8 min-w-0 flex-1 font-mono type-row"
           />
           <Button
             type="button"
@@ -111,7 +111,7 @@ function EnvVarRow({
             onClick={onToggleReveal}
             className="touch-target shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:size-11"
           >
-            {revealed ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+            {revealed ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
           </Button>
           {!readOnly && (
             <Button
@@ -124,7 +124,7 @@ function EnvVarRow({
               onClick={onRemove}
               className="touch-target shrink-0 text-muted-foreground hover:text-danger pointer-coarse:size-11"
             >
-              <Trash2 className="size-3.5" aria-hidden="true" />
+              <Trash2 className="size-4" aria-hidden="true" />
             </Button>
           )}
         </div>
@@ -284,7 +284,7 @@ export function MemoryEnvEditor({
         canAdd ? (
           <InfoAction
             onClick={handleAddRow}
-            className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
+            className="info-action-meta pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
           >
             Add variable
           </InfoAction>
@@ -292,23 +292,23 @@ export function MemoryEnvEditor({
       }
     >
       {data === undefined && isFetching && (
-        <div className="flex items-center gap-2 py-4 text-minor text-muted-foreground">
-          <Loader2 className="size-3.5" aria-hidden="true" />
+        <div className="type-row flex items-center gap-2 py-4 text-muted-foreground">
+          <Loader2 className="size-4" aria-hidden="true" />
           Loading…
         </div>
       )}
       {data === undefined && loadError && !isFetching && (
         <div className="flex items-center gap-3 py-3">
-          <p role="alert" className="text-minor text-danger">
+          <p role="alert" className="type-row text-danger">
             {errorLine(roleApiError(loadError))}
           </p>
-          <InfoAction onClick={() => void refetch()}>Retry</InfoAction>
+          <InfoAction className="info-action-meta" onClick={() => void refetch()}>Retry</InfoAction>
         </div>
       )}
       {data !== undefined && (
         <>
           {rows.length === 0 ? (
-            <p className="py-3 text-minor text-muted-foreground">No variables</p>
+            <p className="type-meta py-2 text-muted-foreground">No variables</p>
           ) : (
             <ul aria-label="Environment variables">
               {rows.map((row) => (
@@ -375,8 +375,8 @@ export function MemoryEnvEditor({
           )}
 
           {!dirty && savedFeedback && (
-            <div role="status" className="mt-2 flex items-center gap-1.5 text-xs font-medium text-success">
-              <Check className="size-3.5 shrink-0" aria-hidden="true" />
+            <div role="status" className="type-meta mt-2 flex items-center gap-2 font-medium text-success">
+              <Check className="size-4 shrink-0" aria-hidden="true" />
               Saved
             </div>
           )}

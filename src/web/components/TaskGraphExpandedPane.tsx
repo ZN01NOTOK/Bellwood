@@ -22,6 +22,7 @@ import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../select
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { Loader2, Minimize2 } from "../ui/icons.ts";
+import { PanelBody } from "../ui/panel.tsx";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { chatCardIdOf, expandedStepActionOf, showStepUserCard } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "../work-status.ts";
@@ -81,11 +82,11 @@ function StepUserActionCard({
       data-worker-id={boundWorkerId != null ? String(boundWorkerId) : undefined}
       data-worker-status-source={boundWorkerId != null ? "user-action" : undefined}
       tabIndex={-1}
-      className="grid scroll-mt-2 grid-cols-1 gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-border-focus"
+      className="grid scroll-mt-2 grid-cols-1 gap-2 focus-visible:outline-2 focus-visible:outline-border-focus"
     >
       <div className="flex flex-wrap items-center gap-2">
         <WorkStatusIcon status="waiting" workerId={boundWorkerId} statusSource="user-action" />
-        <span className="min-w-0 truncate text-minor font-medium text-foreground">{node.title}</span>
+        <span className="type-control min-w-0 truncate text-foreground">{node.title}</span>
         <span className="work-status-pill" data-status="waiting">
           Waiting on you
         </span>
@@ -93,7 +94,7 @@ function StepUserActionCard({
           <button
             type="button"
             onClick={() => onOpenAsk(chatCardId)}
-            className="info-action touch-target ml-auto text-xs font-medium"
+            className="info-action info-action-meta touch-target ml-auto"
           >
             Show in chat
           </button>
@@ -187,7 +188,7 @@ function CancelGraphDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
       <DialogContent title="Cancel this task graph?" className="max-w-110">
-        <p className="text-minor">
+        <p className="type-prose">
           Unfinished steps in “{title}” won't run. The project manager is told to wrap up any Workers still working. This can't be undone.
         </p>
         <DialogFooter>
@@ -361,7 +362,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   const mobile = layout === "page";
   const header = (
     <WorkPanelDetailHeader
-      title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">Task Graph</h1>}
+      title={<h1 className="type-panel-title truncate text-foreground">Task Graph</h1>}
       backLabel="Return to side panel"
       {...(mobile ? { onBack: onReturn } : {})}
       actions={
@@ -369,7 +370,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
           <Button
             variant="ghost"
             size="icon"
-            className="work-panel-close shrink-0"
+            className="shrink-0"
             aria-label="Return to side panel"
             title="Return to side panel"
             onClick={onReturn}
@@ -384,16 +385,16 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   if (graph === null || flow === null) {
     return (
       <WorkPanel layout={layout} label={terminal?.title ?? "Task Graph"} header={header}>
-        <div data-expanded-graph className="flex flex-1 flex-col gap-2 px-5 py-4">
-          {terminal !== undefined && <h2 className="text-minor font-medium text-foreground">{terminal.title}</h2>}
-          <p role="status" className="text-minor text-muted-foreground">
+        <PanelBody mode="scroll" paddedTop data-expanded-graph className="flex flex-col gap-2">
+          {terminal !== undefined && <h2 className="type-panel-title text-foreground">{terminal.title}</h2>}
+          <p role="status" className="type-row text-muted-foreground">
             {terminal?.outcome === "cancelled"
               ? "Cancelled"
               : terminal?.outcome === "done"
                 ? "Completed"
                 : "This task graph is no longer active."}
           </p>
-        </div>
+        </PanelBody>
       </WorkPanel>
     );
   }
@@ -406,16 +407,18 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
 
   return (
     <WorkPanel layout={layout} label={graph.title} header={header}>
-      <div
+      <PanelBody
+        mode="scroll"
+        paddedTop
         ref={paneRef}
         data-expanded-graph={graph.id}
-        className="right-rail-scroll work-panel-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-y-contain pt-4 [contain:layout_style]"
+        className="flex flex-col gap-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="work-graph-title min-w-0 flex-1 truncate text-minor font-medium" title={graph.title}>
+          <h2 className="work-graph-title type-panel-title min-w-0 flex-1 truncate" title={graph.title}>
             {graph.title}
           </h2>
-          <div className="work-graph-meta flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
+          <div className="work-graph-meta type-meta flex shrink-0 items-center gap-3 tabular-nums">
             <span>{delivery.progress}</span>
             {graphStateLabel !== null && <span>{graphStateLabel}</span>}
             {graph.status === "active" && !readOnly && (
@@ -423,7 +426,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
                 type="button"
                 disabled={cancelMutation.isPending || skipPending}
                 onClick={() => setConfirmingCancel(true)}
-                className="info-action-danger touch-target text-xs font-medium"
+                className="info-action info-action-meta info-action-danger touch-target"
               >
                 Cancel graph
               </button>
@@ -432,7 +435,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
         </div>
 
         {actionError !== null && (
-          <p role="alert" title={errorTitle(actionError)} className="shrink-0 text-minor text-danger">
+          <p role="alert" title={errorTitle(actionError)} className="type-row shrink-0 text-danger">
             {errorLine(actionError)}
           </p>
         )}
@@ -474,7 +477,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
           onOpenChange={setConfirmingCancel}
           onConfirm={() => runExclusive(() => cancelMutation.mutate())}
         />
-      </div>
+      </PanelBody>
     </WorkPanel>
   );
 });

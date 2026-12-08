@@ -4,7 +4,7 @@ import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 
-export const INFO_ROW = "info-row min-h-7.5 pointer-coarse:min-h-11";
+export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
 
 export function SettingsGroup({
   title,
@@ -23,7 +23,7 @@ export function SettingsGroup({
   const body = (
     <>
       {(title || action) && (
-        <div className={cn("info-heading", titleIcon && "min-h-7.5 pointer-coarse:min-h-11", title ? "justify-between" : "justify-end")}>
+        <div className={cn("info-heading", titleIcon && "min-h-8 pointer-coarse:min-h-11", title ? "justify-between" : "justify-end")}>
           {title && (
             <h2 className={cn("min-w-0", titleIcon ? "flex items-center gap-2 [overflow-wrap:anywhere]" : "truncate")}>
               {titleIcon}
@@ -66,11 +66,11 @@ export function CollapsibleGroup({
     <section aria-label={title}>
       <Collapsible open={open} onOpenChange={setOpen}>
         <h2>
-          <CollapsibleTrigger className={cn("group", INFO_ROW, "h-7.5")}>
-            <span className="min-w-0 flex-1 truncate text-minor text-foreground">{title}</span>
-            {summary !== undefined && <span className="info-val shrink-0 text-minor tabular-nums">{summary}</span>}
+          <CollapsibleTrigger className={cn("group", INFO_ROW, "h-8")}>
+            <span className="type-row min-w-0 flex-1 truncate text-foreground">{title}</span>
+            {summary !== undefined && <span className="info-val type-row shrink-0 tabular-nums">{summary}</span>}
             <ChevronDown
-              className="info-chevron size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+              className="info-chevron size-4 shrink-0 transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
               aria-hidden="true"
             />
           </CollapsibleTrigger>
@@ -104,7 +104,7 @@ export function SettingsRow({
 }) {
   const id = useId();
   const labelText = (
-    <label htmlFor={id} title={label} className="truncate text-minor text-foreground">
+    <label htmlFor={id} title={label} className="type-row truncate text-foreground">
       {label}
     </label>
   );
@@ -115,14 +115,14 @@ export function SettingsRow({
       className={cn(
         INFO_ROW,
         "flex-wrap justify-between gap-x-4",
-        stacked ? "flex-col items-stretch gap-y-1.5 py-1.5" : detail ? "py-1" : undefined,
+        stacked ? "flex-col items-stretch gap-y-2 py-2" : detail ? "min-h-10 py-2" : undefined,
       )}
     >
       <div className={cn("flex items-center gap-2", wide ? "min-w-0 shrink-0" : "min-w-28 flex-1")}>
         {icon && <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4">{icon}</span>}
         <div className="flex min-w-0 flex-1 flex-col">
           {badge === undefined ? labelText : <div className="flex min-w-0 items-center gap-2">{labelText}{badge}</div>}
-          {detail && <div className="text-xs leading-snug text-muted-foreground">{detail}</div>}
+          {detail && <div className="type-meta mt-0.5 text-muted-foreground">{detail}</div>}
         </div>
       </div>
       <div className={cn("flex max-w-full items-center gap-2", stacked ? "w-full" : cn("justify-end", wide ? "min-w-0 flex-1" : "ml-auto shrink-0"))}>{children(id)}</div>
@@ -141,7 +141,7 @@ export function InfoAction({ danger = false, className, ...props }: ComponentPro
 
 export function ReadonlyValue({ id, children }: { id?: string; children: ReactNode }) {
   return (
-    <span id={id} className="info-val truncate text-minor tabular-nums">
+    <span id={id} className="info-val type-row truncate tabular-nums">
       {children}
     </span>
   );
@@ -149,7 +149,7 @@ export function ReadonlyValue({ id, children }: { id?: string; children: ReactNo
 
 export function RowError({ error, children }: { error?: ErrorLike; children?: ReactNode }) {
   return (
-    <p role="alert" title={error === undefined ? undefined : errorTitle(error)} className="mt-0.5 mb-1 text-xs text-danger [overflow-wrap:anywhere]">
+    <p role="alert" title={error === undefined ? undefined : errorTitle(error)} className="type-meta-wrap mt-1 mb-1 text-danger [overflow-wrap:anywhere]">
       {error === undefined ? children : errorLine(error)}
     </p>
   );

@@ -82,18 +82,18 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   return (
     <div
       data-testid="peel-gate-card"
-      className="overflow-hidden rounded-sm border border-chat-wait-line bg-chat-wait px-3.5 py-3 [contain:layout_style]"
+      className="overflow-hidden rounded-panel border border-chat-wait-line bg-chat-wait p-4 [contain:layout_style]"
     >
-      {showQuestion && <p className="mb-1 text-minor font-medium wrap-anywhere text-foreground">{node.gateQuestion}</p>}
+      {showQuestion && <p className="type-panel-title mb-1 wrap-anywhere text-foreground">{node.gateQuestion}</p>}
       <CardBody
         text={node.gateSummaryMd ?? ""}
         titleText={node.gateQuestion ?? ""}
         deliverables={node.artifact?.deliverables}
-        className="mb-2"
-        textClassName="text-minor leading-relaxed text-foreground"
+        className="mb-3"
+        textClassName="type-prose text-foreground"
       />
       {hasOptions && (
-        <div className="-mx-3.5 grid grid-cols-1 divide-y divide-border border-t border-border">
+        <div className="-mx-4 grid grid-cols-1 divide-y divide-border border-t border-border">
           {node.gateOptions.map((opt, idx) => {
             const isRec = node.gateRecommended !== null && opt === node.gateRecommended;
             return (
@@ -101,9 +101,9 @@ export const GateDecisionCard = memo(function GateDecisionCard({
                 key={opt}
                 index={idx}
                 recommended={isRec}
+                compact
                 disabled={decideMutation.isPending}
                 onClick={() => submit(opt, getDecisionDraft(draftKey))}
-                className="min-h-9 pointer-coarse:min-h-11 gap-2.5 px-3.5 py-2 text-minor font-medium"
               >
                 {opt}
               </OptionRow>
@@ -112,7 +112,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
         </div>
       )}
       {err !== null && (
-        <p role="alert" title={errorTitle(err)} className="my-2 text-xs text-danger">
+        <p role="alert" title={errorTitle(err)} className="type-meta-wrap my-2 text-danger">
           {errorLine(err)}
         </p>
       )}
@@ -124,7 +124,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
         disabled={decideMutation.isPending}
         pending={decideMutation.isPending}
         onSubmitNote={(raw) => submit(null, raw)}
-        className={cn("-mx-3.5 -mb-3 pl-3.5", !hasOptions && err === null && "mt-2")}
+        className={cn("-mx-4 -mb-4 p-2 pl-4", !hasOptions && err === null && "mt-3")}
         buttonSize="sm"
       />
     </div>

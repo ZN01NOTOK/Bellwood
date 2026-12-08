@@ -27,7 +27,7 @@ import { FileText, Folder, Loader2, Trash2 } from "../ui/icons.ts";
 import { Input, Textarea } from "../ui/input.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsRow } from "./SettingsList.tsx";
 
-const DEPTH_INDENT = ["", "pl-3", "pl-6"] as const;
+const DEPTH_INDENT = ["", "pl-4", "pl-8"] as const;
 const SOFT_FILE_BYTES = Math.ceil(MEMORY_FILE_MAX_BYTES * PM_MEMORY_SOFT_WARN_RATIO);
 
 function isSaveShortcut(event: React.KeyboardEvent): boolean {
@@ -94,17 +94,17 @@ function EditMemoryFileRow({
 
   if (isPending) {
     return (
-      <div className="flex items-center gap-2 py-2 pl-4 text-xs text-muted-foreground">
-        <Loader2 className="size-3.5" aria-hidden="true" />
+      <div className="type-meta flex items-center gap-2 py-2 pl-4 text-muted-foreground">
+        <Loader2 className="size-4" aria-hidden="true" />
         Loading…
       </div>
     );
   }
   if (error && data === undefined) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 py-1.5 pl-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 py-2 pl-4">
         <RowError error={errorText(error)} />
-        <InfoAction className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end" onClick={() => void refetch()}>Retry</InfoAction>
+        <InfoAction className="info-action-meta shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end" onClick={() => void refetch()}>Retry</InfoAction>
       </div>
     );
   }
@@ -114,7 +114,7 @@ function EditMemoryFileRow({
         aria-label={`${path} content`}
         rows={6}
         disabled={readOnly || save.isPending}
-        className="min-h-32 max-h-72 font-mono text-minor placeholder:font-sans"
+        className="type-code min-h-32 max-h-72 rounded-panel placeholder:font-sans"
         value={content}
         onChange={(e) => {
           if (!readOnly) setDraft(e.target.value);
@@ -209,22 +209,22 @@ function FileTreeItemRow({
           aria-expanded={editing}
           onClick={onToggleEdit}
           className={cn(
-            "-ml-2 flex min-h-8 min-w-0 flex-1 items-start gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus pointer-coarse:min-h-11",
+            "-ml-2 flex min-h-8 min-w-0 flex-1 items-start gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus pointer-coarse:min-h-11",
             editing && "bg-open",
           )}
         >
-          <FileText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-mono text-minor leading-5 text-foreground" title={row.path}>
+            <span className="type-row block truncate font-mono text-foreground" title={row.path}>
               {row.name}
             </span>
             {!row.indexed && (
               <span className="mt-0.5 block">
-                <span className="tool-badge inline-block px-1.5 text-xs leading-4.5 font-medium">not indexed</span>
+                <span className="tool-badge type-meta inline-block px-2 py-0.5 font-medium">not indexed</span>
               </span>
             )}
           </span>
-          <span className="info-val mt-0.5 shrink-0 text-xs tabular-nums">{formatMemoryBytes(row.bytes, "en")}</span>
+          <span className="info-val type-meta mt-0.5 shrink-0 tabular-nums">{formatMemoryBytes(row.bytes, "en")}</span>
         </button>
         {!readOnly && (
           <Button
@@ -241,15 +241,15 @@ function FileTreeItemRow({
               confirmingDelete ? "text-danger" : "text-muted-foreground hover:text-danger",
             )}
           >
-            <Trash2 className="size-3.5" aria-hidden="true" />
+            <Trash2 className="size-4" aria-hidden="true" />
           </Button>
         )}
       </div>
       {confirmingDelete && (
-        <div className="mt-1 mb-1.5 grid grid-cols-1 gap-2 py-1 pl-5">
+        <div className="mt-1 mb-2 grid grid-cols-1 gap-2 py-1 pl-4">
           <p
             className={cn(
-              "min-w-0 text-xs leading-5 break-words [overflow-wrap:anywhere]",
+              "type-meta-wrap min-w-0 break-words [overflow-wrap:anywhere]",
               row.indexed ? "text-danger" : "text-muted-foreground",
             )}
           >
@@ -330,10 +330,10 @@ export const MemoryFileTree = memo(function MemoryFileTree({
         if (row.isDir) {
           const indent = DEPTH_INDENT[Math.min(row.depth, DEPTH_INDENT.length - 1)]!;
           return (
-            <li key={row.path} className={cn(INFO_ROW, "h-7.5 text-minor text-muted-foreground")}>
+            <li key={row.path} className={cn(INFO_ROW, "h-8 type-row text-muted-foreground")}>
               <div className={cn("flex min-w-0 flex-1 items-center gap-2", indent)}>
-                <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="min-w-0 truncate font-mono text-xs" title={row.path}>
+                <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="type-meta min-w-0 truncate font-mono" title={row.path}>
                   {row.name}
                 </span>
               </div>
@@ -454,7 +454,7 @@ export function NewMemoryFileForm({
             spellCheck={false}
             aria-invalid={pathError !== null}
             disabled={create.isPending}
-            className="h-8 w-full font-mono text-minor pointer-coarse:h-11"
+            className="h-8 w-full font-mono type-row pointer-coarse:h-11"
             value={path}
             onChange={(e) => {
               setPath(e.target.value);
@@ -480,7 +480,7 @@ export function NewMemoryFileForm({
         placeholder="Markdown content"
         rows={5}
         disabled={create.isPending}
-        className="min-h-28 max-h-60 font-mono text-minor placeholder:font-sans"
+        className="type-code min-h-28 max-h-60 rounded-panel placeholder:font-sans"
         value={content}
         onChange={(e) => setContent(e.target.value)}
         onKeyDown={submitShortcut}

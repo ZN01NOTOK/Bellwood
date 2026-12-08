@@ -216,13 +216,14 @@ function EarlierWorkersPopover({
         </button>
       </PopoverTrigger>
       <PopoverContent
+        variant="menu"
         align="end"
         sideOffset={6}
-        className="w-max min-w-44 max-w-68 p-1.5"
+        className="w-max min-w-44 max-w-68 p-1"
         onClick={(ev) => ev.stopPropagation()}
         onPointerDown={(ev) => ev.stopPropagation()}
       >
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col">
           {workerIds.map((wid) => {
             const entry = workerByKey.get(wid);
             const status = entry !== undefined ? workerWorkStatusOf(entry) : null;
@@ -254,7 +255,7 @@ function EarlierWorkersPopover({
                 key={wid}
                 type="button"
                 aria-label={labelParts.join(" ")}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 text-left text-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
+                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-xs px-2 text-left type-meta transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
                 onClick={(ev) => {
                   ev.stopPropagation();
                   setOpen(false);
@@ -264,7 +265,7 @@ function EarlierWorkersPopover({
                 {content}
               </button>
             ) : (
-              <span key={wid} className="flex items-center gap-2 px-2 py-1.5 text-xs">
+              <span key={wid} className="flex h-8 items-center gap-2 px-2 type-meta">
                 {content}
               </span>
             );
@@ -580,7 +581,7 @@ export const GraphCanvas = memo(function GraphCanvas({
     >
       <div ref={setBarEl} className={cn("work-minimap-bar", !hasCards && "work-minimap-bar-sole")} data-minimap-bar>
         <div className="work-minimap-head">
-          <span className="text-xs font-medium text-muted-foreground">Overview</span>
+          <span className="type-section-label text-muted-foreground">Overview</span>
         </div>
         <div ref={setStageEl} data-minimap-stage className="work-minimap-stage" style={{ height: stageH }}>
           <svg

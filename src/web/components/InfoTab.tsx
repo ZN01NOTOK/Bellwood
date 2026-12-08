@@ -35,6 +35,7 @@ import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { ChevronRight, Loader2, Pencil, Pin, PinFilled } from "../ui/icons.ts";
+import { PanelBody, PanelRow, PanelSection, PanelState } from "../ui/panel.tsx";
 import { AgentRows } from "./AgentRows.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
@@ -125,7 +126,7 @@ function LookAvatarButton({ pm, disabled }: { pm: Pm; disabled: boolean }) {
       >
         <Avatar look={look} size={44} />
         <span aria-hidden="true" data-testid="info-avatar-pencil" className="info-avatar-pen">
-          <Pencil className="size-2.5" aria-hidden="true" />
+          <Pencil className="size-3" aria-hidden="true" />
         </span>
       </button>
     </SlimePicker>
@@ -210,15 +211,15 @@ function InfoFooterActions({
   };
 
   return (
-    <div className="pt-3">
-      <div className="flex flex-wrap items-center gap-4.5">
+    <div className="pt-4">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           type="button"
           disabled={readOnly || renewBusy || switchingVendor}
           onClick={() => setConfirmRenew(true)}
           className="info-action touch-target"
         >
-          {renewBusy && <Loader2 className="size-3.5" aria-hidden="true" />}
+          {renewBusy && <Loader2 className="size-4" aria-hidden="true" />}
           {renewBusy ? "Handing off…" : "New session"}
         </button>
         <button
@@ -227,7 +228,7 @@ function InfoFooterActions({
           onClick={() => setConfirmArchive(true)}
           className="info-action info-action-danger touch-target"
         >
-          {archiving && <Loader2 className="size-3.5" aria-hidden="true" />}
+          {archiving && <Loader2 className="size-4" aria-hidden="true" />}
           Archive
         </button>
       </div>
@@ -239,7 +240,7 @@ function InfoFooterActions({
 
       <Dialog open={confirmRenew} onOpenChange={setConfirmRenew}>
         <DialogContent title="Start a new session?" className="max-w-110">
-          <p className="text-minor">The project manager writes a handoff, then continues in a fresh session. Your chat history stays.</p>
+          <p className="type-prose">The project manager writes a handoff, then continues in a fresh session. Your chat history stays.</p>
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="ghost" size="sm">Cancel</Button>
@@ -251,7 +252,7 @@ function InfoFooterActions({
 
       <Dialog open={confirmArchive} onOpenChange={setConfirmArchive}>
         <DialogContent title="Archive project manager?" className="max-w-110">
-          <p className="text-minor">Archiving stops the current session, ends unfinished Workers and pauses schedules. You can restore it within 7 days. After that, its chat and internal data are deleted for good. Your project folder stays untouched.</p>
+          <p className="type-prose">Archiving stops the current session, ends unfinished Workers and pauses schedules. You can restore it within 7 days. After that, its chat and internal data are deleted for good. Your project folder stays untouched.</p>
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="ghost" size="sm">Cancel</Button>
@@ -301,29 +302,30 @@ function InfoSummaryRows({
   return (
     <nav aria-label="Project manager settings pages">
       {groups.map((rows, groupIndex) => (
-        <div key={groupIndex} data-info-group={groupIndex} className="info-sec">
+        <PanelSection key={groupIndex} data-info-group={groupIndex}>
           {rows.map((row) => (
-            <button
+            <PanelRow
               key={row.page}
-              type="button"
+              density="standard"
+              bleed="flow"
               aria-label={row.value !== null && row.value !== "" ? `${row.label}, ${row.value}` : row.label}
               onClick={() => onNavigate(row.page)}
-              className="info-row h-7.5 pointer-coarse:min-h-11"
+              className="info-row"
             >
-              <span className="min-w-0 truncate text-minor text-foreground" title={row.label}>
+              <span className="min-w-0 truncate text-foreground" title={row.label}>
                 {row.label}
               </span>
-              <span className="ml-auto flex min-w-0 shrink items-center gap-1.5">
+              <span className="ml-auto flex min-w-0 shrink items-center gap-2">
                 {row.value !== null && (
-                  <span title={row.value} className="info-val max-w-44 truncate text-minor tabular-nums">
+                  <span title={row.value} className="info-val max-w-44 truncate tabular-nums">
                     {row.value}
                   </span>
                 )}
-                <ChevronRight className="work-row-chevron size-3.5 shrink-0" aria-hidden="true" />
+                <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
               </span>
-            </button>
+            </PanelRow>
           ))}
-        </div>
+        </PanelSection>
       ))}
     </nav>
   );
@@ -345,32 +347,32 @@ function ChangeRow({
   const { actor, summary, timestamp } = formatChangeSummary(change, catalog);
   const textChanged = change.textBefore !== change.textAfter;
   return (
-    <li className="py-1.5">
+    <li className="py-2">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <div className="text-minor break-words">
+          <div className="type-row break-words">
             <span className="font-medium">{actor}</span> {summary}
             {change.reason && <span>: {change.reason}</span>}
           </div>
-          <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">{timestamp}</div>
+          <div className="type-meta mt-0.5 text-muted-foreground tabular-nums">{timestamp}</div>
         </div>
         {revertable && (
-          <InfoAction className="shrink-0" disabled={busy} onClick={onRevert}>
+          <InfoAction className="info-action-meta shrink-0" disabled={busy} onClick={onRevert}>
             Undo
           </InfoAction>
         )}
       </div>
       {textChanged && (
         <Collapsible open={open} onOpenChange={setOpen}>
-          <CollapsibleTrigger className="info-action group mt-1">
-            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+          <CollapsibleTrigger className="info-action info-action-meta group mt-1">
+            <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
             View changes
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-2 grid grid-cols-1 gap-2">
             {(["Before", "After"] as const).map((label) => (
               <div key={label} className="min-w-0">
                 <div className="info-heading">{label}</div>
-                <pre className="min-h-10 max-h-60 overflow-auto rounded-sm bg-panel p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+                <pre className="type-code min-h-10 max-h-60 overflow-auto rounded-panel bg-panel p-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
                   {label === "Before" ? change.textBefore : change.textAfter}
                 </pre>
               </div>
@@ -386,11 +388,11 @@ function FoldersPage({ folders, onBrowseFolder }: { folders: ProjectFolder[]; on
   return (
     <SettingsGroup label="Folders">
       {folders.length === 0 ? (
-        <p className="py-6 text-center text-minor text-muted-foreground">No folders</p>
+        <p className="type-meta py-2 text-muted-foreground">No folders</p>
       ) : (
         <ul>
           {folders.map((f) => (
-            <li key={f.id} title={f.path}><button type="button" disabled={!onBrowseFolder} onClick={() => onBrowseFolder?.(f.id)} className={cn(INFO_ROW, "touch-target h-8 w-full gap-4 text-minor hover:bg-hover")}>
+            <li key={f.id} title={f.path}><button type="button" disabled={!onBrowseFolder} onClick={() => onBrowseFolder?.(f.id)} className={cn(INFO_ROW, "touch-target h-8 gap-4 type-row hover:bg-hover")}>
               <span className="min-w-0 shrink-0 truncate text-foreground" title={folderBaseName(f.path)}>
                 {folderBaseName(f.path)}
               </span>
@@ -545,7 +547,7 @@ function InfoDetailPage({
     <SettingsGroup label="History">
       {text.revertError && <RowError error={text.revertError} />}
       {persona.changes.length === 0 ? (
-        <p className="py-6 text-center text-minor text-muted-foreground">No changes yet</p>
+        <PanelState variant="empty" message="No changes yet" />
       ) : (
         <ul aria-label="History">
           {persona.changes.map((change) => (
@@ -595,21 +597,11 @@ export function InfoTab({
 
   if (activePage !== null) {
     return (
-      <div className="right-rail-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 py-4 [contain:layout_style]">
-        <div className="info-list mx-auto grid max-w-160 grid-cols-1">
-          {load.phase === "loading" && (
-            <div className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-              <Loader2 className="size-pixel" aria-hidden="true" />
-              Loading…
-            </div>
-          )}
+      <PanelBody mode="scroll" paddedTop>
+        <div className="info-list grid max-w-160 grid-cols-1">
+          {load.phase === "loading" && <PanelState variant="loading" />}
           {load.phase === "error" && (
-            <div className="flex items-center justify-center gap-3 py-8">
-              <p role="alert" className="text-minor text-danger">
-                {errorLine(load.info)}
-              </p>
-              <InfoAction onClick={retry}>Retry</InfoAction>
-            </div>
+            <PanelState variant="error" message={errorLine(load.info)} onRetry={retry} />
           )}
           {load.phase === "ready" && (
             <InfoDetailPage
@@ -629,20 +621,20 @@ export function InfoTab({
             />
           )}
         </div>
-      </div>
+      </PanelBody>
     );
   }
 
   return (
-    <div className="right-rail-scroll work-panel-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain [contain:layout_style]">
+    <PanelBody mode="scroll">
       <div className="info-id">
         <LookAvatarButton pm={pm} disabled={readOnly || archived} />
         <div className="min-w-0 flex-1">
-          <h1 title={pm.name} className="truncate text-title leading-snug font-semibold text-foreground">
+          <h1 title={pm.name} className="type-page-title truncate text-foreground">
             {pm.name}
           </h1>
           {project !== null && (
-            <p title={project.name} className="work-panel-muted mt-0.5 truncate text-xs">
+            <p title={project.name} className="work-panel-muted type-meta mt-0.5 truncate">
               {project.name}
             </p>
           )}
@@ -651,31 +643,21 @@ export function InfoTab({
           <Button
             variant="ghost"
             size="icon"
-            className="shrink-0"
+            className="-mr-2 shrink-0"
             aria-label={pinLabel}
             title={pinLabel}
             disabled={readOnly}
             onClick={() => onTogglePin(!pinned)}
           >
-            {pinned ? <PinFilled aria-hidden="true" /> : <Pin aria-hidden="true" />}
+            {pinned ? <PinFilled className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
           </Button>
         )}
       </div>
 
-      {load.phase === "loading" && (
-        <div className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-          <Loader2 className="size-pixel" aria-hidden="true" />
-          Loading…
-        </div>
-      )}
+      {load.phase === "loading" && <PanelState variant="loading" />}
 
       {load.phase === "error" && (
-        <div className="flex items-center justify-center gap-3 py-8">
-          <p role="alert" className="text-minor text-danger">
-            {errorLine(load.info)}
-          </p>
-          <InfoAction onClick={retry}>Retry</InfoAction>
-        </div>
+        <PanelState variant="error" message={errorLine(load.info)} onRetry={retry} />
       )}
 
       {load.phase === "ready" && (
@@ -701,6 +683,6 @@ export function InfoTab({
           onArchived={onArchived}
         />
       )}
-    </div>
+    </PanelBody>
   );
 }

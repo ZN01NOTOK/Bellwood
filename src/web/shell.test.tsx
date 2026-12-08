@@ -296,7 +296,7 @@ describe("对话列的宽度（docs/ui-standard.md 第 8 条，照 t3code）", (
     expect(workerPanel).toBeInTheDocument();
     expect(within(workerPanel).getByRole("heading", { level: 1, name: "修 X" })).toBeInTheDocument();
     const workerComposerCol = screen.getByPlaceholderText("Message 修 X…").closest(".chat-column")!;
-    expect(workerComposerCol).toHaveClass("-mt-6.5", "relative", "z-10", "pointer-events-none", "*:pointer-events-auto");
+    expect(workerComposerCol).toHaveClass("-mt-6", "relative", "z-10", "pointer-events-none", "*:pointer-events-auto");
 
     act(() => {
       window.history.replaceState(null, "", "/#/router");

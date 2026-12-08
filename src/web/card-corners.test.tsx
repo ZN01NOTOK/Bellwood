@@ -258,9 +258,9 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
       />,
     );
     const card = screen.getByTestId("peel-gate-card");
-    expect(card).toHaveClass("overflow-hidden", "rounded-sm", "border", "border-chat-wait-line", "bg-chat-wait");
+    expect(card).toHaveClass("overflow-hidden", "rounded-panel", "border", "border-chat-wait-line", "bg-chat-wait", "p-4");
     const row = within(card).getByRole("textbox", { name: "Your reply" }).closest<HTMLElement>("[data-card-reply]")!;
-    expect(row).toHaveClass("card-reply-row", "-mx-3.5", "-mb-3", "pl-3.5");
+    expect(row).toHaveClass("card-reply-row", "-mx-4", "-mb-4", "p-2", "pl-4");
     expect(row.className).not.toMatch(/shadow-\[inset_/);
   });
 

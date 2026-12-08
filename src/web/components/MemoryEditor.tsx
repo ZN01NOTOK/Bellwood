@@ -100,8 +100,8 @@ const MemoryBudgetMeter = memo(function MemoryBudgetMeter({
   warningCount: number;
 }) {
   return (
-    <div className="mb-2 grid gap-1.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
+    <div className="mb-2 grid gap-2">
+      <div className="type-meta flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <span className={cn("font-medium tabular-nums", METER_TEXT_COLORS[meter.tone])}>{meter.label}</span>
         {(blockingCount > 0 || warningCount > 0) && (
           <span className="flex shrink-0 items-center gap-2 font-medium tabular-nums">
@@ -121,10 +121,10 @@ const MemoryBudgetMeter = memo(function MemoryBudgetMeter({
         aria-valuemax={meter.limit}
         aria-valuenow={meter.bytes}
         aria-valuetext={meter.label}
-        className="h-1.5 overflow-hidden rounded-xs bg-border"
+        className="h-1 overflow-hidden rounded-xs bg-border"
       >
         <div
-          className={cn("h-full rounded-xs transition-[width] duration-150 motion-reduce:transition-none", METER_BAR_COLORS[meter.tone])}
+          className={cn("h-full rounded-xs transition-[width] duration-[var(--motion-press)] motion-reduce:transition-none", METER_BAR_COLORS[meter.tone])}
           style={{ width: `${meter.percent}%` }}
         />
       </div>
@@ -145,7 +145,7 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
 }) {
   if (groups.length === 0) return null;
   return (
-    <ul aria-label="Memory findings" className="mt-2 grid grid-cols-1 gap-0.5">
+    <ul aria-label="Memory findings" className="mt-2 grid grid-cols-1 gap-1">
       {groups.map((group) => {
         const tone = group.blocksAgentWrite ? "text-danger" : "text-warn-foreground";
         if (!group.expandable) {
@@ -158,9 +158,9 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
                   type="button"
                   title={`Jump to line ${line}`}
                   onClick={() => onSelectLine(line)}
-                  className="group -mx-1.5 flex min-h-7.5 w-[calc(100%+0.75rem)] items-start gap-2 rounded-sm px-1.5 py-1.5 text-left text-xs leading-5 transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
+                  className="panel-row-bleed group type-meta-wrap flex min-h-8 items-start gap-2 rounded-sm py-1 text-left transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
                 >
-                  <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
+                  <TriangleAlert className={cn("mt-0.5 size-4 shrink-0", tone)} aria-hidden="true" />
                   <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere] group-hover:underline", tone)}>
                     {item.label}
                   </span>
@@ -169,8 +169,8 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
             );
           }
           return (
-            <li key={group.kind} className="flex min-h-7.5 items-start gap-2 py-1.5 text-xs leading-5">
-              <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
+            <li key={group.kind} className="type-meta-wrap flex min-h-8 items-start gap-2 py-1">
+              <TriangleAlert className={cn("mt-0.5 size-4 shrink-0", tone)} aria-hidden="true" />
               <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere]", tone)}>{item.label}</span>
             </li>
           );
@@ -179,20 +179,20 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
         return (
           <li key={group.kind}>
             <Collapsible open={open} onOpenChange={(next) => onToggleKind(group.kind, next)}>
-              <CollapsibleTrigger className="group -mx-1.5 flex min-h-7.5 w-[calc(100%+0.75rem)] items-center gap-2 rounded-sm px-1.5 py-1 text-left text-xs transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
-                <TriangleAlert className={cn("size-3.5 shrink-0", tone)} aria-hidden="true" />
+              <CollapsibleTrigger className="panel-row-bleed group type-meta flex min-h-8 items-center gap-2 rounded-sm py-1 text-left transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
+                <TriangleAlert className={cn("size-4 shrink-0", tone)} aria-hidden="true" />
                 <span className={cn("min-w-0 flex-1 truncate font-medium", tone)}>{group.label}</span>
                 <span className="shrink-0 text-muted-foreground tabular-nums">{group.count}</span>
                 <ChevronDown
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+                  className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
                   aria-hidden="true"
                 />
               </CollapsibleTrigger>
-              <CollapsibleContent className="pb-1.5 pl-5.5">
+              <CollapsibleContent className="pb-2 pl-4">
                 {group.hint !== null && (
-                  <p className="mb-1 text-xs leading-5 text-muted-foreground">{group.hint}</p>
+                  <p className="type-meta-wrap mb-1 text-muted-foreground">{group.hint}</p>
                 )}
-                <ul aria-label={group.label} className="-mx-1.5 grid max-h-48 grid-cols-1 gap-0.5 overflow-y-auto pr-1">
+                <ul aria-label={group.label} className="panel-row-bleed grid max-h-48 grid-cols-1 gap-1 overflow-y-auto">
                   {group.items.map((item) => {
                     if (item.line !== null) {
                       const line = item.line;
@@ -202,7 +202,7 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
                             type="button"
                             title={`Jump to line ${line}`}
                             onClick={() => onSelectLine(line)}
-                            className="group flex w-full items-start rounded-sm px-1.5 py-0.5 text-left text-xs leading-5 text-foreground tabular-nums transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
+                            className="group type-meta-wrap flex w-full items-start rounded-sm px-2 py-1 text-left text-foreground tabular-nums transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
                           >
                             <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] group-hover:underline">
                               {item.label}
@@ -214,7 +214,7 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
                     return (
                       <li
                         key={item.key}
-                        className="min-w-0 px-1.5 py-0.5 text-xs leading-5 text-foreground tabular-nums break-words [overflow-wrap:anywhere]"
+                        className="type-meta-wrap min-w-0 px-2 py-1 text-foreground tabular-nums break-words [overflow-wrap:anywhere]"
                       >
                         {item.label}
                       </li>
@@ -294,14 +294,14 @@ const ResidentMemoryActions = memo(function ResidentMemoryActions({
   }
   if (saveFeedback === null) return null;
   return (
-    <div role="status" className="mt-2 flex items-center justify-between gap-2 text-xs">
-      <span className="inline-flex items-center gap-1.5 font-medium text-success">
-        <Check className="size-3.5 shrink-0" aria-hidden="true" />
+    <div role="status" className="type-meta mt-2 flex items-center justify-between gap-2">
+      <span className="inline-flex items-center gap-2 font-medium text-success">
+        <Check className="size-4 shrink-0" aria-hidden="true" />
         {saveFeedback === "undone" ? "Undone" : "Saved"}
       </span>
       {saveFeedback === "saved" && canUndo && (
         <InfoAction
-          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
+          className="info-action-meta pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
           disabled={undoing || saving}
           onClick={onUndoClick}
         >
@@ -517,9 +517,9 @@ function MemoryFilesSection({
         action={
           !readOnly ? (
             <div className="flex items-center gap-3">
-              {full && <span className="info-val text-minor tabular-nums">{`${MEMORY_MAX_FILES} max`}</span>}
+              {full && <span className="info-val type-meta tabular-nums">{`${MEMORY_MAX_FILES} max`}</span>}
               <InfoAction
-                className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
+                className="info-action-meta pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
                 disabled={full || files.creating}
                 onClick={files.requestNew}
               >
@@ -530,22 +530,22 @@ function MemoryFilesSection({
         }
       >
         {files.fileNotice !== null && (
-          <div role="status" className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-success">
-            <Check className="size-3.5 shrink-0" aria-hidden="true" />
+          <div role="status" className="type-meta mb-2 flex items-center gap-2 font-medium text-success">
+            <Check className="size-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 truncate" title={files.fileNotice}>
               {files.fileNotice}
             </span>
           </div>
         )}
         {nearCount && (
-          <p className="mb-1 text-xs text-warn-foreground tabular-nums">
+          <p className="type-meta mb-1 text-warn-foreground tabular-nums">
             {full
               ? `${fileCount} of ${MEMORY_MAX_FILES} files stored`
               : `${fileCount} files stored, approaching the ${MEMORY_MAX_FILES} file limit`}
           </p>
         )}
         {nearTotal && (
-          <p className="mb-1 text-xs text-warn-foreground tabular-nums">
+          <p className="type-meta mb-1 text-warn-foreground tabular-nums">
             {formatMemoryBytes(totalBytes, "en")} of {formatMemoryBytes(treeLimit, "en")}
           </p>
         )}
@@ -563,17 +563,17 @@ function MemoryFilesSection({
           />
         )}
         {treePending ? (
-          <div className="flex items-center gap-2 py-4 text-minor text-muted-foreground">
-            <Loader2 className="size-3.5" aria-hidden="true" />
+          <div className="type-row flex items-center gap-2 py-4 text-muted-foreground">
+            <Loader2 className="size-4" aria-hidden="true" />
             Loading…
           </div>
         ) : treeError && !hasTreeData ? (
           <div className="flex flex-wrap items-center justify-between gap-2 py-2">
             <RowError error={errorText(treeError)} />
-            <InfoAction className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end" onClick={onRefetchTree}>Retry</InfoAction>
+            <InfoAction className="info-action-meta shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end" onClick={onRefetchTree}>Retry</InfoAction>
           </div>
         ) : treeRows.length === 0 ? (
-          !files.creating && <p className="py-4 text-center text-minor text-muted-foreground">No memory files</p>
+          !files.creating && <p className="type-meta py-2 text-muted-foreground">No memory files</p>
         ) : (
           <MemoryFileTree
             owner={owner}
@@ -820,7 +820,7 @@ export function MemoryEditor({
           placeholder="No memory yet"
           rows={8}
           disabled={readOnly}
-          className="min-h-40 max-h-[55vh] font-mono text-minor placeholder:font-sans"
+          className="type-code min-h-40 max-h-[55vh] rounded-panel placeholder:font-sans"
           value={text}
           onChange={(e) => {
             if (!readOnly) {

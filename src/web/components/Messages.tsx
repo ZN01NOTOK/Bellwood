@@ -82,7 +82,7 @@ export function AgentHead({
   working?: boolean;
 }) {
   const icon = <span className="relative flex shrink-0">{avatar ?? <Avatar look={identity.look} size={26} neutral={identity.neutral} working={working} />}</span>;
-  const name = <div className={cn("min-w-0 truncate font-medium", SECONDARY)}>{identity.name}</div>;
+  const name = <div className="type-control min-w-0 truncate text-muted-foreground">{identity.name}</div>;
   return (
     <div className="mb-1.5 flex min-w-0 items-center gap-2" data-slot="agent-head">
       {onClick ? (

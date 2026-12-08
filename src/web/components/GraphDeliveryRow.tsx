@@ -20,16 +20,16 @@ export const GraphDeliveryRow = memo(function GraphDeliveryRow({
     <div
       data-graph-delivery
       className={cn(
-        "flex min-w-0 items-center gap-2 text-minor",
-        detail ? "rounded-sm border border-border bg-background px-3.5 py-2.5" : "mt-2 min-h-6.5",
+        "type-row flex min-w-0 items-center gap-2",
+        detail ? "rounded-panel border border-border bg-background px-4 py-3" : "mt-2 min-h-8",
       )}
     >
       <WorkStatusIcon status="waiting_pm" />
       <span className="font-medium">Delivery</span>
-      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={wait}>
+      <span className="type-meta min-w-0 flex-1 truncate text-muted-foreground" title={wait}>
         {wait}
       </span>
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+      <span className="type-meta shrink-0 text-muted-foreground tabular-nums">
         {elapsed < MINUTE_TICK_MS ? "<1m" : formatDurationShort(Math.floor(elapsed / MINUTE_TICK_MS) * MINUTE_TICK_MS)}
       </span>
     </div>

@@ -20,17 +20,17 @@ export function SearchField({
   return (
     <div
       className={cn(
-        "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-sm border border-border-strong pr-0.5 pl-3 transition-[border-color,box-shadow] focus-within:field-focus pointer-coarse:h-auto",
+        "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm border border-border-strong pr-1 pl-3 transition-[border-color,box-shadow] focus-within:field-focus pointer-coarse:h-auto",
         tone === "list" ? "bg-list-field" : "bg-background",
         className,
       )}
     >
-      <Search className="size-pixel-sm shrink-0 text-muted-foreground" aria-hidden="true" />
+      <Search className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
       <Input
         type="search"
         aria-label={label}
         placeholder="Search"
-        className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 focus:border-0 focus:shadow-none pointer-coarse:h-11"
+        className="type-row h-full min-w-0 flex-1 border-0 bg-transparent px-0 focus:border-0 focus:shadow-none pointer-coarse:h-11"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />

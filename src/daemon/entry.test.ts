@@ -826,6 +826,8 @@ describe("守护进程启动失败：终端上的输出", () => {
     writeFakeScript("healthy");
 
     const env = envOf("cred-sync-hub", "0");
+    env.HOME = userHome;
+    env.USERPROFILE = userHome;
     env.AGENT_HUB_CLAUDE = wrapScriptAsPlatformCli(FAKE_CLAUDE, scratch, "fake-claude");
     vi.stubEnv("FAKE_CLAUDE_SCRIPT", scriptFile);
     vi.stubEnv("FAKE_CLAUDE_LOG", logFile);
@@ -951,6 +953,10 @@ describe("守护进程启动失败：终端上的输出", () => {
     writeFileSync(credFile, JSON.stringify({ claudeAiOauth: { expiresAt: 1000 } }), "utf8");
 
     const env = envOf("cred-shutdown-hub", "0");
+    env.HOME = userHome;
+    env.USERPROFILE = userHome;
+    const logFile = join(dir, "fake-claude-shut.log");
+    env.FAKE_CLAUDE_LOG = logFile;
     env.AGENT_HUB_CLAUDE = wrapScriptAsPlatformCli(FAKE_CLAUDE, dir, "fake-claude-shut");
     const daemonLogs: string[] = [];
     const daemon = await startDaemon({ userHome, env, log: (line) => daemonLogs.push(line) });
@@ -959,11 +965,21 @@ describe("守护进程启动失败：终端上的输出", () => {
     const origin = new URL(daemon.url).origin;
     const login = await fetch(daemon.url, { redirect: "manual" });
     const cookie = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+    await login.body?.cancel();
 
-    // Mutate credentials and fire overlapping refresh requests immediately before shutdown.
+    // Mutate credentials and wait until /api/providers?refresh=1 is actually in flight on the server before stopping.
     writeFileSync(credFile, JSON.stringify({ claudeAiOauth: { expiresAt: 2000, swapped: true } }), "utf8");
     const pendingQuota = fetch(`${origin}${API_PATHS.quota}?refresh=1`, { headers: { cookie } }).catch(() => null);
     const pendingProviders = fetch(`${origin}${API_PATHS.providers}?refresh=1`, { headers: { cookie } }).catch(() => null);
+    await vi.waitFor(
+      () => {
+        const versionProbes = existsSync(logFile)
+          ? readJsonLog<{ kind: string; argv?: string[] }>(logFile).filter((e) => e.kind === "argv" && e.argv?.includes("--version"))
+          : [];
+        expect(versionProbes.length).toBeGreaterThan(0);
+      },
+      { timeout: 5_000, interval: 10 },
+    );
 
     await daemon.stop();
     await Promise.allSettled([pendingQuota, pendingProviders]);

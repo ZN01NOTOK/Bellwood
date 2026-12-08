@@ -308,7 +308,8 @@ export async function startNodeRelay(options: NodeRelayOptions): Promise<Running
   const ctx = createRelayContext(options, db, () => open, () => relayOrigin);
   const { log, rooms } = ctx;
 
-  const app = Fastify({ logger: false, trustProxy: options.trustProxy ?? false, bodyLimit: 64 * 1024 });
+  // close() drops open HTTP/1.1 keep-alive connections instead of waiting up to Fastify's 72s keepAliveTimeout.
+  const app = Fastify({ logger: false, trustProxy: options.trustProxy ?? false, bodyLimit: 64 * 1024, forceCloseConnections: true });
   await app.register(fastifyWebsocket, { options: { maxPayload: RELAY_MAX_DATA_FRAME_BYTES, perMessageDeflate: false } });
   app.get(RELAY_PATHS.health, async (_req, reply): Promise<RelayHealthResponse> => {
     reply.header("cache-control", "no-store");

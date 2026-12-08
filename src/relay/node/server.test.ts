@@ -480,6 +480,52 @@ describe("startNodeRelay", () => {
     }
     expect(trustedCheckpointStatuses.every((s) => s === 401)).toBe(true);
   });
+
+  it("closes promptly instead of hanging on keep-alive when an HTTP request is in flight", async () => {
+    let enteredHandler!: () => void;
+    const inFlight = new Promise<void>((resolve) => { enteredHandler = resolve; });
+    let releaseHandler!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseHandler = resolve; });
+    const slowGithub = (async (input: string | URL | Request, init?: RequestInit) => {
+      enteredHandler();
+      await gate;
+      return fakeGithub(input, init);
+    }) as typeof fetch;
+    const relay = await startNodeRelay({
+      port: 0,
+      dbFile: join(tempDir(), "relay-close-inflight.sqlite"),
+      publicOrigin: "http://relay.test",
+      fetch: slowGithub,
+      log: () => {},
+    });
+    const base = `http://127.0.0.1:${relay.port}`;
+    const a = await makeIdentity(DEVICE_A);
+    const pending = register(base, a, "tok_alice").catch(() => null);
+    await inFlight;
+
+    const closing = relay.close();
+    // Release only after close() has stopped accepting new connections (or already completed).
+    await Promise.race([
+      closing,
+      (async () => {
+        for (;;) {
+          const stopped = await fetch(`${base}${RELAY_PATHS.health}`).then(
+            async (res) => { await res.body?.cancel(); return res.status === 503; },
+            () => true,
+          );
+          if (stopped) return;
+        }
+      })(),
+    ]);
+    releaseHandler();
+
+    const outcome = await Promise.race([
+      closing.then(() => "closed" as const),
+      new Promise<"timed_out">((resolve) => setTimeout(() => resolve("timed_out"), 3_000)),
+    ]);
+    await pending;
+    expect(outcome).toBe("closed");
+  });
 });
 
 describe("runRelayCli", () => {

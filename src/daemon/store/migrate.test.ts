@@ -183,6 +183,38 @@ describe("migration set integrity", () => {
     expect(
       db.get<{ target: string | null }>("SELECT target FROM turn_tools WHERE tool_use_id = 't-new'"),
     ).toEqual({ target: "src/b.ts" });
+
+    const expectedIndexes = ["idx_turn_tools_open", "idx_turn_tools_tool_use"];
+    const indexesOfTurnTools = () =>
+      db!
+        .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'turn_tools' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .map((r) => r.name);
+    expect(indexesOfTurnTools()).toEqual(expectedIndexes);
+
+    // Rerunning 0070 after a user_version rollback must succeed idempotently and preserve existing targets and indexes.
+    db.exec("PRAGMA user_version = 69");
+    const rerun = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(rerun.to).toBe(upgraded.to);
+    expect(rerun.applied).toContain(70);
+    expect(
+      db.all<{ tool_use_id: string; target: string | null }>("SELECT tool_use_id, target FROM turn_tools ORDER BY rowid"),
+    ).toEqual([
+      { tool_use_id: "t-legacy", target: null },
+      { tool_use_id: "t-new", target: "src/b.ts" },
+    ]);
+    expect(indexesOfTurnTools()).toEqual(expectedIndexes);
+    expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+
+  it("the latest migration is idempotent when re-executed after a user_version rollback", () => {
+    db = openDatabase(join(dir, "hub-latest-idempotent.sqlite"));
+    const latest = migrate(db, DEFAULT_MIGRATIONS_DIR).to;
+    expect(latest).toBeGreaterThanOrEqual(70);
+    db.exec(`PRAGMA user_version = ${latest - 1}`);
+    const rerun = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(rerun.to).toBe(latest);
+    expect(rerun.applied).toEqual([latest]);
     expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });

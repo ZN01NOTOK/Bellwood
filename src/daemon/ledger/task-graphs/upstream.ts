@@ -271,28 +271,33 @@ function workerGitInfoOfStep(db: Db, node: TaskNodeDbRow): SourceGitInfo {
           "SELECT branch, worktree_path, base_commit, review_json FROM workers WHERE id = ?",
           lastWid,
         );
-  const branch = artifact?.branch?.trim() || w?.branch || null;
-  const worktreePath = w?.worktree_path || null;
-  const baseCommit = w?.base_commit || null;
+  const artifactBranch = artifact?.branch?.trim() || null;
+  const workerBranch = w?.branch || null;
+  const branch = artifactBranch ?? workerBranch;
+  const sameWorkerBranch = artifactBranch === null || workerBranch === null || artifactBranch === workerBranch;
+  const worktreePath = sameWorkerBranch ? (w?.worktree_path || null) : null;
+  const baseCommit = sameWorkerBranch ? (w?.base_commit || null) : null;
   const recordedHead = artifact?.commit?.trim() || null;
   return { branch, worktreePath, baseCommit, recordedHead };
 }
 
+function applyExplicitBranch(gitInfo: SourceGitInfo, explicitBranch: string | null): SourceGitInfo {
+  if (explicitBranch === null || gitInfo.branch === explicitBranch) return gitInfo;
+  return { branch: explicitBranch, worktreePath: null, baseCommit: null, recordedHead: null };
+}
+
 function sourceNodeGitInfo(db: Db, node: TaskNodeDbRow, maps: GraphMaps): SourceGitInfo {
   if (node.review === 0) return workerGitInfoOfStep(db, node);
+  const explicitBranch = node.base?.trim() || null;
   const target = resolveImplicitReviewTarget(node.node_key, maps);
   if (target.kind === "step") {
     const codeNode = maps.byKey.get(target.stepKey);
     if (codeNode !== undefined) {
-      const codeInfo = workerGitInfoOfStep(db, codeNode);
-      if (node.base !== null && node.base.trim() !== "" && codeInfo.branch !== node.base.trim()) {
-        return { branch: node.base.trim(), worktreePath: null, baseCommit: null, recordedHead: null };
-      }
-      return codeInfo;
+      return applyExplicitBranch(workerGitInfoOfStep(db, codeNode), explicitBranch);
     }
   }
-  if (node.base !== null && node.base.trim() !== "") {
-    return { branch: node.base.trim(), worktreePath: null, baseCommit: null, recordedHead: null };
+  if (explicitBranch !== null) {
+    return { branch: explicitBranch, worktreePath: null, baseCommit: null, recordedHead: null };
   }
   if (target.kind === "branch") {
     return { branch: target.branch, worktreePath: null, baseCommit: null, recordedHead: null };
@@ -320,6 +325,14 @@ function reviewStepBranch(db: Db, node: TaskNodeDbRow, excludeWorkerId: WorkerId
   return null;
 }
 
+function latestHistoricalWorkerId(node: TaskNodeDbRow, currentWorkerId: WorkerId): number {
+  let latest = -1;
+  for (const wid of workerIdsOf(node)) {
+    if (wid < currentWorkerId && wid > latest) latest = wid;
+  }
+  return latest;
+}
+
 function latestEarlierVerifiedCommit(
   db: Db,
   graphId: TaskGraphId,
@@ -327,16 +340,19 @@ function latestEarlierVerifiedCommit(
   currentWorkerId: WorkerId,
   targetBranch: string,
 ): string | null {
-  const candidates = db.all<TaskNodeDbRow>(
-    `SELECT s.*, NULL AS role
-       FROM task_graph_steps s
-      WHERE s.graph_id = ? AND s.review = 1 AND s.skipped = 0 AND s.status <> 'cancelled'
-      ORDER BY s.updated_at DESC, s.id DESC`,
-    graphId,
-  );
-  for (const cand of candidates) {
+  const candidates = db
+    .all<TaskNodeDbRow>(
+      `SELECT s.*, NULL AS role
+         FROM task_graph_steps s
+        WHERE s.graph_id = ? AND s.review = 1 AND s.skipped = 0 AND s.status <> 'cancelled'
+        ORDER BY s.id DESC`,
+      graphId,
+    )
+    .map((cand) => ({ cand, latestWorkerId: latestHistoricalWorkerId(cand, currentWorkerId) }))
+    .sort((a, b) => b.latestWorkerId - a.latestWorkerId || b.cand.id - a.cand.id);
+  for (const { cand, latestWorkerId } of candidates) {
+    if (latestWorkerId < 0) continue;
     const sameStep = cand.id === currentStep.id;
-    if (sameStep && !workerIdsOf(cand).some((wid) => wid !== currentWorkerId)) continue;
     const { artifact } = readStoredArtifact(cand.artifact_json);
     const verified = artifact?.verifiedCommit?.trim() ?? "";
     if (verified === "") continue;
@@ -419,21 +435,18 @@ export function workerHandoffNavTarget(db: Db, messageId: MessageId): WorkerHand
     };
   }
 
+  const explicitReviewBase = isReviewStep ? step.base?.trim() || null : null;
   const sources: WorkerHandoffNavSourceTarget[] = sourceNodes.map((node) => {
-    const gitInfo = sourceNodeGitInfo(db, node, maps);
-    const branch =
-      isReviewStep && sourceNodes.length === 1 && step.base !== null && step.base.trim() !== ""
-        ? step.base.trim()
-        : gitInfo.branch;
+    const gitInfo = applyExplicitBranch(sourceNodeGitInfo(db, node, maps), explicitReviewBase);
     const prevVerifiedSha =
-      isReviewStep && branch !== null
-        ? latestEarlierVerifiedCommit(db, graphRow.id, step, queued.workerId, branch)
+      isReviewStep && gitInfo.branch !== null
+        ? latestEarlierVerifiedCommit(db, graphRow.id, step, queued.workerId, gitInfo.branch)
         : null;
     return {
       key: node.node_key,
       title: node.title,
       workerId: lastWorkerIdOf(node),
-      branch,
+      branch: gitInfo.branch,
       worktreePath: gitInfo.worktreePath,
       baseCommit: gitInfo.baseCommit,
       recordedHead: gitInfo.recordedHead,

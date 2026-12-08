@@ -112,11 +112,14 @@ export function canDeliverSystemMessage(
   return canSendTo(message, sessionId) && !stopStaleNotice(ledger, message);
 }
 
+const SHUTTING_DOWN_RESULT: ActionResult = { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "shutting_down" };
+
 function recheckAfterAwait(
-  deps: Pick<HandlerDeps, "ledger">,
+  deps: Pick<HandlerDeps, "ledger" | "shutdownSignal">,
   sessionId: number,
   messageId: number,
 ): { ok: true; message: Message } | { ok: false; result: ActionResult } {
+  if (deps.shutdownSignal?.aborted) return { ok: false, result: SHUTTING_DOWN_RESULT };
   const refreshed = deps.ledger.getMessage(messageId);
   if (!canSendTo(refreshed, sessionId)) return { ok: false, result: { kind: "done", skipped: true } };
   if (deps.ledger.waitsForStop?.(sessionId)) return { ok: false, result: { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" } };
@@ -132,6 +135,7 @@ async function maybeEnrichWorkerHandoffNav(
   messageId: number,
   current: Message,
 ): Promise<{ ok: true; message: Message } | { ok: false; result: ActionResult }> {
+  if (deps.shutdownSignal?.aborted) return { ok: false, result: SHUTTING_DOWN_RESULT };
   let navTarget = deps.ledger.workerHandoffNavTarget?.(messageId) ?? null;
   if (navTarget === null) return { ok: true, message: current };
   const reconcile = deps.ledger.reconcileWorktreeBranches?.({ graphId: navTarget.graphId });
@@ -151,6 +155,7 @@ async function maybeEnrichWorkerHandoffNav(
         gitByKey[source.key] = await deps.probeHandoffGitNav!(navTarget!.repoFolder, source, probeOpts).catch(() => null);
       }),
     );
+    if (deps.shutdownSignal?.aborted) return { ok: false, result: SHUTTING_DOWN_RESULT };
   }
   deps.ledger.enrichWorkerHandoffNav?.(messageId, { gitByKey });
   return recheckAfterAwait(deps, sessionId, messageId);
@@ -158,6 +163,7 @@ async function maybeEnrichWorkerHandoffNav(
 
 export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"session.send"> {
   return async (action): Promise<ActionResult> => {
+    if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
     const { sessionId, messageId, source, resend, recovery } = action.params;
     let message = deps.ledger.getMessage(messageId);
     if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
@@ -175,10 +181,10 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     let probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
     if (probeTarget !== null && deps.ledger.reconcileWorktreeBranches) {
       await deps.ledger.reconcileWorktreeBranches({ graphId: probeTarget.graphId });
-      probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
       const checked = recheckAfterAwait(deps, sessionId, messageId);
       if (!checked.ok) return checked.result;
       message = checked.message;
+      probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
     }
     if (probeTarget !== null && (deps.probeDiffNumstat || deps.probePr)) {
       const fileMap = new Map<string, DiffFileStat>();
@@ -215,6 +221,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
           }
         }),
       );
+      if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
       deps.ledger.enrichDeliveryNoteMessage?.(messageId, {
         ...(probedAnyDiff ? { files: [...fileMap.values()] } : {}),
         prs,
@@ -226,6 +233,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     const navChecked = await maybeEnrichWorkerHandoffNav(deps, sessionId, messageId, message);
     if (!navChecked.ok) return navChecked.result;
     message = navChecked.message;
+    if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     let result;
     if (workerEventOf(message)?.event === "side_chat_returned" && deps.driver.isBusy?.(sessionId)) {

@@ -506,4 +506,208 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     expect(text).toContain("`python3 check.py` (done, 0.5s)");
     expect(JSON.parse(taskMessageRow(step2Id).meta!)).toMatchObject({ navEnriched: true });
   });
+
+  it("orders earlier verified commits by causal review workerId rather than task_graph_steps.updated_at", async () => {
+    const created = ledger.hubCall(pm.sessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "Causal review ordering",
+        goal: "Select latest review commit by workerId, not updated_at",
+        steps: [
+          { key: "impl", title: "Implement", brief: "Write a.ts" },
+          { key: "review1", title: "Review 1", brief: "Review 1", review: true, deps: ["impl"] },
+        ],
+      }),
+    });
+    const graphId = (created.data as { graph: { id: number } }).graph.id;
+    await runWorktreePrep();
+
+    const implId = (ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "impl")!.activeWorkerId;
+    const impl = workerRow(implId);
+    writeFileSync(join(impl.worktree_path!, "a.ts"), "v1\n");
+    git(impl.worktree_path!, "add", "a.ts");
+    git(impl.worktree_path!, "commit", "-m", "v1");
+    const c1 = git(impl.worktree_path!, "rev-parse", "HEAD");
+    await recordToolsAndReport(implId, { reply: report({ summary: "v1" }) });
+    await runWorktreePrep();
+
+    const rev1Id = (ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "review1")!.activeWorkerId;
+    await recordToolsAndReport(rev1Id, { reply: report({ summary: "FAIL c1", verdict: "FAIL", sha: c1 }) });
+    ledger.hubCall(pm.sessionId, "graph.done", { graphId, nodeKey: "review1", summary: "review1 FAIL" });
+    ledger.hubCall(pm.sessionId, "graph.patch", {
+      graphId,
+      specJson: JSON.stringify({
+        addSteps: [
+          { key: "fix1", title: "Fix 1", brief: "Add b.ts", deps: ["review1"] },
+          { key: "review2", title: "Review 2", brief: "Review 2", review: true, deps: ["fix1"] },
+        ],
+      }),
+    });
+    db.run("UPDATE workers SET status = 'ended' WHERE id = ?", implId);
+    db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", workerSessionId(implId));
+    await runWorktreePrep();
+
+    const fix1Id = (ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "fix1")!.activeWorkerId;
+    const fix1 = workerRow(fix1Id);
+    writeFileSync(join(fix1.worktree_path!, "b.ts"), "v2\n");
+    git(fix1.worktree_path!, "add", "b.ts");
+    git(fix1.worktree_path!, "commit", "-m", "v2");
+    const c2 = git(fix1.worktree_path!, "rev-parse", "HEAD");
+    await recordToolsAndReport(fix1Id, { reply: report({ summary: "v2" }) });
+    await runWorktreePrep();
+
+    const rev2Id = (ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "review2")!.activeWorkerId;
+    await recordToolsAndReport(rev2Id, { reply: report({ summary: "FAIL c2", verdict: "FAIL", sha: c2 }) });
+    ledger.hubCall(pm.sessionId, "graph.done", { graphId, nodeKey: "review2", summary: "review2 FAIL" });
+    ledger.hubCall(pm.sessionId, "graph.patch", {
+      graphId,
+      specJson: JSON.stringify({
+        addSteps: [
+          { key: "fix2", title: "Fix 2", brief: "Add c.ts", deps: ["review2"] },
+          { key: "review3", title: "Review 3", brief: "Review 3", review: true, deps: ["fix2"] },
+        ],
+      }),
+    });
+    db.run("UPDATE workers SET status = 'ended' WHERE id = ?", fix1Id);
+    db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", workerSessionId(fix1Id));
+    await runWorktreePrep();
+
+    const fix2Id = (ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "fix2")!.activeWorkerId;
+    const fix2 = workerRow(fix2Id);
+    writeFileSync(join(fix2.worktree_path!, "c.ts"), "v3\n");
+    git(fix2.worktree_path!, "add", "c.ts");
+    git(fix2.worktree_path!, "commit", "-m", "v3");
+    const c3 = git(fix2.worktree_path!, "rev-parse", "HEAD");
+    await recordToolsAndReport(fix2Id, { reply: report({ summary: "v3" }) });
+    await runWorktreePrep();
+
+    // Simulate a late metadata update on the older review1 step that bumps review1.updated_at above review2.updated_at.
+    db.run("UPDATE task_graph_steps SET updated_at = ? WHERE graph_id = ? AND node_key = 'review1'", now + 999_999, graphId);
+
+    const rev3Id = (ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "review3")!.activeWorkerId;
+    const target = ledger.workerHandoffNavTarget!(taskMessageRow(rev3Id).id);
+    expect(target?.sources[0]?.prevVerifiedSha).toBe(c2);
+
+    const rev3Send = await deliverFirstMessage(rev3Id);
+    const text = rev3Send.sentTexts[0]!;
+    expect(text).toContain(`\`${c2.slice(0, 8)}..${c3.slice(0, 8)}\``);
+    expect(text).toContain("`c.ts` (+1 -0)");
+    expect(text).not.toContain("`b.ts`");
+  });
+
+  it("clears upstream worktreePath, baseCommit, and recordedHead when a single-upstream review step overrides step.base", async () => {
+    const mainHead = git(repoDir, "rev-parse", "HEAD");
+    git(repoDir, "checkout", "-b", "other-branch");
+    writeFileSync(join(repoDir, "other.ts"), "export const other = 1;\n");
+    git(repoDir, "add", "other.ts");
+    git(repoDir, "commit", "-m", "other branch commit");
+    const otherHead = git(repoDir, "rev-parse", "HEAD");
+    git(repoDir, "checkout", "main");
+
+    // Case 1: Single-upstream review step with explicit base !== upstream branch.
+    const single = ledger.hubCall(pm.sessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "Single explicit base review",
+        goal: "Verify explicit review base clears mismatched upstream worktree",
+        steps: [
+          { key: "prep", title: "Prep", brief: "Prep work" },
+          { key: "revOther", title: "Review Other", brief: "Review other-branch", review: true, base: "other-branch", deps: ["prep"] },
+        ],
+      }),
+    });
+    const singleGraphId = (single.data as { graph: { id: number } }).graph.id;
+    await runWorktreePrep();
+
+    const prepId = (ledger.hubCall(pm.sessionId, "graph.show", { graphId: singleGraphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "prep")!.activeWorkerId;
+    const prep = workerRow(prepId);
+    writeFileSync(join(prep.worktree_path!, "prep.ts"), "export const prep = 1;\n");
+    git(prep.worktree_path!, "add", "prep.ts");
+    git(prep.worktree_path!, "commit", "-m", "prep commit");
+    writeFileSync(join(prep.worktree_path!, "dirty-prep.txt"), "uncommitted\n");
+    await recordToolsAndReport(prepId, { reply: report({ summary: "prep done" }) });
+    await runWorktreePrep();
+
+    const revOtherId = (ledger.hubCall(pm.sessionId, "graph.show", { graphId: singleGraphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "revOther")!.activeWorkerId;
+    const singleTarget = ledger.workerHandoffNavTarget!(taskMessageRow(revOtherId).id);
+    expect(singleTarget?.sources).toHaveLength(1);
+    expect(singleTarget?.sources[0]).toMatchObject({
+      key: "prep",
+      branch: "other-branch",
+      worktreePath: null,
+      baseCommit: null,
+      recordedHead: null,
+    });
+
+    const singleSend = await deliverFirstMessage(revOtherId);
+    const singleText = singleSend.sentTexts[0]!;
+    expect(singleText).toContain(`\`${mainHead.slice(0, 8)}..${otherHead.slice(0, 8)}\``);
+    expect(singleText).toContain("`other.ts` (+1 -0)");
+    expect(singleText).not.toContain("`prep.ts`");
+    expect(singleText).not.toContain("未提交变更");
+  });
+
+  it("clears upstream worktreePath, baseCommit, and recordedHead when a multi-upstream review step overrides step.base", async () => {
+    const mainHead = git(repoDir, "rev-parse", "HEAD");
+    git(repoDir, "checkout", "-b", "other-branch");
+    writeFileSync(join(repoDir, "other.ts"), "export const other = 1;\n");
+    git(repoDir, "add", "other.ts");
+    git(repoDir, "commit", "-m", "other branch commit");
+    const otherHead = git(repoDir, "rev-parse", "HEAD");
+    git(repoDir, "checkout", "main");
+
+    const multi = ledger.hubCall(pm.sessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "Multi explicit base review",
+        goal: "Verify multi-upstream explicit review base applies consistently",
+        steps: [
+          { key: "prepA", title: "Prep A", brief: "Prep A" },
+          { key: "prepB", title: "Prep B", brief: "Prep B" },
+          { key: "revMulti", title: "Review Multi", brief: "Review other-branch", review: true, base: "other-branch", deps: ["prepA", "prepB"] },
+        ],
+      }),
+    });
+    const multiGraphId = (multi.data as { graph: { id: number } }).graph.id;
+    await runWorktreePrep();
+
+    for (const key of ["prepA", "prepB"] as const) {
+      await runWorktreePrep();
+      const wid = (ledger.hubCall(pm.sessionId, "graph.show", { graphId: multiGraphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+        .graph.nodes.find((n) => n.key === key)!.activeWorkerId;
+      const w = workerRow(wid);
+      writeFileSync(join(w.worktree_path!, `${key}.ts`), `export const ${key} = 1;\n`);
+      git(w.worktree_path!, "add", `${key}.ts`);
+      git(w.worktree_path!, "commit", "-m", `${key} commit`);
+      writeFileSync(join(w.worktree_path!, `dirty-${key}.txt`), "uncommitted\n");
+      await recordToolsAndReport(wid, { reply: report({ summary: `${key} done` }) });
+    }
+    await runWorktreePrep();
+
+    const revMultiId = (ledger.hubCall(pm.sessionId, "graph.show", { graphId: multiGraphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "revMulti")!.activeWorkerId;
+    const multiTarget = ledger.workerHandoffNavTarget!(taskMessageRow(revMultiId).id);
+    expect(multiTarget?.sources).toHaveLength(2);
+    for (const src of multiTarget!.sources) {
+      expect(src).toMatchObject({
+        branch: "other-branch",
+        worktreePath: null,
+        baseCommit: null,
+        recordedHead: null,
+      });
+    }
+
+    const multiSend = await deliverFirstMessage(revMultiId);
+    const multiText = multiSend.sentTexts[0]!;
+    expect(multiText).toContain(`\`${mainHead.slice(0, 8)}..${otherHead.slice(0, 8)}\``);
+    expect(multiText).toContain("`other.ts` (+1 -0)");
+    expect(multiText).not.toContain("`prepA.ts`");
+    expect(multiText).not.toContain("`prepB.ts`");
+    expect(multiText).not.toContain("未提交变更");
+  });
 });

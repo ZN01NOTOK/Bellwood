@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { useState } from "react";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 // 设置弹窗右栏的宽度约束（docs/ui-standard.md 第 10 条）：任何宽度下行右边的按钮（Sign out、Show QR code、Sign in……）都完整可见。
@@ -120,5 +121,16 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
     expect(screen.getByRole("tab", { name: "Capabilities" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Project defaults" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("region", { name: "Shared" })).toBeInTheDocument();
+  });
+
+  it("reserves right-edge clearance across the entire scrollable column and header bar so floating Close never overlaps scrolled controls", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    const sharedBlock = css.match(/\.settings-col,\s*\.settings-col-bar\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(sharedBlock).toMatch(/--settings-gutter-start:\s*max\(clamp\(1\.25rem,\s*9cqi,\s*6\.5rem\),\s*\(100cqi - 60rem\) \/ 2\);/);
+    expect(sharedBlock).toMatch(/--settings-gutter-end:\s*max\(clamp\(4rem,\s*9cqi,\s*6\.5rem\),\s*\(100cqi - 60rem\) \/ 2\);/);
+    expect(sharedBlock).toMatch(/margin-inline-start:\s*var\(--settings-gutter-start\);/);
+    expect(sharedBlock).toMatch(/margin-inline-end:\s*var\(--settings-gutter-end\);/);
+    expect(css).toMatch(/\[data-split-open="true"\]\s+\.providers-master\s+\.settings-col\s*\{[^}]*--settings-gutter-end:\s*var\(--settings-gutter-start\);/);
+    expect(css).not.toMatch(/@container (settings-page|providers-header) \(max-width: 40rem\)\s*\{[^}]*padding-right:\s*2\.75rem/);
   });
 });

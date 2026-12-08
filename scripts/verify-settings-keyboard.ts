@@ -83,11 +83,36 @@ export function focusMarkVisible(style: FocusStyle, field: boolean): boolean {
   });
 }
 
+interface BoxRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+interface ProbeElement {
+  scrollWidth: number;
+  clientWidth: number;
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  getBoundingClientRect(): BoxRect;
+  querySelector(selector: string): ProbeElement | null;
+  querySelectorAll(selector: string): ArrayLike<ProbeElement>;
+  contains(other: unknown): boolean;
+  getAttribute(name: string): string | null;
+  textContent: string | null;
+}
+
 interface BrowserGlobal {
   document: {
     activeElement: (FocusElement & { closest(selector: string): unknown }) | null;
     documentElement: { scrollWidth: number; clientWidth: number };
-    querySelectorAll(selector: string): ArrayLike<{ scrollWidth: number; clientWidth: number }>;
+    querySelector(selector: string): ProbeElement | null;
+    querySelectorAll(selector: string): ArrayLike<ProbeElement>;
+    elementFromPoint(x: number, y: number): ProbeElement | null;
   };
   getComputedStyle(el: unknown): FocusStyle;
   localStorage: { setItem(key: string, value: string): void };
@@ -195,6 +220,51 @@ async function noSidewaysScroll(page: Page, label: string): Promise<void> {
   assert.deepEqual(over, [], `${label}: Settings scrolls sideways`);
 }
 
+async function noCloseOverlap(page: Page, label: string): Promise<void> {
+  const collisions = await page.evaluate(() => {
+    const g = globalThis as unknown as BrowserGlobal;
+    const panel = g.document.querySelector('[role="dialog"] [role="tabpanel"][data-state="active"]');
+    if (panel === null) return [];
+    const closeBtn = panel.querySelector('button[aria-label="Close"]');
+    const scroller = panel.querySelector(".settings-scroll");
+    const col = scroller?.querySelector(".settings-col") ?? null;
+    if (closeBtn === null || scroller === null || col === null) return [];
+    const closeRect = closeBtn.getBoundingClientRect();
+    const issues: string[] = [];
+    const colRect = col.getBoundingClientRect();
+    if (colRect.right > closeRect.left - 1) {
+      issues.push(`.settings-col right=${colRect.right.toFixed(1)} > Close left=${closeRect.left.toFixed(1)}`);
+    }
+    const prevScroll = scroller.scrollTop;
+    const controls = Array.from(col.querySelectorAll('button, [role="switch"], [role="combobox"], input, a'));
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    for (const ctrl of controls) {
+      const r0 = ctrl.getBoundingClientRect();
+      if (r0.width < 4 || r0.height < 4) continue;
+      if (maxScroll > 0) {
+        const targetScroll = Math.min(maxScroll, Math.max(0, scroller.scrollTop + (r0.top - closeRect.top)));
+        scroller.scrollTop = targetScroll;
+      }
+      const r = ctrl.getBoundingClientRect();
+      const sRect = scroller.getBoundingClientRect();
+      if (r.bottom <= sRect.top + 2 || r.top >= sRect.bottom - 2) continue;
+      if (r.right > closeRect.left - 1 && r.top < closeRect.bottom && r.bottom > closeRect.top) {
+        const name = ctrl.getAttribute("aria-label") ?? (ctrl.textContent ?? "").trim().slice(0, 32);
+        issues.push(`${name}: right=${r.right.toFixed(1)} overlaps Close left=${closeRect.left.toFixed(1)}`);
+        continue;
+      }
+      const hit = g.document.elementFromPoint(Math.max(r.left + 2, r.right - 2), r.top + r.height / 2);
+      if (hit !== null && (hit === closeBtn || closeBtn.contains(hit))) {
+        const name = ctrl.getAttribute("aria-label") ?? (ctrl.textContent ?? "").trim().slice(0, 32);
+        issues.push(`${name}: hit test intercepted by Close`);
+      }
+    }
+    scroller.scrollTop = prevScroll;
+    return issues;
+  });
+  assert.deepEqual(collisions, [], `${label}: Close overlaps or hijacks scrolled controls`);
+}
+
 type SettingsLayout = "side" | "top" | "phone";
 
 async function settingsLayout(page: Page): Promise<SettingsLayout> {
@@ -223,6 +293,7 @@ async function verifySettingsWidths(page: Page, origin: string): Promise<void> {
         await page.getByRole("tab", { name: category }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
         await page.getByRole("tabpanel", { name: category }).getByRole("heading", { name: category, level: 2, exact: true }).first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
         await noSidewaysScroll(page, `${label} ${category}`);
+        await noCloseOverlap(page, `${label} ${category}`);
       }
     }
   }

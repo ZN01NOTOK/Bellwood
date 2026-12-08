@@ -368,3 +368,32 @@ describe("group lines inside portal outlets", () => {
     expect(css).toMatch(/\.info-list > \.info-sec:last-child,\s*\.info-list > :last-child \.info-sec:last-child\s*\{[^}]*border-bottom-color:\s*transparent/);
   });
 });
+
+describe("Settings CSS scoping and reduced-motion guards", () => {
+  it("keeps .capability-desc hidden outside .settings-ui and avoids duplicate .settings-ui selectors", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).not.toMatch(/(\.[a-z0-9_-]+)\s+\1\b/);
+    const descRules = [...css.matchAll(/(^|\n)([^{}\n]*\.capability-desc[^{}\n]*)\{([^}]*)\}/g)].map((m) => ({
+      selector: m[2]!.trim(),
+      body: m[3]!,
+    }));
+    expect(descRules.length).toBeGreaterThanOrEqual(2);
+    const unscoped = descRules.filter((r) => !r.selector.includes(".settings-ui"));
+    expect(unscoped.length).toBeGreaterThan(0);
+    for (const rule of unscoped) {
+      expect(rule.body).toMatch(/display:\s*none\s*;/);
+      expect(rule.body).not.toMatch(/display:\s*block\s*;/);
+    }
+    const scoped = descRules.filter((r) => r.selector === ".settings-ui .capability-desc");
+    expect(scoped).toHaveLength(1);
+    expect(scoped[0]!.body).toMatch(/display:\s*block\s*;/);
+  });
+
+  it("disables transitions on Settings controls under prefers-reduced-motion", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    const reducedBlocks = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]!).join("\n");
+    for (const selector of [".settings-ui button.info-action", ".settings-ui .info-select", "button.settings-tile"]) {
+      expect(reducedBlocks).toContain(selector);
+    }
+  });
+});

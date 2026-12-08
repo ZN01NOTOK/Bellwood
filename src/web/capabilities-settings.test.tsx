@@ -306,4 +306,20 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
     expect(within(nav).queryByRole("button", { name: /Capabilities/ })).not.toBeInTheDocument();
   });
+
+  it("keeps capability descriptions scoped to .settings-ui so PM Info Capabilities stays compact while Settings Capabilities shows them", async () => {
+    const { user } = await boot("#/pm/1/capabilities");
+    const caps = await screen.findByRole("complementary", { name: "小林's settings" });
+    await within(caps).findByRole("region", { name: "Shared" });
+    await user.type(within(caps).getByRole("searchbox", { name: "Search capabilities" }), "verify");
+    const pmDesc = await within(caps).findByText("Run the local smoke check");
+    expect(pmDesc).toHaveClass("capability-desc");
+    expect(pmDesc.closest(".settings-ui")).toBeNull();
+
+    const settingsPanel = await openCapabilities(user);
+    await user.type(within(settingsPanel).getByRole("searchbox", { name: "Search capabilities" }), "verify");
+    const settingsDesc = await within(settingsPanel).findByText("Run the local smoke check");
+    expect(settingsDesc).toHaveClass("capability-desc");
+    expect(settingsDesc.closest(".settings-ui")).not.toBeNull();
+  });
 });

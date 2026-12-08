@@ -250,11 +250,24 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["hover:border-border-hover", "disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("switch", { name: "Disabled switch off" }))).toEqual(
-      expect.arrayContaining(["switch-track-off", "bg-switch-off", "disabled:bg-switch-off-disabled"]),
+      expect.arrayContaining(["switch-track-off", "motion-reduce:transition-none"]),
     );
     expect(classOf(screen.getByRole("switch", { name: "Disabled switch on" }))).toEqual(
-      expect.arrayContaining(["switch-track-on", "bg-control-positive", "disabled:bg-disabled-foreground"]),
+      expect.arrayContaining(["switch-track-on", "motion-reduce:transition-none"]),
     );
+    // Keep Switch background fills in the same cascade layer as :hover/:active so @layer utilities never shadow them.
+    for (const name of ["Disabled switch off", "Disabled switch on"]) {
+      const cls = classOf(screen.getByRole("switch", { name }));
+      expect(cls.filter((c) => /(^|:)bg-/.test(c))).toEqual([]);
+    }
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\.switch-track-off\s*\{[^}]*background-color:\s*var\(--switch-off\);/);
+    expect(css).toMatch(/\.switch-track-off:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--switch-off-hover\);/);
+    expect(css).toMatch(/\.switch-track-off:disabled\s*\{[^}]*background-color:\s*var\(--switch-off-disabled\);/);
+    expect(css).toMatch(/\.switch-track-on\s*\{[^}]*background-color:\s*var\(--control-positive\);/);
+    expect(css).toMatch(/\.switch-track-on:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-hover\);/);
+    expect(css).toMatch(/\.switch-track-on:active:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-press\);/);
+    expect(css).toMatch(/\.switch-track-on:disabled\s*\{[^}]*background-color:\s*var\(--disabled-foreground\);/);
   });
 
   it("头像（第 17 条）：项目经理渲染史莱姆小动物（main），Worker（neutral）渲染同色的便签小灵（piece）", () => {

@@ -288,4 +288,24 @@ describe("createFeishuStore", () => {
     expect(count("feishu_router_events")).toBe(FEISHU_ROUTER_EVENTS_MAX_ROWS - 1);
     expect(db.get("SELECT id FROM feishu_router_events WHERE ask_message_id = 50001")).toBeUndefined();
   });
+
+  it("persists disconnect tombstones across clear() and removes them atomically in saveApp()", () => {
+    expect(store.tombstone()).toBeNull();
+    fill();
+    store.saveTombstone(2_000, true);
+    expect(store.tombstone()).toEqual({ disconnectedAt: 2_000, dissolveChats: true });
+
+    store.clear();
+    expect(count("feishu_app")).toBe(0);
+    expect(store.tombstone()).toEqual({ disconnectedAt: 2_000, dissolveChats: true });
+
+    store.saveTombstone(3_000, false);
+    expect(store.tombstone()).toEqual({ disconnectedAt: 3_000, dissolveChats: false });
+    expect(count("feishu_app_tombstone")).toBe(1);
+
+    saveApp();
+    expect(store.tombstone()).toBeNull();
+    expect(count("feishu_app_tombstone")).toBe(0);
+    expect(count("feishu_app")).toBe(1);
+  });
 });

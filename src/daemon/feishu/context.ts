@@ -201,6 +201,7 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
   };
   const control: ControlState = { syncRequested: false, connectionRequested: false, dirty: new Set(), active: null, retry: null };
   const initialAppId = store.app()?.appId;
+  const initialTombstone = store.tombstone();
   const inboundSync = createFeishuInboundSync({
     selfId: options.device.id as DeviceId,
     stateFile: options.inboundStateFile ?? join(dirname(options.secretsFile), "feishu-inbound.json"),
@@ -257,8 +258,8 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
       bindCode: null,
       accountBot: null,
       syncedRouterChatId: null,
-      lastDisconnectedAt: null,
-      lastDissolveChats: false,
+      lastDisconnectedAt: initialTombstone?.disconnectedAt ?? null,
+      lastDissolveChats: initialTombstone?.dissolveChats ?? false,
     },
     life: {
       closed: false,

@@ -207,6 +207,35 @@ describe("migration set integrity", () => {
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });
 
+  it("0071 creates feishu_app_tombstone with single-row and boolean checks and stays idempotent on rollback rerun", () => {
+    db = openDatabase(join(dir, "hub-0071.sqlite"));
+    expect(migrate(db, releasedMigrations(70)).to).toBe(70);
+    expect(tableExists(db, "feishu_app_tombstone")).toBe(false);
+
+    const upgraded = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(upgraded.to).toBeGreaterThanOrEqual(71);
+    expect(upgraded.applied).toContain(71);
+    expect(tableExists(db, "feishu_app_tombstone")).toBe(true);
+
+    db.run("INSERT INTO feishu_app_tombstone (id, disconnected_at, dissolve_chats) VALUES (1, 1700000000000, 1)");
+    expect(() =>
+      db!.run("INSERT INTO feishu_app_tombstone (id, disconnected_at, dissolve_chats) VALUES (2, 1700000000001, 0)"),
+    ).toThrow(/CHECK constraint failed/);
+    expect(() =>
+      db!.run("UPDATE feishu_app_tombstone SET dissolve_chats = 2 WHERE id = 1"),
+    ).toThrow(/CHECK constraint failed/);
+
+    db.exec("PRAGMA user_version = 70");
+    const rerun = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(rerun.to).toBe(upgraded.to);
+    expect(rerun.applied).toContain(71);
+    expect(
+      db.all<{ id: number; disconnected_at: number; dissolve_chats: number }>("SELECT id, disconnected_at, dissolve_chats FROM feishu_app_tombstone"),
+    ).toEqual([{ id: 1, disconnected_at: 1_700_000_000_000, dissolve_chats: 1 }]);
+    expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+
   it("the latest migration is idempotent when re-executed after a user_version rollback", () => {
     db = openDatabase(join(dir, "hub-latest-idempotent.sqlite"));
     const latest = migrate(db, DEFAULT_MIGRATIONS_DIR).to;

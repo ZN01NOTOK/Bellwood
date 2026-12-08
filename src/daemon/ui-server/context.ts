@@ -77,7 +77,8 @@ export function createUiCtx(opts: UiServerOptions): UiCtx {
   return {
     opts,
     ledger: opts.ledger,
-    app: Fastify({ logger: opts.logger ?? false }),
+    // close() drops open HTTP/1.1 keep-alive connections instead of waiting up to Fastify's 72s keepAliveTimeout.
+    app: Fastify({ logger: opts.logger ?? false, forceCloseConnections: true }),
     serverInfo,
     runOpen,
     instanceId,

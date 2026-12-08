@@ -55,7 +55,7 @@ function DestinationRow({
       }
     >
       <Avatar look={look} size={20} neutral={dest.worker} />
-      <span className="min-w-0 truncate text-body font-medium text-foreground">{dest.name}</span>
+      <span className="min-w-0 truncate font-medium text-foreground">{dest.name}</span>
       {showProject && <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">{dest.projectName}</span>}
       {showDevice && <span className="shrink-0 text-xs text-muted-foreground">{dest.deviceName}</span>}
       {dest.opLabel !== null && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{dest.opLabel}</span>}
@@ -144,7 +144,7 @@ export const RouterTurnRow = memo(function RouterTurnRow({
               )}
 
               {showReply && (
-                <div className="w-full min-w-0 text-body leading-relaxed">
+                <div className="w-full min-w-0 leading-relaxed">
                   <Markdown text={rawReply} />
                 </div>
               )}

@@ -104,7 +104,7 @@ export function DesktopProvidersHeader({
           <h2
             title={drillTitle}
             className={cn(
-              "type-settings-detail-title",
+              "type-settings-title",
               drillBackLabel !== "Providers" ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 truncate",
             )}
           >
@@ -218,7 +218,7 @@ function SplitDetailHeader({
         <h3
           title={title}
           className={cn(
-            "type-settings-detail-title text-foreground",
+            "type-settings-title text-foreground",
             backLabel !== null ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate",
           )}
         >

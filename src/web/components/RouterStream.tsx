@@ -187,7 +187,7 @@ const BriefingRow = memo(function BriefingRow({
                   />
                 )
               }
-              textClassName="text-body leading-relaxed"
+              textClassName="leading-relaxed"
             />
           </DeviceScopeOf>
           <div className="text-xs text-muted-foreground tabular-nums">{formatTime(entry.report.createdAt)}</div>

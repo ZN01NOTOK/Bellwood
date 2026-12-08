@@ -54,6 +54,7 @@
   --color-list: var(--list);
   --color-list-hover: var(--list-hover);
   --color-list-field: var(--list-field);
+  --color-list-field-line: var(--list-field-line);
   --color-list-ink: var(--list-ink);
   --color-list-ink-soft: var(--list-ink-soft);
   --color-list-ink-disabled: var(--list-ink-disabled);
@@ -182,15 +183,10 @@
   font-variant-numeric: tabular-nums;
 }
 @utility type-settings-title {
-  font-size: var(--text-display);
-  font-weight: 900;
-  line-height: 1.75rem;
-  letter-spacing: -0.01em;
-}
-@utility type-settings-detail-title {
   font-size: var(--text-heading);
   font-weight: 900;
   line-height: 1.75rem;
+  letter-spacing: -0.01em;
 }
 @utility type-settings-section {
   font-size: var(--text-body);
@@ -198,9 +194,9 @@
   line-height: 1.375rem;
 }
 @utility type-settings-row {
-  font-size: var(--text-body);
+  font-size: var(--text-minor);
   font-weight: 700;
-  line-height: 1.375rem;
+  line-height: 1.25rem;
 }
 @utility type-settings-control {
   font-size: var(--text-minor);
@@ -208,9 +204,9 @@
   line-height: 1.25rem;
 }
 @utility type-settings-stat {
-  font-size: var(--text-stat);
+  font-size: var(--text-display);
   font-weight: 900;
-  line-height: 2rem;
+  line-height: 1.75rem;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }
@@ -289,11 +285,11 @@ html[data-ui-scale="xl"] {
   --topbar-height: 40px;
   /* Keeps the centered Router input clear of the window edges; native macOS widens it past the traffic lights. */
   --topbar-safe-inline: clamp(12px, 8vw, 88px);
-  --topbar-field: rgb(255 244 228 / 0.12);
-  --topbar-field-hover: rgb(255 244 228 / 0.15);
-  --topbar-field-line: rgb(255 244 228 / 0.16);
-  --topbar-field-line-hover: rgb(255 244 228 / 0.24);
-  --topbar-focus-ring: rgb(255 244 228 / 0.35);
+  --topbar-field: #76481a;
+  --topbar-field-hover: #80521f;
+  --topbar-field-line: #946538;
+  --topbar-field-line-hover: #a87a4a;
+  --topbar-focus-ring: #e6c99a;
   --frame-inset: 6px;
   --shell-gap: 4px;
   --panel-pad-x: 1.25rem;
@@ -328,7 +324,8 @@ html[data-ui-scale="xl"] {
   --sand: #e6c99a;
   --list: var(--rings-top);
   --list-hover: rgb(255 240 220 / 0.07);
-  --list-field: rgb(255 244 228 / 0.07);
+  --list-field: #7d4c1c;
+  --list-field-line: #9a6a3c;
   --list-ink: #fdf6ec;
   --list-ink-soft: #eed8c0;
   --list-ink-disabled: #c5aa8d;
@@ -395,8 +392,7 @@ html[data-ui-scale="xl"] {
   --checklist-rail: #ddd6cc;
   --checklist-done-text: #59514a;
   --checklist-muted-text: #736b63;
-  --graph-paper: #f8f6f2;
-  --graph-paper-bar: #f3efe8;
+  --graph-paper: #f8f8f8;
   --chat-wait-bg: color-mix(in srgb, var(--send) 20%, #ffffff);
   --chat-wait-border: color-mix(in srgb, var(--send-ink) 30%, var(--send-press));
   --chat-wait-reply-bg: color-mix(in srgb, var(--send) 9%, #ffffff);
@@ -429,15 +425,18 @@ html[data-ui-scale="xl"] {
   --settings-hover: #f2f2f2;
   --settings-hover-strong: #e8e8e8;
   --settings-disabled: #f0f0f0;
-  --settings-attention-border: #d6c59a;
-  --settings-attention-bar: #d4a12a;
   --control-selected: #2e629e;
   --control-selected-hover: #255184;
   --control-selected-surface: #eaf4fc;
+  --control-selected-surface-hover: #dcebf8;
   --control-selected-border: #cfe3f4;
   --control-positive: #34785c;
   --control-positive-hover: #2a634c;
   --control-positive-press: #22523e;
+  --control-positive-surface: #e6f2ec;
+  --control-positive-border: #c3dfd0;
+  --tag-plum-surface: #f1ecf7;
+  --tag-plum-ink: #5e3d86;
   --switch-off: #d4d4d4;
   --switch-off-hover: #c4c4c4;
   --switch-off-border: #bdbdbd;
@@ -476,10 +475,16 @@ body,
   height: 100dvh;
 }
 
+/* The document carries the reading size so portaled surfaces (Settings, popovers) inherit it too; the query mirrors MOBILE_SHELL_QUERY. */
 body {
   @apply bg-background text-foreground font-sans antialiased;
-  font-size: var(--text-body);
+  font-size: var(--text-minor);
   line-height: 1.6;
+}
+@media (pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px) {
+  body {
+    font-size: var(--text-body);
+  }
 }
 
 code {
@@ -589,14 +594,6 @@ code {
     margin-left: 0;
     opacity: 0;
   }
-}
-/* A desktop conversation reads at the size of a Worker thread; the phone keeps the 15px body. */
-[data-shell="desktop"] .chat-text {
-  --text-body: var(--text-minor);
-}
-/* The top-bar Router popover portals out of the desktop shell, so it opts in to the same size by itself. */
-[data-router-quick] {
-  --text-body: var(--text-minor);
 }
 .messages {
   overflow-x: hidden;
@@ -1713,7 +1710,7 @@ input[type="search"]::-webkit-search-cancel-button {
   html[data-macos-app="true"] .shell-topbar {
     --topbar-safe-inline: 88px;
   }
-  /* The top-bar Router input sits translucent on the frame wood and turns into a solid field while it has focus. */
+  /* The top-bar Router input is a solid lighter-wood field on the frame and turns white while it has focus. */
   .topbar-router {
     grid-column: 2;
     display: flex;
@@ -2108,7 +2105,10 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--muted-foreground);
 }
 .work-graph-paper {
-  background: var(--graph-paper);
+  --border: var(--settings-border);
+  --border-hover: var(--settings-border-hover);
+  background: var(--background);
+  border: 1px solid var(--settings-border);
   border-radius: var(--radius-panel);
   position: relative;
   overflow: hidden;
@@ -2122,8 +2122,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .work-minimap-bar {
   padding: 0.5rem var(--card-pad-compact);
-  background: var(--graph-paper-bar);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--settings-divider);
 }
 .work-minimap-bar-sole {
   border-bottom: none;
@@ -2138,9 +2137,8 @@ input[type="search"]::-webkit-search-cancel-button {
 .work-minimap-stage {
   position: relative;
   width: 100%;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  background: var(--graph-paper);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   user-select: none;
 }
@@ -2211,7 +2209,7 @@ input[type="search"]::-webkit-search-cancel-button {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0;
   padding: 0.5rem var(--card-pad-compact);
 }
 .work-live-card {
@@ -2220,22 +2218,18 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: 0.5rem;
   min-width: 0;
   min-height: 2.5rem;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  margin-inline: -0.5rem;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition:
-    border-color var(--motion-press) ease-out,
-    background-color var(--motion-press) ease-out;
+  transition: background-color var(--motion-press) ease-out;
 }
 .work-live-card:hover,
 .work-live-card[data-hovered="true"] {
-  border-color: var(--border-hover);
-  background: var(--row-selected);
+  background: var(--settings-hover);
 }
 .work-live-card[data-causal="focus"],
 .work-live-card[data-selected="true"] {
-  border-color: var(--muted-foreground);
+  background: var(--control-selected-surface);
 }
 .work-live-card-main {
   appearance: none;
@@ -2243,7 +2237,7 @@ input[type="search"]::-webkit-search-cancel-button {
   background: transparent;
   flex: 1 1 0%;
   min-width: 0;
-  padding: 0.5rem 0.25rem 0.5rem 0.75rem;
+  padding: 0.5rem 0.25rem 0.5rem 0.5rem;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -2265,11 +2259,6 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: 1 1 0%;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-}
-.work-live-card-body[data-wide="true"] {
-  flex-direction: row;
   align-items: baseline;
   gap: 0.5rem;
 }
@@ -2282,12 +2271,11 @@ input[type="search"]::-webkit-search-cancel-button {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-}
-.work-live-card-body[data-wide="true"] .work-live-card-title {
   flex: 0 1 auto;
   max-width: 100%;
 }
 .work-live-card-watch {
+  flex: 1 1 8rem;
   font-size: var(--text-xs);
   line-height: 1rem;
   color: var(--muted-foreground);
@@ -2295,9 +2283,6 @@ input[type="search"]::-webkit-search-cancel-button {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-}
-.work-live-card-body[data-wide="true"] .work-live-card-watch {
-  flex: 1 1 8rem;
 }
 .work-live-card-actions {
   display: flex;
@@ -2775,8 +2760,8 @@ input[type="search"]::-webkit-search-cancel-button {
   margin-inline-end: var(--settings-gutter-end);
 }
 .settings-col {
-  --row-bleed-x: 1.25rem;
-  padding-bottom: 3rem;
+  --row-bleed-x: 1rem;
+  padding-bottom: 2.5rem;
 }
 [data-split-open="true"] .providers-master .settings-col {
   --settings-gutter-end: var(--settings-gutter-start);
@@ -2788,14 +2773,14 @@ input[type="search"]::-webkit-search-cancel-button {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-height: 4rem;
-  padding-block: 1rem;
+  min-height: 2.75rem;
+  margin-bottom: 0.75rem;
 }
 .settings-title {
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
-  font-size: var(--text-display);
+  font-size: var(--text-heading);
   line-height: 1.75rem;
   font-weight: 900;
   letter-spacing: -0.01em;
@@ -2813,11 +2798,11 @@ input[type="search"]::-webkit-search-cancel-button {
 .settings-ui .info-sec {
   padding: 0;
   border-bottom: 0;
-  margin-bottom: 1.75rem;
+  margin-bottom: 1.5rem;
 }
 .settings-ui .info-heading {
-  min-height: 2rem;
-  padding: 0 0 0.625rem;
+  min-height: 1.75rem;
+  padding: 0 0 0.375rem;
   gap: 0.75rem;
   font-size: var(--text-body);
   line-height: 1.375rem;
@@ -2838,14 +2823,6 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--background);
   overflow: hidden;
 }
-.settings-ui .info-card[data-attention] {
-  border-color: var(--settings-attention-border);
-  background: var(--background);
-  box-shadow: inset 3px 0 0 var(--settings-attention-bar);
-}
-.settings-ui .info-card[data-attention] > * + *::before {
-  border-top-color: var(--settings-divider);
-}
 .settings-ui .info-card:empty {
   display: none;
 }
@@ -2854,7 +2831,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .settings-ui .info-card > [role="alert"] {
   margin-block: 0;
-  padding-block: 1rem;
+  padding-block: 0.625rem;
 }
 .settings-ui .info-card > * + *::before {
   content: "";
@@ -2866,8 +2843,8 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .settings-ui .info-card .info-row {
   height: auto;
-  min-height: 3.5rem;
-  padding-block: 0.75rem;
+  min-height: 2.5rem;
+  padding-block: 0.375rem;
   border-radius: 0;
   gap: 0.75rem;
 }
@@ -2889,8 +2866,8 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--settings-hover-strong);
 }
 .settings-ui .info-label {
-  font-size: var(--text-body);
-  line-height: 1.375rem;
+  font-size: var(--text-minor);
+  line-height: 1.25rem;
   font-weight: 700;
 }
 .settings-ui .info-lead {
@@ -2907,15 +2884,15 @@ input[type="search"]::-webkit-search-cancel-button {
   display: inline-flex;
   width: 1.25rem;
   justify-content: center;
-  font-size: var(--text-body);
-  line-height: 1.375rem;
+  font-size: var(--text-minor);
+  line-height: 1.25rem;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
 .settings-ui .info-detail {
-  margin-top: 0.125rem;
-  font-size: var(--text-minor);
+  margin-top: 0;
+  font-size: var(--text-xs);
   line-height: 1.25rem;
 }
 .settings-ui .info-val {
@@ -2958,8 +2935,8 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .settings-ui button.info-action,
 .settings-ui .info-select {
-  height: 2rem;
-  padding: 0 0.75rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
   gap: 0.375rem;
   border: 1px solid var(--settings-border);
   border-radius: var(--radius-sm);
@@ -2974,19 +2951,46 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .settings-ui .info-select {
   margin-right: 0;
-  padding-right: 0.625rem;
-  gap: 0.5rem;
+  padding-right: 0.5rem;
+  gap: 0.375rem;
 }
-.settings-ui button.info-action:hover:not(:disabled),
-.settings-ui .info-select:hover:not(:disabled) {
+.settings-ui button.info-action:hover:not(:disabled) {
   border-color: var(--settings-border-hover);
   background: var(--settings-hover);
   color: var(--foreground);
   text-decoration: none;
 }
-.settings-ui button.info-action:active:not(:disabled),
-.settings-ui .info-select[data-state="open"] {
+.settings-ui button.info-action:active:not(:disabled) {
   background: var(--settings-hover-strong);
+}
+/* An editable value reads as a cobalt chip; actions stay neutral buttons. */
+.settings-ui .info-select:not(:disabled) {
+  border-color: var(--control-selected-border);
+  background: var(--control-selected-surface);
+  color: var(--control-selected);
+}
+.settings-ui .info-select:hover:not(:disabled),
+.settings-ui .info-select[data-state="open"]:not(:disabled) {
+  border-color: var(--control-selected-border);
+  background: var(--control-selected-surface-hover);
+  color: var(--control-selected-hover);
+}
+.settings-ui .info-select .info-chevron {
+  color: currentColor;
+}
+.settings-ui button.info-action-primary:not(:disabled) {
+  border-color: var(--control-positive);
+  background: var(--control-positive);
+  color: var(--primary-foreground);
+}
+.settings-ui button.info-action-primary:hover:not(:disabled) {
+  border-color: var(--control-positive-hover);
+  background: var(--control-positive-hover);
+  color: var(--primary-foreground);
+}
+.settings-ui button.info-action-primary:active:not(:disabled) {
+  border-color: var(--control-positive-press);
+  background: var(--control-positive-press);
 }
 .settings-ui button.info-action:disabled,
 .settings-ui .info-select:disabled {
@@ -3004,23 +3008,42 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--danger);
 }
 .settings-ui a.info-action {
-  color: var(--foreground);
+  color: var(--control-selected);
   font-weight: 700;
-  text-decoration: underline;
-  text-decoration-color: var(--settings-border-hover);
+  text-decoration: none;
   text-underline-offset: 3px;
 }
 .settings-ui a.info-action:hover {
-  text-decoration-color: var(--foreground);
+  color: var(--control-selected-hover);
+  text-decoration: underline;
+}
+.settings-ui .tool-badge {
+  background-color: var(--control-selected-surface);
+  color: var(--control-selected);
+}
+.settings-count {
+  display: inline-flex;
+  align-items: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  justify-content: center;
+  padding: 0 0.375rem;
+  border-radius: 9999px;
+  font-size: var(--text-xs);
+  line-height: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--warn);
+  color: var(--warn-foreground);
 }
 .settings-ui .info-tabs {
   gap: 0.5rem;
-  min-height: 2rem;
-  margin-bottom: 1rem;
+  min-height: 1.75rem;
+  margin-bottom: 0.75rem;
   border-bottom: 0;
 }
 .settings-ui .info-tabs > .info-tab {
-  height: 2rem;
+  height: 1.75rem;
   padding: 0 0.75rem;
   border: 1px solid var(--settings-border);
   border-radius: var(--radius-sm);
@@ -3044,8 +3067,17 @@ input[type="search"]::-webkit-search-cancel-button {
 .settings-ui .info-tabs > .info-tab[data-state="active"]::before {
   content: none;
 }
-.settings-ui .capability-kind-tag {
-  background: var(--settings-tile-preview);
+.settings-ui .capability-kind-tag[data-kind="mcp"] {
+  background: var(--control-selected-surface);
+  color: var(--control-selected);
+}
+.settings-ui .capability-kind-tag[data-kind="skill"] {
+  background: var(--control-positive-surface);
+  color: var(--control-positive-hover);
+}
+.settings-ui .capability-kind-tag[data-kind="connector"] {
+  background: var(--tag-plum-surface);
+  color: var(--tag-plum-ink);
 }
 .capability-desc {
   display: none;
@@ -3065,11 +3097,11 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .settings-ui .info-toolbar {
   padding-block: 0;
-  margin-bottom: 1.5rem;
+  margin-bottom: 1.25rem;
 }
 .settings-ui .info-toolbar-action {
-  height: 2.5rem;
-  padding: 0 0.875rem;
+  height: 2rem;
+  padding: 0 0.75rem;
   border: 1px solid var(--settings-border);
   border-radius: var(--radius-sm);
   background: var(--background);
@@ -3090,16 +3122,17 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--disabled-foreground);
 }
 .settings-ui [data-slot="search-field"] {
-  height: 2.5rem;
-  padding-left: 0.875rem;
-  gap: 0.625rem;
+  height: 2rem;
+  padding-left: 0.75rem;
+  gap: 0.5rem;
   border-color: var(--settings-border);
 }
 .settings-ui [data-slot="search-field"]:focus-within {
-  border-color: var(--border-focus);
+  border-color: var(--control-selected);
+  box-shadow: 0 0 0 2px var(--control-selected-border);
 }
 .settings-ui [data-slot="search-field"] input {
-  font-size: var(--text-body);
+  font-size: var(--text-minor);
 }
 .settings-ui [data-slot="search-field"] > svg {
   width: 1rem;
@@ -3164,7 +3197,7 @@ button.settings-tile[data-state="checked"]:hover {
 }
 .settings-tile-preview {
   display: flex;
-  height: 5.5rem;
+  height: 4.5rem;
   align-items: center;
   justify-content: center;
   border-bottom: 1px solid var(--settings-tile-divider);
@@ -3182,25 +3215,25 @@ button.settings-tile[data-state="checked"] .settings-tile-preview {
   min-width: 0;
   flex-direction: column;
   gap: 0.125rem;
-  padding: 0.75rem 1rem 0.875rem;
+  padding: 0.625rem 0.875rem 0.75rem;
 }
 .settings-stat {
-  font-size: var(--text-stat);
-  line-height: 2rem;
+  font-size: var(--text-display);
+  line-height: 1.75rem;
   font-weight: 900;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
 }
 .settings-meta {
-  font-size: var(--text-minor);
+  font-size: var(--text-xs);
   line-height: 1.25rem;
   font-weight: 400;
   color: var(--muted-foreground);
 }
 .settings-name {
-  font-size: var(--text-body);
-  line-height: 1.375rem;
+  font-size: var(--text-minor);
+  line-height: 1.25rem;
   font-weight: 700;
   color: var(--foreground);
 }

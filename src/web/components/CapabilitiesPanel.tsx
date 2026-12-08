@@ -35,7 +35,7 @@ export function CustomBadge() {
 }
 
 function KindTag({ kind }: { kind: CapabilityRow["kind"] }) {
-  return <span className="capability-kind-tag type-meta shrink-0 rounded-xs bg-panel px-2 py-0.5 font-medium text-muted-foreground">{CAPABILITY_KIND_TAGS[kind]}</span>;
+  return <span data-kind={kind} className="capability-kind-tag type-meta shrink-0 rounded-xs bg-panel px-2 py-0.5 font-medium text-muted-foreground">{CAPABILITY_KIND_TAGS[kind]}</span>;
 }
 
 function Audience({ vendors }: { vendors: readonly AgentVendor[] | null }) {

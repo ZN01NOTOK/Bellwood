@@ -111,12 +111,12 @@ export function SettingsDialog({
           className="shell-group flex min-h-0 flex-1 flex-col min-[720px]:flex-row"
         >
           <div className="wood-rings shell-list flex shrink-0 flex-col max-[719px]:after:hidden min-[720px]:w-58">
-            <div aria-hidden="true" data-window-drag className="flex h-16 shrink-0 items-center pl-5 type-settings-title text-list-ink max-[719px]:hidden">
+            <div aria-hidden="true" data-window-drag className="groove-bottom flex h-11 shrink-0 items-center pl-4 text-title font-semibold text-list-ink max-[719px]:hidden">
               Settings
             </div>
             <TabsList
               aria-label="Settings categories"
-              className="flex h-10 min-w-0 gap-5 overflow-x-auto px-5 min-[720px]:h-auto min-[720px]:flex-col min-[720px]:gap-y-0.5 min-[720px]:overflow-x-visible min-[720px]:px-2 min-[720px]:pb-3"
+              className="flex h-10 min-w-0 gap-5 overflow-x-auto px-5 min-[720px]:h-auto min-[720px]:flex-col min-[720px]:gap-y-0.5 min-[720px]:overflow-x-visible min-[720px]:px-2 min-[720px]:pt-3 min-[720px]:pb-3"
             >
               {sections.map(({ id, label, icon: Icon, group }, index) => (
                 <Fragment key={id}>
@@ -140,7 +140,7 @@ export function SettingsDialog({
                         document.dispatchEvent(new CustomEvent("settings-providers-reset"));
                       }
                     }}
-                    className="settings-cat relative flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-sm px-3 text-body whitespace-nowrap text-list-ink transition-[background-color,box-shadow,color] duration-[var(--motion-surface)] hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] motion-reduce:transition-none max-[719px]:h-full max-[719px]:rounded-none max-[719px]:px-0 max-[719px]:text-minor max-[719px]:font-medium max-[719px]:text-list-ink-soft max-[719px]:hover:bg-transparent max-[719px]:hover:text-list-ink max-[719px]:data-[state=active]:text-list-ink min-[720px]:data-[state=active]:row-selected min-[720px]:data-[state=active]:font-bold"
+                    className="settings-cat relative flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-minor whitespace-nowrap text-list-ink transition-[background-color,box-shadow,color] duration-[var(--motion-surface)] hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] motion-reduce:transition-none max-[719px]:h-full max-[719px]:rounded-none max-[719px]:px-0 max-[719px]:text-minor max-[719px]:font-medium max-[719px]:text-list-ink-soft max-[719px]:hover:bg-transparent max-[719px]:hover:text-list-ink max-[719px]:data-[state=active]:text-list-ink min-[720px]:data-[state=active]:row-selected"
                   >
                     <Icon className="size-4 shrink-0 text-list-ink-soft max-[719px]:hidden" aria-hidden="true" />
                     <span className="trim-cap">{label}</span>

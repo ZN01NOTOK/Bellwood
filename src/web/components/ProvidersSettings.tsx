@@ -196,6 +196,7 @@ function ProviderItemRow({
             )}
             {!item.installed && (
               <InfoAction
+                className="info-action-primary"
                 aria-label={`${jobFailed ? "Retry" : "Install"} ${item.label}`}
                 disabled={!item.canInstall || busyKey === `install:${item.vendor}`}
                 onClick={onInstall}

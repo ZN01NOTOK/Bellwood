@@ -457,7 +457,7 @@ export function ResourcesSettings({
       {model.snapshot !== null && (
         <>
           {model.partitioned.needsDecision.length > 0 && (
-            <SettingsGroup title="Needs review" attention>
+            <SettingsGroup title="Needs review" badge={<span className="settings-count">{model.partitioned.needsDecision.length}</span>}>
               {model.partitioned.needsDecision.map((item) => {
                 const key = `${item.kind}:${item.targetKey}`;
                 return (

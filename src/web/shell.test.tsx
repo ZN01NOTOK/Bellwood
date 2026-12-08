@@ -8,6 +8,7 @@ import type { StateSnapshot, WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { formatTime } from "./format.ts";
 import { parseRoute, routeHash } from "./route.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 import {
   FakeApi,
   FakeWebSocket,
@@ -259,19 +260,13 @@ describe("对话列的宽度（docs/ui-standard.md 第 8 条，照 t3code）", (
     expect(value(column, "padding-right")).toBeUndefined();
   });
 
-  it("chat text (section 3): the desktop conversations of a PM, the Router, and a Worker set their body one step down; Settings keeps 15px", async () => {
-    expect(value(body('\\[data-shell="desktop"\\] \\.chat-text'), "--text-body")).toBe("var(--text-minor)");
-    const user = userEvent.setup();
-    await boot();
-    expect(screen.getByRole("region", { name: "小林" })).toHaveClass("chat-text");
-    window.location.hash = "#/w/30";
-    expect(await screen.findByRole("region", { name: "Worker 修 X" })).toHaveClass("chat-text");
-    expect(screen.getByRole("complementary", { name: "修 X" }).querySelectorAll(".chat-text")).toHaveLength(1);
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    expect((await screen.findByRole("dialog", { name: "Settings" })).closest(".chat-text")).toBeNull();
-    await user.keyboard("{Escape}");
-    window.location.hash = "#/router";
-    expect((await screen.findByRole("log", { name: "Router timeline" })).closest(".chat-text")).not.toBeNull();
+  it("reading size: the document carries one reading size for the desktop shell and portals, and the phone shell query raises it", () => {
+    expect(value(body("body"), "font-size")).toBe("var(--text-minor)");
+    const phone = css.match(/@media ([^{]+)\{\s*body\s*\{\s*font-size:\s*([^;]+);/);
+    expect(phone?.[1]?.trim()).toBe(MOBILE_SHELL_QUERY);
+    expect(phone?.[2]).toBe("var(--text-body)");
+    expect(css).not.toMatch(/\.chat-text\s*\{[^}]*--text-body/);
+    expect(css).not.toMatch(/\[data-router-quick\]\s*\{[^}]*--text-body/);
   });
 
   it("主区套 chat-main；顶栏不跟着列居中：标题在左上、按钮在右上，边距是顶栏自己的 gutter；底部输入框外层向上叠盖 26px 避免顶部圆角外侧水平硬切", async () => {

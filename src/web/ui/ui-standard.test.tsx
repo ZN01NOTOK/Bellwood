@@ -423,14 +423,14 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
   });
 
   it("触屏（pointer: coarse）下 input / textarea / select 一律 16px，防 iOS 聚焦放大；电脑上仍按组件自身字号角色渲染", () => {
-    const coarse = mediaBlock(/@media \(pointer: coarse\)/);
+    const coarse = mediaBlock(/@media \(pointer: coarse\) \{/);
     expect(coarse).toMatch(/input,\s*textarea,\s*select\s*\{[^}]*font-size:\s*max\(16px, var\(--text-body\)\)/);
     // 16px 只在触屏规则里，不改电脑上的组件字号
     expect(css.replace(coarse, "")).not.toMatch(/input,\s*textarea,\s*select\s*\{[^}]*font-size/);
   });
 
   it("触屏下 .touch-target 把可点范围撑到 44px（视觉大小不变），放在 components 层，不盖掉 absolute 之类的工具类", () => {
-    const coarse = mediaBlock(/@media \(pointer: coarse\)/);
+    const coarse = mediaBlock(/@media \(pointer: coarse\) \{/);
     expect(coarse).toMatch(/\.touch-target::after\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/s);
     expect(css).toMatch(/@layer components\s*\{[\s\S]*\.touch-target\s*\{[^}]*position:\s*relative/);
   });

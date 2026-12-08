@@ -416,13 +416,14 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     }
   });
 
-  it("回复框是卡片列表的最后一行：不自带框，靠上方细线和卡片外框收住，Send 图标按钮在行里；支持 Shift+Enter 换行且输入框是 15px 正文字号", async () => {
+  it("回复框是卡片列表的最后一行：不自带框，靠上方细线和卡片外框收住，Send 图标按钮在行里；支持 Shift+Enter 换行且输入框继承正文阅读字号", async () => {
     await boot(twoPms([ask({ id: 3, text: "纯文本提问，没有选项" })]));
     const card = document.querySelector('[data-message-id="3"] [data-ask-card]') as HTMLElement;
     const input = within(card).getByRole("textbox", { name: "Your reply" });
     const send = within(card).getByRole("button", { name: "Send" });
     expect(input.tagName).toBe("TEXTAREA");
-    expect(input).toHaveClass("min-h-8", "text-body");
+    expect(input).toHaveClass("min-h-8");
+    expect(input).not.toHaveClass("text-body");
     expect(input).not.toHaveClass("text-minor");
     const row = input.closest("[data-card-reply]")!;
     expect(row).toContainElement(send);

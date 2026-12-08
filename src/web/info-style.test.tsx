@@ -110,13 +110,14 @@ describe("T2 SettingsGroup draws no box anywhere", () => {
   });
 });
 
-describe("T3 Settings categories use aligned 32px desktop rows", () => {
-  it("renders every category trigger at h-8 text-body", () => {
+describe("T3 Settings categories use the sidebar's compact rows", () => {
+  it("renders every category trigger at h-7 text-minor, the main sidebar's reading size", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
     const tabs = within(screen.getByRole("tablist", { name: "Settings categories" })).getAllByRole("tab");
     expect(tabs.length).toBeGreaterThan(0);
     for (const tab of tabs) {
-      expect(tab).toHaveClass("h-8", "text-body");
+      expect(tab).toHaveClass("h-7", "text-minor");
+      expect(tab).not.toHaveClass("text-body");
       expect(tab).not.toHaveClass("h-6.5");
     }
   });

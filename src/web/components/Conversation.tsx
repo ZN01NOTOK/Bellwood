@@ -43,7 +43,7 @@ function ArchivedBanner({ pmId, archivedAt }: { pmId: PmId; archivedAt: number }
   return (
     <div className="rounded-sm border border-border bg-panel px-4 py-3">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 text-body">
+        <div className="flex items-center gap-3">
           <span>Archived</span>
           <span className="text-minor text-muted-foreground"><ArchiveRemaining archivedAt={archivedAt} /></span>
         </div>

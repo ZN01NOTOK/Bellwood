@@ -520,6 +520,36 @@ function findOutlineFocusConflicts(file: string, source: string): { line: number
   return hits;
 }
 
+// Rendered Markdown keeps the conventional neutral quote rule; it marks quoted content, not a status.
+const SIDE_BAR_SELECTOR_ALLOWLIST = new Set([".markdown blockquote"]);
+const SIDE_BORDER_RE = /\bborder-(?:left|right|inline-start|inline-end)(?:-width)?\s*:\s*([^;]+)/g;
+const SIDE_SHADOW_RE = /\binset[\s_]+(-?\d*\.?\d+)(px|rem|em)[\s_]+0(?:px)?[\s_]+0(?:px)?(?![\s_]+-?\d*\.?\d+(?:px|rem))/g;
+
+function isWiderThanHairline(value: string, unit: string): boolean {
+  const px = Math.abs(Number(value)) * (unit === "px" ? 1 : 16);
+  return px > 1;
+}
+
+function findAccentSideBars(file: string, source: string, css: boolean): string[] {
+  const hits: string[] = [];
+  const lineOf = (offset: number) => source.slice(0, offset).split("\n").length;
+  if (css) {
+    for (const rule of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selector = rule[1]!.replace(/\/\*[\s\S]*?\*\//g, "").trim();
+      if (SIDE_BAR_SELECTOR_ALLOWLIST.has(selector)) continue;
+      const bodyStart = rule.index! + rule[0].indexOf("{") + 1;
+      for (const decl of rule[2]!.matchAll(SIDE_BORDER_RE)) {
+        const wide = [...decl[1]!.matchAll(/(-?\d*\.?\d+)(px|rem|em)\b|\b(medium|thick)\b/g)].some((m) => m[3] || isWiderThanHairline(m[1]!, m[2]!));
+        if (wide) hits.push(`${file}:${lineOf(bodyStart + decl.index!)}: ${selector} ${decl[0].trim()}`);
+      }
+    }
+  }
+  for (const shadow of source.matchAll(SIDE_SHADOW_RE)) {
+    if (isWiderThanHairline(shadow[1]!, shadow[2]!)) hits.push(`${file}:${lineOf(shadow.index!)}: ${shadow[0].trim()}`);
+  }
+  return hits;
+}
+
 const FORBIDDEN_BRIGHT_RED_RE = new RegExp(
   `#(?:${FORBIDDEN_SCARLET_HEXES.join("|")})(?![0-9a-f])|\\b(?:bg|text|border|ring|fill|stroke|from|to|via|outline|decoration)-red-\\d{2,3}\\b|\\bbtn-solid\\b|\\bbg-danger\\b[^\\n"'\`]*\\btext-(?:white|primary-foreground)\\b|\\btext-(?:white|primary-foreground)\\b[^\\n"'\`]*\\bbg-danger\\b`,
   "i",
@@ -1040,6 +1070,32 @@ describe("web-guard：src/web 代码守卫", () => {
       });
     }
     expect(hits).toEqual([]);
+  });
+
+  it("bans accent side bars: no card, row, or list marks status with a colored left or right bar (thick side border or inset side shadow)", () => {
+    const hits: string[] = [];
+    for (const file of files) hits.push(...findAccentSideBars(relative(WEB_DIR, file), stripComments(readFileSync(file, "utf8")), false));
+    for (const file of cssFiles) hits.push(...findAccentSideBars(relative(WEB_DIR, file), readFileSync(file, "utf8"), true));
+    expect(hits).toEqual([]);
+
+    const okCss = [
+      ".split { border-left: 1px solid var(--border); }",
+      ".split-detail { border-left-color: var(--settings-border); }",
+      ".ring { box-shadow: inset 0 0 0 1px var(--border); }",
+      ".groove { box-shadow: inset 0 1px 0 var(--groove-light); }",
+      ".divider { box-shadow: inset -1px 0 0 var(--groove-dark); }",
+      ".markdown blockquote { border-left: 3px solid var(--border-strong); }",
+    ].join("\n");
+    expect(findAccentSideBars("ok.css", okCss, true)).toEqual([]);
+    const badCss = [
+      ".card[data-attention] { box-shadow: inset 3px 0 0 var(--warn); }",
+      ".row { border-left: 0.1875rem solid var(--brand); }",
+      ".item { border-inline-start-width: 2px; }",
+      ".side { border-right: thick solid var(--danger); }",
+    ].join("\n");
+    expect(findAccentSideBars("bad.css", badCss, true)).toHaveLength(4);
+    expect(findAccentSideBars("bad.tsx", 'const a = "shadow-[inset_3px_0_0_var(--warn)]";', false)).toEqual(["bad.tsx:1: inset_3px_0_0"]);
+    expect(findAccentSideBars("ok.tsx", 'const a = "shadow-[inset_0_0_0_1px_var(--border)]";', false)).toEqual([]);
   });
 
   it("禁止在 src/web/ui/select.tsx 之外直接写原生 <select>", () => {

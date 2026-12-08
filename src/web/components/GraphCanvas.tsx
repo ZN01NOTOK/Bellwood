@@ -376,7 +376,7 @@ function LiveStepCard({
         }}
       >
         <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource={statusSource} />
-        <span className="work-live-card-body" data-wide={wide ? "true" : undefined}>
+        <span className="work-live-card-body">
           <span className="work-live-card-title" title={step.title}>
             {step.title}
           </span>

@@ -64,7 +64,7 @@ export interface MessageActions {
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
 }
 
-export const BUBBLE = "rounded-sm w-fit max-w-full px-4 py-2.5 text-body leading-relaxed";
+export const BUBBLE = "rounded-sm w-fit max-w-full px-4 py-2.5 leading-relaxed";
 export const SECONDARY = "text-minor text-muted-foreground";
 export const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
@@ -163,7 +163,7 @@ export const AgentText = memo(function AgentText({
       ) : leanReport !== null ? (
         <WorkerReportText report={leanReport} message={message} />
       ) : (
-        <div className="w-full min-w-0 text-body leading-relaxed">
+        <div className="w-full min-w-0 leading-relaxed">
           <Markdown text={displayText(message.text)} files={files} messageId={message.id} />
           <DeliverableFiles deliverables={deliverables} className="mt-2" />
         </div>
@@ -269,7 +269,7 @@ export const TurnView = memo(
           )}
           {streamSource ? <StreamingReply source={streamSource} legacy={streamingText} /> : liveText !== "" && (
             <article className="flex w-full min-w-0 flex-col items-start gap-1.5" data-side="left" data-streaming="true">
-              <div className="w-full min-w-0 text-body leading-relaxed">
+              <div className="w-full min-w-0 leading-relaxed">
                 <Markdown text={liveText} />
               </div>
             </article>

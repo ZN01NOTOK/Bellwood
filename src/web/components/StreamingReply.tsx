@@ -31,7 +31,7 @@ function PacedReply({ text }: { text: string }) {
   const tailStart = source.length - split.tail.length;
   useLayoutEffect(() => { completed.current = { prefix: source.slice(0, tailStart), blocks }; });
   const visibleBlocks = split.tail ? [...blocks, stabilizeStreamingTail(split.tail)] : blocks;
-  return <article data-side="left" data-streaming="true" className="w-full min-w-0 text-body leading-relaxed">
+  return <article data-side="left" data-streaming="true" className="w-full min-w-0 leading-relaxed">
     {visibleBlocks.map((block, i) => <Markdown key={i} text={block} reveal={i === blocks.length && tailStart >= initialLength && !document.hidden} />)}
   </article>;
 }
@@ -40,5 +40,5 @@ export const StreamingReply = memo(function StreamingReply({ source, legacy }: {
   const subscribe = useCallback((fn: () => void) => source.store.subscribe(source.id, fn), [source]);
   const entry = useSyncExternalStore(subscribe, () => source.store.getSnapshot(source.id));
   if (entry.streamSeq > 0) return entry.active ? <PacedReply key={entry.sessionId} text={entry.text} /> : null;
-  return legacy ? <article data-side="left" data-streaming="true" className="w-full min-w-0 text-body leading-relaxed"><Markdown text={displayText(legacy)} /></article> : null;
+  return legacy ? <article data-side="left" data-streaming="true" className="w-full min-w-0 leading-relaxed"><Markdown text={displayText(legacy)} /></article> : null;
 });

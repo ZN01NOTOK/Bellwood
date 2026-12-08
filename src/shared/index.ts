@@ -9,6 +9,7 @@ export * from "./domain.ts";
 export * from "./driver.ts";
 export * from "./feishu.ts";
 export * from "./fruits.ts";
+export * from "./handoff-nav.ts";
 export * from "./handover.ts";
 export * from "./hub.ts";
 export * from "./hub-caps.ts";

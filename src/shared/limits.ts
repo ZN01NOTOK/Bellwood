@@ -178,6 +178,7 @@ export const TURN_HISTORY_RETENTION_DAYS = 30;
 // About 15,000 turns a month across all conversations; a single busy PM conversation stays well under this.
 export const TURN_HISTORY_MAX_PER_CONV = 5_000;
 export const TURN_TOOLS_MAX_PER_SESSION = 2_000;
+export const TURN_TOOL_TARGET_MAX_CHARS = 240;
 export const TURN_SUMMARIES_PER_PAGE_MAX = MESSAGE_PAGE_SIZE;
 export const SHUTDOWN_GRACE_MS = 10_000;
 
@@ -433,6 +434,13 @@ export const HANDOFF_NOTE_MAX_CHARS = 4_000;
 export const HANDOFF_TOTAL_MAX_CHARS = 12_000;
 export const HANDOFF_REPORT_FILE_MAX_CHARS = 60_000;
 export const HANDOFF_REPORT_TOTAL_MAX_CHARS = 240_000;
+export const HANDOFF_NAV_MAX_BYTES = 2_048;
+export const HANDOFF_NAV_TOTAL_MAX_BYTES = 4_096;
+export const HANDOFF_NAV_MIN_BYTES = 512;
+export const HANDOFF_NAV_FILES_MAX = 25;
+export const HANDOFF_NAV_READS_MAX = 12;
+export const HANDOFF_NAV_COMMANDS_MAX = 8;
+export const HANDOFF_NAV_CMD_MAX_CHARS = 100;
 export const MAX_NODE_KEY_CHARS = 48;
 export const MAX_NODE_KEY_BYTES = 4 * MAX_NODE_KEY_CHARS;
 export const MAX_GATE_QUESTION_CHARS = 300;

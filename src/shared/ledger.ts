@@ -24,6 +24,7 @@ import type { StartSideChatRequest, StartSideChatResponse, DraftSideChatSummaryR
 import type { Attachment } from "./attachments.ts";
 import type { FeishuMessageOrigin } from "./feishu.ts";
 import type { DeliverySuffix, DriverEvent, SessionPreambleOptions } from "./driver.ts";
+import type { UpstreamGitNav } from "./handoff-nav.ts";
 import type { AnyActionRow, ReviewVerifyParams } from "./actions.ts";
 import type {
   AgentRole,
@@ -297,6 +298,25 @@ export interface HubCallContext {
 
 export type GraphPrTarget = { cwd: string; branch: string } | { cwd: string; prUrl: string };
 
+export interface WorkerHandoffNavSourceTarget {
+  readonly key: TaskNodeKey;
+  readonly title: string;
+  readonly workerId: WorkerId | null;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly baseCommit: string | null;
+  readonly recordedHead: string | null;
+  readonly prevVerifiedSha: string | null;
+  readonly isReviewStep: boolean;
+}
+
+export interface WorkerHandoffNavTarget {
+  readonly graphId: TaskGraphId;
+  readonly workerId: WorkerId;
+  readonly repoFolder: string | null;
+  readonly sources: readonly WorkerHandoffNavSourceTarget[];
+}
+
 export type { StopId };
 
 export interface StopEvent {
@@ -413,6 +433,13 @@ export interface Ledger extends LedgerHandoverWork {
     input: {
       files?: ReadonlyArray<{ file: string; added: number | null; deleted: number | null }>;
       prs?: Readonly<Record<string, WorkerPr>>;
+    },
+  ): void;
+  workerHandoffNavTarget?(messageId: MessageId): WorkerHandoffNavTarget | null;
+  enrichWorkerHandoffNav?(
+    messageId: MessageId,
+    input: {
+      gitByKey?: Readonly<Record<string, UpstreamGitNav | null>>;
     },
   ): void;
   getLaunchContext(sessionId: SessionId): LaunchContext;

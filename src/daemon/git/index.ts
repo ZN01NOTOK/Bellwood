@@ -6,6 +6,7 @@ export {
   GitError,
   hasUncommittedChanges,
   inspectWorktreeLink,
+  isAncestorCommit,
   isBranchMergedToMain,
   isCommitMergedToMain,
   isPlainNonGitDirectory,
@@ -15,6 +16,7 @@ export {
   pinDetachedHead,
   probeDiffNumstat,
   probeOrphanContent,
+  probeUncommittedCount,
   probeWorkspace,
   probeWorktreeForRemoval,
   pruneWorktrees,
@@ -30,6 +32,7 @@ export {
   listLocalBranches,
 } from "./branches.ts";
 export { probePr, probePrByUrl } from "./pr.ts";
+export { probeHandoffGitNav } from "./handoff-nav.ts";
 export { remoteBranchHead, resolveBranchTip, syncWorktreeBranch } from "./branch-tip.ts";
 export type { BranchTip, ResolveBranchTip, WorktreeSyncResult } from "./branch-tip.ts";
 export type {

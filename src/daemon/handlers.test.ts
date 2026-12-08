@@ -828,6 +828,134 @@ describe("session.send 处理函数：任务图交付单发送前异步补齐 di
       text: "【任务图 #3，改造 待交付】\n原始正文\n文件数=1 PR=42",
     });
   });
+
+  it("shutdownSignal aborts during delivery probe or reconcile: defers with shutting_down without writing diffProbed or calling driver.send", async () => {
+    const abortAtProbe = new AbortController();
+    const { d: d1, send: send1 } = deps({
+      message: message({ sender: "system", text: "交付单", meta: { event: "task_graph.ready_to_finish", graphId: 3, seq: 1, diffProbed: false } }),
+    });
+    d1.shutdownSignal = abortAtProbe.signal;
+    d1.ledger.graphDeliveryProbeTarget = vi.fn(() => ({
+      graphId: 3,
+      repoFolder: "/repo",
+      branches: [{ branch: "hub/1-a", cwd: "/repo", baseCommit: "base1" }],
+    }));
+    const enrich1 = vi.fn();
+    d1.ledger.enrichDeliveryNoteMessage = enrich1;
+    d1.probeDiffNumstat = vi.fn(async () => {
+      abortAtProbe.abort();
+      return null;
+    });
+    expect(await createSessionSendHandler(d1)(action("session.send", { sessionId: 1, messageId: 7, source: "system" }))).toEqual({
+      kind: "later",
+      delayMs: QUEUED_RECHECK_MS,
+      reason: "shutting_down",
+    });
+    expect(enrich1).not.toHaveBeenCalled();
+    expect(send1).not.toHaveBeenCalled();
+
+    const abortAtReconcile = new AbortController();
+    const { d: d2, send: send2 } = deps({
+      message: message({ sender: "system", text: "交付单", meta: { event: "task_graph.ready_to_finish", graphId: 3, seq: 1, diffProbed: false } }),
+    });
+    d2.shutdownSignal = abortAtReconcile.signal;
+    d2.ledger.graphDeliveryProbeTarget = vi.fn(() => ({
+      graphId: 3,
+      repoFolder: "/repo",
+      branches: [{ branch: "hub/1-a", cwd: "/repo", baseCommit: "base1" }],
+    }));
+    d2.ledger.reconcileWorktreeBranches = vi.fn(async () => {
+      abortAtReconcile.abort();
+    });
+    const probe2 = vi.fn(async () => null);
+    const enrich2 = vi.fn();
+    d2.probeDiffNumstat = probe2;
+    d2.ledger.enrichDeliveryNoteMessage = enrich2;
+    expect(await createSessionSendHandler(d2)(action("session.send", { sessionId: 1, messageId: 7, source: "system" }))).toEqual({
+      kind: "later",
+      delayMs: QUEUED_RECHECK_MS,
+      reason: "shutting_down",
+    });
+    expect(probe2).not.toHaveBeenCalled();
+    expect(enrich2).not.toHaveBeenCalled();
+    expect(send2).not.toHaveBeenCalled();
+  });
+
+  it("shutdownSignal aborts on entry, during reconcile, or during handoff nav probe: defers with shutting_down without writing navEnriched or calling driver.send", async () => {
+    const navTarget = {
+      graphId: 3,
+      workerId: 9,
+      repoFolder: "/repo",
+      sources: [
+        {
+          key: "impl",
+          title: "Implement",
+          workerId: 8,
+          branch: "hub/8-impl",
+          worktreePath: "/wt/8",
+          baseCommit: "base1",
+          recordedHead: "head1",
+          prevVerifiedSha: null,
+          isReviewStep: true,
+        },
+      ],
+    };
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const { d: d0, send: send0 } = deps({ message: message({ sender: "pm", workerId: 9, text: "review task" }) });
+    d0.shutdownSignal = preAborted.signal;
+    const target0 = vi.fn(() => navTarget);
+    const enrich0 = vi.fn();
+    d0.ledger.workerHandoffNavTarget = target0;
+    d0.ledger.enrichWorkerHandoffNav = enrich0;
+    expect(await createSessionSendHandler(d0)(sendAction())).toEqual({
+      kind: "later",
+      delayMs: QUEUED_RECHECK_MS,
+      reason: "shutting_down",
+    });
+    expect(target0).not.toHaveBeenCalled();
+    expect(enrich0).not.toHaveBeenCalled();
+    expect(send0).not.toHaveBeenCalled();
+
+    const abortAtReconcile = new AbortController();
+    const { d: d1, send: send1 } = deps({ message: message({ sender: "pm", workerId: 9, text: "review task" }) });
+    d1.shutdownSignal = abortAtReconcile.signal;
+    d1.ledger.workerHandoffNavTarget = vi.fn(() => navTarget);
+    d1.ledger.reconcileWorktreeBranches = vi.fn(async () => {
+      abortAtReconcile.abort();
+    });
+    const probe1 = vi.fn(async () => null);
+    const enrich1 = vi.fn();
+    d1.probeHandoffGitNav = probe1;
+    d1.ledger.enrichWorkerHandoffNav = enrich1;
+    expect(await createSessionSendHandler(d1)(sendAction())).toEqual({
+      kind: "later",
+      delayMs: QUEUED_RECHECK_MS,
+      reason: "shutting_down",
+    });
+    expect(probe1).not.toHaveBeenCalled();
+    expect(enrich1).not.toHaveBeenCalled();
+    expect(send1).not.toHaveBeenCalled();
+
+    const abortAtProbe = new AbortController();
+    const { d: d2, send: send2 } = deps({ message: message({ sender: "pm", workerId: 9, text: "review task" }) });
+    d2.shutdownSignal = abortAtProbe.signal;
+    d2.ledger.workerHandoffNavTarget = vi.fn(() => navTarget);
+    const enrich2 = vi.fn();
+    d2.ledger.enrichWorkerHandoffNav = enrich2;
+    d2.probeHandoffGitNav = vi.fn(async () => {
+      abortAtProbe.abort();
+      return null;
+    });
+    expect(await createSessionSendHandler(d2)(sendAction())).toEqual({
+      kind: "later",
+      delayMs: QUEUED_RECHECK_MS,
+      reason: "shutting_down",
+    });
+    expect(enrich2).not.toHaveBeenCalled();
+    expect(send2).not.toHaveBeenCalled();
+  });
 });
 
 describe("worktree.sync handler", () => {

@@ -143,6 +143,82 @@ describe("migration set integrity", () => {
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });
 
+  it("0070 upgrades v69 turn_tools, preserves existing rows with target NULL, and allows storing normalized targets", () => {
+    db = openDatabase(join(dir, "hub-0070.sqlite"));
+    expect(migrate(db, releasedMigrations(69)).to).toBe(69);
+    const now = 1_700_000_000_000;
+    db.run("INSERT INTO pms (id, name, created_at) VALUES (1, 'pm-one', ?)", now);
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (1, 'pm', 1, NULL, 'pm-one', ?)", now);
+    db.run(
+      `INSERT INTO agent_sessions (id, role, conversation_id, pm_id, vendor_session_id, cwd, created_at, updated_at)
+       VALUES (1, 'pm', 1, 1, 'vs-1', '.', ?, ?)`,
+      now, now,
+    );
+    db.run(
+      `INSERT INTO turns (id, conversation_id, session_id, cause, status, outcome, started_at, ended_at, duration_ms, updated_at)
+       VALUES (1, 1, 1, 'input', 'ended', 'ok', ?, ?, 0, ?)`,
+      now, now, now,
+    );
+    db.run(
+      `INSERT INTO turn_tools (turn_id, tool_use_id, name, summary, status, recorded_at)
+       VALUES (1, 't-legacy', 'Read', 'Reading a.ts', 'done', ?)`,
+      now,
+    );
+
+    const upgraded = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(upgraded.to).toBeGreaterThanOrEqual(70);
+    expect(upgraded.applied).toContain(70);
+
+    const cols = db.all<{ name: string }>("PRAGMA table_info(turn_tools)").map((c) => c.name);
+    expect(cols).toContain("target");
+    expect(
+      db.get<{ tool_use_id: string; target: string | null }>("SELECT tool_use_id, target FROM turn_tools WHERE tool_use_id = 't-legacy'"),
+    ).toEqual({ tool_use_id: "t-legacy", target: null });
+
+    db.run(
+      `INSERT INTO turn_tools (turn_id, tool_use_id, name, summary, target, status, recorded_at)
+       VALUES (1, 't-new', 'Read', 'Reading b.ts', 'src/b.ts', 'done', ?)`,
+      now,
+    );
+    expect(
+      db.get<{ target: string | null }>("SELECT target FROM turn_tools WHERE tool_use_id = 't-new'"),
+    ).toEqual({ target: "src/b.ts" });
+
+    const expectedIndexes = ["idx_turn_tools_open", "idx_turn_tools_tool_use"];
+    const indexesOfTurnTools = () =>
+      db!
+        .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'turn_tools' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .map((r) => r.name);
+    expect(indexesOfTurnTools()).toEqual(expectedIndexes);
+
+    // Rerunning 0070 after a user_version rollback must succeed idempotently and preserve existing targets and indexes.
+    db.exec("PRAGMA user_version = 69");
+    const rerun = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(rerun.to).toBe(upgraded.to);
+    expect(rerun.applied).toContain(70);
+    expect(
+      db.all<{ tool_use_id: string; target: string | null }>("SELECT tool_use_id, target FROM turn_tools ORDER BY rowid"),
+    ).toEqual([
+      { tool_use_id: "t-legacy", target: null },
+      { tool_use_id: "t-new", target: "src/b.ts" },
+    ]);
+    expect(indexesOfTurnTools()).toEqual(expectedIndexes);
+    expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+
+  it("the latest migration is idempotent when re-executed after a user_version rollback", () => {
+    db = openDatabase(join(dir, "hub-latest-idempotent.sqlite"));
+    const latest = migrate(db, DEFAULT_MIGRATIONS_DIR).to;
+    expect(latest).toBeGreaterThanOrEqual(70);
+    db.exec(`PRAGMA user_version = ${latest - 1}`);
+    const rerun = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(rerun.to).toBe(latest);
+    expect(rerun.applied).toEqual([latest]);
+    expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+
   const tamperings: { name: string; tamper: (migrations: string) => void; error: RegExp }[] = [
     {
       name: "a file the manifest does not list",

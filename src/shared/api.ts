@@ -519,6 +519,7 @@ export const CHANGE_TYPES = [
   "task_graph.created",
   "task_graph.updated",
   "turn.updated",
+  "worker.ended",
 ] as const;
 export type ChangeType = (typeof CHANGE_TYPES)[number];
 
@@ -547,6 +548,7 @@ export interface ChangeDataMap {
   "task_graph.created": { graph: TaskGraph };
   "task_graph.updated": { graph: TaskGraph };
   "turn.updated": { turn: TurnSummary };
+  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number };
 }
 
 export type Change = {

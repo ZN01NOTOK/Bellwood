@@ -606,6 +606,27 @@ export function applyChange(state: HubState, change: Change): HubState {
     }
     case "turn.updated":
       return applyTurnUpdate(next, change.data.turn);
+    case "worker.ended": {
+      const { conversationId, workerId } = change.data;
+      const view = state.conversations[conversationId];
+      const sessions = clearConversationStreaming(state.sessions, conversationId);
+      if (!view) return sessions === state.sessions ? next : { ...next, sessions };
+      const patchId = view.workerId === undefined;
+      const patchEnded = view.workerEnded !== true;
+      if (!patchId && !patchEnded) return sessions === state.sessions ? next : { ...next, sessions };
+      return {
+        ...next,
+        sessions,
+        conversations: {
+          ...state.conversations,
+          [conversationId]: {
+            ...view,
+            ...(patchId ? { workerId } : {}),
+            ...(patchEnded ? { workerEnded: true } : {}),
+          },
+        },
+      };
+    }
     case "task_graph.created":
     case "task_graph.updated": {
       const graph = normalizeTaskGraph(change.data.graph);

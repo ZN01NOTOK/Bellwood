@@ -46,6 +46,7 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
   "message.updated": 5,
   "task_graph.created": 6,
   "task_graph.updated": 6,
+  "worker.ended": 6,
   "router.settings.updated": 6,
   "router.item.created": 6,
   "router.item.updated": 6,

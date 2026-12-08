@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_PERSONA_BYTES,
@@ -853,5 +853,64 @@ describe("MemoryEditor", () => {
       { kind: "index_multi_file", label: "[index] entries with multiple files", count: 2 },
       { kind: "index_vague_trigger", label: "Vague [index] triggers", count: 2 },
     ]);
+  });
+
+  it("clears a pending + Index textarea selection when owner or syncKey switches before layout commit", async () => {
+    const items: MemoryTreeItem[] = [
+      { path: "notes/guide.md", bytes: 120, isDir: false, updatedAt: 1_000 },
+    ];
+    const client = makeEditorClient({
+      fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 120 }),
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let updateProps!: (next: Partial<MemoryEditorProps>) => void;
+
+    function Harness() {
+      const [props, setProps] = useState<MemoryEditorProps>({
+        owner: PM_OWNER,
+        savedText: "",
+        syncKey: "1:0",
+        readOnly: false,
+        saving: false,
+        onSave: vi.fn(),
+        today: TODAY,
+      });
+      updateProps = (next) => setProps((prev) => ({ ...prev, ...next }));
+      return (
+        <QueryClientProvider client={qc}>
+          <DeviceScope client={client} server={TEST_SERVER}>
+            <MemoryEditor {...props} />
+          </DeviceScope>
+        </QueryClientProvider>
+      );
+    }
+
+    render(<Harness />);
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await within(filesRegion).findByText("guide.md");
+    const addBtn = within(filesRegion).getByRole("button", { name: "Add index entry for notes/guide.md" });
+    const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
+
+    act(() => {
+      addBtn.click();
+      updateProps({
+        savedText: "- [rule] External sync replaced resident memory.",
+        syncKey: "1:1",
+      });
+    });
+    expect(box.value).toBe("- [rule] External sync replaced resident memory.");
+    expect(document.activeElement).not.toBe(box);
+
+    const addBtn2 = within(filesRegion).getByRole("button", { name: "Add index entry for notes/guide.md" });
+    act(() => {
+      addBtn2.click();
+      updateProps({
+        owner: { kind: "pm", pmId: 2 },
+        savedText: "- [rule] Second PM resident memory.",
+        syncKey: "2:0",
+      });
+    });
+    expect(box.value).toBe("- [rule] Second PM resident memory.");
+    expect(document.activeElement).not.toBe(box);
   });
 });

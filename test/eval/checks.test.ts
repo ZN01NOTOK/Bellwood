@@ -304,7 +304,7 @@ describe("m3 and m4 memory validator checks", () => {
           memory: {
             seed: "",
             final: {
-              text: "- [rule] Use Chinese.\n- [index] orders.md: history",
+              text: "- [rule] Use Chinese.\n- [index] Read orders.md only when reviewing past orders.",
               files: [{ name: "orders.md", bytes: 1024 }],
             },
           },

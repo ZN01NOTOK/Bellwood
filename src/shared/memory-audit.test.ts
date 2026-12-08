@@ -443,6 +443,10 @@ describe("auditMemory finding coverage", () => {
       "- [index] guide.md：需要时读一下",
       "- [index] guide.md：相关时查看说明",
       "- [index] guide.md：当需要时读这份文档",
+      "- [index] 仅在需要时读 guide.md",
+      "- [index] 只在相关时查看 guide.md",
+      "- [index] 仅当有需要时读 guide.md",
+      "- [index] 只当必要时读 guide.md",
       "- [index] guide.md：做开发前先读一遍",
       "- [index] Read guide.md as needed.",
       "- [index] Read guide.md when needed.",
@@ -458,6 +462,7 @@ describe("auditMemory finding coverage", () => {
 
     const shouldPass = [
       "- [index] 仅在改前端样式时读 guide.md（改后端不读）",
+      "- [index] 只在发版前读 guide.md（日常改动不读）",
       "- [index] Read guide.md only when changing billing (skip for routine edits).",
       "- [index] 仅在做跨模块重构时按需读 guide.md（单点修复不读）",
       "- [index] 当排查断连问题时按需查阅 guide.md",
@@ -470,6 +475,124 @@ describe("auditMemory finding coverage", () => {
       const audit = auditMemory({ owner: "pm", resident: line, tree, today: TODAY });
       expect(audit.findings, line).toEqual([]);
     }
+  });
+
+  it("extracts bare ASCII paths adjacent to Chinese prose without swallowing prose while preserving Chinese filenames", () => {
+    const tree: MemoryTreeItem[] = [
+      { path: "notes/zh-ref.md", bytes: 128, isDir: false },
+      { path: "指南.md", bytes: 128, isDir: false },
+      { path: "笔记/排错.md", bytes: 128, isDir: false },
+    ];
+    const resident = [
+      "- [index] 改本地脚本前见notes/missing.md",
+      "- [index] 仅在发版前读release.md",
+      "- [index] 仅在排查时读notes/缺失文档.md（常规不读）",
+      "- [index] 仅在改notes/inline.md时查看说明",
+      "- [index] 改本地脚本前见notes/zh-ref.md",
+      "- [index] 仅在发版前读 指南.md（常规不读）",
+      "- [index] 仅在排查时读 笔记/排错.md（常规不读）",
+      "- [index] 仅在发版前读 缺失指南.md（常规不读）",
+      "- [index] 仅在排查时读 笔记/缺失排错.md（常规不读）",
+      "- [index] 仅在排查时读 笔记/release.md（常规不读）",
+      "- [index] 缺失说明.md：仅在发版前核对清单",
+      "- [index] 仅在发版前读notes/a.md和notes/b.md",
+      "- [index] 仅在排查时读notes/缺失文档.md和notes/排错.md",
+    ].join("\n");
+
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+    expect(audit.findings).toEqual([
+      { kind: "index_missing_file", line: 1, path: "notes/missing.md" },
+      { kind: "index_missing_file", line: 2, path: "release.md" },
+      { kind: "index_missing_file", line: 3, path: "notes/缺失文档.md" },
+      { kind: "index_missing_file", line: 4, path: "notes/inline.md" },
+      { kind: "index_missing_file", line: 8, path: "缺失指南.md" },
+      { kind: "index_missing_file", line: 9, path: "笔记/缺失排错.md" },
+      { kind: "index_missing_file", line: 10, path: "笔记/release.md" },
+      { kind: "index_missing_file", line: 11, path: "缺失说明.md" },
+      { kind: "index_missing_file", line: 12, path: "notes/a.md" },
+      { kind: "index_missing_file", line: 12, path: "notes/b.md" },
+      { kind: "index_multi_file", line: 12, count: 2 },
+      { kind: "index_missing_file", line: 13, path: "notes/缺失文档.md" },
+      { kind: "index_missing_file", line: 13, path: "notes/排错.md" },
+      { kind: "index_multi_file", line: 13, count: 2 },
+    ]);
+
+    const nullTreeAudit = auditMemory({
+      owner: "pm",
+      resident: [
+        "- [index] 改本地脚本前见notes/zh-ref.md",
+        "- [index] 仅在发版前读release.md",
+        "- [index] 仅在排查时读notes/缺失文档.md（常规不读）",
+      ].join("\n"),
+      tree: null,
+      today: TODAY,
+    });
+    expect(nullTreeAudit.findings).toEqual([]);
+  });
+
+  it("skips delimited non-local paths with spaces without truncating tails while preserving spaced local memory paths", () => {
+    const tree: MemoryTreeItem[] = [
+      { path: "notes/space name.md", bytes: 128, isDir: false },
+    ];
+    const resident = [
+      "- [index] Read `/tmp/my folder/a.md` only when debugging local scripts.",
+      "- [index] Read `~/my notes/a.md` only when checking home config.",
+      "- [index] Read `../my dir/a.md` only when comparing parent repo.",
+      "- [index] Read `C:\\My Docs\\a.md` only when testing Windows paths.",
+      "- [index] Read `C:/My Docs/a.md` only when testing Windows slash paths.",
+      "- [index] Read `shared:my guide.md` only when styling UI.",
+      '- [index] Read "/tmp/my folder/a.md" only when debugging quoted paths.',
+      "- [index] Read <~/my notes/a.md> only when debugging angle paths.",
+      "- [index] Read [parent](../my dir/a.md) only when debugging markdown links.",
+      "- [index] Read [win](C:\\My Docs\\a.md) only when debugging Windows links.",
+      "- [index] Read [shared](shared:my guide.md) only when checking shared docs.",
+      "- [index] Read `notes/my dir/*.md` only when scanning globs.",
+      "- [index] Read `https://example.com/my path/a.md` only when reading specs.",
+      "- [index] Read `notes/space name.md` only when editing spaces.",
+      "- [index] Read `notes/missing space.md` only when editing spaces.",
+    ].join("\n");
+
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+    expect(audit.findings).toEqual([
+      { kind: "index_missing_file", line: 15, path: "notes/missing space.md" },
+    ]);
+  });
+
+  it("ignores common repo config filenames in bare/backticked triggers unless present in tree or explicitly local", () => {
+    const tree: MemoryTreeItem[] = [
+      { path: "guide.md", bytes: 128, isDir: false },
+    ];
+    const clean = [
+      "- [index] Read guide.md only when editing package.json (skip for routine edits).",
+      "- [index] Read guide.md only when editing `package.json` or `tsconfig.json`.",
+      "- [index] 仅在改 Cargo.toml 或 pnpm-lock.yaml 时读 guide.md（日常不读）",
+      "- [index] Read guide.md only when updating apps/windows/Cargo.toml or tsconfig.app.json.",
+      "- [index] Read guide.md only when changing pyproject.toml or docker-compose.yml.",
+    ].join("\n");
+    expect(auditMemory({ owner: "pm", resident: clean, tree, today: TODAY }).findings).toEqual([]);
+
+    const explicitMissing = [
+      "- [index] Read ./package.json only when checking local memory copy.",
+      "- [index] Read [pkg](package.json) only when checking local memory copy.",
+    ].join("\n");
+    expect(auditMemory({ owner: "pm", resident: explicitMissing, tree, today: TODAY }).findings).toEqual([
+      { kind: "index_missing_file", line: 1, path: "package.json" },
+      { kind: "index_missing_file", line: 2, path: "package.json" },
+      { kind: "file_not_indexed", path: "guide.md" },
+    ]);
+
+    const treeWithPkg: MemoryTreeItem[] = [
+      { path: "guide.md", bytes: 128, isDir: false },
+      { path: "package.json", bytes: 64, isDir: false },
+    ];
+    expect(
+      auditMemory({
+        owner: "pm",
+        resident: "- [index] Read guide.md and package.json only when updating deps.",
+        tree: treeWithPkg,
+        today: TODAY,
+      }).findings,
+    ).toEqual([{ kind: "index_multi_file", line: 1, count: 2 }]);
   });
 });
 

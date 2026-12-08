@@ -616,8 +616,10 @@ function selectLineInTextarea(ta: HTMLTextAreaElement | null, current: string, l
 function usePendingTextareaSelection(
   textareaRef: React.RefObject<HTMLTextAreaElement | null>,
   text: string,
+  reset: boolean,
 ): (start: number, end: number) => void {
   const pendingRef = useRef<{ start: number; end: number } | null>(null);
+  if (reset) pendingRef.current = null;
   useLayoutEffect(() => {
     const sel = pendingRef.current;
     if (sel === null) return;
@@ -792,7 +794,7 @@ export function MemoryEditor({
 
   const textRef = useRef(text);
   textRef.current = text;
-  const scheduleSelection = usePendingTextareaSelection(textareaRef, text);
+  const scheduleSelection = usePendingTextareaSelection(textareaRef, text, ownerSwitched || syncSwitched);
 
   const handleInsertIndex = useCallback(
     (relPath: string) => {

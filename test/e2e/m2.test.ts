@@ -7,13 +7,12 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { fileURLToPath } from "node:url";
 import { API_PATHS, ENV_DEFAULT_MODEL, ENV_HUB_SOCK, HUB_COMMAND, HUB_EXIT, HUB_REQUEST_TIMEOUT_MS, RELAUNCH_NOTE, type EditPersonaResponse, type Message, type StateSnapshot } from "../../src/shared/index.ts";
 import { LOCAL_ERRORS } from "../../src/shared/errors.ts";
 import { DEFAULT_MIGRATIONS_DIR, migrate, openDatabase } from "../../src/daemon/store/index.ts";
 import { writeMigrationManifest } from "../../src/daemon/store/test-helpers.ts";
 import { readJsonLog } from "../append-log.ts";
-import { wrapScriptAsPlatformCli } from "../fake-cli-shim.ts";
+import { FAKE_ACP_AGENT_PATH, wrapScriptAsPlatformCli } from "../fake-cli-shim.ts";
 import type { FakeAcpLogEntry, FakeAcpScript } from "../../src/vendors/_common/acp/fixtures/fake-acp-agent.ts";
 import {
   Client,
@@ -774,8 +773,6 @@ describe("开新会话（资料页的按钮，ledger/handover.ts + daemon/handov
 });
 
 describe("agy Arm C1 原会话封存前只读总结（真守护进程 + fake-acp-agent）", { timeout: 60_000 }, () => {
-  const FAKE_ACP_AGENT = fileURLToPath(new URL("../../src/vendors/_common/acp/fixtures/fake-acp-agent.ts", import.meta.url));
-
   function setupFakeAgy(script: FakeAcpScript) {
     const agyDir = join(env.dir, "fake-agy");
     mkdirSync(agyDir, { recursive: true });
@@ -784,7 +781,7 @@ describe("agy Arm C1 原会话封存前只读总结（真守护进程 + fake-acp
     const stateDir = join(agyDir, "state");
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(scriptFile, JSON.stringify(script), "utf8");
-    const bin = wrapScriptAsPlatformCli(FAKE_ACP_AGENT, agyDir, "fake-agy");
+    const bin = wrapScriptAsPlatformCli(FAKE_ACP_AGENT_PATH, agyDir, "fake-agy");
     return {
       bin,
       scriptFile,

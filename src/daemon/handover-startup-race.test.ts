@@ -1057,10 +1057,15 @@ describe("handover vs driver startup concurrency races", () => {
         id: "agy-same-session",
         kind: "same_session",
         fork: async (src) => ({ forkId: src.vendorSessionId }),
-        write: async (_src, handle) => {
+        write: async (_src, handle, _prompt, signal) => {
           driverRunningDuringWrite = driverRef.isRunning(s1Id);
           writeStarted();
-          await writeRelease.promise;
+          if (signal.aborted) throw new Error("aborted");
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => reject(new Error("aborted"));
+            signal.addEventListener("abort", onAbort, { once: true });
+            void writeRelease.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+          });
           return { text: `arm-c1-summary:${handle.forkId}`, usage: USAGE };
         },
         remove: async () => {},

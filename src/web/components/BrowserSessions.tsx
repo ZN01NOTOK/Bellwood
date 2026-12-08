@@ -4,7 +4,7 @@ import { useBrowserSessions, useSignInLink } from "../settings-model.ts";
 import { PlatformIcon } from "./DeviceBadges.tsx";
 import { QrCode } from "./QrCode.tsx";
 import { TimeAgo } from "./TimeAgo.tsx";
-import { CollapsibleGroup, InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 export function BrowserSessionsSettings({ onSignedOut }: { onSignedOut?: () => void }) {
   const signIn = useSignInLink();
@@ -59,76 +59,76 @@ export function BrowserSessionsSettings({ onSignedOut }: { onSignedOut?: () => v
           </div>
         )}
       </SettingsGroup>
-      <SettingsGroup>
-      <CollapsibleGroup
+      <SettingsGroup
         title="Signed-in browsers"
-        summary={sessions === null ? undefined : String(sessions.length)}
-        defaultOpen={loadError !== null}
+        action={
+          <InfoAction
+            danger
+            aria-label={confirmingAll ? "Confirm sign out all" : "Sign out all"}
+            disabled={busy !== null || sessions === null}
+            onClick={() => (confirmingAll ? signOutAll() : setConfirmingAll(true))}
+            onBlur={() => setConfirmingAll(false)}
+          >
+            {busy === "all" && <Loader2 className="size-4" aria-hidden="true" />}
+            {confirmingAll ? "Confirm sign out all" : "Sign out all"}
+          </InfoAction>
+        }
       >
         {sessions === null && loadError === null && (
-          <div className="flex h-7.5 items-center justify-center">
-            <Loader2 className="size-pixel text-muted-foreground" aria-label="Loading" />
+          <div className="flex h-14 items-center justify-center">
+            <Loader2 className="size-4 text-muted-foreground" aria-label="Loading" />
           </div>
         )}
         {loadError !== null && (
-          <div>
+          <div className="py-2">
             <RowError error={loadError} />
+          </div>
+        )}
+        {allError && (
+          <div className="py-2">
+            <RowError error={allError} />
           </div>
         )}
         {sessions?.map((session) => {
           const name = describeUserAgent(session.userAgent);
           const confirming = session.current && confirmingSelf;
-          const detail = (
-            <span className="inline-flex flex-wrap items-center justify-end gap-x-3">
-              {session.current && <span>This browser</span>}
-              <span><TimeAgo at={session.lastSeenAt} /></span>
-            </span>
-          );
           return (
-            <SettingsRow key={session.id} label={name} icon={<PlatformIcon platform={userAgentDevice(session.userAgent)} size="inherit" />} error={rowErrors[session.id]}>
-              {(id) => (
-                <span className="flex items-center gap-4.5">
-                  <ReadonlyValue>{detail}</ReadonlyValue>
-                  {confirming ? (
-                    <>
-                      <InfoAction disabled={busy !== null} onClick={() => setConfirmingSelf(false)}>
-                        Cancel
-                      </InfoAction>
-                      <InfoAction id={id} danger aria-label="Confirm sign out" disabled={busy !== null} onClick={() => signOut(session)}>
-                        {busy === `exit:${session.id}` && <Loader2 className="size-3.5" aria-hidden="true" />}Sign out
-                      </InfoAction>
-                    </>
-                  ) : (
-                    <InfoAction
-                      id={id}
-                      aria-label={`Sign out ${name}`}
-                      disabled={busy !== null}
-                      onClick={() => (session.current ? setConfirmingSelf(true) : signOut(session))}
-                    >
-                      {busy === `exit:${session.id}` && <Loader2 className="size-3.5" aria-hidden="true" />}Sign out
-                    </InfoAction>
-                  )}
+            <SettingsRow
+              key={session.id}
+              label={name}
+              badge={session.current ? <span className="tool-badge type-pill shrink-0 px-2 py-0.5">This browser</span> : undefined}
+              detail={
+                <span className="tabular-nums">
+                  Active <TimeAgo at={session.lastSeenAt} />
                 </span>
-              )}
+              }
+              icon={<PlatformIcon platform={userAgentDevice(session.userAgent)} size="inherit" />}
+              error={rowErrors[session.id]}
+            >
+              {(id) =>
+                confirming ? (
+                  <span className="info-actions">
+                    <InfoAction disabled={busy !== null} onClick={() => setConfirmingSelf(false)}>
+                      Cancel
+                    </InfoAction>
+                    <InfoAction id={id} danger aria-label="Confirm sign out" disabled={busy !== null} onClick={() => signOut(session)}>
+                      {busy === `exit:${session.id}` && <Loader2 className="size-4" aria-hidden="true" />}Sign out
+                    </InfoAction>
+                  </span>
+                ) : (
+                  <InfoAction
+                    id={id}
+                    aria-label={`Sign out ${name}`}
+                    disabled={busy !== null}
+                    onClick={() => (session.current ? setConfirmingSelf(true) : signOut(session))}
+                  >
+                    {busy === `exit:${session.id}` && <Loader2 className="size-4" aria-hidden="true" />}Sign out
+                  </InfoAction>
+                )
+              }
             </SettingsRow>
           );
         })}
-        <SettingsRow label="All browsers" error={allError}>
-          {(id) => (
-            <InfoAction
-              id={id}
-              danger
-              aria-label={confirmingAll ? "Confirm sign out all" : "Sign out all"}
-              disabled={busy !== null}
-              onClick={() => (confirmingAll ? signOutAll() : setConfirmingAll(true))}
-              onBlur={() => setConfirmingAll(false)}
-            >
-              {busy === "all" && <Loader2 className="size-3.5" aria-hidden="true" />}
-              {confirmingAll ? "Confirm sign out all" : "Sign out all"}
-            </InfoAction>
-          )}
-        </SettingsRow>
-      </CollapsibleGroup>
       </SettingsGroup>
     </>
   );

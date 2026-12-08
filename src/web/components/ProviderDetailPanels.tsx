@@ -720,7 +720,7 @@ export function ProviderAccountBody({
     <>
       <SettingsGroup>
         <div data-slot="settings-row" className={cn(INFO_ROW, "h-7.5 justify-between gap-4")}>
-          <span className="shrink-0 text-minor text-foreground">Account</span>
+          <span className="info-label shrink-0 text-minor text-foreground">Account</span>
           <span className="flex min-w-0 items-center gap-2">
             <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
             <AccountSummaryValue text={accountLabel} />
@@ -732,7 +732,7 @@ export function ProviderAccountBody({
             {updateRunning ? (
               <div className={cn(INFO_ROW, "flex-wrap items-center gap-x-3 gap-y-1 py-1")}>
                 <span className="flex min-w-0 grow basis-60 items-center justify-between gap-3">
-                  <span className="shrink-0 text-minor text-foreground">CLI version</span>
+                  <span className="info-label shrink-0 text-minor text-foreground">CLI version</span>
                   <span
                     title={updateJob.progressLine ?? "Updating…"}
                     className="flex min-w-0 items-center gap-1.5 text-minor text-muted-foreground"
@@ -757,7 +757,7 @@ export function ProviderAccountBody({
               </div>
             ) : (
               <div className={cn(INFO_ROW, "h-7.5 justify-between gap-4")}>
-                <span className="shrink-0 text-minor text-foreground">CLI version</span>
+                <span className="info-label shrink-0 text-minor text-foreground">CLI version</span>
                 <span className="flex min-w-0 items-center gap-3.5">
                   {item.version && (
                     <span title={item.version} className="info-val min-w-0 truncate text-minor tabular-nums">

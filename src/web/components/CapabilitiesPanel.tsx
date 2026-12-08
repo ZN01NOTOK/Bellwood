@@ -35,7 +35,7 @@ export function CustomBadge() {
 }
 
 function KindTag({ kind }: { kind: CapabilityRow["kind"] }) {
-  return <span className="type-meta shrink-0 rounded-xs bg-panel px-2 py-0.5 font-medium text-muted-foreground">{CAPABILITY_KIND_TAGS[kind]}</span>;
+  return <span className="capability-kind-tag type-meta shrink-0 rounded-xs bg-panel px-2 py-0.5 font-medium text-muted-foreground">{CAPABILITY_KIND_TAGS[kind]}</span>;
 }
 
 function Audience({ vendors }: { vendors: readonly AgentVendor[] | null }) {
@@ -50,21 +50,24 @@ function Audience({ vendors }: { vendors: readonly AgentVendor[] | null }) {
 
 // Tags wrap under the name on narrow rows so the name itself never truncates early.
 function Labels({ children }: { children: ReactNode }) {
-  return <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">{children}</span>;
+  return <span className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-0.5">{children}</span>;
 }
 
 function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; nested: boolean; disabled: boolean; onApply: ApplyPatches }) {
   const id = useId();
   return (
     <div className={cn(INFO_ROW, "py-1", nested && "pl-6")}>
-      <Labels>
-        <label htmlFor={id} title={row.description ?? row.key} className={cn("type-row max-w-full min-w-0 truncate text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
-          {row.name}
-        </label>
-        <KindTag kind={row.kind} />
-        <Audience vendors={row.audience} />
-        {row.pinned && <CustomBadge />}
-      </Labels>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <Labels>
+          <label htmlFor={id} title={row.description ?? row.key} className={cn("info-label type-row max-w-full min-w-0 truncate text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
+            {row.name}
+          </label>
+          <KindTag kind={row.kind} />
+          <Audience vendors={row.audience} />
+          {row.pinned && <CustomBadge />}
+        </Labels>
+        {row.description && <span className="capability-desc">{row.description}</span>}
+      </span>
       <Switch id={id} checked={row.enabled} disabled={disabled} onCheckedChange={(on) => onApply([{ set: { [row.key]: on } }])} />
     </div>
   );
@@ -79,7 +82,7 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
         <CollapsibleTrigger className={cn("group", INFO_ROW, "w-auto min-w-0 flex-1 self-stretch py-1 mr-0")}>
           <ChevronRight className="info-chevron size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
           <Labels>
-            <span title={unit.label} className="type-row max-w-full min-w-0 truncate text-foreground">
+            <span title={unit.label} className="info-label type-row max-w-full min-w-0 truncate text-foreground">
               {unit.label}
             </span>
             <Audience vendors={unit.audience} />
@@ -103,9 +106,11 @@ function SectionGroup({ section, searching, disabled, onApply }: { section: Capa
   const count = countLabel(section.enabled, section.total);
   if (section.secondary && !searching) {
     return (
-      <CollapsibleGroup title={section.label} summary={count}>
-        {units}
-      </CollapsibleGroup>
+      <div className="info-card info-card-solo">
+        <CollapsibleGroup title={section.label} summary={count}>
+          {units}
+        </CollapsibleGroup>
+      </div>
     );
   }
   // A lone unit row already shows the same count.
@@ -174,9 +179,9 @@ export function CapabilitiesPanel({
           onReset={editor.reset}
         />
       )}
-      <div className="flex items-center gap-3 py-2">
+      <div className="info-toolbar flex items-center gap-3 py-2">
         <SearchField label="Search capabilities" value={query} onChange={setQuery} />
-        <Button type="button" variant="ghost" size="sm" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
+        <Button type="button" variant="ghost" size="sm" className="info-toolbar-action" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
           {editor.refreshing && <Loader2 className="size-4" aria-hidden="true" />}
           Refresh
         </Button>

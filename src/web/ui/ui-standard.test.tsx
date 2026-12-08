@@ -250,11 +250,24 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["hover:border-border-hover", "disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("switch", { name: "Disabled switch off" }))).toEqual(
-      expect.arrayContaining(["switch-track-off", "disabled:bg-disabled"]),
+      expect.arrayContaining(["switch-track-off", "motion-reduce:transition-none"]),
     );
     expect(classOf(screen.getByRole("switch", { name: "Disabled switch on" }))).toEqual(
-      expect.arrayContaining(["switch-track-on", "bg-brand-ink", "disabled:bg-disabled-foreground"]),
+      expect.arrayContaining(["switch-track-on", "motion-reduce:transition-none"]),
     );
+    // Keep Switch background fills in the same cascade layer as :hover/:active so @layer utilities never shadow them.
+    for (const name of ["Disabled switch off", "Disabled switch on"]) {
+      const cls = classOf(screen.getByRole("switch", { name }));
+      expect(cls.filter((c) => /(^|:)bg-/.test(c))).toEqual([]);
+    }
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\.switch-track-off\s*\{[^}]*background-color:\s*var\(--switch-off\);/);
+    expect(css).toMatch(/\.switch-track-off:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--switch-off-hover\);/);
+    expect(css).toMatch(/\.switch-track-off:disabled\s*\{[^}]*background-color:\s*var\(--switch-off-disabled\);/);
+    expect(css).toMatch(/\.switch-track-on\s*\{[^}]*background-color:\s*var\(--control-positive\);/);
+    expect(css).toMatch(/\.switch-track-on:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-hover\);/);
+    expect(css).toMatch(/\.switch-track-on:active:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-press\);/);
+    expect(css).toMatch(/\.switch-track-on:disabled\s*\{[^}]*background-color:\s*var\(--disabled-foreground\);/);
   });
 
   it("头像（第 17 条）：项目经理渲染史莱姆小动物（main），Worker（neutral）渲染同色的便签小灵（piece）", () => {
@@ -280,7 +293,7 @@ describe("界面标准：共用组件", () => {
     expect(css).toMatch(/--border-focus: #4a4038;/);
   });
 
-  it("界面字体（第 13 条）：英文和数字是打包进来、未改动的 Lato 2.015 三个字重，系统英文字体兜底，中文字体在后；构建出的首页预载这三个文件", () => {
+  it("界面字体（第 13 条）：英文和数字是打包进来、未改动的 Lato 2.015 五个字重，系统英文字体兜底，中文字体在后；构建出的首页预载这五个文件", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     const stack = /--font-ui:\s*([^;]+);/.exec(css)![1]!;
     expect(stack).not.toMatch(/Inter|Pixel|Tiny5|Silkscreen|Geist/);
@@ -297,6 +310,8 @@ describe("界面标准：共用组件", () => {
       { family: '"Lato"', weight: "400", display: "swap", src: "lato-font/fonts/lato-normal/lato-normal.woff2" },
       { family: '"Lato"', weight: "500", display: "swap", src: "lato-font/fonts/lato-medium/lato-medium.woff2" },
       { family: '"Lato"', weight: "600", display: "swap", src: "lato-font/fonts/lato-semibold/lato-semibold.woff2" },
+      { family: '"Lato"', weight: "700", display: "swap", src: "lato-font/fonts/lato-bold/lato-bold.woff2" },
+      { family: '"Lato"', weight: "900", display: "swap", src: "lato-font/fonts/lato-black/lato-black.woff2" },
     ]);
     expect(css).not.toMatch(/fontsource/);
     expect(readFileSync("src/web/main.tsx", "utf8")).not.toMatch(/fontsource|lato-font/);

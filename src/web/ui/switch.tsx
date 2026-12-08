@@ -14,10 +14,8 @@ export function Switch({
       aria-checked={checked}
       data-slot="switch"
       className={cn(
-        "switch-track touch-target relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-sm p-1 transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-not-allowed",
-        checked
-          ? "switch-track-on bg-brand-ink disabled:bg-disabled-foreground"
-          : "switch-track-off bg-hover disabled:bg-disabled",
+        "switch-track touch-target relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-sm p-1 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-not-allowed",
+        checked ? "switch-track-on" : "switch-track-off",
         className,
       )}
       onClick={() => onCheckedChange(!checked)}

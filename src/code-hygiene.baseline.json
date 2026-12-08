@@ -8,7 +8,6 @@
     "src/daemon/ledger/handover.ts": 1105,
     "src/daemon/ledger/router.ts": 1374,
     "src/daemon/router/dispatcher.ts": 1374,
-    "src/web/components/ProvidersSettings.tsx": 1176,
     "src/web/components/RouterStream.tsx": 1005,
     "src/web/selectors.ts": 1237,
     "src/web/settings-model.ts": 1126

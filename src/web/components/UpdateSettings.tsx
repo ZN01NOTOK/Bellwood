@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { PRODUCT_NAME, type UpdateAvailable } from "../../shared/index.ts";
+import { cn } from "../lib/utils.ts";
 import { Button } from "../ui/button.tsx";
 import { Download, ExternalLink, Loader2 } from "../ui/icons.ts";
 import {
@@ -11,7 +12,8 @@ import {
   useDismissedUpdate,
   useUpdateStatus,
 } from "../update-model.ts";
-import { InfoAction, ReadonlyValue, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { RouterAvatar } from "./RouterAvatar.tsx";
+import { INFO_ROW, InfoAction, ReadonlyValue, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const INLINE_ACTION = "info-action touch-target";
 
@@ -93,6 +95,46 @@ export function UpdateSettings({ titled = true }: { titled?: boolean }) {
             Check for updates
           </InfoAction>
           {notes !== undefined && <ReleaseNotes href={notes} />}
+        </Details>
+      </div>
+      {offer && <DownloadRow offer={offer} />}
+    </SettingsGroup>
+  );
+}
+
+export function AboutSettings() {
+  const { data: status, isError, isFetching } = useUpdateStatus();
+  const check = useCheckForUpdates();
+  const offer = downloadOfferOf(status);
+  const checking = check.isPending || (status === undefined && isFetching);
+  const failed = check.isError || (status === undefined && isError);
+  const line = failed || offer === null ? updateStatusLine(status, failed) : undefined;
+  const notes = offer === null && status !== undefined ? status.releaseUrl : undefined;
+  return (
+    <SettingsGroup title="About">
+      <div data-slot="settings-row" className={cn(INFO_ROW, "flex-wrap gap-x-4")}>
+        <RouterAvatar size={36} />
+        <div className="flex min-w-28 flex-1 flex-col">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="info-label truncate text-foreground">{PRODUCT_NAME}</span>
+            {status?.installKind === "source" && <span className="tool-badge type-pill shrink-0 px-2 py-0.5">Source</span>}
+          </div>
+          <div className="info-detail flex flex-wrap items-center gap-x-3 text-muted-foreground tabular-nums">
+            {status !== undefined && <span>{`v${status.currentVersion}`}</span>}
+            {line !== undefined && (
+              <span className="inline-flex items-center gap-2">
+                <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", failed ? "bg-caution" : "bg-success")} />
+                {line}
+              </span>
+            )}
+          </div>
+        </div>
+        <Details>
+          {notes !== undefined && <ReleaseNotes href={notes} />}
+          <InfoAction disabled={checking} onClick={() => check.mutate()}>
+            {checking && <Loader2 className="size-4" aria-hidden="true" />}
+            Check for updates
+          </InfoAction>
         </Details>
       </div>
       {offer && <DownloadRow offer={offer} />}

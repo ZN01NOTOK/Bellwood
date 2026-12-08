@@ -211,7 +211,7 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
   }
 
   // 4. Bidirectional type scale in @theme (xs is Tailwind's built-in 0.75rem)
-  const themeTiers: readonly TypeTier[] = ["minor", "body", "title"];
+  const themeTiers: readonly TypeTier[] = (Object.keys(TYPE_SCALE_REM) as TypeTier[]).filter((tier) => tier !== "xs");
   const allowedThemeTextProps = new Set(themeTiers.map((tier) => `--text-${tier}`));
   for (const tier of themeTiers) {
     const prop = `--text-${tier}`;
@@ -441,7 +441,8 @@ function findCssOffScaleRadius(file: string, rawCss: string): ContractHit[] {
   return hits;
 }
 
-const ALLOWED_FONT_VAR_RE = /^var\(--text-(?:xs|minor|body|title)\)$/;
+const TYPE_TIER_PATTERN = Object.keys(TYPE_SCALE_REM).join("|");
+const ALLOWED_FONT_VAR_RE = new RegExp(`^var\\(--text-(?:${TYPE_TIER_PATTERN})\\)$`);
 
 function findCssOffScaleFont(file: string, rawCss: string): ContractHit[] {
   const css = stripCssComments(rawCss);
@@ -463,7 +464,7 @@ function findCssOffScaleFont(file: string, rawCss: string): ContractHit[] {
         file,
         check: "css-off-scale-font",
         line: lineNumberAt(css, decl.offset),
-        detail: `font-size: ${decl.value} (use var(--text-xs|minor|body|title))`,
+        detail: `font-size: ${decl.value} (use var(--text-${TYPE_TIER_PATTERN}))`,
       });
     }
   });
@@ -1058,7 +1059,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
   it("keeps ui-tokens.ts and ui-rules.ts structurally complete, valid, and free of scarlet hexes", () => {
     expect(UI_SCALES).toEqual(["sm", "md", "lg", "xl"]);
     expect(Object.keys(UI_SCALE_LABELS)).toEqual([...UI_SCALES]);
-    expect(FONT_WEIGHTS).toEqual([400, 500, 600]);
+    expect(FONT_WEIGHTS).toEqual([400, 500, 600, 700, 900]);
     expect(STROKE_PX.hairline).toBe(1);
     expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12 });
     expect(CONCENTRIC_RADIUS_TOLERANCE_PX).toBe(2);
@@ -1069,8 +1070,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(spaceKeys.length).toBe(9);
     expect(Object.keys(SEMANTIC_SPACING_REM).length).toBe(12);
     expect(PHYSICAL_PX_ALLOWLIST.length).toBe(6);
-    expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(5);
-    expect(typeRoleKeys.length).toBe(11);
+    expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(8);
+    expect(typeRoleKeys.length).toBe(18);
     expect(CONTROL_HEIGHT_REM.header).toBe(2.75);
     expect(ICON_SIZE_REM).toEqual({ micro: 0.75, standard: 1, rail: 1.25, hero: 2 });
     expect(AVATAR_SIZE_REM).toEqual({ xs: 1, sm: 1.5, md: 2, lg: 2.75 });
@@ -1164,7 +1165,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .replace("--danger: #9c3b2e;", "--danger: #9c3b2f;\n  --undocumented-hex: #112233;")
         .replace("--panel-pad-x: 1.25rem;", "--panel-pad-x: 1rem;")
         .replace("--radius-sm: 8px;", "--radius-sm: 6px;")
-        .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;\n  --text-display: 1.375rem;")
+        .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;\n  --text-unregistered: 2.25rem;")
         .replace("--motion-press: 120ms;", "--motion-press: 140ms;")
         .replace("--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);", "--ease-standard: cubic-bezier(0.5, 0, 0.5, 1);\n  --ease-extra: cubic-bezier(0.1, 0.2, 0.3, 1);")
         .replace("font-size: 128.125%;", "font-size: 130%;");
@@ -1179,7 +1180,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
           expect.stringContaining("--panel-pad-x"),
           expect.stringContaining("--radius-sm"),
           expect.stringContaining("--text-body"),
-          expect.stringContaining("--text-display"),
+          expect.stringContaining("--text-unregistered"),
           expect.stringContaining("--motion-press"),
           expect.stringContaining("--ease-standard"),
           expect.stringContaining("--ease-extra"),

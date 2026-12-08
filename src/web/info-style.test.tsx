@@ -98,26 +98,26 @@ describe("T2 SettingsGroup draws no box anywhere", () => {
     expectNoBoxInside(group);
   });
 
-  it("draws no box on the Settings page", () => {
+  it("uses .info-card containers on the Settings page without nested utility boxes inside cards", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
     const panel = screen.getByRole("tabpanel", { name: "General" });
     const groups = within(panel).getAllByRole("region");
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) {
       expect(group).toHaveClass("info-sec");
-      expectNoBoxInside(group);
+      for (const card of group.querySelectorAll<HTMLElement>(".info-card")) expectNoBoxInside(card);
     }
   });
 });
 
-describe("T3 Settings categories read like PM list rows", () => {
-  it("renders every category trigger at h-6.5 text-minor", () => {
+describe("T3 Settings categories use aligned 32px desktop rows", () => {
+  it("renders every category trigger at h-8 text-body", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
     const tabs = within(screen.getByRole("tablist", { name: "Settings categories" })).getAllByRole("tab");
     expect(tabs.length).toBeGreaterThan(0);
     for (const tab of tabs) {
-      expect(tab).toHaveClass("h-6.5", "text-minor");
-      expect(tab).not.toHaveClass("h-9", "text-body");
+      expect(tab).toHaveClass("h-8", "text-body");
+      expect(tab).not.toHaveClass("h-6.5");
     }
   });
 });
@@ -140,11 +140,9 @@ describe("T4 row actions are text actions", () => {
   });
 
   it("Show QR code and Sign out on Security & Access", async () => {
-    const user = userEvent.setup();
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="security" />);
     const panel = screen.getByRole("tabpanel", { name: "Security & Access" });
     expectTextAction(within(panel).getByRole("button", { name: "Show QR code" }));
-    await user.click(within(panel).getByRole("button", { name: /Signed-in browsers/ }));
     expectTextAction(await within(panel).findByRole("button", { name: "Sign out Android Chrome" }));
   });
 });
@@ -368,5 +366,34 @@ describe("group lines inside portal outlets", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).not.toMatch(/\.info-list \.info-sec:last-child/);
     expect(css).toMatch(/\.info-list > \.info-sec:last-child,\s*\.info-list > :last-child \.info-sec:last-child\s*\{[^}]*border-bottom-color:\s*transparent/);
+  });
+});
+
+describe("Settings CSS scoping and reduced-motion guards", () => {
+  it("keeps .capability-desc hidden outside .settings-ui and avoids duplicate .settings-ui selectors", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).not.toMatch(/(\.[a-z0-9_-]+)\s+\1\b/);
+    const descRules = [...css.matchAll(/(^|\n)([^{}\n]*\.capability-desc[^{}\n]*)\{([^}]*)\}/g)].map((m) => ({
+      selector: m[2]!.trim(),
+      body: m[3]!,
+    }));
+    expect(descRules.length).toBeGreaterThanOrEqual(2);
+    const unscoped = descRules.filter((r) => !r.selector.includes(".settings-ui"));
+    expect(unscoped.length).toBeGreaterThan(0);
+    for (const rule of unscoped) {
+      expect(rule.body).toMatch(/display:\s*none\s*;/);
+      expect(rule.body).not.toMatch(/display:\s*block\s*;/);
+    }
+    const scoped = descRules.filter((r) => r.selector === ".settings-ui .capability-desc");
+    expect(scoped).toHaveLength(1);
+    expect(scoped[0]!.body).toMatch(/display:\s*block\s*;/);
+  });
+
+  it("disables transitions on Settings controls under prefers-reduced-motion", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    const reducedBlocks = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]!).join("\n");
+    for (const selector of [".settings-ui button.info-action", ".settings-ui .info-select", "button.settings-tile"]) {
+      expect(reducedBlocks).toContain(selector);
+    }
   });
 });

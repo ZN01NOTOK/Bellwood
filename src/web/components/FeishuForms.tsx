@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   FEISHU_BRANDS,
   FEISHU_TRIGGER_MODES,
@@ -16,7 +16,8 @@ import { Avatar } from "./Avatar.tsx";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
-import { InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { cn } from "../lib/utils.ts";
+import { INFO_ROW, InfoAction, RowError, SettingsRow } from "./SettingsList.tsx";
 
 function ChoiceRow<T extends string>({
   label,
@@ -118,6 +119,43 @@ export function CredentialsForm({ busy, connect }: { busy: boolean; connect: (in
 
 const TIER_LABELS = { observer: "Observer", chat_only: "Chat only", collaborator: "Collaborator" };
 
+function PolicySelect<T extends string>({
+  label,
+  value,
+  options,
+  labels,
+  disabled,
+  change,
+}: {
+  label: string;
+  value: T;
+  options: readonly T[];
+  labels: Record<T, string>;
+  disabled: boolean;
+  change: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <span className="inline-flex items-center gap-2">
+      <label htmlFor={id} className="settings-meta whitespace-nowrap">
+        {label}
+      </label>
+      <Select value={value} disabled={disabled} onValueChange={(next) => change(next as T)}>
+        <SelectTrigger id={id} variant="plain">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="end">
+          {options.map((option) => (
+            <SelectItem key={option} value={option}>
+              {labels[option]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </span>
+  );
+}
+
 export function ProjectPolicy({
   chat,
   busy,
@@ -132,36 +170,49 @@ export function ProjectPolicy({
   if (chat.target.kind !== "pm" || chat.archived) return null;
   const { pmId } = chat.target;
   return (
-    <SettingsGroup title={chat.name} titleIcon={<Avatar look={lookOf(LOCAL_DEVICE, pmId)} size={22} />}>
-      <ChoiceRow
-        label="Respond to"
-        value={chat.triggerMode}
-        options={FEISHU_TRIGGER_MODES}
-        labels={{ auto: "Automatic", mention_only: "Mentions only" }}
-        disabled={busy}
-        change={(triggerMode) => save({ pmId, triggerMode })}
-      />
-      <ChoiceRow
-        label="Guest access"
-        value={pending ?? chat.guestTier}
-        options={feishuGuestTierOrder()}
-        labels={TIER_LABELS}
-        disabled={busy}
-        change={(guestTier) => {
-          if (guestTier !== chat.guestTier && feishuGuestTierPolicy(guestTier).wakesUnsandboxedPm) setPending(guestTier);
-          else {
-            setPending(null);
-            if (guestTier !== chat.guestTier) save({ pmId, guestTier });
-          }
-        }}
-      />
+    <section aria-label={chat.name}>
+      <div className={cn(INFO_ROW, "flex-wrap justify-between gap-x-6")}>
+        <div className="info-lead flex min-w-40 flex-1 items-center">
+          <Avatar look={lookOf(LOCAL_DEVICE, pmId)} size={32} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span title={chat.name} className="info-label truncate text-foreground">
+              {chat.name}
+            </span>
+            <span className="info-detail text-muted-foreground tabular-nums">{chat.guestCount === 1 ? "1 guest" : `${chat.guestCount} guests`}</span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2">
+          <PolicySelect
+            label="Respond to"
+            value={chat.triggerMode}
+            options={FEISHU_TRIGGER_MODES}
+            labels={{ auto: "Automatic", mention_only: "Mentions only" }}
+            disabled={busy}
+            change={(triggerMode) => save({ pmId, triggerMode })}
+          />
+          <PolicySelect
+            label="Guest access"
+            value={pending ?? chat.guestTier}
+            options={feishuGuestTierOrder()}
+            labels={TIER_LABELS}
+            disabled={busy}
+            change={(guestTier) => {
+              if (guestTier !== chat.guestTier && feishuGuestTierPolicy(guestTier).wakesUnsandboxedPm) setPending(guestTier);
+              else {
+                setPending(null);
+                if (guestTier !== chat.guestTier) save({ pmId, guestTier });
+              }
+            }}
+          />
+        </div>
+      </div>
       {pending && (
-        <div className="grid gap-1 py-2 text-minor">
-          <p>
+        <div className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2 pb-3 text-minor">
+          <p className="min-w-60 flex-1">
             Guests can start project manager sessions with your computer’s permissions.
             {pending === "collaborator" && " They can also send files, answer decisions, and stop sessions."}
           </p>
-          <div className="flex justify-end gap-4">
+          <span className="info-actions shrink-0">
             <InfoAction onClick={() => setPending(null)}>Cancel</InfoAction>
             <InfoAction
               disabled={busy}
@@ -172,9 +223,9 @@ export function ProjectPolicy({
             >
               Allow {TIER_LABELS[pending].toLowerCase()}
             </InfoAction>
-          </div>
+          </span>
         </div>
       )}
-    </SettingsGroup>
+    </section>
   );
 }

@@ -426,34 +426,26 @@ describe("设置 → 设备", () => {
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     await userEvent.click(within(dialog).getByRole("tab", { name: "Computers" }));
     const devices = await within(dialog).findByRole("tabpanel", { name: "Computers" });
-    // Info headings, one line between groups and none between rows, no boxed or shaded groups; this computer and linked computers are separate groups
-    const mine = within(devices).getByRole("region", { name: "This computer" });
-    const others = within(devices).getByRole("region", { name: "Your computers" });
-    for (const group of [mine, others]) {
-      expect(within(group).getByRole("heading").parentElement).toHaveClass("info-heading");
-      expect(group).toHaveClass("info-sec");
-      expect(group.className).not.toMatch(/(^|\s)(divide-y|border|rounded-\S+|bg-\S+)(\s|$)/);
-    }
-    expect(within(mine).getByTestId("device-row")).toHaveTextContent("Mac");
-    expect(within(others).getByTestId("device-row")).toHaveTextContent("东京");
-    expect(within(others).getByTestId("device-row").querySelector("svg[data-icon='line']")).toBeInTheDocument();
-    expect(within(others).getByTestId("device-row").querySelector(".bg-success")).not.toBeNull();
-    const rows = within(devices).getAllByTestId("device-row");
+    const computers = within(devices).getByRole("region", { name: "Your computers" });
+    expect(within(computers).getByRole("heading").parentElement).toHaveClass("info-heading");
+    expect(computers).toHaveClass("info-sec");
+    expect(computers.querySelector(".info-card")).not.toBeNull();
+    const rows = within(computers).getAllByTestId("device-row");
     expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Mac"), expect.stringContaining("东京")]);
-    // 本机那一行不再写 This computer：它所在的组就叫这个
-    expect(rows[0]).not.toHaveTextContent("This computer");
+    expect(within(rows[0]!).getByText("This computer")).toHaveClass("tool-badge");
     expect(rows[0]).toHaveTextContent("macOS");
+    expect(rows[1]!.querySelector("svg[data-icon='line']")).toBeInTheDocument();
+    expect(rows[1]!.querySelector(".bg-success")).not.toBeNull();
     expect(rows[1]).toHaveTextContent("Linux");
     expect(rows[1]).toHaveTextContent("Online");
 
-    const remoteRow = within(others).getByTestId("device-row");
+    const remoteRow = rows[1]!;
     const settingsRow = remoteRow.querySelector("[data-slot='settings-row']") as HTMLElement;
     const leadSlot = settingsRow.children[0] as HTMLElement;
     const actionsSlot = settingsRow.children[1] as HTMLElement;
     expect(leadSlot).toHaveTextContent("Linux");
     expect(leadSlot).toHaveTextContent("Online");
     expect(actionsSlot).not.toHaveTextContent("Linux");
-    expect(remoteRow.parentElement).toHaveClass("divide-y");
 
     await userEvent.click(within(remoteRow).getByRole("button", { name: "Remove 东京" }));
     const confirmRemove = within(remoteRow).getByRole("button", { name: "Remove" });
@@ -541,7 +533,9 @@ describe("设置 → 设备", () => {
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     await userEvent.click(within(dialog).getByRole("tab", { name: "Computers" }));
     const panel = await within(dialog).findByRole("tabpanel", { name: "Computers" });
-    expect(within(within(panel).getByRole("region", { name: "Your computers" })).getByText("No other computers")).toBeInTheDocument();
+    const initialComputers = within(panel).getByRole("region", { name: "Your computers" });
+    expect(within(initialComputers).getAllByTestId("device-row")).toHaveLength(1);
+    expect(within(initialComputers).getByText("This computer")).toBeInTheDocument();
 
     // 1) Start GitHub device code sign-in
     await userEvent.click(within(panel).getByRole("button", { name: "Sign in with GitHub" }));
@@ -588,14 +582,18 @@ describe("设置 → 设备", () => {
     act(() => lastSocket("local").push({ type: "account.updated" }));
 
     const order = await within(panel).findByRole("region", { name: "Hub order" });
-    expect(within(order).getByText("1. Mac")).toBeInTheDocument();
-    expect(within(order).getByText("2. 东京")).toBeInTheDocument();
+    const orderRows = () =>
+      Array.from(order.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [
+        r.querySelector(".settings-rank")?.textContent,
+        r.querySelector("label")?.textContent,
+      ]);
+    expect(orderRows()).toEqual([["1", "Mac"], ["2", "东京"]]);
 
     await waitFor(() => expect(sockets("tokyo")).toHaveLength(1));
     act(() => lastSocket("tokyo").open());
-    const others = within(panel).getByRole("region", { name: "Your computers" });
-    expect(await within(others).findByText("东京")).toBeInTheDocument();
-    expect(await within(others).findByText("Online")).toBeInTheDocument();
+    const computers = within(panel).getByRole("region", { name: "Your computers" });
+    expect(await within(computers).findByText("东京")).toBeInTheDocument();
+    expect(await within(computers).findByText("Online")).toBeInTheDocument();
 
     // 5) Remote rename & priority update pushed via account.updated -> both Your computers and Hub order refresh automatically
     accountState = {
@@ -610,9 +608,9 @@ describe("设置 → 设备", () => {
     fleet.devices = [mac, { ...tokyo, name: "东京新机", link: "lan" }];
     act(() => lastSocket("local").push({ type: "account.updated" }));
 
-    expect(await within(others).findByText("东京新机")).toBeInTheDocument();
-    expect(await within(others).findByText("Same network")).toBeInTheDocument();
-    await waitFor(() => expect(within(order).getByText("1. 东京新机")).toBeInTheDocument());
+    expect(await within(computers).findByText("东京新机")).toBeInTheDocument();
+    expect(await within(computers).findByText("Same network")).toBeInTheDocument();
+    await waitFor(() => expect(orderRows()).toEqual([["1", "东京新机"], ["2", "Mac"]]));
 
     // 6) Remote removal pushed via account.updated -> Your computers drops it automatically
     accountState = {
@@ -624,8 +622,8 @@ describe("设置 → 设备", () => {
     fleet.devices = [mac];
     act(() => lastSocket("local").push({ type: "account.updated" }));
 
-    expect(await within(others).findByText("No other computers")).toBeInTheDocument();
-    await waitFor(() => expect(within(order).getByText("1. Mac")).toBeInTheDocument());
+    await waitFor(() => expect(within(computers).queryByText("东京新机")).toBeNull());
+    await waitFor(() => expect(orderRows()).toEqual([["1", "Mac"]]));
   });
 });
 

@@ -2205,6 +2205,7 @@ describe("桌面端 Settings → Providers", () => {
     expect(header.className.split(/\s+/)).toContain("providers-header");
     const backBtn = within(header).getByRole("button", { name: "Providers" });
     expect(backBtn).toHaveAttribute("aria-label", "Providers");
+    expect(backBtn.closest(".settings-col-bar")).not.toBeNull();
     expect(header.querySelectorAll(".providers-header-crumb")).toHaveLength(2);
 
     const methods = within(panel).getByRole("tablist", { name: "Sign-in method" });

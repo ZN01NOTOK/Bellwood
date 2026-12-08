@@ -22,6 +22,10 @@ export const TYPE_SCALE_REM = {
   minor: 0.84375,
   body: 0.9375,
   title: 1,
+  heading: 1.125,
+  pairing: 1.25,
+  display: 1.375,
+  stat: 1.5,
 } as const;
 export type TypeTier = keyof typeof TYPE_SCALE_REM;
 
@@ -99,12 +103,15 @@ export const PHYSICAL_PX_ALLOWLIST: readonly PhysicalPxAllowlistEntry[] = [
   },
 ];
 
-export const FONT_WEIGHTS = [400, 500, 600] as const;
+export const FONT_WEIGHTS = [400, 500, 600, 700, 900] as const;
 
 export const ALLOWED_LINE_HEIGHTS = {
   tight: "1rem",
   single: "1.25rem",
+  body: "1.375rem",
   pageTitle: "1.5rem",
+  display: "1.75rem",
+  stat: "2rem",
   prose: 1.625,
   code: 1.5,
 } as const;
@@ -190,6 +197,53 @@ export const TYPE_ROLES = {
     tier: "xs",
     weight: 400,
     lineHeight: ALLOWED_LINE_HEIGHTS.code,
+    tabularNums: true,
+    fontFamily: "code",
+  },
+  settingsTitle: {
+    utility: "type-settings-title",
+    tier: "display",
+    weight: 900,
+    lineHeight: ALLOWED_LINE_HEIGHTS.display,
+    letterSpacing: "-0.01em",
+  },
+  settingsDetailTitle: {
+    utility: "type-settings-detail-title",
+    tier: "heading",
+    weight: 900,
+    lineHeight: ALLOWED_LINE_HEIGHTS.display,
+  },
+  settingsSection: {
+    utility: "type-settings-section",
+    tier: "body",
+    weight: 900,
+    lineHeight: ALLOWED_LINE_HEIGHTS.body,
+  },
+  settingsRow: {
+    utility: "type-settings-row",
+    tier: "body",
+    weight: 700,
+    lineHeight: ALLOWED_LINE_HEIGHTS.body,
+  },
+  settingsControl: {
+    utility: "type-settings-control",
+    tier: "minor",
+    weight: 700,
+    lineHeight: ALLOWED_LINE_HEIGHTS.single,
+  },
+  settingsStat: {
+    utility: "type-settings-stat",
+    tier: "stat",
+    weight: 900,
+    lineHeight: ALLOWED_LINE_HEIGHTS.stat,
+    letterSpacing: "-0.01em",
+    tabularNums: true,
+  },
+  pairingCode: {
+    utility: "type-pairing-code",
+    tier: "pairing",
+    weight: 700,
+    lineHeight: ALLOWED_LINE_HEIGHTS.display,
     tabularNums: true,
     fontFamily: "code",
   },
@@ -359,6 +413,28 @@ export const SOLID_COLOR_TOKENS = {
   "--graph-pending-ink": "#5c534b",
   "--graph-cancelled-bg": "#efeae2",
   "--graph-cancelled-ink": "#5c534b",
+  "--settings-sheet": "#f8f8f8",
+  "--settings-border": "#e0e0e0",
+  "--settings-border-hover": "#c4c4c4",
+  "--settings-divider": "#ececec",
+  "--settings-tile-preview": "#f3f3f3",
+  "--settings-tile-divider": "#eaeaea",
+  "--settings-hover": "#f2f2f2",
+  "--settings-hover-strong": "#e8e8e8",
+  "--settings-disabled": "#f0f0f0",
+  "--settings-attention-border": "#d6c59a",
+  "--settings-attention-bar": "#d4a12a",
+  "--control-selected": "#2e629e",
+  "--control-selected-hover": "#255184",
+  "--control-selected-surface": "#eaf4fc",
+  "--control-selected-border": "#cfe3f4",
+  "--control-positive": "#34785c",
+  "--control-positive-hover": "#2a634c",
+  "--control-positive-press": "#22523e",
+  "--switch-off": "#d4d4d4",
+  "--switch-off-hover": "#c4c4c4",
+  "--switch-off-border": "#bdbdbd",
+  "--switch-off-disabled": "#eaeaea",
 } as const;
 export type SolidColorToken = keyof typeof SOLID_COLOR_TOKENS;
 
@@ -420,6 +496,24 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--graph-failed-ink", bg: "--graph-failed-bg", minRatio: 4.5, scope: "status-pill" },
   { fg: "--graph-pending-ink", bg: "--graph-pending-bg", minRatio: 4.5, scope: "status-pill" },
   { fg: "--graph-cancelled-ink", bg: "--graph-cancelled-bg", minRatio: 4.5, scope: "status-pill" },
+  { fg: "--foreground", bg: "--settings-sheet", minRatio: 14, scope: "text" },
+  { fg: "--foreground", bg: "--settings-hover", minRatio: 14, scope: "text" },
+  { fg: "--foreground", bg: "--settings-hover-strong", minRatio: 14, scope: "text" },
+  { fg: "--foreground", bg: "--settings-tile-preview", minRatio: 14, scope: "text" },
+  { fg: "--foreground", bg: "--control-selected-surface", minRatio: 14, scope: "text" },
+  { fg: "--muted-foreground", bg: "--settings-sheet", minRatio: 4.5, scope: "text" },
+  { fg: "--muted-foreground", bg: "--settings-hover", minRatio: 4.5, scope: "text" },
+  { fg: "--muted-foreground", bg: "--settings-tile-preview", minRatio: 4.5, scope: "status-pill" },
+  { fg: "--disabled-foreground", bg: "--settings-sheet", minRatio: 3.0, scope: "non-text" },
+  { fg: "--disabled-foreground", bg: "--settings-disabled", minRatio: 3.0, scope: "non-text" },
+  { fg: "--danger", bg: "--settings-sheet", minRatio: 4.5, scope: "text" },
+  { fg: "--primary-foreground", bg: "--control-selected", minRatio: 4.5, scope: "text" },
+  { fg: "--primary-foreground", bg: "--control-selected-hover", minRatio: 7.0, scope: "text" },
+  { fg: "--primary-foreground", bg: "--control-positive", minRatio: 4.5, scope: "text" },
+  { fg: "--primary-foreground", bg: "--control-positive-hover", minRatio: 7.0, scope: "text" },
+  { fg: "--primary-foreground", bg: "--control-positive-press", minRatio: 7.0, scope: "text" },
+  { fg: "--control-selected", bg: "--background", minRatio: 4.5, scope: "non-text" },
+  { fg: "--control-positive", bg: "--background", minRatio: 4.5, scope: "non-text" },
 ];
 
 export const WORK_STATUS_ICON_COLORS = {

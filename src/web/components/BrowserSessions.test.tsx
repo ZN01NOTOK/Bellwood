@@ -35,62 +35,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** “已登录的浏览器”那一组的标题行（折叠开关）。 */
-const toggle = () => screen.getByRole("button", { name: /^Signed-in browsers/ });
-
-/** 等列表拿到（标题行出现个数），收着就点开。 */
-async function expandSessions() {
-  await waitFor(() => expect(toggle()).toHaveTextContent(/\d+$/));
-  if (toggle().getAttribute("aria-expanded") === "false") fireEvent.click(toggle());
-}
-
 async function show() {
   render(<BrowserSessionsSettings onSignedOut={onSignedOut} />);
-  await expandSessions();
   await screen.findByText("iPhone Safari");
 }
 
 const rowOf = (name: string) => screen.getByText(name).closest("[data-slot='settings-row']") as HTMLElement;
 
 describe("已登录的浏览器列表", () => {
-  it("默认收起：只剩标题行“已登录的浏览器 2 个”，看不到浏览器；点开才列出（左边电脑、手机图标），再点收起", async () => {
-    render(<BrowserSessionsSettings onSignedOut={onSignedOut} />);
-    await waitFor(() => expect(toggle()).toHaveTextContent(/2$/));
-    expect(toggle()).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("iPhone Safari")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sign out all" })).not.toBeInTheDocument();
-    fireEvent.click(toggle());
-    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  it("默认展开列出已登录浏览器（区分电脑、手机图标）并在组头提供全部退出", async () => {
+    await show();
+    const region = screen.getByRole("region", { name: "Signed-in browsers" });
     const iconOf = (name: string) => rowOf(name).querySelector("svg[data-icon='line']")!;
     expect(iconOf("Mac Chrome")).not.toBeNull();
     expect(iconOf("iPhone Safari")).not.toBeNull();
-    // 电脑和手机是两个不同的图标
     expect(iconOf("Mac Chrome").innerHTML).not.toBe(iconOf("iPhone Safari").innerHTML);
-    expect(screen.getByRole("button", { name: "Sign out all" })).toBeInTheDocument();
-    fireEvent.click(toggle());
-    expect(screen.queryByText("iPhone Safari")).not.toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Sign out all" })).toBeEnabled();
   });
 
   it("每个浏览器一行：名字是“设备 浏览器”，下面是最后活动；自己这一行标出来，不用 · 拼接", async () => {
     await show();
     const mine = rowOf("Mac Chrome");
-    expect(within(mine).getByText(/This browser/)).toBeInTheDocument();
-    expect(within(mine).getByText(/just now/)).toBeInTheDocument();
+    expect(within(mine).getByText("This browser")).toHaveClass("tool-badge");
+    expect(within(mine).getByText(/Active/)).toHaveTextContent(/just now/);
     expect(mine.textContent).not.toContain("·");
     const phone = rowOf("iPhone Safari");
-    expect(within(phone).getByText("5m ago")).toBeInTheDocument();
+    expect(within(phone).getByText(/5m ago/)).toBeInTheDocument();
     expect(within(phone).queryByText(/This browser/)).not.toBeInTheDocument();
     const region = screen.getByRole("region", { name: "Signed-in browsers" });
     expect(within(region).getByRole("button", { name: "Sign out all" })).toBeInTheDocument();
-    // 扫码登录不藏：在框外单独一组，收不起来
     expect(within(screen.getByRole("region", { name: "Sign in on another device" })).getByRole("button", { name: "Show QR code" })).toBeInTheDocument();
   });
 
-  it("读不出来（比如没登录）：自己展开，框里一行说原因，不是空白", async () => {
+  it("读不出来（比如没登录）：直接在组内展示原因并禁用全部退出", async () => {
     api.browserSessions = () => ({ status: 401, body: { error: "unauthorized" } });
     render(<BrowserSessionsSettings onSignedOut={onSignedOut} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("登录过期了，重新登录");
-    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    const region = screen.getByRole("region", { name: "Signed-in browsers" });
+    expect(await within(region).findByRole("alert")).toHaveTextContent("登录过期了，重新登录");
+    expect(within(region).getByRole("button", { name: "Sign out all" })).toBeDisabled();
   });
 });
 
@@ -227,8 +209,6 @@ describe("在手机上打开", () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
     expect(screen.queryByRole("img", { name: "Sign-in QR code" })).not.toBeInTheDocument();
-    expect(toggle()).toHaveTextContent(/3$/);
-    fireEvent.click(toggle());
     expect(screen.getAllByText("iPhone Safari").length).toBe(2);
   });
 

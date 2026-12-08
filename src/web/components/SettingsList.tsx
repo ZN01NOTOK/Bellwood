@@ -6,17 +6,36 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/colla
 
 export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
 
+export const SETTINGS_CLOSE = "absolute top-4 right-4 z-10 shrink-0";
+
+export function SettingsPageHeader({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <header data-window-drag className="settings-head">
+      <h2 className="settings-title">{title}</h2>
+      {children}
+    </header>
+  );
+}
+
 export function SettingsGroup({
   title,
   titleIcon,
   label,
   action,
+  bare = false,
+  attention = false,
+  className,
   children,
 }: {
   title?: string;
   titleIcon?: ReactNode;
   label?: string;
   action?: ReactNode;
+  /** Skips the list card so the group can lay out tiles of its own. */
+  bare?: boolean;
+  /** Tints the card for a group that waits on the user. */
+  attention?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   const name = label ?? title;
@@ -33,13 +52,13 @@ export function SettingsGroup({
           {action}
         </div>
       )}
-      {children}
+      {bare ? children : <div className="info-card" data-attention={attention || undefined}>{children}</div>}
     </>
   );
   return name === undefined ? (
-    <div className="info-sec">{body}</div>
+    <div className={cn("info-sec", className)}>{body}</div>
   ) : (
-    <section aria-label={name} className="info-sec">
+    <section aria-label={name} className={cn("info-sec", className)}>
       {body}
     </section>
   );
@@ -67,7 +86,7 @@ export function CollapsibleGroup({
       <Collapsible open={open} onOpenChange={setOpen}>
         <h2>
           <CollapsibleTrigger className={cn("group", INFO_ROW, "h-8")}>
-            <span className="type-row min-w-0 flex-1 truncate text-foreground">{title}</span>
+            <span className="info-label type-row min-w-0 flex-1 truncate text-foreground">{title}</span>
             {summary !== undefined && <span className="info-val type-row shrink-0 tabular-nums">{summary}</span>}
             <ChevronDown
               className="info-chevron size-4 shrink-0 transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
@@ -104,7 +123,7 @@ export function SettingsRow({
 }) {
   const id = useId();
   const labelText = (
-    <label htmlFor={id} title={label} className="type-row truncate text-foreground">
+    <label htmlFor={id} title={label} className="info-label type-row truncate text-foreground">
       {label}
     </label>
   );
@@ -118,11 +137,11 @@ export function SettingsRow({
         stacked ? "flex-col items-stretch gap-y-2 py-2" : detail ? "min-h-10 py-2" : undefined,
       )}
     >
-      <div className={cn("flex items-center gap-2", wide ? "min-w-0 shrink-0" : "min-w-28 flex-1")}>
-        {icon && <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4">{icon}</span>}
+      <div className={cn("info-lead flex items-center gap-2", wide ? "min-w-0 shrink-0" : "min-w-28 flex-1")}>
+        {icon && <span className="info-icon flex shrink-0 text-muted-foreground [&_svg]:size-4">{icon}</span>}
         <div className="flex min-w-0 flex-1 flex-col">
           {badge === undefined ? labelText : <div className="flex min-w-0 items-center gap-2">{labelText}{badge}</div>}
-          {detail && <div className="type-meta mt-0.5 text-muted-foreground">{detail}</div>}
+          {detail && <div className="info-detail type-meta mt-0.5 text-muted-foreground">{detail}</div>}
         </div>
       </div>
       <div className={cn("flex max-w-full items-center gap-2", stacked ? "w-full" : cn("justify-end", wide ? "min-w-0 flex-1" : "ml-auto shrink-0"))}>{children(id)}</div>

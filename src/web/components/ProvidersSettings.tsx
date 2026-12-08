@@ -1,5 +1,5 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, X } from "../ui/icons.ts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ChevronRight, Loader2 } from "../ui/icons.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentVendor, ProviderStatusItem } from "../../shared/index.ts";
 import type { DeviceKey } from "../devices.ts";
 import type { ErrorLike } from "../format.ts";
@@ -11,26 +11,29 @@ import {
   type ProviderSheetTarget,
 } from "../settings-drafts.ts";
 import {
-  extractProviderAuthTargets,
   isProviderAuthFlowActive,
   type ProvidersSettingModel,
   type VendorSyncModel,
 } from "../settings-model.ts";
 import { providersSheetFitsSplit, useRootRemPx } from "../shell-layout.ts";
-import { Button } from "../ui/button.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import {
   AccountSummaryValue,
   DOT_CLASS,
   JobLogDisclosure,
-  ProviderAccountBody,
-  ProviderSignInBody,
   isProviderAuthenticated,
   resolveItemTone,
 } from "./ProviderDetailPanels.tsx";
-import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import {
+  DesktopProvidersHeader,
+  MobileProvidersHeader,
+  ProvidersDetailPane,
+  detailLabelsOf,
+  type ActiveDetail,
+} from "./ProvidersChrome.tsx";
+import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsPageHeader, SettingsRow } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { VendorSyncDetailBody, VendorSyncDetailFooter, VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
+import { VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
 
 function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
   const status = model.status;
@@ -49,20 +52,19 @@ function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
   return (
     <SettingsGroup title="Environment">
       <div data-slot="settings-row">
-        <div className={cn(INFO_ROW, running ? "flex-wrap items-center gap-x-3 gap-y-1 py-1" : "h-7.5")}>
-          <span className={cn("flex min-w-0 items-center gap-2", running ? "grow basis-56" : "flex-1")}>
-            <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", running ? "bg-caution" : "bg-disabled-foreground")} />
-            <span className="shrink-0 text-minor text-foreground">Git</span>
+        <div className={cn(INFO_ROW, "flex-wrap gap-y-1")}>
+          <span className="flex min-w-0 grow basis-56 flex-col">
+            <span className="info-label truncate text-foreground">Git</span>
             {running ? (
-              <span
-                title={gitJob.progressLine ?? "Installing…"}
-                className="ml-auto flex min-w-0 items-center gap-1.5 text-minor text-muted-foreground"
-              >
+              <span title={gitJob.progressLine ?? "Installing…"} className="info-detail flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
                 <StatusShimmer className="min-w-0 truncate" text={gitJob.progressLine ?? "Installing…"} />
               </span>
             ) : (
-              <span className="info-val ml-auto shrink-0 text-minor">Not installed</span>
+              <span className="info-detail flex min-w-0 items-center gap-2 text-muted-foreground">
+                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-disabled-foreground" />
+                Not installed
+              </span>
             )}
           </span>
           <span className="info-actions ml-auto shrink-0">
@@ -121,21 +123,28 @@ function ProviderItemRow({
 
   const opens = item.installed && !jobRunning ? (canOpenAccount ? "account" : "signin") : null;
   const value = jobRunning ? null : !item.installed ? "Not installed" : authenticated ? (item.accountSummary ?? "Signed in") : "Not signed in";
-  const lead = (
-    <span className="provider-item-lead flex min-w-0 items-center gap-2">
-      <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
-      <span title={item.label} className="max-w-40 shrink-0 truncate text-minor text-foreground">
+  const name = (
+    <span className="flex min-w-0 items-baseline gap-2">
+      <span title={item.label} className="info-label min-w-0 truncate text-foreground">
         {item.label}
       </span>
-      {item.version && (
-        <span title={item.version} className="provider-row-version min-w-0 shrink truncate text-xs text-muted-foreground tabular-nums">
+      {item.version && !jobRunning && (
+        <span title={item.version} className="provider-row-version settings-meta shrink-0 tabular-nums">
           {item.version}
         </span>
       )}
     </span>
   );
-  const valueText = value !== null && (
-    <AccountSummaryValue text={value} className="provider-item-val ml-auto max-w-44 shrink tabular-nums" />
+  const lead = (
+    <span className="provider-item-lead flex min-w-0 flex-1 flex-col">
+      {name}
+      {value !== null && (
+        <span className="info-detail flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
+          <AccountSummaryValue text={value} className="provider-item-val tabular-nums" />
+        </span>
+      )}
+    </span>
   );
 
   return (
@@ -147,23 +156,19 @@ function ProviderItemRow({
           aria-label={opens === "account" ? `Account for ${item.label}` : `Sign in to ${item.label}`}
           aria-current={selected ? "true" : undefined}
           data-selected={selected || undefined}
-          className={cn(INFO_ROW, "provider-item-row h-7.5")}
+          className={cn(INFO_ROW, "provider-item-row")}
           onClick={opens === "account" ? onOpenAccount : onOpenSignIn}
         >
           {lead}
-          {valueText}
-          <ChevronRight className="provider-item-end info-chevron size-3.5 shrink-0" aria-hidden="true" />
+          <ChevronRight className="provider-item-end info-chevron size-4 shrink-0" aria-hidden="true" />
         </button>
       ) : jobRunning ? (
-        <div data-selected={selected || undefined} className={cn(INFO_ROW, "flex-wrap items-center gap-x-3 gap-y-1 py-1")}>
-          <span className="flex min-w-0 grow basis-56 items-center gap-2">
-            <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
-            <span title={item.label} className="max-w-40 shrink-0 truncate text-minor text-foreground">
-              {item.label}
-            </span>
+        <div data-selected={selected || undefined} className={cn(INFO_ROW, "flex-wrap gap-y-1")}>
+          <span className="flex min-w-0 grow basis-56 flex-col">
+            {name}
             <span
               title={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")}
-              className="ml-auto flex min-w-0 items-center gap-1.5 text-minor text-muted-foreground"
+              className="info-detail flex min-w-0 items-center gap-1.5 text-muted-foreground"
             >
               <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
               <StatusShimmer className="min-w-0 truncate" text={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")} />
@@ -181,9 +186,8 @@ function ProviderItemRow({
           </span>
         </div>
       ) : (
-        <div data-selected={selected || undefined} className={cn(INFO_ROW, "provider-item-row h-7.5")}>
+        <div data-selected={selected || undefined} className={cn(INFO_ROW, "provider-item-row")}>
           {lead}
-          {valueText}
           <span className="provider-item-end info-actions shrink-0">
             {hasLog && (
               <InfoAction aria-label={`${logOpen ? "Hide log" : "Show log"} for ${item.label}`} aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
@@ -223,9 +227,19 @@ function ProviderItemRow({
   );
 }
 
+function ProvidersRefresh({ model }: { model: ProvidersSettingModel }) {
+  return (
+    <InfoAction disabled={model.loading || model.refreshing} onClick={() => void model.refresh()}>
+      {model.refreshing && <Loader2 className="size-3.5" aria-hidden="true" />}
+      Refresh
+    </InfoAction>
+  );
+}
+
 export function ProvidersListSection({
   model,
   selectedVendor,
+  headed = true,
   registerRowButton,
   onSelectDevice,
   onOpenSignIn,
@@ -233,6 +247,8 @@ export function ProvidersListSection({
 }: {
   model: ProvidersSettingModel;
   selectedVendor: AgentVendor | null;
+  /** False when the page header already names the list and holds its count and Refresh. */
+  headed?: boolean;
   registerRowButton?: (vendor: AgentVendor, el: HTMLButtonElement | null) => void;
   onSelectDevice?: (deviceKey: DeviceKey) => void;
   onOpenSignIn: (vendor: AgentVendor) => void;
@@ -265,16 +281,17 @@ export function ProvidersListSection({
       <GitEnvironmentGroup model={model} />
 
       <SettingsGroup
-        title="Providers"
-        action={
-          <span className="info-actions">
-            {readyCount !== null && <span className="tabular-nums">{`${readyCount} ready`}</span>}
-            <InfoAction disabled={model.loading || model.refreshing} onClick={() => void model.refresh()}>
-              {model.refreshing && <Loader2 className="size-3.5" aria-hidden="true" />}
-              Refresh
-            </InfoAction>
-          </span>
-        }
+        {...(headed
+          ? {
+              title: "Providers",
+              action: (
+                <span className="info-actions">
+                  {readyCount !== null && <span className="tabular-nums">{`${readyCount} ready`}</span>}
+                  <ProvidersRefresh model={model} />
+                </span>
+              ),
+            }
+          : { label: "Providers" })}
       >
         {model.loading && !model.status ? (
           <div className="flex items-center justify-center gap-2 py-6 text-minor text-muted-foreground">
@@ -302,231 +319,6 @@ export function ProvidersListSection({
         )}
       </SettingsGroup>
     </>
-  );
-}
-
-type ActiveDetail =
-  | { kind: "account"; id: number; item: ProviderStatusItem }
-  | { kind: "signin"; id: number; item: ProviderStatusItem; returnToAccount: boolean }
-  | { kind: "vendor-sync" };
-
-function detailLabelsOf(detail: ActiveDetail): {
-  ariaLabel: string;
-  splitTitle: string;
-  splitBackLabel: string | null;
-  drillBackLabel: string;
-  drillTitle: string;
-} {
-  if (detail.kind === "vendor-sync") {
-    return {
-      ariaLabel: "Vendor sync",
-      splitTitle: "Vendor sync",
-      splitBackLabel: null,
-      drillBackLabel: "Providers",
-      drillTitle: "Vendor sync",
-    };
-  }
-  if (detail.kind === "account") {
-    return {
-      ariaLabel: detail.item.label,
-      splitTitle: detail.item.label,
-      splitBackLabel: null,
-      drillBackLabel: "Providers",
-      drillTitle: detail.item.label,
-    };
-  }
-  const isMultiTargetAdd = detail.returnToAccount && extractProviderAuthTargets(detail.item.authMethods) !== null;
-  if (isMultiTargetAdd) {
-    return {
-      ariaLabel: `Add to ${detail.item.label}`,
-      splitTitle: "Add",
-      splitBackLabel: detail.item.label,
-      drillBackLabel: detail.item.label,
-      drillTitle: "Add",
-    };
-  }
-  return {
-    ariaLabel: `Sign in to ${detail.item.label}`,
-    splitTitle: detail.returnToAccount ? "Sign in" : `Sign in to ${detail.item.label}`,
-    splitBackLabel: detail.returnToAccount ? detail.item.label : null,
-    drillBackLabel: detail.returnToAccount ? detail.item.label : "Providers",
-    drillTitle: detail.returnToAccount ? "Sign in" : `Sign in to ${detail.item.label}`,
-  };
-}
-
-function DesktopProvidersHeader({
-  drillBackLabel,
-  drillTitle,
-  action,
-  onDrillBack,
-  onClose,
-}: {
-  drillBackLabel: string | null;
-  drillTitle: string | null;
-  action?: ReactNode;
-  onDrillBack: () => void;
-  onClose?: () => void;
-}) {
-  const drilled = drillBackLabel !== null && drillTitle !== null;
-  return (
-    <header
-      data-window-drag
-      className={cn("providers-header flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3", drilled ? "pl-2" : "pl-5 max-[719px]:pl-4")}
-    >
-      {drilled ? (
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <button
-            type="button"
-            data-no-drag
-            aria-label={drillBackLabel}
-            title={drillBackLabel}
-            className="info-action touch-target inline-flex min-w-0 max-w-44 shrink items-center gap-1.5 px-1.5 py-1"
-            onClick={onDrillBack}
-          >
-            <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="providers-header-crumb truncate">{drillBackLabel}</span>
-          </button>
-          <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-disabled-foreground">
-            /
-          </span>
-          <h2
-            title={drillTitle}
-            className={cn(
-              "text-title font-semibold",
-              drillBackLabel !== "Providers" ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 truncate",
-            )}
-          >
-            {drillTitle}
-          </h2>
-        </div>
-      ) : (
-        <h2 className="min-w-0 flex-1 truncate text-title font-semibold">Providers</h2>
-      )}
-      {action}
-      {onClose !== undefined && (
-        <Button type="button" data-no-drag variant="ghost" size="icon" className="size-7 shrink-0" aria-label="Close" onClick={onClose}>
-          <X aria-hidden="true" />
-        </Button>
-      )}
-    </header>
-  );
-}
-
-function MobileProvidersHeader({
-  backLabel,
-  title,
-  drilled,
-  preserveTitle = false,
-  action,
-  onBack,
-}: {
-  backLabel: string;
-  title: string;
-  drilled: boolean;
-  preserveTitle?: boolean;
-  action?: ReactNode;
-  onBack?: () => void;
-}) {
-  if (!drilled) {
-    return (
-      <header className="grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-1 border-b border-border px-2">
-        <div className="min-w-0 max-w-full justify-self-start">
-          <Button
-            type="button"
-            variant="ghost"
-            title={backLabel}
-            className="min-w-0 max-w-full gap-0.5 px-1.5 text-body font-normal"
-            onClick={onBack ?? (() => {})}
-          >
-            <ChevronLeft className="size-pixel-sm shrink-0" aria-hidden="true" />
-            <span className="truncate">{backLabel}</span>
-          </Button>
-        </div>
-        <h1 title={title} className="min-w-0 truncate text-center text-title font-semibold">
-          {title}
-        </h1>
-        <div aria-hidden="true" />
-      </header>
-    );
-  }
-  return (
-    <header className="flex h-14 min-w-0 shrink-0 items-center gap-1.5 border-b border-border pr-4 pl-2">
-      <Button
-        type="button"
-        variant="ghost"
-        title={backLabel}
-        className={cn(
-          "min-w-0 shrink gap-0.5 px-1.5 text-body font-normal text-muted-foreground hover:text-foreground",
-          !preserveTitle && "max-w-[44%]",
-        )}
-        onClick={onBack ?? (() => {})}
-      >
-        <ChevronLeft className="size-pixel-sm shrink-0" aria-hidden="true" />
-        <span className="truncate">{backLabel}</span>
-      </Button>
-      <h1
-        title={title}
-        className={cn(
-          "min-w-0 truncate text-title font-semibold",
-          preserveTitle ? "shrink-0 whitespace-nowrap" : "flex-1",
-        )}
-      >
-        {title}
-      </h1>
-      {action !== undefined && <span className="ml-auto shrink-0">{action}</span>}
-    </header>
-  );
-}
-
-function SplitDetailHeader({
-  title,
-  backLabel,
-  action,
-  onBack,
-  onDone,
-}: {
-  title: string;
-  backLabel: string | null;
-  action?: ReactNode;
-  onBack: () => void;
-  onDone: () => void;
-}) {
-  return (
-    <header className={cn("flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border pr-4", backLabel ? "pl-3" : "pl-5")}>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {backLabel !== null && (
-          <>
-            <button
-              type="button"
-              title={backLabel}
-              className="info-action touch-target inline-flex min-w-0 max-w-40 shrink items-center gap-1.5 px-2 py-1"
-              onClick={onBack}
-            >
-              <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{backLabel}</span>
-            </button>
-            <span aria-hidden="true" className="shrink-0 text-minor text-disabled-foreground">
-              /
-            </span>
-          </>
-        )}
-        <h3
-          title={title}
-          className={cn(
-            "text-minor font-semibold text-foreground",
-            backLabel !== null ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate",
-          )}
-        >
-          {title}
-        </h3>
-      </div>
-      <div className="flex shrink-0 items-center gap-4">
-        {action}
-        <InfoAction className="shrink-0" onClick={onDone}>
-          Done
-        </InfoAction>
-      </div>
-    </header>
   );
 }
 
@@ -613,98 +405,6 @@ function useProvidersSheetSplit(sheetRef: RefObject<HTMLDivElement | null>, mobi
   }, [mobile, remPx, sheetRef]);
 
   return !mobile && fits;
-}
-
-function ProvidersDetailPane({
-  activeDetail,
-  labels,
-  split,
-  mobile,
-  model,
-  vendor,
-  isSignInActive,
-  onStepBack,
-  onCloseDetail,
-  onCompleteSignIn,
-  onSwitchAccount,
-  onCompleteAccountClose,
-  onRegisterEscape,
-}: {
-  activeDetail: ActiveDetail;
-  labels: ReturnType<typeof detailLabelsOf>;
-  split: boolean;
-  mobile: boolean;
-  model: ProvidersSettingModel;
-  vendor: VendorSyncModel;
-  isSignInActive: (target: ProviderSheetTarget) => boolean;
-  onStepBack: () => void;
-  onCloseDetail: () => void;
-  onCompleteSignIn: (target: ProviderSheetTarget, returnToAccount: boolean) => void;
-  onSwitchAccount: (target: ProviderSheetTarget) => void;
-  onCompleteAccountClose: (target: ProviderSheetTarget) => void;
-  onRegisterEscape: (handler: (() => boolean) | null) => void;
-}) {
-  return (
-    <section
-      aria-label={labels.ariaLabel}
-      data-providers-detail={activeDetail.kind}
-      className={cn(
-        "flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
-        split ? "providers-split-detail shrink-0 border-l border-border" : "flex-1",
-      )}
-    >
-      {split && (
-        <SplitDetailHeader
-          title={labels.splitTitle}
-          backLabel={labels.splitBackLabel}
-          action={activeDetail.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
-          onBack={onStepBack}
-          onDone={onCloseDetail}
-        />
-      )}
-      <div
-        className={cn(
-          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
-          mobile
-            ? cn("px-4 pt-2", activeDetail.kind === "vendor-sync" ? "pb-6" : "pb-[calc(var(--bottom-inset)+2rem)]")
-            : "dialog-body-fade px-5 pt-2 pb-6 max-[719px]:px-4",
-        )}
-      >
-        <div className={cn("info-list grid grid-cols-1 content-start", !split && !mobile && "mx-auto max-w-160")}>
-          {activeDetail.kind === "vendor-sync" ? (
-            <VendorSyncDetailBody vendor={vendor} />
-          ) : activeDetail.kind === "signin" ? (
-            <ProviderSignInBody
-              key={activeDetail.id}
-              item={activeDetail.item}
-              model={model}
-              mobile={mobile}
-              isActive={() =>
-                isSignInActive({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "signin" })
-              }
-              onDone={() =>
-                onCompleteSignIn({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor }, activeDetail.returnToAccount)
-              }
-            />
-          ) : (
-            <ProviderAccountBody
-              key={activeDetail.id}
-              item={activeDetail.item}
-              model={model}
-              onSwitchAccount={() =>
-                onSwitchAccount({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "account" })
-              }
-              onClose={() => onCompleteAccountClose({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor })}
-              onRegisterEscape={onRegisterEscape}
-            />
-          )}
-        </div>
-      </div>
-      {activeDetail.kind === "vendor-sync" && (
-        <VendorSyncDetailFooter vendor={vendor} mobile={mobile} onRegisterEscape={onRegisterEscape} />
-      )}
-    </section>
-  );
 }
 
 function useProvidersKeyboardAndReset({
@@ -938,6 +638,7 @@ export function ProvidersSettings({
   );
 
   const drillActive = !split && activeDetail !== null;
+  const readyCount = model.status ? model.status.providers.filter((p) => p.availability === "available").length : null;
   const labels = activeDetail !== null ? detailLabelsOf(activeDetail) : null;
   const selectedVendor = split && activeDetail !== null && activeDetail.kind !== "vendor-sync" ? activeDetail.item.vendor : null;
   const syncSelected = split && activeDetail?.kind === "vendor-sync";
@@ -976,14 +677,21 @@ export function ProvidersSettings({
         <div
           className={cn(
             "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
-            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "dialog-body-fade px-5 pt-2 pb-6 max-[719px]:px-4",
+            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "settings-scroll dialog-body-fade",
             drillActive && "hidden",
           )}
         >
-          <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "mx-auto max-w-160")}>
+          <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
+            {!mobile && (
+              <SettingsPageHeader title="Providers">
+                {readyCount !== null && <span className="settings-head-meta">{`${readyCount} of ${model.status?.providers.length ?? 0} ready`}</span>}
+                <ProvidersRefresh model={model} />
+              </SettingsPageHeader>
+            )}
             <ProvidersListSection
               model={model}
               selectedVendor={selectedVendor}
+              headed={mobile}
               registerRowButton={registerRowButton}
               onSelectDevice={handleSelectDevice}
               onOpenSignIn={(v) => openProvider(v, "signin")}

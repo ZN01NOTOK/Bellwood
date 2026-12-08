@@ -326,9 +326,24 @@ const SCENARIOS: Record<Scenario | "two-devices-peer", (s: Story) => void> = {
 
 const PR_142 = "https://github.com/example/agent-hub/pull/142";
 
-/** Worker 按九栏格式写的汇报（src/shared/worker.ts 的 WORKER_REPORT_FORMAT）：守护进程认得出状态，汇报气泡的头像上才有状态点。 */
-const workerReport = (status: "做完了" | "有问题" | "放弃了", summary: string): string =>
-  [REPORT_START, `状态: ${status}`, `摘要: ${summary}`, "PR: 无", "提交: 无", "测试: 无", "偏离: 无", "交棒: 无", "文件: 无", "问题: 无", REPORT_END].join("\n");
+/** Worker 按精简格式写的汇报（src/shared/worker.ts 的 WORKER_REPORT_FORMAT）：正文在前，尾块只写状态、摘要和有内容的选填栏。 */
+const workerReport = (status: "做完了" | "有问题" | "放弃了", summary: string, extra: { body?: string; question?: string } = {}): string =>
+  [
+    ...(extra.body === undefined ? [] : [extra.body, ""]),
+    REPORT_START,
+    `状态: ${status}`,
+    `摘要: ${summary}`,
+    ...(extra.question === undefined ? [] : [`问题: ${extra.question}`]),
+    REPORT_END,
+  ].join("\n");
+
+const TIMEOUT_REPORT_BODY = [
+  "复现路径：让 MCP 服务首次握手延迟 35 秒，Worker 启动后第一次调用超时，之后 10 分钟内每次都直接拿到缓存里的失败结果。",
+  "",
+  "- 根因在 `src/daemon/mcp/handshake.ts`：失败结果和成功结果走同一个缓存，过期时间都是 `10 * 60_000`。",
+  "- 已写好先红后绿的回归测试，等缓存时长定下来再改实现。",
+  "- 复现日志在 `/tmp/mcp-timeout/repro.log`。",
+].join("\n");
 
 function standard(s: Story): void {
   const repo = s.repo("agent-hub");
@@ -448,7 +463,7 @@ function standard(s: Story): void {
   s.ids["w.threshold"] = w1.workerConversationId;
   s.ledger.hubCall(lin.sessionId, "worker.end", { workerId: w1.id });
   s.ledger.hubCall(lin.sessionId, "graph.done", { nodeKey: "threshold", summary: "32 条测试通过", prUrl: PR_142 });
-  const w2 = s.worker(lin, "timeout", "排查只读 Worker 超时", "只读排查：为什么只读 Worker 偶发超时。", workerReport("有问题", "MCP 首次握手超过 30 秒时失败结果被缓存了 10 分钟。要定缓存多久。"));
+  const w2 = s.worker(lin, "timeout", "排查只读 Worker 超时", "只读排查：为什么只读 Worker 偶发超时。", workerReport("有问题", "MCP 首次握手超过 30 秒时失败结果被缓存了 10 分钟。要定缓存多久。", { body: TIMEOUT_REPORT_BODY, question: "失败结果缓存 60 秒还是 5 分钟？推荐 60 秒。" }));
   s.ids["w.timeout"] = w2.workerConversationId;
   s.ledger.hubCall(lin.sessionId, "ask", {
     node: "timeout",

@@ -1810,6 +1810,52 @@ describe("WorkerReportText", () => {
     expect(question).toHaveClass("font-semibold");
     expect(screen.getByRole("button", { name: "repro.log" })).toHaveAttribute("data-file-chip");
     expect(container.textContent).not.toMatch(/摘要|问题|测试|Needs your call|Question|Files/);
+    expect(container.querySelector("[data-worker-report-body]")).toBeNull();
+  });
+
+  const bodyReport = (summary: string, body: string): string =>
+    [body, "", "=== 汇报 ===", "状态: 做完了", `摘要: ${summary}`, "=== 汇报结束 ==="].join("\n");
+
+  function renderReport(message: ReturnType<typeof makeMessage>) {
+    const tree = (m: typeof message) => (
+      <DeviceScope client={createClient(null)} server={serverInfoFor("darwin")}>
+        <WorkerReportText report={leanReportOf(m.text)!} message={m} />
+      </DeviceScope>
+    );
+    const view = render(tree(message));
+    return { ...view, rerenderWith: (next: typeof message) => view.rerender(tree(next)) };
+  }
+
+  it("keeps the body behind a collapsed Details toggle that expands into Markdown", async () => {
+    const raw = bodyReport("Moved thresholds into vendor specs.", "Changed **three files**:\n\n- src/a.ts\n- src/b.ts");
+    const { container } = renderReport(makeMessage({ id: 51, conversationId: 31, text: raw }));
+    const toggle = screen.getByRole("button", { name: "Details" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.textContent).not.toContain("three files");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(container.querySelector("[data-worker-report-body]")!).getByText("three files").tagName).toBe("STRONG");
+    expect(screen.getByText("src/b.ts")).toBeInTheDocument();
+  });
+
+  it("hides Details when the body only repeats the summary", () => {
+    const raw = bodyReport("Moved thresholds into vendor specs.", "Moved  thresholds into\nvendor specs.");
+    const { container } = renderReport(makeMessage({ id: 52, conversationId: 31, text: raw }));
+    expect(container.querySelector("[data-worker-report-body]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+  });
+
+  it("collapses Details again when the same instance shows another conversation's report", async () => {
+    const first = makeMessage({ id: 61, conversationId: 41, text: bodyReport("First summary.", "First body prose.") });
+    const second = makeMessage({ id: 62, conversationId: 42, text: bodyReport("Second summary.", "Second body prose.") });
+    const view = renderReport(first);
+    await userEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText("First body prose.")).toBeInTheDocument();
+    view.rerenderWith(second);
+    expect(screen.getByRole("button", { name: "Details" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Second body prose.")).toBeNull();
+    view.rerenderWith(first);
+    expect(screen.getByRole("button", { name: "Details" })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("strips category prefixes via cleanWorkerTitle", () => {

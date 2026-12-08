@@ -1,9 +1,10 @@
 import { useConversationFilePreview } from "../file-preview-host.tsx";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type * as React from "react";
 import { deliverableOriginOfFile, sentFilesOf, sentFileUrl, type Message, type SentFile } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
-import { FileText } from "../ui/icons.ts";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
+import { ChevronRight, FileText } from "../ui/icons.ts";
 import type { LeanReport } from "../worker-report-view.ts";
 import type { PreviewFile } from "./FilePreview.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -48,9 +49,31 @@ function ReportFileChip({ file, index, messageId }: { file: SentFile; index: num
   );
 }
 
+function ReportBody({ body, files, messageId }: { body: string; files: SentFile[]; messageId: number }) {
+  const [open, setOpen] = useState(false);
+  const [shownFor, setShownFor] = useState(messageId);
+  // A reused instance collapses again whenever it starts showing another message or conversation.
+  if (shownFor !== messageId) {
+    setShownFor(messageId);
+    setOpen(false);
+  }
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} data-worker-report-body className="mt-2">
+      <CollapsibleTrigger className="info-action info-action-meta group">
+        <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+        Details
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-1 min-w-0">
+        <Markdown text={body} files={files} messageId={messageId} />
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 /**
- * Postcondition: renders the summary as one paragraph, the question as one bold line when present, and the message's
- * sent files as small file chips; no field labels and no headings. Used for Worker reports inside Worker detail only.
+ * Postcondition: renders the summary as one paragraph, the question as one bold line when present, the message's
+ * sent files as small file chips, and the distinct body prose behind a collapsed Details toggle; no field labels and
+ * no headings. Used for Worker reports inside Worker detail only.
  */
 export function WorkerReportText({ report, message }: { report: LeanReport; message: Message }): React.ReactElement {
   const files = useMemo(() => sentFilesOf(message), [message]);
@@ -69,6 +92,7 @@ export function WorkerReportText({ report, message }: { report: LeanReport; mess
           ))}
         </div>
       )}
+      {report.body !== null && <ReportBody body={report.body} files={files} messageId={message.id} />}
     </div>
   );
 }

@@ -173,6 +173,7 @@ describe("HUB_MANUAL completeness", () => {
     expect(pmManual).toContain("`- [until YYYY-MM-DD]`");
     expect(pmManual).toContain("1 文件 1 条目");
     expect(pmManual).toContain("仅在<具体场景>时读 <文件>（<日常场景>不读）");
+    expect(pmManual).toContain("与角色共用的参考文件放 `shared/`，角色里用 `shared:<文件>` 引用");
     expect(pmManual).toContain("有匹配角色时派活传 `--role <名>` 或步骤写 `role`");
     expect(pmManual).not.toContain("上限：");
     expect(pmManual).not.toContain("\u00b7");

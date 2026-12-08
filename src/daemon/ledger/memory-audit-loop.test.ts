@@ -219,4 +219,123 @@ describe("memory audit loop and delivery suffix reminders", () => {
     vi.advanceTimersByTime(5_000);
     expect(ticks).toBe(4);
   });
+
+  it("exempts PM shared/ files referenced by active roles, restores file_not_indexed on archive, and flags broken role shared: links on PM delete", () => {
+    const repo = join(root, "repo-shared");
+    mkdirSync(repo, { recursive: true });
+    const { pm, project } = ledger.createPm({ name: "阿青", persona: "- [rule] 保持简短。", folder: repo });
+    ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "shared/ui-guide.md", "# UI Guide");
+
+    // Unreferenced shared/ui-guide.md is flagged as file_not_indexed on PM.
+    expect(ledger.getPersona(pm.id).findings).toEqual([{ kind: "file_not_indexed", path: "shared/ui-guide.md" }]);
+    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)?.finding_count).toBe(1);
+
+    // An active role citing shared:ui-guide.md immediately clears PM's file_not_indexed.
+    const role = ledger.setWorkerRole({ kind: "user" }, project!.id, "frontend", {
+      summary: "处理前端改动",
+      text: "- [index] 仅在改前端样式时读 shared:ui-guide.md（后端不读）",
+    }).role;
+    expect(role.findings).toEqual([]);
+    expect(ledger.getPersona(pm.id).findings).toEqual([]);
+    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)).toBeUndefined();
+
+    // Archiving the role immediately restores PM's file_not_indexed.
+    ledger.archiveWorkerRoleById({ kind: "user" }, project!.id, role.id, "暂不使用");
+    expect(ledger.getPersona(pm.id).findings).toEqual([{ kind: "file_not_indexed", path: "shared/ui-guide.md" }]);
+    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)?.finding_count).toBe(1);
+
+    // Restoring the role clears PM's file_not_indexed again.
+    ledger.restoreWorkerRole({ kind: "user" }, project!.id, role.id, "继续使用");
+    expect(ledger.getPersona(pm.id).findings).toEqual([]);
+    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)).toBeUndefined();
+
+    // Deleting PM shared/ui-guide.md immediately flags index_missing_file on the role.
+    ledger.deleteMemoryFile({ kind: "pm", pmId: pm.id }, "shared/ui-guide.md");
+    const roleDetail = ledger.getWorkerRoleById(project!.id, role.id);
+    expect(roleDetail.findings).toEqual([{ kind: "index_missing_file", line: 1, path: "shared:ui-guide.md" }]);
+    expect(roleDetail.findingCount).toBe(1);
+    expect(ledger.listWorkerRoles(project!.id)[0]?.findingCount).toBe(1);
+    expect(rows().find((r) => r.owner_key === `role:${role.id}`)?.finding_count).toBe(1);
+  });
+
+  it("detects cross-owner shared_file_drift (diverged and >= 4 KB duplicates), ignores < 4 KB or single-owner duplicates, and reuses PM 7-day reminder throttling", () => {
+    const repo = join(root, "repo-drift");
+    mkdirSync(repo, { recursive: true });
+    const { pm, project, conversation, sessionId } = ledger.createPm({
+      name: "阿青",
+      folder: repo,
+      persona: [
+        "- [index] 仅在改样式时读 shared/style.md（日常不读）",
+        "- [index] 仅在发版时读 notes.md（日常不读）",
+        "- [index] 仅在排查时读 tiny.md（日常不读）",
+      ].join("\n"),
+    });
+    const roleA = ledger.setWorkerRole({ kind: "user" }, project!.id, "builder", {
+      summary: "实现功能",
+      text: [
+        "- [index] 仅在改样式时读 style.md（日常不读）",
+        "- [index] 仅在发版时读 notes.md（日常不读）",
+        "- [index] 仅在排查时读 tiny.md（日常不读）",
+        "- [index] 仅在核对清单时读 big-a.md（日常不读）",
+        "- [index] 仅在备份核对时读 big-a-copy.md（日常不读）",
+      ].join("\n"),
+    }).role;
+    const roleB = ledger.setWorkerRole({ kind: "user" }, project!.id, "reviewer", {
+      summary: "独立审查",
+      text: "- [index] 仅在核对清单时读 big-b.md（日常不读）",
+    }).role;
+
+    const largeBody = "D".repeat(5 * 1024);
+    // 1. Diverged: PM shared/style.md vs roleA style.md; PM notes.md vs roleA notes.md.
+    ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "shared/style.md", "STYLE_PM");
+    ledger.putMemoryFile({ kind: "role", roleId: roleA.id }, "style.md", "STYLE_ROLE_A");
+    ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "notes.md", "NOTES_PM");
+    ledger.putMemoryFile({ kind: "role", roleId: roleA.id }, "notes.md", "NOTES_ROLE_A");
+
+    // 2. Same content < 4 KB across owners does NOT trigger duplicate drift.
+    ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "tiny.md", "TINY_SAME");
+    ledger.putMemoryFile({ kind: "role", roleId: roleA.id }, "tiny.md", "TINY_SAME");
+
+    // 3. Single-owner duplicate >= 4 KB does NOT trigger cross-owner drift.
+    ledger.putMemoryFile({ kind: "role", roleId: roleA.id }, "big-a.md", largeBody);
+    ledger.putMemoryFile({ kind: "role", roleId: roleA.id }, "big-a-copy.md", largeBody);
+    expect((ledger.getPersona(pm.id).findings ?? []).filter((f) => f.kind === "shared_file_drift")).toEqual([
+      { kind: "shared_file_drift", path: "notes.md", reason: "diverged", owners: ["PM", "builder"], bytes: 12 },
+      { kind: "shared_file_drift", path: "style.md", reason: "diverged", owners: ["PM", "builder"], bytes: 12 },
+    ]);
+
+    // 4. Adding same >= 4 KB content to roleB triggers cross-owner duplicate drift.
+    ledger.putMemoryFile({ kind: "role", roleId: roleB.id }, "big-b.md", largeBody);
+    const pmFindings = ledger.getPersona(pm.id).findings;
+    expect(pmFindings).toEqual([
+      { kind: "shared_file_drift", path: "big-a.md", reason: "duplicate", owners: ["builder", "reviewer"], bytes: 5 * 1024 },
+      { kind: "shared_file_drift", path: "notes.md", reason: "diverged", owners: ["PM", "builder"], bytes: 12 },
+      { kind: "shared_file_drift", path: "style.md", reason: "diverged", owners: ["PM", "builder"], bytes: 12 },
+    ]);
+    // hub memory show matches getPersona findings.
+    const shown = ledger.hubCall(sessionId, "memory.show", {});
+    expect(shown.data.findings).toEqual(pmFindings);
+
+    // Written under pm:<pmId> in memory_audit_state and reuses 7-day reminder throttling.
+    expect(ledger.runMemoryAudit(now)).toBe(1);
+    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)?.finding_count).toBe(3);
+    const msg1 = ledger.postUserMessage({ conversationId: conversation.id, clientId: "d1", text: "hi" }).messageId;
+    const suffix1 = deliver(sessionId, msg1);
+    expect(suffix1.text).toContain("【系统】记忆体检有 3 项待整理");
+
+    now += 60 * 60 * 1000;
+    const msg2 = ledger.postUserMessage({ conversationId: conversation.id, clientId: "d2", text: "next" }).messageId;
+    expect(deliver(sessionId, msg2).text).not.toContain("【系统】记忆体检");
+
+    now += MEMORY_REMINDER_REPEAT_MS;
+    const msg3 = ledger.postUserMessage({ conversationId: conversation.id, clientId: "d3", text: "week later" }).messageId;
+    expect(deliver(sessionId, msg3).text).toContain("【系统】记忆体检有 3 项待整理");
+
+    // Archiving roleB excludes it from drift immediately.
+    ledger.archiveWorkerRoleById({ kind: "user" }, project!.id, roleB.id, "归档审查角色");
+    expect(ledger.getPersona(pm.id).findings).toEqual([
+      { kind: "shared_file_drift", path: "notes.md", reason: "diverged", owners: ["PM", "builder"], bytes: 12 },
+      { kind: "shared_file_drift", path: "style.md", reason: "diverged", owners: ["PM", "builder"], bytes: 12 },
+    ]);
+  });
 });

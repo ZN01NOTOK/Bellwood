@@ -374,7 +374,7 @@ describe("auditMemory finding coverage", () => {
       "- [index] Read repo:docs/does-not-exist.md only when checking repo docs.",
       "- [index] Read https://example.com/docs/missing.md only when checking external specs.",
       "- [index] Read ../outside.md or /tmp/local.md or ~/home.md or C:\\win\\a.md only when debugging.",
-      "- [index] Read shared:ui-taste.md or skill:frontend-rules or MEMORY.md only when styling.",
+      "- [index] Read mcp:docs or skill:frontend-rules or MEMORY.md only when styling.",
       "- [index] Read notes/missing.md only when preparing releases (skip for routine edits).",
       "- [index] Read `notes/gone note.md` and `notes/gone note.md` only when updating notes.",
       "- [index] 仅在发版时读 ./notes/old-guide（日常不读）",
@@ -540,12 +540,12 @@ describe("auditMemory finding coverage", () => {
       "- [index] Read `../my dir/a.md` only when comparing parent repo.",
       "- [index] Read `C:\\My Docs\\a.md` only when testing Windows paths.",
       "- [index] Read `C:/My Docs/a.md` only when testing Windows slash paths.",
-      "- [index] Read `shared:my guide.md` only when styling UI.",
+      "- [index] Read `skill:my guide.md` only when styling UI.",
       '- [index] Read "/tmp/my folder/a.md" only when debugging quoted paths.',
       "- [index] Read <~/my notes/a.md> only when debugging angle paths.",
       "- [index] Read [parent](../my dir/a.md) only when debugging markdown links.",
       "- [index] Read [win](C:\\My Docs\\a.md) only when debugging Windows links.",
-      "- [index] Read [shared](shared:my guide.md) only when checking shared docs.",
+      "- [index] Read [skill](skill:my guide.md) only when checking skill docs.",
       "- [index] Read `notes/my dir/*.md` only when scanning globs.",
       "- [index] Read `https://example.com/my path/a.md` only when reading specs.",
       "- [index] Read `notes/space name.md` only when editing spaces.",
@@ -695,6 +695,7 @@ describe("formatMemoryFindings", () => {
     { kind: "file_too_large", path: "notes/big.md", bytes: 92_160, limit: MEMORY_FILE_MAX_BYTES },
     { kind: "tree_over_budget", bytes: 1_200_000, limit: MEMORY_PM_TREE_MAX_BYTES },
     { kind: "tree_over_count", count: 55, limit: MEMORY_MAX_FILES },
+    { kind: "shared_file_drift", path: "ui-style.md", reason: "diverged", owners: ["PM", "frontend"], bytes: 4_096 },
   ];
 
   it("formats every finding kind in Chinese and English with loose_text advice and legacy tag mapping", () => {

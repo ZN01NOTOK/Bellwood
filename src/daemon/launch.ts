@@ -276,6 +276,7 @@ function prepareRoleMemorySnapshot(input: {
     resident = ctx.workerRole?.resident ?? "";
     materializeMemorySnapshot({ pmMemoryDir, roleMemoryDir }, { kind: "role", roleId }, alloc.path, {
       pinnedIndex: { text: resident, revision },
+      sharedFromPmId: ctx.pm.id,
     });
   }
   return {

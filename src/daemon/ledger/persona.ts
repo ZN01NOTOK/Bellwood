@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
+import type { MemoryTreeResponse } from "../../shared/api.ts";
 import { normalizeName, utf8Bytes } from "../../shared/domain.ts";
 import type {
   AgentSessionRow,
@@ -37,7 +38,6 @@ import {
 } from "../../shared/memory.ts";
 import {
   agentMemoryWriteVerdict,
-  auditMemory,
   formatMemoryWriteRejection,
 } from "../../shared/memory-audit.ts";
 import {
@@ -57,9 +57,10 @@ import type { AgentSetting, AgentVendor } from "../../shared/vendors.ts";
 import { personaFilePath, removeSessionLaunchDir } from "../../shared/paths.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import { isJellyColorId, isPmFruit, pickNewPmLook, resolvePmLook, type PmLookSetting, type SlimeLook } from "../../shared/slimes.ts";
+import { auditPmMemoryWithRoles, buildMemoryTreeResponse } from "../memory/shared-audit.ts";
 import { createMemoryStore, type MemoryStore, type ReconcileMemoryIndexResult } from "../memory/store.ts";
 import type { MemoryEnvStore } from "../memory/env-store.ts";
-import { getAgentSession } from "../store/index.ts";
+import { getAgentSession, type Db } from "../store/index.ts";
 import { assertHubLimit, fail } from "./context.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
 import { contentHash } from "./files.ts";
@@ -156,6 +157,7 @@ export interface PersonaHandoverHooks {
 const pmOwner = (pmId: PmId): MemoryOwner => ({ kind: "pm", pmId });
 
 function createPersonaMemoryFileAccessors(deps: {
+  db: Db;
   memoryStore: MemoryStore;
   memoryEnv?: MemoryEnvStore;
   requirePm: (pmId: PmId) => unknown;
@@ -163,7 +165,7 @@ function createPersonaMemoryFileAccessors(deps: {
   assertRoleMemoryAccess?: (roleId: WorkerRoleId, mode: "read" | "write") => void;
   onMemoryChanged?: (owner: MemoryOwner) => void;
 }) {
-  const { memoryStore, memoryEnv, requirePm, assertPmNotArchived, assertRoleMemoryAccess, onMemoryChanged } = deps;
+  const { db, memoryStore, memoryEnv, requirePm, assertPmNotArchived, assertRoleMemoryAccess, onMemoryChanged } = deps;
 
   const assertMemoryOwner = (owner: MemoryOwner, mode: "read" | "write"): void => {
     if (owner.kind === "role") {
@@ -181,6 +183,10 @@ function createPersonaMemoryFileAccessors(deps: {
     listMemoryTree(owner: MemoryOwner): MemoryTreeItem[] {
       assertMemoryOwner(owner, "read");
       return memoryStore.tree(owner);
+    },
+    getMemoryTree(owner: MemoryOwner): MemoryTreeResponse {
+      assertMemoryOwner(owner, "read");
+      return buildMemoryTreeResponse(db, memoryStore, owner);
     },
     getMemoryFile(owner: MemoryOwner, path: string): MemoryFileDetail {
       assertMemoryOwner(owner, "read");
@@ -301,14 +307,9 @@ export function createLedgerPersona(
       .all<PersonaChangeDbRow>("SELECT * FROM persona_changes WHERE pm_id = ? ORDER BY id DESC LIMIT ?", pmId, PERSONA_CHANGES_LIMIT)
       .map(toPersonaChange);
     const owner = pmOwner(pmId);
-    let tree: MemoryTreeItem[] | null = null;
-    try {
-      tree = memoryStore.tree(owner);
-    } catch {
-      tree = null;
-    }
     const resident = pm.persona ?? "";
-    const { findings } = auditMemory({ owner: "pm", resident, tree, today: localDayFromMs(now()) });
+    const { tree, audit } = auditPmMemoryWithRoles(db, memoryStore, pmId, resident, localDayFromMs(now()));
+    const { findings } = audit;
     const envKeyCount = sharedMemoryEnv?.listKeys(owner).length ?? 0;
     const workerRoleCount =
       db.get<{ count: number }>(
@@ -917,6 +918,7 @@ export function createLedgerPersona(
   };
 
   const memoryFiles = createPersonaMemoryFileAccessors({
+    db,
     memoryStore,
     ...(sharedMemoryEnv !== undefined ? { memoryEnv: sharedMemoryEnv } : {}),
     requirePm,

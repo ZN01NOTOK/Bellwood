@@ -8,6 +8,7 @@ import {
   MEMORY_PM_TREE_MAX_BYTES,
   MEMORY_RESIDENT_MAX_BYTES,
   MEMORY_ROLE_TREE_MAX_BYTES,
+  MEMORY_SHARED_REF_PREFIX,
   MEMORY_UNTIL_MAX_DAYS,
   PM_MEMORY_INDEX_FILE,
 } from "./limits.ts";
@@ -15,6 +16,7 @@ import {
   diffLocalDays,
   parseLocalDay,
   parseMemory,
+  sharedRelPathFromTreePath,
   type LocalDay,
   type MemoryOwner,
   type MemoryTreeItem,
@@ -22,6 +24,7 @@ import {
 import {
   analyzeIndexEntry,
   decodeNonSlashPercent,
+  extractSharedMemoryRefs,
   isVagueIndexDescription,
   matchesMemoryPathInText,
   toNfc,
@@ -41,7 +44,14 @@ export type MemoryFinding =
   | { readonly kind: "file_not_indexed"; readonly path: string }
   | { readonly kind: "file_too_large"; readonly path: string; readonly bytes: number; readonly limit: number }
   | { readonly kind: "tree_over_budget"; readonly bytes: number; readonly limit: number }
-  | { readonly kind: "tree_over_count"; readonly count: number; readonly limit: number };
+  | { readonly kind: "tree_over_count"; readonly count: number; readonly limit: number }
+  | {
+      readonly kind: "shared_file_drift";
+      readonly path: string;
+      readonly reason: "diverged" | "duplicate";
+      readonly owners: readonly string[];
+      readonly bytes: number;
+    };
 
 export type MemoryFindingKind = MemoryFinding["kind"];
 
@@ -75,6 +85,7 @@ export const MEMORY_RULES = {
   file_too_large: { scope: "tree", blocksAgentWrite: false },
   tree_over_budget: { scope: "tree", blocksAgentWrite: false },
   tree_over_count: { scope: "tree", blocksAgentWrite: false },
+  shared_file_drift: { scope: "tree", blocksAgentWrite: false },
 } as const satisfies Record<MemoryFinding["kind"], MemoryRulePolicy>;
 
 export interface MemoryAudit {
@@ -88,6 +99,10 @@ export interface AuditMemoryInput {
   readonly resident: string;
   readonly tree: readonly MemoryTreeItem[] | null;
   readonly today: LocalDay;
+  /** Role owner: available PM shared relative paths (without leading shared/). */
+  readonly sharedFiles?: readonly string[] | null;
+  /** PM owner: PM tree paths (e.g. shared/ui.md) indexed by active roles. */
+  readonly externallyIndexedPaths?: ReadonlySet<string> | readonly string[] | null;
 }
 
 export type MemoryWriteVerdict =
@@ -216,6 +231,21 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
       : treeFiles.map((file) => toNfc(file.path)).sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
   const treeFileSet = treePathsDesc === null ? null : new Set(treePathsDesc);
 
+  let sharedPathsDesc: string[] | null = null;
+  if (owner === "pm" && treeFiles !== null) {
+    const derived: string[] = [];
+    for (const file of treeFiles) {
+      const rel = sharedRelPathFromTreePath(toNfc(file.path));
+      if (rel !== null) derived.push(rel);
+    }
+    sharedPathsDesc = derived.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  } else if (input.sharedFiles !== undefined && input.sharedFiles !== null) {
+    sharedPathsDesc = input.sharedFiles
+      .map((path) => toNfc(path))
+      .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  }
+  const sharedFileSet = sharedPathsDesc === null ? null : new Set(sharedPathsDesc);
+
   const parsed = parseMemory(resident);
   const lineFindings: Array<Extract<MemoryFinding, { readonly line: number }>> = [];
   for (const loose of parsed.looseLines) {
@@ -236,12 +266,16 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
         lineFindings.push({ kind: "until_too_far", line: entry.line, day: entry.tag.day, limit: MEMORY_UNTIL_MAX_DAYS });
       }
     } else if (entry.tag.kind === "index") {
-      const analysis = analyzeIndexEntry(entry.text, treePathsDesc, treeFileSet);
-      if (treeFileSet !== null) {
-        for (const ref of analysis.refs) {
-          if (ref.kind === "local" && ref.existsInTree === false) {
-            lineFindings.push({ kind: "index_missing_file", line: entry.line, path: ref.path });
-          }
+      const analysis = analyzeIndexEntry(entry.text, treePathsDesc, treeFileSet, sharedPathsDesc, sharedFileSet);
+      for (const ref of analysis.refs) {
+        if (ref.kind === "local" && treeFileSet !== null && ref.existsInTree === false) {
+          lineFindings.push({ kind: "index_missing_file", line: entry.line, path: ref.path });
+        } else if (ref.kind === "shared" && sharedFileSet !== null && ref.existsInTree === false) {
+          lineFindings.push({
+            kind: "index_missing_file",
+            line: entry.line,
+            path: `${MEMORY_SHARED_REF_PREFIX}${ref.path}`,
+          });
         }
       }
       if (analysis.refs.length >= 2) {
@@ -256,10 +290,22 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
   findings.push(...lineFindings);
   if (treeFiles !== null) {
     const isIndexed = treeFiles.length > 0 ? createMemoryIndexMatcher(resident) : null;
+    const externalSet =
+      input.externallyIndexedPaths == null
+        ? null
+        : new Set(Array.from(input.externallyIndexedPaths, (path) => toNfc(path)));
+    const pmSharedRefs =
+      owner === "pm" && treeFiles.length > 0 ? new Set(extractSharedMemoryRefs(resident, sharedPathsDesc)) : null;
     let totalBytes = 0;
     for (const file of treeFiles) {
       totalBytes += file.bytes;
-      if (!isIndexed!(file.path)) findings.push({ kind: "file_not_indexed", path: file.path });
+      const nfcPath = toNfc(file.path);
+      const sharedRel = owner === "pm" ? sharedRelPathFromTreePath(nfcPath) : null;
+      const indexed =
+        isIndexed!(file.path) ||
+        (externalSet !== null && externalSet.has(nfcPath)) ||
+        (sharedRel !== null && pmSharedRefs !== null && pmSharedRefs.has(sharedRel));
+      if (!indexed) findings.push({ kind: "file_not_indexed", path: file.path });
       if (file.bytes > MEMORY_FILE_MAX_BYTES) {
         findings.push({ kind: "file_too_large", path: file.path, bytes: file.bytes, limit: MEMORY_FILE_MAX_BYTES });
       }
@@ -272,6 +318,19 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
   }
   const digest = findings.length === 0 ? "" : sha256Hex(JSON.stringify(findings));
   return { residentBytes, findings, digest };
+}
+
+export function appendMemoryAuditFindings(
+  base: MemoryAudit,
+  extra: readonly MemoryFinding[],
+): MemoryAudit {
+  if (extra.length === 0) return base;
+  const findings = [...base.findings, ...extra];
+  return {
+    residentBytes: base.residentBytes,
+    findings,
+    digest: sha256Hex(JSON.stringify(findings)),
+  };
 }
 
 function countMap(values: readonly string[]): Map<string, number> {
@@ -341,6 +400,7 @@ function emptyBuckets(): FindingBuckets {
     file_too_large: [],
     tree_over_budget: [],
     tree_over_count: [],
+    shared_file_drift: [],
   };
 }
 
@@ -391,6 +451,9 @@ export function groupMemoryFindings(findings: readonly MemoryFinding[]): readonl
       case "tree_over_count":
         buckets.tree_over_count.push(finding);
         break;
+      case "shared_file_drift":
+        buckets.shared_file_drift.push(finding);
+        break;
       default: {
         const _exhaustive: never = finding;
         throw new Error(`Unexpected finding: ${String(_exhaustive)}`);
@@ -424,8 +487,10 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
         return `第 ${finding.line} 行 [until ${finding.day}] 超过 ${finding.limit} 天上限：缩短到 ${finding.limit} 天内，或长期有效的改成 [rule]`;
       case "until_expired":
         return `第 ${finding.line} 行 [until ${finding.day}] 已过期：还成立就改日期，不成立就删`;
-      case "index_missing_file":
-        return `第 ${finding.line} 行 [index] 引用的 ${finding.path} 不在记忆目录里：核对路径、补建文件，或删掉死链`;
+      case "index_missing_file": {
+        const isShared = finding.path.startsWith(MEMORY_SHARED_REF_PREFIX);
+        return `第 ${finding.line} 行 [index] 引用的 ${finding.path} 不在${isShared ? "项目共享目录 shared/" : "记忆目录"}里：核对路径、补建文件，或删掉死链`;
+      }
       case "index_multi_file":
         return `第 ${finding.line} 行 [index] 引用了 ${finding.count} 个文件：拆成 1 文件 1 条目，避免无关文件被一并读入`;
       case "index_vague_trigger":
@@ -438,6 +503,10 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
         return `记忆目录文件共 ${formatMemoryBytes(finding.bytes, "zh")}，上限 ${formatMemoryBytes(finding.limit, "zh")}：清理或精简过时文件`;
       case "tree_over_count":
         return `记忆目录有 ${finding.count} 个文件，上限 ${finding.limit} 个：合并或清理无用文件`;
+      case "shared_file_drift":
+        return finding.reason === "diverged"
+          ? `文件 ${finding.path} 在 ${finding.owners.join("、")} 间内容不一致（已漂移）：统一后移到 shared/${finding.path}，并在角色记忆里改用 shared:${finding.path} 引用`
+          : `文件 ${finding.path}（${formatMemoryBytes(finding.bytes, "zh")}）在 ${finding.owners.join("、")} 间重复存放：移到 shared/${finding.path}，并在角色记忆里改用 shared:${finding.path} 引用`;
     }
   }
   switch (finding.kind) {
@@ -455,8 +524,10 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
       return `Line ${finding.line} [until ${finding.day}] is more than ${finding.limit} days away: shorten to within ${finding.limit} days or change durable rules to [rule]`;
     case "until_expired":
       return `Line ${finding.line} [until ${finding.day}] has expired: update the date if still true, or delete it`;
-    case "index_missing_file":
-      return `Line ${finding.line} [index] references missing file ${finding.path}: fix the path, create the file, or remove the dead link`;
+    case "index_missing_file": {
+      const isShared = finding.path.startsWith(MEMORY_SHARED_REF_PREFIX);
+      return `Line ${finding.line} [index] references missing file ${finding.path}: fix the path, create the file${isShared ? " under shared/" : ""}, or remove the dead link`;
+    }
     case "index_multi_file":
       return `Line ${finding.line} [index] references ${finding.count} files: split into one file per entry so unrelated files are not read together`;
     case "index_vague_trigger":
@@ -469,6 +540,10 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
       return `Memory files total ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): trim or remove stale files`;
     case "tree_over_count":
       return `Memory directory has ${finding.count} files (limit ${finding.limit}): merge or remove unused files`;
+    case "shared_file_drift":
+      return finding.reason === "diverged"
+        ? `File ${finding.path} differs across ${finding.owners.join(", ")}: consolidate into shared/${finding.path} and reference shared:${finding.path}`
+        : `File ${finding.path} (${formatMemoryBytes(finding.bytes, "en")}) is duplicated across ${finding.owners.join(", ")}: move to shared/${finding.path} and reference shared:${finding.path}`;
   }
 }
 
@@ -598,6 +673,22 @@ function formatGroupMeta(
             items: group.findings.map((f) => `${f.path} (${formatMemoryBytes(f.bytes, "en")})`),
           };
     }
+    case "shared_file_drift":
+      return locale === "zh"
+        ? {
+            header: `跨角色同名或重复文件（${n} 处）：移到 shared/ 并在角色记忆里用 shared:<文件> 引用`,
+            items: group.findings.map(
+              (f) =>
+                `${f.path}（${f.reason === "diverged" ? "已漂移" : `重复 ${formatMemoryBytes(f.bytes, "zh")}`}：${f.owners.join("、")}）`,
+            ),
+          }
+        : {
+            header: `Duplicated or drifted files across roles (${n}): move to shared/ and reference shared:<file> in role memory`,
+            items: group.findings.map(
+              (f) =>
+                `${f.path} (${f.reason === "diverged" ? "differs" : `duplicate ${formatMemoryBytes(f.bytes, "en")}`}: ${f.owners.join(", ")})`,
+            ),
+          };
   }
 }
 

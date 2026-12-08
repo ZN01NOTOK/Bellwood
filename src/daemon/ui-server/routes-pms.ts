@@ -81,9 +81,7 @@ function registerMemoryAndScheduleRoutes(routes: FastifyInstance, c: UiCtx): voi
   const { ledger } = c;
   routes.get("/api/memory/:ownerKey/files", async (req): Promise<MemoryTreeResponse> => {
     const owner = parseOwnerKeyParam((req.params as MemoryFileParams).ownerKey);
-    const items = ledger.listMemoryTree(owner);
-    const totalBytes = items.reduce((sum, item) => (item.isDir ? sum : sum + item.bytes), 0);
-    return { items, totalBytes };
+    return ledger.getMemoryTree(owner);
   });
 
   routes.get("/api/memory/:ownerKey/files/*", async (req): Promise<MemoryFileResponse> => {

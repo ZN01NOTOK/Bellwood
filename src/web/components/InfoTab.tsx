@@ -21,6 +21,7 @@ import { useClient } from "../device-scope.tsx";
 import { DEFAULT_CHOICE, errorLine, errorText, shortPath, type ErrorLike } from "../format.ts";
 import { folderBaseName, infoRowsOf, type InfoPage } from "../info-rows.ts";
 import { cn } from "../lib/utils.ts";
+import { invalidateMemoryTree } from "../memory-model.ts";
 import { useModelCatalog } from "../models.tsx";
 import {
   formatChangeSummary,
@@ -447,7 +448,8 @@ function InfoDetailPage({
   const memoryOwner = useMemo<MemoryOwner>(() => ({ kind: "pm", pmId: pm.id }), [pm.id]);
   const handleFilesChanged = useCallback(() => {
     void invalidatePersona(qc, client.device, pm.id);
-  }, [qc, client.device, pm.id]);
+    void invalidateMemoryTree(qc, client.device, memoryOwner);
+  }, [qc, client.device, pm.id, memoryOwner]);
   const revertableId = persona.revertableChangeId;
   const { revert: revertPersona } = text;
   const handleUndo = useCallback(() => {

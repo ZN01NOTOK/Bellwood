@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
@@ -20,7 +20,7 @@ import {
 import { useClient } from "../device-scope.tsx";
 import { ACTOR_LABELS, errorLine, formatTime, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
-import { MEMORY_PLACEHOLDER } from "../memory-model.ts";
+import { MEMORY_PLACEHOLDER, invalidateMemoryTree } from "../memory-model.ts";
 import { invalidatePersona, useAliveRef } from "../pm-persona.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { useRegisterUnsaved, useUnsavedGuard } from "../unsaved-guard.tsx";
@@ -77,6 +77,11 @@ export interface WorkerRolesRowProps {
   onRolesChanged?: () => void;
 }
 
+function invalidatePmMemory(qc: QueryClient, device: string | null, pmId: PmId): void {
+  void invalidatePersona(qc, device, pmId);
+  void invalidateMemoryTree(qc, device, { kind: "pm", pmId });
+}
+
 function CreateRoleForm({
   projectId,
   pmId,
@@ -122,7 +127,7 @@ function CreateRoleForm({
       onSuccess: (res, vars) => {
         commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
         void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        void invalidatePersona(qc, vars.device, vars.pmId);
+        invalidatePmMemory(qc, vars.device, vars.pmId);
         if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
         onRolesChanged?.();
         onCreated(res.role);
@@ -378,7 +383,7 @@ function RoleIdentitySection({
       onSuccess: (res, vars) => {
         commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
         void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        void invalidatePersona(qc, vars.device, vars.pmId);
+        invalidatePmMemory(qc, vars.device, vars.pmId);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setSaveError(null);
         setSavedFlash(true);
@@ -554,7 +559,7 @@ function RoleDetailView({
       onSuccess: (res, vars) => {
         commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
         void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        void invalidatePersona(qc, vars.device, vars.pmId);
+        invalidatePmMemory(qc, vars.device, vars.pmId);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setMemorySyncSeq((n) => n + 1);
         onRolesChanged?.();
@@ -573,7 +578,7 @@ function RoleDetailView({
       onSuccess: (_res, vars) => {
         void invalidateWorkerRoles(qc, vars.device, vars.projectId);
         void invalidateWorkerRoleDetail(qc, vars.device, vars.projectId, vars.roleId);
-        void invalidatePersona(qc, vars.device, vars.pmId);
+        invalidatePmMemory(qc, vars.device, vars.pmId);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setConfirmArchive(false);
         setLifecycleError(null);
@@ -598,7 +603,7 @@ function RoleDetailView({
       onSuccess: (restored, vars) => {
         commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored);
         void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        void invalidatePersona(qc, vars.device, vars.pmId);
+        invalidatePmMemory(qc, vars.device, vars.pmId);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setLifecycleError(null);
         onRolesChanged?.();
@@ -618,7 +623,8 @@ function RoleDetailView({
   const handleFilesChanged = useCallback(() => {
     void invalidateWorkerRoleDetail(qc, client.device, projectId, roleId);
     void invalidateWorkerRoles(qc, client.device, projectId);
-  }, [qc, client.device, projectId, roleId]);
+    void invalidatePersona(qc, client.device, pmId);
+  }, [qc, client.device, projectId, roleId, pmId]);
 
   const handleEnvSaved = useCallback(() => {
     void invalidateWorkerRoleDetail(qc, client.device, projectId, roleId);
@@ -812,7 +818,7 @@ export function WorkerRolesRow({
       onSuccess: (restored, vars) => {
         commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored);
         void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        void invalidatePersona(qc, vars.device, vars.pmId);
+        invalidatePmMemory(qc, vars.device, vars.pmId);
         if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
         setRestoreError(null);
         onRolesChanged?.();

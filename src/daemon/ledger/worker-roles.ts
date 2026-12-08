@@ -43,6 +43,7 @@ import type {
   WorkerRoleRecentWorker,
   WorkerRoleView,
 } from "../../shared/worker-roles.ts";
+import { pmSharedPathsForProject } from "../memory/shared-audit.ts";
 import type { MemoryStore, ReconcileMemoryIndexResult } from "../memory/store.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
 import { assertHubLimit, fail, type LedgerContext, type Pending } from "./context.ts";
@@ -223,9 +224,14 @@ function assertActiveRoleQuota(db: Db, projectId: ProjectId): void {
   }
 }
 
-function buildRoleView(env: RolesEnv, row: WorkerRoleDbRow, today: ReturnType<typeof localDayFromMs>): WorkerRoleView {
+function buildRoleView(
+  env: RolesEnv,
+  row: WorkerRoleDbRow,
+  today: ReturnType<typeof localDayFromMs>,
+  sharedFiles: readonly string[] | null,
+): WorkerRoleView {
   const tree = safeRoleTree(env.memoryStore, row.id);
-  const { findings } = auditMemory({ owner: "role", resident: row.memory, tree, today });
+  const { findings } = auditMemory({ owner: "role", resident: row.memory, tree, today, sharedFiles });
   return {
     id: row.id,
     projectId: row.project_id,
@@ -244,8 +250,9 @@ function buildRoleView(env: RolesEnv, row: WorkerRoleDbRow, today: ReturnType<ty
 
 function buildRoleDetail(env: RolesEnv, row: WorkerRoleDbRow): WorkerRoleDetail {
   const today = localDayFromMs(env.ctx.now());
+  const sharedFiles = pmSharedPathsForProject(env.ctx.db, env.memoryStore, row.project_id);
   const tree = safeRoleTree(env.memoryStore, row.id);
-  const { findings } = auditMemory({ owner: "role", resident: row.memory, tree, today });
+  const { findings } = auditMemory({ owner: "role", resident: row.memory, tree, today, sharedFiles });
   const changes = env.ctx.db
     .all<WorkerRoleChangeDbRow>(
       "SELECT * FROM worker_role_changes WHERE role_id = ? ORDER BY id DESC LIMIT ?",
@@ -255,7 +262,7 @@ function buildRoleDetail(env: RolesEnv, row: WorkerRoleDbRow): WorkerRoleDetail 
     .map(toWorkerRoleChange);
   const envKeys = env.hooks.listEnvKeys?.(roleOwner(row.id)) ?? [];
   return {
-    ...buildRoleView(env, row, today),
+    ...buildRoleView(env, row, today, sharedFiles),
     memory: row.memory,
     findings,
     files: tree ?? [],
@@ -585,6 +592,9 @@ function archiveRoleRowIn(
     { event: "worker_role.changed", projectId: project.id, roleId: row.id, changeId: t, action: "archived" },
     formatRoleNotice(editor.actor, pm.name, "archived", row.name, reason),
   );
+  p.after.push(() => {
+    env.hooks.onMemoryChanged?.(roleOwner(row.id));
+  });
   return { roleId: row.id, name: row.name, alreadyArchived: false };
 }
 
@@ -638,10 +648,11 @@ export function createLedgerWorkerRoles(
   const list = (projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[] => {
     requireActiveProject(db, projectId);
     const today = localDayFromMs(now());
+    const sharedFiles = pmSharedPathsForProject(db, memoryStore, projectId);
     const sql = options?.includeArchived
       ? "SELECT * FROM worker_roles WHERE project_id = ? ORDER BY archived_at IS NOT NULL, id ASC"
       : "SELECT * FROM worker_roles WHERE project_id = ? AND archived_at IS NULL ORDER BY id ASC";
-    return db.all<WorkerRoleDbRow>(sql, projectId).map((row) => buildRoleView(env, row, today));
+    return db.all<WorkerRoleDbRow>(sql, projectId).map((row) => buildRoleView(env, row, today, sharedFiles));
   };
 
   const show = (projectId: ProjectId, rawName: string, activePending?: Pending): WorkerRoleDetail => {

@@ -484,8 +484,15 @@ export function createLedgerHandover(
       const conversation = privateConversation(pmId)!;
       const active = activeOf(conversation.id);
       if (active !== undefined) {
-        p.after.push(() => busyDeferred.delete(conversation.id));
-        if (active.auto === 1) db.run("UPDATE handovers SET auto = 0, updated_at = ? WHERE id = ?", now(), active.id);
+        const wasAuto = active.auto === 1;
+        if (wasAuto) db.run("UPDATE handovers SET auto = 0, updated_at = ? WHERE id = ?", now(), active.id);
+        const session = active.status === "queued" && active.method !== "in_session" ? getAgentSession(db, active.from_session_id) : null;
+        const claimable = stillCurrent(session) && canClaimQueued(wasAuto ? { ...active, auto: 0 } : active, session);
+        p.after.push(() => {
+          const clearedDeferred = busyDeferred.delete(conversation.id);
+          queue.add(conversation.id);
+          if (claimable && (clearedDeferred || wasAuto)) onClaimable();
+        });
         return { handoverId: active.id };
       }
       return { handoverId: insertRow(p, currentSession(conversation.id)!, false).id };

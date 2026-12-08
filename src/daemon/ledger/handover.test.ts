@@ -926,6 +926,27 @@ describe("手动开新会话（renewSession）", () => {
     ledger.handoverFailed(job.handoverId, { kind: "timeout", detail: "" });
     expect(notices()).toEqual([HANDOVER_NOT_WRITTEN_TEXT]);
   });
+
+  it("复用已有 queued 行：清除 busyDeferred 或取消自动退避时立即触发 onHandoverClaimable 并可领活", () => {
+    reachThreshold();
+    const autoJob = ledger.claimHandover()!;
+    ledger.handoverFailed(autoJob.handoverId, { kind: "error", detail: "transient" });
+    expect(ledger.claimHandover()).toBeNull();
+    wakes = 0;
+    const reusedAuto = ledger.renewSession(pmId);
+    expect(reusedAuto.handoverId).toBe(rows().at(-1)!.id);
+    expect(wakes).toBe(1);
+    const manualJob = ledger.claimHandover()!;
+    expect(manualJob.handoverId).toBe(reusedAuto.handoverId);
+    expect(manualJob.auto).toBe(false);
+
+    ledger.handoverFailed(manualJob.handoverId, { kind: "busy", detail: "原会话正忙" });
+    expect(ledger.claimHandover()).toBeNull();
+    wakes = 0;
+    expect(ledger.renewSession(pmId).handoverId).toBe(manualJob.handoverId);
+    expect(wakes).toBe(1);
+    expect(ledger.claimHandover()?.handoverId).toBe(manualJob.handoverId);
+  });
 });
 
 describe("清理复制那份", () => {

@@ -39,3 +39,11 @@ it("catches up when the page becomes visible again after its timers were held ba
   act(() => { document.dispatchEvent(new Event("visibilitychange")); });
   expect(age()).toBe("7m");
 });
+
+it("puts Delivery, the wait, and its age on one baseline beside the centered status icon", () => {
+  render(<Shell panelShown />);
+  const line = screen.getByText("Delivery").parentElement!;
+  expect(line).toHaveClass("items-baseline");
+  expect(screen.getByText("Waiting for the PM").parentElement).toBe(line);
+  expect(screen.getByText("<1m").parentElement).toBe(line);
+});

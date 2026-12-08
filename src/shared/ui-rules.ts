@@ -233,10 +233,11 @@ export const UI_RULES = [
     category: "foundations",
     rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600/700/900), and line height (1rem/1.25rem/1.375rem/1.5rem/1.75rem/2rem/1.625/1.5); the document body carries one reading size (--text-minor on the desktop shell, --text-body on the phone shell) that chat, Router, and portaled Settings inherit, with no --text-body overrides.",
     whenToUse: ["Every page title, panel title, prose block, control, list row, section label, meta caption, and code surface."],
-    neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Hard-coding text-body on chat or Settings text that should inherit the reading size", "Section actions larger than their sectionLabel"],
+    neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Hard-coding text-body on chat or Settings text that should inherit the reading size", "Section actions larger than their sectionLabel", "Vertically centering sibling texts of different type roles in one row instead of aligning their baselines"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui-contract.test.ts" },
       { kind: "machine-check", checkId: "type-role-combo" },
+      { kind: "machine-check", checkId: "baseline-skew" },
       { kind: "visual-rubric", principleId: "S2" },
       { kind: "visual-rubric", principleId: "A5" },
     ],

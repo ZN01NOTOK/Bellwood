@@ -18,10 +18,14 @@ export function SettingsTopBar({ close, children }: { close: ReactNode; children
   );
 }
 
-export function SettingsPageHeader({ title, close, children }: { title: string; close: ReactNode; children?: ReactNode }) {
+/** `meta` is smaller text that shares the title's baseline; `children` are controls centered in the bar. */
+export function SettingsPageHeader({ title, meta, close, children }: { title: string; meta?: ReactNode; close: ReactNode; children?: ReactNode }) {
   return (
     <SettingsTopBar close={close}>
-      <h2 className="type-page-title min-w-0 flex-1 truncate text-foreground">{title}</h2>
+      <div className="flex min-w-0 flex-1 items-baseline gap-3">
+        <h2 className="type-page-title min-w-0 flex-1 truncate text-foreground">{title}</h2>
+        {meta}
+      </div>
       {children}
     </SettingsTopBar>
   );

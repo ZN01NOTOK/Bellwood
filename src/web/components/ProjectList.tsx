@@ -285,8 +285,10 @@ export const ProjectList = memo(function ProjectList({
                   className={cn(GROUP_HEADING, "pointer-coarse:min-h-11 w-full cursor-pointer rounded-sm text-left hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus")}
                 >
                   <ChevronRight className={cn(GROUP_ICON, "transition-transform", showArchived && "rotate-90")} aria-hidden="true" />
-                  <span className="trim-cap">Archived</span>
-                  <span className="trim-cap ml-auto text-xs tabular-nums">{filtered.archived.length}</span>
+                  <span className="flex min-w-0 flex-1 items-baseline">
+                    <span className="trim-cap">Archived</span>
+                    <span className="trim-cap ml-auto text-xs tabular-nums">{filtered.archived.length}</span>
+                  </span>
                 </button>
                 {showArchived && (
                   <div className="grid grid-cols-1">

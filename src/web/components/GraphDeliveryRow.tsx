@@ -25,12 +25,14 @@ export const GraphDeliveryRow = memo(function GraphDeliveryRow({
       )}
     >
       <WorkStatusIcon status="waiting_pm" />
-      <span className="font-medium">Delivery</span>
-      <span className="type-meta min-w-0 flex-1 truncate text-muted-foreground" title={wait}>
-        {wait}
-      </span>
-      <span className="type-meta shrink-0 text-muted-foreground tabular-nums">
-        {elapsed < MINUTE_TICK_MS ? "<1m" : formatDurationShort(Math.floor(elapsed / MINUTE_TICK_MS) * MINUTE_TICK_MS)}
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="font-medium">Delivery</span>
+        <span className="type-meta min-w-0 flex-1 truncate text-muted-foreground" title={wait}>
+          {wait}
+        </span>
+        <span className="type-meta shrink-0 text-muted-foreground tabular-nums">
+          {elapsed < MINUTE_TICK_MS ? "<1m" : formatDurationShort(Math.floor(elapsed / MINUTE_TICK_MS) * MINUTE_TICK_MS)}
+        </span>
       </span>
     </div>
   );

@@ -643,94 +643,91 @@ export function ProvidersSettings({
   const labels = activeDetail !== null ? detailLabelsOf(activeDetail) : null;
   const selectedVendor = split && activeDetail !== null && activeDetail.kind !== "vendor-sync" ? activeDetail.item.vendor : null;
   const syncSelected = split && activeDetail?.kind === "vendor-sync";
+  const splitOpen = split && activeDetail !== null;
+  const detailPane = activeDetail !== null && labels !== null && (
+    <ProvidersDetailPane
+      activeDetail={activeDetail}
+      labels={labels}
+      split={split}
+      mobile={mobile}
+      model={model}
+      vendor={vendor}
+      isSignInActive={(target) =>
+        (session?.isMounted() ?? true) &&
+        deviceKeyRef.current === target.deviceKey &&
+        matchesProviderSheet(getCurrentSheet(), target)
+      }
+      onStepBack={() => stepBack(false)}
+      onCloseDetail={() => closeDetail(true)}
+      onCloseSettings={splitOpen ? handleCloseSettings : undefined}
+      onCompleteSignIn={completeSignIn}
+      onSwitchAccount={(target) => setMode("signin", true, target)}
+      onCompleteAccountClose={completeAccountClose}
+      onRegisterEscape={registerChildEscape}
+    />
+  );
 
   return (
     <div
       ref={sheetRef}
       data-providers-sheet
       data-layout={mobile ? "mobile" : split ? "split" : "drill"}
-      data-split-open={split && activeDetail !== null ? "true" : undefined}
-      className={cn(
-        "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-        mobile && "h-full w-full bg-background pt-[var(--safe-top)]",
-      )}
+      className={cn("flex min-h-0 min-w-0 flex-1 overflow-hidden", mobile && "h-full w-full bg-background pt-[var(--safe-top)]")}
     >
-      {mobile ? (
-        <MobileProvidersHeader
-          backLabel={drillActive && labels ? labels.drillBackLabel : "Settings"}
-          title={drillActive && labels ? labels.drillTitle : "Providers"}
-          drilled={drillActive}
-          preserveTitle={activeDetail?.kind === "signin" && activeDetail.returnToAccount}
-          action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
-          onBack={drillActive ? () => stepBack(true) : onBack}
-        />
-      ) : (
-        <DesktopProvidersHeader
-          drillBackLabel={drillActive && labels ? labels.drillBackLabel : null}
-          drillTitle={drillActive && labels ? labels.drillTitle : null}
-          pageMeta={
-            <>
-              {readyCount !== null && <span className="settings-head-meta">{`${readyCount} of ${model.status?.providers.length ?? 0} ready`}</span>}
-              <ProvidersRefresh model={model} />
-            </>
-          }
-          action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
-          onDrillBack={() => stepBack(true)}
-          onClose={handleCloseSettings}
-        />
-      )}
-
-      <div role={mobile ? "main" : undefined} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <div
-          className={cn(
-            "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
-            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "settings-scroll dialog-body-fade",
-            drillActive && "hidden",
-          )}
-        >
-          <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
-            <ProvidersListSection
-              model={model}
-              selectedVendor={selectedVendor}
-              headed={mobile}
-              registerRowButton={registerRowButton}
-              onSelectDevice={handleSelectDevice}
-              onOpenSignIn={(v) => openProvider(v, "signin")}
-              onOpenAccount={(v) => openProvider(v, "account")}
-            />
-            {!mobile && (
-              <VendorSyncRow
-                vendor={vendor}
-                selected={syncSelected}
-                triggerRef={syncTriggerRef}
-                onTrigger={handleVendorSyncTrigger}
-              />
-            )}
-          </div>
-        </div>
-
-        {activeDetail !== null && labels !== null && (
-          <ProvidersDetailPane
-            activeDetail={activeDetail}
-            labels={labels}
-            split={split}
-            mobile={mobile}
-            model={model}
-            vendor={vendor}
-            isSignInActive={(target) =>
-              (session?.isMounted() ?? true) &&
-              deviceKeyRef.current === target.deviceKey &&
-              matchesProviderSheet(getCurrentSheet(), target)
-            }
-            onStepBack={() => stepBack(false)}
-            onCloseDetail={() => closeDetail(true)}
-            onCompleteSignIn={completeSignIn}
-            onSwitchAccount={(target) => setMode("signin", true, target)}
-            onCompleteAccountClose={completeAccountClose}
-            onRegisterEscape={registerChildEscape}
+      <div className="providers-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {mobile ? (
+          <MobileProvidersHeader
+            backLabel={drillActive && labels ? labels.drillBackLabel : "Settings"}
+            title={drillActive && labels ? labels.drillTitle : "Providers"}
+            drilled={drillActive}
+            preserveTitle={activeDetail?.kind === "signin" && activeDetail.returnToAccount}
+            action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
+            onBack={drillActive ? () => stepBack(true) : onBack}
+          />
+        ) : (
+          <DesktopProvidersHeader
+            drillBackLabel={drillActive && labels ? labels.drillBackLabel : null}
+            drillTitle={drillActive && labels ? labels.drillTitle : null}
+            pageMeta={readyCount !== null && <span className="settings-head-meta">{`${readyCount} of ${model.status?.providers.length ?? 0} ready`}</span>}
+            pageAction={<ProvidersRefresh model={model} />}
+            action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
+            onDrillBack={() => stepBack(true)}
+            onClose={splitOpen ? undefined : handleCloseSettings}
           />
         )}
+
+        <div role={mobile ? "main" : undefined} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            className={cn(
+              "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
+              mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "settings-scroll dialog-body-fade",
+              drillActive && "hidden",
+            )}
+          >
+            <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
+              <ProvidersListSection
+                model={model}
+                selectedVendor={selectedVendor}
+                headed={mobile}
+                registerRowButton={registerRowButton}
+                onSelectDevice={handleSelectDevice}
+                onOpenSignIn={(v) => openProvider(v, "signin")}
+                onOpenAccount={(v) => openProvider(v, "account")}
+              />
+              {!mobile && (
+                <VendorSyncRow
+                  vendor={vendor}
+                  selected={syncSelected}
+                  triggerRef={syncTriggerRef}
+                  onTrigger={handleVendorSyncTrigger}
+                />
+              )}
+            </div>
+          </div>
+          {!split && detailPane}
+        </div>
       </div>
+      {split && detailPane}
     </div>
   );
 }

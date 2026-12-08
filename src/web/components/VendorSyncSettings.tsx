@@ -399,27 +399,25 @@ export function VendorSyncDetailFooter({
     );
   }
   return (
-    <div className="shrink-0 border-t border-border px-5 py-2.5 max-[719px]:px-4">
-      <div className="mx-auto max-w-160">
-        {applyError !== null && (
-          <div className="pb-2">
-            <RowError error={applyError} />
-          </div>
-        )}
-        {confirming ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</span>
-            <VendorSyncConfirmActions applying={applying} mobile={false} onCancel={cancelConfirm} onConfirm={confirmSync} />
-          </div>
-        ) : (
-          <div className="flex items-center justify-end gap-2">
-            <Button type="button" size="sm" disabled={applying || !hasPendingChanges} onClick={requestSync}>
-              {applying && <Loader2 aria-hidden="true" />}
-              Sync
-            </Button>
-          </div>
-        )}
-      </div>
+    <div className="settings-footer">
+      {applyError !== null && (
+        <div className="pb-2">
+          <RowError error={applyError} />
+        </div>
+      )}
+      {confirming ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</span>
+          <VendorSyncConfirmActions applying={applying} mobile={false} onCancel={cancelConfirm} onConfirm={confirmSync} />
+        </div>
+      ) : (
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" size="sm" disabled={applying || !hasPendingChanges} onClick={requestSync}>
+            {applying && <Loader2 aria-hidden="true" />}
+            Sync
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

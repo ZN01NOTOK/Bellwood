@@ -2039,6 +2039,12 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 9999px;
   background: var(--foreground);
 }
+/* The label and its smaller count share a baseline; the tab itself still centers the pair in the bar. */
+.work-panel-tab-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+}
 .work-panel-tab-count {
   font-size: var(--text-xs);
   line-height: 1rem;
@@ -2736,7 +2742,8 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 /* The page column and the fixed bar above it share one gutter, so the bar's title starts where the page content does. */
 .settings-col,
-.settings-topbar {
+.settings-topbar,
+.settings-footer {
   --settings-page: 100cqi;
   --settings-gutter: max(clamp(1.25rem, var(--settings-page) * 0.09, 6.5rem), (var(--settings-page) - 60rem) / 2);
 }
@@ -2745,9 +2752,16 @@ input[type="search"]::-webkit-search-cancel-button {
   margin-inline: var(--settings-gutter);
   padding-block: 1.5rem 2.5rem;
 }
-/* With a provider open beside the list, the bar's title follows the narrower list column. */
-[data-split-open="true"] > .settings-topbar {
-  --settings-page: calc(100cqi - min(26.5rem, 50cqi));
+/* The list column and the provider detail beside it each measure their own bar and page column. */
+.providers-main,
+.providers-detail {
+  container-type: inline-size;
+}
+.providers-detail {
+  background: var(--settings-sheet);
+}
+.providers-split-detail {
+  border-left: 1px solid var(--settings-border);
 }
 .settings-scroll.providers-master {
   container-name: settings-page providers-master;
@@ -2759,6 +2773,12 @@ input[type="search"]::-webkit-search-cancel-button {
   align-items: center;
   padding-inline: var(--settings-gutter) 0.375rem;
   border-bottom: 1px solid var(--settings-border);
+  background: var(--settings-sheet);
+}
+.settings-footer {
+  flex-shrink: 0;
+  padding: 0.625rem var(--settings-gutter);
+  border-top: 1px solid var(--settings-border);
   background: var(--settings-sheet);
 }
 .settings-topbar-lead {
@@ -3146,9 +3166,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .settings-ui [data-slot="input"]:not(:focus):not([aria-invalid="true"]) {
   border-color: var(--settings-border);
 }
-.settings-ui .providers-split-detail {
-  border-left-color: var(--settings-border);
-}
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
@@ -3252,31 +3269,6 @@ button.settings-tile[data-state="checked"] .settings-tile-preview {
   line-height: 1.25rem;
   font-weight: 600;
   color: var(--foreground);
-}
-/* The detail pane beside the Providers list is one white panel, so its groups stay flat lists instead of nested cards. */
-.settings-col-flat {
-  --row-bleed-x: 0.5rem;
-  width: auto;
-  margin-inline: 0;
-  padding: 0.25rem 1.5rem 2rem;
-}
-.settings-col-flat .info-sec {
-  margin-bottom: 1.25rem;
-}
-.settings-col-flat .info-card {
-  padding-inline: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  overflow: visible;
-}
-.settings-col-flat .info-card > * + *::before {
-  inset-inline: 0;
-}
-.settings-col-flat .info-card .info-row {
-  min-height: 3rem;
-  padding-block: 0.5rem;
-  border-radius: var(--radius-sm);
 }
 /* Info in the narrow work panel wears the Settings sheet and cards with a tighter rhythm and no capability descriptions. */
 .info-sheet {

@@ -43,12 +43,16 @@ export function WorkPanelHeader({
       leading={
         <TabsList aria-label="Work panel tabs" className="flex h-full items-stretch gap-5">
           <TabsTrigger value="active" aria-label={`Active ${activeCount}`} className="work-panel-tab touch-target">
-            <span>Active</span>
-            <span className="work-panel-tab-count tabular-nums">{activeCount}</span>
+            <span className="work-panel-tab-label">
+              <span>Active</span>
+              <span className="work-panel-tab-count tabular-nums">{activeCount}</span>
+            </span>
           </TabsTrigger>
           <TabsTrigger value="completed" aria-label={completedCount === null ? "Completed" : `Completed ${completedCount}`} className="work-panel-tab touch-target">
-            <span>Completed</span>
-            {completedCount !== null && <span className="work-panel-tab-count tabular-nums">{completedCount}</span>}
+            <span className="work-panel-tab-label">
+              <span>Completed</span>
+              {completedCount !== null && <span className="work-panel-tab-count tabular-nums">{completedCount}</span>}
+            </span>
           </TabsTrigger>
           <TabsTrigger value="info" className="work-panel-tab touch-target">
             <span>Info</span>

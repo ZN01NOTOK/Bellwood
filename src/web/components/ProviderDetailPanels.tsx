@@ -1,4 +1,4 @@
-import { Loader2 } from "../ui/icons.ts";
+import { ChevronRight, Loader2 } from "../ui/icons.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   isSelectable,
@@ -238,31 +238,111 @@ function SubmitLabel({ submitting, children }: { submitting: boolean; children: 
   );
 }
 
-function SignInPrimaryAction({ mobile, children }: { mobile: boolean; children: ReactNode }) {
-  return <div className={mobile ? "grid grid-cols-1" : "flex justify-end"}>{children}</div>;
+/** One sign-in step's rows share a card, each starting on the card's left keyline. */
+function FlowCard({ children }: { children: ReactNode }) {
+  return <SettingsGroup>{children}</SettingsGroup>;
 }
+
+function FlowRow({ className, children }: { className?: string; children: ReactNode }) {
+  return <div data-slot="settings-row" className={cn(INFO_ROW, "flex-wrap gap-x-3 gap-y-2 py-2", className)}>{children}</div>;
+}
+
+function FlowButton({
+  mobile,
+  type = "button",
+  disabled,
+  submitting = false,
+  onClick,
+  children,
+}: {
+  mobile: boolean;
+  type?: "button" | "submit";
+  disabled?: boolean;
+  submitting?: boolean;
+  onClick?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button type={type} size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : "shrink-0"} disabled={disabled} onClick={onClick}>
+      <SubmitLabel submitting={submitting}>{children}</SubmitLabel>
+    </Button>
+  );
+}
+
+function InlineForm({
+  mobile,
+  submitting,
+  error,
+  input,
+  submitLabel,
+  canSubmit,
+  onSubmit,
+}: {
+  mobile: boolean;
+  submitting: boolean;
+  error: ErrorLike | null;
+  input: ReactNode;
+  submitLabel: string;
+  canSubmit: boolean;
+  onSubmit: (e: React.FormEvent) => void;
+}) {
+  return (
+    <>
+      <form data-slot="settings-row" className={cn(INFO_ROW, "flex-wrap gap-x-3 gap-y-2 py-2")} onSubmit={onSubmit}>
+        {input}
+        <FlowButton mobile={mobile} type="submit" submitting={submitting} disabled={!canSubmit || submitting}>
+          {submitLabel}
+        </FlowButton>
+      </form>
+      {error !== null && <RowError error={error} />}
+    </>
+  );
+}
+
+const FLOW_INPUT = "h-7.5 min-w-0 flex-1 basis-40 text-minor";
 
 function WaitingRow({ label = "Waiting for browser…", onCancelFlow }: { label?: string; onCancelFlow: () => void }) {
   return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2 text-minor text-muted-foreground">
+    <FlowRow className="flex-nowrap justify-between">
+      <span className="flex min-w-0 items-center gap-2 text-minor text-muted-foreground">
         <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
-        <StatusShimmer text={label} />
-      </div>
-      <InfoAction onClick={onCancelFlow}>Cancel</InfoAction>
-    </div>
+        <StatusShimmer className="min-w-0 truncate" text={label} />
+      </span>
+      <InfoAction className="shrink-0" onClick={onCancelFlow}>
+        Cancel
+      </InfoAction>
+    </FlowRow>
+  );
+}
+
+function OtherWindowNotice() {
+  return (
+    <FlowRow>
+      <span className="type-row min-w-0 text-muted-foreground">Sign-in in progress in another window</span>
+    </FlowRow>
+  );
+}
+
+function StartFlow({ panel, label }: { panel: SignInPanelProps; label: string }) {
+  return (
+    <>
+      <FlowRow>
+        <FlowButton mobile={panel.mobile} submitting={panel.submitting} disabled={panel.submitting} onClick={panel.onStart}>
+          {label}
+        </FlowButton>
+      </FlowRow>
+      {panel.error !== null && <RowError error={panel.error} />}
+    </>
   );
 }
 
 function ApiKeyForm({
-  mobile,
-  submitting,
-  error,
   label,
   placeholder,
   value,
   onChange,
   onSubmit,
+  ...panel
 }: SignInPanelProps & {
   label: string;
   placeholder: string | undefined;
@@ -271,25 +351,27 @@ function ApiKeyForm({
   onSubmit: (e: React.FormEvent) => void;
 }) {
   return (
-    <form className="grid grid-cols-1 gap-3.5" onSubmit={onSubmit}>
-      <Input
-        type="password"
-        aria-label={label}
-        placeholder={placeholder}
-        value={value}
-        autoFocus={!mobile}
-        disabled={submitting}
-        {...NO_AUTOCORRECT}
-        className={mobile ? TOUCH_INPUT : "h-7.5 w-full text-minor"}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error !== null && <RowError error={error} />}
-      <SignInPrimaryAction mobile={mobile}>
-        <Button type="submit" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={!value.trim() || submitting}>
-          <SubmitLabel submitting={submitting}>Save</SubmitLabel>
-        </Button>
-      </SignInPrimaryAction>
-    </form>
+    <InlineForm
+      mobile={panel.mobile}
+      submitting={panel.submitting}
+      error={panel.error}
+      submitLabel="Save"
+      canSubmit={value.trim() !== ""}
+      onSubmit={onSubmit}
+      input={
+        <Input
+          type="password"
+          aria-label={label}
+          placeholder={placeholder}
+          value={value}
+          autoFocus={!panel.mobile}
+          disabled={panel.submitting}
+          {...NO_AUTOCORRECT}
+          className={panel.mobile ? TOUCH_INPUT : FLOW_INPUT}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      }
+    />
   );
 }
 
@@ -302,81 +384,57 @@ function BrowserOAuthPanel(
     onSubmitManual: (e: React.FormEvent) => void;
   },
 ) {
-  const { mobile, submitting, error, activeFlow, remote, linkCopy, manualInput } = props;
-  const startLabel = remote ? "Open sign-in page" : "Continue in browser";
-  if (activeFlow?.ownedByOtherClient) {
-    return <p className="text-minor text-muted-foreground">Sign-in in progress in another window</p>;
-  }
-  if (activeFlow === null) {
-    return (
-      <div className="grid grid-cols-1 gap-3.5">
-        {error !== null && <RowError error={error} />}
-        <SignInPrimaryAction mobile={mobile}>
-          <Button type="button" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={submitting} onClick={props.onStart}>
-            <SubmitLabel submitting={submitting}>{startLabel}</SubmitLabel>
-          </Button>
-        </SignInPrimaryAction>
-      </div>
-    );
-  }
+  const { mobile, submitting, error, activeFlow, linkCopy, manualInput } = props;
+  if (activeFlow?.ownedByOtherClient) return <OtherWindowNotice />;
+  if (activeFlow === null) return <StartFlow panel={props} label={props.remote ? "Open sign-in page" : "Continue in browser"} />;
   const authorizeUrl = activeFlow.authorizeUrl;
-  const hasManualInput = activeFlow.manualInput !== "none";
   return (
-    <div className="grid grid-cols-1 gap-3.5">
+    <>
       <WaitingRow onCancelFlow={props.onCancelFlow} />
       {authorizeUrl && (
-        <div className="info-actions">
-          <InfoAction onClick={() => openExternalBrowserPage(authorizeUrl)}>Open sign-in page</InfoAction>
-          <InfoAction onClick={() => linkCopy.copy(authorizeUrl)}>{linkCopy.copied ? "Copied" : "Copy link"}</InfoAction>
-        </div>
+        <FlowRow>
+          <span className="info-actions">
+            <InfoAction onClick={() => openExternalBrowserPage(authorizeUrl)}>Open sign-in page</InfoAction>
+            <InfoAction onClick={() => linkCopy.copy(authorizeUrl)}>{linkCopy.copied ? "Copied" : "Copy link"}</InfoAction>
+          </span>
+        </FlowRow>
       )}
-      {hasManualInput ? (
-        <form className="grid grid-cols-1 gap-3" onSubmit={props.onSubmitManual}>
-          <Input
-            aria-label="Paste code or redirect URL"
-            placeholder="Paste code or redirect URL…"
-            value={manualInput}
-            disabled={submitting}
-            {...NO_AUTOCORRECT}
-            className={mobile ? TOUCH_INPUT : "h-7.5 w-full text-minor"}
-            onChange={(e) => props.onManualInputChange(e.target.value)}
-          />
-          {error !== null && <RowError error={error} />}
-          <SignInPrimaryAction mobile={mobile}>
-            <Button type="submit" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={!manualInput.trim() || submitting}>
-              <SubmitLabel submitting={submitting}>Submit</SubmitLabel>
-            </Button>
-          </SignInPrimaryAction>
-        </form>
+      {activeFlow.manualInput !== "none" ? (
+        <InlineForm
+          mobile={mobile}
+          submitting={submitting}
+          error={error}
+          submitLabel="Submit"
+          canSubmit={manualInput.trim() !== ""}
+          onSubmit={props.onSubmitManual}
+          input={
+            <Input
+              aria-label="Paste code or redirect URL"
+              placeholder="Paste code or redirect URL…"
+              value={manualInput}
+              disabled={submitting}
+              {...NO_AUTOCORRECT}
+              className={mobile ? TOUCH_INPUT : FLOW_INPUT}
+              onChange={(e) => props.onManualInputChange(e.target.value)}
+            />
+          }
+        />
       ) : (
         error !== null && <RowError error={error} />
       )}
-    </div>
+    </>
   );
 }
 
 function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
-  const { mobile, submitting, error, activeFlow, codeCopy } = props;
-  if (activeFlow?.ownedByOtherClient) {
-    return <p className="text-minor text-muted-foreground">Sign-in in progress in another window</p>;
-  }
-  if (activeFlow === null) {
-    return (
-      <div className="grid grid-cols-1 gap-3.5">
-        {error !== null && <RowError error={error} />}
-        <SignInPrimaryAction mobile={mobile}>
-          <Button type="button" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={submitting} onClick={props.onStart}>
-            <SubmitLabel submitting={submitting}>Get device code</SubmitLabel>
-          </Button>
-        </SignInPrimaryAction>
-      </div>
-    );
-  }
+  const { mobile, error, activeFlow, codeCopy } = props;
+  if (activeFlow?.ownedByOtherClient) return <OtherWindowNotice />;
+  if (activeFlow === null) return <StartFlow panel={props} label="Get device code" />;
   const { userCode, verificationUrl } = activeFlow;
   return (
-    <div className="grid grid-cols-1 gap-3.5">
+    <>
       {userCode ? (
-        <div className="flex items-center justify-between gap-3 py-1">
+        <FlowRow className="justify-between">
           <code data-testid="device-user-code" className="font-mono text-title font-semibold tracking-wider select-all">
             {userCode}
           </code>
@@ -384,19 +442,19 @@ function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
             <InfoAction onClick={() => codeCopy.copy(userCode)}>{codeCopy.copied ? "Copied" : "Copy code"}</InfoAction>
             <InfoAction onClick={props.onCancelFlow}>Cancel</InfoAction>
           </span>
-        </div>
+        </FlowRow>
       ) : (
         <WaitingRow label="Getting device code…" onCancelFlow={props.onCancelFlow} />
       )}
       {verificationUrl && (
-        <SignInPrimaryAction mobile={mobile}>
-          <Button type="button" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} onClick={() => openExternalBrowserPage(verificationUrl)}>
+        <FlowRow>
+          <FlowButton mobile={mobile} onClick={() => openExternalBrowserPage(verificationUrl)}>
             Open verification page
-          </Button>
-        </SignInPrimaryAction>
+          </FlowButton>
+        </FlowRow>
       )}
       {error !== null && <RowError error={error} />}
-    </div>
+    </>
   );
 }
 
@@ -567,16 +625,18 @@ export function ProviderSignInBody({
 
   const methodBody =
     selectedMethod?.kind === "api_key" ? (
-      <ApiKeyForm
-        {...panel}
-        label={selectedMethod.label}
-        placeholder={selectedMethod.placeholder}
-        value={apiKey}
-        onChange={setApiKey}
-        onSubmit={(e) => void handleSaveApiKey(e)}
-      />
+      <FlowCard>
+        <ApiKeyForm
+          {...panel}
+          label={selectedMethod.label}
+          placeholder={selectedMethod.placeholder}
+          value={apiKey}
+          onChange={setApiKey}
+          onSubmit={(e) => void handleSaveApiKey(e)}
+        />
+      </FlowCard>
     ) : selectedMethod?.kind === "browser_oauth" ? (
-      <div className="grid grid-cols-1 gap-3.5">
+      <FlowCard>
         {variants !== null && variantId !== undefined && (
           <AccountTypePicker
             variants={variants}
@@ -588,13 +648,15 @@ export function ProviderSignInBody({
           />
         )}
         {oauthPanel}
-      </div>
+      </FlowCard>
     ) : selectedMethod?.kind === "device_code" ? (
-      <DeviceCodePanel {...panel} codeCopy={codeCopy} />
+      <FlowCard>
+        <DeviceCodePanel {...panel} codeCopy={codeCopy} />
+      </FlowCard>
     ) : null;
 
   return (
-    <div className="grid grid-cols-1 gap-4 pt-1">
+    <>
       {targets !== null && (
         <AuthTargetPicker
           targets={targets}
@@ -603,21 +665,75 @@ export function ProviderSignInBody({
           onChange={handleTargetChange}
         />
       )}
-
       {selection.visibleMethods.length > 1 && selectedMethod ? (
         <InfoTabs
           label="Sign-in method"
           value={selectedMethod.id}
           options={selection.visibleMethods.map((m) => ({ value: m.id, label: m.label }))}
           onChange={handleMethodChange}
-          className="gap-3.5"
+          className="gap-3"
         >
           {methodBody}
         </InfoTabs>
       ) : (
         methodBody
       )}
-    </div>
+    </>
+  );
+}
+
+/** Account-level actions read as rows of their own card, so they sit on the page grid instead of floating under it. */
+function AccountActions({
+  label,
+  canSwitch,
+  canSignOut,
+  confirming,
+  busyAction,
+  onSwitchAccount,
+  onAskSignOut,
+  onCancelSignOut,
+  onSignOut,
+}: {
+  label: string;
+  canSwitch: boolean;
+  canSignOut: boolean;
+  confirming: boolean;
+  busyAction: string | null;
+  onSwitchAccount: () => void;
+  onAskSignOut: () => void;
+  onCancelSignOut: () => void;
+  onSignOut: () => void;
+}) {
+  if (!canSwitch && !canSignOut) return null;
+  const busy = busyAction !== null;
+  return (
+    <SettingsGroup>
+      {canSwitch && (
+        <button type="button" data-slot="settings-row" className={cn(INFO_ROW, "justify-between gap-4")} disabled={busy} onClick={onSwitchAccount}>
+          <span className="info-label type-row min-w-0 truncate text-foreground">Switch account</span>
+          <ChevronRight className="info-chevron size-4 shrink-0" aria-hidden="true" />
+        </button>
+      )}
+      {canSignOut &&
+        (confirming ? (
+          <div data-slot="settings-row" className={cn(INFO_ROW, "flex-wrap justify-between gap-x-4 gap-y-1")}>
+            <span className="info-label type-row min-w-0 text-foreground [overflow-wrap:anywhere]">{`Sign out of ${label}?`}</span>
+            <span className="info-actions ml-auto shrink-0">
+              <InfoAction disabled={busy} onClick={onCancelSignOut}>
+                Cancel
+              </InfoAction>
+              <InfoAction danger disabled={busy} onClick={onSignOut}>
+                {busyAction === "signout" && <Loader2 className="size-3.5" aria-hidden="true" />}
+                Sign out
+              </InfoAction>
+            </span>
+          </div>
+        ) : (
+          <button type="button" data-slot="settings-row" className={cn(INFO_ROW, "info-action-danger")} disabled={busy} onClick={onAskSignOut}>
+            <span className="info-label type-row min-w-0 truncate">Sign out</span>
+          </button>
+        ))}
+    </SettingsGroup>
   );
 }
 
@@ -844,48 +960,26 @@ export function ProviderAccountBody({
       )}
 
       {displayedError !== null && (
-        <div className="pt-2">
+        <div className="-mt-3 pb-3">
           <RowError error={displayedError} />
         </div>
       )}
 
-      {confirmingSignOut ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
-          <span className="text-minor text-foreground">Sign out of {item.label}?</span>
-          <span className="info-actions">
-            <InfoAction disabled={busyAction !== null} onClick={() => setConfirmingSignOut(false)}>
-              Cancel
-            </InfoAction>
-            <InfoAction danger disabled={busyAction !== null} onClick={() => void handleSignOutAll()}>
-              {busyAction === "signout" && <Loader2 className="size-3.5" aria-hidden="true" />}
-              Sign out
-            </InfoAction>
-          </span>
-        </div>
-      ) : (
-        ((item.installed && !isMultiTarget && item.authMethods.length > 0) || item.canSignOut) && (
-          <div className="info-actions pt-3">
-            {item.installed && !isMultiTarget && item.authMethods.length > 0 && (
-              <InfoAction disabled={busyAction !== null} onClick={onSwitchAccount}>
-                Switch account
-              </InfoAction>
-            )}
-            {item.canSignOut && (
-              <InfoAction
-                danger
-                disabled={busyAction !== null}
-                onClick={() => {
-                  setConfirmingSignOut(true);
-                  setConfirmRemoveId(null);
-                  setError(null);
-                }}
-              >
-                Sign out
-              </InfoAction>
-            )}
-          </div>
-        )
-      )}
+      <AccountActions
+        label={item.label}
+        canSwitch={item.installed && !isMultiTarget && item.authMethods.length > 0}
+        canSignOut={item.canSignOut}
+        confirming={confirmingSignOut}
+        busyAction={busyAction}
+        onSwitchAccount={onSwitchAccount}
+        onAskSignOut={() => {
+          setConfirmingSignOut(true);
+          setConfirmRemoveId(null);
+          setError(null);
+        }}
+        onCancelSignOut={() => setConfirmingSignOut(false)}
+        onSignOut={() => void handleSignOutAll()}
+      />
     </>
   );
 }

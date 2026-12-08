@@ -62,32 +62,38 @@ export function detailLabelsOf(detail: ActiveDetail): {
   };
 }
 
+function CloseSettingsButton({ onClose }: { onClose: () => void }) {
+  return (
+    <Button type="button" data-no-drag variant="ghost" size="icon" className={SETTINGS_CLOSE} aria-label="Close" onClick={onClose}>
+      <X aria-hidden="true" />
+    </Button>
+  );
+}
+
 export function DesktopProvidersHeader({
   drillBackLabel,
   drillTitle,
   pageMeta,
+  pageAction,
   action,
   onDrillBack,
   onClose,
 }: {
   drillBackLabel: string | null;
   drillTitle: string | null;
-  /** Ready count and Refresh that sit beside the page title while the list shows. */
+  /** The ready count that shares the page title's baseline while the list shows. */
   pageMeta?: ReactNode;
+  pageAction?: ReactNode;
   action?: ReactNode;
   onDrillBack: () => void;
   onClose?: () => void;
 }) {
   const drilled = drillBackLabel !== null && drillTitle !== null;
-  const close = onClose !== undefined && (
-    <Button type="button" data-no-drag variant="ghost" size="icon" className={SETTINGS_CLOSE} aria-label="Close" onClick={onClose}>
-      <X aria-hidden="true" />
-    </Button>
-  );
+  const close = onClose !== undefined && <CloseSettingsButton onClose={onClose} />;
   if (!drilled) {
     return (
-      <SettingsPageHeader title="Providers" close={close}>
-        {pageMeta}
+      <SettingsPageHeader title="Providers" meta={pageMeta} close={close}>
+        {pageAction}
       </SettingsPageHeader>
     );
   }
@@ -186,26 +192,30 @@ export function MobileProvidersHeader({
   );
 }
 
+/** The detail column's own bar: same height and keyline as the list's bar, title on the detail column's gutter. */
 function SplitDetailHeader({
   title,
   backLabel,
   action,
   onBack,
   onDone,
+  onClose,
 }: {
   title: string;
   backLabel: string | null;
   action?: ReactNode;
   onBack: () => void;
   onDone: () => void;
+  onClose?: () => void;
 }) {
   return (
-    <header className={cn("flex h-14 shrink-0 items-center justify-between gap-2 pr-4", backLabel ? "pl-4" : "pl-6")}>
+    <SettingsTopBar close={onClose !== undefined && <CloseSettingsButton onClose={onClose} />}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {backLabel !== null && (
           <>
             <button
               type="button"
+              data-no-drag
               title={backLabel}
               className="info-action touch-target inline-flex min-w-0 max-w-40 shrink items-center gap-2"
               onClick={onBack}
@@ -228,13 +238,11 @@ function SplitDetailHeader({
           {title}
         </h3>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {action}
-        <InfoAction className="shrink-0" onClick={onDone}>
-          Done
-        </InfoAction>
-      </div>
-    </header>
+      {action}
+      <InfoAction data-no-drag className="shrink-0" onClick={onDone}>
+        Done
+      </InfoAction>
+    </SettingsTopBar>
   );
 }
 
@@ -248,6 +256,7 @@ export function ProvidersDetailPane({
   isSignInActive,
   onStepBack,
   onCloseDetail,
+  onCloseSettings,
   onCompleteSignIn,
   onSwitchAccount,
   onCompleteAccountClose,
@@ -262,6 +271,7 @@ export function ProvidersDetailPane({
   isSignInActive: (target: ProviderSheetTarget) => boolean;
   onStepBack: () => void;
   onCloseDetail: () => void;
+  onCloseSettings?: () => void;
   onCompleteSignIn: (target: ProviderSheetTarget, returnToAccount: boolean) => void;
   onSwitchAccount: (target: ProviderSheetTarget) => void;
   onCompleteAccountClose: (target: ProviderSheetTarget) => void;
@@ -273,17 +283,18 @@ export function ProvidersDetailPane({
       data-providers-detail={activeDetail.kind}
       className={cn(
         "flex min-h-0 min-w-0 flex-col overflow-hidden",
-        split ? "providers-split-detail shrink-0 border-l border-border-strong bg-background" : "flex-1",
-        mobile && "bg-background",
+        mobile ? "bg-background" : "providers-detail",
+        split ? "providers-split-detail shrink-0" : "flex-1",
       )}
     >
       {split && (
         <SplitDetailHeader
           title={labels.splitTitle}
           backLabel={labels.splitBackLabel}
-          action={activeDetail.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
+          action={activeDetail.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
           onBack={onStepBack}
           onDone={onCloseDetail}
+          onClose={onCloseSettings}
         />
       )}
       <div
@@ -294,7 +305,7 @@ export function ProvidersDetailPane({
             : "settings-scroll dialog-body-fade",
         )}
       >
-        <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col", split && "settings-col-flat")}>
+        <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
           {activeDetail.kind === "vendor-sync" ? (
             <VendorSyncDetailBody vendor={vendor} />
           ) : activeDetail.kind === "signin" ? (

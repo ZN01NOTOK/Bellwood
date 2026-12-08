@@ -26,6 +26,7 @@ export const MACHINE_CHECKS = [
   { id: "touch-target", severity: "P1", what: "触屏视口下可点范围小于 44×44px", fix: "可点范围扩到 44×44px（加内边距或用伪元素扩大点击区）" },
   { id: "truncated-no-title", severity: "P2", what: "文字被截成省略号，却没有 title 放全文", fix: "给截断的元素加 title 写全文" },
   { id: "off-scale-font", severity: "P2", what: "界面外壳的字号不在四档字号里", fix: "改用 text-xs、text-minor、text-body、text-title 四档之一" },
+  { id: "baseline-skew", severity: "P2", what: "同一行里字号不同的几段字用 items-center 居中，基线上下错开（差 0.5px 以上）", fix: "把这几段字放进同一个 items-baseline 的弹性盒，图标留在外层 items-center" },
   { id: "dot-joined", severity: "P2", what: "界面外壳的字里用“·”“|”拼接", fix: "拆成两个元素，用间距或换行分开，不用符号拼接" },
   { id: "thick-line", severity: "P1", what: "线比 1px 粗（实线边框或内描边超过 1.5px；虚线拖放框、Markdown 引用竖条和圆点的隔离圈除外）", fix: "改成 1px：结构线用 --border，控件描边用 --border-strong，选中用 1px --select-line 内描边" },
   { id: "box-in-box", severity: "P1", what: "带框的盒子套在另一个带框的盒子里（框套框；弹窗、浮层、工作区纸面不算外框，按钮和输入框不算盒子）", fix: "去掉里面那层框，用间距或一条细分隔线分开；里面是标签就改成平的色块" },

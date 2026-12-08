@@ -31,7 +31,7 @@ import {
   detailLabelsOf,
   type ActiveDetail,
 } from "./ProvidersChrome.tsx";
-import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsPageHeader, SettingsRow } from "./SettingsList.tsx";
+import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
 
@@ -668,6 +668,12 @@ export function ProvidersSettings({
         <DesktopProvidersHeader
           drillBackLabel={drillActive && labels ? labels.drillBackLabel : null}
           drillTitle={drillActive && labels ? labels.drillTitle : null}
+          pageMeta={
+            <>
+              {readyCount !== null && <span className="settings-head-meta">{`${readyCount} of ${model.status?.providers.length ?? 0} ready`}</span>}
+              <ProvidersRefresh model={model} />
+            </>
+          }
           action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
           onDrillBack={() => stepBack(true)}
           onClose={handleCloseSettings}
@@ -683,12 +689,6 @@ export function ProvidersSettings({
           )}
         >
           <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
-            {!mobile && (
-              <SettingsPageHeader title="Providers">
-                {readyCount !== null && <span className="settings-head-meta">{`${readyCount} of ${model.status?.providers.length ?? 0} ready`}</span>}
-                <ProvidersRefresh model={model} />
-              </SettingsPageHeader>
-            )}
             <ProvidersListSection
               model={model}
               selectedVendor={selectedVendor}

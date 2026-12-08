@@ -310,7 +310,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       current: { key: "", status: "online" },
       route: { view: "profile", pmId: 1 },
       navigate: vi.fn(),
-      hub: { subscribeTaskGraphs: () => () => {} },
+      hub: {},
     } as unknown as ShellModel;
 
     const content = {

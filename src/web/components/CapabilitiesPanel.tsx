@@ -56,7 +56,7 @@ function Labels({ children }: { children: ReactNode }) {
 function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; nested: boolean; disabled: boolean; onApply: ApplyPatches }) {
   const id = useId();
   return (
-    <div className={cn(INFO_ROW, "py-1", nested && "pl-6")}>
+    <div className={cn(INFO_ROW, "capability-row py-1", nested && "pl-6")}>
       <span className="flex min-w-0 flex-1 flex-col">
         <Labels>
           <label htmlFor={id} title={row.description ?? row.key} className={cn("info-label type-row max-w-full min-w-0 truncate text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
@@ -92,7 +92,7 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
         </CollapsibleTrigger>
         <Switch aria-label={unit.label} checked={unit.enabled === unit.rows.length} disabled={disabled} onCheckedChange={(on) => onApply(rowsPatches(unit.rows, on))} />
       </div>
-      <CollapsibleContent>
+      <CollapsibleContent className="capability-children">
         {unit.rows.map((row) => (
           <ItemRow key={row.key} row={row} nested disabled={disabled} onApply={onApply} />
         ))}

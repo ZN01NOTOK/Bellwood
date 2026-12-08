@@ -16,8 +16,8 @@ import { defaultLookOf } from "../shared/slimes.ts";
 import { App } from "./App.tsx";
 import { CodeView } from "./components/CodeBlock.tsx";
 import { CardNoteForm } from "./components/Deliverables.tsx";
+import { StepUserActionCard } from "./components/GraphActions.tsx";
 import { RouterDecisionCard } from "./components/RouterDecisionCard.tsx";
-import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
 import { resetQueryClient } from "./query-client.ts";
 import {
   FakeApi,
@@ -248,14 +248,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
 
   it("applies .card-reply-row on GateDecisionCard while preserving compact negative margins", () => {
     render(
-      <TaskGraphExpandedPane
-        layout="side"
-        graph={makeGateGraph()}
-        workers={[]}
-        onReturn={() => {}}
-        onOpenWorker={() => {}}
-        onOpenAsk={() => {}}
-      />,
+      <StepUserActionCard graph={makeGateGraph()} node={makeGateNode()} />,
     );
     const card = screen.getByTestId("peel-gate-card");
     expect(card).toHaveClass("overflow-hidden", "rounded-panel", "border", "border-chat-wait-line", "bg-chat-wait", "p-4");

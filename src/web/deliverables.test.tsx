@@ -21,7 +21,7 @@ import { App } from "./App.tsx";
 import { createClient } from "./client.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { DeliverableFiles } from "./components/Deliverables.tsx";
-import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
+import { StepUserActionCard } from "./components/GraphActions.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { activeWorkOf } from "./work-panel-model.ts";
 import { resetQueryClient } from "./query-client.ts";
@@ -216,17 +216,11 @@ async function bootApp(snapshot: StateSnapshot) {
   return api;
 }
 
-const renderGateDialog = (graph: TaskGraph) =>
-  render(
-    <TaskGraphExpandedPane
-      layout="side"
-      graph={graph}
-      workers={[]}
-      onReturn={() => {}}
-      onOpenWorker={() => {}}
-      onOpenAsk={() => {}}
-    />,
-  );
+const renderGateDialog = (graph: TaskGraph) => render(<StepUserActionCard graph={graph} node={graph.nodes[0]!} />);
+
+const renderActiveGraph = (graph: TaskGraph, asks: Message[], onOpenAsk: (id: number) => void = () => {}) => (
+  <ActiveTab work={activeWorkOf([graph], [])} workers={[]} asks={asks} onOpenAsk={onOpenAsk} onOpenWorker={() => {}} />
+);
 
 const LONG_DETAILS = "**交棒要点**：\n" + "改了卡片的顺序，".repeat(40) + "\n\n提交 `22f68fed` · PR https://github.com/o/r/pull/333";
 const CHECKPOINT_TEXT = `**摘要**：做完了\n\n${LONG_DETAILS}`;
@@ -444,42 +438,24 @@ describe("各处入口", () => {
     expectBodyFileLinks(screen.getByTestId("peel-gate-card"), ["验收结论"]);
   });
 
-  it("ActiveTab 里有对话提问卡时点等拍板步骤直接交给 onOpenAsk 且不挂窄栏检查器，无对话卡时展开宽屏任务图分栏", async () => {
+  it("ActiveTab 里有对话提问卡时点等拍板步骤直接交给 onOpenAsk，无对话卡时在任务图下方就地展开拍板卡，再点收起", async () => {
     const graph = gateGraph();
     const onOpenAsk = vi.fn();
-    const onExpandGraph = vi.fn();
-    const { rerender } = render(
-      <ActiveTab
-        work={activeWorkOf([graph], [])}
-        workers={[]}
-        asks={[makeMessage({ id: 77, meta: { needsUser: true } })]}
-        onOpenAsk={onOpenAsk}
-        onOpenWorker={() => {}}
-        onExpandGraph={onExpandGraph}
-      />,
-    );
+    const { rerender } = render(renderActiveGraph(graph, [makeMessage({ id: 77, meta: { needsUser: true } })], onOpenAsk));
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
     expect(document.querySelector("[data-deliverables]")).toBeNull();
     expect(screen.queryByText(/做完了/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
     expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(77);
-    expect(onExpandGraph).not.toHaveBeenCalled();
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
     expect(document.querySelector("[data-step-inspector]")).toBeNull();
 
-    rerender(
-      <ActiveTab
-        work={activeWorkOf([graph], [])}
-        workers={[]}
-        asks={[]}
-        onOpenAsk={onOpenAsk}
-        onOpenWorker={() => {}}
-        onExpandGraph={onExpandGraph}
-      />,
-    );
+    rerender(renderActiveGraph(graph, [], onOpenAsk));
     await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
-    expect(onExpandGraph).toHaveBeenCalledExactlyOnceWith(graph, "impl");
+    expect(onOpenAsk).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("peel-gate-card")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
   });
 
@@ -510,7 +486,7 @@ describe("各处入口", () => {
     expect(within(card).getAllByText(longWord)[0]).toHaveClass("wrap-anywhere");
   });
 
-  it("展开分栏：同一张图里一步等拍板带文件、一步挂着要你动手的提醒卡，点选各自展示对应的卡", async () => {
+  it("任务图卡片：同一张图里一步等拍板带文件、一步挂着要你动手的提醒卡，点选各自展示对应的卡", async () => {
     const graph = gateGraph();
     graph.nodes.push(
       makeNode({
@@ -523,11 +499,11 @@ describe("各处入口", () => {
         userBlocker: { id: 5, kind: "vendor_signed_out", vendor: "agy", device: "东京", recheckedAs: null },
       }),
     );
-    renderGateDialog(graph);
+    render(renderActiveGraph(graph, []));
+    await user.click(screen.getByRole("button", { name: "实现, waiting on you" }));
     const gates = screen.getAllByTestId("peel-gate-card");
     expect(gates).toHaveLength(1);
     await user.click(within(gates[0]!.querySelector<HTMLElement>("[data-deliverables]")!).getByRole("button", { name: "方案" }));
-    // 非模态分栏本身不是弹窗，文件预览窗是唯一打开的弹窗
     await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -536,6 +512,7 @@ describe("各处入口", () => {
     const reminder = screen.getByTestId("user-blocker-card");
     expect(within(reminder).getByRole("button", { name: "Done" })).toBeEnabled();
     expect(reminder.querySelector("[data-deliverables]")).toBeNull();
+    expect(screen.queryByTestId("peel-gate-card")).toBeNull();
   });
 
   describe("总助", () => {

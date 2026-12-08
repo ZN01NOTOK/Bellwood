@@ -111,7 +111,7 @@ describe("PanelSection and PanelSectionHeader", () => {
     expect(defaultSection).not.toHaveClass("border-b-0");
     expect(lgSection).toHaveClass("border-b-0");
     expect(screen.getByText("Workers")).toHaveClass("type-section-label");
-    expect(screen.getByText("3")).toHaveClass("type-meta", "tabular-nums");
+    expect(screen.getByText("3")).toHaveClass("type-row", "tabular-nums");
     expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
   });
 });

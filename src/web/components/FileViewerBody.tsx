@@ -1,41 +1,21 @@
-import { Check, Copy, Download, ExternalLink, FileText, FolderSearch, MoreHorizontal } from "../ui/icons.ts";
+import { Check, Copy, FileText, MoreHorizontal } from "../ui/icons.ts";
 import { useEffect, useMemo, useState } from "react";
-import {
-  FALLBACK_MIME,
-  MAX_PREVIEW_CSV_ROWS,
-  MAX_PREVIEW_TEXT_BYTES,
-  canOpenWithDefault,
-  codeLanguageOf,
-  previewKindOf,
-  sentFileMime,
-  type FileAction,
-  type PreviewKind,
-} from "../../shared/index.ts";
+import { MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, codeLanguageOf, type PreviewKind } from "../../shared/index.ts";
 import { fetchFileBytes } from "../client.ts";
-import { useClient } from "../device-scope.tsx";
 import { HEADER_ICON } from "../limits.ts";
 import { parseCsv } from "../csv.ts";
-import { useServerInfo } from "../server-info.tsx";
 import { highlightHtml } from "../highlight.ts";
-import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
 import { formatBytes } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
 import { PanelState } from "../ui/panel.tsx";
 import { createPortal } from "react-dom";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import type { PreviewFile } from "./FilePreview.tsx";
-
 import { COPIED_RESET_MS } from "./CodeBlock.tsx";
+import { previewKindOfFile, resolveInlinePreviewUrl, useFileActions } from "./FileActions.tsx";
+import { ImageLightbox } from "./ImageLightbox.tsx";
 import { Markdown } from "./Markdown.tsx";
 
-export function resolveInlinePreviewUrl(url: string): string {
-  if (/^(?:blob|data):/i.test(url)) return url;
-  const [path, fragment] = url.split("#", 2);
-  return path + (path!.includes("?") ? "&" : "?") + "inline=1" + (fragment === undefined ? "" : "#" + fragment);
-}
-
-const OPEN_BLOCKED_TITLE = "This file type may run when opened, so it can only be shown in Finder";
-const COPY_NOTICE = "The original file is gone. Showing the copy saved when it was sent";
 const MB = 1024 * 1024;
 
 type TextState = { status: "loading" } | { status: "error" } | { status: "ready"; text: string; truncated: boolean };
@@ -227,28 +207,11 @@ export function FileViewerBody({ file, toolbar }: { file: PreviewFile; toolbar?:
 }
 
 function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElement | null | undefined; retry: () => void }) {
-  const kind = previewKindOf(file.name, file.mime === FALLBACK_MIME ? sentFileMime(file.name) : file.mime);
+  const kind = previewKindOfFile(file);
   const [imageFailed, setImageFailed] = useState(false);
-  const client = useClient();
+  const [viewing, setViewing] = useState(false);
   const { pending, failed, controls, note, body } = usePreviewBody(file, kind);
-  const [busy, setBusy] = useState<FileAction | null>(null);
-  const [result, setResult] = useState<{ text: ErrorLike; error: boolean } | null>(null);
-  const openAllowed = canOpenWithDefault(file.name);
-  const fileActions = useServerInfo().fileActions;
-
-  const run = async (action: FileAction) => {
-    if (file.target === null) return;
-    setBusy(action);
-    setResult(null);
-    try {
-      const response = await client.postFileAction(file.target, action);
-      if (response.target === "copy" && file.target.kind === "sent") setResult({ text: COPY_NOTICE, error: false });
-    } catch (error) {
-      setResult({ text: errorText(error), error: true });
-    } finally {
-      setBusy(null);
-    }
-  };
+  const { render, resultLine } = useFileActions(file);
 
   const src = resolveInlinePreviewUrl(file.url);
   let content: React.ReactNode = body;
@@ -272,8 +235,12 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
   } else if (kind === "image") {
     content = (
       <div className="flex size-full items-center justify-center bg-background p-[var(--panel-pad-x)]">
-        {imageFailed ? <span className="type-row text-muted-foreground">Can't preview this image</span> :
-          <img src={src} alt={file.name} className="max-h-full max-w-full object-contain" onError={() => setImageFailed(true)} />}
+        {imageFailed ? <span className="type-row text-muted-foreground">Can't preview this image</span> : (
+          <button type="button" aria-label={`View ${file.name}`} onClick={() => setViewing(true)} className="flex max-h-full max-w-full cursor-zoom-in">
+            <img src={src} alt={file.name} className="max-h-full max-w-full object-contain" onError={() => setImageFailed(true)} />
+          </button>
+        )}
+        {viewing && <ImageLightbox file={file} open onOpenChange={setViewing} />}
       </div>
     );
   } else if (kind === "other") {
@@ -283,25 +250,8 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
   const actionStyle = toolbar === undefined
     ? { variant: "outline" as const, size: "sm" as const }
     : { variant: "ghost" as const, size: "sm" as const, className: "justify-start rounded-xs px-2" };
-  const actions = (
-    <>
-      <Button asChild {...actionStyle}>
-        <a href={file.url} download={file.name}><Download />Download</a>
-      </Button>
-      {file.target !== null && fileActions && (
-        <>
-          <Button {...actionStyle} disabled={busy !== null} onClick={() => void run("reveal")}>
-            <FolderSearch />Show in Finder
-          </Button>
-          <Button {...actionStyle} disabled={busy !== null || !openAllowed}
-            title={openAllowed ? undefined : OPEN_BLOCKED_TITLE} onClick={() => void run("open")}>
-            <ExternalLink />Open
-          </Button>
-        </>
-      )}
-    </>
-  );
-  const status = result !== null ? <span className={result.error ? "text-danger" : undefined} title={errorTitle(result.text)}>{errorLine(result.text)}</span> : note ?? (kind === "image" && file.size !== null ? formatBytes(file.size) : null);
+  const actions = render(actionStyle);
+  const status = resultLine ?? note ?? (kind === "image" && file.size !== null ? formatBytes(file.size) : null);
 
   return (
     <>

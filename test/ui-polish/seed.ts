@@ -1,7 +1,7 @@
 // 种子数据（docs/ui-polish-loop-design.md 第 3.2 节）：用账本自己的接口和固定时钟，往一个空的数据目录里写一套固定的数据。
 // 不变量：不直接写 SQL 造业务数据，形状由账本保证；同一个剧本写两次，库里除自增编号以外的内容和时间戳逐字段相同。
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -382,7 +382,7 @@ function standard(s: Story): void {
   s.fail(momo, "Translate the weekly draft into Japanese");
   s.jump(3);
   s.withAttachments(momo, "Here are the screenshots and the spreadsheet", [
-    { name: "dashboard.png", mime: "image/png", body: TINY_PNG },
+    { name: "dashboard.png", mime: "image/png", body: readFileSync(DASHBOARD_PNG) },
     { name: "metrics-2026-46.csv", mime: "text/csv", body: Buffer.from("week,visits\n45,1820\n46,2210\n") },
     { name: "old-notes.md", mime: "text/markdown", body: null },
   ]);
@@ -543,12 +543,24 @@ const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=([A-Za-z0-9_-]+)/;
  * 发的是当前工作区 `pnpm build` 出来的网页。
  * 后置：返回时已经能登录；stop 之后进程退出、端口释放。同一台机器上可以同时起几个（two-devices 剧本要两个）。
  */
+// A few user skills, so Capabilities shows a unit that expands into its own rows.
+const SEED_USER_SKILLS = [
+  ["release-notes", "Draft release notes from merged pull requests"],
+  ["verify", "Run the local smoke check"],
+  ["triage", "Sort new issues by area and urgency"],
+] as const;
+
 export async function startIsolatedDaemon(options: { home: string; repoRoot: string; pairWith?: IsolatedDaemon; mesh?: { relayUrl: string; github: string } }): Promise<IsolatedDaemon> {
   const home = resolve(options.home);
   const scratch = join(home, "..", `${home.split(sep).pop()}-scratch`);
   assertIsolated(home);
   assertIsolated(scratch);
   mkdirSync(join(scratch, "user-home"), { recursive: true });
+  for (const [name, description] of SEED_USER_SKILLS) {
+    const dir = join(scratch, "user-home", ".claude", "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n\n${description}\n`);
+  }
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "",
     LANG: "en_US.UTF-8",
@@ -649,7 +661,8 @@ async function pair(entry: IsolatedDaemon, peer: IsolatedDaemon): Promise<void> 
 }
 
 /** 1×1 的灰色 PNG：附件里的“图片”。 */
-const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8+P9/PQAJYwPhHnLkSgAAAABJRU5ErkJggg==", "base64");
+// A real full-size screenshot, so the image lightbox shows fit scaling and 1:1 panning.
+const DASHBOARD_PNG = fileURLToPath(new URL("../../docs/screenshots/readme/workspace-en.png", import.meta.url));
 
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;

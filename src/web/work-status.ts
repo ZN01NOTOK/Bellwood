@@ -13,15 +13,15 @@ export interface WorkStatusMeta {
 }
 
 export const WORK_STATUS_META: Readonly<Record<WorkStatus, WorkStatusMeta>> = {
-  done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done", minimapFill: "#5a8c6c" },
-  skipped: { ariaLabel: "skipped", pillLabel: "Skipped", detailLabel: "Skipped", minimapFill: "#b5ada2" },
-  running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working", minimapFill: "#6e5d4e" },
-  waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you", minimapFill: "#c78828" },
-  flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM", minimapFill: "#55768f" },
-  waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM", minimapFill: "#998f84" },
-  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapFill: "#c04d2b" },
-  pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started", minimapFill: "#d9d2c8" },
-  cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled", minimapFill: "#ccc5bb" },
+  done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done", minimapFill: "#34785c" },
+  skipped: { ariaLabel: "skipped", pillLabel: "Skipped", detailLabel: "Skipped", minimapFill: "#bdbdbd" },
+  running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working", minimapFill: "#2e629e" },
+  waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you", minimapFill: "#d39a2a" },
+  flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM", minimapFill: "#5e3d86" },
+  waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM", minimapFill: "#9b86bd" },
+  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapFill: "#9c3b2e" },
+  pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started", minimapFill: "#dadada" },
+  cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled", minimapFill: "#cacaca" },
 };
 
 export const WORK_STATUS_LABEL: Readonly<Record<WorkStatus, string>> = {

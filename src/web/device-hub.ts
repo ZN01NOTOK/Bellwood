@@ -24,7 +24,6 @@ import {
   type MessageId,
   type PostMessageRequest,
   type PmId,
-  type TaskGraph,
   type StateSnapshot,
   type StopConversationResponse,
   type WsServerMessage,
@@ -97,7 +96,6 @@ export class DeviceHub {
   private readonly inFlightWorkerLookups = new Map<WorkerId, Promise<void>>();
   private readonly inFlightPosts = new Map<string, { conversationId: ConversationId; after: "none" | "stop" | "rewind" }>();
   private readonly rewindBarriers = new Map<ConversationId, number>();
-  private readonly taskGraphListeners = new Set<(graph: TaskGraph) => void>();
   private readonly stopRequests = new Map<ConversationId, Promise<StopConversationResponse | void>>();
   private readonly dismissingHealth = new Map<string, Promise<void>>();
   private alive = false;
@@ -147,11 +145,6 @@ export class DeviceHub {
   }
 
   subscribe = (listener: (state: HubState, prevState: HubState) => void): (() => void) => this.store.subscribe(listener);
-
-  subscribeTaskGraphs = (listener: (graph: TaskGraph) => void): (() => void) => {
-    this.taskGraphListeners.add(listener);
-    return () => this.taskGraphListeners.delete(listener);
-  };
 
   private get remote(): boolean {
     return this.key !== LOCAL_DEVICE;
@@ -279,7 +272,6 @@ export class DeviceHub {
     this.inFlightPosts.clear();
     this.stopRequests.clear();
     this.dismissingHealth.clear();
-    this.taskGraphListeners.clear();
     this.rewindBarriers.clear();
     this.offUnauthorized?.();
     this.offUnauthorized = null;
@@ -318,7 +310,6 @@ export class DeviceHub {
         this.qc.getQueryCache().find({ queryKey: projectTerminalKey(this.client.device, change.data.pm.id), exact: true })) {
       void invalidateProjectTerminal(this.qc, this.client.device, change.data.pm.id);
     }
-    if (change.type === "task_graph.updated") for (const listener of this.taskGraphListeners) listener(change.data.graph);
     if (pmId !== null) {
       const queryKey = completedWorkKey(this.key, pmId);
       // Invalidation alone leaves a fetch with no cached data running.

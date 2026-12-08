@@ -182,9 +182,7 @@ interface WorkPanelShellProps {
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
-  onExpandedGraphChange?: (expanded: boolean) => void;
   onOpenGraphWorker?: (id: number) => void;
-  resetExpandedNonce?: number;
 }
 
 export function PmWorkPanel({
@@ -194,12 +192,10 @@ export function PmWorkPanel({
   onBack,
   onCloseMobile,
   onSwitchMobileTab,
-  onExpandedGraphChange,
   onOpenGraphWorker,
-  resetExpandedNonce,
   openFiles,
 }: WorkPanelShellProps) {
-  const { navigate, current, route, hub } = model;
+  const { navigate, current, route } = model;
   const { guard } = useUnsavedGuard();
   const mobile = layout === "page";
   const pm = c.profile;
@@ -247,7 +243,6 @@ export function PmWorkPanel({
     (id: number) => guard(() => openWorkerConversation(id)),
     [guard, openWorkerConversation],
   );
-  const keepPanelOpen = useCallback(() => toggleRail(true), [toggleRail]);
 
   const page = c.profilePage;
   const info = pm === null ? undefined : {
@@ -277,14 +272,11 @@ export function PmWorkPanel({
       asks={c.railAsks}
       onSelectTab={selectTab}
       onClose={closePanel}
-      {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : { onExpand: keepPanelOpen })}
-      {...(onExpandedGraphChange !== undefined ? { onExpandedGraphChange } : {})}
-      {...(resetExpandedNonce !== undefined ? { resetExpandedNonce } : {})}
+      {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : {})}
       onOpenWorker={openWorker}
       {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
       onOpenAsk={openAsk}
       onNeedWorkers={c.ensureWorkers}
-      subscribeTaskGraphs={hub.subscribeTaskGraphs}
       info={info}
     />
   );
@@ -296,14 +288,10 @@ export function WorkerWorkPanel({
   layout,
   notices,
   onBack,
-  onClosePanel,
-  returnToTaskGraph = false,
   workerId,
   exitSideChat,
 }: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
   notices: React.ReactNode;
-  onClosePanel?: () => void;
-  returnToTaskGraph?: boolean;
   workerId: number;
   exitSideChat: (id: number) => void;
 }) {
@@ -319,7 +307,6 @@ export function WorkerWorkPanel({
   const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
-    if (!keepPanel) onClosePanel?.();
     c.toggleRail(keepPanel);
     if (c.active === null) c.routerSummary.onSelect();
     else {
@@ -352,11 +339,9 @@ export function WorkerWorkPanel({
           backLabel={
             sideChat
               ? "Back to previous panel"
-              : returnToTaskGraph
-                ? "Back to Task Graph"
-                : !mobile && c.workerPmEntry
-                  ? `Back to ${c.workerPmEntry.name}`
-                  : "Back"
+              : !mobile && c.workerPmEntry
+                ? `Back to ${c.workerPmEntry.name}`
+                : "Back"
           }
           onBack={sideChat ? exit : mobile ? onBack : () => openConversation(true)}
           {...(mobile ? {} : { onClose: () => openConversation(false) })}

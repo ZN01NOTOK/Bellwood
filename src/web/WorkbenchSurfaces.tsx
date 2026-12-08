@@ -37,11 +37,7 @@ interface SurfaceChrome {
   onWorkerBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
-  onExpandedGraphChange: (expanded: boolean) => void;
-  returnToTaskGraph: boolean;
   onOpenGraphWorker: (id: number) => void;
-  onResetExpandedGraph: () => void;
-  resetExpandedNonce: number;
 }
 
 interface WorkbenchSurfacesProps {
@@ -325,8 +321,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
               notices={workerNotices}
               exitSideChat={sideChat.exit}
               onBack={chrome.onWorkerBack}
-              onClosePanel={chrome.onResetExpandedGraph}
-              returnToTaskGraph={chrome.returnToTaskGraph}
               workerId={c.openWorker}
             />
           </AccentScope>

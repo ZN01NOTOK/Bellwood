@@ -108,9 +108,8 @@ export function desktopViewportFitOf(width: number, remPx: number): DesktopViewp
 export function desktopPanePresentationOf(
   fit: DesktopViewportFit,
   panelOpen: boolean,
-  graphExpanded = false,
 ): DesktopPanePresentation {
-  const showListColumn = !graphExpanded && (fit === "all-columns" || (fit === "chat-panel" && !panelOpen));
+  const showListColumn = fit === "all-columns" || (fit === "chat-panel" && !panelOpen);
   return {
     showListColumn,
     showListToggle: !showListColumn,

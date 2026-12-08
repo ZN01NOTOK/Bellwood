@@ -4,11 +4,11 @@ import type * as React from "react";
 import type { CompletedWorkItem, ConversationId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle, errorLine, errorText, errorTitle } from "../format.ts";
 import { completedFlowOf } from "../graph-flow.ts";
-import { HEADER_ICON, MINUTE_TICK_MS } from "../limits.ts";
+import { MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { Loader2, Maximize2 } from "../ui/icons.ts";
+import { Loader2 } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
@@ -26,7 +26,6 @@ export interface CompletedTabProps {
   workers?: readonly WorkerEntry[];
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
-  onExpandGraph?: (graph: TaskGraph, stepKey?: TaskNodeKey) => void;
   onNeedWorkers?: NeedWorkersFn;
   routeKey?: string;
 }
@@ -74,7 +73,6 @@ const CompletedItemRow = memo(function CompletedItemRow({
   onToggleGraph,
   onOpenWorker,
   onActivateStep,
-  onExpandGraph,
 }: {
   item: CompletedWorkItem;
   isExpanded: boolean;
@@ -82,7 +80,6 @@ const CompletedItemRow = memo(function CompletedItemRow({
   onToggleGraph: (key: string) => void;
   onOpenWorker: (id: ConversationId) => void;
   onActivateStep: (graph: TaskGraph, stepKey: TaskNodeKey) => void;
-  onExpandGraph?: ((graph: TaskGraph, stepKey?: TaskNodeKey) => void) | undefined;
 }) {
   const key = completedKeyOf(item);
   const status = completedWorkStatusOf(item);
@@ -103,10 +100,6 @@ const CompletedItemRow = memo(function CompletedItemRow({
     if (item.kind === "graph") onToggleGraph(key);
     else onOpenWorker(item.conversationId);
   };
-
-  const handleExpandFull = useCallback(() => {
-    if (expandedGraph !== null && onExpandGraph !== undefined) onExpandGraph(expandedGraph);
-  }, [expandedGraph, onExpandGraph]);
 
   const handleSelectStep = useCallback(
     (stepKey: TaskNodeKey) => {
@@ -159,18 +152,6 @@ const CompletedItemRow = memo(function CompletedItemRow({
         <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
           {clockTime}
         </time>
-        {item.kind === "graph" && onExpandGraph !== undefined && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Expand ${item.title}`}
-            title={`Expand ${item.title}`}
-            onClick={handleExpandFull}
-            className="shrink-0"
-          >
-            <Maximize2 {...HEADER_ICON} aria-hidden="true" />
-          </Button>
-        )}
       </div>
       {expandedFlow !== null && expandedGraph !== null && (
         <div className="work-completed-exp">
@@ -191,7 +172,6 @@ export const CompletedTab = memo(function CompletedTab({
   workers = EMPTY_WORKERS,
   onOpenWorker,
   onOpenGraphWorker,
-  onExpandGraph,
   onNeedWorkers,
   routeKey,
 }: CompletedTabProps): React.ReactElement {
@@ -232,9 +212,8 @@ export const CompletedTab = memo(function CompletedTab({
         return;
       }
       cancelPending();
-      onExpandGraph?.(graph, stepKey);
     },
-    [workerByKey, onExpandGraph, requestWorker, cancelPending],
+    [workerByKey, requestWorker, cancelPending],
   );
 
   const toggleGraph = useCallback((key: string) => {
@@ -355,7 +334,6 @@ export const CompletedTab = memo(function CompletedTab({
                   onToggleGraph={toggleGraph}
                   onOpenWorker={onOpenWorker}
                   onActivateStep={handleActivateStep}
-                  onExpandGraph={onExpandGraph}
                 />
               )}
               {row.kind === "footer-loading" && (

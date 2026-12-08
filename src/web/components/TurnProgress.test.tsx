@@ -247,9 +247,9 @@ describe("TurnProgress", () => {
       const svg = iconBox.querySelector("svg") as SVGSVGElement;
       expect(svg).toHaveAttribute("data-status", iconStatus);
       expect(svg).toHaveAttribute("aria-hidden", "true");
-      expect(svg.querySelector("circle")).not.toBeNull();
-      if (st === "pending") expect(svg.querySelector("path")).toBeNull();
-      else expect(svg.querySelector("path")).not.toBeNull();
+      expect(svg.querySelector("circle")).toHaveAttribute("r", "6.2");
+      if (st === "pending") expect(svg.querySelectorAll("path, circle")).toHaveLength(1);
+      else expect(svg.querySelectorAll("path, circle").length).toBeGreaterThan(1);
     }
   });
 

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   VENDOR_LIST,
@@ -11,9 +11,9 @@ import {
 import { createClient } from "./client.ts";
 import { Composer } from "./components/Composer.tsx";
 import { FilePreview, type PreviewFile } from "./components/FilePreview.tsx";
-import { FileViewerBody, resolveInlinePreviewUrl } from "./components/FileViewerBody.tsx";
+import { resolveInlinePreviewUrl } from "./components/FileActions.tsx";
+import { FileViewerBody } from "./components/FileViewerBody.tsx";
 import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
-import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { FilePreviewHostProvider, useFilePreviewHost, type WorkPanelPreview } from "./file-preview-host.tsx";
 import { AccentScope } from "./lib/accent-scope.tsx";
@@ -101,7 +101,7 @@ describe("Unified right-hand pure-white preview, project files, and composer thu
     expect(screen.getByRole("dialog", { name: "report.pdf" })).toBeInTheDocument();
   });
 
-  it("S1: staged composer image MIME, blob URL preservation, pure-white WorkPanelFilePreview, and no floating NoticeBar above .composer-frame", () => {
+  it("S1: staged composer image MIME, blob URL preservation, full-window image lightbox, and no floating NoticeBar above .composer-frame", () => {
     const png = new File(["png-bytes"], "capture.png", { type: "image/png" });
     expect(stagedFileMime(png)).toBe("image/png");
     expect(isStagedImageFile(png)).toBe(true);
@@ -136,32 +136,11 @@ describe("Unified right-hand pure-white preview, project files, and composer thu
     const thumbButton = thumbImg.closest("button");
     expect(thumbButton).not.toBeNull();
     fireEvent.click(thumbButton!);
-    expect(openPreview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        origin: "staged",
-        stagedKey: "k1",
-        file: expect.objectContaining({
-          name: "capture.png",
-          mime: "image/png",
-          url: "blob:http://127.0.0.1/shot-1",
-          target: null,
-        }),
-      }),
-    );
+    expect(openPreview).not.toHaveBeenCalled();
+    const lightbox = screen.getByRole("dialog", { name: "capture.png" });
+    expect(within(lightbox).getByRole("img", { name: "capture.png" })).toHaveAttribute("src", "blob:http://127.0.0.1/shot-1");
+    expect(lightbox.querySelector("[data-image-stage]")).not.toBeNull();
     unmount();
-
-    const preview: WorkPanelPreview = {
-      origin: "staged",
-      file: stagedPreview!,
-      stagedKey: "k1",
-      conversationKey: "local/1",
-      returnLabel: null,
-    };
-    withProviders(<WorkPanelFilePreview layout="side" preview={preview} onClose={vi.fn()} />);
-    const panel = screen.getByRole("complementary", { name: "capture.png" });
-    expect(panel.className).toContain("bg-background");
-    expect(panel.innerHTML).not.toContain("bg-bubble-me");
-    expect(panel.innerHTML).not.toContain("bg-muted");
   });
 
   it("S2: FilePreviewHostProvider and workPanelOf unify conversation and Router previews in the right-hand pure-white WorkPanel", () => {

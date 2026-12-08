@@ -103,6 +103,11 @@ describe("scripts/test-related.ts", () => {
 
     for (const guard of SCOPED_SOURCE_GUARDS) {
       expect(existsSync(resolve(REPO_ROOT, guard.testFile)), guard.testFile).toBe(true);
+      for (const pattern of guard.include) {
+        if (!/[*?[\]{}]/.test(pattern)) {
+          expect(existsSync(resolve(REPO_ROOT, pattern)), `${guard.testFile} -> ${pattern}`).toBe(true);
+        }
+      }
     }
 
     const uncovered: string[] = [];
@@ -339,13 +344,22 @@ process.exit(code);
     });
     expect(blockerCardPlan.testFiles).toContain("src/web/user-blocker.test.tsx");
 
-    const expandedPlan = selectFastLocalTests({
-      changedFiles: ["src/web/components/TaskGraphExpandedPane.tsx"],
+    const graphActionsPlan = selectFastLocalTests({
+      changedFiles: ["src/web/components/GraphActions.tsx"],
       allTestFiles,
       projects,
       alwaysRunTests: ALWAYS_RUN_TESTS,
     });
-    expect(expandedPlan.testFiles).toContain("src/web/task-graph-app.test.tsx");
+    expect(graphActionsPlan.testFiles).toContain("src/web/task-graph-app.test.tsx");
+    expect(graphActionsPlan.testFiles).toContain("src/web/work-panel.test.tsx");
+
+    const selectorPlan = selectFastLocalTests({
+      changedFiles: ["scripts/local-gate-select.ts"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(selectorPlan.testFiles).toContain("scripts/test-related.test.ts");
 
     const unrelatedPlan = selectFastLocalTests({
       changedFiles: ["src/web/components/NewPmDialog.tsx"],

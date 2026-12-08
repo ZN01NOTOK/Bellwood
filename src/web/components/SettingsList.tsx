@@ -6,14 +6,24 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/colla
 
 export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
 
-export const SETTINGS_CLOSE = "absolute top-4 right-4 z-10 shrink-0";
+export const SETTINGS_CLOSE = "settings-close";
 
-export function SettingsPageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** The fixed bar over a Settings page: its lead lines up with the page column, Close sits at the sheet's right edge. */
+export function SettingsTopBar({ close, children }: { close: ReactNode; children: ReactNode }) {
   return (
-    <header data-window-drag className="settings-head">
-      <h2 className="settings-title">{title}</h2>
-      {children}
+    <header data-window-drag className="settings-topbar">
+      <div className="settings-topbar-lead">{children}</div>
+      {close}
     </header>
+  );
+}
+
+export function SettingsPageHeader({ title, close, children }: { title: string; close: ReactNode; children?: ReactNode }) {
+  return (
+    <SettingsTopBar close={close}>
+      <h2 className="type-page-title min-w-0 flex-1 truncate text-foreground">{title}</h2>
+      {children}
+    </SettingsTopBar>
   );
 }
 

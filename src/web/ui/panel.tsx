@@ -174,7 +174,7 @@ export function PanelSectionHeader({
       {action !== undefined ? (
         <div className="flex shrink-0 items-center gap-2">{action}</div>
       ) : count !== undefined ? (
-        <span className="type-meta shrink-0 tabular-nums">{count}</span>
+        <span className="type-row shrink-0 tabular-nums">{count}</span>
       ) : null}
     </div>
   );

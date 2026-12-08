@@ -1071,7 +1071,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(Object.keys(SEMANTIC_SPACING_REM).length).toBe(12);
     expect(PHYSICAL_PX_ALLOWLIST.length).toBe(6);
     expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(8);
-    expect(typeRoleKeys.length).toBe(17);
+    expect(typeRoleKeys.length).toBe(13);
     expect(CONTROL_HEIGHT_REM.header).toBe(2.75);
     expect(ICON_SIZE_REM).toEqual({ micro: 0.75, standard: 1, rail: 1.25, hero: 2 });
     expect(AVATAR_SIZE_REM).toEqual({ xs: 1, sm: 1.5, md: 2, lg: 2.75 });
@@ -1117,7 +1117,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(rule.neverUse.length).toBeGreaterThan(0);
       expect(rule.enforcedBy.length).toBeGreaterThan(0);
     }
-    expect(CONTAINMENT_MATRIX.length).toBe(7);
+    expect(CONTAINMENT_MATRIX.length).toBe(8);
     expect(ACTION_HIERARCHY.length).toBe(6);
     expect(INTERACTION_STATES.length).toBe(8);
     expect(CONFIRMATION_TIERS.map((t) => t.tier)).toEqual([0, 1, 2, 3]);

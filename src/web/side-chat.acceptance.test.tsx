@@ -48,7 +48,6 @@ describe("side chat web unchanged regression rules", () => {
         workers={[]}
         onOpenWorker={vi.fn()}
         onOpenAsk={vi.fn()}
-        onExpandGraph={vi.fn()}
       />,
     );
     expect(screen.getByText("Nothing running")).toBeTruthy();

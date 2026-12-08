@@ -2,7 +2,7 @@
 // 1. 首轮空轮次与多步轮次实时渲染 Markdown 流式文本；
 // 2. message.created 先于 session.status 到达时原子清掉 streamingText，绝不重影、不重播 .message-enter；
 // 3. 流式更新期间左栏、右栏、输入框、历史消息渲染次数严格为 0。
-import { fireEvent, act, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, act, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { StateSnapshot, WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
@@ -241,7 +241,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       conversations: [
-        makeConvSnapshot([makeUserMessage({ id: 1, conversationId: 1, text: "在吗" }), makeMessage({ id: 2, conversationId: 1, sessionId: 10, text: "在的" })], {
+        makeConvSnapshot([makeUserMessage({ id: 1, conversationId: 1, text: "在吗", meta: { attachments: [{ id: "0000000000000001", name: "notes.md", path: "/tmp/notes.md", size: 12, mime: "text/markdown" }] } }), makeMessage({ id: 2, conversationId: 1, sessionId: 10, text: "在的" })], {
           conversation: { id: 1, pmId: 1, title: "小林" },
         }),
         makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "后台活" }) }),
@@ -260,10 +260,8 @@ describe("网页流式文字渲染与无重影衔接", () => {
 
     const { ws } = await bootApp(snapshot);
     if (panel === "preview") {
-      const picker = screen.getByLabelText("Choose files", { selector: "input" });
-      fireEvent.change(picker, { target: { files: [new File(["image"], "diagram.png", { type: "image/png" })] } });
-      fireEvent.click(screen.getByRole("button", { name: "Preview diagram.png" }));
-      await screen.findByRole("complementary", { name: "diagram.png" });
+      fireEvent.click(within(screen.getByRole("list", { name: "Attachments" })).getByRole("button", { name: /notes\.md/ }));
+      await screen.findByRole("complementary", { name: "notes.md" });
     }
     const viewerSpy = vi.spyOn(WorkPanelFilePreview as unknown as MemoTarget, "type");
     composerSpy.mockClear();

@@ -129,11 +129,11 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
       expect(n.y).toBeGreaterThanOrEqual(0);
       expect(n.y + n.h).toBeLessThanOrEqual(height);
     }
-    expect(byKey.get("scope")!.fill).toBe("#5a8c6c");
-    expect(byKey.get("ui")!.fill).toBe("#6e5d4e");
-    expect(byKey.get("flag")!.fill).toBe("#55768f");
-    expect(byKey.get("gate")!.fill).toBe("#c78828");
-    expect(byKey.get("ship")!.fill).toBe("#d9d2c8");
+    expect(byKey.get("scope")!.fill).toBe("#34785c");
+    expect(byKey.get("ui")!.fill).toBe("#2e629e");
+    expect(byKey.get("flag")!.fill).toBe("#5e3d86");
+    expect(byKey.get("gate")!.fill).toBe("#d39a2a");
+    expect(byKey.get("ship")!.fill).toBe("#dadada");
     expect(byKey.get("scope")!.x).toBeLessThan(byKey.get("api")!.x);
     expect(byKey.get("api")!.x).toBeLessThan(byKey.get("gate")!.x);
     expect(byKey.get("gate")!.x).toBeLessThan(byKey.get("ship")!.x);

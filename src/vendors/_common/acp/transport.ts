@@ -106,6 +106,7 @@ export function createAcpClientApp(
       const proc = deps.proc();
       const outcome = await decideAcpPermission(
         {
+          vendor: config.vendor,
           request: ctx.params,
           readonlyPolicy: proc.readonlyPolicy,
           closing: proc.closing !== null || deps.isShuttingDown(),

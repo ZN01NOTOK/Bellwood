@@ -301,7 +301,7 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
     for (let turn = 1; turn <= 2; turn++) {
       expect(runHookCommand(mcpCmd, hookStdin("codegraph", "codegraph_explore")).trim()).toBe("");
       const acpRes = await decideAcpPermission(
-        { request: makeAgyMcpRequest("codegraph", "codegraph_explore"), readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
+        { vendor: "agy", request: makeAgyMcpRequest("codegraph", "codegraph_explore"), readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
         { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
       );
       expect(acpRes).toEqual({ outcome: "selected", optionId: "allow" });
@@ -311,7 +311,7 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
     expect(runHookCommand(mcpCmd, hookStdin("jenkins", "get_build")).trim()).toBe("");
     expect(
       await decideAcpPermission(
-        { request: makeAgyMcpRequest("jenkins", "get_build"), readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
+        { vendor: "agy", request: makeAgyMcpRequest("jenkins", "get_build"), readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
         { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
       ),
     ).toEqual({ outcome: "selected", optionId: "allow" });
@@ -319,7 +319,7 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
     expect(JSON.parse(runHookCommand(mcpCmd, hookStdin("jenkins", "build_item")))).toMatchObject({ decision: "deny" });
     expect(
       await decideAcpPermission(
-        { request: makeAgyMcpRequest("jenkins", "build_item"), readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
+        { vendor: "agy", request: makeAgyMcpRequest("jenkins", "build_item"), readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
         { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
       ),
     ).toEqual({ outcome: "selected", optionId: "deny" });
@@ -429,10 +429,10 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
       }) as unknown as RequestPermissionRequest;
 
     expect(
-      await decideAcpPermission({ request: acpReq("codegraph", "codegraph_explore"), readonlyPolicy: policy, closing: false, signal: new AbortController().signal }),
+      await decideAcpPermission({ vendor: "agy", request: acpReq("codegraph", "codegraph_explore"), readonlyPolicy: policy, closing: false, signal: new AbortController().signal }),
     ).toEqual({ outcome: "selected", optionId: "allow" });
     expect(
-      await decideAcpPermission({ request: acpReq("jenkins", "build_item"), readonlyPolicy: policy, closing: false, signal: new AbortController().signal }),
+      await decideAcpPermission({ vendor: "agy", request: acpReq("jenkins", "build_item"), readonlyPolicy: policy, closing: false, signal: new AbortController().signal }),
     ).toEqual({ outcome: "selected", optionId: "reject" });
   });
 });

@@ -324,7 +324,7 @@ describe("Antigravity ACP cwd acceptance tests (fail before implementation)", ()
     expect(extractedWrite?.tool).toBe("create_issue");
 
     const decisionWrite = await decideAcpPermission(
-      { request: writeReq, readonlyPolicy: policy, closing: false, signal: new AbortController().signal },
+      { vendor: "agy", request: writeReq, readonlyPolicy: policy, closing: false, signal: new AbortController().signal },
       { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
     );
     expect(decisionWrite).toEqual({ outcome: "selected", optionId: "reject" });
@@ -345,7 +345,7 @@ describe("Antigravity ACP cwd acceptance tests (fail before implementation)", ()
       ],
     } as unknown as RequestPermissionRequest;
     const decisionRead = await decideAcpPermission(
-      { request: readReq, readonlyPolicy: policy, closing: false, signal: new AbortController().signal },
+      { vendor: "agy", request: readReq, readonlyPolicy: policy, closing: false, signal: new AbortController().signal },
       { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
     );
     expect(decisionRead).toEqual({ outcome: "selected", optionId: "allow" });

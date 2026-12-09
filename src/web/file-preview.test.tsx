@@ -97,7 +97,7 @@ describe("Work panel reader", () => {
     textBody = "# Heading\n\nBody";
     render(<WorkPanelReader layout="side" file={file("README.md")} onClose={vi.fn()} />);
     const column = (await screen.findByRole("heading", { level: 1, name: "Heading" })).closest("[data-preview-markdown]")!;
-    expect(column).toHaveClass("mx-auto", "w-full", "max-w-[72ch]");
+    expect(column).toHaveClass("mx-auto", "w-full", "max-w-[46rem]");
     expect(column.parentElement).toHaveAttribute("data-file-scroll");
     expect(column.parentElement).toHaveClass("page-fade", "overflow-auto");
     await user.click(screen.getByRole("button", { name: "Show source" }));
@@ -130,7 +130,7 @@ describe("Work panel reader", () => {
     expect(header.querySelector("h2")).toHaveAttribute("title", "README.md");
     expect(header.querySelector("h2")).toHaveClass("min-w-0", "flex-1", "truncate");
     expect(within(header).getAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Show source", "Copy", "File actions", "Close"]);
-    expect(dialog.className).toContain("w-[min(92vw,60rem)]");
+    expect(dialog.className).toContain("w-[min(90vw,54rem)]");
     expect(dialog.querySelector("[data-file-subbar]")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /^Open$/ })).toBeNull();
   });
@@ -150,11 +150,11 @@ describe("Work panel reader", () => {
 });
 
 describe("按类型选渲染方式", () => {
-  it("Markdown：渲染成居中的排版列，限制行宽（72 字），可以切到源码再切回来", async () => {
+  it("Markdown：渲染成居中的排版列，限制行宽（46rem，与聊天列同宽），可以切到源码再切回来", async () => {
     textBody = "# 标题\n\n正文 **加粗**";
     show(file("说明.md", { mime: "text/markdown" }));
     expect(await screen.findByRole("heading", { level: 1, name: "标题" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 }).closest("[data-preview-markdown]")).toHaveClass("mx-auto", "max-w-[72ch]");
+    expect(screen.getByRole("heading", { level: 1 }).closest("[data-preview-markdown]")).toHaveClass("mx-auto", "max-w-[46rem]");
     await user.click(screen.getByRole("button", { name: "Show source" }));
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     await waitFor(() => expect(highlight).toHaveBeenCalledWith(textBody, "markdown"));

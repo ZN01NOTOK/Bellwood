@@ -16,7 +16,7 @@ export interface PreviewFile {
 }
 
 const FILLS_WINDOW: ReadonlySet<PreviewKind> = new Set(["pdf", "html", "video", "image"]);
-const READING_DIALOG = "h-[90vh] w-[min(92vw,60rem)] max-w-none";
+const READING_DIALOG = "h-[90vh] w-[min(90vw,54rem)] max-w-none";
 
 function dialogSize(kind: PreviewKind): string {
   if (FILLS_WINDOW.has(kind)) return "h-[90vh] w-[90vw] max-w-none";

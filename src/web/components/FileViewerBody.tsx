@@ -182,7 +182,7 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
     body = showCode ? (
       <CodeView text={text} language={kind === "markdown" ? "markdown" : (codeLanguageOf(file.name) ?? "text")} />
     ) : (
-      <article data-preview-markdown className="mx-auto w-full max-w-[72ch] px-[var(--panel-pad-x)] pt-6 pb-12">
+      <article data-preview-markdown className="mx-auto w-full max-w-[46rem] px-[var(--panel-pad-x)] pt-6 pb-12">
         <Markdown text={text} />
       </article>
     );

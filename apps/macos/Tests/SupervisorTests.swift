@@ -602,7 +602,7 @@ enum SupervisorTestsMain {
         check(fm.createFile(atPath: legacyLog, contents: Data(count: decodedContract.logMaxBytes)), "seed full legacy log")
         check(fm.createFile(atPath: legacyLog + ".1", contents: Data("older\n".utf8)), "seed legacy backup")
         for (path, mode) in [(legacyDir, 0o755), (legacyLog, 0o644), (legacyLog + ".1", 0o644)] { check(chmod(path, mode_t(mode)) == 0, "chmod \(path)") }
-        check(DaemonSupervisor.openOwnerOnlyLog(atPath: legacyLog, maxBytes: decodedContract.logMaxBytes, rotatedFiles: decodedContract.logRotatedFiles) != nil, "open legacy log")
+        check(DesktopLog.openOwnerOnly(atPath: legacyLog, maxBytes: decodedContract.logMaxBytes, rotatedFiles: decodedContract.logRotatedFiles) != nil, "open legacy log")
         let modeOf = { (path: String) in ((try? fm.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber)?.intValue ?? -1 }
         check((try? fm.attributesOfItem(atPath: legacyLog + ".1")[.size]) as? Int == decodedContract.logMaxBytes, "a full legacy log must rotate on open")
         check(modeOf(legacyDir) == 0o700, "legacy logs dir must become owner-only: \(String(modeOf(legacyDir), radix: 8))")

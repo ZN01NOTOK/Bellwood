@@ -396,6 +396,7 @@ describe("守护进程启动失败：终端上的输出", () => {
           "-framework",
           "AppKit",
           join(repoRoot, "apps/macos/DaemonSupervisor.swift"),
+          join(repoRoot, "apps/macos/DesktopLog.swift"),
           join(repoRoot, "apps/macos/StatusBarController.swift"),
           swiftMainPath,
           "-o",

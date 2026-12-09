@@ -183,7 +183,6 @@ async function initWin32DataDirAcls(stateDir: string, dataDir: string, runDir: s
 }
 
 function loadUiTokenSecurely(paths: HubPaths, log: (line: string) => void): string {
-  for (const failure of restrictLogsToOwner(paths.logsDir)) log(`${LOG_PREFIX} 日志权限没收紧：${failure}`);
   const token = loadOrCreateUiToken(paths.uiTokenFile);
   if (!logsContainSecret(paths.logsDir, token)) return token;
   // Older builds printed the login link to stdout, which desktop shells and service managers capture in log files.
@@ -340,6 +339,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   };
 
   try {
+    // Before anything that can fail startup, so a failed upgrade still leaves no world-readable log holding the token.
+    for (const failure of restrictLogsToOwner(paths.logsDir)) log(`${LOG_PREFIX} 日志权限没收紧：${failure}`);
     parts.lock = acquireLock(paths.lockFile);
     const daemonProxy = createDaemonProxy({ baseEnv: env });
     parts.uninstallDaemonProxy = installDaemonProxy(daemonProxy);

@@ -4,22 +4,27 @@ import { LOG_DIR_MODE, LOG_FILE_MODE } from "../shared/index.ts";
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
 
-/** Makes the logs tree owner-only, repairing files and rotations older builds left world-readable; returns per-path failures. */
+/** Creates the logs tree owner-only and repairs files, rotations, and directories older builds left world-readable; every log writer goes through here. Returns per-path failures. */
 export function restrictLogsToOwner(logsDir: string, platform: NodeJS.Platform = process.platform): string[] {
-  // Windows log files inherit the protected state-dir ACL instead of POSIX modes.
-  if (platform === "win32") return [];
-  const failures: string[] = [];
   try {
     mkdirSync(logsDir, { recursive: true, mode: LOG_DIR_MODE });
   } catch (error) {
     return [`${logsDir}: ${errorText(error)}`];
   }
+  // Windows log files inherit the protected state-dir ACL instead of POSIX modes.
+  if (platform === "win32") return [];
+  const failures: string[] = [];
   restrictTree(logsDir, failures);
   return failures;
 }
 
 function restrictTree(dir: string, failures: string[]): void {
   try {
+    // chmod follows links, so a symlinked logs root would retarget the mode change at whatever it points to.
+    if (lstatSync(dir).isSymbolicLink()) {
+      failures.push(`${dir}: symlink, left unchanged`);
+      return;
+    }
     tighten(dir, LOG_DIR_MODE);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);

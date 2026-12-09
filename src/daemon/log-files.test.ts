@@ -1,14 +1,16 @@
 // 日志里不留界面令牌：stdout 被重定向时不打印令牌，日志仅本人可读，旧日志里留着当前令牌就在启动时换新。
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
+import { API_PATHS } from "../shared/api.ts";
+import { DAEMON_LOG_MAX_BYTES, ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
 import { resolveHubPaths, type HubPaths } from "../shared/paths.ts";
 import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
 import { startDaemon } from "./daemon.ts";
 import { reportFatalError, startupLoginLine } from "./entry.ts";
 import { logsContainSecret, restrictLogsToOwner } from "./log-files.ts";
+import { acquireLock } from "./store/index.ts";
 import { loadOrCreateUiToken } from "./ui-server/index.ts";
 
 const posixOnly = it.skipIf(process.platform === "win32");
@@ -53,10 +55,39 @@ describe("日志文件不泄露界面令牌", () => {
     for (const file of [...files, setupLog]) expect(modeOf(file)).toBe(0o600);
   });
 
-  posixOnly("守护进程自己写的 daemon.log：目录 0700、文件 0600", () => {
+  posixOnly("守护进程自己写的 daemon.log：新建时目录 0700、文件 0600", () => {
     reportFatalError(new Error("boom"), "uncaughtException", paths, () => {});
     expect(modeOf(paths.logsDir)).toBe(0o700);
     expect(modeOf(join(paths.logsDir, "daemon.log"))).toBe(0o600);
+  });
+
+  posixOnly("守护进程写 daemon.log：旧版本留下的 0755 目录、0644 的满额 daemon.log 和 daemon.log.1 都收紧，轮转出去的也是 0600", () => {
+    mkdirSync(paths.logsDir, { recursive: true });
+    chmodSync(paths.logsDir, 0o755);
+    const file = join(paths.logsDir, "daemon.log");
+    writeFileSync(file, "x".repeat(DAEMON_LOG_MAX_BYTES + 1));
+    writeFileSync(`${file}.1`, "older");
+    chmodSync(file, 0o644);
+    chmodSync(`${file}.1`, 0o644);
+
+    reportFatalError(new Error("boom"), "uncaughtException", paths, () => {});
+
+    expect(statSync(`${file}.1`).size).toBe(DAEMON_LOG_MAX_BYTES + 1);
+    expect(modeOf(paths.logsDir)).toBe(0o700);
+    expect(modeOf(file)).toBe(0o600);
+    expect(modeOf(`${file}.1`)).toBe(0o600);
+  });
+
+  posixOnly("日志目录是软链接：不顺着链接改权限，报出来", () => {
+    const target = join(dir, "elsewhere");
+    mkdirSync(target, { mode: 0o755 });
+    chmodSync(target, 0o755);
+    mkdirSync(paths.stateDir, { recursive: true });
+    symlinkSync(target, paths.logsDir);
+
+    expect(restrictLogsToOwner(paths.logsDir)).toEqual([`${paths.logsDir}: symlink, left unchanged`]);
+    expect(lstatSync(paths.logsDir).isSymbolicLink()).toBe(true);
+    expect(modeOf(target)).toBe(0o755);
   });
 
   posixOnly("日志目录还不存在：建成 0700", () => {
@@ -64,9 +95,9 @@ describe("日志文件不泄露界面令牌", () => {
     expect(modeOf(paths.logsDir)).toBe(0o700);
   });
 
-  it("Windows 不改 POSIX 权限（靠 state 目录的受保护 ACL），也不建目录", () => {
+  it("Windows 只建目录不改 POSIX 权限（靠 state 目录的受保护 ACL）", () => {
     expect(restrictLogsToOwner(paths.logsDir, "win32")).toEqual([]);
-    expect(() => statSync(paths.logsDir)).toThrow();
+    expect(statSync(paths.logsDir).isDirectory()).toBe(true);
   });
 
   it("在顶层日志和轮转文件里找令牌，跨读块边界也找得到；setup 子目录不扫", () => {
@@ -93,11 +124,16 @@ describe("日志文件不泄露界面令牌", () => {
       return env;
     };
 
-    const boot = async () => {
+    const start = async () => {
       const lines: string[] = [];
       const daemon = await startDaemon({ userHome: join(dir, "user"), env: envFor(paths.home), log: (line) => lines.push(line) });
-      await daemon.stop();
       return { daemon, lines };
+    };
+
+    const boot = async () => {
+      const started = await start();
+      await started.daemon.stop();
+      return started;
     };
 
     it("旧日志里留着当前令牌：换新令牌、登录链接用新令牌、旧令牌不再写进任何输出；日志权限一并收紧", async () => {
@@ -116,6 +152,44 @@ describe("日志文件不泄露界面令牌", () => {
       expect(lines.join("\n")).not.toContain(leaked);
       expect(lines.join("\n")).not.toContain(fresh);
       if (process.platform !== "win32") expect(modeOf(legacy)).toBe(0o600);
+    }, 30_000);
+
+    it("全部退出登录换令牌：新旧令牌都不写进日志输出", async () => {
+      const { daemon, lines } = await start();
+      try {
+        const before = readFileSync(paths.uiTokenFile, "utf8").trim();
+        const origin = new URL(daemon.url).origin;
+        const login = await fetch(daemon.url, { redirect: "manual" });
+        const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+        expect(cookie).not.toBe("");
+
+        const res = await fetch(`${origin}${API_PATHS.logoutAll}`, { method: "POST", headers: { cookie, origin } });
+        expect(res.status).toBe(204);
+
+        const after = readFileSync(paths.uiTokenFile, "utf8").trim();
+        expect(after).not.toBe(before);
+        expect(lines.some((line) => line.includes("登录令牌已换新"))).toBe(true);
+        expect(lines.join("\n")).not.toContain(before);
+        expect(lines.join("\n")).not.toContain(after);
+      } finally {
+        await daemon.stop();
+      }
+    }, 30_000);
+
+    posixOnly("启动在加锁和数据库迁移之前就失败：日志权限也已收紧", async () => {
+      mkdirSync(paths.logsDir, { recursive: true });
+      chmodSync(paths.logsDir, 0o755);
+      const legacy = join(paths.logsDir, "desktop-daemon.log");
+      writeFileSync(legacy, "legacy\n");
+      chmodSync(legacy, 0o644);
+      const held = acquireLock(paths.lockFile);
+      try {
+        await expect(start()).rejects.toThrow();
+      } finally {
+        held.release();
+      }
+      expect(modeOf(paths.logsDir)).toBe(0o700);
+      expect(modeOf(legacy)).toBe(0o600);
     }, 30_000);
 
     it("日志里没有当前令牌：令牌不变", async () => {

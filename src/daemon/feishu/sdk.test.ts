@@ -1,11 +1,12 @@
 // 官方 WSClient 的半死连接：本地假飞书（拉连接配置 + 长连接），连上后服务端不再回任何帧（不回 pong），
 // 或握手一直不完成。真实现场见 2026-11-18 18:09–18:13：入站事件被飞书 5 分钟后重推才到账本。
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect as netConnect, type AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { FEISHU_WS_HANDSHAKE_TIMEOUT_MS, FEISHU_WS_PING_TIMEOUT_S } from "../../shared/limits.ts";
+import { createDaemonProxy, installDaemonProxy } from "../proxy.ts";
 import { createFeishuSdkTransport, type normalizeFeishuMessageEvent } from "./sdk.ts";
 import type { FeishuTransport } from "./transport.ts";
 
@@ -323,5 +324,86 @@ describe("createFeishuSdkTransport.listMessages（im/v1/messages 开放接口与
         mentionedBot: false,
       }),
     ]);
+  });
+});
+
+describe("飞书 SDK 代理路由与本地直连", () => {
+  it("外网飞书域名的 HTTP 与长连接 WebSocket 均通过代理，127.0.0.1 域名仍直连", async ({ onTestFinished }) => {
+    const wss = new WebSocketServer({ noServer: true });
+    onTestFinished(() => { for (const c of wss.clients) c.terminate(); wss.close(); });
+    const feishuServer = createServer((req, res) => {
+      if (req.url?.startsWith("/open-apis/auth/v3/")) return json(res, { code: 0, tenant_access_token: "t-test", app_access_token: "a-test", expire: 7200 });
+      if (req.url === "/open-apis/bot/v3/info") return json(res, { code: 0, bot: { open_id: "ou_bot", app_name: "代理机器人" } });
+      if (req.url === "/callback/ws/endpoint") {
+        return json(res, {
+          code: 0,
+          data: {
+            URL: "ws://feishu.test:80/ws?device_id=d1&service_id=1",
+            ClientConfig: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 1, ReconnectNonce: 0 },
+          },
+        });
+      }
+      res.writeHead(404).end();
+    });
+    feishuServer.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, () => {}));
+    await new Promise<void>((resolve) => feishuServer.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => {
+      feishuServer.closeAllConnections();
+      feishuServer.close(() => resolve());
+    }));
+    const feishuPort = (feishuServer.address() as AddressInfo).port;
+
+    const httpHits: string[] = [];
+    const connectHits: string[] = [];
+    const proxy = createServer((req, res) => {
+      httpHits.push(req.url ?? "");
+      const target = new URL(req.url ?? "http://feishu.test/");
+      const up = httpRequest(
+        { hostname: "127.0.0.1", port: feishuPort, method: req.method, path: `${target.pathname}${target.search}`, headers: { ...req.headers, host: "feishu.test" } },
+        (upRes) => {
+          res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+          upRes.pipe(res);
+        },
+      );
+      up.on("error", () => res.writeHead(502).end());
+      req.pipe(up);
+    });
+    proxy.on("connect", (req, clientSocket, head) => {
+      connectHits.push(req.url ?? "");
+      const up = netConnect(feishuPort, "127.0.0.1", () => {
+        clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length > 0) up.write(head);
+        up.pipe(clientSocket);
+        clientSocket.pipe(up);
+      });
+      up.on("error", () => clientSocket.destroy());
+      clientSocket.on("error", () => up.destroy());
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => {
+      proxy.closeAllConnections();
+      proxy.close(() => resolve());
+    }));
+    const proxyPort = (proxy.address() as AddressInfo).port;
+
+    const manager = createDaemonProxy({
+      baseEnv: { HTTP_PROXY: `http://127.0.0.1:${proxyPort}`, HTTPS_PROXY: `http://127.0.0.1:${proxyPort}` },
+    });
+    onTestFinished(installDaemonProxy(manager));
+
+    const onConnected = vi.fn();
+    const transport = transportFor(onTestFinished, "http://feishu.test", []);
+    await transport.start({ onEvent: () => {}, onCardAction: () => ({}), onConnected, onDisconnected: () => {} });
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledOnce());
+    expect(httpHits.some((u) => u.includes("/open-apis/bot/v3/info"))).toBe(true);
+    expect(httpHits.some((u) => u.includes("/callback/ws/endpoint"))).toBe(true);
+    expect(connectHits).toContain("feishu.test:80");
+
+    // Loopback domain bypasses proxy even while active daemon proxy is installed.
+    const hitsBefore = httpHits.length;
+    const localTransport = transportFor(onTestFinished, `http://127.0.0.1:${feishuPort}`, []);
+    const info = await localTransport.call("bot.info", {});
+    expect(info.code).toBe(0);
+    expect(httpHits.length).toBe(hitsBefore);
   });
 });

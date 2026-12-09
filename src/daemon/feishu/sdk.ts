@@ -1,8 +1,11 @@
 import { createReadStream } from "node:fs";
+import type { Agent as HttpAgent } from "node:http";
+import type { Agent as HttpsAgent } from "node:https";
 import type { Readable } from "node:stream";
 import * as lark from "@larksuiteoapi/node-sdk";
 import type { FeishuBrandName } from "../../shared/feishu.ts";
 import { FEISHU_HTTP_TIMEOUT_MS, FEISHU_TRANSFER_TIMEOUT_MS, FEISHU_WS_HANDSHAKE_TIMEOUT_MS, FEISHU_WS_PING_TIMEOUT_S } from "../../shared/limits.ts";
+import { createActiveWebSocketAgent, getActiveProxyAgent } from "../proxy.ts";
 import type { FeishuAppAddons, FeishuAppPreset } from "./scopes.ts";
 import {
   FEISHU_RATE_LIMIT_CODES,
@@ -26,6 +29,8 @@ export interface FeishuSdkOptions {
   appSecret: string;
   log: (line: string) => void;
   domain?: string;
+  proxyAgent?: (url: string) => HttpAgent | HttpsAgent | undefined;
+  wsAgent?: HttpAgent;
 }
 
 const RATE_LIMIT_RETRIES = 4;
@@ -112,21 +117,75 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const TRANSFER_URL = /\/open-apis\/im\/v1\/(images|files)(\/|$)|\/open-apis\/im\/v1\/messages\/[^/]+\/resources\//;
 
-// The SDK default HTTP instance has no timeout, so a slow upload could hang for minutes.
-function withTimeouts(http: lark.HttpInstance): lark.HttpInstance {
-  const timed = <D>(url: string | undefined, opts: lark.HttpRequestOptions<D> = {}): lark.HttpRequestOptions<D> => ({
-    ...opts,
-    timeout: opts.timeout ?? (url !== undefined && TRANSFER_URL.test(url) ? FEISHU_TRANSFER_TIMEOUT_MS : FEISHU_HTTP_TIMEOUT_MS),
+type ProxyAgentLookup = (url: string) => HttpAgent | HttpsAgent | undefined;
+
+function domainOriginOf(domain: lark.Domain | string): string {
+  if (domain === lark.Domain.Lark) return "https://open.larksuite.com";
+  if (domain === lark.Domain.Feishu) return "https://open.feishu.cn";
+  return /^https?:\/\//iu.test(domain) ? domain : `https://${domain}`;
+}
+
+function resolveRequestUrl(url: string | undefined, baseOrigin: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url, baseOrigin).href;
+  } catch {
+    return null;
+  }
+}
+
+function applyProxyToAxiosConfig<T extends Record<string, unknown>>(
+  opts: T,
+  fullUrl: string | null,
+  resolveAgent: ProxyAgentLookup,
+): T {
+  if (fullUrl === null) return opts;
+  const agent = resolveAgent(fullUrl);
+  if (agent === undefined) return { ...opts, proxy: false };
+  return fullUrl.startsWith("https:") ? { ...opts, httpsAgent: agent } : { ...opts, httpAgent: agent };
+}
+
+let defaultProxyInterceptorInstalled = false;
+function ensureDefaultHttpProxyInterceptor(): void {
+  if (defaultProxyInterceptorInstalled) return;
+  defaultProxyInterceptorInstalled = true;
+  const inst = lark.defaultHttpInstance as unknown as {
+    interceptors?: { request?: { use: (fn: (req: Record<string, unknown>) => Record<string, unknown>) => void } };
+  };
+  inst.interceptors?.request?.use((req) => {
+    if (req.proxy === false || req.httpAgent !== undefined || req.httpsAgent !== undefined) return req;
+    const url = typeof req.url === "string" ? req.url : undefined;
+    const baseURL = typeof req.baseURL === "string" ? req.baseURL : undefined;
+    return applyProxyToAxiosConfig(req, resolveRequestUrl(url, baseURL), getActiveProxyAgent);
   });
+}
+
+// The SDK default HTTP instance has no timeout, so a slow upload could hang for minutes.
+function withTimeoutsAndProxy(
+  http: lark.HttpInstance,
+  baseOrigin: string,
+  resolveAgent: ProxyAgentLookup,
+): lark.HttpInstance {
+  const prepare = <D>(url: string | undefined, opts: lark.HttpRequestOptions<D> = {}): lark.HttpRequestOptions<D> => {
+    const withTimeout: lark.HttpRequestOptions<D> = {
+      ...opts,
+      timeout: opts.timeout ?? (url !== undefined && TRANSFER_URL.test(url) ? FEISHU_TRANSFER_TIMEOUT_MS : FEISHU_HTTP_TIMEOUT_MS),
+    };
+    return applyProxyToAxiosConfig(
+      withTimeout as unknown as Record<string, unknown>,
+      resolveRequestUrl(url, baseOrigin),
+      resolveAgent,
+    ) as unknown as lark.HttpRequestOptions<D>;
+  };
   return {
-    request: (opts) => http.request(timed(opts.url, opts)),
-    get: (url, opts) => http.get(url, timed(url, opts)),
-    delete: (url, opts) => http.delete(url, timed(url, opts)),
-    head: (url, opts) => http.head(url, timed(url, opts)),
-    options: (url, opts) => http.options(url, timed(url, opts)),
-    post: (url, data, opts) => http.post(url, data, timed(url, opts)),
-    put: (url, data, opts) => http.put(url, data, timed(url, opts)),
-    patch: (url, data, opts) => http.patch(url, data, timed(url, opts)),
+    request: (opts) => http.request(prepare(opts.url, opts)),
+    get: (url, opts) => http.get(url, prepare(url, opts)),
+    delete: (url, opts) => http.delete(url, prepare(url, opts)),
+    head: (url, opts) => http.head(url, prepare(url, opts)),
+    options: (url, opts) => http.options(url, prepare(url, opts)),
+    post: (url, data, opts) => http.post(url, data, prepare(url, opts)),
+    put: (url, data, opts) => http.put(url, data, prepare(url, opts)),
+    patch: (url, data, opts) => http.patch(url, data, prepare(url, opts)),
   };
 }
 
@@ -152,6 +211,7 @@ export async function normalizeFeishuMessageEvent(raw: lark.RawMessageEvent, bot
 }
 
 export function createFeishuSdkTransport(options: FeishuSdkOptions): FeishuTransport {
+  ensureDefaultHttpProxyInterceptor();
   const domain = options.domain ?? (options.brand === "lark" ? lark.Domain.Lark : lark.Domain.Feishu);
   const logger = {
     error: (...msg: unknown[]) => options.log(`飞书 SDK：${msg.map(String).join(" ")}`),
@@ -160,9 +220,14 @@ export function createFeishuSdkTransport(options: FeishuSdkOptions): FeishuTrans
     debug: () => {},
     trace: () => {},
   };
-  const httpInstance = withTimeouts(lark.defaultHttpInstance as unknown as lark.HttpInstance);
+  const httpInstance = withTimeoutsAndProxy(
+    lark.defaultHttpInstance as unknown as lark.HttpInstance,
+    domainOriginOf(domain),
+    options.proxyAgent ?? getActiveProxyAgent,
+  );
   const client = new lark.Client({ appId: options.appId, appSecret: options.appSecret, domain, logger, loggerLevel: lark.LoggerLevel.warn, httpInstance });
   let ws: lark.WSClient | null = null;
+  let ownedWsAgent: HttpAgent | null = null;
 
   const call = async <M extends FeishuMethod>(method: M, args: FeishuMethodArgs[M]): Promise<FeishuApiResult> => {
     const route = routeOf(method, args);
@@ -323,10 +388,15 @@ export function createFeishuSdkTransport(options: FeishuSdkOptions): FeishuTrans
           }
         },
       } as never);
+      ownedWsAgent?.destroy();
+      ownedWsAgent = options.wsAgent === undefined ? createActiveWebSocketAgent({ refreshOnConnect: true }) : null;
+      const wsAgent = options.wsAgent ?? ownedWsAgent!;
       ws = new lark.WSClient({
         appId: options.appId,
         appSecret: options.appSecret,
         domain,
+        httpInstance,
+        agent: wsAgent,
         logger,
         loggerLevel: lark.LoggerLevel.warn,
         autoReconnect: true,
@@ -343,6 +413,8 @@ export function createFeishuSdkTransport(options: FeishuSdkOptions): FeishuTrans
     async stop() {
       ws?.close({ force: true });
       ws = null;
+      ownedWsAgent?.destroy();
+      ownedWsAgent = null;
     },
   };
 }
@@ -364,6 +436,7 @@ export async function registerFeishuApp(input: {
   handlers: FeishuRegistrationHandlers;
   signal: AbortSignal;
 }): Promise<FeishuRegistrationResult> {
+  ensureDefaultHttpProxyInterceptor();
   try {
     const result = await lark.registerApp({
       signal: input.signal,

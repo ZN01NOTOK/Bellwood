@@ -1,10 +1,13 @@
 import { once } from "node:events";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { connect as netConnect, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { MESH_RELAY_BACKOFF_MAX_MS, MESH_RELAY_BACKOFF_MIN_MS, MESH_RELAY_STABLE_MS } from "../../shared/limits.ts";
 import type { AccountId, MeshCandidate } from "../../shared/mesh.ts";
 import { verifyDeviceSignature } from "../../relay/auth.ts";
 import { encodeRelayFrame, parseRelayClientFrame, relayRegisterMessage } from "../../relay/protocol.ts";
+import { createDaemonProxy, installDaemonProxy } from "../proxy.ts";
 import type { MeshIdentity } from "./identity.ts";
 import { createRelayClient, registerWithRelay, RelayDialError, type RelayClient } from "./relay-client.ts";
 import { DEVICE_A, DEVICE_B, DEVICE_C, fakeGithubFetch, makeIdentity, startTestRelay, waitFor } from "./test-helpers.ts";
@@ -263,5 +266,122 @@ describe("createRelayClient", () => {
     ca.on("state", (s) => states.push(s));
     await new Promise((r) => setTimeout(r, 1_200));
     expect(states).toEqual([]);
+  });
+
+  it("外网中继的登记 HTTP、控制 WebSocket 和数据通道都走代理，代理换端口后下次重连生效；127.0.0.1 中继仍直连", async ({ onTestFinished }) => {
+    const relay = await startTestRelay({ publicOrigin: "http://relay.test" });
+    const relayPort = Number(new URL(relay.url).port);
+
+    const startProxy = async () => {
+      const httpHits: string[] = [];
+      const connectHits: string[] = [];
+      const tunnels = new Set<import("node:stream").Duplex>();
+      const proxy = createHttpServer((req, res) => {
+        httpHits.push(req.url ?? "");
+        const target = new URL(req.url ?? "http://relay.test/");
+        const up = httpRequest(
+          { hostname: "127.0.0.1", port: relayPort, method: req.method, path: `${target.pathname}${target.search}`, headers: { ...req.headers, host: "relay.test" } },
+          (upRes) => {
+            res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+            upRes.pipe(res);
+          },
+        );
+        up.on("error", () => res.writeHead(502).end());
+        req.pipe(up);
+      });
+      proxy.on("connect", (req, clientSocket, head) => {
+        connectHits.push(req.url ?? "");
+        tunnels.add(clientSocket);
+        clientSocket.once("close", () => tunnels.delete(clientSocket));
+        const up = netConnect(relayPort, "127.0.0.1", () => {
+          clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          if (head.length > 0) up.write(head);
+          up.pipe(clientSocket);
+          clientSocket.pipe(up);
+        });
+        tunnels.add(up);
+        up.once("close", () => tunnels.delete(up));
+        up.on("error", () => clientSocket.destroy());
+        clientSocket.on("error", () => up.destroy());
+      });
+      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+      const closeAll = () => {
+        for (const s of tunnels) s.destroy();
+        tunnels.clear();
+        proxy.closeAllConnections();
+      };
+      onTestFinished(() => new Promise<void>((resolve) => {
+        closeAll();
+        proxy.close(() => resolve());
+      }));
+      return { port: (proxy.address() as AddressInfo).port, httpHits, connectHits, closeAll };
+    };
+
+    const proxyA = await startProxy();
+    const proxyB = await startProxy();
+    let currentProxyPort = proxyA.port;
+    const manager = createDaemonProxy({
+      baseEnv: {},
+      platform: "darwin",
+      readMacProxy: () => `HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : ${currentProxyPort}\nHTTPSEnable : 1\nHTTPSProxy : 127.0.0.1\nHTTPSPort : ${currentProxyPort}\n`,
+    });
+    onTestFinished(installDaemonProxy(manager));
+
+    const a = await makeIdentity(DEVICE_A);
+    const b = await makeIdentity(DEVICE_B);
+    const regA = await registerWithRelay({
+      relayUrl: "http://relay.test",
+      githubToken: "tok_alice",
+      identity: a,
+      device: { id: DEVICE_A, name: "MacA", platform: "darwin" },
+    });
+    const regB = await registerWithRelay({
+      relayUrl: "http://relay.test",
+      githubToken: "tok_alice",
+      identity: b,
+      device: { id: DEVICE_B, name: "MacB", platform: "darwin" },
+    });
+    expect(regA.state).toBe("active");
+    expect(regB.state).toBe("pending");
+    expect(proxyA.httpHits.some((u) => u.startsWith("http://relay.test/"))).toBe(true);
+
+    const ca = client("http://relay.test", regA.accountId, a);
+    ca.start();
+    await waitFor(() => ca.state() === "connected");
+    ca.send({ type: "device.activate", id: DEVICE_B });
+
+    const cb = client("http://relay.test", regA.accountId, b);
+    let bActive = false;
+    cb.on("self", (s) => { if (s === "active") bActive = true; });
+    cb.on("incoming", (from, channel) => {
+      void cb.acceptChannel(from, channel).then((s) => {
+        s.once("data", (d) => s.end(Buffer.from(`echo:${d.toString()}`)));
+      });
+    });
+    cb.start();
+    await waitFor(() => cb.state() === "connected" && bActive);
+
+    const dataStream = await ca.openChannel(DEVICE_B);
+    dataStream.write("ping");
+    const reply = await new Promise<string>((resolve) => dataStream.once("data", (d: Buffer) => resolve(d.toString())));
+    expect(reply).toBe("echo:ping");
+    dataStream.destroy();
+    // Control WS (a + b) + Data WS (a + b) all tunneled via proxyA.
+    expect(proxyA.connectHits.length).toBeGreaterThanOrEqual(4);
+
+    // Switch system proxy port and drop proxyA connections; reconnect picks up proxyB immediately.
+    currentProxyPort = proxyB.port;
+    proxyA.closeAll();
+    await waitFor(() => proxyB.connectHits.length >= 1 && ca.state() === "connected", 5_000);
+
+    // Direct 127.0.0.1 relay still bypasses proxy completely.
+    const localRelay = await startTestRelay();
+    const localId = await makeIdentity(DEVICE_C);
+    const localReg = await localRelay.register(localId);
+    const beforeLocalConnects = proxyB.connectHits.length;
+    const localClient = client(localRelay.url, localReg.accountId, localId);
+    localClient.start();
+    await waitFor(() => localClient.state() === "connected");
+    expect(proxyB.connectHits.length).toBe(beforeLocalConnects);
   });
 });

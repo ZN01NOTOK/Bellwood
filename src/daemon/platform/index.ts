@@ -114,3 +114,11 @@ export {
   type MxcV1ProbeSurface,
   type Win32MxcSupportStatus,
 } from "./win32/mxc-readonly.ts";
+export {
+  ensureLoopbackNoProxy,
+  proxyEnvVarsForConfig,
+  proxyUrlForTarget,
+  resolveSystemProxy,
+  type ResolvedProxyConfig,
+  type SystemProxyReadOptions,
+} from "./system-proxy.ts";

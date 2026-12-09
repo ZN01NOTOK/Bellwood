@@ -1,5 +1,7 @@
+import { Agent as HttpsAgent } from "node:https";
 import webpush from "web-push";
 import { PUSH_RETRY_DELAY_MS, PUSH_SEND_TIMEOUT_MS, PUSH_TTL_SECONDS, type PushPayload } from "../../shared/index.ts";
+import { getActiveProxyAgent } from "../proxy.ts";
 import type { PushSubscriptionRecord, SubscriptionStore } from "./subscriptions.ts";
 import type { VapidKeys } from "./vapid.ts";
 
@@ -14,7 +16,14 @@ interface SendOptions {
 
 export type SendPush = (subscription: PushSubscriptionRecord, body: string, options: SendOptions) => Promise<unknown>;
 
-const defaultSend: SendPush = (subscription, body, options) => webpush.sendNotification(subscription, body, options);
+const defaultSend: SendPush = (subscription, body, options) => {
+  const agent = getActiveProxyAgent(subscription.endpoint);
+  return webpush.sendNotification(
+    subscription,
+    body,
+    agent instanceof HttpsAgent ? { ...options, agent } : options,
+  );
+};
 
 export interface PushSender {
   send(payload: PushPayload): Promise<void>;

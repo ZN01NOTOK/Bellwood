@@ -165,6 +165,8 @@ export const SETUP_LOG_MAX_BYTES = 5 * 1024 * 1024;
 
 export const INTERRUPT_GRACE_MS = 5_000;
 export const INTERRUPT_POST_ACK_GRACE_MS = 30_000;
+// A turn the vendor starts after an idle or credential-refresh stdin close may run as long as a default Worker task; past that it is treated as stuck, since it holds end and new messages and a PM session has no max-time.
+export const SOFT_CLOSE_TURN_MAX_MS = DEFAULT_WORKER_MAX_TIME_MS;
 export const START_TIMEOUT_MS = 60_000;
 export const IDLE_CLOSE_MS = 10 * 60_000;
 export const BACKGROUND_TASKS_HOLD_MAX_MS = 4 * 60 * 60_000;

@@ -433,6 +433,7 @@ export interface DriverOptions {
   backgroundHoldMaxMs?: number;
   interruptGraceMs?: number;
   interruptPostAckGraceMs?: number;
+  softCloseTurnMaxMs?: number;
   commandsTimeoutMs?: number;
   startTimeoutMs?: number;
   shutdownGraceMs?: number;

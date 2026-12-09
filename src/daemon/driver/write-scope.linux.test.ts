@@ -151,6 +151,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
         { tmpDir: roTmp, writableDirs: [], writableFileRegexes: [], protectedRoots: [fixture.dataDir] },
         "linux",
       );
+      fixture.createLate();
       expect((await run(readonly)).sort()).toEqual(EXPECTED_READONLY_PROBE_OUTPUT);
     } finally {
       await fixture.close();

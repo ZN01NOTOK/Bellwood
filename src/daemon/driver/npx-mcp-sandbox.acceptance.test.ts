@@ -598,7 +598,7 @@ rl.on("line", (line) => {
 
       const sshDir = join(home, ".ssh");
       mkdirSync(sshDir, { recursive: true });
-      writeFileSync(join(sshDir, "id_test"), "SECRET_SSH_KEY");
+      writeFileSync(join(sshDir, "id_test"), "SECRET_SSH_KEY\n");
       const roPolicy = buildReadonlyPolicy({ homeDir: home, stateDir, protectedRoots: [dataDir] });
       const roCacheDirs = resolveReadonlyCacheDirs({
         homeDir: home,
@@ -610,6 +610,7 @@ rl.on("line", (line) => {
       const roScript = [
         'echo hacked > "$OWN/ro-pwned" 2>/dev/null && echo WROTE_OWN',
         'echo hacked > "$STATE/ro-pwned" 2>/dev/null && echo WROTE_STATE',
+        'echo hacked > "$SSH/ro-pwned" 2>/dev/null && echo WROTE_SSH',
         'cat "$SSH/id_test" 2>/dev/null && echo READ_SSH',
         'echo ok > "$TMPDIR/ro-tmp.txt" && echo ok > "$HOME/.npm/ro-cache.txt" && echo RO_OK',
       ].join("; ");
@@ -631,6 +632,7 @@ rl.on("line", (line) => {
       expect(roOut.trim().split("\n")).toEqual(["SECRET_SSH_KEY", "READ_SSH", "RO_OK"]);
       expect(existsSync(join(own, "ro-pwned"))).toBe(false);
       expect(existsSync(join(stateDir, "ro-pwned"))).toBe(false);
+      expect(existsSync(join(sshDir, "ro-pwned"))).toBe(false);
       expect(existsSync(join(home, ".npm", "ro-cache.txt"))).toBe(true);
     }
   });

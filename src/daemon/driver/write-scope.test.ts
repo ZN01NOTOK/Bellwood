@@ -418,6 +418,7 @@ describe.runIf(canRunSandboxExec)("真 sandbox-exec：数据目录读边界", ()
       "darwin",
     );
     mkdirSync(join(root, "ro-tmp"), { recursive: true });
+    fixture.createLate();
     expect(probe(run).trim().split("\n").sort()).toEqual(EXPECTED_READONLY_PROBE_OUTPUT);
   });
 });

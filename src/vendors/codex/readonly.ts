@@ -51,6 +51,6 @@ export function buildCodexWin32ReadonlySandboxInput(input: {
       ...writableStandardCaches(home, { ...input.files.readonly, protectedRoots: roProtectedRoots }, input.platform),
     ],
     writableFileRegexes: [],
-    ...(input.files.readonly.win32WorkerAcl ? { win32WorkerAcl: input.files.readonly.win32WorkerAcl } : {}),
+    ...(input.files.readonly.workerReadBoundary ? { workerReadBoundary: input.files.readonly.workerReadBoundary } : {}),
   };
 }

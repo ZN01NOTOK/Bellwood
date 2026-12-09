@@ -69,8 +69,8 @@ export interface IsolatedReadDir {
   readonly allow?: string;
 }
 
-/** The Windows restricted-token fallback shares the Worker SID group's data directory read deny, so it carries its own read grants. */
-export interface Win32WorkerAcl {
+/** A regular Worker's read boundary, kept for helpers that are not the read-only Worker: unverified stdio MCP probes, and the Windows restricted-token fallback whose Worker SID group still carries the data directory read deny. */
+export interface WorkerReadBoundary {
   readonly readScope: DataDirReadScope;
   readonly isolatedReadDir?: IsolatedReadDir;
 }
@@ -83,7 +83,7 @@ export interface ReadonlyPolicy {
   connectors: ReadonlyConnectorPolicy;
   stateDir?: string;
   protectedRoots?: string[];
-  win32WorkerAcl?: Win32WorkerAcl;
+  workerReadBoundary?: WorkerReadBoundary;
 }
 
 export const READONLY_SECRET_HOME_PATHS: readonly string[] = [
@@ -122,7 +122,7 @@ export interface ReadonlyPolicyInput {
   stateDir: string;
   protectedRoots?: readonly string[];
   connectors?: Partial<ReadonlyPolicy["connectors"]>;
-  win32WorkerAcl?: Win32WorkerAcl;
+  workerReadBoundary?: WorkerReadBoundary;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -196,7 +196,7 @@ export function buildReadonlyPolicy(input: ReadonlyPolicyInput): ReadonlyPolicy 
     ...(input.protectedRoots && input.protectedRoots.length > 0
       ? { protectedRoots: [...input.protectedRoots] }
       : {}),
-    ...(input.win32WorkerAcl === undefined ? {} : { win32WorkerAcl: input.win32WorkerAcl }),
+    ...(input.workerReadBoundary === undefined ? {} : { workerReadBoundary: input.workerReadBoundary }),
   };
 }
 

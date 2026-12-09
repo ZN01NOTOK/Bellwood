@@ -433,7 +433,7 @@ function runtimeReadRestrictionLine(seatKind: Exclude<AgentSeatKind, "pm">, sand
     return `- 读取限制：${dataDir}由系统令牌与 ACL 禁读，不要尝试访问。`;
   }
   if (sandbox.kind === "vendor_native_readonly" || sandbox.mode === "readonly") {
-    return `- 读取范围：与项目经理一致，可读 ${PRODUCT_NAME} 数据目录（含 \`state/\` 下的账本数据库与 \`logs/\`）和本机凭据；读到的令牌与密钥不要写进回复或外发。`;
+    return `- 读取范围：与项目经理一致，可读 ${PRODUCT_NAME} 数据目录（含 \`state/\` 下的账本数据库与 \`logs/\`）和本机凭据；读到的令牌与密钥不要写进回复或外发。账本被守护进程独占锁定，不要直接打开；要查就把 \`state/\` 下的 \`hub.sqlite\` 与（存在的）\`hub.sqlite-wal\`、\`hub.sqlite-shm\` 一起复制到会话临时目录再查副本，报损坏就重新复制。`;
   }
   return `- 读取限制：${dataDir}由沙箱策略禁读，不要尝试访问。`;
 }

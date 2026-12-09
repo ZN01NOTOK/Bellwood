@@ -575,14 +575,10 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           stateDir,
           ...(options.env ? { env: options.env } : {}),
           protectedRoots: [dataDir, sideChatMemory.root, ...extraRoots ?? []],
-          ...(platform === "win32"
-            ? {
-                win32WorkerAcl: {
-                  readScope: dataDirReadScope({ dataDir, ...sessionReadable }),
-                  isolatedReadDir: { root: sideChatMemory.root, ...(isolatedMemoryDir === undefined ? {} : { allow: isolatedMemoryDir }) },
-                },
-              }
-            : {}),
+          workerReadBoundary: {
+            readScope: dataDirReadScope({ dataDir, ...sessionReadable }),
+            isolatedReadDir: { root: sideChatMemory.root, ...(isolatedMemoryDir === undefined ? {} : { allow: isolatedMemoryDir }) },
+          },
         });
     const tmpDir = role === "worker" ? options.sessionTmp.allocate(session.id) : undefined;
     const readConnectors = async (caps?: SessionCapabilities, snapshot?: CapabilityInventory) => {

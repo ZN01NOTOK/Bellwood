@@ -462,14 +462,14 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(readonly.readonly).toMatchObject(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: join(dir, "state") }));
     expect(readonly.readonly!.secretPaths).toContain("/Users/u/.ssh");
     expect(readonly.readonly!.protectedRoots).toContain(dir);
-    expect(readonly.readonly).not.toHaveProperty("win32WorkerAcl");
+    expect(readonly.readonly!.workerReadBoundary?.readScope.dataDir).toBe(dir);
     contexts.set(9, workerContext());
     expect((await make2()(row(9, dir, "worker"))).readonly).toBeUndefined();
     contexts.set(1, projectContext());
     expect((await make2()(row(1))).readonly).toBeUndefined();
   });
 
-  it("数据目录读边界只管普通 Worker：writeScope.readScope 放行这次会话自己的启动目录；只读 Worker 不带读边界，数据目录与记忆副本根只进写侧受保护根", async () => {
+  it("数据目录读边界只管普通 Worker：writeScope.readScope 放行这次会话自己的启动目录；只读 Worker 自己不受读边界（普通 Worker 读边界只留给 MCP 探测与 Windows 回退令牌），数据目录与记忆副本根进写侧受保护根", async () => {
     const make2 = () => createLaunchPreparer({ sessionTmp, launchDir, dataDir: dir, stateDir: join(dir, "state"), homeDir: "/Users/u", osSandboxed: true, worktreesDir, getLaunchContext: (id) => contexts.get(id)!, tokens, hubSock, hubBinDir: "/agent-hub/run/bin" });
     for (const name of ["state", "backups", "pm-home", "pm-notes", "sent-files", "uploads", "tools"]) mkdirSync(join(dir, name), { recursive: true });
     mkdirSync(join(dir, "run", "bin"), { recursive: true });
@@ -487,7 +487,8 @@ describe("prepareLaunch（M2、M3）", () => {
     });
     contexts.set(9, workerContext({ readonly: true }));
     const readonly = await make2()({ ...row(9, wt, "worker"), vendor: "agy" });
-    expect(Object.keys(readonly.readonly ?? {}).sort()).toEqual(["connectors", "protectedRoots", "secretGlobs", "secretPaths", "stateDir"]);
+    expect(Object.keys(readonly.readonly ?? {}).sort()).toEqual(["connectors", "protectedRoots", "secretGlobs", "secretPaths", "stateDir", "workerReadBoundary"]);
+    expect(readonly.readonly?.workerReadBoundary?.readScope).toEqual(normal.writeScope?.readScope);
     expect(readonly.readonly?.protectedRoots?.[0]).toBe(dir);
     expect(readonly.readonly?.protectedRoots?.[1]).toMatch(/bw-scmem-/);
     expect(readonly.readonly?.secretPaths.some((p) => p.startsWith(`${dir}/`))).toBe(false);

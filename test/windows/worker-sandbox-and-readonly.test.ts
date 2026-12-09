@@ -407,7 +407,7 @@ writeFileSync(
       homeDir: realpathSync.native(homedir()),
       stateDir,
       protectedRoots: [dataDir, extraProtectedRoot],
-      win32WorkerAcl: { readScope: dataDirReadScope({ dataDir, launchDir: roLaunchDir, extraReadable: [wtDir] }) },
+      workerReadBoundary: { readScope: dataDirReadScope({ dataDir, launchDir: roLaunchDir, extraReadable: [wtDir] }) },
     });
     await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly: policy }, "win32");
     const base = { command: process.execPath, args: ["-e", "process.exit(0)"] };
@@ -419,7 +419,7 @@ writeFileSync(
         protectedRoots: policy.protectedRoots,
         writableDirs: [],
         writableFileRegexes: [],
-        ...(policy.win32WorkerAcl ? { win32WorkerAcl: policy.win32WorkerAcl } : {}),
+        ...(policy.workerReadBoundary ? { workerReadBoundary: policy.workerReadBoundary } : {}),
       },
       "win32",
       { disableWin32Mxc: true },
@@ -582,7 +582,7 @@ writeFileSync(
       homeDir: realpathSync.native(homedir()),
       stateDir,
       protectedRoots: [dataDir],
-      win32WorkerAcl: { readScope: roScope, isolatedReadDir: { root: store.root, allow: snap.path } },
+      workerReadBoundary: { readScope: roScope, isolatedReadDir: { root: store.root, allow: snap.path } },
     });
     await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly: roPolicy }, "win32");
     const roWrapped = wrapInReadonlyOsSandbox(
@@ -593,7 +593,7 @@ writeFileSync(
         protectedRoots: [dataDir],
         writableDirs: [],
         writableFileRegexes: [],
-        win32WorkerAcl: roPolicy.win32WorkerAcl,
+        workerReadBoundary: roPolicy.workerReadBoundary,
       },
       "win32",
       { disableWin32Mxc: true, allowWin32FusaFallback: true },

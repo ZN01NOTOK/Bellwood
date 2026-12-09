@@ -388,7 +388,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         ...(roProtectedRoots ? { protectedRoots: roProtectedRoots } : {}),
         writableDirs: [...ownWritableDirs, ...writableStandardCaches(home, { ...files.readonly, protectedRoots: roProtectedRoots }, this.#platform)],
         writableFileRegexes: [],
-        ...(files.readonly.win32WorkerAcl ? { win32WorkerAcl: files.readonly.win32WorkerAcl } : {}),
+        ...(files.readonly.workerReadBoundary ? { workerReadBoundary: files.readonly.workerReadBoundary } : {}),
       };
       const wrap =
         this.#readonlySpawn ??

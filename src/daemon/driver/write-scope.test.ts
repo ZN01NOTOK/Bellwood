@@ -1281,7 +1281,7 @@ describe.skipIf(process.platform === "win32")("prepareOsSandboxForLaunch（Windo
       homeDir: root,
       stateDir,
       protectedRoots: [dataDir],
-      win32WorkerAcl: { readScope: dataDirReadScope({ dataDir, launchDir }), isolatedReadDir: { root: isoRoot, allow: isoAllow } },
+      workerReadBoundary: { readScope: dataDirReadScope({ dataDir, launchDir }), isolatedReadDir: { root: isoRoot, allow: isoAllow } },
     });
     await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly }, "win32", { env });
     const logged = calls(logFile);

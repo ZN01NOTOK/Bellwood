@@ -82,6 +82,6 @@ export function agyReadonlySandboxInput(input: {
     ],
     writableFileGlobs,
     writableFileRegexes: writableFileGlobs.map(fileRegex),
-    ...(input.policy.win32WorkerAcl ? { win32WorkerAcl: input.policy.win32WorkerAcl } : {}),
+    ...(input.policy.workerReadBoundary ? { workerReadBoundary: input.policy.workerReadBoundary } : {}),
   };
 }

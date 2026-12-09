@@ -148,7 +148,7 @@ describe("只读 Worker 读权限与项目经理一致", () => {
 
   it("Windows 受限令牌降级要用的读授权原样透传，其他平台不带", () => {
     const acl = { readScope, isolatedReadDir: { root: "/tmp/bw-scmem-x", allow: "/tmp/bw-scmem-x/a" } };
-    expect(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state`, win32WorkerAcl: acl }).win32WorkerAcl).toEqual(acl);
-    expect(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state` })).not.toHaveProperty("win32WorkerAcl");
+    expect(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state`, workerReadBoundary: acl }).workerReadBoundary).toEqual(acl);
+    expect(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state` })).not.toHaveProperty("workerReadBoundary");
   });
 });

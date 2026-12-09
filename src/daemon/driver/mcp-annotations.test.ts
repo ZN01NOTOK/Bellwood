@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { buildReadonlyPolicy } from "../../shared/index.ts";
 import { createReadonlyMcpCatalogService } from "./mcp-annotations.ts";
 
@@ -17,7 +16,7 @@ it("reuses a catalog when only the session read scope changes", async () => {
   try {
     for (const session of ["first", "second"]) {
       const homeDir = tmpdir();
-      const policy = buildReadonlyPolicy({ homeDir, stateDir: homeDir, protectedRoots: [join(homeDir, session)] });
+      const policy = buildReadonlyPolicy({ homeDir, stateDir: homeDir, workerReadBoundary: { readScope: { dataDir: homeDir, readable: [session], connectable: [] } } });
       const catalog = await svc.probeForLaunch({ vendor: "agy", servers: ["docs"], homeDir, env: {}, policy });
       expect(catalog.docs?.probed).toBe(true);
     }

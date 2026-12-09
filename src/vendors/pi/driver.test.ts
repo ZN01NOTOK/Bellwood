@@ -560,9 +560,9 @@ describe("PiDriver：常驻 RPC 驱动协议与生命周期", () => {
     expect(argvEntry.argv).toContain("--no-approve");
     expect(argvEntry.argv).not.toContain("--approve");
     expect(capturedInput).not.toBeNull();
-    // Real user auth.json/models.json stay denied inside the sandbox; pi reads staged copies in private tmpDir.
-    expect(capturedInput!.secretPaths).toContain(join(h.dir, ".pi", "agent", "auth.json"));
-    expect(capturedInput!.secretPaths).toContain(join(h.dir, ".ssh"));
+    // Reads match the PM, so no credential is hidden; pi still runs from staged copies in its private tmpDir.
+    expect(capturedInput!.secretPaths).toBeUndefined();
+    expect(capturedInput!.secretGlobs).toBeUndefined();
     const privateTmp = argvEntry.envSnapshot?.TMPDIR;
     expect(privateTmp).toContain(join("tmp", String(row.id)));
     expect(argvEntry.envSnapshot?.PI_CODING_AGENT_DIR?.startsWith(`${privateTmp}`)).toBe(true);

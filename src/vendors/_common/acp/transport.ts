@@ -45,7 +45,7 @@ export function buildAcpReadonlySandboxInput(
       writableFileGlobs,
       writableFileRegexes: [],
       ...(secretPaths.length > 0 ? { secretPaths } : {}),
-      ...(policy.win32WorkerAcl ? { win32WorkerAcl: policy.win32WorkerAcl } : {}),
+      ...(policy.workerReadBoundary ? { workerReadBoundary: policy.workerReadBoundary } : {}),
     },
   };
 }

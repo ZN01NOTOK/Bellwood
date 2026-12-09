@@ -17,7 +17,7 @@ import {
   type AgentVendor,
   type DataDirReadScope,
   type IsolatedReadDir,
-  type Win32WorkerAcl,
+  type WorkerReadBoundary,
   type WriteScope,
 } from "../../shared/index.ts";
 export { secretGlobRegex } from "../../shared/index.ts";
@@ -25,6 +25,7 @@ import { dataDirDenyList, isolatedReadDirDenyList } from "./data-dir-deny.ts";
 export { dataDirDenyList, isolatedReadDirDenyList } from "./data-dir-deny.ts";
 import {
   inferStateDirFromReadonlyInput,
+  fallbackReadBoundaryOf,
   resetWin32DeniedRootCacheForTest,
   win32WorkerSandboxArgs,
 } from "./win32-sandbox.ts";
@@ -346,7 +347,7 @@ export interface ReadonlySandboxInput {
   secretGlobs?: string[];
   dataDirScope?: DataDirReadScope;
   isolatedReadDir?: IsolatedReadDir;
-  win32WorkerAcl?: Win32WorkerAcl;
+  workerReadBoundary?: WorkerReadBoundary;
 }
 
 export function readonlySeatbeltDeviceRules(): string[] {
@@ -840,7 +841,7 @@ export function prepareReadonlyOsSandbox(
     }
     if (options?.allowWin32FusaFallback === true) {
       const stateDir = inferStateDirFromReadonlyInput(input, options);
-      const acl = input.win32WorkerAcl;
+      const acl = fallbackReadBoundaryOf(input);
       const dataDir = acl?.readScope.dataDir ?? dirname(stateDir);
       const fallbackScope: WriteScope = {
         dataDir,

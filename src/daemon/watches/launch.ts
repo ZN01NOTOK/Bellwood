@@ -8,6 +8,7 @@ import { formatWin32MxcUnavailableMessage } from "../../shared/win32-mxc.ts";
 import { dataDirReadScope } from "../../shared/write-scope.ts";
 import { forceKillTree, streamClosed, termGroupAfterExit } from "../driver/process.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
+import { fallbackReadBoundaryOf } from "../driver/win32-sandbox.ts";
 import {
   SecretScanError,
   getWin32MxcSupportStatus,
@@ -120,12 +121,11 @@ export async function watchSandboxLaunch(
   const wrapOptions = { ...wrapOptionsOf(options), available: true };
   if (!kernelReadonlySandboxAvailable(platform, wrapOptions)) return null;
   const input = await sandboxInput(options, job.cwd, tmpDir, platform);
+  const boundary = fallbackReadBoundaryOf(input);
   const readonly = {
     secretPaths: input.secretPaths ?? [], secretGlobs: input.secretGlobs ?? [], connectors: { extraAllow: [], deny: [] },
     stateDir: options.stateDir, protectedRoots: [...(input.protectedRoots ?? [])],
-    ...(input.dataDirScope === undefined
-      ? {}
-      : { win32WorkerAcl: { readScope: input.dataDirScope, ...(input.isolatedReadDir === undefined ? {} : { isolatedReadDir: input.isolatedReadDir }) } }),
+    ...(boundary === undefined ? {} : { workerReadBoundary: boundary }),
   };
   await prepareOsSandboxForLaunch({ dataDir: options.dataDir, stateDir: options.stateDir, writeScope: null, readonly }, platform, { env });
   const shell = resolveSetupShell(job.command, env, undefined, platform);

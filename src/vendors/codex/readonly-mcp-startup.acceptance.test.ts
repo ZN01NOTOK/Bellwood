@@ -75,13 +75,14 @@ describe("read-only Codex Worker with no external capabilities", () => {
       });
   }
 
-  it("keeps a same-name configured server disabled and keeps the filesystem profile on start and resume", () => {
+  it("keeps a same-name configured server disabled and keeps the read-only permission profile on start and resume", () => {
     const name = "cua_repl";
     const { policy, launch, session } = worker(join(tmpdir(), "fixture"), name);
     for (const params of threadParams(configRead(launch, { [name]: { command: "fixture" } }), session)) {
       expect(params.config[`mcp_servers.${name}.enabled`]).toBe(false);
       expect(params.config.default_permissions).toBe("hub_readonly");
-      expect((params.config["permissions.hub_readonly.filesystem"] as Record<string, string>)[join(session.cwd, ".ssh")]).toBe("none");
+      expect(params.config["permissions.hub_readonly.extends"]).toBe(":read-only");
+      expect(params.config).not.toHaveProperty(["permissions.hub_readonly.filesystem"]);
       expect(params).not.toHaveProperty("sandbox");
     }
     expect(decideMcpElicitation({ serverName: name, _meta: {

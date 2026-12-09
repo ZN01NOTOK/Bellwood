@@ -49,3 +49,21 @@ it("skips scanSecretGlobs on darwin because Seatbelt enforces secretGlobs native
   await expect(probeMcpServer(spec, input, new AbortController().signal)).rejects.toThrow("sandbox unavailable");
   expect(scanSecretGlobs).not.toHaveBeenCalled();
 });
+
+it("keeps a regular Worker's data directory and memory read isolation for the probe", async () => {
+  const homeDir = tmpdir();
+  const dataDir = join(homeDir, ".agent-hub");
+  const readScope = { dataDir, readable: [join(dataDir, "tools")], connectable: [join(dataDir, "run", "hub.sock")] };
+  const policy = buildReadonlyPolicy({ homeDir, stateDir: join(dataDir, "state"), workerReadBoundary: { readScope, isolatedReadDir: { root: "/tmp/scmem", allow: "/tmp/scmem/1" } } });
+  const spec = { transport: "stdio", command: "test", args: [], env: {} } as const;
+  const input = { vendor: "agy", cwd: homeDir, homeDir, env: {}, servers: ["test"], policy } as const;
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  vi.mocked(wrapInReadonlyOsSandbox).mockReturnValue({ command: "test", args: [], osSandboxed: false });
+  await expect(probeMcpServer(spec, input, new AbortController().signal)).rejects.toThrow("sandbox unavailable");
+  expect(wrapInReadonlyOsSandbox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    dataDirScope: { ...readScope, connectable: [] },
+    isolatedReadDir: { root: "/tmp/scmem" },
+    secretPaths: expect.arrayContaining(policy.secretPaths),
+    secretGlobs: policy.secretGlobs,
+  }), "darwin", { env: {} });
+});

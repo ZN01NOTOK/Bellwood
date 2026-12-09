@@ -101,7 +101,7 @@ describe.skipIf(!isWin32)("Windows 真机：@microsoft/mxc-sdk 探测、无 MXC 
         homeDir: realpathSync.native(homedir()),
         stateDir,
         protectedRoots: [dataDir],
-        win32WorkerAcl: { readScope: scope },
+        workerReadBoundary: { readScope: scope },
       });
       await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly: fallbackPolicy }, "win32");
 
@@ -130,7 +130,7 @@ fs.writeFileSync(${JSON.stringify(join(privateTmp, "fallback-probe.json"))}, JSO
           protectedRoots: fallbackPolicy.protectedRoots,
           writableDirs: [],
           writableFileRegexes: [],
-          win32WorkerAcl: { readScope: scope },
+          workerReadBoundary: { readScope: scope },
         },
         "win32",
         { allowWin32FusaFallback: true },

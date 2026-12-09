@@ -20,7 +20,7 @@ import type { TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 type OkReport = Extract<ParsedWorkerReport, { kind: "ok" }>["report"];
 
 type TurnReportOutcome =
-  | { handled: false }
+  | { handled: false; graphStep: boolean }
   | { handled: true; outcome: "verify" }
   | { handled: true; outcome: "completed"; wakePmWithReport: boolean; completeStep: () => void }
   | { handled: true; outcome: "waiting_user" }
@@ -161,9 +161,9 @@ export function onWorkerTurnReportIn(
   opts?: TurnReportOpts,
 ): TurnReportOutcome {
   const node = stepOfActiveWorker(g.db, worker.id);
-  if (node === undefined) return { handled: false };
+  if (node === undefined) return { handled: false, graphStep: false };
   const graphRow = getGraphRow(g.db, node.graph_id);
-  if (graphRow === undefined || graphRow.status !== "active") return { handled: false };
+  if (graphRow === undefined || graphRow.status !== "active") return { handled: false, graphStep: true };
   const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
   const mergedArtifact = mergeReportArtifact(node, worker, parsed, opts, prUrl);
   const pendingAsk = hasPendingStepAsk(g, node);

@@ -14,6 +14,7 @@ import {
   makeWorkerLine,
 } from "./test-utils.ts";
 import type { Message } from "../shared/index.ts";
+import { offGraphDoneTail } from "../shared/worker.ts";
 
 describe("visibleMessages: routine Worker start and end lines", () => {
   it("hides started and ended lines and keeps reports, failures, and direct messages in order", () => {
@@ -159,7 +160,7 @@ describe("workerOutcomesOf: PM-retained reports and failures", () => {
     };
   }
 
-  it("collects reports and failures in order, unwraps PM report bodies, and ignores routine start and end lines", () => {
+  it("collects reports and failures in order, unwraps PM report bodies (dropping the off-graph done tail), and ignores routine start and end lines", () => {
     const reportBody = "=== 汇报 ===\n状态: 做完了\n摘要: 阈值挪进 VENDOR_SPECS\n=== 汇报结束 ===";
     const graphWrapped = [
       "【Worker #3 · 修 X 的汇报】",
@@ -176,7 +177,7 @@ describe("workerOutcomesOf: PM-retained reports and failures", () => {
         id: 2,
         conversationId: 1,
         line: { event: "report", status: "done", summary: "阈值挪进 VENDOR_SPECS" },
-        text: `【Worker #3 · 修 X 的汇报】\n\n${reportBody}`,
+        text: `【Worker #3 · 修 X 的汇报】\n\n${reportBody}\n\n${offGraphDoneTail(3)}`,
       }),
       makeWorkerLine({
         id: 3,

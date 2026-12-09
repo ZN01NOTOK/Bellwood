@@ -10,6 +10,7 @@ import { MESH_CANDIDATES_MAX } from "../../shared/limits.ts";
 import type { MeshCandidate } from "../../shared/mesh.ts";
 import { encodeRelayFrame, parseRelayClientFrame } from "../../relay/protocol.ts";
 import { createMeshDialer, isAllowedDirectHost, localCandidates, MESH_ALPN, startMeshListener, type MeshConnection, type MeshDialer, type MeshListener } from "./dialer.ts";
+import { createDaemonProxy, installDaemonProxy } from "../proxy.ts";
 import type { MeshIdentity } from "./identity.ts";
 import { createRelayClient, type RelayClient } from "./relay-client.ts";
 import { DEVICE_A, DEVICE_B, DEVICE_C, makeIdentity, startTestRelay, tempDir, waitFor } from "./test-helpers.ts";
@@ -192,6 +193,21 @@ describe("createMeshDialer + startMeshListener", () => {
     expect(a.dialer.linkOf(DEVICE_B)).toBe("lan");
     await waitFor(() => b.connections.length === 1);
     expect(b.connections[0]).toMatchObject({ link: "lan", peer: { id: DEVICE_A } });
+    connection.socket.destroy();
+  });
+
+  it("启用系统代理时两台可信设备的 mTLS 直连仍走 lan 不走代理", async ({ onTestFinished }) => {
+    const proxy = createDaemonProxy({
+      baseEnv: { HTTP_PROXY: "http://127.0.0.1:1", HTTPS_PROXY: "http://127.0.0.1:1" },
+    });
+    onTestFinished(installDaemonProxy(proxy));
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const connection = await a.dialer.dial(DEVICE_B);
+    expect(connection.link).toBe("lan");
+    expect(a.dialer.linkOf(DEVICE_B)).toBe("lan");
+    expect(await get(a.dialer.agentFor(DEVICE_B), "/direct")).toContain("hello from 2222 /direct");
+    await waitFor(() => b.connections.some((c) => c.link === "lan" && c.peer.id === DEVICE_A));
     connection.socket.destroy();
   });
 

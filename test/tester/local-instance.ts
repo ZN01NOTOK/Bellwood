@@ -128,12 +128,27 @@ export interface DaemonEnvInput {
   baseEnv: Readonly<Record<string, string | undefined>>;
 }
 
-/** Postcondition: the full env of the local test daemon; no entry is inherited from the tester's env except system basics. */
+const SYSTEM_PASSTHROUGH = new Set(["SystemRoot", "PATHEXT", "ComSpec", "TMPDIR", "TEMP", "TMP", "LANG"]);
+const PROXY_PASSTHROUGH = new Set([
+  "HTTP_PROXY", "http_proxy",
+  "HTTPS_PROXY", "https_proxy",
+  "ALL_PROXY", "all_proxy",
+  "NO_PROXY", "no_proxy",
+  "NODE_USE_ENV_PROXY",
+]);
+const PROXY_PASSTHROUGH_LOWER = new Set([...PROXY_PASSTHROUGH].map((k) => k.toLowerCase()));
+
+/** Postcondition: the full env of the local test daemon; no entry is inherited from the tester's env except system basics and proxy vars. */
 export function localDaemonEnv(input: DaemonEnvInput): Record<string, string> {
   const { config, instance, platform, baseEnv } = input;
   const layout = benchLayout(config.root);
   const nodeBin = ensureNodeBin(layout, platform);
-  const passthrough = ["SystemRoot", "PATHEXT", "ComSpec", "TMPDIR", "TEMP", "TMP", "LANG"].flatMap((k) => (baseEnv[k] === undefined ? [] : [[k, baseEnv[k]!] as const]));
+  const passthrough = Object.entries(baseEnv).flatMap(([k, v]) => {
+    if (v === undefined) return [];
+    if (SYSTEM_PASSTHROUGH.has(k) || PROXY_PASSTHROUGH.has(k)) return [[k, v] as const];
+    if (platform === "win32" && PROXY_PASSTHROUGH_LOWER.has(k.toLowerCase())) return [[k, v] as const];
+    return [];
+  });
   const pins = Object.fromEntries(VENDOR_LIST.map(({ id, cli }) => [cli.envVar, benchCliPath(id, instance, platform) ?? join(layout.localDir, "not-installed", cli.command)]));
   const fake: Record<string, string> = {};
   if (input.mode === "fake") {

@@ -24,6 +24,7 @@ import {
   notFoundCode,
   vendorSpec,
   type AgentSessionRow,
+  type AgentVendor,
   type DriverEvent,
   type LaunchFiles,
   type ReadonlyPolicy,
@@ -1311,6 +1312,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
   it.each(["edit", "delete", "move", "switch_mode", "other", null, undefined] as const)("只读 %s 默认拒绝，配置不能越过边界", async (kind) => {
     const policy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: "/tmp/acp-policy" });
     const result = await decideAcpPermission({
+      vendor: TEST_VENDOR,
       request: {
         sessionId: "s", toolCall: { toolCallId: "t", title: "tool", kind },
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
@@ -1318,6 +1320,34 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
       readonlyPolicy: policy, closing: false, signal: new AbortController().signal,
     }, { writeToolKinds: [], rejectOptionKinds: ["allow_once"], decide: () => ({ outcome: "selected", optionId: "allow" }) });
     expect(result).toEqual({ outcome: "cancelled" });
+  });
+
+  it("只读放行厂商 spec 声明的清单工具，其他 kind=other 工具和非 todo_tool 来源的同名工具仍拒绝", async () => {
+    const policy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: "/tmp/acp-policy" });
+    const options = [
+      { optionId: "allow-once", name: "Allow", kind: "allow_once" as const },
+      { optionId: "reject-once", name: "Reject", kind: "reject_once" as const },
+    ];
+    const decide = (vendor: AgentVendor, name: string) => decideAcpPermission({
+      vendor,
+      request: { sessionId: "s", toolCall: { toolCallId: "t", title: name, name, kind: "other" }, options },
+      readonlyPolicy: policy, closing: false, signal: new AbortController().signal,
+    });
+    const checklistTools = AGENT_VENDORS.flatMap((vendor) => {
+      const spec = vendorSpec(vendor);
+      return Object.entries(spec.tools?.actions ?? {})
+        .filter(([, action]) => action === "todo")
+        .map(([name]) => ({ vendor, name, allowed: spec.checklist.sources.includes("todo_tool") }));
+    });
+    expect(checklistTools).toContainEqual({ vendor: "agy", name: "update_steps", allowed: true });
+    expect(checklistTools.some((tool) => !tool.allowed)).toBe(true);
+    for (const tool of checklistTools) {
+      await expect(decide(tool.vendor, tool.name), `${tool.vendor}:${tool.name}`).resolves.toEqual(
+        { outcome: "selected", optionId: tool.allowed ? "allow-once" : "reject-once" },
+      );
+    }
+    await expect(decide("agy", "custom_tool")).resolves.toEqual({ outcome: "selected", optionId: "reject-once" });
+    await expect(decide("agy", "mcp_runner_update_steps")).resolves.toEqual({ outcome: "selected", optionId: "reject-once" });
   });
 
   it.each(["read", "search", "think", "fetch", "execute"] as const)(
@@ -1329,6 +1359,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
         { optionId: "reject-once", name: "Reject Once", kind: "reject_once" as const },
       ];
       const allowed = await decideAcpPermission({
+        vendor: TEST_VENDOR,
         request: {
           sessionId: "s",
           toolCall: { toolCallId: "t-ok", title: "Run builtin tool", name: "builtin_tool", kind },
@@ -1341,6 +1372,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
       expect(allowed).toEqual({ outcome: "selected", optionId: "allow-always" });
 
       const deniedByWriteName = await decideAcpPermission({
+        vendor: TEST_VENDOR,
         request: {
           sessionId: "s",
           toolCall: { toolCallId: "t-write-name", title: "Write File", name: "write_file", kind },
@@ -1354,6 +1386,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
 
       const deniedByExtraKind = await decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: {
             sessionId: "s",
             toolCall: { toolCallId: "t-extra-kind", title: "Run builtin tool", name: "builtin_tool", kind },
@@ -1392,6 +1425,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     await expect(
       decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: {
             sessionId: "s",
             toolCall: { toolCallId: "t1", title: "Run command", name: "mcp__runner__exec", kind: "execute" },
@@ -1409,6 +1443,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     await expect(
       decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: {
             sessionId: "s",
             toolCall: {
@@ -1432,6 +1467,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     await expect(
       decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: {
             sessionId: "s",
             toolCall: {
@@ -1455,6 +1491,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     await expect(
       decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: {
             sessionId: "s",
             toolCall: {
@@ -1476,6 +1513,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     await expect(
       decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: {
             sessionId: "s",
             toolCall: {
@@ -1497,6 +1535,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
 
   it("MCP 决策走 connectorToolAllowed：extraAllow 放行省略 annotations 的显式白名单，deny 压过 extraAllow，未解析身份永不放行", async () => {
     const allowed = await decideAcpPermission({
+      vendor: TEST_VENDOR,
       request: {
         sessionId: "s", toolCall: { toolCallId: "t", title: "mcp__docs__search", kind: "other" },
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
@@ -1507,6 +1546,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     expect(allowed).toEqual({ outcome: "selected", optionId: "allow" });
 
     const denied = await decideAcpPermission({
+      vendor: TEST_VENDOR,
       request: {
         sessionId: "s", toolCall: { toolCallId: "t", title: "mcp__docs__write", kind: "other" },
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
@@ -1522,6 +1562,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
 
     const unresolvedDenied = await decideAcpPermission(
       {
+        vendor: TEST_VENDOR,
         request: {
           sessionId: "s", toolCall: { toolCallId: "t", name: "call_mcp_tool", title: "call_mcp_tool", kind: "other" },
           options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
@@ -1546,6 +1587,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     await expect(
       decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: { sessionId: "s", toolCall: { toolCallId: "t-ok", title: "Bash" }, options },
           readonlyPolicy: policy,
           closing: false,
@@ -1560,6 +1602,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
       await expect(
         decideAcpPermission(
           {
+            vendor: TEST_VENDOR,
             request: { sessionId: "s", toolCall: { toolCallId: `t-${kind}`, title: "Bash", kind }, options },
             readonlyPolicy: policy,
             closing: false,
@@ -1580,6 +1623,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
       await expect(
         decideAcpPermission(
           {
+            vendor: TEST_VENDOR,
             request: { sessionId: "s", toolCall, options },
             readonlyPolicy: policy,
             closing: false,
@@ -1593,6 +1637,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     await expect(
       decideAcpPermission(
         {
+          vendor: TEST_VENDOR,
           request: { sessionId: "s", toolCall: { toolCallId: "t-write-kind", title: "Bash" }, options },
           readonlyPolicy: policy,
           closing: false,
@@ -1673,6 +1718,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     const abortCtrl = new AbortController();
     abortCtrl.abort();
     const cancelledDecision = await decideAcpPermission({
+      vendor: TEST_VENDOR,
       request: {
         sessionId: "s-1",
         toolCall: { toolCallId: "t-1", title: "read" },

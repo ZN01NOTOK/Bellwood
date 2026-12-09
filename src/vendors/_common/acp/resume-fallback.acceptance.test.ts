@@ -1031,6 +1031,7 @@ describe("Unchanged continuation, fail-closed, cross-vendor, and permission boun
     expect(args).not.toContain("--dangerously-skip-permissions");
 
     const outcome = await decideAcpPermission({
+      vendor: "agy",
       request: {
         sessionId: SAVED_UUID,
         toolCall: { toolCallId: "tc-edit", title: "Edit file", name: "edit_file", kind: "edit" },

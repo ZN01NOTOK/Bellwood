@@ -530,4 +530,65 @@ process.exit(code);
     expect(unrelatedPlan.testFiles).not.toContain("test/eval/checks.test.ts");
   });
 
+  it("selects settings, preview, and verification-matrix-runs consumers when their sources change without widening unrelated edits", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+
+    const providersPlan = selectFastLocalTests({
+      changedFiles: ["src/web/components/ProvidersSettings.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(providersPlan.testFiles).toContain("src/web/layout-switch.test.tsx");
+
+    const cssPlan = selectFastLocalTests({
+      changedFiles: ["src/web/styles.css"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(cssPlan.testFiles).toContain("src/web/components/SettingsDialog.test.tsx");
+
+    const settingsPlan = selectFastLocalTests({
+      changedFiles: ["src/web/WorkbenchSettings.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(settingsPlan.testFiles).toContain("src/web/layout-switch.test.tsx");
+    expect(settingsPlan.testFiles).toContain("src/web/m3.test.tsx");
+    expect(settingsPlan.testFiles).toContain("src/web/codex-catalog-quota.acceptance.test.tsx");
+
+    const previewPlan = selectFastLocalTests({
+      changedFiles: ["src/web/components/FilePreview.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(previewPlan.testFiles).toContain("src/web/uploads.test.tsx");
+    expect(previewPlan.testFiles).toContain("src/web/sent-files.test.tsx");
+
+    for (const source of ["docs/verification-matrix.json", "scripts/verification-matrix.ts"]) {
+      const matrixPlan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(matrixPlan.testFiles, source).toContain("scripts/verification-matrix-runs.test.ts");
+    }
+
+    const unrelatedPlan = selectFastLocalTests({
+      changedFiles: ["src/web/ui/switch.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/layout-switch.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/components/SettingsDialog.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/m3.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/codex-catalog-quota.acceptance.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/uploads.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/sent-files.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("scripts/verification-matrix-runs.test.ts");
+  });
+
 });

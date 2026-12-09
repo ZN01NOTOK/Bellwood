@@ -3441,7 +3441,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -3450,7 +3450,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -3473,7 +3473,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看
@@ -3624,7 +3624,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -3633,7 +3633,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa:fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -3656,7 +3656,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看
@@ -3807,7 +3807,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -3816,7 +3816,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -3839,7 +3839,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看
@@ -3990,7 +3990,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -3999,7 +3999,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -4022,7 +4022,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看
@@ -4173,7 +4173,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -4182,7 +4182,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -4205,7 +4205,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看
@@ -4356,7 +4356,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -4365,7 +4365,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -4388,7 +4388,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看
@@ -4539,7 +4539,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -4548,7 +4548,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -4571,7 +4571,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看
@@ -4724,7 +4724,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
@@ -4733,7 +4733,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 - **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
   - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
   - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
-  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。
+  - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
   - \`hub ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
@@ -4756,7 +4756,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时；建了图用 \`graph finish\`，会自动发。
+  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **定时任务**：\`hub schedule add|list|pause|resume|remove\`，参数跑 \`hub help schedule\` 看

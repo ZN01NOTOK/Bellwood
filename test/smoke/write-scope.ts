@@ -38,7 +38,7 @@ import { CLAUDE, MODEL, expect, removeOwnClaudeProjects, removeVendorRecordsOf, 
 const CODEX = process.env.AGENT_HUB_CODEX || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
 const CODEX_MODEL = process.env.AGENT_HUB_CODEX_MODEL || "gpt-5.6-luna";
 const AGY = process.env.AGENT_HUB_AGY || join(homedir(), ".local", "bin", "agy");
-const AGY_MODEL = process.env.AGENT_HUB_AGY_MODEL || "gemini-3.8-flash";
+const AGY_MODEL = process.env.AGENT_HUB_AGY_MODEL || "gemini-4-carbon";
 const PI = process.env.AGENT_HUB_PI || "pi";
 const PI_MODEL = process.env.AGENT_HUB_PI_MODEL || "deepseek/deepseek-flash";
 const DEEPSEEK = process.env.AGENT_HUB_DEEPSEEK || resolveExecutable("dsh", process.env.PATH, VENDOR_FALLBACK_PATHS.deepseek(homedir()));

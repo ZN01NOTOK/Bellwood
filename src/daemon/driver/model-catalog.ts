@@ -155,8 +155,7 @@ function hydratePersistedSlots(
     slot.cached = entry.catalog;
     slot.cachedAt = entry.probedAt;
     slot.degraded = false;
-    slot.availability = "available";
-    slot.availabilityAt = entry.probedAt;
+    // Leave availability unset so ensureUsable still probes live status after restart.
     slot.fingerprint = { inputs: entry.inputs, probeState: entry.probeState };
     persisted[vendor] = entry;
   }

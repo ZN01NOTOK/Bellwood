@@ -71,7 +71,7 @@ try {
     const created = await client.createPm({
       name: "阿吉",
       vendor: "agy",
-      defaultModel: "gemini-3.8-flash",
+      defaultModel: "gemini-4-carbon",
       effort: "low",
       persona: "你是阿吉，回复极简。",
     });

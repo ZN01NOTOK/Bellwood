@@ -145,7 +145,7 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
       expect(() => resolveRealPmOptions(["deepseek"], { effort: "xhigh" })).toThrow(/deepseek/);
       expect(() => resolveRealPmOptions(["opencode"], { effort: "xhigh" })).toThrow(/opencode/);
       expect(() => resolveRealPmOptions(["claude", "cursor"], { effort: "high" })).toThrow(/cursor/);
-      expect(() => resolveRealPmOptions(["agy"], { model: "gemini-4-argon", effort: "xhigh" })).toThrow(/agy/);
+      expect(() => resolveRealPmOptions(["agy"], { model: "gemini-4-carbon", effort: "xhigh" })).toThrow(/agy/);
       expect(() => resolveRealPmOptions(["claude", "codex"], { model: "opus" })).toThrow(/--model/);
       expect(resolveRealPmOptions(["claude", "codex"], { effort: "high" })).toEqual({ model: null, effort: "high" });
       expect(resolveRealPmOptions(["cursor"], { effort: "medium" })).toEqual({ model: null, effort: "medium" });

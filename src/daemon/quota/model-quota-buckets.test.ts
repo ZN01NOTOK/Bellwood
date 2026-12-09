@@ -209,10 +209,9 @@ describe("model-level quota buckets regression", () => {
     expect(lines[0]).toContain("状态: 部分受限");
     expect(lines.find((l) => l.includes("claude-opus-5-5"))).toContain("，状态: 限额已用完（重置：2026-12-02T14:20:00.000Z）");
     expect(lines.find((l) => l.includes("claude-sonnet-5-5"))).toContain("，状态: 限额已用完");
-    expect(lines.find((l) => l.includes("gpt-oss-120b"))).toContain("，状态: 限额已用完");
     expect(lines.find((l) => l.includes("gemini-4-neon"))).not.toContain("限额已用完");
-    expect(lines.find((l) => l.includes("gemini-4-argon"))).not.toContain("限额已用完");
-    expect(lines.find((l) => l.includes("gemini-3.8-flash"))).not.toContain("限额已用完");
+    expect(lines.find((l) => l.includes("gemini-4-carbon"))).not.toContain("限额已用完");
+    expect(lines.find((l) => l.includes("gemini-4-hydrogen"))).not.toContain("限额已用完");
   });
 
   it("isolates agy runtime errors and successes across claude_gpt and gemini buckets and resolves third-party errorPattern", () => {
@@ -238,7 +237,8 @@ describe("model-level quota buckets regression", () => {
     // Even when model is null, errorPattern resolves Third-party quota reached to claude_gpt.
     expect(store.observeTurnError("agy", thirdPartyMsg, { subtype: "quota_exceeded", model: null, at: NOW })?.bucket).toBe("claude_gpt");
 
-    // Unknown custom model falls back to normalized model ID.
+    // GPT and unknown custom models map to their expected quota buckets.
+    expect(resolveQuotaBucket("agy", "gpt-oss-120b")).toBe("claude_gpt");
     expect(resolveQuotaBucket("agy", "Custom-Model-X-high")).toBe("custom-model-x");
   });
 

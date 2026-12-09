@@ -85,7 +85,7 @@ describe("model catalog disk persistence and invalidation", () => {
     expect(rawJson.vendors.agy?.probedAt).toBe(now);
     expect(rawJson.vendors.agy?.inputs).toBe("fp-agy-v1");
 
-    // Second daemon boot: same fingerprints -> instant warm hit, zero queries.
+    // Second daemon boot: same fingerprints -> instant warm hit, zero queries, availability left unknown until ensureUsable probes.
     const probes2 = new Map<AgentVendor, number>();
     const sources2: Partial<Record<AgentVendor, VendorCatalogSource>> = {};
     for (const vendor of AGENT_VENDORS) {
@@ -94,6 +94,7 @@ describe("model catalog disk persistence and invalidation", () => {
         fingerprint: () => ({ inputs: `fp-${vendor}-v1`, probeState: `ps-${vendor}-v1` }),
         query: async () => {
           probes2.set(vendor, (probes2.get(vendor) ?? 0) + 1);
+          if (vendor === "codex") throw new Error("Please sign in to view available models");
           return `${vendor}-live-v2`;
         },
         parse: (raw) => liveCatalog(vendor, String(raw), `${vendor.toUpperCase()} Live V2`),
@@ -106,15 +107,27 @@ describe("model catalog disk persistence and invalidation", () => {
 
     for (const vendor of AGENT_VENDORS) {
       expect(second.current(vendor)?.models[0]?.id).toBe(`${vendor}-live-v1`);
+      expect(second.availability(vendor)).toBe("unknown");
     }
     const warm = await second.list({ waitMs: 0 });
     for (const vendor of AGENT_VENDORS) {
       const cat = warm.find((c) => c.vendor === vendor)!;
       expect(cat.source).toBe("vendor");
+      expect(cat.availability).toBe("unknown");
       expect(cat.probing).toBeUndefined();
       expect(cat.models[0]?.id).toBe(`${vendor}-live-v1`);
       expect(probes2.get(vendor) ?? 0).toBe(0);
     }
+
+    // First ensureUsable after restart still runs a live probe instead of trusting a persisted snapshot as "available".
+    expect(await second.ensureUsable("agy")).toBe("available");
+    expect(probes2.get("agy")).toBe(1);
+    expect(second.availability("agy")).toBe("available");
+    expect(await second.ensureUsable("codex")).toBe("signed_out");
+    expect(probes2.get("codex")).toBe(1);
+    expect(second.availability("codex")).toBe("signed_out");
+    const afterExpiredProbe = JSON.parse(readFileSync(cacheFile, "utf8")) as { vendors: Record<string, unknown> };
+    expect(afterExpiredProbe.vendors.codex).toBeUndefined();
   });
 
   it("drops persisted entries immediately on startup when uninstalled or inputs fingerprint changes, and evicts on runtime invalidation or sign-out", async () => {
@@ -156,9 +169,10 @@ describe("model catalog disk persistence and invalidation", () => {
     agyFp = "agy-account-b";
     claudeInstalled = false;
 
+    const codexGate = deferred<string>();
     const agyQuery = vi.fn(async () => "gemini-4-hydrogen");
     const claudeQuery = vi.fn(async () => "claude-opus-5-5");
-    const codexQuery = vi.fn(async () => "gpt-6.3-sol");
+    const codexQuery = vi.fn(async () => codexGate.promise);
 
     const second = createModelCatalogs({
       cacheFile,
@@ -194,12 +208,21 @@ describe("model catalog disk persistence and invalidation", () => {
     const onDiskAfterBoot = JSON.parse(readFileSync(cacheFile, "utf8")) as { vendors: Record<string, unknown> };
     expect(Object.keys(onDiskAfterBoot.vendors)).toEqual(["codex"]);
 
-    // Runtime fingerprint change invalidates codex immediately after cooldown and purges disk entry.
+    // Runtime fingerprint change invalidates codex immediately after cooldown and purges disk entry before re-probe completes.
     codexFp = "codex-v2";
     now += MODEL_CATALOG_FINGERPRINT_COOLDOWN_MS;
+    const pending = await second.list({ vendor: "codex", waitMs: 0 });
+    expect(pending[0]?.probing).toBe(true);
+    expect(second.current("codex")).toBeNull();
+    const onDiskWhileProbing = JSON.parse(readFileSync(cacheFile, "utf8")) as { vendors: Record<string, unknown> };
+    expect(onDiskWhileProbing.vendors.codex).toBeUndefined();
+
+    codexGate.resolve("gpt-6.3-sol");
     const listed = await second.list({ vendor: "codex" });
     expect(listed[0]?.models[0]?.id).toBe("gpt-6.3-sol");
     expect(codexQuery).toHaveBeenCalledTimes(1);
+    const onDiskAfterReprobe = JSON.parse(readFileSync(cacheFile, "utf8")) as { vendors: Record<string, { inputs?: string }> };
+    expect(onDiskAfterReprobe.vendors.codex?.inputs).toBe("codex-v2");
 
     // Reporting signed_out removes persisted entry so next restart will not show stale account models.
     second.report("codex", "signed_out");

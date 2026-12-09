@@ -5,11 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
   DEFAULT_AGENT_VENDOR,
+  MEMORY_ENTRY_MAX_BYTES,
+  MEMORY_RESIDENT_MAX_BYTES,
   PRODUCT_NAME,
   SANDBOX_PLATFORMS,
   SETUP_TIMEOUT_MS,
   USER_TO_WORKER_TAG,
   WORKER_REPORT_FORMAT,
+  WORKER_ROLES_MAX_PER_PROJECT,
+  WORKER_ROLE_CATALOG_MAX_BYTES,
   applyCapabilitiesPatch,
   defaultCapabilityPolicy,
   utf8Bytes,
@@ -24,6 +28,13 @@ import { renderHubManual } from "../shared/hub-manual.ts";
 import { HUB_USAGE } from "../hub/cli.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { ENV_SETUP_ROOT_PATH } from "../shared/limits.ts";
+import {
+  AGY_RULE_FILES_MAX,
+  AGY_RULE_FILE_MAX_BYTES,
+  AGY_RULE_SINGLE_BUDGET_BYTES,
+  AGY_RULE_TOTAL_BUDGET_BYTES,
+} from "../vendors/agy/limits.ts";
+import { splitPromptForRules } from "../vendors/agy/rules.ts";
 import { checkReadonlyWorkerSandbox, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import {
   AGENTS_NOTE,
@@ -136,21 +147,65 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prefixBefore(prompt, WORKSPACE_HEADING)).toContain(renderHubManual("pm", "claude"));
   });
 
-  it("a PM with empty memory stays within the 12,000-byte budget across all vendors, fits within agy's 20 KB single rule file with full memory and role catalog, and requires hub ask for user choices", () => {
-    const fullMemory = `- [rule] ${"m".repeat(8 * 1024 - 9)}`;
-    const fullRoles = Array.from({ length: 12 }, (_, i) => ({ name: `role-${i + 1}`, summary: "处理本项目的常规排查与验证工作" }));
+  it("a PM with empty memory stays within the 12,000-byte budget across all vendors, splits cleanly within agy's rule file budgets with full memory and role catalog, and requires hub ask for user choices", () => {
     for (const vendor of AGENT_VENDORS) {
       const base = projectContext();
       const prompt = systemPromptOf({ ...base, pm: { ...base.pm, vendor, persona: "" } }, dir, "/data/state/launch/7");
       expect(utf8Bytes(prompt), vendor).toBeLessThanOrEqual(12_000);
       expect(prompt, vendor).toContain(`必须用 \`${hub} ask\` 挂卡，不要只在文字里问。`);
+    }
 
+    const entryPrefix = "- [rule] ";
+    const entryBodyBytes = MEMORY_ENTRY_MAX_BYTES - utf8Bytes(entryPrefix);
+    const fullEntry = `${entryPrefix}${"记".repeat(Math.floor(entryBodyBytes / 3))}${"m".repeat(entryBodyBytes % 3)}`;
+    const memoryLines: string[] = [];
+    let usedBytes = 0;
+    while (usedBytes + utf8Bytes(fullEntry) + (memoryLines.length > 0 ? 1 : 0) < MEMORY_RESIDENT_MAX_BYTES - 32) {
+      usedBytes += utf8Bytes(fullEntry) + (memoryLines.length > 0 ? 1 : 0);
+      memoryLines.push(fullEntry);
+    }
+    memoryLines.push(`${entryPrefix}${"m".repeat(MEMORY_RESIDENT_MAX_BYTES - usedBytes - 1 - utf8Bytes(entryPrefix))}`);
+    const fullMemory = memoryLines.join("\n");
+    expect(utf8Bytes(fullMemory)).toBe(MEMORY_RESIDENT_MAX_BYTES);
+
+    const fullRoles = Array.from({ length: WORKER_ROLES_MAX_PER_PROJECT }, (_, i) => ({
+      name: `worker-specialist-${String(i + 1).padStart(2, "0")}`,
+      summary: "负责模块实现、边界排查与回归测试",
+    }));
+
+    for (const home of ["/Users/alex.developer", "/home/alex-developer"]) {
       const fullPrompt = buildSystemPrompt(
-        pmSeat({ memory: { dir: "/data/state/pm-memory/1", resident: fullMemory }, roles: fullRoles }),
-        vendor,
-        { cwd: dir, launchDir: "/data/state/launch/7" },
+        pmSeat({
+          workspace: {
+            name: "customer-portal",
+            description: "跨端客户工作台与后台管理系统",
+            mainFolder: `${home}/workspace/customer-portal`,
+            otherFolders: [`${home}/workspace/customer-portal-docs`],
+          },
+          memory: { dir: `${home}/.agent-hub/state/pm-memory/12`, resident: fullMemory },
+          roles: fullRoles,
+        }),
+        "agy",
+        { cwd: dir, launchDir: `${home}/.agent-hub/state/launch/3842` },
       );
-      expect(utf8Bytes(fullPrompt), `${vendor} with full 8 KB memory + role catalog`).toBeLessThanOrEqual(20_000);
+
+      const roleLine = fullPrompt.split("\n").find((line) => line.startsWith("- 可用 Worker 角色："))!;
+      expect(utf8Bytes(roleLine), home).toBeGreaterThan(WORKER_ROLE_CATALOG_MAX_BYTES - 32);
+      expect(utf8Bytes(roleLine), home).toBeLessThanOrEqual(WORKER_ROLE_CATALOG_MAX_BYTES);
+
+      const chunks = splitPromptForRules(fullPrompt);
+      expect(chunks.length, home).toBeGreaterThan(0);
+      expect(chunks.length, home).toBeLessThanOrEqual(AGY_RULE_FILES_MAX);
+      for (const chunk of chunks) {
+        const chunkBytes = utf8Bytes(chunk);
+        expect(chunkBytes, home).toBeLessThanOrEqual(AGY_RULE_FILE_MAX_BYTES);
+        expect(chunkBytes, home).toBeLessThanOrEqual(AGY_RULE_SINGLE_BUDGET_BYTES);
+      }
+      const totalBytes = chunks.reduce((sum, chunk) => sum + utf8Bytes(chunk), 0);
+      expect(totalBytes, home).toBeLessThanOrEqual(AGY_RULE_TOTAL_BUDGET_BYTES);
+      expect(utf8Bytes(fullPrompt), home).toBeLessThanOrEqual(AGY_RULE_TOTAL_BUDGET_BYTES);
+      expect(chunks.join(""), home).not.toContain("没放进规则区");
+      expect(chunks.join(""), home).toBe(fullPrompt.trim());
     }
   });
 

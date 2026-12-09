@@ -125,9 +125,10 @@ export const AgentText = memo(function AgentText({
     const extra = sentFilesOfDeliverables(deliverables).filter((f) => !hrefs.has(f.href));
     return extra.length === 0 ? own : [...own, ...extra];
   }, [message.meta, deliverables]);
-  const askCard = useMemo(() => extractAskCard(message), [message.sender, message.meta, message.text]);
+  const text = useMemo(() => sanitizeAgentText(message.text), [message.text]);
+  const askCard = useMemo(() => extractAskCard({ sender: message.sender, meta: message.meta, text }), [message.sender, message.meta, text]);
   const blocker = askCard === null ? askOf(message) : null;
-  const leanReport = useMemo(() => (leanReports && blocker?.blockerRef === undefined && askCard === null ? leanReportOf(message.text) : null), [leanReports, blocker, askCard, message.text]);
+  const leanReport = useMemo(() => (leanReports && blocker?.blockerRef === undefined && askCard === null ? leanReportOf(text) : null), [leanReports, blocker, askCard, text]);
   if (isBlankAgentTextMessage(message)) return null;
   return (
     <article
@@ -139,7 +140,7 @@ export const AgentText = memo(function AgentText({
       {blocker?.appApprovalRef !== undefined ? (
         <AppApprovalCard
           {...blocker.appApprovalRef}
-          text={message.text}
+          text={text}
           answered={blocker.answered === true}
           chosenOption={blocker.chosenOption}
           closed={blocker.closed === true}
@@ -148,7 +149,7 @@ export const AgentText = memo(function AgentText({
       ) : blocker?.sandboxApprovalRef !== undefined ? (
         <SandboxApprovalCard
           approvalId={blocker.sandboxApprovalRef.approvalId}
-          text={message.text}
+          text={text}
           answered={blocker.answered === true}
           chosenOption={blocker.chosenOption}
           closed={blocker.closed === true}
@@ -157,7 +158,7 @@ export const AgentText = memo(function AgentText({
       ) : blocker?.blockerRef !== undefined ? (
         <UserBlockerCard
           blockerId={blocker.blockerRef.blockerId}
-          text={message.text}
+          text={text}
           answered={blocker.answered === true}
           className="w-full max-w-[min(100%,36rem)]"
         />
@@ -167,7 +168,7 @@ export const AgentText = memo(function AgentText({
         <WorkerReportText report={leanReport} message={message} />
       ) : (
         <div className="w-full min-w-0 leading-relaxed">
-          <Markdown text={displayText(message.text)} files={files} messageId={message.id} />
+          <Markdown text={displayText(text)} files={files} messageId={message.id} />
           <DeliverableFiles deliverables={deliverables} className="mt-2" />
         </div>
       )}

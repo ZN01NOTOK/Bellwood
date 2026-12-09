@@ -87,7 +87,7 @@ function computeConversationList(state: HubState): ConversationEntry[] {
       ) {
         return cached.entry;
       }
-      const last = view.messages.findLast((m) => !isQuietMessage(m));
+      const last = view.messages.findLast((m) => !isQuietMessage(m) && !isBlankAgentTextMessage(m));
       const entry: ConversationEntry = {
         id: conversation.id,
         name: pm?.name ?? conversation.title,

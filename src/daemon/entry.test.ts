@@ -1,6 +1,6 @@
 // 守护进程启动失败时终端上看到什么（entry.ts）：已知的码一句话 + hint，不认识的一句话 + 日志路径，堆栈只进日志。
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -289,6 +289,9 @@ describe("守护进程启动失败：终端上的输出", () => {
 
     expect(/signal-listeners:(\d+),(\d+)/.exec(stdout)?.slice(1).map(Number)).toEqual([1, 1]);
     expect(await exited).toEqual({ code: 0, signal: null });
+    const { uiTokenFile } = resolveHubPaths(envOf("sub-ready-signal", "0"), userHome);
+    expect(stdout).toContain(`/auth?token=<令牌>，令牌在 ${uiTokenFile}`);
+    expect(stdout).not.toContain(readFileSync(uiTokenFile, "utf8").trim());
   }, 30_000);
 
   it("热重启全链路：有外壳监管时经 POST /api/self-reload 登记，全库空闲静默后正常关机、以 reloadExitCode 退出；没有监管回 409", async () => {
@@ -311,7 +314,7 @@ describe("守护进程启动失败：终端上的输出", () => {
       const url = await new Promise<URL>((resolve, reject) => {
         child.stdout.on("data", (chunk: Buffer) => {
           stdout += chunk.toString("utf8");
-          const match = /(http:\/\/127\.0\.0\.1:\d+\/auth\?token=[A-Za-z0-9_-]+)/.exec(stdout);
+          const match = /(http:\/\/127\.0\.0\.1:\d+)\/auth\?token=/.exec(stdout);
           if (match) resolve(new URL(match[1]!));
         });
         void exited.then(() => reject(new Error(`daemon exited early: ${stderr}`)));
@@ -320,7 +323,7 @@ describe("守护进程启动失败：终端上的输出", () => {
       const auth = await fetch(`${origin}/auth`, {
         method: "POST",
         headers: { "content-type": "application/json", origin },
-        body: JSON.stringify({ token: url.searchParams.get("token") }),
+        body: JSON.stringify({ token: readFileSync(resolveHubPaths(env, userHome).uiTokenFile, "utf8").trim() }),
       });
       const cookie = (auth.headers.get("set-cookie") ?? "").split(";")[0]!;
       const res = await fetch(`${origin}/api/self-reload`, {
@@ -393,6 +396,7 @@ describe("守护进程启动失败：终端上的输出", () => {
           "-framework",
           "AppKit",
           join(repoRoot, "apps/macos/DaemonSupervisor.swift"),
+          join(repoRoot, "apps/macos/DesktopLog.swift"),
           join(repoRoot, "apps/macos/StatusBarController.swift"),
           swiftMainPath,
           "-o",
@@ -444,6 +448,9 @@ describe("守护进程启动失败：终端上的输出", () => {
 
       // 4. desktop-daemon.log 包含信号、退出码、stderr 最后几行和停止重试说明
       const desktopLog = readFileSync(join(supHome, "state", "logs", "desktop-daemon.log"), "utf8");
+      expect(desktopLog).not.toContain(readFileSync(join(supHome, "state", "ui-token"), "utf8").trim());
+      expect(statSync(join(supHome, "state", "logs")).mode & 0o777).toBe(0o700);
+      expect(statSync(join(supHome, "state", "logs", "desktop-daemon.log")).mode & 0o777).toBe(0o600);
       expect(desktopLog).toContain(`Daemon (PID ${res.pid1}) exited unexpectedly: signal 9 (SIGKILL)`);
       expect(desktopLog).not.toContain(`Daemon (PID ${res.pid2}) exited unexpectedly`);
       expect(desktopLog).toContain("Fatal: simulated database corruption");
@@ -505,7 +512,7 @@ describe("守护进程启动失败：终端上的输出", () => {
       };
       child.stdout.on("data", (chunk: Buffer) => {
         stdout += chunk.toString("utf8");
-        const match = /(http:\/\/127\.0\.0\.1:\d+\/auth\?token=[A-Za-z0-9_-]+)/.exec(stdout);
+        const match = /(http:\/\/127\.0\.0\.1:\d+)\/auth\?token=/.exec(stdout);
         if (match) {
           url = new URL(match[1]!);
           check();
@@ -595,7 +602,7 @@ describe("守护进程启动失败：终端上的输出", () => {
     const ready = await new Promise<URL>((resolve, reject) => {
       child.stdout.on("data", (chunk: Buffer) => {
         stdout += chunk.toString("utf8");
-        const match = /(http:\/\/127\.0\.0\.1:\d+\/auth\?token=[A-Za-z0-9_-]+)/.exec(stdout);
+        const match = /(http:\/\/127\.0\.0\.1:\d+)\/auth\?token=/.exec(stdout);
         if (match) resolve(new URL(match[1]!));
       });
       child.stderr.on("data", (chunk: Buffer) => {

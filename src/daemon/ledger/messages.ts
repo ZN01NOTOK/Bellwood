@@ -138,6 +138,8 @@ function storeBackgroundTasks(db: Db, sessionId: SessionId, count: number): void
 export interface LedgerMessagesOptions {
   assertUserCanPost?: (conversationId: ConversationId) => void;
   afterUserPost?: (p: Pending, conversationId: ConversationId, text: string) => void;
+  afterUserRetry?: (p: Pending, conversationId: ConversationId) => void;
+  abortHandoverOnStop?: (p: Pending, conversationId: ConversationId) => boolean;
   onIndependentAskCreated?: (p: Pending, session: AgentSessionRow, message: Message, options?: string[]) => void;
   stopTakenInput?: (p: Pending, id: MessageId, source: StopSource | null) => boolean;
   ownsInput?: (id: MessageId) => boolean;
@@ -228,7 +230,7 @@ function stopSessionIn(
     db: Db;
     sessions: Pick<LedgerSessions, "liveOf" | "updateLive" | "clearStream">;
     transition: (p: Pending, id: MessageId, to: MessageStatus) => unknown;
-    options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop" | "afterUserStop">;
+    options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop" | "afterUserStop" | "abortHandoverOnStop">;
   },
   p: Pending,
   session: AgentSessionRow & { conversationId: ConversationId },
@@ -259,7 +261,8 @@ function stopSessionIn(
       : `SELECT id FROM messages WHERE session_id = ? AND sender = 'user' AND status = 'queued'`,
     session.id,
   );
-  if (!working && !leftover && queued.length === 0) return { stopped: false, stopId: null };
+  const handoverAborted = source === "user" && options.abortHandoverOnStop?.(p, session.conversationId) === true;
+  if (!working && !leftover && queued.length === 0) return { stopped: handoverAborted, stopId: null };
   for (const { id } of queued) transition(p, id, "cancelled");
   const stopId = options.nextStopId?.();
   if (working) {
@@ -790,6 +793,7 @@ export function createLedgerMessages(
       dropRateLimitRejection(p, session.id);
       enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId, source: "user" } });
       p.changes.push({ type: "message.updated", data: { message: getMessage(messageId)! } });
+      options.afterUserRetry?.(p, message.conversationId);
       return { messageId };
     });
   };

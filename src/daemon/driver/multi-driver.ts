@@ -97,6 +97,22 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
       drivers[vendor]?.invalidateVendorAuth?.(vendor);
     },
 
+    async acquireSessionExclusive(sessionId: SessionId): Promise<(() => void) | null> {
+      const row = store.get(sessionId);
+      if (!row) return null;
+      const driver = drivers[row.vendor as AgentVendor];
+      if (!driver?.acquireSessionExclusive) return () => {};
+      return driver.acquireSessionExclusive(sessionId);
+    },
+
+    isSessionExclusiveHeld(sessionId: SessionId): boolean {
+      const row = store.get(sessionId);
+      if (row) {
+        return drivers[row.vendor as AgentVendor]?.isSessionExclusiveHeld?.(sessionId) ?? false;
+      }
+      return registeredDrivers().some((d) => d.isSessionExclusiveHeld?.(sessionId) === true);
+    },
+
     async queryCommands(sessionId: SessionId): Promise<ComposerCommand[] | null> {
       const row = store.get(sessionId);
       if (!row) return null;

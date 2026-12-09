@@ -473,7 +473,7 @@ async function applyDefaultMode(
 
 type AcpConfigSession = Pick<AcpProc, "acpConn" | "configOptions">;
 
-export async function applyAcpMode(proc: AcpConfigSession, sessionId: string, modes: SessionModeState | null, targetModeId: string): Promise<boolean> {
+async function applyAcpMode(proc: AcpConfigSession, sessionId: string, modes: SessionModeState | null, targetModeId: string): Promise<boolean> {
   if (modes && modes.availableModes.some((m) => m.id === targetModeId)) {
     if (modes.currentModeId !== targetModeId) {
       await proc.acpConn.agent.request(methods.agent.session.setMode, { sessionId, modeId: targetModeId });

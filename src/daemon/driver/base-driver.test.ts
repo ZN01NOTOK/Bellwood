@@ -933,4 +933,57 @@ describe("BaseSessionDriver 公共状态机", () => {
     await Promise.all([stopping2, stopping3]);
     await driver.shutdown();
   });
+
+  it("acquireSessionExclusive：忙碌/后台任务/重入返回 null，空闲时优雅关闭常驻进程并等待退出，租约期间阻塞 start/end 并在释放后唤醒", async () => {
+    const { store } = makeMemoryStore();
+    const driver = new DummyDriver({
+      store,
+      autoExitOnStdinEnd: true,
+      idleCloseMs: 600_000,
+      prepareLaunch: dummyLaunchFiles,
+      shutdownGraceMs: 100,
+    });
+
+    await driver.send(1, { messageIds: [1], source: "user", text: "turn 1" });
+    expect(await driver.acquireSessionExclusive(1)).toBeNull();
+    expect(driver.isSessionExclusiveHeld(1)).toBe(false);
+
+    driver.exposeBackgroundChanged(1, [{ task_id: "bg-1", description: "watcher", started_at: Date.now() }]);
+    driver.exposeFinishTurn(1, { ok: true });
+    expect(await driver.acquireSessionExclusive(1)).toBeNull();
+
+    driver.exposeBackgroundChanged(1, []);
+    const idleProc = driver.exposeState(1).proc!;
+    expect(idleProc).not.toBeNull();
+
+    const release = await driver.acquireSessionExclusive(1);
+    expect(release).not.toBeNull();
+    expect(driver.isSessionExclusiveHeld(1)).toBe(true);
+    expect(driver.exposeState(1).proc).toBeNull();
+    expect(await driver.acquireSessionExclusive(1)).toBeNull();
+
+    let startResolved = false;
+    const startWait = driver.start(1).then(() => { startResolved = true; });
+    await Promise.resolve();
+    expect(startResolved).toBe(false);
+
+    release!();
+    expect(driver.isSessionExclusiveHeld(1)).toBe(false);
+    await startWait;
+    expect(startResolved).toBe(true);
+    expect(driver.exposeState(1).proc).not.toBeNull();
+
+    const release2 = await driver.acquireSessionExclusive(1);
+    expect(release2).not.toBeNull();
+    let endResolved = false;
+    const endWait = driver.end(1).then(() => { endResolved = true; });
+    await Promise.resolve();
+    expect(endResolved).toBe(false);
+    release2!();
+    await endWait;
+    expect(endResolved).toBe(true);
+
+    await driver.shutdown();
+    expect(await driver.acquireSessionExclusive(1)).toBeNull();
+  });
 });

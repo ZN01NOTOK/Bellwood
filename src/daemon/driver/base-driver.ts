@@ -65,7 +65,7 @@ import { measureTurnReservedBytes } from "../ledger/handover-budget.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { takeSessionPreamble, type PreambleTaken } from "./session-preamble.ts";
-import { consumePreWriteStop, coordinateSessionInterrupt, runsTurnWhileClosing } from "./stop-coordination.ts";
+import { consumePreWriteStop, coordinateSessionInterrupt, isSoftClose, runsTurnWhileClosing } from "./stop-coordination.ts";
 import { acquireDriverSessionExclusive } from "./session-exclusive.ts";
 import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
 import { clearKillTimer, errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
@@ -291,17 +291,13 @@ export abstract class BaseSessionDriver<
       if (!proc) continue;
       procs.push(proc);
       clearKillTimer(proc);
-      if (proc.closing === "shutdown" || proc.closing === "interrupt") continue;
-      // A pending user stop wins over shutdown, so the message is marked stopped instead of kept for replay.
-      if (st.stopRequested && this.busy(st)) {
-        proc.closing = "interrupt";
-        signalChild(proc.child, "SIGINT");
+      if (proc.closing === null && !this.busy(st) && proc.initSeen) {
+        proc.closing = "shutdown";
+        proc.child.stdin.end();
         continue;
       }
-      const wasIdle = proc.closing !== null ? !runsTurnWhileClosing(proc.closing, this.busy(st)) : !this.busy(st) && proc.initSeen;
-      proc.closing = "shutdown";
-      if (wasIdle) proc.child.stdin.end();
-      else signalChild(proc.child, "SIGINT");
+      // A pending user stop wins over shutdown, so the message is marked stopped instead of kept for replay.
+      this.hardenClose(proc, st.stopRequested && this.busy(st) ? "interrupt" : "shutdown");
     }
     if (procs.length > 0) {
       const all = Promise.all(procs.map((p) => p.exited));
@@ -805,11 +801,17 @@ export abstract class BaseSessionDriver<
     }, grace);
   }
 
-  protected sigintForInterrupt(st: TState, proc: TProc): void {
-    if (st.proc !== proc || (proc.closing !== null && !runsTurnWhileClosing(proc.closing, this.busy(st)))) return;
-    proc.closing = "interrupt";
-    signalChild(proc.child, "SIGINT");
+  /** Every stop or shutdown on a live or soft-closing process goes through here: SIGINT now, whether or not a turn runs at this instant. */
+  protected hardenClose(proc: TProc, reason: "interrupt" | "shutdown"): boolean {
+    if (proc.closing !== null && !isSoftClose(proc.closing)) return false;
+    proc.closing = reason;
     clearKillTimer(proc);
+    signalChild(proc.child, "SIGINT");
+    return true;
+  }
+
+  protected sigintForInterrupt(st: TState, proc: TProc): void {
+    if (st.proc !== proc || !this.hardenClose(proc, "interrupt")) return;
     proc.killTimer = setTimeout(() => {
       proc.killTimer = null;
       this.forceKillProc(st, proc);

@@ -158,8 +158,8 @@ describe("stop-coordination contracts", () => {
     expect(outcome.settled).toBe(true);
   });
 
-  it("awaits proc.exited instead of returning early when proc is already closing", async () => {
-    const { proc, resolveExited } = makeStubProc({ closing: "interrupt" });
+  it.each(["interrupt", "shutdown"] as const)("awaits proc.exited without signalling again when proc is already hard-closing (%s)", async (closing) => {
+    const { proc, resolveExited } = makeStubProc({ closing });
     const st: StoppableSessionState<BaseProc<unknown>, BaseBatch> = {
       proc,
       inFlight: [],
@@ -169,14 +169,16 @@ describe("stop-coordination contracts", () => {
       interruptTimer: null,
       interruptWaiters: [],
     };
+    const sendInterrupt = vi.fn();
+    const signalInterrupt = vi.fn();
 
     const outcome: { settled: boolean; err: Error | null } = { settled: false, err: null };
     const interrupting = coordinateSessionInterrupt(st, {
       dropPendingUsers: vi.fn(),
       stopIdleBackgroundTasks: () => null,
       isBusy: () => false,
-      sendInterrupt: vi.fn(),
-      signalInterrupt: vi.fn(),
+      sendInterrupt,
+      signalInterrupt,
     }).then(
       () => {
         outcome.settled = true;
@@ -189,13 +191,20 @@ describe("stop-coordination contracts", () => {
     await Promise.resolve();
     expect(outcome.err).toBeNull();
     expect(outcome.settled).toBe(false);
+    expect(sendInterrupt).not.toHaveBeenCalled();
+    expect(signalInterrupt).not.toHaveBeenCalled();
     resolveExited();
     await interrupting;
     expect(outcome.err).toBeNull();
     expect(outcome.settled).toBe(true);
   });
 
-  it.each(["idle", "auth_refresh"] as const)("signals a turn the vendor runs after a %s close instead of waiting for it to exit", async (closing) => {
+  it.each([
+    ["idle", true],
+    ["idle", false],
+    ["auth_refresh", true],
+    ["auth_refresh", false],
+  ] as const)("hardens a %s close into a signalled stop whether or not a turn runs yet (busy=%s)", async (closing, busy) => {
     const { proc } = makeStubProc({ closing });
     const st: StoppableSessionState<BaseProc<unknown>, BaseBatch> = {
       proc, inFlight: [], stopRequested: false, turnInterrupted: false, starting: null, interruptTimer: null, interruptWaiters: [],
@@ -204,7 +213,7 @@ describe("stop-coordination contracts", () => {
     const signalInterrupt = vi.fn();
     let settled = false;
     const interrupting = coordinateSessionInterrupt(st, {
-      dropPendingUsers: vi.fn(), stopIdleBackgroundTasks: () => null, isBusy: () => true, sendInterrupt, signalInterrupt,
+      dropPendingUsers: vi.fn(), stopIdleBackgroundTasks: () => null, isBusy: () => busy, sendInterrupt, signalInterrupt,
     }).then(() => { settled = true; });
     await Promise.resolve();
     expect(st.stopRequested).toBe(true);

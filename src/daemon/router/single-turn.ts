@@ -1,3 +1,4 @@
+import { normalizeAgentText } from "../../shared/agent-text.ts";
 import { turnFailureReason, type Driver } from "../../shared/driver.ts";
 import type { SessionId, TokenUsage } from "../../shared/domain.ts";
 import { describeFailure } from "../../shared/errors.ts";
@@ -87,8 +88,10 @@ export function createRouterTurnRunner(options: RouterTurnRunnerOptions): Router
 
     const unsub = driver.onEvent((evSessionId, event) => {
       if (evSessionId !== sessionId) return;
-      if (event.type === "agent.text" && !event.parentToolUseId) texts.push(event.text);
-      else if (event.type === "turn.ended") {
+      if (event.type === "agent.text") {
+        const clean = event.parentToolUseId ? null : normalizeAgentText(event.text);
+        if (clean !== null) texts.push(clean.trim());
+      } else if (event.type === "turn.ended") {
         turnEnded = true;
         if (event.ok && !event.interrupted) settle({ kind: "ok" });
         else if (event.error) failRaw(turnFailureReason(event.error));
@@ -138,10 +141,7 @@ export function createRouterTurnRunner(options: RouterTurnRunnerOptions): Router
       }
     }
 
-    const text = texts
-      .map((t) => t.trim())
-      .filter((t) => t !== "")
-      .join("\n\n");
+    const text = texts.join("\n\n");
     const durationMs = elapsed();
     switch (outcome.kind) {
       case "ok":

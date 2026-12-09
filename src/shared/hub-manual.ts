@@ -26,7 +26,7 @@ function graphUsage(vendor: AgentVendor): string {
   const read = spec.capabilities.skills === "native"
     ? `建图前先加载 \`${spec.prompt.skillNamePrefix ?? ""}${TASK_GRAPH_SKILL_NAME}\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册`
     : "建图前先读「你的工作区」里的任务图手册";
-  return `\`${HUB} graph create|show|list|patch|done|decide|skip|cancel|finish\`。${read}，里面有每条命令的写法。`;
+  return `\`${HUB} graph create|show|list|patch|done|decide|skip|cancel|finish\`。${read}。`;
 }
 
 export const HUB_MANUAL: readonly HubCapability[] = [
@@ -41,7 +41,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）和历史`,
     what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",
     when: `要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 ${WORKER_SEND_MAX_TOKENS / 1_000}K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。`,
-    visible: "工作台多一张 Worker 卡片；它每干完一轮你会收到 `【Worker #编号（标题）的汇报】`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。",
+    visible: "工作台多一张 Worker 卡片；每轮干完你收到 `【Worker #编号（标题）的汇报】`，不再需要就 `end` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。",
   },
   {
     id: "graph",
@@ -49,9 +49,9 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     commands: ["graph.create", "graph.show", "graph.list", "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.cancel", "graph.finish"],
     seats: ["pm"],
     usage: graphUsage,
-    what: "把一件事拆成有依赖的几步，每步一个 Worker；就绪的步骤自动开工，按顺序交棒。",
-    when: "要分几个会话做，步骤之间有依赖，或中途要用户确认时。",
-    visible: "工作台显示每步进度；顺利完成的步骤不打扰你，报偏离、有问题、出错或全图完成时才找你。`graph finish` 结束整张图，结果发到总助。",
+    what: "把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。",
+    when: "活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。",
+    visible: "工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。",
   },
   {
     id: "ask",

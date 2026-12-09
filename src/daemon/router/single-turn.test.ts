@@ -131,6 +131,26 @@ describe("createRouterTurnRunner", () => {
     expect(result).toMatchObject({ ok: true, text: "第一段\n\n第二段", usage: null });
   });
 
+  it("drops NUL/whitespace-only text segments and strips control chars from kept text", async () => {
+    driver.onTurn = (emit) => {
+      emit(text("\n\x00\n\x00\n"));
+      emit(text("正常\x00回复\r\n第二行"));
+      emit(text("\n \n\x07"));
+      emit(ended());
+    };
+    expect(await runner()(request())).toMatchObject({ ok: true, text: "正常回复\n第二行" });
+  });
+
+  it("returns empty text when every segment is NUL/whitespace, including partial text on timeout", async () => {
+    driver.onTurn = (emit) => {
+      emit(text("\n\x00\n\x00\n"));
+      emit(ended());
+    };
+    expect(await runner()(request())).toMatchObject({ ok: true, text: "" });
+    driver.onTurn = (emit) => emit(text("半\x00句"));
+    expect(await runner()(request({ timeoutMs: 30 }))).toMatchObject({ ok: false, reason: "timeout", partialText: "半句" });
+  });
+
   it("到 timeoutMs 时打断这一轮，返回 ok: false 和已经收到的文字", async () => {
     driver.onTurn = (emit) => emit(text("写了一半"));
     const result = await runner()(request({ timeoutMs: 30 }));

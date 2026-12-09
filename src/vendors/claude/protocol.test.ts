@@ -116,6 +116,17 @@ describe("assistant 事件", () => {
     ]);
   });
 
+  it("NUL-only text blocks are dropped before joining, and embedded control chars are stripped", () => {
+    const obj = {
+      type: "assistant",
+      uuid: "u-nul",
+      message: { content: [{ type: "text", text: "\n\x00\n\x00\n" }, { type: "text", text: "正常\x00回复" }, { type: "text", text: "\x00" }] },
+    };
+    expect(parseAssistant(obj, JSON.stringify(obj), 9)).toEqual([{ type: "agent.text", uuid: "u-nul", text: "正常回复", at: 9 }]);
+    const blank = { type: "assistant", uuid: "u-blank", message: { content: [{ type: "text", text: "\n\x00\n" }] } };
+    expect(parseAssistant(blank, JSON.stringify(blank), 9)).toEqual([]);
+  });
+
   it("thinking 块（真实日志里单独一个事件，内容常是空的）出 agent.thinking，不带内容", () => {
     const obj = { type: "assistant", uuid: "u2", message: { content: [{ type: "thinking", thinking: "", signature: "abc" }] } };
     expect(parseAssistant(obj, JSON.stringify(obj), 5)).toEqual([{ type: "agent.thinking", uuid: "u2", at: 5 }]);

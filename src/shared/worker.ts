@@ -228,13 +228,23 @@ export function isWorkerReportHeader(workerId: WorkerId, title: string, header: 
 const GRAPH_WAIT_ENVELOPE_HEAD = /^【任务图 #\d+[^\n]*等你处理】[^\n]*\n\n/u;
 const GRAPH_WAIT_ENVELOPE_TAIL = /\n\n(?:回答或打回|换人)：[^\n]+。$/u;
 
+/** PM-only nudge appended to an off-graph Worker's done report; stripped wherever the report body is shown. */
+export function offGraphDoneTail(workerId: WorkerId): string {
+  return `【系统】Worker #${workerId} 这轮做完了：不再需要就 ${HUB_COMMAND} worker end ${workerId} 收工；后面还要接审查、合并等有依赖的步骤，用任务图接上（${HUB_COMMAND} graph create，或 ${HUB_COMMAND} worker start --node 补进已有图）。`;
+}
+
+function stripOffGraphDoneTail(workerId: WorkerId, body: string): { body: string; tail: string | null } {
+  const tail = offGraphDoneTail(workerId);
+  return body.endsWith(`\n\n${tail}`) ? { body: body.slice(0, -(tail.length + 2)), tail } : { body, tail: null };
+}
+
 export function unwrapWorkerReportText(worker: { id: WorkerId; title: string }, text: string): string {
   const header = reportHeaders(worker.id, worker.title).find((prefix) => text.startsWith(`${prefix}\n\n`));
   let body = header === undefined ? text : text.slice(header.length + 2);
   if (GRAPH_WAIT_ENVELOPE_HEAD.test(body)) {
     body = body.replace(GRAPH_WAIT_ENVELOPE_HEAD, "").replace(GRAPH_WAIT_ENVELOPE_TAIL, "");
   }
-  return body;
+  return stripOffGraphDoneTail(worker.id, body).body;
 }
 
 function splitWorkerReportEnvelope(
@@ -254,6 +264,10 @@ function splitWorkerReportEnvelope(
       waitTail = tailMatch[0].trimStart();
       rest = rest.slice(0, tailMatch.index);
     }
+  } else {
+    const stripped = stripOffGraphDoneTail(worker.id, rest);
+    rest = stripped.body;
+    waitTail = stripped.tail;
   }
   return { header: matchedHeader, waitHead, payload: rest, waitTail };
 }

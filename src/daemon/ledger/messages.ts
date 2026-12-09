@@ -1,4 +1,5 @@
 import { resumesAfterShutdown } from "./workers/kind.ts";
+import { normalizeAgentText } from "../../shared/agent-text.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
 import { APP_APPROVAL_SETTLED_LABELS } from "../../shared/app-approval.ts";
 import { isVisibleSystemInput } from "../../shared/taken-input.ts";
@@ -528,10 +529,18 @@ export function createLedgerMessages(
         }
         return;
       case "agent.text": {
+        const text = normalizeAgentText(event.text);
+        if (text === null) {
+          if (event.parentToolUseId === undefined) {
+            if (liveOf(sessionId).streaming) updateLive(p, sessionId, clearStreaming);
+            else p.after.push(() => sessions.clearStream(sessionId));
+          }
+          return "blank_text";
+        }
         const dedupeKey = agentMessageDedupeKey(sessionId, event.uuid);
         const replayed = db.get("SELECT 1 AS x FROM messages WHERE dedupe_key = ?", dedupeKey) !== undefined;
         const meta = replayed || session.conversationId === null ? null : textMeta;
-        const inserted = insertAgentMessage(ctx, p, session, { kind: "text", text: event.text, meta, dedupeKey });
+        const inserted = insertAgentMessage(ctx, p, session, { kind: "text", text, meta, dedupeKey });
         if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => applyAgentTextLive(l, event.at, event.parentToolUseId === undefined));
         }

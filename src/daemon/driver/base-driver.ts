@@ -752,12 +752,8 @@ export abstract class BaseSessionDriver<
     if (!st.background.replace(rawTasks, at)) return;
     this.emit(st.id, { type: "background.changed", count: st.background.count, tasks: st.background.snapshot(), at });
     if (st.background.active === wasActive || st.idleTimer === null) return;
-    if (!proc.closing && !this.busy(st) && !st.ended) {
-      if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {
-        this.clearTimer(st, "idleTimer");
-        this.closeStdin(st, proc, "auth_refresh");
-      } else this.armIdle(st, proc);
-    }
+    // Vendors report the drain right before they start a turn of their own, so a stale process retires in afterTurn instead.
+    if (!proc.closing && !this.busy(st) && !st.ended) this.armIdle(st, proc);
   }
 
   protected stopIdleBackgroundTasks(st: TState, proc: TProc): Promise<void> | null {
@@ -788,9 +784,18 @@ export abstract class BaseSessionDriver<
   protected closeStdin(st: TState, proc: TProc, reason: ClosingReason): void {
     proc.closing = reason;
     proc.child.stdin.end();
-    const grace = this.opts.interruptGraceMs;
     clearKillTimer(proc);
+    this.#armCloseEscalation(st, proc);
+  }
+
+  #armCloseEscalation(st: TState, proc: TProc): void {
+    const grace = this.opts.interruptGraceMs;
     proc.killTimer = setTimeout(() => {
+      // A turn the vendor started on its own after stdin EOF is not a stop request; let it finish before signalling.
+      if (st.proc === proc && (proc.closing === "idle" || proc.closing === "auth_refresh") && this.busy(st)) {
+        this.#armCloseEscalation(st, proc);
+        return;
+      }
       signalChild(proc.child, "SIGINT");
       proc.killTimer = setTimeout(() => {
         proc.killTimer = null;

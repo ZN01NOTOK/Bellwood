@@ -96,6 +96,36 @@ describe("a self-waking vendor whose model replied while background commands run
     expect(reportsOf(workerId)).toEqual([]);
   });
 
+  it("hands the held draft to the PM with the failure when the vendor's own wake turn is interrupted", () => {
+    const workerId = workerWithBackground("claude", report("有问题", "CI is red"));
+    f.emit(workerId, { type: "background.changed", count: 0, tasks: [], at: f.now() });
+    f.emit(workerId, { type: "turn.started", at: f.now() });
+    f.emit(workerId, { type: "agent.text", uuid: "wake", text: "Downloading the CI logs", at: f.now() });
+    f.emit(workerId, { type: "turn.ended", ok: false, interrupted: true, messageIds: [], durationMs: 5, at: f.now() });
+
+    const failures = f.db.all<{ text: string; summary: string }>(
+      "SELECT text, json_extract(meta, '$.summary') AS summary FROM messages WHERE worker_id = ? AND json_extract(meta, '$.event') = 'turn_failed'", workerId,
+    );
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.summary).toBe("被系统中断");
+    expect(failures[0]!.text).toContain("这一轮没做完：被系统中断");
+    expect(failures[0]!.text).toContain("摘要: CI is red");
+    expect(failures[0]!.text).not.toContain("用户亲手停了");
+    f.advance(10 * MINUTE);
+    f.ledger.runDueBackgroundWaits(f.now());
+    expect(reportsOf(workerId)).toEqual([]);
+  });
+
+  it("hands the held draft to the PM with the failure when the waiting process crashes", () => {
+    const workerId = workerWithBackground("claude", report("有问题", "CI is red"));
+    f.emit(workerId, { type: "session.exited", reason: "crash", exitCode: 1, signal: null, hadResult: false, messageIds: [], at: f.now() });
+    const failures = f.db.all<{ text: string }>(
+      "SELECT text FROM messages WHERE worker_id = ? AND json_extract(meta, '$.event') = 'turn_failed'", workerId,
+    );
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.text).toContain("摘要: CI is red");
+  });
+
   it.each(["PM follow-up", "user direct chat"])("keeps the draft held while a %s turn runs past the wake grace", (source) => {
     const graphId = f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
     const workerId = workerWithBackground("claude", report("做完了", "CI passed"), graphId);

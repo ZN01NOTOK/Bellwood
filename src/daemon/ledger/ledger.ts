@@ -607,7 +607,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         return;
       }
       if (scoped.type === "message.processing" || scoped.type === "turn.started" || scoped.type === "session.started") turns.afterDriverEvent(p, session, scoped);
-      if (scoped.type === "session.exited" || scoped.type === "driver.error") turns.settleExit(p, session, scoped);
+      const exited = scoped.type === "session.exited" || scoped.type === "driver.error" ? turns.settleExit(p, session, scoped) : null;
       if (session.role === "pm") pmDelivery.recordEventIn(session.id, scoped);
       const result = messages.applyEvent(p, session, scoped, textMeta);
       turns.recordOutputIn(p, session, scoped);
@@ -618,7 +618,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (result !== "duplicate_tool") reminders.observe(p, session, scoped);
       loadedSkills.afterDriverEvent(session, scoped);
-      workers.afterDriverEvent(p, session, scoped);
+      workers.afterDriverEvent(p, session, scoped, exited?.turn.stopSource ?? null);
       handover.afterDriverEvent(p, session, scoped);
       schedules.afterDriverEvent(p, session, scoped);
       projectCatalog.afterDriverEvent(p, session, scoped);

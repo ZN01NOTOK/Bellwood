@@ -317,6 +317,20 @@ describe("matchStampPaths", () => {
     ]) {
       expect(matchStampPaths([file], globsOf("### Task-graph branch, commit, and worktree provenance stay paired"))).toEqual([file]);
     }
+    expect(matchStampPaths(["src/daemon/proxy.ts"], parseStampPaths(review))).toEqual(["src/daemon/proxy.ts"]);
+    expect(matchStampPaths(["src/daemon/proxy.ts"], globsOf("### Growing data has a cap in limits.ts"))).toEqual(["src/daemon/proxy.ts"]);
+    expect(matchStampPaths(["src/daemon/feishu/setup-service.ts"], globsOf("### Stale in-flight requests never overwrite newer state or navigation"))).toEqual([
+      "src/daemon/feishu/setup-service.ts",
+    ]);
+    expect(matchStampPaths(["src/daemon/router/single-turn.ts"], globsOf("### Ledger state invariants hold across every transition and reader path"))).toEqual([
+      "src/daemon/router/single-turn.ts",
+    ]);
+    for (const file of ["src/daemon/ledger/turns.ts", "src/daemon/driver/stop-coordination.ts"]) {
+      expect(matchStampPaths([file], globsOf("### Later events never overwrite an earlier stop, failure, or source classification"))).toEqual([file]);
+    }
+    for (const file of ["SECURITY.md", "README.md", "README.zh-CN.md", "docs/write-scope.md", "docs/ui-standard.md"]) {
+      expect(matchStampPaths([file], globsOf("### Security and policy docs stay consistent across English, Chinese, and sibling manuals"))).toEqual([file]);
+    }
   });
 
   it("requires execution evidence for each changed read-only MCP entry point", () => {

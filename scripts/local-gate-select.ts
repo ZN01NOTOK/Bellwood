@@ -166,7 +166,29 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: [
       "src/web/components/RouterWorkbench.tsx",
       "src/web/components/RouterStream.tsx",
+      "src/web/components/ProvidersSettings.tsx",
+      "src/web/WorkbenchSettings.tsx",
     ],
+  },
+  {
+    testFile: "src/web/components/SettingsDialog.test.tsx",
+    include: ["src/web/styles.css"],
+  },
+  {
+    testFile: "src/web/m3.test.tsx",
+    include: ["src/web/WorkbenchSettings.tsx"],
+  },
+  {
+    testFile: "src/web/codex-catalog-quota.acceptance.test.tsx",
+    include: ["src/web/WorkbenchSettings.tsx"],
+  },
+  {
+    testFile: "src/web/uploads.test.tsx",
+    include: ["src/web/components/FilePreview.tsx"],
+  },
+  {
+    testFile: "src/web/sent-files.test.tsx",
+    include: ["src/web/components/FilePreview.tsx"],
   },
   {
     testFile: "src/web/App.test.tsx",
@@ -285,6 +307,10 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   {
     testFile: "test/eval/checks.test.ts",
     include: ["src/shared/memory-index-audit.ts", "src/shared/memory-audit.ts"],
+  },
+  {
+    testFile: "scripts/verification-matrix-runs.test.ts",
+    include: ["docs/verification-matrix.json", "scripts/verification-matrix.ts"],
   },
   {
     testFile: "scripts/staged-lockfile.test.ts",

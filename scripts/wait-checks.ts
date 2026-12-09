@@ -121,7 +121,6 @@ export type WaitVerdict =
       reason:
         | "closed"
         | "conflict"
-        | "behind"
         | "migration-claim"
         | "checks-failed"
         | "missing-required-checks"
@@ -300,8 +299,8 @@ function hasMergeConflict(pr: PullRequestSnapshot): boolean {
 }
 
 /**
- * An open PR fails with `behind` when GitHub reports mergeStateStatus BEHIND, and with `migration-claim` when
- * ctx.migrationConflicts, fetched fresh for this poll, is non-empty; both apply even when every check is green.
+ * An open PR fails with `migration-claim` when ctx.migrationConflicts, fetched fresh for this poll, is non-empty, even when every
+ * check is green. A PR behind its base does not fail: the merge queue tests it against the latest base before merging.
  */
 export function evaluatePullRequest(
   snapshot: PullRequestSnapshot,
@@ -398,21 +397,6 @@ export function evaluatePullRequest(
       missingRequired,
       message: `PR #${pr.number} has merge conflicts (mergeable=${snapshot.mergeable}, mergeStateStatus=${snapshot.mergeStateStatus}); GitHub will not run pull_request workflows.`,
       nextStep: "Fetch origin/main, merge or rebase onto origin/main to resolve conflicts, run pnpm typecheck, pnpm test:related, and pnpm verify, push, and re-run node scripts/wait-checks.ts.",
-    };
-  }
-
-  if (state === "OPEN" && snapshot.mergeStateStatus === "BEHIND") {
-    return {
-      kind: "fail",
-      pr,
-      reason: "behind",
-      failed,
-      waiting,
-      passed,
-      exempt,
-      missingRequired,
-      message: `PR #${pr.number} is behind ${pr.baseRefName}.`,
-      nextStep: `On the PR branch, run git fetch origin, git merge origin/${pr.baseRefName}, and git push. Then wait for checks on the new head.`,
     };
   }
 

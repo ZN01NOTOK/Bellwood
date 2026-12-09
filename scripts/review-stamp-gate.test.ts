@@ -8,10 +8,16 @@ import {
   GATE_STATUS_CREATOR,
   PR_FILES_API_MAX,
   REVIEW_STATUS_CONTEXT,
+  QUEUE_LOOKUP_ATTEMPTS,
+  QUEUE_LOOKUP_RETRY_MS,
   decideGateStatus,
+  decideMergeGroupStatus,
   main,
+  queuedEntriesIn,
+  type QueueEntry,
   matchStampPaths,
   parseStampPaths,
+  type CommitStatus,
   type GateDeps,
 } from "./review-stamp-gate.ts";
 import { GIT_MAX_BUFFER_BYTES } from "../src/shared/limits.ts";
@@ -540,5 +546,138 @@ describe("main", () => {
     gh.deps.fetch = (async () => new Response("{}", { status: 502 })) as typeof fetch;
     expect(await main([], ENV, gh.deps)).toBe(1);
     expect(gh.logs[0]).toContain("502");
+  });
+});
+
+const PR_A = "a".repeat(40);
+const PR_B = "c".repeat(40);
+const MAIN = "d".repeat(40);
+const GROUP_A = "e".repeat(40);
+const GROUP_B = "f".repeat(40);
+const ENTRY_A: QueueEntry = { pr: 11, prHead: PR_A, head: GROUP_A, base: MAIN };
+const ENTRY_B: QueueEntry = { pr: 12, prHead: PR_B, head: GROUP_B, base: GROUP_A };
+const success = { state: "success", description: "Independent Bellwood review: PASS on this commit", creator: "reviewer" } as const;
+
+describe("queuedEntriesIn", () => {
+  it("returns the group's own entry and every earlier entry it was built on, stopping at the base branch", () => {
+    expect(queuedEntriesIn([ENTRY_A, ENTRY_B], GROUP_B)).toEqual([ENTRY_B, ENTRY_A]);
+    expect(queuedEntriesIn([ENTRY_A, ENTRY_B], GROUP_A)).toEqual([ENTRY_A]);
+  });
+
+  it("fails closed when the commit is no queue entry, an entry has no base, or the chain loops", () => {
+    expect(queuedEntriesIn([ENTRY_A], GROUP_B)).toBeNull();
+    expect(queuedEntriesIn([{ ...ENTRY_A, base: null }], GROUP_A)).toBeNull();
+    expect(queuedEntriesIn([{ ...ENTRY_A, base: GROUP_B }, ENTRY_B], GROUP_B)).toBeNull();
+  });
+});
+
+describe("decideMergeGroupStatus", () => {
+  it("passes only when every contained PR head carries a success, whoever posted it", () => {
+    const gatePass = { state: "success", description: "No high-risk paths changed; review stamp not required", creator: GATE_STATUS_CREATOR } as const;
+    expect(decideMergeGroupStatus([ENTRY_B, ENTRY_A], new Map<string, CommitStatus | null>([[PR_A, success], [PR_B, gatePass]]))).toEqual({
+      state: "success",
+      description: "Review stamps present on queued heads: #12, #11",
+    });
+  });
+
+  it("fails, never stays pending, when a contained head lacks a success or the group cannot be resolved", () => {
+    const pending = { state: "pending", description: "Needs an independent review PASS on this commit: migrations/0049.sql", creator: GATE_STATUS_CREATOR } as const;
+    expect(decideMergeGroupStatus([ENTRY_B, ENTRY_A], new Map<string, CommitStatus | null>([[PR_A, pending], [PR_B, success]]))).toEqual({
+      state: "failure",
+      description: `PR #11 has no ${REVIEW_STATUS_CONTEXT} success on its head aaaaaaa`,
+    });
+    expect(decideMergeGroupStatus([ENTRY_A], new Map([[PR_A, null]])).state).toBe("failure");
+    expect(decideMergeGroupStatus(null, new Map()).state).toBe("failure");
+  });
+});
+
+function fakeQueue(queueResponses: unknown[], statuses: Record<string, unknown[]>) {
+  const requests: RecordedRequest[] = [];
+  const logs: string[] = [];
+  const sleeps: number[] = [];
+  let queueReads = 0;
+  const deps: GateDeps = {
+    readReviewMd: () => { throw new Error("a merge group never reads REVIEW.md"); },
+    log: (line) => logs.push(line),
+    sleep: async (ms) => void sleeps.push(ms),
+    fetch: (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, method: init?.method ?? "GET", body: init?.body === undefined ? undefined : JSON.parse(String(init.body)), auth: new Headers(init?.headers).get("authorization") });
+      const sha = /\/commits\/([0-9a-f]{40})\/statuses/u.exec(url)?.[1];
+      const json = url.endsWith("/graphql") ? queueResponses[Math.min(queueReads++, queueResponses.length - 1)] : sha !== undefined ? (statuses[sha] ?? []) : {};
+      return new Response(JSON.stringify(json), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch,
+  };
+  return { deps, requests, logs, sleeps };
+}
+
+const queueOf = (entries: QueueEntry[]) => ({
+  data: { repository: { mergeQueue: { entries: { nodes: entries.map((e) => ({
+    headCommit: e.head === null ? null : { oid: e.head },
+    baseCommit: e.base === null ? null : { oid: e.base },
+    pullRequest: { number: e.pr, headRefOid: e.prHead },
+  })) } } } },
+});
+const reviewStatus = (state: string, login: string) => [{ context: REVIEW_STATUS_CONTEXT, state, description: "x", creator: { login } }];
+const QUEUE_ENV = {
+  GITHUB_EVENT_NAME: "merge_group", GITHUB_REPOSITORY: "acme/widgets", HEAD_SHA: GROUP_B, QUEUE_BASE_REF: "refs/heads/main", GH_TOKEN: "t0k",
+  GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "99",
+};
+
+describe("main on a merge group", () => {
+  it("reads the queue for the base branch and posts success on the group commit when every contained PR head is stamped", async () => {
+    const gh = fakeQueue([queueOf([ENTRY_A, ENTRY_B])], { [PR_A]: reviewStatus("success", "reviewer"), [PR_B]: reviewStatus("success", GATE_STATUS_CREATOR) });
+    expect(await main([], QUEUE_ENV, gh.deps)).toBe(0);
+    expect(gh.requests.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual([
+      "POST /graphql",
+      `GET /repos/acme/widgets/commits/${PR_B}/statuses`,
+      `GET /repos/acme/widgets/commits/${PR_A}/statuses`,
+      `POST /repos/acme/widgets/statuses/${GROUP_B}`,
+    ]);
+    expect(gh.requests[0]!.body).toMatchObject({ variables: { owner: "acme", name: "widgets", branch: "main" } });
+    expect(gh.requests.at(-1)!.body).toEqual({
+      state: "success",
+      description: "Review stamps present on queued heads: #12, #11",
+      context: REVIEW_STATUS_CONTEXT,
+      target_url: "https://github.com/acme/widgets/actions/runs/99",
+    });
+  });
+
+  it("fails the group when an earlier PR it contains lost its stamp, so a batch cannot carry an unreviewed PR in", async () => {
+    const gh = fakeQueue([queueOf([ENTRY_A, ENTRY_B])], { [PR_A]: reviewStatus("pending", GATE_STATUS_CREATOR), [PR_B]: reviewStatus("success", "reviewer") });
+    expect(await main([], QUEUE_ENV, gh.deps)).toBe(0);
+    expect(gh.requests.at(-1)!.body).toMatchObject({ state: "failure", description: `PR #11 has no ${REVIEW_STATUS_CONTEXT} success on its head aaaaaaa` });
+  });
+
+  it("rereads a queue that does not list the group yet, then fails closed instead of leaving the status pending", async () => {
+    const late = fakeQueue([queueOf([ENTRY_A]), queueOf([ENTRY_A, ENTRY_B])], { [PR_A]: reviewStatus("success", "r"), [PR_B]: reviewStatus("success", "r") });
+    expect(await main([], QUEUE_ENV, late.deps)).toBe(0);
+    expect(late.sleeps).toEqual([QUEUE_LOOKUP_RETRY_MS]);
+    expect(late.requests.at(-1)!.body).toMatchObject({ state: "success" });
+
+    const never = fakeQueue([queueOf([ENTRY_A])], {});
+    expect(await main([], QUEUE_ENV, never.deps)).toBe(0);
+    expect(never.sleeps).toHaveLength(QUEUE_LOOKUP_ATTEMPTS - 1);
+    expect(never.requests.at(-1)!.body).toMatchObject({ state: "failure" });
+  });
+
+  it("posts failure when the queue query errors, and posts nothing on --dry-run", async () => {
+    const broken = fakeQueue([{ errors: [{ message: "Resource not accessible by integration" }] }], {});
+    expect(await main([], QUEUE_ENV, broken.deps)).toBe(0);
+    expect(broken.logs[0]).toContain("Resource not accessible by integration");
+    expect(broken.requests.at(-1)!.body).toMatchObject({ state: "failure" });
+
+    const dry = fakeQueue([queueOf([ENTRY_A, ENTRY_B])], { [PR_A]: reviewStatus("success", "r"), [PR_B]: reviewStatus("success", "r") });
+    expect(await main(["--dry-run"], QUEUE_ENV, dry.deps)).toBe(0);
+    expect(dry.requests.filter((r) => r.method === "POST").map((r) => new URL(r.url).pathname)).toEqual(["/graphql"]);
+  });
+
+  it("returns 1 without posting when the merge group env is incomplete", async () => {
+    for (const key of ["GITHUB_REPOSITORY", "HEAD_SHA", "GH_TOKEN", "QUEUE_BASE_REF"] as const) {
+      const gh = fakeQueue([], {});
+      expect(await main([], { ...QUEUE_ENV, [key]: undefined }, gh.deps)).toBe(1);
+      expect(gh.logs[0]).toContain(key);
+      expect(gh.requests).toEqual([]);
+    }
   });
 });

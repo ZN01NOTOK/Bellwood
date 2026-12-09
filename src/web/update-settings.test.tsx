@@ -12,7 +12,7 @@ import { queryClient } from "./query-client.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makePm, makeSnapshot } from "./test-utils.ts";
 import { UPDATE_DISMISSED_KEY, UPDATE_QUERY_KEY, useCheckForUpdates } from "./update-model.ts";
 
-const RELEASES = "https://github.com/maodesikeng-boop/agent-hub/releases";
+const RELEASES = "https://github.com/ZN01NOTOK/Bellwood/releases";
 const DOWNLOAD = `${RELEASES}/download/v0.3.0`;
 
 function bundledUpdate(overrides: Partial<Extract<UpdateStatus, { status: "update_available" }>> = {}): UpdateStatus {

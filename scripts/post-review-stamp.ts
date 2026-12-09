@@ -40,7 +40,7 @@ export type CleanWaitResult =
   | { ok: true; mergeStateStatus: string; state: string; waitedMs: number }
   | {
       ok: false;
-      reason: "moved_head" | "closed" | "dirty" | "behind" | "unstable" | "timeout" | "query_error";
+      reason: "moved_head" | "closed" | "dirty" | "unstable" | "timeout" | "query_error";
       mergeStateStatus?: string;
       message: string;
       waitedMs: number;
@@ -48,8 +48,8 @@ export type CleanWaitResult =
 
 /**
  * Polls `gh pr view` after posting a `bellwood/review` success stamp until GitHub reports mergeStateStatus CLEAN.
- * Postcondition: returns ok:true on CLEAN, HAS_HOOKS, DRAFT, or MERGED; fails fast on moved head, CLOSED, DIRTY,
- * BEHIND, or UNSTABLE; retries transient gh errors up to MAX_TRANSIENT_CLEAN_POLL_ERRORS; returns timeout once timeoutMs elapses.
+ * Postcondition: returns ok:true on CLEAN, HAS_HOOKS, BEHIND (the merge queue retests on the latest base), DRAFT, or MERGED;
+ * fails fast on moved head, CLOSED, DIRTY, or UNSTABLE; retries transient gh errors up to MAX_TRANSIENT_CLEAN_POLL_ERRORS; returns timeout once timeoutMs elapses.
  */
 export async function waitForPrCleanState(
   input: {
@@ -132,14 +132,11 @@ export async function waitForPrCleanState(
     if (data.isDraft === true || mergeState === "DRAFT") {
       return { ok: true, mergeStateStatus: mergeState, state: state || "OPEN", waitedMs: waited() };
     }
-    if (mergeState === "CLEAN" || mergeState === "HAS_HOOKS") {
+    if (mergeState === "CLEAN" || mergeState === "HAS_HOOKS" || mergeState === "BEHIND") {
       return { ok: true, mergeStateStatus: mergeState, state: state || "OPEN", waitedMs: waited() };
     }
     if (mergeState === "DIRTY") {
       return { ok: false, reason: "dirty", mergeStateStatus: mergeState, message: `PR #${input.pr} has merge conflicts (mergeStateStatus=DIRTY)`, waitedMs: waited() };
-    }
-    if (mergeState === "BEHIND") {
-      return { ok: false, reason: "behind", mergeStateStatus: mergeState, message: `PR #${input.pr} is behind base branch (mergeStateStatus=BEHIND)`, waitedMs: waited() };
     }
     if (mergeState === "UNSTABLE") {
       return { ok: false, reason: "unstable", mergeStateStatus: mergeState, message: `PR #${input.pr} is unstable (mergeStateStatus=UNSTABLE)`, waitedMs: waited() };

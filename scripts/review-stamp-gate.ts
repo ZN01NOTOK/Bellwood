@@ -1,5 +1,6 @@
-// This repository's merge gate for review stamps, run by .github/workflows/review-stamp.yml under pull_request_target.
+// This repository's merge gate for review stamps, run by .github/workflows/review-stamp.yml under pull_request_target and merge_group.
 // The gate reads REVIEW.md on the base commit and verifies PR heads without checking out or running PR code.
+// On a merge queue group commit it posts success only when every PR the group contains already carries a success on its head.
 // Branch protection requires REVIEW_STATUS_CONTEXT. This gate posts success for PRs that touch no listed path, and pending otherwise,
 // until the Bellwood daemon posts success after an independent review PASS on the PR's head commit.
 import { execFileSync } from "node:child_process";
@@ -190,19 +191,64 @@ function diffSignature(files: readonly PrDiffFile[]): string | null {
   ]));
 }
 
+/** One merge queue entry: the queued PR, its head commit, and the merge group commit GitHub built for it on top of `base`. */
+export interface QueueEntry {
+  pr: number;
+  prHead: string;
+  head: string | null;
+  base: string | null;
+}
+
+/**
+ * Returns the queue entries whose changes the merge group commit `groupHead` contains: its own entry, then each entry its base
+ * was built on, back to the first one built on a base-branch commit.
+ * Returns null when no entry has groupHead as its merge group commit, or a contained entry has no known base, so the gate fails closed.
+ */
+export function queuedEntriesIn(entries: readonly QueueEntry[], groupHead: string): QueueEntry[] | null {
+  const byHead = new Map(entries.flatMap((entry) => (entry.head === null ? [] : [[entry.head, entry] as const])));
+  const chain: QueueEntry[] = [];
+  for (let entry = byHead.get(groupHead); entry !== undefined; entry = byHead.get(entry.base)) {
+    if (entry.base === null || chain.includes(entry)) return null;
+    chain.push(entry);
+  }
+  return chain.length === 0 ? null : chain;
+}
+
+/**
+ * Decides the REVIEW_STATUS_CONTEXT status on a merge group commit from the latest status on each contained PR head.
+ * Posts success only when every contained PR head carries a success; otherwise posts failure, which removes the group from the queue
+ * instead of leaving it pending until the queue times out.
+ * Postcondition: descriptions are at most 140 characters.
+ */
+export function decideMergeGroupStatus(
+  chain: readonly QueueEntry[] | null,
+  stamps: ReadonlyMap<string, CommitStatus | null>,
+): { state: "success" | "failure"; description: string } {
+  if (chain === null) return { state: "failure", description: "This commit is not a merge queue entry the gate can resolve" };
+  const unstamped = chain.find((entry) => stamps.get(entry.prHead)?.state !== "success");
+  if (unstamped !== undefined) {
+    return { state: "failure", description: clip(`PR #${unstamped.pr} has no ${REVIEW_STATUS_CONTEXT} success on its head ${unstamped.prHead.slice(0, 7)}`) };
+  }
+  return { state: "success", description: clip(`Review stamps present on queued heads: ${chain.map((entry) => `#${entry.pr}`).join(", ")}`) };
+}
+
 export interface GateDeps {
   fetch: typeof fetch;
   readReviewMd: () => string;
   isCleanBaseMerge?: (commits: MergeCommits) => boolean;
+  sleep?: (ms: number) => Promise<void>;
   log: (line: string) => void;
 }
 
-interface GateEnv {
+interface ApiEnv {
   repo: string;
-  pr: number;
-  sha: string;
   token: string;
   api: string;
+}
+
+interface GateEnv extends ApiEnv {
+  pr: number;
+  sha: string;
   runUrl: string | null;
   before: string | null;
   base: string | null;
@@ -214,7 +260,7 @@ function gateEnvOf(env: Readonly<Record<string, string | undefined>>): GateEnv |
   const pr = Number(env.PR_NUMBER);
   if (!Number.isInteger(pr) || pr <= 0) return `PR_NUMBER is not a PR number: ${env.PR_NUMBER}`;
   if (!COMMIT_SHA.test(env.HEAD_SHA!)) return `HEAD_SHA is not a full commit SHA: ${env.HEAD_SHA}`;
-  const runUrl = env.GITHUB_SERVER_URL && env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null;
+  const runUrl = runUrlOf(env);
   const before = env.BEFORE_SHA;
   const base = env.GITHUB_SHA;
   return {
@@ -224,7 +270,11 @@ function gateEnvOf(env: Readonly<Record<string, string | undefined>>): GateEnv |
   };
 }
 
-async function github<T>(g: GateEnv, deps: GateDeps, path: string, init?: { method: "POST"; body: unknown }): Promise<T> {
+function runUrlOf(env: Readonly<Record<string, string | undefined>>): string | null {
+  return env.GITHUB_SERVER_URL && env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null;
+}
+
+async function github<T>(g: ApiEnv, deps: GateDeps, path: string, init?: { method: "POST"; body: unknown }): Promise<T> {
   const response = await deps.fetch(`${g.api}${path}`, {
     method: init?.method ?? "GET",
     headers: {
@@ -255,7 +305,7 @@ async function headSha(g: GateEnv, deps: GateDeps): Promise<string> {
   return (await github<{ head: { sha: string } }>(g, deps, `/repos/${g.repo}/pulls/${g.pr}`)).head.sha;
 }
 
-async function currentStatus(g: GateEnv, deps: GateDeps, sha = g.sha): Promise<CommitStatus | null> {
+async function currentStatus(g: ApiEnv, deps: GateDeps, sha: string): Promise<CommitStatus | null> {
   const statuses = await github<Array<{ context: string; state: CommitStatusState; description: string | null; creator: { login: string } | null }>>(
     g,
     deps,
@@ -323,20 +373,115 @@ async function carryOnBaseMerge(g: GateEnv, deps: GateDeps): Promise<CarryDecisi
   }
 }
 
+/** GitHub may not list a just-built merge group yet, so the gate rereads the queue this many times before failing closed. */
+export const QUEUE_LOOKUP_ATTEMPTS = 3;
+export const QUEUE_LOOKUP_RETRY_MS = 5_000;
+const QUEUE_ENTRIES_MAX = 100;
+
+const QUEUE_ENTRIES_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    mergeQueue(branch: $branch) {
+      entries(first: ${QUEUE_ENTRIES_MAX}) {
+        nodes { headCommit { oid } baseCommit { oid } pullRequest { number headRefOid } }
+      }
+    }
+  }
+}`;
+
+interface QueueEntryNode {
+  headCommit: { oid: string } | null;
+  baseCommit: { oid: string } | null;
+  pullRequest: { number: number; headRefOid: string } | null;
+}
+
+async function listQueueEntries(g: ApiEnv, deps: GateDeps, branch: string): Promise<QueueEntry[]> {
+  const [owner, name] = g.repo.split("/");
+  const result = await github<{ data?: { repository?: { mergeQueue?: { entries?: { nodes?: QueueEntryNode[] } } | null } }; errors?: Array<{ message: string }> }>(
+    g, deps, "/graphql", { method: "POST", body: { query: QUEUE_ENTRIES_QUERY, variables: { owner, name, branch } } },
+  );
+  if (result.errors?.length) throw new Error(`GitHub GraphQL mergeQueue answered: ${result.errors.map((e) => e.message).join("; ")}`);
+  return (result.data?.repository?.mergeQueue?.entries?.nodes ?? []).flatMap((node) => node.pullRequest === null ? [] : [{
+    pr: node.pullRequest.number,
+    prHead: node.pullRequest.headRefOid,
+    head: node.headCommit?.oid ?? null,
+    base: node.baseCommit?.oid ?? null,
+  }]);
+}
+
+interface MergeGroupEnv extends ApiEnv {
+  sha: string;
+  branch: string;
+  runUrl: string | null;
+}
+
+function mergeGroupEnvOf(env: Readonly<Record<string, string | undefined>>): MergeGroupEnv | string {
+  const missing = ["GITHUB_REPOSITORY", "HEAD_SHA", "GH_TOKEN", "QUEUE_BASE_REF"].filter((k) => !env[k]);
+  if (missing.length > 0) return `missing ${missing.join(", ")}`;
+  if (!COMMIT_SHA.test(env.HEAD_SHA!)) return `HEAD_SHA is not a full commit SHA: ${env.HEAD_SHA}`;
+  if (!/^[^/]+\/[^/]+$/u.test(env.GITHUB_REPOSITORY!)) return `GITHUB_REPOSITORY is not owner/name: ${env.GITHUB_REPOSITORY}`;
+  return {
+    repo: env.GITHUB_REPOSITORY!, sha: env.HEAD_SHA!, token: env.GH_TOKEN!, api: env.GITHUB_API_URL || "https://api.github.com",
+    branch: env.QUEUE_BASE_REF!.replace(/^refs\/heads\//u, ""), runUrl: runUrlOf(env),
+  };
+}
+
+/**
+ * Posts REVIEW_STATUS_CONTEXT on a merge queue group commit: success when every PR the group contains has a success on its head,
+ * failure otherwise or when the queue or a status cannot be read, so a group never waits on a status that will not come.
+ */
+async function mergeGroupMain(dryRun: boolean, env: Readonly<Record<string, string | undefined>>, deps: GateDeps): Promise<number> {
+  const g = mergeGroupEnvOf(env);
+  if (typeof g === "string") {
+    deps.log(`review-stamp gate: ${g}`);
+    return 1;
+  }
+  let decision: { state: "success" | "failure"; description: string };
+  let chain: QueueEntry[] | null = null;
+  try {
+    for (let attempt = 1; chain === null && attempt <= QUEUE_LOOKUP_ATTEMPTS; attempt++) {
+      if (attempt > 1) await (deps.sleep ?? defaultSleep)(QUEUE_LOOKUP_RETRY_MS);
+      chain = queuedEntriesIn(await listQueueEntries(g, deps, g.branch), g.sha);
+    }
+    const stamps = new Map<string, CommitStatus | null>();
+    for (const entry of chain ?? []) stamps.set(entry.prHead, await currentStatus(g, deps, entry.prHead));
+    decision = decideMergeGroupStatus(chain, stamps);
+  } catch (error) {
+    deps.log(`review-stamp gate: ${(error as Error).message}`);
+    decision = { state: "failure", description: "Could not read the merge queue or review stamps; requeue to retry" };
+  }
+  deps.log(JSON.stringify({ mergeGroup: g.sha, prs: chain?.map((entry) => entry.pr) ?? null, decision, dryRun }));
+  if (dryRun) return 0;
+  try {
+    await github(g, deps, `/repos/${g.repo}/statuses/${g.sha}`, {
+      method: "POST",
+      body: { ...decision, context: REVIEW_STATUS_CONTEXT, ...(g.runUrl === null ? {} : { target_url: g.runUrl }) },
+    });
+    return 0;
+  } catch (error) {
+    deps.log(`review-stamp gate: ${(error as Error).message}`);
+    return 1;
+  }
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms));
+
 const defaultDeps: GateDeps = {
   fetch: (...args) => fetch(...args),
   readReviewMd: () => readFileSync("REVIEW.md", "utf8"),
   isCleanBaseMerge,
+  sleep: defaultSleep,
   log: (line) => console.log(line),
 };
 
 /**
  * Reads GITHUB_REPOSITORY, PR_NUMBER, HEAD_SHA, and GH_TOKEN from env and REVIEW.md from the working tree (the base checkout).
+ * When GITHUB_EVENT_NAME is merge_group, HEAD_SHA is the merge group commit and QUEUE_BASE_REF names the queue's branch instead of PR_NUMBER.
  * With `--dry-run`, prints the decision and posts nothing, so a read-only token can rehearse it against real PRs.
  * Returns the process exit code: 0 after posting or keeping, 1 on a configuration or API error.
  */
 export async function main(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, deps: GateDeps = defaultDeps): Promise<number> {
   const dryRun = argv.includes("--dry-run");
+  if (env.GITHUB_EVENT_NAME === "merge_group") return mergeGroupMain(dryRun, env, deps);
   const g = gateEnvOf(env);
   if (typeof g === "string") {
     deps.log(`review-stamp gate: ${g}`);
@@ -352,7 +497,7 @@ export async function main(argv: readonly string[], env: Readonly<Record<string,
       return 0;
     }
     const matched = matchStampPaths(files, globs);
-    let decision = decideGateStatus({ matched, filesTruncated: truncated, current: await currentStatus(g, deps) });
+    let decision = decideGateStatus({ matched, filesTruncated: truncated, current: await currentStatus(g, deps, g.sha) });
     const carry = decision.kind === "post" && decision.state === "pending" && !truncated && g.before !== null
       ? await carryOnBaseMerge(g, deps)
       : null;

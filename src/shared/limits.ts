@@ -318,7 +318,7 @@ export const MAX_QUOTA_REASON_CHARS = 160;
 export const MAX_CODEX_MODELS_CACHE_BYTES = 4 * 1024 * 1024;
 export const CODEX_MODELS_CACHE_FALLBACK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const UPDATE_RELEASE_REPO = "maodesikeng-boop/agent-hub";
+export const UPDATE_RELEASE_REPO = "ZN01NOTOK/Bellwood";
 export const UPDATE_CHECK_TTL_MS = 60 * 60_000;
 export const UPDATE_CHECK_RETRY_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 8_000;

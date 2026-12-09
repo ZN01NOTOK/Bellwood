@@ -68,12 +68,12 @@ When your repositories span a laptop, a desktop, and a Linux server, **Router** 
 
 ### 1. Download the desktop app (unsigned preview)
 
-Download from **[GitHub Releases](https://github.com/maodesikeng-boop/agent-hub/releases/latest)**:
+Download from **[GitHub Releases](https://github.com/ZN01NOTOK/Bellwood/releases/latest)**:
 
 | Platform | Installer | Checksum |
 | :-- | :-- | :-- |
-| **macOS 13+** (Apple silicon, bundles runtime and daemon) | [`Bellwood-macos-arm64.dmg`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-macos-arm64.dmg) | [`.sha256`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-macos-arm64.dmg.sha256) |
-| **Windows x64** (Windows 11 recommended; no admin rights, no WSL 2, bundles runtime) | [`Bellwood-windows-x64-setup.exe`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-windows-x64-setup.exe) | [`.sha256`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-windows-x64-setup.exe.sha256) |
+| **macOS 13+** (Apple silicon, bundles runtime and daemon) | [`Bellwood-macos-arm64.dmg`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-macos-arm64.dmg) | [`.sha256`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-macos-arm64.dmg.sha256) |
+| **Windows x64** (Windows 11 recommended; no admin rights, no WSL 2, bundles runtime) | [`Bellwood-windows-x64-setup.exe`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-windows-x64-setup.exe) | [`.sha256`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-windows-x64-setup.exe.sha256) |
 
 Both builds are unsigned previews, so first launch needs OS approval. On **macOS**, drag **Bellwood** to **Applications**, open it once and click **Done**, then choose **Open Anyway** in **System Settings → Privacy & Security**. On **Windows**, click **More info → Run anyway** on SmartScreen (for parallel git worktrees on Windows, install Git for Windows in **Settings → Providers** or run `winget install --id Git.Git -e --source winget`).
 
@@ -85,13 +85,13 @@ Both builds are unsigned previews, so first launch needs OS approval. On **macOS
 ```sh
 # macOS
 shasum -a 256 -c Bellwood-macos-arm64.dmg.sha256
-gh attestation verify Bellwood-macos-arm64.dmg -R maodesikeng-boop/agent-hub
+gh attestation verify Bellwood-macos-arm64.dmg -R ZN01NOTOK/Bellwood
 ```
 
 ```powershell
 # Windows
 Get-FileHash Bellwood-windows-x64-setup.exe -Algorithm SHA256
-gh attestation verify Bellwood-windows-x64-setup.exe -R maodesikeng-boop/agent-hub
+gh attestation verify Bellwood-windows-x64-setup.exe -R ZN01NOTOK/Bellwood
 ```
 
 </details>
@@ -150,7 +150,7 @@ Click `+` in the project list header to open **New project manager**, enter a **
 Requires **Node.js >= 24.12** (native `.ts` execution and `node:sqlite`), **pnpm 10**, and **git**. Internal package names, `~/.agent-hub`, and `fusa-*` crates keep their historical names for zero-migration upgrades; see [docs/README.md](docs/README.md#naming-lineage).
 
 ```sh
-git clone https://github.com/maodesikeng-boop/agent-hub.git
+git clone https://github.com/ZN01NOTOK/Bellwood.git
 cd agent-hub
 pnpm install --frozen-lockfile
 pnpm start                          # builds dist/web and starts daemon on 127.0.0.1:4317

@@ -31,13 +31,8 @@ function pr(overrides: Partial<PullRequestSnapshot> = {}): PullRequestSnapshot {
 const ctx = { elapsedMs: 0, startupGraceMs: 90_000, explicitPrArg: true, localHead: null };
 
 describe("evaluatePullRequest against a moved main", () => {
-  it("fails a green PR whose base moved, and says how to update it", () => {
-    const verdict = evaluatePullRequest(pr({ mergeStateStatus: "BEHIND" }), ctx);
-    expect(verdict.kind).toBe("fail");
-    if (verdict.kind === "fail") {
-      expect(verdict.reason).toBe("behind");
-      expect(verdict.nextStep).toContain("main");
-    }
+  it("passes a green PR whose base moved, because the merge queue retests it on the latest main", () => {
+    expect(evaluatePullRequest(pr({ mergeStateStatus: "BEHIND" }), { ...ctx, migrationConflicts: [] }).kind).toBe("pass");
   });
 
   it("fails a green PR whose migration number another open PR holds, even though its own checks passed earlier", () => {

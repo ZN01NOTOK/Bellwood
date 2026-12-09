@@ -17,7 +17,7 @@ sudo apt-get update && sudo apt-get install -y git procps
 # Install Node.js 24 LTS from https://nodejs.org/en/download into /usr/local or ~/.local, then enable pnpm:
 corepack enable pnpm
 
-git clone https://github.com/maodesikeng-boop/agent-hub.git ~/agent-hub
+git clone https://github.com/ZN01NOTOK/Bellwood.git ~/agent-hub
 cd ~/agent-hub
 pnpm install --frozen-lockfile
 pnpm build

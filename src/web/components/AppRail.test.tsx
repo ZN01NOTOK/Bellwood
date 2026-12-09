@@ -218,7 +218,7 @@ describe("AppRail", () => {
       currentVersion: "0.4.0",
       installKind: "bundled",
       platformTarget: "macos-arm64",
-      releaseUrl: "https://github.com/maodesikeng-boop/agent-hub/releases/tag/v0.5.0",
+      releaseUrl: "https://github.com/ZN01NOTOK/Bellwood/releases/tag/v0.5.0",
       checkedAt: 100,
       latestVersion: "0.5.0",
       tagName: "v0.5.0",

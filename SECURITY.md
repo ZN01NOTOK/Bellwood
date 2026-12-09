@@ -10,7 +10,7 @@ Report vulnerabilities in vendor CLIs or dependencies to their maintainers. Bell
 
 ## Report a vulnerability privately
 
-1. Open [GitHub's private vulnerability report form](https://github.com/maodesikeng-boop/agent-hub/security/advisories/new).
+1. Open [GitHub's private vulnerability report form](https://github.com/ZN01NOTOK/Bellwood/security/advisories/new).
 2. Include the affected version or commit, the impact, and the steps to reproduce the issue. Keep vulnerability details out of public issues and pull requests.
 
 This project handles reports as time permits. Allow time for a fix before disclosing the issue publicly.
@@ -67,7 +67,7 @@ Use Chat only and Collaborator with people you trust. Guest messages can instruc
 
 ### 私下报告漏洞
 
-1. 打开 [GitHub 私密漏洞报告表单](https://github.com/maodesikeng-boop/agent-hub/security/advisories/new)。
+1. 打开 [GitHub 私密漏洞报告表单](https://github.com/ZN01NOTOK/Bellwood/security/advisories/new)。
 2. 提供受影响的版本或提交号、影响和复现步骤。请勿把漏洞细节贴到公开 Issue 或 Pull Request。
 
 项目尽力处理报告。公开披露前，请留出修复时间。

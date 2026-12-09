@@ -76,7 +76,7 @@ const makeRecord = (id: string, overrides: Partial<RoundRecord> = {}): RoundReco
       outcome: { kept: false, reason: "引起右栏换行变坏" },
     },
   ],
-  pr: "https://github.com/maodesikeng-boop/agent-hub/pull/338",
+  pr: "https://github.com/ZN01NOTOK/Bellwood/pull/338",
   next: { action: "fix", below: ["chat.normal@desktop"] },
   calibration: null,
   ...overrides,

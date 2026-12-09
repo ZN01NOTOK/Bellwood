@@ -11,7 +11,7 @@ import {
   type UpdateBase,
 } from "./index.ts";
 
-const DOWNLOAD = "https://github.com/maodesikeng-boop/agent-hub/releases/download/v0.3.0";
+const DOWNLOAD = "https://github.com/ZN01NOTOK/Bellwood/releases/download/v0.3.0";
 
 function release(overrides: Partial<LatestRelease> = {}): LatestRelease {
   const assets = Object.values(RELEASE_INSTALLER_FILES).flatMap((name) => [
@@ -20,7 +20,7 @@ function release(overrides: Partial<LatestRelease> = {}): LatestRelease {
   ]);
   return {
     tagName: "v0.3.0",
-    htmlUrl: "https://github.com/maodesikeng-boop/agent-hub/releases/tag/v0.3.0",
+    htmlUrl: "https://github.com/ZN01NOTOK/Bellwood/releases/tag/v0.3.0",
     draft: false,
     prerelease: false,
     publishedAt: "2026-11-20T08:00:00Z",
@@ -33,7 +33,7 @@ const base: UpdateBase = {
   currentVersion: "0.2.0",
   installKind: "bundled",
   platformTarget: "macos-arm64",
-  releaseUrl: "https://github.com/maodesikeng-boop/agent-hub/releases",
+  releaseUrl: "https://github.com/ZN01NOTOK/Bellwood/releases",
   checkedAt: 1_000,
 };
 

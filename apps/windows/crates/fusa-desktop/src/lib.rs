@@ -479,7 +479,7 @@ mod tests {
             "http://localhost:3000/",
             "https://127.0.0.1:4317/",
             "http://localhost:4317/",
-            "https://github.com/maodesikeng-boop/agent-hub",
+            "https://github.com/ZN01NOTOK/Bellwood",
             "mailto:support@example.com",
         ] {
             let u = Url::parse(external).unwrap();
@@ -508,7 +508,7 @@ mod tests {
             "http://127.0.0.1:4317/",
             "http://127.0.0.1:4317/api/sent-files/0123456789abcdef/report.html",
             "http://localhost:3000/",
-            "https://github.com/maodesikeng-boop/agent-hub",
+            "https://github.com/ZN01NOTOK/Bellwood",
             "mailto:support@example.com",
         ] {
             let u = Url::parse(external).unwrap();

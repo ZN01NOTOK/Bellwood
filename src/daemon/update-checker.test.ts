@@ -12,15 +12,15 @@ import {
 } from "../shared/index.ts";
 import { createUpdateChecker, installKindOf, parseLatestRelease, releaseApiUrlOf, updateCheckerOptionsFor, type UpdateCheckerOptions } from "./update-checker.ts";
 
-const DOWNLOAD = "https://github.com/maodesikeng-boop/agent-hub/releases/download/v0.3.0";
+const DOWNLOAD = "https://github.com/ZN01NOTOK/Bellwood/releases/download/v0.3.0";
 
 function githubRelease(overrides: Record<string, unknown> = {}) {
   const asset = (name: string) => ({ name, browser_download_url: `${DOWNLOAD}/${name}`, size: 1, uploader: { login: "bot" } });
   return {
-    url: "https://api.github.com/repos/maodesikeng-boop/agent-hub/releases/1",
+    url: "https://api.github.com/repos/ZN01NOTOK/Bellwood/releases/1",
     tag_name: "v0.3.0",
     name: "Bellwood v0.3.0",
-    html_url: "https://github.com/maodesikeng-boop/agent-hub/releases/tag/v0.3.0",
+    html_url: "https://github.com/ZN01NOTOK/Bellwood/releases/tag/v0.3.0",
     draft: false,
     prerelease: false,
     published_at: "2026-11-20T08:00:00Z",
@@ -53,7 +53,7 @@ describe("parseLatestRelease", () => {
   it("keeps the fields the checker needs from a GitHub release payload", () => {
     expect(parseLatestRelease(JSON.stringify(githubRelease()))).toEqual({
       tagName: "v0.3.0",
-      htmlUrl: "https://github.com/maodesikeng-boop/agent-hub/releases/tag/v0.3.0",
+      htmlUrl: "https://github.com/ZN01NOTOK/Bellwood/releases/tag/v0.3.0",
       draft: false,
       prerelease: false,
       publishedAt: "2026-11-20T08:00:00Z",
@@ -121,7 +121,7 @@ describe("createUpdateChecker", () => {
     const clock = { t: 0 };
     const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ message: "API rate limit exceeded" }, { status: 403 }));
     const checker = createUpdateChecker(options(fetchImpl, clock));
-    expect(await checker.get()).toMatchObject({ status: "unavailable", releaseUrl: "https://github.com/maodesikeng-boop/agent-hub/releases" });
+    expect(await checker.get()).toMatchObject({ status: "unavailable", releaseUrl: "https://github.com/ZN01NOTOK/Bellwood/releases" });
     clock.t += UPDATE_CHECK_RETRY_MS - 1;
     await checker.get();
     expect(fetchImpl).toHaveBeenCalledTimes(1);

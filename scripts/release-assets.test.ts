@@ -79,7 +79,7 @@ describe("scripts/release-assets.ts", () => {
     expect(notes.startsWith("- ")).toBe(true);
     expect(notes).toContain("### English");
     expect(downloads).not.toContain("/blob/main/");
-    expect(notes).toContain("https://github.com/maodesikeng-boop/agent-hub/blob/v0.3.0/docs/verification-matrix.md");
+    expect(notes).toContain("https://github.com/ZN01NOTOK/Bellwood/blob/v0.3.0/docs/verification-matrix.md");
     expect(notes).not.toContain("/blob/main/docs/verification-matrix.md");
 
     const rcNotes = composeReleaseNotes(readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8"), downloads, "0.4.0", {
@@ -96,14 +96,14 @@ describe("scripts/release-assets.ts", () => {
     expect(() =>
       composeReleaseNotes(
         "## v0.4.0\n- x\n",
-        "[matrix](https://github.com/maodesikeng-boop/agent-hub/blob/main/docs/verification-matrix.md)",
+        "[matrix](https://github.com/ZN01NOTOK/Bellwood/blob/main/docs/verification-matrix.md)",
         "0.4.0",
       ),
     ).toThrow(/floating branch/i);
     expect(() =>
       composeReleaseNotes(
         "## v0.4.0\n- x\n",
-        "[matrix](https://github.com/maodesikeng-boop/agent-hub/blob/develop/docs/verification-matrix.md)",
+        "[matrix](https://github.com/ZN01NOTOK/Bellwood/blob/develop/docs/verification-matrix.md)",
         "0.4.0",
         { ref: "v0.4.0" },
       ),
@@ -111,7 +111,7 @@ describe("scripts/release-assets.ts", () => {
     expect(() =>
       composeReleaseNotes(
         "## v0.4.0\n- x\n",
-        "[matrix](https://github.com/maodesikeng-boop/agent-hub/blob/v0.3.0/docs/verification-matrix.md)",
+        "[matrix](https://github.com/ZN01NOTOK/Bellwood/blob/v0.3.0/docs/verification-matrix.md)",
         "0.4.0",
         { ref: "v0.4.0" },
       ),
@@ -132,9 +132,9 @@ describe("scripts/release-assets.ts", () => {
         "## v0.4.0\n- x\n",
         "[matrix](https://github.com/other-org/agent-hub/blob/v0.4.0/docs/verification-matrix.md)",
         "0.4.0",
-        { ref: "v0.4.0", repo: "maodesikeng-boop/agent-hub" },
+        { ref: "v0.4.0", repo: "ZN01NOTOK/Bellwood" },
       ),
-    ).toThrow(/release ref|maodesikeng-boop\/agent-hub/i);
+    ).toThrow(/release ref|ZN01NOTOK\/Bellwood/i);
     expect(() => composeReleaseNotes("## v0.4.0\n- x\n", "No matrix link in downloads", "0.4.0", { ref: "v0.4.0" })).toThrow(
       /verification-matrix/i,
     );
@@ -142,7 +142,7 @@ describe("scripts/release-assets.ts", () => {
       ref: "6f6eed4107d8a7cc77a0a615c72fba59b1cc77c7",
     });
     expect(shaNotes).toContain(
-      "https://github.com/maodesikeng-boop/agent-hub/blob/6f6eed4107d8a7cc77a0a615c72fba59b1cc77c7/docs/verification-matrix.md",
+      "https://github.com/ZN01NOTOK/Bellwood/blob/6f6eed4107d8a7cc77a0a615c72fba59b1cc77c7/docs/verification-matrix.md",
     );
 
     for (const name of Object.values(RELEASE_INSTALLER_FILES)) expect(downloads).toContain(`\`${name}.sha256\``);

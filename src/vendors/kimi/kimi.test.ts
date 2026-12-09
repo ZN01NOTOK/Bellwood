@@ -132,7 +132,7 @@ describe("kimi turn outcome from wire.jsonl", () => {
 
 describe("kimi permissions and models", () => {
   const request = (title: string): RequestPermissionRequest => ({ sessionId: "s", toolCall: { toolCallId: "t", title }, options: [] });
-  const ctx = (title: string) => ({ request: request(title), readonlyPolicy: null, closing: false, signal: new AbortController().signal });
+  const ctx = (title: string) => ({ vendor: "kimi" as const, request: request(title), readonlyPolicy: null, closing: false, signal: new AbortController().signal });
 
   it("cancels AskUserQuestion prompts and leaves tool approvals to the default policy", () => {
     expect(decideKimiPermission(ctx("AskUserQuestion"))).toEqual({ outcome: "cancelled" });
@@ -183,7 +183,7 @@ describe("kimi permissions and models", () => {
       const req: RequestPermissionRequest = { sessionId: "s", toolCall: { toolCallId: `t-${title}`, title }, options };
       expect(resolveKimiToolKind(req)).toBe(expectedKind);
       expect(
-        await decideAcpPermission({ request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
+        await decideAcpPermission({ vendor: "kimi", request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
       ).toEqual({ outcome: "selected", optionId: "allow-always" });
     }
 
@@ -207,7 +207,7 @@ describe("kimi permissions and models", () => {
       const req: RequestPermissionRequest = { sessionId: "s", toolCall: { toolCallId: `b-${blocked}`, title: blocked }, options };
       expect(resolveKimiToolKind(req)).toBeUndefined();
       expect(
-        await decideAcpPermission({ request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
+        await decideAcpPermission({ vendor: "kimi", request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
       ).toEqual({ outcome: "selected", optionId: "reject-once" });
     }
 
@@ -219,7 +219,7 @@ describe("kimi permissions and models", () => {
         options,
       };
       expect(
-        await decideAcpPermission({ request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
+        await decideAcpPermission({ vendor: "kimi", request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
       ).toEqual({ outcome: "selected", optionId: "reject-once" });
     }
 
@@ -231,7 +231,7 @@ describe("kimi permissions and models", () => {
         options,
       };
       expect(
-        await decideAcpPermission({ request: req, readonlyPolicy: ro, closing: false, signal: new AbortController().signal }, kimiPermissions),
+        await decideAcpPermission({ vendor: "kimi", request: req, readonlyPolicy: ro, closing: false, signal: new AbortController().signal }, kimiPermissions),
       ).toEqual({ outcome: "cancelled" });
     }
   });

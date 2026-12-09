@@ -32,6 +32,7 @@ import {
   type ConnectorToolAnnotations,
   type TokenUsage,
 } from "../../../shared/index.ts";
+import { isChecklistTool } from "../checklist.ts";
 import { parseComposerCommands } from "../composer.ts";
 import type {
   AcpConfigOptionsConfig,
@@ -439,6 +440,12 @@ function isWriteToolCall(
   return false;
 }
 
+// Vendor checklist tools only update the vendor's own plan state; denying one makes some CLIs cancel the whole turn.
+function isVendorChecklistToolCall(context: AcpPermissionDecisionContext): boolean {
+  const name = context.request.toolCall.name?.trim();
+  return name !== undefined && name !== "" && isChecklistTool(vendorSpec(context.vendor), name);
+}
+
 export async function decideAcpPermission(
   context: AcpPermissionDecisionContext,
   cfg?: AcpPermissionsConfig,
@@ -464,10 +471,11 @@ export async function decideAcpPermission(
     } else {
       const kind = context.request.toolCall.kind ?? cfg?.resolveToolKind?.(context.request);
       allow =
-        kind !== undefined &&
-        kind !== null &&
-        READONLY_ALLOWED_TOOL_KINDS.has(kind) &&
-        !isWriteToolCall(context.request, cfg, kind);
+        isVendorChecklistToolCall(context) ||
+        (kind !== undefined &&
+          kind !== null &&
+          READONLY_ALLOWED_TOOL_KINDS.has(kind) &&
+          !isWriteToolCall(context.request, cfg, kind));
     }
     // Explicit write tools cannot be re-allowed by MCP metadata or vendor hooks.
     if (isWriteToolCall(context.request, cfg)) allow = false;

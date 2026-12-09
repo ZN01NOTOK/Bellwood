@@ -137,6 +137,7 @@ export interface AcpConfigOptionsConfig {
 }
 
 export interface AcpPermissionDecisionContext {
+  vendor: AgentVendor;
   request: RequestPermissionRequest;
   readonlyPolicy: ReadonlyPolicy | null;
   closing: boolean;

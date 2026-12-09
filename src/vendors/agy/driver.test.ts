@@ -265,7 +265,7 @@ describe("agy ACP pure helpers", () => {
     } as unknown as RequestPermissionRequest;
     expect(extractAgyAcpMcpTool(missingServerReq)).toEqual({ server: "?", tool: "?", annotations: null });
     const decision = await decideAcpPermission(
-      { request: missingServerReq, readonlyPolicy: policy, closing: false, signal: new AbortController().signal },
+      { vendor: "agy", request: missingServerReq, readonlyPolicy: policy, closing: false, signal: new AbortController().signal },
       { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
     );
     expect(decision).toEqual({ outcome: "selected", optionId: "reject" });
@@ -887,14 +887,14 @@ describe("PR #501 round-1 review regression tests", () => {
     const defaultPolicy = buildReadonlyPolicy({ homeDir: "/tmp/home", stateDir: "/tmp/state" });
     expect(
       await decideAcpPermission(
-        { request: realAgyMcpPerm, readonlyPolicy: defaultPolicy, closing: false, signal: new AbortController().signal },
+        { vendor: "agy", request: realAgyMcpPerm, readonlyPolicy: defaultPolicy, closing: false, signal: new AbortController().signal },
         { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
       ),
     ).toEqual({ outcome: "selected", optionId: "deny" });
 
     expect(
       await decideAcpPermission(
-        { request: realAgyMcpPerm, readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
+        { vendor: "agy", request: realAgyMcpPerm, readonlyPolicy: roPolicy, closing: false, signal: new AbortController().signal },
         { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
       ),
     ).toEqual({ outcome: "selected", optionId: "allow" });
@@ -906,7 +906,7 @@ describe("PR #501 round-1 review regression tests", () => {
     });
     expect(
       await decideAcpPermission(
-        { request: realAgyMcpPerm, readonlyPolicy: denyOverridePolicy, closing: false, signal: new AbortController().signal },
+        { vendor: "agy", request: realAgyMcpPerm, readonlyPolicy: denyOverridePolicy, closing: false, signal: new AbortController().signal },
         { extractMcpTool: extractAgyAcpMcpTool, writeToolNames: AGY_ACP_WRITE_TOOL_NAMES },
       ),
     ).toEqual({ outcome: "selected", optionId: "deny" });

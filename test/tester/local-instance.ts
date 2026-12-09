@@ -18,7 +18,7 @@ import { benchFakeScript } from "./fake-script.ts";
 import { createApiClient, createInstanceClient, loginCookie, type ApiClient } from "./instance-client.ts";
 import { TESTER_DAEMON_START_MS, TESTER_DAEMON_STOP_MS, TESTER_RESIDENT_PROBE_MS } from "./limits.ts";
 
-const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=([A-Za-z0-9_-]+)/;
+const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=/;
 const SECRET_PREFIX = "@secrets/";
 const POSIX_SYSTEM_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
@@ -205,7 +205,7 @@ function lazyApi(get: () => ApiClient, prefix: string): ApiClient {
   };
 }
 
-function waitForLogin(child: ChildProcess, exited: Promise<void>, logFile: string): Promise<{ port: number; token: string }> {
+function waitForLogin(child: ChildProcess, exited: Promise<void>, logFile: string): Promise<number> {
   return new Promise((resolve, reject) => {
     let out = "";
     const timer = setTimeout(() => reject(new Error(`no login link within ${TESTER_DAEMON_START_MS / 1000} s; see ${logFile}`)), TESTER_DAEMON_START_MS);
@@ -215,7 +215,7 @@ function waitForLogin(child: ChildProcess, exited: Promise<void>, logFile: strin
       const m = LOGIN_URL.exec(out);
       if (m) {
         clearTimeout(timer);
-        resolve({ port: Number(m[1]), token: m[2]! });
+        resolve(Number(m[1]));
       }
     };
     child.stdout!.setEncoding("utf8").on("data", onData);
@@ -238,9 +238,9 @@ export async function spawnDaemon(codeDir: string, env: Record<string, string>, 
   const child = spawn(process.execPath, [join(codeDir, "src", "daemon", "main.ts")], { cwd: codeDir, env, stdio: ["ignore", "pipe", "pipe"] });
   const exited = new Promise<void>((done) => child.once("exit", () => done()));
   try {
-    const login = await waitForLogin(child, exited, logFile);
-    const origin = `http://127.0.0.1:${login.port}`;
-    return { child, exited, api: createApiClient({ origin, cookie: await loginCookie(origin, login.token) }) };
+    const origin = `http://127.0.0.1:${await waitForLogin(child, exited, logFile)}`;
+    const token = readFileSync(resolveHubPaths(env, env.HOME ?? "").uiTokenFile, "utf8").trim();
+    return { child, exited, api: createApiClient({ origin, cookie: await loginCookie(origin, token) }) };
   } catch (error) {
     child.kill("SIGKILL");
     await exited;

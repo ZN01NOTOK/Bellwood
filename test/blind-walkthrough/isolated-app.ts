@@ -74,7 +74,7 @@ function daemonLogTail(home: string): string {
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const FAKE_CLAUDE = fileURLToPath(new URL("../fake-claude/fake-claude.ts", import.meta.url));
-const LOGIN_URL_PATTERN = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=([A-Za-z0-9_-]+)/;
+const LOGIN_URL_PATTERN = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=/;
 const DAEMON_PASSTHROUGH_KEYS = ["PATH", "Path", "SystemRoot", "PATHEXT", "ComSpec", "TMPDIR", "TEMP", "TMP", ENV_SESSION_OWNER_TAG] as const;
 
 const HANDLE_INTERNALS = new WeakMap<IsolatedBellwoodHandle, DaemonInternalState>();
@@ -378,7 +378,7 @@ export async function launchIsolatedBellwood(options: IsolatedAppOptions): Promi
   }
 
   const origin = `http://127.0.0.1:${loginMatch[1]!}`;
-  const uiToken = loginMatch[2]!;
+  const uiToken = readFileSync(resolveHubPaths({ [ENV_HOME]: homeDir }, homeDir).uiTokenFile, "utf8").trim();
   const loginUrl = `${origin}${API_PATHS.auth}?token=${uiToken}`;
 
   const handle: IsolatedBellwoodHandle = {

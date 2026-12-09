@@ -113,7 +113,7 @@ export function ProjectTerminalPane(p: ProjectTerminalPaneProps): ReactElement |
     </div>}
   </>;
   return p.mobile ? <Dialog open onOpenChange={(open) => { if (!open) p.onHide(); }}>
-    <DialogContent data-terminal-pane fullScreen fullScreenHeader={<TerminalHeader {...p} />} title="Terminal"
+    <DialogContent data-terminal-pane fullScreen header={<TerminalHeader {...p} />} title="Terminal"
       onEscapeKeyDown={(e) => { if (shouldForwardEscapeToTerminal({ phase: p.state.phase, focusInsideSurface: !!document.activeElement?.closest("[data-terminal-surface]") })) e.preventDefault(); }}>
       {contents}
     </DialogContent>

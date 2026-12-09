@@ -102,9 +102,9 @@ function LightboxBar({
         </Button>
       </div>
       <span aria-hidden="true" className="image-lightbox-divider" />
-      <div className="flex shrink-0 items-center gap-1">{render({ variant: "ghost", size: "sm" })}</div>
+      <div className="image-lightbox-actions flex shrink-0 items-center gap-1">{render({ variant: "ghost", size: "sm" })}</div>
       <DialogPrimitive.Close asChild>
-        <Button variant="ghost" size="icon" aria-label="Close" title="Close (Esc)" className="shrink-0">
+        <Button variant="ghost" size="icon" embedded aria-label="Close" title="Close (Esc)" className="shrink-0">
           <X {...HEADER_ICON} aria-hidden="true" />
         </Button>
       </DialogPrimitive.Close>
@@ -112,7 +112,7 @@ function LightboxBar({
   );
 }
 
-/** Full-window image viewer: wheel or pinch zooms at the pointer, drag pans a zoomed image, double-click swaps Fit and 100%. */
+/** Floating image viewer smaller than the app window: wheel or pinch zooms at the pointer, drag pans a zoomed image, double-click swaps Fit and 100%. */
 export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile; open: boolean; onOpenChange: (open: boolean) => void }): React.ReactElement {
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const [image, setImage] = useState<Size | null>(null);
@@ -176,10 +176,10 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={file.name}
-        fullScreen
-        className="image-lightbox"
+        floating
+        className="h-[min(82dvh,780px)] w-[min(84vw,1120px)]"
         onKeyDown={onKeyDown}
-        fullScreenHeader={
+        header={
           <LightboxBar
             file={file}
             percent={zoomPercentOf(view.scale)}

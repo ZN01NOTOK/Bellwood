@@ -200,7 +200,7 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("chat.failed", "对话：没发出去的红色感叹号、处理失败重试", DM, "error", "standard", "#/c/5，一条发送失败、一条处理失败"),
   s("chat.attachments", "对话：上传的文件、内联图片、文件已过期", D, "normal", "standard", "#/c/5，滚到带附件那几条"),
   s("chat.file-preview", "Chat file preview", D, "normal", "standard", "Open the attached CSV", "Work panel"),
-  s("chat.image-lightbox", "Chat image in the full-window lightbox, fitted", D, "normal", "standard", "Open the attached dashboard.png"),
+  s("chat.image-lightbox", "Chat image in the floating lightbox, fitted", ["desktop", "narrow"], "normal", "standard", "Open the attached dashboard.png"),
   s("chat.image-lightbox-zoomed", "Chat image lightbox at 100% after zooming in", D, "normal", "standard", "Open dashboard.png, then 100%"),
   s("chat.scrolled", "对话：往上翻后出现回到底部", D, "normal", "stress", "#/c/2，滚到顶"),
   s("chat.notices", "对话：提示条（重连中、健康问题）", DM, "error", "standard", "#/c/1，补丁 ws-reconnecting、health-driver"),

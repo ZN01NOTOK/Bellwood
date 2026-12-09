@@ -1,4 +1,4 @@
-import { MAX_API_RETRY_ERROR_CHARS, agentLaunchArgs, truncateChars } from "../../shared/index.ts";
+import { MAX_API_RETRY_ERROR_CHARS, agentLaunchArgs, normalizeAgentText, truncateChars } from "../../shared/index.ts";
 import type {
   AgentSessionRow,
   AgentTextDeltaEvent,
@@ -122,7 +122,8 @@ export function parseAssistant(
   const tools: AgentToolEvent[] = [];
   for (const part of content) {
     if (part?.type === "thinking") thinking = true;
-    if (part?.type === "text" && typeof part.text === "string" && part.text.trim() !== "") texts.push(part.text);
+    const text = part?.type === "text" && typeof part.text === "string" ? normalizeAgentText(part.text) : null;
+    if (text !== null) texts.push(text);
     if (part?.type === "tool_use") {
       tools.push({
         type: "agent.tool",

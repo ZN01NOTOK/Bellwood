@@ -307,6 +307,7 @@ describe("side chat daemon acceptance scenarios (pre-implementation failing)", (
     expect(returned.ended).toBe(true);
     expect(returned.pmMessageId).toBeGreaterThan(0);
     expect(ledger.getMessage(returned.pmMessageId)?.status).toBe("queued");
+    expect(ledger.getMessage(returned.pmMessageId)?.text).not.toContain("这轮做完了");
     expect(ledger.isSystemMessageCurrent?.(returned.pmMessageId)).toBe(true);
     expect(ledger.returnSideChatToPm(input)).toEqual(returned);
     expect(() => ledger.returnSideChatToPm({ ...input, conversationId: 500 })).toThrow();

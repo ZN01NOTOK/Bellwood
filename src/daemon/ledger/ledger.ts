@@ -11,6 +11,7 @@ import { isSystemMessageCurrent } from "./notice-currency.ts";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { LedgerSnapshot } from "../../shared/api.ts";
+import { sanitizeAgentText } from "../../shared/agent-text.ts";
 import { agentMessageDedupeKey } from "../../shared/domain.ts";
 import type { AgentSessionRow, ConversationId, Message, MessageId, Pm, PmId, SessionId, WorkerId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
@@ -221,6 +222,12 @@ function sessionRoleOf(db: Db, sessionId: SessionId): SqliteLedger["sessionRole"
   if (s.role === "pm" && s.pmId === null) return null;
   if (s.role === "worker" && s.workerId === null) return null;
   return s.role;
+}
+
+function sanitizeDriverEvent(event: DriverEvent): DriverEvent {
+  if (event.type !== "agent.text") return event;
+  const clean = sanitizeAgentText(event.text);
+  return clean === event.text ? event : { ...event, text: clean };
 }
 
 function recordsTurnCompletion(db: Db, sessionId: SessionId): boolean {
@@ -610,6 +617,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (scoped.type === "session.exited" || scoped.type === "driver.error") turns.settleExit(p, session, scoped);
       if (session.role === "pm") pmDelivery.recordEventIn(session.id, scoped);
       const result = messages.applyEvent(p, session, scoped, textMeta);
+      if (result === "blank_text") return;
       turns.recordOutputIn(p, session, scoped);
       if (scoped.type === "agent.thinking" || scoped.type === "agent.text") steps.afterDriverEvent(session, scoped);
       if (scoped.type === "agent.tool_result" || scoped.type === "agent.tool_running" || (scoped.type === "agent.tool" && result !== "duplicate_tool")) {
@@ -703,7 +711,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         return;
       }
       if (event.type === "turn.ended" && !recordsTurnCompletion(db, sessionId)) return;
-      driverEvents.push(sessionId, event);
+      driverEvents.push(sessionId, sanitizeDriverEvent(event));
     },
     settleDriverEvents: driverEvents.wait,
     async shareHubFiles(sessionId, args, signal) {

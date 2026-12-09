@@ -34,7 +34,7 @@ export interface LedgerWorkersTaskGraphHooks {
     forcedNote: string | null,
     opts?: { hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; reportMessage?: ReportMessage | null },
   ) =>
-    | { handled: false }
+    | { handled: false; graphStep: boolean }
     | { handled: true; outcome: "verify" }
     | { handled: true; outcome: "completed"; wakePmWithReport: boolean; completeStep: () => void }
     | { handled: true; outcome: "waiting_user" }

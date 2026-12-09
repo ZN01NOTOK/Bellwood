@@ -32,6 +32,7 @@ import {
   EMPTY_TOKEN_USAGE,
   attachmentsOf,
   exhaustRateLimitInfo,
+  isBlankAgentTextMessage,
   isHandoverTraffic,
   isRewoundMessage,
   isSilentTriggerMessage,
@@ -878,6 +879,7 @@ export function groupMessages(all: Message[], turns: readonly TurnSummary[] = NO
   };
 
   for (const message of messages) {
+    if (isBlankAgentTextMessage(message)) continue;
     const input = inputs.get(message.id);
     const role = flowRole(message, input);
     if (role === "silent_input") {

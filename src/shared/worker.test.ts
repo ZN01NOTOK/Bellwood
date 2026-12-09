@@ -9,6 +9,7 @@ import {
   deliveryParts,
   extractReportPrUrl,
   hasReportQuestion,
+  offGraphDoneTail,
   parseWorkerReport,
   projectDeliveredWorkerReport,
   workerPickNote,
@@ -16,6 +17,7 @@ import {
   workerBranchName,
   workerLineText,
   workerReportHeader,
+  unwrapWorkerReportText,
 } from "./worker.ts";
 import { agentTextOf } from "./attachments.ts";
 import { HUB_COMPOSER_COMMANDS } from "./api.ts";
@@ -490,6 +492,15 @@ describe("projectDeliveredWorkerReport", () => {
     expect(projected).toContain(`hub worker show 19 --report`);
   });
 
+  it("keeps the off-graph done tail last when an oversized report is projected", () => {
+    const tail = offGraphDoneTail(11);
+    const full = `${workerReportHeader(11, "大改")}\n\n${"改".repeat(4_000)}\n\n${report("状态: 做完了\n摘要: 改完了")}\n\n${tail}`;
+    const projected = projectDeliveredWorkerReport(full, { id: 11, title: "大改" });
+    expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projected.endsWith(`\n\n${tail}`)).toBe(true);
+    expect(projected).toContain("摘要: 改完了");
+  });
+
   it("bounds oversized unformatted reports and appends the --report hint", () => {
     const raw = "析".repeat(PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS + 2_000);
     const full = `${workerReportHeader(5, "长输出")}\n\n${raw}`;
@@ -497,5 +508,23 @@ describe("projectDeliveredWorkerReport", () => {
     expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
     expect(projected).toContain("【Worker #5（长输出）的汇报】");
     expect(projected).toContain(`…（正文共 ${[...raw].length} 字已截断，需要看全文运行 hub worker show 5 --report）`);
+  });
+});
+
+describe("offGraphDoneTail", () => {
+  it("is one short sentence naming worker end and the graph commands for the given Worker", () => {
+    const tail = offGraphDoneTail(9);
+    expect(tail).toContain("hub worker end 9");
+    expect(tail).toContain("hub graph create");
+    expect(tail).toContain("hub worker start --node");
+    expect(tail).not.toContain("\n");
+  });
+
+  it("is stripped from the shown report body, and only for the matching Worker id", () => {
+    const body = report("状态: 做完了\n摘要: 完成");
+    const text = `${workerReportHeader(9, "小活")}\n\n${body}\n\n${offGraphDoneTail(9)}`;
+    expect(unwrapWorkerReportText({ id: 9, title: "小活" }, text)).toBe(body);
+    expect(unwrapWorkerReportText({ id: 9, title: "小活" }, `${body}\n\n${offGraphDoneTail(9)}`)).toBe(body);
+    expect(unwrapWorkerReportText({ id: 90, title: "小活" }, `${body}\n\n${offGraphDoneTail(9)}`)).toContain(offGraphDoneTail(9));
   });
 });

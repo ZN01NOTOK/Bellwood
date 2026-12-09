@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import type { ConversationId, RouterCommandId } from "../../shared/index.ts";
+import { sanitizeAgentText, type ConversationId, type RouterCommandId } from "../../shared/index.ts";
 import { defaultLookOf } from "../../shared/slimes.ts";
 import { ApiError, type HubClient } from "../client.ts";
 import { useFleetLookOf } from "../device-scope.tsx";
@@ -98,8 +98,8 @@ export const RouterTurnRow = memo(function RouterTurnRow({
   const isSendFailed = effectiveStatus === "send_failed";
   const command = entry.command;
   const plan = command?.plan ?? null;
-  const rawReply = plan?.reply ?? "";
-  const showReply = rawReply.trim() !== "" && !(plan?.track === "A" && effectiveStatus === "dispatched");
+  const reply = sanitizeAgentText(plan?.reply ?? "");
+  const showReply = reply.trim() !== "" && !(plan?.track === "A" && effectiveStatus === "dispatched");
   const isRunning = effectiveStatus === "planning";
   const isFailed = effectiveStatus === "failed";
   const canRetry = isFailed && entry.live && command !== null && canRetryCommand(command);
@@ -145,7 +145,7 @@ export const RouterTurnRow = memo(function RouterTurnRow({
 
               {showReply && (
                 <div className="w-full min-w-0 leading-relaxed">
-                  <Markdown text={rawReply} />
+                  <Markdown text={reply} />
                 </div>
               )}
 
@@ -179,7 +179,7 @@ export const RouterTurnRow = memo(function RouterTurnRow({
 
               {!isRunning && !isFailed && (
                 <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
-                  {showReply && <CopyButton text={rawReply} />}
+                  {showReply && <CopyButton text={reply} />}
                   <span>{formatTime(entry.createdAt)}</span>
                 </div>
               )}

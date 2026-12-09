@@ -37,7 +37,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     seats: ["pm"],
     usage: () => `
   - \`${HUB} worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`${HUB} help worker\`
-  - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`${HUB} worker end <编号>\`：收工；\`${HUB} worker max-time <编号> <时长>\`：重计时
+  - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）和历史`,
     what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",
     when: `要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 ${WORKER_SEND_MAX_TOKENS / 1_000}K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。`,
@@ -51,7 +51,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     usage: graphUsage,
     what: "把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。",
     when: "活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。",
-    visible: "工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。",
+    visible: "工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 `graph finish` 收尾，摘要自动同步给总助。",
   },
   {
     id: "ask",
@@ -94,7 +94,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     seats: ["pm"],
     usage: () => `\`${HUB} router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\``,
     what: "给总助发一张汇报卡。",
-    when: "没建图的活有值得在总助汇总的阶段成果时；建了图用 `graph finish`，会自动发。",
+    when: "没建图的活有值得在总助汇总的阶段成果时。",
     visible: "总助的汇报列表多一张卡。标题用自然的话，不写路径。",
   },
   {

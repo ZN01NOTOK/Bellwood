@@ -887,7 +887,7 @@ describe("agy Arm C1 原会话封存前只读总结（真守护进程 + fake-acp
     await waitUntil("fake-agy 进程全部退出", () => (logs.every((e) => !isAlive(e.pid)) ? true : undefined), 10_000);
   });
 
-  it("Arm C1 总结中途收到新用户消息：立刻中止总结并让出原会话，绝不丢消息、绝无双进程撞车，回复完后自动完成换代", async () => {
+  it("Arm C1 写交接期间收到新用户消息：不打断交接、消息保持 queued；写完封存旧会话并迁入新会话回复且不漏交接文本", async () => {
     env = makeEnv();
     const hold = join(env.dir, "agy-hold");
     const agy = setupFakeAgy({
@@ -897,43 +897,57 @@ describe("agy Arm C1 原会话封存前只读总结（真守护进程 + fake-acp
       additionalDirectoriesCapability: true,
       turns: [
         { textChunks: ["首轮完成"] },
-        { wireEvents: [{ kind: "wait_gate", file: hold }], textChunks: ["不该发出的草稿"] },
-        { textChunks: ["急事已处理"] },
-        { textChunks: ["重新生成的干净交接"] },
-        { textChunks: ["二代回复"] },
+        { wireEvents: [{ kind: "wait_gate", file: hold }], textChunks: ["干净交接：记住暗号 蓝鲸"] },
+        { textChunks: ["二代已处理排队消息"] },
       ],
     });
     const { daemon, client } = await boot({ env: agy.acpEnv });
     const pm = await client.createPm({ name: "阿吉", persona: "", vendor: "agy", folder: folder("agy-interrupt") });
     await warmUp(client, pm.conversationId, "先聊一句");
+    const g1SessionId = sessionsOf(await client.state(), pm.conversationId)[0]!.sessionId;
     const origSessionId = String(agy.acpLog().find((e) => e.event === "session/new")!.sessionId);
 
-    await renew(client, pm.pmId);
-    const firstHandoverPrompt = await waitUntil("agy 交接进程已开始写", () =>
+    const handoverId = await renew(client, pm.pmId);
+    const handoverPrompt = await waitUntil("agy 交接进程已开始写", () =>
       agy.acpLog().find((e) => e.event === "session/prompt" && e.sessionId === origSessionId && e.turnIdx === 1),
       20_000,
     );
 
-    // 总结进行中发新用户消息 -> 立即中止总结并由一代原会话回复
-    const urgentId = await client.post(pm.conversationId, "紧急插队消息");
-    await waitForStatus(client, urgentId, "replied", 20_000);
-    await waitUntil("被中止的交接进程已退出", () => (!isAlive(firstHandoverPrompt.pid) ? true : undefined), 10_000);
+    // writing 期间收到新用户消息：不打断交接，消息稳稳留在 queued
+    const queuedId = await client.post(pm.conversationId, "写交接期间的追问");
+    const duringState = await client.state();
+    expect(isAlive(handoverPrompt.pid)).toBe(true);
+    expect(query<{ status: string }>(`SELECT status FROM handovers WHERE id = ${handoverId}`)[0]?.status).toBe("writing");
+    expect(messageById(duringState, queuedId)).toMatchObject({ status: "queued", sessionId: g1SessionId });
+    expect(sessionsOf(duringState, pm.conversationId).map((s) => s.generation)).toEqual([1]);
 
-    // 急事回完空闲后，自动重新排队的那次交接完成换代
-    await waitUntil("agy 自动重新完成换代", async () => sessionsOf(await client.state(), pm.conversationId).find((s) => s.generation === 2), 20_000);
+    // 放行交接写完：封存一代、切入二代，排队用户消息自动迁入二代并得到正常回复
+    writeFileSync(hold, "");
+    const g2 = await waitUntil("agy 换代到第 2 代", async () => sessionsOf(await client.state(), pm.conversationId).find((s) => s.generation === 2), 20_000);
+    await waitUntil("agy 第一代会话已封存", () => (generationStatus(pm.conversationId, 1) === "ended" ? true : undefined), 20_000);
+    await waitForStatus(client, queuedId, "replied", 20_000);
+    await waitUntil("交接进程已退出", () => (!isAlive(handoverPrompt.pid) ? true : undefined), 10_000);
+
     const logs = agy.acpLog();
     expect(logs.filter((e) => e.event === "concurrent_session_violation")).toEqual([]);
+    expect(logs.filter((e) => e.event === "session/prompt" && e.sessionId === origSessionId)).toHaveLength(2);
     const state = await client.state();
-    expect(agentTexts(state, pm.conversationId)).toEqual(["首轮完成", "急事已处理"]);
-    expect(messagesOf(state, pm.conversationId).some((m) => m.text.includes("不该发出的草稿"))).toBe(false);
+    expect(messageById(state, queuedId)!.sessionId).toBe(g2.sessionId);
+    expect(agentTexts(state, pm.conversationId)).toEqual(["首轮完成", "二代已处理排队消息"]);
+    expect(messagesOf(state, pm.conversationId).some((m) => m.sender === "agent" && m.text.includes("干净交接：记住暗号 蓝鲸"))).toBe(false);
     expect(messagesOf(state, pm.conversationId).find((m) => (m.meta as { event?: string } | null)?.event === "session.renewed")).toMatchObject({
-      text: "重新生成的干净交接",
+      text: "干净交接：记住暗号 蓝鲸",
     });
+    const g2Prompt = logs.filter((e) => e.event === "session/prompt").at(-1)!;
+    expect(g2Prompt.sessionId).not.toBe(origSessionId);
+    const g2Text = (g2Prompt.blocks as string[]).join("\n");
+    expect(g2Text).toContain("干净交接：记住暗号 蓝鲸");
+    expect(g2Text).toContain("写交接期间的追问");
 
     await terminate(daemon);
   });
 
-  it("Arm C1 总结中途守护进程关机再起：干净中止总结进程、重启后用原 sessionId 重跑并完成换代", async () => {
+  it("Arm C1 写交接中途守护进程关机再起：立即封存原会话，以空交接和最近原话兜底切入新会话并正常处理后续消息", async () => {
     env = makeEnv();
     const hold = join(env.dir, "agy-shutdown-hold");
     const agy = setupFakeAgy({
@@ -944,13 +958,12 @@ describe("agy Arm C1 原会话封存前只读总结（真守护进程 + fake-acp
       turns: [
         { textChunks: ["首轮完成"] },
         { wireEvents: [{ kind: "wait_gate", file: hold }], textChunks: ["关机前草稿"] },
-        { textChunks: ["重启后写好的交接"] },
         { textChunks: ["二代回复"] },
       ],
     });
     const { daemon: first, client } = await boot({ env: agy.acpEnv });
     const pm = await client.createPm({ name: "阿吉", persona: "", vendor: "agy", folder: folder("agy-shutdown") });
-    await warmUp(client, pm.conversationId, "先聊一句");
+    await warmUp(client, pm.conversationId, "记住暗号 蓝鲸");
     const origSessionId = String(agy.acpLog().find((e) => e.event === "session/new")!.sessionId);
 
     await renew(client, pm.pmId);
@@ -965,15 +978,29 @@ describe("agy Arm C1 原会话封存前只读总结（真守护进程 + fake-acp
     const second = await env.start({ env: agy.acpEnv });
     const c2 = client.withPort(second.port);
     const g2 = await waitUntil("重启后 agy 换代到第 2 代", async () => sessionsOf(await c2.state(), pm.conversationId).find((s) => s.generation === 2), 20_000);
+    await waitUntil("agy 第一代会话已封存", () => (generationStatus(pm.conversationId, 1) === "ended" ? true : undefined), 20_000);
     const nextId = await c2.post(pm.conversationId, "重启后继续");
     await waitForStatus(c2, nextId, "replied", 20_000);
 
     const logs = agy.acpLog();
     expect(logs.filter((e) => e.event === "concurrent_session_violation")).toEqual([]);
+    expect(logs.filter((e) => e.event === "session/resume" && e.sessionId === origSessionId)).toHaveLength(1);
     expect(g2.generation).toBe(2);
-    expect(messagesOf(await c2.state(), pm.conversationId).find((m) => (m.meta as { event?: string } | null)?.event === "session.renewed")).toMatchObject({
-      text: "重启后写好的交接",
+    const state = await c2.state();
+    expect(messageById(state, nextId)!.sessionId).toBe(g2.sessionId);
+    expect(agentTexts(state, pm.conversationId)).toEqual(["首轮完成", "二代回复"]);
+    expect(messagesOf(state, pm.conversationId).some((m) => m.text.includes("关机前草稿"))).toBe(false);
+    expect(messagesOf(state, pm.conversationId).find((m) => (m.meta as { event?: string } | null)?.event === "session.renewed")).toMatchObject({
+      text: "",
     });
+    const g2Prompt = logs.filter((e) => e.event === "session/prompt").at(-1)!;
+    expect(g2Prompt.sessionId).not.toBe(origSessionId);
+    const g2Text = (g2Prompt.blocks as string[]).join("\n");
+    expect(g2Text).toContain("（上一个会话没有写交接）");
+    expect(g2Text).toContain("## 最近的原话");
+    expect(g2Text).toContain("用户：记住暗号 蓝鲸");
+    expect(g2Text).toContain("你：首轮完成");
+    expect(g2Text).toContain("重启后继续");
     await terminate(second);
   });
 });

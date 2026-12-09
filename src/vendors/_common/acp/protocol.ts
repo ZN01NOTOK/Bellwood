@@ -135,6 +135,32 @@ export function normalizeAcpUserBlocks(rawBlocks: readonly unknown[]): Array<{ t
   return out;
 }
 
+const ACP_TEXT_BLOCK_SEPARATOR = "\n\n";
+const ACP_TEXT_BLOCK_SEPARATOR_BYTES = Buffer.byteLength(ACP_TEXT_BLOCK_SEPARATOR, "utf8");
+
+export function acpMergedBlocksBytes(
+  userBlocks: ReadonlyArray<ContentBlock>,
+  systemPromptBlock: string | null = null,
+): number {
+  let totalBytes = 0;
+  let inTextRun = false;
+  if (systemPromptBlock !== null && systemPromptBlock.trim() !== "") {
+    totalBytes += Buffer.byteLength(systemPromptBlock, "utf8");
+    inTextRun = true;
+  }
+  for (const block of userBlocks) {
+    if (block.type === "text") {
+      if (block.text.trim() === "") continue;
+      if (inTextRun) totalBytes += ACP_TEXT_BLOCK_SEPARATOR_BYTES;
+      totalBytes += Buffer.byteLength(block.text, "utf8");
+      inTextRun = true;
+    } else {
+      inTextRun = false;
+    }
+  }
+  return totalBytes;
+}
+
 export function checkAcpUserBlocks(
   blocks: ReadonlyArray<{ type: "text"; text: string }>,
   maxBytes: number = MAX_MESSAGE_BYTES,
@@ -142,27 +168,37 @@ export function checkAcpUserBlocks(
   if (blocks.length === 0 || blocks.every((b) => b.text.trim() === "")) {
     return "empty message text";
   }
-  let totalBytes = 0;
-  for (const block of blocks) {
-    totalBytes += Buffer.byteLength(block.text, "utf8");
-    if (totalBytes > maxBytes) {
-      return `message exceeds ${maxBytes} bytes (${totalBytes} bytes)`;
-    }
+  const totalBytes = acpMergedBlocksBytes(blocks);
+  if (totalBytes > maxBytes) {
+    return `message exceeds ${maxBytes} bytes (${totalBytes} bytes)`;
   }
   return null;
 }
 
+// ACP servers such as agy concatenate multiple text ContentBlocks with "", so merge consecutive text runs with "\n\n".
 export function buildAcpPromptBlocks(
-  userBlocks: ReadonlyArray<{ type: "text"; text: string }>,
+  userBlocks: ReadonlyArray<ContentBlock>,
   systemPromptBlock: string | null,
 ): ContentBlock[] {
   const out: ContentBlock[] = [];
+  const pendingTexts: string[] = [];
+  const flushTexts = () => {
+    if (pendingTexts.length === 0) return;
+    out.push({ type: "text", text: pendingTexts.join(ACP_TEXT_BLOCK_SEPARATOR) });
+    pendingTexts.length = 0;
+  };
   if (systemPromptBlock !== null && systemPromptBlock.trim() !== "") {
-    out.push({ type: "text", text: systemPromptBlock });
+    pendingTexts.push(systemPromptBlock);
   }
   for (const b of userBlocks) {
-    if (b.text.trim() !== "") out.push({ type: "text", text: b.text });
+    if (b.type === "text") {
+      if (b.text.trim() !== "") pendingTexts.push(b.text);
+    } else {
+      flushTexts();
+      out.push(b);
+    }
   }
+  flushTexts();
   return out;
 }
 

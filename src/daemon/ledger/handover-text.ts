@@ -11,16 +11,19 @@ export function handoverRequestText(options: {
   auto: boolean;
   transcriptPath: string | null;
   forked: boolean;
+  sameSession?: boolean;
   fromVendor?: string;
   toVendor?: string | null;
 }): string {
   const why = options.auto
     ? "你的对话太长了，系统要自动给你换一个新会话——这是系统定的，不是用户要换；用户看不到这里，也不知道换会话的事。"
     : "用户要给你换一个新会话（现在的上下文太长了）。";
-  const opening = options.forked
-    ? `【系统】这是从你的会话复制出来的一份，只用来写交接：${why}用户看不到这里；这里没有 hub 凭证，不要调用工具，直接把交接写成这一轮的回复。`
-    : `【系统】${why}这一轮请写一份交接，直接写成这一轮的回复。`;
-  const only = options.forked ? "这一轮只写交接：不调用工具、不回复用户、不派活。" : "这一轮只写交接：不回复用户、不派活、不做别的事。";
+  const opening = options.sameSession
+    ? `【系统】这是你当前会话的最后一轮，只用来写交接（写完就会封存当前会话并切到新会话）：${why}用户看不到这一轮；这里没有 hub 凭证，不要调用工具，直接把交接写成这一轮的回复。`
+    : options.forked
+      ? `【系统】这是从你的会话复制出来的一份，只用来写交接：${why}用户看不到这里；这里没有 hub 凭证，不要调用工具，直接把交接写成这一轮的回复。`
+      : `【系统】${why}这一轮请写一份交接，直接写成这一轮的回复。`;
+  const only = options.forked || options.sameSession ? "这一轮只写交接：不调用工具、不回复用户、不派活。" : "这一轮只写交接：不回复用户、不派活、不做别的事。";
   const onlyTools = options.fromVendor !== undefined && isAgentVendor(options.fromVendor) ? vendorSpec(options.fromVendor).prompt.vendorOnlyTools : undefined;
   const vendorNote =
     options.toVendor != null && options.fromVendor !== undefined && options.toVendor !== options.fromVendor

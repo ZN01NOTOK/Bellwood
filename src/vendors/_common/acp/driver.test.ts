@@ -32,6 +32,10 @@ import {
 } from "../../../shared/index.ts";
 import { defineVendor } from "../../types.ts";
 import {
+  buildAcpPromptBlocks,
+  checkAcpUserBlocks,
+} from "./protocol.ts";
+import {
   createAcpDriver,
   decideAcpPermission,
   parseAcpAvailableCommands,
@@ -364,7 +368,7 @@ describe("ACP 驱动底座：产品提示词的通道（spec 的 capabilities.sy
     const f = fm.addSession({ vendor: firstMessageVendor });
     await fm.driver.send(f.id, { messageIds: [2 as never], source: "user", text: "你好" });
     await fm.waitFor("turn.ended");
-    expect(promptsOf(fm)).toEqual([["<system_instructions>\n拼进首条的提示词\n</system_instructions>", "你好"]]);
+    expect(promptsOf(fm)).toEqual([["<system_instructions>\n拼进首条的提示词\n</system_instructions>\n\n你好"]]);
 
     // 拼进消息的才在 initialize 声明 session.compaction（ACP 规定声明了 agent 才发 compaction_update），常驻的不声明
     const capsOf = (h: AcpTestHarness) =>
@@ -399,9 +403,9 @@ describe("ACP 驱动底座：产品提示词的通道（spec 的 capabilities.sy
     await h.driver.send(row.id, { messageIds: [4 as never], source: "user", text: "第四句" });
     await h.waitFor("turn.ended", () => true, 4);
     expect(promptsOf(h)).toEqual([
-      ["<system_instructions>\n第一版提示词\n</system_instructions>", "第一句"],
+      ["<system_instructions>\n第一版提示词\n</system_instructions>\n\n第一句"],
       ["第二句"],
-      ["<system_instructions>\n第二版提示词\n</system_instructions>", "第三句"],
+      ["<system_instructions>\n第二版提示词\n</system_instructions>\n\n第三句"],
       ["第四句"],
     ]);
   });
@@ -440,8 +444,8 @@ describe("ACP 驱动底座：产品提示词的通道（spec 的 capabilities.sy
     await h.waitFor("turn.ended", () => true, 2);
     expect(h.logs().some((e) => e.event === "session/load")).toBe(true);
     expect(promptsOf(h)).toEqual([
-      ["<system_instructions>\n提示词\n</system_instructions>", "第一句"],
-      ["<system_instructions>\n提示词\n</system_instructions>", "第二句"],
+      ["<system_instructions>\n提示词\n</system_instructions>\n\n第一句"],
+      ["<system_instructions>\n提示词\n</system_instructions>\n\n第二句"],
     ]);
   });
 
@@ -457,7 +461,7 @@ describe("ACP 驱动底座：产品提示词的通道（spec 的 capabilities.sy
       await h.driver.send(row.id, { messageIds: [(i + 1) as never], source: "user", text });
       await h.waitFor("turn.ended", () => true, i + 1);
     }
-    expect(promptsOf(h)[2]).toEqual(["<system_instructions>\n提示词\n</system_instructions>", "第三句"]);
+    expect(promptsOf(h)[2]).toEqual(["<system_instructions>\n提示词\n</system_instructions>\n\n第三句"]);
 
     const never = track(
       makeAcpHarness({
@@ -567,8 +571,7 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
 
     const promptLog = logEvents.find((e) => e.event === "session/prompt");
     expect(promptLog?.blocks).toEqual([
-      "<system_instructions>\n你是测试 Worker。\n</system_instructions>",
-      "请帮我检查文件",
+      "<system_instructions>\n你是测试 Worker。\n</system_instructions>\n\n请帮我检查文件",
     ]);
 
     // 核对 SessionStore 的 vendorSessionId、hasCompletedTurn 与 usage
@@ -737,7 +740,7 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
 
     const prompts = h.logs().filter((e) => e.event === "session/prompt");
     expect(prompts).toHaveLength(2);
-    expect(prompts[1]!.blocks).toEqual(["【用户连发了 2 条】", "1. 补充条件 1", "2. 补充条件 2"]);
+    expect(prompts[1]!.blocks).toEqual(["【用户连发了 2 条】\n\n1. 补充条件 1\n\n2. 补充条件 2"]);
   });
 
   it("turn_interrupt：正规发送 session/cancel 打断当前轮、取消排队用户消息并保留常驻进程继续下一轮；不响应时升级强杀", async () => {
@@ -991,8 +994,7 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
     expect(hFallback.store.get(rowMissing.id)!.vendorSessionId).toMatch(/^fake-sess-/);
     const fallbackPrompt = hFallback.logs().find((e) => e.event === "session/prompt");
     expect(fallbackPrompt?.blocks).toEqual([
-      "<system_instructions>\n回退新建时的系统指令\n</system_instructions>",
-      "继续旧会话",
+      "<system_instructions>\n回退新建时的系统指令\n</system_instructions>\n\n继续旧会话",
     ]);
   });
 
@@ -1280,11 +1282,91 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
 
     const prompts = h.logs().filter((e) => e.event === "session/prompt");
     expect(prompts).toHaveLength(2);
-    expect(prompts[1]!.blocks).toContain(CRASH_RECOVERY_NOTE);
+    expect(prompts[1]!.blocks).toEqual([expect.stringContaining(CRASH_RECOVERY_NOTE)]);
   });
 });
 
 describe("ACP 协议纯函数边界与上限守卫", () => {
+  it("buildAcpPromptBlocks 将连续非空文本块用 \\n\\n 合并为单个 text 块并保留非 text 块顺序；checkAcpUserBlocks 精确计入分隔字节", () => {
+    expect(
+      buildAcpPromptBlocks(
+        [
+          { type: "text", text: "   " },
+          { type: "text", text: "【系统】开场说明" },
+          { type: "text", text: "用户正文" },
+          { type: "text", text: "【清单 v1】" },
+        ],
+        "<system_instructions>\n角色\n</system_instructions>",
+      ),
+    ).toEqual([
+      {
+        type: "text",
+        text: "<system_instructions>\n角色\n</system_instructions>\n\n【系统】开场说明\n\n用户正文\n\n【清单 v1】",
+      },
+    ]);
+
+    const img = { type: "image" as const, data: "AQID", mimeType: "image/png" };
+    expect(
+      buildAcpPromptBlocks(
+        [
+          { type: "text", text: "前一段" },
+          img,
+          { type: "text", text: "后一段 1" },
+          { type: "text", text: "  " },
+          { type: "text", text: "后一段 2" },
+        ],
+        "系统前缀",
+      ),
+    ).toEqual([
+      { type: "text", text: "系统前缀\n\n前一段" },
+      img,
+      { type: "text", text: "后一段 1\n\n后一段 2" },
+    ]);
+
+    // Raw sum fits cap (100), but merged text with "\n\n" is 102 bytes -> must be rejected.
+    const a = { type: "text" as const, text: "a".repeat(60) };
+    const b = { type: "text" as const, text: "b".repeat(40) };
+    expect(checkAcpUserBlocks([a, b], 100)).toMatch(/exceeds 100 bytes \(102 bytes\)/u);
+    expect(checkAcpUserBlocks([a, b], 102)).toBeNull();
+  });
+
+  it("writeBatch 贴近 vendorCap 边界时精确计入合并后的 \\n\\n 分隔字节，防止单块超限并保证单块以空行分隔", async () => {
+    const cap = 160 * 1024;
+    const suffixText = "【清单 v1】\n- 项 1";
+    const suffixBytes = Buffer.byteLength(suffixText, "utf8");
+    const userText = "u".repeat(40 * 1024);
+    const userBytes = Buffer.byteLength(userText, "utf8");
+    // Deliberately fill preamble to cap - userBytes - suffixBytes so raw sum === cap,
+    // while merged bytes = cap + 4 (two "\n\n" separators) > cap!
+    const boundaryPreamble = "p".repeat(cap - userBytes - suffixBytes);
+    let callCount = 0;
+    const h = track(
+      makeAcpHarness({
+        config: { vendor: "deepseek", session: { systemPromptInjection: "never" } },
+        driverOptions: {
+          sessionPreamble: (_id, opts) => {
+            callCount++;
+            if (callCount === 1) return boundaryPreamble;
+            const budget = Math.max(0, cap - (opts?.reservedBytes ?? 0));
+            return budget < 512 ? null : "r".repeat(budget);
+          },
+          deliverySuffix: () => ({ text: suffixText }),
+        },
+        script: { turns: [{ textChunks: ["ok"] }] },
+      }),
+    );
+    const row = h.addSession({ vendor: "deepseek" });
+    const res = await h.driver.send(row.id, { messageIds: [504 as never], source: "user", text: userText });
+    expect(res.kind).toBe("written");
+    await h.waitFor("turn.ended");
+    expect(h.of("driver.error")).toEqual([]);
+    const promptEvent = h.logs().find((e) => e.event === "session/prompt");
+    const blocks = promptEvent!.blocks as string[];
+    expect(blocks).toHaveLength(1);
+    expect(Buffer.byteLength(blocks[0]!, "utf8")).toBeLessThanOrEqual(cap);
+    expect(blocks[0]).toContain(`\n\n${userText}\n\n${suffixText}`);
+  });
+
   it("超长用户消息（> MAX_MESSAGE_BYTES）被拒绝并发射 invalid_input，命令缓存严格截断至 MAX_COMMANDS", async () => {
     const h = track(makeAcpHarness());
     const row = h.addSession();

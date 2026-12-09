@@ -1,4 +1,5 @@
 import { createStreamChannel } from "./stream-channel.ts";
+import { sanitizeAgentText } from "../../shared/agent-text.ts";
 import type { TurnId } from "../../shared/turn.ts";
 import type { StopId } from "../../shared/ledger.ts";
 import type { RecoveryResend } from "./turns.ts";
@@ -459,12 +460,14 @@ export function createLedgerSessions(
   };
 
   const applyStreamingDelta = (session: AgentSessionRow, { delta, reset, startedAt, at }: AgentTextDeltaEvent) => {
-    if (!delta && !reset && startedAt === undefined) return;
+    const cleanDelta = sanitizeAgentText(delta);
+    if (!cleanDelta && !reset && startedAt === undefined) return;
     if (session.conversationId === null || isHiddenStreamingSession(session)) return;
     const prev = liveOf(session.id);
     if (prev.activity === "stopping") return;
-    if (!prev.streaming || startedAt !== undefined || reset) {
-      const next = { ...prev, streaming: Boolean(delta || (!reset && prev.streaming)) };
+    const nextStreaming = cleanDelta.trim() !== "" || (!reset && Boolean(prev.streaming));
+    if (prev.streaming !== nextStreaming || startedAt !== undefined || (reset && nextStreaming)) {
+      const next = { ...prev, streaming: nextStreaming };
       if (next.streaming || startedAt !== undefined) {
         cancelToolHoldTimer(session.id);
         next.toolStepAt = undefined;
@@ -475,7 +478,7 @@ export function createLedgerSessions(
       live.set(session.id, next);
       flushSessionStatusNow(session.id, session);
     }
-    channel.push({ sessionId: session.id, conversationId: session.conversationId, delta, reset });
+    channel.push({ sessionId: session.id, conversationId: session.conversationId, delta: cleanDelta, reset });
   };
 
   const insertSession = (

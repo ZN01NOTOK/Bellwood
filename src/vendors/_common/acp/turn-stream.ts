@@ -11,6 +11,8 @@ import {
   SESSION_STEPS_KEEP,
   STEER_INTERRUPTED_TOOLS_MAX,
   STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS,
+  normalizeAgentText,
+  sanitizeAgentText,
   truncateChars,
   vendorSpec,
   type ChecklistUpdate,
@@ -88,12 +90,13 @@ export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: 
   proc.textBuffer = "";
   proc.textBufferBytes = 0;
   proc.textMessageId = null;
-  if (text === "") return;
+  const clean = normalizeAgentText(text);
+  if (clean === null) return;
   proc.textSegmentSeq += 1;
   host.emit(st.id, {
     type: "agent.text",
     uuid: scopedUuid(proc, `m${proc.textSegmentSeq}`),
-    text,
+    text: clean,
     at,
   });
 }
@@ -106,7 +109,8 @@ function appendTextDelta(
   messageId: string | null,
   at: number,
 ): void {
-  if (delta === "") return;
+  const cleanDelta = sanitizeAgentText(delta);
+  if (cleanDelta === "") return;
   proc.inThinkingRun = false;
   if (
     messageId !== null &&
@@ -116,7 +120,7 @@ function appendTextDelta(
   ) {
     flushTextBuffer(host, st, proc, at);
   }
-  const bytes = Buffer.from(delta, "utf8");
+  const bytes = Buffer.from(cleanDelta, "utf8");
   const reply = proc.standaloneReply;
   if (reply) {
     // Without a wire ID, only contiguous text chunks identify one reply.
@@ -129,7 +133,7 @@ function appendTextDelta(
       proc.standaloneReply = null;
     } else {
       reply.messageKey = key;
-      reply.text += delta;
+      reply.text += cleanDelta;
       reply.bytes += bytes.length;
     }
   }
@@ -141,6 +145,7 @@ function appendTextDelta(
       flushTextBuffer(host, st, proc, at);
       continue;
     }
+    const isFirst = proc.textBuffer === "";
     const chunk = bytes.subarray(offset, end).toString("utf8");
     proc.textBuffer += chunk;
     proc.textBufferBytes += end - offset;
@@ -149,7 +154,7 @@ function appendTextDelta(
     if (proc.textBufferBytes >= MAX_MESSAGE_BYTES) {
       flushTextBuffer(host, st, proc, at);
     } else {
-      host.emit(st.id, { type: "agent.text_delta", delta: chunk, at });
+      host.emit(st.id, { type: "agent.text_delta", delta: chunk, ...(isFirst ? { reset: true } : {}), at });
     }
   }
   if (st.background.active && proc.textBuffer !== "") {
@@ -495,7 +500,7 @@ export function handleSessionUpdate(
     }
     case "agent_message_chunk": {
       if (update.content.type === "text") {
-        if (update.content.text !== "") {
+        if (sanitizeAgentText(update.content.text) !== "") {
           promoteOpenBackgroundCommands(host, st, proc, at);
         }
         appendTextDelta(host, st, proc, update.content.text, update.messageId ?? null, at);

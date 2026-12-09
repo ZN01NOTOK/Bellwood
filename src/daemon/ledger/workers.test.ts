@@ -15,7 +15,7 @@ import type { HubCallContext, LedgerErrorCode, SetupOutcome, WorkspaceProbe } fr
 import { AGENT_VENDORS, type AgentVendor, type ModelCatalog, type VendorAvailability } from "../../shared/vendors.ts";
 import { MAX_SETUP_COMMAND_BYTES, MAX_TASK_BYTES, MAX_WORKER_TITLE_CHARS, SETUP_TIMEOUT_MS, WORKER_BACKGROUND_HOLD_MAX_MS, WORKER_DIRECT_CHAT_SUMMARY_MAX_CHARS, WORKER_DIRECT_CHAT_SUMMARY_MAX_MESSAGES, WORKER_LIST_RECENT_ENDED } from "../../shared/limits.ts";
 import { projectWorktreesDir, workerWorktreePath } from "../../shared/paths.ts";
-import { REPORT_END, REPORT_START, deliveryParts, workerBranchName } from "../../shared/worker.ts";
+import { REPORT_END, REPORT_START, deliveryParts, offGraphDoneTail, unwrapWorkerReportText, workerBranchName } from "../../shared/worker.ts";
 import { listActions } from "../actions/index.ts";
 import { createSessionSendHandler } from "../handlers.ts";
 import { SETUP_RECEIPT_NOTE, setupNote } from "../prompt.ts";
@@ -654,7 +654,9 @@ describe("汇报回到项目经理", () => {
       summary: "X 修好了",
     });
     expect(line).toMatchObject({ sender: "system", status: "queued", sessionId: lin.sessionId, workerId: worker.id });
-    expect(line.text).toBe(`【Worker #1（修 X）的汇报】\n\n${text}`);
+    expect(line.text).toBe(`【Worker #1（修 X）的汇报】\n\n${text}\n\n${offGraphDoneTail(worker.id)}`);
+    expect(line.text.endsWith(`hub worker end ${worker.id} 收工；后面还要接审查、合并等有依赖的步骤，用任务图接上（hub graph create，或 hub worker start --node 补进已有图）。`)).toBe(true);
+    expect(unwrapWorkerReportText({ id: worker.id, title: "修 X" }, line.text)).toBe(text);
     expect(enqueued.map((a) => [a.type, a.params])).toEqual([["session.send", { sessionId: lin.sessionId, messageId: line.id, source: "system" }]]);
     expect(taskMessage(worker).status).toBe("replied");
     // 重放
@@ -669,6 +671,17 @@ describe("汇报回到项目经理", () => {
     });
     expect(workerLines().filter((m) => workerEventOf(m)?.event === "report")).toHaveLength(1);
     expect(enqueued).toEqual([]);
+  });
+
+  it.each([
+    ["有问题", "卡住了"],
+    ["放弃了", "做不了"],
+  ])("图外汇报“%s”不附收工提醒", (status, summary) => {
+    const text = report(status, summary);
+    runTurn(worker, [taskMessage(worker).id], text);
+    const line = workerLines().at(-1)!;
+    expect(line.text).toBe(`【Worker #1（修 X）的汇报】\n\n${text}`);
+    expect(line.text).not.toContain(offGraphDoneTail(worker.id));
   });
 
   it("没按格式：那一行写“没按格式”、摘要是原文第一行，原文照样交给项目经理", () => {

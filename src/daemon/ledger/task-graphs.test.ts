@@ -29,7 +29,7 @@ import {
   PM_ARCHIVE_RETENTION_MS,
 } from "../../shared/limits.ts";
 import { TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "../../shared/hub.ts";
-import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
+import { REPORT_END, REPORT_START, offGraphDoneTail } from "../../shared/worker.ts";
 import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
 import { migrate } from "../store/migrate.ts";
@@ -497,6 +497,25 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     expect(text).toContain("\\[链接\\]\\(");
     expect(text).not.toContain("[链接](");
     expect([...text].filter((c) => c === "😀")).toHaveLength(GRAPH_TEXT_NODE_NOTE_CHARS - "[链接](https://example.test/".length - 1);
+  });
+
+  it("graph step reports never carry the off-graph done tail, including a done report after the graph went inactive", () => {
+    ledger.hubCall(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "Tail", nodes: [{ key: "a", title: "A" }, { key: "b", title: "B" }, { key: "c", title: "C" }] }),
+    });
+    const graphId = db.get<{ id: number }>("SELECT id FROM task_graphs ORDER BY id DESC LIMIT 1")!.id;
+    const start = (node: string) => ledger.hubCall(lin.sessionId, "worker.start", { title: node, task: node, node, noWorktree: true }).data.worker;
+    const reportText = (workerId: number) =>
+      db.get<{ text: string }>("SELECT text FROM messages WHERE worker_id = ? AND kind = 'worker' AND json_extract(meta, '$.event') = 'report' ORDER BY id DESC LIMIT 1", workerId)!.text;
+    const wa = start("a");
+    const wb = start("b");
+    const wc = start("c");
+    finishWorkerTurn(wa.id, "做完了");
+    finishWorkerTurn(wb.id, "有问题");
+    db.run("UPDATE task_graphs SET status = 'completed' WHERE id = ?", graphId);
+    finishWorkerTurn(wc.id, "做完了");
+    for (const w of [wa, wb, wc]) expect(reportText(w.id)).not.toContain(offGraphDoneTail(w.id));
+    expect(reportText(wb.id)).toContain("等你处理");
   });
 
   it("取消图后 Worker 收工不改写节点，也不冒认已跳过的节点", () => {

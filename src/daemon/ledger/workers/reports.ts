@@ -4,7 +4,7 @@ import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
 import { userBlockerKindOfFailure } from "../../../shared/user-blockers.ts";
 import { isAgentVendor } from "../../../shared/vendors.ts";
-import { extractReportPrUrl, parseWorkerReport } from "../../../shared/worker.ts";
+import { extractReportPrUrl, offGraphDoneTail, parseWorkerReport } from "../../../shared/worker.ts";
 import type { Pending } from "../context.ts";
 import { getAgentSession } from "../../store/index.ts";
 import { idle } from "../sessions.ts";
@@ -134,7 +134,9 @@ export function insertReport(
     { ...opts, reportMessage },
   );
   if (graphHandling?.handled !== true) {
-    insertLine(w, p, worker, { ...report, deliver: note === null ? body : `${note}\n\n${body}` });
+    const deliver = note === null ? body : `${note}\n\n${body}`;
+    const offGraphDone = status === "done" && graphHandling?.graphStep !== true;
+    insertLine(w, p, worker, { ...report, deliver: offGraphDone ? `${deliver}\n\n${offGraphDoneTail(worker.id)}` : deliver });
     return;
   }
   if (graphHandling.outcome === "verify") {

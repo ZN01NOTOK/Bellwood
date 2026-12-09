@@ -64,6 +64,7 @@ describe("W5 组装 + 端到端", () => {
     env = makeEnv();
     const { daemon, client, state } = await boot();
     expect(daemon.stdout()).toMatch(/http:\/\/127\.0\.0\.1:\d+\/auth\?token=/);
+    expect(daemon.stdout()).not.toContain(daemon.token);
     expect(state.pms.map((p) => p.name)).toEqual([DEFAULT_PM_NAME]);
     expect(state.conversations).toHaveLength(1);
     expect(state.conversations[0]!.conversation).toMatchObject({ kind: "pm", pmId: state.pms[0]!.id });

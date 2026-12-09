@@ -84,6 +84,7 @@ import { wireSessionStopHandler } from "./stop-handler.ts";
 import { createSkillFiles } from "./skill-files.ts";
 import { DaemonAlreadyRunningError, acquireLock, createSessionStore, openStore, type Db, type DirLock } from "./store/index.ts";
 import { StartupError } from "./startup-error.ts";
+import { logsContainSecret, restrictLogsToOwner } from "./log-files.ts";
 import { resolveStartupPaths } from "./startup-paths.ts";
 import { loadOrCreateUiToken, loginUrl, rotateUiToken, startUiServer, type RunningUiServer } from "./ui-server/index.ts";
 import type { DesktopWindowBridge } from "./desktop-window.ts";
@@ -163,14 +164,14 @@ async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
   }
 }
 
-async function initWin32DataDirAcls(stateDir: string, dataDir: string, runDir: string, syncBackupsDir: string, sideChatMemory: ReturnType<typeof createDaemonSessionScope>["sideChatMemory"], env: Record<string, string | undefined>, log: (line: string) => void): Promise<void> {
+async function initWin32DataDirAcls(stateDir: string, dataDir: string, runDir: string, syncBackupsDir: string, logsDir: string, sideChatMemory: ReturnType<typeof createDaemonSessionScope>["sideChatMemory"], env: Record<string, string | undefined>, log: (line: string) => void): Promise<void> {
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
   mkdirSync(syncBackupsDir, { recursive: true, mode: 0o700 });
   try {
     await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
     sideChatMemory.ensureRoot({ lock: false });
     await applyWin32DeniedRootAcl(stateDir, sideChatMemory.root, { env });
-    for (const dir of [stateDir, runDir, dirname(syncBackupsDir)]) {
+    for (const dir of [stateDir, runDir, dirname(syncBackupsDir), logsDir]) {
       let detail: string | null = null;
       if (!hardenWin32PrivateDirAcl(stateDir, dir, { env, onError: (msg) => { detail = msg; } })) {
         log(`${LOG_PREFIX} Windows 私密目录 ACL 加固失败（${dir}）：${detail ?? "unknown error"}`);
@@ -179,6 +180,15 @@ async function initWin32DataDirAcls(stateDir: string, dataDir: string, runDir: s
   } catch (aclErr) {
     log(`${LOG_PREFIX} Windows 目录安全 ACL 初始化提示：${aclErr instanceof Error ? aclErr.message : String(aclErr)}`);
   }
+}
+
+function loadUiTokenSecurely(paths: HubPaths, log: (line: string) => void): string {
+  for (const failure of restrictLogsToOwner(paths.logsDir)) log(`${LOG_PREFIX} 日志权限没收紧：${failure}`);
+  const token = loadOrCreateUiToken(paths.uiTokenFile);
+  if (!logsContainSecret(paths.logsDir, token)) return token;
+  // Older builds printed the login link to stdout, which desktop shells and service managers capture in log files.
+  log(`${LOG_PREFIX} 日志里留有界面令牌，已换新令牌（已登录的浏览器不受影响），新令牌写在 ${paths.uiTokenFile}`);
+  return rotateUiToken(paths.uiTokenFile);
 }
 
 export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
@@ -371,7 +381,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const pmMemoryDir = realpathSync.native(paths.pmMemoryDir);
     const roleMemoryDir = realpathSync.native(paths.roleMemoryDir);
     if (process.platform === "win32") {
-      await initWin32DataDirAcls(stateDir, dataDir, paths.runDir, paths.syncBackupsDir, sessionScope.sideChatMemory, env, log);
+      await initWin32DataDirAcls(stateDir, dataDir, paths.runDir, paths.syncBackupsDir, paths.logsDir, sessionScope.sideChatMemory, env, log);
       log(`${LOG_PREFIX} ${formatWin32MxcLogLine(getWin32MxcSupportStatus(), "startup")}`);
     }
     sessionScope.sideChatMemory.ensureRoot();
@@ -706,7 +716,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const queuedCatalogs = ledger.projectCatalog.scanAtStartup(Date.now());
     log(`${LOG_PREFIX} 项目档案：启动扫描 ${(performance.now() - scanStartedAt).toFixed(1)} 毫秒，${queuedCatalogs} 个项目要写档`);
 
-    const token = loadOrCreateUiToken(paths.uiTokenFile);
+    const token = loadUiTokenSecurely(paths, log);
     const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
     const webBuild = options.onSelfReload
       ? createStagedWebBuild({ repoDir: REPO_DIR, staticDir, logPath: join(paths.logsDir, SELF_RELOAD_BUILD_LOG), log })
@@ -731,7 +741,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     });
     const rotateToken = () => {
       const next = rotateUiToken(paths.uiTokenFile);
-      log(`${LOG_PREFIX} 已全部退出，新的登录链接：${loginUrl(parts.ui?.port ?? port, next)}`);
+      log(`${LOG_PREFIX} 已全部退出，登录令牌已换新，写在 ${paths.uiTokenFile}`);
       return next;
     };
     const push = createPushService({

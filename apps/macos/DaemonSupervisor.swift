@@ -888,7 +888,7 @@ final class DaemonSupervisor {
     private func openAppendLogHandle() -> FileHandle? {
         let fm = FileManager.default
         let logDir = (logFilePath as NSString).deletingLastPathComponent
-        try? fm.createDirectory(atPath: logDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: logDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if contract.logRotatedFiles > 0,
            let size = (try? fm.attributesOfItem(atPath: logFilePath))?[.size] as? Int,
            size >= contract.logMaxBytes {
@@ -901,8 +901,10 @@ final class DaemonSupervisor {
                 }
             }
         }
-        let fd = Darwin.open(logFilePath, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        let fd = Darwin.open(logFilePath, O_WRONLY | O_CREAT | O_APPEND, 0o600)
         guard fd >= 0 else { return nil }
+        // The log captures daemon stdout and stderr; fchmod also repairs files older builds created 0644, and rotations keep the mode.
+        fchmod(fd, 0o600)
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 

@@ -600,6 +600,9 @@ enum SupervisorTestsMain {
             homeDir: (tempRoot as NSString).appendingPathComponent("home-hung"),
             port: hungPort
         )
+        // A world-readable log left by an older build must come back owner-only.
+        try! fm.createDirectory(atPath: (hungSup.logFilePath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        check(fm.createFile(atPath: hungSup.logFilePath, contents: Data("legacy\n".utf8), attributes: [.posixPermissions: 0o644]), "seed legacy log")
         var hungStarted = false
         hungSup.ensureRunning { if case .success = $0 { hungStarted = true } }
         check(waitUntil(timeout: 10.0) { hungStarted }, "hungSup failed to start")
@@ -608,6 +611,8 @@ enum SupervisorTestsMain {
         for path in [hungSup.logFilePath, hungSup.logFilePath + ".1"] {
             let size = (try? fm.attributesOfItem(atPath: path)[.size]) as? Int ?? -1
             check(size > 0 && size <= decodedContract.logMaxBytes, "continuous stdout/stderr must rotate within 2 MiB: \(size)")
+            let mode = ((try? fm.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber)?.intValue ?? -1
+            check(mode == 0o600, "desktop log and its rotation must be owner-only: \(path) is \(String(mode, radix: 8))")
         }
         check(!fm.fileExists(atPath: hungSup.logFilePath + ".2"), "only one log backup allowed")
         setenv("FAKE_NOISY", "0", 1)

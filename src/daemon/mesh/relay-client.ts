@@ -1,4 +1,6 @@
 // One control connection with backoff reconnect; data channels hand raw bytes to dialer.ts, which owns TLS.
+import type { Agent as HttpAgent } from "node:http";
+import type { Agent as HttpsAgent } from "node:https";
 import { Duplex } from "node:stream";
 import { WebSocket } from "ws";
 import type { DeviceId } from "../../shared/api.ts";
@@ -30,6 +32,7 @@ import {
 } from "../../relay/protocol.ts";
 import type { MeshIdentity } from "./identity.ts";
 import { createRelayCheckpoints, type RelayCheckpoints } from "./relay-checkpoint.ts";
+import { getActiveWebSocketProxyAgent } from "../proxy.ts";
 
 export async function registerWithRelay(input: {
   relayUrl: string;
@@ -99,6 +102,7 @@ export interface RelayClientOptions {
   accountId: AccountId;
   identity: MeshIdentity;
   candidates: () => MeshCandidate[];
+  proxyAgent?: (url: string, opts?: { force?: boolean }) => HttpAgent | HttpsAgent | undefined;
   now?: () => number;
   log: (line: string) => void;
 }
@@ -243,14 +247,30 @@ function createRelayEvents() {
   return { listeners, emit };
 }
 
+function relayWsOptions(
+  url: string,
+  maxPayload: number,
+  resolveAgent: (url: string, opts?: { force?: boolean }) => HttpAgent | HttpsAgent | undefined,
+  forceRefresh: boolean,
+) {
+  const agent = resolveAgent(url, { force: forceRefresh });
+  return {
+    perMessageDeflate: false,
+    handshakeTimeout: MESH_DIAL_TIMEOUT_MS,
+    maxPayload,
+    ...(agent !== undefined ? { agent } : {}),
+  };
+}
+
 export function createRelayClient(options: RelayClientOptions): RelayClient {
-  const now = options.now ?? Date.now;
+  const resolveAgent = options.proxyAgent ?? getActiveWebSocketProxyAgent;
   const relayOrigin = new URL(options.relayUrl).origin;
   const { listeners, emit } = createRelayEvents();
   let state: RelayConnectionState = "connecting";
   let socket: WebSocket | null = null;
   let session: string | null = null;
   let stopped = false;
+  let connectAttempts = 0;
   let backoff = MESH_RELAY_BACKOFF_MIN_MS;
   let reconnectTimer: NodeJS.Timeout | null = null;
   let pingTimer: NodeJS.Timeout | null = null;
@@ -294,11 +314,8 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
 
   const connect = () => {
     if (stopped) return;
-    const ws = new WebSocket(wsOrigin(options.relayUrl) + RELAY_PATHS.control(options.accountId), {
-      perMessageDeflate: false,
-      handshakeTimeout: MESH_DIAL_TIMEOUT_MS,
-      maxPayload: RELAY_MAX_SERVER_FRAME_BYTES,
-    });
+    const url = wsOrigin(options.relayUrl) + RELAY_PATHS.control(options.accountId);
+    const ws = new WebSocket(url, relayWsOptions(url, RELAY_MAX_SERVER_FRAME_BYTES, resolveAgent, connectAttempts++ > 0));
     socket = ws;
     let alive = true;
     ws.on("pong", () => {
@@ -409,7 +426,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
 
   const openChannelSocket = (channel: string): WebSocket => {
     const url = `${wsOrigin(options.relayUrl)}${RELAY_PATHS.channel(options.accountId, channel)}?device=${options.identity.deviceId}&session=${session ?? ""}`;
-    const ws = new WebSocket(url, { perMessageDeflate: false, handshakeTimeout: MESH_DIAL_TIMEOUT_MS, maxPayload: RELAY_MAX_DATA_FRAME_BYTES });
+    const ws = new WebSocket(url, relayWsOptions(url, RELAY_MAX_DATA_FRAME_BYTES, resolveAgent, false));
     channels.add(ws);
     ws.once("close", () => channels.delete(ws));
     return ws;

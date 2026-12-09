@@ -6,6 +6,7 @@ import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
 import { normalizePathForComparison } from "../platform/win32/path-key.ts";
+import { applyChildProxyEnv, setEnvCaseAware } from "../proxy.ts";
 import { boundedJson, configuredNpmCaches, defaultNpmCache, npmCacheOverrides, safeCachePath, standardCaches } from "./npx-cache.ts";
 export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
@@ -194,13 +195,21 @@ export function prepareSandboxRuntime(input: SandboxRuntimeEnvInput): PreparedSa
 }
 
 export function buildMcpProbeEnv(input: McpProbeEnvInput): Record<string, string> {
+  const isWin = (input.platform ?? process.platform) === "win32";
   const env: Record<string, string> = {};
   for (const [key, val] of Object.entries(input.hostEnv)) {
-    if (val !== undefined && /^(PATH|HOME|USERPROFILE|SystemRoot|PATHEXT|COMSPEC|LANG|LOCALAPPDATA|APPDATA|(?:HTTP|HTTPS|ALL|NO)_PROXY)$/i.test(key)) env[key] = val;
+    if (val !== undefined && /^(PATH|HOME|USERPROFILE|SystemRoot|PATHEXT|COMSPEC|LANG|LOCALAPPDATA|APPDATA|(?:HTTP|HTTPS|ALL|NO)_PROXY|NODE_USE_ENV_PROXY)$/i.test(key)) {
+      setEnvCaseAware(env, key, val, isWin);
+    }
   }
+  const serverOverrides: Record<string, string> = {};
   for (const [key, val] of Object.entries(input.serverEnv ?? {})) {
-    if (!/^HUB_/i.test(key)) env[key] = val;
+    if (!/^HUB_/i.test(key)) {
+      serverOverrides[key] = val;
+      setEnvCaseAware(env, key, val, isWin);
+    }
   }
+  applyChildProxyEnv(env, serverOverrides, isWin);
   for (const key of Object.keys(env)) {
     if (/^(?:npm_config_cache|npm_config_logs_dir|XDG_CACHE_HOME|UV_CACHE_DIR|TMPDIR|TEMP|TMP)$/i.test(key)) delete env[key];
   }

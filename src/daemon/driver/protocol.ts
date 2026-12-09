@@ -9,6 +9,7 @@ import {
 } from "../../shared/index.ts";
 import { STEP_INPUT_KEYS, pickStepInput } from "../../shared/step-labels.ts";
 import { PARENT_SESSION_ENV } from "../../vendors/parent-session-env.ts";
+import { applyChildProxyEnv, setEnvCaseAware } from "../proxy.ts";
 
 export { PARENT_SESSION_ENV, pickStepInput };
 
@@ -46,24 +47,20 @@ export function buildChildEnv(
   extra: Record<string, string> | undefined,
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
-  const parentDenyUpper = platform === "win32" ? new Set(PARENT_SESSION_ENV.map((k) => k.toUpperCase())) : null;
+  const isWin = platform === "win32";
+  const parentDenyUpper = isWin ? new Set(PARENT_SESSION_ENV.map((k) => k.toUpperCase())) : null;
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined) continue;
     if (parentDenyUpper ? parentDenyUpper.has(k.toUpperCase()) : PARENT_SESSION_ENV.includes(k)) continue;
     env[k] = v;
   }
-  if (!extra) return env;
-  if (platform !== "win32") return { ...env, ...extra };
-  for (const [ek, ev] of Object.entries(extra)) {
-    const lower = ek.toLowerCase();
-    for (const existingKey of Object.keys(env)) {
-      if (existingKey.toLowerCase() === lower && existingKey !== ek) {
-        delete env[existingKey];
-      }
+  if (extra) {
+    for (const [ek, ev] of Object.entries(extra)) {
+      setEnvCaseAware(env, ek, ev, isWin);
     }
-    env[ek] = ev;
   }
+  applyChildProxyEnv(env, extra, isWin);
   return env;
 }
 

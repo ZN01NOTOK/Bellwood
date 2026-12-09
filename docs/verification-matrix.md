@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-11-29 (commit `82195a9c`)
 
-Commit-bound verification status for Bellwood **v0.5.0** across all 8 registered agent CLIs and 3 platforms. Generated from [`docs/verification-matrix.json`](verification-matrix.json); do not edit by hand.
+Commit-bound verification status for Bellwood **v0.6.0** across all 8 registered agent CLIs and 3 platforms. Generated from [`docs/verification-matrix.json`](verification-matrix.json); do not edit by hand.
 
 ## Verification tiers
 

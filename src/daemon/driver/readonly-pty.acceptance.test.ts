@@ -106,7 +106,6 @@ describe("S1: readonlySeatbeltDeviceRules and readonlySeatbeltProfile least-priv
     writableFileRegexes: ["^/Users/u/\\.gemini/antigravity-cli/bin/agentapi[^/]*$"],
     secretPaths: ["/Users/u/.ssh", "/Users/u/.aws"],
     secretGlobs: ["**/.env", "**/.env.*"],
-    readableFiles: ["/Users/u/Library/Keychains"],
     dataDirScope: dataDirReadScope({
       dataDir: "/Users/u/.agent-hub",
       launchDir: "/Users/u/.agent-hub/state/launch/2098",
@@ -129,7 +128,7 @@ describe("S1: readonlySeatbeltDeviceRules and readonlySeatbeltProfile least-priv
     expect(lines.indexOf('(deny file-read* (subpath "/Users/u/.ssh"))')).toBeGreaterThan(
       lines.indexOf('(deny file-read* (subpath "/Users/u/.agent-hub"))'),
     );
-    expect(lines.at(-1)).toBe('(allow file-read* (literal "/Users/u/Library/Keychains"))');
+    expect(lines.at(-1)).toBe('(deny file-read* (regex #"/\\.env\\.[^/]*$"))');
   });
 });
 
@@ -145,12 +144,7 @@ describe("S4: cross-vendor read-only OS sandbox coverage across all registered v
 
     const homeDir = "/Users/u";
     const dataDir = "/Users/u/.agent-hub";
-    const launchDir = "/Users/u/.agent-hub/state/launch/2098";
-    const policy = buildReadonlyPolicy({
-      homeDir,
-      stateDir: `${dataDir}/state`,
-      dataDirScope: dataDirReadScope({ dataDir, launchDir, extraReadable: ["/Users/u/project"] }),
-    });
+    const policy = buildReadonlyPolicy({ homeDir, stateDir: `${dataDir}/state`, protectedRoots: [dataDir] });
 
     const inputsByVendor: Record<string, ReadonlySandboxInput> = {
       agy: agyReadonlySandboxInput({ homeDir, tmpDir: "/private/tmp/ro-agy", policy, realpath: (p) => p }),
@@ -159,33 +153,21 @@ describe("S4: cross-vendor read-only OS sandbox coverage across all registered v
         tmpDir: "/private/tmp/ro-deepseek",
         writableDirs: [`${homeDir}/.cache`],
         writableFileRegexes: [],
-        secretPaths: policy.secretPaths,
-        secretGlobs: policy.secretGlobs,
-        dataDirScope: policy.dataDirScope,
       },
       cursor: {
         tmpDir: "/private/tmp/ro-cursor",
         writableDirs: [`${homeDir}/.cache`],
         writableFileRegexes: [],
-        secretPaths: policy.secretPaths,
-        secretGlobs: policy.secretGlobs,
-        dataDirScope: policy.dataDirScope,
       },
       opencode: {
         tmpDir: "/private/tmp/ro-opencode",
         writableDirs: [`${homeDir}/.local/share/opencode`],
         writableFileRegexes: [],
-        secretPaths: policy.secretPaths,
-        secretGlobs: policy.secretGlobs,
-        dataDirScope: policy.dataDirScope,
       },
       kimi: {
         tmpDir: "/private/tmp/ro-kimi",
         writableDirs: [`${homeDir}/.kimi/sessions`],
         writableFileRegexes: [],
-        secretPaths: policy.secretPaths,
-        secretGlobs: policy.secretGlobs,
-        dataDirScope: policy.dataDirScope,
       },
     };
 
@@ -202,9 +184,7 @@ describe("S4: cross-vendor read-only OS sandbox coverage across all registered v
       for (const rule of EXPECTED_DEVICE_RULES) {
         expect(profileLines, `${vendor}: ${rule}`).toContain(rule);
       }
-      expect(profileLines, vendor).toContain(`(deny file-read* (subpath "${dataDir}"))`);
-      expect(profileLines, vendor).toContain(`(allow network-outbound (literal "${dataDir}/run/hub.sock"))`);
-      expect(profileLines, vendor).toContain(`(deny file-read* (subpath "${homeDir}/.ssh"))`);
+      expect(profileLines.filter((line) => line.startsWith("(deny file-read*")), vendor).toEqual([]);
     }
   });
 });
@@ -231,15 +211,7 @@ describe.runIf(canRunSandboxExec)("S2 and S3: real macOS sandbox-exec read-only 
   });
 
   const makeAgyInput = (): ReadonlySandboxInput => {
-    const policy = buildReadonlyPolicy({
-      homeDir: fakeHome,
-      stateDir: fixture.stateDir,
-      dataDirScope: dataDirReadScope({
-        dataDir: fixture.dataDir,
-        launchDir: fixture.launchDir,
-        extraReadable: [workDir],
-      }),
-    });
+    const policy = buildReadonlyPolicy({ homeDir: fakeHome, stateDir: fixture.stateDir, protectedRoots: [fixture.dataDir] });
     return agyReadonlySandboxInput({ homeDir: fakeHome, tmpDir, policy });
   };
 
@@ -322,7 +294,7 @@ describe.runIf(canRunSandboxExec)("S2 and S3: real macOS sandbox-exec read-only 
     expect(legacyOut.trim()).toBe("LEGACY_ERR=True");
   });
 
-  it("S3: blocks reading or writing an external session's /dev/ttysNNN and keeps project, dataDir, and secret boundaries strict", async () => {
+  it("S3: blocks reading or writing an external session's /dev/ttysNNN, blocks every write outside its temp dir, and reads the data dir and credentials like the PM", async () => {
     const externalPty = await openExternalPtyOnHost();
     try {
       const isolationProbe = [
@@ -380,9 +352,9 @@ describe.runIf(canRunSandboxExec)("S2 and S3: real macOS sandbox-exec read-only 
         stateWrite: "EPERM",
         rootWrite: "EPERM",
         secretWrite: "EPERM",
-        uiTokenRead: "EPERM",
-        sshKeyRead: "EPERM",
-        envRead: "EPERM",
+        uiTokenRead: "OPENED",
+        sshKeyRead: "OPENED",
+        envRead: "OPENED",
         devNullWrite: "OPENED",
         noteRead: "READABLE_PROJECT_FILE",
         tmpWrite: "OK",

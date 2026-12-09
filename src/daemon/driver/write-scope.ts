@@ -17,11 +17,12 @@ import {
   type AgentVendor,
   type DataDirReadScope,
   type IsolatedReadDir,
+  type Win32WorkerAcl,
   type WriteScope,
 } from "../../shared/index.ts";
 export { secretGlobRegex } from "../../shared/index.ts";
 import { dataDirDenyList, isolatedReadDirDenyList } from "./data-dir-deny.ts";
-export { dataDirDenyList, isolatedReadDirDenyList, toolLayerReadScope } from "./data-dir-deny.ts";
+export { dataDirDenyList, isolatedReadDirDenyList } from "./data-dir-deny.ts";
 import {
   inferStateDirFromReadonlyInput,
   resetWin32DeniedRootCacheForTest,
@@ -106,11 +107,10 @@ const defaultWin32MxcProvider: Win32MxcReadonlyProvider = {
         writableFilePaths: expand(input.writableFileGlobs ?? []),
         // MXC deniedPaths cannot express "allow inside a denied dir", so the read boundary is expanded into a flat list.
         secretPaths: [
-          ...input.secretPaths,
+          ...(input.secretPaths ?? []),
           ...(input.dataDirScope ? dataDirDenyList(input.dataDirScope) : []),
           ...(input.isolatedReadDir ? isolatedReadDirDenyList(input.isolatedReadDir, real) : []),
         ],
-        readableFiles: input.readableFiles,
       },
       {
         env: options?.env,
@@ -341,12 +341,12 @@ export interface ReadonlySandboxInput {
   writableDirs: string[];
   writableFileGlobs?: string[];
   writableFileRegexes: string[];
-  secretPaths: string[];
-  secretGlobs: string[];
-  /** Credentials the vendor itself must read at startup override secretPaths and secretGlobs. */
-  readableFiles?: string[];
+  /** Read denials; read-only Workers only hide vendor MCP sources here, while watch commands also hide credentials and the data directory. */
+  secretPaths?: string[];
+  secretGlobs?: string[];
   dataDirScope?: DataDirReadScope;
   isolatedReadDir?: IsolatedReadDir;
+  win32WorkerAcl?: Win32WorkerAcl;
 }
 
 export function readonlySeatbeltDeviceRules(): string[] {
@@ -386,9 +386,8 @@ export function readonlySeatbeltProfile(input: ReadonlySandboxInput): string {
     ...fileRegexes.map((re) => `(allow file-write* (regex ${sbplRegex(re)}))`),
     ...(input.dataDirScope === undefined ? [] : seatbeltReadBoundary(input.dataDirScope)),
     ...(input.isolatedReadDir === undefined ? [] : seatbeltIsolatedReadBoundary(input.isolatedReadDir)),
-    ...input.secretPaths.map((p) => `(deny file-read* (subpath ${sbplString(p)}))`),
-    ...input.secretGlobs.map((g) => `(deny file-read* (regex ${sbplRegex(secretGlobRegex(g))}))`),
-    ...(input.readableFiles ?? []).map((f) => `(allow file-read* (literal ${sbplString(f)}))`),
+    ...(input.secretPaths ?? []).map((p) => `(deny file-read* (subpath ${sbplString(p)}))`),
+    ...(input.secretGlobs ?? []).map((g) => `(deny file-read* (regex ${sbplRegex(secretGlobRegex(g))}))`),
   ].join("\n");
 }
 
@@ -711,8 +710,8 @@ export function readonlyBwrapArgs(
     }
   }
 
-  const seenSecrets = new Set<string>((input.readableFiles ?? []).map(real));
-  for (const secret of input.secretPaths) {
+  const seenSecrets = new Set<string>();
+  for (const secret of input.secretPaths ?? []) {
     const target = real(secret);
     if (seenSecrets.has(target) || !exists(target)) continue;
     seenSecrets.add(target);
@@ -841,13 +840,14 @@ export function prepareReadonlyOsSandbox(
     }
     if (options?.allowWin32FusaFallback === true) {
       const stateDir = inferStateDirFromReadonlyInput(input, options);
-      const dataDir = input.dataDirScope?.dataDir ?? dirname(stateDir);
+      const acl = input.win32WorkerAcl;
+      const dataDir = acl?.readScope.dataDir ?? dirname(stateDir);
       const fallbackScope: WriteScope = {
         dataDir,
         protectedRoots: [dataDir, ...(input.protectedRoots ?? [])],
-        ...(input.isolatedReadDir ? { deniedRoots: [input.isolatedReadDir.root], isolatedReadDir: input.isolatedReadDir } : {}),
+        ...(acl?.isolatedReadDir ? { deniedRoots: [acl.isolatedReadDir.root], isolatedReadDir: acl.isolatedReadDir } : {}),
         writableDirs: [],
-        readScope: input.dataDirScope ?? dataDirReadScope({ dataDir }),
+        readScope: acl?.readScope ?? dataDirReadScope({ dataDir }),
       };
       return {
         osSandboxed: true,

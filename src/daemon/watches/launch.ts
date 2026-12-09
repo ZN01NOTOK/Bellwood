@@ -75,7 +75,7 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 
 /**
  * The command may read the project and reach the network, but writes only to its own temporary folder and cannot read the
- * data directory or the read-only Worker's home credential list, except code host logins: a watch exists to ask outside
+ * data directory or the home credential list, except code host logins: a watch exists to ask outside
  * services with the user's own tools. Hub tokens and model credentials are removed from its environment.
  */
 async function sandboxInput(options: WatchLaunchOptions, cwd: string, tmpDir: string, platform: NodeJS.Platform): Promise<ReadonlySandboxInput> {
@@ -121,10 +121,11 @@ export async function watchSandboxLaunch(
   if (!kernelReadonlySandboxAvailable(platform, wrapOptions)) return null;
   const input = await sandboxInput(options, job.cwd, tmpDir, platform);
   const readonly = {
-    secretPaths: input.secretPaths, secretGlobs: input.secretGlobs, connectors: { extraAllow: [], deny: [] },
+    secretPaths: input.secretPaths ?? [], secretGlobs: input.secretGlobs ?? [], connectors: { extraAllow: [], deny: [] },
     stateDir: options.stateDir, protectedRoots: [...(input.protectedRoots ?? [])],
-    ...(input.dataDirScope === undefined ? {} : { dataDirScope: input.dataDirScope }),
-    ...(input.isolatedReadDir === undefined ? {} : { isolatedReadDir: input.isolatedReadDir }),
+    ...(input.dataDirScope === undefined
+      ? {}
+      : { win32WorkerAcl: { readScope: input.dataDirScope, ...(input.isolatedReadDir === undefined ? {} : { isolatedReadDir: input.isolatedReadDir }) } }),
   };
   await prepareOsSandboxForLaunch({ dataDir: options.dataDir, stateDir: options.stateDir, writeScope: null, readonly }, platform, { env });
   const shell = resolveSetupShell(job.command, env, undefined, platform);

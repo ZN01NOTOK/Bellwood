@@ -17,9 +17,6 @@ const LAUNCH_ARGS = ["acp"] as const;
 // The plan agent denies edits natively, on top of the outer OS sandbox.
 const READONLY_MODE_ID = "plan";
 
-// mcp-auth.json stays hidden: read-only Workers never connect MCP servers.
-const OWN_SECRET_FILES = ["auth.json", "opencode.db", "opencode.db-wal"] as const;
-
 // Built-in tools a read-only Worker runs without a round trip; the outer OS sandbox blocks their writes.
 const READONLY_ALLOWED_ACTIONS = [
   "read",
@@ -119,7 +116,6 @@ const opencodeAcpConfig: AcpDriverConfig = {
       for (const dir of dirs) mkdirSync(dir, { recursive: true });
       return dirs;
     },
-    readableFiles: (homeDir) => OWN_SECRET_FILES.map((file) => join(homeDir, ...OPENCODE_DATA_REL.split("/"), file)),
   },
   timeouts: {
     startTimeoutMs: OPENCODE_START_TIMEOUT_MS,

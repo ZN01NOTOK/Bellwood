@@ -69,15 +69,21 @@ export interface IsolatedReadDir {
   readonly allow?: string;
 }
 
+/** The Windows restricted-token fallback shares the Worker SID group's data directory read deny, so it carries its own read grants. */
+export interface Win32WorkerAcl {
+  readonly readScope: DataDirReadScope;
+  readonly isolatedReadDir?: IsolatedReadDir;
+}
+
+/** A read-only Worker reads what the PM reads; these fields only bound its writes, staged copies, and MCP gates. */
 export interface ReadonlyPolicy {
+  /** Home credentials stay out of writable caches and staged vendor homes; they are not hidden from reads. */
   secretPaths: string[];
   secretGlobs: string[];
   connectors: ReadonlyConnectorPolicy;
   stateDir?: string;
   protectedRoots?: string[];
-  dataDirScope?: DataDirReadScope;
-  dataDirDenied?: string[];
-  isolatedReadDir?: IsolatedReadDir;
+  win32WorkerAcl?: Win32WorkerAcl;
 }
 
 export const READONLY_SECRET_HOME_PATHS: readonly string[] = [
@@ -116,9 +122,7 @@ export interface ReadonlyPolicyInput {
   stateDir: string;
   protectedRoots?: readonly string[];
   connectors?: Partial<ReadonlyPolicy["connectors"]>;
-  dataDirScope?: DataDirReadScope;
-  dataDirDenied?: readonly string[];
-  isolatedReadDir?: IsolatedReadDir;
+  win32WorkerAcl?: Win32WorkerAcl;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -192,18 +196,7 @@ export function buildReadonlyPolicy(input: ReadonlyPolicyInput): ReadonlyPolicy 
     ...(input.protectedRoots && input.protectedRoots.length > 0
       ? { protectedRoots: [...input.protectedRoots] }
       : {}),
-    ...(input.dataDirScope === undefined
-      ? {}
-      : { dataDirScope: { ...input.dataDirScope, readable: [...input.dataDirScope.readable], connectable: [...input.dataDirScope.connectable] } }),
-    ...(input.dataDirDenied === undefined ? {} : { dataDirDenied: [...input.dataDirDenied] }),
-    ...(input.isolatedReadDir === undefined
-      ? {}
-      : {
-          isolatedReadDir: {
-            root: input.isolatedReadDir.root,
-            ...(input.isolatedReadDir.allow === undefined ? {} : { allow: input.isolatedReadDir.allow }),
-          },
-        }),
+    ...(input.win32WorkerAcl === undefined ? {} : { win32WorkerAcl: input.win32WorkerAcl }),
   };
 }
 

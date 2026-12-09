@@ -277,9 +277,6 @@ export function piReadonlySandboxInput(input: {
     writableDirs: [...new Set(writableDirs)],
     writableFileGlobs: [],
     writableFileRegexes: [],
-    secretPaths: [...new Set([...input.policy.secretPaths.map(real), ...configSecretPaths])],
-    secretGlobs: [...input.policy.secretGlobs],
-    ...(input.policy.dataDirScope ? { dataDirScope: input.policy.dataDirScope } : {}),
-    ...(input.policy.isolatedReadDir ? { isolatedReadDir: input.policy.isolatedReadDir } : {}),
+    ...(input.policy.win32WorkerAcl ? { win32WorkerAcl: input.policy.win32WorkerAcl } : {}),
   };
 }

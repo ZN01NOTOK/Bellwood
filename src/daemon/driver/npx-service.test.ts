@@ -172,7 +172,7 @@ it("runs the installation npm selects for every cache source in each Worker mode
       const query = prepareNpmCacheQuery(server, probeInput);
       const { cache } = JSON.parse(execFileSync(query.command, query.args, { cwd, env: query.env, encoding: "utf8" }));
       expect.soft(cache, source.name + " probe").toBe(installed);
-      const probe = prepareStdioProbe(server, probeInput, tmp, [], cache);
+      const probe = prepareStdioProbe(server, probeInput, tmp, cache);
       expect.soft(JSON.parse(execFileSync(probe.command, probe.args, { cwd, env: probe.env, encoding: "utf8" })), source.name + " probe")
         .toEqual({ identity: native.identity, node: native.node, cache: join(tmp, "npm-cache") });
       if (sandbox) {

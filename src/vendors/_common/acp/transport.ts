@@ -10,18 +10,18 @@ import {
   type SessionNotification,
   type Stream,
 } from "@agentclientprotocol/sdk/unstable";
-import { readonlySandboxNeedsSecretScan, scanSecretGlobs, type ReadonlySandboxInput } from "../../../daemon/driver/write-scope.ts";
+import type { ReadonlySandboxInput } from "../../../daemon/driver/write-scope.ts";
 import { MAX_MESSAGE_BYTES, PRODUCT_NAME, vendorSpec, type ChecklistUpdate, type ReadonlyPolicy } from "../../../shared/index.ts";
 import { realpathOrSelf, type AcpProc } from "./driver-state.ts";
 import { decideAcpPermission } from "./protocol.ts";
 import type { AcpDriverConfig, AcpLaunchContext } from "./types.ts";
 
-export async function buildAcpReadonlySandboxInput(
+export function buildAcpReadonlySandboxInput(
   sandboxCfg: AcpDriverConfig["readonlySandbox"],
   launch: AcpLaunchContext,
   policy: ReadonlyPolicy,
   sessionTmpDir: string,
-): Promise<{ input: ReadonlySandboxInput }> {
+): { input: ReadonlySandboxInput } {
   const tmpDir = realpathOrSelf(sessionTmpDir);
 
   const { row } = launch;
@@ -34,18 +34,7 @@ export async function buildAcpReadonlySandboxInput(
   const writableFileGlobs = [
     ...(sandboxCfg?.writableFileGlobs?.(homeDir, realCwd, launch) ?? []),
   ];
-  const readableFiles = [...new Set((sandboxCfg?.readableFiles?.(homeDir) ?? []).map(realpathOrSelf))];
-  const policySecretPaths = [...policy.secretPaths, ...(sandboxCfg?.hiddenPaths?.(homeDir, realCwd, launch) ?? [])].map(realpathOrSelf);
-
-  const allSecretPaths = readonlySandboxNeedsSecretScan(process.platform)
-    ? [
-        ...new Set([
-          ...policySecretPaths,
-          ...(await scanSecretGlobs([realCwd, ...row.addDirs.map(realpathOrSelf)], policy.secretGlobs)),
-        ]),
-      ]
-    : [...new Set(policySecretPaths)];
-  const secretPaths = allSecretPaths.filter((p) => !readableFiles.includes(p));
+  const secretPaths = [...new Set((sandboxCfg?.hiddenPaths?.(homeDir, realCwd, launch) ?? []).map(realpathOrSelf))];
 
   return {
     input: {
@@ -55,11 +44,8 @@ export async function buildAcpReadonlySandboxInput(
       writableDirs,
       writableFileGlobs,
       writableFileRegexes: [],
-      secretPaths,
-      secretGlobs: [...policy.secretGlobs],
-      ...(readableFiles.length > 0 ? { readableFiles } : {}),
-      ...(policy.dataDirScope ? { dataDirScope: policy.dataDirScope } : {}),
-      ...(policy.isolatedReadDir ? { isolatedReadDir: policy.isolatedReadDir } : {}),
+      ...(secretPaths.length > 0 ? { secretPaths } : {}),
+      ...(policy.win32WorkerAcl ? { win32WorkerAcl: policy.win32WorkerAcl } : {}),
     },
   };
 }

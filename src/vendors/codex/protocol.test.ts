@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TurnUsage } from "../../daemon/driver/usage.ts";
 import { EMPTY_TOKEN_USAGE } from "../../shared/index.ts";
 import { buildReadonlyPolicy } from "../../shared/readonly-policy.ts";
-import { dataDirReadScope, workerWriteScope } from "../../shared/write-scope.ts";
+import { workerWriteScope } from "../../shared/write-scope.ts";
 import {
   buildSandboxPolicy,
   buildThreadResumeRequest,
@@ -129,88 +129,14 @@ describe("parseCodexRateLimits：窗口按 windowDurationMins 归类，不按 pr
 const policy = (connectors: { extraAllow?: string[]; deny?: string[] } = {}) => buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: "/Users/u/.agent-hub/state", connectors });
 
 describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / 第 5 节；S5 实测只有 profile 这种写法的 deny_read 生效）", () => {
-  it("密钥禁读：default_permissions 指向 :read-only 的 profile，密钥路径设成 none；网络照旧开着（连 hub.sock）", () => {
-    const cfg = codexReadonlyConfig(policy());
-    expect(cfg["default_permissions"]).toBe("hub_readonly");
-    expect(cfg["permissions.hub_readonly.extends"]).toBe(":read-only");
-    expect(cfg["permissions.hub_readonly.network.enabled"]).toBe(true);
-    const fs = cfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(fs["/Users/u/.ssh"]).toBe("none");
-    expect(fs["/Users/u/.codex/auth.json"]).toBe("none");
-    expect(Object.values(fs).every((v) => v === "none")).toBe(true);
-  });
-
-  it("数据目录和外层沙箱同一套读边界：macOS 下整个数据目录 none，放行项（含自己的启动目录）和 hub.sock 再放开 read", () => {
-    const dataDir = "/Users/u/.agent-hub";
-    const dataDirScope = dataDirReadScope({ dataDir, launchDir: `${dataDir}/state/launch/7` });
-    const cfg = codexReadonlyConfig(
-      { ...policy(), dataDirScope, dataDirDenied: [`${dataDir}/state`, `${dataDir}/run/admin.sock`] },
-      { platform: "darwin" },
-    );
-    const fs = cfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(fs[dataDir]).toBe("none");
-    for (const p of [...dataDirScope.readable, ...dataDirScope.connectable]) expect(fs[p], p).toBe("read");
-    expect(fs[`${dataDir}/state/launch/7`]).toBe("read");
-    expect(fs[`${dataDir}/run/hub.sock`]).toBe("read");
-    // 不再逐项列启动时已有的顶层项：数据目录整个 none 已经盖住
-    expect(fs[`${dataDir}/state`]).toBeUndefined();
-    expect(fs[`${dataDir}/run/admin.sock`]).toBeUndefined();
-    expect(fs["/Users/u/.ssh"]).toBe("none");
-    expect(fs["/Users/u/.codex/auth.json"]).toBe("none");
-  });
-
-  it("Linux bwrap 不支持在 none 父目录下用 read 放行子路径：改用扁平 dataDirDenied，无 allow 时禁读 isolatedReadDir.root，有 allow 时留给 0o100 目录防列举", () => {
-    const dataDir = "/tmp/bw-cod-test/d";
-    const dataDirScope = dataDirReadScope({ dataDir, launchDir: `${dataDir}/state/launch/7` });
-    const dataDirDenied = [`${dataDir}/state`, `${dataDir}/run/admin.sock`, `${dataDir}/pm-home`];
-    const isoRoot = "/tmp/bw-cod-test/h/.tmp/bw-scmem-abc1234567";
-    const isoAllow = `${isoRoot}/0123456789abcdef0123456789abcdef`;
-
-    const sideChatCfg = codexReadonlyConfig(
-      { ...policy(), dataDirScope, dataDirDenied, isolatedReadDir: { root: isoRoot, allow: isoAllow } },
-      { platform: "linux" },
-    );
-    const sideChatFs = sideChatCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(sideChatFs[dataDir]).toBeUndefined();
-    expect(sideChatFs[`${dataDir}/run/bin`]).toBeUndefined();
-    expect(sideChatFs[`${dataDir}/run/hub.sock`]).toBeUndefined();
-    expect(sideChatFs[`${dataDir}/state`]).toBe("none");
-    expect(sideChatFs[`${dataDir}/run/admin.sock`]).toBe("none");
-    expect(sideChatFs[`${dataDir}/pm-home`]).toBe("none");
-    expect(sideChatFs[isoRoot]).toBeUndefined();
-    expect(sideChatFs[isoAllow]).toBeUndefined();
-    expect(sideChatFs["/Users/u/.codex/auth.json"]).toBe("none");
-
-    const workerCfg = codexReadonlyConfig(
-      { ...policy(), dataDirScope, dataDirDenied, isolatedReadDir: { root: isoRoot } },
-      { platform: "linux" },
-    );
-    const workerFs = workerCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(workerFs[dataDir]).toBeUndefined();
-    expect(workerFs[`${dataDir}/state`]).toBe("none");
-    expect(workerFs[isoRoot]).toBe("none");
-
-    const routerDataDirScope = dataDirReadScope({
-      dataDir,
-      launchDir: `${dataDir}/state/launch/8`,
-      extraReadable: [`${dataDir}/state/router-home`],
-    });
-    const routerDenied = [`${dataDir}/state/hub.sqlite`, `${dataDir}/state/ui-token`, `${dataDir}/run/admin.sock`];
-    const routerCfg = codexReadonlyConfig(
-      { ...policy(), dataDirScope: routerDataDirScope, dataDirDenied: routerDenied, isolatedReadDir: { root: isoRoot } },
-      { platform: "linux" },
-    );
-    const routerFs = routerCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(routerFs[dataDir]).toBeUndefined();
-    expect(routerFs[`${dataDir}/state/router-home`]).toBeUndefined();
-    expect(routerFs[`${dataDir}/state/hub.sqlite`]).toBe("none");
-    expect(routerFs[`${dataDir}/state/ui-token`]).toBe("none");
-    expect(routerFs[`${dataDir}/run/admin.sock`]).toBe("none");
-    expect(routerFs[isoRoot]).toBe("none");
-
-    const fallbackCfg = codexReadonlyConfig({ ...policy(), dataDirScope }, { platform: "linux" });
-    const fallbackFs = fallbackCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(fallbackFs[dataDir]).toBe("none");
+  it("读权限与项目经理一致：default_permissions 指向继承 :read-only 的 profile，网络开着，不写任何 filesystem 禁读项", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const cfg = codexReadonlyConfig(policy(), { platform });
+      expect(cfg["default_permissions"]).toBe("hub_readonly");
+      expect(cfg["permissions.hub_readonly.extends"]).toBe(":read-only");
+      expect(cfg["permissions.hub_readonly.network.enabled"]).toBe(true);
+      expect(cfg).not.toHaveProperty("permissions.hub_readonly.filesystem");
+    }
   });
 
   it("连接器补充：approval_mode=approve；排除：disabled_tools；排除整个服务器：enabled=false", () => {

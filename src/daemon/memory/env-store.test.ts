@@ -283,7 +283,7 @@ describe("per-owner private .env store, zero-bleed launch injection, redaction, 
       expect(sideChatFiles.env[key], `side_chat:${key}`).toBeUndefined();
     }
 
-    // OS sandbox denies state/pm-env/ and state/role-env/ reads for both normal and read-only Workers.
+    // OS sandbox denies state/pm-env/ and state/role-env/ reads for normal Workers; read-only Workers read like the PM.
     const pmEnvFile = pmEnvFilePath(pmEnvDir, 1);
     const roleEnvFile = roleEnvFilePath(roleEnvDir, 10);
     const rwScope = plainWorkerFiles.writeScope!;
@@ -297,8 +297,6 @@ describe("per-owner private .env store, zero-bleed launch injection, redaction, 
     expect(bw).toContain(dataDir);
     expect(bw).not.toContain(pmEnvDir);
     expect(bw).not.toContain(roleEnvDir);
-    expect(sideChatFiles.readonly!.dataDirDenied!.some((p) => isPathInsideOrEqual(p, pmEnvFile))).toBe(true);
-    expect(sideChatFiles.readonly!.dataDirDenied!.some((p) => isPathInsideOrEqual(p, roleEnvFile))).toBe(true);
   });
 
   it("exposes key names only via worker role detail and cleans up env files when an archived PM is purged", () => {

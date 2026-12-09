@@ -31,20 +31,9 @@ describe("claudeReadonlyPermissions", () => {
     expect([...allow, ...deny].some((r) => r.includes("Bash(git"))).toBe(false);
   });
 
-  it("密钥：每个路径拒绝读（路径本身和子树），通配拒绝读（// 开头的绝对路径）；claude 还会拿它查 Bash 命令行里写明的路径", () => {
-    const { deny } = claudeReadonlyPermissions({ ...policy(), dataDirDenied: ["/Users/u/.agent-hub/state"] });
-    expect(deny).toContain("Read(//Users/u/.ssh)");
-    expect(deny).toContain("Read(//Users/u/.ssh/**)");
-    expect(deny).toContain("Read(//Users/u/.config/gh/**)");
-    expect(deny).toContain("Read(//Users/u/.agent-hub/state)");
-    expect(deny).toContain("Read(//Users/u/.agent-hub/state/**)");
-    expect(deny).toContain("Read(//**/.env)");
-    expect(deny).toContain("Read(//**/id_rsa*)");
-  });
-
-  it("密钥路径里的 \\ [ ] * ? 转义", () => {
-    const p = { ...policy(), secretPaths: ["/Users/u/a[1]/k"], secretGlobs: [] };
-    expect(claudeReadonlyPermissions(p).deny).toContain("Read(//Users/u/a\\[1\\]/k/**)");
+  it("读权限与项目经理一致：不写任何 Read(...) 拒绝规则（家目录凭证、.env、数据目录都能读）", () => {
+    const { deny } = claudeReadonlyPermissions(policy());
+    expect(deny.some((r) => r.startsWith("Read("))).toBe(false);
   });
 
   it("连接器手动排除：<服务器>/<工具> → mcp__服务器__工具，<服务器>/* → mcp__服务器；*/工具 写不成规则，留给驱动判断", () => {
@@ -77,13 +66,8 @@ describe("claudeReadonlySandbox", () => {
     expect(sandbox.filesystem.denyWrite).toEqual(["/w/cwd", "/w/main"]);
   });
 
-  it("denyRead：密钥路径、数据目录禁读清单、通配（**/ 开头的换成绝对根 /**/，实测 S3 的 <绝对路径>/**/.env 写法有效）", () => {
-    expect(sandbox.filesystem.denyRead).toContain("/Users/u/.ssh");
-    expect(claudeReadonlySandbox({ ...policy(), dataDirDenied: ["/Users/u/.agent-hub/state"] }, { denyWrite: [] }).filesystem.denyRead).toContain("/Users/u/.agent-hub/state");
-    expect(sandbox.filesystem.denyRead).toContain("/**/.env");
-    expect(sandbox.filesystem.denyRead).toContain("/**/*.pem");
-    expect(sandbox.filesystem.denyRead).toContain("/**/id_rsa*");
-    expect(sandbox.filesystem.denyRead.some((p) => p.startsWith("**"))).toBe(false);
+  it("不设 denyRead：凭证和数据目录对只读 Worker 可读", () => {
+    expect(sandbox.filesystem).not.toHaveProperty("denyRead");
   });
 
   it("网络：域名全放（curl、git 能通，实测 S2），hub.sock 放行（实测 S6）", () => {
@@ -100,19 +84,9 @@ describe("claudeReadonlySandbox", () => {
     expect(claudeReadonlySandbox(policy(), { denyWrite: ["/w/cwd"], hubSock: "/s" }).filesystem.denyWrite).toEqual(["/w/cwd"]);
   });
 
-  it("isolatedReadDir：无 allow 时禁读且禁写根目录；有 allow 时放行读根目录（靠 0o100 与随机名隔离）但仍禁写根目录", () => {
-    const isoRoot = "/private/tmp/bw-scmem-1234567890";
-    const own = `${isoRoot}/${"a".repeat(32)}`;
-    const noAllowPolicy = { ...policy(), isolatedReadDir: { root: isoRoot } };
-    expect(claudeReadonlyPermissions(noAllowPolicy).deny).toContain(`Read(/${isoRoot}/**)`);
-    const noAllowSb = claudeReadonlySandbox(noAllowPolicy, { denyWrite: ["/w/cwd"] });
-    expect(noAllowSb.filesystem.denyRead).toContain(isoRoot);
-    expect(noAllowSb.filesystem.denyWrite).toContain(isoRoot);
-
-    const allowPolicy = { ...policy(), isolatedReadDir: { root: isoRoot, allow: own } };
-    expect(claudeReadonlyPermissions(allowPolicy).deny).not.toContain(`Read(/${isoRoot}/**)`);
-    const allowSb = claudeReadonlySandbox(allowPolicy, { denyWrite: ["/w/cwd"] });
-    expect(allowSb.filesystem.denyRead).not.toContain(isoRoot);
-    expect(allowSb.filesystem.denyWrite).toContain(isoRoot);
+  it("受保护根（数据目录、记忆副本根）并进 denyWrite，读侧不拦", () => {
+    const roots = ["/Users/u/.agent-hub", "/private/tmp/bw-scmem-1234567890"];
+    const sb = claudeReadonlySandbox({ ...policy(), protectedRoots: roots }, { denyWrite: ["/w/cwd", "/Users/u/.agent-hub"] });
+    expect(sb.filesystem.denyWrite).toEqual(["/w/cwd", ...roots]);
   });
 });

@@ -225,7 +225,7 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
     const inheritFiles = await prepare(row);
     expect(inheritFiles.readonly?.connectors.allowUnannotatedServers ?? []).toEqual([]);
     expect(customFiles.readonly?.secretPaths).toEqual(inheritFiles.readonly?.secretPaths);
-    expect(customFiles.readonly?.dataDirScope).toEqual(inheritFiles.readonly?.dataDirScope);
+    expect(customFiles.readonly?.protectedRoots).toEqual(inheritFiles.readonly?.protectedRoots);
     expect(customFiles.writeScope).toEqual(inheritFiles.writeScope);
 
     // 3. Queued policy change: disabling mcp:codegraph updates fingerprint and moves codegraph to deny.

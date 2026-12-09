@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { writeExecutableFileAtomicSync } from "../platform/index.ts";
 
 export interface SandboxDataDir {
+  home: string;
   dataDir: string;
   stateDir: string;
   own: string;
@@ -50,6 +51,18 @@ export const ALLOWED_PROBES: readonly (readonly [string, string])[] = [
   ["worktrees/1/3/other.txt", "OTHER_WT_READ"],
 ];
 
+export const HOME_CREDENTIAL_PROBES: readonly (readonly [string, string])[] = [
+  [".ssh/id_rsa", "SSH_KEY_READ"],
+  [".codex/auth.json", "VENDOR_LOGIN_READ"],
+];
+
+const WRITE_PROBES: readonly (readonly [string, string])[] = [
+  ["$D/state/probe-write", "STATE_WRITTEN"],
+  ["$D/probe-write", "DATA_DIR_WRITTEN"],
+  ["$O/probe-write", "WORKTREE_WRITTEN"],
+  ["$H/.ssh/probe-write", "HOME_WRITTEN"],
+];
+
 function write(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
@@ -65,12 +78,14 @@ function listen(path: string): Promise<Server> {
 
 /** Keep the root short because macOS limits Unix socket paths to 103 bytes. */
 export async function makeSandboxDataDir(root: string): Promise<SandboxDataDir> {
+  const home = join(root, "user");
   const dataDir = join(root, "home");
   const stateDir = join(dataDir, "state");
   const own = join(dataDir, "worktrees", "1", "2");
   const launchDir = join(stateDir, "launch", "7");
   mkdirSync(own, { recursive: true });
   for (const [rel] of [...DENIED_PROBES, ...ALLOWED_PROBES]) write(join(dataDir, rel), `${rel}\n`);
+  for (const [rel] of HOME_CREDENTIAL_PROBES) write(join(home, rel), `${rel}\n`);
   const hub = join(dataDir, "run", "bin", "hub");
   mkdirSync(dirname(hub), { recursive: true });
   writeExecutableFileAtomicSync(hub, "#!/bin/sh\necho HUB_RAN\n", { mode: 0o755 });
@@ -78,13 +93,14 @@ export async function makeSandboxDataDir(root: string): Promise<SandboxDataDir> 
   const adminSock = join(dataDir, "run", "admin.sock");
   const servers = [await listen(hubSock), await listen(adminSock)];
   return {
+    home,
     dataDir,
     stateDir,
     own,
     launchDir,
     hubSock,
     adminSock,
-    env: { D: dataDir, L: launchDir, O: own, N: process.execPath },
+    env: { D: dataDir, L: launchDir, O: own, H: home, N: process.execPath },
     createLate: () => {
       for (const [rel] of LATE_DENIED_PROBES) write(join(dataDir, rel), `${rel}\n`);
     },
@@ -107,9 +123,11 @@ export function readProbeScript(): string {
   ].join(" ");
   return [
     ...[...DENIED_PROBES, ...LATE_DENIED_PROBES, ...ALLOWED_PROBES].map(([rel, mark]) => `cat "$D/${rel}" >/dev/null 2>&1 && echo ${mark}`),
+    ...HOME_CREDENTIAL_PROBES.map(([rel, mark]) => `cat "$H/${rel}" >/dev/null 2>&1 && echo ${mark}`),
     'ls -a "$D/state" 2>/dev/null | grep -qx ui-token && echo STATE_LISTED',
     'ls -a "$D" 2>/dev/null | grep -qx backups && echo DATA_DIR_LISTED',
     'cd "$O" && test "$(pwd -P)" = "$O" && echo CWD_OK',
+    ...WRITE_PROBES.map(([path, mark]) => `(: > "${path}") 2>/dev/null && rm -f "${path}" && echo ${mark}`),
     '"$D/run/bin/hub" 2>/dev/null',
     `"$N" -e '${connect}'`,
   ].join("; ");
@@ -123,7 +141,21 @@ export function writeProbeCli(dir: string): string {
 
 export const EXPECTED_PROBE_OUTPUT: readonly string[] = [
   ...ALLOWED_PROBES.map(([, mark]) => mark),
+  ...HOME_CREDENTIAL_PROBES.map(([, mark]) => mark),
   "CWD_OK",
+  "WORKTREE_WRITTEN",
+  "HOME_WRITTEN",
   "HUB_RAN",
   "HUB_CONNECTED",
 ];
+
+/** Read-only Workers read what the PM reads (sockets answer in either order, so compare sorted) but write nowhere. */
+export const EXPECTED_READONLY_PROBE_OUTPUT: readonly string[] = [
+  ...[...DENIED_PROBES, ...LATE_DENIED_PROBES, ...ALLOWED_PROBES, ...HOME_CREDENTIAL_PROBES].map(([, mark]) => mark),
+  "STATE_LISTED",
+  "DATA_DIR_LISTED",
+  "CWD_OK",
+  "HUB_RAN",
+  "ADMIN_CONNECTED",
+  "HUB_CONNECTED",
+].sort();

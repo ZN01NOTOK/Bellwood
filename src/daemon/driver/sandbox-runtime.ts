@@ -126,9 +126,7 @@ export function writableStandardCaches(homeDir: string, policy: ReadonlyPolicy, 
     homeDir, platform, ensureExists: platform !== "win32", secretPaths: policy.secretPaths,
     protectedRoots: [
       ...policy.protectedRoots ?? [],
-      ...policy.dataDirScope ? [policy.dataDirScope.dataDir] : [],
       ...policy.stateDir ? [policy.stateDir] : [],
-      ...policy.isolatedReadDir ? [policy.isolatedReadDir.root] : [],
     ],
   });
 }

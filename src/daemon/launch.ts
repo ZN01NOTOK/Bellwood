@@ -54,11 +54,9 @@ import { isPathInsideOrEqual, normalizePathForComparison, stripExtendedLengthPre
 import { prepareSandboxRuntime, replacedEnv, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
 import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import {
-  dataDirDenyList,
   getWin32MxcSupportStatus,
   osSandboxAvailable,
   prepareOsSandboxForLaunch,
-  toolLayerReadScope,
   type OsSandboxLaunchPrep,
 } from "./driver/write-scope.ts";
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
@@ -568,24 +566,24 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id), roleSnapshot?.seatRole ?? null);
     const promptVendor = launchVendorOf(ctx);
     const sessionReadable = { launchDir: realDir, extraReadable: workerExtraReadable(session.cwd, dataDir, stateDir, homeDir) };
-    const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
     const readCapabilities = agentCapabilityReader(options, vendor, ctx);
     const { capabilities, capabilityFingerprint, inventory } = (await readCapabilities?.()) ?? {};
-    const readonlyPolicy =
-      dataDirScope === undefined
-        ? undefined
-        : buildReadonlyPolicy({
-            homeDir,
-            stateDir,
-            ...(options.env ? { env: options.env } : {}),
-            ...(extraRoots && extraRoots.length > 0 ? { protectedRoots: [dataDir, ...extraRoots] } : {}),
-            dataDirScope,
-            dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, sessionReadable.launchDir)),
-            isolatedReadDir:
-              isolatedMemoryDir === undefined
-                ? { root: sideChatMemory.root }
-                : { root: sideChatMemory.root, allow: isolatedMemoryDir },
-          });
+    const readonlyPolicy = !readonly
+      ? undefined
+      : buildReadonlyPolicy({
+          homeDir,
+          stateDir,
+          ...(options.env ? { env: options.env } : {}),
+          protectedRoots: [dataDir, sideChatMemory.root, ...extraRoots ?? []],
+          ...(platform === "win32"
+            ? {
+                win32WorkerAcl: {
+                  readScope: dataDirReadScope({ dataDir, ...sessionReadable }),
+                  isolatedReadDir: { root: sideChatMemory.root, ...(isolatedMemoryDir === undefined ? {} : { allow: isolatedMemoryDir }) },
+                },
+              }
+            : {}),
+        });
     const tmpDir = role === "worker" ? options.sessionTmp.allocate(session.id) : undefined;
     const readConnectors = async (caps?: SessionCapabilities, snapshot?: CapabilityInventory) => {
       if (!readonlyPolicy || !vendor) return undefined;

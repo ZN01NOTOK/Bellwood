@@ -18,7 +18,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   MAX_VENDOR_SYNC_CONFIG_BYTES,
   buildReadonlyPolicy,
-  dataDirReadScope,
   workerWriteScope,
   type LaunchFiles,
   type ReadonlyPolicy,
@@ -252,7 +251,7 @@ describe("prepareAgyGeminiDir core filtering and lifecycle", () => {
     const nonePolicy = buildReadonlyPolicy({
       homeDir,
       stateDir,
-      dataDirScope: dataDirReadScope({ dataDir, launchDir }),
+      protectedRoots: [dataDir],
       connectors: { deny: [], extraAllow: [], mountedServers: [] },
     });
     const resNone = prepareAgyGeminiDir({
@@ -267,7 +266,7 @@ describe("prepareAgyGeminiDir core filtering and lifecycle", () => {
     const customPolicy = buildReadonlyPolicy({
       homeDir,
       stateDir,
-      dataDirScope: dataDirReadScope({ dataDir, launchDir }),
+      protectedRoots: [dataDir],
       connectors: { deny: ["jenkins/trigger_build"], extraAllow: [], mountedServers: ["shadcn", "jenkins"] },
     });
     const resCustom = prepareAgyGeminiDir({
@@ -550,7 +549,6 @@ describe("cross-platform symlink, junction, hardlink, and secret boundary securi
       homeDir,
       stateDir,
       protectedRoots: [dataDir],
-      dataDirScope: dataDirReadScope({ dataDir, launchDir }),
       connectors: { deny: [], extraAllow: [], mountedServers: ["ok"] },
     });
     const platforms: readonly NodeJS.Platform[] =

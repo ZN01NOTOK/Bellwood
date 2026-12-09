@@ -42,13 +42,12 @@ import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace, wr
 import { AGY_EMPTY_MODEL_HANDSHAKE_RETRIES, AGY_EMPTY_MODEL_RETRY_DELAY_MS } from "./limits.ts";
 import { agyHomePaths } from "./paths.ts";
 import {
-  AGY_READABLE_SECRET_HOME_PATHS,
   agyRuntimeDirs,
   AGY_RUNTIME_FILES,
   AGY_RUNTIME_FILES_LEGACY,
 } from "./readonly.ts";
 import { AGY_RULES_WORKSPACE_DIR, agyRuleBudgetWarning } from "./rules.ts";
-import agySpec, { AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
+import agySpec from "./spec.ts";
 import { classifyAgyStandaloneReply, createAgyPromptOutcomeWatch } from "./turn-outcome.ts";
 
 export interface AgyAcpDriverOptions extends Omit<AcpDriverOptions, "executablePath"> {
@@ -595,15 +594,6 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
         return [
           ...AGY_RUNTIME_FILES.map((file) => join(cliDir, file)),
           ...AGY_RUNTIME_FILES_LEGACY.map((file) => join(legacyDir, file)),
-        ];
-      },
-      readableFiles: (resolvedHome) => {
-        const resolved = effectiveHome(resolvedHome);
-        return [
-          ...AGY_OAUTH_CREDENTIAL_RELS.map((rel) => join(resolved, rel)),
-          ...(process.platform === "darwin"
-            ? AGY_READABLE_SECRET_HOME_PATHS.map((rel) => join(resolved, rel))
-            : []),
         ];
       },
     },

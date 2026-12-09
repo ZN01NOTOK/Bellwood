@@ -11,7 +11,6 @@ import {
   EMPTY_TOKEN_USAGE,
   buildReadonlyConnectorPolicy,
   buildReadonlyPolicy,
-  dataDirReadScope,
   workerWriteScope,
   RELAUNCH_NOTE,
   type AgentSessionPatch,
@@ -26,7 +25,6 @@ import {
 import { buildWin32MxcFilesystemPolicy } from "../../daemon/platform/win32/mxc-readonly.ts";
 import type { ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
 import { createCodexDriver, type CodexDriver, type CodexDriverOptions } from "./driver.ts";
-import { codexReadonlyReadableFiles } from "./readonly.ts";
 import { buildSandboxPolicy, decideFileChangeApproval, extractFileChangePaths } from "./protocol.ts";
 import { makePersonaFixture, type PersonaFixture } from "../../daemon/driver/persona-fixture.ts";
 import { fakePreambleLedger, PREAMBLE } from "../../daemon/driver/preamble-fixture.ts";
@@ -2206,20 +2204,6 @@ describe("codex-protocol 可写范围纯函数", () => {
 });
 
 describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
-  it("codexReadonlyReadableFiles resolves default and CODEX_HOME (including tilde and case-insensitive key) credentials only", () => {
-    const files = codexReadonlyReadableFiles(
-      "/home/alice",
-      { codex_home: "~/custom-codex" },
-      (p) => p,
-    );
-    expect(files).toEqual([
-      "/home/alice/.codex/auth.json",
-      "/home/alice/.codex/.credentials.json",
-      "/home/alice/custom-codex/auth.json",
-      "/home/alice/custom-codex/.credentials.json",
-    ]);
-  });
-
   it("fails closed on win32 when both MXC and fusa-run.exe are unavailable without spawning codex", async () => {
     const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: false }));
     const t = makeCodexHarness({
@@ -2352,7 +2336,7 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
     }
   });
 
-  it("wraps win32 read-only codex in MXC with own-credential readableFiles only, externalSandbox turn policy, MCP gating, and bridged HUB_SOCK", async () => {
+  it("wraps win32 read-only codex in MXC with no read denials, externalSandbox turn policy, MCP gating, and bridged HUB_SOCK", async () => {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-codex-win-mxc-")));
     try {
       const home = join(root, "home");
@@ -2464,17 +2448,7 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
 
         expect(readonlySpawn).toHaveBeenCalledTimes(1);
         expect(capturedInput).not.toBeNull();
-        expect(capturedInput!.readableFiles).toEqual(
-          expect.arrayContaining([codexAuth, codexCreds, customAuth, customCreds]),
-        );
-        expect(capturedInput!.readableFiles).not.toContain(sshKey);
-        expect(capturedInput!.readableFiles).not.toContain(claudeCreds);
-        expect(capturedInput!.readableFiles).not.toContain(uiToken);
-        expect(capturedInput!.secretPaths).toContain(join(home, ".ssh"));
-        expect(capturedInput!.secretPaths).toContain(claudeCreds);
-        expect(capturedInput!.secretPaths).toContain(repoEnv);
-        expect(capturedInput!.secretPaths).not.toContain(codexAuth);
-        expect(capturedInput!.secretPaths).not.toContain(customAuth);
+        expect(capturedInput!.secretPaths).toBeUndefined();
 
         const mxcPolicy = buildWin32MxcFilesystemPolicy(
           {
@@ -2482,17 +2456,12 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
             stateDir: capturedInput!.stateDir,
             protectedRoots: capturedInput!.protectedRoots,
             writableDirs: capturedInput!.writableDirs,
-            secretPaths: capturedInput!.secretPaths,
-            readableFiles: capturedInput!.readableFiles,
+            secretPaths: capturedInput!.secretPaths ?? [],
           },
           { driveRoots: [root] },
         );
-        expect(mxcPolicy.deniedPaths).toContain(join(home, ".ssh"));
-        expect(mxcPolicy.deniedPaths).toContain(claudeCreds);
-        expect(mxcPolicy.deniedPaths).toContain(repoEnv);
-        expect(mxcPolicy.deniedPaths).not.toContain(codexAuth);
-        expect(mxcPolicy.deniedPaths).not.toContain(customAuth);
-        expect(mxcPolicy.readonlyPaths).toEqual(expect.arrayContaining([codexAuth, codexCreds, customAuth, customCreds]));
+        expect(mxcPolicy.deniedPaths).toEqual([]);
+
         expect(mxcPolicy.readwritePaths).toContain(tmpRo);
         expect(mxcPolicy.readwritePaths).toContain(join(home, ".codex"));
         expect(mxcPolicy.readwritePaths).toContain(customCodexHome);
@@ -2533,20 +2502,11 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
   it.each(["darwin", "linux"] as const)("keeps native hub_readonly profile untouched on %s without calling outer readonlySpawn", async (platform) => {
     const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: true }));
     const dataDir = "/tmp/codex-ro-driver-data";
-    const dataDirScope = dataDirReadScope({ dataDir, launchDir: `${dataDir}/state/launch/22` });
-    const dataDirDenied = [`${dataDir}/state`, `${dataDir}/run/admin.sock`];
-    const isoRoot = "/tmp/bw-scmem-driver22";
-    const isoAllow = `${isoRoot}/0123456789abcdef0123456789abcdef`;
     const t = makeCodexHarness({
       driver: { platform, readonlySpawn },
     });
     const s = t.addSession({ role: "worker", pmId: null, workerId: 22 });
-    t.setReadonly(s.id, {
-      ...buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state` }),
-      dataDirScope,
-      dataDirDenied,
-      isolatedReadDir: { root: isoRoot, allow: isoAllow },
-    });
+    t.setReadonly(s.id, buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state`, protectedRoots: [dataDir] }));
     await expect(t.driver.send(s.id, user(1, "原生只读"))).resolves.toEqual({ kind: "written" });
     await t.waitFor("turn.ended");
 
@@ -2555,19 +2515,7 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
     expect(start.params).not.toHaveProperty("sandbox");
     const config = (start.params as { config: Record<string, unknown> }).config;
     expect(config["default_permissions"]).toBe("hub_readonly");
-    const fs = config["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    if (platform === "linux") {
-      expect(fs[dataDir]).toBeUndefined();
-      expect(fs[`${dataDir}/state`]).toBe("none");
-      expect(fs[`${dataDir}/run/admin.sock`]).toBe("none");
-      expect(fs[isoRoot]).toBeUndefined();
-      expect(fs[isoAllow]).toBeUndefined();
-    } else {
-      expect(fs[dataDir]).toBe("none");
-      expect(fs[`${dataDir}/run/bin`]).toBe("read");
-      expect(fs[isoRoot]).toBe("none");
-      expect(fs[isoAllow]).toBe("read");
-    }
+    expect(config).not.toHaveProperty("permissions.hub_readonly.filesystem");
     const turn = t.rpcIn().find((r) => r.method === "turn/start")!;
     expect(turn.params).not.toHaveProperty("sandboxPolicy");
   });

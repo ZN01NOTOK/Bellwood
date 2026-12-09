@@ -360,7 +360,7 @@ function sandboxPlatformLimitLine(sandbox: SandboxBoundary): string | null {
         : "- 沙箱限制（Linux）：当前已在 `bwrap` 沙箱内，嵌套 user namespace 与特权操作不可用；不要重试依赖容器或嵌套沙箱的操作。";
     case "win32":
       return sandbox.mode === "readonly"
-        ? "- 沙箱限制（Windows）：当前在 Windows MXC ProcessContainer 容器内运行，全盘只读与外部凭据禁读由系统容器强制执行。"
+        ? "- 沙箱限制（Windows）：当前在 Windows MXC ProcessContainer 容器内运行，全盘只读由系统容器强制执行。"
         : "- 沙箱限制（Windows）：当前在 Windows Restricted Token 写范围隔离下运行，受保护根目录与数据目录的写/读拦截由系统令牌与 ACL 强制执行。";
     case "other":
       return null;
@@ -430,10 +430,10 @@ function runtimeReadRestrictionLine(seatKind: Exclude<AgentSeatKind, "pm">, sand
       ? `${PRODUCT_NAME} 数据目录（\`state/\` 下的账本数据库、其他会话文件、令牌与密钥等，当前只读记忆副本除外）`
       : `${PRODUCT_NAME} 数据目录（\`state/\` 下的账本数据库、项目经理记忆目录、其他会话文件、令牌与密钥等）`;
   if (sandbox.kind === "win32_fusa_fallback") {
-    return `- 读取限制：${dataDir}由系统令牌与 ACL 禁读，不要尝试访问；当前非 MXC 全盘只读容器，请勿主动读取宿主凭据和敏感文件（如密钥目录、\`.env\`）。`;
+    return `- 读取限制：${dataDir}由系统令牌与 ACL 禁读，不要尝试访问。`;
   }
   if (sandbox.kind === "vendor_native_readonly" || sandbox.mode === "readonly") {
-    return `- 读取限制：${dataDir}以及系统与其他厂商的凭据和敏感文件（如凭据目录、私钥、\`.env\`）均由沙箱策略禁读，不要尝试访问。`;
+    return `- 读取范围：与项目经理一致，可读 ${PRODUCT_NAME} 数据目录（含 \`state/\` 下的账本数据库与 \`logs/\`）和本机凭据；读到的令牌与密钥不要写进回复或外发。`;
   }
   return `- 读取限制：${dataDir}由沙箱策略禁读，不要尝试访问。`;
 }

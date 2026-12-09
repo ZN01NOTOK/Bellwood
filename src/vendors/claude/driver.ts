@@ -68,7 +68,6 @@ import { StreamingToolPreviewTracker, lineUuid } from "../../daemon/driver/proto
 import { readonlySandboxUnavailableError } from "../../daemon/driver/kernel-readonly.ts";
 import { envValueCaseInsensitive, mergeEnvCaseAware } from "../../shared/paths.ts";
 import {
-  scanSecretGlobs,
   spawnInWriteScope,
   wrapInReadonlyOsSandbox,
   type ReadonlySandboxInput,
@@ -80,25 +79,6 @@ export interface ClaudeDriverOptions extends DriverOptions {
   composer?: VendorComposerBase;
   readonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
   platform?: NodeJS.Platform;
-}
-
-export function claudeReadonlyReadableFiles(
-  home: string,
-  env: Readonly<Record<string, string | undefined>>,
-  realOrSelf: (p: string) => string = (p) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return p;
-    }
-  },
-): string[] {
-  const candidates = [join(home, ".claude.json"), join(home, ".claude", ".credentials.json")];
-  const configDir = envValueCaseInsensitive(env, "CLAUDE_CONFIG_DIR")?.trim();
-  if (configDir) {
-    candidates.push(join(configDir, ".credentials.json"), join(configDir, ".claude.json"));
-  }
-  return [...new Set(candidates.map(realOrSelf))];
 }
 
 export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
@@ -401,29 +381,14 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const cliDir = join(home, ".claude");
       const configDir = envValueCaseInsensitive(effectiveEnv, "CLAUDE_CONFIG_DIR")?.trim();
       const ownWritableDirs = [...new Set([cliDir, ...(configDir ? [configDir] : [])].filter(existsSync).map(realOrSelf))];
-      const readableFiles = claudeReadonlyReadableFiles(home, effectiveEnv, realOrSelf);
-      const readableKeySet = new Set(readableFiles.map((p) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()));
       const roProtectedRoots = files.writeScope?.protectedRoots ?? files.readonly.protectedRoots;
-      const allSecretPaths = [
-        ...new Set([
-          ...files.readonly.secretPaths.map(realOrSelf),
-          ...(await scanSecretGlobs([row.cwd, ...row.addDirs], files.readonly.secretGlobs)),
-        ]),
-      ];
-      const secretPaths = allSecretPaths.filter(
-        (p) => !readableKeySet.has(p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()),
-      );
       const roInput: ReadonlySandboxInput = {
         tmpDir: privateTmp,
         ...(files.readonly.stateDir ? { stateDir: files.readonly.stateDir } : {}),
         ...(roProtectedRoots ? { protectedRoots: roProtectedRoots } : {}),
         writableDirs: [...ownWritableDirs, ...writableStandardCaches(home, { ...files.readonly, protectedRoots: roProtectedRoots }, this.#platform)],
         writableFileRegexes: [],
-        secretPaths,
-        secretGlobs: [...files.readonly.secretGlobs],
-        ...(readableFiles.length > 0 ? { readableFiles } : {}),
-        ...(files.readonly.dataDirScope ? { dataDirScope: files.readonly.dataDirScope } : {}),
-        ...(files.readonly.isolatedReadDir ? { isolatedReadDir: files.readonly.isolatedReadDir } : {}),
+        ...(files.readonly.win32WorkerAcl ? { win32WorkerAcl: files.readonly.win32WorkerAcl } : {}),
       };
       const wrap =
         this.#readonlySpawn ??

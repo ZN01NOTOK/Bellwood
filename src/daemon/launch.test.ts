@@ -426,12 +426,10 @@ describe("prepareLaunch（M2、M3）", () => {
       expect(settings.sandbox).toMatchObject({ enabled: false });
     } else {
       expect(settings.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, enableWeakerNetworkIsolation: true });
-      // 数据目录里启动时还没有的已知敏感项（备份、遗留的 run/tunnel）也进了 claude 的禁读：运行期才建的照样读不到
-      for (const known of [join(dir, "backups"), join(dir, "run", "tunnel")]) {
-        expect(existsSync(known)).toBe(false);
-        expect(settings.sandbox.filesystem.denyRead).toContain(known);
-        expect(settings.permissions.deny.filter((rule: string) => rule.startsWith("Read(") && rule.includes(known))).not.toEqual([]);
-      }
+      // 读权限与项目经理一致：没有 denyRead 和 Read(...) 拒绝规则；数据目录只进 denyWrite
+      expect(settings.sandbox.filesystem).not.toHaveProperty("denyRead");
+      expect(settings.permissions.deny.filter((rule: string) => rule.startsWith("Read("))).toEqual([]);
+      expect(settings.sandbox.filesystem.denyWrite).toContain(dir);
     }
     expect(readonly.writeScope).toBeUndefined();
     expect(normal.writeScope).toMatchObject({ dataDir: dir, protectedRoots: [dir], writableDirs: [wt] });
@@ -457,20 +455,21 @@ describe("prepareLaunch（M2、M3）", () => {
     }
   });
 
-  it("只读 Worker：LaunchFiles.readonly 是统一策略（密钥清单按主目录展开，数据目录按读边界禁读）；普通 Worker、项目经理没有", async () => {
+  it("只读 Worker：LaunchFiles.readonly 是统一策略（密钥清单只作写侧边界，读权限与项目经理一致）；普通 Worker、项目经理没有", async () => {
     const make2 = () => createLaunchPreparer({ sessionTmp, launchDir, dataDir: dir, stateDir: join(dir, "state"), homeDir: "/Users/u", osSandboxed: true, worktreesDir, getLaunchContext: (id) => contexts.get(id)!, tokens, hubSock, hubBinDir: "/agent-hub/run/bin" });
     contexts.set(9, workerContext({ readonly: true }));
     const readonly = await make2()(row(9, dir, "worker"));
     expect(readonly.readonly).toMatchObject(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: join(dir, "state") }));
     expect(readonly.readonly!.secretPaths).toContain("/Users/u/.ssh");
-    expect(readonly.readonly!.dataDirScope?.dataDir).toBe(dir);
+    expect(readonly.readonly!.protectedRoots).toContain(dir);
+    expect(readonly.readonly).not.toHaveProperty("win32WorkerAcl");
     contexts.set(9, workerContext());
     expect((await make2()(row(9, dir, "worker"))).readonly).toBeUndefined();
     contexts.set(1, projectContext());
     expect((await make2()(row(1))).readonly).toBeUndefined();
   });
 
-  it("数据目录读边界：普通 Worker 的 writeScope.readScope、只读 Worker 的 readonly.dataDirScope 都放行这次会话自己的启动目录；工具层禁读清单列出数据目录里别的顶层项、run/admin.sock 和遗留的 run/tunnel", async () => {
+  it("数据目录读边界只管普通 Worker：writeScope.readScope 放行这次会话自己的启动目录；只读 Worker 不带读边界，数据目录与记忆副本根只进写侧受保护根", async () => {
     const make2 = () => createLaunchPreparer({ sessionTmp, launchDir, dataDir: dir, stateDir: join(dir, "state"), homeDir: "/Users/u", osSandboxed: true, worktreesDir, getLaunchContext: (id) => contexts.get(id)!, tokens, hubSock, hubBinDir: "/agent-hub/run/bin" });
     for (const name of ["state", "backups", "pm-home", "pm-notes", "sent-files", "uploads", "tools"]) mkdirSync(join(dir, name), { recursive: true });
     mkdirSync(join(dir, "run", "bin"), { recursive: true });
@@ -488,10 +487,9 @@ describe("prepareLaunch（M2、M3）", () => {
     });
     contexts.set(9, workerContext({ readonly: true }));
     const readonly = await make2()({ ...row(9, wt, "worker"), vendor: "agy" });
-    expect(readonly.readonly?.dataDirScope?.readable).toContain(ownLaunch);
-    expect([...(readonly.readonly?.dataDirDenied ?? [])].sort()).toEqual(
-      [join(dir, "backups"), join(dir, "pm-home"), join(dir, "pm-notes"), join(dir, "sent-files"), join(dir, "state"), join(dir, "run", "admin.sock"), join(dir, "run", "tunnel")].sort(),
-    );
+    expect(Object.keys(readonly.readonly ?? {}).sort()).toEqual(["connectors", "protectedRoots", "secretGlobs", "secretPaths", "stateDir"]);
+    expect(readonly.readonly?.protectedRoots?.[0]).toBe(dir);
+    expect(readonly.readonly?.protectedRoots?.[1]).toMatch(/bw-scmem-/);
     expect(readonly.readonly?.secretPaths.some((p) => p.startsWith(`${dir}/`))).toBe(false);
   });
 
@@ -893,7 +891,7 @@ describe("prepareLaunch（M2、M3）", () => {
       vendor: vendor as LaunchContext["vendor"],
     });
 
-    it("Claude 侧聊在 POSIX 与 Windows 下将副本迁出 state/，整目录静态禁读 state/ 同时允许只读自身副本并禁止写入副本", async () => {
+    it("Claude 侧聊在 POSIX 与 Windows 下将副本迁出 state/，读权限与项目经理一致（不写 Read 拒绝规则和 denyRead），副本照样禁写", async () => {
       const stateDir = join(dir, "state");
       const pmMemoryDir = join(stateDir, "pm-memory");
       const repo = join(dir, "repo");
@@ -938,7 +936,7 @@ describe("prepareLaunch（M2、M3）", () => {
           expect(prompt, platform).toContain(copyDir);
           expect(prompt, platform).not.toContain(join(pmMemoryDir, "1"));
           expect(prompt, platform).toContain("全盘只读");
-          expect(prompt, platform).toContain("当前只读记忆副本除外");
+          expect(prompt, platform).toContain("读取范围：与项目经理一致");
           expect(prompt, platform).not.toContain("关闭工具内置沙箱");
           if (platform === "win32") {
             expect(prompt, platform).toContain("Windows MXC ProcessContainer");
@@ -949,10 +947,6 @@ describe("prepareLaunch（M2、M3）", () => {
             expect(prompt, platform).not.toContain("`bwrap`");
           }
 
-          const denied = files.readonly!.dataDirDenied ?? [];
-          expect(denied, platform).toContain(stateDir);
-          expect(denied.filter((p) => isPathInsideOrEqual(p, copyDir)), platform).toEqual([]);
-
           const settings = JSON.parse(readFileSync(files.settingsFile!, "utf8"));
           const winSettings = buildSessionSettings({
             role: "worker",
@@ -962,11 +956,11 @@ describe("prepareLaunch（M2、M3）", () => {
             osSandboxed: true,
             platform: "win32",
           });
-          expect(settings.permissions.deny, platform).toContain(`Read(/${stateDir}/**)`);
-          expect(winSettings.permissions.deny ?? [], platform).toContain(`Read(/${stateDir}/**)`);
+          for (const deny of [settings.permissions.deny, winSettings.permissions.deny ?? []]) {
+            expect(deny.some((r: string) => r.startsWith("Read(")), platform).toBe(false);
+          }
           if (platform !== "win32") {
-            expect(settings.sandbox.filesystem.denyRead, platform).toContain(stateDir);
-            expect(settings.sandbox.filesystem.denyRead.some((p: string) => isPathInsideOrEqual(p, copyDir)), platform).toBe(false);
+            expect(settings.sandbox.filesystem, platform).not.toHaveProperty("denyRead");
             expect(settings.sandbox.filesystem.denyWrite.some((p: string) => isPathInsideOrEqual(p, copyDir)), platform).toBe(true);
           }
         }
@@ -975,7 +969,7 @@ describe("prepareLaunch（M2、M3）", () => {
       }
     });
 
-    it("全 8 家厂商侧聊均可读取自身独立 pm-memory 副本、不泄露敏感文件、且静态禁读整个 state/", async () => {
+    it("全 8 家厂商侧聊均可读取自身独立 pm-memory 副本、副本不拷敏感文件、读侧不再拦 state/ 与记忆副本根（只禁写）", async () => {
       const stateDir = join(dir, "state");
       const pmMemoryDir = join(stateDir, "pm-memory");
       const repo = join(dir, "repo");
@@ -1015,28 +1009,18 @@ describe("prepareLaunch（M2、M3）", () => {
         expect(readFileSync(join(copyDir, "topic.md"), "utf8"), vendor).toBe("TOPIC_BODY");
         expect(existsSync(join(copyDir, ".env")), vendor).toBe(false);
         expect(existsSync(join(copyDir, "id_rsa")), vendor).toBe(false);
-        expect(files.readonly!.isolatedReadDir, vendor).toEqual({ root: sideChatMemory.root, allow: copyDir });
-        expect((files.readonly!.dataDirDenied ?? []).filter((p) => isPathInsideOrEqual(p, copyDir)), vendor).toEqual([]);
-        expect(files.readonly!.dataDirDenied, vendor).toContain(stateDir);
+        expect(files.readonly, vendor).not.toHaveProperty("isolatedReadDir");
+        expect(files.readonly!.protectedRoots, vendor).toEqual(expect.arrayContaining([dir, sideChatMemory.root]));
         if (vendor === "codex") {
-          const darwinFs = codexReadonlyConfig(files.readonly!, { platform: "darwin" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
-          expect(darwinFs[dir]).toBe("none");
-          expect(darwinFs[sideChatMemory.root]).toBe("none");
-          expect(darwinFs[copyDir]).toBe("read");
-          const linuxFs = codexReadonlyConfig(files.readonly!, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
-          expect(linuxFs[dir]).toBeUndefined();
-          expect(linuxFs[stateDir]).toBe("none");
-          expect(linuxFs[sideChatMemory.root]).toBeUndefined();
-          expect(linuxFs[copyDir]).toBeUndefined();
+          for (const platform of ["darwin", "linux"] as const) {
+            expect(codexReadonlyConfig(files.readonly!, { platform }), platform).not.toHaveProperty("permissions.hub_readonly.filesystem");
+          }
         }
         if (vendor === "pi") {
           const piInput = piReadonlySandboxInput({ homeDir: "/Users/u", tmpDir: files.tmpDir!, policy: files.readonly! });
           const bwrap = readonlyBwrapArgs({ command: "pi", args: [] }, piInput, { uid: 1000 });
-          expect(bwrap).toContain(sideChatMemory.root);
-          expect(bwrap).toContain(copyDir);
-          const seatbelt = readonlySeatbeltProfile(piInput);
-          expect(seatbelt).toContain(`(deny file-read* (subpath ${JSON.stringify(sideChatMemory.root)}))`);
-          expect(seatbelt).toContain(`(allow file-read* (subpath ${JSON.stringify(copyDir)}))`);
+          for (const masked of [dir, stateDir, sideChatMemory.root]) expect(bwrap, masked).not.toContain(masked);
+          expect(readonlySeatbeltProfile(piInput)).not.toContain("(deny file-read*");
         }
       }
     });
@@ -1541,7 +1525,7 @@ describe("prepareLaunch（M2、M3）", () => {
       expect(reviewPrompt).not.toContain(linkToState);
     });
 
-    it("never leaks external addDirs (direct, symlink, missing-tail, or dangling) into readScope, seatbelt/bwrap read rules, or readonly dataDirDenied", async () => {
+    it("never leaks external addDirs (direct, symlink, missing-tail, or dangling) into readScope, or seatbelt/bwrap read rules", async () => {
       const dataHome = join(dir, "data-home");
       const stateDir = join(dataHome, "state");
       const wtRoot = join(dataHome, "worktrees");
@@ -1648,28 +1632,8 @@ describe("prepareLaunch（M2、M3）", () => {
         ] as const) {
           const roFiles = await prepare({ ...row(sid, ownWt, "worker"), vendor, addDirs: [...addDirs] });
           const ownLaunch = join(stateDir, "launch", String(sid));
-          const roScope = roFiles.readonly!.dataDirScope!;
-          assertNoStateLeak(roScope.readable, ownLaunch, `readonly ${vendor} (${caseName})`);
-          const denied = roFiles.readonly!.dataDirDenied ?? [];
-          expect(denied, `readonly ${vendor} (${caseName}): state/ must remain one static denied entry`).toContain(stateDir);
-          expect(
-            denied.filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p)),
-            `readonly ${vendor} (${caseName}): state/ must not be split into per-entry siblings`,
-          ).toEqual([]);
-          expect(denied, `readonly ${vendor} (${caseName}): backups must stay denied`).toContain(backupsDir);
-          expect(denied, `readonly ${vendor} (${caseName}): pm-home must stay denied`).toContain(pmHomeDir);
-          const roSbpl = readonlySeatbeltProfile({
-            tmpDir: roFiles.tmpDir!,
-            writableDirs: [],
-            writableFileRegexes: [],
-            secretPaths: roFiles.readonly!.secretPaths,
-            secretGlobs: roFiles.readonly!.secretGlobs,
-            dataDirScope: roScope,
-          });
-          const roAllowReadStateLines = roSbpl
-            .split("\n")
-            .filter((line) => line.startsWith("(allow file-read* ") && line.includes(stateDir));
-          expect(roAllowReadStateLines, `readonly ${vendor} (${caseName}) seatbelt`).toEqual([`(allow file-read* (subpath ${JSON.stringify(ownLaunch)}))`]);
+          if (roFiles.writeScope) assertNoStateLeak(roFiles.writeScope.readScope.readable, ownLaunch, `readonly ${vendor} (${caseName}) win32 ACL scope`);
+          expect(Object.keys(roFiles.readonly!), `readonly ${vendor} (${caseName}): no read boundary`).not.toContain("dataDirScope");
 
           writeFileSync(join(stateDir, `hub.sqlite.bak-${sid}-${caseName}`), "later-backup");
           const roFilesAgain = await prepare({ ...row(sid, ownWt, "worker"), vendor, addDirs: [...addDirs] });
@@ -1684,15 +1648,13 @@ describe("prepareLaunch（M2、M3）", () => {
         worker: { ...baseSideChat.worker!, kind: "side_chat" },
       });
       const sideChatFiles = await prepare({ ...row(333, repo, "worker"), vendor: "claude", addDirs: adversarialAddDirs });
-      assertNoStateLeak(sideChatFiles.readonly!.dataDirScope!.readable, join(stateDir, "launch", "333"), "side_chat");
-      expect(sideChatFiles.readonly!.dataDirDenied).toContain(stateDir);
-      expect((sideChatFiles.readonly!.dataDirDenied ?? []).filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p))).toEqual([]);
+      expect(sideChatFiles.writeScope, "side_chat").toBeUndefined();
+      expect(sideChatFiles.readonly!.protectedRoots, "side_chat").toContain(dataHome);
 
       contexts.set(334, { ...workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null }), vendor: "agy" });
       const symlinkCwdFiles = await prepare({ ...row(334, linkToState, "worker"), vendor: "agy", addDirs: [] });
-      assertNoStateLeak(symlinkCwdFiles.readonly!.dataDirScope!.readable, join(stateDir, "launch", "334"), "readonly symlink cwd");
-      expect(symlinkCwdFiles.readonly!.dataDirDenied).toContain(stateDir);
-      expect((symlinkCwdFiles.readonly!.dataDirDenied ?? []).filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p))).toEqual([]);
+      assertNoStateLeak(symlinkCwdFiles.writeScope!.readScope.readable, join(stateDir, "launch", "334"), "readonly symlink cwd");
+      expect(symlinkCwdFiles.writeScope!.writableDirs).toEqual([]);
     });
 
     it("resolves dangling symlinks, multi-hop chains, subpaths, loops, and dataDir aliases so protected targets stay out of writableAddDirs and readScope", async () => {

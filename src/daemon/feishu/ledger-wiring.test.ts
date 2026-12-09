@@ -8,7 +8,7 @@ import { feishuOriginOf, type FeishuMessageOrigin, type FeishuOpenId } from "../
 import { FEISHU_POST_RETENTION_MS } from "../../shared/limits.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
 import { dataDirReadScope } from "../../shared/write-scope.ts";
-import { dataDirDenyList, toolLayerReadScope } from "../driver/write-scope.ts";
+import { dataDirDenyList } from "../driver/write-scope.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { deliveryParts } from "../../shared/worker.ts";
 import { runRetentionRound } from "../db-retention.ts";
@@ -111,12 +111,12 @@ describe("账本接线", () => {
     expect(() => ledger.messagesAfter(9999, 0, 1)).toThrow();
   });
 
-  it("Worker 读不到 state/feishu-secrets.json：数据目录读边界不放行 state/，工具层禁读清单里有整个 state/", () => {
+  it("普通 Worker 读不到 state/feishu-secrets.json：数据目录读边界不放行它，展开的禁读清单里有它", () => {
     const paths = resolveHubPaths({}, "/Users/u");
     const launchDir = `${paths.launchDir}/7`;
     const scope = dataDirReadScope({ dataDir: paths.home, launchDir });
     expect(scope.readable.some((p) => paths.feishuSecretsFile.startsWith(`${p}/`))).toBe(false);
-    expect(dataDirDenyList(toolLayerReadScope(scope, launchDir), (dir) => (dir === paths.home ? ["state", "worktrees"] : []))).toContain(paths.stateDir);
+    expect(dataDirDenyList(scope, (dir) => (dir === paths.home ? ["state", "worktrees"] : []))).toContain(paths.feishuSecretsFile);
   });
 
   it("db-retention 每天清理时调 prunePosts，删掉超过 FEISHU_POST_RETENTION_DAYS 的已定稿记录", async () => {

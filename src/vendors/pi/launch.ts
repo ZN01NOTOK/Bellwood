@@ -3,8 +3,6 @@ import { realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { readonlySandboxUnavailableError } from "../../daemon/driver/kernel-readonly.ts";
 import {
-  readonlySandboxNeedsSecretScan,
-  scanSecretGlobs,
   spawnInWriteScope,
   wrapInReadonlyOsSandbox,
   type ReadonlySandboxInput,
@@ -14,7 +12,6 @@ import {
 import type {
   AgentSessionRow,
   LaunchFiles,
-  ReadonlyPolicy,
   WriteScope,
 } from "../../shared/index.ts";
 import { buildPiArgs, isValidPiSessionId } from "./protocol.ts";
@@ -74,20 +71,6 @@ function setEnvValue(env: Record<string, string>, key: string, value: string): v
   env[key] = value;
 }
 
-async function withScannedSecrets(row: AgentSessionRow, files: LaunchFiles): Promise<ReadonlyPolicy | undefined> {
-  if (files.readonly === undefined) return undefined;
-  if (!readonlySandboxNeedsSecretScan(process.platform)) return files.readonly;
-  return {
-    ...files.readonly,
-    secretPaths: [
-      ...new Set([
-        ...files.readonly.secretPaths,
-        ...(await scanSecretGlobs([row.cwd, ...row.addDirs], files.readonly.secretGlobs)),
-      ]),
-    ],
-  };
-}
-
 export async function preparePiLaunch(
   row: AgentSessionRow,
   files: LaunchFiles,
@@ -97,11 +80,7 @@ export async function preparePiLaunch(
   const existingId = row.vendorSessionId.trim();
   const sessionId = isValidPiSessionId(existingId) ? existingId : randomUUID();
 
-  const readonlyPolicy = await withScannedSecrets(row, files);
-  const effectiveFiles: LaunchFiles =
-    files.readonly === undefined || readonlyPolicy === undefined ? files : { ...files, readonly: readonlyPolicy };
-
-  const mergedEnv = mergeEnv(deps.baseEnv ?? process.env, effectiveFiles.env);
+  const mergedEnv = mergeEnv(deps.baseEnv ?? process.env, files.env);
 
   const resumedTranscript = resume
     ? piTranscriptPath(
@@ -112,31 +91,31 @@ export async function preparePiLaunch(
 
   const args = buildPiArgs({
     row,
-    files: effectiveFiles,
+    files,
     sessionId,
     sessionFile: resumedTranscript,
   });
-  const childEnv: Record<string, string> = { ...effectiveFiles.env };
+  const childEnv: Record<string, string> = { ...files.env };
 
   const platform = deps.platform ?? process.platform;
-  if (effectiveFiles.readonly === undefined || readonlyPolicy === undefined) {
+  if (files.readonly === undefined) {
     const wrapWriteScope =
       deps.writeScopeSpawn ??
       ((base, scope) => spawnInWriteScope("pi", base, scope, deps.log, deps.sessionLabel, platform));
-    const launch = wrapWriteScope({ command: deps.exePath, args }, effectiveFiles.writeScope ?? null);
-    return { sessionId, effectiveFiles, launch, tmpDir: null, childEnv };
+    const launch = wrapWriteScope({ command: deps.exePath, args }, files.writeScope ?? null);
+    return { sessionId, effectiveFiles: files, launch, tmpDir: null, childEnv };
   }
 
   const home = realpathSync(deps.homeDir ?? homedir());
   const wrap =
     deps.readonlySpawn ??
     ((base, input) => wrapInReadonlyOsSandbox(base, input, platform, { allowWin32FusaFallback: true }));
-  const privateTmp = realpathSync(effectiveFiles.tmpDir);
+  const privateTmp = realpathSync(files.tmpDir);
   const blockedWriteDirs = [row.cwd, ...row.addDirs];
   const staged = preparePiReadonlyAgentDir({
     homeDir: home,
     tmpDir: privateTmp,
-    policy: readonlyPolicy,
+    policy: files.readonly,
     env: mergedEnv,
     blockedWriteDirs,
   });
@@ -145,7 +124,7 @@ export async function preparePiLaunch(
     piReadonlySandboxInput({
       homeDir: home,
       tmpDir: privateTmp,
-      policy: readonlyPolicy,
+      policy: files.readonly,
       env: mergedEnv,
       sessionsDir: staged.sessionsDir,
       blockedWriteDirs,
@@ -168,7 +147,7 @@ export async function preparePiLaunch(
   }
   return {
     sessionId,
-    effectiveFiles,
+    effectiveFiles: files,
     launch,
     tmpDir: privateTmp,
     childEnv,

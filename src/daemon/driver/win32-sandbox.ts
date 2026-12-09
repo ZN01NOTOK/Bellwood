@@ -179,7 +179,7 @@ export async function prepareOsSandboxForLaunch(
     seen.add(key);
     await ensureWin32ProtectedRootAcl(stateDir, root, { env: options?.env });
   }
-  const readScope = writeScope?.readScope ?? input.readonly?.dataDirScope;
+  const readScope = writeScope?.readScope ?? input.readonly?.win32WorkerAcl?.readScope;
   if (readScope !== undefined && existsSync(readScope.dataDir)) {
     await denyWin32WorkerReadAcl(stateDir, readScope.dataDir, { env: options?.env });
     for (const p of sharedReadablePaths(readScope)) {
@@ -197,7 +197,7 @@ export async function prepareOsSandboxForLaunch(
     if (!existsSync(denied)) continue;
     await applyWin32DeniedRootAcl(stateDir, denied, { env: options?.env });
   }
-  const isolatedReadDir = writeScope?.isolatedReadDir ?? input.readonly?.isolatedReadDir;
+  const isolatedReadDir = writeScope?.isolatedReadDir ?? input.readonly?.win32WorkerAcl?.isolatedReadDir;
   if (isolatedReadDir !== undefined) {
     const isoRoot = isolatedReadDir.root;
     const alreadyDenied = deniedRoots.some(

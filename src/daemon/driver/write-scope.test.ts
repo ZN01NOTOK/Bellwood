@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { AGENT_VENDORS, DriverError, buildReadonlyPolicy, dataDirReadScope, workerWriteScope } from "../../shared/index.ts";
-import { EXPECTED_PROBE_OUTPUT, makeSandboxDataDir, readProbeScript, writeProbeCli, type SandboxDataDir } from "./data-dir-fixture.ts";
+import { EXPECTED_PROBE_OUTPUT, EXPECTED_READONLY_PROBE_OUTPUT, makeSandboxDataDir, readProbeScript, writeProbeCli, type SandboxDataDir } from "./data-dir-fixture.ts";
 import { agyReadonlySandboxInput } from "../../vendors/agy/readonly.ts";
 import { piReadonlySandboxInput } from "../../vendors/pi/readonly.ts";
 import { isAlive, signalChild, termGroupAfterExit, waitForExit } from "./process.ts";
@@ -42,7 +42,6 @@ import {
   secretGlobRegex,
   seatbeltProfile,
   spawnInWriteScope,
-  toolLayerReadScope,
   wrapInOsSandbox,
   win32WorkerSandboxArgs,
   wrapInReadonlyOsSandbox,
@@ -401,20 +400,30 @@ describe.runIf(canRunSandboxExec)("真 sandbox-exec：数据目录读边界", ()
     expect(probe(run).trim().split("\n")).toEqual(EXPECTED_PROBE_OUTPUT);
   });
 
-  it("只读 Worker：同样的读边界", () => {
+  it("hub watch 命令（带数据目录读边界的只读沙箱）：同样的读边界，而且哪儿都写不了", () => {
     const scope = workerWriteScope({ role: "worker", dataDir: fixture.dataDir, cwd: fixture.own, launchDir: fixture.launchDir })!;
     const run = wrapInReadonlyOsSandbox(
       { command: "/bin/sh", args: ["-c", readProbeScript()] },
-      { tmpDir: join(root, "ro-tmp"), writableDirs: [], writableFileRegexes: [], secretPaths: [], secretGlobs: [], dataDirScope: scope.readScope },
+      { tmpDir: join(root, "ro-tmp"), writableDirs: [], writableFileRegexes: [], dataDirScope: scope.readScope },
       "darwin",
     );
     mkdirSync(join(root, "ro-tmp"), { recursive: true });
-    expect(probe(run).trim().split("\n")).toEqual(EXPECTED_PROBE_OUTPUT);
+    expect(probe(run).trim().split("\n")).toEqual(EXPECTED_PROBE_OUTPUT.filter((mark) => !mark.endsWith("_WRITTEN")));
+  });
+
+  it("只读 Worker：读权限与项目经理一致（库、日志、令牌、家目录凭证、admin.sock 都够得着），数据目录、worktree、家目录都写不了", () => {
+    const run = wrapInReadonlyOsSandbox(
+      { command: "/bin/sh", args: ["-c", readProbeScript()] },
+      { tmpDir: join(root, "ro-tmp"), writableDirs: [], writableFileRegexes: [], protectedRoots: [fixture.dataDir] },
+      "darwin",
+    );
+    mkdirSync(join(root, "ro-tmp"), { recursive: true });
+    expect(probe(run).trim().split("\n").sort()).toEqual(EXPECTED_READONLY_PROBE_OUTPUT);
   });
 });
 
-// 六家厂商的进程照各自的包法起（普通 Worker 带上关掉自带沙箱的参数，外层只读的厂商用各自的只读参数）：起得来、hub 外壳能跑、hub.sock 连得上，
-// 数据目录的密钥、库、备份连同沙箱命令拼好之后才建的都读不到
+// 六家厂商的进程照各自的包法起（普通 Worker 带上关掉自带沙箱的参数，外层只读的厂商用各自的只读参数）：起得来、hub 外壳能跑、hub.sock 连得上；
+// 普通 Worker 读不到数据目录的密钥、库、备份（连同沙箱命令拼好之后才建的），只读 Worker 读权限与项目经理一致但哪儿都写不了
 describe.runIf(canRunSandboxExec)("真 sandbox-exec：六家厂商的 Worker 起进程、调 hub、守读边界", () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "ah-vb-")));
   const fakeHome = join(root, "user");
@@ -436,12 +445,7 @@ describe.runIf(canRunSandboxExec)("真 sandbox-exec：六家厂商的 Worker 起
       .trim()
       .split("\n");
   };
-  const readonlyPolicy = () =>
-    buildReadonlyPolicy({
-      homeDir: fakeHome,
-      stateDir: fixture.stateDir,
-      dataDirScope: dataDirReadScope({ dataDir: fixture.dataDir, launchDir: fixture.launchDir, extraReadable: [fixture.own] }),
-    });
+  const readonlyPolicy = () => buildReadonlyPolicy({ homeDir: fakeHome, stateDir: fixture.stateDir, protectedRoots: [fixture.dataDir] });
 
   for (const vendor of AGENT_VENDORS) {
     it(`${vendor} 普通 Worker`, () => {
@@ -459,7 +463,7 @@ describe.runIf(canRunSandboxExec)("真 sandbox-exec：六家厂商的 Worker 起
       mkdirSync(tmpDir, { recursive: true });
       const run = wrapInReadonlyOsSandbox({ command: cli, args: [] }, input(tmpDir), "darwin");
       expect(run.osSandboxed).toBe(true);
-      expect(probe(run)).toEqual(EXPECTED_PROBE_OUTPUT);
+      expect(probe(run).sort()).toEqual(EXPECTED_READONLY_PROBE_OUTPUT);
     });
   }
 });
@@ -492,7 +496,7 @@ describe.runIf(canRunSandboxExec)("claude 驱动起进程", () => {
   }
 });
 
-// 只读 Worker 的外层沙箱（agy 用，设计 4.1）：哪里都不能写，会话私有临时目录、运行时目录、缓存目录除外，密钥禁读
+// 外层只读沙箱：哪里都不能写，会话私有临时目录、运行时目录、缓存目录除外；secretPaths/secretGlobs 只有 hub watch 和厂商隐藏的 MCP 配置会传
 const roInput: ReadonlySandboxInput = {
   tmpDir: "/private/tmp/ro-1",
   writableDirs: ["/Users/u/.gemini/antigravity-cli/bin", "/Users/u/.cache"],
@@ -519,11 +523,9 @@ describe("readonlySeatbeltProfile", () => {
     ]);
   });
 
-  it("readableFiles：这家自己的凭据文件在所有禁读规则之后放行读（盖过 **/.env），写仍按前面的规则禁止", () => {
-    const lines = readonlySeatbeltProfile({ ...roInput, readableFiles: ["/Users/u/.dsh/.env"] }).split("\n");
-    expect(lines.at(-1)).toBe('(allow file-read* (literal "/Users/u/.dsh/.env"))');
-    expect(lines.indexOf('(deny file-read* (regex #"/\\.env$"))')).toBeLessThan(lines.length - 1);
-    expect(lines.filter((l) => l.startsWith("(allow file-write*")).some((l) => l.includes(".dsh"))).toBe(false);
+  it("不传 secretPaths/secretGlobs（只读 Worker）：一条 file-read 拒绝都没有", () => {
+    const { secretPaths: _p, secretGlobs: _g, ...readonlyWorker } = roInput;
+    expect(readonlySeatbeltProfile(readonlyWorker)).not.toContain("(deny file-read*");
   });
 
   it("密钥通配转正则：开头的 **/ 去掉，* 不跨目录，点要转义", () => {
@@ -699,10 +701,10 @@ describe("bwrapArgs 与 readonlyBwrapArgs（Linux bubblewrap 参数纯函数）"
         "--x",
         "y",
       ]);
-      // readableFiles 里的文件不遮成 /dev/null（自身凭据要读得到），也不 --bind（写不了）
-      const withReadable = readonlyBwrapArgs(base, { ...input, readableFiles: [secretFile] }, { uid: 1002 });
-      expect(withReadable).not.toContain(secretFile);
-      expect(withReadable).toContain(secretSubdir);
+      const { secretPaths: _secrets, ...readonlyWorker } = input;
+      const unmasked = readonlyBwrapArgs(base, readonlyWorker, { uid: 1002 });
+      expect(unmasked).not.toContain(secretFile);
+      expect(unmasked).not.toContain(secretSubdir);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1051,10 +1053,7 @@ describe("dataDirDenyList：列目录失败拒绝启动，已知敏感项不管�
     mkdirSync(join(dataDir, "worktrees", "1", "2"), { recursive: true });
     return dataDir;
   };
-  const workerScope = (dataDir: string) => {
-    const launch = join(dataDir, "state", "launch", "7");
-    return toolLayerReadScope(dataDirReadScope({ dataDir, launchDir: launch }), launch);
-  };
+  const workerScope = (dataDir: string) => dataDirReadScope({ dataDir });
 
   it("列目录出错（权限不够、句柄用光、读盘出错）：抛 spawn_failed，不当成没东西可禁", () => {
     const scope = workerScope(fresh("err"));
@@ -1088,8 +1087,7 @@ describe("dataDirDenyList：列目录失败拒绝启动，已知敏感项不管�
     const dataDir = fresh("router");
     const routerHome = join(dataDir, "state", "router-home");
     mkdirSync(routerHome, { recursive: true });
-    const launch = join(dataDir, "state", "launch", "9");
-    const denied = dataDirDenyList(toolLayerReadScope(dataDirReadScope({ dataDir, launchDir: launch, extraReadable: [routerHome] }), launch));
+    const denied = dataDirDenyList(dataDirReadScope({ dataDir, extraReadable: [routerHome] }));
     for (const rel of ["ui-token", "provider-secrets.json", "feishu-secrets.json", "push-vapid.json", "push-subscriptions.json", "peers.json", "mesh", "hub.sqlite", "hub.sqlite-wal", "hub.sqlite-shm", "pm-memory", "personas", "logs", "launch"]) {
       expect(denied, rel).toContain(join(dataDir, "state", rel));
     }
@@ -1107,14 +1105,13 @@ describe("dataDirDenyList：列目录失败拒绝启动，已知敏感项不管�
     }
   });
 
-  it("toolLayerReadScope 剔除本会话启动目录后 state/ 始终整体静默禁读；isolatedReadDir 在 Seatbelt、bwrap 与 MXC 扁平清单中仅放行本会话副本并隔离兄弟目录", () => {
+  it("没有启动目录的读边界（hub watch）里 state/ 始终整体静默禁读；isolatedReadDir 在 Seatbelt、bwrap 与 MXC 扁平清单中仅放行本会话副本并隔离兄弟目录", () => {
     const dataDir = fresh("side-chat");
     const launch = join(dataDir, "state", "launch", "10");
     const otherLaunch = join(dataDir, "state", "launch", "2");
     mkdirSync(launch, { recursive: true });
     mkdirSync(otherLaunch, { recursive: true });
-    const toolScope = toolLayerReadScope(dataDirReadScope({ dataDir, launchDir: launch }), launch);
-    const denied = dataDirDenyList(toolScope);
+    const denied = dataDirDenyList(dataDirReadScope({ dataDir }));
     expect(denied).toContain(join(dataDir, "state"));
     expect(denied.filter((p) => p.startsWith(join(dataDir, "state") + "/") || p.startsWith(join(dataDir, "state") + "\\"))).toEqual([]);
 
@@ -1284,8 +1281,7 @@ describe.skipIf(process.platform === "win32")("prepareOsSandboxForLaunch（Windo
       homeDir: root,
       stateDir,
       protectedRoots: [dataDir],
-      dataDirScope: dataDirReadScope({ dataDir, launchDir }),
-      isolatedReadDir: { root: isoRoot, allow: isoAllow },
+      win32WorkerAcl: { readScope: dataDirReadScope({ dataDir, launchDir }), isolatedReadDir: { root: isoRoot, allow: isoAllow } },
     });
     await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly }, "win32", { env });
     const logged = calls(logFile);
@@ -1468,7 +1464,7 @@ describe("Windows MXC 只读沙箱封装、策略与负缓存 TTL", () => {
     }
   });
 
-  it("buildWin32MxcFilesystemPolicy & wrapReadonlyWithWin32Mxc：仅放行会话私有临时目录（不放行共享 %TEMP%），工作树与受保护根严格只读，敏感文件禁读且保留 readableFiles 例外", () => {
+  it("buildWin32MxcFilesystemPolicy & wrapReadonlyWithWin32Mxc：仅放行会话私有临时目录（不放行共享 %TEMP%），工作树与受保护根严格只读，传入的禁读路径照样禁读", () => {
     const existing = new Set([
       "C:\\",
       "D:\\",
@@ -1504,7 +1500,6 @@ describe("Windows MXC 只读沙箱封装、策略与负缓存 TTL", () => {
           "C:\\Users\\alice\\.dsh\\.env",
           "D:\\repo\\.env.production",
         ],
-        readableFiles: ["C:\\Users\\alice\\.dsh\\.env"],
       },
       {
         env: { TEMP: "C:\\Users\\alice\\AppData\\Local\\Temp" },
@@ -1520,7 +1515,6 @@ describe("Windows MXC 只读沙箱封装、策略与负缓存 TTL", () => {
       "C:\\Users\\alice\\.agent-hub",
       "D:\\.fusa-wt\\1234abcd",
       "C:\\Users\\alice\\AppData\\Local\\Temp\\fusa-test\\hub-data",
-      "C:\\Users\\alice\\.dsh\\.env",
     ]);
     expect(policy.readwritePaths).toEqual([
       "C:\\Users\\alice\\AppData\\Local\\Temp\\ro-session-1",
@@ -1528,6 +1522,7 @@ describe("Windows MXC 只读沙箱封装、策略与负缓存 TTL", () => {
     ]);
     expect(policy.deniedPaths).toEqual([
       "C:\\Users\\alice\\.agent-hub\\state\\ui-token",
+      "C:\\Users\\alice\\.dsh\\.env",
       "D:\\repo\\.env.production",
     ]);
     expect(policy.clearPolicyOnExit).toBe(true);

@@ -62,12 +62,6 @@ export function dataDirDenyList(scope: DataDirReadScope, listDir: (dir: string) 
   return denied.sort();
 }
 
-/** Tool-level layers drop this session's own launch dir so state/ stays a single static denied entry. */
-export function toolLayerReadScope(scope: DataDirReadScope, launchDir: string): DataDirReadScope {
-  const own = normalizePathForComparison(launchDir);
-  return { ...scope, readable: scope.readable.filter((p) => normalizePathForComparison(p) !== own) };
-}
-
 /** Flat deny entries for an isolated read root in layers (such as MXC) that cannot allow a child inside a denied dir. */
 export function isolatedReadDirDenyList(
   iso: IsolatedReadDir,

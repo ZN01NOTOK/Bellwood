@@ -61,7 +61,6 @@ export interface Win32MxcReadonlyInputLike {
   writableDirs: readonly string[];
   writableFilePaths?: readonly string[];
   secretPaths: readonly string[];
-  readableFiles?: readonly string[];
 }
 
 export interface Win32MxcWrapBuildOptions {
@@ -368,15 +367,12 @@ export function buildWin32MxcFilesystemPolicy(
     real,
   );
 
-  const readableExceptionKeys = new Set(
-    (input.readableFiles ?? []).map((f) => normalizePathForComparison(real(f))),
-  );
   const deniedPaths: string[] = [];
   const seenDenied = new Set<string>();
   for (const rawSecret of input.secretPaths) {
     const resolved = real(rawSecret);
     const key = normalizePathForComparison(resolved);
-    if (readableExceptionKeys.has(key) || seenDenied.has(key) || !exists(resolved)) continue;
+    if (seenDenied.has(key) || !exists(resolved)) continue;
     seenDenied.add(key);
     deniedPaths.push(resolved);
   }
@@ -403,7 +399,6 @@ export function buildWin32MxcFilesystemPolicy(
     [
       ...driveRoots,
       ...protectedRoots.filter((p) => exists(p)),
-      ...(input.readableFiles ?? []).filter((p) => exists(real(p))),
       ...sdkDiscoveredReadonly,
     ],
     real,

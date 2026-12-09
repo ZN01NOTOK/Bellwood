@@ -15,7 +15,7 @@ import { buildChildEnv } from "./protocol.ts";
 import { buildMcpProbeEnv, prepareNpxLauncher } from "./sandbox-runtime.ts";
 import { parseMcpToolsListResult } from "./mcp-tools-list.ts";
 import { killChildAndWait } from "./process.ts";
-import { readonlySandboxNeedsSecretScan, scanSecretGlobs, wrapInReadonlyOsSandbox, type ReadonlySandboxInput } from "./write-scope.ts";
+import { wrapInReadonlyOsSandbox, type ReadonlySandboxInput } from "./write-scope.ts";
 
 type Message = { jsonrpc: "2.0"; id?: number; method: string; params?: object };
 type Exchange = (msg: Message) => Promise<unknown>;
@@ -112,12 +112,8 @@ async function httpProbe(server: Extract<CanonicalMcpServer, { transport: "http"
 
 type StdioServer = Extract<CanonicalMcpServer, { transport: "stdio" }>;
 
-function probeSandbox(policy: ReadonlyPolicy, temp: string, scanned: readonly string[]): ReadonlySandboxInput {
-  return {
-    tmpDir: temp, stateDir: policy.stateDir, protectedRoots: policy.protectedRoots, dataDirScope: policy.dataDirScope && { ...policy.dataDirScope, connectable: [] },
-    ...(policy.isolatedReadDir ? { isolatedReadDir: { root: policy.isolatedReadDir.root } } : {}),
-    secretGlobs: policy.secretGlobs, secretPaths: [...new Set([...policy.secretPaths, ...scanned])], writableDirs: [], writableFileRegexes: [],
-  };
+function probeSandbox(policy: ReadonlyPolicy, temp: string): ReadonlySandboxInput {
+  return { tmpDir: temp, stateDir: policy.stateDir, protectedRoots: policy.protectedRoots, writableDirs: [], writableFileRegexes: [] };
 }
 
 export function prepareNpmCacheQuery(server: StdioServer, input: ReadonlyMcpAnnotationProbeInput) {
@@ -126,19 +122,14 @@ export function prepareNpmCacheQuery(server: StdioServer, input: ReadonlyMcpAnno
   return { command: process.execPath, args: [script], env: buildChildEnv(input.env, server.env) };
 }
 
-export function prepareStdioProbe(server: StdioServer, input: ReadonlyMcpAnnotationProbeInput, temp: string, scanned: readonly string[], cache?: string) {
+export function prepareStdioProbe(server: StdioServer, input: ReadonlyMcpAnnotationProbeInput, temp: string, cache?: string) {
   const env = buildMcpProbeEnv({ hostEnv: input.env, serverEnv: server.env, homeDir: input.homeDir, tmpDir: temp, useIsolatedNpmCache: true });
   if (!isNpxCommand(server.command)) return { command: server.command, args: [...server.args], env };
   const { policy } = input;
   const launch = prepareNpxLauncher({
     launchBinDir: temp, homeDir: input.homeDir, isolatedCache: join(temp, "npm-cache"), ...cache ? { cache } : {},
-    secretPaths: [...policy.secretPaths, ...scanned],
-    protectedRoots: [
-      ...policy.protectedRoots ?? [],
-      ...policy.dataDirScope ? [policy.dataDirScope.dataDir] : [],
-      ...policy.stateDir ? [policy.stateDir] : [],
-      ...policy.isolatedReadDir ? [policy.isolatedReadDir.root] : [],
-    ],
+    secretPaths: policy.secretPaths,
+    protectedRoots: [...policy.protectedRoots ?? [], ...policy.stateDir ? [policy.stateDir] : []],
   });
   return { command: launch.command, args: [...launch.args, ...server.args], env };
 }
@@ -179,13 +170,12 @@ async function sandboxedNpmCache(server: StdioServer, input: ReadonlyMcpAnnotati
 async function stdioProbe(server: StdioServer, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal, temp: string) {
   const { policy } = input;
   const cwd = input.cwd ?? input.homeDir;
-  const scanned = readonlySandboxNeedsSecretScan(process.platform) ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
-  const sandbox = probeSandbox(policy, temp, scanned);
+  const sandbox = probeSandbox(policy, temp);
   const npx = isNpxCommand(server.command);
   // Vendor launchers can reorder or collapse names that differ only in case before the service starts.
   if (npx && ambiguousEnv(server.env)) throw new Error("Ambiguous server environment");
   const cache = npx ? await sandboxedNpmCache(server, input, sandbox, cwd, signal) : undefined;
-  const child = spawnSandboxed(prepareStdioProbe(server, input, temp, scanned, cache), sandbox, input, cwd, signal);
+  const child = spawnSandboxed(prepareStdioProbe(server, input, temp, cache), sandbox, input, cwd, signal);
   const stop = () => child.stdout.destroy(new Error("MCP probe interrupted"));
   child.on("error", stop);
   child.stdin.on("error", stop);

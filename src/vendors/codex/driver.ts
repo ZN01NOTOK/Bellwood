@@ -416,8 +416,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
         childEnv,
         this.#platform,
       );
-      const roInput = await buildCodexWin32ReadonlySandboxInput({
-        row,
+      const roInput = buildCodexWin32ReadonlySandboxInput({
         files,
         effectiveEnv,
         platform: this.#platform,

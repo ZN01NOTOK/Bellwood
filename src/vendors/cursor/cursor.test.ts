@@ -15,7 +15,6 @@ import {
   EMPTY_TOKEN_USAGE,
   MAX_CATALOG_MODELS,
   MAX_COMMANDS,
-  dataDirReadScope,
   type AgentSessionRow,
   type DriverEvent,
   type LaunchFiles,
@@ -496,7 +495,7 @@ child.on("exit", (code, sig) => {
           secretPaths: options.readonlySecretPaths ?? [join(homeDir, ".cursor", "auth.json")],
           secretGlobs: ["**/.env"],
           connectors: { extraAllow: [], deny: [] },
-          dataDirScope: dataDirReadScope({ dataDir: join(dir, "data"), launchDir: join(dir, "data", "state", "launch", "1") }),
+          protectedRoots: [join(dir, "data")],
         },
         tmpDir,
       };
@@ -876,8 +875,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(runtimeDirs.every((d) => existsSync(d))).toBe(true);
       expect(capturedInput!.writableDirs).not.toContain(join(isolatedHome, ".cursor"));
       expect(capturedInput!.writableFileGlobs).toContain(join(isolatedHome, ".cursor", "statsig-cache.json"));
-      // 数据目录读边界原样交给外层只读沙箱（整个数据目录禁读，只放行几处）
-      expect(capturedInput!.dataDirScope).toEqual(dataDirReadScope({ dataDir: join(dir, "data"), launchDir: join(dir, "data", "state", "launch", "1") }));
+      // 读权限与项目经理一致：不带数据目录读边界，数据目录只作写侧受保护根
+      expect(capturedInput!.dataDirScope).toBeUndefined();
+      expect(capturedInput!.protectedRoots).toEqual([join(dir, "data")]);
 
       const perms = h.logs().filter((e) => e.event === "permission_outcome");
       expect(perms).toEqual([
@@ -997,7 +997,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(third).toMatchObject({ ok: true });
   });
 
-  it("V-06: read-only Cursor sandbox allows reading its own auth.json/auth.dpapi while keeping other vendors' secrets denied", async () => {
+  it("V-06: read-only Cursor sandbox reads its own and other vendors' credentials like the PM", async () => {
     const prevHome = process.env.HOME;
     const fakeHome = join(dir, "cursor-home");
     mkdirSync(join(fakeHome, ".cursor"), { recursive: true });
@@ -1025,13 +1025,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       await h.waitForTurnEnd(1);
 
       expect(captured).not.toBeNull();
-      expect(captured!.readableFiles).toEqual(
-        expect.arrayContaining([realpathSync.native(ownAuth), realpathSync.native(ownDpapi), realpathSync.native(ownConfigAuth)]),
-      );
-      expect(captured!.secretPaths).not.toContain(realpathSync.native(ownAuth));
-      expect(captured!.secretPaths).not.toContain(realpathSync.native(ownDpapi));
-      expect(captured!.secretPaths).not.toContain(realpathSync.native(ownConfigAuth));
-      expect(captured!.secretPaths).toContain(realpathSync.native(otherSecret));
+      expect(captured!.secretPaths).toBeUndefined();
+      expect(captured!.secretGlobs).toBeUndefined();
     } finally {
       if (prevHome === undefined) delete process.env.HOME;
       else process.env.HOME = prevHome;

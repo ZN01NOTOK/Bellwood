@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readJsonLog } from "../../../test/append-log.ts";
 import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
 import { registerWin32MxcReadonlyProvider, type ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
-import { EMPTY_TOKEN_USAGE, buildReadonlyPolicy, dataDirReadScope, type AgentSessionRow, type Driver, type DriverEvent, type ReadonlyPolicy } from "../../shared/index.ts";
+import { EMPTY_TOKEN_USAGE, buildReadonlyPolicy, type AgentSessionRow, type Driver, type DriverEvent, type ReadonlyPolicy } from "../../shared/index.ts";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import type { FakeAcpLogEntry, FakeAcpScript } from "../_common/acp/fixtures/fake-acp-agent.ts";
 import { decideAcpPermission, type AcpDriverOptions } from "../_common/acp/index.ts";
@@ -408,9 +408,7 @@ child.on("exit", (code) => process.exit(code ?? 0));
       join(dir, "workspace", ".kimi-code", "mcp.json"),
       join(dir, ".mcp.json"),
     ];
-    expect(captured!.secretPaths).toEqual(expect.arrayContaining(hidden));
-    expect(captured!.secretPaths).not.toContain(join(kimiHome, "credentials"));
-    expect(captured!.readableFiles).toEqual(expect.arrayContaining([join(kimiHome, "credentials"), join(kimiHome, "config.toml")]));
+    expect([...captured!.secretPaths!].sort()).toEqual([...hidden].sort());
   });
 
   it("V-10: createKimiDriver evaluates function-typed options.env dynamically per launch", async () => {
@@ -470,8 +468,8 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
       await new Promise((r) => setTimeout(r, 15));
     }
     expect(captured).not.toBeNull();
-    expect(captured!.readableFiles).toEqual(expect.arrayContaining([join(secondHome, "credentials"), join(secondHome, "config.toml")]));
-    expect(captured!.readableFiles).not.toContain(join(firstHome, "credentials"));
+    expect(captured!.secretPaths).toContain(join(secondHome, "mcp.json"));
+    expect(captured!.secretPaths).not.toContain(join(firstHome, "mcp.json"));
   });
 
   it("Windows fusa_fallback: stays in default mode (no yolo), blocks KIMI_WRITE_TOOL_NAMES, and stages isolated KIMI_CODE_HOME without MCP files", async () => {
@@ -585,7 +583,6 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
     const policy = buildReadonlyPolicy({
       homeDir,
       stateDir,
-      dataDirScope: dataDirReadScope({ dataDir, launchDir }),
       protectedRoots: [dataDir],
       env: { KIMI_CODE_HOME: sourceHome },
     });

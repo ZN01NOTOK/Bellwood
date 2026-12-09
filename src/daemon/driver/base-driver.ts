@@ -65,7 +65,7 @@ import { measureTurnReservedBytes } from "../ledger/handover-budget.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { takeSessionPreamble, type PreambleTaken } from "./session-preamble.ts";
-import { consumePreWriteStop, coordinateSessionInterrupt } from "./stop-coordination.ts";
+import { consumePreWriteStop, coordinateSessionInterrupt, runsTurnWhileClosing } from "./stop-coordination.ts";
 import { acquireDriverSessionExclusive } from "./session-exclusive.ts";
 import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
 import { clearKillTimer, errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
@@ -160,6 +160,7 @@ export abstract class BaseSessionDriver<
       stopIdleBackgroundTasks: (s, p) => this.stopIdleBackgroundTasks(s, p),
       isBusy: (s) => this.busy(s),
       sendInterrupt: (s, p) => this.sendInterrupt(s, p),
+      signalInterrupt: (s, p) => this.sigintForInterrupt(s, p),
       ...(this.markMidTurnBatchesStopped ? { markMidTurnBatchesStopped: (s) => this.markMidTurnBatchesStopped!(s) } : {}),
     });
   }
@@ -297,7 +298,7 @@ export abstract class BaseSessionDriver<
         signalChild(proc.child, "SIGINT");
         continue;
       }
-      const wasIdle = proc.closing === "idle" || proc.closing === "auth_refresh" || (!this.busy(st) && proc.initSeen);
+      const wasIdle = proc.closing !== null ? !runsTurnWhileClosing(proc.closing, this.busy(st)) : !this.busy(st) && proc.initSeen;
       proc.closing = "shutdown";
       if (wasIdle) proc.child.stdin.end();
       else signalChild(proc.child, "SIGINT");
@@ -785,15 +786,15 @@ export abstract class BaseSessionDriver<
     proc.closing = reason;
     proc.child.stdin.end();
     clearKillTimer(proc);
-    this.#armCloseEscalation(st, proc);
+    this.armCloseEscalation(st, proc);
   }
 
-  #armCloseEscalation(st: TState, proc: TProc): void {
+  protected armCloseEscalation(st: TState, proc: TProc): void {
     const grace = this.opts.interruptGraceMs;
     proc.killTimer = setTimeout(() => {
       // A turn the vendor started on its own after stdin EOF is not a stop request; let it finish before signalling.
-      if (st.proc === proc && (proc.closing === "idle" || proc.closing === "auth_refresh") && this.busy(st)) {
-        this.#armCloseEscalation(st, proc);
+      if (st.proc === proc && runsTurnWhileClosing(proc.closing, this.busy(st))) {
+        this.armCloseEscalation(st, proc);
         return;
       }
       signalChild(proc.child, "SIGINT");
@@ -805,7 +806,7 @@ export abstract class BaseSessionDriver<
   }
 
   protected sigintForInterrupt(st: TState, proc: TProc): void {
-    if (st.proc !== proc || proc.closing) return;
+    if (st.proc !== proc || (proc.closing !== null && !runsTurnWhileClosing(proc.closing, this.busy(st)))) return;
     proc.closing = "interrupt";
     signalChild(proc.child, "SIGINT");
     clearKillTimer(proc);

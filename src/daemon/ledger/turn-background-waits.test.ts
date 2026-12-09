@@ -116,6 +116,20 @@ describe("a self-waking vendor whose model replied while background commands run
     expect(reportsOf(workerId)).toEqual([]);
   });
 
+  it("hands the held draft to the PM when the vendor's own wake turn fails because the vendor is signed out", () => {
+    const workerId = workerWithBackground("claude", report("有问题", "CI is red"));
+    f.emit(workerId, { type: "background.changed", count: 0, tasks: [], at: f.now() });
+    f.emit(workerId, { type: "turn.started", at: f.now() });
+    f.emit(workerId, { type: "turn.ended", ok: false, interrupted: false, messageIds: [], durationMs: 5, at: f.now(),
+      error: { subtype: "error_during_execution", message: "HTTP 401 unauthorized: not logged in" } });
+    const failures = f.db.all<{ text: string }>(
+      "SELECT text FROM messages WHERE worker_id = ? AND json_extract(meta, '$.event') = 'turn_failed'", workerId,
+    );
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.text).toContain("没登录");
+    expect(failures[0]!.text).toContain("摘要: CI is red");
+  });
+
   it("hands the held draft to the PM with the failure when the waiting process crashes", () => {
     const workerId = workerWithBackground("claude", report("有问题", "CI is red"));
     f.emit(workerId, { type: "session.exited", reason: "crash", exitCode: 1, signal: null, hadResult: false, messageIds: [], at: f.now() });

@@ -1,5 +1,5 @@
 // Invariant: every interrupt request either settles through an active turn/exit, aborts pre-spawn startup, awaits an already-closing process, or returns immediately only when the session is already quiescent.
-import type { BaseBatch, BaseProc, SteerNotice } from "./driver-helpers.ts";
+import type { BaseBatch, BaseProc, ClosingReason, SteerNotice } from "./driver-helpers.ts";
 
 export type StoppableProc = Pick<BaseProc<never>, "closing" | "initSeen" | "exited">;
 
@@ -16,11 +16,18 @@ export interface StoppableSessionState<TProc extends StoppableProc, TBatch exten
   interruptWaiters: Array<() => void>;
 }
 
+/** A process closed for idleness or a credential refresh may still run a turn the vendor started on its own; it is then busy, not winding down. */
+export function runsTurnWhileClosing(closing: ClosingReason | null, busy: boolean): boolean {
+  return (closing === "idle" || closing === "auth_refresh") && busy;
+}
+
 export interface StopCoordinationCallbacks<TProc extends StoppableProc, TState> {
   dropPendingUsers(st: TState): void;
   stopIdleBackgroundTasks(st: TState, proc: TProc): Promise<void> | null;
   isBusy(st: TState): boolean;
   sendInterrupt(st: TState, proc: TProc): void;
+  /** Interrupts by signal alone, for a turn whose stdin is already closed. */
+  signalInterrupt(st: TState, proc: TProc): void;
   markMidTurnBatchesStopped?(st: TState): void;
 }
 
@@ -31,7 +38,7 @@ export interface PostAckEscalationTarget<TProc extends StoppableProc> {
 
 /**
  * Precondition: called on a live session state from BaseSessionDriver.interrupt.
- * Postcondition: drops pending user messages; if startup is awaiting spawn before proc attaches, latches stopRequested and awaits startup; if proc is already closing, awaits proc.exited; if idle background tasks are active, closes the process and awaits exit; if busy or pre-init, latches stopRequested, invokes sendInterrupt once, and resolves when the turn ends or process exits; if already idle, returns without hanging.
+ * Postcondition: drops pending user messages; if startup is awaiting spawn before proc attaches, latches stopRequested and awaits startup; if proc is already closing with no turn running, awaits proc.exited; if a turn runs after stdin closed, latches stopRequested, signals it, and resolves when the turn ends or process exits; if idle background tasks are active, closes the process and awaits exit; if busy or pre-init, latches stopRequested, invokes sendInterrupt once, and resolves when the turn ends or process exits; if already idle, returns without hanging.
  */
 export async function coordinateSessionInterrupt<
   TProc extends StoppableProc,
@@ -60,7 +67,8 @@ export async function coordinateSessionInterrupt<
       st.stopRequested = false;
       return;
     }
-    if (proc.closing !== null) {
+    const closedTurn = runsTurnWhileClosing(proc.closing, callbacks.isBusy(st));
+    if (proc.closing !== null && !closedTurn) {
       if (proc.closing === "interrupt") st.stopRequested = true;
       await proc.exited;
       return;
@@ -84,7 +92,8 @@ export async function coordinateSessionInterrupt<
     st.stopRequested = true;
     callbacks.markMidTurnBatchesStopped?.(st);
     const done = new Promise<void>((resolve) => st.interruptWaiters.push(resolve));
-    callbacks.sendInterrupt(st, proc);
+    if (closedTurn) callbacks.signalInterrupt(st, proc);
+    else callbacks.sendInterrupt(st, proc);
     return done;
   }
 }

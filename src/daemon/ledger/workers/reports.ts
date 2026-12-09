@@ -34,8 +34,9 @@ export function insertTurnFailed(
     reason === TURN_STOPPED
       ? `用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 ${HUB_COMMAND} worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 ${HUB_COMMAND} worker end。`
       : `这一轮没做完：${reason}。要它接着做用 ${HUB_COMMAND} worker send ${worker.id} --stdin，不要了用 ${HUB_COMMAND} worker end ${worker.id}。`);
-  const detailBody = heldReply === null || heldReply.text.trim() === "" ? failureBody
-    : `${failureBody}\n\n【系统】它上一轮的回复当时因为后台命令还在跑被扣着，没交给你，原样附在下面：\n\n${heldReply.text}`;
+  const heldNote = heldReply === null || heldReply.text.trim() === "" ? ""
+    : `\n\n【系统】它上一轮的回复当时因为后台命令还在跑被扣着，没交给你，原样附在下面：\n\n${heldReply.text}`;
+  const detailBody = failureBody + heldNote;
   const vendor = workerSession(w, worker).vendor;
   const blockedKind = reason === TURN_STOPPED || !isAgentVendor(vendor) ? null : userBlockerKindOfFailure(reason, vendor);
   const { taskGraphs, userBlockers } = w.options;
@@ -50,7 +51,7 @@ export function insertTurnFailed(
       vendor,
       turnMessageId,
       ...(turnId !== null ? { turnId } : {}),
-      deliver: graphNote ?? `Worker #${worker.id} 起不来：${userBlockedPmNote(blocker)}。`,
+      deliver: (graphNote ?? `Worker #${worker.id} 起不来：${userBlockedPmNote(blocker)}。`) + heldNote,
     });
     return;
   }

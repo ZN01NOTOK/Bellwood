@@ -135,6 +135,7 @@ describe("stop-coordination contracts", () => {
       stopIdleBackgroundTasks: () => null,
       isBusy: (s) => s.inFlight.length > 0,
       sendInterrupt,
+      signalInterrupt: vi.fn(),
     }).then(
       () => {
         outcome.settled = true;
@@ -175,6 +176,7 @@ describe("stop-coordination contracts", () => {
       stopIdleBackgroundTasks: () => null,
       isBusy: () => false,
       sendInterrupt: vi.fn(),
+      signalInterrupt: vi.fn(),
     }).then(
       () => {
         outcome.settled = true;
@@ -191,6 +193,27 @@ describe("stop-coordination contracts", () => {
     await interrupting;
     expect(outcome.err).toBeNull();
     expect(outcome.settled).toBe(true);
+  });
+
+  it.each(["idle", "auth_refresh"] as const)("signals a turn the vendor runs after a %s close instead of waiting for it to exit", async (closing) => {
+    const { proc } = makeStubProc({ closing });
+    const st: StoppableSessionState<BaseProc<unknown>, BaseBatch> = {
+      proc, inFlight: [], stopRequested: false, turnInterrupted: false, starting: null, interruptTimer: null, interruptWaiters: [],
+    };
+    const sendInterrupt = vi.fn();
+    const signalInterrupt = vi.fn();
+    let settled = false;
+    const interrupting = coordinateSessionInterrupt(st, {
+      dropPendingUsers: vi.fn(), stopIdleBackgroundTasks: () => null, isBusy: () => true, sendInterrupt, signalInterrupt,
+    }).then(() => { settled = true; });
+    await Promise.resolve();
+    expect(st.stopRequested).toBe(true);
+    expect(signalInterrupt).toHaveBeenCalledWith(st, proc);
+    expect(sendInterrupt).not.toHaveBeenCalled();
+    expect(settled).toBe(false);
+    for (const resolve of st.interruptWaiters.splice(0)) resolve();
+    await interrupting;
+    expect(settled).toBe(true);
   });
 
   it("consumes a latched pre-write stop before writing a batch", () => {

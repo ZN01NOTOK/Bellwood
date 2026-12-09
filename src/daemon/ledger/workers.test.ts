@@ -752,6 +752,7 @@ describe("出错、停止", () => {
   });
 
   const lastLine = () => workerLines().at(-1)!;
+  const lastTurnOf = (sessionId: SessionId) => db.get("SELECT outcome, stop_source FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", sessionId);
 
   /** 用户在这一轮进行中点了停止，厂商随后报这一轮被打断。 */
   function runUserStoppedTurn(target: WorkerRecord, messageIds: MessageId[]) {
@@ -802,6 +803,38 @@ describe("出错、停止", () => {
     ledger.applyDriverEvent(session2, { type: "session.exited", reason: "interrupt", exitCode: null, signal: "SIGINT", hadResult: false, messageIds: ids2, at: now });
     expect(workerEventOf(lastLine())).toMatchObject({ event: "turn_failed", summary: "被停止了" });
     expect(lastLine().text).toContain("用户亲手停了这一轮");
+  });
+
+  describe.each(AGENT_VENDORS)("%s：用户在消息送达后、这一轮还没开始时点停止", (vendor) => {
+    type Ending = "turn.ended" | "processing+turn.ended" | "processing+session.exited" | "turn.started+turn.ended";
+    const endings: Ending[] = ["turn.ended", "processing+turn.ended", "processing+session.exited", "turn.started+turn.ended"];
+    it.each(endings)("随后 %s：随后开的这一轮记成用户停的", (ending) => {
+      const target = start({ vendor, title: `${vendor}-${ending}` }).data.worker;
+      const sessionId = workerSessionId(target.id);
+      const ids = ending === "turn.started+turn.ended" ? [] : [taskMessage(target).id];
+      ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [taskMessage(target).id], at: now });
+      expect(ledger.requestStop(target.workerConversationId)).not.toBeNull();
+      if (ending.startsWith("processing")) ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: ids, at: now });
+      if (ending.startsWith("turn.started")) ledger.applyDriverEvent(sessionId, { type: "turn.started", at: now });
+      if (ending.endsWith("session.exited")) {
+        ledger.applyDriverEvent(sessionId, { type: "session.exited", reason: "interrupt", exitCode: null, signal: "SIGINT", hadResult: false, messageIds: ids, at: now });
+      } else ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: false, interrupted: true, messageIds: ids, durationMs: 1, at: now });
+      expect(lastTurnOf(sessionId)).toEqual({ outcome: "interrupted", stop_source: "user" });
+      if (ids.length === 0) return;
+      expect(workerEventOf(lastLine())).toMatchObject({ event: "turn_failed", summary: "被停止了" });
+      expect(lastLine().text).toContain("用户亲手停了这一轮");
+    });
+  });
+
+  it("停止已经收尾（回到空闲）以后再开的一轮被打断：不沿用那次停止，按系统中断", () => {
+    const sessionId = workerSessionId(worker.id);
+    const ids = [taskMessage(worker).id];
+    ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: ids, at: now });
+    ledger.requestStop(worker.workerConversationId);
+    ledger.applyDriverEvent(sessionId, { type: "session.started", resumed: true, model: null, tools: [], at: now });
+    ledger.applyDriverEvent(sessionId, { type: "turn.started", at: now });
+    ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: false, interrupted: true, messageIds: [], durationMs: 1, at: now });
+    expect(lastTurnOf(sessionId)).toEqual({ outcome: "interrupted", stop_source: "session_ended" });
   });
 
   it("用户停止 → 新文字；报错 → 旧文字", () => {

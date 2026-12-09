@@ -503,7 +503,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (session.role === "worker") steps.trim(session.id);
     },
-    projectInputStatus: messages.projectInputStatus,
+    projectInputStatus: messages.projectInputStatus, pendingStopSource: sessions.pendingStopSource,
     failureReasonOfTurn: (session, event) => handover.failureReasonOfTurn(session, event),
   });
   const snapshotQueries = createLedgerSnapshotQueries(db, { sessionState, turnsFor: turns.summariesFor });

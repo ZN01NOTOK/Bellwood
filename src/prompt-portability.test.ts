@@ -251,6 +251,7 @@ function renderedTexts(): Array<{ name: string; text: string }> {
   const texts: Array<{ name: string; text: string }> = [
     { name: "router system prompt", text: buildRouterSystemPrompt() },
     { name: "project catalog prompt", text: buildCatalogSystemPrompt() },
+    { name: "bellwood-orchestration skill", text: readFileSync(join(ROOT, ".agents/skills/bellwood-orchestration/SKILL.md"), "utf8") },
     { name: "task graph skill", text: taskGraphSkillMarkdown() },
     { name: "task graph manual note", text: taskGraphManualNote(undefined, 1) },
     { name: "task graph create json hint", text: TASK_GRAPH_CREATE_JSON_HINT },

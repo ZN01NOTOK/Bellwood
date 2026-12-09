@@ -71,7 +71,7 @@ export const VENDOR_BENCH: Readonly<Record<AgentVendor, Readonly<Record<Instance
     remote: { coverage: "turn", model: "haiku", signIn: "Or set a bench-only token from `claude setup-token` as `CLAUDE_CODE_OAUTH_TOKEN` in the test daemon's service environment and restart it." },
   },
   agy: {
-    local: { coverage: "turn", model: "gemini-3.8-flash", signIn: "Run `agy` and paste the code with the owner's Google account." },
+    local: { coverage: "turn", model: "gemini-4-carbon", signIn: "Run `agy` and paste the code with the owner's Google account." },
     remote: acceptedGap("agy", TOKYO_CLAUDE_ONLY, "2026-11-26"),
   },
   codex: {

@@ -39,6 +39,8 @@ import {
   MEMORY_REMINDER_REPEAT_MS,
   MEMORY_ROLE_TREE_MAX_BYTES,
   MESH_MAX_DEVICES_PER_ACCOUNT,
+  MODEL_CATALOG_CACHE_MAX_AGE_MS,
+  MODEL_CATALOG_CACHE_MAX_BYTES,
   PERSONA_CHANGES_LIMIT,
   PM_MEMORY_MAX_TOTAL_BYTES,
   PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
@@ -403,6 +405,10 @@ const HUB_PATH_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("PROVIDER_SECRETS_FILE_MAX_BYTES", PROVIDER_SECRETS_FILE_MAX_BYTES, "bytes"),
   ]),
   pathEntry("providerAuthEpochFile", "data_dir", "bounded_config", "src/daemon/provider-manager/auth-revision.ts", "src/daemon/provider-manager/auth-revision.ts", "overwrite"),
+  pathEntry("modelCatalogCacheFile", "data_dir", "bounded_config", "src/daemon/driver/model-catalog-cache.ts", "src/daemon/driver/model-catalog-cache.ts", "overwrite", [
+    limit("MODEL_CATALOG_CACHE_MAX_BYTES", MODEL_CATALOG_CACHE_MAX_BYTES, "bytes"),
+    limit("MODEL_CATALOG_CACHE_MAX_AGE_MS", MODEL_CATALOG_CACHE_MAX_AGE_MS, "ms"),
+  ]),
   pathEntry("feishuSecretsFile", "data_dir", "bounded_config", "src/daemon/feishu/secrets.ts", "src/daemon/feishu/secrets.ts", "overwrite"),
   pathEntry("feishuInboundFile", "data_dir", "growing", "src/daemon/feishu/inbound-checkpoint.ts", "src/daemon/feishu/inbound-checkpoint.ts", "automatic", [
     limit("FEISHU_INBOUND_RECEIPTS_TTL_MS", FEISHU_INBOUND_RECEIPTS_TTL_MS, "ms"),

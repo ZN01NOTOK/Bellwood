@@ -16,11 +16,13 @@ import { DEFAULT_CHOICE, defaultModelText, type ErrorLike } from "../format.ts";
 import {
   ADD_PROVIDER_LABEL,
   ADD_PROVIDER_VALUE,
+  isCatalogLoading,
   useModelCatalog,
   useRevalidateModels,
   useVendorChoices,
   vendorOptionLabel,
 } from "../models.tsx";
+import { Loader2 } from "../ui/icons.ts";
 import { Input } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { ReadonlyValue, SettingsRow } from "./SettingsList.tsx";
@@ -105,7 +107,8 @@ export function AgentRows({
     onChange({ vendor: next.vendor, modelChoice: "", customModel: "", effort: "" }, "vendor");
   };
   const choice = value.modelChoice;
-  const unlisted = choice !== "" && choice !== CUSTOM_MODEL && !catalog.models.some((m) => m.id === choice);
+  const loadingModels = isCatalogLoading(catalog);
+  const unlisted = choice !== "" && choice !== CUSTOM_MODEL && (loadingModels || !catalog.models.some((m) => m.id === choice));
   const efforts = effortsFor(catalog, modelOf(value));
   const customError = !result.ok ? result.error : null;
   const showSelect = vendors.length > 1 || onManageProviders !== undefined;
@@ -161,8 +164,22 @@ export function AgentRows({
               }
             }}
           >
-            <SelectTrigger id={id} aria-label="Model" variant="plain" onPointerDown={revalidateModels} onFocus={revalidateModels}>
-              <SelectValue />
+            <SelectTrigger
+              id={id}
+              aria-label="Model"
+              aria-busy={loadingModels || undefined}
+              variant="plain"
+              onPointerDown={revalidateModels}
+              onFocus={revalidateModels}
+            >
+              {loadingModels && choice === "" ? (
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <Loader2 className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Loading models…</span>
+                </span>
+              ) : (
+                <SelectValue />
+              )}
             </SelectTrigger>
             <SelectContent
               onCloseAutoFocus={(e) => {
@@ -173,12 +190,19 @@ export function AgentRows({
               }}
             >
               <SelectItem value="">{defaultModelText(catalog)}</SelectItem>
-              {catalog.models.map((m) => (
-                <SelectItem key={m.id} value={m.id} title={m.description ?? undefined}>
-                  {m.label}
-                </SelectItem>
-              ))}
-              {unlisted && <SelectItem value={choice}>Custom: {choice}</SelectItem>}
+              {loadingModels ? (
+                <div role="status" className="flex items-center gap-2 px-2 py-2 text-minor text-muted-foreground">
+                  <Loader2 className="size-3 shrink-0" aria-hidden="true" />
+                  <span>Loading models…</span>
+                </div>
+              ) : (
+                catalog.models.map((m) => (
+                  <SelectItem key={m.id} value={m.id} title={m.description ?? undefined}>
+                    {m.label}
+                  </SelectItem>
+                ))
+              )}
+              {unlisted && <SelectItem value={choice}>{loadingModels ? choice : `Custom: ${choice}`}</SelectItem>}
               {catalog.customModelExample !== null && <SelectItem value={CUSTOM_MODEL}>Custom</SelectItem>}
             </SelectContent>
           </Select>

@@ -86,20 +86,24 @@ describe("agy 的取值校验", () => {
 describe("打包的名单：照 agy models 的实际内容，模型不带档位", () => {
   const catalog = bundledModelCatalog("agy");
 
-  it("六个模型，档位各自列出", () => {
+  it("五个模型，档位各自列出", () => {
     expect(catalog.models.map((m) => [m.id, m.label, m.efforts])).toEqual([
-      ["gemini-4-argon", "Gemini 4 Argon", ["low", "medium", "high"]],
-      ["gemini-3.8-flash", "Gemini 3.8 Flash", ["low", "medium", "high"]],
+      ["gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"]],
+      ["gemini-4-carbon", "Gemini 4 Carbon", ["low", "medium", "high"]],
+      ["gemini-4-hydrogen", "Gemini 4 Hydrogen", ["low", "medium", "high", "xhigh"]],
       ["claude-opus-5-5", "Claude Opus 5.5", ["low", "medium", "high"]],
       ["claude-sonnet-5-5", "Claude Sonnet 5.5", ["low", "medium", "high"]],
-      ["gpt-oss-120b", "GPT-OSS 120B", ["medium"]],
-      ["gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"]],
     ]);
   });
 
-  it("effortsFor：GPT-OSS 只有 Medium 一档；默认模型用通用的四档", () => {
-    expect(effortsFor(catalog, "gpt-oss-120b")).toEqual(["medium"]);
-    expect(effortsFor(catalog, "gemini-4-argon")).toEqual(["low", "medium", "high"]);
+  it("effortsFor：单档模型只返该档；Carbon 为三档；默认模型用通用的四档", () => {
+    const withSingle = {
+      ...catalog,
+      models: [...catalog.models, { id: "single-effort", label: "Single Effort", description: null, efforts: ["medium"] }],
+    };
+    expect(effortsFor(withSingle, "single-effort")).toEqual(["medium"]);
+    expect(effortsFor(catalog, "gemini-4-carbon")).toEqual(["low", "medium", "high"]);
+    expect(effortsFor(catalog, "gemini-4-neon")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(effortsFor(catalog, null)).toEqual(["low", "medium", "high", "xhigh"]);
   });
 });
@@ -108,25 +112,25 @@ describe("老数据和右栏的显示：模型 + 档位", () => {
   const catalog = bundledModelCatalog("agy");
 
   it("modelLabel：用名单的名字；老数据的完整 ID 只显示模型的名字，档位另外显示，不拼在一起", () => {
-    expect(modelLabel("agy", "gemini-4-argon", catalog)).toBe("Gemini 4 Argon");
-    expect(modelLabel("agy", "gemini-4-argon-high", catalog)).toBe("Gemini 4 Argon");
-    expect(modelLabel("agy", "gpt-oss-120b-medium", catalog)).toBe("GPT-OSS 120B");
+    expect(modelLabel("agy", "gemini-4-carbon", catalog)).toBe("Gemini 4 Carbon");
+    expect(modelLabel("agy", "gemini-4-carbon-high", catalog)).toBe("Gemini 4 Carbon");
+    expect(modelLabel("agy", "gemini-4-hydrogen-xhigh", catalog)).toBe("Gemini 4 Hydrogen");
     expect(modelLabel("agy", "unknown-thing", catalog)).toBe("unknown-thing");
   });
 
   it("modelShortLabel（右栏）：名单里有的用名单的名字，名单里没有的按规则缩短，档位另外显示", () => {
-    expect(modelShortLabel("agy", "gemini-4-argon", catalog)).toBe("Gemini 4 Argon");
+    expect(modelShortLabel("agy", "gemini-4-carbon", catalog)).toBe("Gemini 4 Carbon");
     expect(modelShortLabel("agy", "claude-opus-5-5", { ...catalog, models: [] })).toBe("Claude Opus 5.5");
     expect(modelShortLabel("agy", "gemini-3.8-flash", { ...catalog, models: [] })).toBe("Gemini 3.8 Flash");
     expect(modelShortLabel("agy", "gpt-oss-120b", { ...catalog, models: [] })).toBe("GPT-OSS 120B");
   });
 
   it("老数据（完整 ID）：右栏模型名只显示模型，档位从 ID 里取，另外显示", () => {
-    expect(modelShortLabel("agy", "gemini-4-argon-high", catalog)).toBe("Gemini 4 Argon");
-    expect(agentEffortOf("agy", "gemini-4-argon-high", null)).toBe("high");
+    expect(modelShortLabel("agy", "gemini-4-carbon-high", catalog)).toBe("Gemini 4 Carbon");
+    expect(agentEffortOf("agy", "gemini-4-carbon-high", null)).toBe("high");
     expect(agentEffortOf("agy", "gemini-4-neon-xhigh", null)).toBe("xhigh");
     expect(effortLabel("xhigh", "agy", catalog)).toBe("XHigh");
-    expect(agentEffortOf("agy", "gemini-4-argon", "low")).toBe("low");
+    expect(agentEffortOf("agy", "gemini-4-carbon", "low")).toBe("low");
     expect(agentEffortOf("agy", null, null)).toBeNull();
     expect(agentEffortOf("claude", "opus", "max")).toBe("max");
   });
@@ -142,9 +146,9 @@ describe("per-model effort support", () => {
   it.each([
     ["gemini-4-neon", "xhigh"],
     ["gemini-4-neon-xhigh", null],
-    ["gemini-4-argon", "xhigh"],
+    ["gemini-4-carbon", "xhigh"],
   ])("rejects an unsupported pair: %s with %s", (model, effort) => {
-    expect(checkAgentSetting({ vendor: "agy", model, effort }, catalog) ?? "").toMatch(/gemini-4-(neon|argon).*xhigh.*low、medium、high/);
+    expect(checkAgentSetting({ vendor: "agy", model, effort }, catalog) ?? "").toMatch(/gemini-4-(neon|carbon).*xhigh.*low、medium、high/);
   });
 
   it.each([

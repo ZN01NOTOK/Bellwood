@@ -38,7 +38,10 @@ export interface UiServerOptions {
   /** DNS rebinding protection compares the Host port; before listen (inject in tests) this value is used. */
   port?: number;
   logger?: boolean;
-  models?: { list(options?: { refresh?: boolean | "unusable"; vendor?: AgentVendor }): Promise<ModelCatalog[]> };
+  models?: {
+    list(options?: { refresh?: boolean | "unusable"; vendor?: AgentVendor; waitMs?: number }): Promise<ModelCatalog[]>;
+    onChange?: (listener: (vendor: AgentVendor) => void) => () => void;
+  };
   quota?: Pick<ProviderQuota, "snapshot" | "requestRefresh">;
   composer?: ComposerService;
   vendorSync?: VendorSyncService;

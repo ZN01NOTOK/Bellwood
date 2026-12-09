@@ -244,6 +244,7 @@ export interface ModelCatalog {
   efforts: readonly string[];
   readonly effortLabels?: Readonly<Record<string, string>>;
   customModelExample: string | null;
+  probing?: boolean;
 }
 
 export function bundledModelCatalog(vendor: AgentVendor): ModelCatalog {

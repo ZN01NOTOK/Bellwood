@@ -92,77 +92,53 @@ exports[`迁移前快照：agentLaunchArgs > agy：模型 × 思考程度各组�
     "--model",
     "custom-model-1-xhigh",
   ],
-  "gemini-3.8-flash × """: [
+  "gemini-4-carbon × """: [
     "--model",
-    "gemini-3.8-flash",
+    "gemini-4-carbon",
   ],
-  "gemini-3.8-flash × high": [
+  "gemini-4-carbon × high": [
     "--model",
-    "gemini-3.8-flash-high",
+    "gemini-4-carbon-high",
   ],
-  "gemini-3.8-flash × low": [
+  "gemini-4-carbon × low": [
     "--model",
-    "gemini-3.8-flash-low",
+    "gemini-4-carbon-low",
   ],
-  "gemini-3.8-flash × medium": [
+  "gemini-4-carbon × medium": [
     "--model",
-    "gemini-3.8-flash-medium",
+    "gemini-4-carbon-medium",
   ],
-  "gemini-3.8-flash × null": [
+  "gemini-4-carbon × null": [
     "--model",
-    "gemini-3.8-flash",
+    "gemini-4-carbon",
   ],
-  "gemini-3.8-flash × xhigh": [
+  "gemini-4-carbon × xhigh": [
     "--model",
-    "gemini-3.8-flash-xhigh",
+    "gemini-4-carbon-xhigh",
   ],
-  "gemini-4-argon × """: [
+  "gemini-4-hydrogen × """: [
     "--model",
-    "gemini-4-argon",
+    "gemini-4-hydrogen",
   ],
-  "gemini-4-argon × high": [
+  "gemini-4-hydrogen × high": [
     "--model",
-    "gemini-4-argon-high",
+    "gemini-4-hydrogen-high",
   ],
-  "gemini-4-argon × low": [
+  "gemini-4-hydrogen × low": [
     "--model",
-    "gemini-4-argon-low",
+    "gemini-4-hydrogen-low",
   ],
-  "gemini-4-argon × medium": [
+  "gemini-4-hydrogen × medium": [
     "--model",
-    "gemini-4-argon-medium",
+    "gemini-4-hydrogen-medium",
   ],
-  "gemini-4-argon × null": [
+  "gemini-4-hydrogen × null": [
     "--model",
-    "gemini-4-argon",
+    "gemini-4-hydrogen",
   ],
-  "gemini-4-argon × xhigh": [
+  "gemini-4-hydrogen × xhigh": [
     "--model",
-    "gemini-4-argon-xhigh",
-  ],
-  "gemini-4-argon-xhigh × """: [
-    "--model",
-    "gemini-4-argon-xhigh",
-  ],
-  "gemini-4-argon-xhigh × high": [
-    "--model",
-    "gemini-4-argon-xhigh",
-  ],
-  "gemini-4-argon-xhigh × low": [
-    "--model",
-    "gemini-4-argon-xhigh",
-  ],
-  "gemini-4-argon-xhigh × medium": [
-    "--model",
-    "gemini-4-argon-xhigh",
-  ],
-  "gemini-4-argon-xhigh × null": [
-    "--model",
-    "gemini-4-argon-xhigh",
-  ],
-  "gemini-4-argon-xhigh × xhigh": [
-    "--model",
-    "gemini-4-argon-xhigh",
+    "gemini-4-hydrogen-xhigh",
   ],
   "gemini-4-neon × """: [
     "--model",
@@ -188,29 +164,29 @@ exports[`迁移前快照：agentLaunchArgs > agy：模型 × 思考程度各组�
     "--model",
     "gemini-4-neon-xhigh",
   ],
-  "gpt-oss-120b × """: [
+  "gemini-4-neon-xhigh × """: [
     "--model",
-    "gpt-oss-120b",
+    "gemini-4-neon-xhigh",
   ],
-  "gpt-oss-120b × high": [
+  "gemini-4-neon-xhigh × high": [
     "--model",
-    "gpt-oss-120b-high",
+    "gemini-4-neon-xhigh",
   ],
-  "gpt-oss-120b × low": [
+  "gemini-4-neon-xhigh × low": [
     "--model",
-    "gpt-oss-120b-low",
+    "gemini-4-neon-xhigh",
   ],
-  "gpt-oss-120b × medium": [
+  "gemini-4-neon-xhigh × medium": [
     "--model",
-    "gpt-oss-120b-medium",
+    "gemini-4-neon-xhigh",
   ],
-  "gpt-oss-120b × null": [
+  "gemini-4-neon-xhigh × null": [
     "--model",
-    "gpt-oss-120b",
+    "gemini-4-neon-xhigh",
   ],
-  "gpt-oss-120b × xhigh": [
+  "gemini-4-neon-xhigh × xhigh": [
     "--model",
-    "gpt-oss-120b-xhigh",
+    "gemini-4-neon-xhigh",
   ],
   "null × """: [],
   "null × high": [
@@ -2203,7 +2179,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 1`] = `
       "compactCommand": "compact",
     },
     "customModel": true,
-    "customModelExample": "如 gemini-4-argon",
+    "customModelExample": "如 gemini-4-carbon",
     "effortFlag": "--effort",
     "effortInModelId": true,
     "efforts": [
@@ -2228,9 +2204,10 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 1`] = `
           "low",
           "medium",
           "high",
+          "xhigh",
         ],
-        "id": "gemini-4-argon",
-        "label": "Gemini 4 Argon",
+        "id": "gemini-4-neon",
+        "label": "Gemini 4 Neon",
       },
       {
         "efforts": [
@@ -2238,8 +2215,18 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 1`] = `
           "medium",
           "high",
         ],
-        "id": "gemini-3.8-flash",
-        "label": "Gemini 3.8 Flash",
+        "id": "gemini-4-carbon",
+        "label": "Gemini 4 Carbon",
+      },
+      {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+        ],
+        "id": "gemini-4-hydrogen",
+        "label": "Gemini 4 Hydrogen",
       },
       {
         "efforts": [
@@ -2258,23 +2245,6 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 1`] = `
         ],
         "id": "claude-sonnet-5-5",
         "label": "Claude Sonnet 5.5",
-      },
-      {
-        "efforts": [
-          "medium",
-        ],
-        "id": "gpt-oss-120b",
-        "label": "GPT-OSS 120B",
-      },
-      {
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-        ],
-        "id": "gemini-4-neon",
-        "label": "Gemini 4 Neon",
       },
     ],
     "quota": {
@@ -3007,6 +2977,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": "Gemini 3.8 Flash",
     "gemini-4-argon": "Gemini 4 Argon",
     "gemini-4-carbon": "Gemini 4 Carbon",
+    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
     "gemini-4-neon": "Gemini 4 Neon",
     "google/gemini-3.1-pro-preview": null,
     "gpt-5.3-codex": null,
@@ -3051,6 +3022,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": null,
     "gemini-4-argon": null,
     "gemini-4-carbon": null,
+    "gemini-4-hydrogen": null,
     "gemini-4-neon": null,
     "google/gemini-3.1-pro-preview": null,
     "gpt-5.3-codex": null,
@@ -3095,6 +3067,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": null,
     "gemini-4-argon": null,
     "gemini-4-carbon": null,
+    "gemini-4-hydrogen": null,
     "gemini-4-neon": null,
     "google/gemini-3.1-pro-preview": null,
     "gpt-5.3-codex": "GPT-5.3 Codex",
@@ -3139,6 +3112,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": null,
     "gemini-4-argon": null,
     "gemini-4-carbon": null,
+    "gemini-4-hydrogen": null,
     "gemini-4-neon": null,
     "google/gemini-3.1-pro-preview": null,
     "gpt-5.3-codex": null,
@@ -3183,6 +3157,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": null,
     "gemini-4-argon": null,
     "gemini-4-carbon": null,
+    "gemini-4-hydrogen": null,
     "gemini-4-neon": null,
     "google/gemini-3.1-pro-preview": null,
     "gpt-5.3-codex": null,
@@ -3227,6 +3202,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": null,
     "gemini-4-argon": null,
     "gemini-4-carbon": null,
+    "gemini-4-hydrogen": null,
     "gemini-4-neon": null,
     "google/gemini-3.1-pro-preview": null,
     "gpt-5.3-codex": null,
@@ -3271,6 +3247,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": null,
     "gemini-4-argon": null,
     "gemini-4-carbon": null,
+    "gemini-4-hydrogen": null,
     "gemini-4-neon": null,
     "google/gemini-3.1-pro-preview": "gemini-3.1-pro-preview",
     "gpt-5.3-codex": "GPT-5.3 Codex",
@@ -3315,6 +3292,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 里 shortModelName 的结果
     "gemini-3.8-flash": "Gemini 3.8 Flash",
     "gemini-4-argon": "Gemini 4 Argon",
     "gemini-4-carbon": "Gemini 4 Carbon",
+    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
     "gemini-4-neon": "Gemini 4 Neon",
     "google/gemini-3.1-pro-preview": "Gemini 3.1 Pro Preview",
     "gpt-5.3-codex": "GPT-5.3 Codex",

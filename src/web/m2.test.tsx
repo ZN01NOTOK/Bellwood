@@ -348,7 +348,7 @@ describe("New project manager", () => {
     expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toMatchObject({ defaultModel: "claude-opus-4-6", effort: "max" });
   });
 
-  it("Antigravity：模型下拉只列不带档位的模型，思考程度按模型列显示名（Gemini 4 Neon 最高档 XHigh），GPT-OSS 只有一档所以没有思考程度下拉", async () => {
+  it("Antigravity：模型下拉只列不带档位的模型，思考程度按模型列显示名（Gemini 4 Neon 最高档 XHigh，Carbon 无 XHigh）", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(screen.getByRole("button", { name: "New project manager" }));
@@ -357,19 +357,51 @@ describe("New project manager", () => {
     await user.click(within(dialog).getByRole("button", { name: "More settings" }));
     await pickOption(user, within(dialog).getByRole("combobox", { name: "Provider" }), "Antigravity");
     const model = within(dialog).getByRole("combobox", { name: "Model" });
-    expect(await readOptions(user, model)).toEqual(["Default", "Gemini 4 Argon", "Gemini 3.8 Flash", "Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-OSS 120B", "Gemini 4 Neon", "Custom"]);
+    expect(await readOptions(user, model)).toEqual([
+      "Default",
+      "Gemini 4 Neon",
+      "Gemini 4 Carbon",
+      "Gemini 4 Hydrogen",
+      "Claude Opus 5.5",
+      "Claude Sonnet 5.5",
+      "Custom",
+    ]);
     expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High", "XHigh"]);
-    await pickOption(user, model, "Gemini 4 Argon");
+    await pickOption(user, model, "Gemini 4 Neon");
+    await pickOption(user, within(dialog).getByRole("combobox", { name: "Effort" }), "XHigh");
+    // Carbon 没有 XHigh：思考程度回到默认并只列三档
+    await pickOption(user, model, "Gemini 4 Carbon");
+    expect(within(dialog).getByRole("combobox", { name: "Effort" })).toHaveTextContent("Default");
     expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High"]);
-    await pickOption(user, within(dialog).getByRole("combobox", { name: "Effort" }), "High");
-    // 换成只有一档的 GPT-OSS：思考程度这一行不显示（档位 high 它没有，回到默认）
-    await pickOption(user, model, "GPT-OSS 120B");
-    expect(within(dialog).queryByRole("combobox", { name: "Effort" })).not.toBeInTheDocument();
     await pickOption(user, model, "Claude Opus 5.5");
     await pickOption(user, within(dialog).getByRole("combobox", { name: "Effort" }), "Low");
     await user.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/pms$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toMatchObject({ vendor: "agy", defaultModel: "claude-opus-5-5", effort: "low" });
+  });
+
+  it("Antigravity：只有一档思考程度的模型不显示思考程度下拉", async () => {
+    const user = userEvent.setup();
+    await boot();
+    serveCatalog({
+      ...bundledModelCatalog("agy"),
+      source: "vendor",
+      availability: "available",
+      models: [
+        { id: "gemini-4-carbon", label: "Gemini 4 Carbon", description: null, efforts: ["low", "medium", "high"] },
+        { id: "single-effort-model", label: "Single Effort Model", description: null, efforts: ["medium"] },
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: "New project manager" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "More settings" }));
+    await pickOption(user, within(dialog).getByRole("combobox", { name: "Provider" }), "Antigravity");
+    const model = within(dialog).getByRole("combobox", { name: "Model" });
+    await waitFor(async () => expect(await readOptions(user, model)).toEqual(["Default", "Gemini 4 Carbon", "Single Effort Model", "Custom"]));
+    await pickOption(user, model, "Gemini 4 Carbon");
+    await pickOption(user, within(dialog).getByRole("combobox", { name: "Effort" }), "High");
+    await pickOption(user, model, "Single Effort Model");
+    expect(within(dialog).queryByRole("combobox", { name: "Effort" })).not.toBeInTheDocument();
   });
 
   it("模型名超过 100 个字：提示，不能创建", async () => {

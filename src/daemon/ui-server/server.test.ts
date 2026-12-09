@@ -22,6 +22,7 @@ import {
   MAX_CONCURRENT_UPLOADS,
   MAX_REASON_CHARS,
   MAX_UPLOAD_BYTES,
+  MODEL_CATALOG_HTTP_WAIT_MS,
   PM_CAPABILITY_PATCH_MAX_KEYS,
   ROUTER_COMMAND_MAX_CHARS,
   ROUTER_REPLY_MAX_CHARS,
@@ -2157,7 +2158,7 @@ describe("GET /api/models（模型名单）", () => {
   });
 
   it("接了：原样回；?refresh=1 让它重新问；?refresh=unusable 只重问不能用的那几家", async () => {
-    const calls: Array<{ refresh?: boolean | "unusable" }> = [];
+    const calls: Array<{ refresh?: boolean | "unusable"; waitMs?: number }> = [];
     const other = createUiServer({
       db,
       ledger: ledger.asLedger(),
@@ -2179,7 +2180,11 @@ describe("GET /api/models（模型名单）", () => {
       expect(res.json()).toEqual({ catalogs: [vendorCatalog] });
       await other.inject({ method: "GET", url: "/api/models?refresh=1", headers });
       await other.inject({ method: "GET", url: "/api/models?refresh=unusable", headers });
-      expect(calls).toEqual([{ refresh: false }, { refresh: true }, { refresh: "unusable" }]);
+      expect(calls).toEqual([
+        { refresh: false, waitMs: MODEL_CATALOG_HTTP_WAIT_MS },
+        { refresh: true, waitMs: MODEL_CATALOG_HTTP_WAIT_MS },
+        { refresh: "unusable", waitMs: MODEL_CATALOG_HTTP_WAIT_MS },
+      ]);
     } finally {
       await other.close();
     }

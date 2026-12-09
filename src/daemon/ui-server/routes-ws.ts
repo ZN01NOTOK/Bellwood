@@ -55,6 +55,10 @@ export function registerWsRoute(routes: FastifyInstance, c: UiCtx): void {
       const offTerminals = c.opts.terminals.onChange((pmId) => send({ type: "terminal.changed", pmId }));
       onceClosed(socket, offTerminals);
     }
+    if (c.opts.models?.onChange) {
+      const offModels = c.opts.models.onChange(() => send({ type: "models.updated" }));
+      onceClosed(socket, offModels);
+    }
     attachPresence(c, socket, req);
     trackSocket(c, req, socket);
     keepAlive(socket, c.opts.wsHeartbeatMs);

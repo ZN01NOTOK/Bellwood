@@ -1,4 +1,5 @@
 import { createLiveStreamStore } from "./stream-store.ts";
+import { modelsQueryKey, refreshDeviceModels } from "./models.tsx";
 import { invalidateProjectTerminal, projectTerminalKey } from "./terminal-model.ts";
 import { invalidateProjectFiles } from "./useProjectFiles.ts";
 import type { QueryClient } from "@tanstack/react-query";
@@ -432,6 +433,10 @@ export class DeviceHub {
       if (this.qc.getQueryCache().find({ queryKey: projectTerminalKey(this.client.device, message.pmId), exact: true })) {
         void invalidateProjectTerminal(this.qc, this.client.device, message.pmId);
       }
+    } else if (message.type === "models.updated") {
+      if (this.qc.getQueryCache().find({ queryKey: modelsQueryKey(this.client.device ?? ""), exact: true })) {
+        refreshDeviceModels(this.qc, this.client);
+      }
     } else if (message.type === "session.stream") {
       // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
       if (this.recovery?.connection === connection) this.recovery.buffered = null;
@@ -439,6 +444,9 @@ export class DeviceHub {
     } else if (message.type === "resync") {
       if (!this.remote) void invalidateAccount(this.qc);
       this.invalidateCachedTerminals();
+      if (this.qc.getQueryCache().find({ queryKey: modelsQueryKey(this.client.device ?? ""), exact: true })) {
+        refreshDeviceModels(this.qc, this.client);
+      }
       void this.resync(connection);
     } else if (this.recovery?.connection === connection) {
       const buffered = this.recovery.buffered;

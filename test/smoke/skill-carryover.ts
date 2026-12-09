@@ -20,7 +20,7 @@ const TURN_MS = 240_000;
 const AUTO_IDLE_MS = 15_000;
 const MODELS: Partial<Record<AgentVendor, { model: string; effort?: string }>> = {
   claude: { model: MODEL },
-  agy: { model: "gemini-3.8-flash", effort: "low" },
+  agy: { model: "gemini-4-carbon", effort: "low" },
 };
 
 const only = process.argv.slice(2);

@@ -99,6 +99,10 @@ describe("change stream connection scope", () => {
     expect(parseServerMessage(JSON.stringify({ type: "terminal.changed", pmId: "7" }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ type: "terminal.changed" }))).toBeNull();
   });
+
+  it("parses models.updated frames", () => {
+    expect(parseServerMessage(JSON.stringify({ type: "models.updated" }))).toEqual({ type: "models.updated" });
+  });
 });
 
 function setVisibility(state: DocumentVisibilityState): void {

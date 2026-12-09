@@ -349,7 +349,7 @@ describe("renderChatPolicyCard（群设置卡：模型与思考程度、唤醒�
   });
 
   it("模型不支持调思考程度时不画思考程度下拉，第一区写明原因", () => {
-    const c = policy({ agent: { vendor: "agy", model: "gpt-oss-120b", effort: null } });
+    const c = policy({ agent: { vendor: "cursor", model: "composer-2.5", effort: null } });
     const [models] = groups(c);
     expect(selects(groupCard(models!)).map(valueOf)).toEqual([
       { kind: "set_pm_model", pmId: 2, field: "vendor" },

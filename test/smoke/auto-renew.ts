@@ -27,7 +27,7 @@ const AUTO_IDLE_MS = 15_000;
 /** 每家用的模型（便宜、快的）；codex 取它模型名单里的第一个。 */
 const MODELS: Partial<Record<AgentVendor, { model: string; effort?: string }>> = {
   claude: { model: MODEL },
-  agy: { model: "gemini-3.8-flash", effort: "low" },
+  agy: { model: "gemini-4-carbon", effort: "low" },
 };
 
 const only = process.argv.slice(2);

@@ -191,10 +191,13 @@ describe("parseAgyModels：agy 报的模型名单（按 Antigravity 软件的做
     expect(parseAgyModels(REAL_AGY_MODELS)).toEqual(catalog);
   });
 
-  it("keeps the agy 1.5.1 fallback order and appends the Neon tiers from 1.5.20", () => {
+  it("keeps the current bundled fallback list in sync with live agy tiers", () => {
     expect(bundledModelCatalog("agy").models).toEqual([
-      ...parseAgyModels(REAL_AGY_MODELS)!.models,
       entry("gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"]),
+      entry("gemini-4-carbon", "Gemini 4 Carbon", ["low", "medium", "high"]),
+      entry("gemini-4-hydrogen", "Gemini 4 Hydrogen", ["low", "medium", "high", "xhigh"]),
+      entry("claude-opus-5-5", "Claude Opus 5.5", ["low", "medium", "high"]),
+      entry("claude-sonnet-5-5", "Claude Sonnet 5.5", ["low", "medium", "high"]),
     ]);
   });
 

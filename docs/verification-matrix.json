@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "releaseVersion": "0.5.0",
-  "commit": "82195a9c",
-  "recordedAt": "2026-11-29",
+  "releaseVersion": "0.6.0",
+  "commit": "5acaf1be",
+  "recordedAt": "2026-12-09",
   "surfaces": [
     {
       "id": "pr-check",
@@ -52,61 +52,48 @@
   ],
   "recordedRuns": [
     {
-      "id": "gh-run:46269842831",
+      "id": "gh-run:48241240093",
       "source": "check.yml",
       "platform": "linux",
       "kind": "fake_cli_offline",
-      "commit": "82195a9c46192994ea615387b80e95ad5e8f93d9",
-      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269842831",
-      "completedAt": "2026-11-29"
+      "commit": "5acaf1bedad1bd5d91ea8c5c50887b8d4a4e39df",
+      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "completedAt": "2026-12-09"
     },
     {
-      "id": "gh-run:46269959774",
-      "source": "macos.yml",
+      "id": "gh-run:48241240069",
+      "source": "mac-desktop.yml",
       "platform": "macos",
       "kind": "fake_cli_offline",
-      "commit": "82195a9c46192994ea615387b80e95ad5e8f93d9",
-      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "completedAt": "2026-11-29"
+      "commit": "5acaf1bedad1bd5d91ea8c5c50887b8d4a4e39df",
+      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240069",
+      "completedAt": "2026-12-09"
     },
     {
-      "id": "gh-run:46269966768:mock-llm",
+      "id": "gh-run:48241240133:mock-llm",
       "source": "windows.yml",
       "platform": "windows",
       "kind": "real_cli_mock_llm",
-      "commit": "82195a9c46192994ea615387b80e95ad5e8f93d9",
-      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269966768",
-      "completedAt": "2026-11-29",
-      "vendors": [
-        "codex",
-        "pi"
-      ]
-    },
-    {
-      "id": "gh-run:46269966768:core",
-      "source": "windows.yml",
-      "platform": "windows",
-      "kind": "fake_cli_offline",
-      "commit": "82195a9c46192994ea615387b80e95ad5e8f93d9",
-      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269966768",
-      "completedAt": "2026-11-29",
-      "vendors": [
-        "claude"
-      ]
-    },
-    {
-      "id": "gh-run:46269982123:mock-llm",
-      "source": "nightly.yml",
-      "platform": "linux",
-      "kind": "real_cli_mock_llm",
-      "commit": "82195a9c46192994ea615387b80e95ad5e8f93d9",
-      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269982123/job/141368493458",
-      "completedAt": "2026-11-29",
+      "commit": "5acaf1bedad1bd5d91ea8c5c50887b8d4a4e39df",
+      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240133",
+      "completedAt": "2026-12-09",
       "vendors": [
         "claude",
         "codex",
         "deepseek",
         "pi"
+      ]
+    },
+    {
+      "id": "gh-run:48241240133:core",
+      "source": "windows.yml",
+      "platform": "windows",
+      "kind": "fake_cli_offline",
+      "commit": "5acaf1bedad1bd5d91ea8c5c50887b8d4a4e39df",
+      "urlOrRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240133",
+      "completedAt": "2026-12-09",
+      "vendors": [
+        "agy"
       ]
     }
   ],
@@ -114,9 +101,8 @@
     {
       "vendor": "claude",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline claude driver and contract tests. No real claude CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite or resident Mac pnpm tester run is recorded for commit 5acaf1be yet.",
       "fallbackTests": [
         "src/vendors/claude/protocol.test.ts",
         "src/vendors/contract.test.ts"
@@ -125,10 +111,14 @@
     {
       "vendor": "claude",
       "platform": "windows",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269966768",
-      "gapReason": "Covered by Windows settings and guard unit tests in windows.yml run 46269966768 on commit 82195a9c; no real Claude CLI turn runs in Windows CI or on a resident Windows bench.",
+      "tier": "real_cli_mock_llm",
+      "cliVersion": "@anthropic-ai/claude-code@latest",
+      "workflow": "windows.yml",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240133",
+      "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real Claude Code CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
+        "test/mock-llm/real-cli-e2e.test.ts",
         "src/vendors/claude/settings.test.ts",
         "src/shared/vendor-guard.test.ts"
       ]
@@ -136,14 +126,10 @@
     {
       "vendor": "claude",
       "platform": "linux",
-      "tier": "real_cli_mock_llm",
-      "cliVersion": "2.1.332",
-      "workflow": "nightly.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269982123/job/141368493458",
-      "gapReason": "The real claude CLI ran inside bwrap against the loopback mock LLM. No live-service Linux turn was recorded for commit 82195a9c.",
+      "tier": "fake_cli_offline",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline claude driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; no nightly.yml real-CLI mock-LLM or live-service Linux turn was recorded for commit 5acaf1be yet.",
       "fallbackTests": [
-        "test/mock-llm/real-cli-e2e.test.ts",
         "src/vendors/claude/protocol.test.ts",
         "src/vendors/contract.test.ts"
       ]
@@ -151,9 +137,8 @@
     {
       "vendor": "agy",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline agy driver and contract tests. No real agy CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite or resident Mac pnpm tester run is recorded for commit 5acaf1be yet.",
       "fallbackTests": [
         "src/vendors/agy/driver.test.ts",
         "src/vendors/contract.test.ts"
@@ -162,9 +147,12 @@
     {
       "vendor": "agy",
       "platform": "windows",
-      "tier": "unverified",
-      "gapReason": "Neither real Antigravity CLI nor agy-specific driver tests ran in windows.yml run 46269966768 on commit 82195a9c, and no resident Windows live-account bench exists.",
+      "tier": "fake_cli_offline",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240133",
+      "gapReason": "Covered by Windows hook and per-session gemini-dir tests in windows.yml run 48241240133 on commit 5acaf1be; real Antigravity CLI is not installed in Windows CI and no resident Windows live-account bench exists.",
       "fallbackTests": [
+        "test/windows/agy-hooks.test.ts",
+        "src/vendors/agy/gemini-dir.test.ts",
         "src/shared/vendor-guard.test.ts"
       ]
     },
@@ -172,8 +160,8 @@
       "vendor": "agy",
       "platform": "linux",
       "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269842831",
-      "gapReason": "Covered by offline ACP driver and contract tests in check.yml run 46269842831 on commit 82195a9c; not installed in nightly.yml and marked accepted_gap on the Tokyo Linux bench.",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline ACP driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; not installed in nightly.yml and marked accepted_gap on the Tokyo Linux bench.",
       "fallbackTests": [
         "src/vendors/agy/driver.test.ts",
         "src/vendors/contract.test.ts"
@@ -182,9 +170,8 @@
     {
       "vendor": "codex",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline codex driver and contract tests. No real codex CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite or resident Mac pnpm tester run is recorded for commit 5acaf1be yet.",
       "fallbackTests": [
         "src/vendors/codex/driver.test.ts",
         "src/vendors/contract.test.ts"
@@ -196,9 +183,9 @@
       "tier": "real_cli_mock_llm",
       "cliVersion": "0.169.0",
       "workflow": "windows.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269966768",
-      "gapReason": "Windows CI run 46269966768 on commit 82195a9c ran real Codex CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240133",
+      "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real Codex CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
         "test/mock-llm/real-cli-e2e.test.ts",
         "src/shared/vendor-guard.test.ts"
@@ -207,14 +194,10 @@
     {
       "vendor": "codex",
       "platform": "linux",
-      "tier": "real_cli_mock_llm",
-      "cliVersion": "0.172.0",
-      "workflow": "nightly.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269982123/job/141368493458",
-      "gapReason": "The real codex CLI ran inside bwrap against the loopback mock LLM. No live-service Linux turn was recorded for commit 82195a9c.",
+      "tier": "fake_cli_offline",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline codex driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; no nightly.yml real-CLI mock-LLM or live-service Linux turn was recorded for commit 5acaf1be yet.",
       "fallbackTests": [
-        "test/mock-llm/real-cli-e2e.test.ts",
         "src/vendors/codex/driver.test.ts",
         "src/vendors/contract.test.ts"
       ]
@@ -222,9 +205,8 @@
     {
       "vendor": "pi",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline pi driver and contract tests. No real pi CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite or resident Mac pnpm tester run is recorded for commit 5acaf1be yet.",
       "fallbackTests": [
         "src/vendors/pi/driver.test.ts",
         "src/vendors/contract.test.ts"
@@ -236,9 +218,9 @@
       "tier": "real_cli_mock_llm",
       "cliVersion": "1.5.2",
       "workflow": "windows.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269966768",
-      "gapReason": "Windows CI run 46269966768 on commit 82195a9c ran real Pi CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240133",
+      "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real Pi CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
         "test/mock-llm/real-cli-e2e.test.ts",
         "src/shared/vendor-guard.test.ts"
@@ -247,14 +229,10 @@
     {
       "vendor": "pi",
       "platform": "linux",
-      "tier": "real_cli_mock_llm",
-      "cliVersion": "1.7.0",
-      "workflow": "nightly.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269982123/job/141368493458",
-      "gapReason": "The real pi CLI ran inside bwrap against the loopback mock LLM. No live-service Linux turn was recorded for commit 82195a9c.",
+      "tier": "fake_cli_offline",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline pi driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; no nightly.yml real-CLI mock-LLM or live-service Linux turn was recorded for commit 5acaf1be yet.",
       "fallbackTests": [
-        "test/mock-llm/real-cli-e2e.test.ts",
         "src/vendors/pi/driver.test.ts",
         "src/vendors/contract.test.ts"
       ]
@@ -262,9 +240,8 @@
     {
       "vendor": "deepseek",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline deepseek driver and contract tests. No real deepseek CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite or resident Mac pnpm tester run is recorded for commit 5acaf1be yet.",
       "fallbackTests": [
         "src/vendors/deepseek/deepseek.test.ts",
         "src/vendors/contract.test.ts"
@@ -273,23 +250,24 @@
     {
       "vendor": "deepseek",
       "platform": "windows",
-      "tier": "unverified",
-      "gapReason": "Neither real DeepSeek Harness CLI nor deepseek-specific driver tests ran in windows.yml run 46269966768 on commit 82195a9c, and no resident Windows live-account bench exists.",
+      "tier": "real_cli_mock_llm",
+      "cliVersion": "0.2.2-rc.1",
+      "workflow": "windows.yml",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240133",
+      "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real DeepSeek Harness CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
+        "test/mock-llm/real-cli-e2e.test.ts",
         "src/shared/vendor-guard.test.ts"
       ]
     },
     {
       "vendor": "deepseek",
       "platform": "linux",
-      "tier": "real_cli_mock_llm",
-      "cliVersion": "0.2.2-rc.1",
-      "workflow": "nightly.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269982123/job/141368493458",
-      "gapReason": "The real deepseek CLI ran inside bwrap against the loopback mock LLM. No live-service Linux turn was recorded for commit 82195a9c.",
+      "tier": "fake_cli_offline",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline deepseek driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; no nightly.yml real-CLI mock-LLM or live-service Linux turn was recorded for commit 5acaf1be yet.",
       "fallbackTests": [
-        "test/mock-llm/real-cli-e2e.test.ts",
         "src/vendors/deepseek/deepseek.test.ts",
         "src/vendors/contract.test.ts"
       ]
@@ -297,9 +275,8 @@
     {
       "vendor": "cursor",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline cursor driver and contract tests. No real cursor CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite is recorded for commit 5acaf1be yet and cursor is accepted_gap on the resident bench.",
       "fallbackTests": [
         "src/vendors/cursor/cursor.test.ts",
         "src/vendors/contract.test.ts"
@@ -309,7 +286,7 @@
       "vendor": "cursor",
       "platform": "windows",
       "tier": "unverified",
-      "gapReason": "Neither real cursor-agent CLI nor cursor-specific driver tests ran in windows.yml run 46269966768 on commit 82195a9c; cursor-agent is unsupported_protocol for mock-LLM and no Windows live bench exists.",
+      "gapReason": "Neither real cursor-agent CLI nor cursor-specific driver tests ran in windows.yml run 48241240133 on commit 5acaf1be; cursor-agent is unsupported_protocol for mock-LLM and no Windows live bench exists.",
       "fallbackTests": [
         "src/shared/vendor-guard.test.ts"
       ]
@@ -318,8 +295,8 @@
       "vendor": "cursor",
       "platform": "linux",
       "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269842831",
-      "gapReason": "Covered by offline driver and contract tests in check.yml run 46269842831 on commit 82195a9c; cursor-agent uses proprietary Protobuf/ConnectRPC (unsupported_protocol in mock-LLM) and is accepted_gap on the resident bench.",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; cursor-agent uses proprietary Protobuf/ConnectRPC (unsupported_protocol in mock-LLM) and is accepted_gap on the resident bench.",
       "fallbackTests": [
         "src/vendors/cursor/cursor.test.ts",
         "src/vendors/contract.test.ts"
@@ -328,9 +305,8 @@
     {
       "vendor": "opencode",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline opencode driver and contract tests. No real opencode CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite is recorded for commit 5acaf1be yet and opencode is accepted_gap on the resident bench.",
       "fallbackTests": [
         "src/vendors/opencode/opencode.test.ts",
         "src/vendors/contract.test.ts"
@@ -340,7 +316,7 @@
       "vendor": "opencode",
       "platform": "windows",
       "tier": "unverified",
-      "gapReason": "Neither real OpenCode CLI nor opencode-specific driver tests ran in windows.yml run 46269966768 on commit 82195a9c, and no resident Windows live-account bench exists.",
+      "gapReason": "Neither real OpenCode CLI nor opencode-specific driver tests ran in windows.yml run 48241240133 on commit 5acaf1be, and no resident Windows live-account bench exists.",
       "fallbackTests": [
         "src/shared/vendor-guard.test.ts"
       ]
@@ -349,8 +325,8 @@
       "vendor": "opencode",
       "platform": "linux",
       "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269842831",
-      "gapReason": "Covered by offline driver and contract tests in check.yml run 46269842831 on commit 82195a9c; not installed in nightly.yml and marked accepted_gap on the resident bench (no test account).",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; not installed in nightly.yml and marked accepted_gap on the resident bench (no test account).",
       "fallbackTests": [
         "src/vendors/opencode/opencode.test.ts",
         "src/vendors/contract.test.ts"
@@ -359,9 +335,8 @@
     {
       "vendor": "kimi",
       "platform": "macos",
-      "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269959774",
-      "gapReason": "The macOS suite exercised offline kimi driver and contract tests. No real kimi CLI turn on macOS was recorded for commit 82195a9c.",
+      "tier": "unverified",
+      "gapReason": "mac-desktop.yml run 48241240069 verified arm64 DMG packaging, supervisor, write-scope sandbox tests, and --self-test on commit 5acaf1be, but no macos.yml full driver suite is recorded for commit 5acaf1be yet and kimi is accepted_gap on the resident bench.",
       "fallbackTests": [
         "src/vendors/kimi/kimi.test.ts",
         "src/vendors/contract.test.ts"
@@ -371,7 +346,7 @@
       "vendor": "kimi",
       "platform": "windows",
       "tier": "unverified",
-      "gapReason": "Neither real Kimi Code CLI nor kimi-specific driver tests ran in windows.yml run 46269966768 on commit 82195a9c, and no resident Windows live-account bench exists.",
+      "gapReason": "Neither real Kimi Code CLI nor kimi-specific driver tests ran in windows.yml run 48241240133 on commit 5acaf1be, and no resident Windows live-account bench exists.",
       "fallbackTests": [
         "src/shared/vendor-guard.test.ts"
       ]
@@ -380,8 +355,8 @@
       "vendor": "kimi",
       "platform": "linux",
       "tier": "fake_cli_offline",
-      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46269842831",
-      "gapReason": "Covered by offline driver and contract tests in check.yml run 46269842831 on commit 82195a9c; not installed in nightly.yml and marked accepted_gap on the resident bench (no test account).",
+      "evidenceRef": "https://github.com/maodesikeng-boop/agent-hub/actions/runs/48241240093",
+      "gapReason": "Covered by offline driver and contract tests in check.yml run 48241240093 on commit 5acaf1be; not installed in nightly.yml and marked accepted_gap on the resident bench (no test account).",
       "fallbackTests": [
         "src/vendors/kimi/kimi.test.ts",
         "src/vendors/contract.test.ts"

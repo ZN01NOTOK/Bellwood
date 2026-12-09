@@ -1,6 +1,8 @@
 import {
   attachmentsOf,
+  isBlankAgentTextMessage,
   isRewoundMessage,
+  sanitizeAgentText,
   systemNoticeText,
   type ConversationId,
   type Message,
@@ -39,7 +41,7 @@ function previewMessage(messages: Message[]): Message | null {
   let fallback: Message | null = null;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (isQuietMessage(m)) continue;
+    if (isQuietMessage(m) || isBlankAgentTextMessage(m)) continue;
     fallback ??= m;
     if (m.kind === "text") return m;
   }
@@ -111,7 +113,7 @@ export function previewText(entry: ConversationEntry): string {
   let result: string;
   if ((last.text.trim() === "" || isRewoundMessage(last)) && files.length > 0) result = `[File] ${files.map((f) => f.name).join(", ")}`;
   else if (last.sender === "system") result = systemNoticeText(last);
-  else result = last.sender === "agent" ? stripMarkdown(last.text) : last.text;
+  else result = last.sender === "agent" ? stripMarkdown(sanitizeAgentText(last.text)) : last.text;
   previewTextCache.set(last, result);
   return result;
 }

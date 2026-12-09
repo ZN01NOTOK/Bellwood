@@ -5,7 +5,9 @@ import {
   askOf,
   attachmentsOf,
   extractAskCard,
+  isBlankAgentTextMessage,
   isRewoundMessage,
+  sanitizeAgentText,
   sentFilesOf,
   sentFilesOfDeliverables,
   systemEventOf,
@@ -126,6 +128,7 @@ export const AgentText = memo(function AgentText({
   const askCard = useMemo(() => extractAskCard(message), [message.sender, message.meta, message.text]);
   const blocker = askCard === null ? askOf(message) : null;
   const leanReport = useMemo(() => (leanReports && blocker?.blockerRef === undefined && askCard === null ? leanReportOf(message.text) : null), [leanReports, blocker, askCard, message.text]);
+  if (isBlankAgentTextMessage(message)) return null;
   return (
     <article
       className={cn("flex w-full min-w-0 flex-col items-start gap-1.5", highlighted && "rounded-sm outline-2 outline-offset-4 outline-border-focus")}
@@ -249,9 +252,10 @@ export const TurnView = memo(
     leanReports?: boolean;
   }) {
     const liveText = streamingText ? displayText(streamingText) : "";
+    const hasLiveText = liveText.trim() !== "";
     const duration = workedForMsOf(turn);
     const tracked = turn.turnId != null;
-    const running = tracked ? duration === null : status != null || liveText !== "";
+    const running = tracked ? duration === null : status != null || hasLiveText;
     const texts = turn.parts.filter((m) => m.sender === "agent");
     const lastText = texts.at(-1);
     const reverted = revertedChanges ?? revertedChangeIds(turn.parts);
@@ -267,7 +271,7 @@ export const TurnView = memo(
               <TurnNotice key={m.id} message={m} identity={identity} actions={actions} revertedChanges={reverted} />
             ),
           )}
-          {streamSource ? <StreamingReply source={streamSource} legacy={streamingText} /> : liveText !== "" && (
+          {streamSource ? <StreamingReply source={streamSource} legacy={streamingText} /> : hasLiveText && (
             <article className="flex w-full min-w-0 flex-col items-start gap-1.5" data-side="left" data-streaming="true">
               <div className="w-full min-w-0 leading-relaxed">
                 <Markdown text={liveText} />
@@ -286,7 +290,7 @@ export const TurnView = memo(
             />
             {!running && lastText && (
               <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums pointer-coarse:min-h-11">
-                <CopyButton text={texts.map((m) => m.text).join("\n\n")} />
+                <CopyButton text={texts.map((m) => sanitizeAgentText(m.text)).join("\n\n")} />
                 <span>{formatTime(lastText.createdAt)}</span>
               </div>
             )}

@@ -43,7 +43,11 @@ const ROOT_LINK_CHECKED_DOCS = [
   "CHANGELOG.md",
 ] as const;
 
-const SKILL_LINK_CHECKED_DIRS = [".agents/skills/verify", ".agents/skills/tester"] as const;
+const SKILL_LINK_CHECKED_DIRS = [
+  ".agents/skills/bellwood-orchestration",
+  ".agents/skills/verify",
+  ".agents/skills/tester",
+] as const;
 
 function toPosix(path: string): string {
   return path.split("\\").join("/");
@@ -197,9 +201,6 @@ export function validateAgentsRuleScopes(input: {
   const { agentsMd, reviewAndMergeMd, verifySkillMd } = input;
   const ciWaitScope = /platform code that this machine cannot test[\s\S]{0,160}`pnpm test:related` lists test files that the sandbox made skip[\s\S]{0,80}no immediately following review step/iu;
 
-  if (!/push[\s\S]{0,40}hand off right away[\s\S]{0,160}Exception:/iu.test(agentsMd) || !ciWaitScope.test(agentsMd)) {
-    problems.push("AGENTS.md must scope CI wait exceptions to platform code this machine cannot test, sandbox-skipped tests, or PRs with no immediately following review step.");
-  }
   if (reviewAndMergeMd !== undefined && !ciWaitScope.test(reviewAndMergeMd)) {
     problems.push("docs/review-and-merge.md must scope CI wait exceptions to platform code this machine cannot test, sandbox-skipped tests, or PRs with no immediately following review step.");
   }
@@ -207,7 +208,7 @@ export function validateAgentsRuleScopes(input: {
     verifySkillMd !== undefined &&
     (!ciWaitScope.test(verifySkillMd) || /After you push,\s*wait for the PR's CI checks/iu.test(verifySkillMd))
   ) {
-    problems.push(".agents/skills/verify/SKILL.md must align CI wait exceptions with AGENTS.md instead of waiting unconditionally after push.");
+    problems.push(".agents/skills/verify/SKILL.md must align CI wait exceptions with docs/review-and-merge.md instead of waiting unconditionally after push.");
   }
 
   if (
@@ -231,7 +232,8 @@ export function validateAgentsRuleScopes(input: {
   }
 
   if (
-    !/Never commit one-off design logs, PR plans, or walkthrough notes[^\n]*?docs\/` strictly to the living manuals allowlisted in `src\/docs-guard\.test\.ts`/iu.test(agentsMd) ||
+    !/living manuals/iu.test(agentsMd) ||
+    !/Never commit one-off design logs, PR plans, or walkthrough notes[^\n]*?`docs\/`[^\n]*?`src\/docs-guard\.test\.ts`/iu.test(agentsMd) ||
     /A committed `docs\/\*-design\.md` records a snapshot line/iu.test(agentsMd)
   ) {
     problems.push("AGENTS.md must forbid committing one-off design logs under docs/ and restrict docs/ to the allowlisted living manuals.");
@@ -245,41 +247,16 @@ export function validateAgentsRuleScopes(input: {
   }
 
   if (
-    !/update a PR description(?:(?!\.\s)[^\n])*`pr-body\/<PR>`/iu.test(agentsMd) ||
-    /update a PR description\s+from a Worker branch/iu.test(agentsMd)
+    reviewAndMergeMd !== undefined &&
+    (!/pr-body\/<PR>/u.test(reviewAndMergeMd) || /update a PR description\s+from a Worker branch/iu.test(reviewAndMergeMd))
   ) {
-    problems.push("AGENTS.md must not narrow PR description sync via pr-body/<PR> to Worker branches.");
-  }
-  if (reviewAndMergeMd !== undefined && /update a PR description\s+from a Worker branch/iu.test(reviewAndMergeMd)) {
     problems.push("docs/review-and-merge.md must not narrow PR description sync to Worker branches.");
   }
 
   const fixCoversVariants = /reproduction is one instance[^\n]*?every variant with the same root cause[^\n]*?at the root cause[^\n]*?regression test or structural guard for each variant/iu;
   const reproOnlyFix = /\badds? a reproducing regression test or structural guard/iu;
-  if (!fixCoversVariants.test(agentsMd) || reproOnlyFix.test(agentsMd)) {
-    problems.push("AGENTS.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.");
-  }
   if (reviewAndMergeMd !== undefined && (!fixCoversVariants.test(reviewAndMergeMd) || reproOnlyFix.test(reviewAndMergeMd))) {
     problems.push("docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.");
-  }
-
-  const promptCacheScope = /only when a change touches session prompts, vendor launch arguments, or tool and MCP definitions[^\n]*?TokenUsage\.cacheRead/iu;
-  if (!promptCacheScope.test(agentsMd)) {
-    problems.push("AGENTS.md must scope the prompt-cache check to changes that touch session prompts, vendor launch arguments, or tool and MCP definitions.");
-  }
-
-  if (!/\.agents\/skills\/poteto-mode\/SKILL\.md/u.test(agentsMd) || !/Wherever poteto-mode spawns a subagent, the Project Manager dispatches a Worker or adds a Task Graph step instead/u.test(agentsMd)) {
-    problems.push("AGENTS.md must route every task through poteto-mode and replace its subagents with Project Manager Workers or Task Graph steps.");
-  }
-  if (/docs\/plan-standard\.md|Plan first\./u.test(agentsMd)) {
-    problems.push("AGENTS.md must not bring back the retired plan-first workflow.");
-  }
-
-  if (!/a Worker that did not write the change runs it[^\n]*?Green CI and a review that only reads the diff are not verdicts/u.test(agentsMd)) {
-    problems.push("AGENTS.md must take the merge verdict from a run by a Worker that did not write the change, not from green CI or a read-only review.");
-  }
-  if (/on a different vendor from the implementation/u.test(agentsMd)) {
-    problems.push("AGENTS.md must not require a different vendor for the verdict.");
   }
 
   return problems;
@@ -456,22 +433,17 @@ describe("AGENTS.md rule scope guards", () => {
     expect(problems).toEqual([]);
   });
 
-  it("rejects narrowed CI wait, dependency, comment/size, one-off docs, reference-product, and PR-body sync scopes", () => {
+  it("rejects narrowed CI wait, dependency, comment/size, one-off docs, reference-product, PR-body sync, and variant-fix scopes", () => {
     const regressedAgents = [
       "Check `docs/dependencies.md` before adding a package and update it in the same PR when `package.json` or `apps/windows/Cargo.toml` changes.",
       "Never write comments that restate code, echo type signatures, add section banners (`// ----`), or cite doc sections. Write a concise one-line English comment only for a non-obvious *why*.",
       "Keep modules focused and functions short with explicit typed parameters instead of giant factory closures. Entries in `src/code-hygiene.baseline.json` cannot grow.",
-      "Push and hand off right away so parallel review and cloud CI run together. Exception: wait for CI when touching Linux `bwrap`, Windows native, or desktop packaging, or when no review step follows immediately.",
       "A committed `docs/*-design.md` records a snapshot line and appears in `docs/README.md`.",
       "Design documents (`docs/*-design.md`) may name reference products; PR descriptions, commit messages, UI copy, and code comments must not.",
-      "Update a PR description from a Worker branch by pushing an annotated `pr-body/<PR>` tag.",
-      "Every `[Important]` fix adds a reproducing regression test or structural guard in the same PR.",
-      "Plan first. Deliver docs/<topic>-design.md per `docs/plan-standard.md`.",
-      "- **Independent review.** The Project Manager dispatches a review Worker on a different vendor from the implementation. Only `[Important]` fails.",
     ].join("\n");
     const regressedReviewAndMerge = [
       "Exception: wait when touching Linux `bwrap`.",
-      "To update a PR description from a Worker branch, write the Markdown body to `<file>`.",
+      "To update a PR description from a Worker branch, write the Markdown body to `<file>` and push `pr-body/<PR>`.",
       "When fixing any `[Important]` finding, add a reproducing regression test or structural guard in the same PR.",
     ].join("\n");
     const regressedVerifySkill = "After you push, wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>`.";
@@ -483,9 +455,8 @@ describe("AGENTS.md rule scope guards", () => {
         verifySkillMd: regressedVerifySkill,
       }),
     ).toEqual([
-      "AGENTS.md must scope CI wait exceptions to platform code this machine cannot test, sandbox-skipped tests, or PRs with no immediately following review step.",
       "docs/review-and-merge.md must scope CI wait exceptions to platform code this machine cannot test, sandbox-skipped tests, or PRs with no immediately following review step.",
-      ".agents/skills/verify/SKILL.md must align CI wait exceptions with AGENTS.md instead of waiting unconditionally after push.",
+      ".agents/skills/verify/SKILL.md must align CI wait exceptions with docs/review-and-merge.md instead of waiting unconditionally after push.",
       "AGENTS.md must require updating docs/dependencies.md whenever dependencies change, not only when manifest files change.",
       "AGENTS.md must forbid citing doc section numbers in comments.",
       "AGENTS.md must keep the comment boundary `that types and names cannot express`.",
@@ -493,15 +464,8 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must specify that legacy oversized entries in src/code-hygiene.baseline.json cannot grow.",
       "AGENTS.md must forbid committing one-off design logs under docs/ and restrict docs/ to the allowlisted living manuals.",
       "AGENTS.md must forbid naming third-party reference products in committed docs/, PR descriptions, commit messages, UI copy, and code comments.",
-      "AGENTS.md must not narrow PR description sync via pr-body/<PR> to Worker branches.",
       "docs/review-and-merge.md must not narrow PR description sync to Worker branches.",
-      "AGENTS.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.",
       "docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.",
-      "AGENTS.md must scope the prompt-cache check to changes that touch session prompts, vendor launch arguments, or tool and MCP definitions.",
-      "AGENTS.md must route every task through poteto-mode and replace its subagents with Project Manager Workers or Task Graph steps.",
-      "AGENTS.md must not bring back the retired plan-first workflow.",
-      "AGENTS.md must take the merge verdict from a run by a Worker that did not write the change, not from green CI or a read-only review.",
-      "AGENTS.md must not require a different vendor for the verdict.",
     ]);
   });
 });

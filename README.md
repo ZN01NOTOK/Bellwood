@@ -125,7 +125,7 @@ Click `+` in the project list header to open **New project manager**, enter a **
 
 <br>
 
-- **Feishu bot and project groups.** Open **Settings → Channels** in the desktop or web app, click **Show QR code** to scan with Feishu and create your bot, then send the 6-digit binding code to the bot in a direct message to bind the owner and sync project groups. The same page also supports manual App ID / App Secret setup, per-group trigger and guest access policies, resync, and disconnect (open **Settings → Computers → Hub order** to see which paired computer hosts the bot). For terminal or headless setups, the bundled CLI remains available while the app or daemon is running (use `status` to inspect bindings):
+- **Feishu bot and project groups.** Open **Settings → Channels** in the desktop or web app, click **Show QR code** to scan with Feishu and create your bot, then send the 6-digit binding code to the bot in a direct message to bind the owner and sync project groups. The same page also supports manual App ID / App Secret setup, per-group trigger and guest access policies, resync, and disconnect (with several paired computers, the same page lists each computer's groups and the **Hub order** that decides which computer hosts the bot). For terminal or headless setups, the bundled CLI remains available while the app or daemon is running (use `status` to inspect bindings):
   - **macOS (`Bellwood.app`):**
     ```sh
     /Applications/Bellwood.app/Contents/Resources/runtime/node/bin/node /Applications/Bellwood.app/Contents/Resources/runtime/daemon/src/feishu/main.ts connect

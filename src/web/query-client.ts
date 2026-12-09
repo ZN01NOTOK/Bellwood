@@ -1,7 +1,9 @@
 import { notifyManager, QueryClient, QueryClientContext } from "@tanstack/react-query";
+import { LRUCache } from "lru-cache";
 import { useContext } from "react";
 import type { AccountStatusView, PmId } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import { QUERY_GENERATIONS_MAX } from "./limits.ts";
 
 notifyManager.setScheduler(queueMicrotask);
 
@@ -37,6 +39,7 @@ export function onResetQueryClient(fn: () => void): void {
 
 export function resetQueryClient(): void {
   queryClient.clear();
+  generations.delete(queryClient);
   for (const fn of resetListeners) fn();
 }
 
@@ -52,7 +55,7 @@ export interface QueryGeneration {
   latest: number;
 }
 
-const generations = new WeakMap<QueryClient, Map<string, QueryGeneration>>();
+const generations = new WeakMap<QueryClient, LRUCache<string, QueryGeneration>>();
 
 export function releaseQueryGeneration(qc: QueryClient, id: string): void {
   generations.get(qc)?.delete(id);
@@ -62,7 +65,7 @@ export function releaseQueryGeneration(qc: QueryClient, id: string): void {
 export function queryGenerationOf(qc: QueryClient, id: string): QueryGeneration {
   let byId = generations.get(qc);
   if (byId === undefined) {
-    byId = new Map();
+    byId = new LRUCache({ max: QUERY_GENERATIONS_MAX });
     generations.set(qc, byId);
   }
   let state = byId.get(id);
@@ -73,28 +76,51 @@ export function queryGenerationOf(qc: QueryClient, id: string): QueryGeneration 
   return state;
 }
 
-function advanceAccountGeneration(state: QueryGeneration): void {
+function bumpGeneration(state: QueryGeneration): void {
   const next = Math.max(state.gen, state.latest) + 1;
   state.gen = next;
   state.latest = next;
 }
 
-export function claimAccountTicket(qc: QueryClient): number {
-  const state = queryGenerationOf(qc, ACCOUNT_GENERATION_ID);
+/** Supersedes every outstanding write ticket and every read already in flight for `id`. */
+export function advanceQueryGeneration(qc: QueryClient, id: string): void {
+  bumpGeneration(queryGenerationOf(qc, id));
+}
+
+/** Supersedes every registered write ticket and in-flight read whose id starts with `prefix`. */
+export function advanceQueryGenerationsWithPrefix(qc: QueryClient, prefix: string): void {
+  const byId = generations.get(qc);
+  if (byId === undefined) return;
+  for (const [id, state] of byId) {
+    if (id.startsWith(prefix)) bumpGeneration(state);
+  }
+}
+
+/** Claim before sending a write so its response can tell whether a newer write or refresh started meanwhile. */
+export function claimQueryTicket(qc: QueryClient, id: string): number {
+  const state = queryGenerationOf(qc, id);
   const next = Math.max(state.gen, state.latest) + 1;
   state.latest = next;
   return next;
 }
 
+/** True when `ticket` is still the newest claim, after which the caller owns the cache write. */
+export function commitQueryTicket(qc: QueryClient, id: string, ticket: number): boolean {
+  if (ticket !== queryGenerationOf(qc, id).latest) return false;
+  advanceQueryGeneration(qc, id);
+  return true;
+}
+
+export function claimAccountTicket(qc: QueryClient): number {
+  return claimQueryTicket(qc, ACCOUNT_GENERATION_ID);
+}
+
 export function commitAccountStatus(qc: QueryClient, ticket: number, next: AccountStatusView): void {
-  const state = queryGenerationOf(qc, ACCOUNT_GENERATION_ID);
-  if (ticket !== state.latest) return;
-  advanceAccountGeneration(state);
-  qc.setQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY, next);
+  if (commitQueryTicket(qc, ACCOUNT_GENERATION_ID, ticket)) qc.setQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY, next);
 }
 
 export function invalidateAccount(qc: QueryClient): Promise<void> {
-  advanceAccountGeneration(queryGenerationOf(qc, ACCOUNT_GENERATION_ID));
+  advanceQueryGeneration(qc, ACCOUNT_GENERATION_ID);
   return qc.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY });
 }
 
@@ -114,11 +140,16 @@ export function accountQueryFn(qc: QueryClient, fetcher: (signal?: AbortSignal) 
 }
 
 // An automatic GET that overlapped a newer write yields to the cached value instead of replacing it.
-export function guardedQueryFn<T>(qc: QueryClient, id: string, queryKey: readonly unknown[], fetcher: () => Promise<T>): () => Promise<T> {
-  return async () => {
+export function guardedQueryFn<T>(
+  qc: QueryClient,
+  id: string,
+  queryKey: readonly unknown[],
+  fetcher: (signal?: AbortSignal) => Promise<T>,
+): (context?: { signal?: AbortSignal }) => Promise<T> {
+  return async ({ signal } = {}) => {
     const state = queryGenerationOf(qc, id);
     const genAtStart = state.gen;
-    const fetched = await fetcher();
+    const fetched = await fetcher(signal);
     return genAtStart === state.gen ? fetched : (qc.getQueryData<T>(queryKey) ?? fetched);
   };
 }

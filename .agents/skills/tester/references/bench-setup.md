@@ -32,7 +32,7 @@ Start the Mac test daemon from a host terminal or the nightly LaunchAgent so the
 
 1. **[Owner]** Sign both test computers in to the machine account: start the local test instance (`node test/tester/cli.ts bench up`) and open its workbench, then Settings, Computers, Sign in; do the same on the remote through the local workbench once it is paired, or with `AGENT_HUB_HOME` set for the test user on the server. Each sign-in is a GitHub device code (about 2 minutes each).
 2. **[Owner]** Verify the two test computers with the six-digit code on both screens (about 2 minutes).
-3. **[Owner]** Set Hub order: the remote first, the Mac second (about 1 minute).
+3. **[Owner]** Set Hub order in Settings → Channels: the remote first, the Mac second (about 1 minute).
 
 ## 5. Feishu
 

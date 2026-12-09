@@ -40,7 +40,9 @@ import {
   togglePmPin,
   useDeviceSettings,
   usePruneStaleDrafts,
+  useStableComputerPms,
   useStableRailInputs,
+  useStableSettingsComputers,
   useWindowDrag,
 } from "./shell-actions.ts";
 import { defaultLookOf } from "../shared/slimes.ts";
@@ -161,15 +163,15 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const drafts = useDraftStore<string>();
   const staging = useStagingStore<string>();
   const [creating, setCreating] = useState(false);
-  const openSettings = useCallback(() => showSettings({ providerDevice: current.key }), [showSettings, current.key]);
-  const openSettingsSection = useCallback((section: SettingsSection) => {
-    if (nav.settings === null) showSettings({ section, providerDevice: current.key });
+  const openSettings = useCallback(() => showSettings({}), [showSettings]);
+  const openSettingsSection = useCallback((section: SettingsSection, device?: DeviceKey) => {
+    if (nav.settings === null || device !== undefined) showSettings({ section, ...(device === undefined ? {} : { device }) });
     else showSettingsSection(section);
-  }, [nav.settings, showSettings, showSettingsSection, current.key]);
-  const openManageProviders = useCallback((target: DeviceKey = current.key) => {
+  }, [nav.settings, showSettings, showSettingsSection]);
+  const openManageProviders = useCallback((target: DeviceKey) => {
     setCreating(false);
-    showSettings({ section: "providers", providerDevice: target });
-  }, [showSettings, current.key]);
+    showSettings({ section: "providers", device: target });
+  }, [showSettings]);
   const [providersGuided, setProvidersGuided] = useState(loadProvidersGuided);
   const [railClosed, setRailClosed] = useState(loadRailClosed);
   const [railPeek, setRailPeek] = useState<PmId | null>(null);
@@ -478,6 +480,8 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     [select],
   );
   const railInputs = useStableRailInputs(fleet.devices);
+  const settingsComputers = useStableSettingsComputers(fleet.devices);
+  const computerPms = useStableComputerPms(fleet.devices);
   const railComputers = useMemo(() => railComputersOf(railInputs, reminders.asking), [railInputs, reminders.asking]);
   const togglePin = useCallback((pmId: PmId, pinned: boolean) => togglePmPin(hub.client, pmId, pinned), [hub.client]);
   const accountTarget = accountSettingsTarget(fleet.devices, fleet.managed);
@@ -505,7 +509,9 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       storeForDevice,
       created,
       creating,
-      defaultProviderDevice: nav.settings?.providerDevice ?? current.key,
+      settingsDevice: nav.settings?.device ?? LOCAL_DEVICE,
+      settingsComputers,
+      computerPms,
       deviceSettings,
       drafts,
       focus,

@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   AGENT_VENDORS,
   PROVIDER_ACTIVE_POLL_MS,
+  serverInfoFor,
   vendorLabel,
   type BrowserSessionInfo,
   type DeviceInfo,
@@ -15,16 +16,13 @@ import {
   type VendorSyncPreviewResponse,
 } from "../../../shared/index.ts";
 import { App } from "../../App.tsx";
-import { AccountSettings } from "../../components/AccountSettings.tsx";
-import { CapabilitiesSettings } from "../../components/CapabilitiesSettings.tsx";
-import { ResourcesSettings } from "../../components/ResourcesSettings.tsx";
 import { LOCAL_DEVICE, type DeviceView } from "../../devices.ts";
 import type { NotifySettings } from "../../notify.ts";
 import { useWorkbenchNav } from "../../workbench-nav.ts";
 import { SESSIONS_POLL_MS, type DeviceSettings } from "../../settings-model.ts";
 import { initialState } from "../../state.ts";
 import { useComputerRename } from "../../settings-drafts.ts";
-import { Surface, SurfaceOutlet, SurfaceScope } from "../../shell-surfaces.tsx";
+import { SurfaceOutlet, SurfaceScope } from "../../shell-surfaces.tsx";
 import { queryClient } from "../../query-client.ts";
 import { FakeApi, installFakeWebSocket, makeConvSnapshot, makePm, makeSnapshot } from "../../test-utils.ts";
 import { UPDATE_DISMISSED_KEY, UPDATE_QUERY_KEY } from "../../update-model.ts";
@@ -74,15 +72,15 @@ function Harness({ notify, devices, onSignedOut }: { notify: NotifySettings; dev
         section={settings.section}
         notify={notify}
         devices={devices}
-        defaultProviderDevice={LOCAL_DEVICE}
+        device={LOCAL_DEVICE}
+        computers={devices?.devices ?? []}
+        computerPms={new Map()}
+        localServer={serverInfoFor("darwin")}
         rename={rename}
         onOpen={showSettingsSection}
         onBack={settingsBack}
         {...(onSignedOut !== undefined ? { onSignedOut } : {})}
       />
-      {settings.section === "computers" && <Surface id="settings:account"><AccountSettings /></Surface>}
-      {settings.section === "capabilities" && <Surface id="settings:capabilities"><CapabilitiesSettings /></Surface>}
-      {settings.section === "resources" && <Surface id="settings:resources"><ResourcesSettings devices={devices} /></Surface>}
     </SurfaceScope>
   );
 }

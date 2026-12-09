@@ -42,10 +42,11 @@ describe("范围：Project defaults、总助、各项目", () => {
     expect(capabilityProjectOptions([...pms])).not.toBe(options);
   });
 
-  it("查询键按范围分开：Project defaults、总助和各项目互不串缓存", () => {
-    expect(capabilitiesQueryKey({ kind: "default" })).toEqual(["capabilities", "default"]);
-    expect(capabilitiesQueryKey({ kind: "router" })).toEqual(["capabilities", "router"]);
-    expect(capabilitiesQueryKey({ kind: "pm", pmId: 7 })).toEqual(["capabilities", "pm:7"]);
+  it("查询键按电脑和范围分开：Project defaults、总助和各项目互不串缓存，两台电脑同号项目也不串", () => {
+    expect(capabilitiesQueryKey("", { kind: "default" })).toEqual(["capabilities", "", "default"]);
+    expect(capabilitiesQueryKey("", { kind: "router" })).toEqual(["capabilities", "", "router"]);
+    expect(capabilitiesQueryKey("", { kind: "pm", pmId: 7 })).toEqual(["capabilities", "", "pm:7"]);
+    expect(capabilitiesQueryKey("tokyo", { kind: "pm", pmId: 7 })).not.toEqual(capabilitiesQueryKey("", { kind: "pm", pmId: 7 }));
   });
 });
 

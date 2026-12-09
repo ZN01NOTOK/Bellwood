@@ -5,6 +5,7 @@ import type { HubClient } from "./client.ts";
 import { LOCAL_DEVICE, conversationKey, type DeviceKey, type DeviceStatus, type DeviceView } from "./devices.ts";
 import type { ConversationRef } from "./notify.ts";
 import type { RailComputerInput } from "./rail-model.ts";
+import type { SettingsComputer } from "./settings-device-target.ts";
 import type { DeviceSettings } from "./settings-model.ts";
 import type { useDraftStore } from "./upload.ts";
 
@@ -145,6 +146,30 @@ export function useStableRailInputs(devices: readonly DeviceView[]): readonly Ra
       status: d.status,
     }));
   }
+  return ref.current;
+}
+
+const NO_PMS: readonly Pm[] = [];
+
+/** Settings read only who and where each computer is, so a message or Worker pulse keeps the same list and entries. */
+export function useStableSettingsComputers(devices: readonly DeviceView[]): readonly SettingsComputer[] {
+  const ref = useRef<readonly SettingsComputer[]>([]);
+  const prev = ref.current;
+  const byKey = new Map(prev.map((c) => [c.key, c]));
+  const next = devices.map((d) => {
+    const old = byKey.get(d.key);
+    return old !== undefined && old.info === d.info && old.status === d.status ? old : { key: d.key, info: d.info, status: d.status };
+  });
+  if (next.length !== prev.length || next.some((c, i) => c !== prev[i])) ref.current = next;
+  return ref.current;
+}
+
+/** Each computer's projects once its state is ready; the map changes only when a project list does. */
+export function useStableComputerPms(devices: readonly DeviceView[]): ReadonlyMap<DeviceKey, readonly Pm[]> {
+  const ref = useRef<ReadonlyMap<DeviceKey, readonly Pm[]>>(new Map());
+  const pmsOf = (d: DeviceView) => (d.state.phase === "ready" ? d.state.pms : NO_PMS);
+  const prev = ref.current;
+  if (prev.size !== devices.length || devices.some((d) => prev.get(d.key) !== pmsOf(d))) ref.current = new Map(devices.map((d) => [d.key, pmsOf(d)]));
   return ref.current;
 }
 

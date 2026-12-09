@@ -6,9 +6,8 @@ import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pickableVendorCatalogs } from "../shared/index.ts";
-import type { HubClient } from "./client.ts";
+import { localClient, type HubClient } from "./client.ts";
 import { AppRail } from "./components/AppRail.tsx";
-import { CapabilityProjects } from "./components/CapabilitiesSettings.tsx";
 import { NewPmDialog } from "./components/NewPmDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
@@ -30,6 +29,7 @@ import { usePaneWidths } from "./pane-widths.ts";
 import { quotaMeterOf } from "./rail-model.ts";
 import { useResourcesAttention } from "./resources-model.ts";
 import { quotaUsage } from "./selectors.ts";
+import type { HubState } from "./state.ts";
 import { useNativeWindowMinSizeSync } from "./desktop-window-bridge.ts";
 import { desktopPanePresentationOf, nativeWindowMinSizePx, useDesktopShellFloor, useDesktopViewportFit, useMobileShell, type DesktopPanePresentation } from "./shell-layout.ts";
 import { useSideChatNavigation } from "./use-side-chat.ts";
@@ -46,6 +46,10 @@ import { useAutoHideScrollbars } from "./useAutoHideScrollbars.ts";
 const SIGN_IN_ON_COMPUTER = "On a computer, open the sign-in link printed in the terminal at startup";
 const SIGN_IN_ON_PHONE = "On a phone, scan the code under Settings → Security & Access → Sign in on another device on a signed-in computer";
 const NO_SESSION_QUOTA: ReturnType<typeof quotaUsage> = [];
+
+function sessionQuotaOf(state: HubState): ReturnType<typeof quotaUsage> {
+  return state.server.currentQuota === true ? NO_SESSION_QUOTA : quotaUsage(state);
+}
 
 function gatePage({ local, route, routedDevice, fleet }: ShellModel, mobile: boolean): React.ReactNode {
   if (local.state.phase === "loading" || (route?.device !== undefined && routedDevice === undefined && !fleet.listed)) {
@@ -83,7 +87,7 @@ interface LayoutProps {
 }
 
 function DesktopWorkbench({
-  model: { current, state, navigation },
+  model: { current, local, state, navigation },
   content: c,
   quota,
   panel,
@@ -176,16 +180,18 @@ function DesktopWorkbench({
           )}
         </div>
       </div>
-      <SettingsDialog
-        open={settings !== null}
-        onOpenChange={(open) => { if (!open) navigation.closeSettings(); }}
-        onSectionChange={(next) => navigation.showSettingsSection(sectionForDialogTab(next, settings?.section, c.deviceSettings !== null))}
-        {...(tab === undefined ? {} : { section: tab })}
-        notify={c.reminders.notify}
-        devices={c.deviceSettings}
-        rename={rename}
-        bodies={settingsBodies}
-      />
+      <DeviceScope client={localClient} server={local.state.server}>
+        <SettingsDialog
+          open={settings !== null}
+          onOpenChange={(open) => { if (!open) navigation.closeSettings(); }}
+          onSectionChange={(next) => navigation.showSettingsSection(sectionForDialogTab(next, settings?.section, c.deviceSettings !== null))}
+          {...(tab === undefined ? {} : { section: tab })}
+          notify={c.reminders.notify}
+          devices={c.deviceSettings}
+          rename={rename}
+          bodies={settingsBodies}
+        />
+      </DeviceScope>
     </div>
   );
 }
@@ -432,9 +438,13 @@ function Workbench({
             section={settings?.section}
             notify={c.reminders.notify}
             devices={c.deviceSettings}
-            quota={quota}
-            quotaReady={state.phase === "ready"}
-            defaultProviderDevice={c.defaultProviderDevice}
+            quota={mobile ? sessionQuotaOf(model.local.state) : undefined}
+            quotaReady={model.local.state.phase === "ready"}
+            device={c.settingsDevice}
+            computers={c.settingsComputers}
+            computerPms={c.computerPms}
+            localServer={model.local.state.server}
+            relayDraft={relayDraft}
             onOpen={c.openSettingsSection}
             onBack={model.navigation.settingsBack}
             onClose={model.navigation.closeSettings}
@@ -446,7 +456,6 @@ function Workbench({
         model={model}
         content={c}
         mobile={mobile}
-        relayDraft={relayDraft}
         onManageLocalProviders={openLocalProviders}
         onManageCurrentProviders={openCurrentProviders}
         sideChat={sideChat}
@@ -502,29 +511,27 @@ export function App() {
   }
   if (content === null) return null;
 
-  const quota = state.server.currentQuota === true ? NO_SESSION_QUOTA : quotaUsage(state);
+  const quota = sessionQuotaOf(state);
 
   return (
     <QueryClientProvider client={qc}>
       <DeviceScope client={hub.client} server={state.server}>
         <ModelCatalogProvider>
-          <CapabilityProjects pms={model.local.state.pms}>
-            <div className="relative flex h-full">
-              <UnsavedGuardProvider>
-                <Workbench
-                  model={model}
-                  content={content}
-                  mobile={mobile}
-                  quota={quota}
-                  openLocalProviders={openLocalProviders}
-                  openCurrentProviders={openCurrentProviders}
-                />
-              </UnsavedGuardProvider>
-              {content.firstRunCheck !== null && (
-                <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
-              )}
-            </div>
-          </CapabilityProjects>
+          <div className="relative flex h-full">
+            <UnsavedGuardProvider>
+              <Workbench
+                model={model}
+                content={content}
+                mobile={mobile}
+                quota={quota}
+                openLocalProviders={openLocalProviders}
+                openCurrentProviders={openCurrentProviders}
+              />
+            </UnsavedGuardProvider>
+            {content.firstRunCheck !== null && (
+              <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
+            )}
+          </div>
         </ModelCatalogProvider>
       </DeviceScope>
     </QueryClientProvider>

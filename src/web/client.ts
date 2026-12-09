@@ -240,6 +240,19 @@ function capabilityRoutes(at: (path: string) => string) {
   };
 }
 
+function feishuRoutes(at: (path: string) => string) {
+  return {
+    fetchFeishuStatus: (signal?: AbortSignal) => request<FeishuStatusView>(at(API_PATHS.feishu), signal ? { signal } : undefined),
+    postFeishuRegistration: () => postJson<FeishuStatusView>(at(API_PATHS.feishuRegistration)),
+    deleteFeishuRegistration: () => request<FeishuStatusView>(at(API_PATHS.feishuRegistration), { method: "DELETE" }),
+    putFeishuCredentials: (input: FeishuCredentialsRequest) => putJson<FeishuStatusView>(at(API_PATHS.feishuCredentials), input),
+    postFeishuBindCode: () => postJson<FeishuBindCodeResponse>(at(API_PATHS.feishuBindCode)),
+    putFeishuChatPolicy: ({ pmId, ...body }: FeishuChatPolicyRequest) => putJson<FeishuChatView>(at(API_PATHS.feishuChatPolicy(pmId)), body),
+    postFeishuResync: () => postJson<FeishuStatusView>(at(API_PATHS.feishuResync)),
+    postFeishuDisconnect: (dissolveChats: boolean) => postJson<FeishuStatusView>(at(API_PATHS.feishuDisconnect), { dissolveChats }),
+  };
+}
+
 function providerRoutes(at: (path: string) => string) {
   return {
     fetchProviders: (options: { refresh?: boolean } = {}) =>
@@ -382,6 +395,7 @@ export function createClient(device: DeviceId | null) {
     postVendorSyncApply: (body: VendorSyncApplyRequest) => postJson<VendorSyncApplyResponse>(at(API_PATHS.vendorSyncApply), body, SLOW_API_REQUEST_TIMEOUT_MS),
     ...providerRoutes(at),
     ...capabilityRoutes(at),
+    ...feishuRoutes(at),
     postRenewSession: (pmId: PmId) => postJson<RenewSessionResponse>(at(API_PATHS.renewSession(pmId))),
     postArchivePm: (pmId: PmId) => postJson<ArchivePmResponse>(at(API_PATHS.archivePm(pmId))),
     postUnarchivePm: (pmId: PmId) => postJson<ArchivePmResponse>(at(API_PATHS.unarchivePm(pmId))),
@@ -473,17 +487,6 @@ export function postLogoutAll(): Promise<void> {
 export function postLoginLink(): Promise<LoginLinkResponse> {
   return postJson<LoginLinkResponse>(API_PATHS.loginLinks);
 }
-
-export const feishuSetup = {
-  status: (signal: AbortSignal) => request<FeishuStatusView>(API_PATHS.feishu, { signal }),
-  register: () => postJson<FeishuStatusView>(API_PATHS.feishuRegistration),
-  cancel: () => request<FeishuStatusView>(API_PATHS.feishuRegistration, { method: "DELETE" }),
-  connect: (input: FeishuCredentialsRequest) => putJson<FeishuStatusView>(API_PATHS.feishuCredentials, input),
-  bind: () => postJson<FeishuBindCodeResponse>(API_PATHS.feishuBindCode),
-  policy: ({ pmId, ...body }: FeishuChatPolicyRequest) => putJson<FeishuChatView>(API_PATHS.feishuChatPolicy(pmId), body),
-  resync: () => postJson<FeishuStatusView>(API_PATHS.feishuResync),
-  disconnect: (dissolveChats: boolean) => postJson<FeishuStatusView>(API_PATHS.feishuDisconnect, { dissolveChats }),
-};
 
 export const fetchUpdate = () => request<UpdateStatus>(API_PATHS.update);
 export const postUpdateCheck = () => postJson<UpdateStatus>(API_PATHS.updateCheck);

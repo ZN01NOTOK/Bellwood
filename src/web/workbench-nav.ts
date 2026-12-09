@@ -7,7 +7,7 @@ export type PageRoute = Exclude<Route, { view: "settings" }>;
 
 export interface SettingsOverlay {
   section?: SettingsSection;
-  providerDevice?: DeviceKey;
+  device?: DeviceKey;
 }
 
 export interface WorkbenchNav {
@@ -17,16 +17,16 @@ export interface WorkbenchNav {
 
 interface SettingsHistory {
   behind?: string;
-  providerDevice?: DeviceKey;
+  device?: DeviceKey;
   settingsDepth?: 1 | 2;
 }
 
 function settingsHistory(value: unknown): SettingsHistory {
   if (value === null || typeof value !== "object") return {};
-  const { behind, providerDevice, settingsDepth } = value as Record<string, unknown>;
+  const { behind, device, settingsDepth } = value as Record<string, unknown>;
   return {
     ...(typeof behind === "string" ? { behind } : {}),
-    ...(providerDevice === LOCAL_DEVICE || (typeof providerDevice === "string" && isDeviceId(providerDevice)) ? { providerDevice } : {}),
+    ...(device === LOCAL_DEVICE || (typeof device === "string" && isDeviceId(device)) ? { device } : {}),
     ...(settingsDepth === 1 || settingsDepth === 2 ? { settingsDepth } : {}),
   };
 }
@@ -34,13 +34,13 @@ function settingsHistory(value: unknown): SettingsHistory {
 export function parseNav(hash: string, historyState: unknown): WorkbenchNav {
   const route = parseRoute(hash);
   if (route?.view !== "settings") return { page: route, settings: null };
-  const { behind, providerDevice } = settingsHistory(historyState);
+  const { behind, device } = settingsHistory(historyState);
   const page = parseRoute(behind ?? "");
   return {
     page: page?.view === "settings" ? null : page,
     settings: {
       ...(route.section === undefined ? {} : { section: route.section }),
-      ...(providerDevice === undefined ? {} : { providerDevice }),
+      ...(device === undefined ? {} : { device }),
     },
   };
 }
@@ -106,7 +106,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     }
     setNav((prev) => navHash(prev) === navHash(next) &&
       navHash({ page: prev.page, settings: null }) === navHash({ page: next.page, settings: null }) &&
-      prev.settings?.providerDevice === next.settings?.providerDevice ? prev : next);
+      prev.settings?.device === next.settings?.device ? prev : next);
   }, []);
   useEffect(() => {
     window.addEventListener("popstate", sync);
@@ -134,7 +134,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     const now = readNav();
     const behind = page === null ? "" : routeHash(page);
     if (now.settings === null) writeHistory(behind, null, true);
-    else writeHistory(window.location.hash, { behind, providerDevice: now.settings.providerDevice }, true);
+    else writeHistory(window.location.hash, { behind, device: now.settings.device }, true);
     sync();
   }, [sync]);
 
@@ -145,7 +145,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     const fromHome = now.settings !== null && now.settings.section === undefined && overlay.section !== undefined;
     const settingsDepth = now.settings === null ? 1 : fromHome && entry.settingsDepth === 1 ? 2 : entry.settingsDepth;
     const replace = now.settings !== null && !fromHome;
-    writeHistory(navHash({ page: now.page, settings: overlay }), { behind, providerDevice: overlay.providerDevice, settingsDepth }, replace);
+    writeHistory(navHash({ page: now.page, settings: overlay }), { behind, device: overlay.device, settingsDepth }, replace);
     sync();
   }, [sync]);
 
@@ -171,7 +171,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     const { settings } = readNav();
     if (settings?.section === undefined) closeSettings();
     else if (settingsHistory(window.history.state).settingsDepth === 2) window.history.back();
-    else setSettings(settings.providerDevice === undefined ? {} : { providerDevice: settings.providerDevice });
+    else setSettings(settings.device === undefined ? {} : { device: settings.device });
   }, [closeSettings, setSettings]);
 
   return { nav, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };

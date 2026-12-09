@@ -2,11 +2,8 @@ import { SideChatDraftPanel } from "./components/SideChatDraftPane.tsx";
 import type { SideChatNavigation } from "./use-side-chat.ts";
 import { useCallback, useMemo, type ReactNode } from "react";
 import type { HealthEntry } from "../shared/index.ts";
-import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
-import { AccountSettings } from "./components/AccountSettings.tsx";
 import { Conversation } from "./components/Conversation.tsx";
 import { ProjectList } from "./components/ProjectList.tsx";
-import { ResourcesSettings } from "./components/ResourcesSettings.tsx";
 import { PmWorkPanel, WorkerWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
 import { RouterTopBar } from "./components/RouterTopBar.tsx";
 import { Notices } from "./components/Notices.tsx";
@@ -17,7 +14,6 @@ import { AccentScope } from "./lib/accent-scope.tsx";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
-import type { RelayDraftApi } from "./settings-drafts.ts";
 import { Surface } from "./shell-surfaces.tsx";
 import { surfaceSetOf } from "./surface-set.ts";
 import { useUnsavedGuard } from "./unsaved-guard.tsx";
@@ -46,7 +42,6 @@ interface WorkbenchSurfacesProps {
   mobile: boolean;
   chrome: SurfaceChrome;
   sideChat: SideChatNavigation;
-  relayDraft?: RelayDraftApi;
   onManageLocalProviders: () => void;
   onManageCurrentProviders: () => void;
 }
@@ -195,7 +190,7 @@ function useNotices(model: ShellModel, c: ShellContent, id: number | null, onMan
   );
 }
 
-export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, relayDraft, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
+export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
   const { current, fleet, navigation, state } = model;
   const { guard } = useUnsavedGuard();
   const { nav } = navigation;
@@ -212,8 +207,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   const panelKey = pmId === undefined ? null : `${current.key}:${pmId}`;
   const workerKey = c.openWorker === null ? null : c.keyOf(c.openWorker);
   const set = useMemo(
-    () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey, managed: fleet.managed }),
-    [nav, conversationKey, panelKey, workerKey, fleet.managed],
+    () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey }),
+    [nav, conversationKey, panelKey, workerKey],
   );
   const color = c.active?.look.color ?? null;
   const { openSettingsSection, selectComputer, openDeviceConversation, openDeviceWorker } = c;
@@ -324,21 +319,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
               workerId={c.openWorker}
             />
           </AccentScope>
-        </Surface>
-      )}
-      {set.settings.includes("capabilities") && (
-        <Surface id="settings:capabilities">
-          <CapabilitiesSettings />
-        </Surface>
-      )}
-      {set.settings.includes("resources") && (
-        <Surface id="settings:resources">
-          <ResourcesSettings active devices={c.deviceSettings} defaultDeviceKey={c.defaultProviderDevice} />
-        </Surface>
-      )}
-      {set.settings.includes("account") && (
-        <Surface id="settings:account">
-          <AccountSettings draft={relayDraft} />
         </Surface>
       )}
     </>

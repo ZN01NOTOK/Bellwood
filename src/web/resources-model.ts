@@ -9,11 +9,10 @@ import {
   type ResourceDecisionResponse,
   type ResourcesSnapshot,
 } from "../shared/index.ts";
-import { createClient, localClient, type HubClient } from "./client.ts";
-import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, type ErrorLike } from "./format.ts";
 import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
+import { settingsClientOf } from "./settings-device-target.ts";
 import { formatBytes } from "./upload.ts";
 
 export const RESOURCES_QUERY_KEY = (deviceKey: DeviceKey) => ["resources", deviceKey] as const;
@@ -52,11 +51,6 @@ const partitionCache = new WeakMap<readonly HeldResourceItem[], PartitionedHeldR
 
 function generationIdFor(deviceKey: DeviceKey): string {
   return `resources:${deviceKey}`;
-}
-
-function clientForDeviceKey(deviceKey: DeviceKey | undefined, contextClient: HubClient): HubClient {
-  if (deviceKey === undefined) return contextClient;
-  return deviceKey === LOCAL_DEVICE ? localClient : createClient(deviceKey);
 }
 
 /**
@@ -102,15 +96,13 @@ export function partitionHeldResources(held: readonly HeldResourceItem[]): Parti
 }
 
 /**
- * Precondition: called inside QueryClientProvider and DeviceScope.
+ * Precondition: called inside QueryClientProvider.
  * Postcondition: reads only the cached ResourcesSnapshot for deviceKey without issuing network requests, returning stable summary references.
  */
-export function useCachedResourcesSummary(deviceKey?: DeviceKey): ResourcesSummary {
+export function useCachedResourcesSummary(deviceKey: DeviceKey): ResourcesSummary {
   const qc = useHubQueryClient();
-  const contextClient = useClient();
-  const key = deviceKey ?? (contextClient.device ?? LOCAL_DEVICE);
-  const queryKey = useMemo(() => RESOURCES_QUERY_KEY(key), [key]);
-  const client = useMemo(() => clientForDeviceKey(deviceKey, contextClient), [deviceKey, contextClient]);
+  const queryKey = useMemo(() => RESOURCES_QUERY_KEY(deviceKey), [deviceKey]);
+  const client = useMemo(() => settingsClientOf(deviceKey), [deviceKey]);
   const { data } = useQuery(
     {
       queryKey,
@@ -123,14 +115,13 @@ export function useCachedResourcesSummary(deviceKey?: DeviceKey): ResourcesSumma
 }
 
 /**
- * Precondition: called inside QueryClientProvider and DeviceScope.
+ * Precondition: called inside QueryClientProvider.
  * Postcondition: fetches GET /api/resources once on page load to surface the Settings attention dot without blocking the shell.
  */
 export function useResourcesAttention(deviceKey: DeviceKey = LOCAL_DEVICE): ResourcesSummary {
   const qc = useHubQueryClient();
-  const contextClient = useClient();
   const queryKey = useMemo(() => RESOURCES_QUERY_KEY(deviceKey), [deviceKey]);
-  const client = useMemo(() => clientForDeviceKey(deviceKey, contextClient), [deviceKey, contextClient]);
+  const client = useMemo(() => settingsClientOf(deviceKey), [deviceKey]);
   const genId = generationIdFor(deviceKey);
   const { data } = useQuery(
     {
@@ -146,20 +137,17 @@ export function useResourcesAttention(deviceKey: DeviceKey = LOCAL_DEVICE): Reso
 }
 
 /**
- * Precondition: called inside QueryClientProvider and DeviceScope.
+ * Precondition: called inside QueryClientProvider.
  * Postcondition: fetches GET /api/resources when enabled, guards cache writes against stale in-flight GETs using a monotonic generation counter, and exposes refresh, decide, and runCleanup mutations.
  */
-export function useResourcesModel(options: {
-  deviceKey?: DeviceKey;
+export function useResourcesModel({ deviceKey, enabled = true }: {
+  deviceKey: DeviceKey;
   enabled?: boolean;
-} = {}): UseResourcesModelResult {
-  const { deviceKey, enabled = true } = options;
+}): UseResourcesModelResult {
   const qc = useHubQueryClient();
-  const contextClient = useClient();
-  const effectiveKey = deviceKey ?? (contextClient.device ?? LOCAL_DEVICE);
-  const queryKey = useMemo(() => RESOURCES_QUERY_KEY(effectiveKey), [effectiveKey]);
-  const client = useMemo(() => clientForDeviceKey(deviceKey, contextClient), [deviceKey, contextClient]);
-  const genId = generationIdFor(effectiveKey);
+  const queryKey = useMemo(() => RESOURCES_QUERY_KEY(deviceKey), [deviceKey]);
+  const client = useMemo(() => settingsClientOf(deviceKey), [deviceKey]);
+  const genId = generationIdFor(deviceKey);
 
   const [actionError, setActionError] = useState<ErrorLike | null>(null);
   const [decidingKey, setDecidingKey] = useState<string | null>(null);

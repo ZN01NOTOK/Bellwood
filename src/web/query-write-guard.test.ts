@@ -12,7 +12,8 @@ import {
   type AstNode,
 } from "../../test/ast-guard.ts";
 import type { AccountStatusView } from "../shared/index.ts";
-import { ACCOUNT_QUERY_KEY, claimAccountTicket, commitAccountStatus, invalidateAccount, queryGenerationOf } from "./query-client.ts";
+import { QUERY_GENERATIONS_MAX } from "./limits.ts";
+import { ACCOUNT_QUERY_KEY, advanceQueryGenerationsWithPrefix, claimAccountTicket, claimQueryTicket, commitAccountStatus, commitQueryTicket, invalidateAccount, queryClient, queryGenerationOf, resetQueryClient } from "./query-client.ts";
 
 const WEB_DIR = resolve(import.meta.dirname);
 
@@ -24,6 +25,9 @@ const LEGACY_UNGUARDED_WRITERS: Readonly<Record<string, number>> = {
 };
 
 const CACHE_WRITE_METHODS = new Set(["setQueryData", "setQueriesData"]);
+// query-client.ts helpers that advance the generation themselves, so callers need no QueryGeneration argument.
+const SHARED_ADVANCERS = new Set(["advanceQueryGeneration", "commitQueryTicket"]);
+const ALWAYS_ADVANCES: ReadonlySet<number> = new Set();
 const FUNC_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 
 function staticNumericValue(node: unknown): number | null {
@@ -100,6 +104,22 @@ function collectQueryGenBindings(file: string, program: AstNode, allowAmbient = 
     }
   }
   return { locals, namespaces, typeNames, typeNamespaces };
+}
+
+function collectSharedAdvancers(file: string, program: AstNode): Map<string, ReadonlySet<number>> {
+  const advancers = new Map<string, ReadonlySet<number>>(file === "query-client.ts" ? [...SHARED_ADVANCERS].map((name) => [name, ALWAYS_ADVANCES]) : []);
+  for (const stmt of (program.body as AstNode[] | undefined) ?? []) {
+    if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue;
+    const sourceSpec = isAstNode(stmt.source) && typeof stmt.source.value === "string" ? stmt.source.value : "";
+    if (!isQueryClientImport(file, sourceSpec)) continue;
+    for (const spec of (stmt.specifiers as AstNode[] | undefined) ?? []) {
+      if (spec.type !== "ImportSpecifier" || spec.importKind === "type") continue;
+      const imported = isAstNode(spec.imported) ? ((spec.imported.name ?? spec.imported.value) as string | undefined) : undefined;
+      const local = isAstNode(spec.local) ? (spec.local.name as string | undefined) : undefined;
+      if (imported !== undefined && local !== undefined && SHARED_ADVANCERS.has(imported)) advancers.set(local, ALWAYS_ADVANCES);
+    }
+  }
+  return advancers;
 }
 
 function isQueryGenCall(node: unknown, bindings: QueryGenBindings): boolean {
@@ -515,6 +535,7 @@ function isGenAdvancerCall(
   if (callee?.type !== "Identifier") return false;
   const paramIndices = genAdvancers.get(callee.name as string);
   if (!paramIndices) return false;
+  if (paramIndices === ALWAYS_ADVANCES) return true;
   const args = (call.arguments as AstNode[] | undefined) ?? [];
   for (const idx of paramIndices) {
     if (idx >= args.length) continue;
@@ -545,7 +566,7 @@ function unguardedCacheWriteViolations(file: string, source: string): string[] {
   if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]!.message}`);
   const root = program as unknown as AstNode;
   const initialBindings = collectQueryGenBindings(file, root);
-  const initialAdvancers = collectGenAdvancerHelpers(root);
+  const initialAdvancers = new Map([...collectGenAdvancerHelpers(root), ...collectSharedAdvancers(file, root)]);
   const violations: string[] = [];
 
   function scanScope(scopeNode: AstNode, inherited: ScopeBindings): void {
@@ -585,7 +606,7 @@ function unguardedCacheWriteViolations(file: string, source: string): string[] {
           queryGenNamespaces.delete(name);
           const indices = mutatedGenParamIndices(current);
           if (indices.size > 0) genAdvancers.set(name, indices);
-          else genAdvancers.delete(name);
+          else if (!(scopeNode === root && file === "query-client.ts" && SHARED_ADVANCERS.has(name))) genAdvancers.delete(name);
         }
         nestedFunctions.push(current);
         return;
@@ -856,10 +877,40 @@ describe("query cache writes share one generation per query", () => {
           "}",
         ].join("\n"),
       ],
+      [
+        "good-shared-ticket.ts",
+        [
+          'import { claimQueryTicket, commitQueryTicket as commit } from "./query-client.ts";',
+          "export async function save(qc, send) { const t = claimQueryTicket(qc, 'a'); const v = await send(); if (commit(qc, 'a', t)) qc.setQueryData(KEY, v); }",
+        ].join("\n"),
+      ],
+      [
+        "bad-claim-only.ts",
+        [
+          'import { claimQueryTicket } from "./query-client.ts";',
+          "export async function save(qc, send) { claimQueryTicket(qc, 'a'); qc.setQueryData(KEY, await send()); }",
+        ].join("\n"),
+      ],
+      [
+        "bad-shadowed-advancer.ts",
+        [
+          'import { advanceQueryGeneration } from "./query-client.ts";',
+          "export function save(qc, v, advanceQueryGeneration) { advanceQueryGeneration(qc, 'a'); qc.setQueryData(KEY, v); }",
+          'export function other(qc, v) { const { advanceQueryGeneration } = { advanceQueryGeneration() {} }; advanceQueryGeneration(); qc.setQueryData(KEY, v); }',
+        ].join("\n"),
+      ],
+      [
+        "bad-type-only-advancer.ts",
+        [
+          'import type { commitQueryTicket } from "./query-client.ts";',
+          "export function save(qc, v) { commitQueryTicket(qc, 'a', 1); qc.setQueryData(KEY, v); }",
+        ].join("\n"),
+      ],
       ["comment.ts", "// qc.setQueryData(KEY, view)\nexport type Writer = { setQueryData: () => void };"],
     ]);
     expect([...unguardedCacheWriters(sample).entries()].sort(([a], [b]) => a.localeCompare(b))).toEqual([
       ["bad-bare.ts", ["bad-bare.ts:1 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"]],
+      ["bad-claim-only.ts", ["bad-claim-only.ts:2 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"]],
       [
         "bad-computed-and-instantiated.ts",
         [
@@ -885,8 +936,19 @@ describe("query cache writes share one generation per query", () => {
         ["bad-read-gen-only.ts:2 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"],
       ],
       [
+        "bad-shadowed-advancer.ts",
+        [
+          "bad-shadowed-advancer.ts:2 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope",
+          "bad-shadowed-advancer.ts:3 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope",
+        ],
+      ],
+      [
         "bad-sibling-fn.ts",
         ["bad-sibling-fn.ts:3 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"],
+      ],
+      [
+        "bad-type-only-advancer.ts",
+        ["bad-type-only-advancer.ts:2 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"],
       ],
     ]);
   });
@@ -1113,5 +1175,26 @@ describe("query cache writes share one generation per query", () => {
     }
     commitAccountStatus(qc, t4, staleView);
     expect(qc.getQueryData(ACCOUNT_QUERY_KEY)).toBe(freshView);
+  });
+
+  it("advances every registered generation matching a prefix, bounds the table, and clears it on reset", () => {
+    const qc = new QueryClient();
+    const tLocal = claimQueryTicket(qc, "feishu:");
+    const tRemote = claimQueryTicket(qc, "feishu:tokyo");
+    const tOther = claimQueryTicket(qc, "account");
+
+    advanceQueryGenerationsWithPrefix(qc, "feishu:");
+    expect(commitQueryTicket(qc, "feishu:", tLocal)).toBe(false);
+    expect(commitQueryTicket(qc, "feishu:tokyo", tRemote)).toBe(false);
+    expect(commitQueryTicket(qc, "account", tOther)).toBe(true);
+
+    const oldestTicket = claimQueryTicket(qc, "evict:0");
+    for (let i = 1; i <= QUERY_GENERATIONS_MAX; i++) queryGenerationOf(qc, `evict:${i}`);
+    // Once evicted, a ticket from the dropped entry fails closed instead of committing.
+    expect(commitQueryTicket(qc, "evict:0", oldestTicket)).toBe(false);
+
+    const singletonTicket = claimQueryTicket(queryClient, "feishu:singleton");
+    resetQueryClient();
+    expect(commitQueryTicket(queryClient, "feishu:singleton", singletonTicket)).toBe(false);
   });
 });

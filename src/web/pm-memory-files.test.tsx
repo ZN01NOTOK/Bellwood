@@ -11,6 +11,7 @@ import {
   type StateSnapshot,
 } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { localClient } from "./client.ts";
 import { PmWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { ModelCatalogProvider } from "./models.tsx";
@@ -335,21 +336,9 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       routerSummary: { onSelect: vi.fn() },
     } as unknown as ShellContent;
 
-    const client = {
-      device: "",
-      fetchPersona: async (id: number) => (await api.getPersona(id)).body,
-      fetchCapabilities: async () => ({
-        scope: { kind: "pm", pmId: 1 },
-        inventory: { skills: [], mcpServers: [] },
-        globalPolicy: { skills: {}, mcpServers: {} },
-        effectivePolicy: { skills: {}, mcpServers: {} },
-        ownPolicy: { skills: {}, mcpServers: {} },
-      }),
-    };
-
     render(
       <QueryClientProvider client={queryClient}>
-        <DeviceScope client={client as never} server={serverInfoFor("darwin")}>
+        <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
           <ModelCatalogProvider>
             <UnsavedGuardProvider>
               <DirtyPeer />

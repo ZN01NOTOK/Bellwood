@@ -425,7 +425,7 @@ describe("桌面端 Settings → Providers", () => {
       <SettingsDialogFixture
         open
         section="providers"
-        defaultProviderDevice={TOKYO_ID}
+        device={TOKYO_ID}
         onOpenChange={() => {}}
         notify={notify}
         devices={devices}
@@ -779,7 +779,7 @@ describe("桌面端 Settings → Providers", () => {
       <SettingsDialogFixture
         open
         section="providers"
-        defaultProviderDevice={TOKYO_ID}
+        device={TOKYO_ID}
         onOpenChange={() => {}}
         notify={notify}
         devices={devices}
@@ -888,7 +888,7 @@ describe("桌面端 Settings → Providers", () => {
       <SettingsDialogFixture
         open
         section="providers"
-        defaultProviderDevice={TOKYO_ID}
+        device={TOKYO_ID}
         onOpenChange={() => {}}
         notify={notify}
         devices={devices}

@@ -24,7 +24,9 @@ import {
   type PmId,
 } from "../shared/index.ts";
 import { resolvePmLook, type SlimeLook } from "../shared/slimes.ts";
-import { localClient } from "./client.ts";
+import type { HubClient } from "./client.ts";
+import { useClient } from "./device-scope.tsx";
+import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, type ErrorInfo } from "./format.ts";
 import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
 
@@ -297,55 +299,67 @@ export function resetView(view: CapabilitiesView): CapabilitiesView {
 export const capabilityCustomized = (view: Pick<CapabilitiesView, "inheritance">): boolean =>
   view.inheritance !== null && !capabilityLayerEmpty(view.inheritance.layer);
 
-export const capabilitiesQueryKey = (scope: CapabilityScope) => ["capabilities", capabilityScopeKey(scope)] as const;
+export const capabilitiesQueryKey = (deviceKey: DeviceKey, scope: CapabilityScope) => ["capabilities", deviceKey, capabilityScopeKey(scope)] as const;
 
-const CUSTOMIZED_CAPABILITIES_QUERY_KEY = ["capabilities", "customized"] as const;
+const customizedCapabilitiesQueryKey = (deviceKey: DeviceKey) => ["capabilities", deviceKey, "customized"] as const;
 
-const isScopeView = (query: Query, except: CapabilityScopeKey | null, onlyProjects: boolean) => {
-  const [root, key] = query.queryKey;
-  if (root !== "capabilities" || typeof key !== "string" || key === "customized" || key === except) return false;
+const generationId = (deviceKey: DeviceKey, scopeKey: CapabilityScopeKey) => `capabilities:${deviceKey}:${scopeKey}`;
+
+const isScopeView = (query: Query, deviceKey: DeviceKey, except: CapabilityScopeKey | null, onlyProjects: boolean) => {
+  const [root, device, key] = query.queryKey;
+  if (root !== "capabilities" || device !== deviceKey || typeof key !== "string" || key === "customized" || key === except) return false;
   return !onlyProjects || key.startsWith("pm:");
 };
 
-function invalidateOtherViews(qc: QueryClient, except: CapabilityScopeKey, onlyProjects: boolean): void {
-  void qc.invalidateQueries({ predicate: (query) => isScopeView(query, except, onlyProjects) });
+function invalidateOtherViews(qc: QueryClient, deviceKey: DeviceKey, except: CapabilityScopeKey, onlyProjects: boolean): void {
+  void qc.invalidateQueries({ predicate: (query) => isScopeView(query, deviceKey, except, onlyProjects) });
 }
 
-export function useCapabilitiesView(scope: CapabilityScope, enabled = true) {
+/** Without an explicit client the hooks follow the surrounding DeviceScope, so a remote project's page reads its own computer. */
+function useCapabilityClient(explicit: HubClient | undefined): { client: HubClient; deviceKey: DeviceKey } {
+  const contextClient = useClient();
+  const client = explicit ?? contextClient;
+  return { client, deviceKey: client.device ?? LOCAL_DEVICE };
+}
+
+export function useCapabilitiesView(scope: CapabilityScope, enabled = true, explicitClient?: HubClient) {
   const qc = useHubQueryClient();
-  const queryKey = capabilitiesQueryKey(scope);
+  const { client, deviceKey } = useCapabilityClient(explicitClient);
+  const queryKey = capabilitiesQueryKey(deviceKey, scope);
   return useQuery(
-    { queryKey, queryFn: guardedQueryFn(qc, capabilityScopeKey(scope), queryKey, () => localClient.fetchCapabilities(scope)), enabled },
+    { queryKey, queryFn: guardedQueryFn(qc, generationId(deviceKey, capabilityScopeKey(scope)), queryKey, () => client.fetchCapabilities(scope)), enabled },
     qc,
   );
 }
 
-export function useCustomizedCapabilityPms(): readonly PmId[] | undefined {
+export function useCustomizedCapabilityPms(explicitClient?: HubClient): readonly PmId[] | undefined {
   const qc = useHubQueryClient();
-  return useQuery({ queryKey: CUSTOMIZED_CAPABILITIES_QUERY_KEY, queryFn: () => localClient.fetchCustomizedCapabilities(), select: (r) => r.pmIds }, qc).data;
+  const { client, deviceKey } = useCapabilityClient(explicitClient);
+  return useQuery({ queryKey: customizedCapabilitiesQueryKey(deviceKey), queryFn: () => client.fetchCustomizedCapabilities(), select: (r) => r.pmIds }, qc).data;
 }
 
 type CapabilityEdit = { kind: "patch"; patch: CapabilitiesPatch } | { kind: "reset" };
 
-function sendEdit(scope: CapabilityScope, edit: CapabilityEdit): Promise<CapabilitiesView> {
-  if (edit.kind === "patch") return localClient.patchCapabilities(scope, edit.patch);
+function sendEdit(client: HubClient, scope: CapabilityScope, edit: CapabilityEdit): Promise<CapabilitiesView> {
+  if (edit.kind === "patch") return client.patchCapabilities(scope, edit.patch);
   if (scope.kind !== "pm") throw new RangeError("only a project can reset to Project defaults");
-  return localClient.resetPmCapabilities(scope.pmId);
+  return client.resetPmCapabilities(scope.pmId);
 }
 
-export function useCapabilityEditor(scope: CapabilityScope) {
+export function useCapabilityEditor(scope: CapabilityScope, explicitClient?: HubClient) {
   const qc = useHubQueryClient();
-  const queryKey = capabilitiesQueryKey(scope);
+  const { client, deviceKey } = useCapabilityClient(explicitClient);
+  const queryKey = capabilitiesQueryKey(deviceKey, scope);
   const scopeKey = capabilityScopeKey(scope);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const state = queryGenerationOf(qc, scopeKey);
+  const state = queryGenerationOf(qc, generationId(deviceKey, scopeKey));
   const { mutate } = useMutation(
     {
       mutationKey: queryKey,
       // One queue per scope keeps edits ordered, so the last response carries every toggle.
       scope: { id: queryKey.join(":") },
-      mutationFn: (edit: CapabilityEdit) => sendEdit(scope, edit),
+      mutationFn: (edit: CapabilityEdit) => sendEdit(client, scope, edit),
       onMutate: async (edit: CapabilityEdit) => {
         state.gen++;
         setError(null);
@@ -355,8 +369,8 @@ export function useCapabilityEditor(scope: CapabilityScope) {
       onSuccess: (view: CapabilitiesView) => {
         state.gen++;
         if (qc.isMutating({ mutationKey: queryKey }) <= 1) qc.setQueryData(queryKey, view);
-        if (scope.kind === "default") invalidateOtherViews(qc, scopeKey, true);
-        if (scope.kind === "pm") void qc.invalidateQueries({ queryKey: CUSTOMIZED_CAPABILITIES_QUERY_KEY });
+        if (scope.kind === "default") invalidateOtherViews(qc, deviceKey, scopeKey, true);
+        if (scope.kind === "pm") void qc.invalidateQueries({ queryKey: customizedCapabilitiesQueryKey(deviceKey) });
       },
       onError: (err: unknown) => {
         setError(errorText(err));
@@ -374,14 +388,14 @@ export function useCapabilityEditor(scope: CapabilityScope) {
     setRefreshing(true);
     setError(null);
     try {
-      const view = await localClient.fetchCapabilities(scope, { refresh: true });
+      const view = await client.fetchCapabilities(scope, { refresh: true });
       // A newer rescan owns the write; a toggle made meanwhile is newer than this response, so refetch instead of writing it.
       if (state.latest !== refreshId) return;
       if (state.gen === refreshId && qc.isMutating({ mutationKey: queryKey }) === 0) {
         state.gen++;
         qc.setQueryData(queryKey, view);
       } else void qc.invalidateQueries({ queryKey });
-      invalidateOtherViews(qc, scopeKey, false);
+      invalidateOtherViews(qc, deviceKey, scopeKey, false);
     } catch (err) {
       setError(errorText(err));
     } finally {

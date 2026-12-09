@@ -32,7 +32,8 @@ export function DialogContent({
   title,
   titleClassName,
   fullScreen = false,
-  fullScreenHeader,
+  floating = false,
+  header,
   workspace,
   onPointerDownOutside,
   onCloseAutoFocus,
@@ -41,7 +42,9 @@ export function DialogContent({
   title: string;
   titleClassName?: string;
   fullScreen?: boolean;
-  fullScreenHeader?: React.ReactNode;
+  /** A framed window centered over the scrim; the caller sizes it and supplies its own header with the close control. */
+  floating?: boolean;
+  header?: React.ReactNode;
   workspace?: "page" | "drawer";
 }) {
   const accent = useAccentColor();
@@ -59,6 +62,7 @@ export function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         data-fullscreen={fullScreen || undefined}
+        data-floating={floating || undefined}
         data-page={workspace}
         aria-describedby={undefined}
         onPointerDownOutside={
@@ -85,11 +89,13 @@ export function DialogContent({
         className={cn(
           fullScreen
             ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-panel pt-[var(--safe-top)] pb-[max(var(--safe-bottom),var(--kb-inset))] outline-none"
-            : workspace === "drawer"
-              ? "shell-group fixed top-[var(--topbar-height)] bottom-[var(--frame-inset)] left-18 z-50 flex w-[min(20rem,calc(100%-4.5rem-var(--frame-inset)))] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
-              : workspace === "page"
-                ? "wood shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
-                : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
+            : floating
+              ? "fixed top-1/2 left-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-panel border border-border bg-panel shadow-[var(--shadow-dialog)] outline-none"
+              : workspace === "drawer"
+                ? "shell-group fixed top-[var(--topbar-height)] bottom-[var(--frame-inset)] left-18 z-50 flex w-[min(20rem,calc(100%-4.5rem-var(--frame-inset)))] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
+                : workspace === "page"
+                  ? "wood shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
+                  : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
           className,
         )}
         {...props}
@@ -99,9 +105,9 @@ export function DialogContent({
             <DialogPrimitive.Title className={cn("sr-only", titleClassName)}>{title}</DialogPrimitive.Title>
             {children}
           </>
-        ) : fullScreen ? (
+        ) : fullScreen || floating ? (
           <>
-            {fullScreenHeader ? <><DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>{fullScreenHeader}</> : <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
+            {header ? <><DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>{header}</> : <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
               <DialogPrimitive.Title className={cn("min-w-0 truncate type-page-title", titleClassName)}>{title}</DialogPrimitive.Title>
               <DialogPrimitive.Close asChild>
                 <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label="Close">

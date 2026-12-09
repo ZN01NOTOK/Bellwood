@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serverInfoFor } from "../../shared/index.ts";
 import { ServerInfoProvider } from "../server-info.tsx";
@@ -88,6 +89,20 @@ describe("ImageLightbox", () => {
     fireEvent.doubleClick(stage, { clientX: 500, clientY: 400 });
     expect(level()).toBe("50%");
     expect(stage).not.toHaveAttribute("data-pannable");
+  });
+
+  it("floats as a framed window smaller than the app window over the dimming scrim, which closes it on press", async () => {
+    const onOpenChange = vi.fn();
+    const { dialog } = openLightbox(onOpenChange);
+    expect(dialog).not.toHaveAttribute("data-fullscreen");
+    expect(dialog).toHaveAttribute("data-floating");
+    expect(dialog).toHaveClass("w-[min(84vw,1120px)]", "h-[min(82dvh,780px)]", "rounded-panel", "border", "border-border", "shadow-[var(--shadow-dialog)]");
+    expect(dialog).not.toHaveClass("inset-0");
+    expect(within(dialog).getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    const scrim = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    expect(scrim).toHaveClass("inset-x-0", "top-0", "bottom-0", "bg-[rgb(28_25_23_/_0.3)]");
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(scrim);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("opens a chat image attachment in the lightbox, not a side preview", () => {

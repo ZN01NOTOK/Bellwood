@@ -115,7 +115,7 @@ export const UI_RULES = [
   {
     id: "ui:no-centered-workbench-modal",
     category: "containment",
-    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation or irreversible confirmations (max-w-110).",
+    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation, irreversible confirmations (max-w-110), and the floating Image Lightbox.",
     whenToUse: ["Editing, inspecting files or Workers, settings navigation, and quick Router follow-ups."],
     neverUse: ["Centered scrimmed modal for multi-step workspace workflows, file preview, or settings"],
     enforcedBy: [
@@ -347,9 +347,9 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   },
   {
     surface: "Image Lightbox",
-    scrim: "none",
-    whenToUse: "Any image opened from chat, reports, deliverables, staged uploads, or project files, shown over a solid dark stage with wheel zoom, drag pan, Fit, and 100%.",
-    neverUse: "Showing an image squeezed into the side panel, or opening text, code, PDF, audio, or video in the lightbox.",
+    scrim: "warm-30",
+    whenToUse: "Any image opened from chat, reports, deliverables, staged uploads, or project files, shown in a centered framed window about 84% by 82% of the app window over a solid dark stage with wheel zoom, drag pan, Fit, and 100%; pressing the scrim closes it.",
+    neverUse: "Filling the whole app window, showing an image squeezed into the side panel, or opening text, code, PDF, audio, or video in the lightbox.",
   },
   {
     surface: "Centered Modal Dialog",

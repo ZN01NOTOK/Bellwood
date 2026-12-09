@@ -14,7 +14,7 @@ function knownDataDirPaths(dataDir: string): string[] {
   return [...Object.values(layout), `${db}-wal`, `${db}-shm`, `${db}-journal`, ...LEGACY_DATA_DIR_ENTRIES.map((rel) => join(dataDir, rel))].filter(inside);
 }
 
-/** Some layers cannot express "allow inside a denied dir" (claude Read rules, agy rules, MXC deniedPaths), so the read boundary is expanded into a flat deny list. */
+/** MXC deniedPaths cannot express "allow inside a denied dir", so the read boundary is expanded into a flat deny list. */
 export function dataDirDenyList(scope: DataDirReadScope, listDir: (dir: string) => string[] = (dir) => readdirSync(dir)): string[] {
   const allowed = [...scope.readable, ...scope.connectable];
   const covered = (p: string) => allowed.some((a) => isPathInsideOrEqual(a, p));
@@ -60,12 +60,6 @@ export function dataDirDenyList(scope: DataDirReadScope, listDir: (dir: string) 
     }
   }
   return denied.sort();
-}
-
-/** Tool-level layers drop this session's own launch dir so state/ stays a single static denied entry. */
-export function toolLayerReadScope(scope: DataDirReadScope, launchDir: string): DataDirReadScope {
-  const own = normalizePathForComparison(launchDir);
-  return { ...scope, readable: scope.readable.filter((p) => normalizePathForComparison(p) !== own) };
 }
 
 /** Flat deny entries for an isolated read root in layers (such as MXC) that cannot allow a child inside a denied dir. */

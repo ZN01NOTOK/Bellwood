@@ -13,7 +13,7 @@ The lock exists because `node:sqlite` is synchronous. When another process holds
 The lock has costs:
 
 - A process that has the ledger open when the daemon starts blocks startup. The daemon waits up to 5 seconds, then exits with `ledger_locked` and names the file. Close the other program and start again.
-- To read live data, stop the daemon first. The `hub.sqlite.bak-*` files are not live: the daemon writes one only before it runs migrations or rebuilds the file for `auto_vacuum`, so the newest one shows the ledger as it was before the last upgrade.
+- To read live data without stopping the daemon, copy `hub.sqlite` together with any `hub.sqlite-wal` and `hub.sqlite-shm` into a writable temp directory and query the copy; the newest rows live in the `-wal` file until a checkpoint, so `immutable=1` or a copy without it misses them. Copy again if the copy reports corruption, which happens when a checkpoint lands mid-copy. Read-only Workers get this instruction in their prompt. Otherwise stop the daemon first. The `hub.sqlite.bak-*` files are not live: the daemon writes one only before it runs migrations or rebuilds the file for `auto_vacuum`, so the newest one shows the ledger as it was before the last upgrade.
 - End-to-end tests read the ledger and add triggers to it while the daemon runs, so `test/e2e/harness.ts` sets `AGENT_HUB_DB_SHARED_ACCESS=1`. Smoke scripts that call `startDaemon()` in-process get the same variable from `smokeDaemonEnv()` in `test/smoke/kit.ts`, and `test/smoke/ledger-access.test.ts` fails if one does not use it. With that variable the daemon opens the file in normal locking mode, and a foreign write lock stalls it again.
 
 ## Migrations and their manifest

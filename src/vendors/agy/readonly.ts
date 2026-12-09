@@ -5,7 +5,6 @@ import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import { realpathSync } from "node:fs";
 import type { ReadonlyPolicy } from "../../shared/index.ts";
 import { agyHomePaths } from "./paths.ts";
-import { AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
 import type { ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
 
 export const AGY_RUNTIME_DIRS: readonly string[] = [
@@ -21,13 +20,8 @@ export const AGY_RUNTIME_DIRS: readonly string[] = [
   "implicit",
 ];
 export function agyRuntimeDirs(cli: string, homeDir: string, policy?: ReadonlyPolicy): string[] {
-  const protectedRoots = [
-    ...(policy?.protectedRoots ?? []),
-    ...(policy?.dataDirScope ? [policy.dataDirScope.dataDir] : []),
-    ...(policy?.isolatedReadDir ? [policy.isolatedReadDir.root] : []),
-  ];
   return AGY_RUNTIME_DIRS.map(name => join(cli, name)).filter(dir => safeCachePath(dir, {
-    homeDir, protectedRoots, secretPaths: policy?.secretPaths,
+    homeDir, protectedRoots: policy?.protectedRoots, secretPaths: policy?.secretPaths,
   }));
 }
 
@@ -43,9 +37,6 @@ export const AGY_RUNTIME_FILES_LEGACY: readonly string[] = [
   "conversation_summaries.db*",
   "agyhub_summaries_proto.pb",
 ];
-
-// agy keeps its Google login in the macOS keychain; denying read fails every turn with 'Authentication required'.
-export const AGY_READABLE_SECRET_HOME_PATHS: readonly string[] = ["Library/Keychains"];
 
 function trimSlash(p: string): string {
   return p.replace(/\/+$/, "");
@@ -77,12 +68,6 @@ export function agyReadonlySandboxInput(input: {
   const real = input.realpath ?? realpathOrSelf;
   const home = trimSlash(real(input.homeDir));
   const { cliDir: cli, legacyDir: legacy } = agyHomePaths(home);
-  const cmpKey = (p: string) => trimSlash(p).replace(/\\/g, "/").toLowerCase();
-  const readableFiles = [
-    ...AGY_OAUTH_CREDENTIAL_RELS.map((rel) => real(join(home, rel))),
-    ...AGY_READABLE_SECRET_HOME_PATHS.map((rel) => real(join(home, rel))),
-  ];
-  const needed = new Set(readableFiles.map(cmpKey));
   const writableFileGlobs = [
     ...AGY_RUNTIME_FILES.map((f) => `${cli}/${f}`),
     ...AGY_RUNTIME_FILES_LEGACY.map((f) => `${legacy}/${f}`),
@@ -97,10 +82,6 @@ export function agyReadonlySandboxInput(input: {
     ],
     writableFileGlobs,
     writableFileRegexes: writableFileGlobs.map(fileRegex),
-    readableFiles,
-    secretPaths: input.policy.secretPaths.map(real).filter((p) => !needed.has(cmpKey(p))),
-    secretGlobs: [...input.policy.secretGlobs],
-    ...(input.policy.dataDirScope ? { dataDirScope: input.policy.dataDirScope } : {}),
-    ...(input.policy.isolatedReadDir ? { isolatedReadDir: input.policy.isolatedReadDir } : {}),
+    ...(input.policy.workerReadBoundary ? { workerReadBoundary: input.policy.workerReadBoundary } : {}),
   };
 }

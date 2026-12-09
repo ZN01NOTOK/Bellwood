@@ -78,7 +78,7 @@ const SANDBOX_BOUNDARY_ENTRIES = [
   "src/shared/write-scope.ts",
   "src/shared/readonly-policy.ts",
 ] as const;
-const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
+const SANDBOX_RULE_HEADING = "### Worker sandboxes keep writes and normal Worker reads out of the data directory";
 const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^/]+\/(?:readonly[^/]*|acp-config|settings|gemini-dir)\.ts$/u;
 const SANDBOX_BOUNDARY_MODULES = SANDBOX_BOUNDARY_ENTRIES.map((entry) => basename(entry, ".ts"));
 const SANDBOX_SYMBOL_STEMS = [

@@ -75,9 +75,7 @@ export function isBlockedStageTarget(
 ): boolean {
   const hardBoundaries = [
     ...(policy.protectedRoots ?? []),
-    ...(policy.dataDirScope ? [policy.dataDirScope.dataDir] : []),
     ...(policy.stateDir ? [policy.stateDir] : []),
-    ...(policy.isolatedReadDir ? [policy.isolatedReadDir.root] : []),
   ].map(realpathOrSelf);
   if (hardBoundaries.some((b) => isPathInsideOrEqual(b, realTarget))) return true;
   if (matchesSecretGlob(realTarget, policy.secretGlobs)) return true;
@@ -134,9 +132,7 @@ export interface SessionDirBoundaryContext {
 function protectedWriteBoundaries(ctx: SessionDirBoundaryContext): string[] {
   return [
     ...(ctx.policy.protectedRoots ?? []),
-    ...(ctx.policy.dataDirScope ? [ctx.policy.dataDirScope.dataDir] : []),
     ...(ctx.policy.stateDir ? [ctx.policy.stateDir] : []),
-    ...(ctx.policy.isolatedReadDir ? [ctx.policy.isolatedReadDir.root] : []),
     ...ctx.policy.secretPaths,
     ...ctx.extraSecretPaths,
     ...ctx.blockedWriteDirs,

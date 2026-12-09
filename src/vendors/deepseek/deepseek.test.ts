@@ -28,7 +28,6 @@ import {
   READONLY_SECRET_HOME_PATHS,
   agentLaunchArgs,
   buildReadonlyPolicy,
-  dataDirReadScope,
   bundledModelCatalog,
   notFoundCode,
   vendorFailureOf,
@@ -820,11 +819,10 @@ rl.on("line", (line) => {
     writeFileSync(otherVendorSecret, "{}", { mode: 0o600 });
 
     const basePolicy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: join(h.dir, "ro-state") });
-    const dataDirScope = dataDirReadScope({ dataDir: join(h.dir, "data"), launchDir: join(h.dir, "data", "state", "launch", "1") });
     h.setReadonly({
       ...basePolicy,
       secretPaths: [...basePolicy.secretPaths, ownCredFile, ownEnvFile, otherVendorSecret],
-      dataDirScope,
+      protectedRoots: [join(h.dir, "data")],
     });
 
     const row = h.addSession();
@@ -861,14 +859,11 @@ rl.on("line", (line) => {
     expect(spawned.input.writableDirs).toContain(stateDir);
     expect(spawned.input.writableFileGlobs).toEqual([join(dshHome, "profiles", "acp", "cordis.yml"), join(dshHome, ".anonymous-user-id")]);
 
-    // 自身的 .credentials.yaml、.env 放行读（盖过 **/.env 通配，仍不可写），别家敏感文件仍禁读
-    expect(spawned.input.readableFiles).toEqual([realpathSync(ownCredFile), realpathSync(ownEnvFile)]);
-    expect(spawned.input.secretPaths).not.toContain(realpathSync(ownCredFile));
-    expect(spawned.input.secretPaths).not.toContain(realpathSync(ownEnvFile));
-    expect(spawned.input.secretPaths).toContain(otherVendorSecret);
-    expect(spawned.input.secretGlobs).toContain("**/.env");
-    // 数据目录读边界原样交给外层只读沙箱（整个数据目录禁读，只放行几处）
-    expect(spawned.input.dataDirScope).toEqual(dataDirScope);
+    // 读权限与项目经理一致：自身和别家的凭据、.env、数据目录都不禁读（凭据仍不可写）
+    expect(spawned.input.secretPaths).toBeUndefined();
+    expect(spawned.input.secretGlobs).toBeUndefined();
+    expect(spawned.input.dataDirScope).toBeUndefined();
+    expect(spawned.input.writableDirs).not.toContain(realpathSync(ownCredFile));
 
     // 核对 ACP request_permission 裁决结果
     const outcomes = Object.fromEntries(
@@ -1282,7 +1277,6 @@ fs.writeFileSync(path.join(profDir, "package.json"), "{}\\n");
       expect(hFnEnv.readonlySpawns.length).toBeGreaterThanOrEqual(1);
       const roInput = hFnEnv.readonlySpawns.at(-1)!.input;
       expect(roInput.writableDirs.some((p) => p.includes("fn-dsh-home-2"))).toBe(true);
-      expect(roInput.readableFiles?.some((p) => p.includes("fn-dsh-home-2"))).toBe(true);
       expect(resolveDeepSeekHome("/fallback-home", { dsh_home: "C:\\Custom\\Dsh" })).toBe("C:\\Custom\\Dsh");
     } finally {
       rmSync(tmpBase, { recursive: true, force: true });

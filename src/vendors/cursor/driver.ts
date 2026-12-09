@@ -187,7 +187,6 @@ const cursorAcpConfig: AcpDriverConfig = {
       return dirs;
     },
     writableFileGlobs: (homeDir) => [join(homeDir, ".cursor", "statsig-cache.json")],
-    readableFiles: (homeDir) => (cursorSpec.home.readonlySecrets ?? []).map((rel) => join(homeDir, rel)),
   },
   timeouts: {
     startTimeoutMs: CURSOR_START_TIMEOUT_MS,

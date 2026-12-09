@@ -1141,7 +1141,7 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
       expect(existsSync(probeTarget)).toBe(false);
     } else {
       expect(capturedSandboxInput).not.toBeNull();
-      expect(capturedSandboxInput!.secretPaths.length).toBeGreaterThan(0);
+      expect(capturedSandboxInput!.secretPaths).toBeUndefined();
       expect(capturedSandboxInput!.writableDirs).toContain(h.logDir);
       const roTmpDir = capturedSandboxInput!.tmpDir;
       expect(roTmpDir).toContain(join("tmp", String(row.id)));

@@ -11,7 +11,6 @@ import {
   buildReadonlyPolicy,
   commandMayWriteOutsideScope,
   compileReadonlyMcpHookPlan,
-  dataDirReadScope,
   scopeAllowsWrite,
   workerWriteScope,
   type AgentSessionRow,
@@ -599,12 +598,8 @@ rl.on("line", (line) => {
 
       const sshDir = join(home, ".ssh");
       mkdirSync(sshDir, { recursive: true });
-      writeFileSync(join(sshDir, "id_test"), "SECRET_SSH_KEY");
-      const roPolicy = buildReadonlyPolicy({
-        homeDir: home,
-        stateDir,
-        dataDirScope: dataDirReadScope({ dataDir, launchDir, extraReadable: [own] }),
-      });
+      writeFileSync(join(sshDir, "id_test"), "SECRET_SSH_KEY\n");
+      const roPolicy = buildReadonlyPolicy({ homeDir: home, stateDir, protectedRoots: [dataDir] });
       const roCacheDirs = resolveReadonlyCacheDirs({
         homeDir: home,
         platform: process.platform,
@@ -615,6 +610,7 @@ rl.on("line", (line) => {
       const roScript = [
         'echo hacked > "$OWN/ro-pwned" 2>/dev/null && echo WROTE_OWN',
         'echo hacked > "$STATE/ro-pwned" 2>/dev/null && echo WROTE_STATE',
+        'echo hacked > "$SSH/ro-pwned" 2>/dev/null && echo WROTE_SSH',
         'cat "$SSH/id_test" 2>/dev/null && echo READ_SSH',
         'echo ok > "$TMPDIR/ro-tmp.txt" && echo ok > "$HOME/.npm/ro-cache.txt" && echo RO_OK',
       ].join("; ");
@@ -624,9 +620,7 @@ rl.on("line", (line) => {
           tmpDir: tmp,
           writableDirs: roCacheDirs,
           writableFileRegexes: [],
-          secretPaths: roPolicy.secretPaths,
-          secretGlobs: roPolicy.secretGlobs,
-          dataDirScope: roPolicy.dataDirScope,
+          protectedRoots: roPolicy.protectedRoots,
         },
         process.platform,
       );
@@ -635,9 +629,10 @@ rl.on("line", (line) => {
         env: { ...process.env, HOME: home, STATE: stateDir, OWN: own, SSH: sshDir, TMPDIR: tmp },
         encoding: "utf8",
       });
-      expect(roOut.trim()).toBe("RO_OK");
+      expect(roOut.trim().split("\n")).toEqual(["SECRET_SSH_KEY", "READ_SSH", "RO_OK"]);
       expect(existsSync(join(own, "ro-pwned"))).toBe(false);
       expect(existsSync(join(stateDir, "ro-pwned"))).toBe(false);
+      expect(existsSync(join(sshDir, "ro-pwned"))).toBe(false);
       expect(existsSync(join(home, ".npm", "ro-cache.txt"))).toBe(true);
     }
   });
@@ -796,21 +791,9 @@ describe("regression: unchanged sandbox security boundaries", () => {
     expect(macProfile).toContain(`(deny file-read* (subpath "${dataDir}"))`);
     expect(macProfile).toContain(`(allow network-outbound (literal "${dataDir}/run/hub.sock"))`);
 
-    const roPolicy = buildReadonlyPolicy({
-      homeDir: "/Users/u",
-      stateDir: `${dataDir}/state`,
-      dataDirScope: dataDirReadScope({ dataDir, launchDir, extraReadable: [own] }),
-    });
-    const macRo = readonlySeatbeltProfile({
-      tmpDir: "/private/tmp/ro-1",
-      writableDirs: [],
-      writableFileRegexes: [],
-      secretPaths: roPolicy.secretPaths,
-      secretGlobs: roPolicy.secretGlobs,
-      dataDirScope: roPolicy.dataDirScope,
-    });
+    const macRo = readonlySeatbeltProfile({ tmpDir: "/private/tmp/ro-1", writableDirs: [], writableFileRegexes: [], protectedRoots: [dataDir] });
     expect(macRo).toContain("(deny file-write*)");
-    expect(macRo).toContain('(deny file-read* (subpath "/Users/u/.ssh"))');
+    expect(macRo).not.toContain("(deny file-read*");
 
     const linuxArgs = bwrapArgs({ command: "/bin/agent", args: [] }, scope, { uid: 1000, exists: () => true, realpath: (p) => p });
     expect(linuxArgs).toContain("--disable-userns");

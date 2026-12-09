@@ -10,17 +10,15 @@ import { AGENT_VENDORS, buildReadonlyPolicy, dataDirReadScope, workerWriteScope 
 import { agyReadonlySandboxInput } from "../../vendors/agy/readonly.ts";
 import { codexReadonlyConfig } from "../../vendors/codex/protocol.ts";
 import { piReadonlySandboxInput } from "../../vendors/pi/readonly.ts";
-import { EXPECTED_PROBE_OUTPUT, makeSandboxDataDir, readProbeScript, writeProbeCli } from "./data-dir-fixture.ts";
+import { EXPECTED_PROBE_OUTPUT, EXPECTED_READONLY_PROBE_OUTPUT, makeSandboxDataDir, readProbeScript, writeProbeCli } from "./data-dir-fixture.ts";
 import { forceKill, isAlive, signalChild, signalTarget, termGroupAfterExit } from "./process.ts";
 import { FAKE_CLAUDE, makeHarness, realSleep, type Harness } from "./test-helpers.ts";
 import { createSideChatMemoryStore } from "../side-chat-memory.ts";
 import {
   BWRAP,
-  dataDirDenyList,
   osSandboxAvailable,
   scanSecretGlobs,
   spawnInWriteScope,
-  toolLayerReadScope,
   wrapInOsSandbox,
   wrapInReadonlyOsSandbox,
 } from "./write-scope.ts";
@@ -125,7 +123,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
     expect(existsSync(join(root, "tmp-ok"))).toBe(true);
   });
 
-  it("普通 Worker 与只读 Worker：数据目录读边界——令牌、密钥、库、记忆、日志、备份、别的会话启动目录、遗留顶层项读不到，admin.sock 连不上；自己的启动目录、hub 外壳、放行项照常", async () => {
+  it("普通 Worker 与 hub watch：数据目录读边界——令牌、密钥、库、记忆、日志、备份、别的会话启动目录、遗留顶层项读不到，admin.sock 连不上；只读 Worker 读权限与项目经理一致但哪儿都写不了", async () => {
     const rbRoot = join(root, "rb");
     mkdirSync(rbRoot, { recursive: true });
     const fixture = await makeSandboxDataDir(rbRoot);
@@ -142,18 +140,25 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
       expect(await run(normal)).toEqual(EXPECTED_PROBE_OUTPUT);
       const roTmp = join(rbRoot, "ro-tmp");
       mkdirSync(roTmp, { recursive: true });
-      const readonly = wrapInReadonlyOsSandbox(
+      const watch = wrapInReadonlyOsSandbox(
         { command: "/bin/sh", args: ["-c", readProbeScript()] },
-        { tmpDir: roTmp, writableDirs: [], writableFileRegexes: [], secretPaths: [], secretGlobs: [], dataDirScope: scope.readScope },
+        { tmpDir: roTmp, writableDirs: [], writableFileRegexes: [], dataDirScope: scope.readScope },
         "linux",
       );
-      expect(await run(readonly)).toEqual(EXPECTED_PROBE_OUTPUT);
+      expect(await run(watch)).toEqual(EXPECTED_PROBE_OUTPUT.filter((mark) => !mark.endsWith("_WRITTEN")));
+      const readonly = wrapInReadonlyOsSandbox(
+        { command: "/bin/sh", args: ["-c", readProbeScript()] },
+        { tmpDir: roTmp, writableDirs: [], writableFileRegexes: [], protectedRoots: [fixture.dataDir] },
+        "linux",
+      );
+      fixture.createLate();
+      expect((await run(readonly)).sort()).toEqual(EXPECTED_READONLY_PROBE_OUTPUT);
     } finally {
       await fixture.close();
     }
   });
 
-  it("六家厂商：普通 Worker 照各自的包法起、外层只读的 agy 和 pi 照各自的只读参数起，hub 外壳能跑、hub.sock 连得上，密钥和沙箱命令拼好之后才建的敏感文件都读不到", async () => {
+  it("六家厂商：普通 Worker 照各自的包法起、外层只读的 agy 和 pi 照各自的只读参数起，hub 外壳能跑、hub.sock 连得上；普通 Worker 读不到数据目录敏感文件，只读 Worker 读得到但写不了", async () => {
     const vbRoot = join(root, "vb");
     const fakeHome = join(vbRoot, "user");
     mkdirSync(fakeHome, { recursive: true });
@@ -172,11 +177,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
       for (const vendor of AGENT_VENDORS) {
         expect(await run(spawnInWriteScope(vendor, { command: cli, args: [] }, scope, undefined, undefined, "linux")), vendor).toEqual(EXPECTED_PROBE_OUTPUT);
       }
-      const policy = buildReadonlyPolicy({
-        homeDir: fakeHome,
-        stateDir: fixture.stateDir,
-        dataDirScope: dataDirReadScope({ dataDir: fixture.dataDir, launchDir: fixture.launchDir, extraReadable: [fixture.own] }),
-      });
+      const policy = buildReadonlyPolicy({ homeDir: fakeHome, stateDir: fixture.stateDir, protectedRoots: [fixture.dataDir] });
       for (const [vendor, build] of [
         ["agy", (tmpDir: string) => agyReadonlySandboxInput({ homeDir: fakeHome, tmpDir, policy })],
         ["pi", (tmpDir: string) => piReadonlySandboxInput({ homeDir: fakeHome, tmpDir, policy })],
@@ -185,7 +186,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
         mkdirSync(tmpDir, { recursive: true });
         const readonly = wrapInReadonlyOsSandbox({ command: cli, args: [] }, build(tmpDir), "linux");
         expect(readonly.osSandboxed).toBe(true);
-        expect(await run(readonly), vendor).toEqual(EXPECTED_PROBE_OUTPUT);
+        expect((await run(readonly)).sort(), vendor).toEqual(EXPECTED_READONLY_PROBE_OUTPUT);
       }
     } finally {
       await fixture.close();
@@ -504,7 +505,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
     }
   });
 
-  it("keeps hub, hub.sock, router-home, and side-chat snapshots usable under Codex Linux bwrap while masking state and admin.sock", async () => {
+  it("lets read-only Codex under Linux bwrap read the data dir, logs, credentials, and its snapshot like the PM while every write stays blocked", async () => {
     const codexBase = realpathSync.native(mkdtempSync(join("/tmp", "ah-codex-bwrap-")));
     const fakeHome = join(codexBase, "user");
     const scmemTmp = join(codexBase, "scmem-tmp");
@@ -563,61 +564,25 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
     try {
       const s1 = store.allocate(1);
       writeFileSync(join(s1.path, "MEMORY.md"), "SC_SNAPSHOT");
-      const scScope = dataDirReadScope({ dataDir: fixture.dataDir, launchDir: fixture.launchDir });
-      const scPolicy = buildReadonlyPolicy({
-        homeDir: fakeHome,
-        stateDir: fixture.stateDir,
-        dataDirScope: scScope,
-        dataDirDenied: dataDirDenyList(toolLayerReadScope(scScope, fixture.launchDir)),
-        isolatedReadDir: { root: store.root, allow: s1.path },
-      });
-      const scFs = codexReadonlyConfig(scPolicy, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
-      const scScript = [
+      const policy = buildReadonlyPolicy({ homeDir: fakeHome, stateDir: fixture.stateDir, protectedRoots: [fixture.dataDir, store.root] });
+      const fs = (codexReadonlyConfig(policy, { platform: "linux" })["permissions.hub_readonly.filesystem"] ?? {}) as Record<string, string>;
+      expect(fs).toEqual({});
+      const script = [
         'PATH="$D/run/bin:$PATH" hub',
         `"$N" -e '${connectCheck}'`,
         'cat "$S1/MEMORY.md"; echo ""',
-        'cat "$D/state/ui-token" 2>/dev/null && echo LEAK_UI_TOKEN',
-        'cat "$H/.codex/auth.json" 2>/dev/null && echo LEAK_AUTH',
-        'ls -A "$R" 2>/dev/null | grep -q . && echo LEAK_SCMEM_LIST',
+        'cat "$D/state/ui-token" >/dev/null 2>&1 && echo READ_UI_TOKEN',
+        'cat "$D/state/hub.sqlite" >/dev/null 2>&1 && echo READ_DB',
+        'cat "$D/state/logs/daemon.log" >/dev/null 2>&1 && echo READ_LOGS',
+        'cat "$H/.codex/auth.json" >/dev/null 2>&1 && echo READ_AUTH',
         'echo hack > "$O/bad.txt" 2>/dev/null && echo LEAK_WRITE',
+        'echo hack > "$D/state/bad.txt" 2>/dev/null && echo LEAK_STATE_WRITE',
         "echo SC_DONE",
       ].join("; ");
-      const scOut = await runCodexBwrap(scFs, scScript, {
-        ...process.env,
-        ...fixture.env,
-        H: fakeHome,
-        R: store.root,
-        S1: s1.path,
-      });
-      expect(scOut).toEqual(["HUB_RAN", "HUB_CONNECTED", "SC_SNAPSHOT", "SC_DONE"]);
-
-      const routerHome = join(fixture.stateDir, "router-home");
-      const rtScope = dataDirReadScope({ dataDir: fixture.dataDir, launchDir: fixture.launchDir, extraReadable: [routerHome] });
-      const rtPolicy = buildReadonlyPolicy({
-        homeDir: fakeHome,
-        stateDir: fixture.stateDir,
-        dataDirScope: rtScope,
-        dataDirDenied: dataDirDenyList(toolLayerReadScope(rtScope, fixture.launchDir)),
-        isolatedReadDir: { root: store.root },
-      });
-      const rtFs = codexReadonlyConfig(rtPolicy, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
-      const rtScript = [
-        'cd "$RH" && test "$(pwd -P)" = "$RH" && echo ROUTER_CWD_OK',
-        'PATH="$D/run/bin:$PATH" hub',
-        `"$N" -e '${connectCheck}'`,
-        'cat "$D/state/ui-token" 2>/dev/null && echo LEAK_UI_TOKEN',
-        'cat "$D/state/hub.sqlite" 2>/dev/null && echo LEAK_DB',
-        'cat "$S1/MEMORY.md" 2>/dev/null && echo LEAK_SCMEM',
-        'echo hack > "$RH/bad.txt" 2>/dev/null && echo LEAK_WRITE',
-        "echo RT_DONE",
-      ].join("; ");
-      const rtOut = await runCodexBwrap(rtFs, rtScript, {
-        ...process.env,
-        ...fixture.env,
-        RH: routerHome,
-        S1: s1.path,
-      });
-      expect(rtOut).toEqual(["ROUTER_CWD_OK", "HUB_RAN", "HUB_CONNECTED", "RT_DONE"]);
+      const out = await runCodexBwrap(fs, script, { ...process.env, ...fixture.env, H: fakeHome, S1: s1.path });
+      expect(out.sort()).toEqual(
+        ["HUB_RAN", "HUB_CONNECTED", "ADMIN_CONNECTED", "SC_SNAPSHOT", "READ_UI_TOKEN", "READ_DB", "READ_LOGS", "READ_AUTH", "SC_DONE"].sort(),
+      );
     } finally {
       await store.sweepOrphans(new Set());
       store.cleanupEmptyRoot();

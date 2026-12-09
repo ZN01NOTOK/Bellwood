@@ -112,10 +112,13 @@ async function httpProbe(server: Extract<CanonicalMcpServer, { transport: "http"
 
 type StdioServer = Extract<CanonicalMcpServer, { transport: "stdio" }>;
 
+// The probe starts a not-yet-vetted third-party service, so it keeps a regular Worker's read isolation.
 function probeSandbox(policy: ReadonlyPolicy, temp: string, scanned: readonly string[]): ReadonlySandboxInput {
+  const boundary = policy.workerReadBoundary;
   return {
-    tmpDir: temp, stateDir: policy.stateDir, protectedRoots: policy.protectedRoots, dataDirScope: policy.dataDirScope && { ...policy.dataDirScope, connectable: [] },
-    ...(policy.isolatedReadDir ? { isolatedReadDir: { root: policy.isolatedReadDir.root } } : {}),
+    tmpDir: temp, stateDir: policy.stateDir, protectedRoots: policy.protectedRoots,
+    ...(boundary ? { dataDirScope: { ...boundary.readScope, connectable: [] } } : {}),
+    ...(boundary?.isolatedReadDir ? { isolatedReadDir: { root: boundary.isolatedReadDir.root } } : {}),
     secretGlobs: policy.secretGlobs, secretPaths: [...new Set([...policy.secretPaths, ...scanned])], writableDirs: [], writableFileRegexes: [],
   };
 }
@@ -135,9 +138,9 @@ export function prepareStdioProbe(server: StdioServer, input: ReadonlyMcpAnnotat
     secretPaths: [...policy.secretPaths, ...scanned],
     protectedRoots: [
       ...policy.protectedRoots ?? [],
-      ...policy.dataDirScope ? [policy.dataDirScope.dataDir] : [],
+      ...policy.workerReadBoundary ? [policy.workerReadBoundary.readScope.dataDir] : [],
       ...policy.stateDir ? [policy.stateDir] : [],
-      ...policy.isolatedReadDir ? [policy.isolatedReadDir.root] : [],
+      ...policy.workerReadBoundary?.isolatedReadDir ? [policy.workerReadBoundary.isolatedReadDir.root] : [],
     ],
   });
   return { command: launch.command, args: [...launch.args, ...server.args], env };

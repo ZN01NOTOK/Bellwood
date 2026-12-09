@@ -1,5 +1,6 @@
 // Startup and shutdown order lives only in this file; shutdown unwinds exactly as far as startup got.
 import { createReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
+import { createDaemonProxy, installDaemonProxy } from "./proxy.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -223,6 +224,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     lock?: DirLock;
     processLedger?: ProcessLedger;
     uninstallProcessLedger?: () => void;
+    uninstallDaemonProxy?: () => void;
     stopFileCleanup?: () => void;
     stopWorkerRetention?: () => void;
     cleanupSideChatRoot?: () => void;
@@ -322,12 +324,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (parts.processLedger) await step("子进程记录", () => parts.processLedger!.shutdown({ timeoutMs: PROCESS_LEDGER_SHUTDOWN_WAIT_MS }));
     if (db) await step("数据库", () => db.close());
     parts.uninstallProcessLedger?.();
+    parts.uninstallDaemonProxy?.();
     parts.cleanupSideChatRoot?.();
     if (lock) await step("目录锁", () => lock.release());
   };
 
   try {
     parts.lock = acquireLock(paths.lockFile);
+    const daemonProxy = createDaemonProxy({ baseEnv: env });
+    parts.uninstallDaemonProxy = installDaemonProxy(daemonProxy);
+    const proxySummary = daemonProxy.formatSummary();
+    if (proxySummary !== null) log(`${LOG_PREFIX} 已启用出站代理：${proxySummary}`);
     // Reclaim children left by a crash, killing only recorded pids whose start time still matches.
     const processLedger = createProcessLedger({ file: paths.childProcessesFile, log });
     parts.processLedger = processLedger;

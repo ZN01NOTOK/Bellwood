@@ -9,6 +9,7 @@ import {
 } from "../../shared/index.ts";
 import { STEP_INPUT_KEYS, pickStepInput } from "../../shared/step-labels.ts";
 import { PARENT_SESSION_ENV } from "../../vendors/parent-session-env.ts";
+import { getActiveChildProxyEnv } from "../proxy.ts";
 
 export { PARENT_SESSION_ENV, pickStepInput };
 
@@ -41,28 +42,66 @@ export function parseUsage(usage: unknown): Omit<TokenUsage, "context"> {
   };
 }
 
+const HTTP_PROXY_KEYS = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] as const;
+const NO_PROXY_KEYS = ["NO_PROXY", "no_proxy"] as const;
+const NODE_USE_ENV_PROXY_KEY = "NODE_USE_ENV_PROXY";
+
+function hasNonEmptyEnv(env: Record<string, string>, names: readonly string[], caseInsensitive: boolean): boolean {
+  if (!caseInsensitive) return names.some((k) => (env[k] ?? "").trim() !== "");
+  const lowerNames = new Set(names.map((k) => k.toLowerCase()));
+  return Object.entries(env).some(([k, v]) => lowerNames.has(k.toLowerCase()) && v.trim() !== "");
+}
+
+function hasAnyKey(obj: Record<string, string> | undefined, names: readonly string[], caseInsensitive: boolean): boolean {
+  if (!obj) return false;
+  if (!caseInsensitive) return names.some((k) => Object.prototype.hasOwnProperty.call(obj, k));
+  const lowerNames = new Set(names.map((k) => k.toLowerCase()));
+  return Object.keys(obj).some((k) => lowerNames.has(k.toLowerCase()));
+}
+
+function setEnvCaseAware(env: Record<string, string>, key: string, value: string, caseInsensitive: boolean): void {
+  if (caseInsensitive) {
+    const lower = key.toLowerCase();
+    for (const existing of Object.keys(env)) {
+      if (existing.toLowerCase() === lower && existing !== key) delete env[existing];
+    }
+  }
+  env[key] = value;
+}
+
 export function buildChildEnv(
   base: Record<string, string | undefined>,
   extra: Record<string, string> | undefined,
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
-  const parentDenyUpper = platform === "win32" ? new Set(PARENT_SESSION_ENV.map((k) => k.toUpperCase())) : null;
+  const isWin = platform === "win32";
+  const parentDenyUpper = isWin ? new Set(PARENT_SESSION_ENV.map((k) => k.toUpperCase())) : null;
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined) continue;
     if (parentDenyUpper ? parentDenyUpper.has(k.toUpperCase()) : PARENT_SESSION_ENV.includes(k)) continue;
     env[k] = v;
   }
-  if (!extra) return env;
-  if (platform !== "win32") return { ...env, ...extra };
-  for (const [ek, ev] of Object.entries(extra)) {
-    const lower = ek.toLowerCase();
-    for (const existingKey of Object.keys(env)) {
-      if (existingKey.toLowerCase() === lower && existingKey !== ek) {
-        delete env[existingKey];
-      }
+  if (extra) {
+    for (const [ek, ev] of Object.entries(extra)) {
+      setEnvCaseAware(env, ek, ev, isWin);
     }
-    env[ek] = ev;
+  }
+  const activeProxy = getActiveChildProxyEnv();
+  if (!hasNonEmptyEnv(env, HTTP_PROXY_KEYS, isWin) && !hasAnyKey(extra, HTTP_PROXY_KEYS, isWin)) {
+    if (activeProxy.HTTP_PROXY) setEnvCaseAware(env, "HTTP_PROXY", activeProxy.HTTP_PROXY, isWin);
+    if (activeProxy.HTTPS_PROXY) setEnvCaseAware(env, "HTTPS_PROXY", activeProxy.HTTPS_PROXY, isWin);
+  }
+  if (
+    activeProxy.NO_PROXY
+    && hasNonEmptyEnv(env, HTTP_PROXY_KEYS, isWin)
+    && !hasNonEmptyEnv(env, NO_PROXY_KEYS, isWin)
+    && !hasAnyKey(extra, NO_PROXY_KEYS, isWin)
+  ) {
+    setEnvCaseAware(env, "NO_PROXY", activeProxy.NO_PROXY, isWin);
+  }
+  if (hasNonEmptyEnv(env, HTTP_PROXY_KEYS, isWin) && !hasAnyKey(env, [NODE_USE_ENV_PROXY_KEY], isWin)) {
+    env[NODE_USE_ENV_PROXY_KEY] = "1";
   }
   return env;
 }

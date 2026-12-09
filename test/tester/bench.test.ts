@@ -262,6 +262,46 @@ describe("openBench", () => {
     const linuxEnv = localDaemonEnv({ config: c, instance: local(c), codeDir: "/code", mode: "real", platform: "linux", baseEnv: {} });
     expect(linuxEnv[AGY_FORCE_FILE_TOKEN_STORAGE_ENV]).toBeUndefined();
   });
+
+  it("preserves host proxy environment variables in localDaemonEnv without leaking unrelated secrets", () => {
+    const c = config(scratch());
+    const env = localDaemonEnv({
+      config: c,
+      instance: local(c),
+      codeDir: "/code",
+      mode: "real",
+      platform: "darwin",
+      baseEnv: {
+        HTTP_PROXY: "http://127.0.0.1:7897",
+        HTTPS_PROXY: "http://127.0.0.1:7897",
+        ALL_PROXY: "socks5://127.0.0.1:7897",
+        NO_PROXY: "localhost,127.0.0.1",
+        http_proxy: "http://127.0.0.1:7897",
+        NODE_USE_ENV_PROXY: "1",
+        SECRET_TOKEN: "must-not-leak",
+      },
+    });
+    expect(env).toMatchObject({
+      HTTP_PROXY: "http://127.0.0.1:7897",
+      HTTPS_PROXY: "http://127.0.0.1:7897",
+      ALL_PROXY: "socks5://127.0.0.1:7897",
+      NO_PROXY: "localhost,127.0.0.1",
+      http_proxy: "http://127.0.0.1:7897",
+      NODE_USE_ENV_PROXY: "1",
+    });
+    expect(env.SECRET_TOKEN).toBeUndefined();
+
+    const winEnv = localDaemonEnv({
+      config: c,
+      instance: local(c),
+      codeDir: "/code",
+      mode: "real",
+      platform: "win32",
+      baseEnv: { Https_Proxy: "http://127.0.0.1:8443", No_Proxy: "localhost" },
+    });
+    expect(winEnv.Https_Proxy).toBe("http://127.0.0.1:8443");
+    expect(winEnv.No_Proxy).toBe("localhost");
+  });
 });
 
 describe("bench configuration at command boundaries", () => {

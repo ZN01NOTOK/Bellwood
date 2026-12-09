@@ -3314,6 +3314,22 @@ button.settings-tile[data-state="checked"] .settings-tile-preview {
   padding-inline: 1rem 0.5rem;
   border-bottom: 1px solid var(--border);
   background: var(--background);
+  container: lightbox-bar / inline-size;
+}
+/* In a narrow window or at a large interface scale the file actions drop to icons, so the name and Close stay in the bar. */
+@container lightbox-bar (max-width: 52rem) {
+  .image-lightbox-actions > * {
+    width: 2rem;
+    padding-inline: 0;
+  }
+  .image-lightbox-actions .file-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 .image-lightbox-bar button[aria-pressed="true"] {
   background: var(--control-selected-surface);

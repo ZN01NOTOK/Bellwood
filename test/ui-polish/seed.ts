@@ -525,6 +525,9 @@ function stress(s: Story): void {
   s.ids["graph.done"] = done.data.graph.id;
   s.ledger.hubCall(qing.sessionId, "graph.done", { graphId: done.data.graph.id, nodeKey: "ship", summary: "发布完成" });
   s.ledger.hubCall(qing.sessionId, "graph.finish", { graphId: done.data.graph.id, summary: "1.4 发布完成", unmergedOk: true });
+  // Every step done but not delivered yet, so Active shows the Delivery row waiting on the PM.
+  const ready = s.ledger.hubCall(qing.sessionId, "graph.create", { specJson: JSON.stringify({ title: "周报模板", steps: [{ key: "draft", title: "起草周报模板" }] }) });
+  s.ledger.hubCall(qing.sessionId, "graph.done", { graphId: ready.data.graph.id, nodeKey: "draft", summary: "模板写好了" });
   for (let i = 1; i <= 13; i++) {
     const w = s.worker(qing, undefined, `抓取任务 ${i}：一个比较长的 Worker 标题，用来看右栏会不会换行`, `处理第 ${i} 批站点。`, `第 ${i} 批做完了。`);
     if (i <= 4) s.ledger.hubCall(qing.sessionId, "worker.end", { workerId: w.id });

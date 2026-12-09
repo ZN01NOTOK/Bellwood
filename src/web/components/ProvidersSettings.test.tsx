@@ -212,6 +212,42 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function mockSheetResize(initialWidth: number) {
+  const observers = new Map<ResizeObserver, { cb: ResizeObserverCallback; targets: Set<Element> }>();
+  let currentWidth = initialWidth;
+  class MockResizeObserver implements ResizeObserver {
+    private targets = new Set<Element>();
+    constructor(cb: ResizeObserverCallback) {
+      observers.set(this, { cb, targets: this.targets });
+    }
+    observe(target: Element) {
+      this.targets.add(target);
+      observers.get(this)?.cb(
+        [{ target, contentRect: { width: currentWidth } } as unknown as ResizeObserverEntry],
+        this,
+      );
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      this.targets.clear();
+      observers.delete(this);
+    }
+  }
+  vi.stubGlobal("ResizeObserver", MockResizeObserver);
+  return (nextWidth: number) => {
+    currentWidth = nextWidth;
+    act(() => {
+      for (const [obs, rec] of observers) {
+        for (const target of rec.targets) {
+          rec.cb([{ target, contentRect: { width: nextWidth } } as unknown as ResizeObserverEntry], obs);
+        }
+      }
+    });
+  };
+}
+
 describe("桌面端 Settings → Providers", () => {
   it("6 家统一渲染 3 种状态（绿点 Account… / 琥珀点 Sign in… / 灰点 Install）+ 下方 Vendor sync，零 · 拼接", async () => {
     const api = new FakeApi(makeSnapshot({}));
@@ -1096,40 +1132,7 @@ describe("桌面端 Settings → Providers", () => {
   });
 
   it("switches between split and drill-down by the Providers sheet width in rem across interface scales", async () => {
-    const observers = new Map<ResizeObserver, { cb: ResizeObserverCallback; targets: Set<Element> }>();
-    let currentWidth = 800;
-    class MockResizeObserver implements ResizeObserver {
-      private targets = new Set<Element>();
-      constructor(cb: ResizeObserverCallback) {
-        observers.set(this, { cb, targets: this.targets });
-      }
-      observe(target: Element) {
-        this.targets.add(target);
-        observers.get(this)?.cb(
-          [{ target, contentRect: { width: currentWidth } } as unknown as ResizeObserverEntry],
-          this,
-        );
-      }
-      unobserve(target: Element) {
-        this.targets.delete(target);
-      }
-      disconnect() {
-        this.targets.clear();
-        observers.delete(this);
-      }
-    }
-    vi.stubGlobal("ResizeObserver", MockResizeObserver);
-    const resizeSheet = (nextWidth: number) => {
-      currentWidth = nextWidth;
-      act(() => {
-        for (const [obs, rec] of observers) {
-          for (const target of rec.targets) {
-            rec.cb([{ target, contentRect: { width: nextWidth } } as unknown as ResizeObserverEntry], obs);
-          }
-        }
-      });
-    };
-
+    const resizeSheet = mockSheetResize(800);
     document.documentElement.dataset.uiScale = "sm";
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
@@ -1145,19 +1148,63 @@ describe("桌面端 Settings → Providers", () => {
 
       expect(sheetEl).toHaveAttribute("data-layout", "split");
       expect(within(panel).getByRole("button", { name: "Done" })).toBeVisible();
+      const pane = within(panel).getByRole("region", { name: vendorLabel(v0) });
+      await user.click(within(pane).getByRole("button", { name: "Sign out" }));
+      const prompt = within(pane).getByText(`Sign out of ${vendorLabel(v0)}?`);
 
       act(() => {
         document.documentElement.dataset.uiScale = "xl";
       });
       await waitFor(() => expect(sheetEl).toHaveAttribute("data-layout", "drill"));
       expect(within(panel).getByRole("button", { name: "Providers" })).toBeVisible();
-      expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+      expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBe(pane);
+      expect(pane).toContainElement(prompt);
 
       resizeSheet(1004);
       await waitFor(() => expect(sheetEl).toHaveAttribute("data-layout", "split"));
       expect(within(panel).getByRole("button", { name: "Done" })).toBeVisible();
+      expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBe(pane);
+      expect(pane).toContainElement(prompt);
     } finally {
       delete document.documentElement.dataset.uiScale;
+    }
+  });
+
+  it("keeps the Vendor sync detail node and its expanded row when the sheet crosses the split breakpoint", async () => {
+    const resizeSheet = mockSheetResize(1004);
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: {
+        scannedAt: 1,
+        truncated: false,
+        mcpServers: [],
+        skills: [{
+          key: "global:review-helper",
+          name: "review-helper",
+          scope: "global",
+          sourcePath: "/skills/review-helper",
+          vendors: [{ vendor: "claude", label: "Claude Code", status: "will_link" }],
+        }],
+        nonSyncable: [],
+      },
+    });
+    api.install();
+
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    const sheetEl = panel.querySelector("[data-providers-sheet]")!;
+    await user.click(await within(panel).findByRole("button", { name: "Scan…" }));
+    const pane = await within(panel).findByRole("region", { name: "Vendor sync" });
+    const toggle = await within(pane).findByRole("button", { name: /review-helper/, expanded: false });
+    await user.click(toggle);
+    for (const [width, layout] of [[600, "drill"], [1004, "split"], [600, "drill"]] as const) {
+      resizeSheet(width);
+      await waitFor(() => expect(sheetEl).toHaveAttribute("data-layout", layout));
+      expect(within(panel).getByRole("region", { name: "Vendor sync" })).toBe(pane);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
     }
   });
 

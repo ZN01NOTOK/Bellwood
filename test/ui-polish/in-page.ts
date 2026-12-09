@@ -4,7 +4,7 @@
 
 /** 量出来的一条，同 checks.ts 的 RawHit。 */
 interface RawHit {
-  check: "clipped" | "page-overflow" | "overlap" | "touch-target" | "truncated-no-title" | "off-scale-font" | "dot-joined";
+  check: "clipped" | "page-overflow" | "overlap" | "touch-target" | "truncated-no-title" | "off-scale-font" | "dot-joined" | "baseline-skew";
   rect: { x: number; y: number; w: number; h: number };
   evidence: string;
 }
@@ -180,6 +180,40 @@ export function measureInPage(options: { touch: boolean; allowedFontRemTiers?: r
     }
     const text = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? "").join("");
     if (/\S\s*[·|]\s*\S/.test(text)) hits.push({ check: "dot-joined", rect: rectOf(el.getBoundingClientRect()), evidence: describe(el) });
+  }
+
+  // A text run's baseline sits its font ascent below the top of its glyph box; the canvas reports that ascent without touching the DOM.
+  const ctx = document.createElement("canvas").getContext("2d");
+  const baselineOf = (el: Element): { y: number; size: number; rect: DOMRect } | null => {
+    const node = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
+    if (node === undefined || ctx === null) return null;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const box = range.getClientRects()[0];
+    if (box === undefined) return null;
+    const style = getComputedStyle(el);
+    ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return { y: box.top + ctx.measureText(node.textContent ?? "").fontBoundingBoxAscent, size: parseFloat(style.fontSize), rect: el.getBoundingClientRect() };
+  };
+  for (const row of all) {
+    const style = getComputedStyle(row);
+    if (!style.display.endsWith("flex") || !style.flexDirection.startsWith("row") || style.alignItems !== "center" || content(row)) continue;
+    // Buttons, chips, and badges are boxes centered on purpose; only bare text runs need a shared baseline.
+    const bare = (c: Element) => {
+      const cs = getComputedStyle(c);
+      return !c.matches("button, a, input, select, textarea, [role='button']") && cs.backgroundColor === "rgba(0, 0, 0, 0)" && parseFloat(cs.borderTopWidth) === 0 && parseFloat(cs.borderBottomWidth) === 0;
+    };
+    const runs = [...row.children].filter((c) => ownText(c) && visible(c) && bare(c)).map((c) => ({ el: c, line: baselineOf(c) }));
+    for (let i = 0; i < runs.length; i++) {
+      for (let j = i + 1; j < runs.length; j++) {
+        const a = runs[i]!.line;
+        const b = runs[j]!.line;
+        if (a === null || b === null || Math.abs(a.size - b.size) < 0.05) continue;
+        if (Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top) <= 0) continue;
+        const skew = Math.abs(a.y - b.y);
+        if (skew > 0.5) hits.push({ check: "baseline-skew", rect: rectOf(row.getBoundingClientRect()), evidence: `${describe(runs[i]!.el)}（${a.size}px）和${describe(runs[j]!.el)}（${b.size}px）基线差 ${skew.toFixed(1)}px` });
+      }
+    }
   }
   return hits;
 }

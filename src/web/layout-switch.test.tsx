@@ -521,6 +521,21 @@ describe("layout switch acceptance", () => {
     if (method === "Browser") await waitFor(() => expect(cancels()).toHaveLength(1));
   });
 
+  it("keeps the account sign-out confirmation across desktop and mobile", async () => {
+    const { resize } = boot("#/settings/providers");
+    const user = userEvent.setup();
+    const row = await screen.findByTestId("provider-row-claude");
+    await user.click(within(row).getByRole("button", { name: "Account for Claude Code" }));
+    const pane = await screen.findByRole("region", { name: /Claude Code/ });
+    await user.click(within(pane).getByRole("button", { name: "Sign out" }));
+    const prompt = within(pane).getByText("Sign out of Claude Code?");
+    for (const width of ROUND_TRIPS) {
+      resize(width);
+      expect(screen.getByRole("region", { name: /Claude Code/ })).toBe(pane);
+      expect(pane).toContainElement(prompt);
+    }
+  });
+
   it("keeps an in-flight OAuth start alive across desktop/mobile layout switches without cancelling", async () => {
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     let resolveStart!: (response: { status: number; body: ProviderStatusItem }) => void;

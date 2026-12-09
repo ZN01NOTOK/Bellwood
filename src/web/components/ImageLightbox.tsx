@@ -1,10 +1,9 @@
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { clampView, fitScaleOf, isPannable, steppedScale, wheelFactorOf, zoomAt, zoomPercentOf, type Size, type ZoomView } from "../image-zoom.ts";
-import { HEADER_ICON } from "../limits.ts";
+import { HEADER_ICON, LIGHTBOX_CLICK_SLOP_PX, LIGHTBOX_FIT } from "../limits.ts";
 import { Button } from "../ui/button.tsx";
-import { Dialog, DialogContent } from "../ui/dialog.tsx";
+import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { Minus, Plus, X } from "../ui/icons.ts";
 import { formatBytes } from "../upload.ts";
 import { resolveInlinePreviewUrl, useFileActions } from "./FileActions.tsx";
@@ -12,54 +11,67 @@ import type { PreviewFile } from "./FilePreview.tsx";
 
 type Zoom = { mode: "fit" } | { mode: "free"; view: ZoomView };
 type Point = { x: number; y: number };
+type Stage = { size: Size; fitBox: Size };
 
-function useStageSize(stage: HTMLDivElement | null): Size | null {
-  const [size, setSize] = useState<Size | null>(null);
+function fitBoxOf(size: Size): Size {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  return {
+    w: Math.max(1, Math.min(size.w * LIGHTBOX_FIT.widthRatio, size.w - 2 * LIGHTBOX_FIT.gutterXRem * rem)),
+    h: Math.max(1, Math.min(size.h * LIGHTBOX_FIT.heightRatio, size.h - 2 * LIGHTBOX_FIT.gutterYRem * rem)),
+  };
+}
+
+function useStage(stage: HTMLDivElement | null): Stage | null {
+  const [measured, setMeasured] = useState<Stage | null>(null);
   useEffect(() => {
     if (stage === null) return;
-    const measure = () => setSize({ w: stage.clientWidth, h: stage.clientHeight });
+    const measure = () => {
+      const size = { w: stage.clientWidth, h: stage.clientHeight };
+      setMeasured({ size, fitBox: fitBoxOf(size) });
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
     return () => observer.disconnect();
   }, [stage]);
-  return size;
+  return measured;
 }
 
-function useLightboxZoom(image: Size | null, stage: Size | null) {
+function useLightboxZoom(image: Size | null, stage: Stage | null) {
   const [zoom, setZoom] = useState<Zoom>({ mode: "fit" });
-  const fit = image !== null && stage !== null ? fitScaleOf(image, stage) : 1;
-  const view: ZoomView = zoom.mode === "fit" || image === null || stage === null ? { scale: fit, x: 0, y: 0 } : clampView(zoom.view, image, stage);
+  const size = stage?.size ?? null;
+  const fit = image !== null && stage !== null ? fitScaleOf(image, stage.fitBox) : 1;
+  const view: ZoomView = zoom.mode === "fit" || image === null || size === null ? { scale: fit, x: 0, y: 0 } : clampView(zoom.view, image, size);
   const viewRef = useRef(view);
   viewRef.current = view;
 
   const scaleTo = useCallback(
     (scale: number, point: Point = { x: 0, y: 0 }) => {
-      if (image === null || stage === null) return;
-      setZoom({ mode: "free", view: zoomAt(viewRef.current, scale, point, image, stage) });
+      if (image === null || size === null) return;
+      setZoom({ mode: "free", view: zoomAt(viewRef.current, scale, point, image, size) });
     },
-    [image, stage],
+    [image, size],
   );
   const panTo = useCallback(
     (x: number, y: number) => {
-      if (image === null || stage === null) return;
-      setZoom({ mode: "free", view: clampView({ scale: viewRef.current.scale, x, y }, image, stage) });
+      if (image === null || size === null) return;
+      setZoom({ mode: "free", view: clampView({ scale: viewRef.current.scale, x, y }, image, size) });
     },
-    [image, stage],
+    [image, size],
   );
   return {
     view,
     viewRef,
     fitted: zoom.mode === "fit",
-    pannable: image !== null && stage !== null && isPannable(view, image, stage),
+    pannable: image !== null && size !== null && isPannable(view, image, size),
     scaleTo,
     panTo,
     fit: useCallback(() => setZoom({ mode: "fit" }), []),
   };
 }
 
-function LightboxBar({
+function LightboxControls({
   file,
   percent,
   fitted,
@@ -80,47 +92,51 @@ function LightboxBar({
 }): React.ReactElement {
   const { render, resultLine } = useFileActions(file);
   return (
-    <header className="image-lightbox-bar">
-      <div className="flex min-w-0 flex-1 items-baseline gap-3">
-        <span title={file.name} className="type-panel-title min-w-0 truncate text-foreground">{file.name}</span>
-        {file.size !== null && <span className="type-meta shrink-0 text-muted-foreground tabular-nums">{formatBytes(file.size)}</span>}
-        {resultLine !== null && <span role="status" className="type-meta min-w-0 truncate text-muted-foreground">{resultLine}</span>}
+    <>
+      <div className="image-lightbox-title">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span title={file.name} className="type-panel-title min-w-0 truncate">{file.name}</span>
+          {file.size !== null && <span className="image-lightbox-meta type-meta shrink-0 tabular-nums">{formatBytes(file.size)}</span>}
+        </span>
       </div>
-      <div role="group" aria-label="Zoom" className="flex shrink-0 items-center gap-1">
-        <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out (-)" onClick={onZoomOut}>
+      {resultLine !== null && <div role="status" className="image-lightbox-status type-meta">{resultLine}</div>}
+      <DialogClose asChild>
+        <Button variant="ghost" size="icon" aria-label="Close" title="Close (Esc)" className="lightbox-control image-lightbox-close">
+          <X {...HEADER_ICON} aria-hidden="true" />
+        </Button>
+      </DialogClose>
+      <div role="group" aria-label="Zoom" className="image-lightbox-dock image-lightbox-zoom">
+        <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out (-)" className="lightbox-control" onClick={onZoomOut}>
           <Minus {...HEADER_ICON} aria-hidden="true" />
         </Button>
-        <output aria-label="Zoom level" className="type-control w-14 text-center text-foreground tabular-nums">{percent}</output>
-        <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in (+)" onClick={onZoomIn}>
+        <output aria-label="Zoom level" className="type-control w-14 text-center tabular-nums">{percent}</output>
+        <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in (+)" className="lightbox-control" onClick={onZoomIn}>
           <Plus {...HEADER_ICON} aria-hidden="true" />
         </Button>
-        <Button variant="ghost" size="sm" aria-pressed={fitted} title="Fit to window (0)" onClick={onFit}>
+        <span aria-hidden="true" className="image-lightbox-divider" />
+        <Button variant="ghost" size="sm" aria-pressed={fitted} title="Fit to window (0)" className="lightbox-control" onClick={onFit}>
           Fit
         </Button>
-        <Button variant="ghost" size="sm" aria-pressed={actual} aria-label="Actual size" title="Actual size (1)" onClick={onActual}>
+        <Button variant="ghost" size="sm" aria-pressed={actual} aria-label="Actual size" title="Actual size (1)" className="lightbox-control" onClick={onActual}>
           1:1
         </Button>
       </div>
-      <span aria-hidden="true" className="image-lightbox-divider" />
-      <div className="image-lightbox-actions flex shrink-0 items-center gap-1">{render({ variant: "ghost", size: "sm" })}</div>
-      <DialogPrimitive.Close asChild>
-        <Button variant="ghost" size="icon" embedded aria-label="Close" title="Close (Esc)" className="shrink-0">
-          <X {...HEADER_ICON} aria-hidden="true" />
-        </Button>
-      </DialogPrimitive.Close>
-    </header>
+      <div role="group" aria-label="File actions" className="image-lightbox-dock image-lightbox-actions">
+        {render({ variant: "ghost", size: "sm", className: "lightbox-control" })}
+      </div>
+    </>
   );
 }
 
-/** Floating image viewer smaller than the app window: wheel or pinch zooms at the pointer, drag pans a zoomed image, double-click swaps Fit and 100%. */
+/** Frameless image viewer on a deep scrim: wheel or pinch zooms at the pointer, drag pans a zoomed image, double-click swaps Fit and 100%, and a press on the blank scrim closes it. */
 export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile; open: boolean; onOpenChange: (open: boolean) => void }): React.ReactElement {
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const [image, setImage] = useState<Size | null>(null);
   const [failed, setFailed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ pointer: number; from: Point; origin: Point } | null>(null);
-  const stageSize = useStageSize(stage);
-  const zoom = useLightboxZoom(image, stageSize);
+  const press = useRef<{ blank: boolean; from: Point } | null>(null);
+  const zoom = useLightboxZoom(image, useStage(stage));
   const { view, viewRef, scaleTo, panTo, fit } = zoom;
 
   const pointOf = useCallback(
@@ -156,7 +172,9 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !zoom.pannable) return;
+    if (event.button !== 0) return;
+    press.current = { blank: event.target === event.currentTarget, from: { x: event.clientX, y: event.clientY } };
+    if (!zoom.pannable) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointer: event.pointerId, from: { x: event.clientX, y: event.clientY }, origin: { x: view.x, y: view.y } };
     setDragging(true);
@@ -171,27 +189,18 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
     drag.current = null;
     setDragging(false);
   };
+  // Pointer capture retargets the release to the stage, so only a press that began on the blank scrim and stayed put dismisses.
+  const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const started = press.current;
+    press.current = null;
+    if (started === null || !started.blank || event.target !== event.currentTarget) return;
+    if (Math.hypot(event.clientX - started.from.x, event.clientY - started.from.y) > LIGHTBOX_CLICK_SLOP_PX) return;
+    onOpenChange(false);
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        title={file.name}
-        floating
-        className="h-[min(82dvh,780px)] w-[min(84vw,1120px)]"
-        onKeyDown={onKeyDown}
-        header={
-          <LightboxBar
-            file={file}
-            percent={zoomPercentOf(view.scale)}
-            fitted={zoom.fitted}
-            actual={actual}
-            onZoomOut={() => scaleTo(steppedScale(view.scale, -1))}
-            onZoomIn={() => scaleTo(steppedScale(view.scale, 1))}
-            onFit={fit}
-            onActual={() => scaleTo(1)}
-          />
-        }
-      >
+      <DialogContent title={file.name} lightbox className="image-lightbox" onKeyDown={onKeyDown}>
         <div
           ref={setStage}
           data-image-stage
@@ -202,7 +211,7 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          onDoubleClick={(event) => toggle(pointOf(event))}
+          onClick={onClick}
         >
           {failed ? (
             <span className="image-lightbox-note type-row">Can't preview this image</span>
@@ -220,9 +229,20 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
               }}
               onLoad={(event) => setImage({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })}
               onError={() => setFailed(true)}
+              onDoubleClick={(event) => toggle(pointOf(event))}
             />
           )}
         </div>
+        <LightboxControls
+          file={file}
+          percent={zoomPercentOf(view.scale)}
+          fitted={zoom.fitted}
+          actual={actual}
+          onZoomOut={() => scaleTo(steppedScale(view.scale, -1))}
+          onZoomIn={() => scaleTo(steppedScale(view.scale, 1))}
+          onFit={fit}
+          onActual={() => scaleTo(1)}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -54,6 +54,7 @@ import {
 import { runAcpHandshake } from "./handshake.ts";
 import {
   KNOWN_ACP_SESSION_UPDATES,
+  acpMergedBlocksBytes,
   buildAcpPromptBlocks,
   checkAcpUserBlocks,
   identifyAcpStaleProcess,
@@ -433,17 +434,15 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     if (this.consumeStoppedBatch(st, batch, proc)) return;
     const vendorCap = handoverMaxSingleMessageBytesOf(this.vendor);
     const systemBlock = proc.pendingSystemPromptBlock ?? this.#takeReinjectBlock(st, proc);
-    const systemBytes = systemBlock !== null && systemBlock.trim() !== "" ? Buffer.byteLength(systemBlock, "utf8") : 0;
     let suffix = batch.includeDeliverySuffix !== true ? "" : this.takeDeliverySuffix(st, batch);
     let baseBlocks = batch.userBlocks;
-    const blocksBytes = (blocks: ReadonlyArray<{ type: "text"; text: string }>, tail: string): number =>
-      blocks.reduce((sum, b) => sum + Buffer.byteLength(b.text, "utf8"), 0) +
-      (tail === "" ? 0 : Buffer.byteLength(tail, "utf8"));
+    const blocksBytes = (blocks: ReadonlyArray<{ type: "text"; text: string }>, tail: string, sys: string | null = null): number =>
+      acpMergedBlocksBytes(tail.trim() === "" ? blocks : [...blocks, { type: "text", text: tail }], sys);
 
-    if (batch.hasPreambleBlock && blocksBytes(baseBlocks, suffix) + systemBytes > vendorCap) {
+    if (batch.hasPreambleBlock && blocksBytes(baseBlocks, suffix, systemBlock) > vendorCap) {
       const withoutPreamble = baseBlocks.slice(1);
-      const restBytes = blocksBytes(withoutPreamble, suffix);
-      const exactReserved = restBytes + systemBytes + (suffix === "" ? 0 : 2) + (systemBytes === 0 ? 0 : 2);
+      const withoutPreambleBytes = blocksBytes(withoutPreamble, suffix, systemBlock);
+      const exactReserved = withoutPreambleBytes + (withoutPreambleBytes > 0 ? 2 : 0);
       let refit: string | null = null;
       if (this.opts.sessionPreamble) {
         try {
@@ -452,8 +451,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
           this.internalError(st.id, `sessionPreamble refit failed, writing without it: ${errorMessage(error)}`);
         }
       }
-      if (refit !== null && refit.trim() !== "" && Buffer.byteLength(refit, "utf8") + restBytes + systemBytes <= vendorCap) {
-        baseBlocks = [{ type: "text", text: refit }, ...withoutPreamble];
+      const candidate = refit !== null && refit.trim() !== "" ? [{ type: "text" as const, text: refit }, ...withoutPreamble] : null;
+      if (candidate !== null && blocksBytes(candidate, suffix, systemBlock) <= vendorCap) {
+        baseBlocks = candidate;
         if (batch.notes.preamble) batch.notes.preamble = { ...batch.notes.preamble, note: refit };
       } else {
         baseBlocks = withoutPreamble;
@@ -461,7 +461,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       }
     }
 
-    if (suffix !== "" && blocksBytes(baseBlocks, suffix) + systemBytes > vendorCap && blocksBytes(baseBlocks, "") <= vendorCap) {
+    if (suffix !== "" && blocksBytes(baseBlocks, suffix, systemBlock) > vendorCap && blocksBytes(baseBlocks, "") <= vendorCap) {
       suffix = "";
       delete batch.agenda;
     }

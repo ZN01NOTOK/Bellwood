@@ -117,6 +117,8 @@ const IS_R = "sender = 'system' AND kind = 'text' AND json_extract(meta, '$.even
 const VENDOR_SWITCH_METHOD = "vendor_switch";
 const isVendorSwitchRow = (row: Pick<HandoverDbRow, "method">): boolean =>
   row.method === VENDOR_SWITCH_METHOD || row.method === "direct";
+const isSameSessionWriting = (row: Pick<HandoverDbRow, "method" | "status">): boolean =>
+  row.method === "same_session" && row.status === "writing";
 
 export function createLedgerHandover(
   ctx: LedgerContext,
@@ -197,9 +199,10 @@ export function createLedgerHandover(
     return true;
   };
 
-  const canClaimQueued = (row: HandoverDbRow, session: AgentSessionRow): boolean => {
+  const canClaimQueued = (row: HandoverDbRow, session: AgentSessionRow, t = now()): boolean => {
     const exclusive = isExclusiveRow(row, session);
     if (exclusive && (isSessionExclusiveHeld(session.id) || hasPendingConversationWork(row.conversation_id))) return false;
+    if (exclusive && row.auto === 1 && t - Math.max(row.updated_at, session.lastEventAt ?? 0) < idleMs) return false;
     return isQuiescent(session, { allowBackgroundTasks: !exclusive });
   };
 
@@ -254,6 +257,18 @@ export function createLedgerHandover(
     session !== null && session.status !== "ended" && session.status !== "broken" && currentSession(session.conversationId!)?.id === session.id;
 
   const failRow = (p: Pending, row: HandoverDbRow, reason: string) => {
+    // Once same_session enters writing, the original vendor session may already hold the handover prompt and must be sealed.
+    if (isSameSessionWriting(row)) {
+      const session = getAgentSession(db, row.from_session_id);
+      if (stillCurrent(session) && (session.pmId === null || !isPmArchived(session.pmId))) {
+        log(`[handover] same_session #${row.id} 写交接未完成（${reason}），封存原会话 ${session.id} 并以空交接切到新会话`);
+        switchIn(p, row, session, "", undefined, reason);
+        return;
+      }
+      db.run("UPDATE handovers SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ?", reason, now(), row.id);
+      p.after.push(() => dropQueued(row.conversation_id));
+      return;
+    }
     const kind = reasonKind(reason);
     db.run(
       "UPDATE handovers SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ?",
@@ -300,13 +315,13 @@ export function createLedgerHandover(
   };
 
   /** If too much happened after the cut point, the handover is abandoned and rewritten. */
-  const switchIn = (p: Pending, row: HandoverDbRow, old: AgentSessionRow, handover: string, turnStartId?: MessageId): boolean => {
+  const switchIn = (p: Pending, row: HandoverDbRow, old: AgentSessionRow, handover: string, turnStartId?: MessageId, failureReason?: string): boolean => {
     const conversationId = row.conversation_id;
     const vendorSwitch = row.method === VENDOR_SWITCH_METHOD;
     const cut = row.cut_message_id ?? 0;
     if (!vendorSwitch) {
       const recent = pickRecent(recentRowsOf(db, conversationId), cut, HANDOVER_RECENT_CHARS);
-      if (!isVendorSwitchRow(row) && row.to_vendor === null && recent.postCutChars > HANDOVER_POST_CUT_MAX_CHARS) {
+      if (!isVendorSwitchRow(row) && row.method !== "same_session" && row.to_vendor === null && recent.postCutChars > HANDOVER_POST_CUT_MAX_CHARS) {
         failRow(p, row, withDetail(HANDOVER_REASONS.postCut, `${recent.postCutChars} 字`));
         return false;
       }
@@ -358,11 +373,12 @@ export function createLedgerHandover(
     enqueue(p, { type: "session.start", params: { sessionId: next.id, generation: next.generation } });
     const t = now();
     db.run(
-      "UPDATE handovers SET status = 'switched', to_session_id = ?, text = ?, cut_message_id = ?, preamble = NULL, skills_section = ?, switched_at = ?, updated_at = ? WHERE id = ?",
+      "UPDATE handovers SET status = 'switched', to_session_id = ?, text = ?, cut_message_id = ?, preamble = NULL, skills_section = ?, failure_reason = ?, switched_at = ?, updated_at = ? WHERE id = ?",
       next.id,
       vendorSwitch ? null : handover,
       vendorSwitch ? null : row.cut_message_id,
       skills,
+      failureReason ?? null,
       t,
       t,
       row.id,
@@ -388,16 +404,17 @@ export function createLedgerHandover(
         const row = activeOf(conversationId);
         if (row === undefined || row.status !== "queued" || row.method === "in_session") continue;
         const session = getAgentSession(db, row.from_session_id);
-        if (!stillCurrent(session) || !canClaimQueued(row, session)) continue;
+        if (!stillCurrent(session) || !canClaimQueued(row, session, t)) continue;
         if (row.auto === 1 && t < attemptsOf(session.id).until) continue;
         db.run("UPDATE handovers SET status = 'forking', cut_message_id = ?, started_at = ?, updated_at = ? WHERE id = ?", maxMessageId(), t, t, row.id);
         const auto = row.auto === 1;
+        const sameSession = isExclusiveRow(row, session);
         return {
           handoverId: row.id,
           conversationId,
           session,
           auto,
-          prompt: handoverRequestText({ auto, transcriptPath: transcriptOf(session), forked: true, fromVendor: session.vendor, toVendor: row.to_vendor }),
+          prompt: handoverRequestText({ auto, transcriptPath: transcriptOf(session), forked: !sameSession, ...(sameSession ? { sameSession: true } : {}), fromVendor: session.vendor, toVendor: row.to_vendor }),
         };
       }
       return null;
@@ -710,15 +727,15 @@ export function createLedgerHandover(
     p.stops.push({ conversationId: session.conversationId!, sessionId: session.id });
   };
 
-  const abortExclusiveIn = (p: Pending, conversationId: ConversationId, reason: string): boolean => {
+  const abortExclusiveIn = (p: Pending, conversationId: ConversationId, reason: string, allowWriting = false): boolean => {
     const row = activeOf(conversationId);
-    if (row === undefined || (row.status !== "forking" && row.status !== "writing") || !isExclusiveRow(row)) return false;
+    if (row === undefined || (row.status !== "forking" && !(allowWriting && row.status === "writing")) || !isExclusiveRow(row)) return false;
     failRow(p, row, reason);
     p.after.push(() => onAbort(row.id));
     return true;
   };
 
-  const stopExclusiveIn = (p: Pending, conversationId: ConversationId): boolean => abortExclusiveIn(p, conversationId, HANDOVER_REASONS.stopped);
+  const stopExclusiveIn = (p: Pending, conversationId: ConversationId): boolean => abortExclusiveIn(p, conversationId, HANDOVER_REASONS.stopped, true);
 
   const userPostedIn = (p: Pending, conversationId: ConversationId) => {
     if (abortExclusiveIn(p, conversationId, HANDOVER_REASONS.userMessage)) return;
@@ -944,12 +961,13 @@ export function createLedgerHandover(
       }
       const live = liveOf(session.id);
       if (row.status === "ready") {
-        if (!isVendorSwitchRow(row) && t - (row.ready_at ?? row.updated_at) >= HANDOVER_READY_MAX_MS) write((p) => failRow(p, row, HANDOVER_REASONS.stale));
+        if (!isVendorSwitchRow(row) && row.method !== "same_session" && t - (row.ready_at ?? row.updated_at) >= HANDOVER_READY_MAX_MS) write((p) => failRow(p, row, HANDOVER_REASONS.stale));
         else if (row.from_session_id === session.id && isQuiescent(session)) write((p) => trySwitch(p, row));
         continue;
       }
       if (row.method !== "in_session") {
-        if (row.status === "queued" && busyDeferred.delete(conversationId) && canClaimQueued(row, session)) onClaimable();
+        const exclusiveAutoReady = row.auto === 1 && isExclusiveRow(row, session) && t >= attemptsOf(session.id).until;
+        if (row.status === "queued" && (busyDeferred.delete(conversationId) || exclusiveAutoReady) && canClaimQueued(row, session, t)) onClaimable();
         continue;
       }
       if (row.status === "queued") {

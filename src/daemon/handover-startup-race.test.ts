@@ -958,6 +958,7 @@ describe("handover vs driver startup concurrency races", () => {
         onHandoverClaimable: () => { if (!closed) runnerRef?.wake(); },
         onHandoverAbort: (id) => { if (!closed) runnerRef?.abort(id); },
       });
+      const seenPreambles = new Map<SessionId, string | null>();
       const driver = new ControllableDriver({
         store: sessions,
         prepareLaunch: async (session) => ({
@@ -965,7 +966,11 @@ describe("handover vs driver startup concurrency races", () => {
           env: {},
           fingerprint: "fp-1",
         }),
-        sessionPreamble: (id) => ledger.sessionPreamble(id),
+        sessionPreamble: (id) => {
+          const preamble = ledger.sessionPreamble(id);
+          if (preamble !== null) seenPreambles.set(id, preamble);
+          return preamble;
+        },
         onSessionQuiescent: (id) => ledger.onSessionQuiescent?.(id),
         idleCloseMs: 60_000,
         startTimeoutMs: 60_000,
@@ -1021,6 +1026,7 @@ describe("handover vs driver startup concurrency races", () => {
         driver,
         executor,
         runner,
+        seenPreambles,
         pmId: created.pm.id,
         conversationId: created.conversation.id,
         s1: created.sessionId,
@@ -1119,12 +1125,17 @@ describe("handover vs driver startup concurrency races", () => {
       }
     });
 
-    it("aborts Arm C1 summary on new user message, waits for handover child exit before launching s1, then resumes handover cleanly", async () => {
-      let writeCalls = 0;
-      let firstWriteEntered!: () => void;
-      const firstEntered = new Promise<void>((resolve) => (firstWriteEntered = resolve));
-      let abortObserved = false;
-      const allowChildExit = deferred<void>();
+    it("preempts Arm C1 during forking on new user message, but holds user message during writing until clean switch to s2", async () => {
+      let forkCalls = 0;
+      let forkEntered!: () => void;
+      const firstForkEntered = new Promise<void>((resolve) => (forkEntered = resolve));
+      const allowFirstForkExit = deferred<void>();
+      let firstForkAborted = false;
+
+      let writeEntered!: () => void;
+      const writeStarted = new Promise<void>((resolve) => (writeEntered = resolve));
+      const allowWriteFinish = deferred<void>();
+      let writeAborted = false;
       let overlapDetected = false;
       let driverRef!: ControllableDriver;
       let s1Id!: SessionId;
@@ -1132,24 +1143,28 @@ describe("handover vs driver startup concurrency races", () => {
       const agyForker: SessionForker = {
         id: "agy-same-session",
         kind: "same_session",
-        fork: async (src) => ({ forkId: src.vendorSessionId }),
-        write: async (_src, _handle, _prompt, signal) => {
-          writeCalls++;
-          if (driverRef.isRunning(s1Id)) overlapDetected = true;
-          if (writeCalls === 1) {
-            firstWriteEntered();
+        fork: async (src, signal) => {
+          forkCalls++;
+          if (forkCalls === 1) {
+            forkEntered();
             await new Promise<void>((resolve) => {
               signal.addEventListener("abort", () => {
-                abortObserved = true;
+                firstForkAborted = true;
                 resolve();
               }, { once: true });
             });
-            // Simulate child exit taking a few ms after abort: driver MUST NOT spawn s1 yet.
-            await allowChildExit.promise;
+            await allowFirstForkExit.promise;
             if (driverRef.isRunning(s1Id)) overlapDetected = true;
             throw new Error("aborted");
           }
-          return { text: "resumed-handover-summary", usage: USAGE };
+          return { forkId: src.vendorSessionId };
+        },
+        write: async (_src, _handle, _prompt, signal) => {
+          if (driverRef.isRunning(s1Id)) overlapDetected = true;
+          writeEntered();
+          signal.addEventListener("abort", () => { writeAborted = true; }, { once: true });
+          await allowWriteFinish.promise;
+          return { text: "clean-handover-summary", usage: USAGE };
         },
         remove: async () => {},
       };
@@ -1161,36 +1176,43 @@ describe("handover vs driver startup concurrency races", () => {
         (await h.driver.waitForTurn(h.s1, m0)).completeTurn("first-reply");
         await flushMicrotasks();
 
+        // 1. Preemption during forking (before session/prompt): aborts handover and runs urgent message on clean s1.
         h.ledger.renewSession(h.pmId);
-        await firstEntered;
-
-        // New user message arrives mid-summary -> immediately aborts summary, but waits until child exits.
-        const urgent = h.post("urgent-user-message");
-        await vi.waitFor(() => expect(abortObserved).toBe(true));
-        await flushMicrotasks();
-        expect(h.driver.isRunning(h.s1)).toBe(false);
-        expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(true);
-
-        // Handover child finishes exiting -> lease released -> s1 runs urgent message immediately!
-        allowChildExit.resolve();
-        const urgentTurn = await h.driver.waitForTurn(h.s1, urgent);
+        await firstForkEntered;
+        const urgentDuringFork = h.post("urgent-during-fork");
+        await vi.waitFor(() => expect(firstForkAborted).toBe(true));
+        allowFirstForkExit.resolve();
+        const urgentTurn = await h.driver.waitForTurn(h.s1, urgentDuringFork);
         expect(overlapDetected).toBe(false);
         expect(h.sessions()).toHaveLength(1);
         urgentTurn.completeTurn("urgent-reply-on-s1");
 
-        // After urgent message finishes on s1, re-queued handover completes and switches to s2!
+        // 2. Once writing starts: new user message MUST NOT abort write; stays queued and executes on clean s2.
+        await writeStarted;
+        const followUpDuringWrite = h.post("followup-during-writing");
+        await flushMicrotasks();
+        expect(writeAborted).toBe(false);
+        expect(h.driver.isRunning(h.s1)).toBe(false);
+        expect(h.ledger.getMessage(followUpDuringWrite)).toMatchObject({ sessionId: h.s1, status: "queued" });
+
+        allowWriteFinish.resolve();
         await vi.waitFor(() => {
           expect(h.sessions()).toHaveLength(2);
+          expect(h.sessions()[0]!.status).toBe("ended");
         });
+        const s2 = h.sessions()[1]!.id;
+        const s2Turn = await h.driver.waitForTurn(s2, followUpDuringWrite);
+        s2Turn.completeTurn("followup-reply-on-clean-s2");
+        await flushMicrotasks();
+        expect(writeAborted).toBe(false);
         expect(overlapDetected).toBe(false);
-        expect(writeCalls).toBe(2);
-        expect(h.ledger.getMessage(urgent)).toMatchObject({ sessionId: h.s1, status: "replied" });
+        expect(h.ledger.getMessage(followUpDuringWrite)).toMatchObject({ sessionId: s2, status: "replied" });
       } finally {
         await h.close();
       }
     });
 
-    it("recovers cleanly on manual stop and on summary timeout without wedging s1", async () => {
+    it("seals polluted session and switches to clean successor with empty handover on manual stop and summary timeout", async () => {
       let mode: "hang_for_stop" | "timeout" = "hang_for_stop";
       let entered = deferred<void>();
       const agyForker: SessionForker = {
@@ -1208,27 +1230,44 @@ describe("handover vs driver startup concurrency races", () => {
       };
       const h = createArmC1Harness(agyForker, { timeoutMs: 80 });
       try {
-        // 1. Manual stop mid-summary releases s1 cleanly.
+        const m0 = h.post("warmup-before-stop");
+        (await h.driver.waitForTurn(h.s1, m0)).completeTurn("warmup-reply");
+        await flushMicrotasks();
+
+        // 1. Manual stop mid-writing seals polluted s1 and switches to clean s2 without wedging.
         h.ledger.renewSession(h.pmId);
         await entered.promise;
         h.ledger.requestStop(h.conversationId);
-        await vi.waitFor(() => expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(false));
+        await vi.waitFor(() => {
+          expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(false);
+          expect(h.sessions()).toHaveLength(2);
+          expect(h.sessions()[0]!.status).toBe("ended");
+        });
+        const s2 = h.sessions()[1]!.id;
+        expect(h.ledger.sessionPreamble(s2)).toContain("（上一个会话没有写交接）");
         const afterStop = h.post("after-stop");
-        (await h.driver.waitForTurn(h.s1, afterStop)).completeTurn("still-works");
+        (await h.driver.waitForTurn(s2, afterStop)).completeTurn("runs-on-clean-s2");
         await flushMicrotasks();
-        expect(h.ledger.getMessage(afterStop)).toMatchObject({ sessionId: h.s1, status: "replied" });
+        expect(h.ledger.getMessage(afterStop)).toMatchObject({ sessionId: s2, status: "replied" });
 
-        // 2. Timeout mid-summary releases s1 cleanly and allows follow-up conversation.
+        // 2. Timeout mid-writing seals polluted s2, switches to clean s3, and migrates queued user message to s3.
         mode = "timeout";
         entered = deferred<void>();
         h.ledger.renewSession(h.pmId);
         await entered.promise;
-        await vi.waitFor(() => expect(h.runner.busy()).toBe(false));
-        expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(false);
-        const afterTimeout = h.post("after-timeout");
-        (await h.driver.waitForTurn(h.s1, afterTimeout)).completeTurn("still-works-2");
+        const queuedDuringTimeout = h.post("queued-during-timeout");
+        await vi.waitFor(() => {
+          expect(h.runner.busy()).toBe(false);
+          expect(h.sessions()).toHaveLength(3);
+          expect(h.sessions()[1]!.status).toBe("ended");
+        });
+        expect(h.driver.isSessionExclusiveHeld?.(s2)).toBe(false);
+        const s3 = h.sessions()[2]!.id;
+        (await h.driver.waitForTurn(s3, queuedDuringTimeout)).completeTurn("runs-on-clean-s3");
         await flushMicrotasks();
-        expect(h.ledger.getMessage(afterTimeout)).toMatchObject({ sessionId: h.s1, status: "replied" });
+        expect(h.seenPreambles.get(s3)).toContain("（上一个会话没有写交接）");
+        expect(h.seenPreambles.get(s3)).toContain("用户：after-stop");
+        expect(h.ledger.getMessage(queuedDuringTimeout)).toMatchObject({ sessionId: s3, status: "replied" });
       } finally {
         await h.close();
       }

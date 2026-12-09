@@ -262,6 +262,7 @@ function renderedTexts(): Array<{ name: string; text: string }> {
     { name: "worker report format", text: WORKER_REPORT_FORMAT },
     { name: "handover request (auto)", text: handoverRequestText({ auto: true, transcriptPath: null, forked: false }) },
     { name: "handover request (manual forked)", text: handoverRequestText({ auto: false, transcriptPath: "/logs/t.jsonl", forked: true }) },
+    { name: "handover request (same_session)", text: handoverRequestText({ auto: true, transcriptPath: null, forked: false, sameSession: true }) },
   ];
   for (const vendor of AGENT_VENDORS) {
     const pm = { ...projectContext().pm, vendor };

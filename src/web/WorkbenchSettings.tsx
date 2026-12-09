@@ -7,12 +7,11 @@ import { ChannelsSettings } from "./components/ChannelsSettings.tsx";
 import { ProvidersSettings, type ProvidersHostSession } from "./components/ProvidersSettings.tsx";
 import { ResourcesSettings } from "./components/ResourcesSettings.tsx";
 import type { SettingsBodies } from "./components/SettingsDialog.tsx";
-import { DeviceScope, useClient } from "./device-scope.tsx";
+import { DeviceScope } from "./device-scope.tsx";
 import type { DeviceKey } from "./devices.ts";
 import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/MobileSettings.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
-import { useServerInfo } from "./server-info.tsx";
 import type { SettingsComputer } from "./settings-device-target.ts";
 import { useProviderSheet, type ProviderSheetApi, type RelayDraftApi } from "./settings-drafts.ts";
 import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
@@ -41,15 +40,21 @@ type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & {
   onClose?: () => void;
 };
 
-export const WorkbenchSettings = memo(function WorkbenchSettings({ open = true, localServer, ...props }: SettingsProps & {
+export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open = true, quotaReady = false, localServer, ...props }: SettingsProps & {
   mobile: boolean;
   open?: boolean;
 }) {
+  // Keep this computer's usage query subscribed while phone Settings are closed so reopening keeps the cached reading.
+  const current = localServer.currentQuota === true;
+  const { rows } = useFetchedQuota(useHubQueryClient(), localClient, {
+    enabled: mobile && current && quotaReady && open && props.section === undefined,
+    current,
+  });
   if (!open) return null;
   // Settings belong to the account and this computer, never to the computer picked in the sidebar.
   return (
     <DeviceScope client={localClient} server={localServer}>
-      <WorkbenchSettingsSurfaces {...props} />
+      <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} />
     </DeviceScope>
   );
 });
@@ -99,12 +104,7 @@ function ProvidersSurface({
   );
 }
 
-function WorkbenchSettingsSurfaces({ mobile, device, computers, computerPms, relayDraft, onClose, quotaReady = false, ...props }: Omit<SettingsProps, "localServer"> & { mobile: boolean }) {
-  const current = useServerInfo().currentQuota === true;
-  const { rows } = useFetchedQuota(useHubQueryClient(), useClient(), {
-    enabled: mobile && current && quotaReady && props.section === undefined,
-    current,
-  });
+function WorkbenchSettingsSurfaces({ mobile, device, computers, computerPms, relayDraft, onClose, ...props }: Omit<SettingsProps, "localServer" | "quotaReady"> & { mobile: boolean }) {
   const vendorSyncPage = props.section === "vendor-sync";
   const selectionPage = vendorSyncPage ? "vendor-sync" : "providers";
   const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
@@ -175,7 +175,7 @@ function WorkbenchSettingsSurfaces({ mobile, device, computers, computerPms, rel
       )}
       {mobile && (
         <Surface id="settings:mobile">
-          <MobileSettings {...props} quota={current ? rows : props.quota} bodies={settingsBodies} vendor={vendor} />
+          <MobileSettings {...props} bodies={settingsBodies} vendor={vendor} />
         </Surface>
       )}
     </>

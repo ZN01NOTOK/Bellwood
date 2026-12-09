@@ -1,7 +1,9 @@
 import { notifyManager, QueryClient, QueryClientContext } from "@tanstack/react-query";
+import { LRUCache } from "lru-cache";
 import { useContext } from "react";
 import type { AccountStatusView, PmId } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import { QUERY_GENERATIONS_MAX } from "./limits.ts";
 
 notifyManager.setScheduler(queueMicrotask);
 
@@ -37,6 +39,7 @@ export function onResetQueryClient(fn: () => void): void {
 
 export function resetQueryClient(): void {
   queryClient.clear();
+  generations.delete(queryClient);
   for (const fn of resetListeners) fn();
 }
 
@@ -52,7 +55,7 @@ export interface QueryGeneration {
   latest: number;
 }
 
-const generations = new WeakMap<QueryClient, Map<string, QueryGeneration>>();
+const generations = new WeakMap<QueryClient, LRUCache<string, QueryGeneration>>();
 
 export function releaseQueryGeneration(qc: QueryClient, id: string): void {
   generations.get(qc)?.delete(id);
@@ -62,7 +65,7 @@ export function releaseQueryGeneration(qc: QueryClient, id: string): void {
 export function queryGenerationOf(qc: QueryClient, id: string): QueryGeneration {
   let byId = generations.get(qc);
   if (byId === undefined) {
-    byId = new Map();
+    byId = new LRUCache({ max: QUERY_GENERATIONS_MAX });
     generations.set(qc, byId);
   }
   let state = byId.get(id);
@@ -73,12 +76,24 @@ export function queryGenerationOf(qc: QueryClient, id: string): QueryGeneration 
   return state;
 }
 
-/** Supersedes every outstanding write ticket and every read already in flight for `id`. */
-export function advanceQueryGeneration(qc: QueryClient, id: string): void {
-  const state = queryGenerationOf(qc, id);
+function bumpGeneration(state: QueryGeneration): void {
   const next = Math.max(state.gen, state.latest) + 1;
   state.gen = next;
   state.latest = next;
+}
+
+/** Supersedes every outstanding write ticket and every read already in flight for `id`. */
+export function advanceQueryGeneration(qc: QueryClient, id: string): void {
+  bumpGeneration(queryGenerationOf(qc, id));
+}
+
+/** Supersedes every registered write ticket and in-flight read whose id starts with `prefix`. */
+export function advanceQueryGenerationsWithPrefix(qc: QueryClient, prefix: string): void {
+  const byId = generations.get(qc);
+  if (byId === undefined) return;
+  for (const [id, state] of byId) {
+    if (id.startsWith(prefix)) bumpGeneration(state);
+  }
 }
 
 /** Claim before sending a write so its response can tell whether a newer write or refresh started meanwhile. */

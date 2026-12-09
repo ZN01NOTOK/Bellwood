@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { FeishuBindCodeResponse, FeishuConnectionState, FeishuRegistrationView } from "../../shared/feishu.ts";
 import type { DeviceId } from "../../shared/index.ts";
 import { formatCountdown } from "../browser-sessions.ts";
@@ -115,11 +115,26 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
   // A code only works on the hub that issued it, so it is shown only while that computer still holds the hub.
   const [issued, setIssued] = useState<{ hostKey: DeviceKey; code: FeishuBindCodeResponse } | null>(null);
   const bindRequest = useRef(0);
+  const mountedRef = useRef(true);
+  const hostKeyRef = useRef(hostKey);
+  hostKeyRef.current = hostKey;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      bindRequest.current += 1;
+    };
+  }, []);
+  useEffect(() => {
+    bindRequest.current += 1;
+  }, [hostKey]);
   const binding = issued !== null && issued.hostKey === hostKey ? issued.code : null;
   const issueBindCode = (host: DeviceKey) => {
     const request = ++bindRequest.current;
     void actions.issueBindCode(host).then((code) => {
-      if (code !== null && request === bindRequest.current) setIssued({ hostKey: host, code });
+      if (mountedRef.current && code !== null && hostKeyRef.current === host && request === bindRequest.current) {
+        setIssued({ hostKey: host, code });
+      }
     });
   };
   const [confirm, setConfirm] = useState(false);
@@ -154,7 +169,7 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
               >
                 Cancel
               </InfoAction>
-              <InfoAction danger disabled={busy} onClick={() => void actions.disconnect(dissolve).then((ok) => ok && setConfirm(false))}>
+              <InfoAction danger disabled={busy} onClick={() => void actions.disconnect(dissolve).then((ok) => { if (mountedRef.current && ok) setConfirm(false); })}>
                 Confirm disconnect
               </InfoAction>
             </>

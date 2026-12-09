@@ -12,7 +12,7 @@ import type { AccountStatusView, DeviceId } from "../shared/index.ts";
 import { ApiError, localClient } from "./client.ts";
 import { LOCAL_DEVICE, placeholderSelf, type DeviceKey } from "./devices.ts";
 import { FEISHU_SETUP_POLL_MS } from "./limits.ts";
-import { advanceQueryGeneration, claimQueryTicket, commitQueryTicket, guardedQueryFn, invalidateAccount, useHubQueryClient } from "./query-client.ts";
+import { advanceQueryGeneration, advanceQueryGenerationsWithPrefix, claimQueryTicket, commitQueryTicket, guardedQueryFn, invalidateAccount, useHubQueryClient } from "./query-client.ts";
 import { settingsClientOf, type SettingsComputer } from "./settings-device-target.ts";
 
 export type FeishuNodePhase = "loading" | "ready" | "offline" | "needs_update" | "unavailable" | "error";
@@ -72,7 +72,8 @@ const NO_PRIORITY: readonly DeviceId[] = [];
 const groupsCache = new WeakMap<FeishuStatusView, readonly FeishuChatView[]>();
 
 export const feishuStatusKey = (key: DeviceKey) => ["feishu-status", key] as const;
-const generationId = (key: DeviceKey) => `feishu:${key}`;
+const FEISHU_GENERATION_PREFIX = "feishu:";
+const generationId = (key: DeviceKey) => `${FEISHU_GENERATION_PREFIX}${key}`;
 
 export function feishuPending(status: FeishuStatusView | undefined): boolean {
   return status !== undefined && PENDING_STATES.has(status.state);
@@ -213,7 +214,7 @@ async function writeStatus(qc: QueryClient, key: DeviceKey, send: () => Promise<
 }
 
 function refreshAll(qc: QueryClient): void {
-  for (const query of qc.getQueryCache().findAll({ queryKey: ["feishu-status"] })) advanceQueryGeneration(qc, generationId(query.queryKey[1] as DeviceKey));
+  advanceQueryGenerationsWithPrefix(qc, FEISHU_GENERATION_PREFIX);
   void qc.invalidateQueries({ queryKey: ["feishu-status"] });
   void invalidateAccount(qc);
 }
@@ -277,7 +278,7 @@ function useChannelsActions(qc: QueryClient): ChannelsActions {
       busy,
       errors,
       refresh: () => refreshAll(qc),
-      retryNode: (key) => void qc.invalidateQueries({ queryKey: feishuStatusKey(key) }),
+      retryNode: (key) => invalidateStatus(qc, key),
       startRegistration: () => void local("register", () => localClient.postFeishuRegistration()),
       cancelRegistration: () => void local("cancel", () => localClient.deleteFeishuRegistration()),
       connect: (input) => void local("connect", () => localClient.putFeishuCredentials(input)),

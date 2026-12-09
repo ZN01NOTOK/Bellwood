@@ -12,7 +12,8 @@ import {
   type AstNode,
 } from "../../test/ast-guard.ts";
 import type { AccountStatusView } from "../shared/index.ts";
-import { ACCOUNT_QUERY_KEY, claimAccountTicket, commitAccountStatus, invalidateAccount, queryGenerationOf } from "./query-client.ts";
+import { QUERY_GENERATIONS_MAX } from "./limits.ts";
+import { ACCOUNT_QUERY_KEY, advanceQueryGenerationsWithPrefix, claimAccountTicket, claimQueryTicket, commitAccountStatus, commitQueryTicket, invalidateAccount, queryClient, queryGenerationOf, resetQueryClient } from "./query-client.ts";
 
 const WEB_DIR = resolve(import.meta.dirname);
 
@@ -1174,5 +1175,26 @@ describe("query cache writes share one generation per query", () => {
     }
     commitAccountStatus(qc, t4, staleView);
     expect(qc.getQueryData(ACCOUNT_QUERY_KEY)).toBe(freshView);
+  });
+
+  it("advances every registered generation matching a prefix, bounds the table, and clears it on reset", () => {
+    const qc = new QueryClient();
+    const tLocal = claimQueryTicket(qc, "feishu:");
+    const tRemote = claimQueryTicket(qc, "feishu:tokyo");
+    const tOther = claimQueryTicket(qc, "account");
+
+    advanceQueryGenerationsWithPrefix(qc, "feishu:");
+    expect(commitQueryTicket(qc, "feishu:", tLocal)).toBe(false);
+    expect(commitQueryTicket(qc, "feishu:tokyo", tRemote)).toBe(false);
+    expect(commitQueryTicket(qc, "account", tOther)).toBe(true);
+
+    const oldestTicket = claimQueryTicket(qc, "evict:0");
+    for (let i = 1; i <= QUERY_GENERATIONS_MAX; i++) queryGenerationOf(qc, `evict:${i}`);
+    // Once evicted, a ticket from the dropped entry fails closed instead of committing.
+    expect(commitQueryTicket(qc, "evict:0", oldestTicket)).toBe(false);
+
+    const singletonTicket = claimQueryTicket(queryClient, "feishu:singleton");
+    resetQueryClient();
+    expect(commitQueryTicket(queryClient, "feishu:singleton", singletonTicket)).toBe(false);
   });
 });

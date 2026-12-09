@@ -6,6 +6,7 @@ export const NEAR_BOTTOM_DISTANCE_PX = 80;
 export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;
 export const DECISION_DRAFTS_MAX = 200;
+export const QUERY_GENERATIONS_MAX = 512;
 
 export const COMPOSER_MAX_HEIGHT_PX = 180;
 export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;

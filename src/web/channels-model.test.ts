@@ -7,6 +7,7 @@ import type { AccountId, AccountStatusView, DeviceFingerprint, DeviceInfo } from
 import { channelsViewOf, feishuStatusKey, useFeishuChannels, type NodeResult } from "./channels-model.ts";
 import { ApiError, localClient } from "./client.ts";
 import { LOCAL_DEVICE, type DeviceView } from "./devices.ts";
+import { ACCOUNT_QUERY_KEY } from "./query-client.ts";
 import { initialState } from "./state.ts";
 
 const MAC = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
@@ -124,7 +125,10 @@ describe("Feishu writes that a newer change superseded", () => {
     return { ...hook, cached, setServer: (next: FeishuStatusView) => (server = next) };
   }
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it("keeps a disconnect when a resync sent before it answers late", async () => {
     const { result, cached, setServer } = mount(status());
@@ -181,5 +185,84 @@ describe("Feishu writes that a newer change superseded", () => {
       await resync.promise;
     });
     expect(cached()).toEqual(after);
+  });
+
+  it("blocks a stale resync from overwriting the state fetched by retryNode", async () => {
+    const fleet = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+    const staleResync = deferred<Response>();
+    let tokyoReply: () => Response = () => Response.json(status({ hosting: true }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && path === "/api/feishu") return Response.json(status({ hosting: false }));
+      if (method === "GET" && path === `/d/${TOKYO}/api/feishu`) return tokyoReply();
+      if (method === "POST" && path === `/d/${TOKYO}/api/feishu/resync`) return staleResync.promise;
+      throw new Error(`Unexpected ${method} ${path}`);
+    }));
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const first = renderHook(() => useFeishuChannels(fleet, null), { wrapper });
+    await waitFor(() => expect(first.result.current.view.nodes[1]?.phase).toBe("ready"));
+
+    act(() => first.result.current.actions.resync([TOKYO]));
+    first.unmount();
+    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: feishuStatusKey(TOKYO), exact: true })).toBeUndefined());
+
+    tokyoReply = () => Response.json({ code: "internal" }, { status: 500 });
+    const second = renderHook(() => useFeishuChannels(fleet, null), { wrapper });
+    await waitFor(() => expect(second.result.current.view.nodes[1]?.phase).toBe("error"));
+
+    tokyoReply = () => Response.json(unconfigured);
+    act(() => second.result.current.actions.retryNode(TOKYO));
+    await waitFor(() => expect(second.result.current.view.nodes[1]?.status?.state).toBe("unconfigured"));
+
+    await act(async () => {
+      staleResync.resolve(Response.json(status({ hosting: true })));
+      await staleResync.promise;
+    });
+    expect(qc.getQueryData<FeishuStatusView>(feishuStatusKey(TOKYO))?.state).toBe("unconfigured");
+    expect(second.result.current.view.nodes[1]?.status?.state).toBe("unconfigured");
+  });
+
+  it("blocks a late remote resync after disconnect even when unmount already collected the remote query", async () => {
+    const fleet = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+    const staleResync = deferred<Response>();
+    const pendingDisconnect = deferred<Response>();
+    let connected = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && path === "/api/feishu") return Response.json(connected ? status({ hosting: false }) : unconfigured);
+      if (method === "GET" && path === `/d/${TOKYO}/api/feishu`) return Response.json(connected ? status({ hosting: true }) : unconfigured);
+      if (method === "POST" && path === `/d/${TOKYO}/api/feishu/resync`) return staleResync.promise;
+      if (method === "POST" && path === "/api/feishu/disconnect") return pendingDisconnect.promise;
+      throw new Error(`Unexpected ${method} ${path}`);
+    }));
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const first = renderHook(() => useFeishuChannels(fleet, null), { wrapper });
+    await waitFor(() => expect(first.result.current.view.nodes[1]?.status?.state).toBe("connected"));
+
+    act(() => first.result.current.actions.resync([TOKYO]));
+    let disconnectDone!: Promise<boolean>;
+    act(() => {
+      disconnectDone = first.result.current.actions.disconnect(false);
+    });
+    // Closing Channels drops the unobserved gcTime: 0 remote entry from QueryCache before disconnect finishes.
+    first.unmount();
+    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: feishuStatusKey(TOKYO), exact: true })).toBeUndefined());
+
+    connected = false;
+    pendingDisconnect.resolve(Response.json(unconfigured));
+    await disconnectDone;
+
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    staleResync.resolve(Response.json(status({ hosting: true })));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ACCOUNT_QUERY_KEY }));
+
+    expect(qc.getQueryData<FeishuStatusView>(feishuStatusKey(TOKYO))).toBeUndefined();
+    const reopened = renderHook(() => useFeishuChannels(fleet, null), { wrapper });
+    await waitFor(() => expect(reopened.result.current.view.nodes[1]?.phase).toBe("ready"));
+    expect(reopened.result.current.view.bot?.status.state).toBe("unconfigured");
   });
 });

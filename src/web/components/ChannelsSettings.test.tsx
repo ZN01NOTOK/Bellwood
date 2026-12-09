@@ -288,8 +288,8 @@ function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route
   const body = <ChannelsSettings devices={devices} />;
   // Matches the app's query client, which surfaces a failed read at once instead of retrying.
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}>{lookOf ? <FleetLooks lookOf={lookOf}>{body}</FleetLooks> : body}</QueryClientProvider>);
-  return fetch;
+  const view = render(<QueryClientProvider client={qc}>{lookOf ? <FleetLooks lookOf={lookOf}>{body}</FleetLooks> : body}</QueryClientProvider>);
+  return Object.assign(fetch, { unmount: view.unmount });
 }
 
 const connected = { ...app, state: "connected", ownerOpenId: "ou_owner", ownerName: "Alex" };
@@ -407,7 +407,7 @@ describe("Channels across computers", () => {
 
   function hubFleet(bindCode: Record<string, () => Response | Promise<Response>>) {
     const state = { holder: MAC as string | null, next: TOKYO as string | null, priority: [MAC, TOKYO] };
-    setupFleet([computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")], {
+    const fetch = setupFleet([computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")], {
       "/api/account": () => Response.json(account({ feishuHolder: state.holder, centerPriority: state.priority })),
       "PUT /api/account/priority": (_m, body) => {
         state.priority = (body as { priority: string[] }).priority;
@@ -418,7 +418,7 @@ describe("Channels across computers", () => {
       [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...app, hosting: state.holder === TOKYO }),
       ...Object.fromEntries(Object.entries(bindCode).map(([path, reply]) => [`POST ${path}`, () => reply()])),
     });
-    return state;
+    return { ...state, get holder() { return state.holder; }, set holder(v: string | null) { state.holder = v; }, get next() { return state.next; }, set next(v: string | null) { state.next = v; }, unmount: fetch.unmount };
   }
 
   it("drops the binding code when the hub moves to another computer or to none", async () => {
@@ -457,5 +457,80 @@ describe("Channels across computers", () => {
     answer("999888");
     await waitFor(() => expect(screen.getByText("Show binding code").closest("button")).toBeEnabled());
     expect(screen.queryByText("999888")).toBeNull();
+  });
+
+  it("keeps the current hub's binding code when another hub's in-flight request resolves late", async () => {
+    const user = userEvent.setup();
+    let resolveMac = (_code: string) => {};
+    const pendingMac = new Promise<Response>((resolve) => {
+      resolveMac = (code) => resolve(Response.json({ code, expiresAt: Date.now() + 60_000 }));
+    });
+    const state = hubFleet({
+      "/api/feishu/bind-code": () => pendingMac,
+      [`/d/${TOKYO}/api/feishu/bind-code`]: () => Response.json({ code: "004321", expiresAt: Date.now() + 60_000 }),
+    });
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    await user.click(await screen.findByText("Show binding code"));
+    expect(await screen.findByText("004321")).toBeVisible();
+
+    state.next = MAC;
+    await user.click(within(hubs).getByRole("button", { name: "Move Mac up" }));
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
+    await user.click(await screen.findByText("Show binding code"));
+
+    state.next = TOKYO;
+    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    expect(await screen.findByText("004321")).toBeVisible();
+
+    resolveMac("999888");
+    await waitFor(() => expect(screen.getByText("New binding code").closest("button")).toBeEnabled());
+    expect(screen.getByText("004321")).toBeVisible();
+    expect(screen.queryByText("999888")).toBeNull();
+
+    state.next = MAC;
+    await user.click(within(hubs).getByRole("button", { name: "Move Mac up" }));
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
+    expect(screen.queryByText("999888")).toBeNull();
+  });
+
+  it("drops a binding code from an earlier lease if the hub moves away and back before it resolves", async () => {
+    const user = userEvent.setup();
+    let resolveMac = (_code: string) => {};
+    const pendingMac = new Promise<Response>((resolve) => {
+      resolveMac = (code) => resolve(Response.json({ code, expiresAt: Date.now() + 60_000 }));
+    });
+    const state = hubFleet({ "/api/feishu/bind-code": () => pendingMac });
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    await user.click(await screen.findByText("Show binding code"));
+
+    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    state.next = MAC;
+    await user.click(within(hubs).getByRole("button", { name: "Move Mac up" }));
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
+
+    resolveMac("999888");
+    await waitFor(() => expect(screen.getByText("Show binding code").closest("button")).toBeEnabled());
+    expect(screen.queryByText("999888")).toBeNull();
+  });
+
+  it("ignores a binding code response after the panel unmounts", async () => {
+    const user = userEvent.setup();
+    let resolveMac = (_code: string) => {};
+    const pendingMac = new Promise<Response>((resolve) => {
+      resolveMac = (code) => resolve(Response.json({ code, expiresAt: Date.now() + 60_000 }));
+    });
+    const errorSpy = vi.spyOn(console, "error");
+    const fleet = hubFleet({ "/api/feishu/bind-code": () => pendingMac });
+    await user.click(await screen.findByText("Show binding code"));
+    fleet.unmount();
+    resolveMac("999888");
+    await pendingMac;
+    await Promise.resolve();
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });

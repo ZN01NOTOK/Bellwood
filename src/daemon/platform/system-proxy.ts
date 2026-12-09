@@ -307,8 +307,9 @@ function ipv6ToBigInt(raw: string): bigint | null {
 }
 
 function isAlwaysDirectHost(host: string): boolean {
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  const bare = host.split("%", 1)[0]!;
+  const normalized = host.endsWith(".") ? host.slice(0, -1) : host;
+  if (normalized === "localhost" || normalized.endsWith(".localhost")) return true;
+  const bare = normalized.split("%", 1)[0]!;
   const family = isIP(bare);
   if (family === 4) {
     const v4 = ipv4ToInt(bare);
@@ -411,7 +412,7 @@ export function shouldBypassProxy(target: string | URL, noProxy?: string): boole
   } catch {
     return true;
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, "");
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, "").replace(/\.$/u, "");
   if (!host || isAlwaysDirectHost(host)) return true;
   if (!noProxy) return false;
   const defaultPort = parsed.protocol === "https:" || parsed.protocol === "wss:" ? "443" : "80";
@@ -436,11 +437,16 @@ export function proxyUrlForTarget(target: string | URL, config: ResolvedProxyCon
   return null;
 }
 
+export function ensureLoopbackNoProxy(noProxy: string | undefined): string {
+  const existing = noProxy ? noProxy.split(/[;,]/u) : [];
+  return joinUniqueEntries([...existing, ...DEFAULT_LOCAL_BYPASS])!;
+}
+
 export function proxyEnvVarsForConfig(config: ResolvedProxyConfig): Record<string, string> {
   if (config.source === "none") return {};
   const out: Record<string, string> = {};
   if (config.httpProxy) out.HTTP_PROXY = config.httpProxy;
   if (config.httpsProxy) out.HTTPS_PROXY = config.httpsProxy;
-  if (config.noProxy && (config.httpProxy || config.httpsProxy)) out.NO_PROXY = config.noProxy;
+  if (config.httpProxy || config.httpsProxy) out.NO_PROXY = ensureLoopbackNoProxy(config.noProxy);
   return out;
 }

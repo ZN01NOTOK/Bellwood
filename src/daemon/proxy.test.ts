@@ -1,6 +1,6 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect as netConnect, type AddressInfo } from "node:net";
-import { gzipSync } from "node:zlib";
+import { createBrotliCompress, createDeflate, createGzip, gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { SYSTEM_PROXY_CACHE_TTL_MS, SYSTEM_PROXY_RETRY_MS } from "../shared/limits.ts";
@@ -236,5 +236,183 @@ describe("createDaemonProxy fetch and WebSocket routing", () => {
       offA();
       offB();
     }
+  });
+
+  it("propagates upstream drop, AbortSignal, and body.cancel() on compressed proxied fetch responses", async ({ onTestFinished }) => {
+    let slowStreamClosed = false;
+    const proxy = await startHttpServer(onTestFinished, (req, res) => {
+      const targetUrl = new URL(req.url ?? "http://example.invalid/");
+      if (targetUrl.pathname === "/gzip-drop" || targetUrl.pathname === "/deflate-drop" || targetUrl.pathname === "/br-drop") {
+        const enc = targetUrl.pathname === "/gzip-drop" ? "gzip" : targetUrl.pathname === "/deflate-drop" ? "deflate" : "br";
+        res.writeHead(200, { "content-type": "text/plain", "content-encoding": enc });
+        res.flushHeaders();
+        const comp = enc === "gzip" ? createGzip() : enc === "deflate" ? createDeflate() : createBrotliCompress();
+        comp.pipe(res);
+        comp.write("partial-compressed-data");
+        comp.flush(() => {
+          setTimeout(() => res.socket?.destroy(), 20);
+        });
+        return;
+      }
+      if (targetUrl.pathname === "/gzip-slow") {
+        slowStreamClosed = false;
+        res.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
+        const comp = createGzip();
+        comp.pipe(res);
+        comp.write("first-chunk");
+        comp.flush();
+        res.on("close", () => {
+          slowStreamClosed = true;
+          comp.destroy();
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const manager = createDaemonProxy({
+      baseEnv: { HTTP_PROXY: `http://127.0.0.1:${proxy.port}` },
+    });
+    onTestFinished(() => manager.close());
+
+    const withTimeout = <T,>(p: Promise<T>, label: string): Promise<T> =>
+      Promise.race([
+        p,
+        new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), 1_500)),
+      ]);
+
+    // Mid-stream upstream disconnect rejects promptly for gzip, deflate, and br (never hangs).
+    for (const path of ["/gzip-drop", "/deflate-drop", "/br-drop"]) {
+      const res = await manager.fetch(`http://external.test${path}`);
+      await expect(withTimeout(res.text(), path)).rejects.toThrow(/^(?!Timed out)/);
+    }
+
+    // AbortSignal mid-gzip body rejects promptly.
+    const ac = new AbortController();
+    const abortRes = await manager.fetch("http://external.test/gzip-slow", { signal: ac.signal });
+    const abortReader = abortRes.body!.getReader();
+    const first = await withTimeout(abortReader.read(), "first gzip chunk");
+    expect(Buffer.from(first.value!).toString("utf8")).toBe("first-chunk");
+    ac.abort(new DOMException("aborted-mid-gzip", "AbortError"));
+    await expect(withTimeout(abortReader.read(), "aborted gzip read")).rejects.toThrow(/^(?!Timed out)/);
+
+    // Downstream body.cancel() closes upstream response promptly.
+    const cancelRes = await manager.fetch("http://external.test/gzip-slow");
+    const cancelReader = cancelRes.body!.getReader();
+    await withTimeout(cancelReader.read(), "cancel first chunk");
+    await withTimeout(cancelReader.cancel(), "gzip body.cancel");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(slowStreamClosed).toBe(true);
+  });
+
+  it("drains in-flight proxied requests across proxy switches and preserves active agents on transient probe failure", async ({ onTestFinished }) => {
+    let releaseSlow!: () => void;
+    const slowStarted = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    let finishSlowResponse!: () => void;
+    const slowGate = new Promise<void>((resolve) => {
+      finishSlowResponse = resolve;
+    });
+
+    const proxyA = await startHttpServer(onTestFinished, (req, res) => {
+      const targetUrl = new URL(req.url ?? "http://example.invalid/");
+      if (targetUrl.pathname === "/slow") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.write("part1-");
+        releaseSlow();
+        void slowGate.then(() => res.end("part2"));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("from-proxy-A");
+    });
+    const proxyB = await startHttpServer(onTestFinished, (_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("from-proxy-B");
+    });
+
+    let nowMs = 50_000;
+    let probeOutput: string | null = `HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : ${proxyA.port}\n`;
+    const manager = createDaemonProxy({
+      baseEnv: {},
+      platform: "darwin",
+      readMacProxy: () => probeOutput,
+      now: () => nowMs,
+    });
+    onTestFinished(() => manager.close());
+
+    // Warm an active agent on proxyA.
+    expect(await (await manager.fetch("http://external.test/warm")).text()).toBe("from-proxy-A");
+    const agentBefore = manager.agentFor("http://external.test/warm");
+    expect(agentBefore).toBeDefined();
+
+    // Start an in-flight slow request on proxyA.
+    const slowPromise = manager.fetch("http://external.test/slow").then((r) => r.text());
+    await slowStarted;
+
+    // 1. Transient OS probe failure (returns null) must keep current config & agent and not abort in-flight request.
+    probeOutput = null;
+    expect(manager.getConfig({ force: true }).httpProxy).toBe(`http://127.0.0.1:${proxyA.port}`);
+    expect(manager.agentFor("http://external.test/warm")).toBe(agentBefore);
+
+    // 2. Proxy port switches to proxyB after retry backoff: new requests use proxyB while in-flight on proxyA finishes cleanly.
+    nowMs += SYSTEM_PROXY_RETRY_MS;
+    probeOutput = `HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : ${proxyB.port}\n`;
+    expect(manager.getConfig().httpProxy).toBe(`http://127.0.0.1:${proxyB.port}`);
+    expect(await (await manager.fetch("http://external.test/new")).text()).toBe("from-proxy-B");
+
+    finishSlowResponse();
+    expect(await slowPromise).toBe("part1-part2");
+  });
+
+  it("parses host:port without bracketing when hostname is omitted and aborts pending CONNECT requests", async ({ onTestFinished }) => {
+    const seenAuthorities: string[] = [];
+    let hangingClosed = 0;
+    const hangingProxy = createServer();
+    hangingProxy.on("connect", (req, socket) => {
+      seenAuthorities.push(req.url ?? "");
+      socket.resume();
+      socket.on("end", () => {
+        hangingClosed += 1;
+        socket.destroy();
+      });
+    });
+    await new Promise<void>((resolve) => hangingProxy.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => {
+      hangingProxy.closeAllConnections();
+      hangingProxy.close(() => resolve());
+    }));
+    const proxyPort = (hangingProxy.address() as AddressInfo).port;
+
+    const manager = createDaemonProxy({
+      baseEnv: { HTTP_PROXY: `http://127.0.0.1:${proxyPort}` },
+    });
+    onTestFinished(() => manager.close());
+
+    const wsAgent = manager.createWebSocketAgent();
+
+    // 1. Omitted options.hostname with host="relay.test:8443" must not bracket host:port into [relay.test:8443]:80,
+    //    and AbortSignal mid-CONNECT must tear down the upstream CONNECT socket.
+    const ac = new AbortController();
+    const abortedPromise = new Promise<void>((resolve) => {
+      const req = httpRequest({ host: "relay.test:8443", path: "/v1", agent: wsAgent, signal: ac.signal });
+      req.on("error", () => resolve());
+      req.end();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(seenAuthorities[0]).toBe("relay.test:8443");
+    ac.abort(new DOMException("cancel-connect", "AbortError"));
+    await abortedPromise;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(hangingClosed).toBe(1);
+
+    // 2. WebSocket handshakeTimeout against a hanging CONNECT proxy rejects and closes the pending CONNECT socket.
+    await new Promise<void>((resolve) => {
+      const ws = new WebSocket("ws://relay.test:80/v1/control", { agent: wsAgent, handshakeTimeout: 80 });
+      ws.once("error", () => resolve());
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(hangingClosed).toBe(2);
   });
 });

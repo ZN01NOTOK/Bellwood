@@ -1,4 +1,4 @@
-import { request, type ClientRequest } from "node:http";
+import { Agent, request, type AgentOptions, type ClientRequest } from "node:http";
 import type { Readable } from "node:stream";
 import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
 import { UsageError } from "./args.ts";
@@ -85,6 +85,10 @@ export function parseHubEndpoint(raw: string): HubEndpointTarget | null {
   return { kind: "socket", socketPath: trimmed };
 }
 
+type DirectAgentOptions = AgentOptions & { proxyEnv?: Record<string, string | undefined> };
+// Bypass NODE_USE_ENV_PROXY / HTTP_PROXY so loopback TCP requests never leak the bearer token to a proxy.
+const LOOPBACK_DIRECT_AGENT = new Agent({ keepAlive: false, proxyEnv: {} } as DirectAgentOptions);
+
 export function post(target: HubEndpointTarget, path: string, token: string, payload: string, timeoutMs: number): Promise<Outcome> {
   return new Promise((done) => {
     let settled = false;
@@ -97,7 +101,9 @@ export function post(target: HubEndpointTarget, path: string, token: string, pay
     };
     const lost = (reason: string): Outcome => (sent ? { kind: "no-answer", reason } : { kind: "unreachable", reason });
     const options = {
-      ...(target.kind === "tcp" ? { host: target.host, port: target.port } : { socketPath: target.socketPath }),
+      ...(target.kind === "tcp"
+        ? { host: target.host, port: target.port, agent: LOOPBACK_DIRECT_AGENT }
+        : { socketPath: target.socketPath }),
       method: "POST",
       path,
       timeout: timeoutMs,

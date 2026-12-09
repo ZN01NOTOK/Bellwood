@@ -450,7 +450,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
       useIsolatedNpmCache: true,
     });
     expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:7897");
-    expect(env.NO_PROXY).toBe("localhost,127.0.0.1");
+    expect(env.NO_PROXY).toBe("localhost,127.0.0.1,::1");
     expect(env.LOCALAPPDATA).toBe("C:\\Users\\alice\\AppData\\Local");
     expect(env.CUSTOM_FLAG).toBe("1");
     expect(env.HUB_TOKEN).toBeUndefined();

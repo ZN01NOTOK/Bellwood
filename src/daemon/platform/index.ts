@@ -115,6 +115,7 @@ export {
   type Win32MxcSupportStatus,
 } from "./win32/mxc-readonly.ts";
 export {
+  ensureLoopbackNoProxy,
   proxyEnvVarsForConfig,
   proxyUrlForTarget,
   resolveSystemProxy,

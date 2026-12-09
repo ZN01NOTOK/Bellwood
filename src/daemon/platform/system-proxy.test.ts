@@ -186,7 +186,9 @@ describe("shouldBypassProxy and proxyUrlForTarget", () => {
   it("always bypasses loopback and private LAN addresses even without NO_PROXY", () => {
     for (const url of [
       "http://localhost:4317/api/health",
+      "http://localhost.:4317/api/health",
       "http://sub.localhost:4317/",
+      "http://sub.localhost.:4317/",
       "http://127.0.0.1:4317/",
       "ws://127.0.0.1:9000/control",
       "http://[::1]:4317/",
@@ -236,6 +238,14 @@ describe("shouldBypassProxy and proxyUrlForTarget", () => {
       HTTP_PROXY: "http://127.0.0.1:8080",
       HTTPS_PROXY: "http://127.0.0.1:8443",
       NO_PROXY: "localhost,127.0.0.1,::1,*.local",
+    });
+    expect(proxyEnvVarsForConfig({ httpProxy: "http://127.0.0.1:8080", source: "env" })).toEqual({
+      HTTP_PROXY: "http://127.0.0.1:8080",
+      NO_PROXY: "localhost,127.0.0.1,::1",
+    });
+    expect(proxyEnvVarsForConfig({ httpsProxy: "http://127.0.0.1:8443", noProxy: "corp.internal", source: "system" })).toEqual({
+      HTTPS_PROXY: "http://127.0.0.1:8443",
+      NO_PROXY: "corp.internal,localhost,127.0.0.1,::1",
     });
   });
 });

@@ -11,15 +11,17 @@ import {
   request as httpsRequest,
   type AgentOptions as HttpsAgentOptions,
 } from "node:https";
-import { Readable, type Duplex } from "node:stream";
+import { pipeline, Readable, type Duplex } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import {
   PROXY_FETCH_MAX_REDIRECTS,
   SYSTEM_PROXY_CACHE_TTL_MS,
+  SYSTEM_PROXY_MAX_RETIRED_AGENTS,
   SYSTEM_PROXY_RETRY_MS,
 } from "../shared/limits.ts";
 import {
+  ensureLoopbackNoProxy,
   proxyEnvVarsForConfig,
   proxyUrlForTarget,
   resolveSystemProxy,
@@ -60,10 +62,51 @@ function proxyAuthHeader(proxy: URL): string | undefined {
   return `Basic ${Buffer.from(`${user}:${pass}`, "utf8").toString("base64")}`;
 }
 
+function formatAuthorityHost(raw: string): string {
+  const bare = raw.replace(/^\[|\]$/gu, "");
+  return bare.includes(":") ? `[${bare}]` : bare;
+}
+
+function extractHostAndPort(options: {
+  hostname?: string | null;
+  host?: string | null;
+  port?: number | string | null;
+}): { host: string; port?: string } {
+  const explicitPort = options.port !== undefined && options.port !== null && String(options.port) !== ""
+    ? String(options.port)
+    : undefined;
+  if (options.hostname) {
+    return { host: formatAuthorityHost(options.hostname), ...(explicitPort ? { port: explicitPort } : {}) };
+  }
+  const rawHost = options.host;
+  if (!rawHost) {
+    return { host: "localhost", ...(explicitPort ? { port: explicitPort } : {}) };
+  }
+  if (rawHost.startsWith("[")) {
+    const close = rawHost.indexOf("]");
+    if (close !== -1) {
+      const host = rawHost.slice(0, close + 1);
+      const rest = rawHost.slice(close + 1);
+      const hostPort = rest.startsWith(":") && rest.length > 1 ? rest.slice(1) : undefined;
+      const port = hostPort ?? explicitPort;
+      return { host, ...(port ? { port } : {}) };
+    }
+  }
+  const firstColon = rawHost.indexOf(":");
+  const lastColon = rawHost.lastIndexOf(":");
+  if (firstColon !== -1 && firstColon === lastColon && /^\d+$/u.test(rawHost.slice(lastColon + 1))) {
+    const port = rawHost.slice(lastColon + 1);
+    return { host: rawHost.slice(0, lastColon), port };
+  }
+  return { host: formatAuthorityHost(rawHost), ...(explicitPort ? { port: explicitPort } : {}) };
+}
+
 /** Tunnels plain ws:// WebSockets through an HTTP CONNECT proxy while keeping relative request paths intact. */
 class HttpConnectAgent extends HttpAgent {
   readonly #proxy: URL;
   readonly #authHeader: string | undefined;
+  readonly #pendingConnects = new Set<ClientRequest>();
+  readonly #drainedListeners = new Set<() => void>();
 
   constructor(proxyUrl: string) {
     super({ keepAlive: false });
@@ -71,17 +114,67 @@ class HttpConnectAgent extends HttpAgent {
     this.#authHeader = proxyAuthHeader(this.#proxy);
   }
 
+  hasPendingConnects(): boolean {
+    return this.#pendingConnects.size > 0;
+  }
+
+  onPendingDrained(listener: () => void): void {
+    if (this.#pendingConnects.size === 0) {
+      listener();
+      return;
+    }
+    this.#drainedListeners.add(listener);
+  }
+
+  addRequest(req: ClientRequest, options: ClientRequestArgs): void {
+    const controller = new AbortController();
+    const origDestroy = req.destroy;
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      if (req.destroy === wrappedDestroy) {
+        delete (req as unknown as { destroy?: unknown }).destroy;
+      }
+      req.off("socket", restore);
+    };
+    const wrappedDestroy: ClientRequest["destroy"] = function (this: ClientRequest, error?: Error) {
+      restore();
+      if (!controller.signal.aborted) {
+        controller.abort(error ?? new Error("Request aborted during proxy CONNECT"));
+      }
+      return origDestroy.call(this, error);
+    };
+    if (req.destroyed) {
+      controller.abort(new Error("Request aborted during proxy CONNECT"));
+    } else {
+      // ClientRequest does not emit close before a socket is attached, so wrap destroy until the tunnel connects.
+      req.destroy = wrappedDestroy;
+      req.once("socket", restore);
+    }
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    (HttpAgent.prototype as unknown as { addRequest(r: ClientRequest, o: ClientRequestArgs): void })
+      .addRequest.call(this, req, { ...options, signal });
+  }
+
   override createConnection(
     options: ClientRequestArgs,
     callback?: (error: Error | null, stream: Duplex) => void,
   ): Duplex | null | undefined {
-    const rawHost = options.hostname ?? options.host ?? "localhost";
-    const host = rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
-    const port = options.port ?? 80;
-    const authority = `${host}:${port}`;
+    const signal = options.signal;
+    if (signal?.aborted) {
+      const err = signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason ?? "Aborted"));
+      queueMicrotask(() => callback?.(err, undefined as unknown as Duplex));
+      return undefined;
+    }
+    const { host, port } = extractHostAndPort(options);
+    const authority = `${host}:${port ?? "80"}`;
     const headers: Record<string, string> = { host: authority };
     if (this.#authHeader) headers["proxy-authorization"] = this.#authHeader;
     const reqFn = this.#proxy.protocol === "https:" ? httpsRequest : httpRequest;
+    const timeout = typeof options.timeout === "number" && options.timeout > 0 ? options.timeout : undefined;
     const req = reqFn({
       hostname: this.#proxy.hostname.replace(/^\[|\]$/gu, ""),
       port: this.#proxy.port || (this.#proxy.protocol === "https:" ? 443 : 80),
@@ -89,25 +182,60 @@ class HttpConnectAgent extends HttpAgent {
       path: authority,
       headers,
       agent: false,
+      ...(timeout !== undefined ? { timeout } : {}),
     });
+    this.#pendingConnects.add(req);
     let settled = false;
+    const releasePending = () => {
+      if (!this.#pendingConnects.delete(req) || this.#pendingConnects.size > 0) return;
+      for (const listener of this.#drainedListeners) listener();
+      this.#drainedListeners.clear();
+    };
     const done = (error: Error | null, socket?: Duplex) => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      releasePending();
       callback?.(error, socket as Duplex);
     };
+    const onAbort = () => {
+      const err = signal!.reason instanceof Error ? signal!.reason : new Error(String(signal!.reason ?? "Aborted"));
+      req.destroy(err);
+      done(err);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    req.once("timeout", () => {
+      const err = new Error(`Proxy CONNECT ${authority} timed out`);
+      req.destroy(err);
+      done(err);
+    });
     req.once("connect", (res, socket, head) => {
+      if (settled) {
+        socket.destroy();
+        return;
+      }
       if (res.statusCode !== 200) {
         socket.destroy();
         done(new Error(`Proxy CONNECT ${authority} failed with HTTP ${res.statusCode ?? 0}`));
         return;
       }
+      socket.setTimeout(0);
       if (head.length > 0) socket.unshift(head);
       done(null, socket);
     });
     req.once("error", (error) => done(error));
+    req.once("close", releasePending);
     req.end();
     return undefined;
+  }
+
+  override destroy(): void {
+    for (const req of this.#pendingConnects) {
+      req.destroy(new Error("Proxy agent destroyed"));
+    }
+    this.#pendingConnects.clear();
+    this.#drainedListeners.clear();
+    super.destroy();
   }
 }
 
@@ -127,10 +255,9 @@ class DynamicProxyAgent extends HttpAgent {
 
   addRequest(req: ClientRequest, options: { protocol?: string; hostname?: string; host?: string; port?: number | string }): void {
     const protocol = options.protocol ?? req.protocol ?? "http:";
-    const rawHost = options.hostname ?? options.host ?? "localhost";
-    const host = rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
-    const port = options.port ? `:${options.port}` : "";
-    const url = `${protocol}//${host}${port}${req.path || "/"}`;
+    const { host, port } = extractHostAndPort(options);
+    const portSuffix = port ? `:${port}` : "";
+    const url = `${protocol}//${host}${portSuffix}${req.path || "/"}`;
     // WebSocket upgrades never return sockets to an HTTP pool, so direct fallback must not reuse keep-alive HTTP sockets.
     const delegate = this.#resolve(url) ?? (protocol === "https:" ? DIRECT_WS_HTTPS_AGENT : DIRECT_WS_HTTP_AGENT);
     (delegate as unknown as { addRequest(r: ClientRequest, o: unknown): void }).addRequest(req, options);
@@ -154,12 +281,43 @@ function responseHeadersOf(raw: IncomingMessage["headers"], stripEncoding: boole
   return headers;
 }
 
-function wrapDecodedStream(res: IncomingMessage): { stream: Readable; decoded: boolean } {
+function createDecoder(res: IncomingMessage): Duplex | null {
   const encoding = (res.headers["content-encoding"] ?? "").split(",")[0]?.trim().toLowerCase();
-  if (encoding === "gzip" || encoding === "x-gzip") return { stream: res.pipe(createGunzip()), decoded: true };
-  if (encoding === "deflate") return { stream: res.pipe(createInflate()), decoded: true };
-  if (encoding === "br") return { stream: res.pipe(createBrotliDecompress()), decoded: true };
-  return { stream: res, decoded: false };
+  if (encoding === "gzip" || encoding === "x-gzip") return createGunzip();
+  if (encoding === "deflate") return createInflate();
+  if (encoding === "br") return createBrotliDecompress();
+  return null;
+}
+
+function wrapDecodedStream(
+  res: IncomingMessage,
+  signal: AbortSignal | undefined,
+): { stream: ReadableStream<Uint8Array>; decoded: boolean } {
+  const decoder = createDecoder(res);
+  const stream: Readable = decoder ?? res;
+  if (decoder) {
+    // Pipeline propagates upstream errors/premature close into the decoder and downstream body.cancel() back to res.
+    pipeline(res, decoder, (err) => {
+      if (err && !decoder.destroyed) decoder.destroy(err);
+    });
+  }
+  const webStream = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
+  if (signal) {
+    const onAbort = () => {
+      const reason = signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason ?? "Aborted"));
+      stream.destroy(reason);
+      if (stream !== res && !res.destroyed) res.destroy(reason);
+    };
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      const cleanup = () => signal.removeEventListener("abort", onAbort);
+      signal.addEventListener("abort", onAbort, { once: true });
+      stream.once("close", cleanup);
+      stream.once("end", cleanup);
+    }
+  }
+  return { stream: webStream, decoded: decoder !== null };
 }
 
 async function prepareBody(
@@ -285,8 +443,12 @@ function createProxyFetch(
         res.resume();
         return new Response(null, { status, statusText: res.statusMessage ?? "", headers: responseHeadersOf(res.headers, false) });
       }
-      const { stream, decoded } = wrapDecodedStream(res);
-      return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+      if (signal?.aborted) {
+        res.destroy();
+        throw signal.reason;
+      }
+      const { stream, decoded } = wrapDecodedStream(res, signal);
+      return new Response(stream, {
         status,
         statusText: res.statusMessage ?? "",
         headers: responseHeadersOf(res.headers, decoded),
@@ -302,6 +464,17 @@ function redactProxyHost(rawUrl: string): string {
   } catch {
     return rawUrl;
   }
+}
+
+function hasActiveAgentConnections(agent: HttpAgent | HttpsAgent): boolean {
+  for (const sockets of Object.values(agent.sockets)) {
+    if (sockets && sockets.length > 0) return true;
+  }
+  for (const requests of Object.values(agent.requests)) {
+    if (requests && requests.length > 0) return true;
+  }
+  if (agent instanceof HttpConnectAgent && agent.hasPendingConnects()) return true;
+  return false;
 }
 
 export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManager {
@@ -320,23 +493,63 @@ export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManag
   let cachedHttps: { url: string; agent: HttpsAgent } | null = null;
   let cachedWsHttps: { url: string; agent: HttpsAgent } | null = null;
   let cachedWsConnect: { url: string; agent: HttpConnectAgent } | null = null;
+  const retiredAgents = new Set<HttpAgent | HttpsAgent>();
   const dynamicAgents = new Set<DynamicProxyAgent>();
+
+  const retireAgent = (agent: HttpAgent | HttpsAgent) => {
+    for (const sockets of Object.values(agent.freeSockets)) {
+      for (const socket of sockets ?? []) socket.destroy();
+    }
+    (agent as unknown as { keepAlive: boolean }).keepAlive = false;
+    agent.maxFreeSockets = 0;
+    if (!hasActiveAgentConnections(agent)) {
+      agent.destroy();
+      return;
+    }
+    if (retiredAgents.size >= SYSTEM_PROXY_MAX_RETIRED_AGENTS) {
+      const oldest = retiredAgents.values().next().value;
+      if (oldest) {
+        retiredAgents.delete(oldest);
+        oldest.destroy();
+      }
+    }
+    retiredAgents.add(agent);
+    const finalizeIfDrained = () => {
+      if (!retiredAgents.has(agent) || hasActiveAgentConnections(agent)) return;
+      retiredAgents.delete(agent);
+      agent.off("free", onFree);
+      agent.destroy();
+    };
+    const onFree = (socket: Duplex) => {
+      socket.destroy();
+      queueMicrotask(finalizeIfDrained);
+    };
+    agent.on("free", onFree);
+    for (const sockets of Object.values(agent.sockets)) {
+      for (const socket of sockets ?? []) {
+        socket.once("close", () => queueMicrotask(finalizeIfDrained));
+      }
+    }
+    if (agent instanceof HttpConnectAgent) {
+      agent.onPendingDrained(() => queueMicrotask(finalizeIfDrained));
+    }
+  };
 
   const dropStaleAgents = (next: ResolvedProxyConfig) => {
     if (cachedHttp && cachedHttp.url !== next.httpProxy) {
-      cachedHttp.agent.destroy();
+      retireAgent(cachedHttp.agent);
       cachedHttp = null;
     }
     if (cachedHttps && cachedHttps.url !== next.httpsProxy) {
-      cachedHttps.agent.destroy();
+      retireAgent(cachedHttps.agent);
       cachedHttps = null;
     }
     if (cachedWsHttps && cachedWsHttps.url !== next.httpsProxy) {
-      cachedWsHttps.agent.destroy();
+      retireAgent(cachedWsHttps.agent);
       cachedWsHttps = null;
     }
     if (cachedWsConnect && cachedWsConnect.url !== next.httpProxy) {
-      cachedWsConnect.agent.destroy();
+      retireAgent(cachedWsConnect.agent);
       cachedWsConnect = null;
     }
   };
@@ -345,6 +558,11 @@ export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManag
     const t = now();
     if (!opts?.force && cached !== null && t < cached.expiresAt) return cached.config;
     const { config, probeFailed } = resolveSystemProxy(options.baseEnv, readOpts);
+    if (probeFailed && cached !== null) {
+      // Preserve the last known good config and active agents across transient OS probe failures.
+      cached = { config: cached.config, expiresAt: t + retryMs };
+      return cached.config;
+    }
     dropStaleAgents(config);
     cached = {
       config,
@@ -358,7 +576,7 @@ export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManag
 
   const httpAgentForUrl = (proxyUrl: string): HttpAgent => {
     if (cachedHttp?.url === proxyUrl) return cachedHttp.agent;
-    cachedHttp?.agent.destroy();
+    if (cachedHttp) retireAgent(cachedHttp.agent);
     const agent = new HttpAgent({ keepAlive: true, proxyEnv: { HTTP_PROXY: proxyUrl } } as HttpAgentWithProxyEnv);
     cachedHttp = { url: proxyUrl, agent };
     return agent;
@@ -366,7 +584,7 @@ export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManag
 
   const httpsAgentForUrl = (proxyUrl: string): HttpsAgent => {
     if (cachedHttps?.url === proxyUrl) return cachedHttps.agent;
-    cachedHttps?.agent.destroy();
+    if (cachedHttps) retireAgent(cachedHttps.agent);
     const agent = new HttpsAgent({ keepAlive: true, proxyEnv: { HTTPS_PROXY: proxyUrl } } as HttpsAgentWithProxyEnv);
     cachedHttps = { url: proxyUrl, agent };
     return agent;
@@ -374,7 +592,7 @@ export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManag
 
   const wsHttpsAgentForUrl = (proxyUrl: string): HttpsAgent => {
     if (cachedWsHttps?.url === proxyUrl) return cachedWsHttps.agent;
-    cachedWsHttps?.agent.destroy();
+    if (cachedWsHttps) retireAgent(cachedWsHttps.agent);
     const agent = new HttpsAgent({ keepAlive: false, proxyEnv: { HTTPS_PROXY: proxyUrl } } as HttpsAgentWithProxyEnv);
     cachedWsHttps = { url: proxyUrl, agent };
     return agent;
@@ -382,7 +600,7 @@ export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManag
 
   const wsConnectAgentForUrl = (proxyUrl: string): HttpConnectAgent => {
     if (cachedWsConnect?.url === proxyUrl) return cachedWsConnect.agent;
-    cachedWsConnect?.agent.destroy();
+    if (cachedWsConnect) retireAgent(cachedWsConnect.agent);
     const agent = new HttpConnectAgent(proxyUrl);
     cachedWsConnect = { url: proxyUrl, agent };
     return agent;
@@ -449,6 +667,8 @@ export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxyManag
       cachedWsHttps = null;
       cachedWsConnect?.agent.destroy();
       cachedWsConnect = null;
+      for (const agent of retiredAgents) agent.destroy();
+      retiredAgents.clear();
       for (const agent of dynamicAgents) agent.destroy();
       dynamicAgents.clear();
     },
@@ -482,6 +702,83 @@ export function createActiveWebSocketAgent(opts?: { refreshOnConnect?: boolean }
 
 export function getActiveChildProxyEnv(): Record<string, string> {
   return getActiveDaemonProxy()?.childProxyEnv() ?? {};
+}
+
+const HTTP_PROXY_KEYS = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] as const;
+const NO_PROXY_KEYS = ["NO_PROXY", "no_proxy"] as const;
+const NODE_USE_ENV_PROXY_KEY = "NODE_USE_ENV_PROXY";
+
+function hasNonEmptyEnv(env: Record<string, string>, names: readonly string[], caseInsensitive: boolean): boolean {
+  if (!caseInsensitive) return names.some((k) => (env[k] ?? "").trim() !== "");
+  const lowerNames = new Set(names.map((k) => k.toLowerCase()));
+  return Object.entries(env).some(([k, v]) => lowerNames.has(k.toLowerCase()) && v.trim() !== "");
+}
+
+function hasAnyKey(obj: Record<string, string> | undefined, names: readonly string[], caseInsensitive: boolean): boolean {
+  if (!obj) return false;
+  if (!caseInsensitive) return names.some((k) => Object.prototype.hasOwnProperty.call(obj, k));
+  const lowerNames = new Set(names.map((k) => k.toLowerCase()));
+  return Object.keys(obj).some((k) => lowerNames.has(k.toLowerCase()));
+}
+
+function getEnvValue(env: Record<string, string>, names: readonly string[], caseInsensitive: boolean): string | undefined {
+  for (const k of names) {
+    if (Object.prototype.hasOwnProperty.call(env, k)) return env[k];
+  }
+  if (!caseInsensitive) return undefined;
+  const lowerNames = new Set(names.map((k) => k.toLowerCase()));
+  for (const [k, v] of Object.entries(env)) {
+    if (lowerNames.has(k.toLowerCase())) return v;
+  }
+  return undefined;
+}
+
+export function setEnvCaseAware(env: Record<string, string>, key: string, value: string, caseInsensitive: boolean): void {
+  if (caseInsensitive) {
+    const lower = key.toLowerCase();
+    for (const existing of Object.keys(env)) {
+      if (existing.toLowerCase() === lower && existing !== key) delete env[existing];
+    }
+  }
+  env[key] = value;
+}
+
+export function applyChildProxyEnv(
+  env: Record<string, string>,
+  overrides: Record<string, string> | undefined,
+  caseInsensitive: boolean,
+): void {
+  const activeProxy = getActiveChildProxyEnv();
+  if (!hasNonEmptyEnv(env, HTTP_PROXY_KEYS, caseInsensitive) && !hasAnyKey(overrides, HTTP_PROXY_KEYS, caseInsensitive)) {
+    if (activeProxy.HTTP_PROXY) setEnvCaseAware(env, "HTTP_PROXY", activeProxy.HTTP_PROXY, caseInsensitive);
+    if (activeProxy.HTTPS_PROXY) setEnvCaseAware(env, "HTTPS_PROXY", activeProxy.HTTPS_PROXY, caseInsensitive);
+  }
+  if (
+    activeProxy.NO_PROXY
+    && hasNonEmptyEnv(env, HTTP_PROXY_KEYS, caseInsensitive)
+    && !hasNonEmptyEnv(env, NO_PROXY_KEYS, caseInsensitive)
+    && !hasAnyKey(overrides, NO_PROXY_KEYS, caseInsensitive)
+  ) {
+    setEnvCaseAware(env, "NO_PROXY", activeProxy.NO_PROXY, caseInsensitive);
+  }
+  if (hasNonEmptyEnv(env, HTTP_PROXY_KEYS, caseInsensitive) && !hasAnyKey(env, [NODE_USE_ENV_PROXY_KEY], caseInsensitive)) {
+    setEnvCaseAware(env, NODE_USE_ENV_PROXY_KEY, "1", caseInsensitive);
+  }
+  if (
+    hasNonEmptyEnv(env, HTTP_PROXY_KEYS, caseInsensitive)
+    && getEnvValue(env, [NODE_USE_ENV_PROXY_KEY], caseInsensitive)?.trim() === "1"
+  ) {
+    if (caseInsensitive) {
+      setEnvCaseAware(env, "NO_PROXY", ensureLoopbackNoProxy(getEnvValue(env, NO_PROXY_KEYS, true)), true);
+    } else {
+      // Node prefers lowercase no_proxy over NO_PROXY on POSIX, so merge loopback bypass into both keys as needed.
+      const hasLower = Object.prototype.hasOwnProperty.call(env, "no_proxy");
+      const hasUpper = Object.prototype.hasOwnProperty.call(env, "NO_PROXY");
+      if (hasLower) env.no_proxy = ensureLoopbackNoProxy(env.no_proxy);
+      if (hasUpper) env.NO_PROXY = ensureLoopbackNoProxy(env.NO_PROXY);
+      else env.NO_PROXY = hasLower ? env.no_proxy! : ensureLoopbackNoProxy(undefined);
+    }
+  }
 }
 
 export function installDaemonProxy(manager: DaemonProxyManager): () => void {

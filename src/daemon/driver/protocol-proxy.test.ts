@@ -52,10 +52,29 @@ describe("buildChildEnv proxy propagation", () => {
     );
     expect(fromBase.HTTPS_PROXY).toBe("http://127.0.0.1:9999");
     expect(fromBase.HTTP_PROXY).toBeUndefined();
-    expect(fromBase.NO_PROXY).toBe("custom.local");
+    expect(fromBase.NO_PROXY).toBe("custom.local,localhost,127.0.0.1,::1");
     expect(fromBase.NODE_USE_ENV_PROXY).toBe("1");
 
-    // Explicit NODE_USE_ENV_PROXY=0 is preserved.
+    // Env-proxy mode with no NO_PROXY still gets loopback entries when NODE_USE_ENV_PROXY=1 is enabled.
+    const envProxyNoBypass = buildChildEnv(
+      { PATH: "/usr/bin", HTTP_PROXY: "http://127.0.0.1:9999" },
+      undefined,
+      "darwin",
+    );
+    expect(envProxyNoBypass.NODE_USE_ENV_PROXY).toBe("1");
+    expect(envProxyNoBypass.NO_PROXY).toBe("localhost,127.0.0.1,::1");
+
+    // POSIX lowercase no_proxy takes precedence in Node, so loopback entries must be merged into it too.
+    const posixLowercaseNoProxy = buildChildEnv(
+      { PATH: "/usr/bin", HTTP_PROXY: "http://127.0.0.1:9999", no_proxy: "corp.internal" },
+      undefined,
+      "darwin",
+    );
+    expect(posixLowercaseNoProxy.NODE_USE_ENV_PROXY).toBe("1");
+    expect(posixLowercaseNoProxy.no_proxy).toBe("corp.internal,localhost,127.0.0.1,::1");
+    expect(posixLowercaseNoProxy.NO_PROXY).toBe("corp.internal,localhost,127.0.0.1,::1");
+
+    // Explicit NODE_USE_ENV_PROXY=0 is preserved without altering NO_PROXY.
     const explicitOptOut = buildChildEnv(
       { PATH: "/usr/bin", HTTPS_PROXY: "http://127.0.0.1:9999", NODE_USE_ENV_PROXY: "0" },
       undefined,
@@ -71,7 +90,7 @@ describe("buildChildEnv proxy propagation", () => {
     );
     expect(winEnv.HTTP_PROXY).toBe("http://127.0.0.1:2222");
     expect(winEnv.http_proxy).toBeUndefined();
-    expect(winEnv.NO_PROXY).toBe("localhost");
+    expect(winEnv.NO_PROXY).toBe("localhost,127.0.0.1,::1");
     expect(winEnv.NODE_USE_ENV_PROXY).toBe("1");
   });
 
@@ -93,6 +112,35 @@ describe("buildChildEnv proxy propagation", () => {
     expect(env.HTTP_PROXY).toBe("http://127.0.0.1:7897");
     expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:7897");
     expect(env.NO_PROXY).toContain("127.0.0.1");
+    expect(env.NO_PROXY).toContain("localhost");
+    expect(env.NO_PROXY).toContain("::1");
     expect(env.NODE_USE_ENV_PROXY).toBe("1");
+
+    // Explicit empty proxy override in serverEnv opts out of the active daemon proxy.
+    const optedOut = buildMcpProbeEnv({
+      hostEnv: { PATH: "/usr/bin", HOME: "/h" },
+      serverEnv: { HTTP_PROXY: "", HTTPS_PROXY: "" },
+      tmpDir: "/tmp/mcp-probe",
+      homeDir: "/h",
+      platform: "darwin",
+      useIsolatedNpmCache: true,
+    });
+    expect(optedOut.HTTP_PROXY).toBe("");
+    expect(optedOut.HTTPS_PROXY).toBe("");
+    expect(optedOut.NODE_USE_ENV_PROXY).toBeUndefined();
+
+    // Mixed-case proxy keys deduplicate on Windows and merge loopback bypass entries into NO_PROXY.
+    const winProbe = buildMcpProbeEnv({
+      hostEnv: { Path: "C:\\bin", http_proxy: "http://127.0.0.1:1111" },
+      serverEnv: { HTTP_PROXY: "http://127.0.0.1:2222", NO_PROXY: "corp.internal" },
+      tmpDir: "C:\\tmp\\mcp-probe",
+      homeDir: "C:\\Users\\test",
+      platform: "win32",
+      useIsolatedNpmCache: true,
+    });
+    expect(winProbe.HTTP_PROXY).toBe("http://127.0.0.1:2222");
+    expect(winProbe.http_proxy).toBeUndefined();
+    expect(winProbe.NO_PROXY).toBe("corp.internal,localhost,127.0.0.1,::1");
+    expect(winProbe.NODE_USE_ENV_PROXY).toBe("1");
   });
 });

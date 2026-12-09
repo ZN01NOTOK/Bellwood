@@ -70,12 +70,12 @@ const row = (cwd: string): AgentSessionRow => ({
 });
 
 describe("任务图技能正文", () => {
-  it("建图规矩：goal + steps、一图一事、按会话边界拆步骤、默认一条线共用 worktree、多路合流落盘 upstream/、项目经理检查点、可选的独立审查步骤", () => {
+  it("建图规矩：goal + steps、一图一事、按会话边界拆步骤、默认一条线共用 worktree、多路合流落盘 upstream/、项目经理检查点、审查步骤", () => {
     const body = taskGraphSkillBody();
     // 编排简化第 4 步：节点类型只剩一种、状态只剩四个，手册里不再出现 gate 节点、kind 和旧状态
     expect(taskGraphSkillMarkdown()).not.toMatch(/\bgate\b|\bkind\b|\bready\b|attention|waiting_user|门禁/u);
     for (const word of [
-      "一件事有两段以上、每段各要一个独立会话时才建图。一段就能做完的活不建图，直接派一个 Worker。",
+      "活分前后几段接力、要中途确认或要审查时，鼓励建图：就绪步骤自动开工，顺利做完自动收工并带着交棒拉起下一步、不叫醒你，工作台看得到每步进度；审查步骤自带隔离检出和防篡改核对。只要一个会话的活，单独派 Worker 也行。",
       `用 \`${hub} graph create\` 一次写下整张图的 \`goal\`（总目标）和 \`steps\`（步骤数组），带 \`brief\` 的就绪步骤建好即自动开工。`,
       "**总目标（`goal`）要写全**",
       "**一张图只装一件事**：互不相干的几件事各建一张图。",
@@ -91,7 +91,7 @@ describe("任务图技能正文", () => {
       "**下一步开始前要审的结果**",
       `确实需要用户决定时，再用 \`${hub} ask --node <步骤>\`，卡片默认提供「通过 / 打回」`,
       "步骤只有四个状态：没轮到（`pending`）、在干（`running`）、等人（`waiting`，等你处理或等用户拍板）、完了（`done`，跳过也算完了）。",
-      "**可选的独立审查步骤**：仅在用户要求或项目自身规矩需要独立审查时，再加审查步骤（设 `\"review\": true`",
+      "**审查步骤**：需要审查时加审查步骤（设 `\"review\": true`",
       "项目不是 git 仓库的，改加一个只读（`\"readonly\": true`）的普通步骤",
       "结论只有 PASS 和 FAIL，并写明验证提交号。",
       "什么时候需要审查、怎么判定严重程度，按项目自身的规矩或用户要求来。",

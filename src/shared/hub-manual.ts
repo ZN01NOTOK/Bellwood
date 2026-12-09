@@ -26,7 +26,7 @@ function graphUsage(vendor: AgentVendor): string {
   const read = spec.capabilities.skills === "native"
     ? `建图前先加载 \`${spec.prompt.skillNamePrefix ?? ""}${TASK_GRAPH_SKILL_NAME}\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册`
     : "建图前先读「你的工作区」里的任务图手册";
-  return `\`${HUB} graph create|show|list|patch|done|decide|skip|cancel|finish\`。${read}，里面有每条命令的写法。`;
+  return `\`${HUB} graph create|show|list|patch|done|decide|skip|cancel|finish\`。${read}。`;
 }
 
 export const HUB_MANUAL: readonly HubCapability[] = [
@@ -49,9 +49,9 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     commands: ["graph.create", "graph.show", "graph.list", "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.cancel", "graph.finish"],
     seats: ["pm"],
     usage: graphUsage,
-    what: "把一件事拆成有依赖的几步，每步一个 Worker；就绪的步骤自动开工，按顺序交棒。",
-    when: "要分几个会话做，步骤之间有依赖，或中途要用户确认时。",
-    visible: "工作台显示每步进度；顺利完成的步骤不打扰你，报偏离、有问题、出错或全图完成时才找你。`graph finish` 结束整张图，结果发到总助。",
+    what: "把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。",
+    when: "活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。",
+    visible: "工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你。",
   },
   {
     id: "ask",

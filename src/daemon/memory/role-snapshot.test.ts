@@ -221,14 +221,14 @@ describe("role memory snapshots, version pinning, PM catalog bounds, and withMem
       expect(rwBwrap).toContain(rwSnapDir);
       expect(rwBwrap).not.toContain(roSnapDir);
 
-      // Read-only role Worker sandbox also allows its own snapshot and blocks sibling.
+      // A read-only role Worker reads what the PM reads, so no snapshot is hidden, and none is writable.
       const roInput = piReadonlySandboxInput({ homeDir, tmpDir: roTurn1.tmpDir!, policy: roTurn1.readonly! });
       const roSeatbelt = readonlySeatbeltProfile(roInput);
-      expect(roSeatbelt).toContain(`(allow file-read* (subpath ${JSON.stringify(roSnapDir)}))`);
-      expect(roSeatbelt).not.toContain(JSON.stringify(rwSnapDir));
+      expect(roSeatbelt).toContain("(deny file-write*)");
+      expect(roSeatbelt).not.toContain("(deny file-read*");
+      expect(roSeatbelt).not.toContain(JSON.stringify(sideChatMemory.root));
       const roBwrap = readonlyBwrapArgs({ command: "cli", args: [] }, roInput, { uid: 1000 });
-      expect(roBwrap).toContain(roSnapDir);
-      expect(roBwrap).not.toContain(rwSnapDir);
+      expect(roBwrap).not.toContain(sideChatMemory.root);
 
       // Now edit the role to v2 and mutate checklist.md on disk!
       now += 1000;

@@ -27,7 +27,6 @@ import { buildWin32MxcFilesystemPolicy } from "../../daemon/platform/index.ts";
 import {
   EMPTY_TOKEN_USAGE,
   buildReadonlyPolicy,
-  dataDirReadScope,
   type AgentSessionRow,
   type LaunchFiles,
 } from "../../shared/index.ts";
@@ -91,9 +90,6 @@ function makeReadonlyFiles(input: {
   mkdirSync(launchDir, { recursive: true });
   const promptFile = join(launchDir, "prompt.md");
   writeFileSync(promptFile, "readonly worker");
-  const dataDirScope = input.dataDir
-    ? dataDirReadScope({ dataDir: input.dataDir, launchDir, extraReadable: [input.cwd] })
-    : undefined;
   return {
     promptFile,
     tmpDir: input.tmpDir,
@@ -104,13 +100,12 @@ function makeReadonlyFiles(input: {
       stateDir: input.stateDir,
       env: input.env ?? {},
       ...(input.dataDir ? { protectedRoots: [input.dataDir] } : {}),
-      ...(dataDirScope ? { dataDirScope } : {}),
     }),
   };
 }
 
 describe("Pi readonly credential staging and sandbox isolation", () => {
-  it("isolates PI_CODING_AGENT_DIR into private tmpDir so lock dirs succeed while real config stays read-only and secret-denied", async () => {
+  it("isolates PI_CODING_AGENT_DIR into private tmpDir so lock dirs succeed while real config stays read-only", async () => {
     const root = makeTempRoot();
     const homeDir = join(root, "home");
     const dataDir = join(root, "data");
@@ -193,17 +188,16 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(existsSync(join(stagedDir!, "bin", "rg"))).toBe(true);
     expect(existsSync(join(stagedDir!, "skills", "demo.md"))).toBe(true);
 
-    // Real user config dir stays read-only and real auth.json/models.json stay denied inside the sandbox.
+    // Real user config dir stays read-only; real auth.json/models.json stay readable like the PM's.
     expect(capturedSandbox).not.toBeNull();
     expect(capturedSandbox!.writableDirs).not.toContain(sourceAgentDir);
     expect(capturedSandbox!.writableDirs).toContain(sourceSessionsDir);
-    expect(capturedSandbox!.secretPaths).toContain(join(sourceAgentDir, "auth.json"));
-    expect(capturedSandbox!.secretPaths).toContain(join(sourceAgentDir, "models.json"));
+    expect(capturedSandbox!.secretPaths).toBeUndefined();
 
     if (process.platform !== "win32") {
       const macProfile = readonlySeatbeltProfile(capturedSandbox!);
       expect(macProfile).toContain(`(allow file-write* (subpath "${tmpDir}"))`);
-      expect(macProfile).toContain(`(deny file-read* (subpath "${join(sourceAgentDir, "auth.json")}"))`);
+      expect(macProfile).not.toContain("(deny file-read*");
       expect(macProfile).not.toContain(`(allow file-write* (subpath "${sourceAgentDir}"))`);
 
       const linuxArgs = readonlyBwrapArgs({ command: "/usr/local/bin/pi", args: [] }, capturedSandbox!, { uid: 1000 });
@@ -212,11 +206,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
       expect(hasBind("--bind", tmpDir)).toBe(true);
       expect(hasBind("--bind", sourceSessionsDir)).toBe(true);
       expect(hasBind("--bind", sourceAgentDir)).toBe(false);
-      expect(
-        linuxArgs.some(
-          (a, i) => a === "--ro-bind" && linuxArgs[i + 1] === "/dev/null" && linuxArgs[i + 2] === join(sourceAgentDir, "auth.json"),
-        ),
-      ).toBe(true);
+      expect(linuxArgs).not.toContain(join(sourceAgentDir, "auth.json"));
     }
 
     if (process.platform === "darwin" ? sandboxAllowsNestedSandbox() : process.platform === "linux" && osSandboxAvailable()) {
@@ -230,7 +220,8 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
               'mkdir "$1/models-store.json.lock" && rmdir "$1/models-store.json.lock"',
               'mkdir "$1/settings.json.lock" && rmdir "$1/settings.json.lock"',
               'if mkdir "$2/auth.json.lock" 2>/dev/null; then exit 11; fi',
-              'if [ -s "$2/auth.json" ] && cat "$2/auth.json" 2>/dev/null | grep -q secret-magpie-key; then exit 12; fi',
+              'if (: > "$2/auth.json") 2>/dev/null; then exit 12; fi',
+              'if ! grep -q secret-magpie-key "$2/auth.json"; then exit 13; fi',
             ].join(" && "),
             "sh",
             stagedDir!,
@@ -292,10 +283,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(readFileSync(stagedAuth, "utf8")).toContain("dotfile-key");
     expect(capturedSandbox!.writableDirs).not.toContain(dotfilesDir);
     expect(capturedSandbox!.writableDirs).not.toContain(customAgentDir);
-    expect(capturedSandbox!.secretPaths).toContain(join(customAgentDir, "auth.json"));
-    expect(capturedSandbox!.secretPaths).toContain(realAuth);
-    expect(capturedSandbox!.secretPaths).toContain(join(customAgentDir, "models.json"));
-    expect(capturedSandbox!.secretPaths.some((p) => p.includes("~"))).toBe(false);
+    expect(capturedSandbox!.secretPaths).toBeUndefined();
   });
 
   it("blocks PI_CODING_AGENT_SESSION_DIR from making custom configDir, config subdirs, cwd, or addDirs writable", async () => {
@@ -574,15 +562,14 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
 
     expect(input.writableDirs).toContain(customSessions);
     expect(input.writableDirs.some((d) => d.includes("/"))).toBe(false);
-    expect(input.secretPaths).toContain(customAuth);
-    expect(input.secretPaths).toContain(win32.join(homeDir, ".pi", "agent", "auth.json"));
+    expect(input.secretPaths).toBeUndefined();
 
     const mxc = buildWin32MxcFilesystemPolicy(
       {
         tmpDir: input.tmpDir,
         stateDir,
         writableDirs: input.writableDirs,
-        secretPaths: input.secretPaths,
+        secretPaths: input.secretPaths ?? [],
       },
       {
         driveRoots: ["C:\\", "D:\\"],
@@ -594,10 +581,10 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(mxc.readwritePaths).toContain(tmpDir);
     expect(mxc.readwritePaths).toContain(customSessions);
     expect(mxc.readwritePaths).not.toContain(customAgent);
-    expect(mxc.deniedPaths).toContain(customAuth);
+    expect(mxc.deniedPaths).toEqual([]);
   });
 
-  it("denies real auth.json/models.json for Windows lowercase pi_coding_agent_dir even when policy env was empty", () => {
+  it("keeps a Windows lowercase pi_coding_agent_dir unwritable while its auth.json/models.json stay readable", () => {
     const homeDir = "C:\\Users\\alice";
     const stateDir = "C:\\Users\\alice\\.agent-hub\\state";
     const tmpDir = "C:\\Users\\alice\\AppData\\Local\\Temp\\bw-ro-2";
@@ -616,15 +603,14 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     });
 
     expect(input.writableDirs).toContain(customSessions);
-    expect(input.secretPaths).toContain(customAuth);
-    expect(input.secretPaths).toContain(customModels);
+    expect(input.secretPaths).toBeUndefined();
 
     const mxc = buildWin32MxcFilesystemPolicy(
       {
         tmpDir: input.tmpDir,
         stateDir,
         writableDirs: input.writableDirs,
-        secretPaths: input.secretPaths,
+        secretPaths: input.secretPaths ?? [],
       },
       {
         driveRoots: ["C:\\", "D:\\"],
@@ -633,11 +619,10 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
       },
     );
     expect(mxc.readwritePaths).not.toContain(customAgent);
-    expect(mxc.deniedPaths).toContain(customAuth);
-    expect(mxc.deniedPaths).toContain(customModels);
+    expect(mxc.deniedPaths).toEqual([]);
   });
 
-  it("produces macOS Seatbelt and Linux bwrap readonly rules keeping real ~/.pi/agent read-only and secret-denied", () => {
+  it("produces macOS Seatbelt and Linux bwrap readonly rules keeping real ~/.pi/agent read-only and its credentials readable", () => {
     const homeDir = "/Users/alice";
     const stateDir = "/Users/alice/.agent-hub/state";
     const tmpDir = "/private/tmp/bw-ro-pi";
@@ -650,7 +635,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     const macProfile = readonlySeatbeltProfile(input);
     expect(macProfile).toContain(`(allow file-write* (subpath "${tmpDir}"))`);
     expect(macProfile).toContain(`(allow file-write* (subpath "${sessionsDir}"))`);
-    expect(macProfile).toContain(`(deny file-read* (subpath "${authFile}"))`);
+    expect(macProfile).not.toContain("(deny file-read*");
     expect(macProfile).not.toContain(`(allow file-write* (subpath "${agentDir}"))`);
 
     const linuxArgs = readonlyBwrapArgs({ command: "/usr/local/bin/pi", args: [] }, input, {
@@ -664,9 +649,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(hasBind("--bind", tmpDir)).toBe(true);
     expect(hasBind("--bind", sessionsDir)).toBe(true);
     expect(hasBind("--bind", agentDir)).toBe(false);
-    expect(linuxArgs.some((a, i) => a === "--ro-bind" && linuxArgs[i + 1] === "/dev/null" && linuxArgs[i + 2] === authFile)).toBe(
-      true,
-    );
+    expect(linuxArgs).not.toContain(authFile);
   });
 
   it("works when source agent dir is read-only (0500) without a sessions subdir yet, falling back sessions into tmpDir", async () => {
@@ -713,7 +696,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     }
   });
 
-  it("respects PI_CODING_AGENT_DIR inherited via process/driver env when files.env does not set it and denies its secrets", async () => {
+  it("respects PI_CODING_AGENT_DIR inherited via process/driver env when files.env does not set it and keeps it unwritable", async () => {
     const root = makeTempRoot();
     const homeDir = join(root, "home");
     const stateDir = join(root, "state");
@@ -722,7 +705,6 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     const hostAgentDir = join(root, "host-pi-agent");
     for (const d of [homeDir, stateDir, cwd, tmpDir, hostAgentDir]) mkdirSync(d, { recursive: true });
     const hostAuth = join(hostAgentDir, "auth.json");
-    const hostModels = join(hostAgentDir, "models.json");
     writeFileSync(hostAuth, JSON.stringify({ magpie: { type: "api_key", key: "from-host-env" } }), {
       mode: 0o600,
     });
@@ -749,8 +731,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
       );
       const stagedDir = prepared.childEnv.PI_CODING_AGENT_DIR!;
       expect(readFileSync(join(stagedDir, "auth.json"), "utf8")).toContain("from-host-env");
-      expect(capturedSandbox!.secretPaths).toContain(hostAuth);
-      expect(capturedSandbox!.secretPaths).toContain(hostModels);
+      expect(capturedSandbox!.secretPaths).toBeUndefined();
       expect(capturedSandbox!.writableDirs).not.toContain(hostAgentDir);
     } finally {
       if (prev === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -758,7 +739,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     }
   });
 
-  it("denies custom PI_CODING_AGENT_DIR secrets and symlink targets from driver baseEnv and blocks settings->auth symlink", async () => {
+  it("stages custom PI_CODING_AGENT_DIR from driver baseEnv, keeps it unwritable, and blocks settings->auth symlink", async () => {
     const root = makeTempRoot();
     const homeDir = join(root, "home");
     const stateDir = join(root, "state");
@@ -796,12 +777,11 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     const stagedDir = prepared.childEnv.PI_CODING_AGENT_DIR!;
     expect(readFileSync(join(stagedDir, "auth.json"), "utf8")).toContain("from-driver-base-env");
     expect(existsSync(join(stagedDir, "settings.json"))).toBe(false);
-    expect(capturedSandbox!.secretPaths).toContain(join(driverAgentDir, "auth.json"));
-    expect(capturedSandbox!.secretPaths).toContain(realAuth);
-    expect(capturedSandbox!.secretPaths).toContain(join(driverAgentDir, "models.json"));
+    expect(capturedSandbox!.secretPaths).toBeUndefined();
+    expect(capturedSandbox!.writableDirs).not.toContain(driverAgentDir);
   });
 
-  it("skips cwd secret glob scan on macOS (relying on Seatbelt secretGlobs) while scanning on Linux and Windows", async () => {
+  it("never scans or hides cwd secret files such as .env on any platform", async () => {
     const root = makeTempRoot();
     const homeDir = join(root, "home");
     const dataDir = join(root, "data");
@@ -809,45 +789,33 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     const cwd = join(root, "repo");
     const tmpDir = join(root, "tmp");
     for (const d of [homeDir, stateDir, cwd, tmpDir]) mkdirSync(d, { recursive: true });
-    const envFile = join(cwd, ".env");
-    writeFileSync(envFile, "PI_TEST_SECRET=1");
+    writeFileSync(join(cwd, ".env"), "PI_TEST_SECRET=1");
 
     const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
-    const runFor = async (os: NodeJS.Platform): Promise<ReadonlySandboxInput> => {
+    for (const os of ["darwin", "linux", "win32"] as const) {
       Object.defineProperty(process, "platform", { ...platformDesc, value: os });
       try {
         let captured: ReadonlySandboxInput | null = null;
-        await preparePiLaunch(
-          makeRow(cwd),
-          makeReadonlyFiles({ homeDir, stateDir, tmpDir, dataDir, cwd }),
-          false,
-          {
-            exePath: "/usr/local/bin/pi",
-            homeDir,
-            writeScopeSpawn: undefined,
-            readonlySpawn: (base, input) => {
-              captured = input;
-              return { ...base, osSandboxed: true };
-            },
-            log: undefined,
-            sessionLabel: `test-scan-${os}`,
+        await preparePiLaunch(makeRow(cwd), makeReadonlyFiles({ homeDir, stateDir, tmpDir, dataDir, cwd }), false, {
+          exePath: "/usr/local/bin/pi",
+          homeDir,
+          writeScopeSpawn: undefined,
+          readonlySpawn: (base, input) => {
+            captured = input;
+            return { ...base, osSandboxed: true };
           },
-        );
-        return captured!;
+          log: undefined,
+          sessionLabel: `test-scan-${os}`,
+        });
+        expect(captured!.secretPaths, os).toBeUndefined();
+        expect(captured!.secretGlobs, os).toBeUndefined();
       } finally {
         Object.defineProperty(process, "platform", platformDesc);
       }
-    };
-
-    const darwinInput = await runFor("darwin");
-    expect(darwinInput.secretPaths).not.toContain(envFile);
-    expect(darwinInput.secretGlobs).toContain("**/.env");
-
-    const linuxInput = await runFor("linux");
-    expect(linuxInput.secretPaths).toContain(envFile);
+    }
   });
 
-  it("blocks staging symlinks and PI_CODING_AGENT_SESSION_DIR targeting policy.isolatedReadDir.root", () => {
+  it("blocks staging symlinks and PI_CODING_AGENT_SESSION_DIR targeting the protected memory snapshot root", () => {
     const root = makeTempRoot();
     const homeDir = join(root, "home");
     const stateDir = join(root, "state");
@@ -859,11 +827,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     writeFileSync(join(siblingSnapshot, "MEMORY.md"), "OTHER_PM_SECRET");
     symlinkSync(join(siblingSnapshot, "MEMORY.md"), join(sourceAgentDir, "settings.json"));
 
-    const policy = buildReadonlyPolicy({
-      homeDir,
-      stateDir,
-      isolatedReadDir: { root: isoRoot },
-    });
+    const policy = buildReadonlyPolicy({ homeDir, stateDir, protectedRoots: [isoRoot] });
     const env = { PI_CODING_AGENT_SESSION_DIR: join(isoRoot, "sessions") };
     const staged = preparePiReadonlyAgentDir({ homeDir, tmpDir, policy, env });
     expect(existsSync(join(staged.agentDir, "settings.json"))).toBe(false);

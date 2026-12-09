@@ -136,19 +136,19 @@ describe("buildReadonlyPolicy：密钥清单", () => {
   });
 });
 
-describe("数据目录读边界（dataDirScope、dataDirDenied）", () => {
+describe("只读 Worker 读权限与项目经理一致", () => {
   const dataDir = "/Users/u/.agent-hub";
-  const scope = {
-    dataDir,
-    readable: [`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/run/bin`, `${dataDir}/state/launch/7`],
-    connectable: [`${dataDir}/run/hub.sock`],
-  };
-  const denied = [`${dataDir}/state`, `${dataDir}/backups`, `${dataDir}/pm-home`, `${dataDir}/run/admin.sock`];
+  const readScope = { dataDir, readable: [`${dataDir}/state/launch/7`], connectable: [`${dataDir}/run/hub.sock`] };
 
-  it("策略带上 OS 沙箱用的读边界和工具层用的禁读清单；state/ 里的令牌、密钥、库不再逐个列（整个数据目录按边界禁读）", () => {
-    const p = buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state`, dataDirScope: scope, dataDirDenied: denied });
-    expect(p.dataDirScope).toEqual(scope);
-    expect(p.dataDirDenied).toEqual(denied);
-    expect(p.secretPaths.filter((x) => x.startsWith(`${dataDir}/`))).toEqual([]);
+  it("策略不带任何读侧边界：没有数据目录读边界、禁读清单或记忆隔离，只剩写侧受保护根", () => {
+    const p = buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state`, protectedRoots: [dataDir] });
+    expect(Object.keys(p).sort()).toEqual(["connectors", "protectedRoots", "secretGlobs", "secretPaths", "stateDir"]);
+    expect(p.protectedRoots).toEqual([dataDir]);
+  });
+
+  it("Windows 受限令牌降级要用的读授权原样透传，其他平台不带", () => {
+    const acl = { readScope, isolatedReadDir: { root: "/tmp/bw-scmem-x", allow: "/tmp/bw-scmem-x/a" } };
+    expect(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state`, workerReadBoundary: acl }).workerReadBoundary).toEqual(acl);
+    expect(buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state` })).not.toHaveProperty("workerReadBoundary");
   });
 });

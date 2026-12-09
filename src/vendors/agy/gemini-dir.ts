@@ -230,10 +230,8 @@ function buildBoundaryContext(
 
   const ro = options.files.readonly;
   if (ro !== undefined) {
-    push(ro.dataDirScope?.dataDir);
     push(ro.stateDir);
     for (const r of ro.protectedRoots ?? []) push(r);
-    push(ro.isolatedReadDir?.root);
   }
   const ws = options.files.writeScope;
   if (ws !== undefined) {

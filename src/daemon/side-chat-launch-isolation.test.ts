@@ -15,7 +15,6 @@ import { piReadonlySandboxInput } from "../vendors/pi/readonly.ts";
 import { agyReadonlySandboxInput } from "../vendors/agy/readonly.ts";
 import {
   bwrapArgs,
-  isolatedReadDirDenyList,
   readonlyBwrapArgs,
   readonlySeatbeltProfile,
   registerWin32MxcReadonlyProvider,
@@ -139,12 +138,8 @@ function blocksPathInClaudePerms(deny: readonly string[], target: string): boole
   });
 }
 
-function blocksPathInClaudeSandbox(denyRead: readonly string[], target: string): boolean {
-  return denyRead.some((entry) => !entry.includes("*") && isPathInsideOrEqual(entry, target));
-}
-
-describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state deny and stable fingerprint", () => {
-  it("R2-1: Claude side chat statically denies all of state/ across darwin, linux, and win32, blocking post-launch siblings, DB backups, and router-home while keeping its own copy readable and write-denied", async () => {
+describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps PM-equal reads and a stable fingerprint", () => {
+  it("R2-1: Claude side chat reads state/ like the PM across darwin, linux, and win32 (post-launch siblings, DB backups, router-home, its own copy) while its copy stays write-denied", async () => {
     registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
     const postLaunchTargets = [
       join(launchDir, "11", "prompt.md"),
@@ -181,10 +176,6 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
       expect(readFileSync(join(copyDir, "notes", "release.md"), "utf8"), platform).toBe("PM1_RELEASE_NOTES");
       expect(existsSync(join(copyDir, ".env")), platform).toBe(false);
 
-      const denied = files.readonly!.dataDirDenied ?? [];
-      expect(denied, `${platform}: state/ must be a single static deny entry`).toContain(stateDir);
-      expect(denied.filter((p) => isPathInsideOrEqual(p, copyDir)), platform).toEqual([]);
-
       const settings = JSON.parse(readFileSync(files.settingsFile!, "utf8"));
       const winSettings = buildSessionSettings({
         role: "worker",
@@ -195,16 +186,12 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
         platform: "win32",
       });
 
-      for (const target of postLaunchTargets) {
-        expect(blocksPathInClaudePerms(settings.permissions.deny, target), `${platform}: perms deny ${target}`).toBe(true);
-        expect(blocksPathInClaudePerms(winSettings.permissions.deny ?? [], target), `${platform}: win32 perms deny ${target}`).toBe(true);
-        if (platform !== "win32") {
-          expect(blocksPathInClaudeSandbox(settings.sandbox.filesystem.denyRead, target), `${platform}: sandbox denyRead ${target}`).toBe(true);
-        }
+      for (const target of [...postLaunchTargets, copyDir]) {
+        expect(blocksPathInClaudePerms(settings.permissions.deny, target), `${platform}: perms must not deny ${target}`).toBe(false);
+        expect(blocksPathInClaudePerms(winSettings.permissions.deny ?? [], target), `${platform}: win32 perms must not deny ${target}`).toBe(false);
       }
-      expect(blocksPathInClaudePerms(settings.permissions.deny, copyDir), platform).toBe(false);
       if (platform !== "win32") {
-        expect(blocksPathInClaudeSandbox(settings.sandbox.filesystem.denyRead, copyDir), platform).toBe(false);
+        expect(settings.sandbox.filesystem, platform).not.toHaveProperty("denyRead");
         expect(
           settings.sandbox.filesystem.denyWrite.some((p: string) => isPathInsideOrEqual(p, copyDir)),
           `${platform}: sandbox denyWrite must cover copyDir`,
@@ -213,7 +200,7 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     }
   });
 
-  it("R2-2 (all 8 vendors): creating sibling state/launch/999, backups, and another side chat between turns keeps fingerprint and dataDirDenied unchanged", async () => {
+  it("R2-2 (all 8 vendors): creating sibling state/launch/999, backups, and another side chat between turns keeps fingerprint and readonly policy unchanged", async () => {
     registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
     let sid = 20;
     for (const vendor of AGENT_VENDORS) {
@@ -244,8 +231,7 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
       await prepare(sessionRow(otherSid, vendor, 52));
       const turn2 = await prepare(sessionRow(sid, vendor, 51));
 
-      expect(turn2.readonly!.dataDirDenied, vendor).toEqual(turn1.readonly!.dataDirDenied);
-      expect(turn2.readonly!.dataDirDenied, vendor).toContain(stateDir);
+      expect(turn2.readonly, vendor).toEqual(turn1.readonly);
       expect(turn2.fingerprint, `${vendor}: fingerprint drifted after sibling session activity`).toBe(turn1.fingerprint);
     }
   });
@@ -299,7 +285,7 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     expect(activeHarness.stdinTexts().some((t) => t.includes(RELAUNCH_NOTE))).toBe(false);
   });
 
-  it("isolates concurrent side chats from each other and denies normal read-only Workers access to the side-chat memory root across Seatbelt, bwrap, Codex, Claude, and MXC", async () => {
+  it("gives side chats and read-only Workers PM-equal reads of the memory root while writable Workers stay isolated from it", async () => {
     registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
     const prepare = createLaunchPreparer({
       launchDir,
@@ -335,42 +321,24 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
       expect(() => readdirSync(sideChatMemory.root)).toThrow();
     }
 
-    const codexDarwinFs = codexReadonlyConfig(sc1.readonly!, { platform: "darwin" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(codexDarwinFs[sideChatMemory.root]).toBe("none");
-    expect(codexDarwinFs[dir1]).toBe("read");
-    expect(codexDarwinFs[dir2]).toBeUndefined();
-
-    const codexLinuxFs = codexReadonlyConfig(sc1.readonly!, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(codexLinuxFs[dataDir]).toBeUndefined();
-    expect(codexLinuxFs[stateDir]).toBe("none");
-    expect(codexLinuxFs[sideChatMemory.root]).toBeUndefined();
-    expect(codexLinuxFs[dir1]).toBeUndefined();
-    const codexLinuxNormalRoFs = codexReadonlyConfig(normalRo.readonly!, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(codexLinuxNormalRoFs[sideChatMemory.root]).toBe("none");
+    for (const platform of ["darwin", "linux"] as const) {
+      expect(codexReadonlyConfig(sc1.readonly!, { platform }), platform).not.toHaveProperty("permissions.hub_readonly.filesystem");
+    }
 
     const piInput = piReadonlySandboxInput({ homeDir, tmpDir: sc2.tmpDir!, policy: sc2.readonly! });
     const agyInput = agyReadonlySandboxInput({ homeDir, tmpDir: sc2.tmpDir!, policy: sc2.readonly! });
     for (const roInput of [piInput, agyInput]) {
-      const seatbelt = readonlySeatbeltProfile(roInput);
-      expect(seatbelt).toContain(`(deny file-read* (subpath ${JSON.stringify(sideChatMemory.root)}))`);
-      expect(seatbelt).toContain(`(allow file-read-metadata (literal ${JSON.stringify(sideChatMemory.root)}))`);
-      expect(seatbelt).toContain(`(allow file-read* (subpath ${JSON.stringify(dir2)}))`);
-      expect(seatbelt).not.toContain(JSON.stringify(dir1));
-
+      expect(readonlySeatbeltProfile(roInput)).not.toContain("(deny file-read*");
       const bwrap = readonlyBwrapArgs({ command: "cli", args: [] }, roInput, { uid: 1000 });
-      expect(bwrap).toContain("--tmpfs");
-      expect(bwrap).toContain(sideChatMemory.root);
-      expect(bwrap).toContain(dir2);
-      expect(bwrap).not.toContain(dir1);
+      for (const hidden of [sideChatMemory.root, dir1, dir2, stateDir]) expect(bwrap, hidden).not.toContain(hidden);
     }
 
     const normalClaudeSettings = JSON.parse(readFileSync(normalRo.settingsFile!, "utf8"));
-    expect(blocksPathInClaudePerms(normalClaudeSettings.permissions.deny, dir1)).toBe(true);
-    expect(blocksPathInClaudeSandbox(normalClaudeSettings.sandbox.filesystem.denyRead, dir1)).toBe(true);
+    expect(blocksPathInClaudePerms(normalClaudeSettings.permissions.deny, dir1)).toBe(false);
+    expect(normalClaudeSettings.sandbox.filesystem).not.toHaveProperty("denyRead");
     expect(
       normalClaudeSettings.sandbox.filesystem.denyWrite.some((p: string) => isPathInsideOrEqual(p, sideChatMemory.root)),
     ).toBe(true);
-    expect(isolatedReadDirDenyList(normalRo.readonly!.isolatedReadDir!)).toEqual([sideChatMemory.root]);
 
     expect(normalRw.writeScope?.deniedRoots).toContain(sideChatMemory.root);
     const rwSeatbelt = seatbeltProfile(normalRw.writeScope!);
@@ -453,7 +421,7 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     expect(restartedStore.get(88)).toBeNull();
   });
 
-  it("ensures sideChatMemory.root exists before any side chat runs so normal workers and router mask it in bwrap and writeScope.deniedRoots", async () => {
+  it("ensures sideChatMemory.root exists before any side chat runs so writable workers mask it in bwrap and writeScope.deniedRoots while read-only Workers keep it write-protected only", async () => {
     expect(existsSync(sideChatMemory.root)).toBe(false);
     const prepare = createLaunchPreparer({
       launchDir,
@@ -482,7 +450,8 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     expect(rwBwrap).toContain(sideChatMemory.root);
     const roInput = piReadonlySandboxInput({ homeDir, tmpDir: ro.tmpDir!, policy: ro.readonly! });
     const roBwrap = readonlyBwrapArgs({ command: "cli", args: [] }, roInput, { uid: 1000 });
-    expect(roBwrap).toContain(sideChatMemory.root);
+    expect(roBwrap).not.toContain(sideChatMemory.root);
+    expect(ro.readonly!.protectedRoots).toContain(sideChatMemory.root);
 
     const routerHome = ensureRouterHomeDir(stateDir);
     const routerSession: AgentSessionRow = {
@@ -544,14 +513,12 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
       } else {
         expect(turn1.writeScope?.writableDirs, `${vendor}: readonly writeScope must have empty writableDirs`).toEqual([]);
       }
-      expect(turn1.readonly!.dataDirDenied, vendor).toContain(stateDir);
-      expect(turn1.readonly!.dataDirDenied, vendor).not.toContain(sideChatHome);
-      expect(turn1.readonly!.dataDirScope!.readable, vendor).toContain(sideChatHome);
+      expect(turn1.readonly!.protectedRoots, vendor).toContain(dataDir);
 
       writeFileSync(join(stateDir, `hub.sqlite.bak-67-${sid}`), "bak");
       mkdirSync(join(launchDir, `${sid + 500}`), { recursive: true });
       const turn2 = await prepare(session);
-      expect(turn2.readonly!.dataDirDenied, vendor).toEqual(turn1.readonly!.dataDirDenied);
+      expect(turn2.readonly, vendor).toEqual(turn1.readonly);
       expect(turn2.fingerprint, `${vendor}: fingerprint drifted for project-less side chat`).toBe(turn1.fingerprint);
     }
   });

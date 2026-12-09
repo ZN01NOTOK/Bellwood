@@ -26,7 +26,7 @@
 
 - **越用越懂项目，聊再久也不忘事**。项目的架构约定、偏好和踩坑记录自动沉淀在本地 Markdown 笔记里，可在工作面板 **Info** 页随时查看或修改。对话变长时，系统在后台静默整理交接并换上干净新会话；某家额度用完，点一下切到另一家模型，带着上下文接着干，对话和进度都不会断。
 - **多条任务并行推进，只在该你拍板时开口**。复杂需求拆成多步并行执行，右侧工作面板（**Active**、**Completed**、**Info**）和对话里的实时进度清单同步呈现进展；每个改代码的子任务都在各自隔离的工作副本里动手，互不覆盖。顺着做完自动交下一棒，只在遇到分叉、跑偏或出错时弹出带推荐项的拍板卡。
-- **接入 8 家不同工具，底层统一托底不跑崩**。支持 **Claude Code** (`claude`)、**Antigravity** (`agy`)、**Codex** (`codex`)、**Pi** (`pi`)、**DeepSeek Harness** (`dsh`)、**Cursor** (`cursor-agent`)、**OpenCode** (`opencode`) 和 **Kimi Code** (`kimi`)，全程用你自己的账号或 API Key 在本机运行。各家工具的底层协议、限额报错、中断和恢复脾气完全不同，单用时容易卡死或留下半截烂摊子。Bellwood 在底层把这些差异全部收平：每步结果先记进本地账本再往下走，电脑重启或中途断线也能稳稳接上；点停止就干净收掉整棵后台进程，不留僵尸任务；系统级沙箱把子任务锁在自己的目录里，读不到令牌和隐私文件。在设置页的 **Capabilities** 与 **Resources** 中，还能按项目管好外接能力并一键清理遗留副本和后台进程。
+- **接入 8 家不同工具，底层统一托底不跑崩**。支持 **Claude Code** (`claude`)、**Antigravity** (`agy`)、**Codex** (`codex`)、**Pi** (`pi`)、**DeepSeek Harness** (`dsh`)、**Cursor** (`cursor-agent`)、**OpenCode** (`opencode`) 和 **Kimi Code** (`kimi`)，全程用你自己的账号或 API Key 在本机运行。各家工具的底层协议、限额报错、中断和恢复脾气完全不同，单用时容易卡死或留下半截烂摊子。Bellwood 在底层把这些差异全部收平：每步结果先记进本地账本再往下走，电脑重启或中途断线也能稳稳接上；点停止就干净收掉整棵后台进程，不留僵尸任务；系统级沙箱把改代码的子任务锁在自己的目录里，读不到令牌和隐私文件；只读子任务的读权限与项目经理一致，但哪儿也写不了。在设置页的 **Capabilities** 与 **Resources** 中，还能按项目管好外接能力并一键清理遗留副本和后台进程。
 
 <div align="center">
 <picture>
@@ -197,7 +197,7 @@ hub caps                                                   # 查看当前项目�
 ### 权限与沙箱边界
 
 - **普通 Worker**：在系统原生沙箱内（macOS `sandbox-exec`、Linux `bubblewrap`、Windows `fusa-run.exe`）运行，受保护根目录下只能写入自己的工作副本，读不到数据目录中的账本、令牌与私钥，也不能连接管理接口（详见 [docs/write-scope.md](docs/write-scope.md)）。
-- **只读 Worker**：除私有临时目录和必要厂商运行路径外全盘禁写，并拦截读取 SSH、云厂商、各家 CLI 凭据与 `.env` 文件（详见 [docs/write-scope.md](docs/write-scope.md#read-only-worker-isolation)）。在 Windows 上，所有厂商的只读 Worker（含 `codex` 与 `claude`）均在 Windows 11 24H2 及更新版本且探测通过时使用 Bellwood 外层 `@microsoft/mxc-sdk` ProcessContainer；当 MXC 不可用（含旧版 Windows）时，Bellwood 默认失败关闭并拒绝启动只读会话，不再降级为受限令牌或工具层检查。
+- **只读 Worker**：除私有临时目录和必要厂商运行路径外全盘禁写，读权限与项目经理一致（含数据目录与本机凭据）（详见 [docs/write-scope.md](docs/write-scope.md#read-only-worker-isolation)）。在 Windows 上，所有厂商的只读 Worker（含 `codex` 与 `claude`）均在 Windows 11 24H2 及更新版本且探测通过时使用 Bellwood 外层 `@microsoft/mxc-sdk` ProcessContainer；当 MXC 不可用（含旧版 Windows）时，Bellwood 默认失败关闭并拒绝启动只读会话，不再降级为受限令牌或工具层检查。
 - **需人工确认的桌面操控例外（仅 macOS）**：明确挂载 Computer Use 能力的 Worker 可申请 `--no-outer-sandbox` 以避开嵌套沙箱冲突，但必须等待你在网页端当面点击批准后才开工，且每次控制新的桌面应用都需逐应用批准，该 Worker 结束即失效。
 - **项目经理与本机网络**：项目经理以当前系统用户身份运行，不进外层沙箱；本机网页默认仅监听 `127.0.0.1`。完整威胁模型与私密漏洞报告渠道见 [SECURITY.md](SECURITY.md)。
 

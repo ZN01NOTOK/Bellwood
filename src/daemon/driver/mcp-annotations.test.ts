@@ -16,7 +16,7 @@ it("reuses a catalog when only the session read scope changes", async () => {
   try {
     for (const session of ["first", "second"]) {
       const homeDir = tmpdir();
-      const policy = buildReadonlyPolicy({ homeDir, stateDir: homeDir, dataDirScope: { dataDir: homeDir, readable: [session], connectable: [] } });
+      const policy = buildReadonlyPolicy({ homeDir, stateDir: homeDir, workerReadBoundary: { readScope: { dataDir: homeDir, readable: [session], connectable: [] } } });
       const catalog = await svc.probeForLaunch({ vendor: "agy", servers: ["docs"], homeDir, env: {}, policy });
       expect(catalog.docs?.probed).toBe(true);
     }

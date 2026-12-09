@@ -539,9 +539,7 @@ describe("createAgyDriver ACP integration", () => {
       expect(capturedInputs).toHaveLength(1);
       expect(capturedInputs[0]!.writableDirs.some((d) => d.includes("conversations"))).toBe(true);
       expect(capturedInputs[0]!.writableFileGlobs?.some((g) => g.includes("agentapi"))).toBe(true);
-      if (process.platform === "darwin") {
-        expect(capturedInputs[0]!.secretPaths.some((p) => p.endsWith("Library/Keychains"))).toBe(false);
-      }
+      expect(capturedInputs[0]!.secretPaths).toBeUndefined();
 
       const logs = readJsonLog<FakeAcpLogEntry>(logFile);
       const spawn = logs.find((e) => e.event === "spawn");
@@ -1286,7 +1284,7 @@ describe("PR #501 round-1 review regression tests", () => {
     }
   });
 
-  it("V-12: agy OAuth tokens are listed in global readonlySecrets and exempted as readableFiles only for agy itself", async () => {
+  it("V-12: agy OAuth tokens stay in global readonlySecrets as a write boundary but are never hidden from the read-only sandbox", async () => {
     const root = tempDir("agy-oauth-secrets-");
     const fakeHome = join(root, "home");
     const stateDir = join(root, "state");
@@ -1305,9 +1303,7 @@ describe("PR #501 round-1 review regression tests", () => {
     expect(policy.secretPaths).toEqual(expect.arrayContaining([agyToken, jetskiToken]));
 
     const roInput = agyReadonlySandboxInput({ homeDir: fakeHome, tmpDir, policy });
-    expect(roInput.readableFiles).toEqual(expect.arrayContaining([realpathSync(agyToken), realpathSync(jetskiToken)]));
-    expect(roInput.secretPaths).not.toContain(realpathSync(agyToken));
-    expect(roInput.secretPaths).not.toContain(realpathSync(jetskiToken));
+    expect(roInput.secretPaths).toBeUndefined();
 
     const { env } = makeFakeAcpEnv(root, { turns: [{ textChunks: ["ok"] }] });
     const store = new MemorySessionStore();
@@ -1332,9 +1328,7 @@ describe("PR #501 round-1 review regression tests", () => {
       await driver.send(row.id, { messageIds: [1], source: "user", text: "check ro" });
       await done;
       expect(captured).not.toBeNull();
-      expect(captured!.readableFiles).toEqual(expect.arrayContaining([realpathSync(agyToken), realpathSync(jetskiToken)]));
-      expect(captured!.secretPaths).not.toContain(realpathSync(agyToken));
-      expect(captured!.secretPaths).not.toContain(realpathSync(jetskiToken));
+      expect(captured!.secretPaths).toBeUndefined();
     } finally {
       await driver.shutdown();
     }

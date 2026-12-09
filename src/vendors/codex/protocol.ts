@@ -224,37 +224,16 @@ function configKeySegment(name: string): string {
   return /^[A-Za-z0-9_-]+$/.test(name) ? name : JSON.stringify(name);
 }
 
-// Passing sandbox or sandboxPolicy makes codex-cli 0.169.0 switch to built-in read-only and drop this profile's read limits.
+// Passing sandbox or sandboxPolicy makes codex-cli 0.169.0 switch to built-in read-only and ignore this profile.
 export function codexReadonlyConfig(
   policy: ReadonlyPolicy,
   options?: CodexReadonlyConfigOptions,
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {};
   if (!options?.outerReadonlySandbox) {
-    const flatDeny = (options?.platform ?? process.platform) === "linux";
-    const filesystem: Record<string, "none" | "read"> = Object.fromEntries(policy.secretPaths.map((p) => [p, "none"]));
-    const scope = policy.dataDirScope;
-    if (scope !== undefined) {
-      // Codex Linux bwrap drops nested "read" carveouts under a "none" parent, so emit flat denied entries instead.
-      if (flatDeny && policy.dataDirDenied !== undefined) {
-        for (const p of policy.dataDirDenied) filesystem[p] = "none";
-      } else {
-        filesystem[scope.dataDir] = "none";
-        for (const p of [...scope.readable, ...scope.connectable]) filesystem[p] = "read";
-      }
-    }
-    if (policy.isolatedReadDir !== undefined) {
-      if (!flatDeny || policy.isolatedReadDir.allow === undefined) {
-        filesystem[policy.isolatedReadDir.root] = "none";
-        if (!flatDeny && policy.isolatedReadDir.allow !== undefined) {
-          filesystem[policy.isolatedReadDir.allow] = "read";
-        }
-      }
-    }
     config.default_permissions = CODEX_READONLY_PROFILE;
     config[`permissions.${CODEX_READONLY_PROFILE}.extends`] = ":read-only";
     config[`permissions.${CODEX_READONLY_PROFILE}.network.enabled`] = true;
-    config[`permissions.${CODEX_READONLY_PROFILE}.filesystem`] = filesystem;
   }
   const split = (rule: string): [string, string] => {
     const slash = rule.indexOf("/");

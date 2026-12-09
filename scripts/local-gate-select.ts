@@ -33,7 +33,31 @@ export interface ScopedSourceGuard {
   readonly exclude?: readonly string[];
 }
 
+// Sandbox read/write policy sources whose cross-cutting suites share no file stem with them.
+const SANDBOX_POLICY_SOURCES = [
+  "src/shared/readonly-policy.ts",
+  "src/shared/write-scope.ts",
+  "src/daemon/launch.ts",
+  "src/daemon/driver/data-dir-deny.ts",
+  "src/daemon/driver/mcp-probe.ts",
+  "src/daemon/driver/win32-sandbox.ts",
+  "src/daemon/driver/write-scope.ts",
+  "src/vendors/*/driver.ts",
+  "src/vendors/*/launch.ts",
+  "src/vendors/*/readonly*.ts",
+  "src/vendors/_common/**/*.ts",
+];
+
+const SANDBOX_POLICY_SUITES = [
+  "src/daemon/driver/mcp-probe-sandbox.test.ts",
+  "src/daemon/driver/win32-readonly-boundary.test.ts",
+  "src/daemon/memory/role-snapshot.test.ts",
+  "src/vendors/codex/readonly-mcp-startup.acceptance.test.ts",
+  "src/vendors/pi/driver.test.ts",
+];
+
 export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
+  ...SANDBOX_POLICY_SUITES.map((testFile) => ({ testFile, include: SANDBOX_POLICY_SOURCES, exclude: ["**/*.test.ts"] })),
   {
     testFile: "src/daemon/platform/win32.test.ts",
     include: ["src/**/*.ts", "src/**/*.tsx"],

@@ -565,7 +565,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       );
       return { spawnCmd: scoped.command, spawnArgs: scoped.args, extraEnv };
     }
-    const { input } = await buildAcpReadonlySandboxInput(this.#config.readonlySandbox, launchCtx, files.readonly, files.tmpDir);
+    const { input } = buildAcpReadonlySandboxInput(this.#config.readonlySandbox, launchCtx, files.readonly, files.tmpDir);
     const ownOffArgs = vendorSpec(this.vendor).capabilities.ownSandboxOffArgs ?? [];
     const buildWrappedInputArgs = () => prependMissingArgs(ownOffArgs, this.#resolveLaunchArgs(launchCtx));
 

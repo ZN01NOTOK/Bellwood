@@ -10,7 +10,6 @@ import {
   AGENT_VENDORS,
   EMPTY_TOKEN_USAGE,
   buildReadonlyPolicy,
-  dataDirReadScope,
   type AgentSessionRow,
   type DriverEvent,
   type LaunchFiles,
@@ -490,7 +489,7 @@ describe("Unchanged-rule regression tests (must pass before and after implementa
     expect(agyRuleBudgetWarning(join(root, "home"), [workspace!])).toBeNull();
   });
 
-  it("R3: agyReadonlySandboxInput preserves dataDirScope, protectedRoots, runtime dirs, and Keychains readability", () => {
+  it("R3: agyReadonlySandboxInput keeps protectedRoots and runtime dirs and hides nothing from reads", () => {
     const root = tempDir("agy-reg-r3-");
     const homeDir = join(root, "home");
     const dataDir = join(homeDir, ".agent-hub");
@@ -501,11 +500,11 @@ describe("Unchanged-rule regression tests (must pass before and after implementa
       homeDir,
       stateDir: join(dataDir, "state"),
       protectedRoots: [dataDir],
-      dataDirScope: dataDirReadScope({ dataDir, launchDir: join(dataDir, "state", "launch", "1") }),
     });
     const input = agyReadonlySandboxInput({ homeDir, tmpDir: tmp, policy, realpath: (p) => p });
-    expect(input.dataDirScope?.dataDir).toBe(dataDir);
-    expect(input.secretPaths.some((p) => p.endsWith("Library/Keychains"))).toBe(false);
+    expect(input.protectedRoots).toEqual([dataDir]);
+    expect(input.secretPaths).toBeUndefined();
+    expect(input.dataDirScope).toBeUndefined();
     expect(input.writableDirs.some((d) => d.endsWith(".gemini/antigravity-cli/conversations"))).toBe(true);
   });
 

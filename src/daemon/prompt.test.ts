@@ -588,10 +588,11 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
           if (readonly) {
             expect(wsBlock, tag).toContain("全盘只读");
             expect(wsBlock, tag).toContain("仅会话临时目录可写");
-            expect(wsBlock, tag).toContain("系统与其他厂商的凭据和敏感文件");
+            expect(wsBlock, tag).toContain("读取范围：与项目经理一致");
+            expect(wsBlock, tag).toContain("`hub.sqlite-wal`、`hub.sqlite-shm` 一起复制到会话临时目录再查副本");
             expect(wsBlock, tag).not.toContain("关闭工具内置沙箱");
             expect(wsBlock, tag).not.toContain("附加文件夹（也能读写）");
-            if (seatKind === "side_chat") expect(wsBlock, tag).toContain("当前只读记忆副本除外");
+            expect(wsBlock, tag).not.toContain("禁读");
             if (!needsOuterRo) {
               expect(wsBlock, tag).toContain("厂商内置只读沙箱");
               expect(wsBlock, tag).not.toContain("`sandbox-exec`");

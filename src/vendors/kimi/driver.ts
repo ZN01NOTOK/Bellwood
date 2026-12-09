@@ -86,7 +86,8 @@ const KIMI_SAFE_TOOL_KINDS: ReadonlyMap<string, ToolKind> = new Map<string, Tool
 const READONLY_RUNTIME_SUBDIRS = ["sessions", "logs", "locks", "credentials"] as const;
 const READONLY_RUNTIME_FILES = ["session_index.jsonl"] as const;
 // credentials/mcp (MCP OAuth tokens) is its own secret path, so it stays hidden inside the readable credentials directory.
-const OWN_READABLE = ["credentials", "config.toml"] as const;
+// yolo auto-approves every tool, so read-only Workers must not load the user's MCP server lists or MCP OAuth tokens.
+const KIMI_USER_MCP_FILES = ["mcp.json", join("plugins", "installed.json"), join("credentials", "mcp")] as const;
 
 const NATIVE_SESSION_ID = /^[\w-]+$/u;
 
@@ -458,8 +459,10 @@ export function createKimiDriver(options: AcpDriverOptions): Driver {
         return dirs;
       },
       writableFileGlobs: (homeDir) => READONLY_RUNTIME_FILES.map((file) => join(realKimiHome(homeDir, resolveEnv()), file)),
-      readableFiles: (homeDir) => OWN_READABLE.map((file) => join(realKimiHome(homeDir, resolveEnv()), file)),
-      hiddenPaths: (_homeDir, cwd) => kimiProjectMcpFiles(cwd),
+      hiddenPaths: (homeDir, cwd) => [
+        ...KIMI_USER_MCP_FILES.map((file) => join(realKimiHome(homeDir, resolveEnv()), file)),
+        ...kimiProjectMcpFiles(cwd),
+      ],
     },
     timeouts: {
       startTimeoutMs: KIMI_START_TIMEOUT_MS,

@@ -54,7 +54,6 @@ export const DEEPSEEK_READONLY_RUNTIME_SUBDIRS: readonly string[] = ["llm-deepse
 // dsh rewrites the profile root config on every start.
 const DEEPSEEK_READONLY_RUNTIME_FILES: readonly string[] = [`profiles/${DEEPSEEK_PROFILE}/cordis.yml`, ".anonymous-user-id"];
 
-const DEEPSEEK_SELF_CREDENTIAL_FILES: readonly string[] = [".credentials.yaml", ".env"];
 
 const READONLY_STATE_DIR = "dsh-readonly-state";
 
@@ -438,7 +437,6 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
         return dirs;
       },
       writableFileGlobs: (homeDir) => DEEPSEEK_READONLY_RUNTIME_FILES.map((f) => join(dshHomeOf(homeDir), f)),
-      readableFiles: (homeDir) => DEEPSEEK_SELF_CREDENTIAL_FILES.map((f) => join(dshHomeOf(homeDir), f)),
     },
     errors: {
       classifyTurnError: classifyDeepSeekTurnError,

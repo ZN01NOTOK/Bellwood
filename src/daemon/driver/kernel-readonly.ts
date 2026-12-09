@@ -26,7 +26,7 @@ export type ReadonlyWorkerSandboxCheckResult =
 
 /**
  * Whether a read-only sandbox that the OS enforces in full can be built here, for a launch with no vendor tool layer behind
- * it. On Windows that needs MXC: without MXC, full-disk read-only and external credential read denial cannot be enforced at the OS layer.
+ * it. On Windows that needs MXC: without MXC, full-disk read-only cannot be enforced at the OS layer.
  */
 export function kernelReadonlySandboxAvailable(platform: NodeJS.Platform = process.platform, options?: OsSandboxWrapOptions): boolean {
   if (!(options?.available ?? osSandboxAvailable(platform))) return false;

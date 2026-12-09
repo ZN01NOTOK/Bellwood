@@ -480,8 +480,7 @@ child.on("exit", (code) => process.exit(code ?? 0));
       expect(config.policies).toEqual([{ action: "mcp.use", resource: "*", effect: "deny" }]);
       const home = realpathSync(join(dir, "ro-home"));
       expect(captured!.writableDirs).toEqual(expect.arrayContaining([join(home, ".local", "share", "opencode"), join(home, ".local", "state", "opencode")]));
-      expect(captured!.readableFiles).toContain(join(home, ".local", "share", "opencode", "opencode.db"));
-      expect(captured!.readableFiles).not.toContain(join(home, ".local", "share", "opencode", "mcp-auth.json"));
+      expect(captured!.secretPaths).toBeUndefined();
     } finally {
       if (prevHome === undefined) delete process.env.HOME;
       else process.env.HOME = prevHome;

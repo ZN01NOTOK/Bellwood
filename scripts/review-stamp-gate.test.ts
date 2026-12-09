@@ -281,20 +281,20 @@ describe("matchStampPaths", () => {
     expect(matchStampPaths(["src/daemon/terminal/session.ts"], globsOf("### Growing data has a cap in limits.ts"))).toEqual([
       "src/daemon/terminal/session.ts",
     ]);
-    expect(matchStampPaths(["src/vendors/kimi/driver.ts"], globsOf("### Worker sandboxes keep the data directory out of reach"))).toEqual([
+    expect(matchStampPaths(["src/vendors/kimi/driver.ts"], globsOf("### Worker sandboxes keep writes and normal Worker reads out of the data directory"))).toEqual([
       "src/vendors/kimi/driver.ts",
     ]);
     expect(matchStampPaths(["src/vendors/_common/acp/driver.ts"], globsOf("### Vendor launch arguments never widen the permission tier"))).toEqual([
       "src/vendors/_common/acp/driver.ts",
     ]);
     expect(matchStampPaths(["src/daemon/router/sandbox.ts"], parseStampPaths(review))).toEqual(["src/daemon/router/sandbox.ts"]);
-    expect(matchStampPaths(["src/daemon/router/sandbox.ts"], globsOf("### Worker sandboxes keep the data directory out of reach"))).toEqual([]);
+    expect(matchStampPaths(["src/daemon/router/sandbox.ts"], globsOf("### Worker sandboxes keep writes and normal Worker reads out of the data directory"))).toEqual([]);
     expect(
       matchStampPaths(["src/daemon/router/sandbox.ts"], globsOf("### Launch fingerprints stay stable across unrelated sessions and background edits")),
     ).toEqual([]);
     for (const file of ["src/daemon/memory/snapshot.ts", "src/daemon/memory/fs-helpers.ts"]) {
       expect(matchStampPaths([file], parseStampPaths(review))).toEqual([file]);
-      expect(matchStampPaths([file], globsOf("### Worker sandboxes keep the data directory out of reach"))).toEqual([file]);
+      expect(matchStampPaths([file], globsOf("### Worker sandboxes keep writes and normal Worker reads out of the data directory"))).toEqual([file]);
     }
     expect(matchStampPaths(["src/daemon/memory/snapshot.ts"], globsOf("### Growing data has a cap in limits.ts"))).toEqual([
       "src/daemon/memory/snapshot.ts",

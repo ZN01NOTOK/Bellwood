@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HeldResourceItem, ResourceCleanupResponse, ResourceDecisionResponse, ResourcesSnapshot } from "../../shared/index.ts";
+import type { DeviceInfo, HeldResourceItem, ResourceCleanupResponse, ResourceDecisionResponse, ResourcesSnapshot } from "../../shared/index.ts";
 import { LOCAL_DEVICE } from "../devices.ts";
+import type { SettingsComputer } from "../settings-device-target.ts";
 import { queryClient } from "../query-client.ts";
 import { RESOURCES_QUERY_KEY } from "../resources-model.ts";
 import { FakeApi, makeSnapshot } from "../test-utils.ts";
@@ -146,6 +147,38 @@ describe("ResourcesSettings", () => {
 
     await waitFor(() => expect(decisionBodies).toEqual([{ kind: "worktree", targetKey: "42", action: "discard", deleteBranch: true }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Needs review" })).toBeNull());
+  });
+
+  it("closes a remote computer's Delete confirmation when that computer goes offline", async () => {
+    const user = userEvent.setup();
+    const tokyoId = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
+    const info = (id: string, name: string, self: boolean): DeviceInfo => ({ id, name, platform: "linux", self, online: true, link: self ? "local" : "relay", fingerprint: null });
+    const mac: SettingsComputer = { key: LOCAL_DEVICE, info: info("a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d", "Mac", true), status: "online" };
+    const tokyo = (status: SettingsComputer["status"]): SettingsComputer => ({ key: tokyoId, info: info(tokyoId, "Tokyo", false), status });
+    const api = new FakeApi(makeSnapshot({}));
+    api.resources = () => ({ status: 200, body: makeResources([{ ...HELD_WORKTREE, targetKey: "7", label: "#7 Local task", branch: "hub/7-local" }]) });
+    api.install();
+    const decisions: string[] = [];
+    const delegate = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.endsWith("/api/resources/decision")) decisions.push(path);
+      return path === `/d/${tokyoId}/api/resources` ? Promise.resolve(Response.json(makeResources([HELD_WORKTREE]))) : delegate(input, init);
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const panel = (status: SettingsComputer["status"]) => (
+      <QueryClientProvider client={qc}>
+        <ResourcesSettings active devices={[mac, tokyo(status)]} defaultDeviceKey={tokyoId} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel("online"));
+    await user.click(within(await screen.findByRole("region", { name: "Needs review" })).getByRole("button", { name: "Delete…" }));
+    expect(await screen.findByRole("dialog", { name: "Delete workspace?" })).toBeVisible();
+
+    rerender(panel("offline"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete workspace?" })).toBeNull());
+    expect(await screen.findByText("#7 Local task")).toBeVisible();
+    expect(decisions).toEqual([]);
   });
 
   it("moves kept items into the default-collapsed Kept group", async () => {

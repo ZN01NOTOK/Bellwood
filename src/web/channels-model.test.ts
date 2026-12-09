@@ -1,9 +1,12 @@
-import { expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FeishuStatusView } from "../shared/feishu.ts";
 import type { AccountId, AccountStatusView, DeviceFingerprint, DeviceInfo } from "../shared/index.ts";
-import { channelsViewOf, type NodeResult } from "./channels-model.ts";
-import { ApiError } from "./client.ts";
-import type { DeviceView } from "./devices.ts";
+import { channelsViewOf, feishuStatusKey, useFeishuChannels, type NodeResult } from "./channels-model.ts";
+import { ApiError, localClient } from "./client.ts";
+import { LOCAL_DEVICE, type DeviceView } from "./devices.ts";
 import { initialState } from "./state.ts";
 
 const MAC = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
@@ -78,9 +81,105 @@ it("marks computers that lag behind the account's bot", () => {
   expect(view.nodes.map((n) => n.sync)).toEqual(["in_sync", "unconfigured", "out_of_sync"]);
 });
 
+it("marks the computer that hosts the bot as the hub in the order when the account has not named one", () => {
+  const computers = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+  const view = channelsViewOf(computers, [ok(status({ hosting: true })), ok(status({ hosting: false }))], signedIn([TOKYO, MAC], null));
+  expect(view.nodes.map((n) => n.isHub)).toEqual([true, false]);
+  expect(view.hubOrder?.map((r) => [r.name, r.isHub])).toEqual([["Tokyo", false], ["Mac", true]]);
+});
+
+it("lists every computer's status without an order when the account is unavailable", () => {
+  const computers = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+  const view = channelsViewOf(computers, [ok(status({ hosting: true })), failed("forbidden_peer", 403)], null);
+  expect(view.hubOrder?.map((r) => [r.rank, r.name, r.isHub, r.node?.phase])).toEqual([[null, "Mac", true, "ready"], [null, "Tokyo", false, "needs_update"]]);
+  expect(view.priority).toEqual([]);
+});
+
 it("waits for a hub before offering an owner binding code", () => {
   const computers = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
   const pending = status({ state: "awaiting_owner", ownerOpenId: null, ownerName: null, hosting: false });
   expect(channelsViewOf(computers, [ok(pending), ok(pending)], signedIn([MAC, TOKYO], null)).bot?.hostKey).toBeNull();
   expect(channelsViewOf(computers, [ok(pending), ok(pending)], signedIn([MAC, TOKYO], TOKYO)).bot?.hostKey).toBe(TOKYO);
+});
+
+describe("Feishu writes that a newer change superseded", () => {
+  const unconfigured = status({ state: "unconfigured", appId: null, botName: null, ownerOpenId: null, ownerName: null, chats: [] });
+  const registering = status({ ...unconfigured, state: "registering", registration: { url: "https://example.org/r", expiresAt: Date.now() + 60_000 } });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  function mount(initial: FeishuStatusView) {
+    let server = initial;
+    vi.spyOn(localClient, "fetchFeishuStatus").mockImplementation(async () => server);
+    const qc = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const hook = renderHook(() => useFeishuChannels(null, null), { wrapper });
+    const cached = () => qc.getQueryData<FeishuStatusView>(feishuStatusKey(LOCAL_DEVICE));
+    return { ...hook, cached, setServer: (next: FeishuStatusView) => (server = next) };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("keeps a disconnect when a resync sent before it answers late", async () => {
+    const { result, cached, setServer } = mount(status());
+    await waitFor(() => expect(result.current.view.local.status?.state).toBe("connected"));
+    const resync = deferred<FeishuStatusView>();
+    vi.spyOn(localClient, "postFeishuResync").mockReturnValue(resync.promise);
+    vi.spyOn(localClient, "postFeishuDisconnect").mockImplementation(async () => setServer(unconfigured));
+    act(() => result.current.actions.resync([LOCAL_DEVICE]));
+    await act(() => result.current.actions.disconnect(false));
+    await waitFor(() => expect(result.current.view.local.status?.state).toBe("unconfigured"));
+    await act(async () => {
+      resync.resolve(status());
+      await resync.promise;
+    });
+    expect(cached()?.state).toBe("unconfigured");
+    expect(result.current.view.local.status?.state).toBe("unconfigured");
+  });
+
+  it("keeps the newer of two overlapping changes made on this computer", async () => {
+    const { result, cached, setServer } = mount(unconfigured);
+    await waitFor(() => expect(result.current.view.local.status?.state).toBe("unconfigured"));
+    const cancel = deferred<FeishuStatusView>();
+    vi.spyOn(localClient, "deleteFeishuRegistration").mockReturnValue(cancel.promise);
+    vi.spyOn(localClient, "postFeishuRegistration").mockImplementation(async () => setServer(registering));
+    act(() => result.current.actions.cancelRegistration());
+    act(() => result.current.actions.startRegistration());
+    await waitFor(() => expect(result.current.view.local.status?.state).toBe("registering"));
+    await act(async () => {
+      cancel.resolve(unconfigured);
+      await cancel.promise;
+      // Read before the trailing refetch lands so a transient stale write cannot hide behind it.
+      expect(cached()?.state).toBe("registering");
+    });
+    await waitFor(() => expect(result.current.view.local.status?.state).toBe("registering"));
+  });
+
+  it("refetches instead of writing a resync that a group policy change overtook", async () => {
+    const before = status();
+    const after = status({ chats: before.chats.map((chat) => ({ ...chat, guestTier: "collaborator" as const })) });
+    const { result, cached, setServer } = mount(before);
+    await waitFor(() => expect(result.current.view.local.status).toBe(before));
+    const resync = deferred<FeishuStatusView>();
+    vi.spyOn(localClient, "postFeishuResync").mockReturnValue(resync.promise);
+    const policy = vi.spyOn(localClient, "putFeishuChatPolicy").mockImplementation(async () => {
+      setServer(after);
+      return after.chats[0]!;
+    });
+    act(() => result.current.actions.resync([LOCAL_DEVICE]));
+    act(() => result.current.actions.setPolicy(LOCAL_DEVICE, { pmId: 1, guestTier: "collaborator" }));
+    await waitFor(() => expect(policy).toHaveBeenCalled());
+    await waitFor(() => expect(cached()).toEqual(after));
+    await act(async () => {
+      resync.resolve(before);
+      await resync.promise;
+    });
+    expect(cached()).toEqual(after);
+  });
 });

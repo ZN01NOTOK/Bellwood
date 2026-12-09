@@ -73,28 +73,39 @@ export function queryGenerationOf(qc: QueryClient, id: string): QueryGeneration 
   return state;
 }
 
-function advanceAccountGeneration(state: QueryGeneration): void {
+/** Supersedes every outstanding write ticket and every read already in flight for `id`. */
+export function advanceQueryGeneration(qc: QueryClient, id: string): void {
+  const state = queryGenerationOf(qc, id);
   const next = Math.max(state.gen, state.latest) + 1;
   state.gen = next;
   state.latest = next;
 }
 
-export function claimAccountTicket(qc: QueryClient): number {
-  const state = queryGenerationOf(qc, ACCOUNT_GENERATION_ID);
+/** Claim before sending a write so its response can tell whether a newer write or refresh started meanwhile. */
+export function claimQueryTicket(qc: QueryClient, id: string): number {
+  const state = queryGenerationOf(qc, id);
   const next = Math.max(state.gen, state.latest) + 1;
   state.latest = next;
   return next;
 }
 
+/** True when `ticket` is still the newest claim, after which the caller owns the cache write. */
+export function commitQueryTicket(qc: QueryClient, id: string, ticket: number): boolean {
+  if (ticket !== queryGenerationOf(qc, id).latest) return false;
+  advanceQueryGeneration(qc, id);
+  return true;
+}
+
+export function claimAccountTicket(qc: QueryClient): number {
+  return claimQueryTicket(qc, ACCOUNT_GENERATION_ID);
+}
+
 export function commitAccountStatus(qc: QueryClient, ticket: number, next: AccountStatusView): void {
-  const state = queryGenerationOf(qc, ACCOUNT_GENERATION_ID);
-  if (ticket !== state.latest) return;
-  advanceAccountGeneration(state);
-  qc.setQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY, next);
+  if (commitQueryTicket(qc, ACCOUNT_GENERATION_ID, ticket)) qc.setQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY, next);
 }
 
 export function invalidateAccount(qc: QueryClient): Promise<void> {
-  advanceAccountGeneration(queryGenerationOf(qc, ACCOUNT_GENERATION_ID));
+  advanceQueryGeneration(qc, ACCOUNT_GENERATION_ID);
   return qc.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY });
 }
 

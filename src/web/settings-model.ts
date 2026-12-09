@@ -68,7 +68,7 @@ export {
   visibleAuthMethodsForTarget,
 } from "./provider-auth-flow.ts";
 import { refreshProviderData } from "./quota.ts";
-import { useSettingsDeviceTarget } from "./settings-device-target.ts";
+import { useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
 
 export { ACCOUNT_QUERY_KEY };
 import {
@@ -781,11 +781,11 @@ function getPageVisibilitySnapshot(): boolean {
 
 export interface UseProvidersSettingOptions {
   enabled?: boolean;
-  devices?: readonly DeviceView[] | null;
+  devices?: readonly SettingsComputer[] | null;
   defaultDeviceKey?: DeviceKey;
 }
 
-function useProviderTarget(devices: readonly DeviceView[] | null, defaultDeviceKey: DeviceKey) {
+function useProviderTarget(devices: readonly SettingsComputer[] | null, defaultDeviceKey: DeviceKey) {
   const target = useSettingsDeviceTarget(devices, defaultDeviceKey);
   const isRemoteTarget =
     target.deviceKey !== LOCAL_DEVICE || (typeof window !== "undefined" && !isLoopbackHostname(window.location.hostname));

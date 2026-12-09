@@ -286,7 +286,9 @@ function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route
   });
   vi.stubGlobal("fetch", fetch);
   const body = <ChannelsSettings devices={devices} />;
-  render(<QueryClientProvider client={new QueryClient()}>{lookOf ? <FleetLooks lookOf={lookOf}>{body}</FleetLooks> : body}</QueryClientProvider>);
+  // Matches the app's query client, which surfaces a failed read at once instead of retrying.
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={qc}>{lookOf ? <FleetLooks lookOf={lookOf}>{body}</FleetLooks> : body}</QueryClientProvider>);
   return fetch;
 }
 
@@ -382,5 +384,78 @@ describe("Channels across computers", () => {
     await user.click(screen.getByText("Refresh"));
     await user.click(await screen.findByText("Show binding code"));
     expect(await screen.findByText("004321")).toBeVisible();
+  });
+
+  it("keeps each computer's status and Retry when the account cannot be read", async () => {
+    const user = userEvent.setup();
+    let old = true;
+    setupFleet([computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")], {
+      "/api/account": () => Response.json({ code: "internal", text: "Account store is locked" }, { status: 500 }),
+      "/api/feishu": () => Response.json({ ...connected, hosting: true, chats: [group(5, "Mac studio")] }),
+      [`/d/${TOKYO}/api/feishu`]: () => (old ? Response.json({ code: "forbidden_peer" }, { status: 403 }) : Response.json({ ...connected, hosting: false, chats: [] })),
+    });
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    expect(await within(hubs).findByRole("alert")).toBeVisible();
+    expect(await within(hubs).findByText("Needs update")).toBeVisible();
+    expect(within(hubs).getByText("Hub")).toBeVisible();
+    expect(within(hubs).queryByRole("button", { name: /^Move / })).toBeNull();
+    old = false;
+    await user.click(within(hubs).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(hubs).queryByText("Needs update")).toBeNull());
+    expect(within(screen.getByRole("region", { name: "Project groups" })).getByRole("button", { name: "Resync Tokyo" })).toBeVisible();
+  });
+
+  function hubFleet(bindCode: Record<string, () => Response | Promise<Response>>) {
+    const state = { holder: MAC as string | null, next: TOKYO as string | null, priority: [MAC, TOKYO] };
+    setupFleet([computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")], {
+      "/api/account": () => Response.json(account({ feishuHolder: state.holder, centerPriority: state.priority })),
+      "PUT /api/account/priority": (_m, body) => {
+        state.priority = (body as { priority: string[] }).priority;
+        state.holder = state.next;
+        return Response.json(account({ feishuHolder: state.holder, centerPriority: state.priority }));
+      },
+      "/api/feishu": () => Response.json({ ...app, hosting: state.holder === MAC }),
+      [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...app, hosting: state.holder === TOKYO }),
+      ...Object.fromEntries(Object.entries(bindCode).map(([path, reply]) => [`POST ${path}`, () => reply()])),
+    });
+    return state;
+  }
+
+  it("drops the binding code when the hub moves to another computer or to none", async () => {
+    const user = userEvent.setup();
+    const state = hubFleet({
+      "/api/feishu/bind-code": () => Response.json({ code: "111222", expiresAt: Date.now() + 60_000 }),
+      [`/d/${TOKYO}/api/feishu/bind-code`]: () => Response.json({ code: "004321", expiresAt: Date.now() + 60_000 }),
+    });
+    await user.click(await screen.findByText("Show binding code"));
+    expect(await screen.findByText("111222")).toBeVisible();
+    state.holder = null;
+    await user.click(screen.getByText("Refresh"));
+    expect((await screen.findByText("Waiting for hub…")).closest("button")).toBeDisabled();
+    expect(screen.queryByText("111222")).toBeNull();
+    state.holder = MAC;
+    await user.click(screen.getByText("Refresh"));
+    expect(await screen.findByText("New binding code")).toBeVisible();
+    expect(screen.getByText("111222")).toBeVisible();
+    await user.click(within(screen.getByRole("region", { name: "Computers" })).getByRole("button", { name: "Move Tokyo up" }));
+    expect(await screen.findByText("Show binding code")).toBeVisible();
+    expect(screen.queryByText("111222")).toBeNull();
+    await user.click(screen.getByText("Show binding code"));
+    expect(await screen.findByText("004321")).toBeVisible();
+  });
+
+  it("ignores a binding code that answers after the hub moved", async () => {
+    const user = userEvent.setup();
+    let answer = (_code: string) => {};
+    const late = new Promise<Response>((resolve) => {
+      answer = (code) => resolve(Response.json({ code, expiresAt: Date.now() + 60_000 }));
+    });
+    hubFleet({ "/api/feishu/bind-code": () => late });
+    await user.click(await screen.findByText("Show binding code"));
+    await user.click(within(screen.getByRole("region", { name: "Computers" })).getByRole("button", { name: "Move Tokyo up" }));
+    await waitFor(() => expect(rows(screen.getByRole("region", { name: "Computers" }))).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    answer("999888");
+    await waitFor(() => expect(screen.getByText("Show binding code").closest("button")).toBeEnabled());
+    expect(screen.queryByText("999888")).toBeNull();
   });
 });

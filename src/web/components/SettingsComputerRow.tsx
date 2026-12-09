@@ -1,5 +1,5 @@
-import type { DeviceKey, DeviceView } from "../devices.ts";
-import { settingsComputerLabel } from "../settings-device-target.ts";
+import type { DeviceKey } from "../devices.ts";
+import { settingsComputerLabel, type SettingsComputer } from "../settings-device-target.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
@@ -8,7 +8,7 @@ export function SettingsComputerRow({
   value,
   onChange,
 }: {
-  computers: readonly DeviceView[];
+  computers: readonly SettingsComputer[];
   value: DeviceKey;
   onChange: (key: DeviceKey) => void;
 }) {

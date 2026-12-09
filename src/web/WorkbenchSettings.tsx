@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
-import type { ServerInfo } from "../shared/index.ts";
+import type { Pm, ServerInfo } from "../shared/index.ts";
 import { localClient } from "./client.ts";
 import { AccountSettings } from "./components/AccountSettings.tsx";
 import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
@@ -8,11 +8,12 @@ import { ProvidersSettings, type ProvidersHostSession } from "./components/Provi
 import { ResourcesSettings } from "./components/ResourcesSettings.tsx";
 import type { SettingsBodies } from "./components/SettingsDialog.tsx";
 import { DeviceScope, useClient } from "./device-scope.tsx";
-import type { DeviceKey, DeviceView } from "./devices.ts";
+import type { DeviceKey } from "./devices.ts";
 import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/MobileSettings.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
 import { useServerInfo } from "./server-info.tsx";
+import type { SettingsComputer } from "./settings-device-target.ts";
 import { useProviderSheet, type ProviderSheetApi, type RelayDraftApi } from "./settings-drafts.ts";
 import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
 import { Surface, SurfaceOutlet } from "./shell-surfaces.tsx";
@@ -30,27 +31,25 @@ type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & {
   /** The computer a contextual link opened Settings for; general entries pass this computer. */
   device: DeviceKey;
   /** Every known computer, this one first, including when no account links them. */
-  computers: readonly DeviceView[];
+  computers: readonly SettingsComputer[];
+  /** Each computer's projects, for project-level Capabilities. */
+  computerPms: ReadonlyMap<DeviceKey, readonly Pm[]>;
   localServer: ServerInfo;
+  /** Whether this computer's state has loaded, which gates the phone usage refresh. */
+  quotaReady?: boolean;
   relayDraft?: RelayDraftApi;
   onClose?: () => void;
 };
 
-export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open = true, quotaReady = false, localServer, ...props }: SettingsProps & {
+export const WorkbenchSettings = memo(function WorkbenchSettings({ open = true, localServer, ...props }: SettingsProps & {
   mobile: boolean;
   open?: boolean;
-  quotaReady?: boolean;
 }) {
-  const current = useServerInfo().currentQuota === true;
-  const { rows } = useFetchedQuota(useHubQueryClient(), useClient(), {
-    enabled: mobile && current && quotaReady && open && props.section === undefined,
-    current,
-  });
   if (!open) return null;
   // Settings belong to the account and this computer, never to the computer picked in the sidebar.
   return (
     <DeviceScope client={localClient} server={localServer}>
-      <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} />
+      <WorkbenchSettingsSurfaces {...props} />
     </DeviceScope>
   );
 });
@@ -100,7 +99,12 @@ function ProvidersSurface({
   );
 }
 
-function WorkbenchSettingsSurfaces({ mobile, device, computers, relayDraft, onClose, ...props }: Omit<SettingsProps, "localServer"> & { mobile: boolean }) {
+function WorkbenchSettingsSurfaces({ mobile, device, computers, computerPms, relayDraft, onClose, quotaReady = false, ...props }: Omit<SettingsProps, "localServer"> & { mobile: boolean }) {
+  const current = useServerInfo().currentQuota === true;
+  const { rows } = useFetchedQuota(useHubQueryClient(), useClient(), {
+    enabled: mobile && current && quotaReady && props.section === undefined,
+    current,
+  });
   const vendorSyncPage = props.section === "vendor-sync";
   const selectionPage = vendorSyncPage ? "vendor-sync" : "providers";
   const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
@@ -155,7 +159,7 @@ function WorkbenchSettingsSurfaces({ mobile, device, computers, relayDraft, onCl
   return (
     <>
       {surfaces.includes("channels") && <Surface id="settings:channels"><ChannelsSettings devices={computers} /></Surface>}
-      {surfaces.includes("capabilities") && <Surface id="settings:capabilities"><CapabilitiesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
+      {surfaces.includes("capabilities") && <Surface id="settings:capabilities"><CapabilitiesSettings devices={computers} pms={computerPms} defaultDeviceKey={device} /></Surface>}
       {surfaces.includes("resources") && <Surface id="settings:resources"><ResourcesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
       {surfaces.includes("account") && <Surface id="settings:account"><AccountSettings draft={relayDraft} /></Surface>}
       {showProviders && (
@@ -171,7 +175,7 @@ function WorkbenchSettingsSurfaces({ mobile, device, computers, relayDraft, onCl
       )}
       {mobile && (
         <Surface id="settings:mobile">
-          <MobileSettings {...props} bodies={settingsBodies} vendor={vendor} />
+          <MobileSettings {...props} quota={current ? rows : props.quota} bodies={settingsBodies} vendor={vendor} />
         </Surface>
       )}
     </>

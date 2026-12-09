@@ -40,7 +40,9 @@ import {
   togglePmPin,
   useDeviceSettings,
   usePruneStaleDrafts,
+  useStableComputerPms,
   useStableRailInputs,
+  useStableSettingsComputers,
   useWindowDrag,
 } from "./shell-actions.ts";
 import { defaultLookOf } from "../shared/slimes.ts";
@@ -478,6 +480,8 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     [select],
   );
   const railInputs = useStableRailInputs(fleet.devices);
+  const settingsComputers = useStableSettingsComputers(fleet.devices);
+  const computerPms = useStableComputerPms(fleet.devices);
   const railComputers = useMemo(() => railComputersOf(railInputs, reminders.asking), [railInputs, reminders.asking]);
   const togglePin = useCallback((pmId: PmId, pinned: boolean) => togglePmPin(hub.client, pmId, pinned), [hub.client]);
   const accountTarget = accountSettingsTarget(fleet.devices, fleet.managed);
@@ -506,6 +510,8 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       created,
       creating,
       settingsDevice: nav.settings?.device ?? LOCAL_DEVICE,
+      settingsComputers,
+      computerPms,
       deviceSettings,
       drafts,
       focus,

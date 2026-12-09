@@ -74,6 +74,7 @@ function Harness({ notify, devices, onSignedOut }: { notify: NotifySettings; dev
         devices={devices}
         device={LOCAL_DEVICE}
         computers={devices?.devices ?? []}
+        computerPms={new Map()}
         localServer={serverInfoFor("darwin")}
         rename={rename}
         onOpen={showSettingsSection}

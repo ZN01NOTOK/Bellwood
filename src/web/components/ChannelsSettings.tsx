@@ -1,12 +1,13 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 import type { FeishuBindCodeResponse, FeishuConnectionState, FeishuRegistrationView } from "../../shared/feishu.ts";
 import type { DeviceId } from "../../shared/index.ts";
 import { formatCountdown } from "../browser-sessions.ts";
 import { useFeishuChannels, type ChannelsActions, type FeishuBot, type FeishuChannelsView, type FeishuNode, type HubOrderRow } from "../channels-model.ts";
 import { ApiError } from "../client.ts";
-import { LOCAL_DEVICE, type DeviceView } from "../devices.ts";
+import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { SECOND_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
+import type { SettingsComputer } from "../settings-device-target.ts";
 import { movePriority, useAccount } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
 import { ArrowDown, ArrowUp, FeishuLogo } from "../ui/icons.ts";
@@ -111,7 +112,16 @@ const retryable = (node: FeishuNode) => node.phase === "error" || node.phase ===
 function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; bot: FeishuBot; actions: ChannelsActions; fetching: boolean }) {
   const { status, hostKey } = bot;
   const [manual, setManual] = useState(false);
-  const [binding, setBinding] = useState<FeishuBindCodeResponse | null>(null);
+  // A code only works on the hub that issued it, so it is shown only while that computer still holds the hub.
+  const [issued, setIssued] = useState<{ hostKey: DeviceKey; code: FeishuBindCodeResponse } | null>(null);
+  const bindRequest = useRef(0);
+  const binding = issued !== null && issued.hostKey === hostKey ? issued.code : null;
+  const issueBindCode = (host: DeviceKey) => {
+    const request = ++bindRequest.current;
+    void actions.issueBindCode(host).then((code) => {
+      if (code !== null && request === bindRequest.current) setIssued({ hostKey: host, code });
+    });
+  };
   const [confirm, setConfirm] = useState(false);
   const [dissolve, setDissolve] = useState(false);
   const busy = actions.busy !== null;
@@ -211,7 +221,7 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
                   Waiting for hub…
                 </InfoAction>
               ) : (
-                <InfoAction id={id} disabled={busy} onClick={() => void actions.issueBindCode(hostKey).then((code) => code && setBinding(code))}>
+                <InfoAction id={id} disabled={busy} onClick={() => issueBindCode(hostKey)}>
                   {binding ? "New binding code" : "Show binding code"}
                 </InfoAction>
               )
@@ -230,7 +240,7 @@ function HubRow({ row, priority, account, actions }: { row: HubOrderRow; priorit
   return (
     <SettingsRow
       label={row.name}
-      icon={<span className="settings-rank">{row.rank}</span>}
+      icon={row.rank === null ? <PlatformIcon platform={row.platform} size="inherit" /> : <span className="settings-rank">{row.rank}</span>}
       badge={row.self || row.isHub ? (
         <span className="flex shrink-0 items-center gap-2">
           {row.self && <Pill>This computer</Pill>}
@@ -242,18 +252,22 @@ function HubRow({ row, priority, account, actions }: { row: HubOrderRow; priorit
       {() => (
         <span className="flex items-center gap-2 pointer-coarse:gap-3">
           {node !== null && retryable(node) && <InfoAction onClick={() => actions.retryNode(node.key)}>Retry</InfoAction>}
-          <Button variant="outline" size="icon" aria-label={`Move ${row.name} up`} disabled={moving || row.rank === 1} onClick={() => void account.setPriority(movePriority(priority, row.id, -1))}>
-            <ArrowUp aria-hidden="true" />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={`Move ${row.name} down`}
-            disabled={moving || row.rank === priority.length}
-            onClick={() => void account.setPriority(movePriority(priority, row.id, 1))}
-          >
-            <ArrowDown aria-hidden="true" />
-          </Button>
+          {row.rank !== null && (
+            <>
+              <Button variant="outline" size="icon" aria-label={`Move ${row.name} up`} disabled={moving || row.rank === 1} onClick={() => void account.setPriority(movePriority(priority, row.id, -1))}>
+                <ArrowUp aria-hidden="true" />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label={`Move ${row.name} down`}
+                disabled={moving || row.rank === priority.length}
+                onClick={() => void account.setPriority(movePriority(priority, row.id, 1))}
+              >
+                <ArrowDown aria-hidden="true" />
+              </Button>
+            </>
+          )}
         </span>
       )}
     </SettingsRow>
@@ -261,6 +275,7 @@ function HubRow({ row, priority, account, actions }: { row: HubOrderRow; priorit
 }
 
 function HubGroup({ rows, priority, account, actions }: { rows: readonly HubOrderRow[]; priority: readonly DeviceId[]; account: Account; actions: ChannelsActions }) {
+  const error = account.error ?? account.loadError;
   return (
     <SettingsGroup title="Computers">
       {rows.length === 0 ? (
@@ -268,7 +283,7 @@ function HubGroup({ rows, priority, account, actions }: { rows: readonly HubOrde
       ) : (
         rows.map((row) => <HubRow key={row.id} row={row} priority={priority} account={account} actions={actions} />)
       )}
-      {account.error && <RowError error={account.error} />}
+      {error && <RowError error={error} />}
     </SettingsGroup>
   );
 }
@@ -357,7 +372,7 @@ function LoadingGroup({ node, fetching, onRetry }: { node: FeishuNode; fetching:
   );
 }
 
-export function ChannelsSettings({ devices = null }: { devices?: readonly DeviceView[] | null }) {
+export function ChannelsSettings({ devices = null }: { devices?: readonly SettingsComputer[] | null }) {
   const account = useAccount({ enabled: devices !== null && devices.length > 1 });
   const { view, fetching, actions } = useFeishuChannels(devices, account.status);
   const { bot } = view;

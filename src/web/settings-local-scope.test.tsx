@@ -11,10 +11,13 @@ import type { DeviceView } from "./devices.ts";
 import type { NotifySettings } from "./notify.ts";
 import { queryClient, resetQueryClient } from "./query-client.ts";
 import { RESOURCES_QUERY_KEY } from "./resources-model.ts";
+import { useComputerRename } from "./settings-drafts.ts";
 import type { DeviceSettings } from "./settings-model.ts";
+import { SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { initialState, type HubState } from "./state.ts";
 import { FakeApi, makePm, makeSnapshot } from "./test-utils.ts";
 import type { SettingsDialogSection } from "./workbench-nav.ts";
+import { WorkbenchSettings } from "./WorkbenchSettings.tsx";
 
 const MAC_ID = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
 const TOKYO_ID = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
@@ -122,4 +125,37 @@ it("reads a remote project's capabilities from the computer that owns it", async
   );
   await waitFor(() => expect(paths(api, "GET", new RegExp(`^/d/${TOKYO_ID}/api/pms/7/capabilities$`))).toHaveLength(1));
   expect(paths(api, "GET", /^\/api\/pms\/7\/capabilities$/)).toEqual([]);
+});
+
+function PhoneSettingsHome() {
+  const rename = useComputerRename();
+  return (
+    <SurfaceScope>
+      <SurfaceOutlet id="settings:mobile" />
+      <WorkbenchSettings
+        mobile
+        quotaReady
+        notify={notify}
+        devices={null}
+        device=""
+        computers={[]}
+        computerPms={new Map()}
+        localServer={{ ...serverInfoFor("darwin"), currentQuota: true }}
+        rename={rename}
+        onOpen={() => {}}
+      />
+    </SurfaceScope>
+  );
+}
+
+it.each([false, true])("refreshes this computer's usage on the phone home page when the sidebar computer reports currentQuota %s", async (sidebarQuota) => {
+  const api = new FakeApi(makeSnapshot({}));
+  api.install();
+  render(
+    <DeviceScope client={createClient(TOKYO_ID)} server={{ ...serverInfoFor("linux"), currentQuota: sidebarQuota }}>
+      <PhoneSettingsHome />
+    </DeviceScope>,
+  );
+  await waitFor(() => expect(paths(api, "GET", /^\/api\/quota/)).not.toHaveLength(0));
+  expect(paths(api, "GET", new RegExp(`^/d/${TOKYO_ID}/`))).toEqual([]);
 });

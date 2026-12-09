@@ -6,10 +6,10 @@ import {
   type ResourceCleanupResponse,
   type ResourcesSnapshot,
 } from "../../shared/index.ts";
-import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "../devices.ts";
+import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { shortPath } from "../format.ts";
 import { useResourcesModel } from "../resources-model.ts";
-import { useSettingsDeviceTarget } from "../settings-device-target.ts";
+import { useSettingsDeviceTarget, type SettingsComputer } from "../settings-device-target.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { Loader2 } from "../ui/icons.ts";
@@ -20,7 +20,7 @@ import { CollapsibleGroup, InfoAction, ReadonlyValue, RowError, SettingsGroup, S
 
 export interface ResourcesSettingsProps {
   readonly active?: boolean;
-  readonly devices?: readonly DeviceView[] | null;
+  readonly devices?: readonly SettingsComputer[] | null;
   readonly defaultDeviceKey?: DeviceKey;
 }
 
@@ -386,6 +386,12 @@ export function ResourcesSettings({
   const target = useSettingsDeviceTarget(devices, defaultDeviceKey);
   const model = useResourcesModel({ deviceKey: target.deviceKey, enabled: active });
   const [pendingDiscard, setPendingDiscard] = useState<HeldResourceItem | null>(null);
+  // A confirmation names an item on one computer, so it closes when the page falls back to another computer.
+  const [discardDevice, setDiscardDevice] = useState(target.deviceKey);
+  if (discardDevice !== target.deviceKey) {
+    setDiscardDevice(target.deviceKey);
+    setPendingDiscard(null);
+  }
 
   const handleConfirmDiscard = async (deleteBranch: boolean) => {
     if (pendingDiscard === null) return;

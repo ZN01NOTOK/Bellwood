@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { agentSeatOf } from "../shared/agent-seat.ts";
 import { HUB_HELP_ONLY_COMMANDS } from "../shared/hub.ts";
 import { launchFingerprint } from "../shared/launch.ts";
-import { taskGraphSkillCatalogEntry } from "../shared/task-graph-skill.ts";
+import { productSkillsCatalogEntry } from "../shared/task-graph-skill.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import { AGENT_VENDORS } from "../shared/vendors.ts";
 import { buildFingerprintPrompt, buildSystemPrompt, deriveCapabilitiesBoundary, deriveSandboxBoundary } from "./prompt.ts";
@@ -12,9 +12,9 @@ import { fingerprintPromptOf, projectContext, TEST_MEMORY_DIR, workerContext } f
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 // Updating any pinned hash restarts live sessions and triggers a one-time full cache write per session.
-const PINNED_PM_HUB_MANUAL_SHA = "e8b53cbcb27774a1ee25ec0f32466285fc8304e5f4eee40784cc4323a33a012c";
-const PINNED_SKILL_CATALOG_SHA = "671d0ab2d38910c2c4f6808c434495110ac1fafc6c49cecd58846ca87ffde086";
-const PINNED_PM_FINGERPRINT_PROMPT_SHA = "bd3bf6530b2f42e6574da90a99faa477c622b11b230db43ed26a8b11f36608db";
+const PINNED_PM_HUB_MANUAL_SHA = "fbafa75702e6df68b3ff3d8ec4ac2926a65c5f4690007083a72f8299671a8cdd";
+const PINNED_SKILL_CATALOG_SHA = "c0de12ec2125ca770cacc6ad850773f433d21efe4001e10666411238f059d2ff";
+const PINNED_PM_FINGERPRINT_PROMPT_SHA = "f715310776f5572793023f470c86af9718b9a201414aad13f955c66cb3600d15";
 const PINNED_WORKER_FINGERPRINT_PROMPT_SHA = "0c94a045ebb2e12fee7a17ea28e57cdf57374318292d8f782f9a2ea64a375300";
 
 const CACHE_REBUILD_HINT =
@@ -26,8 +26,8 @@ describe("S8: launch fingerprint prefix guard (prompt cache stability)", () => {
     expect(sha256(renderHubManual("pm", "claude")), CACHE_REBUILD_HINT).toBe(PINNED_PM_HUB_MANUAL_SHA);
   });
 
-  it("pins taskGraphSkillCatalogEntry so manual body updates never restart PM sessions", () => {
-    expect(sha256(taskGraphSkillCatalogEntry()), CACHE_REBUILD_HINT).toBe(PINNED_SKILL_CATALOG_SHA);
+  it("pins productSkillsCatalogEntry so manual body updates never restart PM sessions", () => {
+    expect(sha256(productSkillsCatalogEntry()), CACHE_REBUILD_HINT).toBe(PINNED_SKILL_CATALOG_SHA);
   });
 
   it("pins canonical PM and Worker fingerprint prompts and confirms memory edits keep the PM fingerprint unchanged", () => {
@@ -39,8 +39,8 @@ describe("S8: launch fingerprint prefix guard (prompt cache stability)", () => {
       "/work/foo",
     );
     expect(sha256(pmBase), CACHE_REBUILD_HINT).toBe(PINNED_PM_FINGERPRINT_PROMPT_SHA);
-    expect(launchFingerprint({ prompt: pmEdited, settings: "", skills: taskGraphSkillCatalogEntry() })).toBe(
-      launchFingerprint({ prompt: pmBase, settings: "", skills: taskGraphSkillCatalogEntry() }),
+    expect(launchFingerprint({ prompt: pmEdited, settings: "", skills: productSkillsCatalogEntry() })).toBe(
+      launchFingerprint({ prompt: pmBase, settings: "", skills: productSkillsCatalogEntry() }),
     );
 
     const workerBase = fingerprintPromptOf(workerContext(), "/data/worktrees/1/5");

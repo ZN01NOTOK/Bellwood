@@ -11,7 +11,15 @@ import { HUB_COMMAND_SPECS, runHub } from "../hub/cli.ts";
 import {
   AGENT_VENDORS,
   HUB_COMMANDS,
+  isBuiltinProductSkill,
   isInternalSkillCommand,
+  ORCHESTRATION_SKILL_DESCRIPTION,
+  ORCHESTRATION_SKILL_DESCRIPTION_MAX_CHARS,
+  ORCHESTRATION_SKILL_MAX_BYTES,
+  ORCHESTRATION_SKILL_NAME,
+  orchestrationSkillBody,
+  orchestrationSkillMarkdown,
+  productSkillsCatalogEntry,
   TASK_GRAPH_CREATE_JSON_HINT,
   TASK_GRAPH_PATCH_JSON_HINT,
   TASK_GRAPH_SKILL_DESCRIPTION,
@@ -36,7 +44,7 @@ import { claudePluginDirOf, ensureClaudeSkillPlugin } from "../vendors/claude/sk
 import { buildSkillsExtraRootsRequest, readCodexLaunchConfig } from "../vendors/codex/protocol.ts";
 import { buildDeepSeekSkillsPatch } from "../vendors/deepseek/driver.ts";
 import { buildPiArgs } from "../vendors/pi/protocol.ts";
-import { removeProductSkills, taskGraphManualNote, taskGraphSkillFile, writeProductSkills } from "./task-graph-skill.ts";
+import { orchestrationSkillFile, removeProductSkills, taskGraphManualNote, taskGraphSkillFile, writeProductSkills } from "./task-graph-skill.ts";
 
 const hub = HUB_COMMAND;
 
@@ -167,8 +175,35 @@ describe("任务图技能正文", () => {
     expect(isInternalSkillCommand("fusa:fusa-task-graph")).toBe(true);
     expect(isInternalSkillCommand("skill:fusa-task-graph")).toBe(true);
     expect(isInternalSkillCommand("/fusa:fusa-task-graph")).toBe(true);
+    expect(isInternalSkillCommand("bellwood-orchestration")).toBe(true);
+    expect(isInternalSkillCommand("fusa:bellwood-orchestration")).toBe(true);
+    expect(isInternalSkillCommand("skill:bellwood-orchestration")).toBe(true);
+    expect(isInternalSkillCommand("/fusa:bellwood-orchestration")).toBe(true);
+    expect(isBuiltinProductSkill("fusa-task-graph")).toBe(true);
+    expect(isBuiltinProductSkill("bellwood-orchestration")).toBe(true);
+    expect(isBuiltinProductSkill("other-skill")).toBe(false);
     expect(isInternalSkillCommand("fusa-other")).toBe(false);
     expect(isInternalSkillCommand("skill:review")).toBe(false);
+  });
+
+  it("bellwood-orchestration SKILL.md：frontmatter、描述与正文预算、无路径/日期且纳入 productSkillsCatalogEntry", () => {
+    const md = orchestrationSkillMarkdown();
+    const frontmatter = /^---\nname: (.+)\ndescription: (.+)\n---\n\n/.exec(md);
+    expect(frontmatter).not.toBeNull();
+    expect(frontmatter![1]).toBe(ORCHESTRATION_SKILL_NAME);
+    expect(frontmatter![2]).toBe(ORCHESTRATION_SKILL_DESCRIPTION);
+    expect(md.slice(frontmatter![0].length)).toBe(orchestrationSkillBody());
+    expect(ORCHESTRATION_SKILL_NAME).toBe("bellwood-orchestration");
+    expect(ORCHESTRATION_SKILL_NAME).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    expect(ORCHESTRATION_SKILL_DESCRIPTION).not.toContain("\n");
+    expect([...ORCHESTRATION_SKILL_DESCRIPTION].length).toBeLessThanOrEqual(ORCHESTRATION_SKILL_DESCRIPTION_MAX_CHARS);
+    expect(Buffer.byteLength(md, "utf8")).toBeLessThanOrEqual(ORCHESTRATION_SKILL_MAX_BYTES);
+    expect(orchestrationSkillMarkdown()).toBe(md);
+    expect(md).not.toMatch(/\/Users\/|\/launch\/|\d{4}-\d{2}-\d{2}/);
+    expect(productSkillsCatalogEntry()).toContain(TASK_GRAPH_SKILL_NAME);
+    expect(productSkillsCatalogEntry()).toContain(ORCHESTRATION_SKILL_NAME);
+    expect(productSkillsCatalogEntry()).not.toContain("## 建图");
+    expect(productSkillsCatalogEntry()).not.toContain("## 1.");
   });
 
   it("hub help graph 打印同一份正文（读不到文件时的入口）；hub help 里列了这一条", async () => {
@@ -180,12 +215,16 @@ describe("任务图技能正文", () => {
 });
 
 describe("技能文件：只在项目经理的启动目录里写一份", () => {
-  it("writeProductSkills 写 <启动目录>/skills/fusa-task-graph/SKILL.md，返回 skills/；只动启动目录", () => {
+  it("writeProductSkills 写 <启动目录>/skills/{fusa-task-graph,bellwood-orchestration}/SKILL.md，返回 skills/；只动启动目录", () => {
     const sessionDir = sessionLaunchDir(join(dir, "launch"), 7);
     const skillsDir = writeProductSkills(sessionDir);
     expect(skillsDir).toBe(join(sessionDir, "skills"));
     expect(readFileSync(taskGraphSkillFile(sessionDir), "utf8")).toBe(taskGraphSkillMarkdown());
-    if (process.platform !== "win32") expect(statSync(taskGraphSkillFile(sessionDir)).mode & 0o777).toBe(0o600);
+    expect(readFileSync(orchestrationSkillFile(sessionDir), "utf8")).toBe(orchestrationSkillMarkdown());
+    if (process.platform !== "win32") {
+      expect(statSync(taskGraphSkillFile(sessionDir)).mode & 0o777).toBe(0o600);
+      expect(statSync(orchestrationSkillFile(sessionDir)).mode & 0o777).toBe(0o600);
+    }
     removeProductSkills(sessionDir);
     expect(() => statSync(skillsDir)).toThrow();
   });
@@ -206,7 +245,14 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
     const promptFile = join(sessionDir, "prompt.md");
     writeFileSync(promptFile, "你是项目经理。");
     const files: LaunchFiles = { promptFile, skillsDir, env: {}, fingerprint: "fp" };
-    return { sessionDir, skillsDir, promptFile, files, real: taskGraphSkillFile(sessionDir) };
+    return {
+      sessionDir,
+      skillsDir,
+      promptFile,
+      files,
+      real: taskGraphSkillFile(sessionDir),
+      realOrchestration: orchestrationSkillFile(sessionDir),
+    };
   };
 
   it("六家有原生入口，cursor 与 kimi 只读文件（cursor 2026-11-12 本机实测，见 docs/orchestration-skill-design.md 附 B；kimi 不读每会话技能目录）", () => {
@@ -224,12 +270,13 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
   });
 
   it("claude：--plugin-dir <启动目录>/claude-plugin，插件里的 skills 是指向 ../skills 的软链；没有 skillsDir（Worker）不带", () => {
-    const { skillsDir, files, real } = prepare();
+    const { skillsDir, files, real, realOrchestration } = prepare();
     const pluginDir = ensureClaudeSkillPlugin(skillsDir);
     expect(pluginDir).toBe(claudePluginDirOf(skillsDir));
     expect(JSON.parse(readFileSync(join(pluginDir, ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({ name: "fusa" });
     expect(lstatSync(join(pluginDir, "skills")).isSymbolicLink()).toBe(true);
     expect(realpathSync(join(pluginDir, "skills", TASK_GRAPH_SKILL_NAME, "SKILL.md"))).toBe(realpathSync(real));
+    expect(realpathSync(join(pluginDir, "skills", ORCHESTRATION_SKILL_NAME, "SKILL.md"))).toBe(realpathSync(realOrchestration));
     // 再调一次不出错、不变
     expect(ensureClaudeSkillPlugin(skillsDir)).toBe(pluginDir);
     const args = buildClaudeArgs(row(dir), files, false);
@@ -247,11 +294,14 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
   });
 
   it("agy：放进已经 --add-dir 的规则目录 agy-rules/.agents/skills/（硬链接，同一个 inode；agy 不跟软链），不多加参数", () => {
-    const { skillsDir, promptFile, files, real } = prepare();
+    const { skillsDir, promptFile, files, real, realOrchestration } = prepare();
     const workspace = writeAgyPromptRules(promptFile, skillsDir)!;
     const linked = join(workspace, ".agents", "skills", TASK_GRAPH_SKILL_NAME, "SKILL.md");
+    const linkedOrchestration = join(workspace, ".agents", "skills", ORCHESTRATION_SKILL_NAME, "SKILL.md");
     expect(lstatSync(linked).isSymbolicLink()).toBe(false);
     expect(statSync(linked).ino).toBe(statSync(real).ino);
+    expect(lstatSync(linkedOrchestration).isSymbolicLink()).toBe(false);
+    expect(statSync(linkedOrchestration).ino).toBe(statSync(realOrchestration).ino);
     const extraDirs = buildAgyAcpAdditionalDirs(
       { row: row(dir), files, resume: false, executablePath: "agy" },
       workspace,
@@ -266,6 +316,7 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
     // 没有 skillsDir（Worker）：规则目录里不留技能
     writeAgyPromptRules(promptFile);
     expect(() => statSync(join(workspace, ".agents", "skills", TASK_GRAPH_SKILL_NAME))).toThrow();
+    expect(() => statSync(join(workspace, ".agents", "skills", ORCHESTRATION_SKILL_NAME))).toThrow();
   });
 
   it("agy：规则目录里同名位置被别的文件占着（不同 inode）：换成链到守护进程写的那份", () => {

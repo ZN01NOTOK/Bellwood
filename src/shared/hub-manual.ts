@@ -73,8 +73,8 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     usage: () => `
   - \`${HUB} memory show\`：看正文与体检
   - \`${HUB} memory set --reason "<理由>" --stdin\`：写回**完整**记忆（马上生效）`,
-    what: `跨会话长期记忆（${MEMORY_RESIDENT_MAX_BYTES / 1024} KB、单条 ${MEMORY_ENTRY_MAX_BYTES} B），每条以 \`- [rule]\`、\`- [index]\` 或 \`- [until YYYY-MM-DD]\` 开头，只写结论、理由放 \`--reason\`；长材料存记忆目录，1 文件 1 条目，写 \`- [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）\`；与角色共用的参考文件放 \`shared/\`，角色里用 \`shared:<文件>\` 引用。`,
-    when: "记长期规矩、有时效事实或文件入口，改前先 `show`。Worker 读不到，要它守的写进任务说明、角色或项目规矩文件。",
+    what: `跨会话长期记忆（${MEMORY_RESIDENT_MAX_BYTES / 1024} KB、单条 ${MEMORY_ENTRY_MAX_BYTES} B），每轮都会带进系统提示词，所以常驻正文要克制精简：每条以 \`- [rule]\`、\`- [index]\` 或 \`- [until YYYY-MM-DD]\` 开头，只写结论、理由放 \`--reason\`；长材料存记忆目录，1 文件 1 条目，写 \`- [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）\` 按需读；与角色共用的参考文件放 \`shared/\`，角色里用 \`shared:<文件>\` 引用。`,
+    when: "换代交接会忘掉旧对话细节，用户纠偏、长期定案、有时效事实、可复用经验和文件入口及时落记忆，别只口头记住；改前先 `show`。Worker 读不到，要它守的写进任务说明、角色或项目规矩文件。",
     visible: "资料页的 Memory，用户能看、改和撤销。",
   },
   {

@@ -169,7 +169,7 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(memHelp.stdout).toContain("与角色共用的参考文件放 shared/，角色里用 shared:<文件> 引用");
     expect(memHelp.stdout).not.toContain("\u2014");
     expect(memHelp.stdout).toContain("分步缩减");
-    expect(memHelp.stdout).toContain("常驻记忆 6 KB");
+    expect(memHelp.stdout).toContain("常驻记忆 8 KB");
     expect(memHelp.stdout).not.toContain("32 KB");
 
     const roleHelp = await invokeHub(["help", "role"]);

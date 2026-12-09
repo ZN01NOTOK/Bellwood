@@ -15,7 +15,7 @@ import {
   SKILL_CARRYOVER_INDEX_MAX_BYTES,
   SKILL_CARRYOVER_LIST_MAX,
 } from "../../shared/limits.ts";
-import { TASK_GRAPH_SKILL_NAME } from "../../shared/task-graph-skill.ts";
+import { ORCHESTRATION_SKILL_NAME, TASK_GRAPH_SKILL_NAME } from "../../shared/names.ts";
 import { AGENT_VENDORS, handoverMaxSingleMessageBytesOf } from "../../shared/vendors.ts";
 import { checkAcpUserBlocks } from "../../vendors/_common/acp/protocol.ts";
 import { openTestDb } from "../store/test-helpers.ts";
@@ -285,16 +285,22 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
       expect(preambleG3).not.toContain("hist-0");
     });
 
-    it("S1: built-in fusa-task-graph skill is not falsely marked missing when switchIn runs before next prepareLaunch", () => {
-      const oldSkillDir = join(root, "launch", String(firstSession), "skills", TASK_GRAPH_SKILL_NAME);
-      mkdirSync(oldSkillDir, { recursive: true });
-      const oldSkillPath = join(oldSkillDir, "SKILL.md");
-      writeFileSync(oldSkillPath, `---\nname: ${TASK_GRAPH_SKILL_NAME}\ndescription: Task graph manual\n---\n\nTASK_GRAPH_MANUAL_BODY\n`);
-      modelReadSkill(firstSession, oldSkillPath);
+    it("S1: built-in product skills (fusa-task-graph and bellwood-orchestration) are not falsely marked missing when switchIn runs before next prepareLaunch", () => {
+      for (const [name, marker] of [
+        [TASK_GRAPH_SKILL_NAME, "TASK_GRAPH_MANUAL_BODY"],
+        [ORCHESTRATION_SKILL_NAME, "ORCHESTRATION_GUIDE_BODY"],
+      ] as const) {
+        const oldSkillDir = join(root, "launch", String(firstSession), "skills", name);
+        mkdirSync(oldSkillDir, { recursive: true });
+        const oldSkillPath = join(oldSkillDir, "SKILL.md");
+        writeFileSync(oldSkillPath, `---\nname: ${name}\ndescription: Built-in skill\n---\n\n${marker}\n`);
+        modelReadSkill(firstSession, oldSkillPath);
+      }
 
       const g2 = manualRenew();
       const preamble = ledger.sessionPreamble(g2)!;
       expect(preamble).not.toContain("TASK_GRAPH_MANUAL_BODY");
+      expect(preamble).not.toContain("ORCHESTRATION_GUIDE_BODY");
       expect(preamble).not.toContain("读不到了");
     });
 

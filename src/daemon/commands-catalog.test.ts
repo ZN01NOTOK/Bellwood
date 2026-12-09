@@ -45,11 +45,14 @@ describe("命令列表", () => {
     expect(names(await t.catalogs.list(REQ))).toEqual(VISIBLE);
   });
 
-  it("内部按需技能 fusa-task-graph（裸名、fusa: 前缀、skill: 前缀）不在网页 / 列表里出现，普通技能照常保留", async () => {
+  it("内部按需技能 fusa-task-graph 与 bellwood-orchestration（裸名、fusa: 前缀、skill: 前缀）不在网页 / 列表里出现，普通技能照常保留", async () => {
     const internalAndUser: ComposerCommand[] = [
       { name: "fusa-task-graph", description: "Bellwood 任务图手册" },
       { name: "fusa:fusa-task-graph", description: "(fusa) Bellwood 任务图手册" },
       { name: "skill:fusa-task-graph", description: "Bellwood 任务图手册" },
+      { name: "bellwood-orchestration", description: "Bellwood 编排参考" },
+      { name: "fusa:bellwood-orchestration", description: "(fusa) Bellwood 编排参考" },
+      { name: "skill:bellwood-orchestration", description: "Bellwood 编排参考" },
       { name: "skill:my-skill", description: "用户自己的 Pi 技能" },
       { name: "my-plugin:helper", description: "用户自己的插件技能" },
     ];

@@ -5,11 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
   DEFAULT_AGENT_VENDOR,
+  MEMORY_ENTRY_MAX_BYTES,
+  MEMORY_RESIDENT_MAX_BYTES,
   PRODUCT_NAME,
   SANDBOX_PLATFORMS,
   SETUP_TIMEOUT_MS,
   USER_TO_WORKER_TAG,
   WORKER_REPORT_FORMAT,
+  WORKER_ROLES_MAX_PER_PROJECT,
+  WORKER_ROLE_CATALOG_MAX_BYTES,
   applyCapabilitiesPatch,
   defaultCapabilityPolicy,
   utf8Bytes,
@@ -24,6 +28,13 @@ import { renderHubManual } from "../shared/hub-manual.ts";
 import { HUB_USAGE } from "../hub/cli.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { ENV_SETUP_ROOT_PATH } from "../shared/limits.ts";
+import {
+  AGY_RULE_FILES_MAX,
+  AGY_RULE_FILE_MAX_BYTES,
+  AGY_RULE_SINGLE_BUDGET_BYTES,
+  AGY_RULE_TOTAL_BUDGET_BYTES,
+} from "../vendors/agy/limits.ts";
+import { splitPromptForRules } from "../vendors/agy/rules.ts";
 import { checkReadonlyWorkerSandbox, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import {
   AGENTS_NOTE,
@@ -136,16 +147,69 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prefixBefore(prompt, WORKSPACE_HEADING)).toContain(renderHubManual("pm", "claude"));
   });
 
-  it("a PM with empty memory stays within the 9,750-byte budget across all vendors and requires hub ask for user choices", () => {
+  it("a PM with empty memory stays within the 12,000-byte budget across all vendors, splits cleanly within agy's rule file budgets with full memory and role catalog, and requires hub ask for user choices", () => {
     for (const vendor of AGENT_VENDORS) {
       const base = projectContext();
       const prompt = systemPromptOf({ ...base, pm: { ...base.pm, vendor, persona: "" } }, dir, "/data/state/launch/7");
-      expect(utf8Bytes(prompt), vendor).toBeLessThanOrEqual(9_750);
+      expect(utf8Bytes(prompt), vendor).toBeLessThanOrEqual(12_000);
       expect(prompt, vendor).toContain(`必须用 \`${hub} ask\` 挂卡，不要只在文字里问。`);
+    }
+
+    const entryPrefix = "- [rule] ";
+    const entryBodyBytes = MEMORY_ENTRY_MAX_BYTES - utf8Bytes(entryPrefix);
+    const fullEntry = `${entryPrefix}${"记".repeat(Math.floor(entryBodyBytes / 3))}${"m".repeat(entryBodyBytes % 3)}`;
+    const memoryLines: string[] = [];
+    let usedBytes = 0;
+    while (usedBytes + utf8Bytes(fullEntry) + (memoryLines.length > 0 ? 1 : 0) < MEMORY_RESIDENT_MAX_BYTES - 32) {
+      usedBytes += utf8Bytes(fullEntry) + (memoryLines.length > 0 ? 1 : 0);
+      memoryLines.push(fullEntry);
+    }
+    memoryLines.push(`${entryPrefix}${"m".repeat(MEMORY_RESIDENT_MAX_BYTES - usedBytes - 1 - utf8Bytes(entryPrefix))}`);
+    const fullMemory = memoryLines.join("\n");
+    expect(utf8Bytes(fullMemory)).toBe(MEMORY_RESIDENT_MAX_BYTES);
+
+    const fullRoles = Array.from({ length: WORKER_ROLES_MAX_PER_PROJECT }, (_, i) => ({
+      name: `worker-specialist-${String(i + 1).padStart(2, "0")}`,
+      summary: "负责模块实现、边界排查与回归测试",
+    }));
+
+    for (const home of ["/Users/alex.developer", "/home/alex-developer"]) {
+      const fullPrompt = buildSystemPrompt(
+        pmSeat({
+          workspace: {
+            name: "customer-portal",
+            description: "跨端客户工作台与后台管理系统",
+            mainFolder: `${home}/workspace/customer-portal`,
+            otherFolders: [`${home}/workspace/customer-portal-docs`],
+          },
+          memory: { dir: `${home}/.agent-hub/state/pm-memory/12`, resident: fullMemory },
+          roles: fullRoles,
+        }),
+        "agy",
+        { cwd: dir, launchDir: `${home}/.agent-hub/state/launch/3842` },
+      );
+
+      const roleLine = fullPrompt.split("\n").find((line) => line.startsWith("- 可用 Worker 角色："))!;
+      expect(utf8Bytes(roleLine), home).toBeGreaterThan(WORKER_ROLE_CATALOG_MAX_BYTES - 32);
+      expect(utf8Bytes(roleLine), home).toBeLessThanOrEqual(WORKER_ROLE_CATALOG_MAX_BYTES);
+
+      const chunks = splitPromptForRules(fullPrompt);
+      expect(chunks.length, home).toBeGreaterThan(0);
+      expect(chunks.length, home).toBeLessThanOrEqual(AGY_RULE_FILES_MAX);
+      for (const chunk of chunks) {
+        const chunkBytes = utf8Bytes(chunk);
+        expect(chunkBytes, home).toBeLessThanOrEqual(AGY_RULE_FILE_MAX_BYTES);
+        expect(chunkBytes, home).toBeLessThanOrEqual(AGY_RULE_SINGLE_BUDGET_BYTES);
+      }
+      const totalBytes = chunks.reduce((sum, chunk) => sum + utf8Bytes(chunk), 0);
+      expect(totalBytes, home).toBeLessThanOrEqual(AGY_RULE_TOTAL_BUDGET_BYTES);
+      expect(utf8Bytes(fullPrompt), home).toBeLessThanOrEqual(AGY_RULE_TOTAL_BUDGET_BYTES);
+      expect(chunks.join(""), home).not.toContain("没放进规则区");
+      expect(chunks.join(""), home).toBe(fullPrompt.trim());
     }
   });
 
-  it("the PM workspace names the PM, the project folders, the memory directory, and the task graph manual", () => {
+  it("the PM workspace names the PM, the project folders, the memory directory, the task graph manual, and the orchestration guide", () => {
     const workspace = buildSystemPrompt(pmSeat(), "claude", { cwd: dir, launchDir: "/data/state/launch/7" }).split(WORKSPACE_HEADING)[1]!;
     for (const line of [
       "- 你是项目经理“小林”。",
@@ -154,15 +218,16 @@ describe("buildSystemPrompt: four sections in cache order", () => {
       "- 主文件夹（工作目录）：/work/foo",
       "  - /work/foo-docs",
       "- 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 `shared:` 前缀的在 `shared/` 子目录（项目共享参考区），带 `repo:` 前缀的相对你的工作目录。",
-      "- 任务图手册：/data/state/launch/7/skills/",
+      "- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md",
+      "- 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md",
     ]) {
       expect(workspace).toContain(line);
     }
   });
 
-  it("a seat without a workspace omits the project folder lines instead of requiring a project", () => {
+  it("a seat without a workspace omits the project folder lines and tells PM how to bind a project", () => {
     const workspace = buildSystemPrompt(pmSeat({ workspace: null }), "claude", { cwd: dir }).split(WORKSPACE_HEADING)[1]!;
-    expect(workspace).toContain("- 还没有项目。");
+    expect(workspace).toContain(`- 还没有绑定项目：当前无法派 Worker 或建任务图，需要时请先用 \`${hub} project create\` 建项目或在网页绑定文件夹。`);
     for (const gone of ["- 项目：", "主文件夹", "附加文件夹"]) expect(workspace).not.toContain(gone);
     expect(workspace).toContain("- 记忆目录：");
     expect(workspace).toContain(`运行 \`${hub} help graph\` 查看`);
@@ -209,17 +274,30 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prompt).not.toContain(`${hub} worker start`);
   });
 
-  it("identity leaves process to the project's own rule files and memory and keeps the product contracts", () => {
+  it("identity leaves process to the project's own rule files and memory, explains runtime mechanics, and keeps the product contracts", () => {
     const prompt = systemPromptOf(projectContext(), dir);
     const identity = prompt.slice(0, prompt.indexOf(`# ${hub} 能力说明书`));
     expect(identity).toContain(`你是 ${PRODUCT_NAME}（用户的本地 Agent 工作台）里的项目经理。`);
+    expect(identity).toContain("主对话是用户在这个项目里和你沟通的唯一长期窗口");
+    expect(identity).toContain("上下文满了会自动换代交接");
     expect(identity).toContain("产品不替项目定流程");
+    expect(identity).toContain("`fusa:bellwood-orchestration`");
     expect(identity).toContain("`【用户连发了 N 条】` 加编号，请逐条回应");
     expect(identity).toContain("**不用厂商自带的子代理**");
     for (const tool of ["`Agent`", "`Task`", "`invoke_subagent`", "`spawn_agent`"]) expect(identity).toContain(tool);
     expect(identity).toContain("![说明](/绝对/路径.png)");
-    for (const gone of ["# 怎么干活", "五步", "耗时", "消耗 Token", "# 进度清单", "# 怎么记事情", "**为什么：**", "模式"]) {
+    for (const gone of ["# 怎么干活", "五步", "消耗 Token", "# 进度清单", "# 怎么记事情", "**为什么：**", "模式"]) {
       expect(prompt, gone).not.toContain(gone);
+    }
+
+    for (const vendor of AGENT_VENDORS) {
+      const vendorPrompt = buildSystemPrompt(pmSeat(), vendor, { cwd: dir, launchDir: "/data/state/launch/7" });
+      const spec = vendorSpec(vendor);
+      if (spec.capabilities.skills === "native") {
+        expect(vendorPrompt, vendor).toContain(`\`${spec.prompt.skillNamePrefix ?? ""}bellwood-orchestration\``);
+      } else {
+        expect(vendorPrompt, vendor).toContain("可按需读「你的工作区」里的编排参考");
+      }
     }
   });
 

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join, posix, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { HUB_COMMAND } from "../shared/names.ts";
+import { ORCHESTRATION_SKILL_NAME, orchestrationSkillMarkdown } from "../shared/orchestration-skill.ts";
 import { sessionLaunchDir } from "../shared/paths.ts";
 import { TASK_GRAPH_MANUAL_SUMMARY, TASK_GRAPH_SKILL_NAME, taskGraphSkillMarkdown } from "../shared/task-graph-skill.ts";
 import { writeFileAtomicSyncWithRetry } from "./platform/index.ts";
@@ -21,9 +22,13 @@ export function taskGraphSkillFile(sessionDir: string): string {
   return joinSkillPath(productSkillsDir(sessionDir), TASK_GRAPH_SKILL_NAME, "SKILL.md");
 }
 
-export function writeProductSkills(sessionDir: string): string {
-  const file = taskGraphSkillFile(sessionDir);
-  const content = taskGraphSkillMarkdown();
+export function orchestrationSkillFile(sessionDir: string): string {
+  return joinSkillPath(productSkillsDir(sessionDir), ORCHESTRATION_SKILL_NAME, "SKILL.md");
+}
+
+function writeProductSkillFile(sessionDir: string, skillName: string, content: string): void {
+  const skillDir = joinSkillPath(productSkillsDir(sessionDir), skillName);
+  const file = joinSkillPath(skillDir, "SKILL.md");
   let current: string | null = null;
   try {
     current = readFileSync(file, "utf8");
@@ -31,9 +36,14 @@ export function writeProductSkills(sessionDir: string): string {
     current = null;
   }
   if (current !== content) {
-    mkdirSync(joinSkillPath(productSkillsDir(sessionDir), TASK_GRAPH_SKILL_NAME), { recursive: true, mode: 0o700 });
+    mkdirSync(skillDir, { recursive: true, mode: 0o700 });
     writeFileAtomicSyncWithRetry(file, content, { mode: 0o600 });
   }
+}
+
+export function writeProductSkills(sessionDir: string): string {
+  writeProductSkillFile(sessionDir, TASK_GRAPH_SKILL_NAME, taskGraphSkillMarkdown());
+  writeProductSkillFile(sessionDir, ORCHESTRATION_SKILL_NAME, orchestrationSkillMarkdown());
   return productSkillsDir(sessionDir);
 }
 

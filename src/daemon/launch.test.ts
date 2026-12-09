@@ -6,6 +6,7 @@ import {
   AGENT_VENDORS,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
+  ORCHESTRATION_SKILL_NAME,
   PM_AUTO_COMPACT_WINDOW,
   REVIEW_HOOKS_DIR,
   REVIEW_PRE_PUSH_HOOK,
@@ -15,6 +16,8 @@ import {
   applyCapabilitiesPatch,
   buildReadonlyPolicy,
   defaultCapabilityPolicy,
+  orchestrationSkillMarkdown,
+  productSkillsCatalogEntry,
   taskGraphSkillCatalogEntry,
   taskGraphSkillMarkdown,
   type AgentSessionRow,
@@ -38,7 +41,7 @@ import { piReadonlySandboxInput } from "../vendors/pi/readonly.ts";
 import { projectWorktreesDir } from "../shared/paths.ts";
 import { createLaunchPreparer } from "./launch.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
-import { taskGraphSkillFile } from "./task-graph-skill.ts";
+import { orchestrationSkillFile, taskGraphSkillFile } from "./task-graph-skill.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
 import { buildFingerprintPrompt, buildSystemPrompt, deriveCapabilitiesBoundary, deriveSandboxBoundary, type RuntimeEnvironmentBoundary } from "./prompt.ts";
 import { noProjectContext, projectContext, workerContext } from "./test-helpers.ts";
@@ -145,7 +148,7 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(JSON.parse(settings).env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
     expect(files.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
     expect(files.fingerprint).toBe(
-      launchFingerprint({ prompt: fingerprintOf(projectContext(), dir, base), settings, skills: taskGraphSkillCatalogEntry() }),
+      launchFingerprint({ prompt: fingerprintOf(projectContext(), dir, base), settings, skills: productSkillsCatalogEntry() }),
     );
     expect(files.personaRevision).toBe(projectContext().pm.personaRevision);
     // 项目经理不受可写范围限制
@@ -189,19 +192,26 @@ describe("prepareLaunch（M2、M3）", () => {
     }
   });
 
-  it("项目经理：启动目录里写唯一一份任务图技能 skills/fusa-task-graph/SKILL.md（0600），LaunchFiles.skillsDir 指向它的根；提示词里写它的绝对路径", async () => {
+  it("项目经理：启动目录里写两份内置技能 skills/{fusa-task-graph,bellwood-orchestration}/SKILL.md（0600），LaunchFiles.skillsDir 指向它们的根；提示词里写两者的绝对路径", async () => {
     const files = await make()(row(7));
     const base = join(launchDir, "7");
     expect(files.skillsDir).toBe(join(base, "skills"));
-    const file = taskGraphSkillFile(base);
-    expect(file).toBe(join(base, "skills", TASK_GRAPH_SKILL_NAME, "SKILL.md"));
-    expect(readFileSync(file, "utf8")).toBe(taskGraphSkillMarkdown());
+    const graphFile = taskGraphSkillFile(base);
+    const orchFile = orchestrationSkillFile(base);
+    expect(graphFile).toBe(join(base, "skills", TASK_GRAPH_SKILL_NAME, "SKILL.md"));
+    expect(orchFile).toBe(join(base, "skills", ORCHESTRATION_SKILL_NAME, "SKILL.md"));
+    expect(readFileSync(graphFile, "utf8")).toBe(taskGraphSkillMarkdown());
+    expect(readFileSync(orchFile, "utf8")).toBe(orchestrationSkillMarkdown());
     if (process.platform !== "win32") {
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(statSync(graphFile).mode & 0o777).toBe(0o600);
+      expect(statSync(orchFile).mode & 0o777).toBe(0o600);
       expect(statSync(join(base, "skills", TASK_GRAPH_SKILL_NAME)).mode & 0o777).toBe(0o700);
+      expect(statSync(join(base, "skills", ORCHESTRATION_SKILL_NAME)).mode & 0o777).toBe(0o700);
     }
-    expect(readdirSync(join(base, "skills"))).toEqual([TASK_GRAPH_SKILL_NAME]);
-    expect(readFileSync(files.promptFile, "utf8")).toContain(file);
+    expect(readdirSync(join(base, "skills")).sort()).toEqual([ORCHESTRATION_SKILL_NAME, TASK_GRAPH_SKILL_NAME]);
+    const promptText = readFileSync(files.promptFile, "utf8");
+    expect(promptText).toContain(graphFile);
+    expect(promptText).toContain(orchFile);
   });
 
   it("任务图技能内容没变就不重写（inode、mtime 不变：agy 的硬链接和各家缓存都还有效）；被改坏了下次启动写回", async () => {

@@ -14,7 +14,7 @@ export function claudePluginDirOf(skillsDir: string): string {
   return join(dirname(skillsDir), CLAUDE_PLUGIN_DIR);
 }
 
-const PLUGIN_MANIFEST = `${JSON.stringify({ name: PRODUCT_PLUGIN_NAME, description: "Bellwood 给项目经理会话挂的产品技能（任务图手册）" }, null, 2)}\n`;
+const PLUGIN_MANIFEST = `${JSON.stringify({ name: PRODUCT_PLUGIN_NAME, description: "Bellwood 给项目经理会话挂的产品技能" }, null, 2)}\n`;
 
 export function ensureClaudeSkillPlugin(skillsDir: string, platform: NodeJS.Platform = process.platform): string {
   const pluginDir = claudePluginDirOf(skillsDir);

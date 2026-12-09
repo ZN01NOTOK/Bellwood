@@ -238,6 +238,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "src/daemon/prompt.ts",
       "src/shared/hub.ts",
       "src/shared/hub-manual.ts",
+      "src/shared/orchestration-skill.ts",
       "src/shared/task-graph-skill.ts",
       "src/shared/launch.ts",
       "src/shared/agent-seat.ts",
@@ -259,7 +260,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/daemon/task-graph-skill.test.ts",
-    include: ["src/shared/task-graph-skill.ts", "src/shared/hub.ts", "src/hub/registry.ts"],
+    include: ["src/shared/orchestration-skill.ts", "src/shared/task-graph-skill.ts", "src/shared/hub.ts", "src/hub/registry.ts"],
   },
   {
     testFile: "src/web/settings-model.test.ts",

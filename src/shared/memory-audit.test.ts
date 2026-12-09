@@ -336,7 +336,7 @@ describe("auditMemory finding coverage", () => {
   });
 
   it("orders line-numbered findings in ascending line order between resident budget and tree findings", () => {
-    const longRule = `- [rule] ${"detail ".repeat(55)}`;
+    const longRule = `- [rule] ${"detail ".repeat(60)}`;
     const resident = [
       "# Core Rules",
       longRule,
@@ -656,7 +656,7 @@ describe("agentMemoryWriteVerdict", () => {
       expect(kinds.has("until_expired")).toBe(true);
     }
 
-    const write1 = legacyEntries.slice(7).join("\n");
+    const write1 = legacyEntries.slice(4).join("\n");
     expect(utf8Bytes(write1)).toBeGreaterThan(MEMORY_RESIDENT_MAX_BYTES);
     expect(agentMemoryWriteVerdict(legacy13kb, write1, TODAY)).toEqual({ ok: true });
 

@@ -85,7 +85,7 @@ Keep `AGENT_HUB_HOME` (`~/.agent-hub` by default) short enough that `<AGENT_HUB_
   ```sh
   ssh -N -L 4317:127.0.0.1:4317 user@server
   ```
-  Use the **same local port** as that instance's `AGENT_HUB_PORT` (`4317` by default; for additional instances use `-L <port>:127.0.0.1:<port>`) so `Host` and `Origin` port validation succeeds, then open the login link from that instance's `systemd` unit log (`journalctl --user -u <unit>`, e.g. `agent-hub` for the default service; the token is stored in `<AGENT_HUB_HOME>/state/ui-token`, defaulting to `~/.agent-hub/state/ui-token`).
+  Use the **same local port** as that instance's `AGENT_HUB_PORT` (`4317` by default; for additional instances use `-L <port>:127.0.0.1:<port>`) so `Host` and `Origin` port validation succeeds, then open `http://127.0.0.1:<port>/auth?token=<token>` with the token from `<AGENT_HUB_HOME>/state/ui-token` (defaulting to `~/.agent-hub/state/ui-token`). The `systemd` unit log (`journalctl --user -u <unit>`) shows the port and token file path but never the token itself.
 
 ## 5. Platform differences summary
 

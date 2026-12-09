@@ -307,6 +307,7 @@ describe("桌面壳共用监管契约与 /api/auth/status 轻量身份响应", (
       compileSwift(
         [
           "apps/macos/DaemonSupervisor.swift",
+          "apps/macos/DesktopLog.swift",
           "apps/macos/StatusBarController.swift",
           "apps/macos/MainWindowController.swift",
           "apps/macos/ShellNavigationPolicy.swift",
@@ -345,6 +346,7 @@ describe("桌面壳共用监管契约与 /api/auth/status 轻量身份响应", (
       compileSwift(
         [
           "apps/macos/DaemonSupervisor.swift",
+          "apps/macos/DesktopLog.swift",
           "apps/macos/MainWindowController.swift",
           "apps/macos/ShellNavigationPolicy.swift",
           "apps/macos/Tests/ShellNavigationTests.swift",

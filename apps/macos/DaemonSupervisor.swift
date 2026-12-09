@@ -886,24 +886,7 @@ final class DaemonSupervisor {
     }
 
     private func openAppendLogHandle() -> FileHandle? {
-        let fm = FileManager.default
-        let logDir = (logFilePath as NSString).deletingLastPathComponent
-        try? fm.createDirectory(atPath: logDir, withIntermediateDirectories: true)
-        if contract.logRotatedFiles > 0,
-           let size = (try? fm.attributesOfItem(atPath: logFilePath))?[.size] as? Int,
-           size >= contract.logMaxBytes {
-            for idx in stride(from: contract.logRotatedFiles, through: 1, by: -1) {
-                let dst = "\(logFilePath).\(idx)"
-                let src = idx == 1 ? logFilePath : "\(logFilePath).\(idx - 1)"
-                try? fm.removeItem(atPath: dst)
-                if fm.fileExists(atPath: src) {
-                    try? fm.moveItem(atPath: src, toPath: dst)
-                }
-            }
-        }
-        let fd = Darwin.open(logFilePath, O_WRONLY | O_CREAT | O_APPEND, 0o644)
-        guard fd >= 0 else { return nil }
-        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        DesktopLog.openOwnerOnly(atPath: logFilePath, maxBytes: contract.logMaxBytes, rotatedFiles: contract.logRotatedFiles)
     }
 
     private func appendToLogFile(_ text: String) {

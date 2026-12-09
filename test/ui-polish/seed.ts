@@ -554,7 +554,7 @@ export interface IsolatedDaemon {
 const MESH_MAIN = fileURLToPath(new URL("../e2e/mesh-daemon.ts", import.meta.url));
 const FAKE_CLAUDE = fileURLToPath(new URL("../fake-claude/fake-claude.ts", import.meta.url));
 const FROZEN_CLOCK = fileURLToPath(new URL("./frozen-clock.ts", import.meta.url));
-const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=([A-Za-z0-9_-]+)/;
+const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=/;
 
 /**
  * 在灌好种子的数据目录上起真守护进程：端口随机，各厂商命令都换成不存在的路径或假命令，
@@ -617,7 +617,7 @@ export async function startIsolatedDaemon(options: { home: string; repoRoot: str
   });
   const origin = `http://127.0.0.1:${match[1]}`;
   const daemon: IsolatedDaemon = {
-    loginUrl: `${origin}${API_PATHS.auth}?token=${match[2]}`,
+    loginUrl: `${origin}${API_PATHS.auth}?token=${readFileSync(resolveHubPaths({ [ENV_HOME]: home }, homedir()).uiTokenFile, "utf8").trim()}`,
     origin,
     async stop() {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");

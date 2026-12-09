@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,7 +36,7 @@ const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLAUDE = fileURLToPath(new URL("../test/fake-claude/fake-claude.ts", import.meta.url));
 const VITE_BIN = join(REPO_ROOT, "node_modules", "vite", "bin", "vite.js");
 const DAEMON_MAIN = join(REPO_ROOT, "src", "daemon", "main.ts");
-const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=([A-Za-z0-9_-]+)/;
+const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=/;
 const SCREENSHOT = "workbench-smoke.png";
 const RUNS_LOG = "smoke-runs.txt";
 const ROUND_TRIP_TEXT = "verify round trip";
@@ -154,7 +154,8 @@ async function launchDaemon(home: string, scratch: string): Promise<LaunchedDaem
     throw error instanceof Error ? Object.assign(error, { daemonStderr: err }) : error;
   });
   const origin = `http://127.0.0.1:${login[1]}`;
-  const uiToken = login[2]!;
+  // Piped stdout never carries the token, so read it the way a local user would.
+  const uiToken = readFileSync(resolveHubPaths({ [ENV_HOME]: home }, home).uiTokenFile, "utf8").trim();
   return { child, exited, origin, uiToken, loginUrl: `${origin}${API_PATHS.auth}?token=${uiToken}`, stderr: () => err };
 }
 

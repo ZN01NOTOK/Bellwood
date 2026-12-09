@@ -1,6 +1,6 @@
 // Process shell for the daemon. Fatal errors still attempt a bounded graceful shutdown so Worker children are not orphaned, then exit 1 for the supervisor to restart.
 import { createDesktopWindowBridge } from "./desktop-window.ts";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
@@ -8,6 +8,7 @@ import {
   DAEMON_LOG_MAX_BYTES,
   FATAL_ERROR_LOG_MAX,
   FATAL_SHUTDOWN_MS,
+  LOG_FILE_MODE,
   LOG_PREFIX,
   PRODUCT_NAME,
   SHUTDOWN_TOTAL_MS,
@@ -22,6 +23,8 @@ import {
 import { stopWithinLimit } from "./shutdown.ts";
 import { StartupError } from "./startup-error.ts";
 import { DaemonAlreadyRunningError } from "./store/index.ts";
+import { restrictLogsToOwner } from "./log-files.ts";
+import { loginUrl } from "./ui-server/index.ts";
 
 const DAEMON_LOG_FILE = "daemon.log";
 
@@ -89,10 +92,10 @@ function rotateIfTooBig(file: string): void {
 function writeDaemonLog(heading: string, error: unknown, paths: HubPaths): string | null {
   const file = join(paths.logsDir, DAEMON_LOG_FILE);
   try {
-    mkdirSync(paths.logsDir, { recursive: true });
+    restrictLogsToOwner(paths.logsDir);
     rotateIfTooBig(file);
     const body = typeof error === "string" ? error : inspect(error, { depth: 6 });
-    appendFileSync(file, `${new Date().toISOString()} ${LOG_PREFIX} ${heading}：\n${body}\n`);
+    appendFileSync(file, `${new Date().toISOString()} ${LOG_PREFIX} ${heading}：\n${body}\n`, { mode: LOG_FILE_MODE });
     return file;
   } catch {
     return null;
@@ -134,6 +137,13 @@ export function reportFatalError(
   const logPath = writeDaemonLog(heading, error, paths);
   const detail = inspect(error, { depth: 6 });
   write(`${LOG_PREFIX} ${heading}${logPath === null ? "，日志也没写成" : `（详情在 ${logPath}）`}：\n${detail}`);
+}
+
+/** Only an interactive terminal sees the token: redirected stdout lands in log files (desktop shells, service managers, nohup). */
+export function startupLoginLine(daemon: Pick<RunningDaemon, "port" | "url" | "paths">, interactive: boolean): string {
+  return interactive
+    ? `在浏览器里打开：${daemon.url}`
+    : `在浏览器里打开：${loginUrl(daemon.port, "<令牌>")}，令牌在 ${daemon.paths.uiTokenFile}`;
 }
 
 export async function runDaemonProcess(options: DaemonOptions): Promise<void> {
@@ -277,5 +287,5 @@ export async function runDaemonProcess(options: DaemonOptions): Promise<void> {
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   safeStdout(`${PRODUCT_NAME} 已启动，数据目录 ${daemon.paths.home}`);
-  safeStdout(`在浏览器里打开：${daemon.url}`);
+  safeStdout(startupLoginLine(daemon, process.stdout.isTTY === true));
 }

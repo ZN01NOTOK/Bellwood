@@ -4,7 +4,7 @@
 
 ## Supported versions
 
-We support the latest `0.5.x` release and the latest commit on `main`. This policy covers the daemon, web UI, Worker sandboxes, macOS and Windows desktop shells, `fusa-win-helper`, account mesh and relays, and the Feishu integration.
+We support the latest `0.6.x` release and the latest commit on `main`. This policy covers the daemon, web UI, Worker sandboxes, macOS and Windows desktop shells, `fusa-win-helper`, account mesh and relays, and the Feishu integration.
 
 Report vulnerabilities in vendor CLIs or dependencies to their maintainers. Bellwood assumes that you control your OS account and that your devices are physically secure.
 
@@ -18,7 +18,7 @@ This project handles reports as time permits. Allow time for a fix before disclo
 ## Local UI and sockets
 
 - The web UI listens on `127.0.0.1:4317` by default. The daemon checks `Host` against `127.0.0.1` or `localhost` and the actual port on every request. Requests that change state and WebSocket upgrades also require a local HTTP `Origin` on that port. Keep this listener on loopback.
-- The daemon stores the UI master token in `state/ui-token` with mode `0600`. Treat any login URL that contains the token as a credential. Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie. The database stores only the session token's SHA-256 digest. Signing out all browsers also rotates the master token.
+- The daemon stores the UI master token in `state/ui-token` with mode `0600`. Treat any login URL that contains the token as a credential. The daemon prints the full login URL only to an interactive terminal; redirected output (desktop app logs, service managers) shows the port and the token file path instead. Files under `state/logs/` are owner-only (`0600` files in a `0700` directory on Unix, the protected state-directory ACL on Windows), and if the current token is found in a log at startup the daemon rotates it. Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie. The database stores only the session token's SHA-256 digest. Signing out all browsers also rotates the master token.
 - Agents use `run/hub.sock` with a random `HUB_TOKEN` that expires when the session ends. Local administration, including the account and Feishu CLIs, uses `run/admin.sock` and requires the UI master token as a bearer token. On Unix, both sockets have mode `0600` in a directory with mode `0700`. Windows uses separate local named pipes for the same endpoints.
 
 These checks protect local endpoints from other users and browser origins. Processes with access to your OS account can read your local data and credentials.
@@ -61,7 +61,7 @@ Use Chat only and Collaborator with people you trust. Guest messages can instruc
 
 ### 支持版本
 
-我们支持最新的 `0.5.x` 发行版与 `main` 的最新提交。范围包括守护进程、网页界面、Worker 沙箱、macOS 和 Windows 桌面外壳、`fusa-win-helper`、账号组网与中继，以及飞书集成。
+我们支持最新的 `0.6.x` 发行版与 `main` 的最新提交。范围包括守护进程、网页界面、Worker 沙箱、macOS 和 Windows 桌面外壳、`fusa-win-helper`、账号组网与中继，以及飞书集成。
 
 厂商 CLI 或依赖本身的漏洞请报告给上游维护者。Bellwood 假定你的系统账号由你控制，设备也有物理访问保护。
 
@@ -75,7 +75,7 @@ Use Chat only and Collaborator with people you trust. Guest messages can instruc
 ### 本机界面与 Socket
 
 - 网页端默认监听 `127.0.0.1:4317`。守护进程检查每个请求的 `Host` 是否为 `127.0.0.1` 或 `localhost` 加实际端口，以防 DNS 重绑定。修改状态的请求与 WebSocket 握手还须带该端口的本机 HTTP `Origin`。请保持仅监听回环。
-- 界面主令牌保存在 `state/ui-token`，文件权限为 `0600`。含该令牌的登录链接也是凭据。浏览器会话使用 `HttpOnly`、`SameSite=Strict` Cookie，数据库只保存会话令牌的 SHA-256 摘要。让所有浏览器退出登录时，守护进程也会轮换主令牌。
+- 界面主令牌保存在 `state/ui-token`，文件权限为 `0600`。含该令牌的登录链接也是凭据。守护进程只在交互式终端打印完整登录链接；输出被重定向时（桌面应用日志、服务管理器）只打印端口和令牌文件位置。`state/logs/` 下的日志仅本人可读（Unix 上文件 `0600`、目录 `0700`，Windows 沿用受保护的 state 目录 ACL）；启动时若在日志里发现当前令牌，守护进程会轮换它。浏览器会话使用 `HttpOnly`、`SameSite=Strict` Cookie，数据库只保存会话令牌的 SHA-256 摘要。让所有浏览器退出登录时，守护进程也会轮换主令牌。
 - Agent 使用 `run/hub.sock` 和会话结束即作废的随机 `HUB_TOKEN`。账号组网和飞书命令等本机管理操作使用 `run/admin.sock`，以界面主令牌作 Bearer 凭据。Unix 上两个 Socket 的权限均为 `0600`，所在目录为 `0700`。Windows 用两个独立的本机命名管道提供相同接口。
 
 这些检查针对其他系统用户与浏览器来源。能以你的系统账号运行的进程仍可读取本机数据与凭据。

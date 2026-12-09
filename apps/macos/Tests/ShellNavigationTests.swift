@@ -6,7 +6,7 @@ import WebKit
 // 真 WKWebView 里点链接：主窗口必须一直停在 Bellwood 页面，网页交给系统浏览器，预览窗 iframe 照常显示。
 // 编译运行：
 //   swiftc -framework AppKit -framework WebKit -framework UserNotifications \
-//     apps/macos/MainWindowController.swift apps/macos/DaemonSupervisor.swift apps/macos/ShellNavigationPolicy.swift \
+//     apps/macos/MainWindowController.swift apps/macos/DaemonSupervisor.swift apps/macos/DesktopLog.swift apps/macos/ShellNavigationPolicy.swift \
 //     apps/macos/Tests/ShellNavigationTests.swift -o /tmp/ShellNavigationTests && /tmp/ShellNavigationTests
 
 func pump(_ seconds: TimeInterval) {

@@ -5,7 +5,7 @@ import Foundation
 // out again. The window never comes on screen, so the test does not take focus.
 // Build and run:
 //   swiftc -framework AppKit -framework WebKit -framework UserNotifications \
-//     apps/macos/MainWindowController.swift apps/macos/DaemonSupervisor.swift apps/macos/ShellNavigationPolicy.swift \
+//     apps/macos/MainWindowController.swift apps/macos/DaemonSupervisor.swift apps/macos/DesktopLog.swift apps/macos/ShellNavigationPolicy.swift \
 //     apps/macos/Tests/TrafficLightTests.swift -o /tmp/TrafficLightTests && /tmp/TrafficLightTests
 
 @main

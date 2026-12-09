@@ -1,7 +1,7 @@
 // 端到端测试的零件：在临时数据目录里起真的守护进程（node src/daemon/main.ts），claude 换成假 claude；
 // 用 HTTP + cookie 登录、发消息、拉状态，用 WebSocket 收推送。
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -41,7 +41,7 @@ const MAIN = fileURLToPath(new URL("../../src/daemon/main.ts", import.meta.url))
 export const MESH_MAIN = fileURLToPath(new URL("./mesh-daemon.ts", import.meta.url));
 const FAKE_CLAUDE = fileURLToPath(new URL("../fake-claude/fake-claude.ts", import.meta.url));
 
-const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=([A-Za-z0-9_-]+)/;
+const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=/;
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -215,7 +215,7 @@ export function makeEnv(options: { root?: string; prefix?: string; detached?: bo
           throw new Error(`daemon exited early (code ${code}): ${d.err()}`);
         }),
       ]);
-      const uiToken = match[2]!;
+      const uiToken = readFileSync(resolveHubPaths({ [ENV_HOME]: home, ...options.env }, dir).uiTokenFile, "utf8").trim();
       const terminate = async () => {
         if (process.platform === "win32") {
           const adminPipe = resolveHubPaths({ [ENV_HOME]: home, ...options.env }, dir, { platform: "win32" }).adminSock;

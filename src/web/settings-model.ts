@@ -25,7 +25,6 @@ import {
 import {
   ApiError,
   cancelAccountLogin,
-  createClient,
   deleteBrowserSession,
   deleteDevice,
   fetchAccount,
@@ -43,7 +42,7 @@ import {
 } from "./client.ts";
 import { COPIED_RESET_MS, copyText } from "./components/CodeBlock.tsx";
 import { useClient } from "./device-scope.tsx";
-import { LOCAL_DEVICE, isReadOnly, type DeviceKey, type DeviceView } from "./devices.ts";
+import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "./devices.ts";
 import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts";
 import { SECOND_TICK_MS } from "./limits.ts";
 import { modelsQueryKey } from "./models.tsx";
@@ -69,6 +68,7 @@ export {
   visibleAuthMethodsForTarget,
 } from "./provider-auth-flow.ts";
 import { refreshProviderData } from "./quota.ts";
+import { useSettingsDeviceTarget } from "./settings-device-target.ts";
 
 export { ACCOUNT_QUERY_KEY };
 import {
@@ -769,14 +769,6 @@ export function isLoopbackHostname(hostname: string): boolean {
   return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1" || hostname === "[::1]";
 }
 
-export function resolveSelectableProviderComputers(
-  devices: readonly DeviceView[] | null | undefined,
-): readonly DeviceView[] {
-  if (!devices || devices.length < 2) return [];
-  const online = devices.filter((d) => d.key === LOCAL_DEVICE || !isReadOnly(d.status));
-  return online.length >= 2 ? online : [];
-}
-
 function subscribePageVisibility(onStoreChange: () => void): () => void {
   if (typeof document === "undefined") return () => {};
   document.addEventListener("visibilitychange", onStoreChange);
@@ -791,45 +783,13 @@ export interface UseProvidersSettingOptions {
   enabled?: boolean;
   devices?: readonly DeviceView[] | null;
   defaultDeviceKey?: DeviceKey;
-  selectionPage?: "providers" | "vendor-sync";
 }
 
-function useProviderTarget(devices: readonly DeviceView[] | null, defaultDeviceKey: DeviceKey, selectionPage: UseProvidersSettingOptions["selectionPage"]) {
-  const contextClient = useClient();
-  const selectableComputers = useMemo(() => resolveSelectableProviderComputers(devices), [devices]);
-
-  const pickValidDeviceKey = useCallback(
-    (candidate: DeviceKey): DeviceKey => {
-      if (selectableComputers.length === 0) return contextClient.device ?? LOCAL_DEVICE;
-      return selectableComputers.some((d) => d.key === candidate) ? candidate : LOCAL_DEVICE;
-    },
-    [contextClient.device, selectableComputers],
-  );
-
-  const [selectedDeviceKey, setSelectedDeviceKey] = useState<DeviceKey>(() => pickValidDeviceKey(defaultDeviceKey));
-  const [selectionDefault, setSelectionDefault] = useState({ defaultDeviceKey, selectionPage });
-  if (selectionDefault.defaultDeviceKey !== defaultDeviceKey || selectionDefault.selectionPage !== selectionPage) {
-    setSelectionDefault({ defaultDeviceKey, selectionPage });
-    const nextKey = pickValidDeviceKey(defaultDeviceKey);
-    if (nextKey !== selectedDeviceKey) setSelectedDeviceKey(nextKey);
-  }
-
-  const effectiveDeviceKey: DeviceKey =
-    selectableComputers.length > 0
-      ? selectableComputers.some((d) => d.key === selectedDeviceKey)
-        ? selectedDeviceKey
-        : LOCAL_DEVICE
-      : (contextClient.device ?? LOCAL_DEVICE);
-
-  const targetClient = useMemo<HubClient>(() => {
-    if (selectableComputers.length === 0) return contextClient;
-    return effectiveDeviceKey === LOCAL_DEVICE ? localClient : createClient(effectiveDeviceKey);
-  }, [contextClient, effectiveDeviceKey, selectableComputers.length]);
-
+function useProviderTarget(devices: readonly DeviceView[] | null, defaultDeviceKey: DeviceKey) {
+  const target = useSettingsDeviceTarget(devices, defaultDeviceKey);
   const isRemoteTarget =
-    effectiveDeviceKey !== LOCAL_DEVICE || (typeof window !== "undefined" && !isLoopbackHostname(window.location.hostname));
-
-  return { selectableComputers, effectiveDeviceKey, setSelectedDeviceKey, targetClient, isRemoteTarget };
+    target.deviceKey !== LOCAL_DEVICE || (typeof window !== "undefined" && !isLoopbackHostname(window.location.hostname));
+  return { ...target, isRemoteTarget };
 }
 
 interface ActiveProviderWork {
@@ -1016,11 +976,15 @@ export function useProvidersSetting({
   enabled = true,
   devices = null,
   defaultDeviceKey = LOCAL_DEVICE,
-  selectionPage,
 }: UseProvidersSettingOptions = {}) {
   const qc = useHubQueryClient();
-  const { selectableComputers, effectiveDeviceKey, setSelectedDeviceKey, targetClient, isRemoteTarget } =
-    useProviderTarget(devices, defaultDeviceKey, selectionPage);
+  const {
+    selectableComputers,
+    deviceKey: effectiveDeviceKey,
+    selectDevice: setSelectedDeviceKey,
+    client: targetClient,
+    isRemoteTarget,
+  } = useProviderTarget(devices, defaultDeviceKey);
   const pageVisible = useSyncExternalStore(subscribePageVisibility, getPageVisibilitySnapshot, () => true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const queryKey = useMemo(() => PROVIDERS_QUERY_KEY(effectiveDeviceKey), [effectiveDeviceKey]);

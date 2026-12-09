@@ -7,9 +7,9 @@ afterEach(() => vi.restoreAllMocks());
 
 it("parses a page or settings above its underlying page", () => {
   expect(parseNav("#/c/4", null)).toEqual({ page: { view: "conversation", id: 4 }, settings: null });
-  const historyState = { behind: "#/pm/4/persona", providerDevice: "" };
+  const historyState = { behind: "#/pm/4/persona", device: "" };
   const nav = parseNav("#/settings/capabilities", historyState);
-  expect(nav).toEqual({ page: { view: "profile", pmId: 4, page: "persona" }, settings: { section: "capabilities", providerDevice: "" } });
+  expect(nav).toEqual({ page: { view: "profile", pmId: 4, page: "persona" }, settings: { section: "capabilities", device: "" } });
   expect(parseNav(navHash(nav), historyState)).toEqual(nav);
   expect(parseNav("#/settings/resources", null)).toEqual({ page: null, settings: { section: "resources" } });
   expect(parseNav("#/settings", { behind: "#/settings/scale" })).toEqual({ page: null, settings: {} });

@@ -8,6 +8,7 @@ import { VendorSyncRescanAction } from "../../components/VendorSyncSettings.tsx"
 import { formatQuotaReset } from "../../format.ts";
 import { cn } from "../../lib/utils.ts";
 import type { NotifySettings } from "../../notify.ts";
+import { LOCAL_DEVICE } from "../../devices.ts";
 import { useCachedResourcesSummary } from "../../resources-model.ts";
 import type { SettingsSection } from "../../route.ts";
 import type { QuotaVendor } from "../../selectors.ts";
@@ -152,7 +153,7 @@ function SettingsHome({
 }) {
   const { label: scaleLabel } = useUiScaleSetting();
   const providers = useCachedProvidersSummary();
-  const resources = useCachedResourcesSummary();
+  const resources = useCachedResourcesSummary(LOCAL_DEVICE);
   const browsers = useCachedBrowserSessionsSummary();
   const update = useCachedUpdateStatus();
   const updateReminder = updateReminderOf(update, useDismissedUpdate());

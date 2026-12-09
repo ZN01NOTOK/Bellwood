@@ -1,5 +1,5 @@
 // Invariant: discard actions always open a confirmation dialog before removing user-owned files, and routine quota denominators stay hidden below RESOURCES_WARN_RATIO.
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   type HeldResourceItem,
   type HeldResourceReason,
@@ -9,18 +9,18 @@ import {
 import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "../devices.ts";
 import { shortPath } from "../format.ts";
 import { useResourcesModel } from "../resources-model.ts";
-import type { DeviceSettings } from "../settings-model.ts";
+import { useSettingsDeviceTarget } from "../settings-device-target.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { Loader2 } from "../ui/icons.ts";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { formatBytes } from "../upload.ts";
+import { SettingsComputerRow } from "./SettingsComputerRow.tsx";
 import { CollapsibleGroup, InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 export interface ResourcesSettingsProps {
   readonly active?: boolean;
-  readonly devices?: DeviceSettings | null;
+  readonly devices?: readonly DeviceView[] | null;
   readonly defaultDeviceKey?: DeviceKey;
 }
 
@@ -87,11 +87,6 @@ function summarizeCleanup(res: ResourceCleanupResponse): string {
   if (res.removedTempDirs > 0) parts.push(`${res.removedTempDirs} temp folders`);
   if (res.reapedProcesses > 0) parts.push(`${res.reapedProcesses} processes`);
   return parts.length === 0 ? "Nothing to clean" : `Cleaned ${parts.join(", ")}`;
-}
-
-function selectableOnlineComputers(devices: readonly DeviceView[] | null): readonly DeviceView[] {
-  if (devices === null || devices.length <= 1) return [];
-  return devices.filter((d) => d.info.self || d.status === "online");
 }
 
 function HeldItemRow({
@@ -388,16 +383,8 @@ export function ResourcesSettings({
   devices = null,
   defaultDeviceKey = LOCAL_DEVICE,
 }: ResourcesSettingsProps): ReactNode {
-  const computers = useMemo(() => selectableOnlineComputers(devices?.devices ?? null), [devices]);
-  const [selectedDeviceKey, setSelectedDeviceKey] = useState<DeviceKey>(defaultDeviceKey);
-  const effectiveDeviceKey =
-    computers.length > 0
-      ? computers.some((c) => c.key === selectedDeviceKey)
-        ? selectedDeviceKey
-        : LOCAL_DEVICE
-      : undefined;
-
-  const model = useResourcesModel({ deviceKey: effectiveDeviceKey, enabled: active });
+  const target = useSettingsDeviceTarget(devices, defaultDeviceKey);
+  const model = useResourcesModel({ deviceKey: target.deviceKey, enabled: active });
   const [pendingDiscard, setPendingDiscard] = useState<HeldResourceItem | null>(null);
 
   const handleConfirmDiscard = async (deleteBranch: boolean) => {
@@ -413,26 +400,7 @@ export function ResourcesSettings({
 
   return (
     <>
-      {computers.length > 1 && (
-        <SettingsGroup label="Computer">
-          <SettingsRow label="Computer">
-            {(id) => (
-              <Select value={effectiveDeviceKey ?? LOCAL_DEVICE} onValueChange={(next) => setSelectedDeviceKey(next as DeviceKey)}>
-                <SelectTrigger id={id} aria-label="Computer" variant="plain">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {computers.map((c) => (
-                    <SelectItem key={c.key} value={c.key}>
-                      {c.info.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </SettingsRow>
-        </SettingsGroup>
-      )}
+      <SettingsComputerRow computers={target.selectableComputers} value={target.deviceKey} onChange={target.selectDevice} />
 
       {model.loading && (
         <div className="flex items-center justify-center gap-2 py-6 text-minor text-muted-foreground">

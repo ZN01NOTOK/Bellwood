@@ -16,7 +16,7 @@ import {
   type VendorSyncModel,
 } from "../settings-model.ts";
 import { providersSheetFitsSplit, useRootRemPx } from "../shell-layout.ts";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
+import { SettingsComputerRow } from "./SettingsComputerRow.tsx";
 import {
   AccountSummaryValue,
   DOT_CLASS,
@@ -31,7 +31,7 @@ import {
   detailLabelsOf,
   type ActiveDetail,
 } from "./ProvidersChrome.tsx";
-import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { INFO_ROW, InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
 
@@ -258,26 +258,7 @@ export function ProvidersListSection({
   const readyCount = model.status ? model.status.providers.filter((p) => p.availability === "available").length : null;
   return (
     <>
-      {model.selectableComputers.length >= 2 && (
-        <SettingsGroup label="Computer">
-          <SettingsRow label="Computer">
-            {(id) => (
-              <Select value={model.deviceKey} onValueChange={(next) => (onSelectDevice ?? model.selectDevice)(next)}>
-                <SelectTrigger id={id} aria-label="Computer" variant="plain">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {model.selectableComputers.map((d) => (
-                    <SelectItem key={d.key} value={d.key}>
-                      {d.info.self ? "This computer" : d.info.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </SettingsRow>
-        </SettingsGroup>
-      )}
+      <SettingsComputerRow computers={model.selectableComputers} value={model.deviceKey} onChange={onSelectDevice ?? model.selectDevice} />
 
       <GitEnvironmentGroup model={model} />
 

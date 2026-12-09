@@ -1,16 +1,22 @@
 import { memo, useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
+import type { ServerInfo } from "../shared/index.ts";
+import { localClient } from "./client.ts";
+import { AccountSettings } from "./components/AccountSettings.tsx";
+import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
 import { ChannelsSettings } from "./components/ChannelsSettings.tsx";
 import { ProvidersSettings, type ProvidersHostSession } from "./components/ProvidersSettings.tsx";
+import { ResourcesSettings } from "./components/ResourcesSettings.tsx";
 import type { SettingsBodies } from "./components/SettingsDialog.tsx";
-import { useClient } from "./device-scope.tsx";
-import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
+import { DeviceScope, useClient } from "./device-scope.tsx";
+import type { DeviceKey, DeviceView } from "./devices.ts";
 import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/MobileSettings.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
 import { useServerInfo } from "./server-info.tsx";
-import { useProviderSheet, type ProviderSheetApi } from "./settings-drafts.ts";
+import { useProviderSheet, type ProviderSheetApi, type RelayDraftApi } from "./settings-drafts.ts";
 import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
 import { Surface, SurfaceOutlet } from "./shell-surfaces.tsx";
+import { settingsSurfacesOf } from "./surface-set.ts";
 
 export const settingsBodies = {
   channels: <SurfaceOutlet id="settings:channels" />,
@@ -20,9 +26,17 @@ export const settingsBodies = {
   providers: <SurfaceOutlet id="settings:providers" />,
 } satisfies SettingsBodies;
 
-type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & { defaultProviderDevice: DeviceKey; onClose?: () => void };
+type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & {
+  /** The computer a contextual link opened Settings for; general entries pass this computer. */
+  device: DeviceKey;
+  /** Every known computer, this one first, including when no account links them. */
+  computers: readonly DeviceView[];
+  localServer: ServerInfo;
+  relayDraft?: RelayDraftApi;
+  onClose?: () => void;
+};
 
-export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open = true, quotaReady = false, ...props }: SettingsProps & {
+export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open = true, quotaReady = false, localServer, ...props }: SettingsProps & {
   mobile: boolean;
   open?: boolean;
   quotaReady?: boolean;
@@ -32,7 +46,13 @@ export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open 
     enabled: mobile && current && quotaReady && open && props.section === undefined,
     current,
   });
-  return open ? <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} /> : null;
+  if (!open) return null;
+  // Settings belong to the account and this computer, never to the computer picked in the sidebar.
+  return (
+    <DeviceScope client={localClient} server={localServer}>
+      <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} />
+    </DeviceScope>
+  );
 });
 
 function ProvidersSurface({
@@ -80,17 +100,16 @@ function ProvidersSurface({
   );
 }
 
-function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...props }: SettingsProps & { mobile: boolean }) {
-  const currentDevice = useClient().device ?? LOCAL_DEVICE;
+function WorkbenchSettingsSurfaces({ mobile, device, computers, relayDraft, onClose, ...props }: Omit<SettingsProps, "localServer"> & { mobile: boolean }) {
   const vendorSyncPage = props.section === "vendor-sync";
   const selectionPage = vendorSyncPage ? "vendor-sync" : "providers";
   const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
+  const surfaces = settingsSurfacesOf(props.section, props.devices !== null);
   const providerSheet = useProviderSheet();
   const providers = useProvidersSetting({
     enabled: showProviders,
-    devices: props.devices?.devices ?? null,
-    defaultDeviceKey: vendorSyncPage ? currentDevice : defaultProviderDevice,
-    selectionPage,
+    devices: computers,
+    defaultDeviceKey: device,
   });
   const vendor = useVendorSyncSetting(providers.targetClient, selectionPage);
   const cancelActiveSignInRef = useRef<(() => void) | null>(null);
@@ -135,7 +154,10 @@ function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...
 
   return (
     <>
-      {props.section === "channels" && <Surface id="settings:channels"><ChannelsSettings /></Surface>}
+      {surfaces.includes("channels") && <Surface id="settings:channels"><ChannelsSettings /></Surface>}
+      {surfaces.includes("capabilities") && <Surface id="settings:capabilities"><CapabilitiesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
+      {surfaces.includes("resources") && <Surface id="settings:resources"><ResourcesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
+      {surfaces.includes("account") && <Surface id="settings:account"><AccountSettings draft={relayDraft} /></Surface>}
       {showProviders && (
         <ProvidersSurface
           mobile={mobile}

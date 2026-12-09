@@ -6,9 +6,8 @@ import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pickableVendorCatalogs } from "../shared/index.ts";
-import type { HubClient } from "./client.ts";
+import { localClient, type HubClient } from "./client.ts";
 import { AppRail } from "./components/AppRail.tsx";
-import { CapabilityProjects } from "./components/CapabilitiesSettings.tsx";
 import { NewPmDialog } from "./components/NewPmDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
@@ -83,7 +82,7 @@ interface LayoutProps {
 }
 
 function DesktopWorkbench({
-  model: { current, state, navigation },
+  model: { current, local, state, navigation },
   content: c,
   quota,
   panel,
@@ -176,16 +175,18 @@ function DesktopWorkbench({
           )}
         </div>
       </div>
-      <SettingsDialog
-        open={settings !== null}
-        onOpenChange={(open) => { if (!open) navigation.closeSettings(); }}
-        onSectionChange={(next) => navigation.showSettingsSection(sectionForDialogTab(next, settings?.section, c.deviceSettings !== null))}
-        {...(tab === undefined ? {} : { section: tab })}
-        notify={c.reminders.notify}
-        devices={c.deviceSettings}
-        rename={rename}
-        bodies={settingsBodies}
-      />
+      <DeviceScope client={localClient} server={local.state.server}>
+        <SettingsDialog
+          open={settings !== null}
+          onOpenChange={(open) => { if (!open) navigation.closeSettings(); }}
+          onSectionChange={(next) => navigation.showSettingsSection(sectionForDialogTab(next, settings?.section, c.deviceSettings !== null))}
+          {...(tab === undefined ? {} : { section: tab })}
+          notify={c.reminders.notify}
+          devices={c.deviceSettings}
+          rename={rename}
+          bodies={settingsBodies}
+        />
+      </DeviceScope>
     </div>
   );
 }
@@ -434,7 +435,10 @@ function Workbench({
             devices={c.deviceSettings}
             quota={quota}
             quotaReady={state.phase === "ready"}
-            defaultProviderDevice={c.defaultProviderDevice}
+            device={c.settingsDevice}
+            computers={model.fleet.devices}
+            localServer={model.local.state.server}
+            relayDraft={relayDraft}
             onOpen={c.openSettingsSection}
             onBack={model.navigation.settingsBack}
             onClose={model.navigation.closeSettings}
@@ -446,7 +450,6 @@ function Workbench({
         model={model}
         content={c}
         mobile={mobile}
-        relayDraft={relayDraft}
         onManageLocalProviders={openLocalProviders}
         onManageCurrentProviders={openCurrentProviders}
         sideChat={sideChat}
@@ -508,23 +511,21 @@ export function App() {
     <QueryClientProvider client={qc}>
       <DeviceScope client={hub.client} server={state.server}>
         <ModelCatalogProvider>
-          <CapabilityProjects pms={model.local.state.pms}>
-            <div className="relative flex h-full">
-              <UnsavedGuardProvider>
-                <Workbench
-                  model={model}
-                  content={content}
-                  mobile={mobile}
-                  quota={quota}
-                  openLocalProviders={openLocalProviders}
-                  openCurrentProviders={openCurrentProviders}
-                />
-              </UnsavedGuardProvider>
-              {content.firstRunCheck !== null && (
-                <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
-              )}
-            </div>
-          </CapabilityProjects>
+          <div className="relative flex h-full">
+            <UnsavedGuardProvider>
+              <Workbench
+                model={model}
+                content={content}
+                mobile={mobile}
+                quota={quota}
+                openLocalProviders={openLocalProviders}
+                openCurrentProviders={openCurrentProviders}
+              />
+            </UnsavedGuardProvider>
+            {content.firstRunCheck !== null && (
+              <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
+            )}
+          </div>
         </ModelCatalogProvider>
       </DeviceScope>
     </QueryClientProvider>

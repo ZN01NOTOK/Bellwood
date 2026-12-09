@@ -13,6 +13,7 @@ import {
   type CapabilitySection,
   type CapabilityUnit,
 } from "../capabilities-model.ts";
+import type { HubClient } from "../client.ts";
 import { errorText } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
@@ -152,17 +153,19 @@ function PanelStatus({ pending, error, onRetry }: { pending: boolean; error: unk
 
 export function CapabilitiesPanel({
   scope,
+  client,
   lead = null,
   disabled = false,
   onEditDefaults,
 }: {
   scope: CapabilityScope;
+  client?: HubClient;
   lead?: AgentVendor | null;
   disabled?: boolean;
   onEditDefaults?: () => void;
 }) {
-  const { data: view, error, isPending, refetch } = useCapabilitiesView(scope);
-  const editor = useCapabilityEditor(scope);
+  const { data: view, error, isPending, refetch } = useCapabilitiesView(scope, true, client);
+  const editor = useCapabilityEditor(scope, client);
   const [query, setQuery] = useState("");
   if (view === undefined) return <PanelStatus pending={isPending} error={error} onRetry={() => void refetch()} />;
   const searching = query.trim() !== "";

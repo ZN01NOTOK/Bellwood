@@ -4,6 +4,7 @@ import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ComputerRenameApi } from "../settings-drafts.ts";
 import type { NotifySettings } from "../notify.ts";
 import { cn } from "../lib/utils.ts";
+import { LOCAL_DEVICE } from "../devices.ts";
 import { useCachedResourcesSummary } from "../resources-model.ts";
 import type { DeviceSettings } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
@@ -51,7 +52,7 @@ export function SettingsDialog({
 }) {
   const sections = SECTIONS.filter((s) => s.id !== "computers" || devices !== null);
   const effectiveSection = section ?? (devices === null ? "general" : "computers");
-  const resourcesSummary = useCachedResourcesSummary();
+  const resourcesSummary = useCachedResourcesSummary(LOCAL_DEVICE);
   const pressedTabRef = useRef<{ id: SettingsDialogSection; wasActive: boolean; el: HTMLElement } | null>(null);
 
   useEffect(() => {

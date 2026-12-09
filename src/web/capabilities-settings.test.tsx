@@ -3,6 +3,8 @@ import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { AGENT_VENDORS, DEFAULT_AGENT_VENDOR, vendorLabel, type StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { capabilitiesQueryKey } from "./capabilities-model.ts";
+import { LOCAL_DEVICE } from "./devices.ts";
 import { queryClient } from "./query-client.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
@@ -196,7 +198,7 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
       const reply = original(scope, refresh);
       return new Promise((resolve) => (releaseGet = () => resolve(reply)));
     };
-    void queryClient.refetchQueries({ queryKey: ["capabilities", "default"] });
+    void queryClient.refetchQueries({ queryKey: capabilitiesQueryKey(LOCAL_DEVICE, { kind: "default" }) });
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/)).toHaveLength(2));
     await act(async () => releasePatch());
     await waitFor(() => expect(shared).toHaveTextContent("4 of 5"));
@@ -224,7 +226,7 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
       const reply = original(scope, refresh);
       return new Promise((resolve) => (releaseGet = () => resolve(reply)));
     };
-    void queryClient.refetchQueries({ queryKey: ["capabilities", "default"] });
+    void queryClient.refetchQueries({ queryKey: capabilitiesQueryKey(LOCAL_DEVICE, { kind: "default" }) });
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/)).toHaveLength(2));
     await user.click(within(panel).getByRole("button", { name: "Refresh" }));
     expect(await within(panel).findByRole("switch", { name: "freshly-added" })).toBeInTheDocument();

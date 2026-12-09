@@ -19,6 +19,7 @@ import {
   RESTART_RECOVERY_NOTE,
   RUNNING_COMMANDS_TIMEOUT_MS,
   SHUTDOWN_GRACE_MS,
+  SOFT_CLOSE_TURN_MAX_MS,
   START_TIMEOUT_MS,
   STDERR_TAIL_CHARS,
   STDIO_DRAIN_MS,
@@ -80,7 +81,7 @@ export type BaseDriverOptions = Omit<DriverOptions, "executablePath"> & {
 };
 
 export type ResolvedBaseDriverOptions = Required<
-  Pick<DriverOptions, "idleCloseMs" | "backgroundHoldMaxMs" | "interruptGraceMs" | "interruptPostAckGraceMs" | "startTimeoutMs" | "shutdownGraceMs" | "commandsTimeoutMs" | "log">
+  Pick<DriverOptions, "idleCloseMs" | "backgroundHoldMaxMs" | "interruptGraceMs" | "interruptPostAckGraceMs" | "softCloseTurnMaxMs" | "startTimeoutMs" | "shutdownGraceMs" | "commandsTimeoutMs" | "log">
 > &
   Omit<BaseDriverOptions, "composer">;
 
@@ -111,6 +112,7 @@ export abstract class BaseSessionDriver<
       backgroundHoldMaxMs: BACKGROUND_TASKS_HOLD_MAX_MS,
       interruptGraceMs: INTERRUPT_GRACE_MS,
       interruptPostAckGraceMs: INTERRUPT_POST_ACK_GRACE_MS,
+      softCloseTurnMaxMs: SOFT_CLOSE_TURN_MAX_MS,
       startTimeoutMs: START_TIMEOUT_MS,
       shutdownGraceMs: SHUTDOWN_GRACE_MS,
       commandsTimeoutMs: RUNNING_COMMANDS_TIMEOUT_MS,
@@ -271,6 +273,7 @@ export abstract class BaseSessionDriver<
     if (proc) {
       this.clearTimer(st, "idleTimer");
       if (!proc.closing) this.closeStdin(st, proc, "idle");
+      else if (runsTurnWhileClosing(proc.closing, this.busy(st))) this.sigintForInterrupt(st, proc);
       await proc.exited;
     }
     this.update(st, { status: "ended", pid: null });
@@ -758,7 +761,9 @@ export abstract class BaseSessionDriver<
     this.logSession(st.id, `停止时只剩 ${st.background.count} 个后台任务，关掉进程把它们一起停掉`);
     st.killedNote = backgroundTasksKilledNote("stopped", st.background.descriptions());
     this.clearTimer(st, "idleTimer");
-    this.closeStdin(st, proc, "interrupt");
+    proc.child.stdin.end();
+    // SIGINT now: a delayed one is wiped by a shutdown landing in the grace, and lets a turn started by the drain finish as a report.
+    this.sigintForInterrupt(st, proc);
     return proc.exited;
   }
 
@@ -785,12 +790,14 @@ export abstract class BaseSessionDriver<
     this.armCloseEscalation(st, proc);
   }
 
-  protected armCloseEscalation(st: TState, proc: TProc): void {
+  protected armCloseEscalation(st: TState, proc: TProc, deferUntil = Date.now() + this.opts.softCloseTurnMaxMs): void {
     const grace = this.opts.interruptGraceMs;
     proc.killTimer = setTimeout(() => {
-      // A turn the vendor started on its own after stdin EOF is not a stop request; let it finish before signalling.
-      if (st.proc === proc && runsTurnWhileClosing(proc.closing, this.busy(st))) {
-        this.armCloseEscalation(st, proc);
+      // A turn the vendor started on its own after stdin EOF is not a stop request; let it finish before signalling, up to the cap.
+      if (st.proc === proc && !st.ended && runsTurnWhileClosing(proc.closing, this.busy(st))) {
+        if (Date.now() < deferUntil) return this.armCloseEscalation(st, proc, deferUntil);
+        this.logSession(st.id, `进程关闭后厂商自己开的这一轮超过 ${this.opts.softCloseTurnMaxMs} ms 还没结束，按系统中断收掉`);
+        this.sigintForInterrupt(st, proc);
         return;
       }
       signalChild(proc.child, "SIGINT");

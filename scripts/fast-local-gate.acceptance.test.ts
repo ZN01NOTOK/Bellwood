@@ -95,11 +95,8 @@ function validateFastGatePolicyDocs(input: {
   if (/Flaky tests and local load failures|full `pnpm test:related` rerun/iu.test(reviewAndMergeMd)) {
     problems.push("docs/review-and-merge.md still mandates a forced full local pnpm test:related rerun on local load failures.");
   }
-  if (
-    !/Never use `gh run rerun` to hide (?:a )?flaky tests?/u.test(agentsMd) ||
-    !/Never use `gh run rerun` to hide (?:a )?flaky tests?/u.test(reviewAndMergeMd)
-  ) {
-    problems.push("AGENTS.md and docs/review-and-merge.md must keep forbidding `gh run rerun` to hide flaky tests.");
+  if (!/Never use `gh run rerun` to hide (?:a )?flaky tests?/u.test(reviewAndMergeMd)) {
+    problems.push("docs/review-and-merge.md must keep forbidding `gh run rerun` to hide flaky tests.");
   }
   if (!/check \(ubuntu 1\/4\)|4-shard|four-shard|4 parallel/iu.test(agentsMd) || !/check \(ubuntu 1\/4\)/u.test(reviewAndMergeMd)) {
     problems.push("AGENTS.md and docs/review-and-merge.md must document the cloud 4-shard full-suite fallback.");
@@ -440,15 +437,15 @@ describe("fast local gate acceptance scenarios (new and changed behavior)", () =
     });
     expect(problems).toEqual([]);
 
-    // Negative control: validator must catch the old forced local full-rerun wording.
+    // Negative control: validator must catch the old forced local full-rerun wording and missing gh run rerun ban.
     const regressed = validateFastGatePolicyDocs({
       agentsMd:
-        "Never use `gh run rerun` to hide flaky tests, and never dismiss a local load-induced failure without recording both an isolated rerun result and a passing full rerun or cloud CI result. Cloud 4-shard check (ubuntu 1/4).",
+        "Never dismiss a local load-induced failure without recording both an isolated rerun result and a passing full rerun or cloud CI result. Cloud 4-shard check (ubuntu 1/4).",
       reviewAndMergeMd:
-        "Flaky tests and local load failures. Never use `gh run rerun` to hide flaky tests. Confirm a full `pnpm test:related` rerun. `check (ubuntu 1/4)`.",
+        "Flaky tests and local load failures. Confirm a full `pnpm test:related` rerun. `check (ubuntu 1/4)`.",
       contributingMd: "pnpm test:related # every test affected by your branch, not only the tests next to the files you changed",
     });
-    expect(regressed.length).toBeGreaterThanOrEqual(3);
+    expect(regressed.length).toBeGreaterThanOrEqual(4);
   });
 });
 

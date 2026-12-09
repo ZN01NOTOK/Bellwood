@@ -115,7 +115,7 @@ export const UI_RULES = [
   {
     id: "ui:no-centered-workbench-modal",
     category: "containment",
-    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation, irreversible confirmations (max-w-110), and the floating Image Lightbox.",
+    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation, irreversible confirmations (max-w-110), and the frameless Image Lightbox.",
     whenToUse: ["Editing, inspecting files or Workers, settings navigation, and quick Router follow-ups."],
     neverUse: ["Centered scrimmed modal for multi-step workspace workflows, file preview, or settings"],
     enforcedBy: [
@@ -304,7 +304,7 @@ export const UI_RULE_ID_SET: ReadonlySet<string> = new Set(UI_RULE_IDS);
 
 export interface ContainmentOption {
   readonly surface: string;
-  readonly scrim: "none" | "warm-30" | "inlaid-workspace";
+  readonly scrim: "none" | "warm-30" | "deep-82" | "inlaid-workspace";
   readonly whenToUse: string;
   readonly neverUse: string;
 }
@@ -348,9 +348,9 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   },
   {
     surface: "Image Lightbox",
-    scrim: "warm-30",
-    whenToUse: "Any image opened from chat, reports, deliverables, staged uploads, or project files, shown in a centered framed window about 84% by 82% of the app window over a solid dark stage with wheel zoom, drag pan, Fit, and 100%; pressing the scrim closes it.",
-    neverUse: "Filling the whole app window, showing an image squeezed into the side panel, or opening text, code, PDF, audio, or video in the lightbox.",
+    scrim: "deep-82",
+    whenToUse: "Any image opened from chat, reports, deliverables, staged uploads, or project files, floated frameless at about 84% by 82% of the app window on one deep 82% scrim, with a solid name and size tag top left, Close top right, a solid zoom pill (zoom out, level, zoom in, Fit, 1:1) bottom center, and solid file actions bottom right; wheel or pinch zooms at the pointer, drag pans, and pressing the blank scrim closes it.",
+    neverUse: "Wrapping the image in a white framed window, title bar, or solid dark canvas, translucent ghost controls, showing an image squeezed into the side panel, or opening text, code, PDF, audio, or video in the lightbox.",
   },
   {
     surface: "Centered Modal Dialog",

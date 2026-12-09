@@ -241,7 +241,8 @@ describe("发出之后", () => {
     const preview = screen.getByRole("complementary", { name: "报告.pdf" });
     expect(preview.querySelector('iframe[title="报告.pdf"]')).toBeInTheDocument();
     await user.click(within(preview).getByRole("button", { name: "Expand" }));
-    expect(within(screen.getByRole("dialog", { name: "报告.pdf" })).getByRole("link", { name: /Download/ })).toHaveAttribute(
+    await user.click(within(screen.getByRole("dialog", { name: "报告.pdf" })).getByRole("button", { name: "File actions" }));
+    expect(screen.getByRole("link", { name: /Download/ })).toHaveAttribute(
       "href",
       "/api/uploads/0000000000000002/%E6%8A%A5%E5%91%8A.pdf",
     );

@@ -1576,9 +1576,17 @@ input[type="search"]::-webkit-search-cancel-button {
   border-bottom: 0;
 }
 
+/* Long-form reading in the file reader gets a little more air than chat replies. */
+[data-preview-markdown] .markdown {
+  line-height: 1.7;
+}
+[data-preview-markdown] .markdown h2 {
+  margin-top: 1.75em;
+}
+
 .code-view {
   margin: 0;
-  padding: 0.75rem 0;
+  padding: 1rem var(--panel-pad-x);
   width: max-content;
   min-width: 100%;
   font-family: var(--font-code);
@@ -1962,7 +1970,6 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: var(--radius-xs);
 }
 .work-panel .code-view {
-  padding: 1rem var(--panel-pad-x);
   font-size: var(--text-xs);
   line-height: 1.5;
 }

@@ -1,4 +1,4 @@
-import { Check, Copy, FileText, MoreHorizontal } from "../ui/icons.ts";
+import { Check, Code, Copy, Eye, FileText, MoreHorizontal } from "../ui/icons.ts";
 import { useEffect, useMemo, useState } from "react";
 import { MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, codeLanguageOf, type PreviewKind } from "../../shared/index.ts";
 import { fetchFileBytes } from "../client.ts";
@@ -148,45 +148,49 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
   let controls: React.ReactNode = null;
   let note: string | null = null;
   let body: React.ReactNode = null;
+  let reading = false;
   if (state.status === "ready" && state.text.includes("\0")) {
     body = <OtherInfo file={file} />;
   } else if (isText && state.status === "ready") {
     const { text, truncated } = state;
     const showCode = kind === "code" || source;
+    reading = true;
     if (truncated) note = `Large file, showing the first ${MAX_PREVIEW_TEXT_BYTES / MB} MB`;
+    const sourceLabel = source ? "Show preview" : "Show source";
+    const copyLabel = copied ? "Copied" : "Copy";
     controls = (
       <>
         {kind === "markdown" && (
-          <Button size="sm" variant="ghost" onClick={() => setSource((v) => !v)}>
-            {source ? "Preview" : "Source"}
+          <Button size="icon" variant="ghost" embedded aria-label={sourceLabel} title={sourceLabel} onClick={() => setSource((v) => !v)}>
+            {source ? <Eye {...HEADER_ICON} /> : <Code {...HEADER_ICON} />}
           </Button>
         )}
-        {showCode && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
-            }}
-          >
-            {copied ? <Check /> : <Copy />}
-            {copied ? "Copied" : "Copy"}
-          </Button>
-        )}
+        <Button
+          size="icon"
+          variant="ghost"
+          embedded
+          aria-label={copyLabel}
+          title={copyLabel}
+          onClick={() => {
+            void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
+          }}
+        >
+          {copied ? <Check {...HEADER_ICON} /> : <Copy {...HEADER_ICON} />}
+        </Button>
       </>
     );
     body = showCode ? (
       <CodeView text={text} language={kind === "markdown" ? "markdown" : (codeLanguageOf(file.name) ?? "text")} />
     ) : (
-      <div data-preview-markdown className="max-w-[72ch] px-[var(--panel-pad-x)] py-4">
+      <article data-preview-markdown className="mx-auto w-full max-w-[46rem] px-[var(--panel-pad-x)] pt-6 pb-12">
         <Markdown text={text} />
-      </div>
+      </article>
     );
   } else if (isCsv && csv !== null) {
     note = state.status === "ready" && state.truncated ? `Large file, showing the first ${MAX_PREVIEW_TEXT_BYTES / MB} MB` : rowsLabel(csv.total, MAX_PREVIEW_CSV_ROWS);
     body = <CsvView rows={csv.rows} />;
   }
-  return { pending, failed, controls, note, body };
+  return { pending, failed, controls, note, body, reading };
 }
 
 function OtherInfo({ file }: { file: PreviewFile }) {
@@ -201,16 +205,22 @@ function OtherInfo({ file }: { file: PreviewFile }) {
   );
 }
 
-export function FileViewerBody({ file, toolbar }: { file: PreviewFile; toolbar?: HTMLElement | null }) {
+interface FileViewerBodyProps {
+  file: PreviewFile;
+  /** Header slot that receives the view toggle, Copy, and the file actions menu. */
+  toolbar: HTMLElement | null;
+}
+
+export function FileViewerBody({ file, toolbar }: FileViewerBodyProps) {
   const [attempt, setAttempt] = useState(0);
   return <Viewer key={file.url + "/" + attempt} file={file} toolbar={toolbar} retry={() => setAttempt(n => n + 1)} />;
 }
 
-function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElement | null | undefined; retry: () => void }) {
+function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => void }) {
   const kind = previewKindOfFile(file);
   const [imageFailed, setImageFailed] = useState(false);
   const [viewing, setViewing] = useState(false);
-  const { pending, failed, controls, note, body } = usePreviewBody(file, kind);
+  const { pending, failed, controls, note, body, reading } = usePreviewBody(file, kind);
   const { render, resultLine } = useFileActions(file);
 
   const src = resolveInlinePreviewUrl(file.url);
@@ -247,30 +257,23 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
     content = <OtherInfo file={file} />;
   }
 
-  const actionStyle = toolbar === undefined
-    ? { variant: "outline" as const, size: "sm" as const }
-    : { variant: "ghost" as const, size: "sm" as const, className: "justify-start rounded-xs px-2" };
-  const actions = render(actionStyle);
-  const status = resultLine ?? note ?? (kind === "image" && file.size !== null ? formatBytes(file.size) : null);
+  const actions = render({ variant: "ghost", size: "sm", className: "justify-start rounded-xs px-2" });
+  const status = resultLine ?? note;
 
   return (
     <>
-      {toolbar === undefined ? (
-        <div className="flex flex-wrap items-center gap-2">{actions}{controls}<span role="status" className="ml-auto text-minor text-muted-foreground">{status}</span></div>
-      ) : <>
-        {toolbar && createPortal(
+      {toolbar && createPortal(
+        <>
+          {controls}
           <Popover>
             <PopoverTrigger asChild><Button size="icon" variant="ghost" embedded aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
             <PopoverContent variant="menu" align="end" className="flex min-w-0 flex-col items-stretch p-1">{actions}</PopoverContent>
-          </Popover>, toolbar)}
-        {(controls || status) && (
-          <div data-file-subbar className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-[var(--panel-pad-x)] py-2">
-            {controls && <div className="-ml-3 flex items-center gap-1">{controls}</div>}
-            {status && <span role="status" className={controls ? "type-meta ml-auto text-muted-foreground tabular-nums" : "type-meta text-muted-foreground tabular-nums"}>{status}</span>}
-          </div>
-        )}
-      </>}
-      <div className="min-h-0 flex-1 overflow-auto bg-background">{content}</div>
+          </Popover>
+        </>, toolbar)}
+      {/* The live region stays mounted so an action receipt is announced, but takes no room until it has text. */}
+      <div role="status" data-file-status={status ? "" : undefined} className={status ? "type-meta shrink-0 border-b border-border px-[var(--panel-pad-x)] py-2 text-muted-foreground" : "sr-only"}>{status}</div>
+      {/* Only text views fade the top edge: a scrolled line must not look cut off, but CSV's sticky header must stay opaque. */}
+      <div data-file-scroll className={reading ? "page-fade min-h-0 flex-1 overflow-auto bg-background" : "min-h-0 flex-1 overflow-auto bg-background"}>{content}</div>
     </>
   );
 }

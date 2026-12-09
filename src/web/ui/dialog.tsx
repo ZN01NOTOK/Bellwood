@@ -34,6 +34,7 @@ export function DialogContent({
   fullScreen = false,
   lightbox = false,
   header,
+  headerActions,
   workspace,
   onPointerDownOutside,
   onCloseAutoFocus,
@@ -45,6 +46,8 @@ export function DialogContent({
   /** A frameless layer over the whole window on a deep scrim; the caller draws everything, including the close control. */
   lightbox?: boolean;
   header?: React.ReactNode;
+  /** Centered dialogs only: a compact one-row header with a truncating title, these controls, then Close. */
+  headerActions?: React.ReactNode;
   workspace?: "page" | "drawer";
 }) {
   const accent = useAccentColor();
@@ -108,13 +111,28 @@ export function DialogContent({
         ) : fullScreen ? (
           <>
             {header ? <><DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>{header}</> : <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
-              <DialogPrimitive.Title className={cn("min-w-0 truncate type-page-title", titleClassName)}>{title}</DialogPrimitive.Title>
+              <DialogPrimitive.Title title={title} className={cn("min-w-0 truncate type-page-title", titleClassName)}>{title}</DialogPrimitive.Title>
               <DialogPrimitive.Close asChild>
                 <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label="Close">
                   <X aria-hidden="true" />
                 </Button>
               </DialogPrimitive.Close>
             </header>}
+            {children}
+          </>
+        ) : headerActions !== undefined ? (
+          <>
+            <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-[var(--header-pad-icon-edge)] pl-[var(--header-pad-start)]">
+              <DialogPrimitive.Title title={title} className={cn("min-w-0 flex-1 truncate type-panel-title text-foreground", titleClassName)}>{title}</DialogPrimitive.Title>
+              <div className="flex shrink-0 items-center gap-1">
+                {headerActions}
+                <DialogPrimitive.Close asChild>
+                  <Button type="button" variant="ghost" size="icon" embedded aria-label="Close" title="Close" className="shrink-0">
+                    <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+                </DialogPrimitive.Close>
+              </div>
+            </header>
             {children}
           </>
         ) : (

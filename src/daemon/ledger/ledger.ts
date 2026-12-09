@@ -503,7 +503,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (session.role === "worker") steps.trim(session.id);
     },
-    projectInputStatus: messages.projectInputStatus,
+    projectInputStatus: messages.projectInputStatus, pendingStopSource: sessions.pendingStopSource,
     failureReasonOfTurn: (session, event) => handover.failureReasonOfTurn(session, event),
   });
   const snapshotQueries = createLedgerSnapshotQueries(db, { sessionState, turnsFor: turns.summariesFor });
@@ -614,7 +614,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         return;
       }
       if (scoped.type === "message.processing" || scoped.type === "turn.started" || scoped.type === "session.started") turns.afterDriverEvent(p, session, scoped);
-      if (scoped.type === "session.exited" || scoped.type === "driver.error") turns.settleExit(p, session, scoped);
+      const exited = scoped.type === "session.exited" || scoped.type === "driver.error" ? turns.settleExit(p, session, scoped) : null;
       if (session.role === "pm") pmDelivery.recordEventIn(session.id, scoped);
       const result = messages.applyEvent(p, session, scoped, textMeta);
       if (result === "blank_text") return;
@@ -626,7 +626,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (result !== "duplicate_tool") reminders.observe(p, session, scoped);
       loadedSkills.afterDriverEvent(session, scoped);
-      workers.afterDriverEvent(p, session, scoped);
+      workers.afterDriverEvent(p, session, scoped, exited?.turn.stopSource ?? null);
       handover.afterDriverEvent(p, session, scoped);
       schedules.afterDriverEvent(p, session, scoped);
       projectCatalog.afterDriverEvent(p, session, scoped);

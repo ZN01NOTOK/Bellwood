@@ -1,6 +1,6 @@
 import { createStreamChannel } from "./stream-channel.ts";
 import { sanitizeAgentText } from "../../shared/agent-text.ts";
-import type { TurnId } from "../../shared/turn.ts";
+import type { StopSource, TurnId } from "../../shared/turn.ts";
 import type { StopId } from "../../shared/ledger.ts";
 import type { RecoveryResend } from "./turns.ts";
 import { randomUUID } from "node:crypto";
@@ -47,6 +47,8 @@ export interface LiveSession {
   inTurnBackground?: boolean;
   toolStepAt?: number;
   stopId?: StopId | null;
+  /** Who asked for the stop in progress; a turn the vendor opens while stopping is the one that stop ends. */
+  stopSource?: StopSource | null;
   settledStopId?: StopId;
 }
 
@@ -159,6 +161,7 @@ export const idle = (l: LiveSession) => {
   l.thinkingActive = false;
   l.inTurnBackground = false;
   l.stopId = null;
+  l.stopSource = null;
   clearStreaming(l);
 };
 
@@ -557,6 +560,11 @@ export function createLedgerSessions(
   return {
     currentSession,
     liveOf,
+    /** Who asked for the stop still in progress on this session, if any. */
+    pendingStopSource: (id: SessionId): StopSource | null => {
+      const l = liveOf(id);
+      return l.activity === "stopping" ? l.stopSource ?? null : null;
+    },
     workingSessionIds,
     sessionState: (row: AgentSessionRow) => {
       const text = channel.previewOf(row.id);

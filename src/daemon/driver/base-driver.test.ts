@@ -744,7 +744,7 @@ describe("BaseSessionDriver 公共状态机", () => {
     await driver.shutdown();
   });
 
-  it("isolates busy vs idle sessions on invalidateVendorAuth and retires failed turns immediately after turn or background tasks finish", async () => {
+  it("isolates busy vs idle sessions on invalidateVendorAuth and retires failed turns immediately after the turn or the turn following a background drain", async () => {
     const { rows, store } = makeMemoryStore({ id: 1 });
     rows.set(2, { ...rows.get(1)!, id: 2, vendorSessionId: "sess-2" });
     const driver = new DummyDriver({
@@ -786,7 +786,7 @@ describe("BaseSessionDriver 公共状态机", () => {
     expect(pid1Next).not.toBe(pid1);
     expect(pid1Next).not.toBe(pid2);
 
-    // Failure turn with active background task defers retirement until background tasks finish, then closes immediately.
+    // Failure turn with active background task defers retirement past the drain, because the vendor may start its own turn right after it.
     driver.exposeBackgroundChanged(1, [{ task_id: "bg-1", description: "server", started_at: Date.now() }]);
     driver.exposeFinishTurn(1, { ok: false, error: { subtype: "account_blocked", message: "HTTP 403 PERMISSION_DENIED" } });
     expect(driver.exposeState(1).proc?.retireReason).toBe("account_blocked");
@@ -794,6 +794,8 @@ describe("BaseSessionDriver 公共状态机", () => {
 
     const retiredExited = driver.exposeState(1).proc!.exited;
     driver.exposeBackgroundChanged(1, []);
+    expect(driver.exposeState(1).proc?.closing).toBeNull();
+    driver.exposeFinishTurn(1, { ok: true });
     await retiredExited;
     expect(driver.exposeState(1).proc).toBeNull();
 

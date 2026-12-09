@@ -236,6 +236,99 @@ describe("任务清零以后再闲够时间才关", () => {
     const exited = await t.waitFor("session.exited");
     expect(exited.reason).toBe("idle");
   });
+
+  it("凭据纪元在等后台时过期：清零那一刻不关进程，claude 自己开的那一轮跑完才回收", async () => {
+    const selfTurnGate = gate();
+    const t = harness([
+      {
+        steps: [{ backgroundTasks: ["a"] }, { text: "好" }],
+        backgroundTasksAfter: [{ afterMs: 150, tasks: [] }],
+        selfTurn: { steps: [{ waitFile: selfTurnGate.path }, { text: "后台好了" }], afterMs: 155 },
+      },
+    ], { ...timers, idleCloseMs: 60_000, interruptGraceMs: 100 });
+    const s = t.addSession();
+    await t.driver.send(s.id, user(1, "x"));
+    await t.waitFor("turn.ended");
+    t.driver.invalidateVendorAuth("claude");
+    await t.waitFor("turn.started");
+    await realSleep(300);
+    expect(hasStdinClosed(t)).toBe(false);
+    selfTurnGate.open();
+    const selfEnded = await t.waitFor("turn.ended", () => true, 2);
+    expect(t.of("turn.ended")[1]).toMatchObject({ ok: true, interrupted: false, messageIds: [] });
+    expect(t.of("agent.text").map((e) => e.text)).toEqual(["好", "后台好了"]);
+    const exited = await t.waitFor("session.exited");
+    expect(exited.reason).toBe("idle");
+    expect(exited.at - selfEnded.at).toBeLessThan(5_000);
+    expect(t.log().some((e) => e.kind === "signal")).toBe(false);
+  });
+
+  it("关 stdin 之后 claude 才自己开轮：宽限到了不发 SIGINT 打断它，这一轮跑完再收尾", async () => {
+    const selfTurnGate = gate();
+    h = makeHarness({
+      script: {
+        ignoreStdinEnd: true,
+        turns: [{
+          steps: [{ backgroundTasks: ["a"] }, { text: "好" }],
+          backgroundTasksAfter: [{ afterMs: 20, tasks: [] }],
+          selfTurn: { steps: [{ waitFile: selfTurnGate.path }, { text: "后台好了" }], afterMs: 150 },
+        }],
+      },
+      driver: { idleCloseMs: 10, backgroundHoldMaxMs: HOLD, interruptGraceMs: 250 },
+    });
+    const t = h;
+    const s = t.addSession();
+    await t.driver.send(s.id, user(1, "x"));
+    await t.waitFor("turn.ended");
+    await t.waitFor("turn.started");
+    expect(hasStdinClosed(t)).toBe(true);
+    await realSleep(700);
+    expect(t.log().some((e) => e.kind === "signal")).toBe(false);
+    selfTurnGate.open();
+    await t.waitFor("turn.ended", () => true, 2);
+    expect(t.of("turn.ended")[1]).toMatchObject({ ok: true, interrupted: false, messageIds: [] });
+    const exited = await t.waitFor("session.exited");
+    expect(exited.reason).toBe("idle");
+  });
+
+  /** stdin 已经因空闲关掉，claude 随后自己开了一轮、卡在门上。 */
+  async function selfTurnAfterSoftClose() {
+    const selfTurnGate = gate();
+    h = makeHarness({
+      script: {
+        ignoreStdinEnd: true,
+        turns: [{
+          steps: [{ backgroundTasks: ["a"] }, { text: "好" }],
+          backgroundTasksAfter: [{ afterMs: 20, tasks: [] }],
+          selfTurn: { steps: [{ waitFile: selfTurnGate.path }, { text: "后台好了" }], afterMs: 150 },
+        }],
+      },
+      driver: { idleCloseMs: 10, backgroundHoldMaxMs: HOLD, interruptGraceMs: 200, shutdownGraceMs: 5_000 },
+    });
+    const t = h;
+    const s = t.addSession();
+    await t.driver.send(s.id, user(1, "x"));
+    await t.waitFor("turn.ended");
+    await t.waitFor("turn.started");
+    expect(hasStdinClosed(t)).toBe(true);
+    return { t, s, selfTurnGate };
+  }
+
+  it("自己开的这一轮跑着时用户点停止：照样发 SIGINT 打断它，停止请求不挂住", async () => {
+    const { t, s } = await selfTurnAfterSoftClose();
+    await t.driver.interrupt(s.id);
+    expect(t.log().some((e) => e.kind === "signal" && e.signal === "SIGINT")).toBe(true);
+    const exited = await t.waitFor("session.exited");
+    expect(exited.reason).toBe("interrupt");
+    expect(t.of("agent.text").map((e) => e.text)).not.toContain("后台好了");
+  });
+
+  it("自己开的这一轮跑着时守护进程关机：当它在忙发 SIGINT，不拖到宽限满了强杀", async () => {
+    const { t } = await selfTurnAfterSoftClose();
+    await t.driver.shutdown();
+    expect(t.log().some((e) => e.kind === "signal" && e.signal === "SIGINT")).toBe(true);
+    expect(t.of("session.exited")[0]).toMatchObject({ reason: "shutdown", signal: null });
+  });
 });
 
 describe("兜底上限", () => {

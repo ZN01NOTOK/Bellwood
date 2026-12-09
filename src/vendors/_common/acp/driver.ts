@@ -14,7 +14,6 @@ import {
   type PendingEntry,
   type StartupOutcome,
 } from "../../../daemon/driver/base-driver.ts";
-import { signalChild } from "../../../daemon/driver/process.ts";
 import { readonlySandboxUnavailableError } from "../../../daemon/driver/kernel-readonly.ts";
 import {
   prepareReadonlyOsSandbox,
@@ -295,16 +294,8 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     } else {
       proc.child.stdin.end();
     }
-
-    const grace = this.opts.interruptGraceMs;
     clearKillTimer(proc);
-    proc.killTimer = setTimeout(() => {
-      signalChild(proc.child, "SIGINT");
-      proc.killTimer = setTimeout(() => {
-        proc.killTimer = null;
-        this.forceKillProc(st, proc);
-      }, grace);
-    }, grace);
+    this.armCloseEscalation(st, proc);
   }
 
   protected override filterStaleRow(row: AgentSessionRow): boolean {

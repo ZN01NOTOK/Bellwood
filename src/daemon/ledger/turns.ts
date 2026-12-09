@@ -62,6 +62,8 @@ export interface RecoveryResend {
 export interface TurnsDeps {
   failureReasonOfTurn?(session: AgentSessionRow, event: TurnEndedEvent): string | null;
   closeTurnActivity(session: AgentSessionRow, turnId: TurnId, endedAt: number): void;
+  /** The source of a stop requested before the session's turn opened, so the turn it ends is recorded as stopped by it. */
+  pendingStopSource(sessionId: SessionId): StopSource | null;
   /** Writes the `messages.status` projection for one input; supplied by the messages module, which owns the column. */
   projectInputStatus(p: Pending, messageId: MessageId, status: MessageStatus, reason: string | null, replyId?: MessageId): void;
 }
@@ -223,23 +225,27 @@ function validateLegacyReply(db: LedgerContext["db"], sessionId: SessionId, fact
   return { ...facts, reply: null };
 }
 
-function openTurn(db: LedgerContext["db"], session: AgentSessionRow, cause: TurnCause, at: number, parent: TurnId | null) {
+function openTurn(
+  db: LedgerContext["db"], session: AgentSessionRow, cause: TurnCause, at: number, parent: TurnId | null, stopSource: StopSource | null,
+) {
   if (session.conversationId === null) return null;
   return db.run(
-    `INSERT INTO turns (session_id, conversation_id, cause, status, parent_turn_id, started_at, updated_at)
-     VALUES (?, ?, ?, 'running', ?, ?, ?)`,
-    session.id, session.conversationId, cause, parent, at, at,
+    `INSERT INTO turns (session_id, conversation_id, cause, status, parent_turn_id, stop_source, started_at, updated_at)
+     VALUES (?, ?, ?, 'running', ?, ?, ?, ?)`,
+    session.id, session.conversationId, cause, parent, stopSource, at, at,
   ).lastInsertRowid;
 }
 
-function attachFailedDeliveries(db: LedgerContext["db"], session: AgentSessionRow, turn: TurnRecord | null, event: TurnEndedEvent): TurnRecord | null {
+function attachFailedDeliveries(
+  db: LedgerContext["db"], session: AgentSessionRow, turn: TurnRecord | null, event: TurnEndedEvent, stopSource: StopSource | null,
+): TurnRecord | null {
   if (event.shutdown || (event.ok && !event.interrupted) || event.messageIds.length === 0) return turn;
   const inputs = db.all<{ id: MessageId }>(
     `SELECT id FROM messages WHERE session_id = ? AND status = 'delivered'
        AND id IN (SELECT value FROM json_each(?)) ORDER BY id`, session.id, JSON.stringify(event.messageIds),
   );
   if (inputs.length === 0) return turn;
-  const turnId = turn?.id ?? openTurn(db, session, "input", event.at, null);
+  const turnId = turn?.id ?? openTurn(db, session, "input", event.at, null, stopSource);
   if (turnId === null) return turn;
   for (const { id } of inputs) {
     db.run("INSERT OR IGNORE INTO turn_inputs (turn_id, message_id, role) VALUES (?, ?, ?)",
@@ -266,7 +272,8 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
 
   const publishTurnIn = (p: Pending, turnId: TurnId) => publishTurnSummary(db, p, turnId);
   const recordOutputIn = (p: Pending, session: AgentSessionRow, event: DriverEvent) => recordTurnOutput(db, p, session, event);
-  const open = (session: AgentSessionRow, cause: TurnCause, at: number, parent: TurnId | null) => openTurn(db, session, cause, at, parent);
+  const open = (session: AgentSessionRow, cause: TurnCause, at: number, parent: TurnId | null) =>
+    openTurn(db, session, cause, at, parent, deps.pendingStopSource(session.id));
 
   function takeableInputs(sessionId: SessionId, ids: readonly MessageId[]): TakeableInput[] {
     if (ids.length === 0) return [];
@@ -350,7 +357,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
       legacy = validateLegacyReply(db, session.id, storedFacts);
     }
     const running = runningTurnOf(session.id);
-    const turn = attachFailedDeliveries(db, session, running, event);
+    const turn = attachFailedDeliveries(db, session, running, event, deps.pendingStopSource(session.id));
     if (turn === null) return null;
     if (event.messageIds.length > 0 && !db.get(
       `SELECT 1 FROM turn_inputs WHERE turn_id = ? AND message_id IN (SELECT value FROM json_each(?)) LIMIT 1`,

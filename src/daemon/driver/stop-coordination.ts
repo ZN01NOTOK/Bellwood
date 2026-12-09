@@ -1,5 +1,5 @@
-// Invariant: every interrupt request either settles through an active turn/exit, aborts pre-spawn startup, awaits an already-closing process, or returns immediately only when the session is already quiescent.
-import type { BaseBatch, BaseProc, SteerNotice } from "./driver-helpers.ts";
+// Invariant: every interrupt request either settles through an active turn/exit, aborts pre-spawn startup, hardens a soft close, awaits a hard close, or returns immediately only when the session is already quiescent.
+import type { BaseBatch, BaseProc, ClosingReason, SteerNotice } from "./driver-helpers.ts";
 
 export type StoppableProc = Pick<BaseProc<never>, "closing" | "initSeen" | "exited">;
 
@@ -16,11 +16,23 @@ export interface StoppableSessionState<TProc extends StoppableProc, TBatch exten
   interruptWaiters: Array<() => void>;
 }
 
+/** The driver closed stdin on its own (idleness, credential refresh): a turn the vendor starts afterwards may finish, but any stop request still hardens it. */
+export function isSoftClose(closing: ClosingReason | null): closing is "idle" | "auth_refresh" {
+  return closing === "idle" || closing === "auth_refresh";
+}
+
+/** Only a soft close defers its escalation, and only while a turn runs; stop requests never consult this. */
+export function runsTurnWhileClosing(closing: ClosingReason | null, busy: boolean): boolean {
+  return isSoftClose(closing) && busy;
+}
+
 export interface StopCoordinationCallbacks<TProc extends StoppableProc, TState> {
   dropPendingUsers(st: TState): void;
   stopIdleBackgroundTasks(st: TState, proc: TProc): Promise<void> | null;
   isBusy(st: TState): boolean;
   sendInterrupt(st: TState, proc: TProc): void;
+  /** Hardens a soft close: SIGINT now, for a process whose stdin is already closed. */
+  signalInterrupt(st: TState, proc: TProc): void;
   markMidTurnBatchesStopped?(st: TState): void;
 }
 
@@ -31,7 +43,7 @@ export interface PostAckEscalationTarget<TProc extends StoppableProc> {
 
 /**
  * Precondition: called on a live session state from BaseSessionDriver.interrupt.
- * Postcondition: drops pending user messages; if startup is awaiting spawn before proc attaches, latches stopRequested and awaits startup; if proc is already closing, awaits proc.exited; if idle background tasks are active, closes the process and awaits exit; if busy or pre-init, latches stopRequested, invokes sendInterrupt once, and resolves when the turn ends or process exits; if already idle, returns without hanging.
+ * Postcondition: drops pending user messages; if startup is awaiting spawn before proc attaches, latches stopRequested and awaits startup; if proc is hard-closing (interrupt, shutdown), awaits proc.exited; if proc is soft-closing (idle, auth_refresh), busy or not, latches stopRequested, invokes signalInterrupt once, and resolves when a turn ends or the process exits; if idle background tasks are active, closes the process and awaits exit; if busy or pre-init, latches stopRequested, invokes sendInterrupt once, and resolves when the turn ends or process exits; if already idle, returns without hanging.
  */
 export async function coordinateSessionInterrupt<
   TProc extends StoppableProc,
@@ -60,17 +72,18 @@ export async function coordinateSessionInterrupt<
       st.stopRequested = false;
       return;
     }
-    if (proc.closing !== null) {
+    const softClosed = isSoftClose(proc.closing);
+    if (proc.closing !== null && !softClosed) {
       if (proc.closing === "interrupt") st.stopRequested = true;
       await proc.exited;
       return;
     }
-    const stopBg = callbacks.stopIdleBackgroundTasks(st, proc);
+    const stopBg = softClosed ? null : callbacks.stopIdleBackgroundTasks(st, proc);
     if (stopBg !== null) {
       await stopBg;
       return;
     }
-    if (!callbacks.isBusy(st) && proc.initSeen) {
+    if (!softClosed && !callbacks.isBusy(st) && proc.initSeen) {
       if (st.starting !== null) {
         const pendingStart = st.starting;
         await pendingStart.catch(() => {});
@@ -84,7 +97,8 @@ export async function coordinateSessionInterrupt<
     st.stopRequested = true;
     callbacks.markMidTurnBatchesStopped?.(st);
     const done = new Promise<void>((resolve) => st.interruptWaiters.push(resolve));
-    callbacks.sendInterrupt(st, proc);
+    if (softClosed) callbacks.signalInterrupt(st, proc);
+    else callbacks.sendInterrupt(st, proc);
     return done;
   }
 }

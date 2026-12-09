@@ -268,6 +268,7 @@ function stopSessionIn(
   const stopId = options.nextStopId?.();
   if (working) {
     sessions.updateLive(p, session.id, (l) => {
+      if (l.activity !== "stopping" || l.stopSource == null) l.stopSource = source;
       l.activity = "stopping";
       if (stopId !== undefined) l.stopId = stopId;
       clearStreaming(l);

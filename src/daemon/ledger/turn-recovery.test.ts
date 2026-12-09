@@ -5,6 +5,7 @@ import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.t
 import { createSessionStore } from "../store/index.ts";
 import { join } from "node:path";
 import { TURN_RECOVERY_MAX_ATTEMPTS } from "../../shared/limits.ts";
+import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { SHUTDOWN_INTERRUPTED_REASON } from "./turns.ts";
 import { createLedger } from "./ledger.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
@@ -63,9 +64,19 @@ it.each(["recoverable", "unrecoverable"])("accounts for a %s brief after shutdow
   }
 });
 
+it.each(AGENT_VENDORS)("does not call a %s interrupt without a stop request a user stop", (vendor) => {
+  const { id: workerId } = f.hub("worker.start", { title: "Worker", task: "Inspect", noWorktree: true, vendor }).data.worker;
+  f.begin(workerId);
+  f.end(workerId, { ok: false, interrupted: true });
+  const [notice] = failures(workerId);
+  expect(notice?.text).toContain("这一轮没做完：被系统中断");
+  expect(notice?.text).not.toContain("用户亲手停了");
+});
+
 it("keeps a user stop stopped across restart", async () => {
   const { id: workerId } = f.hub("worker.start", { title: "Worker", task: "Inspect", noWorktree: true }).data.worker;
   const id = f.begin(workerId);
+  f.ledger.requestStop(f.db.get<{ id: number }>("SELECT worker_conversation_id AS id FROM workers WHERE id = ?", workerId)!.id);
   f.end(workerId, { ok: false, interrupted: true });
   expect(f.ledger.recoverAfterRestart().resentMessageIds).toEqual([]);
   await receiveFailure(workerId, "用户亲手停了");

@@ -1284,6 +1284,7 @@ describe("TaskNode.waitReason lifecycle", () => {
     )!;
     ledger.applyDriverEvent(workerSession.id, { type: "message.delivered", messageIds: [msg.id], at: now });
     ledger.applyDriverEvent(workerSession.id, { type: "message.processing", messageIds: [msg.id], at: now });
+    if (interrupted) ledger.requestStop(workerSession.conversation_id);
     ledger.applyDriverEvent(workerSession.id, {
       type: "turn.ended",
       ok: false,

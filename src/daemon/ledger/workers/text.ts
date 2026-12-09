@@ -6,6 +6,7 @@ import { DEFAULT_WORKER_MAX_TIME_MS, GIT_REASON_MAX_CHARS, WORKER_BACKGROUND_HOL
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseReviewTarget, type ReviewTarget } from "../../../shared/review.ts";
 import { checkWorkerMaxTimeMs } from "../../../shared/schedule.ts";
+import type { StopSource } from "../../../shared/turn.ts";
 import type { Db } from "../../store/index.ts";
 import { assertHubLimit, fail } from "../context.ts";
 import { exitFailureReason } from "../messages.ts";
@@ -15,6 +16,7 @@ import type { ReportMessage, ReportMessageRow } from "./types.ts";
 
 export const WORKTREE_DIRTY_NOTE = "注意：主文件夹里有没提交的改动，Worker 是从最后一次提交开始的，看不到这些改动。";
 export const TURN_STOPPED = "被停止了";
+export const TURN_INTERRUPTED = "被系统中断";
 const TURN_FAILED = "这一轮出错了";
 export const NO_REPLY_TEXT = "（这一轮没有文字回复）";
 
@@ -34,7 +36,10 @@ export type TurnOutcome =
   | { event: "report"; turnMessageId: MessageId | null }
   | { event: "turn_failed"; turnMessageId: MessageId | null; messageIds: MessageId[]; reason: string };
 
-export function turnOutcome(event: DriverEvent): TurnOutcome | null {
+/** Only a user stop request on the turn makes it "stopped"; vendors also report interrupts the daemon caused while recycling a process. */
+export const interruptReason = (stopSource: StopSource | null): string => stopSource === "user" ? TURN_STOPPED : TURN_INTERRUPTED;
+
+export function turnOutcome(event: DriverEvent, stopSource: StopSource | null): TurnOutcome | null {
   if (event.type === "driver.error") {
     const ids = event.messageIds ?? [];
     return ids.length === 0 ? null : { event: "turn_failed", turnMessageId: Math.max(...ids), messageIds: ids, reason: event.message };
@@ -46,7 +51,7 @@ export function turnOutcome(event: DriverEvent): TurnOutcome | null {
   const turnMessageId = selfStarted ? null : Math.max(...messageIds);
   if (event.type === "turn.ended") {
     if (event.shutdown === true || event.supersededBySteer === true) return null;
-    if (event.interrupted) return { event: "turn_failed", turnMessageId, messageIds, reason: TURN_STOPPED };
+    if (event.interrupted) return { event: "turn_failed", turnMessageId, messageIds, reason: interruptReason(stopSource) };
     if (!event.ok) {
       const reason = event.error === undefined ? TURN_FAILED : turnFailureReason(event.error);
       return { event: "turn_failed", turnMessageId, messageIds, reason };
@@ -54,7 +59,7 @@ export function turnOutcome(event: DriverEvent): TurnOutcome | null {
     return { event: "report", turnMessageId };
   }
   if (event.hadResult || event.supersededBySteer === true) return null;
-  if (event.reason === "interrupt") return { event: "turn_failed", turnMessageId, messageIds, reason: TURN_STOPPED };
+  if (event.reason === "interrupt") return { event: "turn_failed", turnMessageId, messageIds, reason: interruptReason(stopSource) };
   if (event.reason === "crash" || event.reason === "startup_failed") {
     return { event: "turn_failed", turnMessageId, messageIds, reason: exitFailureReason(event) };
   }

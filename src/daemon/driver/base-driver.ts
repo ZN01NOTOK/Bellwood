@@ -65,7 +65,7 @@ import { measureTurnReservedBytes } from "../ledger/handover-budget.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { takeSessionPreamble, type PreambleTaken } from "./session-preamble.ts";
-import { consumePreWriteStop, coordinateSessionInterrupt } from "./stop-coordination.ts";
+import { consumePreWriteStop, coordinateSessionInterrupt, isSoftClose, runsTurnWhileClosing } from "./stop-coordination.ts";
 import { acquireDriverSessionExclusive } from "./session-exclusive.ts";
 import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
 import { clearKillTimer, errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
@@ -160,6 +160,7 @@ export abstract class BaseSessionDriver<
       stopIdleBackgroundTasks: (s, p) => this.stopIdleBackgroundTasks(s, p),
       isBusy: (s) => this.busy(s),
       sendInterrupt: (s, p) => this.sendInterrupt(s, p),
+      signalInterrupt: (s, p) => this.sigintForInterrupt(s, p),
       ...(this.markMidTurnBatchesStopped ? { markMidTurnBatchesStopped: (s) => this.markMidTurnBatchesStopped!(s) } : {}),
     });
   }
@@ -290,17 +291,13 @@ export abstract class BaseSessionDriver<
       if (!proc) continue;
       procs.push(proc);
       clearKillTimer(proc);
-      if (proc.closing === "shutdown" || proc.closing === "interrupt") continue;
-      // A pending user stop wins over shutdown, so the message is marked stopped instead of kept for replay.
-      if (st.stopRequested && this.busy(st)) {
-        proc.closing = "interrupt";
-        signalChild(proc.child, "SIGINT");
+      if (proc.closing === null && !this.busy(st) && proc.initSeen) {
+        proc.closing = "shutdown";
+        proc.child.stdin.end();
         continue;
       }
-      const wasIdle = proc.closing === "idle" || proc.closing === "auth_refresh" || (!this.busy(st) && proc.initSeen);
-      proc.closing = "shutdown";
-      if (wasIdle) proc.child.stdin.end();
-      else signalChild(proc.child, "SIGINT");
+      // A pending user stop wins over shutdown, so the message is marked stopped instead of kept for replay.
+      this.hardenClose(proc, st.stopRequested && this.busy(st) ? "interrupt" : "shutdown");
     }
     if (procs.length > 0) {
       const all = Promise.all(procs.map((p) => p.exited));
@@ -752,12 +749,8 @@ export abstract class BaseSessionDriver<
     if (!st.background.replace(rawTasks, at)) return;
     this.emit(st.id, { type: "background.changed", count: st.background.count, tasks: st.background.snapshot(), at });
     if (st.background.active === wasActive || st.idleTimer === null) return;
-    if (!proc.closing && !this.busy(st) && !st.ended) {
-      if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {
-        this.clearTimer(st, "idleTimer");
-        this.closeStdin(st, proc, "auth_refresh");
-      } else this.armIdle(st, proc);
-    }
+    // Vendors report the drain right before they start a turn of their own, so a stale process retires in afterTurn instead.
+    if (!proc.closing && !this.busy(st) && !st.ended) this.armIdle(st, proc);
   }
 
   protected stopIdleBackgroundTasks(st: TState, proc: TProc): Promise<void> | null {
@@ -788,9 +781,18 @@ export abstract class BaseSessionDriver<
   protected closeStdin(st: TState, proc: TProc, reason: ClosingReason): void {
     proc.closing = reason;
     proc.child.stdin.end();
-    const grace = this.opts.interruptGraceMs;
     clearKillTimer(proc);
+    this.armCloseEscalation(st, proc);
+  }
+
+  protected armCloseEscalation(st: TState, proc: TProc): void {
+    const grace = this.opts.interruptGraceMs;
     proc.killTimer = setTimeout(() => {
+      // A turn the vendor started on its own after stdin EOF is not a stop request; let it finish before signalling.
+      if (st.proc === proc && runsTurnWhileClosing(proc.closing, this.busy(st))) {
+        this.armCloseEscalation(st, proc);
+        return;
+      }
       signalChild(proc.child, "SIGINT");
       proc.killTimer = setTimeout(() => {
         proc.killTimer = null;
@@ -799,11 +801,17 @@ export abstract class BaseSessionDriver<
     }, grace);
   }
 
-  protected sigintForInterrupt(st: TState, proc: TProc): void {
-    if (st.proc !== proc || proc.closing) return;
-    proc.closing = "interrupt";
-    signalChild(proc.child, "SIGINT");
+  /** Every stop or shutdown on a live or soft-closing process goes through here: SIGINT now, whether or not a turn runs at this instant. */
+  protected hardenClose(proc: TProc, reason: "interrupt" | "shutdown"): boolean {
+    if (proc.closing !== null && !isSoftClose(proc.closing)) return false;
+    proc.closing = reason;
     clearKillTimer(proc);
+    signalChild(proc.child, "SIGINT");
+    return true;
+  }
+
+  protected sigintForInterrupt(st: TState, proc: TProc): void {
+    if (st.proc !== proc || !this.hardenClose(proc, "interrupt")) return;
     proc.killTimer = setTimeout(() => {
       proc.killTimer = null;
       this.forceKillProc(st, proc);

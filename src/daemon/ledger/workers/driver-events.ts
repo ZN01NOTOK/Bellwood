@@ -1,6 +1,7 @@
 import { isSideChatWorkerRow } from "./kind.ts";
 import type { AgentSessionRow, ConversationId, MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { DriverEvent } from "../../../shared/driver.ts";
+import type { StopSource } from "../../../shared/turn.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { Pending } from "../context.ts";
 import { exitFailureReason } from "../messages.ts";
@@ -20,7 +21,7 @@ import {
   onlyManualCompact,
   reportMessageOf,
 } from "./reports.ts";
-import { backgroundKilledNote, notStarted, TURN_STOPPED, turnOutcome, type TurnOutcome } from "./text.ts";
+import { backgroundKilledNote, interruptReason, notStarted, TURN_STOPPED, turnOutcome, type TurnOutcome } from "./text.ts";
 import { clearMaxTime, clearMaxTimeIn, ensureTurnMaxTime } from "./timers.ts";
 import type { WorkersCtx } from "./types.ts";
 
@@ -206,7 +207,9 @@ function onTurnOutcome(
     if (waiting !== null && turn !== undefined) {
       w.backgroundWaits.releaseIn(p, session.id, { kind: "continued" });
     }
-    if (!quiet && turnMessageId !== null) insertTurnFailed(w, p, worker, turnMessageId, outcome.messageIds, outcome.reason);
+    // The PM never saw a draft held across a vendor-started wake turn, so the failure carries it.
+    const heldReply = waiting !== null && turn?.cause === "self" ? reportMessageOf(w, waiting.draftMessageId) : null;
+    if (!quiet && turnMessageId !== null) insertTurnFailed(w, p, worker, turnMessageId, outcome.messageIds, outcome.reason, undefined, null, heldReply);
     return;
   }
 
@@ -259,12 +262,14 @@ export function settleTurn(
     p.after.push(() => { w.turnStarts.delete(session.id); });
     return;
   }
-  const outcome = turnOutcome(event);
+  const outcome = turnOutcome(event, settled.turn.stopSource);
   if (outcome === null) return;
   onTurnOutcome(w, p, session, session.workerId, event, outcome, facts, { settled, previousRun });
 }
 
-export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessionRow, input: Exclude<DriverEvent, TurnEndedEvent>): void {
+export function afterDriverEvent(
+  w: WorkersCtx, p: Pending, session: AgentSessionRow, input: Exclude<DriverEvent, TurnEndedEvent>, exitStopSource: StopSource | null = null,
+): void {
   if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
   const workerId = session.workerId;
   const conversationId = session.conversationId;
@@ -307,13 +312,15 @@ export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessio
     p.after.push(() => { w.turnStarts.delete(session.id); });
     return;
   }
-  const outcome = turnOutcome(event);
+  // With no running turn, only a stop request closes a worker process with reason "interrupt"; session_ended stops end the worker first.
+  const stopSource = exitStopSource ?? (event.type === "session.exited" && event.reason === "interrupt" ? "user" : null);
+  const outcome = turnOutcome(event, stopSource);
   if (event.type === "session.exited" && event.reason !== "shutdown") {
     const { reason } = event;
     const followupNotifiesPm = outcome?.event === "turn_failed" && !isDirectChatTurn(w, worker, event.messageIds);
     const release: WaitRelease = followupNotifiesPm ? { kind: "continued" }
       : reason === "idle" ? { kind: "process_exited", reason }
-      : { kind: "process_exited", reason, failureReason: reason === "interrupt" ? TURN_STOPPED : exitFailureReason(event) };
+      : { kind: "process_exited", reason, failureReason: reason === "interrupt" ? interruptReason(stopSource) : exitFailureReason(event) };
     const wait = w.backgroundWaits.releaseIn(p, session.id, release);
     if (wait !== null && event.messageIds.length === 0) {
       p.after.push(() => { w.turnStarts.delete(session.id); });

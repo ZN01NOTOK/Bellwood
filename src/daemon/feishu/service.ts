@@ -11,7 +11,7 @@ import { api, handleError, isChatGone, sendText } from "./api.ts";
 import { onRawCardAction } from "./card-actions.ts";
 import { feishuChatMarker } from "./chats.ts";
 import { exportPeerApp, localPmChats, syncTransport } from "./connection.ts";
-import { createFeishuContext, isCenter, type FeishuContext } from "./context.ts";
+import { createFeishuContext, isCenter, serializeAppMutation, type FeishuContext } from "./context.ts";
 import { releaseAllInboundGates } from "./inbound-catchup.ts";
 import type { FeishuInboundPeerPort, FeishuInboundRelayPort, FeishuInboundStateSnapshot } from "./inbound-checkpoint.ts";
 import { onRawEvent } from "./inbound-dispatch.ts";
@@ -71,7 +71,8 @@ export interface FeishuServiceOptions {
 
 export interface FeishuServiceMeshHooks {
   activeDevices(): number;
-  onAppChanged(sync: FeishuPeerAppSync): void;
+  onAppChanged(sync: FeishuPeerAppSync): Promise<void> | void;
+  pullPeerApp?(): Promise<void> | void;
   onChatsSynced(chats: { chatId: FeishuChatId; pmId: PmId }[]): void;
   approvals(): { approvals: MeshApprovalView[]; joinedIds: ReadonlySet<string> } | null;
   beginApproval(requestId: string): Promise<unknown>;
@@ -96,6 +97,7 @@ export interface FeishuService extends FeishuLocalInbound {
 }
 
 async function chatDescription(ctx: FeishuContext, chatId: FeishuChatId): Promise<string | null> {
+  if (ctx.life.closed) return null;
   const local = ctx.store.chatById(chatId);
   if (local !== null && local.archivedAt === null) {
     if (local.target.kind === "pm" && local.target.pmId !== null) return feishuChatMarker(ctx.options.device.id, local.target.pmId);
@@ -133,17 +135,21 @@ function subscribe(ctx: FeishuContext) {
 
 async function start(ctx: FeishuContext) {
   subscribe(ctx);
-  try {
-    ctx.link.secrets = await readFeishuSecrets(ctx.options.secretsFile);
-  } catch (error) {
-    handleError(ctx, error);
-    return;
-  }
-  const app = ctx.store.app();
-  if (ctx.link.secrets === null || app === null || !app.enabled) return;
-  ctx.options.lease?.refresh();
-  // Do not await the long connection: a slow network or Feishu outage must not delay daemon startup.
-  void syncTransport(ctx);
+  await serializeAppMutation(ctx, async () => {
+    if (ctx.life.closed) return;
+    try {
+      ctx.link.secrets = await readFeishuSecrets(ctx.options.secretsFile);
+    } catch (error) {
+      handleError(ctx, error);
+      return;
+    }
+    if (ctx.life.closed) return;
+    const app = ctx.store.app();
+    if (ctx.link.secrets === null || app === null || !app.enabled) return;
+    ctx.options.lease?.refresh();
+    // Do not await the long connection: a slow network or Feishu outage must not delay daemon startup.
+    void syncTransport(ctx);
+  });
 }
 
 function unsubscribeAll(ctx: FeishuContext) {

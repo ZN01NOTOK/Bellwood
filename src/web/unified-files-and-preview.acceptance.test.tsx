@@ -285,7 +285,7 @@ describe("Unified right-hand pure-white preview, project files, and composer thu
       url: "blob:http://127.0.0.1/broken",
       target: null,
     };
-    withProviders(<FileViewerBody file={broken} />, "linux");
+    withProviders(<FileViewerBody file={broken} toolbar={null} />, "linux");
     const img = screen.getByRole("img", { name: "corrupt.png" });
     fireEvent.error(img);
     expect(screen.getByText("Can't preview this image")).toBeInTheDocument();

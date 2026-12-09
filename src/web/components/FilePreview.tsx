@@ -28,9 +28,8 @@ export function FilePreview({ file, open, onOpenChange }: { file: PreviewFile; o
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title={file.name} titleClassName="truncate border-b border-border py-5 pr-36 pl-5" className={cn(dialogSize(kind), "gap-0 overflow-hidden p-0")}>
-        {/* Sits beside the dialog's own Close, which is pinned at top-4 right-3. */}
-        <div ref={setToolbar} data-file-toolbar className="absolute top-4 right-12 flex items-center gap-1" />
+      <DialogContent title={file.name} headerActions={<div ref={setToolbar} data-file-toolbar className="flex shrink-0 items-center gap-1" />}
+        className={cn(dialogSize(kind), "gap-0 overflow-hidden p-0")}>
         <FileViewerBody file={file} toolbar={toolbar} />
       </DialogContent>
     </Dialog>

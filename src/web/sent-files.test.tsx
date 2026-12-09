@@ -95,8 +95,9 @@ describe("行内文件链接", () => {
 
       await userEvent.click(screen.getByRole("button", { name: "报告" }));
       const dialog = screen.getByRole("dialog", { name: "报告.pdf" });
-      expect(within(dialog).getByTitle("报告.pdf")).toHaveAttribute("src", `${API_PATHS.sentFile("0000000000000001", "报告.pdf")}?inline=1`);
-      expect(within(dialog).getByRole("link", { name: /Download/ })).toHaveAttribute("download", "报告.pdf");
+      expect(dialog.querySelector('iframe[title="报告.pdf"]')).toHaveAttribute("src", `${API_PATHS.sentFile("0000000000000001", "报告.pdf")}?inline=1`);
+      await userEvent.click(within(dialog).getByRole("button", { name: "File actions" }));
+      expect(screen.getByRole("link", { name: /Download/ })).toHaveAttribute("download", "报告.pdf");
     } finally {
       vi.unstubAllGlobals();
     }

@@ -394,25 +394,50 @@ void it("keeps the file reader's header icon group clear of the title and Close 
   const panelFindings = await runMachineChecks(page, { touch: false });
   assert.deepEqual(panelFindings.filter((f) => ["machine:overlap", "machine:clipped", "machine:header-keyline-sync", "machine:header-button-uniformity"].includes(f.rule)), []);
 
-  const dialogHtml = (toolbarRight: number) => `<!doctype html><html><head><style>${base}
+  const longName = "a-very-long-markdown-file-name-that-keeps-going-well-past-the-dialog-width-on-every-window.md";
+  const dialogShell = `${base}
     [role="dialog"] { position: fixed; top: 40px; left: 50%; width: 720px; transform: translateX(-50%); display: flex; flex-direction: column; border: 1px solid #e7e2d8; border-radius: 12px; overflow: hidden; }
-    h2 { margin: 0; padding: 20px 144px 20px 20px; font-size: 16px; font-weight: 600; line-height: 24px; border-bottom: 1px solid #e7e2d8; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .toolbar { position: absolute; top: 16px; right: ${toolbarRight}px; }
+    h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }`;
+  const icons = `${icon("Show source")}${icon("Copy")}${icon("File actions")}`;
+  const flexDialogHtml = (titleAttr: string) => `<!doctype html><html><head><style>${dialogShell}
+    header { height: 44px; padding: 0 12px 0 20px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #e7e2d8; }
+    h2 { min-width: 0; flex: 1; }
+  </style></head><body>
+    <div role="dialog" aria-label="${longName}">
+      <header><h2 ${titleAttr}>${longName}</h2><div class="group">${icons}${icon("Close")}</div></header>
+      <div class="scroll"><p>Body</p></div>
+    </div>
+  </body></html>`;
+  // The superseded layout: a padded title with the icon group pinned absolutely beside Close.
+  const absoluteDialogHtml = `<!doctype html><html><head><style>${dialogShell}
+    h2 { padding: 20px 144px 20px 20px; border-bottom: 1px solid #e7e2d8; }
+    .toolbar { position: absolute; top: 16px; right: 48px; }
     .close { position: absolute; top: 16px; right: 12px; }
   </style></head><body>
-    <div role="dialog" aria-label="README.md">
-      <h2 title="README.md">README.md</h2>
-      <div class="group toolbar">${icon("Show source")}${icon("Copy")}${icon("File actions")}</div>
+    <div role="dialog" aria-label="${longName}">
+      <h2 title="${longName}">${longName}</h2>
+      <div class="group toolbar">${icons}</div>
       <span class="close">${icon("Close")}</span>
       <div class="scroll"><p>Body</p></div>
     </div>
   </body></html>`;
 
-  await page.setContent(dialogHtml(40));
-  const leaked = await runMachineChecks(page, { touch: false });
-  assert.ok(leaked.some((f) => f.rule === "machine:overlap"), "expected machine:overlap when the icon group slides onto Close");
+  // Title text is not clickable, so machine:overlap cannot see it: measure the title's text box against the icon group.
+  const titleIntrusion = () => page.evaluate<number>(`(() => {
+    const title = document.querySelector("h2");
+    const textRight = title.getBoundingClientRect().right - parseFloat(getComputedStyle(title).paddingRight);
+    return textRight - document.querySelector(".group").getBoundingClientRect().left;
+  })()`);
 
-  await page.setContent(dialogHtml(48));
+  await page.setContent(absoluteDialogHtml);
+  assert.ok(await titleIntrusion() > 0, "expected a long title to run under the pinned icon group");
+
+  await page.setContent(flexDialogHtml(""));
+  const untitled = await runMachineChecks(page, { touch: false });
+  assert.ok(untitled.some((f) => f.rule === "machine:truncated-no-title"), "expected machine:truncated-no-title for a truncated title without a tooltip");
+
+  await page.setContent(flexDialogHtml(`title="${longName}"`));
+  assert.ok(await titleIntrusion() <= -8, "expected the truncated title to stop a gap short of the icon group");
   const dialogFindings = await runMachineChecks(page, { touch: false });
-  assert.equal(dialogFindings.some((f) => f.rule === "machine:overlap"), false);
+  assert.deepEqual(dialogFindings.filter((f) => ["machine:overlap", "machine:clipped", "machine:truncated-no-title", "machine:header-button-uniformity"].includes(f.rule)), []);
 });

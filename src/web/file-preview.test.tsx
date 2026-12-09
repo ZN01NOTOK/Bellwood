@@ -125,6 +125,11 @@ describe("Work panel reader", () => {
     await within(dialog).findByRole("heading", { level: 1, name: "Heading" });
     const toolbar = dialog.querySelector("[data-file-toolbar]")!;
     expect(within(toolbar as HTMLElement).getAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Show source", "Copy", "File actions"]);
+    const header = toolbar.closest("header")!;
+    expect(header).toHaveClass("flex", "h-11", "border-b");
+    expect(header.querySelector("h2")).toHaveAttribute("title", "README.md");
+    expect(header.querySelector("h2")).toHaveClass("min-w-0", "flex-1", "truncate");
+    expect(within(header).getAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Show source", "Copy", "File actions", "Close"]);
     expect(dialog.className).toContain("w-[min(92vw,60rem)]");
     expect(dialog.querySelector("[data-file-subbar]")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /^Open$/ })).toBeNull();
@@ -248,8 +253,7 @@ describe("按类型选渲染方式", () => {
 
   it("PDF：iframe 放浏览器自带的查看器，地址带 ?inline=1，不加 sandbox 属性（加了 Chrome 渲染不出）", () => {
     show(file("报告.pdf"));
-    const frame = screen.getByTitle("报告.pdf");
-    expect(frame.tagName).toBe("IFRAME");
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[title="报告.pdf"]')!;
     expect(frame).toHaveAttribute("src", `${API_PATHS.sentFile(ID, "报告.pdf")}?inline=1`);
     expect(frame).not.toHaveAttribute("sandbox");
     expect(calls).toEqual([]);
@@ -259,7 +263,7 @@ describe("按类型选渲染方式", () => {
 
   it("HTML：iframe sandbox 只有 allow-scripts（没有 allow-same-origin）", () => {
     show(file("页面.html"));
-    const frame = screen.getByTitle("页面.html");
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[title="页面.html"]')!;
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame).toHaveAttribute("src", `${API_PATHS.sentFile(ID, "页面.html")}?inline=1`);
   });

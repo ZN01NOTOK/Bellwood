@@ -13,6 +13,7 @@ Each `## vX.Y.Z` section becomes the GitHub release notes of that version and of
 - 项目经理记忆、角色、侧聊与项目终端：取消项目经理双模式区分，将性格设定统一为 **Memory**（`hub memory show/set`），新增项目级 `shared/` 共享记忆区、按角色引用投影、跨角色漂移审计与内联 **+ Index** 操作；新增项目级 Worker 角色（`hub role` / `--role`）与掩码编辑的私有 `.env` 注入。新增只读侧聊（Side chat）与按需展开的底部项目终端（支持在侧聊讨论后一键回传结论，项目经理也可通过 `hub terminal` 复用终端）；未绑定目录的项目经理同样支持侧聊与主目录终端。
 - 无边框看图窗与桌面视觉升级：聊天附件、汇报交付物、待发图片与项目文件图片均改为在深色半透明遮罩上居中悬浮的无边框看图窗打开，支持滚轮或双指缩放、拖拽平移、双击切换适配与 1:1、键盘快捷键（`+` `-` `0` `1` `Esc`）与点击空白处关闭，并保留下载、在访达中显示和打开操作。桌面端统一阅读字号、固定 **Settings** 页眉并重构 **Info** 与右侧全部工作面板；任务图升级为二维流程画布并统一九态图标与配色，右侧新增项目文件浏览器与纯白预览，输入框支持待发图片缩略图。
 - 更顺滑的流式输出与交互细节：对话回复改用解耦增量通道、自适应帧率调度与分块记忆化 Markdown，长回复输出更流畅，调整窗口大小或切换面板时不再误取消底部自动跟随；清洗模型输出中的 NUL 等不可见控制字符并丢弃纯空白正文，避免历史消息、Router 回复与流式气泡出现空块或乱码；持久健康告警支持一键关闭。
+- 仓库迁到 [`ZN01NOTOK/Bellwood`](https://github.com/ZN01NOTOK/Bellwood)：更新检查、下载链接与文档都改用新地址，旧地址会自动跳转，已安装的旧版本照常能检查到更新。
 
 ### English
 
@@ -25,6 +26,7 @@ Each `## vX.Y.Z` section becomes the GitHub release notes of that version and of
 - Memory, Worker roles, side chat, and project terminal: removed dual PM modes and unified personas into **Memory** (`hub memory show/set`) with a project `shared/` memory area, role-scoped projection, cross-role drift audits, and an inline **+ Index** action. Added project Worker roles (`hub role` / `--role`) and masked private `.env` injection. Added read-only PM side chats with inline return to the main thread and a collapsible bottom project terminal (also reusable by PMs via `hub terminal`); project-less PMs now support side chat and a home terminal too.
 - Frameless image lightbox and desktop visuals: chat attachments, report deliverables, staged uploads, and project file images now open in a frameless lightbox floating over a deep scrim, with wheel and pinch zoom, drag pan, double-click Fit/1:1 toggle, `+` `-` `0` `1` `Esc` shortcuts, click-outside dismiss, and Download, Show in Finder, and Open actions. Unified desktop reading size, pinned **Settings** headers, redesigned **Info** and all right-hand work panels, upgraded Task Graphs to a 2D flow canvas with unified nine-state icons and palette, added a project file browser and white preview surface, and added composer image thumbnails.
 - Smoother streaming and polish: decoupled delta streaming, adaptive animation-frame pacing, and block-memoized Markdown keep long replies smooth without losing bottom auto-follow on window resizes or panel toggles; invisible C0 control characters (such as NUL) are stripped and blank agent text segments are dropped across conversations, Router replies, and streaming bubbles to prevent garbled or empty entries; persistent health alerts can now be dismissed.
+- Repository moved to [`ZN01NOTOK/Bellwood`](https://github.com/ZN01NOTOK/Bellwood): update checks, download links, and docs use the new address. The old address redirects, so installed versions keep finding updates.
 
 ## v0.5.0
 

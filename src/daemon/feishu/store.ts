@@ -26,6 +26,11 @@ import type { FeishuCardRef } from "./cards.ts";
 import type { Db } from "../store/index.ts";
 import { lookKey, parseLookKey, type SlimeLook } from "../../shared/slimes.ts";
 
+export interface FeishuAppTombstone {
+  disconnectedAt: number;
+  dissolveChats: boolean;
+}
+
 export interface FeishuAppRecord {
   appId: FeishuAppId;
   brand: FeishuBrandName;
@@ -83,6 +88,8 @@ export interface FeishuStore {
   ): FeishuAppRecord;
   bindOwner(openId: FeishuOpenId, now: number): FeishuAppRecord;
   setEnabled(enabled: boolean, now: number): void;
+  tombstone(): FeishuAppTombstone | null;
+  saveTombstone(disconnectedAt: number, dissolveChats: boolean): void;
   clear(): void;
 
   chats(): FeishuChatBinding[];
@@ -221,6 +228,7 @@ export function createFeishuStore(db: Db): FeishuStore {
           kept?.createdAt ?? now,
           now,
         );
+        db.run("DELETE FROM feishu_app_tombstone");
         return app()!;
       });
     },
@@ -228,11 +236,24 @@ export function createFeishuStore(db: Db): FeishuStore {
       const current = app();
       if (current === null) throw new Error("feishu app not configured");
       if (current.ownerOpenId !== null) return current;
-      db.run("UPDATE feishu_app SET owner_open_id = ?, updated_at = ? WHERE id = 1", openId, now);
+      const stamp = Math.max(now, current.updatedAt + 1);
+      db.run("UPDATE feishu_app SET owner_open_id = ?, updated_at = ? WHERE id = 1", openId, stamp);
       return app()!;
     },
     setEnabled(enabled, now) {
       db.run("UPDATE feishu_app SET enabled = ?, updated_at = ? WHERE id = 1", enabled ? 1 : 0, now);
+    },
+    tombstone() {
+      const row = db.get<TombstoneRow>("SELECT disconnected_at, dissolve_chats FROM feishu_app_tombstone WHERE id = 1");
+      return row === undefined ? null : { disconnectedAt: row.disconnected_at, dissolveChats: row.dissolve_chats === 1 };
+    },
+    saveTombstone(disconnectedAt, dissolveChats) {
+      db.run(
+        `INSERT INTO feishu_app_tombstone (id, disconnected_at, dissolve_chats) VALUES (1, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET disconnected_at = excluded.disconnected_at, dissolve_chats = excluded.dissolve_chats`,
+        disconnectedAt,
+        dissolveChats ? 1 : 0,
+      );
     },
     clear,
 
@@ -431,6 +452,11 @@ export function createFeishuStore(db: Db): FeishuStore {
       );
     },
   };
+}
+
+interface TombstoneRow {
+  disconnected_at: number;
+  dissolve_chats: number;
 }
 
 interface AppRow {

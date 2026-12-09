@@ -72,11 +72,12 @@ export async function postPolicyCard(ctx: FeishuContext, chat: FeishuChatBinding
   const previous = ctx.store.postOf(ref);
   ctx.directory.notePolicyCard(chat.chatId, ctx.now());
   const posted = await postCardEntity(ctx, chat.chatId, policyCard(ctx, chat, target.pmId), uuid);
-  if (activeTarget(ctx, ctx.store.chatById(chat.chatId)) === null) return;
+  if (ctx.life.closed || activeTarget(ctx, ctx.store.chatById(chat.chatId)) === null) return;
   await repinSettingsCard(ctx, chat, ref, posted, previous);
 }
 
 export async function refreshPolicyCard(ctx: FeishuContext, pmId: PmId) {
+  if (ctx.life.closed) return;
   const chat = liveChatOfPm(ctx, pmId);
   const post = ctx.store.postOf({ kind: "chat_policy", pmId });
   if (chat === null || post === null || post.cardId === null || ctx.link.transport === null) return;
@@ -86,15 +87,16 @@ export async function refreshPolicyCard(ctx: FeishuContext, pmId: PmId) {
 }
 
 export async function postRouterSettingsCard(ctx: FeishuContext, chat: FeishuChatBinding, uuid = `fusa-rs-${randomUUID()}`) {
-  if (activeTarget(ctx, chat)?.kind !== "router") return;
+  if (ctx.life.closed || activeTarget(ctx, chat)?.kind !== "router") return;
   const ref: FeishuPostRef = { kind: "router_settings" };
   const previous = ctx.store.postOf(ref);
   const posted = await postCardEntity(ctx, chat.chatId, routerSettingsCard(ctx), uuid);
-  if (activeTarget(ctx, ctx.store.chatById(chat.chatId))?.kind !== "router") return;
+  if (ctx.life.closed || activeTarget(ctx, ctx.store.chatById(chat.chatId))?.kind !== "router") return;
   await repinSettingsCard(ctx, chat, ref, posted, previous);
 }
 
 export async function refreshRouterSettingsCard(ctx: FeishuContext) {
+  if (ctx.life.closed) return;
   const chat = ctx.store.chatOfTarget({ kind: "router" });
   const post = ctx.store.postOf({ kind: "router_settings" });
   if (chat === null || post === null || post.cardId === null || ctx.link.transport === null) return;

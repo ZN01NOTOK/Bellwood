@@ -1,7 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeExecutableFileAtomicSync } from "../src/daemon/platform/index.ts";
+
+export const FAKE_ACP_AGENT_PATH = fileURLToPath(
+  new URL("../src/vendors/_common/acp/fixtures/fake-acp-agent.ts", import.meta.url),
+);
 
 /**
  * Generates the exact modern npm `cmd-shim` batch file content (`%_prog%` format)

@@ -16,7 +16,7 @@ import {
   HANDOVER_RECENT_CHARS,
   HANDOVER_TIMEOUT_MS,
 } from "../../shared/limits.ts";
-import { handoverTokenThresholdOf, isAgentVendor, vendorLabel, vendorSpec, type AgentSetting, type AgentVendor } from "../../shared/vendors.ts";
+import { handoverExclusiveSessionOf, handoverTokenThresholdOf, isAgentVendor, vendorLabel, vendorSpec, type AgentSetting, type AgentVendor } from "../../shared/vendors.ts";
 import { commandNameOf } from "../../vendors/types.ts";
 import { deletePendingSessionSend, hasRunningSessionAction } from "../actions/index.ts";
 import { getAgentSession } from "../store/index.ts";
@@ -47,8 +47,10 @@ export interface HandoverOptions {
   autoRenew?: { contextTokens?: number; idleMs?: number; timeoutMs?: number };
   log?: (line: string) => void;
   onHandoverClaimable?: () => void;
+  onHandoverAbort?: (handoverId: HandoverId) => void;
   onRenewedIn?: (p: Pending, conversationId: ConversationId) => void;
   isSessionBusy?: (sessionId: SessionId) => boolean;
+  isSessionExclusiveHeld?: (sessionId: SessionId) => boolean;
   hasPendingDriverEvents?: (sessionId: SessionId) => boolean;
   hasPendingTurnCompletions?: (sessionId: SessionId) => boolean;
 }
@@ -134,12 +136,19 @@ export function createLedgerHandover(
   const timeoutMs = options.autoRenew?.timeoutMs ?? HANDOVER_TIMEOUT_MS;
   const log = options.log ?? (() => {});
   const onClaimable = options.onHandoverClaimable ?? (() => {});
+  const onAbort = options.onHandoverAbort ?? (() => {});
   const isSessionBusy = options.isSessionBusy ?? (() => false);
+  const isSessionExclusiveHeld = options.isSessionExclusiveHeld ?? (() => false);
   const hasPendingDriverEvents = options.hasPendingDriverEvents ?? (() => false);
   const hasPendingTurnCompletions = options.hasPendingTurnCompletions ?? (() => false);
 
   /** Only a cache; the database is the source of truth and a startup query rebuilds it. */
   const queue = new Set<ConversationId>();
+  const busyDeferred = new Set<ConversationId>();
+  const dropQueued = (conversationId: ConversationId) => {
+    queue.delete(conversationId);
+    busyDeferred.delete(conversationId);
+  };
   for (const row of db.all<{ id: number; vendor: string; context: number | null }>(
     `SELECT s.conversation_id AS id, s.vendor,
             CASE WHEN json_valid(s.token_usage) THEN json_extract(s.token_usage, '$.context') END AS context
@@ -166,6 +175,16 @@ export function createLedgerHandover(
     db.get("SELECT 1 AS x FROM messages WHERE conversation_id = ? AND session_id = ? AND status IN ('delivered', 'processing') LIMIT 1", session.conversationId, session.id) !==
     undefined;
 
+  const isExclusiveRow = (row: Pick<HandoverDbRow, "method" | "from_session_id">, session?: AgentSessionRow | null): boolean => {
+    if (row.method === "same_session") return true;
+    if (row.method !== null) return false;
+    const resolved = session === undefined ? getAgentSession(db, row.from_session_id) : session;
+    return resolved !== null && handoverExclusiveSessionOf(resolved.vendor);
+  };
+
+  const hasPendingConversationWork = (conversationId: ConversationId): boolean =>
+    db.get(`SELECT 1 AS x FROM messages WHERE conversation_id = ? AND status IN ('queued', 'delivered', 'processing') AND NOT ${CHECKLIST_REMINDER_SQL} LIMIT 1`, conversationId) !== undefined;
+
   const isQuiescent = (session: AgentSessionRow, opts?: { allowBackgroundTasks?: boolean }): boolean => {
     const live = liveOf(session.id);
     if (live.activity !== "idle") return false;
@@ -176,6 +195,12 @@ export function createLedgerHandover(
     if (hasPendingDriverEvents(session.id)) return false;
     if (hasPendingTurnCompletions(session.id)) return false;
     return true;
+  };
+
+  const canClaimQueued = (row: HandoverDbRow, session: AgentSessionRow): boolean => {
+    const exclusive = isExclusiveRow(row, session);
+    if (exclusive && (isSessionExclusiveHeld(session.id) || hasPendingConversationWork(row.conversation_id))) return false;
+    return isQuiescent(session, { allowBackgroundTasks: !exclusive });
   };
 
   const attemptsOf = (fromSessionId: SessionId): { counted: number; until: number } => {
@@ -246,7 +271,7 @@ export function createLedgerHandover(
       const { counted } = attemptsOf(row.from_session_id);
       if (counted >= AUTO_RENEW_MAX_ATTEMPTS) {
         log(`[auto-renew] 项目经理 ${row.from_session_id} 号会话自动换新会话试了 ${counted} 次都没写成交接，这一代不再自动换（资料页的“开新会话”照常能用）：${reason}`);
-        p.after.push(() => queue.delete(row.conversation_id));
+        p.after.push(() => dropQueued(row.conversation_id));
         return;
       }
       if (stillCurrent(session)) insertRow(p, session, true);
@@ -271,7 +296,7 @@ export function createLedgerHandover(
       p.changes.push({ type: "pm.updated", data: { pm: toPm(pmRow(session.pmId)!) } });
     }
     // Do not retry immediately; the conversation re-enters the queue at the end of the next turn.
-    p.after.push(() => queue.delete(row.conversation_id));
+    p.after.push(() => dropQueued(row.conversation_id));
   };
 
   /** If too much happened after the cut point, the handover is abandoned and rewritten. */
@@ -342,7 +367,7 @@ export function createLedgerHandover(
       t,
       row.id,
     );
-    p.after.push(() => queue.delete(conversationId));
+    p.after.push(() => dropQueued(conversationId));
     if (old.pmId !== null) enqueueHandoverAgendaNoticeIn(ctx, p, { handoverId: row.id, pmId: old.pmId, conversationId, sessionId: next.id });
     if (!vendorSwitch) options.onRenewedIn?.(p, conversationId);
     return true;
@@ -359,10 +384,11 @@ export function createLedgerHandover(
     return write(() => {
       const t = now();
       for (const conversationId of queue) {
+        if (busyDeferred.has(conversationId)) continue;
         const row = activeOf(conversationId);
         if (row === undefined || row.status !== "queued" || row.method === "in_session") continue;
         const session = getAgentSession(db, row.from_session_id);
-        if (!stillCurrent(session) || !isQuiescent(session, { allowBackgroundTasks: true })) continue;
+        if (!stillCurrent(session) || !canClaimQueued(row, session)) continue;
         if (row.auto === 1 && t < attemptsOf(session.id).until) continue;
         db.run("UPDATE handovers SET status = 'forking', cut_message_id = ?, started_at = ?, updated_at = ? WHERE id = ?", maxMessageId(), t, t, row.id);
         const auto = row.auto === 1;
@@ -416,6 +442,18 @@ export function createLedgerHandover(
         db.run("UPDATE handovers SET status = 'queued', method = 'in_session', failure_reason = ?, updated_at = ? WHERE id = ?", failure.detail, now(), handoverId);
         return;
       }
+      if (failure.kind === "busy") {
+        db.run(
+          "UPDATE handovers SET status = 'queued', method = NULL, fork_ref = NULL, started_at = NULL, failure_reason = NULL, updated_at = ? WHERE id = ?",
+          now(),
+          handoverId,
+        );
+        p.after.push(() => {
+          queue.add(row.conversation_id);
+          busyDeferred.add(row.conversation_id);
+        });
+        return;
+      }
       failRow(p, row, withDetail(failure.kind, failure.detail));
     });
 
@@ -432,6 +470,7 @@ export function createLedgerHandover(
       .map((row) => ({ handoverId: row.id, vendor: row.vendor, ref: JSON.parse(row.fork_ref) as ForkRef }));
 
   const recoverAfterRestart = (): void => {
+    busyDeferred.clear();
     write((p) => {
       const rows = db.all<HandoverDbRow>("SELECT * FROM handovers WHERE status IN ('forking', 'writing') AND (method IS NULL OR method != 'in_session')");
       for (const row of rows) failRow(p, row, HANDOVER_REASONS.restart);
@@ -445,7 +484,15 @@ export function createLedgerHandover(
       const conversation = privateConversation(pmId)!;
       const active = activeOf(conversation.id);
       if (active !== undefined) {
-        if (active.auto === 1) db.run("UPDATE handovers SET auto = 0, updated_at = ? WHERE id = ?", now(), active.id);
+        const wasAuto = active.auto === 1;
+        if (wasAuto) db.run("UPDATE handovers SET auto = 0, updated_at = ? WHERE id = ?", now(), active.id);
+        const session = active.status === "queued" && active.method !== "in_session" ? getAgentSession(db, active.from_session_id) : null;
+        const claimable = stillCurrent(session) && canClaimQueued(wasAuto ? { ...active, auto: 0 } : active, session);
+        p.after.push(() => {
+          const clearedDeferred = busyDeferred.delete(conversation.id);
+          queue.add(conversation.id);
+          if (claimable && (clearedDeferred || wasAuto)) onClaimable();
+        });
         return { handoverId: active.id };
       }
       return { handoverId: insertRow(p, currentSession(conversation.id)!, false).id };
@@ -461,6 +508,8 @@ export function createLedgerHandover(
           endWriting(request);
           if (request.status === "queued") transition(p, request.id, "stopped");
         }
+      } else if (active.status === "forking" || active.status === "writing") {
+        p.after.push(() => onAbort(active.id));
       }
       db.run(
         "UPDATE handovers SET status = 'abandoned', failure_reason = 'archived', updated_at = ? WHERE id = ?",
@@ -468,8 +517,8 @@ export function createLedgerHandover(
         active.id,
       );
     }
-    queue.delete(conversationId);
-    p.after.push(() => queue.delete(conversationId));
+    dropQueued(conversationId);
+    p.after.push(() => dropQueued(conversationId));
   };
 
   const switchVendorIn = (p: Pending, conversationId: ConversationId, agent: AgentSetting): void => {
@@ -501,6 +550,8 @@ export function createLedgerHandover(
             p.stops.push({ conversationId, sessionId: session.id });
           }
         }
+      } else if (active.status === "forking" || active.status === "writing") {
+        p.after.push(() => onAbort(active.id));
       }
       const t = now();
       const updated = db.get<HandoverDbRow>(
@@ -550,7 +601,7 @@ export function createLedgerHandover(
         active.id,
       );
       const old = getAgentSession(db, active.from_session_id);
-      if (old === null || !autoAllowed(old)) queue.delete(conversationId);
+      if (old === null || !autoAllowed(old)) dropQueued(conversationId);
       return;
     }
     db.run("UPDATE handovers SET to_vendor = NULL, to_model = NULL, to_effort = NULL, updated_at = ? WHERE id = ?", now(), active.id);
@@ -659,7 +710,18 @@ export function createLedgerHandover(
     p.stops.push({ conversationId: session.conversationId!, sessionId: session.id });
   };
 
+  const abortExclusiveIn = (p: Pending, conversationId: ConversationId, reason: string): boolean => {
+    const row = activeOf(conversationId);
+    if (row === undefined || (row.status !== "forking" && row.status !== "writing") || !isExclusiveRow(row)) return false;
+    failRow(p, row, reason);
+    p.after.push(() => onAbort(row.id));
+    return true;
+  };
+
+  const stopExclusiveIn = (p: Pending, conversationId: ConversationId): boolean => abortExclusiveIn(p, conversationId, HANDOVER_REASONS.stopped);
+
   const userPostedIn = (p: Pending, conversationId: ConversationId) => {
+    if (abortExclusiveIn(p, conversationId, HANDOVER_REASONS.userMessage)) return;
     const row = inSessionOf(conversationId);
     if (row === undefined) return;
     const session = getAgentSession(db, row.from_session_id)!;
@@ -740,16 +802,19 @@ export function createLedgerHandover(
     }
     if (event.type === "background.changed") {
       if (event.count === 0 && queue.has(conversationId)) {
+        p.after.push(() => busyDeferred.delete(conversationId));
         const row = activeOf(conversationId);
         if (row?.status === "ready") trySwitch(p, row);
+        else if (row?.status === "queued" && row.method !== "in_session" && canClaimQueued(row, session)) p.after.push(onClaimable);
       }
       return;
     }
     if (event.type === "message.requeued" || event.type === "message.cancelled") {
       if (!queue.has(conversationId) || !stillCurrent(session)) return;
+      p.after.push(() => busyDeferred.delete(conversationId));
       const row = activeOf(conversationId);
       if (row?.status === "ready" && row.from_session_id === session.id) trySwitch(p, row);
-      else if (row?.status === "queued" && row.method !== "in_session" && isQuiescent(session, { allowBackgroundTasks: true })) p.after.push(onClaimable);
+      else if (row?.status === "queued" && row.method !== "in_session" && canClaimQueued(row, session)) p.after.push(onClaimable);
       return;
     }
     if (event.type !== "turn.ended" && event.type !== "session.exited" && event.type !== "driver.error") return;
@@ -783,7 +848,10 @@ export function createLedgerHandover(
       if (autoAllowed(session)) insertRow(p, session, true);
       return;
     }
-    if (row?.status === "queued" && row.method !== "in_session") p.after.push(onClaimable);
+    if (row?.status === "queued" && row.method !== "in_session") {
+      p.after.push(() => busyDeferred.delete(conversationId));
+      if (canClaimQueued(row, session)) p.after.push(onClaimable);
+    }
   };
   const actionFailedIn = (p: Pending, action: AnyActionRow) => {
     if (action.type !== "session.send") return;
@@ -824,14 +892,18 @@ export function createLedgerHandover(
         liveOf(session.id).activity !== "idle" ||
         inFlightTo(session) ||
         isSessionBusy(session.id) ||
+        isSessionExclusiveHeld(session.id) ||
         hasPendingDriverEvents(session.id) ||
         hasPendingTurnCompletions(session.id)
       );
     }
-    if (message.status !== "queued" || !queue.has(message.conversation_id)) return false;
+    if (message.status !== "queued") return false;
+    if (message.session_id !== null && isSessionExclusiveHeld(message.session_id)) return true;
+    if (!queue.has(message.conversation_id)) return false;
     const row = activeOf(message.conversation_id);
     if (row === undefined || message.session_id !== row.from_session_id) return false;
     if (row.status === "ready") return (liveOf(row.from_session_id).backgroundTasks ?? 0) === 0;
+    if ((row.status === "forking" || row.status === "writing") && isExclusiveRow(row)) return true;
     if (row.method !== "in_session" || row.status !== "writing") return false;
     const session = getAgentSession(db, row.from_session_id);
     const request = session === null ? undefined : requestOf(session);
@@ -842,6 +914,7 @@ export function createLedgerHandover(
     if (queue.size === 0) return;
     const session = getAgentSession(db, sessionId);
     if (session === null || session.role !== "pm" || session.conversationId === null || !queue.has(session.conversationId)) return;
+    busyDeferred.delete(session.conversationId);
     const row = activeOf(session.conversationId);
     if (row === undefined || row.from_session_id !== sessionId) return;
     if (row.status === "ready" && isQuiescent(session)) {
@@ -849,7 +922,7 @@ export function createLedgerHandover(
         const fresh = activeOf(session.conversationId!);
         if (fresh?.status === "ready" && fresh.from_session_id === sessionId) trySwitch(p, fresh);
       });
-    } else if (row.status === "queued" && row.method !== "in_session" && isQuiescent(session, { allowBackgroundTasks: true })) {
+    } else if (row.status === "queued" && row.method !== "in_session" && canClaimQueued(row, session)) {
       onClaimable();
     }
   };
@@ -861,12 +934,12 @@ export function createLedgerHandover(
       const session = currentSession(conversationId);
       const row = activeOf(conversationId);
       if (session === null || session.role !== "pm" || session.status === "ended" || session.status === "broken") {
-        if (row === undefined) queue.delete(conversationId);
+        if (row === undefined) dropQueued(conversationId);
         continue;
       }
       if (row === undefined) {
         if (autoAllowed(session)) write((p) => insertRow(p, session, true));
-        else queue.delete(conversationId);
+        else dropQueued(conversationId);
         continue;
       }
       const live = liveOf(session.id);
@@ -875,12 +948,15 @@ export function createLedgerHandover(
         else if (row.from_session_id === session.id && isQuiescent(session)) write((p) => trySwitch(p, row));
         continue;
       }
-      if (row.method !== "in_session") continue;
+      if (row.method !== "in_session") {
+        if (row.status === "queued" && busyDeferred.delete(conversationId) && canClaimQueued(row, session)) onClaimable();
+        continue;
+      }
       if (row.status === "queued") {
         if (!isQuiescent(session)) continue;
         if (row.auto === 1) {
           if (t - Math.max(row.updated_at, session.lastEventAt ?? 0) < idleMs) continue;
-          if (db.get(`SELECT 1 AS x FROM messages WHERE conversation_id = ? AND status IN ('queued', 'delivered', 'processing') AND NOT ${CHECKLIST_REMINDER_SQL} LIMIT 1`, conversationId) !== undefined) continue;
+          if (hasPendingConversationWork(conversationId)) continue;
         }
         write((p) => requestIn(p, session, row));
         continue;
@@ -906,6 +982,7 @@ export function createLedgerHandover(
     failureReasonOfTurn,
     actionFailedIn,
     userPostedIn,
+    stopExclusiveIn,
     sessionPreamble,
     runAutoRenew,
     recoverAfterRestart,

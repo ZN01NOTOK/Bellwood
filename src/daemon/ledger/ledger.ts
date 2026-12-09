@@ -155,9 +155,11 @@ export interface LedgerOptions {
   log?: (line: string) => void;
   skillFiles?: SkillFiles;
   onHandoverClaimable?: HandoverOptions["onHandoverClaimable"];
+  onHandoverAbort?: HandoverOptions["onHandoverAbort"];
   onCatalogClaimable?: ProjectCatalogLedgerOptions["onCatalogClaimable"];
   onStopSettled?: (sessionId: SessionId) => void;
   isSessionBusy?: HandoverOptions["isSessionBusy"];
+  isSessionExclusiveHeld?: HandoverOptions["isSessionExclusiveHeld"];
 }
 
 function buildLedgerFiles(options: LedgerOptions, userHome: string, dataHome: string): LedgerFiles {
@@ -472,11 +474,11 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   });
   const messages = createLedgerMessages(ctx, sessions, {
     assertUserCanPost: (id) => { persona.assertConversationNotArchived(id); assertWorkerOpenForUser(db, id); },
-    afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
+    afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); }, afterUserRetry: (p, id) => { handover.userPostedIn(p, id); },
     onIndependentAskCreated: (p, session, message, askOptions) => router.bridgeAskIn(p, session, message, askOptions),
     ownsInput: (id) => turns.ownsInput(id),
     requestTurnStop: (p, id, source) => turns.requestStopIn(p, id, source),
-    afterUserStop: (p, session) => { workers.settleStoppedSteeredPmTurnIn(p, session); },
+    afterUserStop: (p, session) => { workers.settleStoppedSteeredPmTurnIn(p, session); }, abortHandoverOnStop: (p, id) => handover.stopExclusiveIn(p, id),
     nextStopId: stopSettlement.nextStopId,
     stopTakenInput: (p, id, source) => turns.stopInputIn(p, id, source),
     onHubChecklist: (p, session, event) => {
@@ -548,8 +550,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     findTranscript: options.findTranscript,
     autoRenew: options.autoRenew,
     log: options.log,
-    onHandoverClaimable: options.onHandoverClaimable,
-    isSessionBusy: options.isSessionBusy,
+    onHandoverClaimable: options.onHandoverClaimable, onHandoverAbort: options.onHandoverAbort,
+    isSessionBusy: options.isSessionBusy, isSessionExclusiveHeld: options.isSessionExclusiveHeld,
     hasPendingDriverEvents: (sessionId) => driverEvents.hasPending(sessionId),
     hasPendingTurnCompletions: (sessionId) => completions.blocksSend(sessionId),
     onRenewedIn: (p, conversationId) => {

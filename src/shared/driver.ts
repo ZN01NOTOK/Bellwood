@@ -364,6 +364,10 @@ export interface Driver {
   markEnding?(sessionId: SessionId): void;
   /** Closes idle sessions for the vendor and marks active sessions to retire after their current turn. */
   invalidateVendorAuth?(vendor: AgentVendor): void;
+  /** Yields any idle live process for `sessionId` and prevents concurrent spawns until the returned release runs. */
+  acquireSessionExclusive?(sessionId: SessionId): Promise<(() => void) | null>;
+  /** True while an exclusive handover lease is held (or being acquired) for `sessionId`. */
+  isSessionExclusiveHeld?(sessionId: SessionId): boolean;
   onEvent(listener: DriverEventListener): Unsubscribe;
 }
 

@@ -166,8 +166,10 @@ describe("HUB_MANUAL completeness", () => {
 
   it("documents memory tags, resident/entry caps, action-triggered index entries, and role selection in the PM manual", () => {
     const pmManual = renderHubManual("pm", "claude");
-    expect(pmManual).toContain("6 KB");
-    expect(pmManual).toContain("300 B");
+    expect(pmManual).toContain("8 KB");
+    expect(pmManual).toContain("400 B");
+    expect(pmManual).toContain("每轮都会带进系统提示词");
+    expect(pmManual).toContain("换代交接会忘掉旧对话细节");
     expect(pmManual).toContain("`- [rule]`");
     expect(pmManual).toContain("`- [index]`");
     expect(pmManual).toContain("`- [until YYYY-MM-DD]`");

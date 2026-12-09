@@ -92,7 +92,7 @@ describe("hubLimitsHelpLine", () => {
     expect(line).not.toContain("旧用法 router ask");
   });
 
-  it("exposes resident 6 KB / entry 300 B / heading 60 B and role count 12 on memory.set & role.set while preserving 32 KB storage cap on memory.text", () => {
+  it("exposes resident 8 KB / entry 400 B / heading 60 B and role count 12 on memory.set & role.set while preserving 32 KB storage cap on memory.text", () => {
     expect(HUB_LIMITS["memory.text"].max).toBe(MAX_PERSONA_BYTES);
     expect(HUB_LIMITS["memory.text"].commands).toEqual([]);
 

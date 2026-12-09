@@ -1,15 +1,26 @@
 import { ASK_CARD_WHERE, TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "./hub.ts";
 import { HANDOFF_NOTE_MAX_CHARS, HANDOFF_TOTAL_MAX_CHARS, STEP_SLOT_NAME_MAX_CHARS, TAKEOVER_PREDECESSORS_MAX } from "./limits.ts";
-import { HUB_COMMAND as HUB } from "./names.ts";
+import { HUB_COMMAND as HUB, ORCHESTRATION_SKILL_NAME, TASK_GRAPH_SKILL_NAME } from "./names.ts";
+import { orchestrationSkillCatalogEntry } from "./orchestration-skill.ts";
 import { skillNameOf } from "./skill-names.ts";
 import { formatGraphLimitsHelp } from "./hub-limits.ts";
 
-export const TASK_GRAPH_SKILL_NAME = "fusa-task-graph";
+export { TASK_GRAPH_SKILL_NAME };
+
+export const BUILTIN_PRODUCT_SKILL_NAMES: ReadonlySet<string> = new Set([
+  TASK_GRAPH_SKILL_NAME,
+  ORCHESTRATION_SKILL_NAME,
+]);
 
 export const TASK_GRAPH_MANUAL_SUMMARY = "建图、改图、换人与步骤跟进的做法";
 
+export function isBuiltinProductSkill(name: string): boolean {
+  return BUILTIN_PRODUCT_SKILL_NAMES.has(name.toLowerCase());
+}
+
 export function isInternalSkillCommand(name: string): boolean {
-  return skillNameOf(name.trim().replace(/^[/$]+/u, ""))?.toLowerCase() === TASK_GRAPH_SKILL_NAME;
+  const normalized = skillNameOf(name.trim().replace(/^[/$]+/u, ""));
+  return normalized !== null && isBuiltinProductSkill(normalized);
 }
 
 export const TASK_GRAPH_SKILL_DESCRIPTION =
@@ -74,4 +85,8 @@ ${taskGraphSkillBody()}`;
 
 export function taskGraphSkillCatalogEntry(): string {
   return `${TASK_GRAPH_SKILL_NAME}\n${TASK_GRAPH_SKILL_DESCRIPTION}`;
+}
+
+export function productSkillsCatalogEntry(): string {
+  return [taskGraphSkillCatalogEntry(), orchestrationSkillCatalogEntry()].join("\n");
 }

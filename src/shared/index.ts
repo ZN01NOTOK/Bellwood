@@ -46,6 +46,7 @@ export * from "./slimes.ts";
 export * from "./snapshot.ts";
 export * from "./store.ts";
 export * from "./task-graph-compat.ts";
+export * from "./orchestration-skill.ts";
 export * from "./task-graph-skill.ts";
 export * from "./taken-input.ts";
 export * from "./terminal.ts";

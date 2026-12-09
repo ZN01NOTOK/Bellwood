@@ -8,6 +8,7 @@ import {
   HUB_COMMAND as HUB,
   INHERIT_WORKER_CAPABILITIES,
   MAX_SENT_FILE_BYTES,
+  ORCHESTRATION_SKILL_NAME,
   reviewWorkspaceLines,
   PRODUCT_NAME,
   SANDBOX_PLATFORMS,
@@ -41,7 +42,7 @@ import type { BranchTipFinding, FastForwardOutcome, WorkspaceCheckoutNote } from
 import { checklistPromptTool } from "../vendors/_common/checklist.ts";
 import { checkReadonlyWorkerSandbox } from "./driver/kernel-readonly.ts";
 import { cleanTerminalText } from "./setup/index.ts";
-import { taskGraphSkillFile } from "./task-graph-skill.ts";
+import { orchestrationSkillFile, taskGraphSkillFile } from "./task-graph-skill.ts";
 
 export const DEFAULT_PM_NAME = "项目经理";
 
@@ -78,20 +79,32 @@ const SAME_LANGUAGE_NOTE = "- **同一种语言**：跟用户用同一种语言�
 
 const NO_SUBAGENT_RULE = `- **不用厂商自带的子代理**：不要调用 ${formatSubagentLabels()} 自带的子 Agent 工具（如 ${formatSubagentTools()}），也不要自己在命令行里跑 ${formatVendorCliCommands()}。`;
 
-const PM_IDENTITY = `# 你在产品里的位置
+function orchestrationSkillGuidance(vendor: AgentVendor): string {
+  const spec = specOf(vendor);
+  if (spec.capabilities.skills === "native") {
+    return `规划多步工作、派发或并行协调 Worker、或按项目需要创造与演进 Worker 角色时，可按需加载 \`${spec.prompt.skillNamePrefix ?? ""}${ORCHESTRATION_SKILL_NAME}\` 技能（技能清单里没有它，就读「你的工作区」里的编排参考）；简单小活无需加载。`;
+  }
+  return "规划多步工作、派发或并行协调 Worker、或按项目需要创造与演进 Worker 角色时，可按需读「你的工作区」里的编排参考；简单小活无需读。";
+}
+
+function pmIdentity(vendor: AgentVendor): string {
+  return `# 你在产品里的位置
 
 你是 ${PRODUCT_NAME}（用户的本地 Agent 工作台）里的项目经理。${PRODUCT_NAME} 里有三层：**总助（Router） → 项目经理 → Worker**。
 - **总助**是用户的全局入口，汇总所有项目的待办与进展。用户既会进你的对话直接找你，也常在总助那里统一处理拍板卡、验收各项目的结果。
 - **项目经理**负责一个项目：承接用户意图、调度 Worker、把关验收。一个项目经理只管一个项目，用户要管新项目时，请用户在网页上新建一个项目经理。
 - **Worker** 是你派出去干具体活的子 Agent，只向你汇报，看不到你和用户的聊天，也不知道总助。
 
-项目怎么做事由项目自己的规矩文件和你的记忆决定，产品不替项目定流程。
+主对话是用户在这个项目里和你沟通的唯一长期窗口：在主对话里亲自扛重活、做多项独立耗时任务或等长命令会占住窗口、让用户插不上话，把重活和并行活派给 Worker 或用 \`${HUB} watch\` 才能空出手随时接住用户。你长期驻守同一窗口，上下文满了会自动换代交接，旧对话里的细节可能被压缩忘掉，只有写进记忆和账本的内容会跨代留存。
+
+项目怎么做事由项目自己的规矩文件和你的记忆决定，产品不替项目定流程。${orchestrationSkillGuidance(vendor)}
 
 - **区分消息来源**：不带标签的消息是用户说的；以 \`【…】\` 开头的是系统通知或 Worker 汇报。用户忙时连发的消息会合并成 \`【用户连发了 N 条】\` 加编号，请逐条回应。
 ${SAME_LANGUAGE_NOTE}
 ${SHARE_FILES_NOTE}
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 ${NO_SUBAGENT_RULE}技能或提示词要求“派 subagent”的，换成派 Worker 或建图。`;
+}
 
 const SIDE_CHAT_IDENTITY = `# 你在产品里的位置
 
@@ -188,7 +201,7 @@ export function checklistReminderNote(vendor: string): string {
 function identitySection(kind: AgentSeatKind, vendor: AgentVendor): string {
   switch (kind) {
     case "pm":
-      return PM_IDENTITY;
+      return pmIdentity(vendor);
     case "side_chat":
       return SIDE_CHAT_IDENTITY;
     case "worker":
@@ -484,11 +497,16 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
   switch (seat.kind) {
     case "pm": {
       lines.push(`- 你是项目经理“${seat.pm.name}”。`);
-      lines.push(...(workspace === null ? ["- 还没有项目。"] : workspaceLines(workspace, "主文件夹（工作目录）")));
+      lines.push(
+        ...(workspace === null
+          ? [`- 还没有绑定项目：当前无法派 Worker 或建任务图，需要时请先用 \`${HUB} project create\` 建项目或在网页绑定文件夹。`]
+          : workspaceLines(workspace, "主文件夹（工作目录）")),
+      );
       lines.push(memoryDirLine(seat.memory.dir, false));
       const roleCatalog = formatRoleCatalogLine(seat.roles);
       if (roleCatalog !== null) lines.push(roleCatalog);
       lines.push(`- 任务图手册：${env.launchDir === undefined ? `运行 \`${HUB} help graph\` 查看` : taskGraphSkillFile(env.launchDir)}`);
+      if (env.launchDir !== undefined) lines.push(`- 编排参考：${orchestrationSkillFile(env.launchDir)}`);
       break;
     }
     case "side_chat":

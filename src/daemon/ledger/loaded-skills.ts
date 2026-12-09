@@ -14,7 +14,7 @@ import {
   type KnownSkill,
   type ToolCall,
 } from "../../shared/skill-loads.ts";
-import { TASK_GRAPH_SKILL_NAME } from "../../shared/task-graph-skill.ts";
+import { isBuiltinProductSkill } from "../../shared/task-graph-skill.ts";
 import type { SkillFiles } from "../skill-files.ts";
 import type { LedgerContext } from "./context.ts";
 import {
@@ -135,8 +135,8 @@ export function createLedgerLoadedSkills(ctx: LedgerContext, skillFiles: SkillFi
     const catalog = rows.length === 0 ? null : skillFiles.catalog(next, { fresh: true });
 
     for (const row of rows) {
-      // Built-in fusa-task-graph is written asynchronously on next's session.start and already linked in prompt.ts.
-      if (row.name === TASK_GRAPH_SKILL_NAME) continue;
+      // Built-in product skills are written asynchronously on next's session.start and already linked in prompt.ts.
+      if (isBuiltinProductSkill(row.name)) continue;
       const skill = catalog?.byKey(row.skill_key) ?? catalog?.named(row.name) ?? null;
       if (skill === null) {
         missing.push({ name: row.name, path: row.path });

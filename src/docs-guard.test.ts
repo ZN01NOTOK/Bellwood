@@ -44,7 +44,6 @@ const ROOT_LINK_CHECKED_DOCS = [
 ] as const;
 
 const SKILL_LINK_CHECKED_DIRS = [
-  ".agents/skills/bellwood-orchestration",
   ".agents/skills/verify",
   ".agents/skills/tester",
 ] as const;

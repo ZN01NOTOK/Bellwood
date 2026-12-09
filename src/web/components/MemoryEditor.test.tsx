@@ -87,16 +87,16 @@ describe("MemoryEditor", () => {
     const nearText = `- [rule] ${"a".repeat(Math.ceil(MEMORY_RESIDENT_MAX_BYTES * 0.82))}`;
     const { rerenderEditor } = renderEditor({ savedText: "- [rule] Keep replies short." });
     const bar = screen.getByRole("progressbar", { name: "Resident memory usage" });
-    expect(bar).toHaveAttribute("aria-valuetext", "28 B of 6 KB");
-    expect(screen.getByText("28 B of 6 KB")).toHaveClass("text-muted-foreground");
+    expect(bar).toHaveAttribute("aria-valuetext", "28 B of 8 KB");
+    expect(screen.getByText("28 B of 8 KB")).toHaveClass("text-muted-foreground");
 
     rerenderEditor({ savedText: nearText, syncKey: "1:1" });
-    expect(screen.getByText(/4\.9 KB of 6 KB|5 KB of 6 KB/)).toHaveClass("text-warn-foreground");
+    expect(screen.getByText(/6\.6 KB of 8 KB|6\.7 KB of 8 KB/)).toHaveClass("text-warn-foreground");
 
-    const overText = Array.from({ length: 40 }, (_, i) => `- [rule] Rule ${i}: ${"x".repeat(160)}`).join("\n");
+    const overText = Array.from({ length: 50 }, (_, i) => `- [rule] Rule ${i}: ${"x".repeat(160)}`).join("\n");
     rerenderEditor({ savedText: overText, syncKey: "1:2" });
-    expect(screen.getByText(/of 6 KB/)).toHaveClass("text-danger");
-    expect(screen.getByRole("list", { name: "Memory findings" })).toHaveTextContent(/exceeds the 6 KB limit/);
+    expect(screen.getByText(/of 8 KB/)).toHaveClass("text-danger");
+    expect(screen.getByRole("list", { name: "Memory findings" })).toHaveTextContent(/exceeds the 8 KB limit/);
   });
 
   it("saves compliant edits immediately without asking for confirmation", async () => {
@@ -341,7 +341,7 @@ describe("MemoryEditor", () => {
     const auditA = memoryAuditViewOf("pm", resident, items, TODAY);
     const auditB = memoryAuditViewOf("pm", resident, items, TODAY);
     expect(auditB).toBe(auditA);
-    expect(memoryMeterOf(4_506).label).toBe("4.4 KB of 6 KB");
+    expect(memoryMeterOf(4_506).label).toBe("4.4 KB of 8 KB");
   });
 
   it("stacks inline delete confirmation above right-aligned buttons with anywhere-wrap for long filenames and indexed warnings, and wraps long collision errors", async () => {
@@ -474,7 +474,7 @@ describe("MemoryEditor", () => {
     const user = userEvent.setup();
     const lines = [
       ...Array.from({ length: 120 }, (_, i) => `- untagged entry ${i + 1}`),
-      ...Array.from({ length: 40 }, (_, i) => `- [rule] long entry ${i + 1}: ${"detail ".repeat(55)}`),
+      ...Array.from({ length: 40 }, (_, i) => `- [rule] long entry ${i + 1}: ${"detail ".repeat(60)}`),
       "",
       "Loose line one",
       "",
@@ -505,7 +505,7 @@ describe("MemoryEditor", () => {
     const triggers = within(findingsList).getAllByRole("button", { expanded: false });
     expect(triggers.map((btn) => btn.textContent)).toEqual([
       "Text outside entries2",
-      "Entries over 300 B40",
+      "Entries over 400 B40",
       "Missing leading tags120",
       "Unindexed memory files40",
     ]);

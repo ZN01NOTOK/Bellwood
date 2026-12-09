@@ -488,6 +488,7 @@ function FirstRunProviderCheck({ client, onDone }: { client: HubClient; onDone: 
   const catalogs = useServerModelCatalogs({ enabled: true, client });
   useEffect(() => {
     if (catalogs === undefined || catalogs.length === 0) return;
+    if (catalogs.some((c) => c.probing === true) && pickableVendorCatalogs(catalogs).length === 0) return;
     onDone(pickableVendorCatalogs(catalogs).length === 0);
   }, [catalogs, onDone]);
   return null;

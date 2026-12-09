@@ -7,6 +7,7 @@ import { CHANGE_BUFFER_SIZE, CONVERSATION_LOOKUP_MAX_IDS, PRODUCT_NAME, WAITING_
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
 import { ACCOUNT_QUERY_KEY, completedWorkKey, queryClient } from "./query-client.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
+import { modelsQueryKey } from "./models.tsx";
 import { useDeviceReminders } from "./notify.ts";
 import { projectTerminalKey } from "./terminal-model.ts";
 import {
@@ -115,6 +116,22 @@ describe("DeviceHub change stream recovery", () => {
         expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectTerminalKey(device, 9), exact: true }),
       );
     }
+  });
+
+  it("refreshes cached model catalogs when models.updated arrives over WebSocket", async () => {
+    installFakeWebSocket();
+    const qc = new QueryClient();
+    const key = modelsQueryKey(LOCAL_DEVICE);
+    qc.setQueryData(key, []);
+    const fetchSpy = vi.spyOn(qc, "fetchQuery");
+    const { hub } = await readyHub(null, makeSnapshot({ seq: 1, bootId: BOOT_A }), qc);
+    onTestFinished(() => hub.dispose());
+    const ws = socketsFor(null).at(-1)!;
+    ws.open();
+    ws.push({ type: "models.updated" });
+    await vi.waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: key, staleTime: 0 })),
+    );
   });
 
   it("fetches a full remote snapshot after resync and reconnects with its new boot even when its sequence is lower", async () => {

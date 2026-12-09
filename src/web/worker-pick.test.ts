@@ -144,6 +144,28 @@ describe("workerPickRows：引用稳定（WeakMap 按 catalogs 数组缓存）",
     expect(again).toEqual(first);
     expect(again).not.toBe(first);
   });
+
+  it("shows a single disabled loading row instead of bundled models while a vendor catalog is probing", () => {
+    const probingCatalogs: readonly ModelCatalog[] = [
+      catalog("agy", { source: "bundled", availability: "unknown", probing: true }),
+    ];
+    const rows = workerPickRows(probingCatalogs, ["agy"], "");
+    expect(rows).toEqual({
+      level: "model",
+      items: [{ id: "worker:model:__loading__", label: "Loading models…", detail: "", insert: "", disabled: true }],
+    });
+    expect(workerPickRows(probingCatalogs, ["agy", "gemini-4-carbon"], "")).toBeNull();
+
+    const liveCatalogs: readonly ModelCatalog[] = [
+      catalog("agy", {
+        source: "vendor",
+        availability: "available",
+        probing: true,
+        models: [{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", description: null, efforts: ["low", "high"] }],
+      }),
+    ];
+    expect(workerPickRows(liveCatalogs, ["agy"], "")?.items.map((i) => i.insert)).toEqual([WORKER_PICK_DEFAULT, "gemini-4-hydrogen"]);
+  });
 });
 
 describe("workerPickFromArgs", () => {

@@ -59,18 +59,17 @@ export default defineVendor({
   },
   models: {
     bundled: [
-      { id: "gemini-4-argon", label: "Gemini 4 Argon", efforts: STANDARD_EFFORTS },
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", efforts: STANDARD_EFFORTS },
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: EFFORTS },
+      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: STANDARD_EFFORTS },
+      { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: EFFORTS },
       { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: STANDARD_EFFORTS },
       { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: STANDARD_EFFORTS },
-      { id: "gpt-oss-120b", label: "GPT-OSS 120B", efforts: ["medium"] },
-      { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: EFFORTS },
     ],
     customModel: true,
-    customModelExample: "如 gemini-4-argon",
+    customModelExample: "如 gemini-4-carbon",
     efforts: EFFORTS,
     effortLabels: { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" },
-    routerDefault: { model: "gemini-3.8-flash", effort: "low" },
+    routerDefault: { model: "gemini-4-carbon", effort: "low" },
     effortInModelId: true,
     flags: { model: "--model", effort: "--effort" },
     shortName: (model) => {

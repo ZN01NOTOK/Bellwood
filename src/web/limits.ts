@@ -17,6 +17,8 @@ export const SECOND_TICK_MS = 1_000;
 export const MINUTE_TICK_MS = 60_000;
 // Usage re-reads the daemon snapshot this often only while a vendor probe is in flight.
 export const QUOTA_REFRESHING_POLL_MS = 1_000;
+// Fallback poll while any vendor catalog reports probing and WS push has not yet settled it.
+export const MODEL_CATALOG_PROBING_POLL_MS = 1_500;
 
 // Workbench column widths are rem so they follow the interface scale.
 export const SHELL_RAIL_REM = 4.5;

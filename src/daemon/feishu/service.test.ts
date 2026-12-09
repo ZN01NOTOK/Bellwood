@@ -964,9 +964,9 @@ describe("createFeishuService：群设置卡随叫随到", () => {
     await settle();
     expect(ledger.getPersona(lin.pmId)).toMatchObject({ vendor: "codex", model: "gpt-6-luna", effort: "high" });
 
-    expect((await chooseOption(chat, post.messageId, vendorAction, "agy", OWNER)).toast?.type).not.toBe("error");
+    expect((await chooseOption(chat, post.messageId, vendorAction, "cursor", OWNER)).toast?.type).not.toBe("error");
     await settle();
-    expect((await chooseOption(chat, post.messageId, modelAction, "gpt-oss-120b", OWNER)).toast?.type).toBe("success");
+    expect((await chooseOption(chat, post.messageId, modelAction, "composer-2.5", OWNER)).toast?.type).toBe("success");
     await settle();
     latestCard = fake.callsOf("card.update").findLast((u) => u.card_id === post.cardId)!.card.data;
     expect(latestCard).toContain("不支持");

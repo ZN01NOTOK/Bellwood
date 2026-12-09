@@ -14,6 +14,7 @@ import {
 import type { MenuItem } from "./composer-suggest.ts";
 import { rankMatches, WORKER_ARG_LEVELS } from "./composer-trigger.ts";
 import { DEFAULT_CHOICE, defaultModelText } from "./format.ts";
+import { isCatalogLoading } from "./models.tsx";
 
 export const WORKER_PICK_DEFAULT = "default";
 
@@ -62,6 +63,12 @@ function compute(catalogs: readonly ModelCatalog[], args: readonly string[], que
   const catalog = catalogs.find((c) => c.vendor === args[0]);
   if (!catalog || !isSelectable(catalog.availability)) return null;
   if (level === "model") {
+    if (isCatalogLoading(catalog)) {
+      return {
+        level,
+        items: [{ id: "worker:model:__loading__", label: "Loading models…", detail: "", insert: "", disabled: true }],
+      };
+    }
     return rank(
       level,
       [
@@ -71,6 +78,7 @@ function compute(catalogs: readonly ModelCatalog[], args: readonly string[], que
       query,
     );
   }
+  if (isCatalogLoading(catalog)) return null;
   const model = args[1] === WORKER_PICK_DEFAULT ? null : args[1]!;
   if (model !== null && !catalog.models.some((m) => m.id === model)) return null;
   const efforts = effortsFor(catalog, model);

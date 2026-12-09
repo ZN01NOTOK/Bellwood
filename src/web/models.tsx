@@ -14,6 +14,7 @@ import {
 } from "../shared/index.ts";
 import type { HubClient } from "./client.ts";
 import { useClient } from "./device-scope.tsx";
+import { MODEL_CATALOG_PROBING_POLL_MS } from "./limits.ts";
 import { useHubQueryClient } from "./query-client.ts";
 
 export const MODEL_CATALOG_REVALIDATE_MS = 5_000;
@@ -23,6 +24,14 @@ const CatalogEnabledContext = createContext(false);
 const catalogKey = (client: HubClient) => client.device ?? "";
 export const modelsQueryKey = (key: string) => ["models", key] as const;
 const refreshUnusableQueryKey = (key: string) => ["models", key, REFRESH_UNUSABLE] as const;
+
+export function isCatalogLoading(catalog: ModelCatalog): boolean {
+  return catalog.probing === true && catalog.source !== "vendor";
+}
+
+function hasProbingCatalog(catalogs: readonly ModelCatalog[] | undefined): boolean {
+  return catalogs?.some((c) => c.probing === true) === true;
+}
 
 function parseCatalogs(res: ModelsResponse): ModelCatalog[] {
   return Array.isArray(res?.catalogs) ? res.catalogs.map(completeModelCatalog) : [];
@@ -75,6 +84,7 @@ export function ModelCatalogProvider({ children }: { children: ReactNode; now?: 
 }
 
 const BUNDLED: readonly ModelCatalog[] = AGENT_VENDORS.map((v) => bundledModelCatalog(v));
+const LOADING_BUNDLED: readonly ModelCatalog[] = BUNDLED.map((c) => ({ ...c, probing: true }));
 
 export function useServerModelCatalogs({
   enabled = true,
@@ -93,6 +103,7 @@ export function useServerModelCatalogs({
       queryFn: () => fetchCatalogs(client),
       staleTime: MODEL_CATALOG_REVALIDATE_MS,
       enabled,
+      refetchInterval: ({ state }) => (enabled && hasProbingCatalog(state.data) ? MODEL_CATALOG_PROBING_POLL_MS : false),
     },
     qc,
   );
@@ -104,16 +115,18 @@ export function useModelCatalogs(active = true): readonly ModelCatalog[] {
   const client = useClient();
   const qc = useHubQueryClient();
   const key = catalogKey(client);
-  const { data: catalogs } = useQuery(
+  const { data: catalogs, isError } = useQuery(
     {
       queryKey: modelsQueryKey(key),
       queryFn: () => fetchCatalogs(client),
       staleTime: MODEL_CATALOG_REVALIDATE_MS,
       enabled,
+      refetchInterval: ({ state }) => (enabled && hasProbingCatalog(state.data) ? MODEL_CATALOG_PROBING_POLL_MS : false),
     },
     qc,
   );
-  return catalogs?.length ? catalogs : BUNDLED;
+  if (catalogs?.length) return catalogs;
+  return enabled && !isError ? LOADING_BUNDLED : BUNDLED;
 }
 
 export function useModelCatalog(vendor: AgentVendor): ModelCatalog {

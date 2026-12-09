@@ -568,6 +568,10 @@ export interface TerminalChangedMessage {
   pmId: PmId;
 }
 
+export interface ModelsUpdatedMessage {
+  type: "models.updated";
+}
+
 export type SessionStreamMode = "reset" | "append" | "clear";
 
 export interface SessionStreamDeltaMessage {
@@ -579,7 +583,7 @@ export interface SessionStreamDeltaMessage {
   delta?: string;
 }
 
-export type WsServerMessage = Change | ResyncMessage | AccountUpdatedMessage | TerminalChangedMessage | SessionStreamDeltaMessage;
+export type WsServerMessage = Change | ResyncMessage | AccountUpdatedMessage | TerminalChangedMessage | ModelsUpdatedMessage | SessionStreamDeltaMessage;
 
 export interface HeartbeatMessage {
   type: "heartbeat";

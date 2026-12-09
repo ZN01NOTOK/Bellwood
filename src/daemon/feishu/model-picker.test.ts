@@ -72,7 +72,12 @@ describe("buildPmModelSection 与 resolvePmModelEdit（项目经理模型与思�
     expect(cursorSection.selects.map((s) => s.field)).toEqual(["vendor", "model"]);
     expect(cursorSection.fixedEffortNote).toContain("思考程度");
 
-    const singleModel = buildPmModelSection({ vendor: "agy", model: "gpt-oss-120b", effort: null }, catalogs());
+    const singleCats = catalogs({
+      agy: {
+        models: [...bundledModelCatalog("agy").models, { id: "fixed-tier-model", label: "Fixed Tier", description: null, efforts: ["medium"] }],
+      },
+    });
+    const singleModel = buildPmModelSection({ vendor: "agy", model: "fixed-tier-model", effort: null }, singleCats);
     expect(singleModel.selects.map((s) => s.field)).toEqual(["vendor", "model"]);
     expect(singleModel.fixedEffortNote).toContain("思考程度");
   });
@@ -92,7 +97,12 @@ describe("buildPmModelSection 与 resolvePmModelEdit（项目经理模型与思�
   });
 
   it("联动编辑：切厂商清空模型和思考程度；切模型保留兼容思考程度、清掉不兼容或单档模型的思考程度；切未登录厂商回 toast", () => {
-    const cats = catalogs({ codex: { availability: "signed_out" } });
+    const cats = catalogs({
+      codex: { availability: "signed_out" },
+      agy: {
+        models: [...bundledModelCatalog("agy").models, { id: "fixed-tier-model", label: "Fixed Tier", description: null, efforts: ["medium"] }],
+      },
+    });
     expect(resolvePmModelEdit({ vendor: "claude", model: "sonnet", effort: "high" }, cats, "vendor", "agy")).toEqual({
       ok: true,
       next: { vendor: "agy", model: null, effort: null },
@@ -101,13 +111,13 @@ describe("buildPmModelSection 与 resolvePmModelEdit（项目经理模型与思�
     expect(denied.ok).toBe(false);
     if (!denied.ok) expect(denied.toast).toContain("登录");
 
-    expect(resolvePmModelEdit({ vendor: "agy", model: "gemini-4-argon", effort: "high" }, cats, "model", "claude-opus-5-5")).toEqual({
+    expect(resolvePmModelEdit({ vendor: "agy", model: "gemini-4-carbon", effort: "high" }, cats, "model", "claude-opus-5-5")).toEqual({
       ok: true,
       next: { vendor: "agy", model: "claude-opus-5-5", effort: "high" },
     });
-    expect(resolvePmModelEdit({ vendor: "agy", model: "gemini-4-argon", effort: "high" }, cats, "model", "gpt-oss-120b")).toEqual({
+    expect(resolvePmModelEdit({ vendor: "agy", model: "gemini-4-carbon", effort: "high" }, cats, "model", "fixed-tier-model")).toEqual({
       ok: true,
-      next: { vendor: "agy", model: "gpt-oss-120b", effort: null },
+      next: { vendor: "agy", model: "fixed-tier-model", effort: null },
     });
     expect(resolvePmModelEdit({ vendor: "claude", model: "sonnet", effort: "high" }, cats, "model", FEISHU_DEFAULT_OPTION)).toEqual({
       ok: true,
@@ -160,7 +170,12 @@ describe("buildRouterModelSection 与 resolveRouterModelEdit（总助模型与�
     expect(explicit.selects.find((s) => s.field === "model")?.initialOption).toBe("gpt-6-luna");
     expect(explicit.selects.find((s) => s.field === "effort")?.initialOption).toBe("high");
 
-    const fixed = buildRouterModelSection({ vendor: "agy", model: "gpt-oss-120b", effort: "medium", updatedAt: 1 }, catalogs());
+    const fixedCats = catalogs({
+      agy: {
+        models: [...bundledModelCatalog("agy").models, { id: "fixed-tier-model", label: "Fixed Tier", description: null, efforts: ["medium"] }],
+      },
+    });
+    const fixed = buildRouterModelSection({ vendor: "agy", model: "fixed-tier-model", effort: "medium", updatedAt: 1 }, fixedCats);
     expect(fixed.selects.map((s) => s.field)).toEqual(["vendor", "model"]);
     expect(fixed.fixedEffortNote).toContain("思考程度");
   });

@@ -16,6 +16,12 @@ import {
 } from "../../shared/index.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import type { CatalogFingerprint } from "../../shared/paths.ts";
+import {
+  loadPersistedModelCatalogs,
+  normalizePersistedCatalog,
+  savePersistedModelCatalogs,
+  type PersistedVendorCatalogEntry,
+} from "./model-catalog-cache.ts";
 
 export const STDERR_TAIL_CHARS = 500;
 
@@ -70,6 +76,7 @@ export function defaultAvailabilityOfError(vendor: AgentVendor, error: unknown):
 
 export interface ModelCatalogsOptions {
   sources: Partial<Record<AgentVendor, VendorCatalogSource>>;
+  cacheFile?: string;
   now?: () => number;
   log?: (line: string) => void;
   ensureUsableBudgetMs?: number;
@@ -80,11 +87,12 @@ export interface ModelCatalogsOptions {
 }
 
 export interface ModelCatalogs {
-  list(options?: { refresh?: boolean | "unusable"; vendor?: AgentVendor }): Promise<ModelCatalog[]>;
+  list(options?: { refresh?: boolean | "unusable"; vendor?: AgentVendor; waitMs?: number }): Promise<ModelCatalog[]>;
   current(vendor: AgentVendor): ModelCatalog | null;
   availability(vendor: AgentVendor): VendorAvailability;
   ensureUsable(vendor: AgentVendor): Promise<VendorAvailability>;
   report(vendor: AgentVendor, availability: VendorAvailability): void;
+  onChange(listener: (vendor: AgentVendor) => void): () => void;
   close(): Promise<void>;
 }
 
@@ -107,7 +115,8 @@ function fingerprintChanged(previous: CatalogFingerprint | null, current: Catalo
   return previous !== null && (previous.inputs !== current?.inputs || previous.probeState !== current?.probeState);
 }
 
-function resetCatalog(slot: VendorCatalogSlot, fingerprint: CatalogFingerprint | null): void {
+function resetCatalog(slot: VendorCatalogSlot, fingerprint: CatalogFingerprint | null): boolean {
+  const hadState = slot.cached !== null || slot.availability !== null;
   slot.cached = null;
   slot.cachedAt = 0;
   slot.degraded = false;
@@ -115,6 +124,59 @@ function resetCatalog(slot: VendorCatalogSlot, fingerprint: CatalogFingerprint |
   slot.availabilityAt = 0;
   slot.failedAt = null;
   slot.fingerprint = fingerprint;
+  return hadState;
+}
+
+function hydratePersistedSlots(
+  cacheFile: string,
+  slots: LRUCache<AgentVendor, VendorCatalogSlot>,
+  installed: (slot: VendorCatalogSlot) => boolean,
+  fingerprintOf: (slot: VendorCatalogSlot, force: boolean) => CatalogFingerprint | null,
+  now: number,
+  log: (line: string) => void,
+): Partial<Record<AgentVendor, PersistedVendorCatalogEntry>> {
+  const loaded = loadPersistedModelCatalogs(cacheFile, now, log);
+  const persisted: Partial<Record<AgentVendor, PersistedVendorCatalogEntry>> = {};
+  let dirty = loaded.dirty;
+
+  for (const vendor of AGENT_VENDORS) {
+    const entry = loaded.entries[vendor];
+    if (!entry) continue;
+    const slot = slots.get(vendor)!;
+    if (!slot.source || !installed(slot)) {
+      dirty = true;
+      continue;
+    }
+    const currentFp = fingerprintOf(slot, true);
+    if (currentFp === null || currentFp.inputs !== entry.inputs) {
+      dirty = true;
+      continue;
+    }
+    slot.cached = entry.catalog;
+    slot.cachedAt = entry.probedAt;
+    slot.degraded = false;
+    slot.availability = "available";
+    slot.availabilityAt = entry.probedAt;
+    slot.fingerprint = { inputs: entry.inputs, probeState: entry.probeState };
+    persisted[vendor] = entry;
+  }
+
+  if (dirty) savePersistedModelCatalogs(cacheFile, persisted, log);
+  return persisted;
+}
+
+async function waitUpTo(promises: readonly Promise<void>[], waitMs: number): Promise<void> {
+  if (promises.length === 0 || waitMs <= 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, waitMs);
+    timer.unref();
+  });
+  try {
+    await Promise.race([Promise.allSettled(promises), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function probeCatalog(source: VendorCatalogSource, vendor: AgentVendor, signal: AbortSignal) {
@@ -141,9 +203,11 @@ async function probeCatalog(source: VendorCatalogSource, vendor: AgentVendor, si
 export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalogs {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => {});
+  const cacheFile = options.cacheFile?.trim() ? options.cacheFile.trim() : undefined;
   const ensureUsableBudgetMs = options.ensureUsableBudgetMs ?? VENDOR_RECHECK_BUDGET_MS;
   let closed = false;
   const controller = new AbortController();
+  const listeners = new Set<(vendor: AgentVendor) => void>();
 
   const slots = new LRUCache<AgentVendor, VendorCatalogSlot>({ max: AGENT_VENDORS.length });
   for (const vendor of AGENT_VENDORS) {
@@ -174,11 +238,39 @@ export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalog
     }
     return slot.fingerprintSeen;
   };
+  const persisted: Partial<Record<AgentVendor, PersistedVendorCatalogEntry>> = cacheFile
+    ? hydratePersistedSlots(cacheFile, slots, installed, fingerprintOf, now(), log)
+    : {};
+
+  const emitChange = (vendor: AgentVendor): void => {
+    if (closed || listeners.size === 0) return;
+    for (const listener of listeners) {
+      try {
+        listener(vendor);
+      } catch {
+      }
+    }
+  };
+  const persistVendor = (vendor: AgentVendor, entry: PersistedVendorCatalogEntry): void => {
+    if (!cacheFile || closed) return;
+    persisted[vendor] = entry;
+    savePersistedModelCatalogs(cacheFile, persisted, log);
+  };
+  const evictPersisted = (vendor: AgentVendor): void => {
+    if (!cacheFile || persisted[vendor] === undefined) return;
+    delete persisted[vendor];
+    if (!closed) savePersistedModelCatalogs(cacheFile, persisted, log);
+  };
+  const clearSlot = (slot: VendorCatalogSlot, fingerprint: CatalogFingerprint | null): void => {
+    const hadState = resetCatalog(slot, fingerprint);
+    evictPersisted(slot.vendor);
+    if (hadState) emitChange(slot.vendor);
+  };
   const checkFingerprintChanged = (slot: VendorCatalogSlot, next: CatalogFingerprint | null): boolean => {
     if (!fingerprintChanged(slot.fingerprint, next)) return false;
     // Preserve live cached catalogs when only probeState changes so a degraded re-probe cannot overwrite them.
     if (slot.fingerprint !== null && slot.fingerprint.inputs !== next?.inputs) {
-      resetCatalog(slot, next);
+      clearSlot(slot, next);
       if (!closed) options.onInputsChanged?.(slot.vendor);
     } else if (slot.fingerprint !== null && slot.fingerprint.probeState !== next?.probeState) {
       slot.fingerprint = next;
@@ -204,7 +296,7 @@ export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalog
         const after = fingerprintOf(slot, true);
         // Some CLIs rewrite catalog or account state during discovery itself.
         if (before?.inputs !== after?.inputs) {
-          resetCatalog(slot, after);
+          clearSlot(slot, after);
           options.onInputsChanged?.(slot.vendor);
           continue;
         }
@@ -218,12 +310,21 @@ export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalog
         slot.fingerprint = after;
         slot.availability = availability;
         slot.availabilityAt = at;
+        if (catalog !== null && !degraded && catalog.source === "vendor" && after !== null && availability !== "not_installed" && availability !== "signed_out") {
+          const clean = normalizePersistedCatalog(catalog);
+          if (clean !== null) {
+            persistVendor(slot.vendor, { probedAt: at, inputs: after.inputs, probeState: after.probeState, catalog: clean });
+          }
+        } else if (availability === "not_installed" || availability === "signed_out") {
+          evictPersisted(slot.vendor);
+        }
         if (reason !== null) log(`${LOG_PREFIX} 没问到 ${slot.vendor} 的模型名单（${reason}）`);
         return;
       }
       slot.failedAt = now();
     })().finally(() => {
       slot.inflight = null;
+      emitChange(slot.vendor);
     });
     return slot.inflight;
   };
@@ -234,32 +335,55 @@ export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalog
     return slot.availability ?? "unknown";
   };
   const retryDue = (slot: VendorCatalogSlot) => slot.failedAt === null || now() - slot.failedAt >= MODEL_CATALOG_RETRY_MS;
-  const result = (slot: VendorCatalogSlot): ModelCatalog => ({ ...(slot.cached ?? bundledModelCatalog(slot.vendor)), availability: availabilityOf(slot) });
+  const result = (slot: VendorCatalogSlot): ModelCatalog => {
+    const base: ModelCatalog = { ...(slot.cached ?? bundledModelCatalog(slot.vendor)), availability: availabilityOf(slot) };
+    return slot.inflight !== null ? { ...base, probing: true } : base;
+  };
 
-  const catalogOf = async (slot: VendorCatalogSlot, refresh: boolean | "unusable"): Promise<ModelCatalog> => {
-    if (!slot.source || closed) return result(slot);
+  const prepareSlot = (slot: VendorCatalogSlot, refresh: boolean | "unusable"): { probe: Promise<void> | null; startedNew: boolean } => {
+    if (!slot.source || closed) return { probe: null, startedNew: false };
     if (!installed(slot)) {
-      resetCatalog(slot, null);
-      return result(slot);
+      clearSlot(slot, null);
+      return { probe: null, startedNew: false };
     }
     const changed = refresh !== true && invalidateOnChange(slot);
     const usable = slot.availability === null || isSelectable(slot.availability);
-    if (refresh === true || changed || (refresh === "unusable" && !usable)) await ask(slot);
-    else if (slot.cached === null) {
-      if (slot.inflight || retryDue(slot)) await ask(slot);
-    } else if (!slot.inflight && retryDue(slot) && (
+    const wasInflight = slot.inflight !== null;
+    if (refresh === true || changed || (refresh === "unusable" && !usable)) {
+      return { probe: ask(slot), startedNew: !wasInflight };
+    }
+    if (slot.cached === null) {
+      if (slot.inflight || retryDue(slot)) return { probe: ask(slot), startedNew: !wasInflight };
+      return { probe: null, startedNew: false };
+    }
+    if (!slot.inflight && retryDue(slot) && (
       slot.failedAt !== null || now() - slot.cachedAt >= MODEL_CATALOG_FRESH_MS || (!usable && now() - slot.availabilityAt >= MODEL_CATALOG_RETRY_MS)
     )) {
       void ask(slot).catch((error: unknown) => log(`${LOG_PREFIX} ${slot.vendor}: ${String(error)}`));
     }
-    return result(slot);
+    return { probe: null, startedNew: false };
   };
 
   return {
     async list(opts = {}) {
       const refresh = opts.refresh ?? false;
       const vendors = opts.vendor !== undefined ? [opts.vendor] : AGENT_VENDORS;
-      return Promise.all(vendors.map((vendor) => catalogOf(slotOf(vendor), refresh)));
+      if (opts.waitMs === undefined) {
+        return Promise.all(vendors.map(async (vendor) => {
+          const slot = slotOf(vendor);
+          const { probe } = prepareSlot(slot, refresh);
+          if (probe !== null) await probe;
+          return result(slot);
+        }));
+      }
+      const prepared = vendors.map((vendor) => {
+        const slot = slotOf(vendor);
+        return { slot, ...prepareSlot(slot, refresh) };
+      });
+      // Wait up to waitMs only for probes freshly started by this request; already-inflight slow probes return immediately with probing: true.
+      const toWait = prepared.filter((p) => p.probe !== null && p.startedNew).map((p) => p.probe!);
+      await waitUpTo(toWait, opts.waitMs);
+      return prepared.map((p) => result(p.slot));
     },
     current(vendor) {
       const slot = slotOf(vendor);
@@ -274,38 +398,34 @@ export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalog
       if (slot.source && !closed && installed(slot) && (
         invalidateOnChange(slot) || unasked || !isSelectable(availabilityOf(slot))
       )) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timedOut = new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, ensureUsableBudgetMs);
-        });
-        try {
-          await Promise.race([ask(slot), timedOut]);
-        } finally {
-          clearTimeout(timer);
-        }
+        await waitUpTo([ask(slot)], ensureUsableBudgetMs);
       }
       return availabilityOf(slot);
     },
     report(vendor, availability) {
       const slot = slotOf(vendor);
+      if (availability === "not_installed" || availability === "signed_out") {
+        evictPersisted(vendor);
+      }
       if (slot.availability === availability) return;
       slot.availability = availability;
       slot.availabilityAt = now();
+      emitChange(vendor);
+    },
+    onChange(listener) {
+      if (closed) return () => {};
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     async close() {
       closed = true;
+      listeners.clear();
       controller.abort();
       const pending = [...slots.values()].map((s) => s.inflight).filter((p): p is Promise<void> => p !== null);
       if (pending.length === 0) return;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        Promise.allSettled(pending),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, PROBE_SHUTDOWN_DRAIN_MS);
-          timer.unref();
-        }),
-      ]);
-      clearTimeout(timer);
+      await waitUpTo(pending, PROBE_SHUTDOWN_DRAIN_MS);
     },
   };
 }

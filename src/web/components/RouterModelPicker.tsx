@@ -1,5 +1,5 @@
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
-import { ChevronDown, ChevronRight } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight, Loader2 } from "../ui/icons.ts";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -23,7 +23,7 @@ import {
 import { localClient } from "../client.ts";
 import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
-import { ADD_PROVIDER_LABEL, useModelCatalogs, useRefreshModelCatalogs, useRevalidateModels } from "../models.tsx";
+import { ADD_PROVIDER_LABEL, isCatalogLoading, useModelCatalogs, useRefreshModelCatalogs, useRevalidateModels } from "../models.tsx";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Drawer, DrawerContent, DrawerTitle } from "../ui/drawer.tsx";
@@ -43,6 +43,8 @@ interface RouterModelEffortFieldsProps {
   selectedVendor: AgentVendor;
   selectedCatalog: ModelCatalog;
   selectedChoice: { model: string; effort: string | null };
+  explicitModel: string | null;
+  loadingModels: boolean;
   unlistedSelectedModel: boolean;
   showEffort: boolean;
   supportedEfforts: readonly string[];
@@ -57,6 +59,8 @@ function RouterModelEffortFields({
   selectedVendor,
   selectedCatalog,
   selectedChoice,
+  explicitModel,
+  loadingModels,
   unlistedSelectedModel,
   showEffort,
   supportedEfforts,
@@ -71,19 +75,49 @@ function RouterModelEffortFields({
           Model
         </label>
         <Select value={selectedChoice.model} onValueChange={onModelChange}>
-          <SelectTrigger id={modelSelectId} aria-label="Model" variant="plain" onPointerDown={revalidateModels} onFocus={revalidateModels}>
-            <SelectValue />
+          <SelectTrigger
+            id={modelSelectId}
+            aria-label="Model"
+            aria-busy={loadingModels || undefined}
+            variant="plain"
+            onPointerDown={revalidateModels}
+            onFocus={revalidateModels}
+          >
+            {loadingModels && explicitModel === null ? (
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <Loader2 className="size-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">Loading models…</span>
+              </span>
+            ) : (
+              <SelectValue />
+            )}
           </SelectTrigger>
           <SelectContent>
-            {selectedCatalog.models.map((m) => (
-              <SelectItem key={m.id} value={m.id} title={m.description ?? undefined}>
-                {m.label}
-              </SelectItem>
-            ))}
-            {unlistedSelectedModel && (
-              <SelectItem value={selectedChoice.model}>
-                {modelShortLabel(selectedVendor, selectedChoice.model, selectedCatalog)}
-              </SelectItem>
+            {loadingModels ? (
+              <>
+                {explicitModel !== null && (
+                  <SelectItem value={selectedChoice.model}>
+                    {modelShortLabel(selectedVendor, selectedChoice.model, selectedCatalog)}
+                  </SelectItem>
+                )}
+                <div role="status" className="flex items-center gap-2 px-2 py-2 text-minor text-muted-foreground">
+                  <Loader2 className="size-3 shrink-0" aria-hidden="true" />
+                  <span>Loading models…</span>
+                </div>
+              </>
+            ) : (
+              <>
+                {selectedCatalog.models.map((m) => (
+                  <SelectItem key={m.id} value={m.id} title={m.description ?? undefined}>
+                    {m.label}
+                  </SelectItem>
+                ))}
+                {unlistedSelectedModel && (
+                  <SelectItem value={selectedChoice.model}>
+                    {modelShortLabel(selectedVendor, selectedChoice.model, selectedCatalog)}
+                  </SelectItem>
+                )}
+              </>
             )}
           </SelectContent>
         </Select>
@@ -124,6 +158,15 @@ function buildRouterTriggerDisplay(
   if (effectiveSettings.vendor === null) {
     if (activeResolution.ok) {
       const cat = catalogMap.get(activeResolution.vendor) ?? bundledModelCatalog(activeResolution.vendor);
+      if (isCatalogLoading(cat)) {
+        return {
+          prefix: null,
+          prefixHideClass: "",
+          primary: "Auto",
+          ariaLabel: "Router model: Auto",
+          title: "Auto",
+        };
+      }
       const shortModel = modelShortLabel(activeResolution.vendor, activeResolution.model, cat);
       const vLabel = vendorLabel(activeResolution.vendor);
       return {
@@ -144,6 +187,17 @@ function buildRouterTriggerDisplay(
   }
 
   const prefVendor = effectiveSettings.vendor;
+  const prefCat = catalogMap.get(prefVendor) ?? bundledModelCatalog(prefVendor);
+  if (effectiveSettings.model === null && isCatalogLoading(prefCat)) {
+    const vLabel = vendorLabel(prefVendor);
+    return {
+      prefix: vLabel,
+      prefixHideClass: "@max-[25rem]/chat:hidden",
+      primary: "Loading…",
+      ariaLabel: `Router model: ${vLabel} Loading…`,
+      title: `${vLabel} Loading…`,
+    };
+  }
   if (activeResolution.ok) {
     const cat = catalogMap.get(activeResolution.vendor) ?? bundledModelCatalog(activeResolution.vendor);
     const shortModel = modelShortLabel(activeResolution.vendor, activeResolution.model, cat);
@@ -157,7 +211,6 @@ function buildRouterTriggerDisplay(
     };
   }
 
-  const prefCat = catalogMap.get(prefVendor) ?? bundledModelCatalog(prefVendor);
   const chosen = resolveExplicitRouterChoice(prefVendor, effectiveSettings, prefCat);
   const shortModel = modelShortLabel(prefVendor, chosen.model, prefCat);
   const vLabel = vendorLabel(prefVendor);
@@ -223,6 +276,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
   const autoModelShort = useMemo(() => {
     if (!autoResolution.ok) return null;
     const cat = catalogMap.get(autoResolution.vendor) ?? bundledModelCatalog(autoResolution.vendor);
+    if (isCatalogLoading(cat)) return null;
     return modelShortLabel(autoResolution.vendor, autoResolution.model, cat);
   }, [autoResolution, catalogMap]);
 
@@ -339,6 +393,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
   const modelSelectId = useId();
   const effortSelectId = useId();
   const selectedRadioValue = effectiveSettings.vendor ?? AUTO_VALUE;
+  const loadingSelectedModels = selectedCatalog !== null && isCatalogLoading(selectedCatalog);
   const unlistedSelectedModel =
     selectedCatalog !== null &&
     selectedChoice !== null &&
@@ -367,11 +422,14 @@ export const RouterModelPicker = memo(function RouterModelPicker({
         {listedCatalogs.map((cat) => {
           const selectable = isSelectable(cat.availability);
           const checked = effectiveSettings.vendor === cat.vendor;
+          const catLoading = isCatalogLoading(cat);
           let secondary: string | null;
           if (!selectable) {
             secondary = AVAILABILITY_LABELS[cat.availability];
-          } else if (checked && selectedChoice !== null) {
+          } else if (checked && selectedChoice !== null && (!catLoading || effectiveSettings.model !== null)) {
             secondary = modelShortLabel(cat.vendor, selectedChoice.model, cat);
+          } else if (catLoading) {
+            secondary = "Loading…";
           } else {
             const preset = resolveVendorRouterPreset(cat.vendor, cat);
             secondary = modelShortLabel(cat.vendor, preset.model, cat);
@@ -430,6 +488,8 @@ export const RouterModelPicker = memo(function RouterModelPicker({
               selectedVendor={selectedVendor}
               selectedCatalog={selectedCatalog}
               selectedChoice={selectedChoice}
+              explicitModel={effectiveSettings.model}
+              loadingModels={loadingSelectedModels}
               unlistedSelectedModel={unlistedSelectedModel}
               showEffort={showEffort}
               supportedEfforts={supportedEfforts}

@@ -60,7 +60,7 @@ describe("ensureFirstRunPm agent setting validation", () => {
       ledger: f.ledger,
       models: f.models,
       hasAnyPm: f.hasAnyPm,
-      defaultModel: "gpt-oss-120b-high",
+      defaultModel: "gemini-4-carbon-xhigh",
       probeBudgetMs: 50,
       log: f.log,
     });
@@ -68,7 +68,7 @@ describe("ensureFirstRunPm agent setting validation", () => {
     expect(pm!.vendor).toBe("agy");
     expect(pm!.defaultModel).toBeNull();
     expect(pm!.effort).toBeNull();
-    expect(f.lines.join("\n")).toContain("gpt-oss-120b-high");
+    expect(f.lines.join("\n")).toContain("gemini-4-carbon-xhigh");
     expect(f.lines.join("\n")).toContain("不能用");
   });
 
@@ -108,13 +108,13 @@ describe("ensureFirstRunPm agent setting validation", () => {
       ledger: f.ledger,
       models: f.models,
       hasAnyPm: f.hasAnyPm,
-      defaultModel: "gpt-oss-120b-medium",
+      defaultModel: "gemini-4-carbon-medium",
       probeBudgetMs: 50,
       log: f.log,
     });
     expect(pm).not.toBeNull();
     expect(pm!.vendor).toBe("agy");
-    expect(pm!.defaultModel).toBe("gpt-oss-120b");
+    expect(pm!.defaultModel).toBe("gemini-4-carbon");
     expect(pm!.effort).toBe("medium");
     expect(f.lines.join("\n")).not.toContain("不能用");
   });

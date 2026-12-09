@@ -67,15 +67,14 @@ describe("厂商清单", () => {
     expect(handoverTokenThresholdOf("agy")).toBe(HANDOVER_TOKEN_THRESHOLD);
     // 模型不带档位，档位另外列（agy-effort.test.ts 里有更细的）
     expect(agy.models.bundled.map((m) => [m.id, m.label])).toEqual([
-      ["gemini-4-argon", "Gemini 4 Argon"],
-      ["gemini-3.8-flash", "Gemini 3.8 Flash"],
+      ["gemini-4-neon", "Gemini 4 Neon"],
+      ["gemini-4-carbon", "Gemini 4 Carbon"],
+      ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
       ["claude-opus-5-5", "Claude Opus 5.5"],
       ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
-      ["gpt-oss-120b", "GPT-OSS 120B"],
-      ["gemini-4-neon", "Gemini 4 Neon"],
     ]);
     expect(agy.models.customModel).toBe(true);
-    expect(agy.models.customModelExample).toBe("如 gemini-4-argon");
+    expect(agy.models.customModelExample).toBe("如 gemini-4-carbon");
     expect(agy.models.efforts).toEqual(["low", "medium", "high", "xhigh"]);
     expect(agy.models.effortInModelId).toBe(true);
     expect(agy.models.flags.model).toBe("--model");
@@ -230,8 +229,8 @@ describe("界面上的叫法", () => {
     expect(modelLabel("claude", null)).toBe("默认");
     expect(modelLabel("claude", "haiku")).toBe("Haiku");
     expect(modelLabel("claude", "claude-haiku-5-5")).toBe("claude-haiku-5-5");
-    expect(modelLabel("agy", "gemini-4-argon")).toBe("Gemini 4 Argon");
-    expect(modelLabel("agy", "gemini-4-argon-medium")).toBe("Gemini 4 Argon");
+    expect(modelLabel("agy", "gemini-4-carbon")).toBe("Gemini 4 Carbon");
+    expect(modelLabel("agy", "gemini-4-carbon-medium")).toBe("Gemini 4 Carbon");
     expect(modelLabel("codex", "gpt-5.6-terra")).toBe("GPT-5.6-Terra");
   });
 

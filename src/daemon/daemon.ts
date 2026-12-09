@@ -411,6 +411,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       refreshModels: (v) => { if (!closing) void parts.models?.list({ vendor: v, refresh: true }).catch((err: unknown) => log(`${LOG_PREFIX} 刷新 ${v} 模型名单出错：${err instanceof Error ? err.message : String(err)}`)); },
     });
     const models = createModelCatalogs({
+      cacheFile: paths.modelCatalogCacheFile,
       sources: createVendorCatalogSources(
         Object.fromEntries(
           AGENT_VENDORS.map((vendor) => [

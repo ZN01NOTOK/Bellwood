@@ -21,7 +21,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
-import { collectUpstreamToolNav, isNavigationNoiseCommand } from "./task-graphs/upstream.ts";
+import { collectUpstreamToolNav } from "./task-graphs/upstream.ts";
 import { taskDedupeKey } from "./workers/text.ts";
 
 const gitEnv = {
@@ -254,17 +254,43 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     createSessionStore(db).update(sid, { status: "ended", pid: null });
   }
 
-  it("filters navigation noise commands and aggregates top reads and deduplicated commands", () => {
-    expect(isNavigationNoiseCommand("ls")).toBe(true);
-    expect(isNavigationNoiseCommand("ls -la src")).toBe(true);
-    expect(isNavigationNoiseCommand("pwd")).toBe(true);
-    expect(isNavigationNoiseCommand("git status")).toBe(true);
-    expect(isNavigationNoiseCommand("git status --short")).toBe(true);
-    expect(isNavigationNoiseCommand("hub status")).toBe(true);
-    expect(isNavigationNoiseCommand("hub checklist set a b")).toBe(true);
-    expect(isNavigationNoiseCommand("git diff HEAD~1")).toBe(false);
-    expect(isNavigationNoiseCommand("ls && run-tests")).toBe(false);
-    expect(isNavigationNoiseCommand("cargo test")).toBe(false);
+  it("ignores upstream shell commands and omits handoff nav when neither git nor topReads has content", async () => {
+    const plainDir = join(root, "cmd-only-project");
+    mkdirSync(plainDir, { recursive: true });
+    const createdPm = ledger.createPm({ name: "Cmd PM", persona: "Cmd PM", folder: plainDir });
+    const plainSessionId = createdPm.sessionId;
+
+    const created = ledger.hubCall(plainSessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "Command-only graph",
+        goal: "Ensure shell commands never emit handoff nav",
+        steps: [
+          { key: "step1", title: "Step 1", brief: "Run commands only" },
+          { key: "step2", title: "Step 2", brief: "Follow up", deps: ["step1"] },
+        ],
+      }),
+    });
+    const graphId = (created.data as { graph: { id: number } }).graph.id;
+    const step1Id = (ledger.hubCall(plainSessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "step1")!.activeWorkerId;
+    await recordToolsAndReport(step1Id, {
+      commands: [
+        { cmd: "run-tests unit", durationMs: 2_000 },
+        { cmd: "run-build", durationMs: 1_500, done: false },
+      ],
+      reply: report({ summary: "Commands finished" }),
+    });
+
+    expect(collectUpstreamToolNav(db, step1Id)).toBeNull();
+
+    const step2Id = (ledger.hubCall(plainSessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
+      .graph.nodes.find((n) => n.key === "step2")!.activeWorkerId;
+    const delivered = await deliverFirstMessage(step2Id);
+    const text = delivered.sentTexts[0]!;
+    expect(text).not.toContain(HANDOFF_NAV_HEADING);
+    expect(text).not.toContain("run-tests");
+    expect(text).not.toContain("run-build");
+    expect(JSON.parse(taskMessageRow(step2Id).meta!)).toMatchObject({ navEnriched: true });
   });
 
   it("injects nav on initial review, keeps L2 prefix identical, is idempotent, and uses since_last_review on re-review", async () => {
@@ -312,10 +338,6 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
         { path: "src/hot.ts", count: 3 },
         { path: "src/second.ts", count: 1 },
       ],
-      commands: [
-        { cmd: "run-build", status: "unconfirmed", durationSec: 1.5 },
-        { cmd: "run-tests unit", status: "done", durationSec: 4 },
-      ],
     });
 
     const rev1Id = (ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data as { graph: { nodes: Array<{ key: string; activeWorkerId: WorkerId }> } })
@@ -335,7 +357,8 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     expect(enrichedRev1).toContain("`a.ts` (+2 -0)");
     expect(enrichedRev1).toContain("未提交变更 1 处");
     expect(enrichedRev1).toContain("`src/hot.ts` (×3)、`src/second.ts` (×1)");
-    expect(enrichedRev1).toContain("`run-build` (unconfirmed, 1.5s)；`run-tests unit` (done, 4s)");
+    expect(enrichedRev1).not.toContain("run-build");
+    expect(enrichedRev1).not.toContain("run-tests");
     expect(enrichedRev1).not.toContain("git status");
     expect(enrichedRev1).not.toContain("hub checklist");
     expect(enrichedRev1).not.toContain("\u00b7");
@@ -379,7 +402,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     expect(enrichedFix).toContain(HANDOFF_NAV_HEADING);
     expect(enrichedFix).toContain(`\`${impl.base_commit!.slice(0, 8)}..${c1.slice(0, 8)}\``);
     expect(enrichedFix).toContain("`a.ts` (×1)");
-    expect(enrichedFix).toContain("`run-lint` (done, 2s)");
+    expect(enrichedFix).not.toContain("run-lint");
 
     const fix = workerRow(fixId);
     rmSync(join(fix.worktree_path!, "scratch.txt"), { force: true });
@@ -503,7 +526,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     expect(text).toContain(HANDOFF_NAV_HEADING);
     expect(text).not.toContain("变更范围");
     expect(text).toContain("`notes.md` (×2)");
-    expect(text).toContain("`python3 check.py` (done, 0.5s)");
+    expect(text).not.toContain("python3 check.py");
     expect(JSON.parse(taskMessageRow(step2Id).meta!)).toMatchObject({ navEnriched: true });
   });
 

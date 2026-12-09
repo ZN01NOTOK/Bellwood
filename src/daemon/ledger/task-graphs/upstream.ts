@@ -1,20 +1,14 @@
 import { existsSync } from "node:fs";
-import { truncateChars, type MessageId, type SessionId, type TaskGraphId, type TaskNodeKey, type WorkerId } from "../../../shared/domain.ts";
+import type { MessageId, SessionId, TaskGraphId, TaskNodeKey, WorkerId } from "../../../shared/domain.ts";
 import {
   formatHandoffNavEntries,
   type UpstreamGitNav,
   type UpstreamNavEntry,
   type UpstreamToolNav,
-  type UpstreamToolNavCommand,
 } from "../../../shared/handoff-nav.ts";
 import type { WorkerHubStatusUpstream } from "../../../shared/hub.ts";
 import type { WorkerHandoffNavSourceTarget, WorkerHandoffNavTarget } from "../../../shared/ledger.ts";
-import {
-  HANDOFF_NAV_CMD_MAX_CHARS,
-  HANDOFF_NAV_COMMANDS_MAX,
-  HANDOFF_NAV_READS_MAX,
-  TURN_TOOLS_MAX_PER_SESSION,
-} from "../../../shared/limits.ts";
+import { HANDOFF_NAV_READS_MAX, TURN_TOOLS_MAX_PER_SESSION } from "../../../shared/limits.ts";
 import { parseReviewTarget } from "../../../shared/review.ts";
 import { toolCategory } from "../../../shared/step-labels.ts";
 import { extractReportPrUrl, parseWorkerReport, unwrapWorkerReportText } from "../../../shared/worker.ts";
@@ -35,28 +29,10 @@ interface ReportFields {
   rawBody: string;
 }
 
-const RUNNING_COMMAND_PREFIX = "Running command: ";
-const SHELL_COMPOUND_RE = /&&|\|\||[;|\n]/;
-const SIMPLE_NAV_CMD_RE = /^(?:ls|ll|la|dir|pwd|whoami|date|true|false|cd)(?:\s|$)/i;
-const GIT_NAV_CMD_RE = /^git(?:\s+-C\s+\S+)?\s+(?:status(?:\s|$)|branch\s+--show-current(?:\s|$))/i;
-const HUB_NAV_CMD_RE = /^hub\s+(?:status|checklist)(?:\s|$)/i;
-
-export function isNavigationNoiseCommand(cmd: string): boolean {
-  const trimmed = cmd.trim();
-  if (trimmed === "") return true;
-  if (HUB_NAV_CMD_RE.test(trimmed)) return true;
-  if (SHELL_COMPOUND_RE.test(trimmed)) return false;
-  return SIMPLE_NAV_CMD_RE.test(trimmed) || GIT_NAV_CMD_RE.test(trimmed);
-}
-
 interface TurnToolRow {
   rowId: number;
   name: string;
-  summary: string | null;
   target: string | null;
-  status: string;
-  startedAt: number | null;
-  endedAt: number | null;
 }
 
 export function collectUpstreamToolNav(db: Db, workerId: WorkerId | null): UpstreamToolNav | null {
@@ -68,8 +44,7 @@ export function collectUpstreamToolNav(db: Db, workerId: WorkerId | null): Upstr
   if (sessionId === undefined) return null;
 
   const rows = db.all<TurnToolRow>(
-    `SELECT tt.rowid AS rowId, tt.name, tt.summary, tt.target, tt.status,
-            tt.started_at AS startedAt, tt.ended_at AS endedAt
+    `SELECT tt.rowid AS rowId, tt.name, tt.target
        FROM turns t
        JOIN turn_tools tt ON tt.turn_id = t.id
       WHERE t.session_id = ?
@@ -80,37 +55,15 @@ export function collectUpstreamToolNav(db: Db, workerId: WorkerId | null): Upstr
   );
 
   const readCounts = new Map<string, { count: number; lastRowId: number }>();
-  const commands: UpstreamToolNavCommand[] = [];
-  const seenCommands = new Set<string>();
 
   for (const row of rows) {
-    const category = toolCategory(row.name);
-    if (category === "read" && row.target !== null && row.target !== "") {
+    if (toolCategory(row.name) === "read" && row.target !== null && row.target !== "") {
       const prev = readCounts.get(row.target);
       if (prev === undefined) {
         readCounts.set(row.target, { count: 1, lastRowId: row.rowId });
       } else {
         prev.count += 1;
         if (row.rowId > prev.lastRowId) prev.lastRowId = row.rowId;
-      }
-      continue;
-    }
-    if (category === "command" && row.summary !== null && row.summary.startsWith(RUNNING_COMMAND_PREFIX)) {
-      const rawCmd = row.summary.slice(RUNNING_COMMAND_PREFIX.length).replace(/\s+/gu, " ").trim();
-      if (isNavigationNoiseCommand(rawCmd)) continue;
-      const cmd = truncateChars(rawCmd, HANDOFF_NAV_CMD_MAX_CHARS);
-      if (seenCommands.has(cmd)) continue;
-      seenCommands.add(cmd);
-      if (commands.length < HANDOFF_NAV_COMMANDS_MAX) {
-        const durationSec =
-          row.startedAt !== null && row.endedAt !== null && row.endedAt >= row.startedAt
-            ? Math.round((row.endedAt - row.startedAt) / 100) / 10
-            : null;
-        commands.push({
-          cmd,
-          status: row.status === "done" ? "done" : "unconfirmed",
-          durationSec,
-        });
       }
     }
   }
@@ -120,8 +73,8 @@ export function collectUpstreamToolNav(db: Db, workerId: WorkerId | null): Upstr
     .slice(0, HANDOFF_NAV_READS_MAX)
     .map(([path, info]) => ({ path, count: info.count }));
 
-  if (topReads.length === 0 && commands.length === 0) return null;
-  return { topReads, commands };
+  if (topReads.length === 0) return null;
+  return { topReads };
 }
 
 function lastWorkerReport(db: Db, graphRow: TaskGraphDbRow, workerId: number, workerTitle: string): ReportFields {

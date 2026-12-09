@@ -1,7 +1,5 @@
-import { truncateChars, utf8Bytes } from "./domain.ts";
+import { utf8Bytes } from "./domain.ts";
 import {
-  HANDOFF_NAV_CMD_MAX_CHARS,
-  HANDOFF_NAV_COMMANDS_MAX,
   HANDOFF_NAV_FILES_MAX,
   HANDOFF_NAV_MAX_BYTES,
   HANDOFF_NAV_MIN_BYTES,
@@ -33,15 +31,8 @@ export interface UpstreamToolNavRead {
   readonly count: number;
 }
 
-export interface UpstreamToolNavCommand {
-  readonly cmd: string;
-  readonly status: "done" | "unconfirmed";
-  readonly durationSec: number | null;
-}
-
 export interface UpstreamToolNav {
   readonly topReads: readonly UpstreamToolNavRead[];
-  readonly commands: readonly UpstreamToolNavCommand[];
 }
 
 export interface UpstreamNavManifest {
@@ -72,12 +63,6 @@ function inlineCode(text: string): string {
   return `\`${safe}\``;
 }
 
-function formatDurationSec(durationSec: number | null): string | null {
-  if (durationSec === null || !Number.isFinite(durationSec) || durationSec < 0) return null;
-  if (durationSec >= 10) return `${Math.round(durationSec)}s`;
-  return `${Number(durationSec.toFixed(1))}s`;
-}
-
 function truncateUtf8Bytes(text: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
   if (utf8Bytes(text) <= maxBytes) return text;
@@ -98,8 +83,7 @@ function truncateUtf8Bytes(text: string, maxBytes: number): string {
 
 function hasManifestContent(manifest: UpstreamNavManifest): boolean {
   if (manifest.git !== null) return true;
-  if (manifest.tools === null) return false;
-  return manifest.tools.topReads.length > 0 || manifest.tools.commands.length > 0;
+  return manifest.tools !== null && manifest.tools.topReads.length > 0;
 }
 
 function formatGitSummaryLine(git: UpstreamGitNav): string {
@@ -136,24 +120,10 @@ function formatTopReadsLine(reads: readonly UpstreamToolNavRead[], limit: number
   return `- 上游热点读取：${parts.join("、")}${suffix}`;
 }
 
-function formatCommandsLine(commands: readonly UpstreamToolNavCommand[], limit: number): string | null {
-  if (commands.length === 0 || limit <= 0) return null;
-  const shown = commands.slice(0, limit);
-  const parts = shown.map((item) => {
-    const cmdText = truncateChars(item.cmd.replace(/\s+/gu, " ").trim(), HANDOFF_NAV_CMD_MAX_CHARS);
-    const dur = formatDurationSec(item.durationSec);
-    const meta = dur === null ? item.status : `${item.status}, ${dur}`;
-    return `${inlineCode(cmdText)} (${meta})`;
-  });
-  const omitted = commands.length - shown.length;
-  const suffix = omitted > 0 ? `；另有 ${omitted} 条省略` : "";
-  return `- 上游已跑命令：${parts.join("；")}${suffix}`;
-}
-
 function renderManifestBlock(
   heading: string,
   manifest: UpstreamNavManifest,
-  counts: { files: number; reads: number; commands: number },
+  counts: { files: number; reads: number },
 ): string {
   const lines: string[] = [heading];
   if (manifest.git !== null) {
@@ -166,8 +136,6 @@ function renderManifestBlock(
   if (manifest.tools !== null) {
     const readsLine = formatTopReadsLine(manifest.tools.topReads, counts.reads);
     if (readsLine !== null) lines.push(readsLine);
-    const cmdsLine = formatCommandsLine(manifest.tools.commands, counts.commands);
-    if (cmdsLine !== null) lines.push(cmdsLine);
   }
   return lines.join("\n");
 }
@@ -176,7 +144,6 @@ function fitManifestBlock(heading: string, manifest: UpstreamNavManifest, maxByt
   const counts = {
     files: manifest.git === null ? 0 : Math.min(manifest.git.files.length, HANDOFF_NAV_FILES_MAX),
     reads: manifest.tools === null ? 0 : Math.min(manifest.tools.topReads.length, HANDOFF_NAV_READS_MAX),
-    commands: manifest.tools === null ? 0 : Math.min(manifest.tools.commands.length, HANDOFF_NAV_COMMANDS_MAX),
   };
 
   let rendered = renderManifestBlock(heading, manifest, counts);
@@ -189,11 +156,9 @@ function fitManifestBlock(heading: string, manifest: UpstreamNavManifest, maxByt
     }
   };
   trim("files", 10);
-  trim("commands", 4);
   trim("reads", 6);
   trim("files", 0);
   trim("reads", 0);
-  trim("commands", 0);
   return utf8Bytes(rendered) <= maxBytes ? rendered : truncateUtf8Bytes(rendered, maxBytes);
 }
 

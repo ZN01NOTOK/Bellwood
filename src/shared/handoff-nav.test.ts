@@ -10,7 +10,6 @@ import {
   type UpstreamToolNav,
 } from "./handoff-nav.ts";
 import {
-  HANDOFF_NAV_CMD_MAX_CHARS,
   HANDOFF_NAV_FILES_MAX,
   HANDOFF_NAV_MAX_BYTES,
   HANDOFF_NAV_MIN_BYTES,
@@ -38,32 +37,28 @@ const sampleTools = (overrides: Partial<UpstreamToolNav> = {}): UpstreamToolNav 
     { path: "src/a.ts", count: 4 },
     { path: "src/b.ts", count: 2 },
   ],
-  commands: [
-    { cmd: "test-runner unit", status: "done", durationSec: 3 },
-    { cmd: "typecheck-cli", status: "unconfirmed", durationSec: null },
-  ],
   ...overrides,
 });
 
 describe("handoff-nav", () => {
   it("returns null when both git and tools are empty", () => {
     expect(formatHandoffNav({ git: null, tools: null })).toBeNull();
-    expect(formatHandoffNav({ git: null, tools: { topReads: [], commands: [] } })).toBeNull();
+    expect(formatHandoffNav({ git: null, tools: { topReads: [] } })).toBeNull();
     expect(formatHandoffNavEntries([{ key: "a", title: "A", manifest: { git: null, tools: null } }])).toBeNull();
   });
 
-  it("renders branch and since_last_review manifests without middle dots or diff hunks", () => {
+  it("renders branch and since_last_review manifests with git range and top reads only", () => {
     const branchText = formatHandoffNav({
       git: sampleGit({ uncommittedCount: 3 }),
       tools: sampleTools(),
     })!;
-    expect(branchText).toContain(HANDOFF_NAV_HEADING);
-    expect(branchText).toContain("`a1b2c3d4..e5f6a7b8`");
-    expect(branchText).toContain("共 2 个文件，+42 -11；未提交变更 3 处");
-    expect(branchText).toContain("`src/a.ts` (+42 -11)");
-    expect(branchText).toContain("`assets/logo.png` (二进制)");
-    expect(branchText).toContain("`src/a.ts` (×4)、`src/b.ts` (×2)");
-    expect(branchText).toContain("`test-runner unit` (done, 3s)；`typecheck-cli` (unconfirmed)");
+    expect(branchText.split("\n")).toEqual([
+      HANDOFF_NAV_HEADING,
+      "- 变更范围：`a1b2c3d4..e5f6a7b8`（共 2 个文件，+42 -11；未提交变更 3 处）",
+      "  - `src/a.ts` (+42 -11)",
+      "  - `assets/logo.png` (二进制)",
+      "- 上游热点读取：`src/a.ts` (×4)、`src/b.ts` (×2)",
+    ]);
     expect(branchText).not.toContain("\u00b7");
     expect(branchText).not.toContain("@@");
 
@@ -78,7 +73,7 @@ describe("handoff-nav", () => {
     expect(reReviewText).not.toContain("\u00b7");
   });
 
-  it("enforces HANDOFF_NAV_MAX_BYTES and HANDOFF_NAV_CMD_MAX_CHARS even with oversized file and command lists", () => {
+  it("enforces HANDOFF_NAV_MAX_BYTES even with oversized file and read lists", () => {
     const files = Array.from({ length: 40 }, (_, i) => ({
       file: `packages/module-${i}/src/very-long-component-name-${i}.ts`,
       added: 100 - i,
@@ -88,11 +83,6 @@ describe("handoff-nav", () => {
       path: `packages/module-${i}/src/read-target-${i}.ts`,
       count: 20 - i,
     }));
-    const commands = Array.from({ length: 12 }, (_, i) => ({
-      cmd: `run-check-${i} ${"x".repeat(150)}`,
-      status: "done" as const,
-      durationSec: 12.4,
-    }));
     const manifest: UpstreamNavManifest = {
       git: sampleGit({
         files: files.slice(0, HANDOFF_NAV_FILES_MAX),
@@ -100,13 +90,12 @@ describe("handoff-nav", () => {
         totalAdded: 2500,
         totalDeleted: 800,
       }),
-      tools: { topReads, commands },
+      tools: { topReads },
     };
 
     const rendered = formatHandoffNav(manifest)!;
     expect(utf8Bytes(rendered)).toBeLessThanOrEqual(HANDOFF_NAV_MAX_BYTES);
     expect(rendered).toContain("另有");
-    expect(rendered).not.toContain("x".repeat(HANDOFF_NAV_CMD_MAX_CHARS + 5));
     expect(rendered).not.toContain("\u00b7");
   });
 
@@ -121,7 +110,7 @@ describe("handoff-nav", () => {
     const heavyManifest = (prefix: string): UpstreamNavManifest => ({
       git: sampleGit({
         files: Array.from({ length: 25 }, (_, i) => ({
-          file: `${prefix}/nested/path/file-number-${i}.ts`,
+          file: `${prefix}/nested/path/very-long-file-number-${i}.ts`,
           added: 50 + i,
           deleted: 5,
         })),
@@ -130,12 +119,7 @@ describe("handoff-nav", () => {
         totalDeleted: 150,
       }),
       tools: sampleTools({
-        topReads: Array.from({ length: 12 }, (_, i) => ({ path: `${prefix}/read-${i}.ts`, count: 12 - i })),
-        commands: Array.from({ length: 8 }, (_, i) => ({
-          cmd: `check-${prefix}-${i} --flag-value=${"v".repeat(60)}`,
-          status: "done",
-          durationSec: 2,
-        })),
+        topReads: Array.from({ length: 12 }, (_, i) => ({ path: `${prefix}/nested/read-target-${i}.ts`, count: 12 - i })),
       }),
     });
 

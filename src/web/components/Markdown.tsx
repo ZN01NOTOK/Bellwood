@@ -12,6 +12,7 @@ import {
   isSentImage,
   linkNodesOf,
   parseLocalHref,
+  sanitizeAgentText,
   FILE_EXPIRED_TEXT,
   sentFileUrl,
   type MdNode,
@@ -197,14 +198,15 @@ export const Markdown = memo(function Markdown({ text, files = NO_FILES, message
 });
 
 export function displayText(text: string): string {
-  const end = text.lastIndexOf(REPORT_END);
-  const start = end === -1 ? -1 : text.lastIndexOf(REPORT_START, end);
-  if (start === -1) return text;
-  const items = text
+  const clean = sanitizeAgentText(text);
+  const end = clean.lastIndexOf(REPORT_END);
+  const start = end === -1 ? -1 : clean.lastIndexOf(REPORT_START, end);
+  if (start === -1) return clean;
+  const items = clean
     .slice(start + REPORT_START.length, end)
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "")
     .map((line) => `- ${line}`);
-  return `${text.slice(0, start).trimEnd()}\n\n---\n\n${items.join("\n")}\n\n${text.slice(end + REPORT_END.length).trim()}`.trim();
+  return `${clean.slice(0, start).trimEnd()}\n\n---\n\n${items.join("\n")}\n\n${clean.slice(end + REPORT_END.length).trim()}`.trim();
 }

@@ -1,4 +1,5 @@
 import { notifyLedgerListeners } from "./notify-listeners.ts";
+import { sanitizeAgentText } from "../../shared/agent-text.ts";
 import { MAX_ACTIVE_STREAM_BUFFERS, MAX_STREAMING_TEXT_CHARS, STREAMING_DELTA_COALESCE_MS, STREAMING_DELTA_MAX_CHARS_PER_FRAME } from "../../shared/limits.ts";
 import type { SessionStreamDeltaMessage } from "../../shared/api.ts";
 import type { ConversationId, SessionId, Unsubscribe } from "../../shared/domain.ts";
@@ -64,27 +65,38 @@ export function createStreamChannel(options: StreamChannelOptions = {}): StreamC
     if (!buffer) return;
     clearTimeout(buffer.timer);
     buffers.delete(sessionId);
-    emit({ type: "session.stream", sessionId, conversationId: buffer.conversationId, streamSeq: ++seq, mode: "clear" });
+    if (buffer.sent > 0) {
+      emit({ type: "session.stream", sessionId, conversationId: buffer.conversationId, streamSeq: ++seq, mode: "clear" });
+    }
   }
   return {
     push({ sessionId, conversationId, delta, reset }) {
       if (closed) return;
-      if (!delta) {
+      const clean = sanitizeAgentText(delta);
+      if (!clean) {
         if (reset) clear(sessionId);
         return;
       }
       let buffer = buffers.get(sessionId);
       if (!buffer || reset) {
-        if (buffer) clearTimeout(buffer.timer);
-        else if (buffers.size >= (options.maxBuffers ?? MAX_ACTIVE_STREAM_BUFFERS)) clear(buffers.keys().next().value!);
+        if (buffer) {
+          clearTimeout(buffer.timer);
+          if (buffer.sent > 0 && clean.trim() === "") {
+            buffers.delete(sessionId);
+            emit({ type: "session.stream", sessionId, conversationId: buffer.conversationId, streamSeq: ++seq, mode: "clear" });
+          }
+        } else if (buffers.size >= (options.maxBuffers ?? MAX_ACTIVE_STREAM_BUFFERS)) {
+          clear(buffers.keys().next().value!);
+        }
         buffer = { conversationId, text: "", sent: 0, chars: 0, at: -Infinity };
         buffers.set(sessionId, buffer);
       }
       if (buffer.chars >= limit) return;
       const room = limit - buffer.chars;
-      const chars = Array.from(delta.slice(0, room * 2)).slice(0, room);
+      const chars = Array.from(clean.slice(0, room * 2)).slice(0, room);
       buffer.text += chars.join("");
       buffer.chars += chars.length;
+      if (buffer.sent === 0 && buffer.text.trim() === "") return;
       const state = buffer;
       const flush = () => {
         state.timer = undefined;
@@ -99,11 +111,14 @@ export function createStreamChannel(options: StreamChannelOptions = {}): StreamC
       else state.timer = setTimeout(flush, delay);
     },
     clear,
-    previewOf: (id) => buffers.get(id)?.text,
+    previewOf: (id) => {
+      const buffer = buffers.get(id);
+      return buffer && buffer.text.trim() !== "" ? buffer.text : undefined;
+    },
     activeCount: () => buffers.size,
     subscribe(listener, replay) {
       listeners.add(listener);
-      if (replay) for (const [id, buffer] of buffers) chunks(id, buffer.conversationId, buffer.text.slice(0, buffer.sent), true, listener);
+      if (replay) for (const [id, buffer] of buffers) if (buffer.sent > 0) chunks(id, buffer.conversationId, buffer.text.slice(0, buffer.sent), true, listener);
       return () => listeners.delete(listener);
     },
     close() {

@@ -142,7 +142,9 @@ function PhoneSettingsHome() {
         computerPms={new Map()}
         localServer={{ ...serverInfoFor("darwin"), currentQuota: true }}
         rename={rename}
+        section={undefined}
         onOpen={() => {}}
+        onBack={() => {}}
       />
     </SurfaceScope>
   );
@@ -152,7 +154,7 @@ it.each([false, true])("refreshes this computer's usage on the phone home page w
   const api = new FakeApi(makeSnapshot({}));
   api.install();
   render(
-    <DeviceScope client={createClient(TOKYO_ID)} server={{ ...serverInfoFor("linux"), currentQuota: sidebarQuota }}>
+    <DeviceScope client={createClient(TOKYO_ID)} server={{ ...serverInfoFor("linux"), ...(sidebarQuota ? { currentQuota: true as const } : {}) }}>
       <PhoneSettingsHome />
     </DeviceScope>,
   );

@@ -25,8 +25,8 @@ function registerPushRoutes(routes: FastifyInstance, c: UiCtx): void {
 }
 
 function registerFeishuRoutes(routes: FastifyInstance, c: UiCtx): void {
-  const feishuOf = (req: FastifyRequest, reply: FastifyReply): FeishuSetupService | null => {
-    if (peerOf(c, req) !== undefined) {
+  const feishuOf = (req: FastifyRequest, reply: FastifyReply, allowPeer: boolean): FeishuSetupService | null => {
+    if (!allowPeer && peerOf(c, req) !== undefined) {
       fail(reply, "forbidden_peer");
       return null;
     }
@@ -37,46 +37,49 @@ function registerFeishuRoutes(routes: FastifyInstance, c: UiCtx): void {
     return c.opts.feishu;
   };
   routes.get(API_PATHS.feishu, async (req, reply) => {
-    const feishu = feishuOf(req, reply);
-    return feishu === null ? reply : feishu.status();
+    const feishu = feishuOf(req, reply, true);
+    if (feishu === null) return reply;
+    const view = feishu.status();
+    return peerOf(c, req) !== undefined ? { ...view, registration: null } : view;
   });
   routes.post(API_PATHS.feishuRegistration, async (req, reply) => {
-    const feishu = feishuOf(req, reply);
+    const feishu = feishuOf(req, reply, false);
     if (feishu === null) return reply;
     parseWithSchema(emptyObjectBodySchema, req.body ?? {});
     return feishu.startRegistration();
   });
   routes.delete(API_PATHS.feishuRegistration, async (req, reply) => {
-    const feishu = feishuOf(req, reply);
+    const feishu = feishuOf(req, reply, false);
     return feishu === null ? reply : feishu.cancelRegistration();
   });
   routes.put(API_PATHS.feishuCredentials, async (req, reply) => {
-    const feishu = feishuOf(req, reply);
+    const feishu = feishuOf(req, reply, false);
     if (feishu === null) return reply;
     const body = parseWithSchema(feishuCredentialsSchema, req.body);
     return feishu.saveCredentials(body);
   });
   routes.post(API_PATHS.feishuBindCode, async (req, reply) => {
-    const feishu = feishuOf(req, reply);
+    const feishu = feishuOf(req, reply, true);
     if (feishu === null) return reply;
     parseWithSchema(emptyObjectBodySchema, req.body ?? {});
     return feishu.issueBindCode();
   });
   routes.put("/api/feishu/chats/:pmId/policy", async (req, reply) => {
-    const feishu = feishuOf(req, reply);
+    const feishu = feishuOf(req, reply, true);
     if (feishu === null) return reply;
     const pmId = parseId((req.params as { pmId?: unknown }).pmId, "pm id");
     const body = parseWithSchema(feishuChatPolicyBodySchema, req.body);
     return feishu.setChatPolicy({ pmId, ...body });
   });
   routes.post(API_PATHS.feishuResync, async (req, reply) => {
-    const feishu = feishuOf(req, reply);
+    const feishu = feishuOf(req, reply, true);
     if (feishu === null) return reply;
     parseWithSchema(emptyObjectBodySchema, req.body ?? {});
-    return feishu.resync();
+    const view = await feishu.resync();
+    return peerOf(c, req) !== undefined ? { ...view, registration: null } : view;
   });
   routes.post(API_PATHS.feishuDisconnect, async (req, reply) => {
-    const feishu = feishuOf(req, reply);
+    const feishu = feishuOf(req, reply, false);
     if (feishu === null) return reply;
     const body = parseWithSchema(feishuDisconnectSchema, req.body);
     return feishu.disconnect(body);

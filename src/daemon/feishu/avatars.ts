@@ -31,17 +31,22 @@ export interface FeishuAvatarCache {
   imageKeyOf(look: SlimeLook, hash: string, upload: (look: SlimeLook) => Promise<FeishuImageKey>): Promise<FeishuImageKey>;
 }
 
-export function createFeishuAvatarCache(store: Pick<FeishuStore, "avatarKey" | "saveAvatarKey">, now: () => number): FeishuAvatarCache {
+export function createFeishuAvatarCache(
+  store: Pick<FeishuStore, "avatarKey" | "saveAvatarKey">,
+  now: () => number,
+  isClosed?: () => boolean,
+): FeishuAvatarCache {
   const inflight = new Map<string, Promise<FeishuImageKey>>();
   return {
     imageKeyOf(look, hash, upload) {
+      if (isClosed?.()) return Promise.reject(new Error("feishu service closed"));
       const saved = store.avatarKey(look, hash);
       if (saved !== null) return Promise.resolve(saved);
       const slot = `${lookKey(look)}:${hash}`;
       const running = inflight.get(slot);
       if (running !== undefined) return running;
       const task = upload(look).then((key) => {
-        store.saveAvatarKey(look, key, hash, now());
+        if (!isClosed?.()) store.saveAvatarKey(look, key, hash, now());
         return key;
       });
       inflight.set(slot, task);

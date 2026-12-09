@@ -1,6 +1,6 @@
 // Runners for Feishu flows. Each sends as the owner through the driver and judges only what Feishu itself returns.
 import { z } from "zod";
-import { API_PATHS, askOf, type AccountStatusView } from "../../../src/shared/index.ts";
+import { API_PATHS, askOf, type AccountStatusView, type FeishuChatView, type FeishuStatusView } from "../../../src/shared/index.ts";
 import { BENCH_ASK_OPTIONS, BENCH_ASK_QUESTION, BENCH_ASK_TRIGGER, BENCH_ECHO_REPLY } from "../fake-script.ts";
 import { FeishuReplyTimeout, isRecalled, visibleText, type FeishuDriver, type FeishuMessage, type TestChat } from "../feishu-driver.ts";
 import { messagesAfter } from "../instance-client.ts";
@@ -284,6 +284,160 @@ const desktopAnswerSyncsCard = runner(async (ctx, obs) => {
   await finishFeishu(ctx, obs, chatId, t0, botAppId, [], { excludeIds: existingIds });
 });
 
+const peerChannelsManagement = runner(async (ctx, obs) => {
+  const local = ctx.bench.local();
+  const remote = ctx.bench.remote();
+  if (!remote.stop || !remote.start) throw new ExternalServiceError("bench", "the bench has no remote control");
+  const remoteId = ctx.bench.config.instances.find((i): i is RemoteInstanceConfig => i.role === "remote")?.deviceId;
+  if (remoteId === undefined) throw new ExternalServiceError("bench", "the bench has no remote instance");
+
+  const evidence: Record<string, unknown> = {};
+
+  const [localStatus, remoteStatus, accountView] = await Promise.all([
+    local.api.json<FeishuStatusView>("GET", API_PATHS.feishu, undefined, ctx.signal),
+    remote.api.json<FeishuStatusView>("GET", API_PATHS.feishu, undefined, ctx.signal),
+    local.api.json<AccountStatusView>("GET", API_PATHS.account, undefined, ctx.signal),
+  ]);
+  const feishuHolder = accountView.state === "signed_in" ? accountView.feishuHolder : null;
+  evidence.localStatus = localStatus;
+  evidence.remoteStatus = remoteStatus;
+  evidence.feishuHolder = feishuHolder;
+  const expectedHosting = feishuHolder === remoteId;
+  const statusOk =
+    localStatus.appId !== null &&
+    remoteStatus.appId === localStatus.appId &&
+    remoteStatus.hosting === expectedHosting &&
+    remoteStatus.registration === null;
+  obs.check(
+    "peer-status",
+    statusOk,
+    `localApp=${localStatus.appId ?? "null"}, remoteApp=${remoteStatus.appId ?? "null"}, hosting=${String(remoteStatus.hosting)} (expected ${String(expectedHosting)}), registration=${remoteStatus.registration === null ? "null" : "present"}`,
+  );
+
+  const boundaryTargets: ReadonlyArray<readonly [string, string, unknown]> = [
+    ["POST", API_PATHS.feishuRegistration, {}],
+    ["DELETE", API_PATHS.feishuRegistration, undefined],
+    ["PUT", API_PATHS.feishuCredentials, { brand: "feishu", appId: "cli_blocked1", appSecret: "blocked" }],
+    ["POST", API_PATHS.feishuDisconnect, { dissolveChats: false }],
+  ];
+  const boundaryResults: Array<{ method: string; path: string; status: number; code: string | null }> = [];
+  for (const [method, path, body] of boundaryTargets) {
+    const res = await remote.api.request(method, path, body, ctx.signal);
+    const parsed = (await res.json().catch(() => null)) as { code?: unknown } | null;
+    boundaryResults.push({ method, path, status: res.status, code: typeof parsed?.code === "string" ? parsed.code : null });
+  }
+  evidence.boundary = boundaryResults;
+  const boundaryFailed = boundaryResults.filter((r) => r.status !== 403 || r.code !== "forbidden_peer");
+  obs.check(
+    "peer-boundary",
+    boundaryFailed.length === 0,
+    boundaryFailed.length === 0
+      ? "all 4 host-only routes returned 403 forbidden_peer"
+      : boundaryFailed.map((r) => `${r.method} ${r.path} -> ${r.status} ${r.code ?? "no-code"}`).join("; "),
+  );
+
+  const remotePm = await ensureBenchPm(remote, scenarioPm("echo"));
+  let targetChat = remoteStatus.chats.find((c) => c.target.kind === "pm" && c.target.pmId === remotePm.pmId && !c.archived);
+  if (targetChat === undefined) {
+    await remote.api.json<FeishuStatusView>("POST", API_PATHS.feishuResync, {}, ctx.signal);
+    const waited = await waitFor(
+      async () => {
+        const cur = await remote.api.json<FeishuStatusView>("GET", API_PATHS.feishu, undefined, ctx.signal);
+        return cur.chats.find((c) => c.target.kind === "pm" && c.target.pmId === remotePm.pmId && !c.archived);
+      },
+      GROUP_WAIT_MS,
+      ctx.signal,
+    );
+    targetChat = waited ?? undefined;
+  }
+  if (targetChat === undefined) {
+    obs.check("peer-policy", false, `remote bench PM ${remotePm.pmId} has no active Feishu group within ${GROUP_WAIT_MS / 1000} s`);
+  } else {
+    const originalMode = targetChat.triggerMode;
+    const toggledMode = originalMode === "auto" ? "mention_only" : "auto";
+    let restored = false;
+    let toggledOk = false;
+    let readbackMode: string | null = null;
+    try {
+      const updated = await remote.api.json<FeishuChatView>("PUT", API_PATHS.feishuChatPolicy(remotePm.pmId), { triggerMode: toggledMode }, ctx.signal);
+      const afterToggle = await remote.api.json<FeishuStatusView>("GET", API_PATHS.feishu, undefined, ctx.signal);
+      const reread = afterToggle.chats.find((c) => c.target.kind === "pm" && c.target.pmId === remotePm.pmId && !c.archived);
+      readbackMode = reread?.triggerMode ?? null;
+      toggledOk = updated.triggerMode === toggledMode && readbackMode === toggledMode;
+    } finally {
+      try {
+        const restoreRes = await remote.api.json<FeishuChatView>(
+          "PUT",
+          API_PATHS.feishuChatPolicy(remotePm.pmId),
+          { triggerMode: originalMode },
+          AbortSignal.timeout(TESTER_ASK_CLEANUP_MS),
+        );
+        restored = restoreRes.triggerMode === originalMode;
+      } catch (error) {
+        evidence.policyRestoreError = String(error);
+      }
+    }
+    evidence.policy = { pmId: remotePm.pmId, originalMode, toggledMode, readbackMode, restored };
+    obs.check(
+      "peer-policy",
+      toggledOk && restored,
+      `pm=${remotePm.pmId} ${originalMode} -> ${readbackMode ?? "missing"} (restored=${String(restored)})`,
+    );
+  }
+
+  const resyncRes = await remote.api.request("POST", API_PATHS.feishuResync, {}, ctx.signal);
+  const resyncBody = (await resyncRes.json().catch(() => null)) as FeishuStatusView | null;
+  evidence.resync = { status: resyncRes.status, state: resyncBody?.state ?? null };
+  obs.check(
+    "peer-resync",
+    resyncRes.status === 200 && resyncBody !== null && resyncBody.registration === null,
+    `HTTP ${resyncRes.status} state=${resyncBody?.state ?? "null"}`,
+  );
+
+  let offlineResult: { status: number; code: string | null } | null = null;
+  let localDuringOfflineStatus = 0;
+  try {
+    await remote.stop().catch((error: unknown) => {
+      throw new ExternalServiceError("bench", `could not stop the remote test daemon: ${String(error)}`);
+    });
+    offlineResult = await waitFor(
+      async () => {
+        const res = await remote.api.request("GET", API_PATHS.feishu, undefined, ctx.signal);
+        const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+        const code = typeof body?.code === "string" ? body.code : null;
+        return res.status === 502 && code === "device_offline" ? { status: res.status, code } : undefined;
+      },
+      LEASE_WAIT_MS,
+      ctx.signal,
+    );
+    const localRes = await local.api.request("GET", API_PATHS.feishu, undefined, ctx.signal);
+    localDuringOfflineStatus = localRes.status;
+    await localRes.body?.cancel().catch(() => {});
+  } finally {
+    await remote.start("real").catch((error: unknown) => {
+      throw new ExternalServiceError("bench", `could not restore the remote test daemon: ${String(error)}`);
+    });
+  }
+  const recovered = await waitFor(
+    async () => {
+      const res = await remote.api.request("GET", API_PATHS.feishu, undefined, ctx.signal);
+      await res.body?.cancel().catch(() => {});
+      return res.status === 200 ? true : undefined;
+    },
+    LEASE_WAIT_MS,
+    ctx.signal,
+  );
+  evidence.offlineIsolation = { offlineResult, localDuringOfflineStatus, recovered: recovered === true };
+  obs.check(
+    "offline-isolation",
+    offlineResult !== null && localDuringOfflineStatus === 200 && recovered === true,
+    `remoteOffline=${offlineResult === null ? "not-502" : `${offlineResult.status}/${offlineResult.code}`}, localStatus=${localDuringOfflineStatus}, recovered=${String(recovered === true)}`,
+  );
+
+  obs.json("peer-channels.json", evidence);
+  await saveLogs(ctx, obs, true, true);
+});
+
 export const feishuRunners: Readonly<Record<string, FlowRunner>> = {
   "feishu.dm-router": dmRouter,
   "feishu.group-round-trip": groupRoundTrip,
@@ -292,4 +446,5 @@ export const feishuRunners: Readonly<Record<string, FlowRunner>> = {
   "feishu.reconnect-catch-up": reconnectCatchUp,
   "feishu.hub-failover": hubFailover,
   "feishu.desktop-answer-syncs-card": desktopAnswerSyncsCard,
+  "feishu.peer-channels-management": peerChannelsManagement,
 };

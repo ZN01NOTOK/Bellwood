@@ -6,9 +6,9 @@ import { dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
-  AGENT_API_CLOSE_MS, AGENT_VENDORS, API_PATHS, AUTO_RENEW_TICK_MS, DEFAULT_UI_PORT,
+  AGENT_API_CLOSE_MS, AGENT_VENDORS, AUTO_RENEW_TICK_MS, DEFAULT_UI_PORT,
   ENV_DB_SHARED_ACCESS, ENV_DEFAULT_MODEL, ENV_GITHUB_CLIENT_ID, ENV_PORT, ENV_RELAY_URL,
-  EXECUTOR_STOP_GRACE_MS, FEISHU_CONTROL_RETRY_MS, HANDOVER_STOP_GRACE_MS,
+  EXECUTOR_STOP_GRACE_MS, HANDOVER_STOP_GRACE_MS,
   LEDGER_SETTLE_ON_SHUTDOWN_MS, LedgerRequestError, MAX_VENDOR_SYNC_PROJECT_FOLDERS,
   MEMORY_AUDIT_TICK_MS, MESH_DEFAULT_RELAY_URL, MESH_GITHUB_CLIENT_ID, PM_AGENDA_REMINDER_TICK_MS,
   PM_ARCHIVE_CLEANUP_INTERVAL_MS, PROBE_SHUTDOWN_DRAIN_MS, PROCESS_LEDGER_SHUTDOWN_WAIT_MS,
@@ -96,11 +96,9 @@ import { createPushService } from "./push/index.ts";
 import {
   createFeishuAccountBot,
   createFeishuOfflineInbox,
-  feishuPeerAppSyncSchema,
   type FeishuAccountBot,
-  type FeishuPeerAppSync,
 } from "./feishu/account-bot.ts";
-import { createFeishuLease, createFeishuPeerCheckpointPort } from "./feishu/mesh.ts";
+import { createFeishuLease, createFeishuPeerCheckpointPort, createFeishuPeerSync, type FeishuPeerSync } from "./feishu/mesh.ts";
 import { createFeishuService, type FeishuService, type FeishuServiceOptions } from "./feishu/service.ts";
 import { createFeishuStore } from "./feishu/store.ts";
 import {
@@ -212,6 +210,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     routerDispatcher?: RouterDispatcher;
     routerTargetRegistry?: RouterTargetRegistry;
     feishuAccountBot?: FeishuAccountBot;
+    feishuPeerSync?: FeishuPeerSync;
     feishu?: FeishuService;
     sandboxGuard?: RouterSandboxGuard;
     ui?: RunningUiServer;
@@ -276,6 +275,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (setup) await step("准备命令", () => setup.shutdown());
     if (parts.watches) await step("后台盯的条件", () => parts.watches!.close());
     parts.feishuAccountBot?.close();
+    if (parts.feishuPeerSync) await step("飞书跨机同步", () => parts.feishuPeerSync!.close());
     if (parts.feishu) await step("飞书", () => parts.feishu!.close());
     if (parts.routerDispatcher) await step("总助分派引擎", () => parts.routerDispatcher!.close());
     if (executor) {
@@ -824,43 +824,19 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     });
     parts.routerDispatcher = routerDispatcher;
     const { lease: feishuLease, unsubscribe: unsubscribeFeishuLease } = createFeishuLease(mesh, device.id, () => parts.feishu);
-    const pushFeishuToPeer = (peerId: string, payload: { app?: FeishuPeerAppSync | null; chats?: { chatId: string; pmId: number }[] }, attempt = 0) => {
-      if (mesh.status().state !== "signed_in" || !mesh.isOnline(peerId) || mesh.trust.get(peerId) === undefined) return;
-      void (async () => {
-        if (payload.app !== undefined && payload.app !== null) {
-          const res = await mesh.request(peerId, API_PATHS.peerFeishuApp, { method: "PUT", body: JSON.stringify(payload.app) });
-          await res.body?.cancel();
-          if (!res.ok) throw new Error(`PUT app HTTP ${res.status}`);
-        } else if (payload.app === null && parts.feishu !== undefined) {
-          const res = await mesh.request(peerId, API_PATHS.peerFeishuApp);
-          if (res.ok) {
-            const raw = (await res.json()) as { app?: unknown };
-            const parsed = feishuPeerAppSyncSchema.safeParse(raw?.app);
-            if (parsed.success) await parts.feishu.applyPeerApp(parsed.data);
-          } else {
-            await res.body?.cancel();
-          }
-        }
-        if (payload.chats !== undefined && payload.chats.length > 0) {
-          const res = await mesh.request(peerId, API_PATHS.peerFeishuChats, { method: "POST", body: JSON.stringify({ chats: payload.chats }) });
-          await res.body?.cancel();
-          if (!res.ok) throw new Error(`POST chats HTTP ${res.status}`);
-        }
-      })().catch((error: unknown) => {
-        if (attempt < 4 && mesh.isOnline(peerId)) {
-          const timer = setTimeout(() => pushFeishuToPeer(peerId, payload, attempt + 1), FEISHU_CONTROL_RETRY_MS * (attempt + 1));
-          timer.unref?.();
-          return;
-        }
-        log(`${LOG_PREFIX} 飞书跨机同步给 ${peerId} 没成：${error instanceof Error ? error.message : String(error)}`);
-      });
-    };
+    const feishuPeerSync = createFeishuPeerSync({
+      mesh,
+      feishu: () => parts.feishu,
+      signal: closingController.signal,
+      log: (line) => log(`${LOG_PREFIX} ${line}`),
+    });
+    parts.feishuPeerSync = feishuPeerSync;
 
     const onlinePeers = new Set<string>();
     const onlineListeners = new Set<(id: string) => void>();
     const checkPeerTransitions = () => {
       const signed = mesh.status().state === "signed_in";
-      const trustedPeers = signed ? mesh.trust.list().slice(1) : [];
+      const trustedPeers = signed ? mesh.trust.list().filter((p) => p.id !== mesh.selfId) : [];
       const trustedIds = new Set(trustedPeers.map((p) => p.id));
       for (const prevId of [...onlinePeers]) {
         if (!trustedIds.has(prevId) || !mesh.isOnline(prevId)) onlinePeers.delete(prevId);
@@ -869,9 +845,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         if (!mesh.isOnline(peer.id) || onlinePeers.has(peer.id)) continue;
         onlinePeers.add(peer.id);
         for (const fn of onlineListeners) fn(peer.id);
-        if (parts.feishu !== undefined) {
-          pushFeishuToPeer(peer.id, { app: parts.feishu.exportPeerApp(), chats: parts.feishu.localPmChats() });
-        }
+        feishuPeerSync.onPeerOnline(peer.id);
       }
     };
 
@@ -901,18 +875,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           const st = mesh.status();
           return st.state === "signed_in" ? Math.max(1, st.devices.filter((d) => d.online).length) : 1;
         },
-        onAppChanged: (sync) => {
-          if (mesh.status().state !== "signed_in") return;
-          for (const peer of mesh.trust.list().slice(1)) {
-            if (mesh.isOnline(peer.id)) pushFeishuToPeer(peer.id, { app: sync });
-          }
-        },
-        onChatsSynced: (chats) => {
-          if (mesh.status().state !== "signed_in" || chats.length === 0) return;
-          for (const peer of mesh.trust.list().slice(1)) {
-            if (mesh.isOnline(peer.id)) pushFeishuToPeer(peer.id, { chats });
-          }
-        },
+        onAppChanged: (sync) => feishuPeerSync.pushApp(sync),
+        pullPeerApp: () => feishuPeerSync.pullApp(),
+        onChatsSynced: (chats) => feishuPeerSync.pushChats(chats),
         approvals: () => {
           const st = mesh.status();
           return st.state === "signed_in" ? { approvals: st.approvals, joinedIds: new Set(st.devices.map((d) => d.id)) } : null;

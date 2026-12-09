@@ -104,7 +104,7 @@ function LightboxBar({
       <span aria-hidden="true" className="image-lightbox-divider" />
       <div className="image-lightbox-actions flex shrink-0 items-center gap-1">{render({ variant: "ghost", size: "sm" })}</div>
       <DialogPrimitive.Close asChild>
-        <Button variant="ghost" size="icon" aria-label="Close" title="Close (Esc)" className="shrink-0">
+        <Button variant="ghost" size="icon" embedded aria-label="Close" title="Close (Esc)" className="shrink-0">
           <X {...HEADER_ICON} aria-hidden="true" />
         </Button>
       </DialogPrimitive.Close>

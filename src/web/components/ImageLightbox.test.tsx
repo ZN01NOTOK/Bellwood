@@ -51,6 +51,13 @@ describe("ImageLightbox", () => {
     expect(within(dialog).getByRole("button", { name: /Show in Finder/ })).toBeInTheDocument();
   });
 
+  it("titles each file action so the icon-only narrow toolbar still names it on hover", () => {
+    const { dialog } = openLightbox();
+    expect(within(dialog).getByRole("link", { name: /Download/ })).toHaveAttribute("title", "Download");
+    expect(within(dialog).getByRole("button", { name: /Show in Finder/ })).toHaveAttribute("title", "Show in Finder");
+    expect(within(dialog).getByRole("button", { name: /Open/ })).toHaveAttribute("title", "Open");
+  });
+
   it("zooms with + - 0 1 keys and closes on Escape", () => {
     const onOpenChange = vi.fn();
     const { dialog, level } = openLightbox(onOpenChange);
@@ -98,7 +105,9 @@ describe("ImageLightbox", () => {
     expect(dialog).toHaveAttribute("data-floating");
     expect(dialog).toHaveClass("w-[min(84vw,1120px)]", "h-[min(82dvh,780px)]", "rounded-panel", "border", "border-border", "shadow-[var(--shadow-dialog)]");
     expect(dialog).not.toHaveClass("inset-0");
-    expect(within(dialog).getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    const close = within(dialog).getAllByRole("button", { name: "Close" });
+    expect(close).toHaveLength(1);
+    expect(close[0]).toHaveClass("rounded-xs");
     const scrim = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
     expect(scrim).toHaveClass("inset-x-0", "top-0", "bottom-0", "bg-[rgb(28_25_23_/_0.3)]");
     await userEvent.setup({ pointerEventsCheck: 0 }).click(scrim);

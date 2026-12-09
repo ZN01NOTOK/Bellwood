@@ -52,14 +52,14 @@ export function useFileActions(file: PreviewFile): { render: (style: FileActionS
   const render = (style: FileActionStyle) => (
     <>
       <Button asChild {...style}>
-        <a href={file.url} download={file.name}><Download /><span className="file-action-label">Download</span></a>
+        <a href={file.url} download={file.name} title="Download"><Download /><span className="file-action-label">Download</span></a>
       </Button>
       {file.target !== null && fileActions && (
         <>
-          <Button {...style} disabled={busy !== null} onClick={() => void run("reveal")}>
+          <Button {...style} disabled={busy !== null} title="Show in Finder" onClick={() => void run("reveal")}>
             <FolderSearch /><span className="file-action-label">Show in Finder</span>
           </Button>
-          <Button {...style} disabled={busy !== null || !openAllowed} title={openAllowed ? undefined : OPEN_BLOCKED_TITLE} onClick={() => void run("open")}>
+          <Button {...style} disabled={busy !== null || !openAllowed} title={openAllowed ? "Open" : OPEN_BLOCKED_TITLE} onClick={() => void run("open")}>
             <ExternalLink /><span className="file-action-label">Open</span>
           </Button>
         </>

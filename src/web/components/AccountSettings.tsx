@@ -1,9 +1,9 @@
-import { ArrowDown, ArrowUp, ExternalLink, Loader2 } from "../ui/icons.ts";
+import { ExternalLink, Loader2 } from "../ui/icons.ts";
 import { useId, useState } from "react";
-import type { DeviceId, MeshApprovalView, MeshDeviceView, RelayConnectionState } from "../../shared/index.ts";
+import type { MeshApprovalView, RelayConnectionState } from "../../shared/index.ts";
 import { platformLabel } from "../devices.ts";
 import { cn } from "../lib/utils.ts";
-import { movePriority, useAccount } from "../settings-model.ts";
+import { useAccount } from "../settings-model.ts";
 import type { RelayDraftApi } from "../settings-drafts.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
@@ -153,53 +153,6 @@ function SignInRow({ account, lastError, draft }: { account: Account; lastError:
   );
 }
 
-function PriorityGroup({
-  account,
-  priority,
-  devices,
-  holder,
-}: {
-  account: Account;
-  priority: readonly DeviceId[];
-  devices: ReadonlyMap<DeviceId, MeshDeviceView>;
-  holder: DeviceId | null;
-}) {
-  const busy = account.busy === "priority";
-  return (
-    <SettingsGroup title="Hub order" className="order-last">
-      {priority.length === 0 ? (
-        <p className="py-1.5 text-minor text-muted-foreground">No computer can host the Feishu bot</p>
-      ) : (
-        priority.map((id, index) => {
-          const device = devices.get(id);
-          const name = device?.name ?? id.slice(0, 8);
-          const detail = id === holder ? "Hosting the Feishu bot now" : device?.online === false ? "Offline" : undefined;
-          return (
-            <SettingsRow key={id} label={name} icon={<span className="settings-rank">{index + 1}</span>} detail={detail}>
-              {() => (
-                <span className="flex items-center gap-2 pointer-coarse:gap-3.5">
-                  <Button variant="outline" size="icon" aria-label={`Move ${name} up`} disabled={busy || index === 0} onClick={() => void account.setPriority(movePriority(priority, id, -1))}>
-                    <ArrowUp aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    aria-label={`Move ${name} down`}
-                    disabled={busy || index === priority.length - 1}
-                    onClick={() => void account.setPriority(movePriority(priority, id, 1))}
-                  >
-                    <ArrowDown aria-hidden="true" />
-                  </Button>
-                </span>
-              )}
-            </SettingsRow>
-          );
-        })
-      )}
-    </SettingsGroup>
-  );
-}
-
 export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
   const account = useAccount();
   const { status } = account;
@@ -253,7 +206,6 @@ export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
       </SettingsGroup>
     );
   }
-  const devicesById = new Map(status.devices.map((d) => [d.id, d]));
   return (
     <>
       <SettingsGroup title="Account">
@@ -273,7 +225,6 @@ export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
           ))}
         </SettingsGroup>
       )}
-      <PriorityGroup account={account} priority={status.centerPriority} devices={devicesById} holder={status.feishuHolder} />
     </>
   );
 }

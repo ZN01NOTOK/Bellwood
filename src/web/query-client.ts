@@ -114,11 +114,16 @@ export function accountQueryFn(qc: QueryClient, fetcher: (signal?: AbortSignal) 
 }
 
 // An automatic GET that overlapped a newer write yields to the cached value instead of replacing it.
-export function guardedQueryFn<T>(qc: QueryClient, id: string, queryKey: readonly unknown[], fetcher: () => Promise<T>): () => Promise<T> {
-  return async () => {
+export function guardedQueryFn<T>(
+  qc: QueryClient,
+  id: string,
+  queryKey: readonly unknown[],
+  fetcher: (signal?: AbortSignal) => Promise<T>,
+): (context?: { signal?: AbortSignal }) => Promise<T> {
+  return async ({ signal } = {}) => {
     const state = queryGenerationOf(qc, id);
     const genAtStart = state.gen;
-    const fetched = await fetcher();
+    const fetched = await fetcher(signal);
     return genAtStart === state.gen ? fetched : (qc.getQueryData<T>(queryKey) ?? fetched);
   };
 }

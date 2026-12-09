@@ -90,11 +90,11 @@ describe("AccountSettings", () => {
     });
     expect(await screen.findByTestId("sas-code")).toHaveTextContent("042 917");
     fireEvent.click(screen.getByRole("button", { name: "Match" }));
-    expect(await screen.findByRole("region", { name: "Hub order" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Waiting for approval")).toBeNull());
     expect(api.callsTo("POST", new RegExp(`^/api/account/approvals/${MAC}/answer$`))[0]?.body).toEqual({ match: true });
   });
 
-  it("已登录：新电脑先 Verify；中心顺序能上下挪，标出现在挂着飞书的那台", async () => {
+  it("已登录：新电脑先 Verify；中心顺序已挪到 Channels，电脑页不再重复", async () => {
     const api = withAccount(
       signedIn({
         devices: [
@@ -109,38 +109,8 @@ describe("AccountSettings", () => {
     expect(await within(waiting).findByTestId("sas-code")).toHaveTextContent("042 917");
     expect(api.callsTo("POST", new RegExp(`^/api/account/approvals/${LINUX}/begin$`))).toHaveLength(1);
 
-    const order = screen.getByRole("region", { name: "Hub order" });
-    const ranked = () =>
-      Array.from(order.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [
-        r.querySelector(".settings-rank")?.textContent,
-        r.querySelector("label")?.textContent,
-      ]);
-    expect(within(order).getByText("Hosting the Feishu bot now")).toBeInTheDocument();
-    expect(within(order).getByRole("button", { name: "Move Mac up" })).toBeDisabled();
-    fireEvent.click(within(order).getByRole("button", { name: "Move Win up" }));
-    await waitFor(() => expect(ranked()).toEqual([["1", "Win"], ["2", "Mac"]]));
-    expect(api.callsTo("PUT", /^\/api\/account\/priority$/)[0]?.body).toEqual({ priority: [WIN, MAC] });
-  });
-
-  it("排第一的电脑离线、第二顺位电脑接管飞书时，中心顺序里同时标出 Offline 和当前持有者", async () => {
-    withAccount(
-      signedIn({
-        devices: [
-          { id: WIN, name: "Win", platform: "win32", fingerprint: FP, self: true, online: true, link: "local", lastSeenAt: null },
-          { id: MAC, name: "Tokyo", platform: "linux", fingerprint: FP, self: false, online: false, link: null, lastSeenAt: 1_700_000_000_000 },
-        ],
-        centerPriority: [MAC, WIN],
-        feishuHolder: WIN,
-      }),
-    );
-    const order = await screen.findByRole("region", { name: "Hub order" });
-    const ranked = Array.from(order.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [
-      r.querySelector(".settings-rank")?.textContent,
-      r.querySelector("label")?.textContent,
-    ]);
-    expect(ranked).toEqual([["1", "Tokyo"], ["2", "Win"]]);
-    expect(within(order).getByText("Offline")).toBeInTheDocument();
-    expect(within(order).getByText("Hosting the Feishu bot now")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Hub order" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Move / })).toBeNull();
   });
 
   it("离线退出账号且未送达其他设备时，退出后展示手动移除提示", async () => {

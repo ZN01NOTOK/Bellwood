@@ -295,7 +295,7 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("settings.capabilities-expanded", "Settings: Capabilities with a unit expanded into its own rows", D, "normal", "standard", "Capabilities, expand the first unit", "弹窗"),
   s("settings.resources-scrolled", "Settings: Resources scrolled to the end under the pinned header", D, "long", "standard", "Resources, patch resources-attention, scroll the page to the bottom", "弹窗"),
   s("settings.computers", "设置：电脑，只有本机", D, "empty", "standard", "Computers", "弹窗"),
-  s("settings.computers-multi", "设置：账号已登录，两台电脑与核对请求、中心顺序", D, "normal", "two-devices", "Computers，补丁 account-approvals", "弹窗"),
+  s("settings.computers-multi", "设置：账号已登录，两台电脑与核对请求", D, "normal", "two-devices", "Computers，补丁 account-approvals", "弹窗"),
   s("settings.computers-remove", "设置：移除电脑的确认", D, "normal", "two-devices", "点一台的移除", "确认弹窗"),
   s("settings.security", "设置：登录与安全（登录二维码、浏览器会话收着）", D, "normal", "standard", "Security & Access", "弹窗"),
   s("settings.security-open", "设置：已登录的浏览器展开", D, "normal", "standard", "同上，补丁 browsers-multi，点 Signed-in browsers", "弹窗"),
@@ -604,7 +604,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "settings.resources-scrolled": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: `${DIALOG} >> text=#42 Fix auth flow` }, { scroll: { target: `${DIALOG} >> .settings-scroll`, to: "bottom" } }, { crop: DIALOG }],
   "settings.computers": [...openSettings("Computers"), { crop: DIALOG }],
   "settings.computers-multi": [{ patch: "account-approvals" }, ...openSettings("Computers"), { waitFor: `${DIALOG} >> text=042 917` }, { crop: DIALOG }],
-  "settings.computers-remove": [...openSettings("Computers"), { waitFor: `${DIALOG} >> text=Hub order` }, { click: `${DIALOG} >> role=button[name^="Remove"]` }, { crop: TOP_DIALOG }],
+  "settings.computers-remove": [...openSettings("Computers"), { waitFor: `${DIALOG} >> role=region[name="Account"]` }, { click: `${DIALOG} >> role=button[name^="Remove"]` }, { crop: TOP_DIALOG }],
   "settings.security": [...openSettings("Security & Access"), { crop: DIALOG }],
   "settings.security-open": [{ patch: "browsers-multi" }, ...openSettings("Security & Access"), { click: `${DIALOG} >> role=button[name^="Signed-in browsers"]` }, { crop: DIALOG }],
   "settings.long": [

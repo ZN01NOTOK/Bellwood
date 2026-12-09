@@ -125,7 +125,7 @@ gh attestation verify Bellwood-windows-x64-setup.exe -R maodesikeng-boop/agent-h
 
 <br>
 
-- **飞书机器人与项目群**：在桌面或网页端打开 **Settings → Channels**，点击 **Show QR code** 用飞书扫码创建机器人，再将页面显示的 6 位绑定码私聊发给机器人即可绑定主人并自动建好项目群；同页也支持手动填写 App ID / App Secret、调整各项目群的触发方式与访客权限、重新对齐与断开（可在 **Settings → Computers → Hub order** 查看当前承载机器人的已配对电脑）。无桌面终端或脚本化场景也可通过内置命令行配置（将 `connect` 换为 `status` 可查看绑定状态）：
+- **飞书机器人与项目群**：在桌面或网页端打开 **Settings → Channels**，点击 **Show QR code** 用飞书扫码创建机器人，再将页面显示的 6 位绑定码私聊发给机器人即可绑定主人并自动建好项目群；同页也支持手动填写 App ID / App Secret、调整各项目群的触发方式与访客权限、重新对齐与断开（多台已配对电脑时，同页按电脑分组列出各自的项目群，并可在 **Hub order** 调整由哪台电脑承载机器人）。无桌面终端或脚本化场景也可通过内置命令行配置（将 `connect` 换为 `status` 可查看绑定状态）：
   - **macOS 安装包（`Bellwood.app`）**：
     ```sh
     /Applications/Bellwood.app/Contents/Resources/runtime/node/bin/node /Applications/Bellwood.app/Contents/Resources/runtime/daemon/src/feishu/main.ts connect

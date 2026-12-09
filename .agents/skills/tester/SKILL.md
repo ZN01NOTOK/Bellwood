@@ -80,7 +80,7 @@ Evidence beats explanation. If you cannot point at a saved file that shows the b
 Scripts check rules. You also check what a user would notice:
 
 - Feishu: card text matches what the workbench shows; long replies split cleanly; files and images arrive; `/settings` cards work; group names and avatars are right; nothing shows as "recalled"; error cards say what to do next.
-- Mesh: the Computers page shows the right online state; Hub order changes take effect; a slow link shows a clear message instead of a spinner; nothing claims a live computer is offline.
+- Mesh: the Computers page shows the right online state; Hub order changes in Settings → Channels take effect; a slow link shows a clear message instead of a spinner; nothing claims a live computer is offline.
 - Vendors: for each vendor, a reply, Stop, a message sent mid-turn, and a model switch; quota and sign-in errors read clearly; Settings shows each vendor's real state.
 - Lifecycle: restart during a running Worker; the update reminder; data after a candidate upgrade.
 

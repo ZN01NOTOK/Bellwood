@@ -2892,6 +2892,12 @@ input[type="search"]::-webkit-search-cancel-button {
   border-top: 1px solid var(--settings-divider);
   pointer-events: none;
 }
+/* A computer's heading inside Channels' Project groups: a flat band so each computer's groups read as one block. */
+.settings-ui .info-card > .channel-computer {
+  margin-inline: calc(-1 * var(--row-bleed-x));
+  padding-inline: var(--row-bleed-x);
+  background: var(--settings-sheet);
+}
 .settings-ui .capability-row:hover {
   background: var(--settings-hover);
 }

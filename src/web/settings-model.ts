@@ -239,9 +239,9 @@ export function useDeviceRemove(device: Pick<DeviceView, "info">, onChanged?: ()
   return { busy, error, remove, clearError };
 }
 
-export function useAccount() {
+export function useAccount({ enabled = true }: { enabled?: boolean } = {}) {
   const qc = useHubQueryClient();
-  const query = useQuery({ queryKey: ACCOUNT_QUERY_KEY, queryFn: accountQueryFn(qc, fetchAccount), staleTime: Infinity }, qc);
+  const query = useQuery({ queryKey: ACCOUNT_QUERY_KEY, queryFn: accountQueryFn(qc, fetchAccount), staleTime: Infinity, enabled }, qc);
   const [error, setError] = useState<ErrorLike | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const mountedRef = useRef(true);

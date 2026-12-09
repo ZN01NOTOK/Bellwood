@@ -1,16 +1,20 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { memo, useState } from "react";
-import type { FeishuBindCodeResponse, FeishuConnectionState, FeishuRegistrationView, FeishuStatusView } from "../../shared/feishu.ts";
-import { ApiError, feishuSetup } from "../client.ts";
+import { memo, useState, type ReactNode } from "react";
+import type { FeishuBindCodeResponse, FeishuConnectionState, FeishuRegistrationView } from "../../shared/feishu.ts";
+import type { DeviceId } from "../../shared/index.ts";
 import { formatCountdown } from "../browser-sessions.ts";
-import { FEISHU_SETUP_POLL_MS, SECOND_TICK_MS } from "../limits.ts";
-import { useClient } from "../device-scope.tsx";
-import { useNow } from "../useNow.ts";
-import { FeishuLogo } from "../ui/icons.ts";
+import { useFeishuChannels, type ChannelsActions, type FeishuBot, type FeishuChannelsView, type FeishuNode, type HubOrderRow } from "../channels-model.ts";
+import { ApiError } from "../client.ts";
+import { LOCAL_DEVICE, type DeviceView } from "../devices.ts";
+import { SECOND_TICK_MS } from "../limits.ts";
+import { cn } from "../lib/utils.ts";
+import { movePriority, useAccount } from "../settings-model.ts";
+import { Button } from "../ui/button.tsx";
+import { ArrowDown, ArrowUp, FeishuLogo } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.tsx";
+import { useNow } from "../useNow.ts";
+import { PlatformIcon } from "./DeviceBadges.tsx";
 import { CredentialsForm, ProjectPolicy } from "./FeishuForms.tsx";
 import { QrCode } from "./QrCode.tsx";
-import { cn } from "../lib/utils.ts";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const CHANNEL = "Lark / Feishu";
@@ -24,7 +28,6 @@ const STATE_DOT: Record<FeishuConnectionState, string> = {
   auth_failed: "bg-danger",
   disabled: "bg-disabled-foreground",
 };
-const QUERY_KEY = ["feishu-setup"] as const;
 const LABELS: Record<FeishuConnectionState, string> = {
   unconfigured: "Not connected",
   registering: "Waiting for scan",
@@ -35,6 +38,9 @@ const LABELS: Record<FeishuConnectionState, string> = {
   auth_failed: "Authentication failed",
   disabled: "Disabled",
 };
+const REQUEST_FAILED = "The request failed. Check your connection and try again.";
+
+type Account = ReturnType<typeof useAccount>;
 
 const RegistrationQr = memo(QrCode);
 
@@ -61,198 +67,306 @@ function CodeDisplay({ code }: { code: FeishuRegistrationView | FeishuBindCodeRe
   );
 }
 
-function unavailable(error: unknown) {
-  if (error instanceof ApiError && error.code === "forbidden_peer") return "Open Channels on the host computer.";
+function failureText(error: unknown): string {
   if (error instanceof ApiError && error.code === "unavailable") return "Feishu is unavailable on this computer.";
-  return null;
+  if (error instanceof ApiError && error.code === "device_offline") return "This computer is offline.";
+  return REQUEST_FAILED;
 }
 
-function FeishuChannel({ status, refresh, refreshing }: { status: FeishuStatusView; refresh: () => void; refreshing: boolean }) {
-  const client = useQueryClient();
+function Dot({ className }: { className: string }) {
+  return <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", className)} />;
+}
+
+function Pill({ children }: { children: ReactNode }) {
+  return <span className="tool-badge type-pill shrink-0 px-2 py-0.5">{children}</span>;
+}
+
+function nodeStatus(node: FeishuNode): { dot: string; label: string } {
+  switch (node.phase) {
+    case "loading": return { dot: "bg-disabled-foreground", label: "Loading…" };
+    case "offline": return { dot: "bg-disabled-foreground", label: "Offline" };
+    case "needs_update": return { dot: "bg-caution", label: "Needs update" };
+    case "unavailable": return { dot: "bg-disabled-foreground", label: "Unavailable" };
+    case "error": return { dot: "bg-danger", label: "Couldn't load" };
+    case "ready": break;
+  }
+  const state = node.status!.state;
+  if (node.sync === "unconfigured") return { dot: "bg-caution", label: "Not synced" };
+  if (node.sync === "out_of_sync" && state !== "auth_failed") return { dot: "bg-caution", label: "Out of sync" };
+  return { dot: STATE_DOT[state], label: LABELS[state] };
+}
+
+function NodeStatus({ node }: { node: FeishuNode }) {
+  const { dot, label } = nodeStatus(node);
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <Dot className={dot} />
+      {label}
+    </span>
+  );
+}
+
+const retryable = (node: FeishuNode) => node.phase === "error" || node.phase === "needs_update";
+
+function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; bot: FeishuBot; actions: ChannelsActions; fetching: boolean }) {
+  const { status, hostKey } = bot;
   const [manual, setManual] = useState(false);
   const [binding, setBinding] = useState<FeishuBindCodeResponse | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [dissolve, setDissolve] = useState(false);
-  const mutation = useMutation({
-    gcTime: 0,
-    mutationFn: (operation: () => Promise<unknown>) => operation(),
-    onSettled: () => client.invalidateQueries({ queryKey: QUERY_KEY }),
-  });
-  const busy = mutation.isPending;
-  const change = mutation.mutate;
-  const canSetUp = status.state === "unconfigured" || status.state === "auth_failed";
-  const ready = ["awaiting_owner", "connected", "needs_permission"].includes(status.state);
-  const projects = status.chats.filter((chat) => chat.target.kind === "pm" && !chat.archived);
+  const busy = actions.busy !== null;
+  const error = actions.errors.bot;
   return (
-    <>
-      <SettingsGroup title={CHANNEL}>
-        <div className={cn(INFO_ROW, "flex-wrap justify-between gap-x-4")}>
-          <div className="info-lead flex min-w-40 flex-1 items-center">
-            <FeishuLogo className="size-8 shrink-0" />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="info-label truncate text-foreground">{status.botName ?? CHANNEL}</span>
-              <span className="info-detail flex min-w-0 flex-wrap items-center gap-x-3 text-muted-foreground">
-                <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                  <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", STATE_DOT[status.state])} />
-                  {LABELS[status.state]}
-                </span>
-                {status.ownerOpenId && <span className="truncate">Owner {status.ownerName ?? status.ownerOpenId}</span>}
+    <SettingsGroup title={CHANNEL}>
+      <div className={cn(INFO_ROW, "flex-wrap justify-between gap-x-4")}>
+        <div className="info-lead flex min-w-40 flex-1 items-center">
+          <FeishuLogo className="size-8 shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span title={status.botName ?? CHANNEL} className="info-label truncate text-foreground">{status.botName ?? CHANNEL}</span>
+            <span className="info-detail flex min-w-0 flex-wrap items-center gap-x-3 text-muted-foreground">
+              <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                <Dot className={STATE_DOT[status.state]} />
+                {LABELS[status.state]}
               </span>
-            </div>
+              {status.ownerOpenId && <span className="truncate" title={status.ownerName ?? status.ownerOpenId}>Owner {status.ownerName ?? status.ownerOpenId}</span>}
+            </span>
           </div>
-          <span className="info-actions shrink-0">
-            {confirm ? (
-              <>
-                <InfoAction
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirm(false);
-                    setDissolve(false);
-                  }}
-                >
-                  Cancel
-                </InfoAction>
-                <InfoAction danger disabled={busy} onClick={() => change(() => feishuSetup.disconnect(dissolve))}>
-                  Confirm disconnect
-                </InfoAction>
-              </>
-            ) : (
-              <>
-                <InfoAction disabled={busy || refreshing} onClick={refresh}>
-                  Refresh
-                </InfoAction>
-                {status.appId && (
-                  <InfoAction danger disabled={busy} onClick={() => setConfirm(true)}>
-                    Disconnect…
-                  </InfoAction>
-                )}
-              </>
-            )}
-          </span>
         </div>
-        {confirm && (
-          <SettingsRow label="Also dissolve project groups">
-            {(id) => <Switch id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
-          </SettingsRow>
-        )}
-        {status.lastError && status.state !== "connected" && (
-          <RowError>
-            {status.state === "auth_failed"
-              ? "Check your app credentials and reconnect."
-              : "Feishu reported a connection error. Check the daemon log for details."}
-          </RowError>
-        )}
-        {status.missing.length > 0 && <RowError>Grant the missing permissions and resync: {status.missing.join(", ")}</RowError>}
-        {mutation.isError && (
-          <RowError>{unavailable(mutation.error) ?? "The request failed. Check your connection and try again."}</RowError>
-        )}
-        {(canSetUp || status.registration) && (
-          <SettingsRow label="QR registration">
+        <span className="info-actions shrink-0">
+          {confirm ? (
+            <>
+              <InfoAction
+                disabled={busy}
+                onClick={() => {
+                  setConfirm(false);
+                  setDissolve(false);
+                }}
+              >
+                Cancel
+              </InfoAction>
+              <InfoAction danger disabled={busy} onClick={() => void actions.disconnect(dissolve).then((ok) => ok && setConfirm(false))}>
+                Confirm disconnect
+              </InfoAction>
+            </>
+          ) : (
+            <>
+              <InfoAction disabled={busy || fetching} onClick={actions.refresh}>
+                Refresh
+              </InfoAction>
+              {status.appId && (
+                <InfoAction danger disabled={busy} onClick={() => setConfirm(true)}>
+                  Disconnect…
+                </InfoAction>
+              )}
+            </>
+          )}
+        </span>
+      </div>
+      {confirm && (
+        <SettingsRow label="Also dissolve project groups" detail={view.hasOfflineComputers ? "Offline computers disconnect when they reconnect" : undefined}>
+          {(id) => <Switch id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
+        </SettingsRow>
+      )}
+      {status.lastError && status.state !== "connected" && (
+        <RowError>
+          {status.state === "auth_failed"
+            ? "Check your app credentials and reconnect."
+            : "Feishu reported a connection error. Check the daemon log for details."}
+        </RowError>
+      )}
+      {bot.missing.length > 0 && <RowError>Grant the missing permissions and resync: {bot.missing.join(", ")}</RowError>}
+      {error !== undefined && <RowError>{failureText(error)}</RowError>}
+      {(bot.canSetUp || status.registration) && (
+        <SettingsRow label="QR registration">
+          {(id) =>
+            status.registration ? (
+              <InfoAction id={id} disabled={busy} onClick={actions.cancelRegistration}>
+                Cancel registration
+              </InfoAction>
+            ) : (
+              <InfoAction id={id} disabled={busy} onClick={actions.startRegistration}>
+                Show QR code
+              </InfoAction>
+            )
+          }
+        </SettingsRow>
+      )}
+      {status.registration && <CodeDisplay code={status.registration} />}
+      {bot.canSetUp && (
+        <SettingsRow label="App credentials">
+          {(id) => (
+            <InfoAction id={id} disabled={busy} aria-expanded={manual} onClick={() => setManual(!manual)}>
+              {manual ? "Hide form" : "Enter manually"}
+            </InfoAction>
+          )}
+        </SettingsRow>
+      )}
+      {bot.canSetUp && manual && <CredentialsForm busy={busy} connect={actions.connect} />}
+      {status.state === "awaiting_owner" && (
+        <>
+          <SettingsRow label="Owner binding">
             {(id) =>
-              status.registration ? (
-                <InfoAction id={id} disabled={busy} onClick={() => change(feishuSetup.cancel)}>
-                  Cancel registration
+              hostKey === null ? (
+                <InfoAction id={id} disabled>
+                  Waiting for hub…
                 </InfoAction>
               ) : (
-                <InfoAction id={id} disabled={busy} onClick={() => change(feishuSetup.register)}>
-                  Show QR code
+                <InfoAction id={id} disabled={busy} onClick={() => void actions.issueBindCode(hostKey).then((code) => code && setBinding(code))}>
+                  {binding ? "New binding code" : "Show binding code"}
                 </InfoAction>
               )
             }
           </SettingsRow>
-        )}
-        {status.registration && <CodeDisplay code={status.registration} />}
-        {canSetUp && (
-          <SettingsRow label="App credentials">
-            {(id) => (
-              <InfoAction id={id} disabled={busy} aria-expanded={manual} onClick={() => setManual(!manual)}>
-                {manual ? "Hide form" : "Enter manually"}
-              </InfoAction>
-            )}
-          </SettingsRow>
-        )}
-        {canSetUp && manual && <CredentialsForm busy={busy} connect={(input) => change(() => feishuSetup.connect(input))} />}
-        {status.state === "awaiting_owner" && (
-          <>
-            <SettingsRow label="Owner binding">
-              {(id) => (
-                <InfoAction id={id} disabled={busy} onClick={() => change(async () => setBinding(await feishuSetup.bind()))}>
-                  {binding ? "New binding code" : "Show binding code"}
-                </InfoAction>
-              )}
-            </SettingsRow>
-            {binding && <CodeDisplay code={binding} />}
-          </>
-        )}
-      </SettingsGroup>
-      {ready && (
-        <SettingsGroup
-          title="Project groups"
-          action={
-            <InfoAction disabled={busy} onClick={() => change(feishuSetup.resync)}>
-              Resync groups
-            </InfoAction>
-          }
-        >
-          {projects.length === 0 && <p className="py-4 text-minor text-muted-foreground">No project groups yet.</p>}
-          {projects.map((chat) => (
-            <ProjectPolicy key={chat.chatId} chat={chat} busy={busy} save={(policy) => change(() => feishuSetup.policy(policy))} />
-          ))}
-        </SettingsGroup>
+          {binding && <CodeDisplay code={binding} />}
+        </>
       )}
+    </SettingsGroup>
+  );
+}
+
+function HubRow({ row, priority, account, actions }: { row: HubOrderRow; priority: readonly DeviceId[]; account: Account; actions: ChannelsActions }) {
+  const moving = account.busy === "priority";
+  const node = row.node;
+  return (
+    <SettingsRow
+      label={row.name}
+      icon={<span className="settings-rank">{row.rank}</span>}
+      badge={row.self || row.isHub ? (
+        <span className="flex shrink-0 items-center gap-2">
+          {row.self && <Pill>This computer</Pill>}
+          {row.isHub && <Pill>Hub</Pill>}
+        </span>
+      ) : undefined}
+      detail={node === null ? <span className="inline-flex items-center gap-2"><Dot className="bg-disabled-foreground" />Offline</span> : <NodeStatus node={node} />}
+    >
+      {() => (
+        <span className="flex items-center gap-2 pointer-coarse:gap-3">
+          {node !== null && retryable(node) && <InfoAction onClick={() => actions.retryNode(node.key)}>Retry</InfoAction>}
+          <Button variant="outline" size="icon" aria-label={`Move ${row.name} up`} disabled={moving || row.rank === 1} onClick={() => void account.setPriority(movePriority(priority, row.id, -1))}>
+            <ArrowUp aria-hidden="true" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={`Move ${row.name} down`}
+            disabled={moving || row.rank === priority.length}
+            onClick={() => void account.setPriority(movePriority(priority, row.id, 1))}
+          >
+            <ArrowDown aria-hidden="true" />
+          </Button>
+        </span>
+      )}
+    </SettingsRow>
+  );
+}
+
+function HubGroup({ rows, priority, account, actions }: { rows: readonly HubOrderRow[]; priority: readonly DeviceId[]; account: Account; actions: ChannelsActions }) {
+  return (
+    <SettingsGroup title="Computers">
+      {rows.length === 0 ? (
+        <p className="py-2 text-minor text-muted-foreground">No computer can host the Feishu bot</p>
+      ) : (
+        rows.map((row) => <HubRow key={row.id} row={row} priority={priority} account={account} actions={actions} />)
+      )}
+      {account.error && <RowError error={account.error} />}
+    </SettingsGroup>
+  );
+}
+
+function ComputerHead({ node, actions }: { node: FeishuNode; actions: ChannelsActions }) {
+  const busy = actions.busy !== null;
+  return (
+    <div className={cn(INFO_ROW, "channel-computer justify-between gap-x-4")}>
+      <h3 className="info-lead flex min-w-0 flex-1 items-center gap-2">
+        <span className="info-icon flex shrink-0 [&_svg]:size-4">
+          <PlatformIcon platform={node.platform} size="inherit" />
+        </span>
+        <span title={node.name} className="settings-name min-w-0 truncate">{node.name}</span>
+        {node.self && <Pill>This computer</Pill>}
+      </h3>
+      <span className="info-actions shrink-0">
+        {node.phase === "ready" ? (
+          <InfoAction aria-label={`Resync ${node.name}`} disabled={busy} onClick={() => actions.resync([node.key])}>
+            Resync
+          </InfoAction>
+        ) : (
+          <span className="settings-meta"><NodeStatus node={node} /></span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function NodeGroups({ node, multi, actions }: { node: FeishuNode; multi: boolean; actions: ChannelsActions }) {
+  const busy = actions.busy !== null;
+  const error = actions.errors[`node:${node.key}`];
+  return (
+    <>
+      {multi && <ComputerHead node={node} actions={actions} />}
+      {error !== undefined && <RowError>{failureText(error)}</RowError>}
+      {node.phase === "ready" && node.groups.length === 0 && (
+        <p className="py-3 text-minor text-muted-foreground">{multi ? "No project groups" : "No project groups yet."}</p>
+      )}
+      {node.groups.map((chat) => (
+        <ProjectPolicy key={chat.chatId} deviceKey={node.key} chat={chat} busy={busy} save={(policy) => actions.setPolicy(node.key, policy)} />
+      ))}
     </>
   );
 }
 
-export function ChannelsSettings() {
-  const client = useClient();
-  if (client.device !== null)
-    return (
-      <SettingsGroup title={CHANNEL}>
-        <p className="py-4 text-minor text-muted-foreground">Open Channels on the host computer.</p>
-      </SettingsGroup>
-    );
-  return <LocalChannelsSettings />;
+function ProjectGroups({ view, actions }: { view: FeishuChannelsView; actions: ChannelsActions }) {
+  const ready = view.nodes.filter((n) => n.phase === "ready").map((n) => n.key);
+  const nodes = view.multiDevice ? view.nodes : [view.local];
+  return (
+    <SettingsGroup
+      title="Project groups"
+      action={
+        <InfoAction disabled={actions.busy !== null || ready.length === 0} onClick={() => actions.resync(view.multiDevice ? ready : [LOCAL_DEVICE])}>
+          {view.multiDevice ? "Resync all" : "Resync groups"}
+        </InfoAction>
+      }
+    >
+      {nodes.map((node) => (
+        <NodeGroups key={node.key} node={node} multi={view.multiDevice} actions={actions} />
+      ))}
+    </SettingsGroup>
+  );
 }
 
-function LocalChannelsSettings() {
-  const query = useQuery({
-    queryKey: QUERY_KEY,
-    queryFn: ({ signal }) => feishuSetup.status(signal),
-    retry: false,
-    gcTime: 0,
-    refetchInterval: ({ state }) =>
-      state.data && !state.error && ["registering", "connecting", "awaiting_owner"].includes(state.data.state)
-        ? FEISHU_SETUP_POLL_MS
-        : false,
-  });
-  if (query.error || !query.data)
-    return (
-      <SettingsGroup
-        title={CHANNEL}
-        action={
-          query.error && (
-            <InfoAction disabled={query.isFetching} onClick={() => void query.refetch()}>
-              Retry
-            </InfoAction>
-          )
-        }
-      >
-        {query.error ? (
-          <RowError>{unavailable(query.error) ?? "Could not load Feishu settings."}</RowError>
-        ) : (
-          <p role="status" className="py-4 text-minor text-muted-foreground">
-            Loading…
-          </p>
-        )}
-      </SettingsGroup>
-    );
+function LoadingGroup({ node, fetching, onRetry }: { node: FeishuNode; fetching: boolean; onRetry: () => void }) {
+  const failed = node.phase !== "loading";
   return (
-    <FeishuChannel
-      key={query.data.appId ?? "setup"}
-      status={query.data}
-      refresh={() => void query.refetch()}
-      refreshing={query.isFetching}
-    />
+    <SettingsGroup
+      title={CHANNEL}
+      action={
+        failed && (
+          <InfoAction disabled={fetching} onClick={onRetry}>
+            Retry
+          </InfoAction>
+        )
+      }
+    >
+      {failed ? (
+        <RowError>{node.phase === "unavailable" ? "Feishu is unavailable on this computer." : "Could not load Feishu settings."}</RowError>
+      ) : (
+        <p role="status" className="py-4 text-minor text-muted-foreground">
+          Loading…
+        </p>
+      )}
+    </SettingsGroup>
+  );
+}
+
+export function ChannelsSettings({ devices = null }: { devices?: readonly DeviceView[] | null }) {
+  const account = useAccount({ enabled: devices !== null && devices.length > 1 });
+  const { view, fetching, actions } = useFeishuChannels(devices, account.status);
+  const { bot } = view;
+  if (bot === null) return <LoadingGroup node={view.local} fetching={fetching} onRetry={() => actions.retryNode(LOCAL_DEVICE)} />;
+  return (
+    <>
+      <BotGroup key={bot.status.appId ?? "setup"} view={view} bot={bot} actions={actions} fetching={fetching} />
+      {view.hubOrder !== null && <HubGroup rows={view.hubOrder} priority={view.priority} account={account} actions={actions} />}
+      {bot.canManageGroups && <ProjectGroups view={view} actions={actions} />}
+    </>
   );
 }

@@ -154,7 +154,7 @@ function WorkbenchSettingsSurfaces({ mobile, device, computers, relayDraft, onCl
 
   return (
     <>
-      {surfaces.includes("channels") && <Surface id="settings:channels"><ChannelsSettings /></Surface>}
+      {surfaces.includes("channels") && <Surface id="settings:channels"><ChannelsSettings devices={computers} /></Surface>}
       {surfaces.includes("capabilities") && <Surface id="settings:capabilities"><CapabilitiesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
       {surfaces.includes("resources") && <Surface id="settings:resources"><ResourcesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
       {surfaces.includes("account") && <Surface id="settings:account"><AccountSettings draft={relayDraft} /></Surface>}

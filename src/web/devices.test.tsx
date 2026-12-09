@@ -563,7 +563,7 @@ describe("设置 → 设备", () => {
     act(() => lastSocket("local").push({ type: "account.updated" }));
     expect(await within(panel).findByTestId("sas-code")).toHaveTextContent("042 917");
 
-    // 4) Pairing completes (peer finishes and server pushes account.updated without resync) -> Hub order + Your computers refresh automatically
+    // 4) Pairing completes (peer finishes and server pushes account.updated without resync) -> Your computers refresh automatically
     accountState = {
       state: "signed_in",
       login,
@@ -581,21 +581,13 @@ describe("设置 → 设备", () => {
     fleet.devices = [mac, tokyo];
     act(() => lastSocket("local").push({ type: "account.updated" }));
 
-    const order = await within(panel).findByRole("region", { name: "Hub order" });
-    const orderRows = () =>
-      Array.from(order.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [
-        r.querySelector(".settings-rank")?.textContent,
-        r.querySelector("label")?.textContent,
-      ]);
-    expect(orderRows()).toEqual([["1", "Mac"], ["2", "东京"]]);
-
     await waitFor(() => expect(sockets("tokyo")).toHaveLength(1));
     act(() => lastSocket("tokyo").open());
     const computers = within(panel).getByRole("region", { name: "Your computers" });
     expect(await within(computers).findByText("东京")).toBeInTheDocument();
     expect(await within(computers).findByText("Online")).toBeInTheDocument();
 
-    // 5) Remote rename & priority update pushed via account.updated -> both Your computers and Hub order refresh automatically
+    // 5) Remote rename pushed via account.updated -> Your computers refreshes automatically; Hub order lives in Channels
     accountState = {
       ...accountState,
       devices: [
@@ -610,7 +602,7 @@ describe("设置 → 设备", () => {
 
     expect(await within(computers).findByText("东京新机")).toBeInTheDocument();
     expect(await within(computers).findByText("Same network")).toBeInTheDocument();
-    await waitFor(() => expect(orderRows()).toEqual([["1", "东京新机"], ["2", "Mac"]]));
+    expect(within(panel).queryByRole("region", { name: "Hub order" })).toBeNull();
 
     // 6) Remote removal pushed via account.updated -> Your computers drops it automatically
     accountState = {
@@ -623,7 +615,6 @@ describe("设置 → 设备", () => {
     act(() => lastSocket("local").push({ type: "account.updated" }));
 
     await waitFor(() => expect(within(computers).queryByText("东京新机")).toBeNull());
-    await waitFor(() => expect(orderRows()).toEqual([["1", "Mac"]]));
   });
 });
 

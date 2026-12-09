@@ -11,7 +11,7 @@ import {
   type FeishuGuestTier,
 } from "../../shared/feishu.ts";
 import { useFleetLookOf } from "../device-scope.tsx";
-import { LOCAL_DEVICE } from "../devices.ts";
+import type { DeviceKey } from "../devices.ts";
 import { Avatar } from "./Avatar.tsx";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
@@ -157,10 +157,12 @@ function PolicySelect<T extends string>({
 }
 
 export function ProjectPolicy({
+  deviceKey,
   chat,
   busy,
   save,
 }: {
+  deviceKey: DeviceKey;
   chat: FeishuChatView;
   busy: boolean;
   save: (policy: FeishuChatPolicyRequest) => void;
@@ -173,7 +175,7 @@ export function ProjectPolicy({
     <section aria-label={chat.name}>
       <div className={cn(INFO_ROW, "flex-wrap justify-between gap-x-6")}>
         <div className="info-lead flex min-w-40 flex-1 items-center">
-          <Avatar look={lookOf(LOCAL_DEVICE, pmId)} size={32} />
+          <Avatar look={lookOf(deviceKey, pmId)} size={32} />
           <div className="flex min-w-0 flex-1 flex-col">
             <span title={chat.name} className="info-label truncate text-foreground">
               {chat.name}

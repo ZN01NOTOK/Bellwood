@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DeviceInfo, ResourcesSnapshot } from "../shared/index.ts";
+import type { DeviceInfo, FeishuStatusView, ResourcesSnapshot } from "../shared/index.ts";
 import { serverInfoFor } from "../shared/server-info.ts";
 import { createClient } from "./client.ts";
 import { CapabilitiesPanel } from "./components/CapabilitiesPanel.tsx";
@@ -42,6 +42,19 @@ function renderSettings(section: SettingsDialogSection, devices: DeviceSettings)
   );
 }
 
+const UNCONFIGURED: FeishuStatusView = {
+  state: "unconfigured",
+  brand: null,
+  appId: null,
+  botName: null,
+  ownerOpenId: null,
+  ownerName: null,
+  registration: null,
+  missing: [],
+  lastError: null,
+  chats: [],
+};
+
 const paths = (api: FakeApi, method: string, pattern: RegExp) => api.callsTo(method, pattern).map((call) => call.path);
 
 afterEach(() => {
@@ -68,6 +81,18 @@ describe("Settings stay on this computer while the sidebar shows another one", (
     queryClient.setQueryData(RESOURCES_QUERY_KEY(""), attention);
     renderSettings("general", fleet("online"));
     expect(await screen.findByTestId("resources-tab-attention")).toBeInTheDocument();
+  });
+
+  it("opens Channels for the account instead of asking for the host computer", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    api.install();
+    const delegate = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/api/feishu") ? Promise.resolve(Response.json(UNCONFIGURED)) : delegate(input, init));
+    renderSettings("channels", fleet("online"));
+    const panel = await screen.findByRole("tabpanel", { name: "Channels" });
+    expect(await within(panel).findByText("Show QR code")).toBeVisible();
+    expect(within(panel).queryByText("Open Channels on the host computer.")).toBeNull();
   });
 
   it("starts Capabilities on this computer and switches to another computer's defaults and projects", async () => {

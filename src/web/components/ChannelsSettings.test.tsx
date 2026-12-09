@@ -1,8 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { AccountId, AccountStatusView, DeviceFingerprint, DeviceInfo, MeshDeviceView } from "../../shared/index.ts";
 import { createClient } from "../client.ts";
+import type { DeviceView } from "../devices.ts";
+import { initialState } from "../state.ts";
 import { defaultLookOf, lookKey, slimeLookOf } from "../../shared/slimes.ts";
 import { DeviceScope, FleetLooks, type FleetLookOf } from "../device-scope.tsx";
 import { serverInfoFor } from "../../shared/server-info.ts";
@@ -110,7 +113,6 @@ it("validates manual credentials and keeps the form available after a rejected s
 });
 
 it.each([
-  ["forbidden_peer", 403, "Open Channels on the host computer."],
   ["unavailable", 501, "Feishu is unavailable on this computer."],
   ["internal", 500, "Could not load Feishu settings."],
 ])("offers a read-only recovery path for %s", async (code, status, message) => {
@@ -179,16 +181,20 @@ it("applies a project policy after confirmation, resyncs and disconnects with th
   expect(await screen.findByText("Not connected")).toBeVisible();
 });
 
-it("does not send local setup requests while viewing a peer", () => {
-  const fetch = vi.fn();
+it("manages the account bot from this computer even inside a peer's scope", async () => {
+  const fetch = vi.fn(async () => Response.json(empty));
   vi.stubGlobal("fetch", fetch);
   render(
-    <DeviceScope client={createClient("remote")} server={serverInfoFor("linux")}>
-      <ChannelsSettings />
-    </DeviceScope>,
+    <QueryClientProvider client={new QueryClient()}>
+      <DeviceScope client={createClient("remote")} server={serverInfoFor("linux")}>
+        <ChannelsSettings />
+      </DeviceScope>
+    </QueryClientProvider>,
   );
-  expect(screen.getByText("Open Channels on the host computer.")).toBeVisible();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(await screen.findByText("Show QR code")).toBeVisible();
+  expect(screen.queryByText("Open Channels on the host computer.")).toBeNull();
+  expect(fetch).toHaveBeenCalledWith("/api/feishu", expect.anything());
+  expect(screen.queryByRole("region", { name: "Computers" })).toBeNull();
 });
 
 it("polls a pending registration until the scan connects", async () => {
@@ -234,4 +240,147 @@ it("hides connection error banner when connected while keeping connecting and au
   expect(await screen.findByText("Authentication failed")).toBeVisible();
   expect(screen.getByText(/Check your app credentials and reconnect/)).toBeVisible();
   expect(screen.queryByText(/Feishu reported a connection error/)).toBeNull();
+});
+
+const MAC = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
+const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
+const OLD = "33333333-3333-4333-8333-333333333333";
+const FP = "a".repeat(64) as DeviceFingerprint;
+
+function computer(id: string, name: string, platform: string, status: DeviceView["status"]): DeviceView {
+  const self = id === MAC;
+  const info: DeviceInfo = { id, name, platform, self, online: status === "online", link: self ? "local" : "relay", fingerprint: null };
+  return { key: self ? "" : id, info, state: initialState, status, lastOnlineAt: 1_000 };
+}
+
+function group(pmId: number, name: string) {
+  return { name, target: { kind: "pm", pmId }, chatId: `oc_${name}`, archived: false, guestTier: "observer", triggerMode: "auto", guestCount: 0 };
+}
+
+function account(over: Partial<Extract<AccountStatusView, { state: "signed_in" }>> = {}): AccountStatusView {
+  return {
+    state: "signed_in",
+    login: { provider: "github", userId: "1", login: "alice" },
+    accountId: "acct_abcdefghijklmnopqrstuvwxyz" as AccountId,
+    relayUrl: "https://relay.test",
+    relay: "connected",
+    devices: [
+      { id: MAC, name: "Mac", platform: "darwin", fingerprint: FP, self: true, online: true, link: "local", lastSeenAt: null },
+      { id: TOKYO, name: "Tokyo", platform: "linux", fingerprint: FP, self: false, online: true, link: "relay", lastSeenAt: null },
+    ],
+    approvals: [],
+    centerPriority: [MAC, TOKYO],
+    feishuHolder: TOKYO,
+    ...over,
+  };
+}
+
+type Route = (method: string, body: unknown) => Response;
+
+function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route>, lookOf?: FleetLookOf) {
+  const fetch = vi.fn(async (path: string, options: RequestInit = {}) => {
+    const method = options.method ?? "GET";
+    const route = routes[`${method} ${path}`] ?? routes[path];
+    if (!route) throw new Error(`Unexpected ${method} ${path}`);
+    return route(method, options.body ? JSON.parse(String(options.body)) : undefined);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const body = <ChannelsSettings devices={devices} />;
+  render(<QueryClientProvider client={new QueryClient()}>{lookOf ? <FleetLooks lookOf={lookOf}>{body}</FleetLooks> : body}</QueryClientProvider>);
+  return fetch;
+}
+
+const connected = { ...app, state: "connected", ownerOpenId: "ou_owner", ownerName: "Alex" };
+const rows = (region: HTMLElement) =>
+  Array.from(region.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [r.querySelector(".settings-rank")?.textContent, r.querySelector("label")?.textContent]);
+
+describe("Channels across computers", () => {
+  it("shows every computer's hub rank and groups, and routes each change to the computer that owns it", async () => {
+    const user = userEvent.setup();
+    let priority = [MAC, TOKYO];
+    const tokyoLook = slimeLookOf("kiwi", "sky");
+    const write = vi.fn((_method: string, body: unknown) => Response.json(body));
+    const fetch = setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ centerPriority: priority })),
+        "PUT /api/account/priority": (_m, body) => {
+          priority = (body as { priority: string[] }).priority;
+          return Response.json(account({ centerPriority: priority }));
+        },
+        "/api/feishu": () => Response.json({ ...connected, hosting: false, chats: [group(5, "Mac studio")] }),
+        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...connected, hosting: true, chats: [group(5, "Tokyo lab")] }),
+        [`PUT /d/${TOKYO}/api/feishu/chats/5/policy`]: (m, body) => write(m, body),
+        [`POST /d/${TOKYO}/api/feishu/resync`]: () => Response.json({ ...connected, hosting: true, chats: [group(5, "Tokyo lab")] }),
+      },
+      (device, id) => (device === TOKYO && id === 5 ? tokyoLook : defaultLookOf(id)),
+    );
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
+    expect(within(hubs).getByText("Hub")).toBeVisible();
+    expect(within(hubs).getByText("This computer")).toBeVisible();
+
+    const groups = screen.getByRole("region", { name: "Project groups" });
+    expect(within(groups).getByRole("heading", { name: /Mac/ })).toBeVisible();
+    expect(within(groups).getByRole("heading", { name: /Tokyo/ })).toBeVisible();
+    const tokyoGroup = await screen.findByRole("region", { name: "Tokyo lab" });
+    expect(tokyoGroup.querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(tokyoLook));
+
+    await user.click(within(tokyoGroup).getByRole("combobox", { name: "Respond to" }));
+    await user.click(screen.getByRole("option", { name: "Mentions only" }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith("PUT", { triggerMode: "mention_only" }));
+
+    await user.click(within(groups).getByRole("button", { name: "Resync Tokyo" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(`/d/${TOKYO}/api/feishu/resync`, expect.objectContaining({ method: "POST" })));
+
+    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
+    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    expect(priority).toEqual([TOKYO, MAC]);
+  });
+
+  it("keeps this computer editable when another computer is offline or runs an older version", async () => {
+    const user = userEvent.setup();
+    let old = true;
+    const fetch = setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online"), computer(OLD, "Old PC", "win32", "offline")],
+      {
+        "/api/account": () =>
+          Response.json(account({ centerPriority: [MAC, TOKYO, OLD], feishuHolder: MAC, devices: [...(account() as { devices: MeshDeviceView[] }).devices, { id: OLD, name: "Old PC", platform: "win32", fingerprint: FP, self: false, online: false, link: null, lastSeenAt: 1 }] })),
+        "/api/feishu": () => Response.json({ ...connected, hosting: true, chats: [group(5, "Mac studio")] }),
+        [`/d/${TOKYO}/api/feishu`]: () => (old ? Response.json({ code: "forbidden_peer" }, { status: 403 }) : Response.json({ ...connected, hosting: false, chats: [] })),
+      },
+    );
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    expect(await within(hubs).findByText("Needs update")).toBeVisible();
+    expect(within(hubs).getByText("Offline")).toBeVisible();
+    expect(fetch.mock.calls.some(([path]) => String(path).startsWith(`/d/${OLD}/`))).toBe(false);
+
+    const groups = screen.getByRole("region", { name: "Project groups" });
+    expect(within(screen.getByRole("region", { name: "Mac studio" })).getByRole("combobox", { name: "Respond to" })).toBeEnabled();
+    expect(within(groups).queryByRole("button", { name: "Resync Old PC" })).toBeNull();
+
+    old = false;
+    await user.click(within(hubs).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(hubs).queryByText("Needs update")).toBeNull());
+    expect(within(groups).getByRole("button", { name: "Resync Tokyo" })).toBeVisible();
+  });
+
+  it("asks the hub computer for the binding code and waits while no computer holds the hub", async () => {
+    const user = userEvent.setup();
+    let holder: string | null = null;
+    setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ feishuHolder: holder })),
+        "/api/feishu": () => Response.json({ ...app, hosting: false }),
+        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...app, hosting: holder === TOKYO }),
+        [`POST /d/${TOKYO}/api/feishu/bind-code`]: () => Response.json({ code: "004321", expiresAt: Date.now() + 60_000 }),
+      },
+    );
+    expect((await screen.findByText("Waiting for hub…")).closest("button")).toBeDisabled();
+    holder = TOKYO;
+    await user.click(screen.getByText("Refresh"));
+    await user.click(await screen.findByText("Show binding code"));
+    expect(await screen.findByText("004321")).toBeVisible();
+  });
 });

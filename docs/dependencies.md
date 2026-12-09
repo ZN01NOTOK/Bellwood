@@ -71,9 +71,9 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 ## Repository skills (`pstack`)
 
 - Upstream `backnotprop/pstack` (`MIT`, `@ f104aa8`) skills live in `.agents/skills/` under `.agents/skills/PSTACK-LICENSE`.
-- `.agents/skills/verify/` and `.agents/skills/tester/` are Bellwood-specific skills and must be preserved when updating `pstack`.
+- `.agents/skills/bellwood-orchestration/`, `.agents/skills/verify/`, and `.agents/skills/tester/` are Bellwood-specific skills and must be preserved when updating `pstack`.
 - `<repo>/.agents/skills/` is the single canonical directory (`.claude/skills` is a symlink to `../.agents/skills`), loaded directly from the repository without writing to the user's home directory.
-- To update `pstack`: copy the new upstream `skills/` into `.agents/skills/` while keeping `PSTACK-LICENSE`, `verify/`, and `tester/`, update the commit SHA above, and open a PR.
+- To update `pstack`: copy the new upstream `skills/` into `.agents/skills/` while keeping `PSTACK-LICENSE`, `bellwood-orchestration/`, `verify/`, and `tester/`, update the commit SHA above, and open a PR.
 
 ## Third-party license notes
 

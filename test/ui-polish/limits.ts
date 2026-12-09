@@ -6,6 +6,10 @@ export const VIEWPORTS = {
   /** 三栏宽屏。 */
   desktop: { width: 1440, height: 900, touch: false },
   narrow: { width: 960, height: 800, touch: false },
+  /** The smallest desktop window at the Default interface scale (apps/desktop/contract.json windowMinWidth and windowMinHeight). */
+  floor: { width: 960, height: 560, touch: false },
+  /** The smallest desktop window at the XL interface scale, which raises the minimum width. */
+  floorXl: { width: 1120, height: 560, touch: false },
   /** Below the desktop window minimum and 720px, reachable in a browser: the desktop shell can scroll horizontally; Settings puts its categories on top. */
   slim: { width: 700, height: 800, touch: false },
   /** 手机外壳（第 19、20 条）。 */

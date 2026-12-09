@@ -363,7 +363,13 @@ export const SOLID_COLOR_TOKENS = {
   "--checklist-done-text": "#59514a",
   "--checklist-muted-text": "#736b63",
   "--graph-paper": "#f8f8f8",
-  "--lightbox-stage": "#262626",
+  "--lightbox-control": "#262626",
+  "--lightbox-control-hover": "#383838",
+  "--lightbox-control-press": "#454545",
+  "--lightbox-control-border": "#4a4a4a",
+  "--lightbox-control-ink": "#f5f5f5",
+  "--lightbox-control-ink-soft": "#b5b5b5",
+  "--lightbox-control-disabled-ink": "#8f8f8f",
   "--graph-done-bg": "#e6f2ec",
   "--graph-done-ink": "#2a6a50",
   "--graph-skipped-bg": "#efefef",
@@ -502,7 +508,11 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--list-ink-soft", bg: "--topbar-field", minRatio: 4.5, scope: "text" },
   { fg: "--rail-ink", bg: "--topbar-field", minRatio: 4.5, scope: "text" },
   { fg: "--control-positive", bg: "--background", minRatio: 4.5, scope: "non-text" },
-  { fg: "--primary-foreground", bg: "--lightbox-stage", minRatio: 7.0, scope: "text" },
+  { fg: "--lightbox-control-ink", bg: "--lightbox-control", minRatio: 7.0, scope: "text" },
+  { fg: "--lightbox-control-ink", bg: "--lightbox-control-hover", minRatio: 7.0, scope: "text" },
+  { fg: "--lightbox-control-ink", bg: "--lightbox-control-press", minRatio: 7.0, scope: "text" },
+  { fg: "--lightbox-control-ink-soft", bg: "--lightbox-control", minRatio: 4.5, scope: "text" },
+  { fg: "--lightbox-control-disabled-ink", bg: "--lightbox-control", minRatio: 4.5, scope: "text" },
 ];
 
 export const WORK_STATUS_ICON_COLORS = {
@@ -638,6 +648,7 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
           "--shadow-dialog",
           "--shadow-composer",
           "--shadow-composer-focus",
+          "--shadow-lightbox",
         ],
       },
       {
@@ -665,10 +676,10 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
       },
     ],
     tsxTargets: [
-      { file: "src/web/ui/dialog.tsx", tokens: ["bg-[rgb(28_25_23_/_0.3)]"] },
+      { file: "src/web/ui/dialog.tsx", tokens: ["bg-[rgb(28_25_23_/_0.3)]", "bg-[rgb(20_17_15_/_0.82)]"] },
       { file: "src/web/ui/drawer.tsx", tokens: ["bg-[rgb(28_25_23_/_0.3)]"] },
     ],
-    rationale: "30% warm dark scrim solely for lightweight confirmation modals and mobile drawers.",
+    rationale: "30% warm dark scrim for lightweight confirmation modals and mobile drawers, and the 82% deep scrim behind the Image Lightbox.",
   },
   {
     id: "scroll-mask-and-scrollbar",

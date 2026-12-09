@@ -68,12 +68,12 @@
 
 ### 1. 下载桌面安装包（未签名预览版）
 
-从 **[GitHub Releases](https://github.com/maodesikeng-boop/agent-hub/releases/latest)** 下载：
+从 **[GitHub Releases](https://github.com/ZN01NOTOK/Bellwood/releases/latest)** 下载：
 
 | 平台 | 安装包 | 校验文件 |
 | :-- | :-- | :-- |
-| **macOS 13+**（Apple 芯片，内置运行环境与守护进程） | [`Bellwood-macos-arm64.dmg`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-macos-arm64.dmg) | [`.sha256`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-macos-arm64.dmg.sha256) |
-| **Windows x64**（推荐 Windows 11；免管理员、免 WSL 2，内置运行环境） | [`Bellwood-windows-x64-setup.exe`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-windows-x64-setup.exe) | [`.sha256`](https://github.com/maodesikeng-boop/agent-hub/releases/latest/download/Bellwood-windows-x64-setup.exe.sha256) |
+| **macOS 13+**（Apple 芯片，内置运行环境与守护进程） | [`Bellwood-macos-arm64.dmg`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-macos-arm64.dmg) | [`.sha256`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-macos-arm64.dmg.sha256) |
+| **Windows x64**（推荐 Windows 11；免管理员、免 WSL 2，内置运行环境） | [`Bellwood-windows-x64-setup.exe`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-windows-x64-setup.exe) | [`.sha256`](https://github.com/ZN01NOTOK/Bellwood/releases/latest/download/Bellwood-windows-x64-setup.exe.sha256) |
 
 两个安装包目前为未签名预览版，首次打开需系统放行：**macOS** 拖入「应用程序」打开一次点「完成」，再到「系统设置 → 隐私与安全性」点「仍要打开」；**Windows** 在 SmartScreen 点「更多信息 → 仍要运行」（如需并行 git worktree，可在 **Settings → Providers** 安装 Git for Windows 或执行 `winget install --id Git.Git -e --source winget`）。
 
@@ -85,13 +85,13 @@
 ```sh
 # macOS
 shasum -a 256 -c Bellwood-macos-arm64.dmg.sha256
-gh attestation verify Bellwood-macos-arm64.dmg -R maodesikeng-boop/agent-hub
+gh attestation verify Bellwood-macos-arm64.dmg -R ZN01NOTOK/Bellwood
 ```
 
 ```powershell
 # Windows
 Get-FileHash Bellwood-windows-x64-setup.exe -Algorithm SHA256
-gh attestation verify Bellwood-windows-x64-setup.exe -R maodesikeng-boop/agent-hub
+gh attestation verify Bellwood-windows-x64-setup.exe -R ZN01NOTOK/Bellwood
 ```
 
 </details>
@@ -150,7 +150,7 @@ gh attestation verify Bellwood-windows-x64-setup.exe -R maodesikeng-boop/agent-h
 需要 **Node.js >= 24.12**（原生执行 `.ts` 并内置 `node:sqlite`）、**pnpm 10** 与 **git**。仓库包名、`~/.agent-hub` 默认目录与 `fusa-*` crate 保留兼容命名以支持零迁移升级，详见 [docs/README.md](docs/README.md#naming-lineage)。
 
 ```sh
-git clone https://github.com/maodesikeng-boop/agent-hub.git
+git clone https://github.com/ZN01NOTOK/Bellwood.git
 cd agent-hub
 pnpm install --frozen-lockfile
 pnpm start                          # 构建 dist/web 并在 127.0.0.1:4317 启动守护进程

@@ -28,7 +28,7 @@ Bellwood's macOS desktop shell (`apps/macos/`) is a native Swift application (`A
 
 ### In-app update check
 
-- `src/daemon/update-checker.ts` polls `https://api.github.com/repos/maodesikeng-boop/agent-hub/releases/latest` at most once per `UPDATE_CHECK_TTL_MS` (retrying errors after `UPDATE_CHECK_RETRY_MS`, capped at `UPDATE_RELEASE_MAX_BYTES`) and serves `GET /api/update` (`POST /api/update/check` forces a refresh). Only non-draft, non-prerelease `vX.Y.Z` releases count, using the fixed asset names `Bellwood-macos-arm64.dmg` and `Bellwood-windows-x64-setup.exe` (`RELEASE_INSTALLER_FILES` in `src/shared/update.ts`).
+- `src/daemon/update-checker.ts` polls `https://api.github.com/repos/ZN01NOTOK/Bellwood/releases/latest` at most once per `UPDATE_CHECK_TTL_MS` (retrying errors after `UPDATE_CHECK_RETRY_MS`, capped at `UPDATE_RELEASE_MAX_BYTES`) and serves `GET /api/update` (`POST /api/update/check` forces a refresh). Only non-draft, non-prerelease `vX.Y.Z` releases count, using the fixed asset names `Bellwood-macos-arm64.dmg` and `Bellwood-windows-x64-setup.exe` (`RELEASE_INSTALLER_FILES` in `src/shared/update.ts`).
 - Packaged runtimes have no `.git` next to `package.json` (`bundled`) and show the sidebar `Update` reminder and download button in **Settings -> General**; source checkouts only display status. `AGENT_HUB_UPDATE_RELEASE_URL` (loopback HTTP only) and `AGENT_HUB_UPDATE_INSTALL_KIND` support offline tests.
 - `src/web/preload-recovery.ts` converts a `vite:preloadError` after an upgrade into a single page reload per build and chunk pair in `sessionStorage`.
 
@@ -56,7 +56,7 @@ Bellwood runs natively on Windows x64 (`Windows 10 1809+`, with `Windows 11 24H2
 
 On a real Apple silicon Mac and a real Windows x64 machine that run the previous formal release with real projects:
 
-1. Download the installer and its `.sha256` from the prerelease page, check the checksum, and run `gh attestation verify <installer> -R maodesikeng-boop/agent-hub`. It must name `release.yml` and the candidate tag.
+1. Download the installer and its `.sha256` from the prerelease page, check the checksum, and run `gh attestation verify <installer> -R ZN01NOTOK/Bellwood`. It must name `release.yml` and the candidate tag.
 2. Install over the previous version and open Bellwood.
 3. The candidate passes when the app starts, existing projects and conversations open, and, for a release that adds migrations, a new `hub.sqlite.bak-<schema version>-<time>` appears in `~/.agent-hub/state/`.
 
@@ -82,7 +82,7 @@ On a real Apple silicon Mac and a real Windows x64 machine that run the previous
 A user who already installed the bad version and must go back loses every change made since the upgrade:
 
 1. Quit Bellwood.
-2. Install the previous version from its release page, such as `https://github.com/maodesikeng-boop/agent-hub/releases/tag/vX.Y.Z`.
+2. Install the previous version from its release page, such as `https://github.com/ZN01NOTOK/Bellwood/releases/tag/vX.Y.Z`.
 3. In `~/.agent-hub/state/` (`%USERPROFILE%\.agent-hub\state\` on Windows, or `$AGENT_HUB_HOME/state/` when set), move `hub.sqlite`, `hub.sqlite-wal`, and `hub.sqlite-shm` into another folder.
 4. Copy the newest `hub.sqlite.bak-<schema version>-<time>` to `hub.sqlite`. The schema version in the name is the one the previous version used, and the upgrade wrote this backup right before it migrated.
 5. Open Bellwood. Without step 4, the previous version refuses to start because the ledger is newer than its migrations.

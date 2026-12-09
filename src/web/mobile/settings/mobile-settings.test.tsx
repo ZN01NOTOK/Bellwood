@@ -887,15 +887,15 @@ describe("Updates page", () => {
     currentVersion: "0.2.0",
     installKind: "bundled",
     platformTarget: "macos-arm64",
-    releaseUrl: "https://github.com/maodesikeng-boop/agent-hub/releases/tag/v0.3.0",
+    releaseUrl: "https://github.com/ZN01NOTOK/Bellwood/releases/tag/v0.3.0",
     checkedAt: 1_000,
     latestVersion: "0.3.0",
     tagName: "v0.3.0",
     publishedAt: null,
     installer: {
       fileName: "Bellwood-macos-arm64.dmg",
-      downloadUrl: "https://github.com/maodesikeng-boop/agent-hub/releases/download/v0.3.0/Bellwood-macos-arm64.dmg",
-      sha256Url: "https://github.com/maodesikeng-boop/agent-hub/releases/download/v0.3.0/Bellwood-macos-arm64.dmg.sha256",
+      downloadUrl: "https://github.com/ZN01NOTOK/Bellwood/releases/download/v0.3.0/Bellwood-macos-arm64.dmg",
+      sha256Url: "https://github.com/ZN01NOTOK/Bellwood/releases/download/v0.3.0/Bellwood-macos-arm64.dmg.sha256",
     },
   };
   afterEach(() => localStorage.removeItem(UPDATE_DISMISSED_KEY));
@@ -920,7 +920,7 @@ describe("Updates page", () => {
     expect(location.hash).toBe("#/settings/updates");
     expect(await screen.findByRole("heading", { level: 1, name: "Updates" })).toBeInTheDocument();
     const region = screen.getByRole("region", { name: "Updates" });
-    expect(await within(region).findByRole("link", { name: "Download for macOS" })).toHaveAttribute("href", "https://github.com/maodesikeng-boop/agent-hub/releases/download/v0.3.0/Bellwood-macos-arm64.dmg");
+    expect(await within(region).findByRole("link", { name: "Download for macOS" })).toHaveAttribute("href", "https://github.com/ZN01NOTOK/Bellwood/releases/download/v0.3.0/Bellwood-macos-arm64.dmg");
     expect(within(region).queryByRole("heading", { name: "Updates" })).toBeNull();
     fireEvent.click(within(region).getByRole("button", { name: "Skip this version" }));
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));

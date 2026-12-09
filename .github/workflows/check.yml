@@ -6,6 +6,8 @@ on:
   # No path filter on pull requests: branch protection requires these checks, and a skipped workflow never reports.
   pull_request:
     branches: [main]
+  # The merge queue needs the same required checks on its queued commit.
+  merge_group:
   push:
     branches: [main]
     paths-ignore:

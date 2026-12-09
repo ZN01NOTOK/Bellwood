@@ -14,6 +14,7 @@ import {
 import { matchStampPaths, parseStampPaths } from "./review-stamp-gate.ts";
 import { REPO_ROOT, STAGED_RUNTIME_INPUTS } from "./stage-runtime-common.ts";
 import { countWorkflowPlatformJobs } from "./verification-matrix-runs.ts";
+import { REQUIRED_MAIN_CHECKS } from "./wait-checks.ts";
 
 interface TriggerFilter {
   branches?: string[];
@@ -31,6 +32,7 @@ interface Step {
 }
 
 interface Job {
+  name?: string;
   strategy?: { matrix?: { shard?: string[] } };
   uses?: string;
   "runs-on"?: string;
@@ -306,6 +308,14 @@ function runtimeImportClosure(entries: readonly string[]): string[] {
 const WORKFLOWS = readdirSync(WORKFLOW_DIR)
   .filter((name) => name.endsWith(".yml"))
   .map((name) => ({ name, wf: parse(readFileSync(join(WORKFLOW_DIR, name), "utf8")) as Workflow }));
+
+function reportedCheckNames(wf: Workflow): string[] {
+  return Object.entries(wf.jobs).flatMap(([key, job]) => {
+    const name = job.name ?? key;
+    const shards = job.strategy?.matrix?.shard;
+    return shards && name.includes("${{ matrix.shard }}") ? shards.map((shard) => name.replace("${{ matrix.shard }}", shard)) : [name];
+  });
+}
 
 function workflow(name: string): Workflow {
   const hit = WORKFLOWS.find((w) => w.name === name);
@@ -585,9 +595,24 @@ describe(".github/workflows", () => {
     expect(workflow(name).on.push?.paths).toContain("scripts/staged-lockfile.ts");
   });
 
+  it("run every workflow that reports a required check on merge_group, so merge queue commits get every required status", () => {
+    const producers = new Map<string, string[]>();
+    for (const { name, wf } of WORKFLOWS) {
+      for (const check of reportedCheckNames(wf)) producers.set(check, [...(producers.get(check) ?? []), name]);
+    }
+    for (const check of REQUIRED_MAIN_CHECKS) {
+      const names = producers.get(check) ?? [];
+      expect(names, `no workflow reports required check ${check}`).not.toEqual([]);
+      for (const name of names) expect(Object.keys(workflow(name).on), `${name} reports ${check}`).toContain("merge_group");
+    }
+    expect(workflow("check.yml").on.merge_group).toBeNull();
+  });
+
   it("run review-stamp.yml on pull_request_target for every PR to main with no path filter, so the required status always reports", () => {
     const wf = workflow("review-stamp.yml");
-    expect(Object.keys(wf.on)).toEqual(["pull_request_target"]);
+    expect(Object.keys(wf.on)).toEqual(["pull_request_target", "merge_group"]);
+    expect(wf.on.merge_group).toEqual({ types: ["checks_requested"] });
+    expect(wf.concurrency?.group).toBe("review-stamp-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}");
     const trigger = wf.on.pull_request_target as TriggerFilter & { types?: string[] };
     expect(trigger.branches).toEqual(["main"]);
     expect(trigger.types).toEqual(["opened", "synchronize", "reopened"]);
@@ -601,7 +626,7 @@ describe(".github/workflows", () => {
     expect(raw).not.toMatch(/head\.ref|head\.repo|head_ref|merge_commit|refs\/pull/);
     for (const step of Object.values(workflow("review-stamp.yml").jobs).flatMap((job) => job.steps ?? [])) {
       if (step.uses?.startsWith("actions/checkout@")) {
-        expect(step.with?.ref).toBeUndefined();
+        expect(step.with?.ref).toBe("${{ github.event.merge_group.base_ref }}");
         expect(step.with?.repository).toBeUndefined();
         expect(String(step.with?.["persist-credentials"])).toBe("false");
       }

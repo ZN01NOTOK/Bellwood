@@ -2,13 +2,17 @@ name: review-stamp
 
 # pull_request_target runs this file and the gate script as they are on main, so a PR cannot edit its own gate.
 # The job never checks out or runs PR code. No path filter: the required status must always report.
+# merge_group posts the same required status on each merge queue commit. GitHub reads this file from the queued commit, but every
+# queued PR already needed a review stamp to join the queue and this file is a stamp path; the gate script still runs from main.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]
     branches: [main]
+  merge_group:
+    types: [checks_requested]
 
 concurrency:
-  group: review-stamp-${{ github.event.pull_request.number }}
+  group: review-stamp-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
   cancel-in-progress: true
 
 permissions:
@@ -24,6 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # Empty under pull_request_target, which checks out main; a merge group checks out its base branch, not the queued commit.
+          ref: ${{ github.event.merge_group.base_ref }}
           persist-credentials: false
 
       - uses: actions/setup-node@v5
@@ -36,5 +42,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BEFORE_SHA: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: node scripts/review-stamp-gate.ts

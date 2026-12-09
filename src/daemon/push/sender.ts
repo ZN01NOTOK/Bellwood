@@ -5,7 +5,7 @@ import { getActiveProxyAgent } from "../proxy.ts";
 import type { PushSubscriptionRecord, SubscriptionStore } from "./subscriptions.ts";
 import type { VapidKeys } from "./vapid.ts";
 
-const VAPID_SUBJECT = "https://github.com/maodesikeng-boop/agent-hub";
+const VAPID_SUBJECT = "https://github.com/ZN01NOTOK/Bellwood";
 
 interface SendOptions {
   vapidDetails: { subject: string; publicKey: string; privateKey: string };

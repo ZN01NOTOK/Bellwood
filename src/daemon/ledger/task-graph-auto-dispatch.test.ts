@@ -309,7 +309,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
         status: "做完了",
         summary: "修好翻页游标并补了单测",
         commit: commit1,
-        pr: "https://github.com/maodesikeng-boop/agent-hub/pull/315",
+        pr: "https://github.com/ZN01NOTOK/Bellwood/pull/315",
         tests: "pnpm vitest run router.test.ts 全绿",
         deviation: "无",
         handoff: "改动在 cursor.ts，临时复现日志在 scratch.log，最担心相同时刻同 id 边界。",
@@ -329,7 +329,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(g1.nodes[0]!.artifact).toMatchObject({
       branch: w1Row.branch,
       commit: commit1,
-      prUrl: "https://github.com/maodesikeng-boop/agent-hub/pull/315",
+      prUrl: "https://github.com/ZN01NOTOK/Bellwood/pull/315",
       summary: "修好翻页游标并补了单测",
     });
     expect(db.get<{ status: string }>("SELECT status FROM workers WHERE id = ?", w1Id)?.status).toBe("ended");
@@ -375,7 +375,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(w2FirstMsg.text).toContain(`这是上一步（Worker #${w1Id}）用过的工作目录和分支`);
     expect(w2FirstMsg.text).toContain("重点核查游标边界与空页退化。");
     expect(w2FirstMsg.text).toContain("改动在 cursor.ts，临时复现日志在 scratch.log");
-    expect(w2FirstMsg.text).toContain("PR：https://github.com/maodesikeng-boop/agent-hub/pull/315");
+    expect(w2FirstMsg.text).toContain("PR：https://github.com/ZN01NOTOK/Bellwood/pull/315");
     expect(w2FirstMsg.text).toContain(`分支：${w1Row.branch}（你已经在这个工作目录和分支上）`);
 
     // Worker 角色调 hub status：返回 Worker 编号、图目标、本步职责、上游交棒摘要与工作目录
@@ -396,7 +396,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
         upstream: [
           expect.objectContaining({
             key: "impl",
-            prUrl: "https://github.com/maodesikeng-boop/agent-hub/pull/315",
+            prUrl: "https://github.com/ZN01NOTOK/Bellwood/pull/315",
           }),
         ],
       },
@@ -435,7 +435,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(pmSends).toHaveLength(1);
     const deliveryMsg = ledger.getMessage(pmSends[0]!.params.messageId)!;
     expect(deliveryMsg.text).toContain("图里画的步骤都做完了，等你验收交付");
-    expect(deliveryMsg.text).toContain("https://github.com/maodesikeng-boop/agent-hub/pull/315");
+    expect(deliveryMsg.text).toContain("https://github.com/ZN01NOTOK/Bellwood/pull/315");
     expect(deliveryMsg.text).toContain("核查并通过 cursor.ts:1，补了同 id 断言。");
 
     // 步骤都做完、没有下游会再接手这个目录：图还没 finish 也不挡清理（是否已合并、保留期由清理器再判断）

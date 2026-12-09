@@ -13,7 +13,7 @@ import { REVIEW_STATUS_CONTEXT } from "./review-stamp-gate.ts";
 
 const SHA = "a".repeat(40);
 const OTHER_SHA = "b".repeat(40);
-const PR_URL = "https://github.com/maodesikeng-boop/agent-hub/pull/420";
+const PR_URL = "https://github.com/ZN01NOTOK/Bellwood/pull/420";
 
 function makeDeps(responder: (args: readonly string[], options: GhRunOptions) => GhRunResult) {
   const calls: Array<{ args: readonly string[]; options: GhRunOptions }> = [];
@@ -66,7 +66,7 @@ describe("post-review-stamp main", () => {
       "api",
       "--method",
       "POST",
-      `repos/maodesikeng-boop/agent-hub/statuses/${SHA}`,
+      `repos/ZN01NOTOK/Bellwood/statuses/${SHA}`,
       "--silent",
       "-f",
       "state=success",
@@ -116,7 +116,7 @@ describe("post-review-stamp main", () => {
     expect(JSON.parse(logs[0]!)).toMatchObject({ dryRun: true, state: "failure", description: "Independent Bellwood review: FAIL on this commit" });
   });
 
-  it("acceptance S5/S8/S9/S11: waits for mergeStateStatus CLEAN after success stamp, retries GraphQL EOF, fails fast on DIRTY/BEHIND/moved head, and supports --no-wait and --wait-timeout", async () => {
+  it("acceptance S5/S8/S9/S11: waits for mergeStateStatus CLEAN after success stamp, retries GraphQL EOF, fails fast on DIRTY/moved head, settles on BEHIND, and supports --no-wait and --wait-timeout", async () => {
     expect(parsePostStampArgs(["420", "--sha", SHA, "--no-wait", "--wait-timeout", "12"])).toMatchObject({
       noWait: true,
       waitTimeoutSeconds: 12,
@@ -147,9 +147,8 @@ describe("post-review-stamp main", () => {
     expect(res).toEqual({ ok: true, mergeStateStatus: "CLEAN", state: "OPEN", waitedMs: 4_000 });
     expect(sleeps).toEqual([2_000, 2_000]);
 
-    // Fails fast on BEHIND / DIRTY / UNSTABLE / moved head / CLOSED without spinning until timeout.
+    // Fails fast on DIRTY / UNSTABLE / moved head / CLOSED without spinning until timeout.
     for (const [payload, expectedReason] of [
-      [{ headRefOid: SHA, state: "OPEN", isDraft: false, mergeStateStatus: "BEHIND" }, "behind"],
       [{ headRefOid: SHA, state: "OPEN", isDraft: false, mergeStateStatus: "DIRTY" }, "dirty"],
       [{ headRefOid: SHA, state: "OPEN", isDraft: false, mergeStateStatus: "UNSTABLE" }, "unstable"],
       [{ headRefOid: OTHER_SHA, state: "OPEN", isDraft: false, mergeStateStatus: "CLEAN" }, "moved_head"],
@@ -171,9 +170,10 @@ describe("post-review-stamp main", () => {
       expect(fastSleeps).toEqual([]);
     }
 
-    // HAS_HOOKS, Draft, and MERGED PRs settle ok without waiting out the timeout.
+    // HAS_HOOKS, BEHIND (the merge queue retests on the latest base), Draft, and MERGED PRs settle ok without waiting out the timeout.
     for (const payload of [
       { headRefOid: SHA, state: "OPEN", isDraft: false, mergeStateStatus: "HAS_HOOKS" },
+      { headRefOid: SHA, state: "OPEN", isDraft: false, mergeStateStatus: "BEHIND" },
       { headRefOid: SHA, state: "OPEN", isDraft: true, mergeStateStatus: "DRAFT" },
       { headRefOid: SHA, state: "MERGED", isDraft: false, mergeStateStatus: "UNKNOWN" },
     ]) {

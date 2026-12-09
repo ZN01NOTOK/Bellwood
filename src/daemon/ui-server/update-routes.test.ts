@@ -15,7 +15,7 @@ const STATUS: UpdateStatus = {
   currentVersion: "0.2.0",
   installKind: "source",
   platformTarget: "macos-arm64",
-  releaseUrl: "https://github.com/maodesikeng-boop/agent-hub/releases/tag/v0.2.0",
+  releaseUrl: "https://github.com/ZN01NOTOK/Bellwood/releases/tag/v0.2.0",
   checkedAt: 1_000,
 };
 

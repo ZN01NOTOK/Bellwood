@@ -64,10 +64,10 @@ function mockSupportMap(): Record<AgentVendor, VendorEndpointSupport> {
   >;
 }
 
-const TEST_WIN_RUN_URL = "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46132355360";
-const TEST_NIGHTLY_RUN_URL = "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46132399999";
-const TEST_CHECK_RUN_URL = "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46132355340";
-const TEST_MAC_RUN_URL = "https://github.com/maodesikeng-boop/agent-hub/actions/runs/46132388888";
+const TEST_WIN_RUN_URL = "https://github.com/ZN01NOTOK/Bellwood/actions/runs/46132355360";
+const TEST_NIGHTLY_RUN_URL = "https://github.com/ZN01NOTOK/Bellwood/actions/runs/46132399999";
+const TEST_CHECK_RUN_URL = "https://github.com/ZN01NOTOK/Bellwood/actions/runs/46132355340";
+const TEST_MAC_RUN_URL = "https://github.com/ZN01NOTOK/Bellwood/actions/runs/46132388888";
 
 function buildValidMatrix(overrides: Partial<VerificationMatrix> = {}): VerificationMatrix {
   const cells: VerificationCell[] = [];

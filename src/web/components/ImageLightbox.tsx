@@ -12,6 +12,7 @@ import type { PreviewFile } from "./FilePreview.tsx";
 type Zoom = { mode: "fit" } | { mode: "free"; view: ZoomView };
 type Point = { x: number; y: number };
 type Stage = { size: Size; fitBox: Size };
+type Press = { pointer: number; blank: boolean; from: Point; origin: Point; down: boolean; dragged: boolean; panning: boolean };
 
 function fitBoxOf(size: Size): Size {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -134,8 +135,7 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
   const [image, setImage] = useState<Size | null>(null);
   const [failed, setFailed] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ pointer: number; from: Point; origin: Point } | null>(null);
-  const press = useRef<{ blank: boolean; from: Point } | null>(null);
+  const press = useRef<Press | null>(null);
   const zoom = useLightboxZoom(image, useStage(stage));
   const { view, viewRef, scaleTo, panTo, fit } = zoom;
 
@@ -173,28 +173,34 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    press.current = { blank: event.target === event.currentTarget, from: { x: event.clientX, y: event.clientY } };
-    if (!zoom.pannable) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { pointer: event.pointerId, from: { x: event.clientX, y: event.clientY }, origin: { x: view.x, y: view.y } };
-    setDragging(true);
+    const from = { x: event.clientX, y: event.clientY };
+    press.current = { pointer: event.pointerId, blank: event.target === event.currentTarget, from, origin: { x: view.x, y: view.y }, down: true, dragged: false, panning: false };
   };
+  // Capturing on press would retarget the release, click, and dblclick to the stage, so a still press leaves them on the image.
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const active = drag.current;
-    if (active === null || active.pointer !== event.pointerId) return;
-    panTo(active.origin.x + event.clientX - active.from.x, active.origin.y + event.clientY - active.from.y);
+    const active = press.current;
+    if (active === null || !active.down || active.pointer !== event.pointerId) return;
+    const dx = event.clientX - active.from.x;
+    const dy = event.clientY - active.from.y;
+    if (!active.dragged) {
+      if (Math.hypot(dx, dy) <= LIGHTBOX_CLICK_SLOP_PX) return;
+      active.dragged = true;
+      active.panning = zoom.pannable;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      if (active.panning) setDragging(true);
+    }
+    if (active.panning) panTo(active.origin.x + dx, active.origin.y + dy);
   };
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.pointer !== event.pointerId) return;
-    drag.current = null;
-    setDragging(false);
+  const endPress = (event: React.PointerEvent<HTMLDivElement>) => {
+    const active = press.current;
+    if (active?.pointer !== event.pointerId) return;
+    active.down = false;
+    if (active.panning) setDragging(false);
   };
-  // Pointer capture retargets the release to the stage, so only a press that began on the blank scrim and stayed put dismisses.
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
     const started = press.current;
     press.current = null;
-    if (started === null || !started.blank || event.target !== event.currentTarget) return;
-    if (Math.hypot(event.clientX - started.from.x, event.clientY - started.from.y) > LIGHTBOX_CLICK_SLOP_PX) return;
+    if (started === null || !started.blank || started.dragged || event.target !== event.currentTarget) return;
     onOpenChange(false);
   };
 
@@ -209,8 +215,8 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
           className="image-lightbox-stage"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
+          onPointerUp={endPress}
+          onPointerCancel={endPress}
           onClick={onClick}
         >
           {failed ? (

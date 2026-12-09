@@ -3424,7 +3424,6 @@ html[data-macos-app="true"] .image-lightbox-title {
   background: var(--lightbox-control-border);
 }
 .lightbox-control {
-  border-radius: var(--radius-sm);
   background: var(--lightbox-control);
   color: var(--lightbox-control-ink);
 }

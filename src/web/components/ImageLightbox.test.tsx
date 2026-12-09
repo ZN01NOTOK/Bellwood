@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,11 +12,14 @@ import { ImageLightbox } from "./ImageLightbox.tsx";
 const ID = "0000000000000001";
 const file: PreviewFile = { name: "screen.png", mime: "image/png", size: 2048, url: `/api/uploads/${ID}/screen.png`, target: { kind: "upload", id: ID } };
 
+const setPointerCapture = vi.fn<(pointerId: number) => void>();
+
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 1000, height: 800 }));
-  HTMLElement.prototype.setPointerCapture = vi.fn();
+  setPointerCapture.mockClear();
+  HTMLElement.prototype.setPointerCapture = setPointerCapture;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -36,6 +40,31 @@ function openLightbox(onOpenChange: (open: boolean) => void = () => {}) {
 }
 
 const user = () => userEvent.setup({ pointerEventsCheck: 0 });
+
+// Like a browser, an element that captured the pointer receives the release, the click, and the dblclick in place of the element under it.
+function browserDoubleClick(target: HTMLElement, at = { clientX: 500, clientY: 400 }) {
+  let hit = target;
+  for (const detail of [1, 2]) {
+    const captures = setPointerCapture.mock.calls.length;
+    fireEvent.pointerDown(target, { pointerId: detail, button: 0, ...at });
+    hit = setPointerCapture.mock.calls.length > captures ? (setPointerCapture.mock.contexts.at(-1) as HTMLElement) : target;
+    fireEvent.pointerUp(hit, { pointerId: detail, ...at });
+    fireEvent.click(hit, { detail, ...at });
+  }
+  fireEvent.doubleClick(hit, at);
+}
+
+function closeRadiusWinner(closeClasses: string[]): string | undefined {
+  const css = readFileSync("src/web/styles.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  let winner: string | undefined;
+  for (const rule of css.split("}")) {
+    const open = rule.lastIndexOf("{");
+    const radius = /(?:^|;)\s*border-radius:\s*([^;]+)/.exec(rule.slice(open + 1))?.[1]?.trim();
+    const selectors = rule.slice(0, open).split("{").pop()!.trim();
+    if (radius !== undefined && selectors.split(",").some((selector) => closeClasses.includes(selector.trim().replace(/^\./, "")))) winner = `${selectors} ${radius}`;
+  }
+  return winner;
+}
 
 describe("ImageLightbox", () => {
   it("opens the image fitted inside a box smaller than the window and steps with the zoom pill, Fit, and 1:1", () => {
@@ -160,6 +189,73 @@ describe("ImageLightbox", () => {
     fireEvent.pointerUp(stage, { pointerId: 2, clientX: 80, clientY: 60 });
     fireEvent.click(stage, { clientX: 80, clientY: 60 });
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("double-click on a pannable image swaps 100% back to Fit, since a still press never captures the pointer away from the image", () => {
+    const { dialog, img, level, stage } = openLightbox();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Actual size" }));
+    expect(stage).toHaveAttribute("data-pannable");
+    browserDoubleClick(img);
+    expect(level()).toBe("50%");
+    expect(setPointerCapture).not.toHaveBeenCalled();
+  });
+
+  it("double-click on an image the wheel zoomed into a pannable size swaps it to 100%", () => {
+    const { img, level, stage } = openLightbox();
+    act(() => {
+      stage.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, clientX: 500, clientY: 400, bubbles: true, cancelable: true }));
+    });
+    expect(stage).toHaveAttribute("data-pannable");
+    expect(level()).not.toBe("100%");
+    browserDoubleClick(img);
+    expect(level()).toBe("100%");
+    expect(setPointerCapture).not.toHaveBeenCalled();
+  });
+
+  it("captures the pointer only once a press moves past the click slop", () => {
+    const { dialog, img, stage } = openLightbox();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Actual size" }));
+    fireEvent.pointerDown(img, { pointerId: 1, button: 0, clientX: 500, clientY: 400 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 503, clientY: 400 });
+    expect(setPointerCapture).not.toHaveBeenCalled();
+    expect(stage).not.toHaveAttribute("data-dragging");
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 520, clientY: 400 });
+    expect(setPointerCapture).toHaveBeenCalledTimes(1);
+    expect(stage).toHaveAttribute("data-dragging");
+    expect(img.style.transform).toBe("translate(calc(-50% + 20px), calc(-50% + 0px))");
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 520, clientY: 400 });
+    expect(stage).not.toHaveAttribute("data-dragging");
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 700, clientY: 400 });
+    expect(img.style.transform).toBe("translate(calc(-50% + 20px), calc(-50% + 0px))");
+  });
+
+  it("stays open when a still press on the image releases as a click on the scrim", () => {
+    const onOpenChange = vi.fn();
+    const { img, stage } = openLightbox(onOpenChange);
+    fireEvent.pointerDown(img, { pointerId: 1, button: 0, clientX: 500, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 500, clientY: 400 });
+    fireEvent.click(stage, { clientX: 500, clientY: 400 });
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("stays open when a drag across the blank scrim returns within the click slop of its start", () => {
+    const onOpenChange = vi.fn();
+    const { dialog, stage } = openLightbox(onOpenChange);
+    for (const [pointerId, zoomed] of [[1, false], [2, true]] as const) {
+      if (zoomed) fireEvent.click(within(dialog).getByRole("button", { name: "Actual size" }));
+      fireEvent.pointerDown(stage, { pointerId, button: 0, clientX: 20, clientY: 20 });
+      fireEvent.pointerMove(stage, { pointerId, clientX: 120, clientY: 90 });
+      fireEvent.pointerMove(stage, { pointerId, clientX: 22, clientY: 21 });
+      fireEvent.pointerUp(stage, { pointerId, clientX: 22, clientY: 21 });
+      fireEvent.click(stage, { clientX: 22, clientY: 21 });
+    }
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("rounds the Close button like the title chip, with no later control rule overriding its radius", () => {
+    const { dialog } = openLightbox();
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    expect(closeRadiusWinner([...close.classList])).toBe(".image-lightbox-close var(--radius-panel)");
   });
 
   it("leaves ordinary dialogs on the warm 30% scrim inside their framed card", () => {

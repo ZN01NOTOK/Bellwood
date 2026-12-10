@@ -666,7 +666,7 @@ describe("layout switch acceptance", () => {
     );
   });
 
-  it.each(["providers", "vendor-sync"])("keeps the Vendor sync scan and selection from %s until apply", async (section) => {
+  it.each(["capabilities", "vendor-sync"])("keeps the Vendor sync scan and selection from %s until apply", async (section) => {
     const hash = `#/settings/${section}`;
     const fromMobile = section === "vendor-sync";
     const endpoint = fromMobile ? "/api/vendor-sync" : `/d/${REMOTE.id}/api/vendor-sync`;
@@ -695,12 +695,14 @@ describe("layout switch acceptance", () => {
       if (!fromMobile) withComputers(backend);
     });
     const user = userEvent.setup();
-    if (fromMobile) resize(ONE_COLUMN_PX);
-    else {
+    if (fromMobile) {
+      resize(ONE_COLUMN_PX);
+      await user.click(await screen.findByRole("button", { name: "Scan…" }));
+    } else {
       await user.click(await screen.findByRole("combobox", { name: "Computer" }));
       await user.click(await screen.findByRole("option", { name: REMOTE.name }));
+      await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
     }
-    await user.click(await screen.findByRole("button", { name: "Scan…" }));
     resize(fromMobile ? DESKTOP_PX : ONE_COLUMN_PX);
     finishScan();
     await user.click(await screen.findByRole("switch", { name: "release-notes" }));

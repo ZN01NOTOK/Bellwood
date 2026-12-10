@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMPUTER_USE, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
-import { defaultCapabilityPolicy, EMPTY_TOKEN_USAGE, type AgentSessionRow, type SandboxApprovalRecord } from "../shared/index.ts";
+import { COMPUTER_USE, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY, SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
+import { applyCapabilitiesPatch, defaultCapabilityPolicy, EMPTY_TOKEN_USAGE, type AgentSessionRow, type SandboxApprovalRecord } from "../shared/index.ts";
 import { buildSandboxPolicy } from "../vendors/codex/protocol.ts";
 import { createLaunchPreparer } from "./launch.ts";
 import { workerContext } from "./test-helpers.ts";
@@ -15,7 +15,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 function fixture(initial: SandboxApprovalRecord | null) {
   let approval = initial;
   const prepareOsSandbox = vi.fn(async () => {});
-  const pm = defaultCapabilityPolicy("pm");
+  const pm = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
   let policy = pm;
   const dataDir = join(root, "data");
   const row: AgentSessionRow = {

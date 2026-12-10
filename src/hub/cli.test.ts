@@ -833,9 +833,10 @@ describe("hub cli", () => {
   describe("hub caps", () => {
     it.each([
       [["caps"], {}],
+      [["caps", "--all"], { all: true }],
       [["caps", "--kind", "mcp"], { kind: "mcp" }],
       [["caps", "--vendor", "claude"], { vendor: "claude" }],
-      [["caps", "--kind", "skill", "--vendor", "codex"], { kind: "skill", vendor: "codex" }],
+      [["caps", "--kind", "skill", "--vendor", "codex", "--all"], { kind: "skill", vendor: "codex", all: true }],
     ] as const)("hub %j → caps %j", async (argv, args) => {
       const r = await hub([...argv]);
       expect(r.code).toBe(HUB_EXIT.ok);

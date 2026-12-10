@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMPUTER_USE, COMPUTER_USE_INVENTORY } from "../../../test/sandbox-approval-fixture.ts";
+import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../../../test/sandbox-approval-fixture.ts";
 import {
   API_PATHS, APP_APPROVAL_CARDS_PER_WORKER_MAX, APP_APPROVAL_NATIVE_WAITS_PER_WORKER_MAX, APP_APPROVAL_PENDING_PER_WORKER_MAX, APP_APPROVAL_WAIT_MAX_MS,
   APP_APPROVALS_RETENTION_MS, APP_APPROVALS_TERMINAL_MAX_ROWS, askOf, type AppApprovalRequest, type HubArgs,
@@ -23,6 +23,7 @@ function pendingId(result: AppApprovalLookup): number {
 
 function fixture() {
   const f = workerOpsFixture({ workerPlatform: "darwin" });
+  f.ledger.patchCapabilities({ kind: "pm", pmId: f.pm.pm.id }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
   const ctx = createLedgerContext(f.db, { now: f.now });
   const insert = vi.fn<() => number | null>().mockReturnValue(null);
   const settle = vi.fn();

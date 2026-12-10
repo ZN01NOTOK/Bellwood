@@ -626,7 +626,7 @@ export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>>
   "src/web/components/ThreadCard.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/TurnProgress.tsx#tsx-off-grid-spacing": 10,
   "src/web/components/UpdateSettings.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/VendorSyncSettings.tsx#tsx-off-grid-spacing": 15,
+  "src/web/components/VendorSyncSettings.tsx#tsx-off-grid-spacing": 13,
   "src/web/components/WorkerPickTag.tsx#tsx-off-grid-spacing": 0,
   "src/web/mobile/TabBar.tsx#tsx-off-grid-spacing": 7,
   "src/web/mobile/settings/BrowsersPage.tsx#tsx-off-grid-spacing": 1,

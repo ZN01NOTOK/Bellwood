@@ -68,7 +68,7 @@ function TestSettingsDialog() {
   return <SettingsDialogFixture open onOpenChange={() => {}} notify={notify} section={section} onSectionChange={setSection} />;
 }
 
-describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行同步", () => {
+describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描预览、取消勾选移除、执行同步与缓存失效）", () => {
   let api: FakeApi;
 
   beforeEach(() => {
@@ -77,71 +77,68 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     api.install();
   });
 
-  it("点 Scan… 展示干净双行结论（无灰说明字、无徽章墙、无 ·），Rescan 在右栏 Done 旁，点击展开技术细节，取消勾选后确认同步", async () => {
+  it("Providers 底部已移除重名 Capabilities 区块；Capabilities 顶部点 CLI config sync 打开二级抽屉，展示双行结论、展开技术细节、取消勾选后确认同步并失效 capabilities 缓存", async () => {
     const user = userEvent.setup();
     render(<TestSettingsDialog />);
-    expect(screen.queryByRole("button", { name: "Scan…" })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "Providers" }));
+    expect(screen.queryByRole("region", { name: "Capabilities" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Scan…" })).toBeNull();
 
-    const capabilitiesGroup = screen.getByRole("region", { name: "Capabilities" });
-    expect(capabilitiesGroup.textContent).not.toContain("Merge MCP servers and skills across installed providers");
+    await user.click(screen.getByRole("tab", { name: "Capabilities" }));
+    const capsBefore = api.callsTo("GET", /^\/api\/defaults\/capabilities$/).length;
+    const trigger = await screen.findByRole("button", { name: /CLI config sync/ });
+    await user.click(trigger);
 
-    const scanBtn = within(capabilitiesGroup).getByRole("button", { name: "Scan…" });
-    await user.click(scanBtn);
-
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    const detail = await screen.findByRole("region", { name: "Vendor sync" });
-
-    expect(within(capabilitiesGroup).queryByRole("button", { name: "Rescan" })).toBeNull();
-    const rescanBtn = within(detail).getByRole("button", { name: "Rescan" });
-    const doneBtn = within(detail).getByRole("button", { name: "Done" });
+    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    const rescanBtn = within(drawer).getByRole("button", { name: "Rescan" });
+    const closeBtn = within(drawer).getByRole("button", { name: "Close" });
     expect(rescanBtn).toBeVisible();
-    expect(rescanBtn.compareDocumentPosition(doneBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rescanBtn.compareDocumentPosition(closeBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    expect(within(detail).getByText("context7")).toBeVisible();
-    expect(within(detail).getByText("Add to Codex")).toBeVisible();
-    expect(within(detail).getByText("linear_sse")).toBeVisible();
-    expect(within(detail).getByText("Add to Antigravity")).toBeVisible();
-    expect(within(detail).getByText("code-review")).toBeVisible();
-    expect(within(detail).getByText("Add to Claude Code")).toBeVisible();
-    expect(within(detail).getByRole("region", { name: "Connectors" })).toBeVisible();
-    expect(within(detail).getByText("slack")).toBeVisible();
+    expect(await within(drawer).findByText("context7")).toBeVisible();
+    expect(within(drawer).getByText("Add to Codex")).toBeVisible();
+    expect(within(drawer).getByText("linear_sse")).toBeVisible();
+    expect(within(drawer).getByText("Add to Antigravity")).toBeVisible();
+    expect(within(drawer).getByText("code-review")).toBeVisible();
+    expect(within(drawer).getByText("Add to Claude Code")).toBeVisible();
+    expect(within(drawer).getByRole("region", { name: "Connectors" })).toBeVisible();
+    expect(within(drawer).getByText("slack")).toBeVisible();
     expect(
-      within(detail).getByText("Bound to provider cloud account; OAuth credentials cannot be synced across providers"),
+      within(drawer).getByText("Bound to provider cloud account; OAuth credentials cannot be synced across providers"),
     ).toBeVisible();
-    expect(within(detail).queryByText("stdio")).toBeNull();
-    expect(within(detail).queryByText("Global")).toBeNull();
-    expect(within(detail).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
-    expect(within(detail).queryByText("/Users/dev/.agents/skills/code-review")).toBeNull();
+    expect(within(drawer).queryByText("stdio")).toBeNull();
+    expect(within(drawer).queryByText("Global")).toBeNull();
+    expect(within(drawer).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
+    expect(within(drawer).queryByText("/Users/dev/.agents/skills/code-review")).toBeNull();
 
-    expect(detail.textContent).not.toContain("·");
-    expect(detail.textContent).not.toContain("—");
+    expect(drawer.textContent).not.toContain("·");
+    expect(drawer.textContent).not.toContain("—");
 
-    const ctxExpand = within(detail).getByRole("button", { name: /context7/ });
+    const ctxExpand = within(drawer).getByRole("button", { name: /context7/ });
     expect(ctxExpand).toHaveAttribute("aria-expanded", "false");
     await user.click(ctxExpand);
     expect(ctxExpand).toHaveAttribute("aria-expanded", "true");
-    expect(within(detail).getByText("stdio")).toBeVisible();
-    expect(within(detail).getByText("npx -y @upstash/context7-mcp")).toBeVisible();
-    expect(within(detail).getByText("CONTEXT7_API_KEY=••••")).toBeVisible();
-    expect(within(detail).getByText("Synced")).toBeVisible();
-    expect(within(detail).getByText("Add")).toBeVisible();
+    expect(within(drawer).getByText("stdio")).toBeVisible();
+    expect(within(drawer).getByText("npx -y @upstash/context7-mcp")).toBeVisible();
+    expect(within(drawer).getByText("CONTEXT7_API_KEY=••••")).toBeVisible();
+    expect(within(drawer).getByText("Synced")).toBeVisible();
+    expect(within(drawer).getByText("Add")).toBeVisible();
     await user.click(ctxExpand);
     expect(ctxExpand).toHaveAttribute("aria-expanded", "false");
-    expect(within(detail).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
+    expect(within(drawer).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
 
-    const linearSwitch = within(detail).getByRole("switch", { name: "linear_sse" });
+    const linearSwitch = within(drawer).getByRole("switch", { name: "linear_sse" });
     expect(linearSwitch).toHaveAttribute("aria-checked", "true");
     await user.click(linearSwitch);
     expect(linearSwitch).toHaveAttribute("aria-checked", "false");
-    expect(within(detail).getByRole("button", { name: /linear_sse/ })).toHaveAttribute("aria-expanded", "false");
-    const removalLine = within(detail).getByText("Remove from Cursor");
+    expect(within(drawer).getByRole("button", { name: /linear_sse/ })).toHaveAttribute("aria-expanded", "false");
+    const removalLine = within(drawer).getByText("Remove from Cursor");
     expect(removalLine).toBeVisible();
     expect(removalLine).toHaveClass("text-danger");
-    expect(within(detail).queryByText("Will be removed on sync")).toBeNull();
+    expect(within(drawer).queryByText("Will be removed on sync")).toBeNull();
 
-    await user.click(within(detail).getByRole("button", { name: "Sync" }));
-    const confirmBtn = within(detail).getByRole("button", { name: "Remove & sync" });
+    await user.click(within(drawer).getByRole("button", { name: "Sync" }));
+    const confirmBtn = within(drawer).getByRole("button", { name: "Remove & sync" });
     expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line"]));
     expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
     await user.click(confirmBtn);
@@ -154,6 +151,7 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
       selectedSkillKeys: ["global:code-review"],
       removeSkillKeys: [],
     });
+    expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/).length).toBeGreaterThan(capsBefore);
   });
 
   it("空扫描结果展示空状态说明且 Sync 主按钮禁用；后台提交失败时保留勾选状态并在底部提示错误", async () => {
@@ -162,27 +160,27 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
       status: 200,
       body: { scannedAt: 1_700_000_000_000, mcpServers: [], skills: [], nonSyncable: [], truncated: false },
     });
-    const { unmount } = render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const { unmount } = render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
 
-    await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const emptyDetail = await screen.findByRole("region", { name: "Vendor sync" });
-    expect(within(emptyDetail).getByText("No MCP servers, skills, or connectors found")).toBeVisible();
-    expect(within(emptyDetail).getByRole("button", { name: "Sync" })).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
+    const emptyDrawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    expect(await within(emptyDrawer).findByText("No MCP servers, skills, or connectors found")).toBeVisible();
+    expect(within(emptyDrawer).getByRole("button", { name: "Sync" })).toBeDisabled();
     unmount();
 
     api.vendorSyncPreview = () => ({ status: 200, body: samplePreview });
     api.vendorSyncApply = () => ({ status: 500, body: { error: "磁盘空间不足，回滚完成", code: "internal" } });
-    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
 
-    await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const detail = await screen.findByRole("region", { name: "Vendor sync" });
-    const skillSwitch = within(detail).getByRole("switch", { name: "code-review" });
+    await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
+    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    const skillSwitch = await within(drawer).findByRole("switch", { name: "code-review" });
     await user.click(skillSwitch);
     expect(skillSwitch).toHaveAttribute("aria-checked", "false");
-    expect(within(detail).getByText("Not synced")).toBeVisible();
+    expect(within(drawer).getByText("Not synced")).toBeVisible();
 
-    await user.click(within(detail).getByRole("button", { name: "Sync" }));
-    expect(await within(detail).findByRole("alert")).toHaveTextContent("磁盘空间不足，回滚完成");
+    await user.click(within(drawer).getByRole("button", { name: "Sync" }));
+    expect(await within(drawer).findByRole("alert")).toHaveTextContent("磁盘空间不足，回滚完成");
     expect(skillSwitch).toHaveAttribute("aria-checked", "false");
   });
 
@@ -218,26 +216,26 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
       },
     });
 
-    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const detail = await screen.findByRole("region", { name: "Vendor sync" });
+    render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
+    await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
+    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
 
-    const sw = within(detail).getByRole("switch", { name: "node_repl" });
+    const sw = await within(drawer).findByRole("switch", { name: "node_repl" });
     expect(sw).toHaveAttribute("aria-checked", "false");
-    const conclusion = within(detail).getByText("Not synced (ChatGPT app)");
+    const conclusion = within(drawer).getByText("Not synced (ChatGPT app)");
     expect(conclusion).toBeVisible();
     expect(conclusion).not.toHaveClass("text-danger");
 
-    await user.click(within(detail).getByRole("button", { name: /node_repl/ }));
-    expect(within(detail).getByText("From Codex, ChatGPT app")).toBeVisible();
-    expect(within(detail).getByText("Runs from inside the ChatGPT app and may not work without it")).toBeVisible();
-    expect(within(detail).getByText("Synced")).toBeVisible();
-    expect(within(detail).queryByText("Add")).toBeNull();
+    await user.click(within(drawer).getByRole("button", { name: /node_repl/ }));
+    expect(within(drawer).getByText("From Codex, ChatGPT app")).toBeVisible();
+    expect(within(drawer).getByText("Runs from inside the ChatGPT app and may not work without it")).toBeVisible();
+    expect(within(drawer).getByText("Synced")).toBeVisible();
+    expect(within(drawer).queryByText("Add")).toBeNull();
 
     await user.click(sw);
     expect(sw).toHaveAttribute("aria-checked", "true");
-    expect(within(detail).getByText("Add to Claude Code")).toBeVisible();
-    expect(within(detail).getByText("Add")).toBeVisible();
+    expect(within(drawer).getByText("Add to Claude Code")).toBeVisible();
+    expect(within(drawer).getByText("Add")).toBeVisible();
   });
 
   it("P1-2: toggling off updates conclusion and expanded breakdown to Remove/skip, requires inline Remove & sync confirmation, omits redundant Cancel, and avoids break-all", async () => {
@@ -262,14 +260,14 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
         ],
       },
     });
-    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const detail = await screen.findByRole("region", { name: "Vendor sync" });
+    render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
+    await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
+    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
 
-    expect(within(detail).queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(detail.querySelector(".break-all")).toBeNull();
+    expect(within(drawer).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(drawer.querySelector(".break-all")).toBeNull();
 
-    const mcpGroup = within(detail).getByRole("region", { name: "MCP servers" });
+    const mcpGroup = await within(drawer).findByRole("region", { name: "MCP servers" });
     const ctxRow = within(mcpGroup).getByRole("switch", { name: "context7" }).closest("[data-slot='settings-row']") as HTMLElement;
     await user.click(within(ctxRow).getByRole("switch", { name: "context7" }));
     expect(within(ctxRow).getByText("Remove from Claude Code")).toHaveClass("text-danger");
@@ -278,7 +276,7 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     expect(within(ctxRow).queryByText("Synced")).toBeNull();
     expect(within(ctxRow).queryByText("Add")).toBeNull();
 
-    const skillGroup = within(detail).getByRole("region", { name: "Skills" });
+    const skillGroup = within(drawer).getByRole("region", { name: "Skills" });
     const skillRow = within(skillGroup).getByRole("switch", { name: "code-review" }).closest("[data-slot='settings-row']") as HTMLElement;
     await user.click(within(skillRow).getByRole("switch", { name: "code-review" }));
     expect(within(skillRow).getByText("Remove from Claude Code")).toHaveClass("text-danger");
@@ -289,20 +287,22 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     expect(within(skillRow).getByText("Native")).toBeVisible();
     expect(within(skillRow).getByText("Private preserved")).toBeVisible();
 
-    await user.click(within(detail).getByRole("button", { name: "Sync" }));
+    await user.click(within(drawer).getByRole("button", { name: "Sync" }));
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(0);
-    const confirmBtn = within(detail).getByRole("button", { name: "Remove & sync" });
-    const cancelBtn = within(detail).getByRole("button", { name: "Cancel" });
+    const confirmBtn = within(drawer).getByRole("button", { name: "Remove & sync" });
+    const cancelBtn = within(drawer).getByRole("button", { name: "Cancel" });
     expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cancelBtn.className.split(/\s+/)).not.toContain("btn-raised");
     expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line"]));
 
-    await user.click(cancelBtn);
-    expect(within(detail).queryByRole("button", { name: "Remove & sync" })).toBeNull();
+    // Escape cancels inline confirmation first without closing the drawer.
+    await user.keyboard("{Escape}");
+    expect(within(drawer).queryByRole("button", { name: "Remove & sync" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "CLI config sync" })).toBeVisible();
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(0);
 
-    await user.click(within(detail).getByRole("button", { name: "Sync" }));
-    await user.click(within(detail).getByRole("button", { name: "Remove & sync" }));
+    await user.click(within(drawer).getByRole("button", { name: "Sync" }));
+    await user.click(within(drawer).getByRole("button", { name: "Remove & sync" }));
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(1);
   });
 
@@ -362,20 +362,20 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
         nonSyncable: [],
       },
     });
-    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const detail = await screen.findByRole("region", { name: "Vendor sync" });
+    render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
+    await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
+    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
 
-    const syncBtn = within(detail).getByRole("button", { name: "Sync" });
+    const syncBtn = await within(drawer).findByRole("button", { name: "Sync" });
     expect(syncBtn).toBeDisabled();
 
-    const datadogSwitch = within(detail).getByRole("switch", { name: "enterprise-observability-datadog" });
+    const datadogSwitch = within(drawer).getByRole("switch", { name: "enterprise-observability-datadog" });
     await user.click(datadogSwitch);
     expect(syncBtn).toBeEnabled();
     await user.click(datadogSwitch);
     expect(syncBtn).toBeDisabled();
 
-    const hostBoundSwitch = within(detail).getByRole("switch", { name: "node_repl" });
+    const hostBoundSwitch = within(drawer).getByRole("switch", { name: "node_repl" });
     await user.click(hostBoundSwitch);
     expect(syncBtn).toBeEnabled();
     await user.click(hostBoundSwitch);
@@ -403,9 +403,9 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     expect(urlSpan.className.split(/\s+/)).not.toContain("break-words");
     expect(urlSpan.className.split(/\s+/)).not.toContain("break-all");
 
-    const skillTrigger = within(detail).getByRole("button", { name: /shared-deploy-helper/ });
+    const skillTrigger = within(drawer).getByRole("button", { name: /shared-deploy-helper/ });
     await user.click(skillTrigger);
-    const skillPath = within(detail).getByText("/tmp/bw-b-1eLWbB/home/.agents/skills/shared-deploy-helper");
+    const skillPath = within(drawer).getByText("/tmp/bw-b-1eLWbB/home/.agents/skills/shared-deploy-helper");
     expect(skillPath.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "max-w-full", "[overflow-wrap:anywhere]"]));
     expect(skillPath.className.split(/\s+/)).not.toContain("break-words");
 

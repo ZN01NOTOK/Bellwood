@@ -30,7 +30,7 @@ import { createSessionProcessReaper, startDaemonResources, type DaemonResourcesH
 import { workerSetupLogPath } from "../shared/paths.ts";
 import { createActionExecutor } from "./actions/index.ts";
 import { createProcessLedger, installProcessLedger, type ProcessLedger } from "./process-ledger.ts";
-import { createCommandCatalogs, type CommandCatalogs } from "./commands-catalog.ts";
+import { createCommandCatalogs, createSessionCapabilitiesResolver, type CommandCatalogs } from "./commands-catalog.ts";
 import { createComposerService } from "./composer.ts";
 import { createCredentialRevisionReader, createManagedProviderSecrets, createProviderManager, createVendorCredentialsCoordinator, createVendorRuntimeResolver, type ProviderManager, type VendorCredentialsCoordinator } from "./provider-manager/index.ts";
 import { createVendorSyncService } from "./vendor-sync/index.ts";
@@ -584,6 +584,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         ]),
       ) as Record<AgentVendor, VendorComposer>,
       queryRunning: (sessionId) => driver.queryCommands(sessionId),
+      resolveCapabilities: createSessionCapabilitiesResolver({ sessions, ledger, capabilityInventory }),
       log,
     });
     parts.commands = commands;

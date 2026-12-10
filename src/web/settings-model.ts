@@ -47,7 +47,8 @@ import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts"
 import { SECOND_TICK_MS } from "./limits.ts";
 import { modelsQueryKey } from "./models.tsx";
 import type { NotifySettings } from "./notify.ts";
-import { ACCOUNT_QUERY_KEY, accountQueryFn, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
+import { invalidateDeviceCapabilities } from "./capabilities-model.ts";
+import { ACCOUNT_QUERY_KEY, accountQueryFn, advanceQueryGenerationsWithPrefix, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
 import {
   claimProviderAuthFlowAutoOpen,
   clearCancelledAuthFlow,
@@ -533,7 +534,7 @@ function toggledSet(prev: ReadonlySet<string>, key: string, nextChecked: boolean
   return next;
 }
 
-export type VendorSyncEntry = "providers" | "vendor-sync";
+export type VendorSyncEntry = "providers" | "vendor-sync" | "capabilities";
 type VendorSyncScope = { readonly device: DeviceKey; readonly entry: VendorSyncEntry };
 
 interface VendorSyncSession extends VendorSyncScope {
@@ -598,9 +599,20 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
   const checkedSkills = current?.checkedSkills ?? EMPTY_STRING_SET;
   const lastSummary = summary?.device === targetDevice ? summary.text : null;
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const applyMutation = useMutation(
     {
       mutationKey: VENDOR_SYNC_MUTATION_KEY("apply", targetDevice),
+      onMutate: (vars: VendorSyncScope & { readonly session: VendorSyncSession | null }) => {
+        advanceQueryGenerationsWithPrefix(qc, `capabilities:${vars.device}:`);
+      },
       mutationFn: (vars: VendorSyncScope & { readonly session: VendorSyncSession | null }) => {
         if (!vars.session) throw new Error("No preview loaded");
         return client.postVendorSyncApply(buildApplyRequest(vars.session));
@@ -643,12 +655,14 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
       {
         onSuccess: (result, vars) => {
           if (!vars.session) return;
+          invalidateDeviceCapabilities(qc, vars.session.device);
+          if (!mountedRef.current) return;
           setSummary({ device: vars.session.device, text: formatVendorSyncSummary(result) });
           setSession((prev) => (prev?.preview === vars.session?.preview ? null : prev));
         },
       },
     );
-  }, [current, entry, mutateApply, targetDevice]);
+  }, [current, entry, mutateApply, qc, targetDevice]);
 
   const toggleMcp = useCallback(
     (key: string, nextChecked: boolean) =>

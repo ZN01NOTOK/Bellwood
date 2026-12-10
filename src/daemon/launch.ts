@@ -303,12 +303,12 @@ function ownerPrivateEnvOf(
 async function sessionCapabilities(
   inventory: LaunchPreparerOptions["capabilityInventory"],
   vendor: string,
-  readPolicy: () => CapabilityPolicy | undefined,
+  readPolicy: (snapshot: CapabilityInventory) => CapabilityPolicy | undefined,
   projectDir: string | null,
 ): Promise<{ capabilities?: SessionCapabilities; capabilityFingerprint?: string; inventory?: CapabilityInventory }> {
   if (inventory === undefined || !isAgentVendor(vendor)) return {};
   const snapshot = await inventory.get({ projectDir });
-  const policy = readPolicy();
+  const policy = readPolicy(snapshot);
   if (policy === undefined) return {};
   const capabilityLaunch = VENDOR_DAEMONS[vendor].capabilityLaunch;
   const capabilities = capabilityLaunch === undefined ? undefined : resolveSessionCapabilities(policy, snapshot, vendor) ?? undefined;
@@ -345,9 +345,9 @@ function agentCapabilityReader(options: LaunchPreparerOptions, vendor: AgentVend
   const pmId = ctx.pm.id;
   const worker = ctx.role === "worker" ? ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES : null;
   const projectDir = ctx.project?.mainFolder.trim() || null;
-  return () => sessionCapabilities(capabilityInventory, vendor, () => {
+  return () => sessionCapabilities(capabilityInventory, vendor, (snapshot) => {
     const project = capabilityPolicies.getPmCapabilityPolicy(pmId);
-    return worker === null ? project : workerCapabilityPolicy(project, worker);
+    return worker === null ? project : workerCapabilityPolicy(project, worker, snapshot, vendor);
   }, projectDir);
 }
 

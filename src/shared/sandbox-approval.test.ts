@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { COMPUTER_USE, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
-import { defaultCapabilityPolicy, resolveSessionCapabilities, workerCapabilityPolicy } from "./pm-capabilities.ts";
+import { applyCapabilitiesPatch, defaultCapabilityPolicy, pluginCapabilityKey, resolveSessionCapabilities, workerCapabilityPolicy } from "./pm-capabilities.ts";
 import {
   eligibleComputerUseCapabilities, formatSandboxApprovalCardText, formatSandboxApprovalRejectedNotice, resolveOuterSandboxLaunchMode,
   validateNoOuterSandboxRequest, type NoOuterSandboxValidationInput, type OuterSandboxLaunchCheckInput,
 } from "./sandbox-approval.ts";
 
-const policy = defaultCapabilityPolicy("pm");
+const policy = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), {
+  set: { [pluginCapabilityKey("codex", "unified-computer-use@openai-bundled")]: true },
+});
 const eligible: NoOuterSandboxValidationInput = {
   vendor: "codex", platform: "darwin", review: false, readonly: false, workerCapabilities: COMPUTER_USE_CAPS,
   pmPolicy: policy, inventory: COMPUTER_USE_INVENTORY,
@@ -14,13 +16,17 @@ const eligible: NoOuterSandboxValidationInput = {
 
 const launch: OuterSandboxLaunchCheckInput = {
   vendor: "codex", platform: "darwin", workerStatus: "open", readonly: false, approval: SANDBOX_APPROVAL,
-  inventory: COMPUTER_USE_INVENTORY, sessionCapabilities: resolveSessionCapabilities(workerCapabilityPolicy(policy, COMPUTER_USE_CAPS), COMPUTER_USE_INVENTORY, "codex")!,
+  inventory: COMPUTER_USE_INVENTORY, sessionCapabilities: resolveSessionCapabilities(workerCapabilityPolicy(policy, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, "codex"), COMPUTER_USE_INVENTORY, "codex")!,
 };
 
 describe("Computer Use sandbox eligibility", () => {
   it("recognizes the installed plugin and rejects a service with the same name outside that plugin", () => {
     expect(eligibleComputerUseCapabilities("codex")).toEqual([COMPUTER_USE]);
     expect(validateNoOuterSandboxRequest(eligible)).toEqual({ ok: true, matchedCapabilities: [COMPUTER_USE] });
+    expect(validateNoOuterSandboxRequest({ ...eligible, pmPolicy: defaultCapabilityPolicy("pm") })).toMatchObject({
+      ok: false,
+      code: "computer_use_disabled_by_policy",
+    });
     const inventory = { ...COMPUTER_USE_INVENTORY, items: [{ ...COMPUTER_USE_INVENTORY.items[0]!, plugins: {} }] };
     expect(validateNoOuterSandboxRequest({ ...eligible, inventory })).toMatchObject({ code: "computer_use_not_installed" });
   });

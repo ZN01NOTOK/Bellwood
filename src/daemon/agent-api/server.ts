@@ -226,6 +226,7 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
     properties: {
       kind: { type: "string", enum: [...CAPABILITY_KINDS] },
       vendor: { type: "string", enum: [...AGENT_VENDORS] },
+      all: { type: "boolean" },
     },
   },
   ask: {

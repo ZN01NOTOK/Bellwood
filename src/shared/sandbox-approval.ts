@@ -1,6 +1,6 @@
 import type { ConversationId, MessageId, PmId, WorkerId, WorkerStatus, WorkerWorkspace } from "./domain.ts";
 import { HUB_HELP_ONLY_COMMANDS } from "./hub.ts";
-import { capabilityEnabled } from "./pm-capabilities.ts";
+import { capabilityEnabled, capabilityItemEnabled } from "./pm-capabilities.ts";
 import type {
   CapabilityInventory,
   CapabilityKey,
@@ -166,7 +166,11 @@ export function validateNoOuterSandboxRequest(input: NoOuterSandboxValidationInp
         : "：请加 --caps custom --allow <能力键>";
     return reject("computer_use_not_mounted", `申请取消外层沙箱必须明确挂载 Computer Use 能力${allowHint}；${HUB_HELP_ONLY_COMMANDS.caps}`);
   }
-  const enabled = mounted.filter((key) => capabilityEnabled(pmPolicy, key));
+  const itemsByKey = inventory ? new Map(inventory.items.map((item) => [item.key, item])) : null;
+  const enabled = mounted.filter((key) => {
+    const item = itemsByKey?.get(key);
+    return item !== undefined ? capabilityItemEnabled(pmPolicy, item, vendor) : capabilityEnabled(pmPolicy, key);
+  });
   if (enabled.length === 0) {
     return reject(
       "computer_use_disabled_by_policy",

@@ -146,6 +146,76 @@ interface MutableItem {
   plugins: Partial<Record<AgentVendor, string>>;
 }
 
+function listSubdirs(parent: string, max: number): string[] {
+  try {
+    return readdirSync(parent, { withFileTypes: true })
+      .filter((entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink()))
+      .map((entry) => entry.name)
+      .sort(cmpStr)
+      .slice(0, max);
+  } catch {
+    return [];
+  }
+}
+
+function collectWatchPaths(
+  ctx: VendorSyncContext,
+  adapters: ReadonlyArray<{ vendor: AgentVendor; adapter: VendorSyncAdapter }>,
+  projectDir: string | null,
+): WatchPaths {
+  const set = new Set<string>();
+  const claudeDir = ctx.env.CLAUDE_CONFIG_DIR?.trim() || join(ctx.userHome, ".claude");
+  const codexDir = ctx.env.CODEX_HOME?.trim() || join(ctx.userHome, ".codex");
+  const skillRoots = new Set([join(ctx.userHome, ".agents", "skills"), join(codexDir, "skills", ".system")]);
+  set.add(join(claudeDir, "settings.json"));
+  set.add(join(claudeDir, "plugins", "installed_plugins.json"));
+  const claudeSyncedPluginsDir = join(claudeDir, "plugins", "synced");
+  set.add(claudeSyncedPluginsDir);
+  for (const acc of listSubdirs(claudeSyncedPluginsDir, 16)) {
+    const accDir = join(claudeSyncedPluginsDir, acc);
+    set.add(accDir);
+    set.add(join(accDir, "manifest.json"));
+  }
+  const claudeSyncedSkillsDir = join(claudeDir, "skills", "synced");
+  set.add(claudeSyncedSkillsDir);
+  for (const acc of listSubdirs(claudeSyncedSkillsDir, 16)) {
+    skillRoots.add(join(claudeSyncedSkillsDir, acc));
+  }
+  const codexPluginsCacheDir = join(codexDir, "plugins", "cache");
+  set.add(codexPluginsCacheDir);
+  for (const marketplace of listSubdirs(codexPluginsCacheDir, 16)) {
+    const mpDir = join(codexPluginsCacheDir, marketplace);
+    set.add(mpDir);
+    for (const plugin of listSubdirs(mpDir, 64)) {
+      set.add(join(mpDir, plugin));
+    }
+  }
+  const codexAppsToolsDir = join(codexDir, "cache", "codex_apps_tools");
+  set.add(codexAppsToolsDir);
+  try {
+    for (const f of readdirSync(codexAppsToolsDir).filter((n) => n.endsWith(".json")).slice(0, 4)) {
+      set.add(join(codexAppsToolsDir, f));
+    }
+  } catch {}
+
+  for (const { adapter } of adapters) {
+    try {
+      const paths = adapter.mcpConfigPaths?.(ctx) ?? [adapter.scanMcp(ctx).configPath];
+      for (const path of paths) if (path) set.add(path);
+    } catch {}
+    const globalTarget = adapter.skillTarget(ctx, { kind: "global" });
+    if (globalTarget.mode === "symlink") skillRoots.add(globalTarget.targetDir);
+    if (projectDir !== null) {
+      const projTarget = adapter.skillTarget(ctx, { kind: "project", projectDir });
+      if (projTarget.mode === "symlink") skillRoots.add(projTarget.targetDir);
+    }
+  }
+  if (projectDir !== null) {
+    skillRoots.add(join(projectDir, ".agents", "skills"));
+  }
+  return { paths: [...set].sort(cmpStr), skillRoots: [...skillRoots].sort(cmpStr) };
+}
+
 export function createCapabilityInventory(options: CapabilityInventoryOptions): CapabilityInventoryService {
   const { ctx } = options;
   const now = options.now ?? Date.now;
@@ -160,42 +230,6 @@ export function createCapabilityInventory(options: CapabilityInventoryOptions): 
       if (adapter) list.push({ vendor, adapter });
     }
     return list;
-  }
-
-  function collectWatchPaths(
-    adapters: ReadonlyArray<{ vendor: AgentVendor; adapter: VendorSyncAdapter }>,
-    projectDir: string | null,
-  ): WatchPaths {
-    const set = new Set<string>();
-    const skillRoots = new Set([join(ctx.userHome, ".agents", "skills"), join(ctx.userHome, ".codex", "skills", ".system")]);
-    set.add(join(ctx.userHome, ".claude", "settings.json"));
-    set.add(join(ctx.userHome, ".claude", "plugins", "installed_plugins.json"));
-    set.add(join(ctx.userHome, ".claude", "plugins", "synced"));
-    set.add(join(ctx.userHome, ".codex", "plugins", "cache"));
-    const codexAppsToolsDir = join(ctx.userHome, ".codex", "cache", "codex_apps_tools");
-    set.add(codexAppsToolsDir);
-    try {
-      for (const f of readdirSync(codexAppsToolsDir).filter((n) => n.endsWith(".json")).slice(0, 4)) {
-        set.add(join(codexAppsToolsDir, f));
-      }
-    } catch {}
-
-    for (const { adapter } of adapters) {
-      try {
-        const paths = adapter.mcpConfigPaths?.(ctx) ?? [adapter.scanMcp(ctx).configPath];
-        for (const path of paths) if (path) set.add(path);
-      } catch {}
-      const globalTarget = adapter.skillTarget(ctx, { kind: "global" });
-      if (globalTarget.mode === "symlink") skillRoots.add(globalTarget.targetDir);
-      if (projectDir !== null) {
-        const projTarget = adapter.skillTarget(ctx, { kind: "project", projectDir });
-        if (projTarget.mode === "symlink") skillRoots.add(projTarget.targetDir);
-      }
-    }
-    if (projectDir !== null) {
-      skillRoots.add(join(projectDir, ".agents", "skills"));
-    }
-    return { paths: [...set].sort(cmpStr), skillRoots: [...skillRoots].sort(cmpStr) };
   }
 
   async function buildInventory(projectDir: string | null, adapters: ReturnType<typeof resolveAdapters>): Promise<{
@@ -427,7 +461,7 @@ export function createCapabilityInventory(options: CapabilityInventoryOptions): 
   async function scanAndCache(cacheKey: string, projectDir: string | null, retry: boolean): Promise<CapabilityInventory> {
     const genAtStart = generation;
     const adapters = resolveAdapters();
-    const watchPaths = collectWatchPaths(adapters, projectDir);
+    const watchPaths = collectWatchPaths(ctx, adapters, projectDir);
     const stamp = computeStamp(watchPaths);
     const { inventory, hadError } = await buildInventory(projectDir, adapters);
     if (generation !== genAtStart || computeStamp(watchPaths) !== stamp) {

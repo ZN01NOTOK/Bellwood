@@ -4,6 +4,7 @@ import {
   vendorSupportsAnyCapabilityIsolation,
   type AgentVendor,
   type CapabilitiesPatch,
+  type CapabilitiesView,
   type CapabilityScope,
 } from "../../shared/index.ts";
 import {
@@ -12,7 +13,8 @@ import {
   capabilitySections,
   capabilityTotals,
   filterCapabilitySections,
-  rowsPatches,
+  rowPatches,
+  unitPatches,
   useCapabilitiesView,
   useCapabilityEditor,
   type CapabilityRow,
@@ -72,7 +74,17 @@ function Labels({ children }: { children: ReactNode }) {
   return <span className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-0.5">{children}</span>;
 }
 
-function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; nested: boolean; disabled: boolean; onApply: ApplyPatches }) {
+function ItemRow({
+  row,
+  nested,
+  disabled,
+  onToggle,
+}: {
+  row: CapabilityRow;
+  nested: boolean;
+  disabled: boolean;
+  onToggle: (on: boolean) => void;
+}) {
   const id = useId();
   const scopeTitle = sharedScopeTitle(row.sharedVendors);
   return (
@@ -95,7 +107,7 @@ function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; neste
         {row.description && <span className="capability-desc">{row.description}</span>}
       </span>
       {row.controllable ? (
-        <Switch id={id} title={scopeTitle} checked={row.enabled} disabled={disabled} onCheckedChange={(on) => onApply([{ set: { [row.key]: on } }])} />
+        <Switch id={id} title={scopeTitle} checked={row.enabled} disabled={disabled} onCheckedChange={onToggle} />
       ) : (
         <ReadonlyValue title={scopeTitle}>Global only</ReadonlyValue>
       )}
@@ -103,9 +115,31 @@ function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; neste
   );
 }
 
-function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; expanded: boolean; disabled: boolean; onApply: ApplyPatches }) {
+function UnitRow({
+  unit,
+  view,
+  expanded,
+  disabled,
+  onApply,
+}: {
+  unit: CapabilityUnit;
+  view: CapabilitiesView;
+  expanded: boolean;
+  disabled: boolean;
+  onApply: ApplyPatches;
+}) {
   const [open, setOpen] = useState(false);
-  if (unit.single) return <ItemRow row={{ ...unit.rows[0]!, audience: unit.audience }} nested={false} disabled={disabled} onApply={onApply} />;
+  if (unit.single) {
+    const row = unit.rows[0]!;
+    return (
+      <ItemRow
+        row={{ ...row, audience: unit.audience }}
+        nested={false}
+        disabled={disabled}
+        onToggle={(on) => onApply(rowPatches(unit, row, on, view))}
+      />
+    );
+  }
   const scopeTitle = sharedScopeTitle(unit.sharedVendors);
   return (
     <Collapsible open={open || expanded} onOpenChange={setOpen}>
@@ -117,7 +151,7 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
               {unit.label}
             </span>
             <Audience vendors={unit.audience} sharedVendors={unit.sharedVendors} controllable={unit.controllable} />
-            {unit.pinned > 0 && <CustomBadge />}
+            {(unit.pinned > 0 || unit.pluginPinned) && <CustomBadge />}
           </Labels>
           {unit.controllable && (
             <span className="info-val type-row shrink-0 tabular-nums">{countLabel(unit.enabled, unit.controllableTotal)}</span>
@@ -127,9 +161,9 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
           <Switch
             aria-label={unit.label}
             title={scopeTitle}
-            checked={unit.enabled === unit.controllableTotal}
+            checked={unit.enabled > 0}
             disabled={disabled}
-            onCheckedChange={(on) => onApply(rowsPatches(unit.rows, on))}
+            onCheckedChange={(on) => onApply(unitPatches(unit, on, view))}
           />
         ) : (
           <ReadonlyValue title={scopeTitle}>Global only</ReadonlyValue>
@@ -137,15 +171,29 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
       </div>
       <CollapsibleContent className="capability-children">
         {unit.rows.map((row) => (
-          <ItemRow key={row.key} row={row} nested disabled={disabled} onApply={onApply} />
+          <ItemRow key={row.key} row={row} nested disabled={disabled} onToggle={(on) => onApply(rowPatches(unit, row, on, view))} />
         ))}
       </CollapsibleContent>
     </Collapsible>
   );
 }
 
-function SectionGroup({ section, searching, disabled, onApply }: { section: CapabilitySection; searching: boolean; disabled: boolean; onApply: ApplyPatches }) {
-  const units = section.units.map((unit) => <UnitRow key={unit.id} unit={unit} expanded={searching} disabled={disabled} onApply={onApply} />);
+function SectionGroup({
+  section,
+  view,
+  searching,
+  disabled,
+  onApply,
+}: {
+  section: CapabilitySection;
+  view: CapabilitiesView;
+  searching: boolean;
+  disabled: boolean;
+  onApply: ApplyPatches;
+}) {
+  const units = section.units.map((unit) => (
+    <UnitRow key={unit.id} unit={unit} view={view} expanded={searching} disabled={disabled} onApply={onApply} />
+  ));
   const summary = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
   if (section.secondary && !searching) {
     return (
@@ -245,7 +293,7 @@ export function CapabilitiesPanel({
       {editor.error && <RowError error={editor.error} />}
       {sections.length === 0 && <PanelState variant="empty" message={searching ? "No matches" : "No capabilities found"} />}
       {sections.map((section) => (
-        <SectionGroup key={section.id} section={section} searching={searching} disabled={disabled} onApply={editor.apply} />
+        <SectionGroup key={section.id} section={section} view={view} searching={searching} disabled={disabled} onApply={editor.apply} />
       ))}
     </>
   );

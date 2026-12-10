@@ -25,7 +25,7 @@ import {
   type LaunchContext,
   type CapabilityPolicy,
 } from "../shared/index.ts";
-import { COMPUTER_USE, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
+import { COMPUTER_USE, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY, SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
 import { WORKER_ENV, buildSessionSettings, stateDirDenyRule } from "../vendors/claude/settings.ts";
 import { launchFingerprint } from "../shared/launch.ts";
 import { buildSandboxPolicy, readCodexLaunchConfig, codexReadonlyConfig } from "../vendors/codex/protocol.ts";
@@ -1232,7 +1232,8 @@ describe("prepareLaunch（M2、M3）", () => {
           prepareOsSandbox: async () => {},
           capabilityInventory: { get: async () => COMPUTER_USE_INVENTORY },
           capabilityPolicies: {
-            getPmCapabilityPolicy: () => defaultCapabilityPolicy("pm"),
+            getPmCapabilityPolicy: () =>
+              applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), { set: { [COMPUTER_USE_PLUGIN_KEY]: true } }),
             getRouterCapabilityPolicy: () => defaultCapabilityPolicy("router"),
           },
         });
@@ -1302,6 +1303,7 @@ describe("prepareLaunch（M2、M3）", () => {
       });
       try {
         const pm = ledger.createPm({ name: "边界PM", vendor: "codex", persona: "", folder: repoDir });
+        ledger.patchCapabilities({ kind: "pm", pmId: pm.pm.id }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
         ledger.hubCall(pm.sessionId, "project.attach", { folder: extraDir });
         const repoProbe = { kind: "ok" as const, isRepoWithCommit: true, hasUncommittedChanges: false };
 

@@ -10,7 +10,7 @@ import { createCodexDriver } from "./driver.ts";
 import { describe, expect, it, vi } from "vitest";
 import { createIsolatedHome } from "../../../test/mock-llm/isolation.ts";
 import {
-  defaultCapabilityPolicy, mcpPluginOwners, resolveSessionCapabilities, workerCapabilityPolicy,
+  applyCapabilitiesPatch, defaultCapabilityPolicy, mcpPluginOwners, pluginCapabilityKey, resolveSessionCapabilities, workerCapabilityPolicy,
   type CapabilityInventory, type WorkerCapabilities,
 } from "../../shared/pm-capabilities.ts";
 import { buildReadonlyConnectorPolicy, buildReadonlyPolicy, type ReadonlyMcpCatalog } from "../../shared/readonly-policy.ts";
@@ -33,7 +33,10 @@ function pluginInventory(names: readonly string[], plugin: string | null = plugi
 }
 
 function worker(home: string, name: string, inventory = pluginInventory([name]), mode: WorkerCapabilities = { mode: "none" }, catalog?: ReadonlyMcpCatalog) {
-  const caps = resolveSessionCapabilities(workerCapabilityPolicy(defaultCapabilityPolicy("pm"), mode), inventory, "codex") ?? undefined;
+  const projectPolicy = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), {
+    set: { [pluginCapabilityKey("codex", pluginId)]: true },
+  });
+  const caps = resolveSessionCapabilities(workerCapabilityPolicy(projectPolicy, mode, inventory, "codex"), inventory, "codex") ?? undefined;
   const connectors = buildReadonlyConnectorPolicy({ workerMode: mode.mode, capabilities: caps, ...(catalog && { catalog }) });
   const pluginOf = mcpPluginOwners(inventory, "codex");
   if (Object.keys(pluginOf).length > 0) connectors.pluginOf = pluginOf;

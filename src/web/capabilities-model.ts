@@ -10,6 +10,7 @@ import {
   capabilityLayerEmpty,
   capabilityPinned,
   layerCapabilityPolicy,
+  pluginCapabilityKey,
   vendorLabel,
   vendorSupportsCapabilityIsolation,
   type AgentVendor,
@@ -29,7 +30,7 @@ import type { HubClient } from "./client.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, type ErrorInfo } from "./format.ts";
-import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
+import { advanceQueryGenerationsWithPrefix, guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
 
 export type CapabilityScopeKey = "default" | "router" | `pm:${PmId}`;
 
@@ -76,6 +77,8 @@ export interface CapabilityUnit {
   id: string;
   label: string;
   single: boolean;
+  pluginKey: CapabilityKey | null;
+  pluginPinned: boolean;
   controllable: boolean;
   controllableTotal: number;
   audience: readonly AgentVendor[] | null;
@@ -111,6 +114,7 @@ interface UnitShape {
   id: string;
   label: string;
   single: boolean;
+  pluginKey: CapabilityKey | null;
   order: number;
   audience: readonly AgentVendor[] | null;
   sharedVendors: readonly AgentVendor[];
@@ -132,13 +136,16 @@ function sectionOf(item: CapabilityItem, group: CapabilityGroup): CapabilitySect
 }
 
 // A plugin's MCP servers and skills share one row; standalone MCP servers stay visible as their own rows.
-function unitOf(item: CapabilityItem, group: CapabilityGroup): Pick<UnitShape, "id" | "label" | "single" | "order"> {
+function unitOf(item: CapabilityItem, group: CapabilityGroup): Pick<UnitShape, "id" | "label" | "single" | "pluginKey" | "order"> {
   const { source } = group;
-  if (source.kind === "plugin") return { id: `plugin:${source.vendor}:${source.plugin}`, label: group.label, single: false, order: 2 };
-  if (source.kind === "vendor_bundled") return { id: `bundled:${source.vendor}`, label: "Built-in", single: false, order: 3 };
-  if (source.kind === "account") return { id: `account:${source.vendor}`, label: LIST_LABELS.connector, single: false, order: 4 };
-  if (item.kind === "mcp") return { id: `item:${item.key}`, label: item.name, single: true, order: 0 };
-  return { id: `${source.kind}:${item.kind}`, label: LIST_LABELS[item.kind], single: false, order: 1 };
+  if (source.kind === "plugin") {
+    const key = pluginCapabilityKey(source.vendor, source.plugin);
+    return { id: key, label: group.label, single: false, pluginKey: key, order: 2 };
+  }
+  if (source.kind === "vendor_bundled") return { id: `bundled:${source.vendor}`, label: "Built-in", single: false, pluginKey: null, order: 3 };
+  if (source.kind === "account") return { id: `account:${source.vendor}`, label: LIST_LABELS.connector, single: false, pluginKey: null, order: 4 };
+  if (item.kind === "mcp") return { id: `item:${item.key}`, label: item.name, single: true, pluginKey: null, order: 0 };
+  return { id: `${source.kind}:${item.kind}`, label: LIST_LABELS[item.kind], single: false, pluginKey: null, order: 1 };
 }
 
 // Claude namespaces plugin MCP servers as plugin:<plugin>:<server> and plugin skills as <plugin>:<skill>; the unit row names the plugin.
@@ -231,22 +238,35 @@ function computeSections(view: ViewState, lead: AgentVendor | null): readonly Ca
   const layer = view.inheritance?.layer ?? null;
   return capabilityLayout(view.inventory, lead).map((section) => {
     const units = section.units.map((unit): CapabilityUnit => {
-      const rows = unit.rows.map(({ item, name, controllable, sharedVendors, audience }): CapabilityRow => ({
-        key: item.key,
-        kind: item.kind,
-        name,
-        description: item.description,
-        enabled: controllable ? capabilityEnabled(view.policy, item.key) : true,
-        pinned: controllable && layer !== null && capabilityPinned(layer, item.key),
-        controllable,
-        sharedVendors,
-        audience,
-      }));
+      const pluginEnabled = unit.pluginKey !== null ? capabilityEnabled(view.policy, unit.pluginKey) : null;
+      const rows = unit.rows.map(({ item, name, controllable, sharedVendors, audience }): CapabilityRow => {
+        const enabled = !controllable
+          ? true
+          : Object.hasOwn(view.policy.overrides, item.key)
+            ? view.policy.overrides[item.key]!
+            : pluginEnabled !== null
+              ? pluginEnabled
+              : capabilityEnabled(view.policy, item.key);
+        return {
+          key: item.key,
+          kind: item.kind,
+          name,
+          description: item.description,
+          enabled,
+          pinned: controllable && layer !== null && capabilityPinned(layer, item.key),
+          controllable,
+          sharedVendors,
+          audience,
+        };
+      });
       const counts = countRows(rows);
+      const pluginPinned = unit.pluginKey !== null && counts.controllableTotal > 0 && layer !== null && capabilityPinned(layer, unit.pluginKey);
       return {
         id: unit.id,
         label: unit.label,
         single: unit.single,
+        pluginKey: unit.pluginKey,
+        pluginPinned,
         controllable: counts.controllableTotal > 0,
         audience: unit.audience,
         sharedVendors: unit.sharedVendors,
@@ -285,7 +305,7 @@ function sumUnits(units: readonly CapabilityUnit[]): { total: number; controllab
       total: sum.total + u.rows.length,
       controllableTotal: sum.controllableTotal + u.controllableTotal,
       enabled: sum.enabled + u.enabled,
-      pinned: sum.pinned + u.pinned,
+      pinned: sum.pinned + Math.max(u.pinned, u.pluginPinned ? 1 : 0),
     }),
     { total: 0, controllableTotal: 0, enabled: 0, pinned: 0 },
   );
@@ -331,13 +351,53 @@ export function capabilityTotals(sections: readonly CapabilitySection[]): { enab
   return { enabled, total: controllableTotal, pinned };
 }
 
-export function rowsPatches(rows: readonly CapabilityRow[], on: boolean): CapabilitiesPatch[] {
-  const keys = rows.filter((row) => row.controllable && row.enabled !== on).map((row) => row.key);
+function chunkPatchEntries(entries: ReadonlyArray<readonly [CapabilityKey, boolean | null]>): CapabilitiesPatch[] {
   const patches: CapabilitiesPatch[] = [];
-  for (let i = 0; i < keys.length; i += PM_CAPABILITY_PATCH_MAX_KEYS) {
-    patches.push({ set: Object.fromEntries(keys.slice(i, i + PM_CAPABILITY_PATCH_MAX_KEYS).map((key) => [key, on])) });
+  for (let i = 0; i < entries.length; i += PM_CAPABILITY_PATCH_MAX_KEYS) {
+    patches.push({ set: Object.fromEntries(entries.slice(i, i + PM_CAPABILITY_PATCH_MAX_KEYS)) });
   }
   return patches;
+}
+
+export function rowsPatches(rows: readonly CapabilityRow[], on: boolean): CapabilitiesPatch[] {
+  const keys = rows.filter((row) => row.controllable && row.enabled !== on).map((row) => row.key);
+  return chunkPatchEntries(keys.map((key) => [key, on] as const));
+}
+
+function hasExplicitOverride(view: ViewState, key: CapabilityKey): boolean {
+  return Object.hasOwn(view.policy.overrides, key) || (view.inheritance !== null && Object.hasOwn(view.inheritance.layer.overrides, key));
+}
+
+export function unitPatches(unit: CapabilityUnit, on: boolean, view: ViewState): CapabilitiesPatch[] {
+  if (unit.pluginKey === null) return rowsPatches(unit.rows, on);
+  const entries: Array<readonly [CapabilityKey, boolean | null]> = [[unit.pluginKey, on]];
+  for (const row of unit.rows) {
+    if (!row.controllable) continue;
+    if (hasExplicitOverride(view, row.key)) entries.push([row.key, null]);
+  }
+  return chunkPatchEntries(entries);
+}
+
+export function rowPatches(unit: CapabilityUnit, row: CapabilityRow, on: boolean, view: ViewState): CapabilitiesPatch[] {
+  if (unit.pluginKey === null) return [{ set: { [row.key]: on } }];
+  const pluginOn = capabilityEnabled(view.policy, unit.pluginKey);
+  if (on) {
+    const remainingOff = unit.rows.filter((r) => r.controllable && r.key !== row.key && !r.enabled);
+    if (!pluginOn && remainingOff.length === 0) return unitPatches(unit, true, view);
+    if (pluginOn) {
+      if (view.inheritance === null && view.policy.base[row.kind] === "none") return [{ set: { [row.key]: null } }];
+      return [{ set: { [row.key]: true } }];
+    }
+    if (view.inheritance === null && view.policy.base[row.kind] === "none") return [{ set: { [row.key]: true } }];
+    const entries: Array<readonly [CapabilityKey, boolean | null]> = [[unit.pluginKey, true]];
+    if (hasExplicitOverride(view, row.key)) entries.push([row.key, null]);
+    for (const sibling of remainingOff) entries.push([sibling.key, false]);
+    return chunkPatchEntries(entries);
+  }
+  const remainingOn = unit.rows.filter((r) => r.controllable && r.key !== row.key && r.enabled);
+  if (remainingOn.length === 0) return unitPatches(unit, false, view);
+  if (!pluginOn) return [{ set: { [row.key]: null } }];
+  return [{ set: { [row.key]: false } }];
 }
 
 export function patchedView(view: CapabilitiesView, patch: CapabilitiesPatch): CapabilitiesView {
@@ -357,6 +417,11 @@ export const capabilityCustomized = (view: Pick<CapabilitiesView, "inheritance">
   view.inheritance !== null && !capabilityLayerEmpty(view.inheritance.layer);
 
 export const capabilitiesQueryKey = (deviceKey: DeviceKey, scope: CapabilityScope) => ["capabilities", deviceKey, capabilityScopeKey(scope)] as const;
+
+export function invalidateDeviceCapabilities(qc: QueryClient, deviceKey: DeviceKey): void {
+  advanceQueryGenerationsWithPrefix(qc, `capabilities:${deviceKey}:`);
+  void qc.invalidateQueries({ queryKey: ["capabilities", deviceKey] });
+}
 
 const customizedCapabilitiesQueryKey = (deviceKey: DeviceKey) => ["capabilities", deviceKey, "customized"] as const;
 

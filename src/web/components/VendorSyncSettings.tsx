@@ -1,5 +1,5 @@
 import { ChevronRight, Loader2 } from "../ui/icons.ts";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils.ts";
 import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
 import type { VendorSyncModel } from "../settings-model.ts";
@@ -13,9 +13,11 @@ import {
   type VendorSyncConclusion,
   type VendorSyncDisplayBadge,
 } from "../vendor-sync-view.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
+import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { Switch } from "../ui/switch.tsx";
-import { InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { InfoAction, ReadonlyValue, RowError, SettingsGroup } from "./SettingsList.tsx";
 
 function VendorSyncProviderBreakdown({ entries }: { entries: readonly VendorSyncDisplayBadge[] }) {
   if (entries.length === 0) return null;
@@ -116,43 +118,6 @@ export function VendorSyncRescanAction({ vendor, noDrag = false }: { vendor: Ven
       {scanning && <Loader2 className="size-3.5" aria-hidden="true" />}
       {scanning ? "Scanning…" : "Rescan"}
     </InfoAction>
-  );
-}
-
-export function VendorSyncRow({
-  vendor,
-  selected,
-  onTrigger,
-  triggerRef,
-}: {
-  vendor: VendorSyncModel;
-  selected: boolean;
-  onTrigger: () => void;
-  triggerRef?: RefObject<HTMLButtonElement | null>;
-}) {
-  const { lastSummary, scanning, scanError } = vendor;
-  const label = scanning ? "Scanning…" : "Scan…";
-  return (
-    <SettingsGroup title="Capabilities">
-      <SettingsRow label="Vendor sync" detail={lastSummary} error={selected ? null : scanError} selected={selected}>
-        {(id) =>
-          selected ? (
-            <ChevronRight className="info-chevron size-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <InfoAction
-              ref={triggerRef}
-              id={id}
-              aria-label={label}
-              disabled={scanning}
-              onClick={onTrigger}
-            >
-              {scanning && <Loader2 className="size-3.5" aria-hidden="true" />}
-              {label}
-            </InfoAction>
-          )
-        }
-      </SettingsRow>
-    </SettingsGroup>
   );
 }
 
@@ -370,10 +335,12 @@ export function VendorSyncConfirmActions({
 export function VendorSyncDetailFooter({
   vendor,
   mobile,
+  drawer = false,
   onRegisterEscape,
 }: {
   vendor: VendorSyncModel;
   mobile: boolean;
+  drawer?: boolean;
   onRegisterEscape?: (handler: (() => boolean) | null) => void;
 }) {
   const { applying, applyError, hasPendingChanges } = vendor;
@@ -399,7 +366,7 @@ export function VendorSyncDetailFooter({
     );
   }
   return (
-    <div className="settings-footer">
+    <div className={drawer ? "shrink-0 border-t border-border bg-settings-sheet px-5 py-3" : "settings-footer"}>
       {applyError !== null && (
         <div className="pb-2">
           <RowError error={applyError} />
@@ -419,5 +386,63 @@ export function VendorSyncDetailFooter({
         </div>
       )}
     </div>
+  );
+}
+
+export function VendorSyncDrawer({
+  open,
+  vendor,
+  onClose,
+}: {
+  open: boolean;
+  vendor: VendorSyncModel;
+  onClose: () => void;
+}) {
+  const mobile = useMobileShell();
+  const confirmEscapeRef = useRef<(() => boolean) | null>(null);
+  const registerEscape = useCallback((handler: (() => boolean) | null) => {
+    confirmEscapeRef.current = handler;
+  }, []);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen || vendor.applying) return;
+    vendor.closePreview();
+    onClose();
+  };
+
+  return (
+    <Dialog key={mobile ? "mobile" : "desktop"} open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        title="CLI config sync"
+        headerActions={<VendorSyncRescanAction vendor={vendor} />}
+        className="settings-ui vendor-sync-drawer top-[var(--topbar-height)] right-[var(--frame-inset)] bottom-[var(--frame-inset)] left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0"
+        onEscapeKeyDown={(event) => {
+          if (vendor.applying || confirmEscapeRef.current?.()) event.preventDefault();
+        }}
+        onPointerDownOutside={(event) => {
+          if (vendor.applying) event.preventDefault();
+        }}
+      >
+        <div className="dialog-body-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 py-4">
+          {vendor.preview === null ? (
+            vendor.scanning ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
+                <Loader2 className="size-4" aria-hidden="true" />
+                Scanning…
+              </div>
+            ) : vendor.scanError !== null ? (
+              <RowError error={vendor.scanError} />
+            ) : null
+          ) : (
+            <div className="info-list grid grid-cols-1 content-start">
+              <VendorSyncDetailBody vendor={vendor} />
+            </div>
+          )}
+        </div>
+        {vendor.preview !== null && (
+          <VendorSyncDetailFooter vendor={vendor} mobile={false} drawer onRegisterEscape={registerEscape} />
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

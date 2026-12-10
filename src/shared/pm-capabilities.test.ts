@@ -11,6 +11,7 @@ import {
   defaultCapabilityPolicy,
   layerCapabilityPolicy,
   parseWorkerCapabilitiesJson,
+  pluginCapabilityKey,
   resolveSessionCapabilities,
   workerCapabilitiesJson,
   workerCapabilitiesOf,
@@ -182,7 +183,7 @@ describe("resolveSessionCapabilities", () => {
     expect(resolveSessionCapabilities(policy, inv, "codex")?.deny.connectors).toEqual(["connector_gmail"]);
   });
 
-  it("插件里这家看到的项全关时进 deny.plugins，逐项照样列，pluginOf 记着插件编号", () => {
+  it("插件默认关闭（Opt-in）：整包未开启时进 deny.plugins；开启 plugin:<vendor>:<id> 后全开，关单项时只禁该项且升级新增子项不复活", () => {
     const items: CapabilityItem[] = [
       { key: "skill:sales:call-prep", kind: "skill", name: "sales:call-prep", description: null, groupId: "p-skill", vendors: ["claude"], dir: "/p/call-prep", plugins: { claude: "sales@synced" } },
       { key: "mcp:plugin:sales:crm", kind: "mcp", name: "plugin:sales:crm", description: null, groupId: "p-mcp", vendors: ["claude"], plugins: { claude: "sales@synced" } },
@@ -190,22 +191,32 @@ describe("resolveSessionCapabilities", () => {
     ];
     const inv = makeInventory(items);
 
-    const allPluginOff = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), {
-      set: {
-        "skill:sales:call-prep": false,
-        "mcp:plugin:sales:crm": false,
-      },
-    });
-    const resolvedAllOff = resolveSessionCapabilities(allPluginOff, inv, "claude");
-    expect(resolvedAllOff?.deny.plugins).toEqual(["sales@synced"]);
-    expect(resolvedAllOff?.deny.skills).toEqual(["sales:call-prep"]);
-    expect(resolvedAllOff?.deny.mcp).toEqual(["plugin:sales:crm"]);
-    expect(resolvedAllOff?.deny.pluginOf).toEqual({
+    const defaultOff = resolveSessionCapabilities(defaultCapabilityPolicy("pm"), inv, "claude");
+    expect(defaultOff?.deny.plugins).toEqual(["sales@synced"]);
+    expect(defaultOff?.deny.skills).toEqual(["sales:call-prep"]);
+    expect(defaultOff?.deny.mcp).toEqual(["plugin:sales:crm"]);
+    expect(defaultOff?.allow.skills).toEqual([{ name: "global-one", dir: "/g/global-one" }]);
+    expect(defaultOff?.deny.pluginOf).toEqual({
       skills: { "sales:call-prep": "sales@synced" },
       mcp: { "plugin:sales:crm": "sales@synced" },
     });
 
-    const partialOff = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), {
+    // Upgrading a disabled plugin with a new sub-item must keep the new item disabled.
+    const upgradedInv = makeInventory([
+      ...items,
+      { key: "skill:sales:new-v2", kind: "skill", name: "sales:new-v2", description: null, groupId: "p-skill", vendors: ["claude"], dir: "/p/new-v2", plugins: { claude: "sales@synced" } },
+    ]);
+    expect(resolveSessionCapabilities(defaultCapabilityPolicy("pm"), upgradedInv, "claude")?.deny.skills).toEqual([
+      "sales:call-prep",
+      "sales:new-v2",
+    ]);
+
+    const optedIn = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), {
+      set: { [pluginCapabilityKey("claude", "sales@synced")]: true },
+    });
+    expect(resolveSessionCapabilities(optedIn, inv, "claude")).toBeNull();
+
+    const partialOff = applyCapabilitiesPatch(optedIn, {
       set: { "skill:sales:call-prep": false },
     });
     const resolvedPartial = resolveSessionCapabilities(partialOff, inv, "claude");
@@ -220,12 +231,34 @@ describe("resolveSessionCapabilities", () => {
       { key: "mcp:slack", kind: "mcp", name: "slack", description: null, groupId: "mcp:plugin:codex:slack@claude-plugins-official", vendors: ["codex"], plugins: { codex: "slack@claude-plugins-official" } },
       { key: "mcp:codegraph", kind: "mcp", name: "codegraph", description: null, groupId: "mcp:global", vendors: ["claude", "codex"] },
     ];
-    const policy = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), { set: { "mcp:slack": false } });
+    const policy = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), {
+      set: {
+        [pluginCapabilityKey("claude", "slack@claude-plugins-official")]: true,
+        [pluginCapabilityKey("codex", "slack@claude-plugins-official")]: true,
+        "mcp:slack": false,
+      },
+    });
     const codex = resolveSessionCapabilities(policy, makeInventory(items), "codex");
     expect(codex?.deny.plugins).toEqual([]);
     expect(codex?.deny.mcp).toEqual(["slack"]);
     expect(codex?.deny.pluginOf).toEqual({ skills: {}, mcp: { slack: "slack@claude-plugins-official" } });
     expect(resolveSessionCapabilities(policy, makeInventory(items), "claude")).toBeNull();
+  });
+
+  it("base === none（如 Router/catalog）且清单无可见项时返回 null，避免空对象遗漏；Router 开启插件后也能单独关子项", () => {
+    const emptyInv = makeInventory([]);
+    expect(resolveSessionCapabilities(defaultCapabilityPolicy("router"), emptyInv, "claude")).toBeNull();
+
+    const items: CapabilityItem[] = [
+      { key: "skill:sales:call-prep", kind: "skill", name: "sales:call-prep", description: null, groupId: "p-skill", vendors: ["claude"], dir: "/p/call-prep", plugins: { claude: "sales@synced" } },
+      { key: "mcp:plugin:sales:crm", kind: "mcp", name: "plugin:sales:crm", description: null, groupId: "p-mcp", vendors: ["claude"], plugins: { claude: "sales@synced" } },
+    ];
+    const routerWithPlugin = applyCapabilitiesPatch(defaultCapabilityPolicy("router"), {
+      set: { [pluginCapabilityKey("claude", "sales@synced")]: true, "mcp:plugin:sales:crm": false },
+    });
+    const resolved = resolveSessionCapabilities(routerWithPlugin, makeInventory(items), "claude");
+    expect(resolved?.allow.skills).toEqual([{ name: "sales:call-prep", dir: "/p/call-prep" }]);
+    expect(resolved?.deny.mcp).toEqual(["plugin:sales:crm"]);
   });
 
   it("allow.skills 是开着的技能及其目录", () => {

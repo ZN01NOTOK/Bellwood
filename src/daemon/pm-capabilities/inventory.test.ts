@@ -366,6 +366,142 @@ describe("createCapabilityInventory", () => {
     expect(second.scannedAt).toBe(now);
   });
 
+  it("Claude synced 插件读取 manifest.json：跳过 available 市场缓存、只扫当前 ~g<gen> 目录并过滤空 .mcp.json 占位符", async () => {
+    const accDir = join(userHome, ".claude", "plugins", "synced", "acc-1");
+    mkdirSync(accDir, { recursive: true });
+    writeFileSync(
+      join(accDir, "manifest.json"),
+      JSON.stringify({
+        plugins: [
+          {
+            pluginId: "sales@anthropic-marketplace",
+            name: "sales",
+            generation: 9,
+            installationPreference: "installed",
+            marketplaceName: "anthropic-marketplace",
+            marketplaceKind: "official",
+          },
+          {
+            pluginId: "marketing@anthropic-marketplace",
+            name: "marketing",
+            generation: 3,
+            installationPreference: "available",
+            marketplaceName: "anthropic-marketplace",
+            marketplaceKind: "official",
+          },
+        ],
+      }),
+    );
+    // Stale un-suffixed legacy residue dir that must be ignored when generation 9 exists.
+    const legacySales = join(accDir, "sales");
+    mkdirSync(join(legacySales, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(legacySales, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "sales" }));
+    writeSkill(join(legacySales, "skills"), "stale-old-skill", "Should not be scanned");
+
+    const currentSales = join(accDir, "sales~g9");
+    mkdirSync(join(currentSales, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(currentSales, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "sales" }));
+    writeSkill(join(currentSales, "skills"), "call-prep", "Call prep");
+    writeFileSync(
+      join(currentSales, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          salesforce: { type: "http", url: "https://example.com/mcp" },
+          empty_placeholder: { type: "http", url: "" },
+          blank_placeholder: {},
+        },
+      }),
+    );
+
+    // Market catalog cache entry (installationPreference === "available"): must be skipped completely.
+    const availableDir = join(accDir, "marketing~g3");
+    mkdirSync(join(availableDir, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(availableDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "marketing" }));
+    writeSkill(join(availableDir, "skills"), "phantom-skill", "Phantom");
+
+    const inv = createCapabilityInventory({ ctx: { userHome, env: {} }, now: () => now });
+    const res = await inv.get({ projectDir: null });
+
+    expect(res.items.find((i) => i.key === "skill:sales:call-prep")).toMatchObject({
+      plugins: { claude: "sales@anthropic-marketplace" },
+    });
+    expect(res.items.find((i) => i.key === "mcp:plugin:sales:salesforce")).toMatchObject({
+      plugins: { claude: "sales@anthropic-marketplace" },
+    });
+    expect(res.items.some((i) => i.key === "skill:sales:stale-old-skill")).toBe(false);
+    expect(res.items.some((i) => i.key === "mcp:plugin:sales:empty_placeholder")).toBe(false);
+    expect(res.items.some((i) => i.key === "mcp:plugin:sales:blank_placeholder")).toBe(false);
+    expect(res.items.some((i) => i.key === "skill:marketing:phantom-skill")).toBe(false);
+
+    // Updating manifest.json (installing marketing) must invalidate cache via watch stamps.
+    now += 100;
+    writeFileSync(
+      join(accDir, "manifest.json"),
+      JSON.stringify({
+        plugins: [
+          { pluginId: "sales@anthropic-marketplace", name: "sales", generation: 9, installationPreference: "installed" },
+          { pluginId: "marketing@anthropic-marketplace", name: "marketing", generation: 3, installationPreference: "installed" },
+        ],
+      }),
+    );
+    const st = statSync(join(accDir, "manifest.json"));
+    const bumpSec = Math.floor(st.mtimeMs / 1000) + 5;
+    utimesSync(join(accDir, "manifest.json"), bumpSec, bumpSec);
+
+    const updated = await inv.get({ projectDir: null });
+    expect(updated).not.toBe(res);
+    expect(updated.items.some((i) => i.key === "skill:marketing:phantom-skill")).toBe(true);
+  });
+
+  it("Claude synced 插件无 manifest.json 时回退 .meta.json 并跳过 available；补扫 ~/.claude/skills/synced 为 anthropic-skills:<dir>", async () => {
+    const accDir = join(userHome, ".claude", "plugins", "synced", "acc-2");
+    mkdirSync(join(accDir, "alpha~g4", ".claude-plugin"), { recursive: true });
+    writeFileSync(join(accDir, "alpha~g4", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "alpha" }));
+    writeSkill(join(accDir, "alpha~g4", "skills"), "real", "Real");
+    writeFileSync(join(accDir, "alpha~g4.meta.json"), JSON.stringify({ installation_preference: "installed" }));
+
+    mkdirSync(join(accDir, "beta~g2", ".claude-plugin"), { recursive: true });
+    writeFileSync(join(accDir, "beta~g2", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "beta" }));
+    writeSkill(join(accDir, "beta~g2", "skills"), "cached-only", "Cached only");
+    writeFileSync(join(accDir, "beta~g2.meta.json"), JSON.stringify({ installation_preference: "available" }));
+
+    writeSkill(join(userHome, ".claude", "skills", "synced", "acc-2"), "pdf", "PDF helper");
+
+    const inv = createCapabilityInventory({ ctx: { userHome, env: {} }, now: () => now });
+    const res = await inv.get({ projectDir: null });
+
+    expect(res.items.some((i) => i.key === "skill:alpha:real")).toBe(true);
+    expect(res.items.some((i) => i.key === "skill:beta:cached-only")).toBe(false);
+    const syncedSkill = res.items.find((i) => i.key === "skill:anthropic-skills:pdf");
+    expect(syncedSkill).toBeDefined();
+    expect(syncedSkill?.vendors).toEqual(["claude"]);
+    expect(syncedSkill?.plugins).toBeUndefined();
+    const group = res.groups.find((g) => g.id === syncedSkill!.groupId);
+    expect(group?.source).toEqual({ kind: "vendor_bundled", vendor: "claude" });
+  });
+
+  it("codex 插件缓存 .codex/plugins/cache/*/* 出现新版本目录时刷新库存缓存", async () => {
+    mkdirSync(join(userHome, ".codex"), { recursive: true });
+    writeFileSync(
+      join(userHome, ".codex", "config.toml"),
+      '[plugins."sheets@openai-primary-runtime"]\nenabled = true\n',
+    );
+    const pluginBase = join(userHome, ".codex", "plugins", "cache", "openai-primary-runtime", "sheets");
+    const v1 = join(pluginBase, "1.0.0");
+    writeSkill(join(v1, "skills"), "v1-skill", "V1");
+
+    const inv = createCapabilityInventory({ ctx: { userHome, env: {} }, now: () => now });
+    const first = await inv.get({ projectDir: null });
+    expect(first.items.some((i) => i.key === "skill:sheets:v1-skill")).toBe(true);
+
+    now += 100;
+    const v2 = join(pluginBase, "2.0.0");
+    writeSkill(join(v2, "skills"), "v2-skill", "V2");
+    const second = await inv.get({ projectDir: null });
+    expect(second).not.toBe(first);
+    expect(second.items.some((i) => i.key === "skill:sheets:v2-skill")).toBe(true);
+  });
+
   it("扫描不写任何用户配置文件", async () => {
     writeSkill(join(userHome, ".agents", "skills"), "alpha");
     writeFileSync(

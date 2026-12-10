@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMPUTER_USE, COMPUTER_USE_INVENTORY } from "../../../../test/sandbox-approval-fixture.ts";
+import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../../../../test/sandbox-approval-fixture.ts";
 import type { ConversationId, Message, PmId, SessionId, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubCommand } from "../../../shared/hub.ts";
 import type { HubCallContext, WorkspaceProbe } from "../../../shared/ledger.ts";
@@ -81,6 +81,7 @@ beforeEach(() => {
     effort: "low",
   });
   lin = { pmId: pm.pm.id, conversationId: pm.conversation.id, sessionId: pm.sessionId };
+  ledger.patchCapabilities({ kind: "pm", pmId: lin.pmId }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
   ledger.hubCall(lin.sessionId, "project.create", { folder: mainFolder });
 });
 

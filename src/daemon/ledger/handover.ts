@@ -126,14 +126,13 @@ function insertFallbackHandoverRow(
   row: HandoverDbRow,
   session: AgentSessionRow,
   cutMessageId: MessageId,
-  reason: string,
   t: number,
 ): HandoverDbRow {
   const anchor = generationAnchorOfDb(db, row.conversation_id, Number.MAX_SAFE_INTEGER - 1, session.id);
   const summary = anchor.summaryText !== null && anchor.summaryText.trim() !== "" ? anchor.summaryText : "";
   return db.get<HandoverDbRow>(
-    `INSERT INTO handovers (conversation_id, from_session_id, auto, method, status, to_vendor, to_model, to_effort, cut_message_id, text, failure_reason, ready_at, created_at, updated_at)
-     VALUES (?, ?, 1, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    `INSERT INTO handovers (conversation_id, from_session_id, auto, method, status, to_vendor, to_model, to_effort, cut_message_id, text, ready_at, created_at, updated_at)
+     VALUES (?, ?, 1, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     row.conversation_id,
     row.from_session_id,
     FALLBACK_SWITCH_METHOD,
@@ -142,7 +141,6 @@ function insertFallbackHandoverRow(
     row.to_effort,
     cutMessageId,
     summary,
-    reason,
     t,
     t,
     t,
@@ -328,7 +326,7 @@ export function createLedgerHandover(
           p.after.push(() => dropQueued(row.conversation_id));
           return;
         }
-        const fallback = insertFallbackHandoverRow(db, row, session, maxMessageId(), reason, now());
+        const fallback = insertFallbackHandoverRow(db, row, session, maxMessageId(), now());
         log(`[auto-renew] 项目经理 ${row.from_session_id} 号会话自动换新会话试了 ${counted} 次都没写成交接（${reason}），改走${fallback.text ? "上一代锚点" : "空交接"}兜底切到新会话`);
         p.after.push(() => queue.add(row.conversation_id));
         trySwitch(p, fallback);
@@ -437,7 +435,7 @@ export function createLedgerHandover(
   const trySwitch = (p: Pending, row: HandoverDbRow): boolean => {
     const old = getAgentSession(db, row.from_session_id);
     if (!stillCurrent(old) || !isQuiescent(old)) return false;
-    return switchIn(p, row, old, row.text ?? "", undefined, row.failure_reason ?? undefined);
+    return switchIn(p, row, old, row.text ?? "");
   };
 
   const claimHandover = (): HandoverJob | null => {

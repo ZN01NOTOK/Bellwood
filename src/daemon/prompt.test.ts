@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_VENDORS,
   DEFAULT_AGENT_VENDOR,
@@ -358,40 +358,45 @@ describe("personaUpdateNote", () => {
   });
 
   it("silently strips expired [until YYYY-MM-DD] lines (with continuations) at launch and in personaUpdateNote without changing cache prefix or fingerprint", () => {
-    const today = "2026-12-10" as never;
-    const resident = [
-      "- [rule] 长期规矩保持不变",
-      "- [until 2026-12-09] 昨天到期的临时规矩",
-      "  过期条目的续行也一并隐藏",
-      "- [until 2026-12-10] 今天到期仍然生效",
-      "- [until 2026-12-20] 未来到期正常保留",
-    ].join("\n");
-    const seat = pmSeat({ memory: { dir: "/data/state/pm-memory/1", resident } });
-    const prompt = buildSystemPrompt(seat, "claude", { cwd: dir, today });
-    expect(prompt).toContain("- [rule] 长期规矩保持不变");
-    expect(prompt).not.toContain("昨天到期的临时规矩");
-    expect(prompt).not.toContain("过期条目的续行也一并隐藏");
-    expect(prompt).toContain("- [until 2026-12-10] 今天到期仍然生效");
-    expect(prompt).toContain("- [until 2026-12-20] 未来到期正常保留");
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 10, 12, 0, 0));
+    try {
+      const resident = [
+        "- [rule] 长期规矩保持不变",
+        "- [until 2026-12-09] 昨天到期的临时规矩",
+        "  过期条目的续行也一并隐藏",
+        "- [until 2026-12-10] 今天到期仍然生效",
+        "- [until 2026-12-20] 未来到期正常保留",
+      ].join("\n");
+      const seat = pmSeat({ memory: { dir: "/data/state/pm-memory/1", resident } });
+      const prompt = buildSystemPrompt(seat, "claude", { cwd: dir });
+      expect(prompt).toContain("- [rule] 长期规矩保持不变");
+      expect(prompt).not.toContain("昨天到期的临时规矩");
+      expect(prompt).not.toContain("过期条目的续行也一并隐藏");
+      expect(prompt).toContain("- [until 2026-12-10] 今天到期仍然生效");
+      expect(prompt).toContain("- [until 2026-12-20] 未来到期正常保留");
 
-    // All-expired memory omits the memory section cleanly.
-    const onlyExpired = buildSystemPrompt(
-      pmSeat({ memory: { dir: "/data/state/pm-memory/1", resident: "- [until 2026-12-01] 全过期了" } }),
-      "claude",
-      { cwd: dir, today },
-    );
-    expect(onlyExpired).not.toContain("# 你的记忆");
+      // All-expired memory omits the memory section cleanly.
+      const onlyExpired = buildSystemPrompt(
+        pmSeat({ memory: { dir: "/data/state/pm-memory/1", resident: "- [until 2026-12-01] 全过期了" } }),
+        "claude",
+        { cwd: dir },
+      );
+      expect(onlyExpired).not.toContain("# 你的记忆");
 
-    // Sections 1-2 cached prefix and fingerprint stay byte-identical.
-    const basePrompt = buildSystemPrompt(pmSeat(), "claude", { cwd: dir });
-    expect(prompt.slice(0, prompt.indexOf("# 你的工作区"))).toBe(basePrompt.slice(0, basePrompt.indexOf("# 你的工作区")));
-    expect(buildFingerprintPrompt(seat, "claude", { cwd: dir, today })).toBe(buildFingerprintPrompt(pmSeat(), "claude", { cwd: dir }));
+      // Sections 1-2 cached prefix and fingerprint stay byte-identical.
+      const basePrompt = buildSystemPrompt(pmSeat(), "claude", { cwd: dir });
+      expect(prompt.slice(0, prompt.indexOf("# 你的工作区"))).toBe(basePrompt.slice(0, basePrompt.indexOf("# 你的工作区")));
+      expect(buildFingerprintPrompt(seat, "claude", { cwd: dir })).toBe(buildFingerprintPrompt(pmSeat(), "claude", { cwd: dir }));
 
-    // personaUpdateNote also strips expired [until] lines.
-    const note = personaUpdateNote(update({ text: resident, bySelf: false }), today)!;
-    expect(note).toContain("- [rule] 长期规矩保持不变");
-    expect(note).not.toContain("昨天到期的临时规矩");
-    expect(note).toContain("- [until 2026-12-10] 今天到期仍然生效");
+      // personaUpdateNote also strips expired [until] lines.
+      const note = personaUpdateNote(update({ text: resident, bySelf: false }))!;
+      expect(note).toContain("- [rule] 长期规矩保持不变");
+      expect(note).not.toContain("昨天到期的临时规矩");
+      expect(note).toContain("- [until 2026-12-10] 今天到期仍然生效");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

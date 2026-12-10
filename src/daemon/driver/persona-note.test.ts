@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RELAUNCH_NOTE } from "../../shared/index.ts";
 import type { FakeScript, FakeTurn } from "../../../test/fake-claude/fake-claude.ts";
 import { makePersonaFixture, type PersonaFixture } from "./persona-fixture.ts";
+import { personaSeenAfterCompaction, personaSeenAtStart, type PersonaSeenHolder } from "./persona-note.ts";
 import { createClaudeDriver } from "../../vendors/claude/driver.ts";
 import { FAKE_CLAUDE, makeHarness, realSleep, type Harness } from "./test-helpers.ts";
 
@@ -425,5 +426,15 @@ describe("claude：性格设定、模式改了不重启", () => {
     expect(t.stdinBlocks()[6]![0]).toContain(FULL);
     expect(t.stdinBlocks()[6]![0]).toContain("PM 自己记下的长期规矩");
     expect(t.stdinBlocks()[6]![1]).toBe("七");
+  });
+
+  it("ACP 恢复会话重注提示词时记住 personaLaunched，压缩后退回该版本而非 0；未重注的恢复会话退回 0", () => {
+    const rebakedHolder: PersonaSeenHolder = { personaSeen: null, personaLaunched: null };
+    expect(personaSeenAtStart(rebakedHolder, null, 5, true)).toBe(5);
+    expect(personaSeenAfterCompaction(rebakedHolder, 5, true)).toBe(5);
+
+    const nonRebakedHolder: PersonaSeenHolder = { personaSeen: 5, personaLaunched: null };
+    expect(personaSeenAtStart(nonRebakedHolder, null, 5, false)).toBe(5);
+    expect(personaSeenAfterCompaction(nonRebakedHolder, 5, true)).toBe(0);
   });
 });

@@ -27,7 +27,6 @@ import type {
   AgentVendor,
   CapabilityKey,
   CapabilityPolicy,
-  LocalDay,
   PersonaUpdate,
   ProjectCard,
   RoleCatalogLine,
@@ -493,8 +492,6 @@ export interface SystemPromptEnv {
   launchDir?: string;
   /** Runtime sandbox, write-scope, and capability boundaries resolved at launch; ignored for PM. */
   runtime?: RuntimeEnvironmentBoundary;
-  /** Local calendar day captured once at session launch for silent [until] expiry filtering. */
-  today?: LocalDay;
 }
 
 function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
@@ -546,21 +543,21 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
   return `# 你的工作区\n\n${lines.join("\n")}`;
 }
 
-function memoryBody(resident: string, today: LocalDay = localDayFromMs(Date.now())): string | null {
-  const text = filterExpiredUntilEntries(resident, today).trim();
+function memoryBody(resident: string): string | null {
+  const text = filterExpiredUntilEntries(resident, localDayFromMs(Date.now())).trim();
   return text === "" ? null : `# 你的记忆\n\n${text}`;
 }
 
-function memorySection(seat: AgentSeat, today?: LocalDay): string | null {
+function memorySection(seat: AgentSeat): string | null {
   if (seat.kind === "worker" || seat.kind === "worker_readonly") {
-    return seat.role == null ? null : memoryBody(seat.role.resident, today);
+    return seat.role == null ? null : memoryBody(seat.role.resident);
   }
-  return memoryBody(seat.memory.resident, today);
+  return memoryBody(seat.memory.resident);
 }
 
 /** Sections 1 and 2 depend only on the seat kind and vendor, so every agent of a kind shares them as one cached prefix. */
 export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
-  const sections = [identitySection(seat.kind, vendor), renderHubManual(seat.kind, vendor), workspaceSection(seat, vendor, env), memorySection(seat, env.today)];
+  const sections = [identitySection(seat.kind, vendor), renderHubManual(seat.kind, vendor), workspaceSection(seat, vendor, env), memorySection(seat)];
   return sections.filter((s) => s !== null).join("\n\n") + "\n";
 }
 
@@ -579,11 +576,11 @@ export function buildFingerprintPrompt(seat: AgentSeat, vendor: AgentVendor, env
   return buildSystemPrompt(normalizedSeat, vendor, normalizedEnv);
 }
 
-export function personaUpdateNote(update: PersonaUpdate, today?: LocalDay): string | null {
+export function personaUpdateNote(update: PersonaUpdate): string | null {
   const { persona } = update;
   if (persona === null) return null;
   if (persona.bySelf) return "【系统】你刚改的记忆已生效。";
-  return `【系统】你的记忆刚更新了，以下面这份为准：\n\n${memoryBody(persona.text, today) ?? "# 你的记忆\n\n（已清空）"}`;
+  return `【系统】你的记忆刚更新了，以下面这份为准：\n\n${memoryBody(persona.text) ?? "# 你的记忆\n\n（已清空）"}`;
 }
 
 export function workerWorkspaceSection(

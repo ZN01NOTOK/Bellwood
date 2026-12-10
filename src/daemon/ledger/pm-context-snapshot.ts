@@ -60,7 +60,6 @@ export function generationAnchorOfDb(db: Db, conversationId: ConversationId, upT
         AND coalesce(cut_message_id, 0) <= ? AND coalesce(to_session_id, 0) <= ?
         AND status = 'switched'
         AND (method IS NULL OR method NOT IN ('direct', 'vendor_switch', 'fallback'))
-        AND failure_reason IS NULL
         AND text IS NOT NULL
         AND trim(text) != ''
       ORDER BY id DESC
@@ -81,7 +80,7 @@ export function generationAnchorOfDb(db: Db, conversationId: ConversationId, upT
         AND NOT EXISTS (
               SELECT 1 FROM handovers h
                WHERE h.id = CASE WHEN json_valid(m.meta) THEN CAST(json_extract(m.meta, '$.handoverId') AS INTEGER) END
-                 AND (h.method IN ('direct', 'vendor_switch', 'fallback') OR h.failure_reason IS NOT NULL)
+                 AND h.method IN ('direct', 'vendor_switch', 'fallback')
             )
       ORDER BY m.id DESC
       LIMIT 1`,

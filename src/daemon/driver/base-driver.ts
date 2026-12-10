@@ -50,7 +50,17 @@ import type { VendorComposerBase } from "../vendors/types.ts";
 import { idleDelayMs } from "./background-tasks.ts";
 import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
 import { personaSeenAfterCompaction, personaSeenFromRow, takePersonaNote, type PersonaNoteTaken } from "./persona-note.ts";
-import { forceKill, forceKillTree, killChildAndWait, signalChild, signalPid, signalTarget, streamClosed, termGroupAfterExit, waitForExit } from "./process.ts";
+import {
+  forceKill,
+  forceKillTree,
+  killChildAndWait,
+  signalChild,
+  signalPid,
+  signalTarget,
+  streamClosed,
+  termGroupAfterExit,
+  waitForExit,
+} from "./process.ts";
 import { buildChildEnv } from "./protocol.ts";
 import { measureTurnReservedBytes } from "../ledger/handover-budget.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
@@ -1133,20 +1143,16 @@ export abstract class BaseSessionDriver<
   }
 
   protected emit(sessionId: SessionId, event: DriverEvent): void {
-    if (event.type === "turn.ended" && !event.ok && !event.interrupted) {
-      const st = this.sessions.get(sessionId);
-      const proc = st?.proc;
-      if (st && proc && !proc.closing) {
-        const retire = shouldRetireProcessAfterTurn(this.vendor, event.error);
-        if (retire !== null) {
-          proc.retireReason = retire;
-          if (retire === "session_poisoned") st.resumeHint = false;
-        }
+    const st = this.sessions.get(sessionId);
+    const proc = st?.proc;
+    if (st && proc && event.type === "turn.ended" && !event.ok && !event.interrupted && !proc.closing) {
+      const retire = shouldRetireProcessAfterTurn(this.vendor, event.error);
+      if (retire !== null) {
+        proc.retireReason = retire;
+        if (retire === "session_poisoned") st.resumeHint = false;
       }
-    } else if (event.type === "context.compacted") {
-      const st = this.sessions.get(sessionId);
-      const proc = st?.proc;
-      if (st && proc) this.setPersonaSeen(st, personaSeenAfterCompaction(st, proc.personaLaunched, proc.resume));
+    } else if (st && proc && event.type === "context.compacted") {
+      this.setPersonaSeen(st, personaSeenAfterCompaction(st, proc.personaLaunched, proc.resume));
     }
     for (const listener of [...this.#listeners]) {
       try {

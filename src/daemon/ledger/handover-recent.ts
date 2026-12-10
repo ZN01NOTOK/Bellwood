@@ -48,7 +48,6 @@ export function recentEntriesNewestFirst(picked: readonly RecentMessage[]): stri
 }
 
 function truncateHeadChars(text: string, maxChars: number): { text: string; truncated: boolean } {
-  if (maxChars <= 0) return { text: "", truncated: text.length > 0 };
   if (text.length <= maxChars) return { text, truncated: false };
   const chars = [...text];
   if (chars.length <= maxChars) return { text, truncated: false };
@@ -60,7 +59,6 @@ export function pickUserWordsEntriesNewestFirst(
   limitChars: number,
   entryMaxChars: number,
 ): string[] {
-  if (limitChars <= 0) return [];
   const entries: string[] = [];
   let used = 0;
   for (const row of rows) {
@@ -71,17 +69,10 @@ export function pickUserWordsEntriesNewestFirst(
     const body = head.truncated ? `${head.text}…（单条已截断，原消息 #${row.id}）` : head.text;
     const prefix = row.createdAt === undefined ? `[#${row.id}] ` : `[${localDayFromMs(row.createdAt)} #${row.id}] `;
     const entry = `${prefix}${body}`;
-    if (used + entry.length <= limitChars) {
-      entries.push(entry);
-      used += entry.length;
-      if (used >= limitChars) break;
-      continue;
-    }
-    if (entries.length === 0) {
-      const clipped = truncateHeadChars(entry, limitChars);
-      if (clipped.text !== "") entries.push(clipped.text);
-    }
-    break;
+    if (used + entry.length > limitChars) break;
+    entries.push(entry);
+    used += entry.length;
+    if (used >= limitChars) break;
   }
   return entries;
 }

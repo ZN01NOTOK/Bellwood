@@ -59,7 +59,6 @@ export interface RenewedMessageMeta {
 }
 
 const NOT_HANDOVER_TURN = "COALESCE(json_extract(CASE WHEN json_valid(m.meta) THEN m.meta END, '$.handover'), 0) != 1";
-const NOT_REWOUND_USER = "COALESCE(json_extract(CASE WHEN json_valid(m.meta) THEN m.meta END, '$.rewound'), 0) != 1";
 const USER_WORDS_HEADING = "## 用户历代原话（按时间顺序，保留原话）";
 const USER_WORDS_TRUNCATED_HINT = "（注：更早的用户原话已按消息预算省略，以下为离当前最近的用户原话）";
 const RECENT_PAGE = 100;
@@ -73,8 +72,8 @@ export function* recentRowsOf(
 ): Generator<RecentMessage> {
   const senderFilter =
     senderOnly === "user"
-      ? `m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped') AND ${NOT_REWOUND_USER}`
-      : `((m.sender = 'agent' AND ${NOT_HANDOVER_TURN}) OR (m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped') AND ${NOT_REWOUND_USER}))`;
+      ? "m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped')"
+      : `((m.sender = 'agent' AND ${NOT_HANDOVER_TURN}) OR (m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped')))`;
   let before = upTo + 1;
   for (;;) {
     const rows =

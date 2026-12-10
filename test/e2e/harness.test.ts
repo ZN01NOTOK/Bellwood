@@ -1,10 +1,22 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { API_PATHS, type ModelsResponse, type ProvidersStatusResponse } from "../../src/shared/index.ts";
 import type { FakeLogEntry } from "../fake-claude/fake-claude.ts";
-import { makeEnv } from "./harness.ts";
+import { FAKE_ACP_AGENT_PATH } from "../fake-cli-shim.ts";
+import { agentTexts, Client, isAlive, makeEnv, shortTmp, startWorkbench, waitForStatus, waitUntil } from "./harness.ts";
+import { authCookieForContext, buildInitStorage, normalizeHashUrl } from "./workbench-browser.ts";
+
+const FAKE_CLAUDE_PATH = fileURLToPath(new URL("../fake-claude/fake-claude.ts", import.meta.url));
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+async function hasPlaywrightChromium(): Promise<boolean> {
+  const { chromium } = await import("playwright");
+  return existsSync(chromium.executablePath());
+}
 
 it("reads only complete fake Claude records while another process appends", async () => {
   const env = makeEnv();
@@ -50,4 +62,135 @@ it("reads only complete fake Claude records while another process appends", asyn
       await env.cleanup();
     }
   }
+});
+
+it("fake-claude and fake-acp-agent answer version and auth probes without blocking stdin", async () => {
+  const env = makeEnv();
+  try {
+    const claudeEnv = { ...process.env, FAKE_CLAUDE_LOG: join(env.fakeDir, "fake-claude.log") };
+    const authOut = execFileSync(process.execPath, [FAKE_CLAUDE_PATH, "auth", "status", "--json"], {
+      env: claudeEnv,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    expect(JSON.parse(authOut)).toEqual({ loggedIn: true });
+
+    const claudeVer = execFileSync(process.execPath, [FAKE_CLAUDE_PATH, "--version"], {
+      env: claudeEnv,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    expect(claudeVer.trim()).toMatch(/\d+\.\d+\.\d+/);
+    expect(env.log()).toEqual([]);
+
+    for (const flag of ["--version", "-v", "-V"]) {
+      const acpVer = execFileSync(process.execPath, [FAKE_ACP_AGENT_PATH, flag], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      expect(acpVer.trim()).toMatch(/\d+\.\d+\.\d+/);
+    }
+  } finally {
+    await env.cleanup();
+  }
+});
+
+it("supports isolateUserHome, multi-vendor fake-claude + fake-acp, and custom initialize models", async () => {
+  const env = makeEnv({ isolateUserHome: true });
+  try {
+    expect(env.userHome).toBe(join(env.dir, "user-home"));
+    expect(existsSync(env.userHome!)).toBe(true);
+    env.setScript({
+      models: [{ value: "claude-sonnet-4-6", displayName: "Sonnet 4.6" }],
+      defaultTurn: { steps: [{ text: "hello from claude" }] },
+    });
+    env.setAcpScript({
+      turns: [{ textChunks: ["hello from fake acp"] }],
+    });
+
+    const daemon = await env.start({ vendors: { claude: "fake-claude", kimi: "fake-acp" } });
+    const client = await Client.login(daemon);
+
+    const catalogs = await waitUntil("claude catalog with custom model", async () => {
+      const res = await client.get(API_PATHS.models);
+      if (res.status !== 200) return undefined;
+      const body = (await res.json()) as ModelsResponse;
+      const claude = body.catalogs.find((v) => v.vendor === "claude");
+      return claude?.source === "vendor" && claude.availability === "available" ? claude : undefined;
+    }, 15_000);
+    expect(catalogs.models.map((m) => m.id)).toContain("claude-sonnet-4-6");
+
+    const providers = await waitUntil("providers report versions for claude and kimi", async () => {
+      const res = await client.get(API_PATHS.providers);
+      if (res.status !== 200) return undefined;
+      const body = (await res.json()) as ProvidersStatusResponse;
+      const claude = body.providers.find((p) => p.vendor === "claude");
+      const kimi = body.providers.find((p) => p.vendor === "kimi");
+      return claude?.version && kimi?.version ? { claude, kimi } : undefined;
+    }, 15_000);
+    expect(providers.claude.version).toMatch(/\d+\.\d+\.\d+/);
+    expect(providers.kimi.version).toMatch(/\d+\.\d+\.\d+/);
+
+    const kimiFolder = join(env.dir, "kimi-proj");
+    mkdirSync(kimiFolder, { recursive: true });
+    const kimiPm = await client.createPm({ name: "Kimi PM", persona: "", vendor: "kimi", folder: kimiFolder });
+    const msgId = await client.post(kimiPm.conversationId, "ping");
+    await waitForStatus(client, msgId, "replied", 15_000);
+    expect(agentTexts(await client.state(), kimiPm.conversationId)).toEqual(["hello from fake acp"]);
+    expect(env.acpLog().some((e) => e.event === "session/prompt")).toBe(true);
+    expect(env.envs().every((e) => e.env.CLAUDE_CONFIG_DIR === undefined)).toBe(true);
+  } finally {
+    await env.cleanup();
+  }
+}, 40_000);
+
+describe("workbench-browser helpers", () => {
+  it("parses auth cookie, normalizes hash URLs, and builds init localStorage", () => {
+    expect(authCookieForContext("http://127.0.0.1:4317", "bellwood_ui_4317=tok=1")).toEqual({
+      name: "bellwood_ui_4317",
+      value: "tok=1",
+      url: "http://127.0.0.1:4317/",
+      httpOnly: true,
+      sameSite: "Lax",
+    });
+    expect(() => authCookieForContext("http://127.0.0.1:4317", "malformed")).toThrow(/Invalid auth cookie/);
+    expect(normalizeHashUrl("http://127.0.0.1:4317")).toBe("http://127.0.0.1:4317/");
+    expect(normalizeHashUrl("http://127.0.0.1:4317", "#/settings")).toBe("http://127.0.0.1:4317/#/settings");
+    expect(normalizeHashUrl("http://127.0.0.1:4317", "/c/2")).toBe("http://127.0.0.1:4317/#/c/2");
+    expect(buildInitStorage({ uiScale: "xl", paneWidths: { list: 20 }, localStorage: { custom: "1" } })).toEqual({
+      custom: "1",
+      "agent-hub.uiScale": "xl",
+      "agent-hub.paneWidths": JSON.stringify({ list: 20 }),
+    });
+  });
+
+  it("starts an isolated workbench, opens an authenticated page, captures desktop shots, and closes cleanly", async (ctx) => {
+    if (!(await hasPlaywrightChromium())) {
+      ctx.skip();
+      return;
+    }
+    const shotsDir = join(shortTmp(), `bw-harness-shots-${process.pid}`);
+    const wb = await startWorkbench({ vendors: { claude: "fake-claude", kimi: "fake-acp" } });
+    const daemonPid = wb.daemon.child.pid!;
+    const envDir = wb.env.dir;
+    try {
+      const page = await wb.openPage({ viewport: { width: 1280, height: 800 }, uiScale: "lg", paneWidths: { list: 20 } });
+      expect(await page.evaluate(() => (globalThis as unknown as { document: { documentElement: { dataset: Record<string, string> } } }).document.documentElement.dataset.uiScale)).toBe("lg");
+      const shots = await wb.captureDesktopShots(
+        [{ name: "home" }, { name: "rail", selector: 'nav[aria-label="Workspace"]' }],
+        shotsDir,
+      );
+      expect(shots.map((s) => s.name)).toEqual(["home", "rail"]);
+      for (const shot of shots) {
+        expect(readFileSync(shot.path).subarray(0, 8)).toEqual(PNG_MAGIC);
+      }
+      expect(wb.errors).toEqual([]);
+    } finally {
+      await wb.close();
+      await wb.close();
+      rmSync(shotsDir, { recursive: true, force: true });
+    }
+    expect(existsSync(envDir)).toBe(false);
+    expect(isAlive(daemonPid)).toBe(false);
+  }, 60_000);
 });

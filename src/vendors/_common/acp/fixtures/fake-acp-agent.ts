@@ -156,6 +156,10 @@ export interface FakeAcpLogEntry {
   [key: string]: unknown;
 }
 
+if (process.argv.slice(2).some((a) => a === "--version" || a === "-v" || a === "-V")) {
+  process.stdout.write("fake-acp-agent 1.0.0\n");
+  process.exit(0);
+}
 const scriptPath = process.env.FAKE_ACP_SCRIPT;
 const logPath = process.env.FAKE_ACP_LOG;
 const stateDir = process.env.FAKE_ACP_STATE;
@@ -169,8 +173,7 @@ function writeLog(entry: Omit<FakeAcpLogEntry, "pid">): void {
   if (!logPath) return;
   try {
     appendFileSync(logPath, `${JSON.stringify({ pid: process.pid, ...entry })}\n`, "utf8");
-  } catch {
-  }
+  } catch {}
 }
 
 function sessionStateFile(sessionId: string): string | null {
@@ -194,8 +197,7 @@ function saveSession(sessionId: string, data: Record<string, unknown>): void {
   if (!f) return;
   try {
     writeFileSync(f, JSON.stringify(data), "utf8");
-  } catch {
-  }
+  } catch {}
 }
 
 const claimedSessionIds = new Set<string>();
@@ -232,8 +234,7 @@ function claimActiveSession(sessionId: string): void {
     }
     writeFileSync(file, String(process.pid), "utf8");
     claimedSessionIds.add(sessionId);
-  } catch {
-  }
+  } catch {}
 }
 
 function releaseActiveSession(sessionId: string): void {
@@ -244,8 +245,7 @@ function releaseActiveSession(sessionId: string): void {
     if (existsSync(file) && Number(readFileSync(file, "utf8").trim()) === process.pid) {
       rmSync(file, { force: true });
     }
-  } catch {
-  }
+  } catch {}
 }
 
 process.on("exit", () => {

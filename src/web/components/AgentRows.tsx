@@ -25,6 +25,7 @@ import {
 import { Loader2 } from "../ui/icons.ts";
 import { Input } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select.tsx";
+import { VendorMark } from "../ui/vendor-marks.tsx";
 import { ReadonlyValue, SettingsRow } from "./SettingsList.tsx";
 
 export interface AgentDraft {
@@ -112,6 +113,7 @@ export function AgentRows({
   const efforts = effortsFor(catalog, modelOf(value));
   const customError = !result.ok ? result.error : null;
   const showSelect = vendors.length > 1 || onManageProviders !== undefined;
+  const selectedVendorLabel = vendorOptionLabel(vendors.find((c) => c.vendor === value.vendor) ?? catalog);
   return (
     <>
       <SettingsRow
@@ -127,15 +129,28 @@ export function AgentRows({
               disabled={disabled || switchingToVendor != null}
               onValueChange={(next) => setVendor(next)}
             >
-              <SelectTrigger id={id} aria-label="Provider" variant="plain" onPointerDown={refreshUnusable} onFocus={refreshUnusable}>
+              <SelectTrigger
+                id={id}
+                aria-label="Provider"
+                title={selectedVendorLabel}
+                variant="plain"
+                onPointerDown={refreshUnusable}
+                onFocus={refreshUnusable}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {vendors.map((c) => (
-                  <SelectItem key={c.vendor} value={c.vendor} disabled={!isSelectable(c.availability)}>
-                    {vendorOptionLabel(c)}
-                  </SelectItem>
-                ))}
+                {vendors.map((c) => {
+                  const label = vendorOptionLabel(c);
+                  return (
+                    <SelectItem key={c.vendor} value={c.vendor} textValue={label} disabled={!isSelectable(c.availability)}>
+                      <span className="inline-flex max-w-full min-w-0 items-center gap-2">
+                        <VendorMark vendor={c.vendor} />
+                        <span className="min-w-0 truncate" title={label}>{label}</span>
+                      </span>
+                    </SelectItem>
+                  );
+                })}
                 {onManageProviders !== undefined && (
                   <>
                     <SelectSeparator />

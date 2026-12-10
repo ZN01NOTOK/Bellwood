@@ -29,6 +29,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/colla
 import { Drawer, DrawerContent, DrawerTitle } from "../ui/drawer.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
+import { VendorMark } from "../ui/vendor-marks.tsx";
 import { RadioMark } from "./ChoiceRows.tsx";
 import { INFO_ROW, RowError } from "./SettingsList.tsx";
 
@@ -444,8 +445,8 @@ export const RouterModelPicker = memo(function RouterModelPicker({
                 !selectable && "disabled:cursor-default disabled:opacity-100",
               )}
             >
-              <span className={cn("shrink-0", selectable ? "text-foreground" : "text-muted-foreground")}>
-                {cat.label}
+              <span className={cn("inline-flex shrink-0 items-center gap-2", selectable ? "text-foreground" : "text-muted-foreground")}>
+                <VendorMark vendor={cat.vendor} />{cat.label}
               </span>
               {secondary !== null && (
                 <span title={secondary} className="info-val ml-auto min-w-0 truncate tabular-nums">

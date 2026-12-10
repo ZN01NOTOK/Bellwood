@@ -1616,8 +1616,11 @@ describe("选项从厂商配置来（模型名单），页面不写死", () => {
     api.models = () => ({ status: 200, body: { catalogs: [CLAUDE_CATALOG, FAKE_VENDOR] } });
     const group = await openMore(user);
     const vendor = await within(group).findByRole("combobox", { name: "Provider" });
+    expect(vendor).toHaveAttribute("title", "Claude Code");
     expect(await readOptions(user, vendor)).toEqual(["Claude Code", "FakeCo Agent", "Add provider…"]);
     await pickOption(user, vendor, "FakeCo Agent");
+    expect(vendor).toHaveAttribute("title", "FakeCo Agent");
+    expect(vendor.querySelector("span.truncate")).toHaveAttribute("title", "FakeCo Agent");
     expect(await readOptions(user, within(group).getByRole("combobox", { name: "Model" }))).toEqual(["Fake Large (default)", "Fake Large"]);
     expect(await readOptions(user, within(group).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "quick", "deep"]);
   });

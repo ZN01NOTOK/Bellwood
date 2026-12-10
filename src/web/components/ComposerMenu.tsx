@@ -2,6 +2,7 @@ import { ChevronRight, FileText } from "../ui/icons.ts";
 import { useLayoutEffect, useRef } from "react";
 import type { MenuItem, MenuKind, MenuState } from "../composer-suggest.ts";
 import { cn } from "../lib/utils.ts";
+import { VendorMark } from "../ui/vendor-marks.tsx";
 import { Avatar } from "./Avatar.tsx";
 
 const KIND_TEXT: Readonly<Record<MenuKind, { label: string; empty: string }>> = {
@@ -75,6 +76,7 @@ export function ComposerMenu({
                 >
                   {item.label}
                 </span>
+                {menu.kind === "vendor" && !isAction && <VendorMark vendor={item.id.slice("worker:vendor:".length)} className="order-first" />}
                 {item.detail !== "" && <span title={item.detail} className="min-w-0 flex-1 truncate text-minor text-muted-foreground">{item.detail}</span>}
                 {isAction && <ChevronRight className="size-pixel-sm shrink-0 text-brand-ink" aria-hidden="true" />}
               </li>

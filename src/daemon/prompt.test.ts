@@ -254,6 +254,7 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prompt).toContain(renderHubManual("worker", "claude"));
     expect(prompt).toContain(WORKSPACE_HEADING);
     expect(prompt).not.toContain("# 你的记忆");
+    expect(prompt).not.toContain("**及时记进记忆**");
     expect(prompt).not.toContain("说话直接");
   });
 
@@ -271,6 +272,7 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prompt).toContain("- 记忆目录（只读副本）：/data/state/launch/12/pm-memory。");
     expect(prompt).toContain("# 你的记忆\n\n- [index] release.md：发版前读");
     expect(prompt).not.toContain(WORKER_REPORT_FORMAT);
+    expect(prompt).not.toContain("**及时记进记忆**");
     expect(prompt).not.toContain(`${hub} worker start`);
   });
 
@@ -283,6 +285,10 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(identity).toContain("产品不替项目定流程");
     expect(identity).toContain("`fusa:bellwood-orchestration`");
     expect(identity).toContain("`【用户连发了 N 条】` 加编号，请逐条回应");
+    expect(identity).toContain(
+      `- **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`${hub} memory set\` 记下来。`,
+    );
+    expect(identity.split("只有写进记忆和账本的内容会跨代留存")).toHaveLength(2);
     expect(identity).toContain("**不用厂商自带的子代理**");
     for (const tool of ["`Agent`", "`Task`", "`invoke_subagent`", "`spawn_agent`"]) expect(identity).toContain(tool);
     expect(identity).toContain("![说明](/绝对/路径.png)");
@@ -292,6 +298,7 @@ describe("buildSystemPrompt: four sections in cache order", () => {
 
     for (const vendor of AGENT_VENDORS) {
       const vendorPrompt = buildSystemPrompt(pmSeat(), vendor, { cwd: dir, launchDir: "/data/state/launch/7" });
+      expect(prefixBefore(vendorPrompt, `# ${hub} 能力说明书`), vendor).toContain("**及时记进记忆**");
       const spec = vendorSpec(vendor);
       if (spec.capabilities.skills === "native") {
         expect(vendorPrompt, vendor).toContain(`\`${spec.prompt.skillNamePrefix ?? ""}bellwood-orchestration\``);

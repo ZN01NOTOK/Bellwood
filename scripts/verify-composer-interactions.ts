@@ -30,6 +30,8 @@ const geometry = (box: Locator) => box.evaluate((node) => {
     caret: [el.selectionStart, el.selectionEnd],
     height: el.clientHeight,
     sizing: style.getPropertyValue("field-sizing"),
+    color: style.getPropertyValue("color"),
+    caretColor: style.getPropertyValue("caret-color"),
     fontSize: Number.parseFloat(style.getPropertyValue("font-size")),
     width: el.clientWidth,
     scrollHeight: el.scrollHeight,
@@ -108,6 +110,17 @@ async function verifyTextPaste(page: Page, box: Locator, singleHeight: number, e
   console.log(`PASS ${engine}: paste reaches the height cap, scrolls, and clears back to one row`);
 }
 
+async function verifyPlaceholderRepaint(box: Locator, engine: string): Promise<void> {
+  await box.fill("One short line", ACTION_TIMEOUT);
+  const typed = await geometry(box);
+  await box.fill("", ACTION_TIMEOUT);
+  const empty = await geometry(box);
+  assert.equal(empty.multiline, false);
+  assert.notEqual(empty.color, typed.color, "Clearing a one-row draft did not restyle the textarea, so WebKit repaints only part of the placeholder");
+  assert.equal(empty.caretColor, typed.caretColor, "The caret changed color with the placeholder");
+  console.log(`PASS ${engine}: clearing a one-row draft restyles the textarea so the whole placeholder repaints`);
+}
+
 async function verifyComposition(page: Page, box: Locator, singleHeight: number, engine: string, outDir: string): Promise<void> {
   const frame = page.locator(CHAT_COMPOSER_FRAME_SELECTOR);
   await box.fill("草稿：", ACTION_TIMEOUT);
@@ -144,6 +157,7 @@ export async function verifyComposerInteractions(
   const box = page.locator(CHAT_COMPOSER_SELECTOR);
   await box.fill("One short line", ACTION_TIMEOUT);
   const { height } = await geometry(box);
+  await inStep(`${engine} placeholder repaint`, () => verifyPlaceholderRepaint(box, engine));
   await inStep(`${engine} soft wrap`, () => verifySoftWrap(page, box, height, engine, outDir));
   await inStep(`${engine} text paste`, () => verifyTextPaste(page, box, height, engine));
   await inStep(`${engine} composition`, () => verifyComposition(page, box, height, engine, outDir));

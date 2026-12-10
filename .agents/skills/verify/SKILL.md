@@ -28,7 +28,7 @@ For local runs, install the browser with `pnpm exec playwright install webkit`.
 The check types into the real composer and uses the WebKit timeline to count layout events.
 It covers stable single-line typing and edits in the middle of a multiline draft.
 It also checks that single-line edits lay out only the textarea. These checks do not depend on machine speed. jsdom cannot measure browser layout.
-Chromium and WebKit also check that typing across the wrap boundary, deleting back to one row, pasting text, and composing text preserve the draft. The composition test uses browser events and does not start an OS input method.
+Chromium and WebKit also check that clearing a one-row draft restyles the textarea, because WebKit otherwise repaints only the cleared text's old area and cuts off the returning placeholder, and that typing across the wrap boundary, deleting back to one row, pasting text, and composing text preserve the draft. The composition test uses browser events and does not start an OS input method.
 WebKit checks the wrap boundary again with a coarse pointer at the Compact scale, the one scale where the textarea's 16px font floor applies.
 The check writes `composer-layout.txt` and interaction screenshots under the same output directory.
 

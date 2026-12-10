@@ -53,8 +53,9 @@ const FRAME_CLASS = "composer-frame bg-background";
 const ROW_CLASS = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
 const TEXT_TYPE = "px-2 leading-6";
 const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 ${TEXT_TYPE}`;
+// WebKit repaints only the cleared text's old rect when the placeholder returns; restyling on :placeholder-shown repaints all of it.
 const TEXTAREA_CLASS =
-  `${TEXT_METRICS} resize-none bg-transparent outline-none placeholder:text-muted-foreground disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground`;
+  `${TEXT_METRICS} resize-none bg-transparent caret-foreground outline-none placeholder-shown:text-muted-foreground placeholder:text-muted-foreground disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground`;
 const MIRROR_CLASS = `composer-text-measure ${TEXT_METRICS} invisible overflow-hidden whitespace-pre-wrap [overflow-wrap:break-word]`;
 const TEXT_LIMIT = { maxHeight: COMPOSER_MAX_HEIGHT_PX };
 const PROBE_CLASS = `composer-text-measure invisible absolute inset-x-0 top-0 h-[1em] ${TEXT_TYPE}`;

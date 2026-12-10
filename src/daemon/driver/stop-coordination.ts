@@ -10,7 +10,7 @@ export interface StoppableSessionState<TProc extends StoppableProc, TBatch exten
   proc: TProc | null;
   inFlight: TBatch[];
   stopRequested: boolean;
-  stopEpoch?: number;
+  stopEpoch: number;
   turnInterrupted: boolean;
   steerInterruptPending?: boolean;
   steerNotice?: SteerNotice | null;
@@ -46,7 +46,7 @@ export async function coordinateSessionInterrupt<
   st: TState,
   callbacks: StopCoordinationCallbacks<TProc, TState>,
 ): Promise<void> {
-  st.stopEpoch = (st.stopEpoch ?? 0) + 1;
+  st.stopEpoch += 1;
   st.steerInterruptPending = false;
   st.steerNotice = null;
   callbacks.dropPendingUsers(st);

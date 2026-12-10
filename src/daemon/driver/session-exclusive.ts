@@ -26,10 +26,8 @@ export async function acquireDriverSessionExclusive<
   if (
     callbacks.isShuttingDown() ||
     st.ended ||
-    st.ending !== null ||
     st.exclusiveHeld ||
     st.deliveringCount > 0 ||
-    st.starting !== null ||
     callbacks.isBusy(st) ||
     st.background.active ||
     callbacks.hasPendingTurn(st)
@@ -55,7 +53,7 @@ export async function acquireDriverSessionExclusive<
     if (!proc.closing) callbacks.closeStdin(st, proc, "idle");
     await proc.exited;
   }
-  if (callbacks.isShuttingDown() || st.ended || st.ending !== null || st.proc !== null) {
+  if (callbacks.isShuttingDown() || st.ended || st.proc !== null) {
     release();
     return null;
   }

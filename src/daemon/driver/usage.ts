@@ -1,5 +1,38 @@
-import type { TokenUsage } from "../../shared/index.ts";
+import { USAGE_PUSH_MS, type TokenUsage } from "../../shared/index.ts";
 import { parseUsage } from "./protocol.ts";
+
+export const USAGE_THROTTLE_MS = USAGE_PUSH_MS;
+
+interface UsageThrottleState {
+  usageLatest: TokenUsage | null;
+  usagePushedAt: number;
+  usageTimer: NodeJS.Timeout | null;
+}
+
+/** Throttle live usage pushes to USAGE_THROTTLE_MS but always deliver the latest value. */
+export function pushThrottledUsage(st: UsageThrottleState, usage: TokenUsage, onFlush: (usage: TokenUsage) => void): void {
+  st.usageLatest = usage;
+  const wait = USAGE_THROTTLE_MS - (Date.now() - st.usagePushedAt);
+  if (wait <= 0) flushThrottledUsage(st, onFlush);
+  else if (st.usageTimer === null) {
+    st.usageTimer = setTimeout(() => flushThrottledUsage(st, onFlush), wait);
+    st.usageTimer.unref();
+  }
+}
+
+export function flushThrottledUsage(st: UsageThrottleState, onFlush: (usage: TokenUsage) => void): void {
+  const usage = st.usageLatest;
+  cancelThrottledUsage(st);
+  if (usage === null) return;
+  st.usagePushedAt = Date.now();
+  onFlush(usage);
+}
+
+export function cancelThrottledUsage(st: UsageThrottleState): void {
+  if (st.usageTimer) clearTimeout(st.usageTimer);
+  st.usageTimer = null;
+  st.usageLatest = null;
+}
 
 export function positiveContextTokens(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : null;

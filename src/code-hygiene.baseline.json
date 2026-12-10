@@ -4,7 +4,6 @@
     "apps/windows/crates/fusa-desktop/src/lib.rs": 1090,
     "apps/windows/crates/fusa-supervisor/src/supervisor.rs": 1707,
     "src/daemon/daemon.ts": 1049,
-    "src/daemon/driver/base-driver.ts": 1191,
     "src/daemon/ledger/handover.ts": 1105,
     "src/daemon/ledger/router.ts": 1374,
     "src/daemon/router/dispatcher.ts": 1374,

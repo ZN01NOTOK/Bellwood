@@ -1,3 +1,5 @@
+import { SEARCH_SCOPES } from "../shared/hub.ts";
+import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { CAPABILITY_KINDS, type CapabilityKind } from "../shared/pm-capabilities.ts";
 import { checkEveryMinutes, parseDailyTime, parseEvery, validateScheduleName } from "../shared/schedule.ts";
@@ -22,6 +24,45 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
     allowOnly(values, [], "status");
     expectPositionals(positionals.slice(1), 0, "status");
     return { command: "status", body: {}, textSource: null };
+  }
+  if (group === "search") {
+    allowOnly(values, ["scope", "limit", "at", "around"], "search");
+    const keywords = positionals.slice(1);
+    if (values.at !== undefined) {
+      if (keywords.length > 0) throw new UsageError("--at 不能和关键词同时用");
+      if (values.scope !== undefined) throw new UsageError("--at 不能和 --scope 同时用");
+      if (values.limit !== undefined) throw new UsageError("--at 不能和 --limit 同时用");
+      const body: Record<string, unknown> = { at: idOf(values.at, "search", "消息") };
+      if (values.around !== undefined) {
+        if (!/^(?:0|[1-9][0-9]*)$/.test(values.around) || !Number.isSafeInteger(Number(values.around))) {
+          throw new UsageError("--around 要写非负整数");
+        }
+        const around = Number(values.around);
+        const violation = checkHubLimitAmount("search.around", around);
+        if (violation !== null) throw new UsageError(formatHubLimitViolations([violation]));
+        body.around = around;
+      }
+      return { command: "search", body, textSource: null };
+    }
+    if (values.around !== undefined) throw new UsageError("--around 要配合 --at <消息号> 一起用");
+    if (keywords.length === 0) throw new UsageError(`${hub} search 要至少一个关键词，或用 --at <消息号> 查上下文`);
+    const body: Record<string, unknown> = { keywords };
+    if (values.scope !== undefined) {
+      if (!(SEARCH_SCOPES as readonly string[]).includes(values.scope)) {
+        throw new UsageError(`--scope 只能是 ${SEARCH_SCOPES.join("、")}`);
+      }
+      body.scope = values.scope;
+    }
+    if (values.limit !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(values.limit) || !Number.isSafeInteger(Number(values.limit))) {
+        throw new UsageError("--limit 要写正整数");
+      }
+      const limit = Number(values.limit);
+      const violation = checkHubLimitAmount("search.limit", limit);
+      if (violation !== null) throw new UsageError(formatHubLimitViolations([violation]));
+      body.limit = limit;
+    }
+    return { command: "search", body, textSource: null };
   }
   if (group === "models") {
     allowOnly(values, ["vendor", "refresh"], "models");

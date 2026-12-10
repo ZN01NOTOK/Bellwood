@@ -547,6 +547,7 @@ describe("M2：agent 接口", () => {
     expect(HUB_COMMANDS).toEqual([
       "status",
       "checklist",
+      "search",
       "project.create",
       "project.attach",
       "project.detach",
@@ -564,7 +565,6 @@ describe("M2：agent 接口", () => {
       "worker.list",
       "worker.show",
       "worker.log",
-      "worker.search",
       "models",
       "caps",
       "ask",
@@ -868,6 +868,7 @@ describe("M3：hub 命令按角色放行", () => {
     expect(HUB_COMMAND_ROLES).toEqual({
       status: ["pm", "worker"],
       checklist: ["pm", "worker"],
+      search: ["pm"],
       "project.create": ["pm"],
       "project.attach": ["pm"],
       "project.detach": ["pm"],
@@ -885,7 +886,6 @@ describe("M3：hub 命令按角色放行", () => {
       "worker.list": ["pm"],
       "worker.show": ["pm"],
       "worker.log": ["pm"],
-      "worker.search": ["pm"],
       models: ["pm"],
       caps: ["pm"],
       ask: ["pm"],

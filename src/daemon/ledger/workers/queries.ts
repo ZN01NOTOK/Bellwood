@@ -94,7 +94,7 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     return `#${x.id} ${x.title}${roleTag}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
   });
   if (hidden > 0) {
-    lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} worker search <关键词>\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);
+    lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} search <关键词> --scope workers\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);
   }
   const records = rows.map((row) => {
     const rec = toWorkerRecord(row);

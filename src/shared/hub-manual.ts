@@ -1,6 +1,6 @@
 import type { AgentSeatKind } from "./agent-seat.ts";
 import { HUB_CHECKLIST_COMMAND } from "./hub-checklist.ts";
-import { STDIN_SHELL_NOTE, type HubCommand } from "./hub.ts";
+import { SEARCH_SCOPES, STDIN_SHELL_NOTE, type HubCommand } from "./hub.ts";
 import { MEMORY_ENTRY_MAX_BYTES, MEMORY_RESIDENT_MAX_BYTES, WORKER_LOG_DEFAULT_STEPS, WORKER_SEND_MAX_TOKENS } from "./limits.ts";
 import { HUB_COMMAND as HUB } from "./names.ts";
 import { TASK_GRAPH_SKILL_NAME } from "./task-graph-skill.ts";
@@ -33,12 +33,12 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   {
     id: "worker",
     title: "派 Worker",
-    commands: ["worker.start", "worker.send", "worker.end", "worker.max-time", "worker.list", "worker.show", "worker.log", "worker.search"],
+    commands: ["worker.start", "worker.send", "worker.end", "worker.max-time", "worker.list", "worker.show", "worker.log"],
     seats: ["pm"],
     usage: () => `
   - \`${HUB} worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`${HUB} help worker\`
   - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）和历史`,
+  - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）`,
     what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",
     when: `要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 ${WORKER_SEND_MAX_TOKENS / 1_000}K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。`,
     visible: "工作台多一张 Worker 卡片；每轮干完你收到 `【Worker #编号（标题）的汇报】`，不再需要就 `end` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。",
@@ -64,6 +64,15 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     what: "向用户挂一张卡，用户在卡上点选。",
     when: `要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`${HUB} ask\` 挂卡，不要只在文字里问。`,
     visible: "卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。",
+  },
+  {
+    id: "search",
+    title: "搜历史",
+    commands: ["search"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} search <关键词…> [--scope ${SEARCH_SCOPES.join("|")}] [--limit N]\` / \`${HUB} search --at <消息号> [--around N]\``,
+    what: "搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。",
+    when: "用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。",
   },
   {
     id: "memory",
@@ -139,9 +148,9 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   {
     id: "progress",
     title: "看主对话的进展",
-    commands: ["worker.list", "worker.show", "worker.log", "worker.search", "graph.list", "graph.show", "schedule.list", "watch.list", "memory.show", "role.list", "role.show"],
+    commands: ["search", "worker.list", "worker.show", "worker.log", "graph.list", "graph.show", "schedule.list", "watch.list", "memory.show", "role.list", "role.show"],
     seats: ["side_chat"],
-    usage: () => `\`${HUB} worker list|show|log|search\`、\`${HUB} graph list|show\`、\`${HUB} schedule list\`、\`${HUB} watch list\`、\`${HUB} memory show\`、\`${HUB} role list|show\``,
+    usage: () => `\`${HUB} search <关键词…> | --at <消息号>\`、\`${HUB} worker list|show|log\`、\`${HUB} graph list|show\`、\`${HUB} schedule list\`、\`${HUB} watch list\`、\`${HUB} memory show\`、\`${HUB} role list|show\``,
     what: "查阅项目经理派的 Worker、任务图、定时任务、在盯条件、当前记忆和角色。",
     when: "用户问到主对话的工作进展时。",
   },

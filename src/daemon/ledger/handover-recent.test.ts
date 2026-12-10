@@ -87,10 +87,10 @@ describe("pickUserWordsEntriesNewestFirst", () => {
       { id: 6, sender: "user", text: "最新一条", generation: 2, createdAt: day },
     ];
     const { rows, taken } = newestFirst(list);
-    const entries = pickUserWordsEntriesNewestFirst(rows, 65, 6);
+    const entries = pickUserWordsEntriesNewestFirst(rows, 95, 6);
     expect(entries).toHaveLength(2);
     expect(entries[0]).toMatch(/^\[\d{4}-\d{2}-\d{2} #6\] 最新一条$/u);
-    expect(entries[1]).toMatch(/^\[\d{4}-\d{2}-\d{2} #5\] 前缀😀字字字…（单条已截断，原消息 #5）$/u);
+    expect(entries[1]).toMatch(/^\[\d{4}-\d{2}-\d{2} #5\] 前缀😀字字字…（单条已截断，原消息 #5，全文用 `hub search --at 5`）$/u);
     // 扫到 id=2 超总上限即停，不继续翻 id=1
     expect(taken()).toBe(5);
   });

@@ -283,8 +283,11 @@ describe("已收工 Worker 的对话保留期", () => {
     expect(count("agent_sessions", "id = ?", sessionOf(w))).toBe(1);
     const list = ledger.hubCall(lin.sessionId, "worker.list", {}, {});
     expect(list.text).toContain(`#${w} 修登录，已收工`);
-    const hits = ledger.hubCall(lin.sessionId, "worker.search", { keywords: ["修好"] }, {}).data.hits;
-    expect(hits.map((h) => h.where).sort()).toEqual(["report", "task"]);
+    const searchRes = ledger.hubCall(lin.sessionId, "search", { keywords: ["修好"], scope: "workers" }, {});
+    expect(searchRes.data.mode).toBe("search");
+    if (searchRes.data.mode === "search") {
+      expect(searchRes.data.hits.map((h) => h.where).sort()).toEqual(["report", "task"]);
+    }
     expect(ledger.hubCall(lin.sessionId, "worker.show", { workerId: w, task: true }, {}).text).toBe("修登录：把它修好");
     expect(ledger.hubCall(lin.sessionId, "worker.show", { workerId: w, report: "latest" }, {}).text).toContain("修登录修好了");
     // show 不带参数：不报错，写明对话已清理

@@ -45,6 +45,7 @@ function shortTempDir(): string {
 const VALID_ARGS: { [C in HubCommand]: HubArgsMap[C] } = {
   status: {},
   checklist: { kind: "set", titles: ["Read settings", "Compare settings"] },
+  search: { keywords: ["登录", "bug"], scope: "all", limit: 5 },
   "project.create": { folder: "/x", name: "foo", description: "一个项目" },
   "project.attach": { folder: "/y" },
   "project.detach": { folder: "/y" },
@@ -64,7 +65,6 @@ const VALID_ARGS: { [C in HubCommand]: HubArgsMap[C] } = {
   "worker.list": {},
   "worker.show": { workerId: 3 },
   "worker.log": { workerId: 3, last: 10 },
-  "worker.search": { keywords: ["登录", "bug"], limit: 5 },
   ask: { text: "用 A 还是 B？" },
   "ask.close": { itemId: 52 },
   "ask.list": {},
@@ -748,7 +748,7 @@ describe("agent api over inject", () => {
     });
   });
 
-  it.each(HUB_COMMANDS.filter((command) => command.startsWith("router.") || command.startsWith("graph.")))(
+  it.each(HUB_COMMANDS.filter((command) => command === "search" || command.startsWith("router.") || command.startsWith("graph.")))(
     "Worker 调用 %s 返回 403 forbidden",
     async (command) => {
       ledger.sessionRoles.set(22, "worker");
@@ -770,6 +770,18 @@ describe("agent api over inject", () => {
       await expectInvalid(await call("worker.create", {}));
       await expectInvalid(await call("pm.list", {}));
       await expectInvalid(await call("project.assign", { project: "foo", to: "阿周", handoff: "交接" }));
+      await expectInvalid(await call("worker.search", { keywords: ["x"] }));
+    });
+
+    it("search accepts --at payload and rejects mixed keyword/--at payloads", async () => {
+      const okAt = await call("search", { at: 42, around: 2 });
+      expect(okAt.statusCode).toBe(200);
+      expect(ledger.calls.at(-1)).toMatchObject({ command: "search", args: { at: 42, around: 2 } });
+      ledger.calls.length = 0;
+      await expectInvalid(await call("search", { keywords: ["x"], at: 42 }));
+      await expectInvalid(await call("search", { keywords: ["x"], around: 2 }));
+      await expectInvalid(await call("search", { at: 42, scope: "chat" }));
+      await expectInvalid(await call("search", {}));
     });
 
     it("wrong method → invalid", async () => {

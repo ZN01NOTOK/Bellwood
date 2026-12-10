@@ -477,7 +477,7 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
       expect(userWordsSection).toContain(`#${earlyUserId}] 第一代核心规矩：永远保持简洁`);
       expect(userWordsSection).toContain(`#${longUserId}] 长需求头_`);
       expect(userWordsSection).not.toContain("_TAIL_SHOULD_TRUNCATE");
-      expect(userWordsSection).toContain(`原消息 #${longUserId}`);
+      expect(userWordsSection).toContain(`原消息 #${longUserId}，全文用 \`hub search --at ${longUserId}\``);
       expect(userWordsSection).toContain(`#${latestUserId}] 第二条关键约束：不准改迁移`);
       expect(userWordsSection.indexOf(`#${earlyUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${longUserId}`));
       expect(userWordsSection.indexOf(`#${longUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${latestUserId}`));

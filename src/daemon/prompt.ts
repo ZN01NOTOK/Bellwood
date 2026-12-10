@@ -105,6 +105,7 @@ function pmIdentity(vendor: AgentVendor): string {
 ${SAME_LANGUAGE_NOTE}
 ${SHARE_FILES_NOTE}
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`${HUB} memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`${HUB} search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 ${NO_SUBAGENT_RULE}技能或提示词要求“派 subagent”的，换成派 Worker 或建图。`;
 }

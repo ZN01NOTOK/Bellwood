@@ -114,7 +114,7 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     ledger.calls.length = 0;
     const cmdRes = await runChildAsync(
       "cmd.exe",
-      ["/d", "/s", "/c", '"hub worker search "a&b" "a|b" "^caret^" "中文关键字" "🚀emoji""'],
+      ["/d", "/s", "/c", '"hub search "a&b" "a|b" "^caret^" "中文关键字" "🚀emoji""'],
       { env: baseEnv, windowsVerbatimArguments: true },
     );
     expect(cmdRes.status, cmdRes.stderr).toBe(0);
@@ -131,7 +131,7 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     const pwshLit = trickyKeywords.map((s) => `'${s.replaceAll("'", "''")}'`).join(" ");
     const pwshRes = await runChildAsync(
       "pwsh.exe",
-      ["-NoProfile", "-Command", `& hub worker search ${pwshLit}`],
+      ["-NoProfile", "-Command", `& hub search ${pwshLit}`],
       { env: baseEnv },
     );
     expect(pwshRes.status, pwshRes.stderr).toBe(0);
@@ -143,7 +143,7 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     const bashLit = trickyKeywords.map((s) => `'${s}'`).join(" ");
     const bashRes = await runChildAsync(
       gitBash,
-      ["-c", `hub worker search ${bashLit}`],
+      ["-c", `hub search ${bashLit}`],
       { env: baseEnv },
     );
     expect(bashRes.status, bashRes.stderr).toBe(0);
@@ -162,7 +162,7 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     // 4) Git Bash 下不带 MSYS_NO_PATHCONV 传 `/model` 开头的参数：MSYS 改写后应报可读中文错（退出码 2）
     const msysSlashRes = await runChildAsync(
       gitBash,
-      ["-c", "hub worker search /model"],
+      ["-c", "hub search /model"],
       { env: baseEnv },
     );
     expect(msysSlashRes.status).toBe(2);

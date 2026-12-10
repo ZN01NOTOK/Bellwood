@@ -153,6 +153,7 @@ describe("buildSystemPrompt: four sections in cache order", () => {
       const prompt = systemPromptOf({ ...base, pm: { ...base.pm, vendor, persona: "" } }, dir, "/data/state/launch/7");
       expect(utf8Bytes(prompt), vendor).toBeLessThanOrEqual(12_000);
       expect(prompt, vendor).toContain(`必须用 \`${hub} ask\` 挂卡，不要只在文字里问。`);
+      expect(prompt, vendor).toContain(`先用 \`${hub} search\` 查再答`);
     }
 
     const entryPrefix = "- [rule] ";

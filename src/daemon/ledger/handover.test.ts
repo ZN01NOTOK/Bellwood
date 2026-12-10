@@ -358,7 +358,7 @@ describe("开始复制（claimHandover）", () => {
       "替换掉你现在的全部上下文",
       "跨代用户原话专道",
       "约 3 万字你和用户的原话",
-      "`hub worker search`",
+      "`hub search`",
       TRANSCRIPT,
       "连去找都不会知道要去找",
       "1. 当前主目标与阶段：",

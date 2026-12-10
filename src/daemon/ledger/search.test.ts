@@ -1,0 +1,398 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { agentMessageDedupeKey, utf8Bytes, type ConversationId, type MessageId, type PmId, type SessionId, type WorkerId } from "../../shared/domain.ts";
+import type { DriverEvent } from "../../shared/driver.ts";
+import type { HubArgs } from "../../shared/hub.ts";
+import { LedgerRequestError, type LedgerErrorCode } from "../../shared/ledger.ts";
+import {
+  HUB_SEARCH_DEFAULT_LIMIT,
+  HUB_SEARCH_MAX_AROUND,
+  HUB_SEARCH_MAX_KEYWORD_CHARS,
+  HUB_SEARCH_MAX_KEYWORDS,
+  HUB_SEARCH_MAX_LIMIT,
+  HUB_SEARCH_MAX_OUTPUT_BYTES,
+  HUB_SEARCH_SNIPPET_CHARS,
+} from "../../shared/limits.ts";
+import { type Db } from "../store/index.ts";
+import { openTestDb } from "../store/test-helpers.ts";
+import { createResolveFolder } from "./files.ts";
+import { createLedger, type SqliteLedger } from "./index.ts";
+import { snippetOf } from "./search.ts";
+
+let db: Db;
+let root: string;
+let now: number;
+let ledger: SqliteLedger;
+let lin: { pmId: PmId; conversationId: ConversationId; sessionId: SessionId };
+let zhou: { pmId: PmId; conversationId: ConversationId; sessionId: SessionId };
+let main: string;
+let msgSeq = 0;
+
+const T0 = Date.UTC(2026, 11, 10, 4, 0, 0);
+
+beforeEach(() => {
+  db = openTestDb();
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-hub-search-")));
+  const dataHome = join(root, ".agent-hub");
+  main = join(root, "work", "repo");
+  mkdirSync(main, { recursive: true });
+  main = realpathSync.native(main);
+  now = T0;
+  msgSeq = 0;
+  ledger = createLedger(db, {
+    now: () => now,
+    pmHomeRoot: join(dataHome, "pm-home"),
+    dataHome,
+    worktreesDir: join(dataHome, "worktrees"),
+    resolveFolder: createResolveFolder({ dataHome, userHome: root }),
+    osSandboxed: () => true,
+    readonlyKernelSandboxed: () => true,
+  });
+  const a = ledger.createPm({ name: "小林", persona: "" });
+  const b = ledger.createPm({ name: "阿周", persona: "" });
+  lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
+  zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId };
+  ledger.hubCall(lin.sessionId, "project.create", { folder: main }, {});
+});
+
+afterEach(() => {
+  ledger.close();
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const advance = (ms = 1_000) => {
+  now += ms;
+  return now;
+};
+
+function expectLedgerError(fn: () => unknown, code: LedgerErrorCode, pattern?: RegExp): void {
+  let caught: unknown;
+  try {
+    fn();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(LedgerRequestError);
+  expect((caught as LedgerRequestError).code).toBe(code);
+  if (pattern !== undefined) expect((caught as LedgerRequestError).message).toMatch(pattern);
+}
+
+function workerSessionOf(workerId: WorkerId): SessionId {
+  return db.get<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE worker_id = ?", workerId)!.id;
+}
+
+function emit(sessionId: SessionId, event: DriverEvent): void {
+  ledger.applyDriverEvent(sessionId, event);
+}
+
+function postChatTurn(
+  pm: { conversationId: ConversationId; sessionId: SessionId },
+  userText: string,
+  replyText?: string,
+): { userId: MessageId; replyId?: MessageId } {
+  const cid = `c-${++msgSeq}`;
+  const posted = ledger.postUserMessage({ conversationId: pm.conversationId, clientId: cid, text: userText });
+  emit(pm.sessionId, { type: "message.delivered", messageIds: [posted.messageId], at: advance() });
+  emit(pm.sessionId, { type: "message.processing", messageIds: [posted.messageId], at: advance() });
+  let replyId: MessageId | undefined;
+  if (replyText !== undefined) {
+    const uuid = `u-${msgSeq}`;
+    emit(pm.sessionId, { type: "agent.text", uuid, text: replyText, at: advance() });
+    replyId = db.get<{ id: MessageId }>("SELECT id FROM messages WHERE dedupe_key = ?", agentMessageDedupeKey(pm.sessionId, uuid))!.id;
+  }
+  emit(pm.sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [posted.messageId], durationMs: 100, at: advance() });
+  return { userId: posted.messageId, ...(replyId !== undefined ? { replyId } : {}) };
+}
+
+function insertRenewedHandover(conversationId: ConversationId, text: string): MessageId {
+  const t = advance();
+  return db.get<{ id: MessageId }>(
+    `INSERT INTO messages (conversation_id, sender, kind, text, meta, dedupe_key, created_at, updated_at)
+     VALUES (?, 'system', 'text', ?, ?, ?, ?, ?) RETURNING id`,
+    conversationId,
+    text,
+    JSON.stringify({ event: "session.renewed", sessionId: lin.sessionId, fromSessionId: lin.sessionId }),
+    `test:renewed:${++msgSeq}`,
+    t,
+    t,
+  )!.id;
+}
+
+function startTask(title: string, task: string, caller = lin.sessionId): WorkerId {
+  advance();
+  return ledger.hubCall(caller, "worker.start", { title, task, noWorktree: true }, {}).data.worker.id;
+}
+
+const reportBlock = (summary: string, extra = "") =>
+  `${extra}\n\n=== 汇报 ===\n状态: 做完了\n摘要: ${summary}\n=== 汇报结束 ===`;
+
+function reportTurn(workerId: WorkerId, text: string, caller = lin.sessionId): void {
+  const first = db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", `pm:worker:${workerId}:task`)!.id;
+  const hasReport = db.get<{ n: number }>(
+    "SELECT count(*) AS n FROM messages WHERE worker_id = ? AND kind = 'worker' AND json_extract(meta, '$.event') = 'report'",
+    workerId,
+  )!.n;
+  const id = hasReport === 0 ? first : (ledger.hubCall(caller, "worker.send", { workerId, text: "接着做" }, {}).data as { messageId: number }).messageId;
+  const sid = workerSessionOf(workerId);
+  emit(sid, { type: "message.delivered", messageIds: [id], at: advance() });
+  emit(sid, { type: "message.processing", messageIds: [id], at: advance() });
+  emit(sid, { type: "agent.text", uuid: `rt-${workerId}-${id}`, text, at: advance() });
+  emit(sid, { type: "turn.ended", ok: true, interrupted: false, messageIds: [id], durationMs: 100, at: advance() });
+}
+
+function callSearch(args: HubArgs<"search">, caller = lin.sessionId) {
+  return ledger.hubCall(caller, "search", args, {});
+}
+
+describe("hub search: unified keyword search", () => {
+  it("searches user messages, PM replies, session.renewed handovers, and Worker title/task/reports in one query", () => {
+    const { userId, replyId } = postChatTurn(lin, "暗号 K7-QX：用户原话定下阈值 0.37", "收到，已确认 K7-QX 方案");
+    const handoverId = insertRenewedHandover(lin.conversationId, "1. 当前目标：沿用 K7-QX 规范");
+    const w = startTask("落地 K7-QX", "按 K7-QX 补测试");
+    reportTurn(w, reportBlock("K7-QX 验证通过", "已按 K7-QX 完成改动"));
+
+    const res = callSearch({ keywords: ["k7-qx"] });
+    expect(res.data.mode).toBe("search");
+    if (res.data.mode !== "search") throw new Error("unreachable");
+
+    expect(res.data.total).toBe(6);
+    expect(res.data.truncated).toBe(false);
+    expect(res.data.hits).toHaveLength(6);
+    expect(res.data.hits.map((h) => (h.kind === "message" ? `${h.where}#${h.messageId}` : `${h.where}#${h.workerId}`))).toEqual([
+      `report#${w}`,
+      `task#${w}`,
+      `title#${w}`,
+      `handover#${handoverId}`,
+      `pm#${replyId}`,
+      `user#${userId}`,
+    ]);
+    expect(res.text).toContain("搜到 6 处包含 “k7-qx”");
+    expect(res.text).toContain(`#${userId}] 用户：`);
+    expect(res.text).toContain(`#${replyId}] 你：`);
+    expect(res.text).toContain(`#${handoverId}] 交接：`);
+    expect(res.text).toContain(`Worker #${w}“落地 K7-QX”，进行中，汇报 #1：`);
+
+    const userOnly = callSearch({ keywords: ["K7-QX"], scope: "user" });
+    expect(userOnly.data.mode === "search" && userOnly.data.hits).toMatchObject([{ kind: "message", messageId: userId, where: "user" }]);
+
+    const chatOnly = callSearch({ keywords: ["K7-QX"], scope: "chat" });
+    expect(chatOnly.data.mode === "search" && chatOnly.data.hits.map((h) => h.where)).toEqual(["handover", "pm", "user"]);
+
+    const workersOnly = callSearch({ keywords: ["K7-QX"], scope: "workers" });
+    expect(workersOnly.data.mode === "search" && workersOnly.data.hits.map((h) => h.where)).toEqual(["report", "task", "title"]);
+  });
+
+  it("supports multi-keyword AND, case-insensitive ASCII, Chinese substrings, and literal LIKE wildcards", () => {
+    const w1 = startTask("A", "修 Login 页面的 Timeout");
+    const w2 = startTask("B", "修登录页面");
+    postChatTurn(lin, "环境变量 %PATH% 和 foo_bar\\baz 必须原样保留");
+
+    const both = callSearch({ keywords: ["LOGIN", "timeout"], scope: "workers" });
+    expect(both.data.mode === "search" && both.data.hits.map((h) => (h.kind === "worker" ? h.workerId : -1))).toEqual([w1]);
+
+    const sub = callSearch({ keywords: ["录页"], scope: "workers" });
+    expect(sub.data.mode === "search" && sub.data.hits.map((h) => (h.kind === "worker" ? h.workerId : -1))).toEqual([w2]);
+
+    // Wildcards %, _, \ must match literally rather than acting as SQL LIKE wildcards.
+    postChatTurn(lin, "普通文本 xPATHx 和 fooXbarYbaz");
+    const literal = callSearch({ keywords: ["%PATH%", "foo_bar\\baz"], scope: "user" });
+    expect(literal.data.mode === "search" && literal.data.hits).toHaveLength(1);
+    expect(literal.text).toContain("%PATH%");
+  });
+
+  it("excludes rewound user messages, cancelled messages, handover-writing turns, and non-text noise", () => {
+    const kept = postChatTurn(lin, "保留信号 SIG-99", "保留回复 SIG-99");
+    // Rewound user message
+    const rewoundId = db.get<{ id: MessageId }>(
+      `INSERT INTO messages (conversation_id, sender, kind, text, status, meta, dedupe_key, created_at, updated_at)
+       VALUES (?, 'user', 'text', '已撤回信号 SIG-99', 'stopped', ?, ?, ?, ?) RETURNING id`,
+      lin.conversationId,
+      JSON.stringify({ rewound: true }),
+      `test:rewound:${++msgSeq}`,
+      advance(),
+      now,
+    )!.id;
+    // Cancelled user message
+    db.run(
+      `INSERT INTO messages (conversation_id, sender, kind, text, status, dedupe_key, created_at, updated_at)
+       VALUES (?, 'user', 'text', '已取消信号 SIG-99', 'cancelled', ?, ?, ?)`,
+      lin.conversationId,
+      `test:cancelled:${++msgSeq}`,
+      advance(),
+      now,
+    );
+    // Internal handover-writing agent turn (meta.handover = true)
+    const handoverTurnId = db.get<{ id: MessageId }>(
+      `INSERT INTO messages (conversation_id, sender, kind, text, meta, dedupe_key, created_at, updated_at)
+       VALUES (?, 'agent', 'text', '内部写交接草稿 SIG-99', ?, ?, ?, ?) RETURNING id`,
+      lin.conversationId,
+      JSON.stringify({ handover: true }),
+      `test:handover-turn:${++msgSeq}`,
+      advance(),
+      now,
+    )!.id;
+    // Internal handover.requested system prompt
+    db.run(
+      `INSERT INTO messages (conversation_id, sender, kind, text, meta, dedupe_key, created_at, updated_at)
+       VALUES (?, 'system', 'text', '写交接请求 SIG-99', ?, ?, ?, ?)`,
+      lin.conversationId,
+      JSON.stringify({ event: "handover.requested", writing: true }),
+      `test:handover-req:${++msgSeq}`,
+      advance(),
+      now,
+    );
+
+    const res = callSearch({ keywords: ["SIG-99"] });
+    expect(res.data.mode === "search" && res.data.hits.map((h) => (h.kind === "message" ? h.messageId : -1))).toEqual([
+      kept.replyId,
+      kept.userId,
+    ]);
+    expect(res.text).not.toContain("已撤回信号");
+    expect(res.text).not.toContain("已取消信号");
+    expect(res.text).not.toContain("内部写交接草稿");
+
+    expectLedgerError(() => callSearch({ at: rewoundId }), "not_found");
+    expectLedgerError(() => callSearch({ at: handoverTurnId }), "not_found");
+  });
+
+  it("enforces snippet length, --limit bounds, keyword limits, and HUB_SEARCH_MAX_OUTPUT_BYTES", () => {
+    const long = `${"前".repeat(100)}关键${"后".repeat(100)}`;
+    startTask("长", long);
+    const single = callSearch({ keywords: ["关键"], scope: "workers" });
+    expect(single.data.mode === "search" && single.data.hits).toHaveLength(1);
+    if (single.data.mode === "search") {
+      const body = single.data.hits[0]!.snippet.replace(/…/g, "");
+      expect([...body].length).toBe(HUB_SEARCH_SNIPPET_CHARS);
+      expect(single.data.hits[0]!.snippet.startsWith("…") && single.data.hits[0]!.snippet.endsWith("…")).toBe(true);
+    }
+    expect(snippetOf(`关键${"后".repeat(200)}`, ["关键"])).toMatch(/^关键后+…$/);
+    expect(snippetOf("短 文\n本", ["文"])).toBe("短 文 本");
+
+    for (let i = 0; i < HUB_SEARCH_DEFAULT_LIMIT + 3; i++) startTask(`W${i}`, "批量 omega");
+    const def = callSearch({ keywords: ["omega"], scope: "workers" });
+    expect(def.data.mode === "search" && def.data.hits).toHaveLength(HUB_SEARCH_DEFAULT_LIMIT);
+    expect(def.text).toContain(`搜到 ${HUB_SEARCH_DEFAULT_LIMIT + 3} 处`);
+    expect(def.text).toContain("还有 3 处没列");
+    expect(utf8Bytes(def.text)).toBeLessThanOrEqual(HUB_SEARCH_MAX_OUTPUT_BYTES);
+
+    // Output byte cap with 100 verbose CJK worker titles + snippets (each line ~400+ bytes -> > 24 KB total)
+    const longTitle = "标".repeat(75);
+    const longTask = `${"甲".repeat(35)}OMEGA_BIG${"乙".repeat(45)}`;
+    for (let i = 0; i < HUB_SEARCH_MAX_LIMIT; i++) startTask(`${longTitle}${i}`, longTask);
+    const capped = callSearch({ keywords: ["OMEGA_BIG"], scope: "workers", limit: HUB_SEARCH_MAX_LIMIT });
+    expect(utf8Bytes(capped.text)).toBeLessThanOrEqual(HUB_SEARCH_MAX_OUTPUT_BYTES);
+    expect(capped.data.mode === "search" && capped.data.truncated).toBe(true);
+    expect(capped.data.mode === "search" && capped.data.hits.length).toBeLessThan(HUB_SEARCH_MAX_LIMIT);
+    expect(capped.text).toContain("输出已达上限");
+
+    // Worst-case header with HUB_SEARCH_MAX_KEYWORDS max-length CJK keywords still stays within HUB_SEARCH_MAX_OUTPUT_BYTES.
+    const maxKws = Array.from({ length: HUB_SEARCH_MAX_KEYWORDS }, (_, i) => `词${i}${"长".repeat(HUB_SEARCH_MAX_KEYWORD_CHARS - 2)}`);
+    const longLine = maxKws.join(" ");
+    for (let i = 0; i < HUB_SEARCH_MAX_LIMIT; i++) postChatTurn(lin, `${longLine} #${i}`);
+    const maxKwRes = callSearch({ keywords: maxKws, scope: "user", limit: HUB_SEARCH_MAX_LIMIT });
+    expect(utf8Bytes(maxKwRes.text)).toBeLessThanOrEqual(HUB_SEARCH_MAX_OUTPUT_BYTES);
+    expect(maxKwRes.data.mode === "search" && maxKwRes.data.hits.length).toBeGreaterThan(0);
+
+    for (const bad of [0, -1, 1.5, HUB_SEARCH_MAX_LIMIT + 1]) {
+      expectLedgerError(() => callSearch({ keywords: ["omega"], limit: bad }), "invalid", /--limit/);
+    }
+    expectLedgerError(() => callSearch({ keywords: [] }), "invalid", /关键词/);
+    expectLedgerError(() => callSearch({ keywords: ["   "] }), "invalid", /关键词/);
+    expectLedgerError(
+      () => callSearch({ keywords: Array.from({ length: HUB_SEARCH_MAX_KEYWORDS + 1 }, (_, i) => `k${i}`) }),
+      "invalid",
+      new RegExp(`上限 ${HUB_SEARCH_MAX_KEYWORDS} 个`),
+    );
+    expectLedgerError(
+      () => callSearch({ keywords: ["x".repeat(HUB_SEARCH_MAX_KEYWORD_CHARS + 1)] }),
+      "invalid",
+      new RegExp(`上限 ${HUB_SEARCH_MAX_KEYWORD_CHARS} 字`),
+    );
+  });
+});
+
+describe("hub search --at <messageId> [--around N]", () => {
+  it("fetches target full text and chronological surrounding context while skipping rewound and handover turns", () => {
+    const t1 = postChatTurn(lin, "第一条用户消息", "第一条回复");
+    // Insert a rewound message in the middle that must be skipped by --around.
+    db.run(
+      `INSERT INTO messages (conversation_id, sender, kind, text, status, meta, dedupe_key, created_at, updated_at)
+       VALUES (?, 'user', 'text', '中间撤回消息', 'stopped', ?, ?, ?, ?)`,
+      lin.conversationId,
+      JSON.stringify({ rewound: true }),
+      `test:rewound-mid:${++msgSeq}`,
+      advance(),
+      now,
+    );
+    const longUser = `长原话开头_${"规".repeat(700)}_长原话末尾`;
+    const t2 = postChatTurn(lin, longUser, "第二条回复");
+    const t3 = postChatTurn(lin, "第三条用户消息", "第三条回复");
+
+    const single = callSearch({ at: t2.userId, around: 0 });
+    expect(single.data.mode).toBe("at");
+    if (single.data.mode !== "at") throw new Error("unreachable");
+    expect(single.data.entries).toHaveLength(1);
+    expect(single.data.entries[0]).toMatchObject({ messageId: t2.userId, where: "user", target: true });
+    expect(single.text).toContain("_长原话末尾");
+
+    const ctx = callSearch({ at: t2.userId, around: 2 });
+    expect(ctx.data.mode).toBe("at");
+    if (ctx.data.mode !== "at") throw new Error("unreachable");
+    expect(ctx.data.entries.map((e) => e.messageId)).toEqual([t1.userId, t1.replyId, t2.userId, t2.replyId, t3.userId]);
+    expect(ctx.text).not.toContain("中间撤回消息");
+    expect(ctx.text).toContain(`#${t2.userId}] 用户（目标）：`);
+
+    for (const bad of [-1, 1.5, HUB_SEARCH_MAX_AROUND + 1]) {
+      expectLedgerError(() => callSearch({ at: t2.userId, around: bad }), "invalid", /--around/);
+    }
+    expectLedgerError(() => callSearch({ at: t2.userId, keywords: ["x"] } as unknown as HubArgs<"search">), "invalid");
+    expectLedgerError(() => callSearch({ keywords: ["x"], around: 2 } as unknown as HubArgs<"search">), "invalid");
+  });
+
+  it("enforces HUB_SEARCH_MAX_OUTPUT_BYTES on --at while preserving the target message", () => {
+    const huge = "字".repeat(4_000);
+    postChatTurn(lin, `前前_${huge}`, `前答_${huge}`);
+    const mid = postChatTurn(lin, "核心目标_MUST_KEEP", `后答_${huge}`);
+    postChatTurn(lin, `后后_${huge}`, `尾答_${huge}`);
+
+    const res = callSearch({ at: mid.userId, around: 3 });
+    expect(utf8Bytes(res.text)).toBeLessThanOrEqual(HUB_SEARCH_MAX_OUTPUT_BYTES);
+    expect(res.text).toContain("核心目标_MUST_KEEP");
+    expect(res.data.mode === "at" && res.data.truncated).toBe(true);
+  });
+});
+
+describe("hub search: permissions and PM scope isolation", () => {
+  it("forbids task Workers (normal and readonly) from calling hub search, isolates PMs, and allows owning side_chat", () => {
+    const linMsg = postChatTurn(lin, "小林机密 SECRET_LIN", "小林确认");
+    const zhouMsg = postChatTurn(zhou, "阿周机密 SECRET_ZHOU", "阿周确认");
+    const w = startTask("普通活", "任务说明 SECRET_LIN");
+    const roW = ledger.hubCall(lin.sessionId, "worker.start", { title: "只读活", task: "只读任务", readonly: true, noWorktree: true }, {}).data.worker.id;
+
+    // Task Workers (normal & readonly) get forbidden on both keyword search and --at.
+    expectLedgerError(() => callSearch({ keywords: ["SECRET_LIN"] }, workerSessionOf(w)), "forbidden");
+    expectLedgerError(() => callSearch({ at: linMsg.userId }, workerSessionOf(w)), "forbidden");
+    expectLedgerError(() => callSearch({ keywords: ["SECRET_LIN"] }, workerSessionOf(roW)), "forbidden");
+
+    // Cross-PM isolation on both keyword search and --at.
+    const zhouSearchLin = callSearch({ keywords: ["SECRET_LIN"] }, zhou.sessionId);
+    expect(zhouSearchLin.data.mode === "search" && zhouSearchLin.data.hits).toEqual([]);
+    expectLedgerError(() => callSearch({ at: linMsg.userId }, zhou.sessionId), "not_found");
+
+    const linSearchZhou = callSearch({ keywords: ["SECRET_ZHOU"] }, lin.sessionId);
+    expect(linSearchZhou.data.mode === "search" && linSearchZhou.data.hits).toEqual([]);
+    expectLedgerError(() => callSearch({ at: zhouMsg.userId }, lin.sessionId), "not_found");
+
+    // Side chat reads its owning PM's conversation and Workers, never another PM's.
+    const side = ledger.startSideChat({ pmId: lin.pmId, clientId: "sc-1", initialText: "讨论一下" });
+    const sideSessionId = workerSessionOf(side.workerId);
+    const sideHit = callSearch({ keywords: ["SECRET_LIN"] }, sideSessionId);
+    expect(sideHit.data.mode === "search" && sideHit.data.hits.length).toBeGreaterThanOrEqual(2);
+    const sideAt = callSearch({ at: linMsg.userId, around: 0 }, sideSessionId);
+    expect(sideAt.text).toContain("小林机密 SECRET_LIN");
+    expectLedgerError(() => callSearch({ at: zhouMsg.userId }, sideSessionId), "not_found");
+  });
+});

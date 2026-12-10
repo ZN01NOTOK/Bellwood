@@ -5,6 +5,7 @@ import type { HubCallContext } from "../../shared/ledger.ts";
 import { WORKER_LOG_DEFAULT_STEPS, WORKER_RETENTION_DAYS, WORKER_RETENTION_MAX_ENDED, WORKER_STALL_HINT_MS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { parseReviewTarget } from "../../shared/review.ts";
+import { unwrapWorkerReportText } from "../../shared/worker.ts";
 import { formatDurationShort } from "../../shared/schedule.ts";
 import { formatDuration } from "../../shared/step-labels.ts";
 import { agentEffortOf, effortLabel, vendorLabel } from "../../shared/vendors.ts";
@@ -16,7 +17,6 @@ import { toWorkerRecord } from "./rows.ts";
 import { sandboxApprovalPending } from "./sandbox-approvals.ts";
 import { formatBackgroundTasksSummary, formatWorkerState } from "./worker-state.ts";
 import { workerStatsLines } from "./worker-stats.ts";
-import { createLedgerWorkerSearch } from "./worker-search.ts";
 import type { LiveSession } from "./sessions.ts";
 import type { LedgerSteps } from "./steps.ts";
 import type { LedgerTurns, TurnRecord } from "./turns.ts";
@@ -53,7 +53,20 @@ export interface WorkerViewDeps {
 export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, deps: WorkerViewDeps) {
   const { db, now } = ctx;
   const { ownWorker, workerSession, notStarted, liveOf, turns, tools, activityOf, turnMaxTimeOf, isWorktreeCleaned } = deps;
-  const workerSearch = createLedgerWorkerSearch(ctx);
+
+  const reportText = (worker: WorkerDbRow, n: number | "latest"): string => {
+    if (n !== "latest" && (!Number.isSafeInteger(n) || n < 1)) throw fail("invalid", "--report 的 N 要写正整数（第几轮汇报，和 search 里的“汇报 #N”一致）");
+    const reports = db.all<{ id: number; text: string }>(
+      `SELECT id, text FROM messages WHERE worker_id = ? AND kind = 'worker' AND json_extract(meta, '$.event') = 'report' ORDER BY id`,
+      worker.id,
+    );
+    if (reports.length === 0) throw fail("invalid", `Worker #${worker.id}“${worker.title}”还没有汇报过`);
+    const row = reports[n === "latest" ? reports.length - 1 : n - 1];
+    if (row === undefined) throw fail("invalid", `Worker #${worker.id}“${worker.title}”只汇报过 ${reports.length} 次，没有第 ${n} 轮`);
+    const summary = db.get<{ summary: string | null }>("SELECT json_extract(meta, '$.directChatSummary') AS summary FROM messages WHERE id = ?", row.id)?.summary;
+    const body = unwrapWorkerReportText(worker, row.text);
+    return summary == null ? body : `${summary}\n\n${body}`;
+  };
 
   const doingOf = ({ worker, live, current, lastEnded, open }: {
     worker: WorkerDbRow;
@@ -111,7 +124,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     return (
       `对话已按保留期清理（已收工 Worker 的对话最多留 ${WORKER_RETENTION_DAYS} 天、只留最近 ${WORKER_RETENTION_MAX_ENDED} 个，${day} 清的）：消息、步骤日志已删；` +
-      `任务说明和每轮汇报还在，用 \`${HUB_COMMAND} worker show ${worker.id} --task\` / \`--report\` 看，也能 \`${HUB_COMMAND} worker search\` 搜到`
+      `任务说明和每轮汇报还在，用 \`${HUB_COMMAND} worker show ${worker.id} --task\` / \`--report\` 看，也能 \`${HUB_COMMAND} search\` 搜到`
     );
   };
 
@@ -125,7 +138,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
     if (args.task === true) return { text: worker.task, data: { worker: workerRecord } };
-    if (args.report !== undefined) return { text: workerSearch.reportText(worker, args.report), data: { worker: workerRecord } };
+    if (args.report !== undefined) return { text: reportText(worker, args.report), data: { worker: workerRecord } };
     const session = workerSession(worker);
     const live = liveOf(session.id);
     const purged = purgedNote(worker);
@@ -239,7 +252,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     return { text, data: { worker: toWorkerRecord(worker), steps: shown } };
   };
 
-  return { show, log, search: workerSearch.search };
+  return { show, log };
 }
 
 const PR_STATE_LABELS: Readonly<Record<string, string>> = { OPEN: "开着", MERGED: "已合并", CLOSED: "已关闭" };

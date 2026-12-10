@@ -1,5 +1,6 @@
 import type { MessageId } from "../../shared/domain.ts";
 import { localDayFromMs } from "../../shared/memory.ts";
+import { HUB_COMMAND } from "../../shared/names.ts";
 
 export interface RecentMessage {
   id: MessageId;
@@ -66,7 +67,9 @@ export function pickUserWordsEntriesNewestFirst(
     const trimmed = row.text.trim();
     if (trimmed === "") continue;
     const head = truncateHeadChars(trimmed, entryMaxChars);
-    const body = head.truncated ? `${head.text}…（单条已截断，原消息 #${row.id}）` : head.text;
+    const body = head.truncated
+      ? `${head.text}…（单条已截断，原消息 #${row.id}，全文用 \`${HUB_COMMAND} search --at ${row.id}\`）`
+      : head.text;
     const prefix = row.createdAt === undefined ? `[#${row.id}] ` : `[${localDayFromMs(row.createdAt)} #${row.id}] `;
     const entry = `${prefix}${body}`;
     if (used + entry.length > limitChars) break;

@@ -2,7 +2,7 @@ import { HANDOVER_RECENT_CHARS, HANDOVER_USER_WORDS_CHARS } from "../../shared/l
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { isAgentVendor, vendorLabel, vendorSpec } from "../../shared/vendors.ts";
 
-const SEARCH_COMMANDS = `\`${HUB_COMMAND} worker search\`、\`${HUB_COMMAND} worker show --task / --report\``;
+const SEARCH_COMMANDS = `\`${HUB_COMMAND} search\`、\`${HUB_COMMAND} worker show --task / --report\``;
 
 const transcriptLine = (path: string | null) =>
   path === null ? "上一个会话的原始记录（厂商自己存的完整原文；这次没找到文件，翻不了）" : `上一个会话的原始记录：${path}（要查原话可以去翻）`;
@@ -37,7 +37,7 @@ export function handoverRequestText(options: {
 - 这份交接；
 - 跨代用户原话专道（约 ${HANDOVER_USER_WORDS_CHARS / 10_000} 万字用户原话，系统确定性带上，交接里不用抄）；
 - 交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话（写交接期间又聊的也会全部带上）；
-- 能搜的账本：${SEARCH_COMMANDS}（派过的活、Worker 的汇报都在里面）；
+- 能搜的账本：${SEARCH_COMMANDS}（本对话原话、历代交接、派过的活和 Worker 汇报都在里面）；
 - ${transcriptLine(options.transcriptPath)}。
 交接里漏掉的，新会话连去找都不会知道要去找。所以要写的是理解，不是流水账：当前主目标和阶段、定了什么、已完成或否掉了什么、做到哪了、下一步是什么。${vendorNote}
 
@@ -75,7 +75,7 @@ export function sessionPreambleHeader(options: {
       ? `上一个会话的原始记录：格式是 ${options.fromVendor} 的，读不了，只看交接和原话`
       : transcriptLine(options.transcriptPath);
   return `【系统】这是新会话：你还是同一个项目经理，接着上一个会话干。${reasonLine}
-下面${options.hasSkills ? "先是上一个会话加载过的技能索引，再" : ""}是上一个会话写的交接、跨代用户原话专道，和交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话。交接写于切点，之后的事看下面的原话和 Worker 汇报目录；用户原话里仍生效、记忆里没有的长期规矩及时用 \`${HUB_COMMAND} memory set\` 落记忆。还在跑的 Worker 照常会把汇报发给你。做过的细节用 ${SEARCH_COMMANDS} 搜；${transcript}。
+下面${options.hasSkills ? "先是上一个会话加载过的技能索引，再" : ""}是上一个会话写的交接、跨代用户原话专道，和交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话。交接写于切点，之后的事看下面的原话和 Worker 汇报目录；用户原话里仍生效、记忆里没有的长期规矩及时用 \`${HUB_COMMAND} memory set\` 落记忆。还在跑的 Worker 照常会把汇报发给你。做过的细节和更早原话用 ${SEARCH_COMMANDS} 搜（\`${HUB_COMMAND} search --at <消息号>\` 看单条全文与上下文）；${transcript}。
 不用回复“已接上”：读完直接处理这段说明后面的那条消息。`;
 }
 

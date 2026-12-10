@@ -14,7 +14,7 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
 // Updating any pinned hash restarts live sessions and triggers a one-time full cache write per session.
 const PINNED_PM_HUB_MANUAL_SHA = "fbafa75702e6df68b3ff3d8ec4ac2926a65c5f4690007083a72f8299671a8cdd";
 const PINNED_SKILL_CATALOG_SHA = "c0de12ec2125ca770cacc6ad850773f433d21efe4001e10666411238f059d2ff";
-const PINNED_PM_FINGERPRINT_PROMPT_SHA = "f715310776f5572793023f470c86af9718b9a201414aad13f955c66cb3600d15";
+const PINNED_PM_FINGERPRINT_PROMPT_SHA = "82a0b878101e21a2071e4ae1b66a95051232333a122d528f5cb01245c8291c5a";
 const PINNED_WORKER_FINGERPRINT_PROMPT_SHA = "0c94a045ebb2e12fee7a17ea28e57cdf57374318292d8f782f9a2ea64a375300";
 
 const CACHE_REBUILD_HINT =

@@ -1485,9 +1485,17 @@ describe("web-guard：src/web 代码守卫", () => {
   it("非测试、非注释代码里不写死单家厂商名（含全部已接入厂商字面量）", () => {
     const hits: string[] = [];
     const { vendorPattern, quotedVendorIdPattern } = buildVendorPatterns(VENDOR_LIST);
+    const vendorMarkAssetLines = new Set(
+      VENDOR_LIST.flatMap(({ id }) => [
+        `import ${id}Url from "../assets/vendor-marks/${id}.svg";`,
+        `  ${id}: ${id}Url,`,
+      ]),
+    );
     for (const file of files) {
+      const allowVendorMarkAssetLine = relative(WEB_DIR, file) === "ui/vendor-marks.tsx";
       const lines = stripComments(readFileSync(file, "utf8")).split("\n");
       lines.forEach((line, index) => {
+        if (allowVendorMarkAssetLine && vendorMarkAssetLines.has(line)) return;
         if (vendorPattern.test(line) || quotedVendorIdPattern.test(line)) {
           hits.push(`${relative(WEB_DIR, file)}:${index + 1}: ${line.trim()}`);
         }

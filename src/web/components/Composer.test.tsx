@@ -504,7 +504,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     expect(chip).toHaveAccessibleName("Worker model: Claude Code");
     expect(chip.textContent).toBe("Claude Code");
     expect(chip.getAttribute("title")).toBe("Claude Code");
-    expect(chip.querySelector("svg")).toHaveClass("size-4", "shrink-0");
+    expect(chip.querySelector("img")).toHaveClass("size-4", "shrink-0");
     const li = chip.closest("li")!;
     // A chip is a flat paper fill with the chip radius: no outline inside the composer's frame.
     expect(li).toHaveClass("rounded-xs", "bg-panel", "py-1", "pr-1", "pl-2", "text-minor");

@@ -396,7 +396,7 @@ export function evaluatePullRequest(
       exempt,
       missingRequired,
       message: `PR #${pr.number} has merge conflicts (mergeable=${snapshot.mergeable}, mergeStateStatus=${snapshot.mergeStateStatus}); GitHub will not run pull_request workflows.`,
-      nextStep: "Fetch origin/main, merge or rebase onto origin/main to resolve conflicts, run pnpm typecheck, pnpm test:related, and pnpm verify, push, and re-run node scripts/wait-checks.ts.",
+      nextStep: "Fetch origin/main, merge or rebase onto origin/main to resolve conflicts, run pnpm lint, pnpm typecheck, and pnpm test:related, push, and re-run node scripts/wait-checks.ts.",
     };
   }
 

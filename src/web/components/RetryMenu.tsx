@@ -28,16 +28,26 @@ export interface ContinuableTurn {
   notice: Message | null;
 }
 
-/** The last output turn when it and the conversation's last turn both failed, and its continuation notice is absent or failed. */
+/** The last output turn when it and the conversation's last turn both failed, and every turn/message after it stays on that failed continuation chain. */
 export function continuableTurn(messages: readonly Message[], turns: readonly TurnSummary[] | undefined): ContinuableTurn | null {
-  if (turns?.at(-1)?.outcome !== "failed") return null;
-  const turn = turns.findLast((t) => t.firstOutputId !== null);
-  if (turn === undefined || turn.outcome !== "failed" || turn.failureReason === null) return null;
+  if (turns === undefined) return null;
+  const latest = turns.at(-1);
+  if (latest?.status !== "ended" || latest.outcome !== "failed") return null;
+  const anchorIdx = turns.findLastIndex((t) => t.firstOutputId !== null);
+  const turn = anchorIdx === -1 ? undefined : turns[anchorIdx];
+  if (turn === undefined || turn.status !== "ended" || turn.outcome !== "failed" || turn.failureReason === null) return null;
+  let userAfter = false;
   for (let i = messages.length - 1; i >= 0 && messages[i]!.id > turn.firstOutputId!; i--) {
-    const event = systemEventOf(messages[i]!);
-    if (event?.event === "turn.continued" && event.turnId === turn.id) return messages[i]!.status === "failed" ? { turn, notice: messages[i]! } : null;
+    const m = messages[i]!;
+    const event = systemEventOf(m);
+    if (event?.event === "turn.continued" && event.turnId === turn.id) {
+      if (m.status !== "failed" || userAfter) return null;
+      if (turns.slice(anchorIdx + 1).some((t) => t.status !== "ended" || t.outcome !== "failed")) return null;
+      return { turn, notice: m };
+    }
+    if (m.sender === "user") userAfter = true;
   }
-  return { turn, notice: null };
+  return latest.id === turn.id ? { turn, notice: null } : null;
 }
 
 export function inputSpent(turns: readonly TurnSummary[] | undefined, messageId: MessageId): boolean {

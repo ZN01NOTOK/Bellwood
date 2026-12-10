@@ -95,6 +95,39 @@ describe("resume helpers", () => {
     const rerun = summary({ id: 8, firstOutputId: 11, lastOutputId: 11, inputs: taken });
     expect(continuableTurn([notice], [output, rerun])).toEqual({ turn: rerun, notice: null });
   });
+
+  it("does not resurrect T1 when a new user turn fails with zero output without a Continue notice", () => {
+    const t1 = summary({ id: 7 });
+    const t2 = summary({ id: 8, firstOutputId: null, lastOutputId: null, inputs: [{ messageId: 4, role: "opening", afterMessageId: 3 }] });
+    const msgs = [makeUserMessage({ id: 1, status: "replied" }), makeToolMessage({ id: 2, text: "Bash: ls" }), makeMessage({ id: 3, text: "Half done" }), makeUserMessage({ id: 4, status: "failed", failureReason: QUOTA })];
+    expect(continuableTurn(msgs, [t1, t2])).toBeNull();
+    view(msgs, { turns: [t1, t2], resume: resumeOf() });
+    expect(screen.queryByRole("button", { name: "Failed. Continue" })).toBeNull();
+  });
+
+  it("does not resurrect T1 after a failed Continue once a newer user message opens a zero-output failed turn", () => {
+    const t1 = summary({ id: 7 });
+    const notice = makeSystemMessage({ id: 4, status: "failed", failureReason: QUOTA, event: { event: "turn.continued", sessionId: 1, turnId: 7 } });
+    const t2 = summary({ id: 8, firstOutputId: null, lastOutputId: null, inputs: [{ messageId: 4, role: "opening", afterMessageId: 3 }] });
+    const newerUser = makeUserMessage({ id: 5, status: "failed", failureReason: QUOTA });
+    const t3 = summary({ id: 9, firstOutputId: null, lastOutputId: null, inputs: [{ messageId: 5, role: "opening", afterMessageId: 4 }] });
+    const msgs = [makeUserMessage({ id: 1, status: "replied" }), makeToolMessage({ id: 2, text: "Bash: ls" }), makeMessage({ id: 3, text: "Half done" }), notice, newerUser];
+    expect(continuableTurn(msgs, [t1, t2, t3])).toBeNull();
+    view(msgs, { turns: [t1, t2, t3], resume: resumeOf() });
+    expect(screen.queryByRole("button", { name: "Failed. Continue" })).toBeNull();
+  });
+
+  it("does not resurrect T1 when an intermediate turn was stopped before a later zero-output failure", () => {
+    const t1 = summary({ id: 7 });
+    const notice = makeSystemMessage({ id: 4, status: "failed", failureReason: QUOTA, event: { event: "turn.continued", sessionId: 1, turnId: 7 } });
+    const t2 = summary({ id: 8, firstOutputId: null, lastOutputId: null, inputs: [{ messageId: 4, role: "opening", afterMessageId: 3 }] });
+    const stopped = summary({ id: 9, outcome: "interrupted", stopSource: "user", failureReason: null, firstOutputId: null, lastOutputId: null, inputs: [] });
+    const t4 = summary({ id: 10, firstOutputId: null, lastOutputId: null, inputs: [] });
+    const msgs = [makeUserMessage({ id: 1, status: "replied" }), makeToolMessage({ id: 2, text: "Bash: ls" }), makeMessage({ id: 3, text: "Half done" }), notice];
+    expect(continuableTurn(msgs, [t1, t2, stopped, t4])).toBeNull();
+    view(msgs, { turns: [t1, t2, stopped, t4], resume: resumeOf() });
+    expect(screen.queryByRole("button", { name: "Failed. Continue" })).toBeNull();
+  });
 });
 
 describe("Retry menu on a failed PM message", () => {

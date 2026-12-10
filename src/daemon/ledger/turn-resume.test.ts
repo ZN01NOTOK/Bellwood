@@ -308,4 +308,69 @@ describe("continueTurn (side-effect turns, ordering, and anti-deadlock)", () => 
 
     expect(() => ledger.continueTurn(t2.id)).toThrowError(LedgerRequestError);
   });
+
+  it("rejects continueTurn with 409 when T1 failed without Continue and a new user message T2 fails with zero output", async () => {
+    const m1 = ledger.postUserMessage({ conversationId: convId, clientId: "m1", text: "任务 A" }).messageId;
+    await apply(sessionId, { type: "message.delivered", messageIds: [m1], at: ++now });
+    await apply(sessionId, { type: "message.processing", messageIds: [m1], at: ++now });
+    await apply(sessionId, { type: "agent.text", uuid: "a1", text: "先做了一半", at: ++now });
+    await apply(sessionId, turnEnded([m1], { ok: false, error: QUOTA_ERR }));
+    const t1 = latestTurn()!;
+
+    const m2 = ledger.postUserMessage({ conversationId: convId, clientId: "m2", text: "换任务 B" }).messageId;
+    await apply(sessionId, { type: "message.delivered", messageIds: [m2], at: ++now });
+    await apply(sessionId, { type: "message.processing", messageIds: [m2], at: ++now });
+    await apply(sessionId, turnEnded([m2], { ok: false, error: QUOTA_ERR }));
+    expect(latestTurn()!.id).toBeGreaterThan(t1.id);
+    expect(latestTurn()!.firstOutputId).toBeNull();
+
+    expect(() => ledger.continueTurn(t1.id)).toThrowError(LedgerRequestError);
+    try {
+      ledger.continueTurn(t1.id, "codex");
+    } catch (err) {
+      expect((err as LedgerRequestError).code).toBe("conflict");
+    }
+  });
+
+  it("rejects continueTurn with 409 after a failed Continue once a newer user message opens a zero-output failed turn", async () => {
+    const { t1, contId } = await halfFailedTurn();
+    await apply(sessionId, { type: "message.delivered", messageIds: [contId], at: ++now });
+    await apply(sessionId, { type: "message.processing", messageIds: [contId], at: ++now });
+    await apply(sessionId, turnEnded([contId], { ok: false, error: QUOTA_ERR }));
+    expect(ledger.getMessage(contId)?.status).toBe("failed");
+
+    const m2 = ledger.postUserMessage({ conversationId: convId, clientId: "m2", text: "别续了，做新任务" }).messageId;
+    await apply(sessionId, { type: "message.delivered", messageIds: [m2], at: ++now });
+    await apply(sessionId, { type: "message.processing", messageIds: [m2], at: ++now });
+    await apply(sessionId, turnEnded([m2], { ok: false, error: QUOTA_ERR }));
+
+    expect(() => ledger.continueTurn(t1.id)).toThrowError(LedgerRequestError);
+    try {
+      ledger.continueTurn(t1.id, "codex");
+    } catch (err) {
+      expect((err as LedgerRequestError).code).toBe("conflict");
+    }
+  });
+
+  it("rejects continueTurn with 409 when an intermediate turn after T1 was stopped before a later zero-output failure", async () => {
+    const { t1, contId } = await halfFailedTurn();
+    await apply(sessionId, { type: "message.delivered", messageIds: [contId], at: ++now });
+    await apply(sessionId, { type: "message.processing", messageIds: [contId], at: ++now });
+    await apply(sessionId, turnEnded([contId], { ok: false, error: QUOTA_ERR }));
+    expect(ledger.getMessage(contId)?.status).toBe("failed");
+
+    await apply(sessionId, { type: "turn.started", at: ++now });
+    await apply(sessionId, { type: "turn.ended", messageIds: [], interrupted: true, ok: false, durationMs: 10, at: ++now });
+    await apply(sessionId, { type: "turn.started", at: ++now });
+    await apply(sessionId, turnEnded([], { ok: false, error: QUOTA_ERR }));
+    const outcomes = db.all<{ outcome: string | null }>("SELECT outcome FROM turns WHERE conversation_id = ? ORDER BY id", convId).map((r) => r.outcome);
+    expect(outcomes).toEqual(["failed", "failed", "interrupted", "failed"]);
+
+    expect(() => ledger.continueTurn(t1.id)).toThrowError(LedgerRequestError);
+    try {
+      ledger.continueTurn(t1.id, "codex");
+    } catch (err) {
+      expect((err as LedgerRequestError).code).toBe("conflict");
+    }
+  });
 });

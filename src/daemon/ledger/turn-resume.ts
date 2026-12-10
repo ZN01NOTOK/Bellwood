@@ -154,8 +154,8 @@ export function createLedgerTurnResume(ctx: LedgerContext, deps: TurnResumeDeps)
       if (conv === undefined || conv.pm_id === null) throw fail("conflict", "只有项目经理对话支持续跑失败轮次");
       persona.assertPmNotArchived(conv.pm_id);
       if (turn.status !== "ended" || turn.outcome !== "failed") throw fail("conflict", "只能续跑已失败的轮次");
-      const latest = db.get<{ status: string; outcome: string | null }>(
-        "SELECT status, outcome FROM turns WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+      const latest = db.get<{ id: TurnId; status: string; outcome: string | null }>(
+        "SELECT id, status, outcome FROM turns WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
         turn.conversationId,
       );
       if (latest?.status !== "ended" || latest.outcome !== "failed") throw fail("conflict", "对话最后一轮没有失败，无需续跑");
@@ -177,9 +177,16 @@ export function createLedgerTurnResume(ctx: LedgerContext, deps: TurnResumeDeps)
       let messageId: MessageId;
       if (existingForTurn !== undefined) {
         if (existingForTurn.status !== "failed") throw fail("conflict", "这一轮已在续跑或已完成");
+        if (
+          db.get("SELECT 1 FROM turns WHERE conversation_id = ? AND id > ? AND (status != 'ended' OR outcome IS NOT 'failed') LIMIT 1", turn.conversationId, turn.id) !== undefined ||
+          db.get("SELECT 1 FROM messages WHERE conversation_id = ? AND id > ? AND sender = 'user' LIMIT 1", turn.conversationId, existingForTurn.id) !== undefined
+        ) {
+          throw fail("conflict", "这一轮已被后续对话取代，无法续跑");
+        }
         requeueMessageIn(p, session.id, existingForTurn.id, "system");
         messageId = existingForTurn.id;
       } else {
+        if (latest.id !== turn.id) throw fail("conflict", "这一轮已被后续对话取代，无法续跑");
         const text = formatTurnContinuedText(turnTools.toolsOf(turn.id));
         const t = now();
         const row = db.get<MessageDbRow>(

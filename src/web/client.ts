@@ -1,4 +1,5 @@
 import type { AppApprovalId, DecideAppApprovalRequest, DecideAppApprovalResponse } from "../shared/app-approval.ts";
+import type { TurnId } from "../shared/turn.ts";
 import type { DecideSandboxApprovalRequest, DecideSandboxApprovalResponse, SandboxApprovalId } from "../shared/index.ts";
 import {
   API_PATHS, type OpenTerminalResponse, type ListTerminalsResponse, type TerminalTarget, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
@@ -101,7 +102,14 @@ import {
   type ResolveRouterItemRequest,
   type ResolveRouterItemResponse,
   type RecheckUserBlockerResponse,
+  type RetryMessageRequest,
   type RetryMessageResponse,
+  type ContinueTurnRequest,
+  type ContinueTurnResponse,
+  type PutFallbackRequest,
+  type PutFallbackResponse,
+  type PutPmFallbackRequest,
+  type PutPmFallbackResponse,
   type RewindMessageResponse,
   type RouterCommandId,
   type RouterCommandsPage,
@@ -399,7 +407,10 @@ export function createClient(device: DeviceId | null) {
     postRenewSession: (pmId: PmId) => postJson<RenewSessionResponse>(at(API_PATHS.renewSession(pmId))),
     postArchivePm: (pmId: PmId) => postJson<ArchivePmResponse>(at(API_PATHS.archivePm(pmId))),
     postUnarchivePm: (pmId: PmId) => postJson<ArchivePmResponse>(at(API_PATHS.unarchivePm(pmId))),
-    postRetryMessage: (messageId: MessageId) => postJson<RetryMessageResponse>(at(API_PATHS.retryMessage(messageId))),
+    postRetryMessage: (messageId: MessageId, body?: RetryMessageRequest) => postJson<RetryMessageResponse>(at(API_PATHS.retryMessage(messageId)), body),
+    postContinueTurn: (turnId: TurnId, body?: ContinueTurnRequest) => postJson<ContinueTurnResponse>(at(API_PATHS.continueTurn(turnId)), body),
+    putFallback: (body: PutFallbackRequest) => putJson<PutFallbackResponse>(at(API_PATHS.fallback), body),
+    putPmFallback: (pmId: PmId, body: PutPmFallbackRequest) => putJson<PutPmFallbackResponse>(at(API_PATHS.pmFallback(pmId)), body),
     postDecideAppApproval: (id: AppApprovalId, body: DecideAppApprovalRequest) =>
       postJson<DecideAppApprovalResponse>(at(API_PATHS.decideAppApproval(id)), body),
     postDecideSandboxApproval: (id: SandboxApprovalId, body: DecideSandboxApprovalRequest) =>

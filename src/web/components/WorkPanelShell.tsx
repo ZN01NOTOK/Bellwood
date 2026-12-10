@@ -170,6 +170,7 @@ function renderInfoTab(
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
       onManageProviders={() => c.openManageProviders(current.key)}
       onEditDefaults={() => c.openSettingsSection("capabilities", current.key)}
+      defaultFallback={state.fallback ?? "off"}
     />
   );
 }

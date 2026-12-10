@@ -1,6 +1,6 @@
 import type { LiveStreamStore } from "../stream-store.ts";
-import { memo, useCallback, useMemo, useState } from "react";
-import { HUB_COMPOSER_COMMANDS, type ConversationId, type MessageId, type PmId, type WorkerPick } from "../../shared/index.ts";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { effectiveFallback, HUB_COMPOSER_COMMANDS, type ConversationId, type FallbackChoice, type MessageId, type PmId, type WorkerPick } from "../../shared/index.ts";
 import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { visibleMessages, type ConversationEntry } from "../selectors.ts";
@@ -20,6 +20,7 @@ import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTe
 import { FileDropZone } from "./FileDropZone.tsx";
 import { MessageList } from "./MessageList.tsx";
 import type { MessageActions } from "./Messages.tsx";
+import { inputSpent, type ResumeContext } from "./RetryMenu.tsx";
 import { RowError } from "./SettingsList.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 import { useStop, type StopRequestResult } from "../useStop.ts";
@@ -90,6 +91,7 @@ export const Conversation = memo(function Conversation({
   onFocusDone,
   onOpenProfile,
   onManageProviders,
+  defaultFallback,
 }: {
   entry: ConversationEntry;
   view: ConversationView;
@@ -120,6 +122,8 @@ export const Conversation = memo(function Conversation({
   onFocusDone: () => void;
   onOpenProfile: (pmId: PmId) => void;
   onManageProviders?: () => void;
+  /** This computer's Fallback, which a PM set to Default follows. */
+  defaultFallback?: FallbackChoice;
 }) {
   const id = view.conversation.id;
   const streamSource = useMemo(() => streams && id !== undefined ? { id, store: streams } : undefined, [streams, id]);
@@ -156,9 +160,19 @@ export const Conversation = memo(function Conversation({
   const guardedMove = useCallback(() => guard(() => { void move(); }), [guard, move]);
   const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy, move: guardedMove },
     [sideChatPm, stop.busy, openSideChats, busy, guardedMove]);
+  const turnsRef = useRef(view.turns);
+  turnsRef.current = view.turns;
+  const resumeVendor = sideChatPm !== null ? entry.pm?.vendor : undefined;
+  const resumeFallback = effectiveFallback(entry.pm?.fallback, defaultFallback);
+  const resume = useMemo<ResumeContext | null>(() => resumeVendor === undefined ? null : {
+    current: resumeVendor,
+    fallback: resumeFallback,
+    spent: (messageId) => inputSpent(turnsRef.current, messageId),
+    continueTurn: (turnId, vendor) => client.postContinueTurn(turnId, vendor === undefined ? undefined : { vendor }),
+  }, [resumeVendor, resumeFallback, client]);
   const messageActions = useMemo<MessageActions>(
-    () => (archived ? actions : { ...actions, onAnswerAsk: async (messageId, body) => void (await client.postAnswerAsk(messageId, body)) }),
-    [actions, archived, client],
+    () => (archived ? actions : { ...actions, ...(resume !== null && { resume }), onAnswerAsk: async (messageId, body) => void (await client.postAnswerAsk(messageId, body)) }),
+    [actions, archived, client, resume],
   );
 
   const agent = useMemo(() => ({ name: entry.name, look: entry.look }), [entry.name, entry.look]);

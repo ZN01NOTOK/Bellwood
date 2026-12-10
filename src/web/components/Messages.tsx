@@ -48,6 +48,8 @@ import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { UserBlockerCard } from "./UserBlockerCard.tsx";
 import { WorkerReportText } from "./WorkerReportText.tsx";
+import { ContinueKey, RESUME_KEY, RetryMenu, switchableFailure, type ResumeContext } from "./RetryMenu.tsx";
+import type { TurnSummary } from "../../shared/turn.ts";
 import { leanReportOf } from "../worker-report-view.ts";
 
 export interface AgentIdentity {
@@ -60,7 +62,8 @@ export interface MessageActions {
   onOpenWorker: (workerConversationId: ConversationId) => void;
   openWorkerId?: ConversationId | null;
   retry: Record<MessageId, RetryPhase | undefined>;
-  onRetryMessage: (messageId: MessageId) => void;
+  onRetryMessage: (messageId: MessageId, vendor?: AgentVendor) => void;
+  resume?: ResumeContext;
   onRevertPersona: (changeId: PersonaChangeId) => Promise<void>;
   vendorOf?: (conversationId: ConversationId, sessionId?: import("../../shared/index.ts").SessionId | null) => AgentVendor | undefined;
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
@@ -240,6 +243,7 @@ export const TurnView = memo(
     highlightId,
     revertedChanges,
     leanReports = false,
+    failedTurn = null,
   }: {
     turn: Turn;
     identity: AgentIdentity;
@@ -251,6 +255,8 @@ export const TurnView = memo(
     highlightId?: MessageId | null;
     revertedChanges?: ReadonlySet<PersonaChangeId>;
     leanReports?: boolean;
+    /** The conversation's last turn when it failed after producing output and can still be continued. */
+    failedTurn?: TurnSummary | null;
   }) {
     const liveText = streamingText ? displayText(streamingText) : "";
     const hasLiveText = liveText.trim() !== "";
@@ -289,6 +295,13 @@ export const TurnView = memo(
               showDuration={tracked}
               onOpenWorker={actions.onOpenWorker}
             />
+            {!running && failedTurn !== null && actions.resume !== undefined && failedTurn.failureReason !== null && (
+              <ContinueKey
+                turn={failedTurn}
+                failure={describeFailure(failedTurn.failureReason, { vendor: actions.vendorOf?.(failedTurn.conversationId, failedTurn.sessionId) })}
+                resume={actions.resume}
+              />
+            )}
             {!running && lastText && (
               <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums pointer-coarse:min-h-11">
                 <CopyButton text={texts.map((m) => sanitizeAgentText(m.text)).join("\n\n")} />
@@ -316,7 +329,8 @@ export const TurnView = memo(
     prev.actions === next.actions &&
     prev.highlightId === next.highlightId &&
     prev.revertedChanges === next.revertedChanges &&
-    prev.leanReports === next.leanReports,
+    prev.leanReports === next.leanReports &&
+    prev.failedTurn === next.failedTurn,
 );
 
 type RevertPhase = "idle" | "busy" | "done" | "conflict" | "error";
@@ -732,12 +746,14 @@ function UserBubble({ message, actions }: { message: Message; actions: MessageAc
   const delivered = message.meta?.deliveryConfirmed === true;
   const failure = failed && message.failureReason ? describeFailure(message.failureReason, { vendor: message.sessionId == null ? undefined : actions.vendorOf?.(message.conversationId, message.sessionId) }) : null;
   const phase = actions.retry[message.id];
+  const resume = failure !== null && switchableFailure(failure.kind) && actions.resume?.spent(message.id) === false ? actions.resume : null;
+  const retry = (vendor?: AgentVendor) => actions.onRetryMessage(message.id, vendor);
   return (
     <article className="mt-6 flex flex-col items-end [[data-list-head]>&]:mt-2" data-side="right" data-status={message.status ?? undefined} title={formatTime(message.createdAt)}>
       <SentBody
         unsent={
           failed && !delivered ? (
-            <UnsentMark reason={failure?.text} raw={failure?.raw} retrying={phase === "retrying"} retryFailed={phase === "error"} onRetry={() => actions.onRetryMessage(message.id)} />
+            <UnsentMark reason={failure?.text} raw={failure?.raw} retrying={phase === "retrying"} retryFailed={phase === "error"} resume={resume} onRetry={retry} />
           ) : null
         }
       >
@@ -759,15 +775,11 @@ function UserBubble({ message, actions }: { message: Message; actions: MessageAc
         <AttachmentList attachments={attachments} muted={rewound} />
       </SentBody>
       {failed && delivered && (
-        <button
-          type="button"
-          className="touch-target text-minor text-muted-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:text-disabled-foreground"
-          title={[failure?.text, failure?.raw].filter(Boolean).join("\n")}
-          disabled={phase === "retrying"}
-          onClick={() => actions.onRetryMessage(message.id)}
-        >
-          {phase === "retrying" ? "Retrying…" : phase === "error" ? "Retry failed. Try again" : "Failed. Retry"}
-        </button>
+        <RetryMenu verb="Retry" context={resume} align="end" onPick={retry}>
+          <button type="button" className={RESUME_KEY} title={[failure?.text, failure?.raw].filter(Boolean).join("\n")} disabled={phase === "retrying"}>
+            {phase === "retrying" ? "Retrying…" : phase === "error" ? "Retry failed. Try again" : "Failed. Retry"}
+          </button>
+        </RetryMenu>
       )}
     </article>
   );
@@ -792,12 +804,14 @@ export function UnsentMark({
   reason,
   raw,
   onRetry,
+  resume = null,
   retrying = false,
   retryFailed = false,
 }: {
   reason?: string | undefined;
   raw?: string | undefined;
-  onRetry?: () => void;
+  onRetry?: (vendor?: AgentVendor) => void;
+  resume?: ResumeContext | null;
   retrying?: boolean;
   retryFailed?: boolean;
 }) {
@@ -826,18 +840,19 @@ export function UnsentMark({
   }
   const label = `${UNSENT_LABEL}. Click to resend`;
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={(detail ? `${UNSENT_LABEL}: ${detail}. Click to resend` : label) + rawLine}
-      aria-busy={retrying || undefined}
-      disabled={retrying}
-      data-unsent
-      className="group touch-target flex shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default"
-      onClick={onRetry}
-    >
-      {mark}
-    </button>
+    <RetryMenu verb="Retry" context={resume} align="end" onPick={onRetry}>
+      <button
+        type="button"
+        aria-label={label}
+        title={(detail ? `${UNSENT_LABEL}: ${detail}. Click to resend` : label) + rawLine}
+        aria-busy={retrying || undefined}
+        disabled={retrying}
+        data-unsent
+        className="group touch-target flex shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default"
+      >
+        {mark}
+      </button>
+    </RetryMenu>
   );
 }
 

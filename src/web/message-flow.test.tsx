@@ -456,7 +456,7 @@ describe("消息状态（照微信）：不写字，只有没发出去左边一�
     expect(mark.querySelector("span")).not.toHaveClass("text-white");
     expect(mark.querySelector("span")!.className).not.toMatch(/rounded-/);
     fireEvent.click(mark);
-    expect(onRetryMessage).toHaveBeenCalledWith(1);
+    expect(onRetryMessage).toHaveBeenCalledWith(1, undefined);
   });
 
   it("失败没有原因（老数据）：只有感叹号，title 是“Not sent. Click to resend”", () => {
@@ -533,7 +533,7 @@ describe("送达与执行失败分开显示", () => {
     const retry = screen.getByRole("button", { name: "Failed. Retry" });
     expect(retry.title).toContain("GOAWAY");
     await userEvent.click(retry);
-    expect(onRetryMessage).toHaveBeenCalledWith(1);
+    expect(onRetryMessage).toHaveBeenCalledWith(1, undefined);
   });
   it("服务端未送达而失败，仍显示红色发送失败标记", () => {
     const { container } = list([makeUserMessage({ id: 1, status: "failed", failureReason: "spawn_failed: rejected" })]);

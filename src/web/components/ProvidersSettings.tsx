@@ -31,6 +31,7 @@ import {
   detailLabelsOf,
   type ActiveDetail,
 } from "./ProvidersChrome.tsx";
+import { ProvidersFallbackGroup } from "./FallbackSettings.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
@@ -300,6 +301,8 @@ export function ProvidersListSection({
           ))
         )}
       </SettingsGroup>
+
+      <ProvidersFallbackGroup key={model.deviceKey} model={model} />
     </>
   );
 }

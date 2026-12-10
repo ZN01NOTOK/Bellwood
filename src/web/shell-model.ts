@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isTaskNodeAwaitingUserAction,
+  type AgentVendor,
   type ConversationId,
   type DesktopWindowMinSizeRequest,
   type Message,
@@ -331,7 +332,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const actions = useMemo(
     () => ({
       retry: state.retry,
-      onRetryMessage: (messageId: number) => void hub.retryMessage(messageId),
+      onRetryMessage: (messageId: number, vendor?: AgentVendor) => void hub.retryMessage(messageId, vendor),
       onOpenWorker: openWorkerConversation,
       onRevertPersona: async (changeId: PersonaChangeId) => {
         await hub.client.postRevertPersonaChange(changeId);

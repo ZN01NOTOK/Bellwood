@@ -1545,11 +1545,12 @@ it("keeps Worker role partition, metadata, and recent-Worker status views refere
   expect(roleScorecardInlineSummary(activeRole)).toBeNull();
   const scoredRole = makeWorkerRoleView({
     ...activeRole,
-    scorecard: { ...activeRole.scorecard, uses7d: 2, uses30d: 4, settled30d: 4, firstPass30d: 3 },
+    scorecard: { ...activeRole.scorecard, uses7d: 2, uses14d: 4, settled14d: 4, firstPass14d: 3 },
   });
   const inline = roleScorecardInlineSummary(scoredRole);
   expect(roleScorecardInlineSummary(scoredRole)).toBe(inline);
   expect(inline).toMatchObject({ usageText: "2/4 runs", passText: "75% pass" });
+  expect(inline?.tooltip).toContain("14d: 4");
   expect(roleScorecardInlineSummary({ ...scoredRole, scorecard: { ...scoredRole.scorecard, uses7d: 3 } })).not.toBe(inline);
 
   const workerStatus = recentWorkerStatusView(recent);

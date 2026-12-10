@@ -422,17 +422,18 @@ describe("hub role, --role, task graph step role, and permissions", () => {
 
     const listOut = await callHub(pmASessionId, ["role", "list"]);
     expect(listOut.code, listOut.stderr).toBe(HUB_EXIT.ok);
-    expect(listOut.stdout).toContain("7天 1 / 30天 1");
+    expect(listOut.stdout).toContain("7天 1 / 14天 1");
     expect(listOut.stdout).toContain("修订 1 次");
-    expect(listOut.stdout).toContain("同项目无角色裸派基线（30天）");
+    expect(listOut.stdout).toContain("同项目无角色裸派基线（14天）");
     expect(listOut.stdout).not.toContain("\u00b7");
 
     const showOut = await callHub(pmASessionId, ["role", "show", "实现"]);
     expect(showOut.code, showOut.stderr).toBe(HUB_EXIT.ok);
-    expect(showOut.stdout).toContain("--- 客观成绩单（近 30 天） ---");
+    expect(showOut.stdout).toContain("--- 客观成绩单（近 14 天） ---");
+    expect(showOut.stdout).toContain("首轮通过率：暂无样本");
     expect(showOut.stdout).toContain("下游审查判 FAIL（作为被审交付）");
     expect(showOut.stdout).toContain("下游审查判 FAIL（自身作为审查步）");
-    expect(showOut.stdout).toContain("同项目无角色裸派基线（30天）");
+    expect(showOut.stdout).toContain("同项目无角色裸派基线（14天）");
     expect(showOut.stdout).not.toContain("\u00b7");
   });
 

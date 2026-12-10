@@ -44,14 +44,14 @@ function formatRecentSummary(role: Pick<WorkerRoleView, "recentWorkers">): strin
 function formatListScorecard(role: WorkerRoleView): string {
   const s = role.scorecard;
   const parts: string[] = [
-    `${ROLE_SCORECARD_SHORT_WINDOW_DAYS}天 ${s.uses7d} / ${ROLE_SCORECARD_LONG_WINDOW_DAYS}天 ${s.uses30d}`,
+    `${ROLE_SCORECARD_SHORT_WINDOW_DAYS}天 ${s.uses7d} / ${ROLE_SCORECARD_LONG_WINDOW_DAYS}天 ${s.uses14d}`,
   ];
   if (s.lastUsedAt !== null) parts.push(`最后 ${formatDay(s.lastUsedAt)}`);
   if (s.revisionCount > 0) parts.push(`修订 ${s.revisionCount} 次`);
-  if (s.settled30d > 0) parts.push(`首轮通过 ${formatRate(s.firstPass30d, s.settled30d)}`);
+  if (s.settled14d > 0) parts.push(`首轮通过 ${formatRate(s.firstPass14d, s.settled14d)}`);
   if (s.deliveredReviewFail.total > 0) parts.push(`被审 FAIL ${formatMetric(s.deliveredReviewFail)}`);
   if (s.asReviewerFail.total > 0) parts.push(`审查判 FAIL ${formatMetric(s.asReviewerFail)}`);
-  if (s.uses30d > 0) {
+  if (s.rework.total > 0 || s.timeout.total > 0 || s.problem.total > 0) {
     parts.push(`返工 ${formatMetric(s.rework)}，超时 ${formatMetric(s.timeout)}，problem ${formatMetric(s.problem)}`);
   }
   if (s.revisionComparison !== null) {
@@ -65,13 +65,13 @@ function formatListScorecard(role: WorkerRoleView): string {
 
 function formatBareBaselineLine(b: WorkerRoleBareBaseline): string {
   const parts: string[] = [
-    `${ROLE_SCORECARD_SHORT_WINDOW_DAYS}天 ${b.uses7d} / ${ROLE_SCORECARD_LONG_WINDOW_DAYS}天 ${b.uses30d}`,
+    `${ROLE_SCORECARD_SHORT_WINDOW_DAYS}天 ${b.uses7d} / ${ROLE_SCORECARD_LONG_WINDOW_DAYS}天 ${b.uses14d}`,
   ];
   if (b.lastUsedAt !== null) parts.push(`最后 ${formatDay(b.lastUsedAt)}`);
-  if (b.settled30d > 0) parts.push(`首轮通过 ${formatRate(b.firstPass30d, b.settled30d)}`);
+  if (b.settled14d > 0) parts.push(`首轮通过 ${formatRate(b.firstPass14d, b.settled14d)}`);
   if (b.deliveredReviewFail.total > 0) parts.push(`被审 FAIL ${formatMetric(b.deliveredReviewFail)}`);
   if (b.asReviewerFail.total > 0) parts.push(`审查判 FAIL ${formatMetric(b.asReviewerFail)}`);
-  if (b.uses30d > 0) {
+  if (b.rework.total > 0 || b.timeout.total > 0 || b.problem.total > 0) {
     parts.push(`返工 ${formatMetric(b.rework)}，超时 ${formatMetric(b.timeout)}，problem ${formatMetric(b.problem)}`);
   }
   return `同项目无角色裸派基线（${ROLE_SCORECARD_LONG_WINDOW_DAYS}天）：${parts.join(" | ")}`;
@@ -79,7 +79,7 @@ function formatBareBaselineLine(b: WorkerRoleBareBaseline): string {
 
 function formatRoleListText(roles: readonly WorkerRoleView[], bareBaseline: WorkerRoleBareBaseline): string {
   if (roles.length === 0) {
-    if (bareBaseline.uses30d === 0) return "当前项目还没有配置 Worker 角色。";
+    if (bareBaseline.uses14d === 0) return "当前项目还没有配置 Worker 角色。";
     return `当前项目还没有配置 Worker 角色。\n${formatBareBaselineLine(bareBaseline)}`;
   }
   const lines = roles.map((r) => {
@@ -87,7 +87,7 @@ function formatRoleListText(roles: readonly WorkerRoleView[], bareBaseline: Work
     const findings = r.findingCount > 0 ? ` | ${r.findingCount} 项待整理` : "";
     return `- ${r.name}（${r.summary}）| r${r.revision} | ${formatSize(r.memoryBytes)} | ${files}${findings}${formatListScorecard(r)}${formatRecentSummary(r)}`;
   });
-  const baseLine = bareBaseline.uses30d > 0 ? `\n${formatBareBaselineLine(bareBaseline)}` : "";
+  const baseLine = bareBaseline.uses14d > 0 ? `\n${formatBareBaselineLine(bareBaseline)}` : "";
   return `项目 Worker 角色：\n${lines.join("\n")}${baseLine}`;
 }
 
@@ -95,8 +95,8 @@ function formatDetailScorecard(role: WorkerRoleDetail): string {
   const s = role.scorecard;
   const b = role.bareBaseline;
   const lines: string[] = [
-    `- 用量：近 ${ROLE_SCORECARD_SHORT_WINDOW_DAYS} 天 ${s.uses7d} 次，近 ${ROLE_SCORECARD_LONG_WINDOW_DAYS} 天 ${s.uses30d} 次；最后使用：${s.lastUsedAt === null ? "暂无" : formatDay(s.lastUsedAt)}；修订：${s.revisionCount} 次（当前 r${role.revision}）`,
-    `- 首轮通过率：${formatRate(s.firstPass30d, s.settled30d)}`,
+    `- 用量：近 ${ROLE_SCORECARD_SHORT_WINDOW_DAYS} 天 ${s.uses7d} 次，近 ${ROLE_SCORECARD_LONG_WINDOW_DAYS} 天 ${s.uses14d} 次；最后使用：${s.lastUsedAt === null ? "暂无" : formatDay(s.lastUsedAt)}；修订：${s.revisionCount} 次（当前 r${role.revision}）`,
+    `- 首轮通过率：${formatRate(s.firstPass14d, s.settled14d)}`,
     `- 下游审查判 FAIL（作为被审交付）：${formatMetric(s.deliveredReviewFail)}`,
     `- 下游审查判 FAIL（自身作为审查步）：${formatMetric(s.asReviewerFail)}`,
     `- 返工：${formatMetric(s.rework)}；超时：${formatMetric(s.timeout)}；problem：${formatMetric(s.problem)}`,

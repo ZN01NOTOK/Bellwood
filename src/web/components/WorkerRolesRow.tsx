@@ -937,7 +937,7 @@ export function WorkerRolesRow({
             )}
           </SettingsGroup>
 
-          {data.bareBaseline !== undefined && data.bareBaseline.uses30d > 0 && (
+          {data.bareBaseline !== undefined && data.bareBaseline.uses14d > 0 && (
             <RoleBareBaselineSection baseline={data.bareBaseline} />
           )}
 

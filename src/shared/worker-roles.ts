@@ -56,10 +56,10 @@ export interface RoleRevisionComparison {
 
 export interface WorkerRoleBareBaseline {
   readonly uses7d: number;
-  readonly uses30d: number;
+  readonly uses14d: number;
   readonly lastUsedAt: number | null;
-  readonly settled30d: number;
-  readonly firstPass30d: number;
+  readonly settled14d: number;
+  readonly firstPass14d: number;
   readonly deliveredReviewFail: RoleRateMetric;
   readonly asReviewerFail: RoleRateMetric;
   readonly rework: RoleRateMetric;
@@ -76,10 +76,10 @@ export interface WorkerRoleScorecard extends WorkerRoleBareBaseline {
 export function emptyWorkerRoleBareBaseline(): WorkerRoleBareBaseline {
   return {
     uses7d: 0,
-    uses30d: 0,
+    uses14d: 0,
     lastUsedAt: null,
-    settled30d: 0,
-    firstPass30d: 0,
+    settled14d: 0,
+    firstPass14d: 0,
     deliveredReviewFail: { count: 0, total: 0 },
     asReviewerFail: { count: 0, total: 0 },
     rework: { count: 0, total: 0 },

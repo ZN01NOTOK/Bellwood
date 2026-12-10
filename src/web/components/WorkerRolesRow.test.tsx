@@ -380,11 +380,11 @@ describe("WorkerRolesRow", () => {
     const nowMs = Date.now();
     const bareBaseline = {
       uses7d: 2,
-      uses30d: 4,
+      uses14d: 4,
       lastUsedAt: nowMs - 3_600_000,
-      settled30d: 4,
-      firstPass30d: 2,
-      deliveredReviewFail: { count: 1, total: 2 },
+      settled14d: 0,
+      firstPass14d: 0,
+      deliveredReviewFail: { count: 0, total: 0 },
       asReviewerFail: { count: 0, total: 0 },
       rework: { count: 1, total: 4 },
       timeout: { count: 0, total: 4 },
@@ -397,10 +397,10 @@ describe("WorkerRolesRow", () => {
       revision: 2,
       scorecard: {
         uses7d: 3,
-        uses30d: 5,
+        uses14d: 5,
         lastUsedAt: nowMs - 1_800_000,
-        settled30d: 4,
-        firstPass30d: 3,
+        settled14d: 4,
+        firstPass14d: 3,
         deliveredReviewFail: { count: 1, total: 3 },
         asReviewerFail: { count: 0, total: 0 },
         rework: { count: 1, total: 5 },
@@ -427,11 +427,12 @@ describe("WorkerRolesRow", () => {
 
     expect(await screen.findByText("builder")).toBeInTheDocument();
     expect(screen.getByText("3/5 runs, 75% pass")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "No-role baseline (30d)" })).toBeInTheDocument();
+    const baselineRegion = screen.getByRole("region", { name: "No-role baseline (14d)" });
+    expect(within(baselineRegion).getByText("—")).toBeInTheDocument();
     expect(container.textContent).not.toContain("\u00b7");
 
     await user.click(screen.getByRole("button", { name: /builder/ }));
-    const scorecardRegion = await screen.findByRole("region", { name: "Scorecard (30d)" });
+    const scorecardRegion = await screen.findByRole("region", { name: "Scorecard (14d)" });
     expect(within(scorecardRegion).getByText("3 / 5")).toBeInTheDocument();
     expect(within(scorecardRegion).getByText("r2 (1 edit)")).toBeInTheDocument();
     expect(within(scorecardRegion).getByText("75% (3/4)")).toBeInTheDocument();
@@ -444,11 +445,11 @@ describe("WorkerRolesRow", () => {
     expect(container.textContent).not.toContain("\u00b7");
   });
 
-  it("hides no-role baseline section when project has zero bare workers in 30d", async () => {
+  it("hides no-role baseline section when project has zero bare workers in 14d", async () => {
     const role = makeWorkerRoleView({ id: 1, name: "reviewer", summary: "Reviews PR diffs" });
     api.getWorkerRoles = () => ({ status: 200, body: { roles: [role] } });
     renderRoles();
     expect(await screen.findByText("reviewer")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "No-role baseline (30d)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "No-role baseline (14d)" })).not.toBeInTheDocument();
   });
 });

@@ -109,7 +109,7 @@ export function RoleBareBaselineSection({
   baseline: WorkerRoleBareBaseline;
   title?: string;
 }): React.ReactElement | null {
-  if (baseline.uses30d === 0 && baseline.lastUsedAt === null) return null;
+  if (baseline.uses14d === 0 && baseline.lastUsedAt === null) return null;
   return (
     <SettingsGroup
       title={title}
@@ -124,12 +124,12 @@ export function RoleBareBaselineSection({
     >
       <MetricRow
         label={`Runs (${ROLE_SCORECARD_SHORT_WINDOW_DAYS}d / ${ROLE_SCORECARD_LONG_WINDOW_DAYS}d)`}
-        value={`${baseline.uses7d} / ${baseline.uses30d}`}
+        value={`${baseline.uses7d} / ${baseline.uses14d}`}
       />
       <MetricRow
         label="First-pass"
-        value={formatRate(baseline.firstPass30d, baseline.settled30d)}
-        tone={baseline.settled30d === 0 ? "muted" : "default"}
+        value={formatRate(baseline.firstPass14d, baseline.settled14d)}
+        tone={baseline.settled14d === 0 ? "muted" : "default"}
       />
       {baseline.deliveredReviewFail.total > 0 && (
         <MetricRow
@@ -181,13 +181,13 @@ export function RoleScorecardSection({ detail }: { detail: WorkerRoleDetail }): 
       >
         <MetricRow
           label={`Runs (${ROLE_SCORECARD_SHORT_WINDOW_DAYS}d / ${ROLE_SCORECARD_LONG_WINDOW_DAYS}d)`}
-          value={`${s.uses7d} / ${s.uses30d}`}
+          value={`${s.uses7d} / ${s.uses14d}`}
         />
         <MetricRow label="Revisions" value={`r${detail.revision} (${editsLabel})`} />
         <MetricRow
           label="First-pass"
-          value={formatRate(s.firstPass30d, s.settled30d)}
-          tone={s.settled30d === 0 ? "muted" : "default"}
+          value={formatRate(s.firstPass14d, s.settled14d)}
+          tone={s.settled14d === 0 ? "muted" : "default"}
         />
         <MetricRow
           label="Review FAIL (delivered)"
@@ -238,7 +238,7 @@ export function RoleScorecardSection({ detail }: { detail: WorkerRoleDetail }): 
         </div>
       )}
 
-      {detail.bareBaseline.uses30d > 0 && <RoleBareBaselineSection baseline={detail.bareBaseline} />}
+      {detail.bareBaseline.uses14d > 0 && <RoleBareBaselineSection baseline={detail.bareBaseline} />}
     </>
   );
 }

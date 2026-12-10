@@ -1,5 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  ROLE_SCORECARD_LONG_WINDOW_DAYS,
+  ROLE_SCORECARD_SHORT_WINDOW_DAYS,
   checkMemoryEnvEntries,
   checkMemoryEnvKey,
   memoryOwnerKey,
@@ -186,14 +188,14 @@ export function roleMetaSummary(role: WorkerRoleView): RoleMetaSummary {
 export function roleScorecardInlineSummary(role: WorkerRoleView): RoleScorecardInlineSummary | null {
   if (scorecardInlineCache.has(role)) return scorecardInlineCache.get(role) ?? null;
   const s = role.scorecard;
-  if (s.uses30d === 0) {
+  if (s.uses14d === 0) {
     scorecardInlineCache.set(role, null);
     return null;
   }
-  const usageText = `${s.uses7d}/${s.uses30d} runs`;
-  const passText = s.settled30d > 0 ? `${Math.round((s.firstPass30d / s.settled30d) * 100)}% pass` : null;
-  const tooltipParts = [`7d: ${s.uses7d}, 30d: ${s.uses30d}`];
-  if (s.settled30d > 0) tooltipParts.push(`first-pass ${s.firstPass30d}/${s.settled30d}`);
+  const usageText = `${s.uses7d}/${s.uses14d} runs`;
+  const passText = s.settled14d > 0 ? `${Math.round((s.firstPass14d / s.settled14d) * 100)}% pass` : null;
+  const tooltipParts = [`${ROLE_SCORECARD_SHORT_WINDOW_DAYS}d: ${s.uses7d}, ${ROLE_SCORECARD_LONG_WINDOW_DAYS}d: ${s.uses14d}`];
+  if (s.settled14d > 0) tooltipParts.push(`first-pass ${s.firstPass14d}/${s.settled14d}`);
   if (s.deliveredReviewFail.total > 0) {
     tooltipParts.push(`review FAIL ${s.deliveredReviewFail.count}/${s.deliveredReviewFail.total}`);
   }

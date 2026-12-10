@@ -8,9 +8,12 @@ import {
   ROLE_BARE_DISPATCH_REMIND_WINDOW_MS,
   ROLE_DISPATCH_REMINDER_SESSIONS_MAX,
   ROLE_RECENT_WORKERS,
+  ROLE_SCORECARD_LONG_WINDOW_DAYS,
   ROLE_SCORECARD_LONG_WINDOW_MS,
   ROLE_SCORECARD_REVISIONS_MAX,
+  ROLE_SCORECARD_SCAN_MAX_WORKERS,
   ROLE_SCORECARD_SHORT_WINDOW_MS,
+  WORKER_RETENTION_DAYS,
   WORKER_ROLES_MAX_PER_PROJECT,
   WORKER_ROLE_CHANGES_LIMIT,
 } from "../../shared/limits.ts";
@@ -305,7 +308,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
     expect(detail.recentWorkers[1]).toMatchObject({ title: `审查任务 ${ROLE_RECENT_WORKERS - 1}`, reportStatus: "done" });
   });
 
-  it("computes objective 7d/30d scorecard, both review FAIL perspectives, rework/timeout/problem, revision delta, and bare baseline without trusting self-reported done", () => {
+  it("computes objective 7d/14d scorecard, both review FAIL perspectives, rework/timeout/problem, revision delta, and bare baseline without trusting self-reported done", () => {
     const a = makePmWithProject("成绩单PM", repoA);
     const b = makePmWithProject("他项PM", repoB);
 
@@ -404,7 +407,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
 
     const reviewJson = JSON.stringify({ branch: "feat", headCommit: "abc", originCommit: null, pr: null });
 
-    // 1. Old (>30d) builder run: excluded from 30d counts, but older than newer runs.
+    // 1. Old (>14d) builder run: excluded from 14d counts, but older than newer runs.
+    expect(ROLE_SCORECARD_LONG_WINDOW_DAYS).toBe(WORKER_RETENTION_DAYS);
     const oldW = insertWorker({
       projectId: a.project.id,
       pmId: a.pm.id,
@@ -476,7 +480,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
     );
     db.run("INSERT INTO task_graph_edges (graph_id, from_key, to_key) VALUES (?, 'impl', 'rev')", g1);
 
-    // 3. r1 builder (8d ago): clean pass with gate-decide & user-blocker-resumed (negative controls: neither counts as rework).
+    // 3. r1 builder (8d ago): completed graph step cleanly with gate-decide & user-blocker-resumed (negative controls: neither counts as rework).
     const t8d = now - ROLE_SCORECARD_SHORT_WINDOW_MS - 24 * 60 * 60 * 1000;
     const bR1Pass = insertWorker({
       projectId: a.project.id,
@@ -506,6 +510,23 @@ describe("worker roles ledger, memory audit, and retention", () => {
       t8d + 60,
     );
     insertReport(a.conversation.id, bR1Pass.id, bR1Pass.convId, "done", t8d + 100);
+    const gR1Pass = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GR1Pass', 'completed', ?, ?) RETURNING id`,
+      a.project.id,
+      a.pm.id,
+      a.conversation.id,
+      t8d,
+      t8d + 120,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'impl', 'Impl', 'done', 0, ?, ?, ?)`,
+      gR1Pass,
+      JSON.stringify([bR1Pass.id]),
+      t8d,
+      t8d + 120,
+    );
 
     // 4. r2 builder (2d ago): clean pass + downstream review PASS.
     const t2d = now - 2 * 24 * 60 * 60 * 1000;
@@ -565,7 +586,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
     );
     db.run("INSERT INTO task_graph_edges (graph_id, from_key, to_key) VALUES (?, 'impl', 'rev')", g2);
 
-    // 5. r2 builder (1d ago): PM bounce-back rework + timeout + problem.
+    // 5. r2 builder (1d ago): completed graph step AFTER PM bounce-back rework + timeout + problem (settled, NOT first-pass).
     const t1d = now - 24 * 60 * 60 * 1000;
     const bR2Rough = insertWorker({
       projectId: a.project.id,
@@ -597,8 +618,37 @@ describe("worker roles ledger, memory audit, and retention", () => {
     );
     insertReport(a.conversation.id, bR2Rough.id, bR2Rough.convId, "problem", t1d + 100, "stuck", "1");
     insertReport(a.conversation.id, bR2Rough.id, bR2Rough.convId, "done", t1d + 200, "fixed", "2");
+    const gR2Rough = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GR2Rough', 'completed', ?, ?) RETURNING id`,
+      a.project.id,
+      a.pm.id,
+      a.conversation.id,
+      t1d,
+      t1d + 220,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'impl', 'Impl', 'done', 0, ?, ?, ?)`,
+      gR2Rough,
+      JSON.stringify([bR2Rough.id]),
+      t1d,
+      t1d + 220,
+    );
 
-    // 6. r2 builder still open & running (counts in uses7d/uses30d, NOT in settled30d).
+    // 5b. Negative control: off-graph r2 builder that ONLY self-reported done (no task graph / downstream verification) must NOT enter First-pass denominator or numerator.
+    const bR2OffGraphDone = insertWorker({
+      projectId: a.project.id,
+      pmId: a.pm.id,
+      pmConvId: a.conversation.id,
+      title: "r2-off-graph-self-done",
+      createdAt: t1d + 300,
+      roleId: builderV1.id,
+      roleRevision: 2,
+    });
+    insertReport(a.conversation.id, bR2OffGraphDone.id, bR2OffGraphDone.convId, "done", t1d + 350);
+
+    // 6. r2 builder still open & running (counts in uses7d/uses14d, NOT in settled14d).
     const tNow = now - 10_000;
     insertWorker({
       projectId: a.project.id,
@@ -649,17 +699,17 @@ describe("worker roles ledger, memory audit, and retention", () => {
 
     const builderDetail = ledger.getWorkerRole(a.project.id, "builder");
     expect(builderDetail.scorecard).toMatchObject({
-      uses7d: 3, // bR2Pass, bR2Rough, r2-open
-      uses30d: 5, // + bR1Fail, bR1Pass (oldW excluded)
+      uses7d: 4, // bR2Pass, bR2Rough, bR2OffGraphDone, r2-open
+      uses14d: 6, // + bR1Fail, bR1Pass (oldW excluded)
       lastUsedAt: tNow,
       revisionCount: 1,
-      settled30d: 4, // r2-open excluded
-      firstPass30d: 2, // bR1Pass + bR2Pass (bR1Fail failed downstream review, bR2Rough reworked/timed out/problem)
+      settled14d: 4, // bR2OffGraphDone & r2-open excluded (no objective downstream verification)
+      firstPass14d: 2, // bR1Pass + bR2Pass (bR1Fail failed downstream review, bR2Rough reworked/timed out/problem)
       deliveredReviewFail: { count: 1, total: 2 },
       asReviewerFail: { count: 0, total: 0 },
-      rework: { count: 1, total: 5 },
-      timeout: { count: 1, total: 5 },
-      problem: { count: 1, total: 5 },
+      rework: { count: 1, total: 6 },
+      timeout: { count: 1, total: 6 },
+      problem: { count: 1, total: 6 },
       revisionComparison: {
         beforeRevisionMax: 1,
         currentRevision: 2,
@@ -668,26 +718,27 @@ describe("worker roles ledger, memory audit, and retention", () => {
       },
     });
     expect(builderDetail.scorecard.byRevision).toEqual([
-      { revision: 2, uses: 3, settled: 2, firstPass: 1, rework: 1, deliveredReviewFail: 0, deliveredReviewTotal: 1 },
+      { revision: 2, uses: 4, settled: 2, firstPass: 1, rework: 1, deliveredReviewFail: 0, deliveredReviewTotal: 1 },
       { revision: 1, uses: 2, settled: 2, firstPass: 1, rework: 0, deliveredReviewFail: 1, deliveredReviewTotal: 1 },
     ]);
 
     const reviewerDetail = ledger.getWorkerRole(a.project.id, "reviewer");
     expect(reviewerDetail.scorecard).toMatchObject({
       uses7d: 1,
-      uses30d: 2,
-      settled30d: 2,
-      firstPass30d: 2, // Reviewer judging FAIL is doing its job, not a failure of the reviewer!
+      uses14d: 2,
+      settled14d: 2,
+      firstPass14d: 2, // Reviewer judging FAIL is doing its job, not a failure of the reviewer!
       deliveredReviewFail: { count: 0, total: 0 },
       asReviewerFail: { count: 1, total: 2 },
       revisionComparison: null,
     });
 
+    // Standalone off-graph bare workers have no downstream verification: excluded from First-pass denominator, counted in Runs & Problem.
     expect(builderDetail.bareBaseline).toMatchObject({
       uses7d: 2,
-      uses30d: 2,
-      settled30d: 2,
-      firstPass30d: 1,
+      uses14d: 2,
+      settled14d: 0,
+      firstPass14d: 0,
       problem: { count: 1, total: 2 },
     });
     expect(ledger.getWorkerRoleBareBaseline(a.project.id)).toEqual(builderDetail.bareBaseline);
@@ -784,7 +835,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
     expect(sc.rework).toEqual({ count: 1, total: 3 });
     expect(sc.timeout).toEqual({ count: 1, total: 3 });
     expect(sc.problem).toEqual({ count: 1, total: 3 }); // wTakeoverOld only; wUserStopped excluded
-    expect(sc.firstPass30d).toBe(1); // wTakeoverNew completed step cleanly
+    expect(sc.settled14d).toBe(2); // wTakeoverOld (replaced) + wTakeoverNew (completed); wUserStopped excluded
+    expect(sc.firstPass14d).toBe(1); // wTakeoverNew completed step cleanly
 
     // Negative control: bare workers older than 7 days do not trigger the 0-role threshold.
     ledger.removeWorkerRole({ kind: "user" }, project.id, "impl", "清理角色测零角色阈值");
@@ -798,5 +850,145 @@ describe("worker roles ledger, memory audit, and retention", () => {
     );
     expect(res.text).not.toContain("role set");
     expect(ROLE_DISPATCH_REMINDER_SESSIONS_MAX).toBeGreaterThan(0);
+  });
+
+  it("excludes purged conversations from message-dependent denominators while preserving Runs, and bounds lastUsedAt scan", () => {
+    const { pm, project, conversation } = makePmWithProject("留存边界PM", repoA);
+    const builder = ledger.setWorkerRole({ kind: "user" }, project.id, "builder", { summary: "实现", text: "- [rule] ok" }).role;
+    const purgedOnly = ledger.setWorkerRole({ kind: "user" }, project.id, "purged-only", { summary: "仅清理", text: "- [rule] ok" }).role;
+    const legacy = ledger.setWorkerRole({ kind: "user" }, project.id, "legacy", { summary: "远古", text: "- [rule] ok" }).role;
+    const withinCap = ledger.setWorkerRole({ kind: "user" }, project.id, "within-cap", { summary: "界内", text: "- [rule] ok" }).role;
+
+    const seedWorker = (title: string, createdAt: number, roleId: number | null) => {
+      const wc = db.get<{ id: number }>(
+        "INSERT INTO conversations (kind, pm_id, project_id, title, created_at) VALUES ('worker', ?, ?, ?, ?) RETURNING id",
+        pm.id,
+        project.id,
+        title,
+        createdAt,
+      )!.id;
+      const wid = db.get<{ id: number }>(
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, created_at, updated_at, kind)
+         VALUES (?, ?, ?, ?, ?, 't', 'main', 'ended', ?, ?, 'task') RETURNING id`,
+        project.id,
+        pm.id,
+        conversation.id,
+        wc,
+        title,
+        createdAt,
+        createdAt,
+      )!.id;
+      if (roleId !== null) {
+        db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, 1)", wid, roleId);
+      }
+      return { id: wid, convId: wc };
+    };
+
+    const completeStepFor = (title: string, wid: number, at: number) => {
+      const gid = db.get<{ id: number }>(
+        `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'completed', ?, ?) RETURNING id`,
+        project.id,
+        pm.id,
+        conversation.id,
+        title,
+        at,
+        at + 50,
+      )!.id;
+      db.run(
+        `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
+         VALUES (?, 's1', 'Step', 'done', 0, ?, ?, ?)`,
+        gid,
+        JSON.stringify([wid]),
+        at,
+        at + 50,
+      );
+    };
+
+    // Two reworked graph runs inside 14d; one will be purged like worker-retention (>300 ended workers), one stays unpurged.
+    const t2d = now - 2 * 24 * 60 * 60 * 1000;
+    const wPurged = seedWorker("purged-run", t2d, builder.id);
+    const wAlive = seedWorker("alive-run", t2d + 1_000, builder.id);
+    completeStepFor("G-purged", wPurged.id, t2d);
+    completeStepFor("G-alive", wAlive.id, t2d + 1_000);
+    for (const w of [wPurged, wAlive]) {
+      db.run(
+        `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+         VALUES (?, ?, 'pm', 'text', 'followup rework', ?, 'replied', ?, ?)`,
+        w.convId,
+        w.id,
+        `pm:worker:${w.id}:rework`,
+        t2d + 10,
+        t2d + 10,
+      );
+    }
+    db.run(
+      `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, 'system', 'worker', 'err', ?, ?, 'replied', ?, ?)`,
+      conversation.id,
+      wPurged.id,
+      JSON.stringify({ event: "report", status: "problem" }),
+      `worker:${wPurged.id}:report:1`,
+      t2d + 20,
+      t2d + 20,
+    );
+
+    // Before purge: both workers contribute to rework (2/2), problem (1/2), settled (2), firstPass (0).
+    expect(ledger.getWorkerRole(project.id, "builder").scorecard).toMatchObject({
+      uses7d: 2,
+      uses14d: 2,
+      settled14d: 2,
+      firstPass14d: 0,
+      rework: { count: 2, total: 2 },
+      problem: { count: 1, total: 2 },
+    });
+
+    // Simulate worker-retention purge on wPurged and a single-run purged-only role.
+    const wPurgedOnly = seedWorker("purged-only-run", t2d + 2_000, purgedOnly.id);
+    completeStepFor("G-purged-only", wPurgedOnly.id, t2d + 2_000);
+    for (const convId of [wPurged.convId, wPurgedOnly.convId]) {
+      db.run("DELETE FROM messages WHERE conversation_id = ?", convId);
+      db.run("INSERT INTO conversation_purges (conversation_id, purged_at) VALUES (?, ?)", convId, now - 1_000);
+    }
+
+    // After purge: wPurged stays in Runs (uses14d=2) and byRevision.uses=2, but leaves message-dependent denominators so rates do not distort.
+    const afterPurge = ledger.getWorkerRole(project.id, "builder").scorecard;
+    expect(afterPurge).toMatchObject({
+      uses7d: 2,
+      uses14d: 2,
+      settled14d: 1,
+      firstPass14d: 0,
+      rework: { count: 1, total: 1 },
+      timeout: { count: 0, total: 1 },
+      problem: { count: 0, total: 1 },
+    });
+    expect(afterPurge.byRevision).toEqual([
+      { revision: 1, uses: 2, settled: 1, firstPass: 0, rework: 1, deliveredReviewFail: 0, deliveredReviewTotal: 0 },
+    ]);
+    expect(ledger.getWorkerRole(project.id, "purged-only").scorecard).toMatchObject({
+      uses7d: 1,
+      uses14d: 1,
+      lastUsedAt: t2d + 2_000,
+      settled14d: 0,
+      firstPass14d: 0,
+      rework: { count: 0, total: 0 },
+      timeout: { count: 0, total: 0 },
+      problem: { count: 0, total: 0 },
+    });
+
+    // Bounded lastUsedAt scan: a role older than ROLE_SCORECARD_SCAN_MAX_WORKERS recent project workers is bounded out, while one inside the cap is kept.
+    const tOld = now - ROLE_SCORECARD_LONG_WINDOW_MS - 60_000;
+    db.transaction(() => {
+      seedWorker("legacy-ancient", tOld - 1_000, legacy.id);
+      seedWorker("within-cap-old", tOld, withinCap.id);
+      for (let i = 0; i < ROLE_SCORECARD_SCAN_MAX_WORKERS - 1; i++) {
+        seedWorker(`pad-${i}`, tOld - 5_000, null);
+      }
+    });
+    expect(ledger.getWorkerRole(project.id, "legacy").scorecard.lastUsedAt).toBeNull();
+    expect(ledger.getWorkerRole(project.id, "within-cap").scorecard).toMatchObject({
+      uses14d: 0,
+      lastUsedAt: tOld,
+    });
   });
 });

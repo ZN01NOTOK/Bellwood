@@ -29,6 +29,7 @@ interface ScannedWorkerRow {
   created_at: number;
   role_id: number | null;
   role_revision: number | null;
+  purged: number;
 }
 
 interface WorkerEventRow {
@@ -71,8 +72,9 @@ interface VerdictEvent {
 }
 
 interface WorkerFacts {
-  hadDoneReport: boolean;
   completedStep: boolean;
+  replacedInStep: boolean;
+  inReviewStep: boolean;
   reworked: boolean;
   timedOut: boolean;
   hadProblem: boolean;
@@ -84,8 +86,9 @@ interface WorkerFacts {
 
 function emptyFacts(isReviewWorker: boolean): WorkerFacts {
   return {
-    hadDoneReport: false,
     completedStep: false,
+    replacedInStep: false,
+    inReviewStep: false,
     reworked: false,
     timedOut: false,
     hadProblem: false,
@@ -175,9 +178,7 @@ function collectMessageFacts(
       }
       if (event === "report") {
         const status = typeof meta?.status === "string" ? meta.status : "";
-        if (status === "done" || status === "做完了") {
-          facts.hadDoneReport = true;
-        } else if (
+        if (
           status === "problem" ||
           status === "gave_up" ||
           status === "unformatted" ||
@@ -223,7 +224,7 @@ function collectMessageFacts(
 function collectGraphFacts(
   db: Db,
   projectId: ProjectId,
-  cutoff30d: number,
+  cutoff14d: number,
   workerCreatedAt: ReadonlyMap<WorkerId, number>,
   factsByWorker: Map<WorkerId, WorkerFacts>,
 ): void {
@@ -236,7 +237,7 @@ function collectGraphFacts(
       ORDER BY s.id DESC
       LIMIT ?`,
     projectId,
-    cutoff30d,
+    cutoff14d,
     ROLE_SCORECARD_SCAN_MAX_WORKERS,
   );
   if (steps.length === 0) return;
@@ -247,7 +248,10 @@ function collectGraphFacts(
     if (workerIds.length > 1) {
       for (let i = 0; i < workerIds.length - 1; i++) {
         const facts = factsByWorker.get(workerIds[i]!);
-        if (facts !== undefined) facts.reworked = true;
+        if (facts !== undefined) {
+          facts.reworked = true;
+          facts.replacedInStep = true;
+        }
       }
     }
     if (step.status === "done" && step.skipped === 0) {
@@ -264,6 +268,7 @@ function collectGraphFacts(
         const facts = factsByWorker.get(wid);
         if (facts !== undefined) {
           facts.isReviewWorker = true;
+          facts.inReviewStep = true;
           for (const v of facts.reviewVerdicts) verdicts.push(v);
         }
       }
@@ -331,21 +336,20 @@ function matchReviewedUpstreamWorker(
   return matched ?? upstreamWorkerIds[upstreamWorkerIds.length - 1]!;
 }
 
-function evaluateWorker(worker: ScannedWorkerRow, facts: WorkerFacts) {
+function evaluateWorker(facts: WorkerFacts) {
   const hasAsReviewerVerdict = facts.isReviewWorker && facts.reviewVerdicts.length > 0;
   const asReviewerFailed = hasAsReviewerVerdict && facts.reviewVerdicts.some((v) => v.verdict === "FAIL");
+  const hasReviewStepVerdict = facts.inReviewStep && hasAsReviewerVerdict;
+  // First-pass only scores runs with an objective downstream verification outcome, never self-reported done.
   const settled =
-    worker.status === "ended" ||
-    facts.hadDoneReport ||
     facts.completedStep ||
-    facts.reworked ||
-    facts.timedOut ||
-    facts.hadProblem ||
+    facts.replacedInStep ||
     facts.hasDeliveredReview ||
-    hasAsReviewerVerdict;
+    hasReviewStepVerdict;
   const firstPass =
     settled &&
-    (facts.hadDoneReport || facts.completedStep || hasAsReviewerVerdict) &&
+    (facts.completedStep || (facts.hasDeliveredReview && !facts.deliveredReviewFailed) || hasReviewStepVerdict) &&
+    !facts.replacedInStep &&
     !facts.reworked &&
     !facts.deliveredReviewFailed &&
     !facts.timedOut &&
@@ -370,8 +374,9 @@ function aggregateBaseline(
   cutoff7d: number,
 ): WorkerRoleBareBaseline {
   let uses7d = 0;
-  let settled30d = 0;
-  let firstPass30d = 0;
+  let observed14d = 0;
+  let settled14d = 0;
+  let firstPass14d = 0;
   let deliveredFail = 0;
   let deliveredTotal = 0;
   let reviewerFail = 0;
@@ -382,9 +387,12 @@ function aggregateBaseline(
 
   for (const w of workers) {
     if (w.created_at >= cutoff7d) uses7d++;
-    const ev = evaluateWorker(w, factsByWorker.get(w.id)!);
-    if (ev.settled) settled30d++;
-    if (ev.firstPass) firstPass30d++;
+    // Purged conversations lost worker messages; count them in Runs only to avoid distorting rates.
+    if (w.purged === 1) continue;
+    observed14d++;
+    const ev = evaluateWorker(factsByWorker.get(w.id)!);
+    if (ev.settled) settled14d++;
+    if (ev.firstPass) firstPass14d++;
     if (ev.hasDeliveredReview) {
       deliveredTotal++;
       if (ev.deliveredReviewFailed) deliveredFail++;
@@ -398,18 +406,18 @@ function aggregateBaseline(
     if (ev.hadProblem) problemCount++;
   }
 
-  const uses30d = workers.length;
+  const uses14d = workers.length;
   return {
     uses7d,
-    uses30d,
+    uses14d,
     lastUsedAt,
-    settled30d,
-    firstPass30d,
+    settled14d,
+    firstPass14d,
     deliveredReviewFail: { count: deliveredFail, total: deliveredTotal },
     asReviewerFail: { count: reviewerFail, total: reviewerTotal },
-    rework: { count: reworkCount, total: uses30d },
-    timeout: { count: timeoutCount, total: uses30d },
-    problem: { count: problemCount, total: uses30d },
+    rework: { count: reworkCount, total: observed14d },
+    timeout: { count: timeoutCount, total: observed14d },
+    problem: { count: problemCount, total: observed14d },
   };
 }
 
@@ -437,8 +445,9 @@ function buildRevisionBreakdown(
       bucket = { uses: 0, settled: 0, firstPass: 0, rework: 0, deliveredReviewFail: 0, deliveredReviewTotal: 0 };
       buckets.set(rev, bucket);
     }
-    const ev = evaluateWorker(w, factsByWorker.get(w.id)!);
     bucket.uses++;
+    if (w.purged === 1) continue;
+    const ev = evaluateWorker(factsByWorker.get(w.id)!);
     if (ev.settled) bucket.settled++;
     if (ev.firstPass) bucket.firstPass++;
     if (ev.reworked) bucket.rework++;
@@ -480,38 +489,48 @@ export interface ProjectScorecardContext {
 
 export function buildProjectScorecardContext(db: Db, projectId: ProjectId, nowMs: number): ProjectScorecardContext {
   const cutoff7d = nowMs - ROLE_SCORECARD_SHORT_WINDOW_MS;
-  const cutoff30d = nowMs - ROLE_SCORECARD_LONG_WINDOW_MS;
+  const cutoff14d = nowMs - ROLE_SCORECARD_LONG_WINDOW_MS;
 
   const lastUsedRows = db.all<{ role_id: number | null; last_used_at: number | null }>(
     `SELECT wra.role_id AS role_id, MAX(w.created_at) AS last_used_at
-       FROM workers w
+       FROM (
+         SELECT id, created_at
+           FROM workers
+          WHERE project_id = ? AND project_id IS NOT NULL AND kind = 'task'
+          ORDER BY id DESC
+          LIMIT ?
+       ) w
        LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id
-      WHERE w.project_id = ? AND w.kind = 'task'
       GROUP BY wra.role_id`,
     projectId,
+    ROLE_SCORECARD_SCAN_MAX_WORKERS,
   );
   const lastUsedByRole = new Map<number | null, number | null>();
   for (const row of lastUsedRows) lastUsedByRole.set(row.role_id, row.last_used_at);
 
   const scanned = db.all<ScannedWorkerRow>(
     `SELECT w.id, w.worker_conversation_id, w.status, w.review_json, w.created_at,
-            wra.role_id, wra.role_revision
+            wra.role_id, wra.role_revision,
+            CASE WHEN cp.conversation_id IS NOT NULL THEN 1 ELSE 0 END AS purged
        FROM workers w
        LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id
-      WHERE w.project_id = ? AND w.kind = 'task' AND w.created_at >= ?
+       LEFT JOIN conversation_purges cp ON cp.conversation_id = w.worker_conversation_id
+      WHERE w.project_id = ? AND w.project_id IS NOT NULL AND w.kind = 'task' AND w.created_at >= ?
       ORDER BY w.created_at DESC, w.id DESC
       LIMIT ?`,
     projectId,
-    cutoff30d,
+    cutoff14d,
     ROLE_SCORECARD_SCAN_MAX_WORKERS,
   );
 
   const factsByWorker = new Map<WorkerId, WorkerFacts>();
   const workerCreatedAt = new Map<WorkerId, number>();
   const workersByRole = new Map<number | null, ScannedWorkerRow[]>();
+  const unpurged: ScannedWorkerRow[] = [];
   for (const w of scanned) {
     factsByWorker.set(w.id, emptyFacts(w.review_json !== null));
     workerCreatedAt.set(w.id, w.created_at);
+    if (w.purged === 0) unpurged.push(w);
     const key = w.role_id ?? null;
     let bucket = workersByRole.get(key);
     if (bucket === undefined) {
@@ -522,8 +541,8 @@ export function buildProjectScorecardContext(db: Db, projectId: ProjectId, nowMs
   }
 
   if (scanned.length > 0) {
-    collectMessageFacts(db, scanned, factsByWorker);
-    collectGraphFacts(db, projectId, cutoff30d, workerCreatedAt, factsByWorker);
+    if (unpurged.length > 0) collectMessageFacts(db, unpurged, factsByWorker);
+    collectGraphFacts(db, projectId, cutoff14d, workerCreatedAt, factsByWorker);
   }
 
   let cachedBare: WorkerRoleBareBaseline | null = null;

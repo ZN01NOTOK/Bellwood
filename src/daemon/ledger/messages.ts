@@ -139,7 +139,6 @@ function storeBackgroundTasks(db: Db, sessionId: SessionId, count: number): void
 export interface LedgerMessagesOptions {
   assertUserCanPost?: (conversationId: ConversationId) => void;
   afterUserPost?: (p: Pending, conversationId: ConversationId, text: string) => void;
-  afterUserRetry?: (p: Pending, conversationId: ConversationId) => void;
   abortHandoverOnStop?: (p: Pending, conversationId: ConversationId) => boolean;
   onIndependentAskCreated?: (p: Pending, session: AgentSessionRow, message: Message, options?: string[]) => void;
   stopTakenInput?: (p: Pending, id: MessageId, source: StopSource | null) => boolean;
@@ -785,29 +784,6 @@ export function createLedgerMessages(
     });
   };
 
-  const retryMessage = (messageId: MessageId): { messageId: MessageId } => {
-    return write((p) => {
-      const message = getMessage(messageId);
-      if (message === null || !conversationExists(message.conversationId)) throw fail("not_found", `没有编号 ${messageId} 的消息`);
-      if (message.sender !== "user") throw fail("conflict", "只能重试自己发的消息");
-      if (message.status !== "failed") throw fail("conflict", "只有发送失败的消息能重试");
-      assertUserCanPost(message.conversationId);
-      const session = currentSession(message.conversationId);
-      if (session === null) throw new Error(`conversation ${message.conversationId} has no agent session`);
-      db.run(
-        "UPDATE messages SET status = 'queued', failure_reason = NULL, meta = json_remove(meta, '$.deliveryConfirmed'), session_id = ?, updated_at = ? WHERE id = ?",
-        session.id,
-        now(),
-        messageId,
-      );
-      dropRateLimitRejection(p, session.id);
-      enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId, source: "user" } });
-      p.changes.push({ type: "message.updated", data: { message: getMessage(messageId)! } });
-      options.afterUserRetry?.(p, message.conversationId);
-      return { messageId };
-    });
-  };
-
   return {
     getMessage,
     page,
@@ -836,6 +812,5 @@ export function createLedgerMessages(
     actionFailedIn,
     stopMessage,
     retireStaleSystemMessage,
-    retryMessage,
   };
 }

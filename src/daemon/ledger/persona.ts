@@ -69,7 +69,7 @@ import { PM_SELECT, toConversation, toPersonaChange, toPm } from "./rows.ts";
 import type { ConversationDbRow, PersonaChangeDbRow, PmDbRow } from "./rows.ts";
 import type { LedgerSessions } from "./sessions.ts";
 
-type PersonaEditor = { actor: "user" } | { actor: "file" } | { actor: "pm"; session: AgentSessionRow };
+export type PersonaEditor = { actor: "user" } | { actor: "file" } | { actor: "fallback" } | { actor: "pm"; session: AgentSessionRow };
 
 const BAD_NAME = `不能是空的、超过 ${MAX_NAME_CHARS} 个字，或带换行等控制字符`;
 
@@ -449,6 +449,7 @@ export function createLedgerPersona(
     if (revertOf !== null) text = `已撤销${pm.name}的上一次${what}修改${settingNote}`;
     else if (editor.actor === "pm") text = `${pm.name}改了自己的记忆${settingNote}${reasonNote}`;
     else if (editor.actor === "file") text = `发现${pm.name}的记忆文件被手改过，已按文件更新`;
+    else if (editor.actor === "fallback") text = `自动切换了${pm.name}的${what}${settingNote}${reasonNote}`;
     else text = `你改了${pm.name}的${what}${settingNote}${reasonNote}`;
     if (conversationId !== undefined) {
       insertSystemMessage(p, conversationId, { event: "persona.changed", pmId: pm.id, personaChangeId: change.id, revertOf }, text);

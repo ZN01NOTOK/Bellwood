@@ -1,4 +1,5 @@
 import { createStreamChannel } from "../ledger/stream-channel.ts";
+import type { TurnId } from "../../shared/turn.ts";
 import {
   applyCapabilitiesPatch,
   applyCapabilityLayerPatch,
@@ -36,6 +37,7 @@ import {
   type DeviceRouterDigest,
   type EditPersonaInput,
   type EditPersonaResult,
+  type FallbackChoice,
   type HealthEntry,
   type HealthModule,
   type Ledger,
@@ -50,6 +52,7 @@ import {
   type PersonaChangeId,
   type PersonaView,
   type Pm,
+  type PmFallbackChoice,
   type PmLookSetting,
   type CapabilitiesPatch,
   type CapabilityLayer,
@@ -177,6 +180,10 @@ export class FakeLedger {
   memoryFiles = new Map<string, MemoryFileDetail>();
   readonly reverted: PersonaChangeId[] = [];
   readonly retried: MessageId[] = [];
+  readonly retriedCalls: Array<{ messageId: MessageId; vendor?: AgentVendor }> = [];
+  readonly continuedCalls: Array<{ turnId: TurnId; vendor?: AgentVendor }> = [];
+  readonly fallbackCalls: FallbackChoice[] = [];
+  readonly pmFallbackCalls: Array<{ pmId: PmId; vendor: PmFallbackChoice }> = [];
   readonly scheduleCalls: Array<{ call: "add" | "enable" | "remove"; args: unknown[] }> = [];
   readonly routerCalls: Array<{ call: string; args: unknown[] }> = [];
   readonly taskGraphCalls: Array<{ call: string; args: unknown[] }> = [];
@@ -395,10 +402,43 @@ export class FakeLedger {
     return { change: this.personaChange, persona: makePersonaView(pmId, this.personaChange === null ? [] : [this.personaChange]) };
   }
 
-  retryMessage(messageId: MessageId): { messageId: MessageId } {
+  retryMessage(messageId: MessageId, vendor?: AgentVendor): { messageId: MessageId } {
     this.check();
     this.retried.push(messageId);
+    this.retriedCalls.push(vendor === undefined ? { messageId } : { messageId, vendor });
     return { messageId };
+  }
+
+  continueTurn(turnId: TurnId, vendor?: AgentVendor): { messageId: MessageId } {
+    this.check();
+    this.continuedCalls.push(vendor === undefined ? { turnId } : { turnId, vendor });
+    return { messageId: turnId * 100 };
+  }
+
+  setDefaultFallback(vendor: FallbackChoice): FallbackChoice {
+    this.check();
+    this.fallbackCalls.push(vendor);
+    if (this.snapshotValue.fallback !== vendor) {
+      this.snapshotValue = { ...this.snapshotValue, fallback: vendor };
+      this.emitChange("fallback.updated", { vendor });
+    }
+    return vendor;
+  }
+
+  setPmFallback(pmId: PmId, vendor: PmFallbackChoice): Pm {
+    this.check();
+    this.pmFallbackCalls.push({ pmId, vendor });
+    const index = this.snapshotValue.pms.findIndex((p) => p.id === pmId);
+    if (index === -1) throw new LedgerRequestError("not_found", `没有编号 ${pmId} 的项目经理`);
+    const existing = this.snapshotValue.pms[index]!;
+    if (existing.archivedAt != null) throw new LedgerRequestError("conflict", "这个项目经理已归档，请先恢复");
+    const changed = (existing.fallback ?? "default") !== vendor;
+    const pm: Pm = { ...existing, fallback: vendor };
+    if (changed) {
+      this.snapshotValue = { ...this.snapshotValue, pms: this.snapshotValue.pms.with(index, pm) };
+      this.emitChange("pm.updated", { pm });
+    }
+    return pm;
   }
 
   renewSession(pmId: PmId): { handoverId: number } {
@@ -775,8 +815,11 @@ export class FakeLedger {
       setProjectSetupCommand: (id, command) => this.setProjectSetupCommand(id, command),
       setPmLook: (p, look) => this.setPmLook(p, look),
       setPmPinned: (p, pinned) => this.setPmPinned(p, pinned),
+      setDefaultFallback: (v) => this.setDefaultFallback(v),
+      setPmFallback: (p, v) => this.setPmFallback(p, v),
       pmProjectMainFolder: (p) => this.pmProjectMainFolder(p),
-      retryMessage: (m) => this.retryMessage(m),
+      retryMessage: (m, v) => this.retryMessage(m, v),
+      continueTurn: (t, v) => this.continueTurn(t, v),
       renewSession: (p) => this.renewSession(p),
       waitsForHandover: unused("waitsForHandover"),
       runAutoRenew: unused("runAutoRenew"),

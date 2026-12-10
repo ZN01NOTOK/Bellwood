@@ -22,7 +22,7 @@ const messages: Message[] = [
 
 function summary(over: Partial<TurnSummary> & Pick<TurnSummary, "id">): TurnSummary {
   return {
-    sessionId: 1, conversationId: 1, cause: "input", status: "ended", outcome: "ok", stopSource: null, parentTurnId: null,
+    sessionId: 1, conversationId: 1, cause: "input", status: "ended", outcome: "ok", stopSource: null, failureReason: null, parentTurnId: null,
     startedAt: T0, endedAt: T0 + 45_000, durationMs: 45_000, firstOutputId: 2, lastOutputId: 4,
     inputs: [{ messageId: 1, role: "opening", afterMessageId: null }, { messageId: 3, role: "mid_turn", afterMessageId: 2 }],
     background: null,

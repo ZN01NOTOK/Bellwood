@@ -351,7 +351,7 @@ describe("M2：额度", () => {
 describe("M2：枚举", () => {
   it("项目状态、改性格设定的人", () => {
     expect(PROJECT_STATUSES).toEqual(["active", "archived", "deleted"]);
-    expect(PERSONA_ACTORS).toEqual(["user", "pm", "file"]);
+    expect(PERSONA_ACTORS).toEqual(["user", "pm", "file", "fallback"]);
   });
 });
 
@@ -430,6 +430,7 @@ describe("M2：系统消息", () => {
       "task_graph.ready_to_finish",
       "pm.wakeup",
       "turn.steer_interrupted",
+      "turn.continued",
       "checklist.reminder",
     ]);
     expect(systemEventOf(msg({ sender: "system", text: "x", meta: { event: "project.reassigned", projectId: 1, handoffId: 1 } }))).toBeNull();
@@ -524,6 +525,7 @@ describe("M2：界面接口", () => {
       "schedule.updated",
       "schedule.removed",
       "router.settings.updated",
+      "fallback.updated",
       "router.item.created",
       "router.item.updated",
       "router.reports.archived_all",

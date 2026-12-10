@@ -44,6 +44,7 @@ export interface TurnSummary {
   readonly status: TurnStatus;
   readonly outcome: TurnOutcome | null;
   readonly stopSource: StopSource | null;
+  readonly failureReason: string | null;
   readonly parentTurnId: TurnId | null;
   readonly startedAt: number;
   readonly endedAt: number | null;

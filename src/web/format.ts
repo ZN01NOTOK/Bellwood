@@ -232,6 +232,7 @@ export const ACTOR_LABELS: Readonly<Record<PersonaChange["actor"], string>> = {
   user: "You",
   pm: "Project manager",
   file: "File edit",
+  fallback: "Fallback",
 };
 
 export const JUST_NOW = "just now";

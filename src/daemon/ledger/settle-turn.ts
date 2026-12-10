@@ -1,4 +1,5 @@
 import type { AnyActionRow } from "../../shared/actions.ts";
+import type { MessageId, SessionId } from "../../shared/domain.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
@@ -20,6 +21,7 @@ interface SettlementDeps {
   handover: ReturnType<typeof createLedgerHandover>;
   schedules: ReturnType<typeof createLedgerSchedules>;
   projectCatalog: LedgerProjectCatalog;
+  maybeFallbackIn?: (p: Pending, sessionId: SessionId, failedMessageIds: readonly MessageId[]) => boolean;
 }
 
 export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnCompletionEffects["apply"] {
@@ -46,6 +48,10 @@ export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnC
     workers.settleTurn(p, session, event, facts.worker, previousRun, settled);
     if (previousRun) workers.backgroundWaits.recoverSessionIn(p, session.id);
     handover.afterDriverEvent(p, session, event);
+    if (!previousRun) {
+      const failedIds = settled.inputs.filter((input) => input.outcome === "failed").map((input) => input.messageId);
+      if (failedIds.length > 0) deps.maybeFallbackIn?.(p, session.id, failedIds);
+    }
     schedules.afterDriverEvent(p, session, event);
     projectCatalog.afterDriverEvent(p, session, event);
   };

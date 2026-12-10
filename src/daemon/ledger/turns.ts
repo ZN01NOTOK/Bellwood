@@ -167,7 +167,7 @@ function summarizeTurns(db: LedgerContext["db"], turns: TurnRecord[]): TurnSumma
        FROM turn_background_waits WHERE turn_id IN (SELECT value FROM json_each(?))`, ids,
   );
   const background = new Map(waits.map(({ turnId, ...wait }) => [turnId, wait]));
-  return turns.sort((a, b) => a.id - b.id).map(({ replyMessageId: _reply, failureReason: _reason, ...turn }) => ({
+  return turns.sort((a, b) => a.id - b.id).map(({ replyMessageId: _reply, ...turn }) => ({
     ...turn, inputs: inputs.get(turn.id) ?? [], background: background.get(turn.id) ?? null,
   }));
 }

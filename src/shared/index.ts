@@ -8,6 +8,7 @@ export * from "./decisions.ts";
 export * from "./deliverables.ts";
 export * from "./domain.ts";
 export * from "./driver.ts";
+export * from "./fallback.ts";
 export * from "./feishu.ts";
 export * from "./fruits.ts";
 export * from "./handoff-nav.ts";

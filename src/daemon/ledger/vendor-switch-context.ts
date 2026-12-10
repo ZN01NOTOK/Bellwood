@@ -72,6 +72,7 @@ export const SYSTEM_EVENT_IN_SWITCH_LOG: Readonly<Record<SystemMessageMeta["even
   "task_graph.ready_to_finish": true,
   "pm.wakeup": true,
   "turn.steer_interrupted": false,
+  "turn.continued": false,
 };
 
 export function formatPmAgentText(message: Message): string {

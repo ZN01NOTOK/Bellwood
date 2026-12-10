@@ -27,6 +27,7 @@ import {
   type ConversationId,
   type ConversationSnapshot,
   type ConversationsLookup,
+  type FallbackChoice,
   type HealthEntry,
   type Message,
   type MessageId,
@@ -104,6 +105,7 @@ export interface HubState {
   health: HealthEntry[];
   schedules: ScheduleRecord[];
   router: RouterSlice;
+  fallback?: FallbackChoice;
   pendingAppCards?: readonly PendingAppCard[];
   pendingSandboxCards?: readonly PendingSandboxCard[];
   activeTaskGraphs: TaskGraph[];
@@ -292,7 +294,7 @@ function sameTurn(a: TurnSummary, b: TurnSummary): boolean {
   return a === b || (
     a.id === b.id && a.conversationId === b.conversationId && a.sessionId === b.sessionId &&
     a.status === b.status && a.outcome === b.outcome && a.cause === b.cause &&
-    a.stopSource === b.stopSource && a.parentTurnId === b.parentTurnId &&
+    a.stopSource === b.stopSource && (a.failureReason ?? null) === (b.failureReason ?? null) && a.parentTurnId === b.parentTurnId &&
     a.startedAt === b.startedAt && a.endedAt === b.endedAt && a.durationMs === b.durationMs &&
     a.firstOutputId === b.firstOutputId && a.lastOutputId === b.lastOutputId &&
     a.background?.activeCount === b.background?.activeCount &&
@@ -533,6 +535,8 @@ export function applyChange(state: HubState, change: Change): HubState {
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "router.settings.updated":
       return { ...next, router: { ...state.router, settings: change.data.settings } };
+    case "fallback.updated":
+      return { ...next, fallback: change.data.vendor };
     case "router.item.created":
     case "router.item.updated": {
       const { item } = change.data;
@@ -769,6 +773,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     health: snapshot.health,
     schedules: snapshot.schedules,
     router: normalizeRouterSlice(snapshot.router),
+    fallback: snapshot.fallback ?? "off",
     pendingAppCards: snapshot.pendingAppApprovals?.map((approval) => ({
       ...approval, approvalId: approval.id, text: formatAppApprovalCardText(approval),
     })),

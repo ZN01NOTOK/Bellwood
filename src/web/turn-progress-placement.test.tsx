@@ -73,6 +73,7 @@ function makeSummary(over: Partial<TurnSummary> & Pick<TurnSummary, "id">): Turn
     status: "ended",
     outcome: "ok",
     stopSource: null,
+    failureReason: null,
     parentTurnId: null,
     startedAt: 10_000,
     endedAt: 55_000,

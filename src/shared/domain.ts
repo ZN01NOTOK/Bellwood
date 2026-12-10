@@ -21,6 +21,8 @@ import type { UserBlocker, UserBlockerId } from "./user-blockers.ts";
 import type { PmFruit } from "./fruits.ts";
 import type { JellyColorId } from "./slimes.ts";
 import { isAgentVendor, type AgentVendor } from "./vendors.ts";
+import { TURN_CONTINUED_NOTICE, type FallbackChoice, type PmFallbackChoice } from "./fallback.ts";
+export type { FallbackChoice, PmFallbackChoice };
 import type { WorkerReportStatus } from "./worker.ts";
 import type { SideChatMessageMeta, WorkerKind } from "./side-chat.ts";
 
@@ -93,6 +95,7 @@ export interface Pm {
   archivedAt?: number | null;
   /** When the PM was pinned on its computer; null or missing means not pinned. Older daemons omit it. */
   pinnedAt?: number | null;
+  fallback?: PmFallbackChoice;
 }
 
 export interface Conversation {
@@ -161,7 +164,7 @@ export interface WorkerRecord {
   updatedAt: number;
 }
 
-export const PERSONA_ACTORS = ["user", "pm", "file"] as const;
+export const PERSONA_ACTORS = ["user", "pm", "file", "fallback"] as const;
 export type PersonaActor = (typeof PERSONA_ACTORS)[number];
 
 export interface PersonaChange {
@@ -246,8 +249,8 @@ export function systemMessageDedupeKey(conversationId: ConversationId, meta: Sys
         return `${meta.graphId}:${meta.seq}`;
       case "pm.wakeup":
         return meta.ref;
-      case "turn.steer_interrupted":
-        return `${meta.sessionId}:${meta.triggerMessageId}`;
+      case "turn.steer_interrupted": return `${meta.sessionId}:${meta.triggerMessageId}`;
+      case "turn.continued": return meta.turnId;
     }
   })();
   return `system:${conversationId}:${meta.event}:${ref}`;
@@ -271,9 +274,7 @@ export const SYSTEM_EVENTS = [
   "worker.max_time_exceeded",
   "worker.background_wait",
   "task_graph.ready_to_finish",
-  "pm.wakeup",
-  "turn.steer_interrupted",
-  CHECKLIST_REMINDER_EVENT,
+  "pm.wakeup", "turn.steer_interrupted", "turn.continued", CHECKLIST_REMINDER_EVENT,
 ] as const;
 
 export type SystemMessageMeta =
@@ -302,6 +303,7 @@ export type SystemMessageMeta =
   | { event: "task_graph.ready_to_finish"; graphId: TaskGraphId; seq: number; diffProbed?: boolean }
   | { event: "pm.wakeup"; source: PmWakeupSource; ref: string; subject?: PmNoticeSubject }
   | { event: "turn.steer_interrupted"; sessionId: SessionId; triggerMessageId: MessageId; tools: readonly string[] }
+  | { event: "turn.continued"; sessionId: SessionId; turnId: TurnId }
   | { event: typeof CHECKLIST_REMINDER_EVENT; sessionId: SessionId; uuid: string; toolUseId: string };
 
 export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval"] as const;
@@ -536,8 +538,8 @@ export function systemNoticeText(message: Pick<Message, "sender" | "meta" | "tex
       return Array.isArray(event.tools) && event.tools.length > 0
         ? formatSteerInterruptedNotice(event.tools)
         : stripSystemPrefix(message.text);
-    default:
-      return stripSystemPrefix(message.text);
+    case "turn.continued": return TURN_CONTINUED_NOTICE;
+    default: return stripSystemPrefix(message.text);
   }
 }
 

@@ -190,8 +190,7 @@ function completeThreadHandshake(
   at: number,
 ): void {
   if (threadId) proc.threadId = threadId;
-  if (proc.initSeen) return;
-  proc.initSeen = true;
+  if (!host.completeHandshake(st, proc)) return;
   proc.resume = resumed;
   if (!resumed) {
     st.usageThreadId = proc.threadId;

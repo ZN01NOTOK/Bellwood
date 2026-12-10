@@ -1,5 +1,8 @@
 // Invariant: every interrupt request either settles through an active turn/exit, aborts pre-spawn startup, hardens a soft close, awaits a hard close, or returns immediately only when the session is already quiescent.
-import type { BaseBatch, BaseProc, ClosingReason, SteerNotice } from "./driver-helpers.ts";
+import type { BaseBatch, BaseProc, SteerNotice } from "./driver-helpers.ts";
+import { isSoftClose } from "./proc-lifecycle.ts";
+
+export { isSoftClose };
 
 export type StoppableProc = Pick<BaseProc<never>, "closing" | "initSeen" | "exited">;
 
@@ -14,16 +17,6 @@ export interface StoppableSessionState<TProc extends StoppableProc, TBatch exten
   starting: Promise<void> | null;
   interruptTimer: NodeJS.Timeout | null;
   interruptWaiters: Array<() => void>;
-}
-
-/** The driver closed stdin on its own (idleness, credential refresh): a turn the vendor starts afterwards may finish, but any stop request still hardens it. */
-export function isSoftClose(closing: ClosingReason | null): closing is "idle" | "auth_refresh" {
-  return closing === "idle" || closing === "auth_refresh";
-}
-
-/** Only a soft close defers its escalation, and only while a turn runs; stop requests never consult this. */
-export function runsTurnWhileClosing(closing: ClosingReason | null, busy: boolean): boolean {
-  return isSoftClose(closing) && busy;
 }
 
 export interface StopCoordinationCallbacks<TProc extends StoppableProc, TState> {

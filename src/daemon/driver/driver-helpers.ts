@@ -1,5 +1,5 @@
 import { MACOS_NESTED_SANDBOX_MESSAGE, isNestedMacOsSandboxError } from "../../shared/errors.ts";
-import { DriverError, type DeliveredMemoryReminderOwner, type SessionExitReason, type WrittenAgendaFooter } from "../../shared/driver.ts";
+import { DriverError, type DeliveredMemoryReminderOwner, type WrittenAgendaFooter } from "../../shared/driver.ts";
 import { vendorFailureOf, type AgentVendor } from "../../shared/vendors.ts";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
@@ -15,6 +15,11 @@ import { BackgroundTasks } from "./background-tasks.ts";
 import { type PersonaNoteTaken } from "./persona-note.ts";
 import { mergeUserTexts } from "./protocol.ts";
 import { type PreambleTaken } from "./session-preamble.ts";
+import {
+  closingExitReason,
+  type ClosingReason,
+  type SoftCloseReason,
+} from "./proc-lifecycle.ts";
 import { TurnUsage } from "./usage.ts";
 
 export interface PendingEntry {
@@ -51,13 +56,8 @@ export const NO_NOTES: BatchNotes = {
   preamble: null,
 };
 
-export type ClosingReason = "idle" | "interrupt" | "shutdown" | "auth_refresh";
+export { closingExitReason, type ClosingReason, type SoftCloseReason };
 export type RetireReason = "auth" | "account_blocked" | "quota" | "session_poisoned";
-
-export function closingExitReason(closing: ClosingReason | null, fallback: SessionExitReason = "crash"): SessionExitReason {
-  if (closing === null) return fallback;
-  return closing === "auth_refresh" ? "idle" : closing;
-}
 
 export type StartupOutcome<TConflict = string | null> =
   | { kind: "ok" }
@@ -104,15 +104,15 @@ export interface BaseProc<TOutcome = StartupOutcome> {
   capabilityCheck?: LaunchCapabilityCheck;
   personaLaunched: number | null;
   backgroundHoldMaxMs: number;
-  initSeen: boolean;
+  readonly initSeen: boolean;
   stderr: string;
-  closing: ClosingReason | null;
+  readonly closing: ClosingReason | null;
   retireReason: RetireReason | null;
   authEpoch: number;
   credentialRevision: string | null;
   startTimedOut: boolean;
   /** Escalation when the CLI ignores a closed stdin: SIGINT first, then SIGKILL. */
-  killTimer: NodeJS.Timeout | null;
+  readonly killTimer: NodeJS.Timeout | null;
   ready: Promise<TOutcome>;
   resolveReady: (o: TOutcome) => void;
   exited: Promise<void>;
@@ -267,11 +267,6 @@ export function takePendingBatch(
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-export function clearKillTimer(proc: { killTimer: NodeJS.Timeout | null }): void {
-  if (proc.killTimer) clearTimeout(proc.killTimer);
-  proc.killTimer = null;
 }
 
 export async function within(promise: Promise<unknown>, ms: number): Promise<"done" | "timeout"> {

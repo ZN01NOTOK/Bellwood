@@ -1,5 +1,5 @@
 // Invariant: exclusive handover leases yield any idle process and wait for exit before returning, preventing dual processes on one vendor session.
-import type { BaseBatch, BaseProc, BaseSessionState, ClosingReason } from "./driver-helpers.ts";
+import type { BaseBatch, BaseProc, BaseSessionState, SoftCloseReason } from "./driver-helpers.ts";
 
 export interface SessionExclusiveCallbacks<
   TProc extends BaseProc<any>,
@@ -10,7 +10,7 @@ export interface SessionExclusiveCallbacks<
   isBusy(st: TState): boolean;
   hasPendingTurn(st: TState): boolean;
   clearIdleTimer(st: TState): void;
-  closeStdin(st: TState, proc: TProc, reason: ClosingReason): void;
+  closeStdin(st: TState, proc: TProc, reason: SoftCloseReason): void;
   settled(st: TState): void;
   pumpAfterRelease(st: TState): void;
 }

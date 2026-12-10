@@ -621,9 +621,8 @@ function markHandshakeReady(
   opened: OpenedAcpSession,
   appliedModel: string | null = null,
 ): void {
-  if (finishAbortedHandshake(host, st, proc)) return;
+  if (proc.streamEnded || !host.completeHandshake(st, proc)) return;
   host.clearTimer(st, "startTimer");
-  proc.initSeen = true;
   st.resumeHint = true;
   host.markHealthy(st.id);
 

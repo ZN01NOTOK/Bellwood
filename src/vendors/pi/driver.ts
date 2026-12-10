@@ -537,8 +537,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
       this.forceKillProc(st, proc);
       return;
     }
-    if (proc.initSeen) return;
-    proc.initSeen = true;
+    if (!this.completeHandshake(st, proc)) return;
     this.markHealthy(st.id);
     this.clearTimer(st, "startTimer");
 

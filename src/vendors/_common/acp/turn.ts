@@ -1,5 +1,4 @@
 import { RequestError, methods } from "@agentclientprotocol/sdk/unstable";
-import { clearKillTimer } from "../../../daemon/driver/base-driver.ts";
 import type { AgentSessionPatch, DriverEvent } from "../../../shared/index.ts";
 import { ZERO_USAGE, type AcpBatch, type AcpDriverHost, type AcpProc, type AcpSessionState } from "./driver-state.ts";
 import { buildAcpPromptBlocks, classifyAcpTurnError, mergeAcpPromptUsage } from "./protocol.ts";
@@ -201,7 +200,6 @@ function finishAcpTurn(
   host.update(st, patch);
 
   host.clearTimer(st, "interruptTimer");
-  if (!proc.closing) clearKillTimer(proc);
   host.emit(st.id, event);
   host.resolveInterrupt(st);
   host.afterTurn(st, proc, { afterUserStop: wasUserStop });

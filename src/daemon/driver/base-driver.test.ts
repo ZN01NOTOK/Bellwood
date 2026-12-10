@@ -144,10 +144,11 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
     const { row, files } = await this.resolveLaunchFiles(st, null);
     const child = fakeChild(this.autoExitOnStdinEnd);
     const { baseProc, resolveExited } = this.createBaseProc(child, resume, row, files);
-    baseProc.initSeen = true;
-    baseProc.resolveReady({ kind: "ok" });
     this.attachChildProcess(st, baseProc, resolveExited);
-    this.markHealthy(st.id);
+    if (this.completeHandshake(st, baseProc)) {
+      baseProc.resolveReady({ kind: "ok" });
+      this.markHealthy(st.id);
+    }
     return baseProc;
   }
 

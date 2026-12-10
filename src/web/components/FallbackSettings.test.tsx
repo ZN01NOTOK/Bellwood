@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { Activity, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { PutPmFallbackResponse } from "../../shared/api.ts";
 import { AGENT_VENDORS, bundledModelCatalog, type Pm } from "../../shared/index.ts";
@@ -53,7 +53,22 @@ describe("PM Fallback in Info > Model", () => {
     expect(options).not.toContain("Claude Code");
     await userEvent.click(screen.getByRole("option", { name: "Off" }));
     expect(putPmFallback).toHaveBeenCalledWith(4, { vendor: "off" });
-    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Off");
+  });
+
+  it("locks the picker on the picked value while the save is in flight, then shows the server value", async () => {
+    const save = deferred();
+    const putPmFallback = vi.fn((_pmId: number, _body: { vendor: string }) => save.promise);
+    const row = (fallback: Pm["fallback"]) => <PmFallbackRow pm={makePm({ id: 4, fallback })} defaultFallback="off" disabled={false} />;
+    const { rerender } = wrap({ putPmFallback }, row(undefined));
+    await pick("Codex");
+    const trigger = screen.getByRole("combobox", { name: "Fallback" });
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveTextContent("Codex");
+    rerender(row("codex"));
+    await act(async () => save.resolve({ pm: makePm({ id: 4, fallback: "codex" }) }));
+    expect(trigger).toBeEnabled();
+    expect(trigger).toHaveTextContent("Codex");
+    expect(putPmFallback).toHaveBeenCalledTimes(1);
   });
 
   it("is disabled for an archived or offline PM", () => {
@@ -71,40 +86,32 @@ describe("PM Fallback in Info > Model", () => {
     expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Default (Off)");
   });
 
-  it("ignores an older save that fails after a newer one", async () => {
+  it.each(["fails", "succeeds"] as const)("recovers when a save %s while the panel is hidden by <Activity>", async (result) => {
     const saves = [deferred(), deferred()];
     const putPmFallback = vi.fn((_pmId: number, _body: { vendor: string }) => saves[putPmFallback.mock.calls.length - 1]!.promise);
-    const row = (fallback: Pm["fallback"]) => <PmFallbackRow pm={makePm({ id: 4, fallback })} defaultFallback="off" disabled={false} />;
-    const { rerender } = wrap({ putPmFallback }, row(undefined));
+    const row = (mode: "visible" | "hidden", fallback: Pm["fallback"]) => (
+      <Activity mode={mode}>
+        <PmFallbackRow pm={makePm({ id: 4, fallback })} defaultFallback="off" disabled={false} />
+      </Activity>
+    );
+    const { rerender } = wrap({ putPmFallback }, row("visible", undefined));
     await pick("Codex");
-    await pick("Antigravity");
-    saves[0]!.reject(new ApiError(500, { code: null, text: "Server error", raw: "boom" }));
-    await act(() => Promise.resolve());
-    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Antigravity");
-    saves[1]!.resolve({ pm: makePm({ id: 4, fallback: "agy" }) });
-    rerender(row("agy"));
-    await act(() => Promise.resolve());
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Antigravity");
-  });
-
-  it("keeps a switch back to the saved value until that save lands, over an older echo", async () => {
-    const saves = [deferred(), deferred()];
-    const putPmFallback = vi.fn((_pmId: number, _body: { vendor: string }) => saves[putPmFallback.mock.calls.length - 1]!.promise);
-    const row = (fallback: Pm["fallback"]) => <PmFallbackRow pm={makePm({ id: 4, fallback })} defaultFallback="off" disabled={false} />;
-    const { rerender } = wrap({ putPmFallback }, row(undefined));
-    await pick("Codex");
-    await pick("Default (Off)");
-    expect(putPmFallback).toHaveBeenLastCalledWith(4, { vendor: "default" });
-    saves[0]!.resolve({ pm: makePm({ id: 4, fallback: "codex" }) });
-    rerender(row("codex"));
-    await act(() => Promise.resolve());
-    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Default (Off)");
-    saves[1]!.resolve({ pm: makePm({ id: 4 }) });
-    rerender(row(undefined));
-    await act(() => Promise.resolve());
-    rerender(row("codex"));
-    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Codex");
+    rerender(row("hidden", undefined));
+    if (result === "fails") {
+      await act(async () => saves[0]!.reject(new ApiError(500, { code: null, text: "Server error", raw: "boom" })));
+      rerender(row("visible", undefined));
+      expect(screen.getByRole("alert")).toHaveTextContent("Server error");
+      expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Default (Off)");
+      await pick("Codex");
+      expect(putPmFallback).toHaveBeenCalledTimes(2);
+    } else {
+      await act(async () => saves[0]!.resolve({ pm: makePm({ id: 4, fallback: "codex" }) }));
+      rerender(row("visible", "codex"));
+      expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Codex");
+      rerender(row("visible", "off"));
+      expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Off");
+      expect(screen.getByRole("combobox", { name: "Fallback" })).toBeEnabled();
+    }
   });
 });
 
@@ -125,6 +132,5 @@ describe("Fallback in Settings > Providers", () => {
     await waitFor(() => expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Off", "Claude Code", "Codex"]));
     await userEvent.click(screen.getByRole("option", { name: "Codex" }));
     expect(putFallback).toHaveBeenCalledWith({ vendor: "codex" });
-    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Codex");
   });
 });

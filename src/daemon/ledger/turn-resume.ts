@@ -154,8 +154,16 @@ export function createLedgerTurnResume(ctx: LedgerContext, deps: TurnResumeDeps)
       if (conv === undefined || conv.pm_id === null) throw fail("conflict", "只有项目经理对话支持续跑失败轮次");
       persona.assertPmNotArchived(conv.pm_id);
       if (turn.status !== "ended" || turn.outcome !== "failed") throw fail("conflict", "只能续跑已失败的轮次");
-      const latest = db.get<{ id: TurnId }>("SELECT id FROM turns WHERE conversation_id = ? ORDER BY id DESC LIMIT 1", turn.conversationId);
-      if (latest?.id !== turn.id) throw fail("conflict", "只能续跑对话的最后一轮");
+      const latest = db.get<{ status: string; outcome: string | null }>(
+        "SELECT status, outcome FROM turns WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+        turn.conversationId,
+      );
+      if (latest?.status !== "ended" || latest.outcome !== "failed") throw fail("conflict", "对话最后一轮没有失败，无需续跑");
+      const anchor = db.get<{ id: TurnId }>(
+        "SELECT id FROM turns WHERE conversation_id = ? AND first_output_id IS NOT NULL ORDER BY id DESC LIMIT 1",
+        turn.conversationId,
+      );
+      if (anchor?.id !== turn.id) throw fail("conflict", "只能续跑对话里最后一个有产出的轮次");
       const session = sessions.currentSession(turn.conversationId);
       if (session === null || session.role !== "pm" || session.pmId !== conv.pm_id) {
         throw fail("conflict", "项目经理没有可用会话");
@@ -171,18 +179,6 @@ export function createLedgerTurnResume(ctx: LedgerContext, deps: TurnResumeDeps)
         if (existingForTurn.status !== "failed") throw fail("conflict", "这一轮已在续跑或已完成");
         requeueMessageIn(p, session.id, existingForTurn.id, "system");
         messageId = existingForTurn.id;
-      } else if (!hasTurnSideEffects(turn, turnTools)) {
-        // If a continuation notice itself opened a zero-side-effect failed turn, re-queue that notice in place.
-        const failedContinued = db.get<MessageDbRow>(
-          `SELECT m.* FROM turn_inputs i JOIN messages m ON m.id = i.message_id
-            WHERE i.turn_id = ? AND m.sender = 'system' AND m.status = 'failed'
-              AND json_valid(m.meta) AND json_extract(m.meta, '$.event') = 'turn.continued'
-            ORDER BY i.message_id DESC LIMIT 1`,
-          turn.id,
-        );
-        if (failedContinued === undefined) throw fail("conflict", "这一轮没有产出或工具调用，请直接重试原消息");
-        requeueMessageIn(p, session.id, failedContinued.id, "system");
-        messageId = failedContinued.id;
       } else {
         const text = formatTurnContinuedText(turnTools.toolsOf(turn.id));
         const t = now();

@@ -244,6 +244,7 @@ export const TurnView = memo(
     revertedChanges,
     leanReports = false,
     failedTurn = null,
+    failedNotice = null,
   }: {
     turn: Turn;
     identity: AgentIdentity;
@@ -257,6 +258,8 @@ export const TurnView = memo(
     leanReports?: boolean;
     /** The conversation's last turn when it failed after producing output and can still be continued. */
     failedTurn?: TurnSummary | null;
+    /** `failedTurn`'s failed continuation notice, which carries the latest failure reason and session. */
+    failedNotice?: Message | null;
   }) {
     const liveText = streamingText ? displayText(streamingText) : "";
     const hasLiveText = liveText.trim() !== "";
@@ -299,7 +302,9 @@ export const TurnView = memo(
               <ContinueKey
                 key={failedTurn.id}
                 turn={failedTurn}
-                failure={describeFailure(failedTurn.failureReason, { vendor: actions.vendorOf?.(failedTurn.conversationId, failedTurn.sessionId) })}
+                failure={describeFailure(failedNotice?.failureReason ?? failedTurn.failureReason, {
+                  vendor: actions.vendorOf?.(failedTurn.conversationId, failedNotice?.sessionId ?? failedTurn.sessionId),
+                })}
                 resume={actions.resume}
               />
             )}
@@ -331,7 +336,8 @@ export const TurnView = memo(
     prev.highlightId === next.highlightId &&
     prev.revertedChanges === next.revertedChanges &&
     prev.leanReports === next.leanReports &&
-    prev.failedTurn === next.failedTurn,
+    prev.failedTurn === next.failedTurn &&
+    prev.failedNotice === next.failedNotice,
 );
 
 type RevertPhase = "idle" | "busy" | "done" | "conflict" | "error";

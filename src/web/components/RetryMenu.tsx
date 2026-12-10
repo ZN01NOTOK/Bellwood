@@ -22,39 +22,22 @@ export function switchableFailure(kind: Failure["kind"] | undefined): boolean {
   return kind !== undefined && SWITCHABLE.has(kind);
 }
 
-/** `turn` is the failed turn a Continue resumes; `anchorId` is the output turn that shows the key. */
+/** `turn` is the last output turn a Continue resumes; `notice` is its failed continuation, whose reason and session are the latest. */
 export interface ContinuableTurn {
-  anchorId: TurnId;
   turn: TurnSummary;
+  notice: Message | null;
 }
 
-/** The output turn a failed, zero-output Continue turn was resuming. */
-function failedContinuationOf(messages: readonly Message[], turn: TurnSummary): TurnId | null {
-  if (turn.inputs.length === 0) return null;
-  const ids = new Set(turn.inputs.map((input) => input.messageId));
-  const first = Math.min(...ids);
-  for (let i = messages.length - 1; i >= 0 && messages[i]!.id >= first; i--) {
-    const message = messages[i]!;
-    const event = ids.has(message.id) ? systemEventOf(message) : null;
-    if (event?.event === "turn.continued" && message.status === "failed") return event.turnId;
-  }
-  return null;
-}
-
-/** The conversation's last turn when it failed after producing output, or failed before output while continuing such a turn, with no Continue pending. */
+/** The last output turn when it and the conversation's last turn both failed, and its continuation notice is absent or failed. */
 export function continuableTurn(messages: readonly Message[], turns: readonly TurnSummary[] | undefined): ContinuableTurn | null {
-  const last = turns?.at(-1);
-  if (last === undefined || last.outcome !== "failed" || last.failureReason === null) return null;
-  if (last.firstOutputId === null) {
-    const anchorId = failedContinuationOf(messages, last);
-    const anchor = anchorId === null ? undefined : turns!.find((t) => t.id === anchorId);
-    return anchor === undefined || anchor.firstOutputId === null ? null : { anchorId: anchor.id, turn: last };
-  }
-  for (let i = messages.length - 1; i >= 0 && messages[i]!.id > last.firstOutputId; i--) {
+  if (turns?.at(-1)?.outcome !== "failed") return null;
+  const turn = turns.findLast((t) => t.firstOutputId !== null);
+  if (turn === undefined || turn.outcome !== "failed" || turn.failureReason === null) return null;
+  for (let i = messages.length - 1; i >= 0 && messages[i]!.id > turn.firstOutputId!; i--) {
     const event = systemEventOf(messages[i]!);
-    if (event?.event === "turn.continued" && event.turnId === last.id && messages[i]!.status !== "failed") return null;
+    if (event?.event === "turn.continued" && event.turnId === turn.id) return messages[i]!.status === "failed" ? { turn, notice: messages[i]! } : null;
   }
-  return { anchorId: last.id, turn: last };
+  return { turn, notice: null };
 }
 
 export function inputSpent(turns: readonly TurnSummary[] | undefined, messageId: MessageId): boolean {
@@ -123,7 +106,7 @@ export function ContinueKey({ turn, failure, resume }: { turn: TurnSummary; fail
   const [phase, setPhase] = useState<ContinuePhase>("idle");
   const go = (vendor?: AgentVendor) => {
     setPhase("busy");
-    resume.continueTurn(turn.id, vendor).catch(() => setPhase("error"));
+    resume.continueTurn(turn.id, vendor).then(() => setPhase("idle"), () => setPhase("error"));
   };
   const context = switchableFailure(failure.kind) ? resume : null;
   return (

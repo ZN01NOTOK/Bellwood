@@ -229,11 +229,59 @@ describe("continueTurn (side-effect turns, ordering, and anti-deadlock)", () => 
     expect(t2.firstOutputId).toBeNull();
     expect(ledger.getMessage(contId)?.status).toBe("failed");
 
-    // Calling continueTurn(t2.id, "codex") re-queues contId in place and switches vendor!
-    const retryAfterT2 = ledger.continueTurn(t2.id, "codex");
+    // The anchor stays T1 (last turn with output): re-queue the same notice in place and switch vendor.
+    expect(() => ledger.continueTurn(t2.id)).toThrowError(LedgerRequestError);
+    const retryAfterT2 = ledger.continueTurn(t1.id, "codex");
     expect(retryAfterT2.messageId).toBe(contId);
     expect(ledger.getMessage(contId)?.status).toBe("queued");
     expect(ledger.snapshot().pms.find((p) => p.id === pmId)?.vendor).toBe("codex");
+  });
+
+  async function halfFailedTurn() {
+    const m1 = ledger.postUserMessage({ conversationId: convId, clientId: "m1", text: "跑任务" }).messageId;
+    await apply(sessionId, { type: "message.delivered", messageIds: [m1], at: ++now });
+    await apply(sessionId, { type: "message.processing", messageIds: [m1], at: ++now });
+    await apply(sessionId, { type: "agent.text", uuid: "a1", text: "先输出一半", at: ++now });
+    await apply(sessionId, turnEnded([m1], { ok: false, error: QUOTA_ERR }));
+    const t1 = latestTurn()!;
+    const { messageId: contId } = ledger.continueTurn(t1.id);
+    return { t1, contId };
+  }
+
+  it("re-queues the notice on T1 after the continuation fails before the vendor took it (delivered, no processing)", async () => {
+    const { t1, contId } = await halfFailedTurn();
+    await apply(sessionId, { type: "message.delivered", messageIds: [contId], at: ++now });
+    await apply(sessionId, turnEnded([contId], { ok: false, error: QUOTA_ERR }));
+    expect(latestTurn()!.id).toBeGreaterThan(t1.id);
+    expect(ledger.getMessage(contId)?.status).toBe("failed");
+
+    expect(ledger.continueTurn(t1.id).messageId).toBe(contId);
+    expect(ledger.getMessage(contId)?.status).toBe("queued");
+  });
+
+  it("re-queues the notice on T1 after the continuation hits startup_failed", async () => {
+    const { t1, contId } = await halfFailedTurn();
+    await apply(sessionId, { type: "session.exited", reason: "startup_failed", exitCode: 1, signal: null, hadResult: false, messageIds: [contId], at: ++now });
+    expect(latestTurn()!.id).toBeGreaterThan(t1.id);
+    expect(ledger.getMessage(contId)?.status).toBe("failed");
+
+    expect(ledger.continueTurn(t1.id).messageId).toBe(contId);
+    expect(ledger.getMessage(contId)?.status).toBe("queued");
+  });
+
+  it("moves the anchor to the continuation turn once it produced output and failed again", async () => {
+    const { t1, contId } = await halfFailedTurn();
+    await apply(sessionId, { type: "message.delivered", messageIds: [contId], at: ++now });
+    await apply(sessionId, { type: "message.processing", messageIds: [contId], at: ++now });
+    await apply(sessionId, { type: "agent.text", uuid: "a2", text: "又输出一半", at: ++now });
+    await apply(sessionId, turnEnded([contId], { ok: false, error: QUOTA_ERR }));
+    const t2 = latestTurn()!;
+    expect(t2.firstOutputId).not.toBeNull();
+
+    expect(() => ledger.continueTurn(t1.id)).toThrowError(LedgerRequestError);
+    const next = ledger.continueTurn(t2.id).messageId;
+    expect(next).not.toBe(contId);
+    expect(ledger.getMessage(next)?.meta).toMatchObject({ event: "turn.continued", turnId: t2.id });
   });
 
   it("rejects continueTurn on a zero-side-effect user turn or non-latest turn with 409", async () => {

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { bundledModelCatalog, type Message, type ModelCatalog } from "../../shared/index.ts";
@@ -37,13 +37,16 @@ function resumeOf(over: Partial<ResumeContext> = {}): ResumeContext {
   return { current: "claude", fallback: "codex", spent: () => false, continueTurn: vi.fn(() => Promise.resolve()), ...over };
 }
 
-function view(messages: Message[], { turns, resume, onRetryMessage = vi.fn() }: { turns?: TurnSummary[]; resume?: ResumeContext; onRetryMessage?: MessageActions["onRetryMessage"] } = {}) {
+function view(
+  messages: Message[],
+  { turns, resume, onRetryMessage = vi.fn(), vendorOf = () => "claude" }: { turns?: TurnSummary[]; resume?: ResumeContext; onRetryMessage?: MessageActions["onRetryMessage"]; vendorOf?: MessageActions["vendorOf"] } = {},
+) {
   const actions: MessageActions = {
     retry: {},
     onOpenWorker: () => {},
     onRetryMessage,
     onRevertPersona: () => Promise.resolve(),
-    vendorOf: () => "claude",
+    vendorOf,
     ...(resume !== undefined && { resume }),
   };
   return render(
@@ -69,26 +72,28 @@ describe("resume helpers", () => {
 
   it("continues only the last failed turn with output and no pending Continue", () => {
     const failed = summary({ id: 7 });
-    expect(continuableTurn([], [failed])).toEqual({ anchorId: 7, turn: failed });
+    expect(continuableTurn([], [failed])).toEqual({ turn: failed, notice: null });
     expect(continuableTurn([], [failed, summary({ id: 8, outcome: "ok", failureReason: null })])).toBeNull();
     expect(continuableTurn([], [summary({ id: 7, firstOutputId: null })])).toBeNull();
     expect(continuableTurn([], [summary({ id: 7, failureReason: null })])).toBeNull();
     const continued = (status: Message["status"]) => makeSystemMessage({ id: 10, status, event: { event: "turn.continued", sessionId: 1, turnId: 7 } });
     expect(continuableTurn([continued("queued")], [failed])).toBeNull();
-    expect(continuableTurn([continued("failed")], [failed])).toEqual({ anchorId: 7, turn: failed });
+    const notice = continued("failed");
+    expect(continuableTurn([notice], [failed])).toEqual({ turn: failed, notice });
   });
 
-  it("anchors a Continue whose own turn failed before output on the output turn, resuming the latest failed turn", () => {
+  it("anchors on the last output turn whatever zero-output turns failed after it", () => {
     const output = summary({ id: 7 });
-    const retried = (id: number) => summary({ id, firstOutputId: null, lastOutputId: null, inputs: [{ messageId: 10, role: "opening", afterMessageId: 3 }] });
-    const continued = (status: Message["status"]) => makeSystemMessage({ id: 10, status, event: { event: "turn.continued", sessionId: 1, turnId: 7 } });
-    const t2 = retried(8);
-    expect(continuableTurn([continued("failed")], [output, t2])).toEqual({ anchorId: 7, turn: t2 });
-    const t3 = retried(9);
-    expect(continuableTurn([continued("failed")], [output, t2, t3])).toEqual({ anchorId: 7, turn: t3 });
-    expect(continuableTurn([continued("queued")], [output, t2])).toBeNull();
-    expect(continuableTurn([], [output, t2])).toBeNull();
-    expect(continuableTurn([makeUserMessage({ id: 10, status: "failed" })], [output, t2])).toBeNull();
+    const notice = makeSystemMessage({ id: 10, status: "failed", event: { event: "turn.continued", sessionId: 1, turnId: 7 } });
+    const zeroOutput = (id: number, inputs: TurnSummary["inputs"]) => summary({ id, firstOutputId: null, lastOutputId: null, inputs });
+    const taken = [{ messageId: 10, role: "opening" as const, afterMessageId: 3 }];
+    expect(continuableTurn([notice], [output, zeroOutput(8, taken)])).toEqual({ turn: output, notice });
+    expect(continuableTurn([notice], [output, zeroOutput(8, taken), zeroOutput(9, taken)])).toEqual({ turn: output, notice });
+    expect(continuableTurn([notice], [output, zeroOutput(8, [])])).toEqual({ turn: output, notice });
+    expect(continuableTurn([{ ...notice, status: "queued" }], [output, zeroOutput(8, taken)])).toBeNull();
+    expect(continuableTurn([notice], [output, zeroOutput(8, taken), summary({ id: 9, outcome: "ok", failureReason: null, firstOutputId: null })])).toBeNull();
+    const rerun = summary({ id: 8, firstOutputId: 11, lastOutputId: 11, inputs: taken });
+    expect(continuableTurn([notice], [output, rerun])).toEqual({ turn: rerun, notice: null });
   });
 });
 
@@ -141,7 +146,6 @@ describe("Failed. Continue on a half-finished PM turn", () => {
     expect(within(menu).getAllByRole("menuitem")[1]).toHaveTextContent("Continue with Codex");
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Continue with Codex" }));
     expect(resume.continueTurn).toHaveBeenCalledWith(7, "codex");
-    expect(await screen.findByRole("button", { name: "Continuing…" })).toBeDisabled();
   });
 
   it("continues in place when the failure is not about the provider, and reports a rejected Continue", async () => {
@@ -153,26 +157,30 @@ describe("Failed. Continue on a half-finished PM turn", () => {
     expect(await screen.findByRole("button", { name: "Continue failed. Try again" })).toBeEnabled();
   });
 
-  describe("when the Continue turn fails again before output", () => {
+  describe("when the Continue fails again before output", () => {
     const AUTH = "API Error: 401 authentication_error: invalid x-api-key";
     const continued = makeSystemMessage({ id: 4, sessionId: 2, status: "failed", failureReason: AUTH, event: { event: "turn.continued", sessionId: 1, turnId: 7 } });
-    const retried = (id: number) =>
-      summary({ id, sessionId: 2, failureReason: AUTH, firstOutputId: null, lastOutputId: null, inputs: [{ messageId: 4, role: "opening", afterMessageId: 3 }] });
+    const retried = (id: number, inputs: TurnSummary["inputs"] = [{ messageId: 4, role: "opening", afterMessageId: 3 }]) =>
+      summary({ id, sessionId: 2, failureReason: AUTH, firstOutputId: null, lastOutputId: null, inputs });
 
     it.each([
-      ["once", [retried(8)], 8],
-      ["twice in a row", [retried(8), retried(9)], 9],
-    ])("keeps Failed. Continue on the output turn and resumes the latest failed turn when it failed %s", async (_name, retries, latest) => {
+      ["once", [retried(8)]],
+      ["twice in a row", [retried(8), retried(9)]],
+      ["before the vendor took it", [retried(8, [])]],
+      ["before it was delivered", []],
+    ])("keeps Failed. Continue on the output turn with the notice's reason and provider when it failed %s", async (_name, retries) => {
       const resume = resumeOf();
-      const { container } = view([...messages(), continued], { turns: [summary({ id: 7 }), ...retries], resume });
+      const vendorOf = vi.fn(() => "claude" as const);
+      const { container } = view([...messages(), continued], { turns: [summary({ id: 7, failureReason: "ECONNRESET" }), ...retries], resume, vendorOf });
       const keys = container.querySelectorAll("[data-continue-turn]");
       expect(keys).toHaveLength(1);
       expect(container.querySelector("[data-turn]")).toContainElement(keys[0] as HTMLElement);
-      expect(keys[0]).toHaveAttribute("data-continue-turn", String(latest));
+      expect(keys[0]).toHaveAttribute("data-continue-turn", "7");
       expect((keys[0] as HTMLElement).title).toContain(AUTH);
+      expect(vendorOf).toHaveBeenCalledWith(1, 2);
       await userEvent.click(keys[0] as HTMLElement);
       await userEvent.click(within(await screen.findByRole("menu", { name: "Continue" })).getByRole("menuitem", { name: "Continue with Codex" }));
-      expect(resume.continueTurn).toHaveBeenCalledWith(latest, "codex");
+      expect(resume.continueTurn).toHaveBeenCalledWith(7, "codex");
     });
 
     it("shows the failed continuation as an error, not as a finished Continued row", () => {
@@ -180,29 +188,17 @@ describe("Failed. Continue on a half-finished PM turn", () => {
       expect(screen.queryByText("Continued")).toBeNull();
       expect(screen.getByText("Continue failed")).toBeInTheDocument();
     });
+  });
 
-    it("leaves the busy state once the resumed turn fails", async () => {
-      const resume = resumeOf({ continueTurn: vi.fn(() => new Promise(() => {})) });
-      const { rerender } = view(messages(), { turns: [summary({ id: 7 })], resume });
-      await userEvent.click(screen.getByRole("button", { name: "Failed. Continue" }));
-      await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Continue" }));
-      expect(screen.getByRole("button", { name: "Continuing…" })).toBeDisabled();
-      const actions: MessageActions = { retry: {}, onOpenWorker: () => {}, onRetryMessage: vi.fn(), onRevertPersona: () => Promise.resolve(), vendorOf: () => "claude", resume };
-      rerender(
-        <MessageList
-          messages={[...messages(), continued]}
-          turns={[summary({ id: 7 }), retried(8)]}
-          pending={[]}
-          agentOf={() => pm}
-          hasMore={false}
-          older={undefined}
-          onLoadOlder={() => {}}
-          onRetry={() => {}}
-          actions={actions}
-        />,
-      );
-      expect(screen.getByRole("button", { name: "Failed. Continue" })).toBeEnabled();
-    });
+  it("shows Continuing… while the request is in flight and lets the same anchor continue again once it settles", async () => {
+    let settle = () => {};
+    const resume = resumeOf({ continueTurn: vi.fn(() => new Promise<void>((resolve) => { settle = resolve; })) });
+    view(messages(), { turns: [summary({ id: 7 })], resume });
+    await userEvent.click(screen.getByRole("button", { name: "Failed. Continue" }));
+    await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Continue" }));
+    expect(screen.getByRole("button", { name: "Continuing…" })).toBeDisabled();
+    await act(async () => settle());
+    expect(screen.getByRole("button", { name: "Failed. Continue" })).toBeEnabled();
   });
 
   it("does not show outside a live PM chat or once a newer turn exists", () => {

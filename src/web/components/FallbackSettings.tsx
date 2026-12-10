@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   isAgentVendor,
   isSelectable,
@@ -31,33 +31,19 @@ function vendorOptions(catalogs: readonly ModelCatalog[], selected: string, own?
     .filter((c) => c.vendor !== own || c.vendor === selected).map((c) => ({ value: c.vendor, label: vendorOptionLabel(c), disabled: !isSelectable(c.availability) }));
 }
 
-/** Saves on select and shows the latest pick until it saved and the server echoed it back; older saves never touch state. */
+/** Saves on select with the control locked until the save settles; the shown value otherwise always comes from the server. */
 function useSavedChoice<T extends string>(value: T, save: (next: T) => Promise<unknown>) {
-  const [pending, setPending] = useState<{ value: T; saved: boolean } | null>(null);
+  const [pending, setPending] = useState<T | null>(null);
   const [error, setError] = useState<ErrorLike | null>(null);
-  const latest = useRef(0);
-  useEffect(() => () => {
-    latest.current += 1;
-  }, []);
-  if (pending !== null && pending.saved && pending.value === value) setPending(null);
-  const shown = pending?.value ?? value;
   const change = (next: T) => {
-    if (next === shown) return;
-    const id = ++latest.current;
-    setPending({ value: next, saved: false });
+    if (pending !== null || next === value) return;
+    setPending(next);
     setError(null);
-    save(next).then(
-      () => {
-        if (id === latest.current) setPending({ value: next, saved: true });
-      },
-      (err: unknown) => {
-        if (id !== latest.current) return;
-        setPending(null);
-        setError(errorText(err));
-      },
-    );
+    void save(next)
+      .catch((err: unknown) => setError(errorText(err)))
+      .finally(() => setPending(null));
   };
-  return { shown, change, error };
+  return { shown: pending ?? value, busy: pending !== null, change, error };
 }
 
 function FallbackRow<T extends string>({
@@ -100,11 +86,11 @@ export function ProvidersFallbackGroup({ model }: { model: ProvidersSettingModel
   // Cached catalogs show at once; fetching waits for the first open so the page load stays one request.
   const [opened, setOpened] = useState(false);
   const catalogs = useServerModelCatalogs({ client: model.targetClient, enabled: opened }) ?? NO_CATALOGS;
-  const { shown, change, error } = useSavedChoice<FallbackChoice>(model.fallback, (vendor) => model.targetClient.putFallback({ vendor }));
+  const { shown, busy, change, error } = useSavedChoice<FallbackChoice>(model.fallback, (vendor) => model.targetClient.putFallback({ vendor }));
   const options: FallbackOption<FallbackChoice>[] = [OFF_OPTION, ...vendorOptions(catalogs, shown)];
   return (
     <SettingsGroup label="Fallback">
-      <FallbackRow value={shown} options={options} error={error} onChange={change} onOpen={() => setOpened(true)} />
+      <FallbackRow value={shown} options={options} disabled={busy} error={error} onChange={change} onOpen={() => setOpened(true)} />
     </SettingsGroup>
   );
 }
@@ -112,11 +98,11 @@ export function ProvidersFallbackGroup({ model }: { model: ProvidersSettingModel
 export function PmFallbackRow({ pm, defaultFallback, disabled }: { pm: Pm; defaultFallback: FallbackChoice; disabled: boolean }) {
   const client = useClient();
   const catalogs = useModelCatalogs();
-  const { shown, change, error } = useSavedChoice<PmFallbackChoice>(pm.fallback ?? "default", (vendor) => client.putPmFallback(pm.id, { vendor }));
+  const { shown, busy, change, error } = useSavedChoice<PmFallbackChoice>(pm.fallback ?? "default", (vendor) => client.putPmFallback(pm.id, { vendor }));
   const options: FallbackOption<PmFallbackChoice>[] = [
     { value: "default", label: `Default (${defaultFallback === "off" ? "Off" : vendorLabel(defaultFallback)})` },
     OFF_OPTION,
     ...vendorOptions(catalogs, shown, pm.vendor),
   ];
-  return <FallbackRow value={shown} options={options} disabled={disabled} error={error} onChange={change} />;
+  return <FallbackRow value={shown} options={options} disabled={disabled || busy} error={error} onChange={change} />;
 }

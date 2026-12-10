@@ -16,7 +16,7 @@ import { Button } from "../ui/button.tsx";
 import type { StopControl } from "../useStop.ts";
 import { ComposerMenu, optionId } from "./ComposerMenu.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
-import { AgentPickLabel, useWorkerPickLabels } from "./WorkerPickTag.tsx";
+import { AgentPickLabel, useWorkerPickLabels, workerPickFullLabel } from "./WorkerPickTag.tsx";
 
 const POINTER_FINE = "(pointer: fine)";
 const POINTER_COARSE = "(pointer: coarse)";
@@ -148,14 +148,14 @@ const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault();
 
 function WorkerPickChip({ pick, disabled, onEdit, onRemove }: { pick: WorkerPick; disabled: boolean; onEdit: () => void; onRemove: () => void }) {
   const labels = useWorkerPickLabels(pick);
-  const vendorName = labels[0] ?? "Worker";
+  const fullLabel = workerPickFullLabel(labels, pick);
   return (
     <li className="flex max-w-full items-center gap-2 rounded-xs bg-panel py-1 pr-1 pl-2 text-minor">
       <span className="shrink-0 text-xs text-muted-foreground">Workers</span>
       <button
         type="button"
-        aria-label={`Worker model: ${vendorName} ${labels.slice(1).join(" ")}`}
-        title={vendorName}
+        aria-label={`Worker model: ${fullLabel}`}
+        title={fullLabel}
         disabled={disabled}
         className="touch-target flex min-w-0 cursor-pointer items-center focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default"
         onPointerDown={keepFocus}
@@ -164,8 +164,8 @@ function WorkerPickChip({ pick, disabled, onEdit, onRemove }: { pick: WorkerPick
       >
         <AgentPickLabel labels={labels} pick={pick} />
       </button>
-      <button type="button" aria-label="Remove" disabled={disabled} className={cn(CHIP_CLOSE_CLASS, "size-5 text-base leading-none")} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onRemove}>
-        ×
+      <button type="button" aria-label="Remove" disabled={disabled} className={CHIP_CLOSE_CLASS} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onRemove}>
+        <X className="size-3.5" aria-hidden="true" />
       </button>
     </li>
   );

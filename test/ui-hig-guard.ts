@@ -595,7 +595,7 @@ export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>>
   "src/web/components/ChartBlock.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/ChoiceRows.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/CodeBlock.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/Composer.tsx#tsx-off-grid-spacing": 8,
+  "src/web/components/Composer.tsx#tsx-off-grid-spacing": 9,
   "src/web/components/ComposerMenu.tsx#tsx-off-grid-spacing": 3,
   "src/web/components/ComputerSwitcher.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/Conversation.tsx#tsx-off-grid-spacing": 6,

@@ -504,15 +504,19 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     expect(chip).toHaveAccessibleName("Worker model: Claude Code");
     expect(chip.textContent).toBe("Claude Code");
     expect(chip.getAttribute("title")).toBe("Claude Code");
+    expect(chip.querySelector("[aria-label]")).toHaveAttribute("aria-label", "Claude Code");
     expect(chip.querySelector("img")).toHaveClass("size-4", "shrink-0");
     const li = chip.closest("li")!;
     // A chip is a flat paper fill with the chip radius: no outline inside the composer's frame.
     expect(li).toHaveClass("rounded-xs", "bg-panel", "py-1", "pr-1", "pl-2", "text-minor");
-    expect(li.textContent).toBe("WorkersClaude Code×");
+    expect(li.textContent).toBe("WorkersClaude Code");
     expect(li.className).not.toMatch(/(?:^|\s)border(?:-|\s|$)/);
     expect(li.parentElement).toHaveAccessibleName("Files to send");
     expect(li.parentElement!.firstElementChild).toBe(li);
-    expect(screen.getByRole("button", { name: "Remove" })).toHaveClass("touch-target", "size-5");
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(remove).toHaveClass("touch-target", "size-6");
+    expect(remove.className).not.toMatch(/size-5|text-base|leading-none/);
+    expect(remove.querySelector("svg")).toHaveClass("size-3.5");
     expect(li.textContent).not.toContain("·");
     expect(box).toHaveFocus();
   });
@@ -574,6 +578,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.keyboard("{Enter}");
     expect(screen.getAllByRole("button", { name: /^Worker model/ })).toHaveLength(1);
     expect(tag()).toHaveAccessibleName("Worker model: Claude Code Opus Low");
+    expect(tag()).toHaveAttribute("title", "Claude Code Opus Low");
   });
 
   it("标签跟着草稿走：切到别的对话没有，切回来还在", async () => {
@@ -600,6 +605,9 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     expect(queryTag()).toBeNull();
     const sent = await screen.findByRole("group", { name: "Worker model" });
     expect(sent).toHaveTextContent("OpusHigh");
+    expect(sent).toHaveAttribute("title", "Claude Code Opus High");
+    expect(sent.querySelector("[aria-label]")).toHaveAttribute("aria-label", "Claude Code Opus High");
+    expect(sent.querySelector("[aria-label]")).toHaveAttribute("title", "Claude Code Opus High");
     expect(within(sent).queryByRole("button")).toBeNull();
 
     // 下一条不带
@@ -683,6 +691,8 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     const chips = await screen.findAllByRole("group", { name: "Worker model" });
     expect(chips).toHaveLength(1);
     expect(chips[0]!.textContent).toBe("Claude CodeHigh");
+    expect(chips[0]).toHaveAttribute("title", "Claude Code High");
+    expect(chips[0]!.querySelector("[aria-label]")).toHaveAttribute("aria-label", "Claude Code High");
     expect(chips[0]).toHaveClass("rounded-xs", "bg-panel", "text-minor", "gap-2", "mb-1.5");
     expect(chips[0]!.className).not.toMatch(/(?:^|\s)border(?:-|\s|$)/);
     const bubble = screen.getByText("派人做");

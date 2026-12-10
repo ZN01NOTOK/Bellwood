@@ -197,7 +197,7 @@ hub caps                                                   # 查看当前项目�
 ### 权限与沙箱边界
 
 - **普通 Worker**：在系统原生沙箱内（macOS `sandbox-exec`、Linux `bubblewrap`、Windows `fusa-run.exe`）运行，受保护根目录下只能写入自己的工作副本，读不到数据目录中的账本、令牌与私钥，也不能连接管理接口（详见 [docs/write-scope.md](docs/write-scope.md)）。
-- **只读 Worker**：除私有临时目录和必要厂商运行路径外全盘禁写，读权限与项目经理一致（含数据目录与本机凭据）（详见 [docs/write-scope.md](docs/write-scope.md#read-only-worker-isolation)）。在 Windows 上，所有厂商的只读 Worker（含 `codex` 与 `claude`）均在 Windows 11 24H2 及更新版本且探测通过时使用 Bellwood 外层 `@microsoft/mxc-sdk` ProcessContainer；当 MXC 不可用（含旧版 Windows）时，Bellwood 默认失败关闭并拒绝启动只读会话，不再降级为受限令牌或工具层检查。
+- **只读 Worker**：除私有临时目录和必要厂商运行路径外全盘禁写，读权限与项目经理一致（含数据目录与本机凭据）（详见 [docs/write-scope.md](docs/write-scope.md#read-only-worker-isolation)）。在 Windows 11 24H2 及更新版本且能力探测通过时，所有厂商的只读 Worker（含 `codex` 与 `claude`）均使用 Bellwood 外层 `@microsoft/mxc-sdk` ProcessContainer。当 MXC 不可用但 `fusa-run.exe` 可用时，只读厂商 Worker 会降级为 `fusa-run.exe --sandbox worker --worker readonly`（内核锁死数据目录与各 worktree 不可写，且仍读不到数据目录），并在 Git 仓库下自动使用一次性 detached worktree（未传 `--no-worktree` 时；侧聊与非 Git 目录保持主目录）、叠加 `pre-push` 禁推钩子与厂商工具层只读拦截，工作台会明确标示 `Worktree RO` 或 `Tool-level RO`。直接执行裸 shell 命令的 `hub watch --until` 与 stdio MCP 注解探测仍严格要求 MXC 并在缺失时失败关闭；若 `fusa-run.exe` 本身不可用，全部 Worker 依然失败关闭。
 - **需人工确认的桌面操控例外（仅 macOS）**：明确挂载 Computer Use 能力的 Worker 可申请 `--no-outer-sandbox` 以避开嵌套沙箱冲突，但必须等待你在网页端当面点击批准后才开工，且每次控制新的桌面应用都需逐应用批准，该 Worker 结束即失效。
 - **项目经理与本机网络**：项目经理以当前系统用户身份运行，不进外层沙箱；本机网页默认仅监听 `127.0.0.1`。完整威胁模型与私密漏洞报告渠道见 [SECURITY.md](SECURITY.md)。
 

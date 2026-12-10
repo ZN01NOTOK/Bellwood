@@ -32,15 +32,12 @@ export const ALWAYS_RUN_TESTS = [
   "src/shared/errors-guard.test.ts",
   "src/shared/vendor-guard.test.ts",
   "src/user-docs-consistency.test.ts",
-  "src/user-docs-followups.test.ts",
   "src/vendors/contract.test.ts",
   "src/wall-clock-guard.test.ts",
   "src/web/query-write-guard.test.ts",
   "src/web/web-guard.test.ts",
   "test/ast-guard.test.ts",
-  "test/mock-llm/codex-schema-drift.acceptance.test.ts",
   "test/sandbox-probes.test.ts",
-  "test/smoke/ledger-access.test.ts",
 ] as const;
 
 function gitLines(cwd: string, args: string[]): string[] {

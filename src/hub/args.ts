@@ -78,6 +78,9 @@ export type Options = {
   last?: string;
   stats?: boolean;
   limit?: string;
+  scope?: string;
+  at?: string;
+  around?: string;
   task?: boolean;
   report?: boolean;
   option?: string[];
@@ -152,6 +155,9 @@ export const HUB_ARG_OPTIONS = {
   last: { type: "string" },
   stats: { type: "boolean" },
   limit: { type: "string" },
+  scope: { type: "string" },
+  at: { type: "string" },
+  around: { type: "string" },
   task: { type: "boolean" },
   report: { type: "boolean" },
   option: { type: "string", multiple: true },

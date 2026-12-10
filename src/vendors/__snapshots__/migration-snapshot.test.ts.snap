@@ -3413,6 +3413,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -3423,7 +3424,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -3439,6 +3440,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检
@@ -3600,6 +3605,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -3610,7 +3616,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -3626,6 +3632,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检
@@ -3787,6 +3797,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -3797,7 +3808,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -3813,6 +3824,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检
@@ -3974,6 +3989,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -3984,7 +4000,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4000,6 +4016,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检
@@ -4161,6 +4181,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -4171,7 +4192,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4187,6 +4208,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检
@@ -4348,6 +4373,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -4358,7 +4384,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4374,6 +4400,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检
@@ -4535,6 +4565,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -4545,7 +4576,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4561,6 +4592,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检
@@ -4724,6 +4759,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 - **同一种语言**：跟用户用同一种语言回复，简洁直接。
 - 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：\`![说明](/绝对/路径.png)\` 或 \`[文件名](/绝对/路径)\`（路径含空格用 \`<...>\` 包裹）。
 - **及时记进记忆**：只有写进记忆和账本的内容会跨代留存。以后用得到的规矩，不管是你总结出来的还是用户直接说的，只要你认为对未来有用，直接用 \`hub memory set\` 记下来。
+- **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
 - **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
 
@@ -4734,7 +4770,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 - **派 Worker**：
   - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
-  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完先 \`show\` 再 \`log\`；对话超 200K 或空闲几分钟缓存过期后，收工新派干净 Worker 通常更省。
   - 用户看到：工作台多一张 Worker 卡片；每轮干完你收到 \`【Worker #编号（标题）的汇报】\`，不再需要就 \`end\` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4750,6 +4786,10 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
   - 做什么：向用户挂一张卡，用户在卡上点选。
   - 何时用：要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`hub ask\` 挂卡，不要只在文字里问。
   - 用户看到：卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。
+
+- **搜历史**：\`hub search <关键词…> [--scope all|user|chat|workers] [--limit N]\` / \`hub search --at <消息号> [--around N]\`
+  - 做什么：搜本对话原话、历代交接和 Worker 账本，或按消息号看全文及前后上下文。
+  - 何时用：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先搜再答。
 
 - **记忆**：
   - \`hub memory show\`：看正文与体检

@@ -47,6 +47,7 @@ export const STDIN_SHELL_NOTE = `bash、zsh 用 \`--stdin <<'EOF'\`（引号不�
 export const HUB_COMMANDS = [
   "status",
   "checklist",
+  "search",
   "project.create",
   "project.attach",
   "project.detach",
@@ -64,7 +65,6 @@ export const HUB_COMMANDS = [
   "worker.list",
   "worker.show",
   "worker.log",
-  "worker.search",
   "models",
   "caps",
   "ask",
@@ -104,6 +104,7 @@ export type TerminalHubKey = (typeof TERMINAL_HUB_KEYS)[number];
 export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]>> = {
   status: ["pm", "worker"],
   checklist: ["pm", "worker"],
+  search: ["pm"],
   "project.create": ["pm"],
   "project.attach": ["pm"],
   "project.detach": ["pm"],
@@ -121,7 +122,6 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
   "worker.list": ["pm"],
   "worker.show": ["pm"],
   "worker.log": ["pm"],
-  "worker.search": ["pm"],
   models: ["pm"],
   caps: ["pm"],
   ask: ["pm"],
@@ -180,9 +180,15 @@ export function hubPath(command: HubCommand): string {
   return `/v1/${command}`;
 }
 
+export const SEARCH_SCOPES = ["all", "user", "chat", "workers"] as const;
+export type SearchScope = (typeof SEARCH_SCOPES)[number];
+
 export interface HubArgsMap {
   status: Record<string, never>;
   checklist: HubChecklistRequest;
+  search:
+    | { keywords: string[]; scope?: SearchScope; limit?: number }
+    | { at: MessageId; around?: number };
   "project.create": { folder: string; name?: string; description?: string };
   "project.attach": { folder: string };
   "project.detach": { folder: string };
@@ -214,7 +220,6 @@ export interface HubArgsMap {
   "worker.end": { workerId: WorkerId };
   "worker.list": { vendor?: AgentVendor; role?: string };
   "worker.show": { workerId: WorkerId; task?: boolean; report?: number | "latest" };
-  "worker.search": { keywords: string[]; limit?: number };
   "worker.log": { workerId: WorkerId; last?: number; stats?: boolean };
   models: { vendor?: AgentVendor; refresh?: boolean };
   caps: HubCapsArgs;
@@ -460,13 +465,32 @@ export interface WorkerHubStatus {
   };
 }
 
-export interface WorkerSearchHit {
-  workerId: WorkerId;
-  title: string;
-  status: string;
-  where: "title" | "task" | "report";
-  report?: number;
-  snippet: string;
+export type HubSearchHit =
+  | {
+      kind: "message";
+      messageId: MessageId;
+      where: "user" | "pm" | "handover";
+      createdAt: number;
+      snippet: string;
+    }
+  | {
+      kind: "worker";
+      workerId: WorkerId;
+      title: string;
+      status: string;
+      where: "title" | "task" | "report";
+      report?: number;
+      createdAt: number;
+      snippet: string;
+    };
+
+export interface HubSearchAtEntry {
+  messageId: MessageId;
+  where: "user" | "pm" | "handover";
+  createdAt: number;
+  text: string;
+  target?: boolean;
+  truncated?: boolean;
 }
 
 export interface WorkerLogStep {
@@ -544,6 +568,9 @@ export interface HubVendorModels {
 interface HubDataMap {
   status: PmHubStatus | WorkerHubStatus;
   checklist: null;
+  search:
+    | { mode: "search"; scope: SearchScope; total: number; truncated: boolean; hits: HubSearchHit[] }
+    | { mode: "at"; messageId: MessageId; truncated: boolean; entries: HubSearchAtEntry[] };
   "project.create": { project: Project; mainFolder: ProjectFolder };
   "project.attach": { project: Project; folder: ProjectFolder };
   "project.detach": { project: Project; folder: ProjectFolder };
@@ -561,7 +588,6 @@ interface HubDataMap {
   "worker.list": { workers: WorkerRecord[] };
   "worker.show": { worker: WorkerRecord };
   "worker.log": { worker: WorkerRecord; steps: WorkerLogStep[] };
-  "worker.search": { hits: WorkerSearchHit[] };
   models: { vendors: HubVendorModels[] };
   caps: HubCapsData;
   ask: { messageId: MessageId; graph?: TaskGraph; item?: RouterItem };

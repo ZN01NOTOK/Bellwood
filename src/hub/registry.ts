@@ -11,6 +11,7 @@ import {
   HUB_COMMAND_ROLES,
   HUB_HELP_ONLY_COMMANDS,
   POWERSHELL_UTF8_PIPE,
+  SEARCH_SCOPES,
   STDIN_SHELL_NOTE,
   TASK_GRAPH_CREATE_JSON_HINT,
   TASK_GRAPH_PATCH_JSON_HINT,
@@ -29,8 +30,9 @@ import {
   WATCH_EVERY_MIN_MS,
   WATCH_MAX_CAP_MS,
   WATCH_MAX_DEFAULT_MS,
+  HUB_SEARCH_DEFAULT_AROUND,
+  HUB_SEARCH_DEFAULT_LIMIT,
   WORKER_LOG_DEFAULT_STEPS,
-  WORKER_SEARCH_DEFAULT_LIMIT,
 } from "../shared/limits.ts";
 import { HUB_COMMAND, PRODUCT_ID } from "../shared/names.ts";
 import { CAPABILITY_KINDS } from "../shared/pm-capabilities.ts";
@@ -113,6 +115,21 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     allowedFlags: [],
     minPositionals: 1,
     maxPositionals: null,
+  }),
+  cmdEntry({
+    id: "search",
+    category: "core",
+    group: "search",
+    cli: "search",
+    summary: "搜索对话原话、历代交接和 Worker 记录，或按消息号查上下文",
+    usage: `  ${hub} search <关键词…> [--scope ${SEARCH_SCOPES.join("|")}] [--limit N]
+                                                          在本对话原话、历代交接和所有 Worker（含已收工）的标题、任务说明、汇报里搜：
+                                                          关键词都要包含，中文按子串、英文不分大小写；最新的在前（默认 ${HUB_SEARCH_DEFAULT_LIMIT} 条）
+  ${hub} search --at <消息号> [--around N]                  按消息号看该条正文及前后各 N 条上下文（默认前后各 ${HUB_SEARCH_DEFAULT_AROUND} 条；0 只看该条）`,
+    allowedFlags: ["scope", "limit", "at", "around"],
+    minPositionals: 0,
+    maxPositionals: null,
+    positionalHint: "<关键词…>",
   }),
   cmdEntry({
     id: "project.create",
@@ -359,20 +376,6 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     minPositionals: 1,
     maxPositionals: 2,
     positionalHint: "<编号> [N]",
-  }),
-  cmdEntry({
-    id: "worker.search",
-    category: "worker",
-    group: "worker",
-    action: "search",
-    cli: "worker search",
-    summary: "按关键词搜索历史 Worker 标题、任务和汇报",
-    usage: `  ${hub} worker search <关键词…> [--limit N]                   在我派过的所有 Worker（含已收工）的标题、任务说明、汇报里搜：关键词都要包含，
-                                                          中文按子串、英文不分大小写；一处一行，最新的在前（默认 ${WORKER_SEARCH_DEFAULT_LIMIT} 条）`,
-    allowedFlags: ["limit"],
-    minPositionals: 1,
-    maxPositionals: null,
-    positionalHint: "<关键词…>",
   }),
   cmdEntry({
     id: "worker.log",

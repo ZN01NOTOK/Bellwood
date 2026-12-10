@@ -33,6 +33,7 @@ import type { LedgerPmWatches } from "./pm-watch-commands.ts";
 import type { LedgerTaskGraphs } from "./task-graphs.ts";
 import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import { runRoleHubCommand } from "./hub-role-commands.ts";
+import { runLedgerSearch } from "./search.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
 import { formatHubCapabilities } from "../../shared/hub-caps.ts";
@@ -361,6 +362,8 @@ export function createLedgerHubCommands(
     switch (command) {
       case "status":
         return pmStatusIn({ persona, projects, db, now: now(), taskGraphManual }, caller, context);
+      case "search":
+        return runLedgerSearch(ctx, caller, args as HubArgs<"search">);
       case "project.create": {
         const a = projectCreateArgsSchema.parse(args);
         const { project, mainFolder } = createProjectIn(p, {
@@ -406,8 +409,6 @@ export function createLedgerHubCommands(
         return workerView.show(caller, args as HubArgs<"worker.show">, context);
       case "worker.log":
         return workerView.log(caller, args as HubArgs<"worker.log">);
-      case "worker.search":
-        return workerView.search(caller, args as HubArgs<"worker.search">);
       case "models": {
         const parsed = modelsArgsSchema.safeParse(args);
         if (!parsed.success) {

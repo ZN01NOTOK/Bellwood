@@ -117,18 +117,6 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
     }
     return { command: "worker.show", body, textSource: null };
   }
-  if (group === "worker" && action === "search") {
-    allowOnly(values, ["limit"], "worker search");
-    if (rest.length === 0) throw new UsageError(`${hub} worker search 要至少一个关键词`);
-    const body: Record<string, unknown> = { keywords: rest };
-    if (values.limit !== undefined) {
-      if (!/^[1-9][0-9]*$/.test(values.limit)) throw new UsageError("--limit 要写正整数");
-      const violation = checkHubLimitAmount("worker.searchLimit", Number(values.limit));
-      if (violation !== null) throw new UsageError(formatHubLimitViolations([violation]));
-      body.limit = Number(values.limit);
-    }
-    return { command: "worker.search", body, textSource: null };
-  }
   if (group === "worker" && action === "log") {
     allowOnly(values, ["last", "stats"], "worker log");
     expectPositionals(rest, 1, "worker log");

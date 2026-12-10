@@ -117,7 +117,7 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     const workerStartRes = await invokeHub(["worker", "start", "--help"]);
     expect(workerStartRes.code).toBe(HUB_EXIT.ok);
     expect(workerStartRes.stdout).toContain("hub worker start");
-    expect(workerStartRes.stdout).not.toContain("hub worker search");
+    expect(workerStartRes.stdout).not.toContain("hub search");
     expect(workerStartRes.stdout).toContain("上限：");
 
     const graphCreateRes = await invokeHub(["help", "graph", "create"]);

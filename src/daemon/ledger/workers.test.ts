@@ -1257,7 +1257,7 @@ describe("收工", () => {
     expect(result.text).toContain(`#${open.id} 还在干，空闲，还没开始第一轮`);
     expect(result.text).not.toContain(`#${ended[0]!.id} 旧活0`);
     expect(result.text).toContain(`另有 3 个更早收工的 Worker 没列出`);
-    expect(result.text).toContain("worker search");
+    expect(result.text).toContain("`hub search <关键词> --scope workers`");
   });
 
   it("worker.list 乱序收工：小编号的长任务最后收工，按收工时间算最近的，它必须列出来（不按编号截）", () => {

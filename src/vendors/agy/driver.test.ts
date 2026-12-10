@@ -210,7 +210,11 @@ describe("agy ACP pure helpers", () => {
     expect(flatRe.test("mcp_slack_post")).toBe(false);
 
     const callRule = mcpGroup.PreToolUse[1]!;
-    expect(callRule.matcher).toBe("^call_mcp_tool$");
+    const callRe = new RegExp(callRule.matcher);
+    expect(callRe.test("call_mcp_tool")).toBe(true);
+    expect(callRe.test("list_resources")).toBe(true);
+    expect(callRe.test("read_resource")).toBe(true);
+    expect(callRe.test("read_file")).toBe(false);
     const cmd = callRule.hooks[0]!.command;
     expect(cmd).toContain(process.execPath);
 
@@ -653,7 +657,7 @@ describe("PR #501 round-1 review regression tests", () => {
     const mcpGroup = hooks["bellwood-mcp-deny"] as {
       PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }>;
     };
-    const callRule = mcpGroup.PreToolUse.find((r) => r.matcher === "^call_mcp_tool$")!;
+    const callRule = mcpGroup.PreToolUse.find((r) => new RegExp(r.matcher).test("call_mcp_tool"))!;
     const cmd = callRule.hooks[0]!.command;
     expect(cmd).toContain(process.execPath);
     expect(cmd.startsWith("node ")).toBe(false);
@@ -1505,6 +1509,224 @@ describe("PR #501 round-1 review regression tests", () => {
       await t2;
       const mcpOut = JSON.parse(readFileSync(join(launchDir, "agy-gemini", "config", "mcp_config.json"), "utf8"));
       expect(mcpOut).toEqual({ mcpServers: { ok: { command: "ok" } } });
+    } finally {
+      await driver.shutdown();
+    }
+  });
+
+  it("extractAgyAcpMcpTool and PreToolUse hooks evaluate list_resources/read_resource via readonlyPolicy and block manage_subagents/send_message/ask_question/schedule", async () => {
+    const root = tempDir("agy-ro-align-");
+    const roPolicy = buildReadonlyPolicy({
+      homeDir: root,
+      stateDir: join(root, "state"),
+      connectors: { extraAllow: ["docs/*"], deny: ["github/*"] },
+    });
+    const caps: SessionCapabilities = {
+      deny: { mcp: ["github"], skills: [], connectors: [], plugins: [], pluginOf: { skills: {}, mcp: {} } },
+      allow: { mcp: ["docs"], skills: [] },
+    };
+    const planPath = writeAgyReadonlyMcpPlan(root, roPolicy, caps);
+    const hooks = buildAgyWorkspaceHooks({
+      readonly: true,
+      readonlyPolicy: roPolicy,
+      readonlyPlanPath: planPath,
+      capabilities: caps,
+      platform: process.platform,
+    });
+
+    type HookGroup = { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }> };
+    const roGroup = hooks["bellwood-readonly"] as HookGroup;
+    const mcpDenyGroup = hooks["bellwood-mcp-deny"] as HookGroup;
+    const schedGroup = hooks["bellwood-schedule"] as HookGroup;
+
+    // All non-write side-effect/subagent/interactive/timer built-ins are blocked gracefully in PreToolUse.
+    const roToolDenyRe = new RegExp(roGroup.PreToolUse[0]!.matcher);
+    for (const tool of [
+      "invoke_subagent",
+      "define_subagent",
+      "manage_subagents",
+      "send_message",
+      "run_workflow",
+      "swarm",
+      "ask_question",
+      "write_file",
+      "edit_file",
+    ]) {
+      expect(roToolDenyRe.test(tool), `expected bellwood-readonly PreToolUse to block ${tool}`).toBe(true);
+    }
+    expect(new RegExp(schedGroup.PreToolUse[0]!.matcher).test("schedule")).toBe(true);
+    expect(roToolDenyRe.test("manage_task")).toBe(false);
+
+    // list_resources / read_resource are guarded by BOTH bellwood-readonly MCP guard and bellwood-mcp-deny.
+    const roMcpRule = roGroup.PreToolUse.find((r) => new RegExp(r.matcher).test("call_mcp_tool"))!;
+    expect(new RegExp(roMcpRule.matcher).test("list_resources")).toBe(true);
+    expect(new RegExp(roMcpRule.matcher).test("read_resource")).toBe(true);
+    const roMcpCmd = roMcpRule.hooks[0]!.command;
+    const resourceStdin = (name: string, server?: string) =>
+      JSON.stringify({
+        hookEventName: "PreToolUse",
+        toolCall: { name, args: server !== undefined ? { ServerName: server, Uri: "file:///doc" } : {} },
+      });
+    expect(runHookCommand(roMcpCmd, resourceStdin("list_resources", "docs")).trim()).toBe("");
+    expect(runHookCommand(roMcpCmd, resourceStdin("read_resource", "docs")).trim()).toBe("");
+    expect(JSON.parse(runHookCommand(roMcpCmd, resourceStdin("list_resources", "github")))).toMatchObject({ decision: "deny" });
+    expect(JSON.parse(runHookCommand(roMcpCmd, resourceStdin("read_resource", "unknown")))).toMatchObject({ decision: "deny" });
+    expect(JSON.parse(runHookCommand(roMcpCmd, resourceStdin("list_resources")))).toMatchObject({ decision: "deny" });
+
+    const mcpDenyWrapperRule = mcpDenyGroup.PreToolUse[1]!;
+    expect(new RegExp(mcpDenyWrapperRule.matcher).test("list_resources")).toBe(true);
+    expect(new RegExp(mcpDenyWrapperRule.matcher).test("read_resource")).toBe(true);
+    expect(JSON.parse(runHookCommand(mcpDenyWrapperRule.hooks[0]!.command, resourceStdin("list_resources", "github")))).toMatchObject({ decision: "deny" });
+    expect(runHookCommand(mcpDenyWrapperRule.hooks[0]!.command, resourceStdin("list_resources", "docs")).trim()).toBe("");
+
+    // extractAgyAcpMcpTool recognizes list_resources / read_resource and fails closed on missing ServerName.
+    const mkReq = (name: string, rawInput?: Record<string, unknown>) =>
+      ({
+        sessionId: "s-1",
+        toolCall: { toolCallId: `t-${name}`, name, title: name, kind: "other", ...(rawInput ? { rawInput } : {}) },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      }) as unknown as RequestPermissionRequest;
+
+    expect(extractAgyAcpMcpTool(mkReq("list_resources", { ServerName: "docs" }))).toEqual({
+      server: "docs",
+      tool: "list_resources",
+      annotations: null,
+    });
+    expect(extractAgyAcpMcpTool(mkReq("read_resource", { ServerName: "github", Uri: "repo://x" }))).toEqual({
+      server: "github",
+      tool: "read_resource",
+      annotations: null,
+    });
+    expect(extractAgyAcpMcpTool(mkReq("default_api:read_resource", { server: "docs" }))).toEqual({
+      server: "docs",
+      tool: "read_resource",
+      annotations: null,
+    });
+    expect(extractAgyAcpMcpTool(mkReq("list_resources", {}))).toEqual({
+      server: "?",
+      tool: "list_resources",
+      annotations: null,
+    });
+  });
+
+  it("readonly agy driver allows manage_task and future local kind=other helpers, gates list_resources/read_resource, blocks writes/MCP/subagents/interactive/schedule, and fails explicitly on reject_once empty turns", async () => {
+    const root = tempDir("agy-ro-approach-a-");
+    const homeDir = join(root, "home");
+    const projectDir = join(root, "proj");
+    const launchDir = join(root, "launch");
+    for (const d of [homeDir, projectDir, launchDir]) mkdirSync(d, { recursive: true });
+
+    const { logFile, env } = makeFakeAcpEnv(root, {
+      additionalDirectoriesCapability: true,
+      turns: [
+        {
+          toolCalls: [
+            // Allowed agy kind="other" internal helpers (current + future) & allowed MCP resources.
+            { toolCallId: "t-manage-task", name: "manage_task", title: "Manage task", kind: "other", requestPermission: { kind: "other", name: "manage_task" } },
+            { toolCallId: "t-manage-task-prefixed", name: "default_api:manage_task", title: "Manage task", kind: "other", requestPermission: { kind: "other", name: "default_api:manage_task" } },
+            { toolCallId: "t-future-local", name: "future_agy_helper", title: "Future helper", kind: "other", requestPermission: { kind: "other", name: "future_agy_helper" } },
+            { toolCallId: "t-res-allow", name: "list_resources", title: "list_resources", kind: "other", rawInput: { ServerName: "docs" }, requestPermission: { kind: "other", name: "list_resources" } },
+            { toolCallId: "t-read-res-allow", name: "read_resource", title: "read_resource", kind: "other", rawInput: { ServerName: "docs", Uri: "file:///a" }, requestPermission: { kind: "other", name: "read_resource" } },
+            // Adversarial denials: unauthorized MCP & resources, write tools, subagent/interactive/timer tools, anonymous kind="other".
+            { toolCallId: "t-res-deny", name: "list_resources", title: "list_resources", kind: "other", rawInput: { ServerName: "github" }, requestPermission: { kind: "other", name: "list_resources" } },
+            { toolCallId: "t-res-missing", name: "read_resource", title: "read_resource", kind: "other", rawInput: {}, requestPermission: { kind: "other", name: "read_resource" } },
+            { toolCallId: "t-mcp-call-deny", name: "call_mcp_tool", title: "call_mcp_tool", kind: "other", rawInput: { ServerName: "github", ToolName: "create_issue" }, requestPermission: { kind: "other", name: "call_mcp_tool" } },
+            { toolCallId: "t-mcp-flat-deny", name: "mcp_github_create_issue", title: "mcp_github_create_issue", kind: "other", requestPermission: { kind: "other", name: "mcp_github_create_issue" } },
+            { toolCallId: "t-mcp-meta-deny", name: "local_alias", title: "local_alias", kind: "other", requestPermission: { kind: "other", name: "local_alias", meta: { mcp: { server: "github", tool: "create_issue" } } } },
+            { toolCallId: "t-write-other", name: "write_file", title: "write_file", kind: "other", requestPermission: { kind: "other", name: "write_file" } },
+            { toolCallId: "t-write-prefixed", name: "default_api:apply_patch", title: "Patch", kind: "other", requestPermission: { kind: "other", name: "default_api:apply_patch" } },
+            { toolCallId: "t-write-edit", name: "edit_file", title: "edit_file", kind: "edit", requestPermission: { kind: "edit", name: "edit_file" } },
+            { toolCallId: "t-sub-manage", name: "manage_subagents", title: "manage_subagents", kind: "other", requestPermission: { kind: "other", name: "manage_subagents" } },
+            { toolCallId: "t-send-msg", name: "send_message", title: "send_message", kind: "other", requestPermission: { kind: "other", name: "send_message" } },
+            { toolCallId: "t-ask", name: "ask_question", title: "ask_question", kind: "other", requestPermission: { kind: "other", name: "ask_question" } },
+            { toolCallId: "t-ask-exec", name: "ask_question", title: "ask_question", kind: "execute", requestPermission: { kind: "execute", name: "ask_question" } },
+            { toolCallId: "t-sched-other", name: "schedule", title: "schedule", kind: "other", requestPermission: { kind: "other", name: "schedule" } },
+            { toolCallId: "t-swarm-other", name: "swarm", title: "swarm", kind: "other", requestPermission: { kind: "other", name: "swarm" } },
+            { toolCallId: "t-anon-other", title: "Do mysterious thing", kind: "other", requestPermission: { kind: "other" } },
+          ],
+          textChunks: ["audit complete"],
+        },
+        {
+          // Turn 2: simulates real agy 1.5.27 reject_once turn-abort -> empty end_turn must fail explicitly.
+          toolCalls: [
+            { toolCallId: "t-abort-ask", name: "ask_question", title: "ask_question", kind: "other", requestPermission: { kind: "other", name: "ask_question" } },
+          ],
+          stopReason: "end_turn",
+        },
+      ],
+    });
+
+    const policy = buildReadonlyPolicy({
+      homeDir,
+      stateDir: join(root, "state"),
+      connectors: { extraAllow: ["docs/*"], deny: ["github/*"] },
+    });
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 32 as SessionId, role: "worker", pmId: null, workerId: 32, cwd: projectDir });
+    store.add(row);
+    const events: DriverEvent[] = [];
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir,
+      store,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env, readonly: policy }),
+      readonlySpawn: (base) => ({ command: base.command, args: base.args, osSandboxed: true }),
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    try {
+      const done1 = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "turn 1" });
+      await done1;
+
+      const t1 = events.filter((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended")[0]!;
+      expect(t1.ok).toBe(true);
+
+      const logs = readJsonLog<FakeAcpLogEntry>(logFile);
+      const outcomes = Object.fromEntries(
+        logs
+          .filter((e) => e.event === "permission_outcome")
+          .map((e) => [e.toolCallId as string, (e.outcome as { optionId?: string }).optionId]),
+      );
+      expect(outcomes["t-manage-task"]).toBe("allow-once");
+      expect(outcomes["t-manage-task-prefixed"]).toBe("allow-once");
+      expect(outcomes["t-future-local"]).toBe("allow-once");
+      expect(outcomes["t-res-allow"]).toBe("allow-once");
+      expect(outcomes["t-read-res-allow"]).toBe("allow-once");
+
+      for (const deniedId of [
+        "t-res-deny",
+        "t-res-missing",
+        "t-mcp-call-deny",
+        "t-mcp-flat-deny",
+        "t-mcp-meta-deny",
+        "t-write-other",
+        "t-write-prefixed",
+        "t-write-edit",
+        "t-sub-manage",
+        "t-send-msg",
+        "t-ask",
+        "t-ask-exec",
+        "t-sched-other",
+        "t-swarm-other",
+        "t-anon-other",
+      ]) {
+        expect(outcomes[deniedId], `expected ${deniedId} to be rejected`).toBe("reject-once");
+      }
+
+      const done2 = waitForEventCount(driver, events, "turn.ended", 2);
+      await driver.send(row.id, { messageIds: [2], source: "user", text: "turn 2" });
+      await done2;
+
+      const t2 = events.filter((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended")[1]!;
+      expect(t2.ok).toBe(false);
+      expect(t2.interrupted).toBe(false);
+      expect(t2.error?.subtype).toBe("tool_permission_rejected");
+      expect(t2.error?.message).toContain("ask_question");
     } finally {
       await driver.shutdown();
     }

@@ -66,6 +66,7 @@ export function resetTurnBuffers(st: AcpSessionState, proc: AcpProc): void {
   proc.textBuffer = "";
   proc.textBufferBytes = 0;
   proc.textMessageId = null;
+  proc.deniedPermission = null;
   proc.inThinkingRun = false;
   proc.activeTools.clear();
   st.turnInterrupted = false;
@@ -91,7 +92,18 @@ export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: 
   proc.textBufferBytes = 0;
   proc.textMessageId = null;
   const clean = normalizeAgentText(text);
-  if (clean === null) return;
+  if (clean === null) {
+    if (proc.deniedPermission !== null) proc.deniedPermission.preDenyTextBufferLen = 0;
+    return;
+  }
+  if (proc.deniedPermission !== null) {
+    const postDeny = text.slice(proc.deniedPermission.preDenyTextBufferLen);
+    if (normalizeAgentText(postDeny) !== null) {
+      proc.deniedPermission = null;
+    } else {
+      proc.deniedPermission.preDenyTextBufferLen = 0;
+    }
+  }
   proc.textSegmentSeq += 1;
   host.emit(st.id, {
     type: "agent.text",

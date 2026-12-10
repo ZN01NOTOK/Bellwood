@@ -20,10 +20,13 @@ import {
 } from "@agentclientprotocol/sdk/unstable";
 import { runPs } from "../../../daemon/driver/process.ts";
 import { extractStreamingToolStepInput } from "../../../daemon/driver/protocol.ts";
+import { redactSecrets } from "../../../daemon/ledger/redact.ts";
 import {
   MAX_MESSAGE_BYTES,
+  TURN_TOOL_TARGET_MAX_CHARS,
   evaluateReadonlyMcpTool,
   mergeConnectorAnnotations,
+  truncateChars,
   vendorFailureOf,
   vendorSpec,
   type AgentSessionRow,
@@ -94,7 +97,7 @@ const READONLY_ALLOWED_TOOL_KINDS: ReadonlySet<ToolKind> = new Set<ToolKind>([
   "fetch",
   "execute",
 ]);
-const DEFAULT_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
+export const DEFAULT_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   "write",
   "edit",
   "delete",
@@ -459,8 +462,10 @@ function isWriteToolCall(
   resolvedKind?: ToolKind | null,
 ): boolean {
   const writeKinds = [...DEFAULT_WRITE_TOOL_KINDS, ...(cfg?.writeToolKinds ?? [])];
-  const effectiveKind = request.toolCall.kind ?? resolvedKind;
-  if (effectiveKind && writeKinds.includes(effectiveKind)) {
+  if (
+    (request.toolCall.kind && writeKinds.includes(request.toolCall.kind)) ||
+    (resolvedKind && writeKinds.includes(resolvedKind))
+  ) {
     return true;
   }
   const extraWriteNames = cfg?.writeToolNames
@@ -468,9 +473,17 @@ function isWriteToolCall(
     : null;
   for (const raw of [request.toolCall.name, request.toolCall.title]) {
     if (typeof raw !== "string" || raw.trim() === "") continue;
-    const head = raw.trim().split(/[\s:(]/u, 1)[0]!.toLowerCase();
+    const trimmed = raw.trim();
+    const head = trimmed.split(/[\s:(]/u, 1)[0]!.toLowerCase();
     if (DEFAULT_WRITE_TOOL_NAMES.has(head) || extraWriteNames?.has(head)) {
       return true;
+    }
+    const prefixed = /^[A-Za-z0-9][A-Za-z0-9_.-]*:([A-Za-z0-9_]+)(?:[\s:(]|$)/u.exec(trimmed);
+    if (prefixed) {
+      const tail = prefixed[1]!.toLowerCase();
+      if (DEFAULT_WRITE_TOOL_NAMES.has(tail) || extraWriteNames?.has(tail)) {
+        return true;
+      }
     }
   }
   return false;
@@ -505,7 +518,11 @@ export async function decideAcpPermission(
     } else if (hasUnresolvedMcpIdentity(context.request)) {
       allow = false;
     } else {
-      const kind = context.request.toolCall.kind ?? cfg?.resolveToolKind?.(context.request);
+      const rawKind = context.request.toolCall.kind;
+      const kind =
+        rawKind === undefined || rawKind === null || rawKind === "other"
+          ? (cfg?.resolveToolKind?.(context.request) ?? rawKind)
+          : rawKind;
       allow =
         isVendorChecklistToolCall(context) ||
         (kind !== undefined &&
@@ -532,6 +549,30 @@ export async function decideAcpPermission(
   const rejected = selectOptionByKinds(options.filter((o) => DEFAULT_REJECT_KINDS.includes(o.kind)), rejectKinds);
   if (rejected) return { outcome: "selected", optionId: rejected.optionId };
   return { outcome: "cancelled" };
+}
+
+export function isAcpPermissionAllowed(
+  request: RequestPermissionRequest,
+  outcome: RequestPermissionOutcome,
+): boolean {
+  if (outcome.outcome !== "selected") return false;
+  const chosen = request.options.find((opt) => opt.optionId === outcome.optionId);
+  return chosen !== undefined && DEFAULT_ALLOW_KINDS.includes(chosen.kind);
+}
+
+export function describeAcpPermissionTool(request: RequestPermissionRequest): string {
+  const raw =
+    (typeof request.toolCall.name === "string" && request.toolCall.name.trim() !== ""
+      ? request.toolCall.name
+      : null) ??
+    (typeof request.toolCall.title === "string" && request.toolCall.title.trim() !== ""
+      ? request.toolCall.title
+      : null) ??
+    (typeof request.toolCall.kind === "string" && request.toolCall.kind.trim() !== ""
+      ? request.toolCall.kind
+      : null) ??
+    "tool";
+  return truncateChars(redactSecrets(raw).replace(/\s+/g, " ").trim(), TURN_TOOL_TARGET_MAX_CHARS) || "tool";
 }
 
 export function parseAcpAvailableCommands(availableCommands: readonly AvailableCommand[]): ComposerCommand[] {

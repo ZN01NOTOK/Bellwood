@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { RequestPermissionOutcome, RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
+import type { RequestPermissionOutcome, RequestPermissionRequest, SessionConfigOption, ToolKind } from "@agentclientprotocol/sdk/unstable";
 import { errorMessage } from "../../daemon/driver/base-driver.ts";
 import {
   DriverError,
@@ -32,7 +32,13 @@ import {
   type AcpPermissionDecisionContext,
 } from "../_common/acp/index.ts";
 import { realpathOrSelf } from "../_common/acp/driver-state.ts";
-import { extractDefaultMcpTool, readPermissionAnnotations, findEffortConfigOption, findModelConfigOption } from "../_common/acp/protocol.ts";
+import {
+  DEFAULT_WRITE_TOOL_NAMES,
+  extractDefaultMcpTool,
+  findEffortConfigOption,
+  findModelConfigOption,
+  readPermissionAnnotations,
+} from "../_common/acp/protocol.ts";
 import { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 export { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
@@ -67,12 +73,29 @@ export interface AgyWorkspaceHooksOptions {
   platform?: NodeJS.Platform;
 }
 
-const AGY_ACP_SUBAGENT_TOOL_NAMES: readonly string[] = [
+export const AGY_ACP_SUBAGENT_TOOL_NAMES: readonly string[] = [
   "invoke_subagent",
   "define_subagent",
+  "manage_subagents",
+  "send_message",
   "run_workflow",
   "swarm",
 ];
+
+const AGY_ACP_READONLY_INTERACTIVE_TOOL_NAMES: readonly string[] = [
+  "ask_question",
+];
+
+const AGY_MCP_RESOURCE_TOOL_NAMES: readonly string[] = [
+  "list_resources",
+  "read_resource",
+  "list_resource_templates",
+  "list_mcp_resources",
+  "read_mcp_resource",
+  "list_mcp_resource_templates",
+];
+
+const AGY_MCP_RESOURCE_TOOL_SET: ReadonlySet<string> = new Set(AGY_MCP_RESOURCE_TOOL_NAMES);
 
 export const AGY_ACP_WRITE_TOOL_NAMES: readonly string[] = [
   "write_to_file",
@@ -88,6 +111,44 @@ export const AGY_ACP_WRITE_TOOL_NAMES: readonly string[] = [
   "Edit",
   "MultiEdit",
 ];
+
+const AGY_ACP_READONLY_NONWRITE_BLOCKED_LOWER: ReadonlySet<string> = new Set(
+  [...AGY_ACP_SUBAGENT_TOOL_NAMES, ...AGY_ACP_READONLY_INTERACTIVE_TOOL_NAMES].map((name) => name.toLowerCase()),
+);
+
+const AGY_ACP_OTHER_DENY_TOOL_NAMES_LOWER: ReadonlySet<string> = new Set(
+  [
+    ...DEFAULT_WRITE_TOOL_NAMES,
+    ...AGY_ACP_WRITE_TOOL_NAMES,
+    ...AGY_ACP_SUBAGENT_TOOL_NAMES,
+    ...AGY_ACP_READONLY_INTERACTIVE_TOOL_NAMES,
+    "schedule",
+    "call_mcp_tool",
+    ...AGY_MCP_RESOURCE_TOOL_NAMES,
+  ].map((name) => name.toLowerCase()),
+);
+
+function normalizeAgyBuiltinToolName(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "" || /^mcp(?:_|[:/.]|$)/i.test(trimmed)) return "";
+  const match = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?([A-Za-z0-9_]+)$/.exec(trimmed);
+  return match ? match[1]! : "";
+}
+
+function titleHeadToken(rawTitle: string): string {
+  const trimmed = rawTitle.trim();
+  if (trimmed === "") return "";
+  return trimmed.split(/[\s:(]/u, 1)[0] ?? "";
+}
+
+function readServerNameFromInput(input: Record<string, unknown> | null): string {
+  if (!input) return "";
+  for (const key of ["ServerName", "serverName", "server"] as const) {
+    const value = input[key];
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return "";
+}
 
 const KNOWN_EFFORTS: readonly string[] = [...agySpec.models.efforts, "max"];
 
@@ -208,9 +269,14 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
   const hooks: Record<string, unknown> = { ...defaultAgyScheduleHooks(platform, hooksDir) };
 
   const deniedServers = [...new Set((options.capabilities?.deny.mcp ?? []).map((s) => s.trim()).filter(Boolean))].sort();
+  const mcpWrapperPattern = ["call_mcp_tool", ...AGY_MCP_RESOURCE_TOOL_NAMES].map(escapeRegex).join("|");
 
   if (options.readonly) {
-    const blockedTools = [...AGY_ACP_WRITE_TOOL_NAMES, ...AGY_ACP_SUBAGENT_TOOL_NAMES];
+    const blockedTools = [
+      ...AGY_ACP_WRITE_TOOL_NAMES,
+      ...AGY_ACP_SUBAGENT_TOOL_NAMES,
+      ...AGY_ACP_READONLY_INTERACTIVE_TOOL_NAMES,
+    ];
     hooks["bellwood-readonly"] = {
       PreToolUse: [
         {
@@ -219,7 +285,7 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
             {
               type: "command",
               command: denyHookCommand(
-                "Read-only workers cannot modify files or spawn subagents.",
+                "Read-only workers cannot modify files, spawn or message subagents, or prompt interactively.",
                 platform,
                 hooksDir ? { hooksDir, fileName: "deny-readonly.mjs" } : undefined,
               ),
@@ -227,7 +293,7 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
           ],
         },
         {
-          matcher: "^(?:call_mcp_tool|mcp(?:__|_|[:/]).*)$",
+          matcher: `^(?:${mcpWrapperPattern}|mcp(?:__|_|[:/]).*)$`,
           hooks: [
             {
               type: "command",
@@ -261,7 +327,7 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
           ],
         },
         {
-          matcher: "^call_mcp_tool$",
+          matcher: `^(?:${mcpWrapperPattern})$`,
           hooks: [{ type: "command", command: mcpCallGuardCommand(deniedServers, platform, hooksDir) }],
         },
       ],
@@ -278,16 +344,10 @@ export function extractAgyAcpMcpTool(
   const rawName = typeof request.toolCall.name === "string" ? request.toolCall.name.trim() : "";
   const rawTitle = typeof request.toolCall.title === "string" ? request.toolCall.title.trim() : "";
 
-  if (rawName === "call_mcp_tool" || /^call_mcp_tool(?:\b|:|\()/i.test(rawTitle)) {
+  const builtinName = normalizeAgyBuiltinToolName(rawName);
+  if (builtinName === "call_mcp_tool" || /^(?:call_mcp_tool|call\s+mcp\s+tool)(?:\b|:|\()/i.test(rawTitle)) {
     const input = asRecord(request.toolCall.rawInput) ?? asRecord((request.toolCall as Record<string, unknown>).args);
-    let server =
-      typeof input?.ServerName === "string" && input.ServerName.trim() !== ""
-        ? input.ServerName.trim()
-        : typeof input?.serverName === "string" && input.serverName.trim() !== ""
-          ? input.serverName.trim()
-          : typeof input?.server === "string" && input.server.trim() !== ""
-            ? input.server.trim()
-            : "";
+    let server = readServerNameFromInput(input);
     let tool =
       typeof input?.ToolName === "string" && input.ToolName.trim() !== ""
         ? input.ToolName.trim()
@@ -311,6 +371,23 @@ export function extractAgyAcpMcpTool(
       }
     }
     return { server: server || "?", tool: tool || "?", annotations };
+  }
+
+  const titleResourceMatch =
+    /^(list_resources|read_resource|list_resource_templates|list_mcp_resources|read_mcp_resource|list_mcp_resource_templates)(?:\b|:|\()/i.exec(
+      rawTitle,
+    );
+  const resourceTool = AGY_MCP_RESOURCE_TOOL_SET.has(builtinName)
+    ? builtinName
+    : (titleResourceMatch?.[1]?.toLowerCase() ?? null);
+  if (resourceTool !== null) {
+    const input = asRecord(request.toolCall.rawInput) ?? asRecord((request.toolCall as Record<string, unknown>).args);
+    let server = readServerNameFromInput(input);
+    if (!server) {
+      const fallback = extractDefaultMcpTool(request);
+      if (fallback) server = fallback.server;
+    }
+    return { server: server || "?", tool: resourceTool, annotations };
   }
 
   const defaultMcp = extractDefaultMcpTool(request);
@@ -451,6 +528,26 @@ function rejectPermission(context: AcpPermissionDecisionContext): RequestPermiss
   return rejected ? { outcome: "selected", optionId: rejected.optionId } : { outcome: "cancelled" };
 }
 
+// agy 1.5.27+ emits kind="other" for built-in non-write helper tools (manage_task, update_steps, future helpers).
+export function resolveAgyToolKind(request: RequestPermissionRequest): ToolKind | undefined {
+  if (request.toolCall.kind !== "other") return undefined;
+  if (extractAgyAcpMcpTool(request) !== null) return undefined;
+  const rawName = typeof request.toolCall.name === "string" ? request.toolCall.name.trim() : "";
+  const rawTitle = typeof request.toolCall.title === "string" ? request.toolCall.title.trim() : "";
+  if (/^mcp(?:_|[:/.]|$)/i.test(rawName) || /^mcp(?:_|[:/.]|$)/i.test(rawTitle)) return undefined;
+  const name = rawName !== "" ? normalizeAgyBuiltinToolName(rawName) : normalizeAgyBuiltinToolName(rawTitle);
+  if (name === "") return undefined;
+  const lowerName = name.toLowerCase();
+  const lowerTitleHead = normalizeAgyBuiltinToolName(titleHeadToken(rawTitle)).toLowerCase();
+  if (
+    AGY_ACP_OTHER_DENY_TOOL_NAMES_LOWER.has(lowerName) ||
+    (lowerTitleHead !== "" && AGY_ACP_OTHER_DENY_TOOL_NAMES_LOWER.has(lowerTitleHead))
+  ) {
+    return undefined;
+  }
+  return "execute";
+}
+
 /**
  * Precondition: error is any thrown value from an Antigravity ACP session continuation attempt.
  * Postcondition: returns true when error indicates a missing, unreadable, or cross-account poisoned Antigravity conversation, and false for authentication, account_blocked, cancellation, or unrelated errors.
@@ -565,11 +662,16 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       allowOptionKinds: ["allow_once", "allow_always"],
       rejectOptionKinds: ["reject_once", "reject_always"],
       writeToolNames: AGY_ACP_WRITE_TOOL_NAMES,
+      resolveToolKind: resolveAgyToolKind,
       extractMcpTool: extractAgyAcpMcpTool,
       decide: (ctx) => {
-        const name = (ctx.request.toolCall.name ?? "").trim();
+        const rawName = typeof ctx.request.toolCall.name === "string" ? ctx.request.toolCall.name.trim() : "";
+        const rawTitle = typeof ctx.request.toolCall.title === "string" ? ctx.request.toolCall.title.trim() : "";
+        const name = normalizeAgyBuiltinToolName(rawName || titleHeadToken(rawTitle)).toLowerCase();
         if (name === "schedule") return rejectPermission(ctx);
-        if (ctx.readonlyPolicy !== null && AGY_ACP_SUBAGENT_TOOL_NAMES.includes(name)) return rejectPermission(ctx);
+        if (ctx.readonlyPolicy !== null && AGY_ACP_READONLY_NONWRITE_BLOCKED_LOWER.has(name)) {
+          return rejectPermission(ctx);
+        }
         return null;
       },
     },

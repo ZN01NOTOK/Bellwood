@@ -34,6 +34,12 @@ export interface AcpBatch extends BaseBatch {
   hasPreambleBlock?: true;
 }
 
+export interface AcpDeniedPermission {
+  tool: string;
+  readonly: boolean;
+  preDenyTextBufferLen: number;
+}
+
 export interface AcpProc extends BaseProc<StartupOutcome> {
   acpConn: ClientConnection;
   acpReadableController: ReadableStreamDefaultController<AnyMessage> | null;
@@ -54,6 +60,7 @@ export interface AcpProc extends BaseProc<StartupOutcome> {
   turnSeq: number;
   textSegmentSeq: number;
   standaloneReply: { messageKey: string | number | null; text: string; bytes: number } | null;
+  deniedPermission: AcpDeniedPermission | null;
   thinkingSeq: number;
   checklistSeq: number;
   textBuffer: string;

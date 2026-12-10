@@ -73,6 +73,7 @@ export type FakeAcpWireEvent =
 
 export interface FakeAcpTurnScript {
   thoughtChunks?: string[];
+  preToolTextChunks?: string[];
   textChunks?: Array<string | { text: string; messageId?: string }>;
   unterminatedOutputBytes?: number;
   toolCalls?: FakeAcpToolStep[];
@@ -442,6 +443,13 @@ async function playPrelude(client: AgentContext, sessionId: string, turnScript: 
     await notifyUpdate(client, sessionId, {
       sessionUpdate: "agent_thought_chunk",
       content: { type: "text", text: thought },
+    });
+  }
+
+  for (const preText of turnScript.preToolTextChunks ?? []) {
+    await notifyUpdate(client, sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: preText },
     });
   }
 

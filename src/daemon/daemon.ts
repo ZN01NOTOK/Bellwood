@@ -584,7 +584,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         ]),
       ) as Record<AgentVendor, VendorComposer>,
       queryRunning: (sessionId) => driver.queryCommands(sessionId),
-      resolveCapabilities: createSessionCapabilitiesResolver({ sessions, ledger, capabilityInventory }),
+      resolveCapabilities: createSessionCapabilitiesResolver({ sessions, ledger, capabilityInventory, signal: closingController.signal }),
       log,
     });
     parts.commands = commands;

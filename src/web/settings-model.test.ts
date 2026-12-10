@@ -1051,6 +1051,46 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["capabilities", ""] });
   });
 
+  it("applyVendorSync finishing after switching computers does not overwrite the newly active computer's summary", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const localApply = makeGate();
+    api.vendorSyncPreview = () => ({ status: 200, body: preview });
+    api.vendorSyncApply = async (_body, device) => {
+      if (device === null) {
+        await localApply.gate;
+        return {
+          status: 200,
+          body: { backupId: null, syncedMcpCount: 1, removedMcpCount: 0, linkedSkillCount: 0, unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1 },
+        };
+      }
+      return {
+        status: 200,
+        body: { backupId: null, syncedMcpCount: 2, removedMcpCount: 0, linkedSkillCount: 0, unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1 },
+      };
+    };
+    api.install();
+    const { wrapper } = makeWrapper();
+    const tokyoClient = createClient("tokyo");
+    const { result, rerender } = renderHook(({ client }) => useVendorSyncSetting(client, "capabilities"), {
+      wrapper,
+      initialProps: { client: localClient },
+    });
+
+    act(() => result.current.previewVendorSync());
+    await waitFor(() => expect(result.current.preview).not.toBeNull());
+    act(() => result.current.applyVendorSync());
+    await waitFor(() => expect(result.current.applying).toBe(true));
+
+    rerender({ client: tokyoClient });
+    act(() => result.current.previewVendorSync());
+    await waitFor(() => expect(result.current.preview).not.toBeNull());
+    act(() => result.current.applyVendorSync());
+    await waitFor(() => expect(result.current.lastSummary).toBe("2 MCP synced"));
+
+    await settle(localApply.release, localApply.gate);
+    expect(result.current.lastSummary).toBe("2 MCP synced");
+  });
+
   it("hasVendorSyncChanges returns false when every item is already synced or non-destructive no-op, and true for adds or removals", () => {
     expect(hasVendorSyncChanges(null, new Set(), new Set())).toBe(false);
     const allSynced: VendorSyncPreviewResponse = {

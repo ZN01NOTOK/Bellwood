@@ -33,7 +33,10 @@ export interface CommandsRequest {
 export interface CommandCatalogsOptions {
   vendors: Readonly<Partial<Record<AgentVendor, VendorComposer>>>;
   queryRunning: (sessionId: SessionId) => Promise<ComposerCommand[] | null>;
-  resolveCapabilities?: (request: CommandsRequest) => Promise<SessionCapabilities | null> | SessionCapabilities | null;
+  resolveCapabilities?: (
+    request: CommandsRequest,
+    signal: AbortSignal,
+  ) => Promise<SessionCapabilities | null> | SessionCapabilities | null;
   now?: () => number;
   log?: (line: string) => void;
   maxConcurrent?: number;
@@ -102,22 +105,26 @@ export interface SessionCapabilitiesResolverDeps {
     getLaunchContext(sessionId: SessionId): { workerCapabilities?: WorkerCapabilities };
   };
   capabilityInventory: { get(scope: { projectDir: string | null }): Promise<CapabilityInventory> };
+  signal?: AbortSignal;
 }
 
 export function createSessionCapabilitiesResolver(
   deps: SessionCapabilitiesResolverDeps,
-): (request: CommandsRequest) => Promise<SessionCapabilities | null> {
-  return async (request) => {
-    if (!isAgentVendor(request.vendor)) return null;
+): (request: CommandsRequest, signal?: AbortSignal) => Promise<SessionCapabilities | null> {
+  return async (request, signal) => {
+    const isStopped = () => deps.signal?.aborted === true || signal?.aborted === true;
+    if (isStopped() || !isAgentVendor(request.vendor)) return null;
     const session = deps.sessions.get(request.sessionId);
     if (session === null) return null;
     if (session.role === "assistant") {
       const snapshot = await deps.capabilityInventory.get({ projectDir: null });
+      if (isStopped()) return null;
       return resolveSessionCapabilities(deps.ledger.getRouterCapabilityPolicy(), snapshot, request.vendor);
     }
     if (session.pmId === null) return null;
     const projectDir = deps.ledger.pmProjectMainFolder(session.pmId);
     const snapshot = await deps.capabilityInventory.get({ projectDir });
+    if (isStopped()) return null;
     const projectPolicy = deps.ledger.getPmCapabilityPolicy(session.pmId);
     let policy = projectPolicy;
     if (session.role === "worker") {
@@ -212,13 +219,14 @@ export function createCommandCatalogs(options: CommandCatalogsOptions): CommandC
 
   const visible = async (vendor: VendorComposer, request: CommandsRequest, commands: ComposerCommand[] | null) => {
     const base = (commands ?? []).filter((c) => !vendor.isHiddenCommand(c) && !isInternalSkillCommand(c.name));
-    if (base.length === 0 || options.resolveCapabilities === undefined) return base;
+    if (closed || base.length === 0 || options.resolveCapabilities === undefined) return base;
     let caps: SessionCapabilities | null = null;
     try {
-      caps = await options.resolveCapabilities(request);
+      caps = await options.resolveCapabilities(request, controller.signal);
     } catch {
       caps = null;
     }
+    if (closed) return base;
     return filterCommandsByCapabilities(base, caps);
   };
 

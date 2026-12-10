@@ -285,4 +285,54 @@ describe("命令列表", () => {
     const routerCaps = await resolver({ ...REQ, sessionId: 2 });
     expect(routerCaps?.deny.skills).toEqual(["sales:call-prep", "verify"]);
   });
+
+  it("关机后 list 不再调用 resolveCapabilities，且 createSessionCapabilitiesResolver 在 await inventory 后发现信号中止不再访问 ledger", async () => {
+    const resolveCapabilities = vi.fn(async () => null);
+    const catalogs = createCommandCatalogs({
+      vendors: { claude: { ...claudeComposerBase, queryCommands: async () => LIST } },
+      queryRunning: async () => null,
+      resolveCapabilities,
+    });
+    await catalogs.list(REQ);
+    expect(resolveCapabilities).toHaveBeenCalledTimes(1);
+    await catalogs.close();
+    expect(names(await catalogs.list(REQ))).toEqual(VISIBLE);
+    expect(resolveCapabilities).toHaveBeenCalledTimes(1);
+
+    const ac = new AbortController();
+    let releaseInventory!: () => void;
+    const heldInventory = new Promise<void>((resolve) => {
+      releaseInventory = resolve;
+    });
+    const getRouterCapabilityPolicy = vi.fn(() => defaultCapabilityPolicy("router"));
+    const getPmCapabilityPolicy = vi.fn(() => defaultCapabilityPolicy("pm"));
+    const getLaunchContext = vi.fn(() => ({}));
+    const resolver = createSessionCapabilitiesResolver({
+      sessions: {
+        get: (id) => (id === 1 ? { role: "assistant", pmId: null } : { role: "worker", pmId: 1 }),
+      },
+      ledger: {
+        getRouterCapabilityPolicy,
+        getPmCapabilityPolicy,
+        pmProjectMainFolder: () => "/repo",
+        getLaunchContext,
+      },
+      capabilityInventory: {
+        get: async () => {
+          await heldInventory;
+          return { scannedAt: 1, truncated: false, groups: [], items: [] };
+        },
+      },
+      signal: ac.signal,
+    });
+    const routerPending = resolver({ ...REQ, sessionId: 1 });
+    const workerPending = resolver({ ...REQ, sessionId: 2 });
+    ac.abort();
+    releaseInventory();
+    await expect(routerPending).resolves.toBeNull();
+    await expect(workerPending).resolves.toBeNull();
+    expect(getRouterCapabilityPolicy).not.toHaveBeenCalled();
+    expect(getPmCapabilityPolicy).not.toHaveBeenCalled();
+    expect(getLaunchContext).not.toHaveBeenCalled();
+  });
 });

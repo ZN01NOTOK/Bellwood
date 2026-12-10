@@ -366,7 +366,7 @@ describe("createCapabilityInventory", () => {
     expect(second.scannedAt).toBe(now);
   });
 
-  it("Claude synced 插件读取 manifest.json：跳过 available 市场缓存、只扫当前 ~g<gen> 目录并过滤空 .mcp.json 占位符", async () => {
+  it("Claude synced 插件读取 manifest.json：纳入 available 同步插件并统一用 <label>@synced，跳过 disabled/uninstalled、只扫当前 ~g<gen> 目录并过滤空 .mcp.json 占位符", async () => {
     const accDir = join(userHome, ".claude", "plugins", "synced", "acc-1");
     mkdirSync(accDir, { recursive: true });
     writeFileSync(
@@ -374,19 +374,27 @@ describe("createCapabilityInventory", () => {
       JSON.stringify({
         plugins: [
           {
-            pluginId: "sales@anthropic-marketplace",
+            pluginId: "plugin_01LLukZHzDcsFS6iiLPxC5sW",
             name: "sales",
             generation: 9,
-            installationPreference: "installed",
-            marketplaceName: "anthropic-marketplace",
+            installationPreference: "available",
+            marketplaceName: "anthropic-plugin-directory",
             marketplaceKind: "official",
           },
           {
-            pluginId: "marketing@anthropic-marketplace",
+            pluginId: "plugin_01DisabledMarketplaceId",
             name: "marketing",
             generation: 3,
-            installationPreference: "available",
-            marketplaceName: "anthropic-marketplace",
+            installationPreference: "disabled",
+            marketplaceName: "anthropic-plugin-directory",
+            marketplaceKind: "official",
+          },
+          {
+            pluginId: "plugin_01UninstalledMarketplaceId",
+            name: "legacy",
+            generation: 1,
+            installationPreference: "uninstalled",
+            marketplaceName: "anthropic-plugin-directory",
             marketplaceKind: "official",
           },
         ],
@@ -413,34 +421,39 @@ describe("createCapabilityInventory", () => {
       }),
     );
 
-    // Market catalog cache entry (installationPreference === "available"): must be skipped completely.
-    const availableDir = join(accDir, "marketing~g3");
-    mkdirSync(join(availableDir, ".claude-plugin"), { recursive: true });
-    writeFileSync(join(availableDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "marketing" }));
-    writeSkill(join(availableDir, "skills"), "phantom-skill", "Phantom");
+    const disabledDir = join(accDir, "marketing~g3");
+    mkdirSync(join(disabledDir, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(disabledDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "marketing" }));
+    writeSkill(join(disabledDir, "skills"), "campaign", "Campaign");
+
+    const uninstalledDir = join(accDir, "legacy~g1");
+    mkdirSync(join(uninstalledDir, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(uninstalledDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "legacy" }));
+    writeSkill(join(uninstalledDir, "skills"), "removed-skill", "Removed");
 
     const inv = createCapabilityInventory({ ctx: { userHome, env: {} }, now: () => now });
     const res = await inv.get({ projectDir: null });
 
     expect(res.items.find((i) => i.key === "skill:sales:call-prep")).toMatchObject({
-      plugins: { claude: "sales@anthropic-marketplace" },
+      plugins: { claude: "sales@synced" },
     });
     expect(res.items.find((i) => i.key === "mcp:plugin:sales:salesforce")).toMatchObject({
-      plugins: { claude: "sales@anthropic-marketplace" },
+      plugins: { claude: "sales@synced" },
     });
     expect(res.items.some((i) => i.key === "skill:sales:stale-old-skill")).toBe(false);
     expect(res.items.some((i) => i.key === "mcp:plugin:sales:empty_placeholder")).toBe(false);
     expect(res.items.some((i) => i.key === "mcp:plugin:sales:blank_placeholder")).toBe(false);
-    expect(res.items.some((i) => i.key === "skill:marketing:phantom-skill")).toBe(false);
+    expect(res.items.some((i) => i.key === "skill:marketing:campaign")).toBe(false);
+    expect(res.items.some((i) => i.key === "skill:legacy:removed-skill")).toBe(false);
 
-    // Updating manifest.json (installing marketing) must invalidate cache via watch stamps.
+    // Updating manifest.json (re-enabling marketing) must invalidate cache via watch stamps.
     now += 100;
     writeFileSync(
       join(accDir, "manifest.json"),
       JSON.stringify({
         plugins: [
-          { pluginId: "sales@anthropic-marketplace", name: "sales", generation: 9, installationPreference: "installed" },
-          { pluginId: "marketing@anthropic-marketplace", name: "marketing", generation: 3, installationPreference: "installed" },
+          { pluginId: "plugin_01LLukZHzDcsFS6iiLPxC5sW", name: "sales", generation: 9, installationPreference: "available" },
+          { pluginId: "plugin_01DisabledMarketplaceId", name: "marketing", generation: 3, installationPreference: "installed" },
         ],
       }),
     );
@@ -450,10 +463,12 @@ describe("createCapabilityInventory", () => {
 
     const updated = await inv.get({ projectDir: null });
     expect(updated).not.toBe(res);
-    expect(updated.items.some((i) => i.key === "skill:marketing:phantom-skill")).toBe(true);
+    expect(updated.items.find((i) => i.key === "skill:marketing:campaign")).toMatchObject({
+      plugins: { claude: "marketing@synced" },
+    });
   });
 
-  it("Claude synced 插件无 manifest.json 时回退 .meta.json 并跳过 available；补扫 ~/.claude/skills/synced 为 anthropic-skills:<dir>", async () => {
+  it("Claude synced 插件无 manifest.json 时回退 .meta.json（保留 available、跳过 disabled/uninstalled）；补扫 ~/.claude/skills/synced 为 anthropic-skills:<dir>", async () => {
     const accDir = join(userHome, ".claude", "plugins", "synced", "acc-2");
     mkdirSync(join(accDir, "alpha~g4", ".claude-plugin"), { recursive: true });
     writeFileSync(join(accDir, "alpha~g4", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "alpha" }));
@@ -462,16 +477,22 @@ describe("createCapabilityInventory", () => {
 
     mkdirSync(join(accDir, "beta~g2", ".claude-plugin"), { recursive: true });
     writeFileSync(join(accDir, "beta~g2", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "beta" }));
-    writeSkill(join(accDir, "beta~g2", "skills"), "cached-only", "Cached only");
+    writeSkill(join(accDir, "beta~g2", "skills"), "available-skill", "Available");
     writeFileSync(join(accDir, "beta~g2.meta.json"), JSON.stringify({ installation_preference: "available" }));
+
+    mkdirSync(join(accDir, "gamma~g1", ".claude-plugin"), { recursive: true });
+    writeFileSync(join(accDir, "gamma~g1", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "gamma" }));
+    writeSkill(join(accDir, "gamma~g1", "skills"), "disabled-skill", "Disabled");
+    writeFileSync(join(accDir, "gamma~g1.meta.json"), JSON.stringify({ installation_preference: "disabled" }));
 
     writeSkill(join(userHome, ".claude", "skills", "synced", "acc-2"), "pdf", "PDF helper");
 
     const inv = createCapabilityInventory({ ctx: { userHome, env: {} }, now: () => now });
     const res = await inv.get({ projectDir: null });
 
-    expect(res.items.some((i) => i.key === "skill:alpha:real")).toBe(true);
-    expect(res.items.some((i) => i.key === "skill:beta:cached-only")).toBe(false);
+    expect(res.items.find((i) => i.key === "skill:alpha:real")).toMatchObject({ plugins: { claude: "alpha@synced" } });
+    expect(res.items.find((i) => i.key === "skill:beta:available-skill")).toMatchObject({ plugins: { claude: "beta@synced" } });
+    expect(res.items.some((i) => i.key === "skill:gamma:disabled-skill")).toBe(false);
     const syncedSkill = res.items.find((i) => i.key === "skill:anthropic-skills:pdf");
     expect(syncedSkill).toBeDefined();
     expect(syncedSkill?.vendors).toEqual(["claude"]);

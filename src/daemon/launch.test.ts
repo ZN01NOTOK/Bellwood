@@ -812,6 +812,44 @@ describe("prepareLaunch（M2、M3）", () => {
       const custom = await prepare({ ...row(9, dir, "worker"), vendor: "codex" });
       expect(custom.capabilities?.allow).toEqual({ skills: [], mcp: ["codegraph"] });
       expect(custom.capabilities?.deny.skills).toEqual(["aws-auth"]);
+
+      const pluginInventory = {
+        ...sampleInventory,
+        items: [
+          ...sampleInventory.items,
+          {
+            key: "mcp:plugin:sales:salesforce",
+            kind: "mcp" as const,
+            name: "plugin:sales:salesforce",
+            description: null,
+            groupId: "mcp:plugin:claude:sales@synced",
+            vendors: ["claude" as const],
+            plugins: { claude: "sales@synced" },
+          },
+        ],
+      };
+      const prepareWithPlugin = createLaunchPreparer({
+        sessionTmp,
+        launchDir,
+        dataDir: dir,
+        stateDir: join(dir, "state"),
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        worktreesDir,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        capabilityPolicies: policies(() => defaultCapabilityPolicy("pm")),
+        capabilityInventory: { get: async () => pluginInventory },
+      });
+      contexts.set(10, { ...workerContext(), workerCapabilities: { mode: "custom", allow: ["mcp:plugin:sales:salesforce"] } });
+      const pluginBlocked = await prepareWithPlugin({ ...row(10, dir, "worker"), vendor: "claude" });
+      expect(pluginBlocked.capabilities?.allow.mcp).toEqual([]);
+      expect(readFileSync(pluginBlocked.promptFile, "utf8")).toContain(
+        "点名的外接能力（mcp:plugin:sales:salesforce）在项目设置中未开启，本次未挂载任何外部 MCP、Skill 或连接器。",
+      );
     });
 
     it("只读 Worker 点名挂了 MCP 也照样受只读策略和沙箱约束，不放宽", async () => {

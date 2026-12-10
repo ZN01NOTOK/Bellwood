@@ -452,12 +452,13 @@ function deriveLaunchRuntimeBoundary(input: {
   writeScope: WriteScope | null;
   homeDir?: string;
   projectPolicy?: CapabilityPolicy;
+  inventory?: CapabilityInventory;
 }): RuntimeEnvironmentBoundary {
-  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir, projectPolicy } = input;
+  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir, projectPolicy, inventory } = input;
   const readonly = ctx.worker?.readonly === true;
   const review = ctx.worker?.review !== undefined;
   const sandbox = deriveSandboxBoundary({ vendor, platform, readonly, osSandboxed, readonlyKernelSandboxed, outerSandbox });
-  const capabilities = deriveCapabilitiesBoundary(ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES, projectPolicy);
+  const capabilities = deriveCapabilitiesBoundary(ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES, projectPolicy, inventory, vendor);
   if (ctx.worker?.kind === "side_chat") return { sandbox, capabilities };
   return {
     workspace: {
@@ -662,6 +663,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           runtime: deriveLaunchRuntimeBoundary({
             ctx, session, vendor: vendor ?? promptVendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir,
             projectPolicy: options.capabilityPolicies?.getPmCapabilityPolicy(ctx.pm.id),
+            inventory,
           }),
         };
     if (!sideChatSnapshotReady) writeFileSync(promptFile, buildSystemPrompt(seat, promptVendor, promptEnv), { mode: 0o600 });

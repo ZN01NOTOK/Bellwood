@@ -572,7 +572,7 @@ async function prepareWorkerStart(
   if (opts.refreshVendor && isAgentVendor(body.vendor)) await opts.refreshVendor(body.vendor);
   const { capabilityInventory } = opts;
   const needsInventory = capabilityInventory !== undefined &&
-    (body.noOuterSandbox === true || (typeof body.node === "string" && body.node.trim() !== ""));
+    (body.noOuterSandbox === true || body.caps === "custom" || (typeof body.node === "string" && body.node.trim() !== ""));
   if (signal.aborted || (body.noWorktree === true && !needsInventory)) return context;
   const folder = opts.ledger.workerStartFolder(sessionId);
   if (needsInventory) {

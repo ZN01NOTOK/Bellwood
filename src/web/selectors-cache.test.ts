@@ -977,11 +977,17 @@ describe("能力页缓存：清单 2000 项", () => {
     expect(medianMs(21, () => void filterCapabilitySections(sections, "skill4"))).toBeLessThan(10);
   });
 
-  it("选择变了马上失效：关掉一项，总数里少一项；清单没变时分区布局复用", () => {
-    const view = makeCapabilitiesView({ kind: "default" }, { inventory: maxInventory() });
+  it("选择变了马上失效：插件默认关闭，开启后再关掉一项总数少一项；清单没变时分区布局复用", () => {
+    const inv = maxInventory();
+    const initial = makeCapabilitiesView({ kind: "default" }, { inventory: inv });
+    expect(capabilityTotals(capabilitySections(initial)).enabled).toBe(0);
+    const g1Source = inv.groups.find((g) => g.label === "plugin 1")!.source;
+    if (g1Source.kind !== "plugin") throw new Error("expected plugin group");
+    const view = patchedView(initial, { set: { [`plugin:${g1Source.vendor}:${g1Source.plugin}`]: true } });
     const before = capabilitySections(view);
     const after = capabilitySections(patchedView(view, { set: { "mcp:g1-mcp0": false } }));
     expect(after).not.toBe(before);
+    expect(capabilityTotals(before).enabled).toBeGreaterThan(0);
     expect(capabilityTotals(after).enabled).toBe(capabilityTotals(before).enabled - 1);
     expect(after.map((s) => s.units.map((u) => u.id))).toEqual(before.map((s) => s.units.map((u) => u.id)));
   });

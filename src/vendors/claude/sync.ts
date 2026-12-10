@@ -146,8 +146,10 @@ function collectClaudePluginDir(
   }
 }
 
-function isAvailableOnlyPreference(pref: unknown): boolean {
-  return typeof pref === "string" && pref.trim() !== "" && pref.trim() !== "installed";
+function isDisabledPluginPreference(pref: unknown): boolean {
+  if (typeof pref !== "string") return false;
+  const normalized = pref.trim().toLowerCase();
+  return normalized === "disabled" || normalized === "uninstalled";
 }
 
 function scanClaudeSyncedAccount(
@@ -156,12 +158,12 @@ function scanClaudeSyncedAccount(
   seenPluginIds: Set<string>,
   out: VendorCapabilityScan,
 ): void {
-  // Claude 2.1.341 caches marketplace catalog entries as installationPreference === "available"; CLI only loads installed ones.
+  // Claude loads synced plugins even when installationPreference is "available" and keys enabledPlugins by <label>@synced.
   const manifest = readJsoncObjectFile(join(accPath, "manifest.json"));
   if (manifest.exists && Array.isArray(manifest.data.plugins)) {
     for (const raw of manifest.data.plugins) {
       if (!isPlainObject(raw)) continue;
-      if (isAvailableOnlyPreference(raw.installationPreference)) continue;
+      if (isDisabledPluginPreference(raw.installationPreference)) continue;
       const rawName = typeof raw.name === "string" ? raw.name.trim() : "";
       if (!rawName) continue;
       const hasGen = typeof raw.generation === "number" && Number.isInteger(raw.generation) && raw.generation >= 0;
@@ -174,13 +176,11 @@ function scanClaudeSyncedAccount(
       }
       if (raw.installationPreference === undefined) {
         const meta = readJsoncObjectFile(join(accPath, `${dirName}.meta.json`));
-        if (meta.exists && isAvailableOnlyPreference(meta.data.installation_preference)) continue;
+        if (meta.exists && isDisabledPluginPreference(meta.data.installation_preference)) continue;
       }
       const pj = readJsoncObjectFile(join(pluginRoot, ".claude-plugin", "plugin.json"));
       const label = typeof pj.data.name === "string" && pj.data.name.trim() !== "" ? pj.data.name.trim() : rawName;
-      const manifestPluginId = typeof raw.pluginId === "string" ? raw.pluginId.trim() : "";
-      const marketplace = typeof raw.marketplaceName === "string" ? raw.marketplaceName.trim() : "";
-      const pluginId = manifestPluginId || (marketplace ? `${label}@${marketplace}` : `${label}@synced`);
+      const pluginId = `${label}@synced`;
       if (enabledPlugins[pluginId] === false || seenPluginIds.has(pluginId)) continue;
       seenPluginIds.add(pluginId);
       collectClaudePluginDir(pluginRoot, pluginId, label, out);
@@ -211,7 +211,7 @@ function scanClaudeSyncedAccount(
   }
   for (const { entry } of latestByBase.values()) {
     const meta = readJsoncObjectFile(join(accPath, `${entry}.meta.json`));
-    if (meta.exists && isAvailableOnlyPreference(meta.data.installation_preference)) continue;
+    if (meta.exists && isDisabledPluginPreference(meta.data.installation_preference)) continue;
     const pluginRoot = join(accPath, entry);
     const pj = readJsoncObjectFile(join(pluginRoot, ".claude-plugin", "plugin.json"));
     const fallbackName = entry.replace(/~g\d+$/, "");

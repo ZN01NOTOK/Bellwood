@@ -600,6 +600,8 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
   const lastSummary = summary?.device === targetDevice ? summary.text : null;
 
   const mountedRef = useRef(true);
+  const targetDeviceRef = useRef(targetDevice);
+  targetDeviceRef.current = targetDevice;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -656,7 +658,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
         onSuccess: (result, vars) => {
           if (!vars.session) return;
           invalidateDeviceCapabilities(qc, vars.session.device);
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || targetDeviceRef.current !== vars.session.device) return;
           setSummary({ device: vars.session.device, text: formatVendorSyncSummary(result) });
           setSession((prev) => (prev?.preview === vars.session?.preview ? null : prev));
         },

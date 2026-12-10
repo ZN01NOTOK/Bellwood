@@ -1206,4 +1206,119 @@ env_vars = ["HOST_SECRET"]
       command: "/Applications/ChatGPT.app/Contents/Resources/bin/morphing",
     });
   });
+
+  it("Codex bearer_token_env_var 同步到所有厂商不丢认证，二次扫描全部对齐为 present，反向同步回 Codex 还原 bearer_token_env_var", () => {
+    writeFileSync(
+      codexPath,
+      `[mcp_servers.private_api]
+url = "https://mcp.example.com/v1"
+bearer_token_env_var = "MY_API_TOKEN"
+http_headers = { X-Org = "acme" }
+`,
+      "utf8",
+    );
+
+    const svc = service();
+    const preview1 = svc.preview();
+    const apiItem1 = preview1.mcpServers.find((m) => m.name === "private_api")!;
+    expect(apiItem1.maskedAuth).toEqual(["X-Org=••••", "Bearer=$MY_API_TOKEN"]);
+    expect(apiItem1.vendors.find((v) => v.vendor === "codex")?.status).toBe("present");
+    expect(apiItem1.vendors.find((v) => v.vendor === "claude")?.status).toBe("will_add");
+
+    svc.apply({
+      selectedMcpKeys: ["private_api"],
+      removeMcpKeys: [],
+      selectedSkillKeys: [],
+      removeSkillKeys: [],
+    });
+
+    // 1. 通用 JSON 厂商（Claude/Cursor/AGY/Pi/Kimi/DeepSeek）落盘保留 Authorization 环境变量占位符
+    const claudeEntry = claudeServers().private_api as { type: string; url: string; headers: Record<string, string> };
+    expect(claudeEntry).toEqual({
+      type: "http",
+      url: "https://mcp.example.com/v1",
+      headers: { "X-Org": "acme", Authorization: "Bearer ${MY_API_TOKEN}" },
+    });
+    for (const rel of [
+      ".cursor/mcp.json",
+      ".gemini/config/mcp_config.json",
+      ".pi/agent/mcp.json",
+      ".kimi-code/mcp.json",
+      ".dsh/mcp.json",
+    ]) {
+      const parsed = parseJsonc(readFileSync(join(userHome, rel), "utf8")) as {
+        mcpServers: Record<string, { url: string; headers?: Record<string, string> }>;
+      };
+      expect(parsed.mcpServers.private_api?.headers, rel).toEqual({
+        "X-Org": "acme",
+        Authorization: "Bearer ${MY_API_TOKEN}",
+      });
+    }
+
+    // 2. OpenCode 使用原生 {env:VAR} 语法
+    const ocParsed = parseJsonc(readFileSync(join(userHome, ".config", "opencode", "opencode.json"), "utf8")) as {
+      mcp: { servers: Record<string, { type: string; url: string; headers?: Record<string, string> }> };
+    };
+    expect(ocParsed.mcp.servers.private_api).toEqual({
+      type: "remote",
+      url: "https://mcp.example.com/v1",
+      headers: { "X-Org": "acme", Authorization: "Bearer {env:MY_API_TOKEN}" },
+    });
+
+    // 3. DeepSeek ACP 按运行时 env 展开 bearerTokenEnvVar
+    const dshServers = loadDeepSeekAcpMcpServers(join(userHome, ".dsh"), { MY_API_TOKEN: "tok_live_42" });
+    expect(dshServers).toContainEqual({
+      type: "http",
+      name: "private_api",
+      url: "https://mcp.example.com/v1",
+      headers: [
+        { name: "X-Org", value: "acme" },
+        { name: "Authorization", value: "Bearer tok_live_42" },
+      ],
+    });
+
+    // 4. 二次扫描所有厂商状态均为 present（不再永久停在 kept）
+    const preview2 = svc.preview();
+    const apiItem2 = preview2.mcpServers.find((m) => m.name === "private_api")!;
+    for (const badge of apiItem2.vendors) {
+      expect(badge.status, badge.vendor).toBe("present");
+    }
+
+    // 5. 负对照：若某个厂商的配置文件被删掉 Authorization 认证头，扫描必须立刻识别出未对齐（kept）
+    writeFileSync(
+      claudePath,
+      JSON.stringify({ mcpServers: { private_api: { type: "http", url: "https://mcp.example.com/v1", headers: { "X-Org": "acme" } } } }),
+      "utf8",
+    );
+    const previewDrifted = svc.preview();
+    const drifted = previewDrifted.mcpServers.find((m) => m.name === "private_api")!;
+    // claude 优先级高于 codex，验证当 codex 与 claude 不一致时，另一侧显式报 kept
+    expect(drifted.vendors.some((v) => v.status === "kept")).toBe(true);
+
+    // 6. 反向同步：从 Claude 的 Bearer ${CLAUDE_TOKEN} 同步到 Codex 写为 bearer_token_env_var
+    writeFileSync(
+      claudePath,
+      JSON.stringify({
+        mcpServers: {
+          claude_origin: {
+            type: "http",
+            url: "https://api.example.org/mcp",
+            headers: { Authorization: "Bearer ${CLAUDE_TOKEN}" },
+          },
+        },
+      }),
+      "utf8",
+    );
+    svc.apply({
+      selectedMcpKeys: ["claude_origin"],
+      removeMcpKeys: [],
+      selectedSkillKeys: [],
+      removeSkillKeys: [],
+    });
+    const codexAfter = parseToml(readFileSync(codexPath, "utf8")) as { mcp_servers: Record<string, unknown> };
+    expect(codexAfter.mcp_servers.claude_origin).toEqual({
+      url: "https://api.example.org/mcp",
+      bearer_token_env_var: "CLAUDE_TOKEN",
+    });
+  });
 });

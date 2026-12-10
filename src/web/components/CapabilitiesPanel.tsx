@@ -1,5 +1,11 @@
 import { useId, useState, type ReactNode } from "react";
-import { vendorLabel, type AgentVendor, type CapabilitiesPatch, type CapabilityScope } from "../../shared/index.ts";
+import {
+  vendorLabel,
+  vendorSupportsAnyCapabilityIsolation,
+  type AgentVendor,
+  type CapabilitiesPatch,
+  type CapabilityScope,
+} from "../../shared/index.ts";
 import {
   CAPABILITY_KIND_TAGS,
   capabilityCustomized,
@@ -19,17 +25,21 @@ import { cn } from "../lib/utils.ts";
 import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
-import { ChevronRight, Loader2 } from "../ui/icons.ts";
+import { ChevronRight, Info, Loader2 } from "../ui/icons.ts";
 import { PanelState } from "../ui/panel.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { SearchField } from "./SearchField.tsx";
-import { CollapsibleGroup, INFO_ROW, RowError, SettingsGroup } from "./SettingsList.tsx";
+import { CollapsibleGroup, INFO_ROW, ReadonlyValue, RowError, SettingsGroup } from "./SettingsList.tsx";
 
 type ApplyPatches = (patches: readonly CapabilitiesPatch[]) => void;
 
 export const countLabel = (enabled: number, total: number) => `${enabled} of ${total}`;
 
-const audienceLabel = (vendors: readonly AgentVendor[]) => vendors.map(vendorLabel).join(", ");
+const audienceLabel = (vendors: readonly AgentVendor[], sharedVendors: readonly AgentVendor[]) =>
+  vendors.map((v) => (sharedVendors.includes(v) ? `${vendorLabel(v)} (global)` : vendorLabel(v))).join(", ");
+
+const sharedScopeTitle = (sharedVendors: readonly AgentVendor[]) =>
+  sharedVendors.length === 0 ? undefined : `Global only in ${sharedVendors.map(vendorLabel).join(", ")}`;
 
 export function CustomBadge() {
   return <span className="tool-badge type-meta shrink-0 px-2 py-0.5 font-medium">Custom</span>;
@@ -39,9 +49,17 @@ function KindTag({ kind }: { kind: CapabilityRow["kind"] }) {
   return <span data-kind={kind} className="capability-kind-tag type-meta shrink-0 rounded-xs bg-panel px-2 py-0.5 font-medium text-muted-foreground">{CAPABILITY_KIND_TAGS[kind]}</span>;
 }
 
-function Audience({ vendors }: { vendors: readonly AgentVendor[] | null }) {
+function Audience({
+  vendors,
+  sharedVendors,
+  controllable,
+}: {
+  vendors: readonly AgentVendor[] | null;
+  sharedVendors: readonly AgentVendor[];
+  controllable: boolean;
+}) {
   if (vendors === null) return null;
-  const text = audienceLabel(vendors);
+  const text = audienceLabel(vendors, controllable ? sharedVendors : []);
   return (
     <span title={text} className="type-meta max-w-full min-w-0 truncate text-muted-foreground">
       {text}
@@ -56,20 +74,31 @@ function Labels({ children }: { children: ReactNode }) {
 
 function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; nested: boolean; disabled: boolean; onApply: ApplyPatches }) {
   const id = useId();
+  const scopeTitle = sharedScopeTitle(row.sharedVendors);
   return (
     <div className={cn(INFO_ROW, "capability-row py-1", nested && "pl-6")}>
       <span className="flex min-w-0 flex-1 flex-col">
         <Labels>
-          <label htmlFor={id} title={row.description ?? row.key} className={cn("info-label type-row max-w-full min-w-0 truncate text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
-            {row.name}
-          </label>
+          {row.controllable ? (
+            <label htmlFor={id} title={row.description ?? row.key} className={cn("info-label type-row max-w-full min-w-0 truncate text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
+              {row.name}
+            </label>
+          ) : (
+            <span title={row.description ?? row.key} className="info-label type-row max-w-full min-w-0 cursor-default truncate text-foreground">
+              {row.name}
+            </span>
+          )}
           <KindTag kind={row.kind} />
-          <Audience vendors={row.audience} />
+          <Audience vendors={row.audience} sharedVendors={row.sharedVendors} controllable={row.controllable} />
           {row.pinned && <CustomBadge />}
         </Labels>
         {row.description && <span className="capability-desc">{row.description}</span>}
       </span>
-      <Switch id={id} checked={row.enabled} disabled={disabled} onCheckedChange={(on) => onApply([{ set: { [row.key]: on } }])} />
+      {row.controllable ? (
+        <Switch id={id} title={scopeTitle} checked={row.enabled} disabled={disabled} onCheckedChange={(on) => onApply([{ set: { [row.key]: on } }])} />
+      ) : (
+        <ReadonlyValue title={scopeTitle}>Global only</ReadonlyValue>
+      )}
     </div>
   );
 }
@@ -77,6 +106,7 @@ function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; neste
 function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; expanded: boolean; disabled: boolean; onApply: ApplyPatches }) {
   const [open, setOpen] = useState(false);
   if (unit.single) return <ItemRow row={{ ...unit.rows[0]!, audience: unit.audience }} nested={false} disabled={disabled} onApply={onApply} />;
+  const scopeTitle = sharedScopeTitle(unit.sharedVendors);
   return (
     <Collapsible open={open || expanded} onOpenChange={setOpen}>
       <div className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
@@ -86,12 +116,24 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
             <span title={unit.label} className="info-label type-row max-w-full min-w-0 truncate text-foreground">
               {unit.label}
             </span>
-            <Audience vendors={unit.audience} />
+            <Audience vendors={unit.audience} sharedVendors={unit.sharedVendors} controllable={unit.controllable} />
             {unit.pinned > 0 && <CustomBadge />}
           </Labels>
-          <span className="info-val type-row shrink-0 tabular-nums">{countLabel(unit.enabled, unit.rows.length)}</span>
+          {unit.controllable && (
+            <span className="info-val type-row shrink-0 tabular-nums">{countLabel(unit.enabled, unit.controllableTotal)}</span>
+          )}
         </CollapsibleTrigger>
-        <Switch aria-label={unit.label} checked={unit.enabled === unit.rows.length} disabled={disabled} onCheckedChange={(on) => onApply(rowsPatches(unit.rows, on))} />
+        {unit.controllable ? (
+          <Switch
+            aria-label={unit.label}
+            title={scopeTitle}
+            checked={unit.enabled === unit.controllableTotal}
+            disabled={disabled}
+            onCheckedChange={(on) => onApply(rowsPatches(unit.rows, on))}
+          />
+        ) : (
+          <ReadonlyValue title={scopeTitle}>Global only</ReadonlyValue>
+        )}
       </div>
       <CollapsibleContent className="capability-children">
         {unit.rows.map((row) => (
@@ -104,18 +146,18 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
 
 function SectionGroup({ section, searching, disabled, onApply }: { section: CapabilitySection; searching: boolean; disabled: boolean; onApply: ApplyPatches }) {
   const units = section.units.map((unit) => <UnitRow key={unit.id} unit={unit} expanded={searching} disabled={disabled} onApply={onApply} />);
-  const count = countLabel(section.enabled, section.total);
+  const summary = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
   if (section.secondary && !searching) {
     return (
       <div className="info-card info-card-solo">
-        <CollapsibleGroup title={section.label} summary={count}>
+        <CollapsibleGroup title={section.label} summary={summary}>
           {units}
         </CollapsibleGroup>
       </div>
     );
   }
-  // A lone unit row already shows the same count.
-  const action = section.units.length > 1 ? <span className="tabular-nums">{count}</span> : undefined;
+  // A lone unit row already shows the same count or scope label.
+  const action = section.units.length > 1 ? <span className="tabular-nums">{summary}</span> : undefined;
   return (
     <SettingsGroup title={section.label} action={action}>
       {units}
@@ -171,8 +213,19 @@ export function CapabilitiesPanel({
   const searching = query.trim() !== "";
   const all = capabilitySections(view, lead);
   const sections = filterCapabilitySections(all, query);
+  const leadSharedOnly = lead !== null && !vendorSupportsAnyCapabilityIsolation(lead, view.inventory);
   return (
     <>
+      {leadSharedOnly && (
+        <div className="info-sec">
+          <div className="info-card">
+            <div role="status" className={cn(INFO_ROW, "py-2 text-minor text-foreground")}>
+              <Info className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{vendorLabel(lead)} uses global config only. Switches apply to other providers.</span>
+            </div>
+          </div>
+        </div>
+      )}
       {view.inheritance !== null && onEditDefaults !== undefined && (
         <InheritanceGroup
           pinned={capabilityTotals(all).pinned}

@@ -133,7 +133,7 @@ export function VendorSyncRow({
   const { lastSummary, scanning, scanError } = vendor;
   const label = scanning ? "Scanning…" : "Scan…";
   return (
-    <SettingsGroup title="Integrations">
+    <SettingsGroup title="Capabilities">
       <SettingsRow label="Vendor sync" detail={lastSummary} error={selected ? null : scanError} selected={selected}>
         {(id) =>
           selected ? (
@@ -182,7 +182,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
       )}
 
       {isEmptyPreview && (
-        <p className="py-3 text-minor text-muted-foreground">No MCP servers, skills, or cloud connectors found</p>
+        <p className="py-3 text-minor text-muted-foreground">No MCP servers, skills, or connectors found</p>
       )}
 
       {preview.mcpServers.length > 0 && (
@@ -269,7 +269,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
       )}
 
       {preview.nonSyncable.length > 0 && (
-        <SettingsGroup title="Cloud connectors">
+        <SettingsGroup title="Connectors">
           {preview.nonSyncable.map((item) => (
             <div key={item.key} data-slot="settings-row" className="py-1.5">
               <div className="flex min-h-5.5 items-baseline justify-between gap-3">

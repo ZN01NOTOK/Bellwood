@@ -83,16 +83,16 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     expect(screen.queryByRole("button", { name: "Scan…" })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "Providers" }));
 
-    const integrations = screen.getByRole("region", { name: "Integrations" });
-    expect(integrations.textContent).not.toContain("Merge MCP servers and skills across installed providers");
+    const capabilitiesGroup = screen.getByRole("region", { name: "Capabilities" });
+    expect(capabilitiesGroup.textContent).not.toContain("Merge MCP servers and skills across installed providers");
 
-    const scanBtn = within(integrations).getByRole("button", { name: "Scan…" });
+    const scanBtn = within(capabilitiesGroup).getByRole("button", { name: "Scan…" });
     await user.click(scanBtn);
 
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     const detail = await screen.findByRole("region", { name: "Vendor sync" });
 
-    expect(within(integrations).queryByRole("button", { name: "Rescan" })).toBeNull();
+    expect(within(capabilitiesGroup).queryByRole("button", { name: "Rescan" })).toBeNull();
     const rescanBtn = within(detail).getByRole("button", { name: "Rescan" });
     const doneBtn = within(detail).getByRole("button", { name: "Done" });
     expect(rescanBtn).toBeVisible();
@@ -104,6 +104,7 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     expect(within(detail).getByText("Add to Antigravity")).toBeVisible();
     expect(within(detail).getByText("code-review")).toBeVisible();
     expect(within(detail).getByText("Add to Claude Code")).toBeVisible();
+    expect(within(detail).getByRole("region", { name: "Connectors" })).toBeVisible();
     expect(within(detail).getByText("slack")).toBeVisible();
     expect(
       within(detail).getByText("Bound to provider cloud account; OAuth credentials cannot be synced across providers"),
@@ -165,7 +166,7 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
 
     await user.click(screen.getByRole("button", { name: "Scan…" }));
     const emptyDetail = await screen.findByRole("region", { name: "Vendor sync" });
-    expect(within(emptyDetail).getByText("No MCP servers, skills, or cloud connectors found")).toBeVisible();
+    expect(within(emptyDetail).getByText("No MCP servers, skills, or connectors found")).toBeVisible();
     expect(within(emptyDetail).getByRole("button", { name: "Sync" })).toBeDisabled();
     unmount();
 

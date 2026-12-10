@@ -411,7 +411,8 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
     session: {
       mcpServers: (ctx) => {
         if (ctx.files.readonly) return [];
-        const servers = loadDeepSeekAcpMcpServers(resolveDeepSeekHome(undefined, resolveEnv()));
+        const env = resolveEnv();
+        const servers = loadDeepSeekAcpMcpServers(resolveDeepSeekHome(undefined, env), env);
         return ctx.files.capabilities ? filterDeepSeekMcpServers(servers, ctx.files.capabilities) : servers;
       },
     },

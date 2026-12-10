@@ -364,6 +364,17 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(approval?.workerTitle).toBe("沙箱审批新标题");
     expect(approval?.taskSummary).toContain("沙箱审批新说明");
     expect(approval?.taskSummary).not.toContain("旧说明");
+
+    const cursorStart = hub("worker.start", {
+      title: "Cursor caps test",
+      task: "check caps",
+      vendor: "cursor",
+      caps: "none",
+      noWorktree: true,
+    });
+    expect(cursorStart.text).toContain("Cursor 不支持按会话隔离外接能力");
+    expect(cursorStart.text).toContain("--caps none 不会生效");
+    expect(cursorStart.text).not.toContain("它不带外接能力");
   });
 
   it("stops inheriting an upstream worktree when graph.patch switches the step to base: main, while still reusing the step's own worktree", () => {

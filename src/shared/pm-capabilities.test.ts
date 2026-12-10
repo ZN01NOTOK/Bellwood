@@ -284,6 +284,21 @@ describe("resolveSessionCapabilities", () => {
     });
     expect(JSON.stringify(res1)).toBe(JSON.stringify(res2));
   });
+
+  it("shared-only 厂商（cursor/kimi）返回 null；部分 shared 厂商（agy 的 skill）只解析支持隔离的类别", () => {
+    const inv = makeInventory([
+      { key: "mcp:codegraph", kind: "mcp", name: "codegraph", description: null, groupId: "m", vendors: ["cursor", "kimi", "agy"] },
+      { key: "skill:verify", kind: "skill", name: "verify", description: null, groupId: "s", vendors: ["cursor", "kimi", "agy"], dir: "/s/verify" },
+    ]);
+    const nonePolicy = defaultCapabilityPolicy("router");
+    expect(resolveSessionCapabilities(nonePolicy, inv, "cursor")).toBeNull();
+    expect(resolveSessionCapabilities(nonePolicy, inv, "kimi")).toBeNull();
+    const agySkillOnlyOff = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), { set: { "skill:verify": false } });
+    expect(resolveSessionCapabilities(agySkillOnlyOff, inv, "agy")).toBeNull();
+    const agyCaps = resolveSessionCapabilities(nonePolicy, inv, "agy");
+    expect(agyCaps?.deny.mcp).toEqual(["codegraph"]);
+    expect(agyCaps?.deny.skills).toEqual([]);
+  });
 });
 
 describe("capabilityKey", () => {

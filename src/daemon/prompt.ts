@@ -22,6 +22,7 @@ import {
   filterExpiredUntilEntries,
   localDayFromMs,
   utf8Bytes,
+  vendorSupportsAnyCapabilityIsolation,
 } from "../shared/index.ts";
 import type {
   AgentVendor,
@@ -455,7 +456,15 @@ function runtimeReadRestrictionLine(seatKind: Exclude<AgentSeatKind, "pm">, sand
   return `- 读取限制：${dataDir}由沙箱策略禁读，不要尝试访问。`;
 }
 
-function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: boolean): string {
+function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: boolean, vendor?: AgentVendor): string {
+  if (vendor !== undefined && !vendorSupportsAnyCapabilityIsolation(vendor)) {
+    const label = vendorSpec(vendor).label;
+    const readonlySuffix = readonly ? "（只读模式下外部 MCP 仅放行只读工具）" : "";
+    if (capabilities.mode === "inherit") {
+      return `- 外接能力：${label} 不支持按项目隔离外接能力，本次沿用本机全局配置${readonlySuffix}。`;
+    }
+    return `- 外接能力：${label} 不支持按会话隔离外接能力，--caps ${capabilities.mode} 未生效，本次仍沿用本机全局配置${readonlySuffix}，请勿调用任务未要求的外部 MCP 或 Skill。`;
+  }
   if (capabilities.mode === "inherit") {
     const suffix = readonly ? "（只读模式下外部 MCP 仅放行只读工具）" : "";
     return `- 外接能力：继承当前项目启用的外部 MCP、Skill 与连接器${suffix}。`;
@@ -477,13 +486,14 @@ function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: b
 export function renderRuntimeEnvironmentLines(
   seatKind: Exclude<AgentSeatKind, "pm">,
   runtime: RuntimeEnvironmentBoundary,
+  vendor?: AgentVendor,
 ): string[] {
   const readonly = seatKind === "side_chat" || seatKind === "worker_readonly";
   return [
     runtimeWriteBoundaryLine(runtime.workspace, runtime.sandbox),
     runtimeReadRestrictionLine(seatKind, runtime.sandbox),
     sandboxPlatformLimitLine(runtime.sandbox),
-    runtime.capabilities === undefined ? null : runtimeCapabilitiesLine(runtime.capabilities, readonly),
+    runtime.capabilities === undefined ? null : runtimeCapabilitiesLine(runtime.capabilities, readonly, vendor),
   ].filter((line): line is string => line !== null);
 }
 
@@ -517,7 +527,7 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
       lines.push(`- 你是项目经理“${seat.pm.name}”的侧聊分身，工作目录是 ${env.cwd}。`);
       if (workspace !== null) lines.push(...workspaceLines(workspace, "主文件夹", "readonly"));
       lines.push(memoryDirLine(seat.memory.dir, true));
-      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("side_chat", env.runtime));
+      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("side_chat", env.runtime, vendor));
       break;
     case "worker_readonly":
       lines.push(`- 项目经理“${seat.pm.name}”派你来做只读调研或查证。`);
@@ -526,7 +536,7 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
         lines.push(`- 你的角色：${seat.role.name}（r${seat.role.revision}）。`);
         lines.push(WORKER_ROLE_MEMORY_DIR_LINE);
       }
-      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("worker_readonly", env.runtime));
+      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("worker_readonly", env.runtime, vendor));
       break;
     case "worker":
       lines.push(`- 项目经理“${seat.pm.name}”派你来干活。`);
@@ -537,7 +547,7 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
         lines.push(`- 你的角色：${seat.role.name}（r${seat.role.revision}）。`);
         lines.push(WORKER_ROLE_MEMORY_DIR_LINE);
       }
-      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("worker", env.runtime));
+      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("worker", env.runtime, vendor));
       break;
   }
   if (needsAgentsNote(env.cwd, specOf(vendor).prompt.instructionFile)) lines.push(`- ${AGENTS_NOTE}`);

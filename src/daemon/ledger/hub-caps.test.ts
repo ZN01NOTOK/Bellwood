@@ -113,6 +113,13 @@ describe("S4: read-only hub caps formatter, filtering, policy freshness, and bou
     const claudeOnly = formatHubCapabilities(policy, inv, { vendor: "claude" }, "darwin");
     expect(claudeOnly.data.items.every((i) => i.vendors.includes("claude"))).toBe(true);
     expect(claudeOnly.data.items.some((i) => i.key === "mcp:cua_repl")).toBe(false);
+
+    const cursorOnly = formatHubCapabilities(defaultCapabilityPolicy("router"), {
+      ...inv,
+      items: [{ key: "mcp:cursor-local", kind: "mcp", name: "cursor-local", description: null, groupId: "mcp:global", vendors: ["cursor"] }],
+    }, { vendor: "cursor" }, "darwin");
+    expect(cursorOnly.data.items[0]).toMatchObject({ key: "mcp:cursor-local", controllable: false, enabled: true });
+    expect(cursorOnly.text).toContain("[全局常开]");
   });
 
   it("caps large capability inventories at HUB_CAPS_LIST_MAX with an overflow hint", () => {

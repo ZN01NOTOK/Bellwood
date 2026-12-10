@@ -15,6 +15,7 @@ import {
   parseMemoryOwnerKey,
   serverInfoFor,
   vendorLabel,
+  vendorSupportsCapabilityIsolation,
   workerReportHeader,
 } from "../shared/index.ts";
 import type {
@@ -369,7 +370,7 @@ export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
 /** 小而全的能力清单：共用的 MCP 和技能、部分厂商共用的 MCP、项目技能、默认厂商的插件包（MCP 加技能）和连接器、另一家厂商的插件包。 */
 export function makeCapabilityInventory(over: Partial<CapabilityInventory> = {}): CapabilityInventory {
   const vendor = DEFAULT_AGENT_VENDOR;
-  const other = AGENT_VENDORS.find((v) => v !== vendor)!;
+  const other = AGENT_VENDORS.find((v) => v !== vendor && vendorSupportsCapabilityIsolation(v, "skill"))!;
   const gmail = `connector:${vendor}:gmail`;
   return {
     scannedAt: 1_000,

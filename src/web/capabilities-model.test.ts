@@ -6,6 +6,7 @@ import {
   applyCapabilitiesPatch,
   defaultCapabilityPolicy,
   vendorLabel,
+  vendorSupportsCapabilityIsolation,
   type CapabilityInventory,
 } from "../shared/index.ts";
 import {
@@ -22,7 +23,7 @@ import {
 import { makeCapabilitiesView, makeCapabilityInventory, makePm } from "./test-utils.ts";
 
 const vendor = DEFAULT_AGENT_VENDOR;
-const other = AGENT_VENDORS.find((v) => v !== vendor)!;
+const other = AGENT_VENDORS.find((v) => v !== vendor && vendorSupportsCapabilityIsolation(v, "skill"))!;
 const defaultsView = makeCapabilitiesView({ kind: "default" });
 const routerView = makeCapabilitiesView({ kind: "router" });
 const pmView = makeCapabilitiesView({ kind: "pm", pmId: 1 });
@@ -55,7 +56,7 @@ describe("按项目和插件归拢：谁能用一眼看清", () => {
     expect(shape(pmView)).toEqual([
       ["This project", false, ["Skills(skill:frontend-rules)"]],
       ["Shared", false, ["linear", "node_repl", "playwright", "Skills(skill:unslop,skill:verify)"]],
-      [vendorLabel(vendor), false, ["design(mcp:figma,skill:critique)", "Apps(connector:Gmail)"]],
+      [vendorLabel(vendor), false, ["design(mcp:figma,skill:critique)", "Connectors(connector:Gmail)"]],
       [vendorLabel(other), false, ["sheets(skill:build)"]],
     ]);
   });
@@ -169,9 +170,57 @@ describe("开关请求体", () => {
     expect(rowsPatches(design.rows.filter((r) => r.enabled), true)).toEqual([]);
   });
 
-  it("超过单次上限时分批发", () => {
-    const rows = Array.from({ length: PM_CAPABILITY_PATCH_MAX_KEYS + 3 }, (_, i) => ({ key: `skill:s${i}`, kind: "skill" as const, name: `s${i}`, description: null, enabled: false, pinned: false, audience: null }));
+  it("超过单次上限时分批发，且跳过不可按项目开关的项", () => {
+    const rows = [
+      ...Array.from({ length: PM_CAPABILITY_PATCH_MAX_KEYS + 3 }, (_, i) => ({
+        key: `skill:s${i}`,
+        kind: "skill" as const,
+        name: `s${i}`,
+        description: null,
+        enabled: false,
+        pinned: false,
+        controllable: true,
+        sharedVendors: [],
+        audience: null,
+      })),
+      {
+        key: "mcp:cursor-only",
+        kind: "mcp" as const,
+        name: "cursor-only",
+        description: null,
+        enabled: true,
+        pinned: false,
+        controllable: false,
+        sharedVendors: ["cursor" as const],
+        audience: null,
+      },
+    ];
     const patches = rowsPatches(rows, true);
     expect(patches.map((p) => Object.keys(p.set).length)).toEqual([PM_CAPABILITY_PATCH_MAX_KEYS, 3]);
+    expect(rowsPatches(rows, false)).toEqual([]);
+  });
+
+  it("Cursor/Kimi 专属项标记为不可控（Global only），不计入开关总数也不产生 patch", () => {
+    const inv = makeCapabilityInventory({
+      items: [
+        { key: "mcp:cursor_mcp", kind: "mcp", name: "cursor_mcp", description: null, groupId: "mcp:global", vendors: ["cursor"] },
+        { key: "skill:kimi_skill", kind: "skill", name: "kimi_skill", description: null, groupId: "skill:global", vendors: ["kimi"] },
+        { key: "mcp:mixed", kind: "mcp", name: "mixed", description: null, groupId: "mcp:global", vendors: ["claude", "cursor"] },
+      ],
+      groups: [
+        { id: "mcp:global", kind: "mcp", label: "Global", source: { kind: "global" }, itemKeys: ["mcp:cursor_mcp", "mcp:mixed"] },
+        { id: "skill:global", kind: "skill", label: "Global", source: { kind: "global" }, itemKeys: ["skill:kimi_skill"] },
+      ],
+    });
+    const sections = capabilitySections(makeCapabilitiesView({ kind: "router" }, { inventory: inv }));
+    const cursorSec = sections.find((s) => s.id === "vendor:cursor")!;
+    const kimiSec = sections.find((s) => s.id === "vendor:kimi")!;
+    const sharedSec = sections.find((s) => s.id === "shared")!;
+    expect(cursorSec.controllable).toBe(false);
+    expect(cursorSec.units[0]!.rows[0]).toMatchObject({ controllable: false, enabled: true, sharedVendors: ["cursor"] });
+    expect(kimiSec.controllable).toBe(false);
+    expect(sharedSec.controllable).toBe(true);
+    expect(sharedSec.units[0]!.rows[0]).toMatchObject({ controllable: true, enabled: false, sharedVendors: ["cursor"] });
+    expect(capabilityTotals(sections)).toEqual({ enabled: 0, total: 1, pinned: 0 });
   });
 });

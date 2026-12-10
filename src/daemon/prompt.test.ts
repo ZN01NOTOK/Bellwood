@@ -977,4 +977,24 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
       }
     }
   });
+
+  it("Cursor 和 Kimi 不支持按会话隔离外接能力时，Worker 提示词如实说明 --caps 未生效而沿用全局配置", () => {
+    const workspace = { name: "foo", description: "", mainFolder: "/work/foo", otherFolders: [] };
+    const seat: AgentSeat = { kind: "worker", pm: { id: 1, name: "小林" }, workspace };
+    const sandbox = deriveSandboxBoundary({ vendor: "cursor", platform: "darwin", readonly: false, osSandboxed: true });
+    for (const vendor of ["cursor", "kimi"] as const) {
+      const nonePrompt = buildSystemPrompt(seat, vendor, {
+        cwd: "/w/9",
+        runtime: { sandbox, capabilities: deriveCapabilitiesBoundary({ mode: "none" }) },
+      });
+      expect(nonePrompt).toContain("不支持按会话隔离外接能力");
+      expect(nonePrompt).toContain("--caps none 未生效");
+      expect(nonePrompt).not.toContain("本次未挂载任何外部 MCP");
+    }
+    const claudeNone = buildSystemPrompt(seat, "claude", {
+      cwd: "/w/9",
+      runtime: { sandbox, capabilities: deriveCapabilitiesBoundary({ mode: "none" }) },
+    });
+    expect(claudeNone).toContain("本次未挂载任何外部 MCP");
+  });
 });

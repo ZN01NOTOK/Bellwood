@@ -14,6 +14,7 @@ import {
   OAUTH_NON_SYNCABLE_REASON,
   cleanStringArray,
   cleanStringMap,
+  extractBearerTokenEnvVar,
   isLegacySseEndpointUrl,
   materializeMcpForVendor,
   unwrapMcpRemoteBridge,
@@ -67,19 +68,34 @@ function parseCodexMcpEntry(
 
   const url = typeof rawEntry.url === "string" ? rawEntry.url.trim() : "";
   if (url !== "") {
-    const headers = {
+    const rawHeaders = {
       ...cleanStringMap(rawEntry.headers),
       ...cleanStringMap(rawEntry.http_headers),
     };
-    const bearerTokenEnvVar =
+    const explicitBearer =
       typeof rawEntry.bearer_token_env_var === "string" && rawEntry.bearer_token_env_var.trim() !== ""
         ? rawEntry.bearer_token_env_var.trim()
         : undefined;
+    if (isLegacySseEndpointUrl(url)) {
+      const headers =
+        explicitBearer && !Object.keys(rawHeaders).some((k) => k.toLowerCase() === "authorization")
+          ? { ...rawHeaders, Authorization: `Bearer \${${explicitBearer}}` }
+          : rawHeaders;
+      return {
+        server: {
+          transport: "sse",
+          url,
+          headers,
+        },
+      };
+    }
+    const extracted = extractBearerTokenEnvVar(rawHeaders);
+    const bearerTokenEnvVar = explicitBearer ?? extracted.bearerTokenEnvVar;
     return {
       server: {
-        transport: isLegacySseEndpointUrl(url) ? "sse" : "http",
+        transport: "http",
         url,
-        headers,
+        headers: extracted.headers,
         ...(bearerTokenEnvVar ? { bearerTokenEnvVar } : {}),
       },
     };

@@ -92,13 +92,8 @@ function formatAutoDispatchQuotaBlock(
 }
 
 export function checkTargetVendorAutoDispatchable(w: WorkersCtx, vendor: AgentVendor, model: string | null): void {
-  const health = w.ctx.vendorModelHealth(vendor, model);
-  if (health.healthy) return;
-  if (!("quota" in health)) {
-    const kind = userBlockerKindOf(health.availability)!;
-    throw new UserBlockedError({ kind, vendor, device: w.ctx.deviceName() });
-  }
-  throw fail("conflict", formatAutoDispatchQuotaBlock(w, vendor, model, health.quota));
+  const quota = w.ctx.vendorQuotaBlock(vendor, model);
+  if (quota !== null) throw fail("conflict", formatAutoDispatchQuotaBlock(w, vendor, model, quota));
 }
 
 export const assertAgentVendor = (vendor: string): void => {

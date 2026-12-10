@@ -1,4 +1,3 @@
-import { isNestedMacOsSandboxError, parseSandboxUnavailableError } from "../../shared/errors.ts";
 import {
   WILDCARD_QUOTA_BUCKET,
   resolveQuotaBucket,
@@ -22,14 +21,6 @@ function nonEmptyModel(value: string | null | undefined): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
-function isObservationActive(obs: BucketQuotaObservation | null, at?: number): obs is BucketQuotaObservation {
-  if (obs === null) return false;
-  if (at === undefined) return true;
-  if (obs.expiresAt <= at) return false;
-  if (obs.kind === "limited" && obs.resetsAt !== null && obs.resetsAt * 1000 <= at) return false;
-  return true;
-}
-
 export function activeQuotaObservation(
   observedQuota: ActiveQuotaReader | null | undefined,
   vendor: AgentVendor,
@@ -51,16 +42,14 @@ export function activeQuotaObservation(
           bucket,
           ...(at !== undefined ? { at } : {}),
         });
-  const activeWildcard = isObservationActive(wildcard, at) ? wildcard : null;
-  const activeScoped = isObservationActive(scoped, at) ? scoped : null;
-  if (activeWildcard === null) return activeScoped;
-  if (activeScoped === null) return activeWildcard;
-  if (activeWildcard.kind !== activeScoped.kind) {
-    return activeWildcard.kind === "auth_failed" ? activeWildcard : activeScoped;
+  if (wildcard === null) return scoped;
+  if (scoped === null) return wildcard;
+  if (wildcard.kind !== scoped.kind) {
+    return wildcard.kind === "auth_failed" ? wildcard : scoped;
   }
-  const wildDeadline = activeWildcard.resetsAt !== null ? activeWildcard.resetsAt * 1000 : activeWildcard.expiresAt;
-  const scopedDeadline = activeScoped.resetsAt !== null ? activeScoped.resetsAt * 1000 : activeScoped.expiresAt;
-  return scopedDeadline >= wildDeadline ? activeScoped : activeWildcard;
+  const wildDeadline = wildcard.resetsAt !== null ? wildcard.resetsAt * 1000 : wildcard.expiresAt;
+  const scopedDeadline = scoped.resetsAt !== null ? scoped.resetsAt * 1000 : scoped.expiresAt;
+  return scopedDeadline >= wildDeadline ? scoped : wildcard;
 }
 
 export type VendorModelHealth =
@@ -125,7 +114,6 @@ export function createCatalogModelBlockPredicate(
 }
 
 export function isRetryableVendorSwitchFailure(raw: string, vendor: AgentVendor): boolean {
-  if (isNestedMacOsSandboxError(raw) || parseSandboxUnavailableError(raw) !== null) return false;
   const kind = vendorFailureOf(raw, vendor)?.kind;
   return kind === "auth" || kind === "quota" || kind === "missing";
 }

@@ -14,6 +14,7 @@ import {
   LedgerRequestError,
   MAX_NAME_CHARS,
   MAX_PERSONA_BYTES,
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
   PERSONA_ACTORS,
   PROJECT_STATUSES,
   SYSTEM_EVENTS,
@@ -316,6 +317,17 @@ describe("M2：额度", () => {
     expect(isQuotaExhausted(info("rejected"))).toBe(true);
     expect(isQuotaExhausted(null)).toBe(false);
     expect(isQuotaExhausted(undefined)).toBe(false);
+  });
+
+  it("resetsAt 为 null 且带合法 observedAt 的文本型限额按 15 分钟 TTL 自动过期，不传 nowMs 时保留清除语义", () => {
+    const observedAt = 1_710_000_000_000;
+    const textQuota: RateLimitInfo = { status: "rejected", resetsAt: null, windows: {}, observedAt };
+    expect(isQuotaExhausted(textQuota, observedAt)).toBe(true);
+    expect(isQuotaExhausted(textQuota, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS - 1)).toBe(true);
+    expect(isQuotaExhausted(textQuota, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBe(false);
+    expect(isQuotaExhausted(textQuota)).toBe(true);
+    expect(isQuotaExhausted({ status: "rejected", resetsAt: null, windows: {} }, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBe(true);
+    expect(isQuotaExhausted({ status: "rejected", resetsAt: null, windows: {}, observedAt: 0 }, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBe(true);
   });
 
   it("clearRateLimitRejection handles legacy null or non-object windows without throwing", () => {

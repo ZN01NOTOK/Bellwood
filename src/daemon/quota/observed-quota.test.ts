@@ -631,12 +631,29 @@ describe("multi-window rate-limit preservation", () => {
         dir, NOW, NOW,
       ).lastInsertRowid,
     );
-    createSessionStore(db1, { now: () => NOW }).update(codexSid, {
+    const claudeSid = Number(
+      db1.run(
+        `INSERT INTO agent_sessions (role, vendor, model, vendor_session_id, cwd, add_dirs, generation, status, created_at, updated_at)
+         VALUES ('pm', 'claude', NULL, 'claude-s1', ?, '[]', 1, 'idle', ?, ?)`,
+        dir, NOW, NOW,
+      ).lastInsertRowid,
+    );
+    const sessionStore1 = createSessionStore(db1, { now: () => NOW });
+    sessionStore1.update(codexSid, {
       rateLimit: {
         status: "rejected",
         resetsAt: SEVEN_DAY_RESET,
         windows: {
           seven_day: { utilization: 1, resetsAt: SEVEN_DAY_RESET, status: "rejected" },
+        },
+      },
+    });
+    sessionStore1.update(claudeSid, {
+      rateLimit: {
+        status: "rejected",
+        resetsAt: FIVE_HOUR_RESET,
+        windows: {
+          five_hour: { utilization: 1, resetsAt: FIVE_HOUR_RESET, status: "rejected" },
         },
       },
     });
@@ -659,6 +676,12 @@ describe("multi-window rate-limit preservation", () => {
       sessionId: codexSid,
       at: NOW + 2_000,
     });
+    // Text error with a longer reset than an existing active 5h window must survive reopen as an independent unscoped deadline.
+    store1.observeTurnError("claude", "HTTP 429: weekly limit reached, resets in 2d", {
+      model: null,
+      sessionId: claudeSid,
+      at: NOW + 3_000,
+    });
 
     db1.close();
     closed1 = true;
@@ -672,6 +695,7 @@ describe("multi-window rate-limit preservation", () => {
     store2.hydrateFromRateLimits(loadPersistedSessionRateLimits(db2), reopenedAt);
 
     const expectedCursorReset = Math.floor(NOW / 1000) + 1800;
+    const expectedClaudeReset = Math.floor((NOW + 3_000) / 1000) + 2 * 86_400;
     expect(store2.getActive("cursor", { bucket: "gpt-5", at: reopenedAt })).toMatchObject({
       kind: "limited",
       resetsAt: expectedCursorReset,
@@ -687,6 +711,11 @@ describe("multi-window rate-limit preservation", () => {
       kind: "limited",
       resetsAt: SEVEN_DAY_RESET,
       rejectedWindows: ["seven_day"],
+    });
+    expect(store2.getActive("claude", { at: FIVE_HOUR_RESET * 1000 + 1_000 })).toMatchObject({
+      kind: "limited",
+      resetsAt: expectedClaudeReset,
+      expiresAt: expectedClaudeReset * 1000,
     });
   });
 });

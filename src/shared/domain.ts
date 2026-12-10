@@ -5,6 +5,7 @@ import {
   ASK_MIN_OPTIONS,
   MAX_NAME_CHARS,
   MAX_WORKER_TITLE_CHARS,
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
   STEER_INTERRUPTED_TOOLS_MAX,
   STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS,
 } from "./limits.ts";
@@ -666,7 +667,12 @@ const RATE_LIMIT_REJECTED = "rejected";
 
 export function isQuotaExhausted(info: RateLimitInfo | null | undefined, nowMs?: number): boolean {
   if (info?.status !== RATE_LIMIT_REJECTED) return false;
-  return nowMs === undefined || info.resetsAt === null || info.resetsAt * 1000 > nowMs;
+  if (nowMs === undefined) return true;
+  if (info.resetsAt !== null) return info.resetsAt * 1000 > nowMs;
+  if (typeof info.observedAt === "number" && Number.isFinite(info.observedAt) && info.observedAt > 0) {
+    return info.observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS > nowMs;
+  }
+  return true;
 }
 
 export function clearRateLimitRejection(info: RateLimitInfo): RateLimitInfo | null {

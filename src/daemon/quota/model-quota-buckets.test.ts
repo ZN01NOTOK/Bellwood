@@ -450,6 +450,7 @@ describe("model-level quota buckets regression", () => {
 
     // 403 account_blocked must NOT mark vendor signed_out or record bucket auth_failed.
     reported.length = 0;
+    observed.clearVendorAuth("pi");
     observer(3, {
       type: "turn.ended",
       ok: false,
@@ -466,10 +467,11 @@ describe("model-level quota buckets regression", () => {
       messageIds: [],
       durationMs: 1,
       at: NOW + 850,
-      error: { subtype: "account_blocked", message: "HTTP 403 Forbidden" },
+      error: { subtype: "account_blocked", message: "HTTP 401 unauthorized for organization" },
     });
     expect(reported.some((r) => r.availability === "signed_out")).toBe(false);
     expect(observed.getActive("claude", { at: NOW + 900 })).toBeNull();
+    expect(observed.getActive("pi", { bucket: "anthropic", at: NOW + 900 })).toBeNull();
 
     // Startup/send call errors (observeCallError) write through missing, vendor auth, bucket auth, and quota while keeping 403 account_blocked safe.
     sessionMap.set(4, { vendor: "codex", model: null });

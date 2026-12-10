@@ -772,7 +772,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       ) {
         const excluded = new Set<AgentVendor>([resolved.vendor]);
         const freshCatalogs = await models.list();
-        if (!closed && hasZeroTrackBSideEffects(ledger, params.commandId, turn)) {
+        if (!closed) {
           const fallback = resolveRouterModel(ledger.getRouterSettings(), freshCatalogs, {
             isBlocked: createCatalogModelBlockPredicate(freshCatalogs, options.observedQuota),
             excludeVendors: excluded,

@@ -38,9 +38,7 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
         const driver = requireDriverForSession(sessionId);
         return await driver.start(sessionId);
       } catch (error) {
-        try {
-          onCallError?.(sessionId, error);
-        } catch {}
+        onCallError?.(sessionId, error);
         throw error;
       }
     },
@@ -50,9 +48,7 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
         const driver = requireDriverForSession(sessionId);
         return await driver.send(sessionId, input);
       } catch (error) {
-        try {
-          onCallError?.(sessionId, error);
-        } catch {}
+        onCallError?.(sessionId, error);
         throw error;
       }
     },

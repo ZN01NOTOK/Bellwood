@@ -533,7 +533,6 @@ function hydrateRateLimitEntries(
     const key = bucketKey(entry.vendor, bucket);
     const exhaustedWindows = validRateLimitWindows(entry.rateLimit).filter(([, w]) => isRateLimitWindowExhausted(w));
     let maxWinReset: number | null = null;
-    let hydratedAnyWindow = false;
     if (exhaustedWindows.length > 0) {
       const state = ensureState(entry.vendor, bucket, at);
       const allowedMap = latestAllowedByBucket.get(key);
@@ -545,7 +544,6 @@ function hydrateRateLimitEntries(
         const resetsAt = w.resetsAt > 0 ? w.resetsAt : null;
         const expiresAt = resetsAt === null ? observedAt + fallbackTtlMs : resetsAt * 1000;
         if (expiresAt <= at) continue;
-        hydratedAnyWindow = true;
         const existing = state.windows.get(winKey);
         if (existing !== undefined && existing.observedAt >= observedAt) continue;
         state.windows.set(winKey, { source: "rate_limit", resetsAt, observedAt, expiresAt });
@@ -557,8 +555,8 @@ function hydrateRateLimitEntries(
       }
       const hasIndependentUnscoped =
         isQuotaExhausted(entry.rateLimit, at) &&
-        ((!hydratedAnyWindow && entry.rateLimit.observedAt !== undefined) ||
-          (entry.rateLimit.resetsAt !== null && (maxWinReset === null || entry.rateLimit.resetsAt > maxWinReset)));
+        entry.rateLimit.resetsAt !== null &&
+        (maxWinReset === null || entry.rateLimit.resetsAt > maxWinReset);
       if (!hasIndependentUnscoped) continue;
     }
     if (!isQuotaExhausted(entry.rateLimit, at)) continue;

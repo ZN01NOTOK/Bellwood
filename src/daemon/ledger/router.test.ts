@@ -8,6 +8,7 @@ import { askOf, type ConversationId, type PmId, type SessionId } from "../../sha
 import { parseCatalogReply } from "../../shared/project-catalog.ts";
 import {
   MAX_DESCRIPTION_CHARS,
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
   PROJECT_CATALOG_ONE_LINER_MAX_CHARS,
   ROUTER_AUDIT_LOG_MAX_ROWS,
   ROUTER_BRIEFINGS_SNAPSHOT_MAX_BYTES,
@@ -27,6 +28,7 @@ import {
   ROUTER_STREAM_PAGE_MAX_BYTES,
 } from "../../shared/limits.ts";
 import { openDatabase } from "../store/db.ts";
+import { persistObservedSessionRateLimit } from "../quota/persisted-rate-limits.ts";
 import type { Db } from "../store/index.ts";
 import { migrate } from "../store/migrate.ts";
 import { createResolveFolder } from "./files.ts";
@@ -565,6 +567,31 @@ describe("临时 assistant 会话收尾：agent_sessions.id 只增不退、不�
     ledger.recoverAfterRestart();
     expect(assistantRows()).toEqual([]);
     expect(newAssistant().id).toBeGreaterThan(pm.sessionId);
+  });
+
+  it("带未过期限额的已结束 assistant 行在后续会话收尾时保留以便重启水合，过期后正常修剪", () => {
+    const limited = newAssistant();
+    const observedAt = now;
+    expect(persistObservedSessionRateLimit(db, limited.id, "claude", "*", null, observedAt)).toBe(true);
+    ledger.endRouterAssistantSession(limited.id);
+
+    now += 1_000;
+    const next = ledger.createRouterAssistantSession({
+      vendor: "codex",
+      model: "gpt-5",
+      effort: "low",
+      cwd: join(root, ".agent-hub", "state", "router-home"),
+    });
+    ledger.endRouterAssistantSession(next.id);
+    expect(assistantRows()).toEqual([
+      { id: limited.id, status: "ended" },
+      { id: next.id, status: "ended" },
+    ]);
+
+    now = observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS;
+    const afterExpiry = newAssistant();
+    ledger.endRouterAssistantSession(afterExpiry.id);
+    expect(assistantRows()).toEqual([{ id: afterExpiry.id, status: "ended" }]);
   });
 });
 

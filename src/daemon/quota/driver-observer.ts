@@ -1,9 +1,6 @@
 import { LRUCache } from "lru-cache";
-import { isNestedMacOsSandboxError, parseSandboxUnavailableError } from "../../shared/errors.ts";
 import {
   DriverError,
-  VENDOR_NOT_FOUND_CODES,
-  isSandboxDriverErrorCode,
   type AgentSessionRow,
   type DriverEvent,
   type SessionId,
@@ -42,15 +39,12 @@ export interface DriverFailureInput {
 export function observeFailure(deps: Pick<DriverQuotaObserverDeps, "models" | "observedQuota">, input: DriverFailureInput): void {
   const { vendor, message, subtype, model = null, sessionId, at } = input;
   const raw = input.rawError ?? message;
-  if (isNestedMacOsSandboxError(raw) || isNestedMacOsSandboxError(message)) return;
-  if (parseSandboxUnavailableError(raw) !== null || parseSandboxUnavailableError(message) !== null) return;
-  if (subtype === "account_blocked") return;
-  if (vendorFailureOf(raw, vendor)?.kind === "missing" || vendorFailureOf(message, vendor)?.kind === "missing") {
+  if (vendorFailureOf(raw, vendor)?.kind === "missing") {
     deps.models.report(vendor, "not_installed");
     return;
   }
   const kind = vendorFailureOf(message, vendor)?.kind;
-  if (kind === "account_blocked") return;
+  if (subtype === "account_blocked" || kind === "account_blocked") return;
   if (subtype === "auth_required" || kind === "auth") {
     if (vendorStatusScope(vendor).auth === "vendor") {
       deps.models.report(vendor, "signed_out");
@@ -74,15 +68,6 @@ export function observeFailure(deps: Pick<DriverQuotaObserverDeps, "models" | "o
   }
 }
 
-const NON_VENDOR_DRIVER_ERROR_CODES = new Set([
-  "session_ended",
-  "invalid_input",
-  "bad_output_line",
-  "internal_error",
-  "start_timeout",
-  "start_args_conflict",
-]);
-
 function parseCallFailure(error: unknown, fallbackVendor: AgentVendor | null): {
   vendor: AgentVendor;
   message: string;
@@ -90,22 +75,12 @@ function parseCallFailure(error: unknown, fallbackVendor: AgentVendor | null): {
   subtype?: string;
 } | null {
   if (error instanceof DriverError) {
-    if (NON_VENDOR_DRIVER_ERROR_CODES.has(error.code) || isSandboxDriverErrorCode(error.code)) return null;
     const vendor = isAgentVendor(fallbackVendor) ? fallbackVendor : isAgentVendor(error.vendor) ? error.vendor : null;
     if (vendor === null) return null;
     const prefix = `${error.code}: `;
     const detail = error.message.startsWith(prefix) ? error.message.slice(prefix.length) : error.message;
-    if ((VENDOR_NOT_FOUND_CODES as readonly string[]).includes(error.code)) {
-      return { vendor, message: detail, rawError: error.message };
-    }
-    if (error.code === "quota_exceeded") {
-      return { vendor, message: detail, rawError: error.message, subtype: "quota_exceeded" };
-    }
-    if (error.code === "auth_failed") {
-      const subtype = vendorFailureOf(detail, vendor)?.kind === "account_blocked" ? "account_blocked" : "auth_required";
-      return { vendor, message: detail, rawError: error.message, subtype };
-    }
-    return { vendor, message: detail, rawError: error.message };
+    const subtype = error.code === "quota_exceeded" ? "quota_exceeded" : error.code === "auth_failed" ? "auth_required" : undefined;
+    return { vendor, message: detail, rawError: error.message, ...(subtype !== undefined ? { subtype } : {}) };
   }
   if (!isAgentVendor(fallbackVendor)) return null;
   const raw = error instanceof Error ? error.message : String(error);

@@ -18,23 +18,26 @@ function onePm(name: string): StateSnapshot {
   });
 }
 
-async function boot(hash: string) {
+async function boot(hash: string, options: { tokyoOnline?: boolean } = {}) {
+  const { tokyoOnline = true } = options;
   window.history.replaceState(null, "", `/${hash}`);
   const local = new FakeApi(onePm("Mac project"));
   const remote = new FakeApi(onePm("Tokyo project"));
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://127.0.0.1:1");
-    if (url.pathname === "/api/devices") return Response.json({ devices: [mac, tokyo] });
+    if (url.pathname === "/api/devices") return Response.json({ devices: [mac, { ...tokyo, online: tokyoOnline }] });
     const proxied = /^\/d\/([^/]+)(\/.*)$/.exec(url.pathname);
-    if (proxied) return remote.fetch(`${proxied[2]}${url.search}`, init);
+    if (proxied) return tokyoOnline ? remote.fetch(`${proxied[2]}${url.search}`, init) : Response.json({ code: "device_offline" }, { status: 503 });
     return local.fetch(input, init);
   });
   installFakeWebSocket();
   render(<App />);
   await waitFor(() => expect(FakeWebSocket.instances.some((ws) => !ws.url.includes("/d/"))).toBe(true));
   act(() => FakeWebSocket.instances.find((ws) => !ws.url.includes("/d/"))!.open());
-  await waitFor(() => expect(FakeWebSocket.instances.some((ws) => ws.url.includes(`/d/${TOKYO}/`))).toBe(true));
-  act(() => FakeWebSocket.instances.find((ws) => ws.url.includes(`/d/${TOKYO}/`))!.open());
+  if (tokyoOnline) {
+    await waitFor(() => expect(FakeWebSocket.instances.some((ws) => ws.url.includes(`/d/${TOKYO}/`))).toBe(true));
+    act(() => FakeWebSocket.instances.find((ws) => ws.url.includes(`/d/${TOKYO}/`))!.open());
+  }
   return { local, remote, user: userEvent.setup() };
 }
 
@@ -49,21 +52,56 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("opens Settings on this computer even while the sidebar shows another computer", async () => {
+it("opens Settings on the sidebar's selected online computer and shares Computer selection across tabs", async () => {
   const { local, remote, user } = await boot(`#/d/${TOKYO}/c/1`);
   await user.click(await screen.findByRole("button", { name: "Settings" }));
   const dialog = await screen.findByRole("dialog", { name: "Settings" });
+
   await user.click(within(dialog).getByRole("tab", { name: "Providers" }));
-  const panel = within(dialog).getByRole("tabpanel", { name: "Providers" });
-  expect(await within(panel).findByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
-  await waitFor(() => expect(local.callsTo("GET", /^\/api\/providers$/)).not.toHaveLength(0));
-  expect(remote.callsTo("GET", /^\/api\/providers$/)).toHaveLength(0);
+  const providers = within(dialog).getByRole("tabpanel", { name: "Providers" });
+  expect(await within(providers).findByRole("combobox", { name: "Computer" })).toHaveTextContent("Tokyo");
+  await waitFor(() => expect(remote.callsTo("GET", /^\/api\/providers$/)).not.toHaveLength(0));
+  expect(local.callsTo("GET", /^\/api\/providers$/)).toHaveLength(0);
 
   await user.click(within(dialog).getByRole("tab", { name: "Capabilities" }));
   const caps = within(dialog).getByRole("tabpanel", { name: "Capabilities" });
-  expect(await within(caps).findByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
+  expect(await within(caps).findByRole("combobox", { name: "Computer" })).toHaveTextContent("Tokyo");
   await user.click(within(caps).getByRole("tab", { name: "Project" }));
-  expect(await within(caps).findByRole("button", { name: "Project: Mac project" })).toBeVisible();
+  expect(await within(caps).findByRole("button", { name: "Project: Tokyo project" })).toBeVisible();
+
+  await user.click(within(dialog).getByRole("tab", { name: "Resources" }));
+  const resources = within(dialog).getByRole("tabpanel", { name: "Resources" });
+  expect(await within(resources).findByRole("combobox", { name: "Computer" })).toHaveTextContent("Tokyo");
+
+  // Switching Computer in Resources carries over to Providers and Capabilities without jumping back.
+  await user.click(within(resources).getByRole("combobox", { name: "Computer" }));
+  await user.click(await screen.findByRole("option", { name: "This computer" }));
+  expect(within(resources).getByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
+
+  await user.click(within(dialog).getByRole("tab", { name: "Providers" }));
+  expect(await within(within(dialog).getByRole("tabpanel", { name: "Providers" })).findByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
+  await waitFor(() => expect(local.callsTo("GET", /^\/api\/providers$/)).not.toHaveLength(0));
+
+  await user.click(within(dialog).getByRole("tab", { name: "Capabilities" }));
+  expect(await within(within(dialog).getByRole("tabpanel", { name: "Capabilities" })).findByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
+});
+
+it("falls back to this computer when opening Settings from Router or an offline computer", async () => {
+  const router = await boot("#/router");
+  await router.user.click(await screen.findByRole("button", { name: "Settings" }));
+  const routerDialog = await screen.findByRole("dialog", { name: "Settings" });
+  await router.user.click(within(routerDialog).getByRole("tab", { name: "Providers" }));
+  expect(await within(within(routerDialog).getByRole("tabpanel", { name: "Providers" })).findByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
+});
+
+it("falls back to this computer when the sidebar's selected computer is offline", async () => {
+  const { local, remote, user } = await boot(`#/d/${TOKYO}/c/1`, { tokyoOnline: false });
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = await screen.findByRole("dialog", { name: "Settings" });
+  await user.click(within(dialog).getByRole("tab", { name: "Providers" }));
+  await waitFor(() => expect(local.callsTo("GET", /^\/api\/providers$/)).not.toHaveLength(0));
+  expect(remote.callsTo("GET", /^\/api\/providers$/)).toHaveLength(0);
+  expect(within(dialog).queryByRole("combobox", { name: "Computer" })).toBeNull();
 });
 
 it("reads a remote project's capabilities from its computer and opens that computer's Project defaults", async () => {

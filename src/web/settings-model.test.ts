@@ -26,7 +26,7 @@ import {
   defaultProviderAuthMethodId,
   defaultProviderAuthTargetId,
   describeComputersSummary,
-  movePriority,
+  promotePriority,
   describeNotifySummary,
   describeProvidersSummary,
   extractProviderAuthTargets,
@@ -156,7 +156,7 @@ describe("NOTIFY_BLOCKED 与 describeNotifySummary", () => {
   });
 });
 
-describe("describeComputersSummary 与 movePriority", () => {
+describe("describeComputersSummary 与 promotePriority", () => {
   it("返回单一干净摘要（无 · / | / / 拼接），覆盖单机、多机在线、离线与重连，并保持相同输入对象缓存命中", () => {
     const single = [makeDeviceView(macInfo, "online")];
     expect(describeComputersSummary(single)).toBe("This computer");
@@ -177,12 +177,12 @@ describe("describeComputersSummary 与 movePriority", () => {
     }
   });
 
-  it("movePriority 把一台在中心顺序里往前、往后挪一格，到头了原样不动", () => {
+  it("promotePriority moves the picked computer to first while preserving failover order", () => {
     const a = "a" as const;
-    expect(movePriority([a, "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
-    expect(movePriority([a, "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
-    expect(movePriority([a, "b"], "a", -1)).toEqual(["a", "b"]);
-    expect(movePriority([a, "b"], "x", 1)).toEqual(["a", "b"]);
+    expect(promotePriority([a, "b", "c"], "c")).toEqual(["c", "a", "b"]);
+    expect(promotePriority([a, "b", "c"], "b")).toEqual(["b", "a", "c"]);
+    expect(promotePriority([a, "b"], "a")).toEqual(["a", "b"]);
+    expect(promotePriority([a, "b"], "x")).toEqual(["a", "b"]);
   });
 });
 

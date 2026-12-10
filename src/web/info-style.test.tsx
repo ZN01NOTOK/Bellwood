@@ -237,7 +237,10 @@ describe("T7 Resources expand rows", () => {
     for (const region of [breakdown, keptRegion]) {
       expect(region).not.toHaveClass("info-sec");
       expectNoBoxInside(region);
+      expect(region.querySelector(".collapsible-content")).not.toBeNull();
     }
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\.settings-ui \.info-card \.collapsible-content > \* \+ \*::before\s*\{[^}]*border-top:\s*1px solid var\(--settings-divider\)/);
   });
 });
 

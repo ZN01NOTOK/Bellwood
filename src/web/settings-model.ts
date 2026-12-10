@@ -277,18 +277,14 @@ export function useAccount({ enabled = true }: { enabled?: boolean } = {}) {
     cancelSignIn: () => run("cancel", cancelAccountLogin),
     signOut: () => run("logout", postAccountLogout),
     beginApproval: (requestId: string) => run(`begin:${requestId}`, () => postApprovalBegin(requestId)),
-    answerApproval: (requestId: string, match: boolean) => run(`answer:${requestId}`, () => postApprovalAnswer(requestId, match)),
-    setPriority: (priority: DeviceId[]) => run("priority", () => putCenterPriority(priority)),
+    answerApproval: (requestId: string, match: boolean) => run(`answer:${match ? "match" : "reject"}:${requestId}`, () => postApprovalAnswer(requestId, match)),
+    setPriority: (priority: DeviceId[], targetId?: DeviceId) => run(targetId ? `priority:${targetId}` : "priority", () => putCenterPriority(priority)),
   };
 }
 
-export function movePriority(priority: readonly DeviceId[], id: DeviceId, delta: -1 | 1): DeviceId[] {
-  const from = priority.indexOf(id);
-  const to = from + delta;
-  if (from === -1 || to < 0 || to >= priority.length) return [...priority];
-  const next = [...priority];
-  [next[from], next[to]] = [next[to]!, next[from]!];
-  return next;
+export function promotePriority(priority: readonly DeviceId[], id: DeviceId): DeviceId[] {
+  if (!priority.includes(id) || priority[0] === id) return [...priority];
+  return [id, ...priority.filter((item) => item !== id)];
 }
 
 export const SESSIONS_POLL_MS = 3000;

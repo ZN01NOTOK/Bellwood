@@ -119,8 +119,10 @@ export function createIn(
   const progress = recomputeGraphProgressIn(g, p, graphRow, caller, context);
   const graph = publishGraphIn(g, p, graphRow.id, "task_graph.created");
   const progressNote = unlockedNoteOf(progress, graph).replace(/^；/u, "");
+  const hasBareDispatched = progress.dispatched.some((d) => !graph.nodes.find((n) => n.key === d.key)?.role);
+  const roleReminder = hasBareDispatched ? (g.options.workers?.()?.bareRoleDispatchReminderIn?.(p, caller.id, project.id) ?? null) : null;
   return {
-    text: `已创建${formatGraphText(graph, true, { ...g, pmVendor: caller.vendor })}${progressNote !== "" ? `\n${progressNote}` : ""}`,
+    text: [`已创建${formatGraphText(graph, true, { ...g, pmVendor: caller.vendor })}`, progressNote, roleReminder].filter(Boolean).join("\n"),
     data: { graph },
   };
 }

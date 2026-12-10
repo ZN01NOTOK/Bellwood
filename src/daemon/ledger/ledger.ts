@@ -359,7 +359,7 @@ function createSessionStateRefresh(
     const ended = session !== null && (session.status === "ended" || worker?.status === "ended");
     if (ended) {
       messages.stopChecklistReminderIn(p, id);
-      p.after.push(() => reminders.forget(id));
+      p.after.push(() => { reminders.forget(id); workers.forgetRoleDispatchReminder(id); });
       if (session.role === "worker") workers.clearEndedSessionIn(p, session);
       else db.run("DELETE FROM session_background_tasks WHERE session_id = ?", id);
       if (session.status === "ended" && session.pid === null) {
@@ -468,7 +468,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     hasPendingTurnCompletions: (id) => completions.blocksSend(id),
     settleNow: (id, stopId) => settleStoppedSession(ctx, { sessions, messages, turns, workers }, id, stopId),
   });
-  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); stopSettlement.forget(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
+  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); stopSettlement.forget(id); workers.forgetRoleDispatchReminder(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
   const { sessionState } = sessions;
   const sentFiles = createLedgerSentFiles(db, {
     sentFilesDir: options.sentFilesDir ?? join(dataHome, "sent-files"),

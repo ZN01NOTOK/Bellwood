@@ -83,6 +83,7 @@ import type {
   SetWorkerRoleInput,
   SetWorkerRoleResult,
   UpdateWorkerRoleInput,
+  WorkerRoleBareBaseline,
   WorkerRoleDetail,
   WorkerRoleView,
 } from "./worker-roles.ts";
@@ -352,6 +353,7 @@ export interface Ledger extends LedgerHandoverWork {
 
   getPersona(pmId: PmId): PersonaView;
   listWorkerRoles(projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[];
+  getWorkerRoleBareBaseline(projectId: ProjectId): WorkerRoleBareBaseline;
   getWorkerRole(projectId: ProjectId, name: string): WorkerRoleDetail;
   getWorkerRoleById(projectId: ProjectId, roleId: WorkerRoleId): WorkerRoleDetail;
   setWorkerRole(actor: LedgerActor, projectId: ProjectId, name: string, input: SetWorkerRoleInput): SetWorkerRoleResult;

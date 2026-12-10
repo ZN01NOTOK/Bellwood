@@ -404,4 +404,92 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     expect(revStep.status).toBe("waiting");
     expect(revStep.waiting_for).toBe("pm");
   });
+
+  it("prints objective scorecard and bare baseline in hub role list/show without middle dots", async () => {
+    await callHub(
+      pmASessionId,
+      ["role", "set", "实现", "--summary", "写代码", "--reason", "初始化", "--stdin"],
+      VALID_ROLE_MEMORY,
+    );
+    await callHub(
+      pmASessionId,
+      ["role", "set", "实现", "--reason", "升级到 r2", "--stdin"],
+      `${VALID_ROLE_MEMORY}- [rule] 跑单测\n`,
+    );
+    const w1 = await callHub(pmASessionId, ["worker", "start", "--title", "任务一", "--role", "实现", "--no-worktree", "--stdin"], "做一");
+    expect(w1.code, w1.stderr).toBe(HUB_EXIT.ok);
+    await callHub(pmASessionId, ["worker", "start", "--title", "裸任务", "--no-worktree", "--stdin"], "裸派任务");
+
+    const listOut = await callHub(pmASessionId, ["role", "list"]);
+    expect(listOut.code, listOut.stderr).toBe(HUB_EXIT.ok);
+    expect(listOut.stdout).toContain("7天 1 / 30天 1");
+    expect(listOut.stdout).toContain("修订 1 次");
+    expect(listOut.stdout).toContain("同项目无角色裸派基线（30天）");
+    expect(listOut.stdout).not.toContain("\u00b7");
+
+    const showOut = await callHub(pmASessionId, ["role", "show", "实现"]);
+    expect(showOut.code, showOut.stderr).toBe(HUB_EXIT.ok);
+    expect(showOut.stdout).toContain("--- 客观成绩单（近 30 天） ---");
+    expect(showOut.stdout).toContain("下游审查判 FAIL（作为被审交付）");
+    expect(showOut.stdout).toContain("下游审查判 FAIL（自身作为审查步）");
+    expect(showOut.stdout).toContain("同项目无角色裸派基线（30天）");
+    expect(showOut.stdout).not.toContain("\u00b7");
+  });
+
+  it("appends a 1-line gentle reminder on bare dispatch at most once per PM session per day (both with roles and 0-role threshold)", async () => {
+    // Project B starts with 0 roles: dispatches 1 & 2 stay silent, dispatch 3 crosses threshold (3 in 7d), dispatch 4 suppressed same day.
+    const b1 = await callHub(pmBSessionId, ["worker", "start", "--title", "裸1", "--no-worktree", "--stdin"], "任务 1");
+    expect(b1.code, b1.stderr).toBe(HUB_EXIT.ok);
+    expect(b1.stdout).not.toContain("role set");
+    expect(b1.stdout).not.toContain("本次未挂角色");
+
+    const b2 = await callHub(pmBSessionId, ["worker", "start", "--title", "裸2", "--no-worktree", "--stdin"], "任务 2");
+    expect(b2.code, b2.stderr).toBe(HUB_EXIT.ok);
+    expect(b2.stdout).not.toContain("role set");
+
+    const b3 = await callHub(pmBSessionId, ["worker", "start", "--title", "裸3", "--no-worktree", "--stdin"], "任务 3");
+    expect(b3.code, b3.stderr).toBe(HUB_EXIT.ok);
+    expect(b3.stdout).toContain("近 7 天裸派 3 个 Worker；反复出现的同类活可用 `hub role set` 沉淀规矩");
+
+    // 4th bare dispatch same session same day: suppressed.
+    const b4 = await callHub(pmBSessionId, ["worker", "start", "--title", "裸4", "--no-worktree", "--stdin"], "任务 4");
+    expect(b4.code, b4.stderr).toBe(HUB_EXIT.ok);
+    expect(b4.stdout).not.toContain("role set");
+
+    // Project A has active roles: roled dispatch stays silent and does not consume daily quota; first bare dispatch reminds once per day.
+    await callHub(pmASessionId, ["role", "set", "实现", "--summary", "实现", "--reason", "建角色", "--stdin"], VALID_ROLE_MEMORY);
+    await callHub(pmASessionId, ["role", "set", "审查", "--summary", "审查", "--reason", "建角色", "--stdin"], VALID_ROLE_MEMORY);
+
+    const aRoled = await callHub(pmASessionId, ["worker", "start", "--title", "挂角色", "--role", "实现", "--no-worktree", "--stdin"], "有角色");
+    expect(aRoled.code, aRoled.stderr).toBe(HUB_EXIT.ok);
+    expect(aRoled.stdout).not.toContain("本次未挂角色");
+
+    const aBare1 = await callHub(pmASessionId, ["worker", "start", "--title", "裸派1", "--no-worktree", "--stdin"], "未挂角色 1");
+    expect(aBare1.code, aBare1.stderr).toBe(HUB_EXIT.ok);
+    expect(aBare1.stdout).toContain("本次未挂角色；可用：实现、审查");
+
+    // Same session same day: graph.create dispatching a bare step is also suppressed because daily quota is shared.
+    const aGraphSameDay = await callHub(
+      pmASessionId,
+      ["graph", "create", "--stdin"],
+      JSON.stringify({ title: "同日图", steps: [{ key: "s1", title: "步1", brief: "无角色步骤" }] }),
+    );
+    expect(aGraphSameDay.code, aGraphSameDay.stderr).toBe(HUB_EXIT.ok);
+    expect(aGraphSameDay.stdout).not.toContain("本次未挂角色");
+
+    // Advance to next local day -> graph.create bare dispatch reminds again once.
+    nowMs += 24 * 60 * 60 * 1000;
+    const aGraphNextDay = await callHub(
+      pmASessionId,
+      ["graph", "create", "--stdin"],
+      JSON.stringify({ title: "次日图", steps: [{ key: "s1", title: "步1", brief: "无角色步骤" }] }),
+    );
+    expect(aGraphNextDay.code, aGraphNextDay.stderr).toBe(HUB_EXIT.ok);
+    expect(aGraphNextDay.stdout).toContain("本次未挂角色；可用：实现、审查");
+
+    // Same session next day 2nd bare dispatch: suppressed again.
+    const aBareNextDay2 = await callHub(pmASessionId, ["worker", "start", "--title", "次日裸2", "--no-worktree", "--stdin"], "未挂角色 2");
+    expect(aBareNextDay2.code, aBareNextDay2.stderr).toBe(HUB_EXIT.ok);
+    expect(aBareNextDay2.stdout).not.toContain("本次未挂角色");
+  });
 });

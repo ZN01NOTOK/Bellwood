@@ -47,6 +47,7 @@ import { Input, Textarea } from "../ui/input.tsx";
 import { PanelState } from "../ui/panel.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
 import { MemoryEnvEditor } from "./MemoryEnvEditor.tsx";
+import { RoleBareBaselineSection, RoleScorecardInline, RoleScorecardSection } from "./RoleScorecardSection.tsx";
 import { CollapsibleGroup, INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { TimeAgo } from "./TimeAgo.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
@@ -679,6 +680,8 @@ function RoleDetailView({
             {...(onRolesChanged !== undefined ? { onRolesChanged } : {})}
           />
 
+          <RoleScorecardSection detail={detail} />
+
           <MemoryEditor
             key={`role-mem-${detail.id}`}
             owner={roleOwner}
@@ -909,8 +912,11 @@ export function WorkerRolesRow({
                           <span className="type-row block truncate font-medium text-foreground" title={role.name}>
                             {role.name}
                           </span>
-                          <span className="type-meta block truncate text-muted-foreground" title={role.summary}>
-                            {role.summary}
+                          <span className="flex min-w-0 items-baseline justify-between gap-2">
+                            <span className="type-meta min-w-0 flex-1 truncate text-muted-foreground" title={role.summary}>
+                              {role.summary}
+                            </span>
+                            <RoleScorecardInline role={role} />
                           </span>
                         </span>
                         <span className="type-meta ml-auto flex shrink-0 items-center gap-2 tabular-nums">
@@ -930,6 +936,10 @@ export function WorkerRolesRow({
               </ul>
             )}
           </SettingsGroup>
+
+          {data.bareBaseline !== undefined && data.bareBaseline.uses30d > 0 && (
+            <RoleBareBaselineSection baseline={data.bareBaseline} />
+          )}
 
           {archived.length > 0 && (
             <div className="info-sec">

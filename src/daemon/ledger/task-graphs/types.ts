@@ -188,6 +188,7 @@ export interface TaskGraphWorkersBridge {
     p: Pending,
     input: { workerId: WorkerId; text: string; dedupeKey: string; maxTimeMs?: number | null },
   ): MessageId | null;
+  bareRoleDispatchReminderIn?(p: Pending, sessionId: SessionId, projectId: ProjectId): string | null;
 }
 
 export interface TaskGraphOptions {

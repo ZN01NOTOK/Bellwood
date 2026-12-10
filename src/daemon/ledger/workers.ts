@@ -7,7 +7,7 @@ import type { LedgerSessions } from "./sessions.ts";
 import { isReviewWorktreeSession, isWorkerCleanable, isWorktreeCleaned, listEndedWorktreeWorkers } from "./workers/cleanup.ts";
 import { createWorkersCtx, ownWorker, workerRow, workerSession } from "./workers/ctx.ts";
 import { isWorkerInFlight } from "./workers/lines.ts";
-import { dispatchStepWorkerIn } from "./workers/dispatch.ts";
+import { bareRoleDispatchReminderIn, clearRoleDispatchReminders, dispatchStepWorkerIn, forgetRoleDispatchReminder } from "./workers/dispatch.ts";
 import { afterDriverEvent, clearEndedSessionIn, settleStoppedSteeredPmTurnIn, settleTurn, turnFactsOf } from "./workers/driver-events.ts";
 import {
   deliverToWorkerIn,
@@ -79,10 +79,13 @@ export function createLedgerWorkers(
     closeLifecycles() {
       w.appApprovals.broker.close();
       clearAllMaxTime(w);
+      clearRoleDispatchReminders(w);
       sessions.clearAllStreaming();
     },
     startIn: bind(startIn),
     dispatchStepWorkerIn: bind(dispatchStepWorkerIn),
+    bareRoleDispatchReminderIn: bind(bareRoleDispatchReminderIn),
+    forgetRoleDispatchReminder: bind(forgetRoleDispatchReminder),
     sendIn: bind(sendIn),
     maxTimeIn: bind(maxTimeIn),
     endIn: bind(endIn),

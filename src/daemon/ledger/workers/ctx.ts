@@ -35,6 +35,7 @@ export function createWorkersCtx(
     sandboxApprovals: createWorkerSandboxApprovals(() => w, ctx),
     turnStarts: new Map(),
     maxTimeTimers: new Map(),
+    roleDispatchReminders: new Map(),
     backgroundWaits: createLedgerTurnBackgroundWaits(ctx, {
       deliverHeldReportIn: (p, wait, release) => deliverHeldReportIn(w, p, wait, release),
       publishTurnIn: options.turns.publishTurnIn,

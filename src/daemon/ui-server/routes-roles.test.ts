@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { API_PATHS, type MemoryOwner } from "../../shared/index.ts";
+import { API_PATHS, emptyWorkerRoleBareBaseline, type MemoryOwner } from "../../shared/index.ts";
 import { pmEnvFilePath, roleEnvFilePath } from "../../shared/paths.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
 import type { Db } from "../store/index.ts";
@@ -69,7 +69,7 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
 
     const empty = await app.inject({ method: "GET", url: API_PATHS.projectRoles(projectId), headers: headers() });
     expect(empty.statusCode).toBe(200);
-    expect(empty.json()).toEqual({ roles: [] });
+    expect(empty.json()).toEqual({ roles: [], bareBaseline: emptyWorkerRoleBareBaseline() });
 
     const badName = await app.inject({
       method: "POST",

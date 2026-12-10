@@ -56,7 +56,7 @@ import {
   type MemoryTreeItem,
   type WorkerRoleId,
 } from "./memory.ts";
-import type { RemoveWorkerRoleResult, WorkerRoleDetail, WorkerRoleView } from "./worker-roles.ts";
+import type { RemoveWorkerRoleResult, WorkerRoleBareBaseline, WorkerRoleDetail, WorkerRoleView } from "./worker-roles.ts";
 
 export const API_PATHS = {
   auth: "/auth",
@@ -364,6 +364,7 @@ export interface PutMemoryEnvResponse {
 
 export interface WorkerRolesListResponse {
   roles: WorkerRoleView[];
+  bareBaseline?: WorkerRoleBareBaseline;
 }
 
 export interface CreateWorkerRoleRequest {

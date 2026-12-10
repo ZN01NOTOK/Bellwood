@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import type { FallbackChoice } from "../shared/index.ts";
 import { createClient, localClient, type HubClient } from "./client.ts";
 import { LOCAL_DEVICE, isReadOnly, type DeviceKey, type DeviceView } from "./devices.ts";
@@ -14,6 +14,10 @@ export interface SettingsDeviceTarget {
   readonly client: HubClient;
   readonly selectDevice: (key: DeviceKey) => void;
 }
+
+const SettingsDeviceTargetContext = createContext<SettingsDeviceTarget | null>(null);
+
+export const SettingsDeviceTargetProvider = SettingsDeviceTargetContext.Provider;
 
 const NO_COMPUTERS: readonly SettingsComputer[] = [];
 const selectableCache = new WeakMap<readonly SettingsComputer[], readonly SettingsComputer[]>();
@@ -38,20 +42,22 @@ export function selectableSettingsComputers(devices: readonly SettingsComputer[]
   return result;
 }
 
-/** Settings never follow the computer picked in the sidebar: the target starts at `initialDeviceKey` and falls back to this computer whenever it is not reachable. */
+/** Shares the open Settings sheet's Computer selection when inside SettingsDeviceTargetProvider, or holds local state standalone. */
 export function useSettingsDeviceTarget(devices: readonly SettingsComputer[] | null | undefined, initialDeviceKey: DeviceKey = LOCAL_DEVICE): SettingsDeviceTarget {
+  const shared = useContext(SettingsDeviceTargetContext);
   const selectableComputers = selectableSettingsComputers(devices);
   const [picked, setPicked] = useState<DeviceKey>(initialDeviceKey);
   const [seed, setSeed] = useState<DeviceKey>(initialDeviceKey);
-  if (seed !== initialDeviceKey) {
+  if (shared === null && seed !== initialDeviceKey) {
     setSeed(initialDeviceKey);
     setPicked(initialDeviceKey);
   }
   const deviceKey = selectableComputers.some((d) => d.key === picked) ? picked : LOCAL_DEVICE;
   const device = devices?.find((d) => d.key === deviceKey) ?? null;
   const client = useMemo(() => settingsClientOf(deviceKey), [deviceKey]);
-  return useMemo(
+  const localTarget = useMemo(
     () => ({ selectableComputers, deviceKey, device, client, selectDevice: setPicked }),
     [selectableComputers, deviceKey, device, client],
   );
+  return shared ?? localTarget;
 }

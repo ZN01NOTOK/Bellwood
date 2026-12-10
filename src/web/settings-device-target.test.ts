@@ -1,9 +1,10 @@
+import { createElement, type ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { DeviceInfo } from "../shared/index.ts";
 import { localClient } from "./client.ts";
 import type { DeviceView } from "./devices.ts";
-import { selectableSettingsComputers, settingsComputerLabel, useSettingsDeviceTarget } from "./settings-device-target.ts";
+import { SettingsDeviceTargetProvider, selectableSettingsComputers, settingsComputerLabel, useSettingsDeviceTarget } from "./settings-device-target.ts";
 import { useStableComputerPms, useStableSettingsComputers } from "./shell-actions.ts";
 import { initialState, type HubState } from "./state.ts";
 import { makePm } from "./test-utils.ts";
@@ -77,4 +78,29 @@ it("keeps Settings computers, projects and target stable across a pulse that cha
   devices = [{ ...devices[0]!, state: ready(morePms) }, devices[1]!];
   rerender();
   expect(result.current.pms.get("")).toBe(morePms);
+});
+
+it("shares one selected computer across tabs inside SettingsDeviceTargetProvider", () => {
+  const devices: readonly DeviceView[] = [mac, view(TOKYO, "Tokyo", "online")];
+  function SharedScope({ children }: { children: ReactNode }) {
+    const shared = useSettingsDeviceTarget(devices, TOKYO);
+    return createElement(SettingsDeviceTargetProvider, { value: shared }, children);
+  }
+  const { result } = renderHook(
+    () => ({
+      providers: useSettingsDeviceTarget(devices, ""),
+      capabilities: useSettingsDeviceTarget(devices, ""),
+      resources: useSettingsDeviceTarget(devices, ""),
+    }),
+    { wrapper: SharedScope },
+  );
+  expect(result.current.providers.deviceKey).toBe(TOKYO);
+  expect(result.current.capabilities.deviceKey).toBe(TOKYO);
+  expect(result.current.resources.deviceKey).toBe(TOKYO);
+  expect(result.current.providers).toBe(result.current.capabilities);
+
+  act(() => result.current.capabilities.selectDevice(""));
+  expect(result.current.providers.deviceKey).toBe("");
+  expect(result.current.capabilities.deviceKey).toBe("");
+  expect(result.current.resources.deviceKey).toBe("");
 });

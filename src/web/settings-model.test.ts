@@ -26,7 +26,7 @@ import {
   defaultProviderAuthMethodId,
   defaultProviderAuthTargetId,
   describeComputersSummary,
-  movePriority,
+  promotePriority,
   describeNotifySummary,
   describeProvidersSummary,
   extractProviderAuthTargets,
@@ -37,12 +37,14 @@ import {
   useCopyFeedback,
   useDeviceRemove,
   useDeviceRename,
+  useProvidersSetting,
   useSignInLink,
   useUiScaleSetting,
   useVendorSyncSetting,
   visibleAuthMethodsForTarget,
   visibleMcpVendorBadges,
 } from "./settings-model.ts";
+import { SettingsDeviceTargetProvider, useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
 import {
   formatVendorSyncRemovalConfirm,
   hasVendorSyncChanges,
@@ -156,7 +158,7 @@ describe("NOTIFY_BLOCKED 与 describeNotifySummary", () => {
   });
 });
 
-describe("describeComputersSummary 与 movePriority", () => {
+describe("describeComputersSummary 与 promotePriority", () => {
   it("返回单一干净摘要（无 · / | / / 拼接），覆盖单机、多机在线、离线与重连，并保持相同输入对象缓存命中", () => {
     const single = [makeDeviceView(macInfo, "online")];
     expect(describeComputersSummary(single)).toBe("This computer");
@@ -177,12 +179,12 @@ describe("describeComputersSummary 与 movePriority", () => {
     }
   });
 
-  it("movePriority 把一台在中心顺序里往前、往后挪一格，到头了原样不动", () => {
+  it("promotePriority moves the picked computer to first while preserving failover order", () => {
     const a = "a" as const;
-    expect(movePriority([a, "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
-    expect(movePriority([a, "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
-    expect(movePriority([a, "b"], "a", -1)).toEqual(["a", "b"]);
-    expect(movePriority([a, "b"], "x", 1)).toEqual(["a", "b"]);
+    expect(promotePriority([a, "b", "c"], "c")).toEqual(["c", "a", "b"]);
+    expect(promotePriority([a, "b", "c"], "b")).toEqual(["b", "a", "c"]);
+    expect(promotePriority([a, "b"], "a")).toEqual(["a", "b"]);
+    expect(promotePriority([a, "b"], "x")).toEqual(["a", "b"]);
   });
 });
 
@@ -1448,5 +1450,188 @@ describe("Providers 摘要 WeakMap 缓存与登录方法纯函数", () => {
       "Max",
     ]);
     expect(splitAccountSummaryParts("alice@example.com")).toEqual(["alice@example.com"]);
+  });
+});
+
+describe("useProvidersSetting 设备切换状态隔离与在途防串台", () => {
+  const computers: readonly SettingsComputer[] = [
+    makeDeviceView(macInfo, "online"),
+    makeDeviceView(tokyoInfo, "online"),
+  ];
+  const providerStatus = (vendor: "codex" = "codex") => ({
+    git: { installed: false, installing: false },
+    providers: [
+      {
+        vendor,
+        label: "Codex",
+        installed: false,
+        availability: "not_installed" as const,
+        installable: true,
+        updatable: false,
+        authMethods: [],
+        job: null,
+        authFlow: null,
+      },
+    ],
+  });
+
+  function renderSharedProviders() {
+    const { qc } = makeWrapper();
+    let switchSharedDevice!: (next: string) => void;
+    function Harness({ children }: { children: ReactNode }) {
+      const target = useSettingsDeviceTarget(computers, "");
+      switchSharedDevice = target.selectDevice;
+      return createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(SettingsDeviceTargetProvider, { value: target }, children),
+      );
+    }
+    const hook = renderHook(
+      () => useProvidersSetting({ enabled: true, devices: computers, defaultDeviceKey: "" }),
+      { wrapper: Harness },
+    );
+    return { hook, switchSharedDevice: (next: string) => switchSharedDevice(next) };
+  }
+
+  it("clears rowErrors, gitError, and busyKey when shared Computer changes from another tab and ignores late in-flight results", async () => {
+    let rejectMacInstall!: (reason?: unknown) => void;
+    let resolveTokyoInstall!: (value: Response) => void;
+    let rejectMacGit!: (reason?: unknown) => void;
+    let resolveMacRefresh!: (value: Response) => void;
+    let resolveTokyoRefresh!: (value: Response) => void;
+    let macInstallCall = 0;
+    let macGitCall = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://127.0.0.1:1");
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url.pathname === "/api/providers") {
+          if (url.searchParams.get("refresh") === "1") {
+            return new Promise<Response>((resolve) => (resolveMacRefresh = resolve));
+          }
+          return Promise.resolve(Response.json(providerStatus()));
+        }
+        if (method === "GET" && url.pathname === `/d/${TOKYO_ID}/api/providers`) {
+          if (url.searchParams.get("refresh") === "1") {
+            return new Promise<Response>((resolve) => (resolveTokyoRefresh = resolve));
+          }
+          return Promise.resolve(Response.json(providerStatus()));
+        }
+        if (method === "POST" && url.pathname === "/api/providers/codex/install") {
+          macInstallCall += 1;
+          if (macInstallCall === 1) {
+            return Promise.resolve(Response.json({ error: "Mac Studio local disk full" }, { status: 400 }));
+          }
+          return new Promise<Response>((_resolve, reject) => (rejectMacInstall = reject));
+        }
+        if (method === "POST" && url.pathname === `/d/${TOKYO_ID}/api/providers/codex/install`) {
+          return new Promise<Response>((resolve) => (resolveTokyoInstall = resolve));
+        }
+        if (method === "POST" && url.pathname === API_PATHS.providerGitInstall) {
+          macGitCall += 1;
+          if (macGitCall === 1) {
+            return Promise.resolve(Response.json({ error: "Mac git install failed" }, { status: 400 }));
+          }
+          return new Promise<Response>((_resolve, reject) => (rejectMacGit = reject));
+        }
+        return Promise.resolve(Response.json({ error: `unexpected ${method} ${url.pathname}` }, { status: 404 }));
+      }),
+    );
+
+    const { hook, switchSharedDevice } = renderSharedProviders();
+    await waitFor(() => expect(hook.result.current.status).not.toBeNull());
+
+    // 1. Errors recorded on This computer must disappear when another tab changes shared Computer.
+    await act(async () => {
+      await hook.result.current.install("codex");
+      await hook.result.current.installGit();
+    });
+    expect(hook.result.current.rowErrors.codex).toMatchObject({ text: "Mac Studio local disk full" });
+    expect(hook.result.current.gitError).toMatchObject({ text: "Mac git install failed" });
+
+    act(() => switchSharedDevice(TOKYO_ID));
+    expect(hook.result.current.deviceKey).toBe(TOKYO_ID);
+    expect(hook.result.current.rowErrors).toEqual({});
+    expect(hook.result.current.gitError).toBeNull();
+    expect(hook.result.current.busyKey).toBeNull();
+
+    // Stable empty reference when re-rendering with unchanged inputs.
+    const emptyErrorsRef = hook.result.current.rowErrors;
+    hook.rerender();
+    expect(hook.result.current.rowErrors).toBe(emptyErrorsRef);
+
+    // 2. Switching back to Mac, starting an in-flight install, switching to Tokyo, starting Tokyo's install:
+    // late failure from Mac must not write rowErrors onto Tokyo or clear Tokyo's busyKey.
+    act(() => switchSharedDevice(""));
+    let macInstallPromise!: Promise<unknown>;
+    act(() => {
+      macInstallPromise = hook.result.current.install("codex");
+    });
+    expect(hook.result.current.busyKey).toBe("install:codex");
+
+    act(() => switchSharedDevice(TOKYO_ID));
+    expect(hook.result.current.busyKey).toBeNull();
+
+    let tokyoInstallPromise!: Promise<unknown>;
+    act(() => {
+      tokyoInstallPromise = hook.result.current.install("codex");
+    });
+    expect(hook.result.current.busyKey).toBe("install:codex");
+
+    await act(async () => {
+      rejectMacInstall(new Error("Stale Mac install failure"));
+      await macInstallPromise;
+    });
+    expect(hook.result.current.rowErrors).toEqual({});
+    expect(hook.result.current.busyKey).toBe("install:codex");
+
+    await act(async () => {
+      resolveTokyoInstall(Response.json(providerStatus().providers[0]));
+      await tokyoInstallPromise;
+    });
+    expect(hook.result.current.busyKey).toBeNull();
+
+    // 3. Stale gitError after switching Mac -> Tokyo -> Mac must not attach to the reopened Mac view.
+    act(() => switchSharedDevice(""));
+    let macGitPromise!: Promise<unknown>;
+    act(() => {
+      macGitPromise = hook.result.current.installGit();
+    });
+    expect(hook.result.current.busyKey).toBe("git");
+    act(() => switchSharedDevice(TOKYO_ID));
+    act(() => switchSharedDevice(""));
+    expect(hook.result.current.busyKey).toBeNull();
+    await act(async () => {
+      rejectMacGit(new Error("Stale Mac git failure"));
+      await macGitPromise;
+    });
+    expect(hook.result.current.gitError).toBeNull();
+
+    // 4. Stale refresh finishing on Mac must not clear Tokyo's active refresh busyKey.
+    let macRefreshPromise!: Promise<void>;
+    act(() => {
+      macRefreshPromise = hook.result.current.refresh();
+    });
+    expect(hook.result.current.refreshing).toBe(true);
+    act(() => switchSharedDevice(TOKYO_ID));
+    expect(hook.result.current.refreshing).toBe(false);
+    let tokyoRefreshPromise!: Promise<void>;
+    act(() => {
+      tokyoRefreshPromise = hook.result.current.refresh();
+    });
+    expect(hook.result.current.refreshing).toBe(true);
+    await act(async () => {
+      resolveMacRefresh(Response.json(providerStatus()));
+      await macRefreshPromise;
+    });
+    expect(hook.result.current.refreshing).toBe(true);
+    await act(async () => {
+      resolveTokyoRefresh(Response.json(providerStatus()));
+      await tokyoRefreshPromise;
+    });
+    expect(hook.result.current.refreshing).toBe(false);
   });
 });

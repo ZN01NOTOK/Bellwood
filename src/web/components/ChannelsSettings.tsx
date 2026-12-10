@@ -1,21 +1,22 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import type { FeishuBindCodeResponse, FeishuConnectionState, FeishuRegistrationView } from "../../shared/feishu.ts";
+import type { FeishuBindCodeResponse, FeishuChatView, FeishuConnectionState, FeishuRegistrationView } from "../../shared/feishu.ts";
 import type { DeviceId } from "../../shared/index.ts";
 import { formatCountdown } from "../browser-sessions.ts";
 import { useFeishuChannels, type ChannelsActions, type FeishuBot, type FeishuChannelsView, type FeishuNode, type HubOrderRow } from "../channels-model.ts";
 import { ApiError } from "../client.ts";
 import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
-import { SECOND_TICK_MS } from "../limits.ts";
+import { CHANNELS_GROUPS_AUTO_COLLAPSE_COUNT, SECOND_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import type { SettingsComputer } from "../settings-device-target.ts";
-import { movePriority, useAccount } from "../settings-model.ts";
+import { promotePriority, useAccount } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
-import { ArrowDown, ArrowUp, FeishuLogo } from "../ui/icons.ts";
+import { ChevronDown, FeishuLogo, Loader2 } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.tsx";
 import { useNow } from "../useNow.ts";
 import { PlatformIcon } from "./DeviceBadges.tsx";
 import { CredentialsForm, ProjectPolicy } from "./FeishuForms.tsx";
 import { QrCode } from "./QrCode.tsx";
+import { SearchField } from "./SearchField.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const CHANNEL = "Lark / Feishu";
@@ -78,8 +79,12 @@ function Dot({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", className)} />;
 }
 
-function Pill({ children }: { children: ReactNode }) {
-  return <span className="tool-badge type-pill shrink-0 px-2 py-0.5">{children}</span>;
+function Pill({ tone = "default", children }: { tone?: "default" | "positive"; children: ReactNode }) {
+  return (
+    <span data-tone={tone === "positive" ? "positive" : undefined} className="tool-badge type-pill shrink-0 px-2 py-0.5">
+      {children}
+    </span>
+  );
 }
 
 function nodeStatus(node: FeishuNode): { dot: string; label: string } {
@@ -249,40 +254,62 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
   );
 }
 
-function HubRow({ row, priority, account, actions }: { row: HubOrderRow; priority: readonly DeviceId[]; account: Account; actions: ChannelsActions }) {
-  const moving = account.busy === "priority";
+// Mirrors daemon FeishuService.eligibleForLease(): only ready, synced, enabled, non-auth-failed nodes can take the lease.
+const LEASE_ELIGIBLE_STATES: ReadonlySet<FeishuConnectionState> = new Set([
+  "connecting",
+  "awaiting_owner",
+  "needs_permission",
+  "connected",
+]);
+
+function canHost(row: HubOrderRow): boolean {
   const node = row.node;
+  if (node === null || node.phase !== "ready" || node.status === null || node.sync === "unconfigured") return false;
+  return LEASE_ELIGIBLE_STATES.has(node.status.state);
+}
+
+function HubRow({ row, priority, anyHost, account, actions }: { row: HubOrderRow; priority: readonly DeviceId[]; anyHost: boolean; account: Account; actions: ChannelsActions }) {
+  const moving = account.busy?.startsWith("priority") ?? false;
+  const promoting = account.busy === `priority:${row.id}`;
+  const node = row.node;
+  const eligible = row.rank !== null && canHost(row);
+  const canKeepAsHost = row.isHub && eligible && row.rank !== null && row.rank > 1;
   return (
     <SettingsRow
       label={row.name}
-      icon={row.rank === null ? <PlatformIcon platform={row.platform} size="inherit" /> : <span className="settings-rank">{row.rank}</span>}
-      badge={row.self || row.isHub ? (
-        <span className="flex shrink-0 items-center gap-2">
-          {row.self && <Pill>This computer</Pill>}
-          {row.isHub && <Pill>Hub</Pill>}
-        </span>
-      ) : undefined}
+      icon={<PlatformIcon platform={row.platform} size="inherit" />}
+      badge={row.self ? <Pill>This computer</Pill> : undefined}
       detail={node === null ? <span className="inline-flex items-center gap-2"><Dot className="bg-disabled-foreground" />Offline</span> : <NodeStatus node={node} />}
     >
       {() => (
-        <span className="flex items-center gap-2 pointer-coarse:gap-3">
+        <span className="info-actions shrink-0">
           {node !== null && retryable(node) && <InfoAction onClick={() => actions.retryNode(node.key)}>Retry</InfoAction>}
-          {row.rank !== null && (
+          {row.isHub ? (
             <>
-              <Button variant="outline" size="icon" aria-label={`Move ${row.name} up`} disabled={moving || row.rank === 1} onClick={() => void account.setPriority(movePriority(priority, row.id, -1))}>
-                <ArrowUp aria-hidden="true" />
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label={`Move ${row.name} down`}
-                disabled={moving || row.rank === priority.length}
-                onClick={() => void account.setPriority(movePriority(priority, row.id, 1))}
-              >
-                <ArrowDown aria-hidden="true" />
-              </Button>
+              <Pill tone="positive">Host</Pill>
+              {canKeepAsHost && (
+                <InfoAction
+                  aria-label={`Keep ${row.name} as host`}
+                  disabled={moving}
+                  onClick={() => void account.setPriority(promotePriority(priority, row.id), row.id)}
+                >
+                  {promoting && <Loader2 className="size-4" aria-hidden="true" />}
+                  Keep as host
+                </InfoAction>
+              )}
             </>
-          )}
+          ) : eligible && row.rank === 1 ? (
+            <span className="settings-meta">{anyHost ? "Switching…" : "Preferred host"}</span>
+          ) : eligible ? (
+            <InfoAction
+              aria-label={`Set ${row.name} as host`}
+              disabled={moving}
+              onClick={() => void account.setPriority(promotePriority(priority, row.id), row.id)}
+            >
+              {promoting && <Loader2 className="size-4" aria-hidden="true" />}
+              Set as host
+            </InfoAction>
+          ) : null}
         </span>
       )}
     </SettingsRow>
@@ -291,12 +318,13 @@ function HubRow({ row, priority, account, actions }: { row: HubOrderRow; priorit
 
 function HubGroup({ rows, priority, account, actions }: { rows: readonly HubOrderRow[]; priority: readonly DeviceId[]; account: Account; actions: ChannelsActions }) {
   const error = account.error ?? account.loadError;
+  const anyHost = rows.some((row) => row.isHub);
   return (
     <SettingsGroup title="Computers">
       {rows.length === 0 ? (
         <p className="py-2 text-minor text-muted-foreground">No computer can host the Feishu bot</p>
       ) : (
-        rows.map((row) => <HubRow key={row.id} row={row} priority={priority} account={account} actions={actions} />)
+        rows.map((row) => <HubRow key={row.id} row={row} priority={priority} anyHost={anyHost} account={account} actions={actions} />)
       )}
       {error && <RowError error={error} />}
     </SettingsGroup>
@@ -327,17 +355,17 @@ function ComputerHead({ node, actions }: { node: FeishuNode; actions: ChannelsAc
   );
 }
 
-function NodeGroups({ node, multi, actions }: { node: FeishuNode; multi: boolean; actions: ChannelsActions }) {
+function NodeGroups({ node, groups, multi, actions }: { node: FeishuNode; groups: readonly FeishuChatView[]; multi: boolean; actions: ChannelsActions }) {
   const busy = actions.busy !== null;
   const error = actions.errors[`node:${node.key}`];
   return (
     <>
       {multi && <ComputerHead node={node} actions={actions} />}
       {error !== undefined && <RowError>{failureText(error)}</RowError>}
-      {node.phase === "ready" && node.groups.length === 0 && (
+      {node.phase === "ready" && groups.length === 0 && (
         <p className="py-3 text-minor text-muted-foreground">{multi ? "No project groups" : "No project groups yet."}</p>
       )}
-      {node.groups.map((chat) => (
+      {groups.map((chat) => (
         <ProjectPolicy key={chat.chatId} deviceKey={node.key} chat={chat} busy={busy} save={(policy) => actions.setPolicy(node.key, policy)} />
       ))}
     </>
@@ -347,18 +375,91 @@ function NodeGroups({ node, multi, actions }: { node: FeishuNode; multi: boolean
 function ProjectGroups({ view, actions }: { view: FeishuChannelsView; actions: ChannelsActions }) {
   const ready = view.nodes.filter((n) => n.phase === "ready").map((n) => n.key);
   const nodes = view.multiDevice ? view.nodes : [view.local];
+  const totalGroups = nodes.reduce((sum, node) => sum + node.groups.length, 0);
+  const [query, setQuery] = useState("");
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const needle = query.trim().toLowerCase();
+  const searching = needle !== "";
+  const open = searching ? true : (manualOpen ?? totalGroups <= CHANNELS_GROUPS_AUTO_COLLAPSE_COUNT);
+  const visibleNodes = searching
+    ? nodes.flatMap((node) => {
+        const groups = node.groups.filter((chat) => chat.name.toLowerCase().includes(needle));
+        return groups.length > 0 ? [{ node, groups }] : [];
+      })
+    : nodes.map((node) => ({ node, groups: node.groups }));
+  const matchedCount = visibleNodes.reduce((sum, entry) => sum + entry.groups.length, 0);
+  const showCard = open || totalGroups === 0;
+  const renderedNodeKeys = new Set(showCard && !(searching && matchedCount === 0) ? visibleNodes.map(({ node }) => node.key) : []);
+  const hiddenErrors = nodes.flatMap((node) => {
+    if (renderedNodeKeys.has(node.key)) return [];
+    const error = actions.errors[`node:${node.key}`];
+    return error === undefined ? [] : [{ node, error }];
+  });
+  const showBody = showCard || hiddenErrors.length > 0;
+
   return (
     <SettingsGroup
       title="Project groups"
+      badge={
+        totalGroups > 0 ? (
+          <span className="font-normal text-muted-foreground tabular-nums">
+            {searching ? `${matchedCount} of ${totalGroups}` : totalGroups}
+          </span>
+        ) : undefined
+      }
+      bare
       action={
         <InfoAction disabled={actions.busy !== null || ready.length === 0} onClick={() => actions.resync(view.multiDevice ? ready : [LOCAL_DEVICE])}>
           {view.multiDevice ? "Resync all" : "Resync groups"}
         </InfoAction>
       }
     >
-      {nodes.map((node) => (
-        <NodeGroups key={node.key} node={node} multi={view.multiDevice} actions={actions} />
-      ))}
+      {totalGroups > 0 && (
+        <div className={cn("flex items-center gap-3", showBody && "mb-3")}>
+          <SearchField label="Search project groups" value={query} onChange={setQuery} />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="info-toolbar-action shrink-0"
+            aria-expanded={open}
+            onClick={() => {
+              if (searching) {
+                setQuery("");
+                setManualOpen(false);
+              } else {
+                setManualOpen(!open);
+              }
+            }}
+          >
+            <ChevronDown
+              className={cn("size-4 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-180")}
+              aria-hidden="true"
+            />
+            {open ? "Hide" : `Show ${totalGroups}`}
+          </Button>
+        </div>
+      )}
+      {showBody && (
+        <div className="info-card">
+          {hiddenErrors.map(({ node, error }) => (
+            <RowError key={node.key}>{view.multiDevice ? `${node.name}: ${failureText(error)}` : failureText(error)}</RowError>
+          ))}
+          {showCard &&
+            (searching && matchedCount === 0 ? (
+              <div className={cn(INFO_ROW, "justify-between gap-x-4")}>
+                <p role="status" className="text-minor text-muted-foreground">
+                  No project groups match “{query.trim()}”.
+                </p>
+                <InfoAction onClick={() => setQuery("")}>Show all</InfoAction>
+              </div>
+            ) : (
+              visibleNodes.map(({ node, groups }) => (
+                <NodeGroups key={node.key} node={node} groups={groups} multi={view.multiDevice} actions={actions} />
+              ))
+            ))}
+        </div>
+      )}
     </SettingsGroup>
   );
 }

@@ -153,6 +153,7 @@ function approvalView(peer: RelayDeviceView, ceremony: ApprovalCeremony | undefi
     requestedAt: peer.addedAt,
     expiresAt,
     sas: ceremony?.sas() ?? null,
+    localConfirmed: ceremony?.localConfirmed() ?? false,
   };
 }
 

@@ -13,7 +13,7 @@ import {
 import type { ReadonlySandboxInput } from "../../../daemon/driver/write-scope.ts";
 import { MAX_MESSAGE_BYTES, PRODUCT_NAME, vendorSpec, type ChecklistUpdate, type ReadonlyPolicy } from "../../../shared/index.ts";
 import { realpathOrSelf, type AcpProc } from "./driver-state.ts";
-import { decideAcpPermission } from "./protocol.ts";
+import { decideAcpPermission, describeAcpPermissionTool, isAcpPermissionAllowed } from "./protocol.ts";
 import type { AcpDriverConfig, AcpLaunchContext } from "./types.ts";
 
 export function buildAcpReadonlySandboxInput(
@@ -104,16 +104,30 @@ export function createAcpClientApp(
   return client({ name: clientInfo.name })
     .onRequest(methods.client.session.requestPermission, async (ctx) => {
       const proc = deps.proc();
+      const closing = proc.closing !== null || deps.isShuttingDown();
       const outcome = await decideAcpPermission(
         {
           vendor: config.vendor,
           request: ctx.params,
           readonlyPolicy: proc.readonlyPolicy,
-          closing: proc.closing !== null || deps.isShuttingDown(),
+          closing,
           signal: ctx.signal,
         },
         config.permissions,
       );
+      if (
+        !closing &&
+        proc.closing === null &&
+        !deps.isShuttingDown() &&
+        !ctx.signal.aborted &&
+        !isAcpPermissionAllowed(ctx.params, outcome)
+      ) {
+        proc.deniedPermission = {
+          tool: describeAcpPermissionTool(ctx.params),
+          readonly: proc.readonlyPolicy !== null,
+          preDenyTextBufferLen: proc.textBuffer.length,
+        };
+      }
       return { outcome };
     })
     .onRequest(methods.client.elicitation.create, async (ctx) => {

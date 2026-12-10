@@ -11,10 +11,14 @@ module.exports = function check(plan, event) {
   const call = event.toolCall || {};
   const name = call.name || event.tool_name || event.toolName || '';
   const args = call.args || event.tool_input || event.input || event.parameters || {};
+  const resourceTools = new Set(['list_resources', 'read_resource', 'list_resource_templates', 'list_mcp_resources', 'read_mcp_resource', 'list_mcp_resource_templates']);
   let server, tool;
   if (name === 'call_mcp_tool' || !name) {
     server = args.ServerName || args.serverName || args.server;
     tool = args.ToolName || args.toolName || args.tool;
+  } else if (resourceTools.has(name)) {
+    server = args.ServerName || args.serverName || args.server;
+    tool = name;
   } else {
     const match = /^mcp__(.+?)__(.+)$/.exec(name) || /^mcp[:/]([^/]+)\/(.+)$/.exec(name) || /^mcp_([^_]+)_(.+)$/.exec(name);
     if (match) [, server, tool] = match;

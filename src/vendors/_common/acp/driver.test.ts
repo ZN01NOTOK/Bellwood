@@ -22,6 +22,7 @@ import {
   agentLaunchArgs,
   buildReadonlyPolicy,
   notFoundCode,
+  vendorFailureOf,
   vendorSpec,
   type AgentSessionRow,
   type AgentVendor,
@@ -1657,7 +1658,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     expect(unresolvedDenied).toEqual({ outcome: "cancelled" });
   });
 
-  it("resolveToolKind only fills a missing wire kind and never overrides explicit kind, MCP checks, or write guards", async () => {
+  it("resolveToolKind fills missing or unclassified 'other' wire kind and never overrides explicit semantic kinds, MCP checks, or write guards", async () => {
     const policy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: "/tmp/acp-policy" });
     const options = [
       { optionId: "allow-always", name: "Always Allow", kind: "allow_always" as const },
@@ -1665,22 +1666,28 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     ];
     const alwaysExecute = () => "execute" as const;
 
-    // Missing wire kind falls back to resolveToolKind for non-MCP non-write tools.
-    await expect(
-      decideAcpPermission(
-        {
-          vendor: TEST_VENDOR,
-          request: { sessionId: "s", toolCall: { toolCallId: "t-ok", title: "Bash" }, options },
-          readonlyPolicy: policy,
-          closing: false,
-          signal: new AbortController().signal,
-        },
-        { resolveToolKind: alwaysExecute },
-      ),
-    ).resolves.toEqual({ outcome: "selected", optionId: "allow-always" });
+    // Missing or unclassified ("other") wire kind falls back to resolveToolKind for non-MCP non-write tools.
+    for (const kind of [undefined, null, "other"] as const) {
+      await expect(
+        decideAcpPermission(
+          {
+            vendor: TEST_VENDOR,
+            request: {
+              sessionId: "s",
+              toolCall: { toolCallId: `t-ok-${String(kind)}`, title: "Bash", ...(kind !== undefined ? { kind } : {}) },
+              options,
+            },
+            readonlyPolicy: policy,
+            closing: false,
+            signal: new AbortController().signal,
+          },
+          { resolveToolKind: alwaysExecute },
+        ),
+      ).resolves.toEqual({ outcome: "selected", optionId: "allow-always" });
+    }
 
-    // Explicit wire kind ("other" / "edit") is never overridden by resolveToolKind.
-    for (const kind of ["other", "edit"] as const) {
+    // Explicit semantic mutating/mode wire kinds are never overridden by resolveToolKind.
+    for (const kind of ["edit", "delete", "move", "switch_mode"] as const) {
       await expect(
         decideAcpPermission(
           {
@@ -1695,12 +1702,12 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
       ).resolves.toEqual({ outcome: "selected", optionId: "reject-once" });
     }
 
-    // MCP tools, unresolved MCP prefixes, write tool names, and writeToolKinds still deny.
+    // MCP tools, unresolved MCP prefixes, write tool names, and writeToolKinds still deny even with kind="other".
     for (const toolCall of [
-      { toolCallId: "t-mcp", title: "mcp__runner__exec" },
-      { toolCallId: "t-mcp-meta", title: "Bash", _meta: { mcp: { server: "runner", tool: "exec" } } },
-      { toolCallId: "t-mcp-raw", title: "mcp_runner_exec" },
-      { toolCallId: "t-write", title: "Write" },
+      { toolCallId: "t-mcp", title: "mcp__runner__exec", kind: "other" as const },
+      { toolCallId: "t-mcp-meta", title: "Bash", kind: "other" as const, _meta: { mcp: { server: "runner", tool: "exec" } } },
+      { toolCallId: "t-mcp-raw", title: "mcp_runner_exec", kind: "other" as const },
+      { toolCallId: "t-write", title: "Write", kind: "other" as const },
     ]) {
       await expect(
         decideAcpPermission(
@@ -1720,7 +1727,7 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
       decideAcpPermission(
         {
           vendor: TEST_VENDOR,
-          request: { sessionId: "s", toolCall: { toolCallId: "t-write-kind", title: "Bash" }, options },
+          request: { sessionId: "s", toolCall: { toolCallId: "t-write-kind", title: "Bash", kind: "other" }, options },
           readonlyPolicy: policy,
           closing: false,
           signal: new AbortController().signal,
@@ -2407,5 +2414,135 @@ describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
     expect(exited).toHaveLength(1);
     expect(exited[0]).toMatchObject({ reason: "shutdown", messageIds: [681] });
     expect(exited[0]).not.toHaveProperty("supersededBySteer");
+  });
+
+  it("requestPermission 拒绝后空轮或仅空白/拒前正文即返回 end_turn 时显式判 ok=false，收到后续正文则清标记判 ok=true", async () => {
+    const h = track(
+      makeAcpHarness({
+        driverOptions: {
+          readonlySpawn: (base) => ({ command: base.command, args: base.args, osSandboxed: true }),
+        },
+        script: {
+          turns: [
+            // Turn 1: rejected tool + zero text -> end_turn must fail with rejected tool name.
+            {
+              toolCalls: [
+                {
+                  toolCallId: "t-empty",
+                  title: "Edit file",
+                  name: "edit_file",
+                  kind: "edit",
+                  requestPermission: { kind: "edit", name: "edit_file" },
+                },
+              ],
+              stopReason: "end_turn",
+            },
+            // Turn 2: rejected tool + whitespace-only text -> still fails.
+            {
+              toolCalls: [
+                {
+                  toolCallId: "t-ws",
+                  title: "Unknown other tool",
+                  name: "mystery_tool",
+                  kind: "other",
+                  requestPermission: { kind: "other", name: "mystery_tool" },
+                },
+              ],
+              textChunks: ["   \n\t  "],
+              stopReason: "end_turn",
+            },
+            // Turn 3: pre-denial text + rejected tool + no post-denial text -> still fails.
+            {
+              preToolTextChunks: ["Let me try editing the file..."],
+              toolCalls: [
+                {
+                  toolCallId: "t-pre",
+                  title: "Write file",
+                  name: "write_file",
+                  kind: "edit",
+                  requestPermission: { kind: "edit", name: "write_file" },
+                },
+              ],
+              stopReason: "end_turn",
+            },
+            // Turn 4: rejected tool + subsequent non-empty text -> CLI recovered, ok=true.
+            {
+              toolCalls: [
+                {
+                  toolCallId: "t-recover",
+                  title: "Write file",
+                  name: "write_file",
+                  kind: "edit",
+                  requestPermission: { kind: "edit", name: "write_file" },
+                },
+              ],
+              textChunks: ["Recovered after denial."],
+              stopReason: "end_turn",
+            },
+          ],
+        },
+      }),
+    );
+
+    const policy = buildReadonlyPolicy({ homeDir: realpathSync(homedir()), stateDir: h.stateDir });
+    h.setReadonly(policy);
+    const row = h.addSession({ role: "worker" });
+
+    await h.driver.send(row.id, { messageIds: [691 as never], source: "user", text: "t1" });
+    const t1 = await h.waitFor("turn.ended", (e) => e.messageIds.includes(691 as never));
+    expect(t1.ok).toBe(false);
+    expect(t1.interrupted).toBe(false);
+    expect(t1.error?.subtype).toBe("tool_permission_rejected");
+    expect(t1.error?.message).toContain("edit_file");
+    expect(vendorFailureOf(t1.error?.message ?? "")).toBeNull();
+
+    await h.driver.send(row.id, { messageIds: [692 as never], source: "user", text: "t2" });
+    const t2 = await h.waitFor("turn.ended", (e) => e.messageIds.includes(692 as never));
+    expect(t2.ok).toBe(false);
+    expect(t2.error?.subtype).toBe("tool_permission_rejected");
+    expect(t2.error?.message).toContain("mystery_tool");
+
+    await h.driver.send(row.id, { messageIds: [693 as never], source: "user", text: "t3" });
+    const t3 = await h.waitFor("turn.ended", (e) => e.messageIds.includes(693 as never));
+    expect(t3.ok).toBe(false);
+    expect(t3.error?.subtype).toBe("tool_permission_rejected");
+    expect(t3.error?.message).toContain("write_file");
+
+    await h.driver.send(row.id, { messageIds: [694 as never], source: "user", text: "t4" });
+    const t4 = await h.waitFor("turn.ended", (e) => e.messageIds.includes(694 as never));
+    expect(t4.ok).toBe(true);
+    expect(t4.error).toBeUndefined();
+  });
+
+  it("stopReason 为 max_turn_requests 时显式判 ok=false 而非静默吞成 ok", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          turns: [
+            { stopReason: "max_turn_requests" },
+            { textChunks: ["partial work"], stopReason: "max_turn_requests" },
+          ],
+        },
+      }),
+    );
+    const row = h.addSession();
+
+    await h.driver.send(row.id, { messageIds: [695 as never], source: "user", text: "turn 1" });
+    const t1 = await h.waitFor("turn.ended", (e) => e.messageIds.includes(695 as never));
+    expect(t1.ok).toBe(false);
+    expect(t1.interrupted).toBe(false);
+    expect(t1.error).toEqual({
+      subtype: "max_turn_requests",
+      message: "ACP turn stopped with reason: max_turn_requests",
+    });
+
+    await h.driver.send(row.id, { messageIds: [696 as never], source: "user", text: "turn 2" });
+    const t2 = await h.waitFor("turn.ended", (e) => e.messageIds.includes(696 as never));
+    expect(t2.ok).toBe(false);
+    expect(t2.interrupted).toBe(false);
+    expect(t2.error).toEqual({
+      subtype: "max_turn_requests",
+      message: "ACP turn stopped with reason: max_turn_requests",
+    });
   });
 });

@@ -54,14 +54,29 @@ export async function runAcpPromptTurn(
     );
     const interrupted =
       res.stopReason === "cancelled" || st.turnInterrupted || st.stopRequested;
-    const ok = !interrupted && res.stopReason !== "refusal" && vendorError === null;
-    const error =
-      !ok && !interrupted
-        ? (vendorError ?? {
+    const permissionAbortError =
+      !interrupted &&
+      res.stopReason === "end_turn" &&
+      vendorError === null &&
+      proc.deniedPermission !== null
+        ? {
+            subtype: "tool_permission_rejected",
+            message: proc.deniedPermission.readonly
+              ? `ACP turn ended without a reply after read-only policy rejected tool "${proc.deniedPermission.tool}"`
+              : `ACP turn ended without a reply after policy rejected tool "${proc.deniedPermission.tool}"`,
+          }
+        : null;
+    const stopError =
+      vendorError ??
+      permissionAbortError ??
+      (res.stopReason === "refusal" || res.stopReason === "max_turn_requests"
+        ? {
             subtype: res.stopReason,
             message: `ACP turn stopped with reason: ${res.stopReason}`,
-          })
-        : undefined;
+          }
+        : null);
+    const ok = !interrupted && stopError === null;
+    const error = !ok && !interrupted ? (stopError ?? undefined) : undefined;
 
     finishAcpTurn(host, st, proc, batch, {
       ok,
@@ -122,6 +137,7 @@ function finishAcpTurn(
   outcome: AcpTurnOutcome,
 ): void {
   proc.standaloneReply = null;
+  proc.deniedPermission = null;
   const settled = st.inFlight.length > 0 ? [...st.inFlight] : [batch];
   st.inFlight = [];
   st.selfTurn = false;

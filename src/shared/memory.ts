@@ -229,3 +229,41 @@ export function parseMemory(resident: string): ParsedMemory {
   flush();
   return { entries, looseLines, looseBytes };
 }
+
+export function filterExpiredUntilEntries(resident: string, today: LocalDay = localDayFromMs(Date.now())): string {
+  if (resident === "") return "";
+  const rawLines = resident.split("\n");
+  const kept: string[] = [];
+  let skipping = false;
+  let dropped = false;
+
+  for (const raw of rawLines) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (line.trim() === "") {
+      skipping = false;
+      if (kept.length > 0 && kept.at(-1) !== "") kept.push("");
+      continue;
+    }
+    if (isMemoryHeadingLine(line)) {
+      skipping = false;
+      kept.push(line);
+      continue;
+    }
+    if (LIST_ITEM_RE.test(line)) {
+      const tag = parseEntryTag(line);
+      if (tag?.kind === "until" && diffLocalDays(today, tag.day) < 0) {
+        skipping = true;
+        dropped = true;
+        continue;
+      }
+      skipping = false;
+      kept.push(line);
+      continue;
+    }
+    if (skipping) continue;
+    kept.push(line);
+  }
+  if (!dropped) return resident;
+  while (kept.length > 0 && kept.at(-1) === "") kept.pop();
+  return kept.join("\n");
+}

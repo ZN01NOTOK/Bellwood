@@ -134,6 +134,7 @@ export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends Ba
   /** Removed when a turn errors or the process crashes so the message can be resent. */
   written: Set<MessageId>;
   personaSeen: number | null;
+  personaLaunched: number | null;
   preambleTaken: boolean;
   recoveryNote: boolean;
   crashNote: boolean;
@@ -176,6 +177,7 @@ export function createBaseSessionState<TProc extends BaseProc<any>, TBatch exten
     pending: [],
     written: new Set(),
     personaSeen: null,
+    personaLaunched: null,
     preambleTaken: false,
     recoveryNote: false,
     crashNote: false,

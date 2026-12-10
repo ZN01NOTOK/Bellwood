@@ -19,11 +19,11 @@ import {
 import { handoverExclusiveSessionOf, handoverTokenThresholdOf, isAgentVendor, vendorLabel, vendorSpec, type AgentSetting, type AgentVendor } from "../../shared/vendors.ts";
 import { commandNameOf } from "../../vendors/types.ts";
 import { deletePendingSessionSend, hasRunningSessionAction } from "../actions/index.ts";
-import { getAgentSession } from "../store/index.ts";
+import { getAgentSession, type Db } from "../store/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { clearConsumedHandoverBlobsIn } from "./db-table-retention.ts";
 import { sideChatKindOfSession } from "./workers/kind.ts";
-import { sideChatSessionPreamble } from "./pm-context-snapshot.ts";
+import { generationAnchorOfDb, sideChatSessionPreamble } from "./pm-context-snapshot.ts";
 import { buildBudgetedSessionPreamble, recentRowsOf } from "./handover-preamble.ts";
 import { pickRecent } from "./handover-recent.ts";
 import {
@@ -115,10 +115,48 @@ const ACTIVE = "status IN ('queued', 'forking', 'writing', 'ready')";
 const IN_FLIGHT = new Set(["queued", "delivered", "processing"]);
 const IS_R = "sender = 'system' AND kind = 'text' AND json_extract(meta, '$.event') = 'session.renewed'";
 const VENDOR_SWITCH_METHOD = "vendor_switch";
+const FALLBACK_SWITCH_METHOD = "fallback";
 const isVendorSwitchRow = (row: Pick<HandoverDbRow, "method">): boolean =>
   row.method === VENDOR_SWITCH_METHOD || row.method === "direct";
 const isSameSessionWriting = (row: Pick<HandoverDbRow, "method" | "status">): boolean =>
   row.method === "same_session" && row.status === "writing";
+
+function insertFallbackHandoverRow(
+  db: Db,
+  row: HandoverDbRow,
+  session: AgentSessionRow,
+  cutMessageId: MessageId,
+  reason: string,
+  t: number,
+): HandoverDbRow {
+  const anchor = generationAnchorOfDb(db, row.conversation_id, Number.MAX_SAFE_INTEGER - 1, session.id);
+  const summary = anchor.summaryText !== null && anchor.summaryText.trim() !== "" ? anchor.summaryText : "";
+  return db.get<HandoverDbRow>(
+    `INSERT INTO handovers (conversation_id, from_session_id, auto, method, status, to_vendor, to_model, to_effort, cut_message_id, text, failure_reason, ready_at, created_at, updated_at)
+     VALUES (?, ?, 1, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    row.conversation_id,
+    row.from_session_id,
+    FALLBACK_SWITCH_METHOD,
+    row.to_vendor,
+    row.to_model,
+    row.to_effort,
+    cutMessageId,
+    summary,
+    reason,
+    t,
+    t,
+    t,
+  )!;
+}
+
+function uncleanedHandoversOf(db: Db): HandoverCleanJob[] {
+  return db
+    .all<{ id: number; fork_ref: string; vendor: string }>(
+      `SELECT h.id, h.fork_ref, s.vendor FROM handovers h JOIN agent_sessions s ON s.id = h.from_session_id
+       WHERE h.cleaned_at IS NULL AND h.fork_ref IS NOT NULL AND h.status NOT IN ('forking', 'writing') ORDER BY h.id`,
+    )
+    .map((row) => ({ handoverId: row.id, vendor: row.vendor, ref: JSON.parse(row.fork_ref) as ForkRef }));
+}
 
 export function createLedgerHandover(
   ctx: LedgerContext,
@@ -285,8 +323,15 @@ export function createLedgerHandover(
     if (row.auto === 1) {
       const { counted } = attemptsOf(row.from_session_id);
       if (counted >= AUTO_RENEW_MAX_ATTEMPTS) {
-        log(`[auto-renew] 项目经理 ${row.from_session_id} 号会话自动换新会话试了 ${counted} 次都没写成交接，这一代不再自动换（资料页的“开新会话”照常能用）：${reason}`);
-        p.after.push(() => dropQueued(row.conversation_id));
+        if (!stillCurrent(session) || (session.pmId !== null && isPmArchived(session.pmId))) {
+          log(`[auto-renew] 项目经理 ${row.from_session_id} 号会话自动换新会话试了 ${counted} 次都没写成交接，当前会话已不可切代：${reason}`);
+          p.after.push(() => dropQueued(row.conversation_id));
+          return;
+        }
+        const fallback = insertFallbackHandoverRow(db, row, session, maxMessageId(), reason, now());
+        log(`[auto-renew] 项目经理 ${row.from_session_id} 号会话自动换新会话试了 ${counted} 次都没写成交接（${reason}），改走${fallback.text ? "上一代锚点" : "空交接"}兜底切到新会话`);
+        p.after.push(() => queue.add(row.conversation_id));
+        trySwitch(p, fallback);
         return;
       }
       if (stillCurrent(session)) insertRow(p, session, true);
@@ -321,7 +366,7 @@ export function createLedgerHandover(
     const cut = row.cut_message_id ?? 0;
     if (!vendorSwitch) {
       const recent = pickRecent(recentRowsOf(db, conversationId), cut, HANDOVER_RECENT_CHARS);
-      if (!isVendorSwitchRow(row) && row.method !== "same_session" && row.to_vendor === null && recent.postCutChars > HANDOVER_POST_CUT_MAX_CHARS) {
+      if (!isVendorSwitchRow(row) && row.method !== "same_session" && row.method !== FALLBACK_SWITCH_METHOD && row.to_vendor === null && recent.postCutChars > HANDOVER_POST_CUT_MAX_CHARS) {
         failRow(p, row, withDetail(HANDOVER_REASONS.postCut, `${recent.postCutChars} 字`));
         return false;
       }
@@ -392,7 +437,7 @@ export function createLedgerHandover(
   const trySwitch = (p: Pending, row: HandoverDbRow): boolean => {
     const old = getAgentSession(db, row.from_session_id);
     if (!stillCurrent(old) || !isQuiescent(old)) return false;
-    return switchIn(p, row, old, row.text ?? "");
+    return switchIn(p, row, old, row.text ?? "", undefined, row.failure_reason ?? undefined);
   };
 
   const claimHandover = (): HandoverJob | null => {
@@ -478,13 +523,7 @@ export function createLedgerHandover(
     db.run("UPDATE handovers SET cleaned_at = ? WHERE id = ? AND cleaned_at IS NULL", now(), handoverId);
   };
 
-  const uncleanedHandovers = (): HandoverCleanJob[] =>
-    db
-      .all<{ id: number; fork_ref: string; vendor: string }>(
-        `SELECT h.id, h.fork_ref, s.vendor FROM handovers h JOIN agent_sessions s ON s.id = h.from_session_id
-         WHERE h.cleaned_at IS NULL AND h.fork_ref IS NOT NULL AND h.status NOT IN ('forking', 'writing') ORDER BY h.id`,
-      )
-      .map((row) => ({ handoverId: row.id, vendor: row.vendor, ref: JSON.parse(row.fork_ref) as ForkRef }));
+  const uncleanedHandovers = (): HandoverCleanJob[] => uncleanedHandoversOf(db);
 
   const recoverAfterRestart = (): void => {
     busyDeferred.clear();
@@ -543,7 +582,7 @@ export function createLedgerHandover(
     if (session === null) return;
     const active = activeOf(conversationId);
     if (active !== undefined) {
-      if (!isVendorSwitchRow(active) && active.status === "ready" && (active.text ?? "").trim() !== "") {
+      if (!isVendorSwitchRow(active) && active.method !== FALLBACK_SWITCH_METHOD && active.status === "ready" && (active.text ?? "").trim() !== "") {
         const updated = db.get<HandoverDbRow>(
           "UPDATE handovers SET to_vendor = ?, to_model = ?, to_effort = ?, auto = 0, updated_at = ? WHERE id = ? RETURNING *",
           agent.vendor,
@@ -961,7 +1000,7 @@ export function createLedgerHandover(
       }
       const live = liveOf(session.id);
       if (row.status === "ready") {
-        if (!isVendorSwitchRow(row) && row.method !== "same_session" && t - (row.ready_at ?? row.updated_at) >= HANDOVER_READY_MAX_MS) write((p) => failRow(p, row, HANDOVER_REASONS.stale));
+        if (!isVendorSwitchRow(row) && row.method !== "same_session" && row.method !== FALLBACK_SWITCH_METHOD && t - (row.ready_at ?? row.updated_at) >= HANDOVER_READY_MAX_MS) write((p) => failRow(p, row, HANDOVER_REASONS.stale));
         else if (row.from_session_id === session.id && isQuiescent(session)) write((p) => trySwitch(p, row));
         continue;
       }

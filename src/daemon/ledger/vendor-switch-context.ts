@@ -74,7 +74,7 @@ export const SYSTEM_EVENT_IN_SWITCH_LOG: Readonly<Record<SystemMessageMeta["even
   "turn.steer_interrupted": false,
 };
 
-function formatPmAgentText(message: Message): string {
+export function formatPmAgentText(message: Message): string {
   const ask = askOf(message);
   if (ask === null) return message.text;
   const statusLabel =

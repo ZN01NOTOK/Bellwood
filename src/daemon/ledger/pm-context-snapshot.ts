@@ -52,14 +52,15 @@ export interface SideChatPreambleInput {
   options?: SessionPreambleOptions;
 }
 
-function generationAnchorOfDb(db: Db, conversationId: ConversationId, upTo: number, targetSessionId: SessionId): GenerationAnchor {
+export function generationAnchorOfDb(db: Db, conversationId: ConversationId, upTo: number, targetSessionId: SessionId): GenerationAnchor {
   const row = db.get<{ text: string; cut_message_id: number | null; to_session_id: number | null }>(
     `SELECT text, cut_message_id, to_session_id
        FROM handovers
       WHERE conversation_id = ?
         AND coalesce(cut_message_id, 0) <= ? AND coalesce(to_session_id, 0) <= ?
         AND status = 'switched'
-        AND (method IS NULL OR method NOT IN ('direct', 'vendor_switch'))
+        AND (method IS NULL OR method NOT IN ('direct', 'vendor_switch', 'fallback'))
+        AND failure_reason IS NULL
         AND text IS NOT NULL
         AND trim(text) != ''
       ORDER BY id DESC
@@ -80,7 +81,7 @@ function generationAnchorOfDb(db: Db, conversationId: ConversationId, upTo: numb
         AND NOT EXISTS (
               SELECT 1 FROM handovers h
                WHERE h.id = CASE WHEN json_valid(m.meta) THEN CAST(json_extract(m.meta, '$.handoverId') AS INTEGER) END
-                 AND h.method IN ('direct', 'vendor_switch')
+                 AND (h.method IN ('direct', 'vendor_switch', 'fallback') OR h.failure_reason IS NOT NULL)
             )
       ORDER BY m.id DESC
       LIMIT 1`,

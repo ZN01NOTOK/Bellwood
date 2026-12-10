@@ -258,7 +258,7 @@ export function WorkPanelTabsSheet({
       tabs={{ value: tab, onSelect: onSelectTab }}
     >
       <TabsContent value="active" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
-        {closeError && <div role="alert" className="px-[var(--panel-pad-x)] py-2 type-row text-danger">{closeError}</div>}
+        {closeError && <div role="alert" className="panel-col-pad py-2 type-row text-danger">{closeError}</div>}
         <ActiveTab
           onCloseSideChat={readOnly ? undefined : closeSideChat}
           closingSideChatIds={closing}

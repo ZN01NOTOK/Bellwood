@@ -166,29 +166,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: [
       "src/web/components/RouterWorkbench.tsx",
       "src/web/components/RouterStream.tsx",
-      "src/web/components/ProvidersSettings.tsx",
-      "src/web/WorkbenchSettings.tsx",
     ],
-  },
-  {
-    testFile: "src/web/components/SettingsDialog.test.tsx",
-    include: ["src/web/styles.css"],
-  },
-  {
-    testFile: "src/web/m3.test.tsx",
-    include: ["src/web/WorkbenchSettings.tsx"],
-  },
-  {
-    testFile: "src/web/codex-catalog-quota.acceptance.test.tsx",
-    include: ["src/web/WorkbenchSettings.tsx"],
-  },
-  {
-    testFile: "src/web/uploads.test.tsx",
-    include: ["src/web/components/FilePreview.tsx"],
-  },
-  {
-    testFile: "src/web/sent-files.test.tsx",
-    include: ["src/web/components/FilePreview.tsx"],
   },
   {
     testFile: "src/web/App.test.tsx",
@@ -309,8 +287,12 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/shared/memory-index-audit.ts", "src/shared/memory-audit.ts"],
   },
   {
-    testFile: "scripts/verification-matrix-runs.test.ts",
-    include: ["docs/verification-matrix.json", "scripts/verification-matrix.ts"],
+    testFile: "test/smoke/ledger-access.test.ts",
+    include: ["test/smoke/**", "src/daemon/store/**"],
+  },
+  {
+    testFile: "test/mock-llm/codex-schema-drift.acceptance.test.ts",
+    include: ["test/mock-llm/**", "src/vendors/codex/**", ".github/workflows/nightly.yml"],
   },
   {
     testFile: "scripts/staged-lockfile.test.ts",

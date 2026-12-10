@@ -22,11 +22,6 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
   onOpenSettings,
 }: RouterCapabilitiesPopoverProps) {
   const [open, setOpen] = useState(false);
-  const hostLabel = routerHost.resolving
-    ? "Connecting…"
-    : !routerHost.self && routerHost.status !== "online"
-      ? `Connecting to ${routerHost.name}…`
-      : `Hosted on ${routerHost.name}`;
 
   const handleOpenSettings = () => {
     flushSync(() => setOpen(false));
@@ -54,14 +49,7 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
         className="flex max-h-[min(34rem,var(--radix-popover-content-available-height))] w-[min(26rem,var(--radix-popover-content-available-width))] max-w-[min(26rem,var(--radix-popover-content-available-width))] flex-col overflow-hidden p-0"
       >
         <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
-          <div className="flex min-w-0 flex-1 items-baseline gap-2">
-            <h2 className="shrink-0 text-minor font-semibold text-foreground">Capabilities</h2>
-            {routerHost.multiDevice && (
-              <span title={hostLabel} className="min-w-0 truncate text-xs text-muted-foreground">
-                {hostLabel}
-              </span>
-            )}
-          </div>
+          <h2 className="shrink-0 text-minor font-semibold text-foreground">Capabilities</h2>
           {onOpenSettings !== undefined && (
             <Button
               type="button"
@@ -74,7 +62,7 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
             </Button>
           )}
         </header>
-        <div className="settings-ui settings-sheet min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="settings-ui settings-sheet info-sheet min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {routerHost.resolving || !routerHost.ready ? (
             <div role="status" className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
               <Loader2 className="size-4" aria-hidden="true" />
@@ -86,6 +74,7 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
               scope={{ kind: "router" }}
               client={client}
               lead={lead}
+              compact
             />
           )}
         </div>

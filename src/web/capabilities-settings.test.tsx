@@ -386,7 +386,14 @@ describe("多设备 Router 提级与顶栏入口", () => {
       scannedAt: 2_000,
       truncated: false,
       items: [
-        { key: "mcp:tokyo-tool", kind: "mcp", name: "tokyo-tool", description: null, groupId: "mcp:global", vendors: AGENT_VENDORS },
+        {
+          key: "mcp:tokyo-tool",
+          kind: "mcp",
+          name: "tokyo-tool",
+          description: "Run remote diagnostics",
+          groupId: "mcp:global",
+          vendors: ["claude", "codex"],
+        },
       ],
       groups: [
         { id: "mcp:global", kind: "mcp", label: "Global", source: { kind: "global" }, itemKeys: ["mcp:tokyo-tool"] },
@@ -438,13 +445,19 @@ describe("多设备 Router 提级与顶栏入口", () => {
         for (const ws of FakeWebSocket.instances) ws.open();
       });
 
-      // Top bar shows Hosted on Tokyo and Capabilities popover reads Tokyo's router capabilities.
-      expect(await screen.findByText("Hosted on Tokyo")).toBeVisible();
+      // Top bar stays clean without Hosted on subtitle; Capabilities popover is compact (no Hosted on header, no vendor list, .info-sheet hides .capability-desc).
+      const routerHeader = (await screen.findByRole("heading", { level: 1, name: "Router" })).closest("header")!;
+      expect(within(routerHeader).queryByText(/Hosted on/)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Router capabilities" }));
       const popover = await screen.findByRole("dialog", { name: "Router capabilities" });
       expect(await within(popover).findByRole("switch", { name: "tokyo-tool" })).toBeInTheDocument();
+      expect(within(popover).queryByText(/Hosted on/)).toBeNull();
+      expect(within(popover).queryByText(/Claude Code/)).toBeNull();
+      const popoverDesc = within(popover).getByText("Run remote diagnostics");
+      expect(popoverDesc).toHaveClass("capability-desc");
+      expect(popoverDesc.closest(".info-sheet")).not.toBeNull();
 
-      // Open in Settings closes popover and opens Settings -> Capabilities directly on the Router tab.
+      // Open in Settings closes popover and opens Settings -> Capabilities directly on the Router tab (showing host card, descriptions, and vendor audience).
       await user.click(within(popover).getByRole("button", { name: "Open in Settings" }));
       const dialog = await screen.findByRole("dialog", { name: "Settings" });
       expect(within(dialog).getByRole("tab", { name: "Capabilities" })).toHaveAttribute("aria-selected", "true");
@@ -454,6 +467,8 @@ describe("多设备 Router 提级与顶栏入口", () => {
       expect(within(panel).queryByRole("button", { name: /CLI config sync/ })).toBeNull();
       expect(within(panel).getByText("Hosted on Tokyo")).toBeVisible();
       expect(await within(panel).findByRole("switch", { name: "tokyo-tool" })).toHaveAttribute("aria-checked", "false");
+      expect(within(panel).getByText("Claude Code, Codex")).toBeVisible();
+      expect(within(panel).getByText("Run remote diagnostics").closest(".info-sheet")).toBeNull();
 
       // Pushing router.capabilities.updated over Tokyo's WS invalidates and refreshes Tokyo's router capabilities.
       const prevCalls = tokyoApi.callsTo("GET", /^\/api\/router\/capabilities$/).length;

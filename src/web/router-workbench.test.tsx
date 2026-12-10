@@ -2541,7 +2541,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/settings/providers"));
   });
 
-  it("多设备选远端 Host 时展示 Hosted on <Host>、旧版 Host 回 403 forbidden_peer 展示升级提示，且上传附件期间切换 Host 不丢稿也不混发旧附件", async () => {
+  it("多设备选远端 Host 时顶栏常态不挂 Hosted on 副标题、仅断线重连时提示 Connecting…、旧版 Host 回 403 forbidden_peer 展示升级提示，且上传附件期间切换 Host 不丢稿也不混发旧附件", async () => {
     const tokyoSnap = makeSnapshot({
       pms: [makePm({ id: 2, name: "东京PM" })],
       projects: [makeProject({ id: 20, name: "tokyo-app", pmId: 2, conversationId: 2 })],
@@ -2637,9 +2637,29 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
       for (const ws of FakeWebSocket.instances) ws.open();
     });
 
-    // 1. Hosted on Tokyo and shows Tokyo's command history.
-    expect(await screen.findByText("Hosted on Tokyo")).toBeVisible();
+    // 1. Hosted on Tokyo: loads Tokyo's command history with a clean top bar (no Hosted on / Connecting subtitle).
     expect(await screen.findByText("来自东京主控的历史指令")).toBeVisible();
+    const routerHeader = screen.getByRole("heading", { level: 1, name: "Router" }).closest("header")!;
+    expect(within(routerHeader).queryByText(/Hosted on|Connecting/)).toBeNull();
+
+    // 1b. When the remote host drops into reconnecting, the top bar shows Connecting… until it recovers.
+    const tokyoWs = FakeWebSocket.instances.find((ws) => ws.url.includes(TOKYO_ID))!;
+    const wsBeforeDrop = FakeWebSocket.instances.length;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => tokyoWs.drop());
+      expect(within(routerHeader).getByText("Connecting…")).toBeVisible();
+      act(() => void vi.advanceTimersByTime(1_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(wsBeforeDrop);
+    act(() => {
+      for (const ws of FakeWebSocket.instances) {
+        if (ws.readyState === 0) ws.open();
+      }
+    });
+    await waitFor(() => expect(within(routerHeader).queryByText("Connecting…")).toBeNull());
 
     // 2. Legacy remote host returning 403 forbidden_peer shows upgrade banner.
     rejectTokyoCommand = true;
@@ -2662,7 +2682,8 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     act(() => {
       localWs.push({ type: "account.updated" });
     });
-    expect(await screen.findByText("Hosted on MacBook")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText("来自东京主控的历史指令")).toBeNull());
+    expect(within(routerHeader).queryByText(/Hosted on|Connecting/)).toBeNull();
 
     // Finish Tokyo's upload after host switched.
     await act(async () => {

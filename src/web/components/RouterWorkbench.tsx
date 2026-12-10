@@ -77,12 +77,6 @@ function fallbackRouterHostOf(devices: readonly DeviceView[], selfId: string | n
   };
 }
 
-function routerHostLabel(host: RouterHost): string {
-  if (host.resolving) return "Connecting…";
-  if (!host.self && host.status !== "online") return `Connecting to ${host.name}…`;
-  return `Hosted on ${host.name}`;
-}
-
 function isForbiddenPeerError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403 && err.code === "forbidden_peer";
 }
@@ -710,7 +704,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   );
 
   const hasDecisions = visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
-  const hostLabel = routerHostLabel(activeHost);
+  const hostReconnecting = !activeHost.self && activeHost.status !== "online";
   const showHostLoading = activeHost.resolving || (!activeHost.ready && !activeHost.self);
   const routerTop = useMemo(
     () => (
@@ -771,10 +765,8 @@ export const RouterWorkbench = memo(function RouterWorkbench({
             {leading}
             <RouterAvatar size={24} working={!showHostLoading && stream.turns.some((entry) => entry.status === "planning")} />
             <h1 className="shrink-0 text-title font-semibold text-foreground">Router</h1>
-            {activeHost.multiDevice && (
-              <span title={hostLabel} className="min-w-0 truncate text-xs text-muted-foreground">
-                {hostLabel}
-              </span>
+            {hostReconnecting && (
+              <span className="min-w-0 truncate text-xs text-muted-foreground">Connecting…</span>
             )}
           </div>
           <DeviceScope client={hostClient} server={activeHost.state.server}>
@@ -796,7 +788,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
         {showHostLoading ? (
           <div role="status" className="flex flex-1 items-center justify-center gap-2 px-6 text-minor text-muted-foreground">
             <Loader2 className="size-4" aria-hidden="true" />
-            <span>{hostLabel}</span>
+            <span>Connecting…</span>
           </div>
         ) : (
           <RouterStream

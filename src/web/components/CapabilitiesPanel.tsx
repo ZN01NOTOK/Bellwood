@@ -70,18 +70,24 @@ function Audience({
 }
 
 // Tags wrap under the name on narrow rows so the name itself never truncates early.
-function Labels({ children }: { children: ReactNode }) {
-  return <span className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-0.5">{children}</span>;
+function Labels({ compact = false, children }: { compact?: boolean; children: ReactNode }) {
+  return (
+    <span className={cn("flex min-w-0 flex-auto items-center gap-x-2 gap-y-0.5", compact ? "flex-nowrap" : "flex-wrap")}>
+      {children}
+    </span>
+  );
 }
 
 function ItemRow({
   row,
   nested,
+  compact,
   disabled,
   onToggle,
 }: {
   row: CapabilityRow;
   nested: boolean;
+  compact: boolean;
   disabled: boolean;
   onToggle: (on: boolean) => void;
 }) {
@@ -90,7 +96,7 @@ function ItemRow({
   return (
     <div className={cn(INFO_ROW, "capability-row py-1", nested && "pl-6")}>
       <span className="flex min-w-0 flex-1 flex-col">
-        <Labels>
+        <Labels compact={compact}>
           {row.controllable ? (
             <label htmlFor={id} title={row.description ?? row.key} className={cn("info-label type-row max-w-full min-w-0 truncate text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
               {row.name}
@@ -101,7 +107,7 @@ function ItemRow({
             </span>
           )}
           <KindTag kind={row.kind} />
-          <Audience vendors={row.audience} sharedVendors={row.sharedVendors} controllable={row.controllable} />
+          {!compact && <Audience vendors={row.audience} sharedVendors={row.sharedVendors} controllable={row.controllable} />}
           {row.pinned && <CustomBadge />}
         </Labels>
         {row.description && <span className="capability-desc">{row.description}</span>}
@@ -119,12 +125,14 @@ function UnitRow({
   unit,
   view,
   expanded,
+  compact,
   disabled,
   onApply,
 }: {
   unit: CapabilityUnit;
   view: CapabilitiesView;
   expanded: boolean;
+  compact: boolean;
   disabled: boolean;
   onApply: ApplyPatches;
 }) {
@@ -135,6 +143,7 @@ function UnitRow({
       <ItemRow
         row={{ ...row, audience: unit.audience }}
         nested={false}
+        compact={compact}
         disabled={disabled}
         onToggle={(on) => onApply(rowPatches(unit, row, on, view))}
       />
@@ -146,11 +155,11 @@ function UnitRow({
       <div className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
         <CollapsibleTrigger className={cn("group", INFO_ROW, "w-auto min-w-0 flex-1 self-stretch py-1 mr-0")}>
           <ChevronRight className="info-chevron size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
-          <Labels>
+          <Labels compact={compact}>
             <span title={unit.label} className="info-label type-row max-w-full min-w-0 truncate text-foreground">
               {unit.label}
             </span>
-            <Audience vendors={unit.audience} sharedVendors={unit.sharedVendors} controllable={unit.controllable} />
+            {!compact && <Audience vendors={unit.audience} sharedVendors={unit.sharedVendors} controllable={unit.controllable} />}
             {(unit.pinned > 0 || unit.pluginPinned) && <CustomBadge />}
           </Labels>
           {unit.controllable && (
@@ -171,7 +180,7 @@ function UnitRow({
       </div>
       <CollapsibleContent className="capability-children">
         {unit.rows.map((row) => (
-          <ItemRow key={row.key} row={row} nested disabled={disabled} onToggle={(on) => onApply(rowPatches(unit, row, on, view))} />
+          <ItemRow key={row.key} row={row} nested compact={compact} disabled={disabled} onToggle={(on) => onApply(rowPatches(unit, row, on, view))} />
         ))}
       </CollapsibleContent>
     </Collapsible>
@@ -182,17 +191,19 @@ function SectionGroup({
   section,
   view,
   searching,
+  compact,
   disabled,
   onApply,
 }: {
   section: CapabilitySection;
   view: CapabilitiesView;
   searching: boolean;
+  compact: boolean;
   disabled: boolean;
   onApply: ApplyPatches;
 }) {
   const units = section.units.map((unit) => (
-    <UnitRow key={unit.id} unit={unit} view={view} expanded={searching} disabled={disabled} onApply={onApply} />
+    <UnitRow key={unit.id} unit={unit} view={view} expanded={searching} compact={compact} disabled={disabled} onApply={onApply} />
   ));
   const summary = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
   if (section.secondary && !searching) {
@@ -245,12 +256,14 @@ export function CapabilitiesPanel({
   scope,
   client,
   lead = null,
+  compact = false,
   disabled = false,
   onEditDefaults,
 }: {
   scope: CapabilityScope;
   client?: HubClient;
   lead?: AgentVendor | null;
+  compact?: boolean;
   disabled?: boolean;
   onEditDefaults?: () => void;
 }) {
@@ -293,7 +306,7 @@ export function CapabilitiesPanel({
       {editor.error && <RowError error={editor.error} />}
       {sections.length === 0 && <PanelState variant="empty" message={searching ? "No matches" : "No capabilities found"} />}
       {sections.map((section) => (
-        <SectionGroup key={section.id} section={section} view={view} searching={searching} disabled={disabled} onApply={editor.apply} />
+        <SectionGroup key={section.id} section={section} view={view} searching={searching} compact={compact} disabled={disabled} onApply={editor.apply} />
       ))}
     </>
   );

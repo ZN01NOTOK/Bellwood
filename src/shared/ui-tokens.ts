@@ -599,7 +599,7 @@ export const VENDOR_MARK_COLORS = {
   codex: { primary: "#0d0d0d" },
   pi: { primary: "#262626" },
   deepseek: { primary: "#4d6bfe" },
-  cursor: { primary: "#26251e", secondary: "#6f6e69" },
+  cursor: { primary: "#343434", secondary: "#777777", tertiary: "#b0b0b0" },
   opencode: { primary: "#211e1e", secondary: "#9a9898" },
   kimi: { primary: "#0d0d0d", secondary: "#1783ff" },
 } as const satisfies Readonly<Record<AgentVendor, VendorMarkColor>>;

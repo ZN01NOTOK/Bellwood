@@ -1,51 +1,60 @@
 import type { ReactNode } from "react";
 import { isAgentVendor, type AgentVendor } from "../../shared/index.ts";
 import { VENDOR_MARK_COLORS, VENDOR_MARK_SHAPE_INDEX, type VendorMarkColor } from "../../shared/ui-tokens.ts";
+import { cn } from "../lib/utils.ts";
 
 type MarkShape = (colors: VendorMarkColor) => ReactNode;
 
 const MARK_SHAPES = [
   (c) => (
-    <path fill={c.primary} d="M12 1.4 14.3 8l6.3-3.5-3.4 6.3 6.6 2.2-6.7 2.2 3.5 6.3-6.3-3.4L12 24l-2.3-6.7-6.3 3.5 3.4-6.3L.2 12.3l6.7-2.2L3.4 3.8l6.3 3.4L12 1.4Z" />
-  ),
-  (c) => (
-    <>
-      <path fill={c.primary} d="M12 2.2a9.8 9.8 0 0 1 6.9 2.8l-2.8 2.8A5.8 5.8 0 0 0 7 9.4l-3.4-2A9.8 9.8 0 0 1 12 2.2Z" />
-      <path fill={c.secondary} d="M21.8 12c0 1.2-.2 2.4-.6 3.5l-3.8-1.4a5.8 5.8 0 0 0-.6-5.3l2.8-2.8a9.8 9.8 0 0 1 2.2 6Z" />
-      <path fill={c.tertiary} d="M4 12c0 1.5.6 2.9 1.6 4L3 19a9.8 9.8 0 0 1 .6-11.6l3.4 2A5.8 5.8 0 0 0 4 12Z" />
-      <path fill={c.quaternary} d="M12 21.8a9.8 9.8 0 0 1-9-5.9l3.6-1.8a5.8 5.8 0 0 0 9.1 1.8l2.8 2.8a9.8 9.8 0 0 1-6.5 3.1Z" />
-    </>
-  ),
-  (c) => (
-    <g fill="none" stroke={c.primary} strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8">
-      <path d="M12 3.2c2.9 0 4.2 3.5 2.1 5.4L9.5 12l4.6 3.4c2.1 1.9.8 5.4-2.1 5.4s-4.2-3.5-2.1-5.4l4.6-3.4-4.6-3.4C7.8 6.7 9.1 3.2 12 3.2Z" />
-      <path d="M4.4 7.6c1.5-2.5 5.2-1.5 5.6 1.3l.8 5.7 5.4-2.3c2.6-1 5.1 2 3.6 4.5s-5.2 1.5-5.6-1.3l-.8-5.7L8 12.1c-2.6 1-5.1-2-3.6-4.5Z" />
+    <g fill={c.primary}>
+      {Array.from({ length: 8 }, (_, i) => <path key={i} transform={`rotate(${i * 45} 12 12)`} d="M12 2.2c1.1 0 1.8.8 1.8 1.8 0 2.2-.8 5.7-1.3 8h-1c-.5-2.3-1.3-5.8-1.3-8 0-1 .7-1.8 1.8-1.8Z" />)}
     </g>
   ),
-  (c) => <path fill={c.primary} d="M3 5.2h18v3.1H3zM5.2 7h3.1v12.4H5.2zM15.7 7h3.1v12.4h-3.1z" />,
+  (c) => (
+    <g>
+      <path fill={c.secondary} d="M12 12 7.4 9.4C9.2 7.1 10.8 4.2 12 1.3c1.2 2.9 2.8 5.8 4.6 8.1L12 12Z" />
+      <path fill={c.primary} transform="rotate(90 12 12)" d="M12 12 7.4 9.4C9.2 7.1 10.8 4.2 12 1.3c1.2 2.9 2.8 5.8 4.6 8.1L12 12Z" />
+      <path fill={c.quaternary} transform="rotate(180 12 12)" d="M12 12 7.4 9.4C9.2 7.1 10.8 4.2 12 1.3c1.2 2.9 2.8 5.8 4.6 8.1L12 12Z" />
+      <path fill={c.tertiary} transform="rotate(270 12 12)" d="M12 12 7.4 9.4C9.2 7.1 10.8 4.2 12 1.3c1.2 2.9 2.8 5.8 4.6 8.1L12 12Z" />
+    </g>
+  ),
+  (c) => (
+    <g fill="none" stroke={c.primary} strokeWidth="1.4">
+      {Array.from({ length: 6 }, (_, i) => <path key={i} transform={`rotate(${i * 60} 12 12)`} d="M12 12c-1.6-1.8-3-3.8-3-6.1a3 3 0 0 1 6 0c0 2.3-1.4 4.3-3 6.1Z" />)}
+    </g>
+  ),
   (c) => (
     <g fill={c.primary}>
-      <path d="M3.2 12.2c2.1-5 7.4-7.1 12.1-4.8 2.2 1.1 3.8 3 4.6 5.3-1.9-1.4-3.8-1.9-5.3-1.6 1.5.8 2.5 2 3.1 3.5-2.5-.8-4.8-.7-6.9.4-2.7 1.4-5.1 1.1-7.6-.5Z" />
-      <path d="M2.4 16.2c2.5 1.4 5.2 1.8 7.8 1.1-1.2 1.8-3.7 2.8-6.5 2.5l-1.3-3.6Z" />
-      <circle cx="16.2" cy="9.7" r=".9" fill="var(--background)" />
+      <path d="M3 4.5h18v3H3z" />
+      <path d="M5.2 6.5h3.2v13H5.2zM15.6 6.5h3.2v13h-3.2z" />
     </g>
   ),
   (c) => (
-    <g fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2">
-      <path stroke={c.primary} d="M5 4.5 19 12l-6 1.2-3 5.8L5 4.5Z" />
-      <path stroke={c.secondary} d="m13 13.2 5.5 5.5" />
+    <g fill={c.primary}>
+      <path d="M5.7 9.3 2.3 7.8c.3 1.4.6 2.5 1.5 3.3-1 .7-1.6 1.5-1.9 2.5l3.5-.5c1.5 3.5 5.1 5.7 9.7 5.7 4.2 0 6.8-2.1 6.8-5.4 0-4-3.5-7-8.8-7-3.1 0-5.7 1-7.4 2.9Z" />
+      <path d="M9.4 6.8C8.2 5.3 8 4.1 8.3 2.8c1.8.6 3 1.7 3.4 3.4l-2.3.6Z" />
+      <circle cx="17.1" cy="10.8" r=".75" fill="var(--background)" />
     </g>
   ),
   (c) => (
-    <g fill="none" strokeLinecap="round" strokeWidth="3.2">
-      <path stroke={c.primary} d="M18.3 6.3a8 8 0 1 0 0 11.4" />
-      <path stroke={c.secondary} d="M15.8 8.5a5 5 0 1 0 0 7" />
+    <g>
+      <path fill={c.tertiary} d="m12 2.5 8.5 4.9v9.2L12 21.5l-8.5-4.9V7.4L12 2.5Z" />
+      <path fill={c.secondary} d="m3.5 7.4 8.5 4.9v9.2l-8.5-4.9V7.4Z" />
+      <path fill={c.primary} d="m20.5 7.4-8.5 4.9v9.2l8.5-4.9V7.4Z" />
+      <path fill="none" stroke={c.primary} strokeLinejoin="round" strokeWidth=".8" d="m3.5 7.4 8.5-4.9 8.5 4.9v9.2L12 21.5l-8.5-4.9V7.4Zm8.5 4.9v9.2m0-9.2 8.5-4.9" />
     </g>
   ),
   (c) => (
-    <g fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3.2">
-      <path stroke={c.primary} d="M6 4v16M18 5 7 12l11 7" />
-      <path stroke={c.secondary} d="m14.4 7.3 3.6-2.3M14.4 16.7 18 19" />
+    <g fill="none" strokeLinecap="square" strokeLinejoin="miter">
+      <path stroke={c.primary} strokeWidth="2.4" d="M18.5 5H5.5v14h13" />
+      <path stroke={c.secondary} strokeWidth="2" d="M15.5 8.5h-7v7h7" />
+    </g>
+  ),
+  (c) => (
+    <g>
+      <path fill={c.primary} d="M4.5 3.5h3.2v17H4.5zM7.7 10.6l7.5-6.2h4.6l-8.5 7.2 8.9 8.9h-4.5l-8-8.3Z" />
+      <circle cx="20" cy="4" r="2" fill={c.secondary} />
     </g>
   ),
 ] satisfies readonly [MarkShape, MarkShape, MarkShape, MarkShape, MarkShape, MarkShape, MarkShape, MarkShape];
@@ -57,14 +66,14 @@ const MARK_SHAPES_BY_VENDOR = Object.fromEntries(
 export function VendorMark({ vendor, className }: { vendor: AgentVendor | string; className?: string }) {
   if (!isAgentVendor(vendor)) {
     return (
-      <span className={`inline-flex size-4 shrink-0 items-center justify-center rounded-xs bg-foreground text-xs font-semibold text-background ${className ?? ""}`} aria-hidden="true">
-      {vendor.slice(0, 1).toUpperCase() || "?"}
+      <span className={cn("inline-flex size-4 shrink-0 items-center justify-center rounded-xs bg-foreground text-xs font-semibold text-background", className)} aria-hidden="true">
+        {vendor.slice(0, 1).toUpperCase() || "?"}
       </span>
     );
   }
   const colors = VENDOR_MARK_COLORS[vendor];
   return (
-    <svg className={`size-4 shrink-0 ${className ?? ""}`} viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={cn("size-4 shrink-0", className)} viewBox="0 0 24 24" aria-hidden="true">
       {MARK_SHAPES_BY_VENDOR[vendor](colors)}
     </svg>
   );

@@ -121,6 +121,7 @@ describe("stop-coordination contracts", () => {
       proc: null,
       inFlight: [makeStubBatch(1)],
       stopRequested: false,
+      stopEpoch: 0,
       turnInterrupted: false,
       starting,
       interruptTimer: null,
@@ -164,6 +165,7 @@ describe("stop-coordination contracts", () => {
       proc,
       inFlight: [],
       stopRequested: true,
+      stopEpoch: 0,
       turnInterrupted: true,
       starting: null,
       interruptTimer: null,
@@ -207,7 +209,7 @@ describe("stop-coordination contracts", () => {
   ] as const)("hardens a %s close into a signalled stop whether or not a turn runs yet (busy=%s)", async (closing, busy) => {
     const { proc } = makeStubProc({ closing });
     const st: StoppableSessionState<BaseProc<unknown>, BaseBatch> = {
-      proc, inFlight: [], stopRequested: false, turnInterrupted: false, starting: null, interruptTimer: null, interruptWaiters: [],
+      proc, inFlight: [], stopRequested: false, stopEpoch: 0, turnInterrupted: false, starting: null, interruptTimer: null, interruptWaiters: [],
     };
     const sendInterrupt = vi.fn();
     const signalInterrupt = vi.fn();

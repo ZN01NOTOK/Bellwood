@@ -147,7 +147,7 @@ export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends Ba
   /** Persist resume versus fresh only after a successful start, in case the chosen launch args were wrong. */
   resumeHint: boolean | null;
   starting: Promise<void> | null;
-  /** Active pump/deliverNext/runStartup calls, so handover sees in-progress delivery before stdin is written. */
+  /** Active pump/deliverNext/runStartup/start calls, so handover sees in-progress startup or delivery before stdin is written. */
   deliveringCount: number;
   startTimer: NodeJS.Timeout | null;
   idleTimer: NodeJS.Timeout | null;

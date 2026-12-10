@@ -1,33 +1,23 @@
 import { appendDeliverySuffix } from "../../shared/pm-agenda.ts";
-import { withChecklistEnv } from "../../vendors/_common/checklist.ts";
-import { vendorSpec } from "../../shared/vendors.ts";
 // Shared session state machine for vendor drivers in src/vendors/<vendor>/driver.ts.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   BACKGROUND_TASKS_HOLD_MAX_MS,
   CAPABILITY_RELAUNCH_NOTE,
-  CRASH_RECOVERY_NOTE,
   DriverError,
-  HANDOVER_DELIVERY_SUFFIX_RESERVE_BYTES,
   IDLE_CLOSE_MS,
   INTERRUPT_GRACE_MS,
   INTERRUPT_POST_ACK_GRACE_MS,
   KILL_WAIT_MS,
   LAST_EVENT_WRITE_MS,
   RELAUNCH_NOTE,
-  RESTART_RECOVERY_NOTE,
   RUNNING_COMMANDS_TIMEOUT_MS,
   SHUTDOWN_GRACE_MS,
   SOFT_CLOSE_TURN_MAX_MS,
   START_TIMEOUT_MS,
-  STDERR_TAIL_CHARS,
-  STDIO_DRAIN_MS,
-  USAGE_PUSH_MS,
   backgroundTasksKilledNote,
   isSandboxDriverErrorCode,
-  notFoundCode,
-  steerInterruptNote,
   type AgentSessionPatch,
   type AgentSessionRow,
   type AgentVendor,
@@ -42,40 +32,26 @@ import {
   type LaunchFiles,
   type MessageId,
   type SessionId,
-  type SessionPreambleOptions,
   type TokenUsage,
   type Unsubscribe,
 } from "../../shared/index.ts";
 import type { VendorComposerBase } from "../vendors/types.ts";
 import { idleDelayMs } from "./background-tasks.ts";
+import { forgetBatchWritten, markBatchDelivered, markBatchProcessing, releaseUntakenBatches, restoreDroppedBatch, takeBatchDeliverySuffix, takeBatchNotesPrefixes, type TakeNotesPrefixesOptions } from "./batch-bookkeeping.ts";
+import { attachChildStdio, parseOutputLine, reapStaleProcess, spawnDetachedChild } from "./child-io.ts";
 import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
-import { personaSeenAfterCompaction, personaSeenFromRow, takePersonaNote, type PersonaNoteTaken } from "./persona-note.ts";
-import {
-  forceKill,
-  forceKillTree,
-  killChildAndWait,
-  signalChild,
-  signalPid,
-  signalTarget,
-  streamClosed,
-  termGroupAfterExit,
-  waitForExit,
-} from "./process.ts";
-import { buildChildEnv } from "./protocol.ts";
-import { measureTurnReservedBytes } from "../ledger/handover-budget.ts";
-import { spawnOwnedProcess } from "../platform/index.ts";
-import { trackChild } from "../process-ledger.ts";
-import { takeSessionPreamble, type PreambleTaken } from "./session-preamble.ts";
+import { personaSeenAfterCompaction } from "./persona-note.ts";
+import { forceKill, signalChild } from "./process.ts";
 import { consumePreWriteStop, coordinateSessionInterrupt } from "./stop-coordination.ts";
 import { acquireDriverSessionExclusive } from "./session-exclusive.ts";
-import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
+import { dropUserEntries, type UntakenReleaseCause } from "./stop-untaken.ts";
 import { applyProcTransition, runHandshakeTransition, runsTurnWhileClosing, type HardCloseReason, type SoftCloseReason } from "./proc-lifecycle.ts";
 import { errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
+import { cancelThrottledUsage, flushThrottledUsage, pushThrottledUsage } from "./usage.ts";
 
 export { NO_NOTES, classifyStartupDriverError, classifyTurnErrorMessage, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, isSessionPoisonedMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
 export type { BaseBatch, BaseProc, BaseSessionState, BatchNotes, DriverHealthSnapshot, PendingBatchParts, PendingEntry, SoftCloseReason, StartupOutcome } from "./driver-helpers.ts";
-
-export const USAGE_THROTTLE_MS = USAGE_PUSH_MS;
+export { USAGE_THROTTLE_MS } from "./usage.ts";
 
 export type BaseDriverOptions = Omit<DriverOptions, "executablePath"> & {
   composer: VendorComposerBase;
@@ -181,7 +157,7 @@ export abstract class BaseSessionDriver<
   isBusy(sessionId: SessionId): boolean {
     const st = this.sessions.get(sessionId);
     if (!st) return false;
-    return st.deliveringCount > 0 || st.starting !== null || this.busy(st);
+    return st.deliveringCount > 0 || this.busy(st);
   }
 
   markEnding(sessionId: SessionId): void {
@@ -198,7 +174,7 @@ export abstract class BaseSessionDriver<
     this.#authEpoch++;
     for (const st of this.sessions.values()) {
       const proc = st.proc;
-      if (!proc || proc.closing || this.busy(st) || st.starting !== null || st.deliveringCount > 0 || st.background.active) continue;
+      if (!proc || proc.closing || this.busy(st) || st.deliveringCount > 0 || st.background.active) continue;
       this.clearTimer(st, "idleTimer");
       this.#softClose(st, proc, "auth_refresh");
     }
@@ -236,21 +212,16 @@ export abstract class BaseSessionDriver<
       }
       const batch = this.takeBatch(st);
       if (batch) return this.runStartup(st, batch, null);
-      const promise: Promise<void> = this.spawnIdleProcess(st, this.resumeFor(st))
-        .then((p) => {
+      return this.#trackStarting(st, () =>
+        this.spawnIdleProcess(st, this.resumeFor(st)).then((p) => {
           this.abortIfStopped(st, p);
-          if (!p.closing && !this.busy(st) && !this.hasPendingTurn(st) && !st.background.active && (p.retireReason !== null || p.authEpoch !== this.#authEpoch)) {
+          if (!p.closing && !this.busy(st) && !this.hasPendingTurn(st) && !st.background.active && this.#isProcStale(p)) {
             this.#softClose(st, p, "auth_refresh");
           } else {
             this.armIdle(st, p);
           }
-        })
-        .finally(() => {
-          if (st.starting === promise) st.starting = null;
-          this.#notifyIfQuiescent(st);
-        });
-      st.starting = promise;
-      return promise;
+        }),
+      );
     }
   }
 
@@ -321,17 +292,7 @@ export abstract class BaseSessionDriver<
     if (pid === null) return;
     if (this.sessions.get(row.id)?.proc?.child.pid === pid) return;
     const pgid = await this.identifyStaleProcess(pid, row);
-    if (pgid !== null) {
-      const target = signalTarget(pid);
-      if (target !== null) signalPid(target, "SIGINT");
-      if (await waitForExit(pid, this.opts.interruptGraceMs)) {
-        if (pgid === pid) termGroupAfterExit({ pid });
-      } else {
-        // Kill by group only when the child leads its own group (we spawned it detached); otherwise unrelated group members would die.
-        await forceKillTree(pid, pgid === pid);
-        await waitForExit(pid, KILL_WAIT_MS);
-      }
-    }
+    if (pgid !== null) await reapStaleProcess(pid, pgid, this.opts.interruptGraceMs);
     this.update(this.state(row.id), { pid: null, status: row.status === "ended" ? "ended" : "idle" });
   }
 
@@ -377,55 +338,18 @@ export abstract class BaseSessionDriver<
     return true;
   }
 
-  protected takeNotesPrefixes(
-    st: TState,
-    options?: {
-      takePersona?: boolean;
-      fromRowOnFirstPersonaCheck?: boolean;
-      turnBody?: { text: string; prefixes: readonly string[] };
-      systemPrompt?: string | null;
-      includeDeliverySuffix?: boolean;
-      extraReserveBytes?: number;
-    },
-  ): { notes: BatchNotes; prefixes: string[] } {
-    const persona =
-      options?.takePersona === false
-        ? null
-        : this.takePersonaNote(st, options?.fromRowOnFirstPersonaCheck ?? true);
-    const otherPrefixes = [
-      st.recoveryNote ? RESTART_RECOVERY_NOTE : null,
-      st.crashNote ? CRASH_RECOVERY_NOTE : null,
-      st.relaunchNote,
-      st.killedNote,
-      st.steerNotice !== null ? steerInterruptNote(st.steerNotice.tools) : null,
-      persona?.note ?? null,
-    ].filter((p): p is string => p !== null);
-    const preambleOptions: SessionPreambleOptions | undefined =
-      options?.turnBody === undefined || !this.opts.sessionPreamble || st.preambleTaken
-        ? undefined
-        : {
-            reservedBytes: measureTurnReservedBytes({
-              text: options.turnBody.text,
-              prefixes: [...otherPrefixes, ...options.turnBody.prefixes],
-              ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
-              extraReserveBytes:
-                (options.includeDeliverySuffix !== false ? HANDOVER_DELIVERY_SUFFIX_RESERVE_BYTES : 0) +
-                (options.extraReserveBytes ?? 0),
-            }),
-          };
-    const preamble = this.takeSessionPreamble(st, preambleOptions);
-    const notes: BatchNotes = {
-      recovery: st.recoveryNote, crash: st.crashNote, relaunch: st.relaunchNote, killed: st.killedNote, steer: st.steerNotice,
-      persona, preamble,
-    };
-    const prefixes = preamble === null || preamble.note === null ? otherPrefixes : [preamble.note, ...otherPrefixes];
-    st.recoveryNote = false; st.crashNote = false; st.steerNotice = null;
-    st.relaunchNote = null; st.killedNote = null;
-    return { notes, prefixes };
+  protected takeNotesPrefixes(st: TState, options?: TakeNotesPrefixesOptions): { notes: BatchNotes; prefixes: string[] } {
+    return takeBatchNotesPrefixes(st, {
+      personaNote: this.opts.personaNote,
+      sessionPreamble: this.opts.sessionPreamble,
+      row: (s) => this.row(s),
+      persistPersonaRevision: (s, revision) => this.update(s, { personaRevision: revision }),
+      internalError: (id, detail) => this.internalError(id, detail),
+    }, options);
   }
 
   protected enqueuePending(st: TState, entry: PendingEntry): void {
-    if (st.stopRequested && st.stopEpoch > 0) entry.afterStopEpoch = st.stopEpoch;
+    if (st.stopRequested) entry.afterStopEpoch = st.stopEpoch;
     st.pending.push(entry);
   }
 
@@ -451,40 +375,7 @@ export abstract class BaseSessionDriver<
     return true;
   }
 
-  protected dropBatch(st: TState, batch: TBatch, options?: { clearSteerNote?: boolean }): void {
-    st.inFlight = st.inFlight.filter((b) => b !== batch);
-    if (batch.notes.recovery) st.recoveryNote = true;
-    if (batch.notes.crash) st.crashNote = true;
-    if (batch.notes.relaunch !== null) st.relaunchNote = batch.notes.relaunch;
-    if (batch.notes.killed !== null) st.killedNote = batch.notes.killed;
-    if (options?.clearSteerNote) st.steerNotice = null;
-    else if (batch.notes.steer !== null) st.steerNotice = batch.notes.steer;
-    batch.notes.persona?.restore();
-    batch.notes.preamble?.restore();
-  }
-
-  protected takeSessionPreamble(st: TState, options?: SessionPreambleOptions): PreambleTaken | null {
-    return takeSessionPreamble(
-      this.opts.sessionPreamble,
-      st.id,
-      st,
-      (error) => this.internalError(st.id, `sessionPreamble failed, writing without it: ${errorMessage(error)}`),
-      options,
-    );
-  }
-
-  protected takePersonaNote(st: TState, fromRowOnFirstCheck = true): PersonaNoteTaken | null {
-    if (fromRowOnFirstCheck && st.personaSeen === null) {
-      st.personaSeen = personaSeenFromRow(this.row(st));
-    }
-    return takePersonaNote(
-      this.opts.personaNote,
-      st.id,
-      st,
-      (revision) => this.update(st, { personaRevision: revision }),
-      (error) => this.internalError(st.id, `personaNote failed, writing without it: ${errorMessage(error)}`),
-    );
-  }
+  protected dropBatch(st: TState, batch: TBatch, options?: { clearSteerNote?: boolean }): void { restoreDroppedBatch(st, batch, options); }
 
   protected setPersonaSeen(st: TState, revision: number | null): void {
     if (revision === null || revision === st.personaSeen) return;
@@ -565,12 +456,34 @@ export abstract class BaseSessionDriver<
     if (batch) await this.startup(st, batch, null, opts.files);
   }
 
-  protected deliverNext(st: TState, proc: TProc): Promise<void> {
+  #isProcStale(proc: TProc): boolean {
+    return proc.retireReason !== null || proc.authEpoch !== this.#authEpoch;
+  }
+
+  #trackStarting(st: TState, run: () => Promise<void>): Promise<void> {
     st.deliveringCount++;
-    const run = async () => {
+    let task: Promise<void>;
+    try {
+      task = run();
+    } catch (error) {
+      st.deliveringCount--;
+      this.#notifyIfQuiescent(st);
+      throw error;
+    }
+    const promise: Promise<void> = task.finally(() => {
+      st.deliveringCount--;
+      if (st.starting === promise) st.starting = null;
+      this.#notifyIfQuiescent(st);
+    });
+    st.starting = promise;
+    return promise;
+  }
+
+  protected deliverNext(st: TState, proc: TProc): Promise<void> {
+    return this.#trackStarting(st, async () => {
       this.clearTimer(st, "idleTimer");
       let revChanged = false;
-      let authStale = proc.retireReason !== null || proc.authEpoch !== this.#authEpoch;
+      let authStale = this.#isProcStale(proc);
       if (!authStale && proc.credentialRevision !== null) {
         const currentRev = await this.#readCredentialRevision();
         revChanged = currentRev !== null && currentRev !== proc.credentialRevision;
@@ -578,7 +491,7 @@ export abstract class BaseSessionDriver<
       }
       this.assertRunning();
       if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
-      if (authStale || proc.retireReason !== null || proc.authEpoch !== this.#authEpoch) {
+      if (authStale || this.#isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
           files: null,
@@ -596,7 +509,7 @@ export abstract class BaseSessionDriver<
       }
       this.assertRunning();
       if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
-      if (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch) {
+      if (this.#isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
           files: null,
@@ -621,101 +534,22 @@ export abstract class BaseSessionDriver<
       if (!batch) return this.armIdle(st, proc);
       if (proc.initSeen) await this.writeBatch(st, proc, batch);
       else await this.startup(st, batch, proc, null);
-    };
-    const promise: Promise<void> = run().finally(() => {
-      st.deliveringCount--;
-      if (st.starting === promise) st.starting = null;
-      this.#notifyIfQuiescent(st);
-    });
-    st.starting = promise;
-    return promise;
-  }
-
-  protected runStartup(st: TState, batch: TBatch, existing: TProc | null): Promise<void> {
-    st.deliveringCount++;
-    const promise: Promise<void> = this.startup(st, batch, existing, null).finally(() => {
-      st.deliveringCount--;
-      if (st.starting === promise) st.starting = null;
-      this.#notifyIfQuiescent(st);
-    });
-    st.starting = promise;
-    return promise;
-  }
-
-  protected takeDeliverySuffix(st: TState, batch: TBatch): string {
-    const messageId = batch.messageIds.at(-1);
-    if (messageId === undefined) return "";
-    const suffix = this.opts.deliverySuffix?.(st.id, batch.messageIds, batch.notes.preamble?.note ?? undefined);
-    if (suffix?.agenda === undefined) delete batch.agenda;
-    else batch.agenda = { messageId, footer: suffix.agenda };
-    if (suffix?.memoryReminder === undefined || suffix.memoryReminder.length === 0) delete batch.memoryReminder;
-    else batch.memoryReminder = { messageId, owners: suffix.memoryReminder };
-    return suffix?.text ?? "";
-  }
-
-  protected withDeliverySuffix(st: TState, batch: TBatch, text: string): string {
-    return appendDeliverySuffix(text, this.takeDeliverySuffix(st, batch));
-  }
-
-  protected markDelivered(st: TState, batch: TBatch): void {
-    if (batch.delivered) return;
-    batch.delivered = true;
-    for (const id of batch.messageIds) st.written.add(id);
-    if (batch.messageIds.length === 0) return;
-    this.emit(st.id, {
-      type: "message.delivered",
-      messageIds: batch.messageIds,
-      ...(batch.agenda !== undefined ? { agenda: batch.agenda } : {}),
-      ...(batch.memoryReminder !== undefined ? { memoryReminder: batch.memoryReminder } : {}),
-      ...(batch.midTurn ? { midTurn: true as const } : {}),
-      at: Date.now(),
     });
   }
 
-  protected markProcessing(st: TState, batch: TBatch, at: number, midTurn = batch.midTurn): void {
-    this.markDelivered(st, batch);
-    if (batch.processing || batch.messageIds.length === 0) return;
-    batch.processing = true;
-    this.emit(st.id, {
-      type: "message.processing",
-      messageIds: batch.messageIds,
-      ...(midTurn ? { midTurn: true as const } : {}),
-      ...(batch.notes.preamble ? { preamble: true as const } : {}),
-      at,
-    });
-  }
-
-  protected forgetWritten(st: TState, batches: Iterable<TBatch | null | undefined>): void {
-    for (const batch of batches) {
-      if (!batch) continue;
-      for (const id of batch.messageIds) st.written.delete(id);
-      batch.notes.persona?.restore();
-      batch.notes.preamble?.restore();
-    }
-  }
-
-  protected releaseUntaken(st: TState, batches: TBatch[], cause: UntakenReleaseCause, at: number): void {
-    for (const batch of batches) {
-      const cancelled = cause === "user_stop" && batch.source === "user";
-      batch.released = cancelled ? "cancelled" : "requeued";
-      if (cancelled) {
-        for (const rider of batch.riders ?? []) {
-          for (const id of rider.messageIds) st.written.delete(id);
-        }
-        batch.notes.persona?.restore();
-        batch.notes.preamble?.restore();
-      } else {
-        this.forgetWritten(st, [batch]);
-      }
-    }
-    for (const event of untakenReleaseEvents(batches, cause, at)) this.emit(st.id, event);
-  }
+  protected runStartup(st: TState, batch: TBatch, existing: TProc | null): Promise<void> { return this.#trackStarting(st, () => this.startup(st, batch, existing, null)); }
+  protected takeDeliverySuffix(st: TState, batch: TBatch): string { return takeBatchDeliverySuffix(st, batch, this.opts.deliverySuffix); }
+  protected withDeliverySuffix(st: TState, batch: TBatch, text: string): string { return appendDeliverySuffix(text, this.takeDeliverySuffix(st, batch)); }
+  protected markDelivered(st: TState, batch: TBatch): void { markBatchDelivered(st, batch, (id, event) => this.emit(id, event)); }
+  protected markProcessing(st: TState, batch: TBatch, at: number, midTurn = batch.midTurn): void { markBatchProcessing(st, batch, at, (id, event) => this.emit(id, event), midTurn); }
+  protected forgetWritten(st: TState, batches: Iterable<TBatch | null | undefined>): void { forgetBatchWritten(st, batches); }
+  protected releaseUntaken(st: TState, batches: TBatch[], cause: UntakenReleaseCause, at: number): void { releaseUntakenBatches(st, batches, cause, at, (id, event) => this.emit(id, event)); }
 
   protected afterTurn(st: TState, proc: TProc, options?: { afterUserStop?: boolean }): void {
     if (options?.afterUserStop) this.dropPendingUsers(st, st.stopEpoch);
     if (st.proc !== proc || proc.closing || this.shuttingDown || st.ended || this.busy(st)) return;
     if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
-    else if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {
+    else if (!st.background.active && this.#isProcStale(proc)) {
       this.clearTimer(st, "idleTimer");
       this.#softClose(st, proc, "auth_refresh");
     } else this.armIdle(st, proc);
@@ -868,7 +702,7 @@ export abstract class BaseSessionDriver<
     return { row, files };
   }
 
-  protected async spawnDetachedChild(
+  protected spawnDetachedChild(
     binaryPath: string,
     command: string,
     args: string[],
@@ -876,39 +710,11 @@ export abstract class BaseSessionDriver<
     extraEnv: Record<string, string>,
     onCleanup?: () => void,
   ): Promise<ChildProcessWithoutNullStreams> {
-    let spawned: { child: ChildProcessWithoutNullStreams; detached: boolean };
-    try {
-      const resolvedDriverEnv = typeof this.opts.env === "function" ? this.opts.env() : this.opts.env;
-      spawned = spawnOwnedProcess(command, args, {
-        cwd,
-        env: withChecklistEnv(vendorSpec(this.vendor), buildChildEnv(process.env, { ...resolvedDriverEnv, ...extraEnv })),
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-    } catch (error) {
-      onCleanup?.();
-      throw new DriverError("spawn_failed", `${binaryPath}: ${errorMessage(error)}`, this.vendor);
-    }
-    const { child, detached } = spawned;
-    trackChild(child, `agent:${this.vendor}`, { detached });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        child.once("spawn", resolve);
-        child.once("error", reject);
-      });
-    } catch (error) {
-      onCleanup?.();
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") {
-        throw new DriverError(notFoundCode(this.vendor), `${binaryPath}: ${errorMessage(error)}`, this.vendor);
-      }
-      throw new DriverError("spawn_failed", `${binaryPath}: ${errorMessage(error)}`, this.vendor);
-    }
-    if (this.shuttingDown) {
-      await killChildAndWait(child);
-      onCleanup?.();
-      this.assertRunning();
-    }
-    return child;
+    return spawnDetachedChild({
+      vendor: this.vendor, binaryPath, command, args, cwd, driverEnv: this.opts.env, extraEnv,
+      isShuttingDown: () => this.shuttingDown, assertRunning: () => this.assertRunning(),
+      ...(onCleanup ? { onCleanup } : {}),
+    });
   }
 
   protected createBaseProc<TOutcome = StartupOutcome>(
@@ -960,63 +766,23 @@ export abstract class BaseSessionDriver<
     st.proc = proc;
     st.background.clear();
     this.update(st, { pid: child.pid ?? null });
-    child.on("error", () => {});
-    child.stdin.on("error", () => {});
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
-      proc.stderr = this.redactText((proc.stderr + chunk).slice(-STDERR_TAIL_CHARS));
-    });
-    // Split on \n manually because node:readline also breaks on U+2028 and U+2029, which may appear inside JSON strings.
-    let buffered = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      buffered += chunk;
-      for (let nl = buffered.indexOf("\n"); nl >= 0; nl = buffered.indexOf("\n")) {
-        const line = buffered.slice(0, nl);
-        buffered = buffered.slice(nl + 1);
-        this.handleOutputLine(st, proc, line);
-      }
-    });
-    // Use exit, not close; grandchildren may hold stdout open and close would wait forever.
-    const drained = Promise.all([streamClosed(child.stdout), streamClosed(child.stderr)]);
-    child.once("exit", (code, signal) => {
-      onExitCleanup?.();
-      // Whatever the exit reason, signal the original process group once more to reap orphaned children.
-      termGroupAfterExit(child);
-      const timer = setTimeout(() => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-      }, STDIO_DRAIN_MS);
-      void drained.then(() => {
-        clearTimeout(timer);
-        if (buffered !== "") this.handleOutputLine(st, proc, buffered);
-        buffered = "";
-        this.onProcessClose(st, proc, code, signal, resolveExited);
-      });
+    attachChildStdio(child, proc, {
+      redactText: (text) => this.redactText(text),
+      onLine: (line) => this.handleOutputLine(st, proc, line),
+      ...(onExitCleanup ? { onExitCleanup } : {}),
+      onExitDrained: (code, signal) => this.onProcessClose(st, proc, code, signal, resolveExited),
     });
   }
 
   protected handleOutputLine(st: TState, proc: TProc, rawLine: string): void {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    try {
-      if (line.trim() === "") return;
-      let obj: Record<string, unknown>;
-      try {
-        const parsed: unknown = JSON.parse(line);
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error("not an object");
-        }
-        obj = parsed as Record<string, unknown>;
-      } catch {
-        this.reportError(st.id, "bad_output_line", `bad_output_line: ${line.slice(0, 200)}`);
-        return;
-      }
-      const at = Date.now();
-      this.touch(st, at);
-      this.onParsedLine(st, proc, obj, line, at);
-    } catch (error) {
-      this.internalError(st.id, `handling output line failed: ${errorMessage(error)}`);
-    }
+    parseOutputLine(rawLine, {
+      onParsed: (obj, line, at) => {
+        this.touch(st, at);
+        this.onParsedLine(st, proc, obj, line, at);
+      },
+      onBadLine: (line) => this.reportError(st.id, "bad_output_line", `bad_output_line: ${line.slice(0, 200)}`),
+      onError: (error) => this.internalError(st.id, `handling output line failed: ${errorMessage(error)}`),
+    });
   }
 
   protected beginProcessClose(st: TState, proc: TProc): number {
@@ -1105,30 +871,9 @@ export abstract class BaseSessionDriver<
     }
   }
 
-  /** Throttle live usage pushes to USAGE_THROTTLE_MS but always deliver the latest value. */
-  protected pushUsage(st: TState, usage: TokenUsage): void {
-    st.usageLatest = usage;
-    const wait = USAGE_THROTTLE_MS - (Date.now() - st.usagePushedAt);
-    if (wait <= 0) this.flushUsage(st);
-    else if (st.usageTimer === null) {
-      st.usageTimer = setTimeout(() => this.flushUsage(st), wait);
-      st.usageTimer.unref();
-    }
-  }
-
-  protected flushUsage(st: TState): void {
-    const usage = st.usageLatest;
-    this.cancelUsagePush(st);
-    if (usage === null) return;
-    st.usagePushedAt = Date.now();
-    this.update(st, { usage });
-  }
-
-  protected cancelUsagePush(st: TState): void {
-    if (st.usageTimer) clearTimeout(st.usageTimer);
-    st.usageTimer = null;
-    st.usageLatest = null;
-  }
+  protected pushUsage(st: TState, usage: TokenUsage): void { pushThrottledUsage(st, usage, (u) => this.update(st, { usage: u })); }
+  protected flushUsage(st: TState): void { flushThrottledUsage(st, (u) => this.update(st, { usage: u })); }
+  protected cancelUsagePush(st: TState): void { cancelThrottledUsage(st); }
 
   protected touch(st: TState, at: number): void {
     if (at - st.lastEventWrite >= LAST_EVENT_WRITE_MS) this.update(st, { lastEventAt: at });

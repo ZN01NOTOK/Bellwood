@@ -66,13 +66,14 @@ import { measureTurnReservedBytes } from "../ledger/handover-budget.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { takeSessionPreamble, type PreambleTaken } from "./session-preamble.ts";
-import { consumePreWriteStop, coordinateSessionInterrupt, isSoftClose, runsTurnWhileClosing } from "./stop-coordination.ts";
+import { consumePreWriteStop, coordinateSessionInterrupt } from "./stop-coordination.ts";
 import { acquireDriverSessionExclusive } from "./session-exclusive.ts";
 import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
-import { clearKillTimer, errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
+import { applyProcTransition, runHandshakeTransition, runsTurnWhileClosing, type HardCloseReason, type SoftCloseReason } from "./proc-lifecycle.ts";
+import { errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
 
-export { NO_NOTES, classifyStartupDriverError, classifyTurnErrorMessage, clearKillTimer, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, isSessionPoisonedMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
-export type { BaseBatch, BaseProc, BaseSessionState, BatchNotes, ClosingReason, DriverHealthSnapshot, PendingBatchParts, PendingEntry, StartupOutcome } from "./driver-helpers.ts";
+export { NO_NOTES, classifyStartupDriverError, classifyTurnErrorMessage, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, isSessionPoisonedMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
+export type { BaseBatch, BaseProc, BaseSessionState, BatchNotes, DriverHealthSnapshot, PendingBatchParts, PendingEntry, SoftCloseReason, StartupOutcome } from "./driver-helpers.ts";
 
 export const USAGE_THROTTLE_MS = USAGE_PUSH_MS;
 
@@ -199,7 +200,7 @@ export abstract class BaseSessionDriver<
       const proc = st.proc;
       if (!proc || proc.closing || this.busy(st) || st.starting !== null || st.deliveringCount > 0 || st.background.active) continue;
       this.clearTimer(st, "idleTimer");
-      this.closeStdin(st, proc, "auth_refresh");
+      this.#softClose(st, proc, "auth_refresh");
     }
   }
 
@@ -208,7 +209,7 @@ export abstract class BaseSessionDriver<
     if (this.shuttingDown) return Promise.resolve(null);
     return acquireDriverSessionExclusive<TProc, TBatch, TState>(this.state(sessionId), {
       isShuttingDown: () => this.shuttingDown, isBusy: (s) => this.busy(s), hasPendingTurn: (s) => this.hasPendingTurn(s),
-      clearIdleTimer: (s) => this.clearTimer(s, "idleTimer"), closeStdin: (s, p, r) => this.closeStdin(s, p, r),
+      clearIdleTimer: (s) => this.clearTimer(s, "idleTimer"), closeStdin: (s, p, r) => { this.#softClose(s, p, r); },
       settled: (s) => this.settled(s), pumpAfterRelease: (s) => { void this.pump(s).catch((e: unknown) => this.logSession(s.id, `post-exclusive pump failed: ${errorMessage(e)}`)); },
     });
   }
@@ -239,7 +240,7 @@ export abstract class BaseSessionDriver<
         .then((p) => {
           this.abortIfStopped(st, p);
           if (!p.closing && !this.busy(st) && !this.hasPendingTurn(st) && !st.background.active && (p.retireReason !== null || p.authEpoch !== this.#authEpoch)) {
-            this.closeStdin(st, p, "auth_refresh");
+            this.#softClose(st, p, "auth_refresh");
           } else {
             this.armIdle(st, p);
           }
@@ -272,7 +273,7 @@ export abstract class BaseSessionDriver<
     const proc = st.proc;
     if (proc) {
       this.clearTimer(st, "idleTimer");
-      if (!proc.closing) this.closeStdin(st, proc, "idle");
+      if (!proc.closing) this.#softClose(st, proc, "idle");
       else if (runsTurnWhileClosing(proc.closing, this.busy(st))) this.sigintForInterrupt(st, proc);
       await proc.exited;
     }
@@ -293,14 +294,7 @@ export abstract class BaseSessionDriver<
       const proc = st.proc;
       if (!proc) continue;
       procs.push(proc);
-      clearKillTimer(proc);
-      if (proc.closing === null && !this.busy(st) && proc.initSeen) {
-        proc.closing = "shutdown";
-        proc.child.stdin.end();
-        continue;
-      }
-      // A pending user stop wins over shutdown, so the message is marked stopped instead of kept for replay.
-      this.hardenClose(proc, st.stopRequested && this.busy(st) ? "interrupt" : "shutdown");
+      this.#shutdownClose(st, proc);
     }
     if (procs.length > 0) {
       const all = Promise.all(procs.map((p) => p.exited));
@@ -451,7 +445,7 @@ export abstract class BaseSessionDriver<
     this.resolveInterrupt(st);
     if (proc && st.proc === proc && !proc.closing) {
       if (proc.initSeen) this.afterTurn(st, proc, { afterUserStop: true });
-      else this.closeStdin(st, proc, "interrupt");
+      else this.sigintForInterrupt(st, proc);
     }
     this.settled(st);
     return true;
@@ -558,10 +552,10 @@ export abstract class BaseSessionDriver<
   async #relaunchForDelivery(
     st: TState,
     proc: TProc,
-    opts: { reason: ClosingReason; files: LaunchFiles | null; relaunchNote?: string; killNote?: boolean; onClosed?: () => void },
+    opts: { reason: SoftCloseReason; files: LaunchFiles | null; relaunchNote?: string; killNote?: boolean; onClosed?: () => void },
   ): Promise<void> {
     if (opts.killNote && st.background.active) st.killedNote = backgroundTasksKilledNote("relaunch", st.background.descriptions());
-    this.closeStdin(st, proc, opts.reason);
+    this.#softClose(st, proc, opts.reason);
     opts.onClosed?.();
     await proc.exited;
     this.assertRunning();
@@ -723,7 +717,7 @@ export abstract class BaseSessionDriver<
     if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
     else if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {
       this.clearTimer(st, "idleTimer");
-      this.closeStdin(st, proc, "auth_refresh");
+      this.#softClose(st, proc, "auth_refresh");
     } else this.armIdle(st, proc);
   }
 
@@ -779,56 +773,60 @@ export abstract class BaseSessionDriver<
         );
         st.killedNote = backgroundTasksKilledNote("hold_max", st.background.descriptions());
       }
-      this.closeStdin(st, proc, "idle");
+      this.#softClose(st, proc, "idle");
     }, idleDelayMs(st.background, this.opts.idleCloseMs, proc.backgroundHoldMaxMs));
   }
 
-  protected closeStdin(st: TState, proc: TProc, reason: ClosingReason): void {
-    proc.closing = reason;
-    proc.child.stdin.end();
-    clearKillTimer(proc);
-    this.armCloseEscalation(st, proc);
-  }
+  protected endProcStdin(_st: TState, proc: TProc, _reason: SoftCloseReason): void { proc.child.stdin.end(); }
 
-  protected armCloseEscalation(st: TState, proc: TProc, deferUntil = Date.now() + this.opts.softCloseTurnMaxMs): void {
-    const grace = this.opts.interruptGraceMs;
-    proc.killTimer = setTimeout(() => {
-      // A turn the vendor started on its own after stdin EOF is not a stop request; let it finish before signalling, up to the cap.
-      if (st.proc === proc && !st.ended && runsTurnWhileClosing(proc.closing, this.busy(st))) {
-        if (Date.now() < deferUntil) return this.armCloseEscalation(st, proc, deferUntil);
+  #softClose(st: TState, proc: TProc, reason: SoftCloseReason): boolean {
+    return applyProcTransition(proc, { type: "soft_close", reason }, {
+      endStdin: () => this.endProcStdin(st, proc, reason),
+      sendSigint: () => signalChild(proc.child, "SIGINT"),
+      forceKill: () => this.forceKillProc(st, proc),
+      shouldDeferSoftClose: () => st.proc === proc && !st.ended && runsTurnWhileClosing(proc.closing, this.busy(st)),
+      onSoftCloseCapExceeded: () => {
         this.logSession(st.id, `进程关闭后厂商自己开的这一轮超过 ${this.opts.softCloseTurnMaxMs} ms 还没结束，按系统中断收掉`);
         this.sigintForInterrupt(st, proc);
-        return;
-      }
-      signalChild(proc.child, "SIGINT");
-      proc.killTimer = setTimeout(() => {
-        proc.killTimer = null;
-        this.forceKillProc(st, proc);
-      }, grace);
-    }, grace);
+      },
+      interruptGraceMs: this.opts.interruptGraceMs,
+      softCloseTurnMaxMs: this.opts.softCloseTurnMaxMs,
+    });
   }
 
-  /** Every stop or shutdown on a live or soft-closing process goes through here: SIGINT now, whether or not a turn runs at this instant. */
-  protected hardenClose(proc: TProc, reason: "interrupt" | "shutdown"): boolean {
-    if (proc.closing !== null && !isSoftClose(proc.closing)) return false;
-    proc.closing = reason;
-    clearKillTimer(proc);
-    signalChild(proc.child, "SIGINT");
-    return true;
+  #shutdownClose(st: TState, proc: TProc): void {
+    const busy = this.busy(st);
+    // A pending user stop wins over shutdown, so the message is marked stopped instead of kept for replay.
+    const reason: HardCloseReason = st.stopRequested && busy ? "interrupt" : "shutdown";
+    applyProcTransition(proc, { type: "hard_close", reason, busy, shutdownPath: true }, {
+      endStdin: () => { proc.child.stdin.end(); },
+      sendSigint: () => { signalChild(proc.child, "SIGINT"); },
+    });
+  }
+
+  protected completeHandshake(st: TState, proc: TProc): boolean {
+    return runHandshakeTransition(proc, { attached: st.proc === proc, stopRequested: st.stopRequested, shuttingDown: this.shuttingDown, ended: st.ended }, (reason, action) => {
+      this.clearTimer(st, "startTimer");
+      if (action === "interrupt") this.sigintForInterrupt(st, proc);
+      else if (action === "shutdown") this.#shutdownClose(st, proc);
+      else if (action === "soft_idle") this.#softClose(st, proc, "idle");
+      proc.resolveReady({ kind: "closed", reason });
+    });
   }
 
   protected sigintForInterrupt(st: TState, proc: TProc): void {
-    if (st.proc !== proc || !this.hardenClose(proc, "interrupt")) return;
-    proc.killTimer = setTimeout(() => {
-      proc.killTimer = null;
-      this.forceKillProc(st, proc);
-    }, this.opts.interruptGraceMs);
+    if (st.proc !== proc) return;
+    applyProcTransition(proc, { type: "hard_close", reason: "interrupt", busy: this.busy(st) }, {
+      sendSigint: () => signalChild(proc.child, "SIGINT"),
+      forceKill: () => this.forceKillProc(st, proc),
+      interruptGraceMs: this.opts.interruptGraceMs,
+    });
   }
 
   protected abortIfStopped(st: TState, proc: TProc): void {
     this.assertRunning();
     if (!st.ended) return;
-    if (!proc.closing) this.closeStdin(st, proc, "idle");
+    if (!proc.closing) this.#softClose(st, proc, "idle");
     throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
   }
 
@@ -1026,7 +1024,7 @@ export abstract class BaseSessionDriver<
       st.proc = null;
       st.background.clear();
     }
-    clearKillTimer(proc);
+    applyProcTransition(proc, { type: "exit" });
     this.clearTimer(st, "startTimer");
     this.clearTimer(st, "idleTimer");
     this.clearTimer(st, "interruptTimer");

@@ -4,14 +4,13 @@ import { methods, type AnyMessage, type ClientCapabilities } from "@agentclientp
 import {
   NO_NOTES,
   classifyStartupDriverError,
-  clearKillTimer,
   closingExitReason,
   createBaseSessionState,
   entryParts,
   errorMessage,
   formatStartupExitDetail,
-  type ClosingReason,
   type PendingEntry,
+  type SoftCloseReason,
   type StartupOutcome,
 } from "../../../daemon/driver/base-driver.ts";
 import { readonlySandboxUnavailableError } from "../../../daemon/driver/kernel-readonly.ts";
@@ -267,10 +266,8 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     }, this.opts.interruptGraceMs);
   }
 
-  protected override closeStdin(st: AcpSessionState, proc: AcpProc, reason: ClosingReason): void {
-    proc.closing = reason;
+  protected override endProcStdin(_st: AcpSessionState, proc: AcpProc, _reason: SoftCloseReason): void {
     if (
-      (reason === "idle" || reason === "auth_refresh") &&
       proc.initSeen &&
       proc.acpSessionId &&
       proc.initResponse?.agentCapabilities?.sessionCapabilities?.close &&
@@ -292,11 +289,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         }
       }, closeGrace);
       endStdinTimer.unref();
-    } else {
-      proc.child.stdin.end();
+      return;
     }
-    clearKillTimer(proc);
-    this.armCloseEscalation(st, proc);
+    proc.child.stdin.end();
   }
 
   protected override filterStaleRow(row: AgentSessionRow): boolean {

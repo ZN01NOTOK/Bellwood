@@ -609,10 +609,11 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       }
       return;
     }
-    proc.initSeen = true;
+    // Parse capabilities before the abort guard so onProcessClose classifies untaken mid-turn batches accurately.
+    proc.capabilities = parseCapabilities(obj);
+    if (!this.completeHandshake(st, proc)) return;
     this.markHealthy(st.id);
     this.setPersonaSeen(st, personaSeenAtStart(st, this.row(st), proc.personaLaunched, !proc.resume));
-    proc.capabilities = parseCapabilities(obj);
     if (proc.capabilities.has("msg_lifecycle_v1") && !midTurnCapable(proc)) {
       this.logSession(st.id, "claude 不支持停止时取消排着的消息（没有 interrupt_cancel_queued_v1），忙时照旧排队");
     }

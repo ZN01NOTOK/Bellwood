@@ -47,6 +47,7 @@ export interface SessionDriverHost<
   markHealthy(sessionId: SessionId): void;
   setPersonaSeen(st: TState, revision: number | null): void;
   clearTimer(st: TState, key: DriverTimerKey): void;
+  completeHandshake(st: TState, proc: TProc): boolean;
   sigintForInterrupt(st: TState, proc: TProc): void;
   forceKillProc(st: TState, proc: TProc): void;
   resolveInterrupt(st: TState): void;
@@ -84,6 +85,7 @@ export abstract class VendorSessionDriver<
       markHealthy: (sessionId) => this.markHealthy(sessionId),
       setPersonaSeen: (st, revision) => this.setPersonaSeen(st, revision),
       clearTimer: (st, key) => this.clearTimer(st, key),
+      completeHandshake: (st, proc) => this.completeHandshake(st, proc),
       sigintForInterrupt: (st, proc) => this.sigintForInterrupt(st, proc),
       forceKillProc: (st, proc) => this.forceKillProc(st, proc),
       resolveInterrupt: (st) => this.resolveInterrupt(st),

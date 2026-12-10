@@ -185,7 +185,7 @@ class ControllableDriver extends BaseSessionDriver<TestProc, TestBatch, TestStat
     if (!st) return;
     this.dropPendingUsers(st);
     const proc = st.proc;
-    if (proc && !proc.closing) this.closeStdin(st, proc, "interrupt");
+    if (proc && !proc.closing) this.sigintForInterrupt(st, proc);
   }
 
   protected async spawnIdleProcess(st: TestState, resume: boolean): Promise<TestProc> {
@@ -214,7 +214,10 @@ class ControllableDriver extends BaseSessionDriver<TestProc, TestBatch, TestStat
         });
         await gate.promise;
       }
-      proc.initSeen = true;
+      if (!this.completeHandshake(st, proc)) {
+        this.dropBatch(st, batch);
+        return;
+      }
       this.update(st, { status: "running", lastEventAt: Date.now() });
       this.emit(st.id, { type: "session.started", resumed: proc.resume, model: "test-model", tools: [], at: Date.now() });
       this.markDelivered(st, batch);

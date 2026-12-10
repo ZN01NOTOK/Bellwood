@@ -19,14 +19,15 @@ pnpm start    # builds dist/web and starts the daemon on 127.0.0.1:4317
 
 ## Before you push
 
-Run these four commands. All four must pass.
+Run these three commands. All three must pass.
 
 ```sh
 pnpm lint
 pnpm typecheck
 pnpm test:related   # changed tests, co-located tests, vendor tests and lightweight guards
-pnpm verify         # real daemon plus headless Chromium smoke check
 ```
+
+Cloud CI runs `verify-smoke (ubuntu)` (`pnpm verify`, real daemon plus headless Chromium smoke check) on every PR; run `pnpm verify` locally when debugging UI or startup behavior.
 
 `pnpm test:related` compares your branch with `origin/main`, so run `git fetch origin main` first. Every PR runs the full suite across four Ubuntu shards in CI. Linux `bwrap` sandbox and Windows tests only run in the cloud, so their PR checks are their tests.
 

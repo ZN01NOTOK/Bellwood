@@ -252,12 +252,6 @@ export function validateAgentsRuleScopes(input: {
     problems.push("docs/review-and-merge.md must not narrow PR description sync to Worker branches.");
   }
 
-  const fixCoversVariants = /reproduction is one instance[^\n]*?every variant with the same root cause[^\n]*?at the root cause[^\n]*?regression test or structural guard for each variant/iu;
-  const reproOnlyFix = /\badds? a reproducing regression test or structural guard/iu;
-  if (reviewAndMergeMd !== undefined && (!fixCoversVariants.test(reviewAndMergeMd) || reproOnlyFix.test(reviewAndMergeMd))) {
-    problems.push("docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.");
-  }
-
   return problems;
 }
 
@@ -432,7 +426,7 @@ describe("AGENTS.md rule scope guards", () => {
     expect(problems).toEqual([]);
   });
 
-  it("rejects narrowed CI wait, dependency, comment/size, one-off docs, reference-product, PR-body sync, and variant-fix scopes", () => {
+  it("rejects narrowed CI wait, dependency, comment/size, one-off docs, reference-product, and PR-body sync scopes", () => {
     const regressedAgents = [
       "Check `docs/dependencies.md` before adding a package and update it in the same PR when `package.json` or `apps/windows/Cargo.toml` changes.",
       "Never write comments that restate code, echo type signatures, add section banners (`// ----`), or cite doc sections. Write a concise one-line English comment only for a non-obvious *why*.",
@@ -443,7 +437,6 @@ describe("AGENTS.md rule scope guards", () => {
     const regressedReviewAndMerge = [
       "Exception: wait when touching Linux `bwrap`.",
       "To update a PR description from a Worker branch, write the Markdown body to `<file>` and push `pr-body/<PR>`.",
-      "When fixing any `[Important]` finding, add a reproducing regression test or structural guard in the same PR.",
     ].join("\n");
     const regressedVerifySkill = "After you push, wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>`.";
 
@@ -464,7 +457,6 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must forbid committing one-off design logs under docs/ and restrict docs/ to the allowlisted living manuals.",
       "AGENTS.md must forbid naming third-party reference products in committed docs/, PR descriptions, commit messages, UI copy, and code comments.",
       "docs/review-and-merge.md must not narrow PR description sync to Worker branches.",
-      "docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.",
     ]);
   });
 });

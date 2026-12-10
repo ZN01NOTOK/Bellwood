@@ -356,6 +356,10 @@ export interface Ledger extends LedgerHandoverWork {
 
   getPersona(pmId: PmId): PersonaView;
   listWorkerRoles(projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[];
+  listWorkerRolesWithBaseline(
+    projectId: ProjectId,
+    options?: { includeArchived?: boolean },
+  ): { roles: WorkerRoleView[]; bareBaseline: WorkerRoleBareBaseline };
   getWorkerRoleBareBaseline(projectId: ProjectId): WorkerRoleBareBaseline;
   getWorkerRole(projectId: ProjectId, name: string): WorkerRoleDetail;
   getWorkerRoleById(projectId: ProjectId, roleId: WorkerRoleId): WorkerRoleDetail;

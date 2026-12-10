@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION, type WorkerId } from "../../shared/domain.ts";
 import {
   PM_ARCHIVE_RETENTION_MS,
   ROLE_BARE_DISPATCH_REMIND_THRESHOLD,
@@ -18,7 +19,8 @@ import {
   WORKER_ROLE_CHANGES_LIMIT,
 } from "../../shared/limits.ts";
 import { roleMemoryIndexPath } from "../../shared/paths.ts";
-import type { Db } from "../store/index.ts";
+import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
+import { createSessionStore, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createLedger, type SqliteLedger } from "./ledger.ts";
 
@@ -53,6 +55,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
       roleMemoryDir,
       dataHome,
       userHome: root,
+      osSandboxed: () => true,
     });
   });
 
@@ -480,7 +483,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
     );
     db.run("INSERT INTO task_graph_edges (graph_id, from_key, to_key) VALUES (?, 'impl', 'rev')", g1);
 
-    // 3. r1 builder (8d ago): completed graph step cleanly with gate-decide & user-blocker-resumed (negative controls: neither counts as rework).
+    // 3. r1 builder (8d ago): confirmed checkpoint step with gate-decide & user-blocker-resumed (negative controls: neither counts as rework).
     const t8d = now - ROLE_SCORECARD_SHORT_WINDOW_MS - 24 * 60 * 60 * 1000;
     const bR1Pass = insertWorker({
       projectId: a.project.id,
@@ -520,8 +523,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
       t8d + 120,
     )!.id;
     db.run(
-      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-       VALUES (?, 'impl', 'Impl', 'done', 0, ?, ?, ?)`,
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'impl', 'Impl', 'done', 1, 0, ?, ?, ?)`,
       gR1Pass,
       JSON.stringify([bR1Pass.id]),
       t8d,
@@ -628,15 +631,17 @@ describe("worker roles ledger, memory audit, and retention", () => {
       t1d + 220,
     )!.id;
     db.run(
-      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-       VALUES (?, 'impl', 'Impl', 'done', 0, ?, ?, ?)`,
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'impl', 'Impl', 'done', 1, 0, ?, ?, ?)`,
       gR2Rough,
       JSON.stringify([bR2Rough.id]),
       t1d,
       t1d + 220,
     );
 
-    // 5b. Negative control: off-graph r2 builder that ONLY self-reported done (no task graph / downstream verification) must NOT enter First-pass denominator or numerator.
+    // 5b. Negative controls:
+    // - off-graph r2 builder that ONLY self-reported done must NOT enter First-pass denominator or numerator;
+    // - in-graph r2 builder on a plain step (confirm=0, no downstream review) that self-reported done must ALSO NOT enter First-pass.
     const bR2OffGraphDone = insertWorker({
       projectId: a.project.id,
       pmId: a.pm.id,
@@ -647,6 +652,34 @@ describe("worker roles ledger, memory audit, and retention", () => {
       roleRevision: 2,
     });
     insertReport(a.conversation.id, bR2OffGraphDone.id, bR2OffGraphDone.convId, "done", t1d + 350);
+
+    const bR2UnverifiedStep = insertWorker({
+      projectId: a.project.id,
+      pmId: a.pm.id,
+      pmConvId: a.conversation.id,
+      title: "r2-in-graph-unverified-done",
+      createdAt: t1d + 400,
+      roleId: builderV1.id,
+      roleRevision: 2,
+    });
+    insertReport(a.conversation.id, bR2UnverifiedStep.id, bR2UnverifiedStep.convId, "done", t1d + 450);
+    const gUnverified = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GUnverified', 'completed', ?, ?) RETURNING id`,
+      a.project.id,
+      a.pm.id,
+      a.conversation.id,
+      t1d + 400,
+      t1d + 460,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'plain', 'Plain', 'done', 0, 0, ?, ?, ?)`,
+      gUnverified,
+      JSON.stringify([bR2UnverifiedStep.id]),
+      t1d + 400,
+      t1d + 460,
+    );
 
     // 6. r2 builder still open & running (counts in uses7d/uses14d, NOT in settled14d).
     const tNow = now - 10_000;
@@ -699,17 +732,17 @@ describe("worker roles ledger, memory audit, and retention", () => {
 
     const builderDetail = ledger.getWorkerRole(a.project.id, "builder");
     expect(builderDetail.scorecard).toMatchObject({
-      uses7d: 4, // bR2Pass, bR2Rough, bR2OffGraphDone, r2-open
-      uses14d: 6, // + bR1Fail, bR1Pass (oldW excluded)
+      uses7d: 5, // bR2Pass, bR2Rough, bR2OffGraphDone, bR2UnverifiedStep, r2-open
+      uses14d: 7, // + bR1Fail, bR1Pass (oldW excluded)
       lastUsedAt: tNow,
       revisionCount: 1,
-      settled14d: 4, // bR2OffGraphDone & r2-open excluded (no objective downstream verification)
+      settled14d: 4, // bR2OffGraphDone, bR2UnverifiedStep & r2-open excluded (no objective downstream verification)
       firstPass14d: 2, // bR1Pass + bR2Pass (bR1Fail failed downstream review, bR2Rough reworked/timed out/problem)
       deliveredReviewFail: { count: 1, total: 2 },
       asReviewerFail: { count: 0, total: 0 },
-      rework: { count: 1, total: 6 },
-      timeout: { count: 1, total: 6 },
-      problem: { count: 1, total: 6 },
+      rework: { count: 1, total: 7 },
+      timeout: { count: 1, total: 7 },
+      problem: { count: 1, total: 7 },
       revisionComparison: {
         beforeRevisionMax: 1,
         currentRevision: 2,
@@ -718,7 +751,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
       },
     });
     expect(builderDetail.scorecard.byRevision).toEqual([
-      { revision: 2, uses: 4, settled: 2, firstPass: 1, rework: 1, deliveredReviewFail: 0, deliveredReviewTotal: 1 },
+      { revision: 2, uses: 5, settled: 2, firstPass: 1, rework: 1, deliveredReviewFail: 0, deliveredReviewTotal: 1 },
       { revision: 1, uses: 2, settled: 2, firstPass: 1, rework: 0, deliveredReviewFail: 1, deliveredReviewTotal: 1 },
     ]);
 
@@ -800,8 +833,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
       now - 500,
     )!.id;
     db.run(
-      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-       VALUES (?, 's1', 'Step 1', 'done', 0, ?, ?, ?)`,
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 's1', 'Step 1', 'done', 1, 0, ?, ?, ?)`,
       gId,
       JSON.stringify([wTakeoverOld.id, wTakeoverNew.id]),
       now - 2_000,
@@ -896,8 +929,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
         at + 50,
       )!.id;
       db.run(
-        `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-         VALUES (?, 's1', 'Step', 'done', 0, ?, ?, ?)`,
+        `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+         VALUES (?, 's1', 'Step', 'done', 1, 0, ?, ?, ?)`,
         gid,
         JSON.stringify([wid]),
         at,
@@ -989,6 +1022,319 @@ describe("worker roles ledger, memory audit, and retention", () => {
     expect(ledger.getWorkerRole(project.id, "within-cap").scorecard).toMatchObject({
       uses14d: 0,
       lastUsedAt: tOld,
+    });
+  });
+
+  it("counts explicit confirm rejection as settled rework (not first-pass) and ignores non-canonical Chinese meta.status", () => {
+    const { pm, project, conversation } = makePmWithProject("核验口径PM", repoA);
+    const role = ledger.setWorkerRole({ kind: "user" }, project.id, "impl", { summary: "实现", text: "- [rule] ok" }).role;
+
+    const seed = (title: string, at: number) => {
+      const wc = db.get<{ id: number }>(
+        "INSERT INTO conversations (kind, pm_id, project_id, title, created_at) VALUES ('worker', ?, ?, ?, ?) RETURNING id",
+        pm.id,
+        project.id,
+        title,
+        at,
+      )!.id;
+      const wid = db.get<{ id: number }>(
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, created_at, updated_at, kind)
+         VALUES (?, ?, ?, ?, ?, 't', 'main', 'ended', ?, ?, 'task') RETURNING id`,
+        project.id,
+        pm.id,
+        conversation.id,
+        wc,
+        title,
+        at,
+        at,
+      )!.id;
+      db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, 1)", wid, role.id);
+      return { id: wid, convId: wc };
+    };
+
+    // 1. Confirm checkpoint rejected via resumed gate-decide message -> settled, reworked, NOT first-pass.
+    const wRejected = seed("checkpoint-rejected", now - 2_000);
+    const gRej = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GRej', 'active', ?, ?) RETURNING id`,
+      project.id,
+      pm.id,
+      conversation.id,
+      now - 2_000,
+      now - 1_500,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 's1', 'Step', 'done', 1, 0, ?, ?, ?)`,
+      gRej,
+      JSON.stringify([wRejected.id]),
+      now - 2_000,
+      now - 1_500,
+    );
+    db.run(
+      `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, 'pm', 'text', '【用户检查点打回】步骤「Step」未通过用户检查点确认', ?, 'replied', ?, ?)`,
+      wRejected.convId,
+      wRejected.id,
+      `pm:worker:${wRejected.id}:gate-decide:${gRej}:s1:rej1`,
+      now - 1_800,
+      now - 1_800,
+    );
+
+    // 2. Non-canonical Chinese meta.status ("有问题") is dead data never emitted by insertReport -> not counted as problem.
+    const wBogusMeta = seed("non-canonical-meta", now - 1_000);
+    db.run(
+      `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, 'system', 'worker', 'report', ?, ?, 'replied', ?, ?)`,
+      conversation.id,
+      wBogusMeta.id,
+      JSON.stringify({ event: "report", status: "有问题" }),
+      `worker:${wBogusMeta.id}:report:1`,
+      now - 900,
+      now - 900,
+    );
+
+    const sc = ledger.getWorkerRole(project.id, "impl").scorecard;
+    expect(sc.settled14d).toBe(1);
+    expect(sc.firstPass14d).toBe(0);
+    expect(sc.rework).toEqual({ count: 1, total: 2 });
+    expect(sc.problem).toEqual({ count: 0, total: 2 });
+  });
+
+  it("attributes confirm=1 checkpoint rejections from settled ask messages across takeover, PM decide, external graph done, and closed-card controls", () => {
+    const { project, sessionId } = makePmWithProject("检查点归因PM", repoA);
+    for (const name of ["first-worker", "takeover-worker", "pm-decide-role", "done-after-reject", "closed-then-pass"]) {
+      ledger.setWorkerRole({ kind: "user" }, project.id, name, { summary: name, text: "- [rule] ok" });
+    }
+
+    const reportDone = (workerId: WorkerId, summary: string) => {
+      const s = db.get<{ id: number; conversation_id: number }>(
+        "SELECT id, conversation_id FROM agent_sessions WHERE worker_id = ? ORDER BY generation DESC LIMIT 1",
+        workerId,
+      )!;
+      const input = db.get<{ id: number }>(
+        "SELECT id FROM messages WHERE conversation_id = ? AND sender IN ('pm', 'user') ORDER BY id DESC LIMIT 1",
+        s.conversation_id,
+      )!;
+      const store = createSessionStore(db);
+      store.update(s.id, { status: "running", pid: 40_000 + workerId });
+      ledger.applyDriverEvent(s.id, { type: "message.delivered", messageIds: [input.id], at: ++now });
+      ledger.applyDriverEvent(s.id, { type: "message.processing", messageIds: [input.id], at: ++now });
+      ledger.applyDriverEvent(s.id, {
+        type: "agent.text",
+        uuid: `chk-${workerId}-${++now}`,
+        text: `${REPORT_START}\n状态: 做完了\n摘要: ${summary}\n${REPORT_END}`,
+        at: now,
+      });
+      ledger.applyDriverEvent(s.id, {
+        type: "turn.ended",
+        ok: true,
+        interrupted: false,
+        messageIds: [input.id],
+        durationMs: 20,
+        at: ++now,
+      });
+      store.update(s.id, { status: "ended", pid: null });
+    };
+
+    const startConfirmStep = (title: string, role: string) => {
+      now += 1_000;
+      const { graph } = ledger.hubCall(sessionId, "graph.create", {
+        specJson: JSON.stringify({
+          title,
+          steps: [{ key: "design", title: "方案", brief: "写方案", confirm: true, readonly: true, role }],
+        }),
+      }).data;
+      const workerId = graph.nodes[0]!.activeWorkerId!;
+      now += 1_000;
+      reportDone(workerId, "初稿完成");
+      now += 1_000;
+      ledger.hubCall(sessionId, "worker.end", { workerId });
+      now += 1_000;
+      const asked = ledger.hubCall(sessionId, "ask", { graphId: graph.id, node: "design", text: "请确认方案" }).data;
+      return { graphId: graph.id, workerId, askMessageId: asked.messageId };
+    };
+
+    // 1. Ended W1 rejected by user, then new W2 takes over -> W1 gets rejection, W2 is NOT blamed even if graph cancels.
+    const gTakeover = startConfirmStep("G-Takeover", "first-worker");
+    now += 1_000;
+    ledger.decideTaskNode(gTakeover.graphId, "design", {
+      clientId: "rej-takeover-1",
+      choice: CONFIRM_REJECT_OPTION,
+      note: "补齐边界条件",
+    });
+    now += 1_000;
+    ledger.hubCall(sessionId, "worker.start", {
+      graphId: gTakeover.graphId,
+      node: "design",
+      title: "接手改方案",
+      task: "按打回意见修改",
+      role: "takeover-worker",
+      noWorktree: true,
+    });
+    expect(ledger.getWorkerRole(project.id, "first-worker").scorecard).toMatchObject({
+      uses14d: 1,
+      settled14d: 1,
+      firstPass14d: 0,
+      rework: { count: 1, total: 1 },
+    });
+    expect(ledger.getWorkerRole(project.id, "takeover-worker").scorecard).toMatchObject({
+      uses14d: 1,
+      settled14d: 0,
+      firstPass14d: 0,
+      rework: { count: 0, total: 1 },
+    });
+    now += 1_000;
+    ledger.hubCall(sessionId, "graph.cancel", { graphId: gTakeover.graphId });
+    expect(ledger.getWorkerRole(project.id, "takeover-worker").scorecard).toMatchObject({
+      uses14d: 1,
+      settled14d: 0,
+      firstPass14d: 0,
+      rework: { count: 0, total: 1 },
+    });
+
+    // 2. Ended W1 rejected via PM `hub graph decide --choice 打回` -> must NOT be lost.
+    const gPmDecide = startConfirmStep("G-PmDecide", "pm-decide-role");
+    now += 1_000;
+    ledger.hubCall(sessionId, "graph.decide", {
+      graphId: gPmDecide.graphId,
+      nodeKey: "design",
+      choice: CONFIRM_REJECT_OPTION,
+      note: "口头打回",
+    });
+    expect(ledger.getWorkerRole(project.id, "pm-decide-role").scorecard).toMatchObject({
+      uses14d: 1,
+      settled14d: 1,
+      firstPass14d: 0,
+      rework: { count: 1, total: 1 },
+    });
+
+    // 3. Ended W1 rejected by user, then PM finishes externally via `hub graph done` -> must NOT become 100% first-pass.
+    const gDoneAfterRej = startConfirmStep("G-DoneAfterRej", "done-after-reject");
+    now += 1_000;
+    ledger.decideTaskNode(gDoneAfterRej.graphId, "design", {
+      clientId: "rej-then-done-1",
+      choice: CONFIRM_REJECT_OPTION,
+      note: "漏掉说明",
+    });
+    now += 1_000;
+    ledger.hubCall(sessionId, "graph.done", { graphId: gDoneAfterRej.graphId, nodeKey: "design", summary: "PM 外部补齐" });
+    expect(ledger.getWorkerRole(project.id, "done-after-reject").scorecard).toMatchObject({
+      uses14d: 1,
+      settled14d: 1,
+      firstPass14d: 0,
+      rework: { count: 1, total: 1 },
+    });
+
+    // 4. Negative control: closing/replacing a checkpoint card and then passing it must stay clean first-pass.
+    const gClosed = startConfirmStep("G-ClosedPass", "closed-then-pass");
+    now += 1_000;
+    ledger.hubCall(sessionId, "ask.close", { messageId: gClosed.askMessageId });
+    now += 1_000;
+    ledger.hubCall(sessionId, "ask", { graphId: gClosed.graphId, node: "design", text: "重新确认方案" });
+    now += 1_000;
+    ledger.decideTaskNode(gClosed.graphId, "design", {
+      clientId: "pass-after-close-1",
+      choice: CONFIRM_PASS_OPTION,
+    });
+    expect(ledger.getWorkerRole(project.id, "closed-then-pass").scorecard).toMatchObject({
+      uses14d: 1,
+      settled14d: 1,
+      firstPass14d: 1,
+      rework: { count: 0, total: 1 },
+    });
+  });
+
+  it("keeps First-pass denominator symmetric on plain-step takeovers while counting anchored downstream-review step takeovers", () => {
+    const { pm, project, conversation } = makePmWithProject("换人对称PM", repoA);
+    const plainRole = ledger.setWorkerRole({ kind: "user" }, project.id, "plain-step", { summary: "普通步骤", text: "- [rule] ok" }).role;
+    const reviewedRole = ledger.setWorkerRole({ kind: "user" }, project.id, "reviewed-step", { summary: "带审步骤", text: "- [rule] ok" }).role;
+
+    const seed = (title: string, at: number, roleId: number) => {
+      const wc = db.get<{ id: number }>(
+        "INSERT INTO conversations (kind, pm_id, project_id, title, created_at) VALUES ('worker', ?, ?, ?, ?) RETURNING id",
+        pm.id,
+        project.id,
+        title,
+        at,
+      )!.id;
+      const wid = db.get<{ id: number }>(
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, created_at, updated_at, kind)
+         VALUES (?, ?, ?, ?, ?, 't', 'main', 'ended', ?, ?, 'task') RETURNING id`,
+        project.id,
+        pm.id,
+        conversation.id,
+        wc,
+        title,
+        at,
+        at,
+      )!.id;
+      db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, 1)", wid, roleId);
+      return wid;
+    };
+
+    // 1. Plain step (confirm=0, no downstream review): W1 replaced by W2 -> rework counts, settled14d stays 0 (no 0/1 lock-in).
+    const wp1 = seed("plain-w1", now - 4_000, plainRole.id);
+    const wp2 = seed("plain-w2", now - 3_000, plainRole.id);
+    const gPlain = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GPlainTakeover', 'completed', ?, ?) RETURNING id`,
+      project.id,
+      pm.id,
+      conversation.id,
+      now - 4_000,
+      now - 2_500,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'plain', 'Plain', 'done', 0, 0, ?, ?, ?)`,
+      gPlain,
+      JSON.stringify([wp1, wp2]),
+      now - 4_000,
+      now - 2_500,
+    );
+
+    expect(ledger.getWorkerRole(project.id, "plain-step").scorecard).toMatchObject({
+      uses14d: 2,
+      settled14d: 0,
+      firstPass14d: 0,
+      rework: { count: 1, total: 2 },
+    });
+
+    // 2. Positive control: step with confirm=0 BUT outgoing edge to a review=1 step -> replaced W1 still enters settled14d.
+    const wr1 = seed("reviewed-w1", now - 2_000, reviewedRole.id);
+    const wr2 = seed("reviewed-w2", now - 1_000, reviewedRole.id);
+    const gReviewed = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GReviewedTakeover', 'active', ?, ?) RETURNING id`,
+      project.id,
+      pm.id,
+      conversation.id,
+      now - 2_000,
+      now - 500,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'impl', 'Impl', 'running', 0, 0, ?, ?, ?)`,
+      gReviewed,
+      JSON.stringify([wr1, wr2]),
+      now - 2_000,
+      now - 500,
+    );
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'rev', 'Rev', 'pending', 0, 1, '[]', ?, ?)`,
+      gReviewed,
+      now - 2_000,
+      now - 2_000,
+    );
+    db.run("INSERT INTO task_graph_edges (graph_id, from_key, to_key) VALUES (?, 'impl', 'rev')", gReviewed);
+
+    expect(ledger.getWorkerRole(project.id, "reviewed-step").scorecard).toMatchObject({
+      uses14d: 2,
+      settled14d: 1,
+      firstPass14d: 0,
+      rework: { count: 1, total: 2 },
     });
   });
 });

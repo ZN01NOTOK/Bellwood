@@ -425,7 +425,26 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     expect(listOut.stdout).toContain("7天 1 / 14天 1");
     expect(listOut.stdout).toContain("修订 1 次");
     expect(listOut.stdout).toContain("同项目无角色裸派基线（14天）");
+    expect(listOut.stdout).toContain("问题 0%（0/1）");
+    expect(listOut.stdout).not.toMatch(/\bproblem\b/i);
     expect(listOut.stdout).not.toContain("\u00b7");
+
+    // Verify hub role list performs a single scorecard worker scan instead of scanning twice.
+    let scorecardWorkerScans = 0;
+    const origAll = db.all.bind(db);
+    db.all = ((sql, ...params) => {
+      if (sql.includes("FROM workers w") && sql.includes("worker_role_assignments")) {
+        scorecardWorkerScans++;
+      }
+      return origAll(sql, ...params);
+    }) as Db["all"];
+    try {
+      const singleScanList = await callHub(pmASessionId, ["role", "list"]);
+      expect(singleScanList.code, singleScanList.stderr).toBe(HUB_EXIT.ok);
+      expect(scorecardWorkerScans).toBe(1);
+    } finally {
+      db.all = origAll;
+    }
 
     const showOut = await callHub(pmASessionId, ["role", "show", "实现"]);
     expect(showOut.code, showOut.stderr).toBe(HUB_EXIT.ok);
@@ -433,6 +452,8 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     expect(showOut.stdout).toContain("首轮通过率：暂无样本");
     expect(showOut.stdout).toContain("下游审查判 FAIL（作为被审交付）");
     expect(showOut.stdout).toContain("下游审查判 FAIL（自身作为审查步）");
+    expect(showOut.stdout).toContain("问题：0%（0/1）");
+    expect(showOut.stdout).not.toMatch(/\bproblem\b/i);
     expect(showOut.stdout).toContain("同项目无角色裸派基线（14天）");
     expect(showOut.stdout).not.toContain("\u00b7");
   });

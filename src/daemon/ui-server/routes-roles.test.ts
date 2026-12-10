@@ -267,4 +267,35 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
     });
     expect(unknownOwner.statusCode).toBe(404);
   });
+
+  it("scans worker scorecard tables only once per GET /api/projects/:id/roles request", async () => {
+    const { project } = ledger.createPm({
+      name: "Single Scan PM",
+      persona: "- [rule] Keep queries lean.",
+      folder,
+    });
+    const projectId = project!.id;
+    ledger.setWorkerRole({ kind: "user" }, projectId, "builder", {
+      summary: "Implements changes",
+      text: "- [rule] Add tests.\n",
+    });
+
+    let scorecardWorkerScans = 0;
+    const origAll = db.all.bind(db);
+    db.all = ((sql, ...params) => {
+      if (sql.includes("FROM workers w") && sql.includes("worker_role_assignments")) {
+        scorecardWorkerScans++;
+      }
+      return origAll(sql, ...params);
+    }) as Db["all"];
+
+    try {
+      const res = await app.inject({ method: "GET", url: API_PATHS.projectRoles(projectId), headers: headers() });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().roles).toHaveLength(1);
+      expect(scorecardWorkerScans).toBe(1);
+    } finally {
+      db.all = origAll;
+    }
+  });
 });

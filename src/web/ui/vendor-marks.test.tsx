@@ -40,4 +40,19 @@ describe("VendorMark", () => {
     const blankSvg = decodeURIComponent(blank.querySelector("img")?.getAttribute("src") ?? "");
     expect(blankSvg).toContain(">?</text>");
   });
+
+  it("keeps agy.svg gradient IDs clean without third-party export prefixes while preserving four-color star stops", () => {
+    const raw = VENDOR_MARK_URLS.agy;
+    const svg = raw.startsWith("data:image/svg+xml;base64,")
+      ? Buffer.from(raw.slice("data:image/svg+xml;base64,".length), "base64").toString("utf8")
+      : decodeURIComponent(raw.slice(raw.indexOf(",") + 1));
+    expect(svg).not.toContain("lobe-icons");
+    expect(svg).toMatch(/id=["']agy-g0["']/);
+    expect(svg).toMatch(/id=["']agy-g1["']/);
+    expect(svg).toMatch(/id=["']agy-g2["']/);
+    expect(svg).toMatch(/fill=["']#3186FF["']/i);
+    expect(svg).toMatch(/stop-color=["']#08B962["']/i);
+    expect(svg).toMatch(/stop-color=["']#F94543["']/i);
+    expect(svg).toMatch(/stop-color=["']#FABC12["']/i);
+  });
 });

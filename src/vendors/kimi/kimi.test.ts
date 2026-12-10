@@ -268,8 +268,26 @@ describe("kimi catalog, sync, setup, composer", () => {
       a: { transport: "stdio", command: "x", args: ["1"], env: {} },
       ev: { transport: "sse", url: "https://e", headers: {} },
     });
-    const plan = kimiSyncAdapter.planMcpPatch(ctx, { upsert: { legacy: { transport: "sse", url: "https://l", headers: {} } }, removeNames: new Set(["a"]) });
-    expect(JSON.parse(plan.nextContent!).mcpServers).toEqual({ off: { command: "y", enabled: false }, ev: { transport: "sse", url: "https://e" }, legacy: { transport: "sse", url: "https://l" } });
+    const plan = kimiSyncAdapter.planMcpPatch(ctx, {
+      upsert: {
+        legacy: { transport: "sse", url: "https://l", headers: {} },
+        authed: { transport: "http", url: "https://api.example.com/mcp", headers: { "X-Org": "acme" }, bearerTokenEnvVar: "API_TOKEN" },
+      },
+      removeNames: new Set(["a"]),
+    });
+    expect(JSON.parse(plan.nextContent!).mcpServers).toEqual({
+      off: { command: "y", enabled: false },
+      ev: { transport: "sse", url: "https://e" },
+      legacy: { transport: "sse", url: "https://l" },
+      authed: { url: "https://api.example.com/mcp", headers: { "X-Org": "acme" }, bearerTokenEnvVar: "API_TOKEN" },
+    });
+    writeFileSync(join(home, ".kimi-code", "mcp.json"), plan.nextContent!);
+    expect(kimiSyncAdapter.scanMcp(ctx).servers.authed).toEqual({
+      transport: "http",
+      url: "https://api.example.com/mcp",
+      headers: { "X-Org": "acme" },
+      bearerTokenEnvVar: "API_TOKEN",
+    });
   });
 
   it("installs with the official scripts, signs in with the device code, and maps a platform key to KIMI_MODEL_*", async () => {

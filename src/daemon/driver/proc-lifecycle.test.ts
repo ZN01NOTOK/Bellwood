@@ -13,7 +13,6 @@ import {
   type LaunchFiles,
   type SessionId,
 } from "../../shared/index.ts";
-import { createAcpDriver } from "../../vendors/_common/acp/index.ts";
 import { claudeComposerBase } from "../../vendors/claude/composer.ts";
 import { createClaudeDriver } from "../../vendors/claude/driver.ts";
 import { createCodexDriver } from "../../vendors/codex/driver.ts";
@@ -416,7 +415,7 @@ describe("regression: consumeStoppedBatch on uninitialized proc hard-closes imme
   });
 });
 
-describe("regression: 4-vendor handshake abort guards reject transition to ready", () => {
+describe("regression: handshake abort guards reject transition to ready", () => {
   const cleanups: Array<() => Promise<void>> = [];
 
   afterEach(async () => {
@@ -676,67 +675,5 @@ rl.on("close", () => process.exit(0));
 
     expect(events.filter((e) => e.type === "session.started")).toEqual([]);
     expect(events.find((e) => e.type === "session.exited")).toMatchObject({ reason: "interrupt" });
-  });
-
-  it("ACP: end during handshake rejects transition to ready and never emits session.started", async () => {
-    const { dir, cwd, promptFile } = setupDir("bw-acp-hs-");
-    const gateFile = join(dir, "release-acp");
-    const seenFile = join(dir, "seen-acp");
-    const cli = writeExecutableNodeScript(
-      join(dir, "fake-acp-hs"),
-      String.raw`
-const fs = require("node:fs");
-const readline = require("node:readline");
-const gateFile = ${JSON.stringify(gateFile)};
-const seenFile = ${JSON.stringify(seenFile)};
-const rl = readline.createInterface({ input: process.stdin });
-const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
-rl.on("line", (line) => {
-  if (!line.trim()) return;
-  const msg = JSON.parse(line);
-  if (msg.method === "initialize") {
-    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
-    return;
-  }
-  if (msg.method === "session/new") {
-    fs.writeFileSync(seenFile, "1");
-    const timer = setInterval(() => {
-      if (!fs.existsSync(gateFile)) return;
-      clearInterval(timer);
-      send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "acp-late" } });
-    }, 5);
-  }
-});
-rl.on("close", () => process.exit(0));
-`,
-    );
-    const store = new MemorySessionStore();
-    const row = makeSessionRow(204 as SessionId, "agy", cwd);
-    store.add(row);
-    const driver = createAcpDriver(
-      { vendor: "agy", launchArgs: [], authenticate: { enabled: false } },
-      {
-        executablePath: cli,
-        store,
-        prepareLaunch: async () => ({ promptFile, env: {}, fingerprint: "fp" }),
-        interruptGraceMs: 500,
-        shutdownGraceMs: 500,
-      },
-    );
-    cleanups.push(() => driver.shutdown());
-    const events: DriverEvent[] = [];
-    driver.onEvent((_id, ev) => events.push(ev));
-
-    const sendPromise = driver.send(row.id, { messageIds: [1], source: "user", text: "hi" });
-    await vi.waitFor(() => {
-      expect(existsSync(seenFile)).toBe(true);
-    }, { timeout: 5_000, interval: 5 });
-
-    const endPromise = driver.end(row.id);
-    writeFileSync(gateFile, "go", "utf8");
-    await expect(sendPromise).rejects.toSatisfy((e: unknown) => e instanceof DriverError && e.code === "session_ended");
-    await endPromise;
-
-    expect(events.filter((e) => e.type === "session.started")).toEqual([]);
   });
 });

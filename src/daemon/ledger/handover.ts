@@ -156,6 +156,9 @@ function uncleanedHandoversOf(db: Db): HandoverCleanJob[] {
     .map((row) => ({ handoverId: row.id, vendor: row.vendor, ref: JSON.parse(row.fork_ref) as ForkRef }));
 }
 
+const HELD_MESSAGES_SQL =
+  "SELECT * FROM messages WHERE conversation_id = ? AND session_id = ? AND status = 'queued' ORDER BY CASE WHEN sender = 'system' AND json_valid(meta) AND json_extract(meta, '$.event') = 'turn.continued' THEN 0 ELSE 1 END, id";
+
 export function createLedgerHandover(
   ctx: LedgerContext,
   sessions: LedgerSessions,
@@ -405,7 +408,7 @@ export function createLedgerHandover(
     }
     // Held messages move to the new session; the driver prepends the opening brief to the first one.
     messages.stopChecklistReminderIn(p, old.id);
-    const held = db.all<MessageDbRow>("SELECT * FROM messages WHERE conversation_id = ? AND session_id = ? AND status = 'queued' ORDER BY id", conversationId, old.id);
+    const held = db.all<MessageDbRow>(HELD_MESSAGES_SQL, conversationId, old.id);
     for (const message of held) {
       deletePendingSessionSend(db, old.id, message.id);
       db.run("UPDATE messages SET session_id = ?, updated_at = ? WHERE id = ?", next.id, now(), message.id);
@@ -1027,6 +1030,7 @@ export function createLedgerHandover(
   };
 
   return {
+    hasActiveIn: (conversationId: ConversationId) => activeOf(conversationId) !== undefined,
     renewSession,
     cancelHandoverIn,
     switchVendorIn,

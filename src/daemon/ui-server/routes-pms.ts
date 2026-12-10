@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   API_PATHS,
   type ArchivePmResponse,
+  type ContinueTurnResponse,
   type CreatePmResponse,
   type EditPersonaResponse,
   type MemoryEnvResponse,
@@ -12,8 +13,10 @@ import {
   type PickFolderResponse,
   type PmLookResponse,
   type PmPinResponse,
+  type PutFallbackResponse,
   type PutMemoryEnvResponse,
   type PutMemoryFileResponse,
+  type PutPmFallbackResponse,
   type RenewSessionResponse,
   type RetryMessageResponse,
   type TurnReplyView,
@@ -27,7 +30,10 @@ import {
   parseEditPersonaBody,
   parsePmLookBody,
   parsePmPinBody,
+  parsePutFallbackBody,
   parsePutMemoryEnvBody,
+  parsePutPmFallbackBody,
+  parseTurnResumeBody,
   pickFolderBodySchema,
   putMemoryFileBodySchema,
   setScheduleEnabledBodySchema,
@@ -69,6 +75,15 @@ function registerPersonaRoutes(routes: FastifyInstance, c: UiCtx): void {
   routes.put("/api/pms/:id/pin", async (req): Promise<PmPinResponse> => {
     const pmId = idParam(req.params, "pm id");
     return { pm: ledger.setPmPinned(pmId, parsePmPinBody(req.body).pinned) };
+  });
+
+  routes.put(API_PATHS.fallback, async (req): Promise<PutFallbackResponse> => {
+    return { vendor: ledger.setDefaultFallback(parsePutFallbackBody(req.body).vendor) };
+  });
+
+  routes.put("/api/pms/:id/fallback", async (req): Promise<PutPmFallbackResponse> => {
+    const pmId = idParam(req.params, "pm id");
+    return { pm: ledger.setPmFallback(pmId, parsePutPmFallbackBody(req.body).vendor) };
   });
 
   routes.post("/api/persona-changes/:id/revert", async (req): Promise<EditPersonaResponse> => {
@@ -173,7 +188,14 @@ export function registerPmRoutes(routes: FastifyInstance, c: UiCtx): void {
   });
 
   routes.post("/api/messages/:id/retry", async (req, reply) => {
-    const result = ledger.retryMessage(idParam(req.params, "message id"));
+    const { vendor } = parseTurnResumeBody(req.body);
+    const result = ledger.retryMessage(idParam(req.params, "message id"), vendor);
     return reply.code(202).send({ messageId: result.messageId } satisfies RetryMessageResponse);
+  });
+
+  routes.post("/api/turns/:id/continue", async (req, reply) => {
+    const { vendor } = parseTurnResumeBody(req.body);
+    const result = ledger.continueTurn(idParam(req.params, "turn id"), vendor);
+    return reply.code(202).send({ messageId: result.messageId } satisfies ContinueTurnResponse);
   });
 }

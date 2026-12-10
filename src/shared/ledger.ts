@@ -30,12 +30,14 @@ import type {
   AgentRole,
   Conversation,
   ConversationId,
+  FallbackChoice,
   HealthModule,
   Message,
   MessageId,
   PersonaChange,
   PersonaChangeId,
   Pm,
+  PmFallbackChoice,
   PmId,
   Project,
   ProjectFolder,
@@ -70,6 +72,7 @@ import { API_ERRORS } from "./errors.ts";
 import type { AgentVendor, ModelCatalog } from "./vendors.ts";
 import type { UserBlockerId } from "./user-blockers.ts";
 import type { WorkerPick } from "./worker.ts";
+import type { TurnId } from "./turn.ts";
 import type { TurnReplyView } from "./turn-reply.ts";
 import type { HubFileArg } from "./deliverables.ts";
 import type { SentFile } from "./sent-files.ts";
@@ -394,11 +397,15 @@ export interface Ledger extends LedgerHandoverWork {
    * Postcondition: pinned=true keeps an existing pinnedAt or records now(); pinned=false clears it; returns the PM and emits pm.updated only when the pin changed.
    */
   setPmPinned(pmId: PmId, pinned: boolean): Pm;
+  setDefaultFallback(vendor: FallbackChoice): FallbackChoice;
+  setPmFallback(pmId: PmId, vendor: PmFallbackChoice): Pm;
   pmProjectMainFolder(pmId: PmId): string | null;
   pmProjectFolders?(pmId: PmId): ProjectFolder[] | null;
   editPersona(pmId: PmId, input: EditPersonaInput, actor: LedgerActor): EditPersonaResult;
   revertPersonaChange(changeId: PersonaChangeId): EditPersonaResult;
-  retryMessage(messageId: MessageId): { messageId: MessageId };
+  retryMessage(messageId: MessageId, vendor?: AgentVendor): { messageId: MessageId };
+  continueTurn(turnId: TurnId, vendor?: AgentVendor): { messageId: MessageId };
+  fallbackOnHold?(sessionId: SessionId): boolean;
   renewSession(pmId: PmId): { handoverId: HandoverId };
   runAutoRenew(): void;
   sessionPreamble(sessionId: SessionId, options?: SessionPreambleOptions): string | null;

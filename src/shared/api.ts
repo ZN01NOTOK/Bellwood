@@ -1,12 +1,14 @@
 import type {
   Conversation,
   ConversationId,
+  FallbackChoice,
   HealthEntry,
   HealthModule,
   Message,
   MessageId,
   PersonaChangeId,
   Pm,
+  PmFallbackChoice,
   PmId,
   Project,
   ProjectFolder,
@@ -47,7 +49,7 @@ import type { FileAction } from "./preview.ts";
 import type { ServerInfo } from "./server-info.ts";
 import type { DeviceFingerprint, MeshLinkKind } from "./mesh.ts";
 import type { WorkerPick } from "./worker.ts";
-import type { TurnSummary } from "./turn.ts";
+import type { TurnId, TurnSummary } from "./turn.ts";
 import {
   memoryOwnerKey,
   type MemoryEnvEntry,
@@ -78,6 +80,8 @@ export const API_PATHS = {
   persona: (pmId: PmId) => `/api/pms/${pmId}/persona`,
   pmLook: (pmId: PmId) => `/api/pms/${pmId}/look`,
   pmPin: (pmId: PmId) => `/api/pms/${pmId}/pin`,
+  pmFallback: (pmId: PmId) => `/api/pms/${pmId}/fallback`,
+  fallback: "/api/fallback",
   pmCapabilities: (pmId: PmId) => `/api/pms/${pmId}/capabilities`,
   routerCapabilities: "/api/router/capabilities",
   defaultCapabilities: "/api/defaults/capabilities",
@@ -96,6 +100,7 @@ export const API_PATHS = {
   archivePm: (id: PmId) => `/api/pms/${id}/archive`,
   unarchivePm: (id: PmId) => `/api/pms/${id}/unarchive`,
   retryMessage: (messageId: MessageId) => `/api/messages/${messageId}/retry`,
+  continueTurn: (turnId: TurnId) => `/api/turns/${turnId}/continue`,
   messageTurnReply: (messageId: MessageId) => `/api/messages/${messageId}/turn-reply`,
   recheckUserBlocker: (id: UserBlockerId) => `/api/user-blockers/${id}/recheck`,
   decideSandboxApproval: (id: SandboxApprovalId) => `/api/sandbox-approvals/${id}/decide`,
@@ -235,6 +240,7 @@ export interface StateSnapshot {
   health: HealthEntry[];
   schedules: ScheduleRecord[];
   router: RouterSlice;
+  fallback?: FallbackChoice;
   activeTaskGraphs: TaskGraph[];
   pendingSandboxApprovals?: SandboxApprovalSummary[];
   pendingAppApprovals?: AppApprovalSummary[];
@@ -459,8 +465,36 @@ export interface ArchivePmResponse {
   pm: Pm;
 }
 
+export interface RetryMessageRequest {
+  vendor?: AgentVendor;
+}
+
 export interface RetryMessageResponse {
   messageId: MessageId;
+}
+
+export interface ContinueTurnRequest {
+  vendor?: AgentVendor;
+}
+
+export interface ContinueTurnResponse {
+  messageId: MessageId;
+}
+
+export interface PutFallbackRequest {
+  vendor: FallbackChoice;
+}
+
+export interface PutFallbackResponse {
+  vendor: FallbackChoice;
+}
+
+export interface PutPmFallbackRequest {
+  vendor: PmFallbackChoice;
+}
+
+export interface PutPmFallbackResponse {
+  pm: Pm;
 }
 
 export interface RewindMessageResponse {
@@ -511,6 +545,7 @@ export const CHANGE_TYPES = [
   "schedule.updated",
   "schedule.removed",
   "router.settings.updated",
+  "fallback.updated",
   "router.item.created",
   "router.item.updated",
   "router.reports.archived_all",
@@ -540,6 +575,7 @@ export interface ChangeDataMap {
   "schedule.updated": { schedule: ScheduleRecord };
   "schedule.removed": { scheduleId: ScheduleId };
   "router.settings.updated": { settings: RouterSettings };
+  "fallback.updated": { vendor: FallbackChoice };
   "router.item.created": { item: RouterItem };
   "router.item.updated": { item: RouterItem };
   "router.reports.archived_all": { archivedIds: RouterItemId[]; updatedAt: number };

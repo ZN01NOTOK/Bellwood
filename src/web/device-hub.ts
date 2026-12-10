@@ -22,6 +22,7 @@ import {
   type ConversationId,
   type DeviceInfo,
   type HealthEntry,
+  type AgentVendor,
   type MessageId,
   type PostMessageRequest,
   type PmId,
@@ -563,10 +564,10 @@ export class DeviceHub {
     void this.submit(pending.conversationId, clientId, pending.text, pending.attachments.map((a) => a.id), pending.workerPick ?? null);
   };
 
-  retryMessage = async (messageId: MessageId): Promise<void> => {
+  retryMessage = async (messageId: MessageId, vendor?: AgentVendor): Promise<void> => {
     this.dispatch({ type: "retryStart", messageId });
     try {
-      await this.client.postRetryMessage(messageId);
+      await this.client.postRetryMessage(messageId, vendor === undefined ? undefined : { vendor });
     } catch {
       if (this.alive) this.dispatch({ type: "retryFailed", messageId });
     }

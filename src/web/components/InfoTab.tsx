@@ -10,6 +10,7 @@ import {
   type ModelCatalog,
   type PersonaChange,
   type PersonaView,
+  type FallbackChoice,
   type Pm,
   type Project,
   type ProjectFolder,
@@ -40,6 +41,7 @@ import { PanelBody, PanelRow, PanelState } from "../ui/panel.tsx";
 import { AgentRows } from "./AgentRows.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
+import { PmFallbackRow } from "./FallbackSettings.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
 import { MemoryEnvEditor } from "./MemoryEnvEditor.tsx";
 import { WorktreeSetupGroup } from "./ProjectGroups.tsx";
@@ -71,6 +73,8 @@ export interface InfoTabProps {
   onManageProviders?: () => void;
   onEditDefaults?: () => void;
   onOpenWorker?: (conversationId: ConversationId) => void;
+  /** This computer's Fallback, which the PM follows when set to Default. */
+  defaultFallback?: FallbackChoice;
 }
 
 export function formatModelSummary(persona: Pick<PersonaView, "vendor" | "model" | "effort">, catalog: ModelCatalog): string {
@@ -430,6 +434,7 @@ function InfoDetailPage({
   onManageProviders,
   onEditDefaults,
   onOpenWorker,
+  defaultFallback,
 }: {
   onBrowseFolder?: (id: number) => void;
   page: InfoPage;
@@ -444,6 +449,7 @@ function InfoDetailPage({
   onManageProviders: (() => void) | undefined;
   onEditDefaults: (() => void) | undefined;
   onOpenWorker: ((conversationId: ConversationId) => void) | undefined;
+  defaultFallback: FallbackChoice;
 }) {
   const client = useClient();
   const qc = useHubQueryClient();
@@ -487,6 +493,7 @@ function InfoDetailPage({
             </div>
           </div>
         )}
+        <PmFallbackRow pm={pm} defaultFallback={defaultFallback} disabled={locked} />
       </SettingsGroup>
     );
   }
@@ -595,6 +602,7 @@ export function InfoTab({
   onManageProviders,
   onEditDefaults,
   onOpenWorker,
+  defaultFallback = "off",
 }: InfoTabProps): React.ReactElement {
   const { load, retry, set } = usePersona(pm.id, rev);
   const archived = pm.archivedAt != null;
@@ -625,6 +633,7 @@ export function InfoTab({
               onManageProviders={onManageProviders}
               onEditDefaults={onEditDefaults}
               onOpenWorker={onOpenWorker}
+              defaultFallback={defaultFallback}
             />
           )}
         </div>

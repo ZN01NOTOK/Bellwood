@@ -165,6 +165,7 @@ function ConversationPane({
         onFocusDone={c.clearFocus}
         onOpenProfile={openProfile}
         onManageProviders={onManageCurrentProviders}
+        defaultFallback={state.fallback}
         link={c.link}
       />
     );

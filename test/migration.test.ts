@@ -2751,3 +2751,41 @@ describe("0069_readonly_detached_worktree", () => {
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });
 });
+
+describe("0072_fallback_vendors", () => {
+  it("upgrades from 0071, enforces single-row global default and PM cascade, and reruns idempotently", () => {
+    const db = open();
+    expect(migrate(db, migrationsUpTo(71))).toMatchObject({ from: 0, to: 71 });
+    db.run("INSERT INTO pms (id, name, vendor, created_at) VALUES (1, '小林', 'claude', 100)");
+
+    expect(migrate(db, migrationsDir)).toMatchObject({ from: 71, to: LATEST_VERSION });
+
+    db.run("INSERT INTO fallback_default (id, vendor, updated_at) VALUES (1, 'codex', 200)");
+    expect(() => db.run("INSERT INTO fallback_default (id, vendor, updated_at) VALUES (2, 'agy', 200)")).toThrow(/CHECK/);
+
+    db.run("INSERT INTO pm_fallbacks (pm_id, vendor, updated_at) VALUES (1, NULL, 300)");
+    expect(db.get("SELECT pm_id, vendor, updated_at FROM pm_fallbacks WHERE pm_id = 1")).toEqual({
+      pm_id: 1,
+      vendor: null,
+      updated_at: 300,
+    });
+
+    db.exec("PRAGMA user_version = 71");
+    expect(() => migrate(db, migrationsDir)).not.toThrow();
+    expect(userVersion(db)).toBe(LATEST_VERSION);
+    expect(db.get("SELECT id, vendor, updated_at FROM fallback_default WHERE id = 1")).toEqual({
+      id: 1,
+      vendor: "codex",
+      updated_at: 200,
+    });
+    expect(db.get("SELECT pm_id, vendor, updated_at FROM pm_fallbacks WHERE pm_id = 1")).toEqual({
+      pm_id: 1,
+      vendor: null,
+      updated_at: 300,
+    });
+
+    db.run("DELETE FROM pms WHERE id = 1");
+    expect(db.get("SELECT 1 FROM pm_fallbacks WHERE pm_id = 1")).toBeUndefined();
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+});

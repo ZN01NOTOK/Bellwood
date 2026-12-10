@@ -423,7 +423,7 @@ const PATCHES: Record<PatchName, (page: Page) => Promise<unknown>> = {
             ...conv,
             turns: [...(conv.turns ?? []), {
               id: turnId, sessionId, conversationId: pmConvId, cause: "input", status: "running", outcome: null,
-              stopSource: null, parentTurnId: null, startedAt: NOW - 28_000, endedAt: null, durationMs: null,
+              stopSource: null, failureReason: null, parentTurnId: null, startedAt: NOW - 28_000, endedAt: null, durationMs: null,
               firstOutputId: baseId + 2, lastOutputId: baseId + 6, background: null,
               inputs: [{ messageId: baseId + 1, role: "opening", afterMessageId: conversation.messages.at(-1)?.id ?? null }],
             }],

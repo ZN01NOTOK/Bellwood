@@ -1425,12 +1425,17 @@ describe("重试失败的消息", () => {
     makeUserMessage({ status: "failed", failureReason: "claude_not_found: nope", ...over });
   const snapshotWith = (m: ReturnType<typeof failed>) =>
     makeSnapshot({ conversations: [makeConvSnapshot([m], { conversation: { id: 1, pmId: 1 } })] });
+  // A missing provider in a PM chat opens the Retry menu; plain Retry keeps the provider.
+  const resend = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(log()).getByRole("button", { name: "Not sent. Click to resend" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Retry" }));
+  };
 
   it("失败的消息有“重试”：点了发 POST retry，按钮变“重试中”，推回排队中后按钮和原因都没了", async () => {
     const user = userEvent.setup();
     const ws = await boot(snapshotWith(failed({ id: 5 })));
     expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" }).getAttribute("title")).toContain("找不到 Claude");
-    await user.click(within(log()).getByRole("button", { name: "Not sent. Click to resend" }));
+    await resend(user);
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/messages\/5\/retry$/)).toHaveLength(1));
     expect(api.callsTo("POST", /retry$/)[0]?.body).toBeUndefined();
     expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" })).toBeDisabled();
@@ -1445,11 +1450,11 @@ describe("重试失败的消息", () => {
     const user = userEvent.setup();
     await boot(snapshotWith(failed({ id: 5 })));
     api.retryMessage = () => ({ status: 409, body: { error: "这条消息不能重试", code: "conflict" } });
-    await user.click(within(log()).getByRole("button", { name: "Not sent. Click to resend" }));
+    await resend(user);
     await waitFor(() => expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" }).getAttribute("title")).toContain("Resend failed"));
     expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" })).toBeEnabled();
     api.retryMessage = (id) => ({ status: 202, body: { messageId: id } });
-    await user.click(within(log()).getByRole("button", { name: "Not sent. Click to resend" }));
+    await resend(user);
     await waitFor(() => expect(api.callsTo("POST", /retry$/)).toHaveLength(2));
     await waitFor(() => expect(within(log()).queryByTitle(/Resend failed/)).toBeNull());
   });
@@ -1472,7 +1477,7 @@ describe("重试失败的消息", () => {
   it("重试后又失败：重新出现“重试”，不卡在“重试中”", async () => {
     const user = userEvent.setup();
     const ws = await boot(snapshotWith(failed({ id: 5 })));
-    await user.click(within(log()).getByRole("button", { name: "Not sent. Click to resend" }));
+    await resend(user);
     push(ws, messageChange(11, "message.updated", failed({ id: 5, status: "queued", failureReason: null })));
     push(ws, messageChange(12, "message.updated", failed({ id: 5, failureReason: "spawn_failed: x" })));
     expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" })).toBeEnabled();

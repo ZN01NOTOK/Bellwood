@@ -1,5 +1,6 @@
 import { isJellyColorId, isPmFruit } from "../../shared/slimes.ts";
 import { normalizeHealthVendor } from "../../shared/domain.ts";
+import { isAgentVendor, type AgentVendor } from "../../shared/vendors.ts";
 import type {
   Conversation,
   ConversationKind,
@@ -12,6 +13,7 @@ import type {
   PersonaActor,
   PersonaChange,
   Pm,
+  PmFallbackChoice,
   Project,
   ProjectFolder,
   ProjectStatus,
@@ -22,11 +24,10 @@ import type {
 } from "../../shared/domain.ts";
 import { parseReviewTarget } from "../../shared/review.ts";
 import type { ScheduleKind, ScheduleRecord, ScheduleStatus } from "../../shared/schedule.ts";
-import type { AgentVendor } from "../../shared/vendors.ts";
 import type { WorkerRoleActor, WorkerRoleChange } from "../../shared/worker-roles.ts";
 
 export const PM_SELECT =
-  "SELECT p.*, a.archived_at, l.fruit AS look_fruit, l.color AS look_color, pin.pinned_at FROM pms p LEFT JOIN pm_archives a ON a.pm_id = p.id LEFT JOIN pm_looks l ON l.pm_id = p.id LEFT JOIN pm_pins pin ON pin.pm_id = p.id";
+  "SELECT p.*, a.archived_at, l.fruit AS look_fruit, l.color AS look_color, pin.pinned_at, CASE WHEN fb.pm_id IS NULL THEN 'default' WHEN fb.vendor IS NULL THEN 'off' ELSE fb.vendor END AS fallback_vendor FROM pms p LEFT JOIN pm_archives a ON a.pm_id = p.id LEFT JOIN pm_looks l ON l.pm_id = p.id LEFT JOIN pm_pins pin ON pin.pm_id = p.id LEFT JOIN pm_fallbacks fb ON fb.pm_id = p.id";
 
 export interface PmDbRow {
   id: number;
@@ -42,6 +43,7 @@ export interface PmDbRow {
   look_fruit?: string | null;
   look_color?: string | null;
   pinned_at?: number | null;
+  fallback_vendor?: string | null;
 }
 
 export interface ProjectDbRow {
@@ -186,6 +188,12 @@ export interface HealthDbRow {
   updated_at: number;
 }
 
+function toPmFallback(raw: string | null | undefined): PmFallbackChoice {
+  if (raw === "off") return "off";
+  if (typeof raw === "string" && isAgentVendor(raw)) return raw;
+  return "default";
+}
+
 export function toPm(row: PmDbRow): Pm {
   return {
     id: row.id,
@@ -199,6 +207,7 @@ export function toPm(row: PmDbRow): Pm {
     createdAt: row.created_at,
     archivedAt: row.archived_at ?? null,
     pinnedAt: row.pinned_at ?? null,
+    fallback: toPmFallback(row.fallback_vendor),
   };
 }
 

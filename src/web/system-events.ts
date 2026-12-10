@@ -50,7 +50,7 @@ export function eventGroupFamily(message: Message): EventFamily | null {
   }
   if (message.sender !== "system") return null;
   const event = systemEventOf(message);
-  if (event?.event === "schedule.run" || event?.event === "session.renewed" || event?.event === "turn.steer_interrupted") return null;
+  if (event?.event === "schedule.run" || event?.event === "session.renewed" || event?.event === "turn.steer_interrupted" || event?.event === "turn.continued") return null;
   if (event?.event === "schedule.failed" || event?.event === "handover.failed") return "danger";
   return "system";
 }
@@ -84,6 +84,18 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
         text: Array.isArray(event.tools) && event.tools.length > 0 ? formatSteerInterruptedNotice(event.tools) : text,
         tone: "neutral",
       };
+    case "turn.continued": {
+      if (message.status !== "failed") return { family: "system", icon: "refresh", tag: "Continued", text, tone: "neutral" };
+      const raw = message.failureReason;
+      return {
+        family: "danger",
+        icon: "error",
+        tag: "Continue failed",
+        text: raw === null ? text : describeFailure(raw, { unknown: "raw", vendor }).text,
+        tone: "danger",
+        ...(raw !== null ? { rawTitle: raw } : {}),
+      };
+    }
     case "schedule.failed": {
       const reason =
         event.rawReason === undefined ? null : describeFailure(event.rawReason, { unknown: "raw", vendor: event.vendor ?? vendor }).text;

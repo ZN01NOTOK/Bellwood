@@ -994,6 +994,49 @@ describe("session.send 处理函数：任务图交付单发送前异步补齐 di
     expect(enrich2).not.toHaveBeenCalled();
     expect(send2).not.toHaveBeenCalled();
   });
+
+  it("skips initial rate-limit hold for turn.continued on attempt 0, holds retries, and returns handover when fallbackOnHold triggers", async () => {
+    const resetsAt = Math.floor((NOW + 120_000) / 1000);
+    const rateLimit: RateLimitInfo = { status: "rejected", resetsAt, windows: {} };
+
+    // Manual same-vendor Continue (turn.continued) skips waitsForRateLimitReset on attempt 0.
+    const contMsg = message({
+      sender: "system",
+      text: "【系统】继续",
+      meta: { event: "turn.continued", sessionId: 1, turnId: 42 },
+    });
+    const t1 = deps({ message: contMsg, rateLimit });
+    t1.d.ledger.getMessage = vi.fn(() => (t1.send.mock.calls.length > 0 ? { ...contMsg, status: "delivered" as const } : contMsg));
+    expect(await createSessionSendHandler(t1.d)(action("session.send", { sessionId: 1, messageId: 7, source: "system" }))).toEqual({
+      kind: "done",
+    });
+    expect(t1.send).toHaveBeenCalledTimes(1);
+
+    // Retrying turn.continued (attempts > 0) respects waitsForRateLimitReset again.
+    const t2 = deps({ message: contMsg, rateLimit });
+    const retryAction = { ...action("session.send", { sessionId: 1, messageId: 7, source: "system" }), attempts: 1 };
+    const heldRetry = await createSessionSendHandler(t2.d)(retryAction);
+    expect(heldRetry).toMatchObject({ kind: "later", reason: "rate_limited" });
+
+    // Normal held system message triggers fallbackOnHold -> handover deferral when true, rate_limited when false.
+    const wakeMsg = message({ sender: "system", text: "wakeup", meta: { event: "pm.wakeup", source: "task_graph", ref: "1" } });
+    const t3 = deps({ message: wakeMsg, rateLimit });
+    t3.d.ledger.fallbackOnHold = vi.fn(() => true);
+    expect(await createSessionSendHandler(t3.d)(action("session.send", { sessionId: 1, messageId: 7, source: "system" }))).toEqual({
+      kind: "later",
+      delayMs: QUEUED_RECHECK_MS,
+      reason: "handover",
+    });
+    expect(t3.d.ledger.fallbackOnHold).toHaveBeenCalledWith(1);
+    expect(t3.send).not.toHaveBeenCalled();
+
+    const t4 = deps({ message: wakeMsg, rateLimit });
+    t4.d.ledger.fallbackOnHold = vi.fn(() => false);
+    expect(await createSessionSendHandler(t4.d)(action("session.send", { sessionId: 1, messageId: 7, source: "system" }))).toMatchObject({
+      kind: "later",
+      reason: "rate_limited",
+    });
+  });
 });
 
 describe("worktree.sync handler", () => {

@@ -217,7 +217,7 @@ describe("olderDone", () => {
   it("keeps a completed turn when an in-flight page returns its running summary", () => {
     const running: TurnSummary = {
       id: 5, sessionId: 1, conversationId: 1, cause: "input", status: "running", outcome: null, stopSource: null,
-      parentTurnId: null, startedAt: 0, endedAt: null, durationMs: null, firstOutputId: 3, lastOutputId: 3,
+      failureReason: null, parentTurnId: null, startedAt: 0, endedAt: null, durationMs: null, firstOutputId: 3, lastOutputId: 3,
       inputs: [{ messageId: 2, role: "opening", afterMessageId: null }], background: null,
     };
     const active = loaded({
@@ -1013,5 +1013,25 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
     const legacyLoaded = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({ router: legacyRouter }) });
     expect(legacyLoaded.router.briefingsHasMore).toBe(true);
     expect(legacyLoaded.router.commandsHasMore).toBe(false);
+  });
+
+  it("hydrates fallback from snapshot (defaulting to off), updates on fallback.updated, and detects failureReason changes in turn.updated", () => {
+    const legacy = reducer(initialState, { type: "loaded", snapshot: makeSnapshot() });
+    expect(legacy.fallback).toBe("off");
+
+    const configured = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({ fallback: "codex" }) });
+    expect(configured.fallback).toBe("codex");
+
+    const updated = applyChange(configured, changeOf(configured.seq + 1, "fallback.updated", { vendor: "agy" }));
+    expect(updated.fallback).toBe("agy");
+
+    const turnBase: TurnSummary = {
+      id: 9, sessionId: 1, conversationId: 1, cause: "input", status: "ended", outcome: "failed", stopSource: null,
+      failureReason: null, parentTurnId: null, startedAt: 1, endedAt: 2, durationMs: 1, firstOutputId: 1, lastOutputId: 1,
+      inputs: [], background: null,
+    };
+    const withTurn = loaded({ conversations: [{ ...makeConvSnapshot([makeMessage({ id: 1 })]), turns: [turnBase] }] });
+    const withReason = applyChange(withTurn, changeOf(withTurn.seq + 1, "turn.updated", { turn: { ...turnBase, failureReason: "429 rate_limit_error" } }));
+    expect(withReason.conversations[1]?.turns?.[0]?.failureReason).toBe("429 rate_limit_error");
   });
 });

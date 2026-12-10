@@ -40,6 +40,10 @@ import type {
   DecideTaskNodeRequest,
   PickFolderRequest,
   EditPersonaRequest,
+  RetryMessageRequest,
+  ContinueTurnRequest,
+  PutFallbackRequest,
+  PutPmFallbackRequest,
   HealthEntry,
   Message,
   ConversationsLookup,
@@ -563,7 +567,10 @@ export class FakeApi {
     const fileName = name ?? "文件";
     return { status: 200, body: makeAttachment({ id, name: fileName, size: file.size, mime: /\.(png|jpe?g|gif|webp)$/i.test(fileName) ? "image/png" : "application/octet-stream" }) };
   };
-  retryMessage: (messageId: number) => Reply | Promise<Reply> = (messageId) => ({ status: 202, body: { messageId } });
+  retryMessage: (messageId: number, body: RetryMessageRequest) => Reply | Promise<Reply> = (messageId) => ({ status: 202, body: { messageId } });
+  continueTurn: (turnId: number, body: ContinueTurnRequest) => Reply | Promise<Reply> = () => ({ status: 202, body: { messageId: 9_001 } });
+  putFallback: (body: PutFallbackRequest) => Reply | Promise<Reply> = (body) => ({ status: 200, body: { vendor: body.vendor } });
+  putPmFallback: (pmId: number, body: PutPmFallbackRequest) => Reply | Promise<Reply> = (pmId, body) => ({ status: 200, body: { pm: makePm({ id: pmId, fallback: body.vendor }) } });
   renewSession: (pmId: number) => Reply | Promise<Reply> = () => ({ status: 202, body: { handoverId: 99 } });
   archivePm: (pmId: number) => Reply | Promise<Reply> = (pmId) => ({
     status: 200,
@@ -1293,7 +1300,12 @@ export class FakeApi {
     const unarchive = /^\/api\/pms\/(\d+)\/unarchive$/.exec(url.pathname);
     if (unarchive && method === "POST") return jsonResponse(await this.unarchivePm(Number(unarchive[1])));
     const retry = /^\/api\/messages\/(\d+)\/retry$/.exec(url.pathname);
-    if (retry && method === "POST") return jsonResponse(await this.retryMessage(Number(retry[1])));
+    if (retry && method === "POST") return jsonResponse(await this.retryMessage(Number(retry[1]), body ?? {}));
+    const continueTurn = /^\/api\/turns\/(\d+)\/continue$/.exec(url.pathname);
+    if (continueTurn && method === "POST") return jsonResponse(await this.continueTurn(Number(continueTurn[1]), body ?? {}));
+    if (method === "PUT" && url.pathname === API_PATHS.fallback) return jsonResponse(await this.putFallback(body));
+    const pmFallback = /^\/api\/pms\/(\d+)\/fallback$/.exec(url.pathname);
+    if (pmFallback && method === "PUT") return jsonResponse(await this.putPmFallback(Number(pmFallback[1]), body));
     if (method === "GET" && url.pathname === API_PATHS.routerDigest) return jsonResponse(await this.routerDigest());
     if (method === "GET" && url.pathname === API_PATHS.routerItems) return jsonResponse(await this.routerItems(url.searchParams));
     if (method === "POST" && url.pathname === API_PATHS.routerReportsArchiveAll) return jsonResponse(await this.archiveAllRouterReports());

@@ -33,8 +33,10 @@ import { createLedgerHubCommands } from "./hub-commands.ts";
 import { createLedgerLaunchContext } from "./launch-context.ts";
 import { createLedgerLoadedSkills } from "./loaded-skills.ts";
 import { createLedgerMessages } from "./messages.ts";
-import { createLedgerTurns } from "./turns.ts";
+import { createLedgerTurns, type SettledTurn } from "./turns.ts";
 import { createLedgerTurnTools } from "./turn-tools.ts";
+import { createLedgerTurnResume } from "./turn-resume.ts";
+import { createLedgerFallback } from "./fallback.ts";
 import { createWorkerActivity } from "./worker-activity.ts";
 import { createTurnReceiptSettlement, failSessionSendIn } from "./settle-turn.ts";
 import { createDriverEventDrain } from "./driver-events.ts";
@@ -454,6 +456,20 @@ function buildMemoryEnvStore(files: LedgerFiles, existing?: MemoryEnvStore): Mem
   });
 }
 
+function failedExitMessageIds(
+  exited: SettledTurn | null,
+  event: Extract<DriverEvent, { type: "session.exited" | "driver.error" }>,
+): MessageId[] {
+  const ids = new Set<MessageId>();
+  if (exited !== null) {
+    for (const input of exited.inputs) if (input.outcome === "failed") ids.add(input.messageId);
+  }
+  if (event.type === "driver.error" || event.reason === "crash" || event.reason === "startup_failed") {
+    for (const id of event.messageIds ?? []) ids.add(id);
+  }
+  return [...ids];
+}
+
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   installSlotAdmission(db); installWatchLinkClose(db); installWorkerKindGuards(db);
   const ctx = createLedgerContext(db, options);
@@ -480,9 +496,10 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     userHome,
     tmpDirs: options.shareTmpDirs ?? ["/tmp", tmpdir()],
   });
+  const assertUserCanPost = (id: ConversationId) => { persona.assertConversationNotArchived(id); assertWorkerOpenForUser(db, id); };
   const messages = createLedgerMessages(ctx, sessions, {
-    assertUserCanPost: (id) => { persona.assertConversationNotArchived(id); assertWorkerOpenForUser(db, id); },
-    afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); }, afterUserRetry: (p, id) => { handover.userPostedIn(p, id); },
+    assertUserCanPost,
+    afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
     onIndependentAskCreated: (p, session, message, askOptions) => router.bridgeAskIn(p, session, message, askOptions),
     ownsInput: (id) => turns.ownsInput(id),
     requestTurnStop: (p, id, source) => turns.requestStopIn(p, id, source),
@@ -568,6 +585,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
   });
   const schedules = createLedgerSchedules(ctx, sessions, messages, persona);
+  const turnResume = createLedgerTurnResume(ctx, { sessions, messages, persona, turns, turnTools: tools, assertUserCanPost, afterUserRetry: (p, id) => handover.userPostedIn(p, id) });
+  const fallback = createLedgerFallback(ctx, { sessions, messages, persona, turns, turnTools: tools, hasActiveHandoverIn: handover.hasActiveIn });
   const workerRetention = createLedgerWorkerRetention(ctx, files);
   const tableRetention = createDbTableRetention(ctx);
   const workerView = createLedgerWorkerView(ctx, steps, {
@@ -629,13 +648,14 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       loadedSkills.afterDriverEvent(session, scoped);
       workers.afterDriverEvent(p, session, scoped, exited?.turn.stopSource ?? null);
       handover.afterDriverEvent(p, session, scoped);
+      if (scoped.type === "session.exited" || scoped.type === "driver.error") fallback.maybeFallbackIn(p, session.id, failedExitMessageIds(exited, scoped));
       schedules.afterDriverEvent(p, session, scoped);
       projectCatalog.afterDriverEvent(p, session, scoped);
     });
   };
 
   const completions = createTurnCompletionLedger(ctx, {
-    apply: createTurnReceiptSettlement(db, { reportHealthIn, turns, messages, reminders, workers, handover, schedules, projectCatalog }),
+    apply: createTurnReceiptSettlement(db, { reportHealthIn, turns, messages, reminders, workers, handover, schedules, projectCatalog, maybeFallbackIn: fallback.maybeFallbackIn }),
     onSettled: (receipt) => { driverEvents.onSettled(receipt); if (!closing.signal.aborted) stopSettlement.onSessionDrained(receipt.sessionId); },
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
   });
@@ -671,22 +691,14 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       const activeTaskGraphs = taskGraphs.activeSnapshotGraphs();
       const { conversations, sessions } = snapshotQueries.snapshotConversations(activeTaskGraphs);
       return {
-        seq: log.seq,
-        pms: db.all<PmDbRow>(`${PM_SELECT} ORDER BY p.id`).map(toPm),
+        seq: log.seq, pms: db.all<PmDbRow>(`${PM_SELECT} ORDER BY p.id`).map(toPm),
         projects: db.all<ProjectDbRow>("SELECT * FROM projects WHERE status = 'active' ORDER BY id").map(toProject),
-        folders: db
-          .all<ProjectFolderDbRow>(
-            `SELECT f.* FROM project_folders f JOIN projects p ON p.id = f.project_id
-             WHERE f.removed_at IS NULL AND p.status = 'active' ORDER BY f.id`,
-          )
-          .map(toProjectFolder),
-        conversations,
-        sessions,
-        health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
-        schedules: schedules.all(),
-        router: router.snapshotSlice(),
-        activeTaskGraphs,
-        ...workers.approvalSnapshot(),
+        folders: db.all<ProjectFolderDbRow>(
+          `SELECT f.* FROM project_folders f JOIN projects p ON p.id = f.project_id
+           WHERE f.removed_at IS NULL AND p.status = 'active' ORDER BY f.id`,
+        ).map(toProjectFolder),
+        conversations, sessions, health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
+        schedules: schedules.all(), router: router.snapshotSlice(), fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.approvalSnapshot(),
       };
     },
 
@@ -755,9 +767,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
     onActionFailed(action, error) {
       write((p) => {
-        failSessionSendIn(db, p, action, error, { turns, messages });
-        workers.actionFailedIn(p, action, error);
-        handover.actionFailedIn(p, action);
+        failSessionSendIn(db, p, action, error, { turns, messages }); workers.actionFailedIn(p, action, error); handover.actionFailedIn(p, action);
+        if (action.type === "session.send") fallback.maybeFallbackIn(p, action.params.sessionId, [action.params.messageId]);
         schedules.actionFailedIn(p, action);
       });
     },
@@ -780,7 +791,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     pmProjectMainFolder: projects.pmProjectMainFolder, pmProjectFolders: projects.pmProjectFolders,
     editPersona: persona.editPersona, revertPersonaChange: persona.revertPersonaChange,
 
-    retryMessage: messages.retryMessage,
+    ...turnResume, setDefaultFallback: fallback.setDefaultFallback, setPmFallback: fallback.setPmFallback, fallbackOnHold: fallback.fallbackOnHold,
     renewSession: handover.renewSession,
     waitsForHandover: handover.waitsForHandover,
     runAutoRenew: handover.runAutoRenew,

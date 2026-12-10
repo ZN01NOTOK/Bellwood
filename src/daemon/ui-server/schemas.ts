@@ -26,15 +26,21 @@ import {
   isValidCapabilityKey,
   normalizeName,
   type AgentVendor,
+  type ContinueTurnRequest,
   type CreatePmRequest,
   type CreateWorkerRoleRequest,
   type EditPersonaRequest,
+  type FallbackChoice,
   type JellyColorId,
   type CapabilitiesPatch,
+  type PmFallbackChoice,
   type PmFruit,
   type PmLookRequest,
   type PmPinRequest,
+  type PutFallbackRequest,
   type PutMemoryEnvRequest,
+  type PutPmFallbackRequest,
+  type RetryMessageRequest,
   type UpdateWorkerRoleRequest,
   type WorkerPick,
 } from "../../shared/index.ts";
@@ -63,6 +69,26 @@ const pmPinBodySchema = z.object({ pinned: z.boolean() }).strict();
 
 export function parsePmPinBody(body: unknown): PmPinRequest {
   return parseWithSchema(pmPinBodySchema, body);
+}
+
+const fallbackChoiceSchema: z.ZodType<FallbackChoice> = z.union([vendorSchema, z.literal("off")]);
+const pmFallbackChoiceSchema: z.ZodType<PmFallbackChoice> = z.union([vendorSchema, z.literal("off"), z.literal("default")]);
+const putFallbackBodySchema = z.object({ vendor: fallbackChoiceSchema }).strict();
+const putPmFallbackBodySchema = z.object({ vendor: pmFallbackChoiceSchema }).strict();
+const turnResumeBodySchema = z.object({ vendor: vendorSchema.optional() }).strict();
+
+export function parsePutFallbackBody(body: unknown): PutFallbackRequest {
+  return parseWithSchema(putFallbackBodySchema, body);
+}
+
+export function parsePutPmFallbackBody(body: unknown): PutPmFallbackRequest {
+  return parseWithSchema(putPmFallbackBodySchema, body);
+}
+
+export function parseTurnResumeBody(body: unknown): RetryMessageRequest & ContinueTurnRequest {
+  if (body === undefined || body === null) return {};
+  const raw = parseWithSchema(turnResumeBodySchema, body);
+  return raw.vendor === undefined ? {} : { vendor: raw.vendor };
 }
 
 const createPmBodySchema = z

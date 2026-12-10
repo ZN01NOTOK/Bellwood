@@ -9,6 +9,7 @@ import {
   isAgentVendor,
   isChecklistReminder, workerEventOf,
   isQuotaExhausted,
+  systemEventOf,
   type ActionHandler,
   type ActionResult,
   type ActionRow,
@@ -50,6 +51,7 @@ export interface HandlerDeps {
     | "waitsForFirstTurn"
     | "waitsForHandover"
     | "waitsForStop"
+    | "fallbackOnHold"
     | "graphDeliveryProbeTarget"
     | "enrichDeliveryNoteMessage"
     | "workerHandoffNavTarget"
@@ -111,9 +113,12 @@ function rateLimitWaitMs(
 
 function waitsForRateLimitReset(
   action: ActionRow<"session.send">,
-  message: Pick<Message, "sender">,
+  message: Pick<Message, "sender" | "meta">,
 ): boolean {
   const { source, resend, recovery } = action.params;
+  if (systemEventOf(message)?.event === "turn.continued") {
+    return resend === true || recovery === true || action.attempts > 0;
+  }
   return source === "system" || message.sender === "system" || resend === true || recovery === true || action.attempts > 0;
 }
 
@@ -201,7 +206,10 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
     if (waitsForRateLimitReset(action, message)) {
       const wait = rateLimitWaitMs(deps, sessionId);
-      if (wait !== null) return { kind: "later", delayMs: Math.min(wait + RATE_LIMIT_RECHECK_PAD_MS, RATE_LIMIT_RECHECK_MAX_MS), reason: "rate_limited" };
+      if (wait !== null) {
+        if (deps.ledger.fallbackOnHold?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
+        return { kind: "later", delayMs: Math.min(wait + RATE_LIMIT_RECHECK_PAD_MS, RATE_LIMIT_RECHECK_MAX_MS), reason: "rate_limited" };
+      }
     }
     let probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
     if (probeTarget !== null && deps.ledger.reconcileWorktreeBranches) {

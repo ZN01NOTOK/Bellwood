@@ -10,6 +10,7 @@ import { Button } from "../ui/button.tsx";
 import { useMessageEnter, type EnterItem } from "../useMessageEnter.ts";
 import { useStickToBottom } from "../useStickToBottom.ts";
 import { useFocusMessage, useVirtualRows } from "../useVirtualRows.ts";
+import { continuableTurn } from "./RetryMenu.tsx";
 import { EmptyConversation, EventGroupView, MessageBubble, PendingBubble, TurnView, revertedChangeIds, type AgentIdentity, type MessageActions } from "./Messages.tsx";
 
 const EMPTY_TURN = { work: [], checklists: [], parts: [], startedAt: 0, endedAt: 0 };
@@ -24,9 +25,11 @@ interface RowContext {
   revertedChanges: ReadonlySet<PersonaChangeId>;
   liveTurn: { streamSource?: StreamSource; key: string; status: React.ReactNode; stepStartedAt: number | null; streamingText: string | null | undefined } | null;
   leanReports: boolean;
+  failedTurn: TurnSummary | null;
+  failedNotice: Message | null;
 }
 
-function rowContent(index: number, { items, pending, agentOf, onRetry, actions, highlightId, revertedChanges, liveTurn, leanReports }: RowContext): React.ReactNode {
+function rowContent(index: number, { items, pending, agentOf, onRetry, actions, highlightId, revertedChanges, liveTurn, leanReports, failedTurn, failedNotice }: RowContext): React.ReactNode {
   const item = items[index];
   if (item === undefined) return <PendingBubble pending={pending[index - items.length]!} onRetry={onRetry} />;
   if (item.kind === "event_group") {
@@ -47,6 +50,8 @@ function rowContent(index: number, { items, pending, agentOf, onRetry, actions, 
         highlightId={highlightId}
         revertedChanges={revertedChanges}
         leanReports={leanReports}
+        failedTurn={item.turnId != null && item.turnId === failedTurn?.id ? failedTurn : null}
+        failedNotice={item.turnId != null && item.turnId === failedTurn?.id ? failedNotice : null}
       />
     );
   }
@@ -114,6 +119,9 @@ export const MessageList = memo(function MessageList({
   const grouped = groupMessages(messages, turns);
   const items = groupMessageRows(grouped.items);
   const revertedChanges = useMemo(() => revertedChangeIds(messages), [messages]);
+  const continuable = useMemo(() => continuableTurn(messages, turns), [messages, turns]);
+  const failedTurn = continuable?.turn ?? null;
+  const failedNotice = continuable?.notice ?? null;
   const busy = status != null || Boolean(streamingText);
   const streaming = busy && streamSource !== undefined;
   const lastKey = `${messages.findLast((m) => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0))?.id ?? 0}:${pending.length}:${busy}:${footer != null}`;
@@ -176,7 +184,7 @@ export const MessageList = memo(function MessageList({
   });
   useMessageEnter(enterRows, count, enterItemAt, typing, empty);
 
-  const rowContext: RowContext = { items, pending, agentOf, onRetry, actions, highlightId, revertedChanges, liveTurn, leanReports };
+  const rowContext: RowContext = { items, pending, agentOf, onRetry, actions, highlightId, revertedChanges, liveTurn, leanReports, failedTurn, failedNotice };
   const scrollMargin = virtualizer.options.scrollMargin;
 
   return (

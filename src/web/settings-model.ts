@@ -981,10 +981,12 @@ export function useProvidersSetting({
   const {
     selectableComputers,
     deviceKey: effectiveDeviceKey,
+    device,
     selectDevice: setSelectedDeviceKey,
     client: targetClient,
     isRemoteTarget,
   } = useProviderTarget(devices, defaultDeviceKey);
+  const fallback = device?.fallback ?? "off";
   const pageVisible = useSyncExternalStore(subscribePageVisibility, getPageVisibilitySnapshot, () => true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const queryKey = useMemo(() => PROVIDERS_QUERY_KEY(effectiveDeviceKey), [effectiveDeviceKey]);
@@ -1040,6 +1042,7 @@ export function useProvidersSetting({
       gitError,
       selectableComputers,
       deviceKey: effectiveDeviceKey,
+      fallback,
       selectDevice,
       targetClient,
       isRemoteTarget,
@@ -1054,6 +1057,7 @@ export function useProvidersSetting({
       claimAuthFlowAutoOpen,
       effectiveDeviceKey,
       enabled,
+      fallback,
       gitError,
       installGit,
       isAuthFlowCancelled,

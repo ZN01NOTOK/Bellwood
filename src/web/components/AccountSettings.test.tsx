@@ -146,4 +146,42 @@ describe("AccountSettings", () => {
     expect(await screen.findByText("Enter WDJB-MJHT on GitHub")).toBeInTheDocument();
     expect(api.callsTo("POST", /^\/api\/account\/login$/)[0]?.body).toEqual({ relayUrl: "https://custom-relay.test" });
   });
+
+  it("shows a disabled waiting state immediately after Match until the peer confirms", async () => {
+    const api = withAccount(
+      signedIn({
+        devices: [
+          { id: MAC, name: "Mac", platform: "darwin", fingerprint: FP, self: true, online: true, link: "local", lastSeenAt: null },
+        ],
+        approvals: [
+          { requestId: LINUX, device: { id: LINUX, name: "Linux", platform: "linux", fingerprint: FP }, requestedAt: 0, expiresAt: Date.now() + 600_000, sas: "042917", localConfirmed: false },
+        ],
+      }),
+    );
+    api.accountApprovalAnswer = (id, body) => ({
+      status: 200,
+      body: body.match
+        ? signedIn({
+            devices: [{ id: MAC, name: "Mac", platform: "darwin", fingerprint: FP, self: true, online: true, link: "local", lastSeenAt: null }],
+            approvals: [
+              { requestId: id, device: { id: LINUX, name: "Linux", platform: "linux", fingerprint: FP }, requestedAt: 0, expiresAt: Date.now() + 600_000, sas: "042917", localConfirmed: true },
+            ],
+          })
+        : signedIn({
+            devices: [{ id: MAC, name: "Mac", platform: "darwin", fingerprint: FP, self: true, online: true, link: "local", lastSeenAt: null }],
+            approvals: [],
+          }),
+    });
+    const waiting = await screen.findByRole("region", { name: "Waiting to join" });
+    fireEvent.click(within(waiting).getByRole("button", { name: "Match" }));
+    const pendingBtn = await within(waiting).findByRole("button", { name: "Waiting for Linux to confirm…" });
+    expect(pendingBtn).toBeDisabled();
+    expect(within(waiting).getByTestId("sas-code")).toHaveTextContent("042 917");
+    expect(within(waiting).queryByRole("button", { name: "Match" })).toBeNull();
+    expect(api.callsTo("POST", new RegExp(`^/api/account/approvals/${LINUX}/answer$`))[0]?.body).toEqual({ match: true });
+
+    fireEvent.click(within(waiting).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Waiting to join" })).toBeNull());
+    expect(api.callsTo("POST", new RegExp(`^/api/account/approvals/${LINUX}/answer$`))[1]?.body).toEqual({ match: false });
+  });
 });

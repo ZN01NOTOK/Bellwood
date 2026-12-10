@@ -45,8 +45,10 @@ function SasCode({ code }: { code: string }) {
 }
 
 function ApprovalRow({ account, approval, joining }: { account: Account; approval: MeshApprovalView; joining: boolean }) {
-  const { device, requestId, sas } = approval;
+  const { device, requestId, sas, localConfirmed = false } = approval;
   const busy = account.busy?.endsWith(`:${requestId}`) ?? false;
+  const confirming = account.busy === `answer:match:${requestId}`;
+  const waitingLabel = `Waiting for ${device.name} to confirm…`;
   return (
     <SettingsRow
       label={joining ? `Approve on ${device.name}` : device.name}
@@ -64,12 +66,27 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
         ) : (
           <span className="info-actions justify-end pointer-coarse:gap-y-3.5">
             <SasCode code={sas} />
-            <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, false)}>
-              Doesn't match
-            </InfoAction>
-            <Button size="sm" disabled={busy} onClick={() => void account.answerApproval(requestId, true)}>
-              Match
-            </Button>
+            {localConfirmed ? (
+              <>
+                <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, false)}>
+                  Cancel
+                </InfoAction>
+                <Button size="sm" disabled className="max-w-full" title={waitingLabel}>
+                  <Loader2 aria-hidden="true" />
+                  <span className="truncate">{waitingLabel}</span>
+                </Button>
+              </>
+            ) : (
+              <>
+                <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, false)}>
+                  Doesn't match
+                </InfoAction>
+                <Button size="sm" disabled={busy} onClick={() => void account.answerApproval(requestId, true)}>
+                  {confirming && <Loader2 aria-hidden="true" />}
+                  Match
+                </Button>
+              </>
+            )}
           </span>
         )
       }

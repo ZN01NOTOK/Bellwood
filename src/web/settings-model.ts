@@ -278,18 +278,14 @@ export function useAccount({ enabled = true }: { enabled?: boolean } = {}) {
     cancelSignIn: () => run("cancel", cancelAccountLogin),
     signOut: () => run("logout", postAccountLogout),
     beginApproval: (requestId: string) => run(`begin:${requestId}`, () => postApprovalBegin(requestId)),
-    answerApproval: (requestId: string, match: boolean) => run(`answer:${requestId}`, () => postApprovalAnswer(requestId, match)),
-    setPriority: (priority: DeviceId[]) => run("priority", () => putCenterPriority(priority)),
+    answerApproval: (requestId: string, match: boolean) => run(`answer:${match ? "match" : "reject"}:${requestId}`, () => postApprovalAnswer(requestId, match)),
+    setPriority: (priority: DeviceId[], targetId?: DeviceId) => run(targetId ? `priority:${targetId}` : "priority", () => putCenterPriority(priority)),
   };
 }
 
-export function movePriority(priority: readonly DeviceId[], id: DeviceId, delta: -1 | 1): DeviceId[] {
-  const from = priority.indexOf(id);
-  const to = from + delta;
-  if (from === -1 || to < 0 || to >= priority.length) return [...priority];
-  const next = [...priority];
-  [next[from], next[to]] = [next[to]!, next[from]!];
-  return next;
+export function promotePriority(priority: readonly DeviceId[], id: DeviceId): DeviceId[] {
+  if (!priority.includes(id) || priority[0] === id) return [...priority];
+  return [id, ...priority.filter((item) => item !== id)];
 }
 
 export const SESSIONS_POLL_MS = 3000;
@@ -825,17 +821,73 @@ function scanProviderWork(status: ProvidersStatusResponse, previous: ActiveProvi
   return { next, justSucceeded };
 }
 
-function useRefreshProviderDataWhenWorkFinishes(qc: QueryClient, status: ProvidersStatusResponse | undefined, targetClient: HubClient) {
-  const trackedActiveRef = useRef<ActiveProviderWork>({ jobs: new Set(), flows: new Set() });
+const EMPTY_PROVIDER_ROW_ERRORS: Partial<Record<AgentVendor, ErrorLike>> = {};
+type ProviderActionTarget = { readonly deviceKey: DeviceKey; readonly epoch: number };
+type ScopedState<T> = ProviderActionTarget & { readonly value: T };
+type ProviderActionGuard = {
+  readonly current: ProviderActionTarget;
+  readonly isCurrent: (target: ProviderActionTarget) => boolean;
+  readonly setBusy: (target: ProviderActionTarget, key: string) => void;
+  readonly clearBusy: (target: ProviderActionTarget, key: string) => void;
+};
+const sameActionTarget = (a: ProviderActionTarget, b: ProviderActionTarget) => a.deviceKey === b.deviceKey && a.epoch === b.epoch;
+
+function useScopedTargetState<T>(target: ProviderActionTarget, fallback: T) {
+  const [state, setState] = useState<ScopedState<T> | null>(null);
+  if (state !== null && !sameActionTarget(state, target)) setState(null);
+  return [state !== null && sameActionTarget(state, target) ? state.value : fallback, setState] as const;
+}
+
+// Scopes transient action state to (deviceKey, epoch) so cross-tab Computer switches never leak errors or busy flags.
+function useProviderActionGuard(deviceKey: DeviceKey): readonly [string | null, ProviderActionGuard] {
+  const [trackedDevice, setTrackedDevice] = useState<DeviceKey>(deviceKey);
+  const [epoch, setEpoch] = useState(0);
+  const activeEpoch = trackedDevice === deviceKey ? epoch : epoch + 1;
+  if (trackedDevice !== deviceKey) {
+    setTrackedDevice(deviceKey);
+    setEpoch(activeEpoch);
+  }
+  const current = useMemo<ProviderActionTarget>(() => ({ deviceKey, epoch: activeEpoch }), [activeEpoch, deviceKey]);
+  const mountedRef = useRef(true);
+  const targetRef = useRef<ProviderActionTarget>(current);
+  targetRef.current = current;
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const [busyKey, setBusyState] = useScopedTargetState<string | null>(current, null);
+  const guard = useMemo<ProviderActionGuard>(
+    () => ({
+      current,
+      isCurrent: (target) => mountedRef.current && sameActionTarget(targetRef.current, target),
+      setBusy: (target, key) => setBusyState({ ...target, value: key }),
+      clearBusy: (target, key) => {
+        if (mountedRef.current) setBusyState((cur) => (cur !== null && sameActionTarget(cur, target) && cur.value === key ? null : cur));
+      },
+    }),
+    [current, setBusyState],
+  );
+  return [busyKey, guard] as const;
+}
+
+function useRefreshProviderDataWhenWorkFinishes(qc: QueryClient, status: ProvidersStatusResponse | undefined, targetClient: HubClient) {
+  const trackedActiveRef = useRef<{ client: HubClient; work: ActiveProviderWork }>({
+    client: targetClient,
+    work: { jobs: new Set(), flows: new Set() },
+  });
+  useEffect(() => {
+    if (trackedActiveRef.current.client !== targetClient) {
+      trackedActiveRef.current = { client: targetClient, work: { jobs: new Set(), flows: new Set() } };
+    }
     if (!status) return;
-    const { next, justSucceeded } = scanProviderWork(status, trackedActiveRef.current);
-    trackedActiveRef.current = next;
+    const { next, justSucceeded } = scanProviderWork(status, trackedActiveRef.current.work);
+    trackedActiveRef.current.work = next;
     if (justSucceeded) refreshProviderData(qc, targetClient);
   }, [qc, status, targetClient]);
 }
 
-type SetBusyKey = React.Dispatch<React.SetStateAction<string | null>>;
 type VendorActionOptions = {
   syncModelsImmediately?: boolean;
   rethrow?: boolean;
@@ -848,22 +900,16 @@ type RunVendorAction = (
   options?: VendorActionOptions,
 ) => Promise<ProviderStatusItem | null>;
 
-function useVendorActionRunner(
-  qc: QueryClient,
-  queryKey: readonly unknown[],
-  deviceKey: DeviceKey,
-  targetClient: HubClient,
-  setBusyKey: SetBusyKey,
-) {
-  const [rowErrors, setRowErrors] = useState<Partial<Record<AgentVendor, ErrorLike>>>({});
+function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], deviceKey: DeviceKey, targetClient: HubClient, guard: ProviderActionGuard) {
+  const [rowErrors, setRowErrorState] = useScopedTargetState(guard.current, EMPTY_PROVIDER_ROW_ERRORS);
 
-  const clearVendorError = useCallback((vendor: AgentVendor) => {
-    setRowErrors((prev) => {
-      if (prev[vendor] === undefined) return prev;
-      const { [vendor]: _removed, ...rest } = prev;
-      return rest;
+  const clearVendorError = useCallback((target: ProviderActionTarget, vendor: AgentVendor) => {
+    setRowErrorState((prev) => {
+      if (prev === null || !sameActionTarget(prev, target) || prev.value[vendor] === undefined) return prev;
+      const { [vendor]: _removed, ...rest } = prev.value;
+      return Object.keys(rest).length === 0 ? null : { ...prev, value: rest };
     });
-  }, []);
+  }, [setRowErrorState]);
 
   const upsertItem = useCallback(
     (item: ProviderStatusItem, mergeItem?: VendorActionOptions["mergeItem"]) => {
@@ -885,25 +931,31 @@ function useVendorActionRunner(
 
   const run = useCallback<RunVendorAction>(
     async (vendor, actionName, fn, options = {}) => {
+      const start = guard.current;
       const token = `${actionName}:${vendor}`;
-      setBusyKey(token);
-      clearVendorError(vendor);
+      guard.setBusy(start, token);
+      clearVendorError(start, vendor);
       try {
         const item = upsertItem(await fn(), options.mergeItem);
         if (options.syncModelsImmediately || item.authFlow?.phase === "succeeded") refreshProviderData(qc, targetClient);
         return item;
       } catch (err) {
         if (options.rethrow) throw err;
-        setRowErrors((prev) => ({ ...prev, [vendor]: webErrorText(err) }));
+        if (guard.isCurrent(start)) {
+          setRowErrorState((prev) => ({
+            ...start,
+            value: { ...(prev !== null && sameActionTarget(prev, start) ? prev.value : EMPTY_PROVIDER_ROW_ERRORS), [vendor]: webErrorText(err) },
+          }));
+        }
         return null;
       } finally {
-        setBusyKey((cur) => (cur === token ? null : cur));
+        guard.clearBusy(start, token);
       }
     },
-    [clearVendorError, qc, setBusyKey, targetClient, upsertItem],
+    [clearVendorError, guard, qc, setRowErrorState, targetClient, upsertItem],
   );
 
-  return { rowErrors, setRowErrors, run };
+  return { rowErrors, run };
 }
 
 function useVendorActions(
@@ -948,17 +1000,12 @@ function useVendorActions(
   }, [client, deviceKey, qc, queryKey, run]);
 }
 
-function useStatusActions(
-  qc: QueryClient,
-  queryKey: readonly unknown[],
-  deviceKey: DeviceKey,
-  targetClient: HubClient,
-  setBusyKey: SetBusyKey,
-) {
-  const [gitError, setGitError] = useState<ErrorLike | null>(null);
+function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], deviceKey: DeviceKey, targetClient: HubClient, guard: ProviderActionGuard) {
+  const [gitError, setGitErrorState] = useScopedTargetState<ErrorLike | null>(guard.current, null);
 
   const refresh = useCallback(async (): Promise<void> => {
-    setBusyKey("refresh");
+    const start = guard.current;
+    guard.setBusy(start, "refresh");
     try {
       const next = stripCancelledAuthFlows(qc, deviceKey, await targetClient.fetchProviders({ refresh: true }));
       qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
@@ -966,26 +1013,27 @@ function useStatusActions(
     } catch {
       // A failed manual refresh keeps the last status.
     } finally {
-      setBusyKey((cur) => (cur === "refresh" ? null : cur));
+      guard.clearBusy(start, "refresh");
     }
-  }, [deviceKey, qc, queryKey, setBusyKey, targetClient]);
+  }, [deviceKey, guard, qc, queryKey, targetClient]);
 
   const installGit = useCallback(async (): Promise<ProvidersStatusResponse | null> => {
-    setBusyKey("git");
-    setGitError(null);
+    const start = guard.current;
+    guard.setBusy(start, "git");
+    setGitErrorState(null);
     try {
       const next = stripCancelledAuthFlows(qc, deviceKey, await targetClient.postProviderGitInstall());
       qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
       return next;
     } catch (err) {
-      setGitError(webErrorText(err));
+      if (guard.isCurrent(start)) setGitErrorState({ ...start, value: webErrorText(err) });
       return null;
     } finally {
-      setBusyKey((cur) => (cur === "git" ? null : cur));
+      guard.clearBusy(start, "git");
     }
-  }, [deviceKey, qc, queryKey, setBusyKey, targetClient]);
+  }, [deviceKey, guard, qc, queryKey, setGitErrorState, targetClient]);
 
-  return { gitError, setGitError, refresh, installGit };
+  return { gitError, refresh, installGit };
 }
 
 export function useProvidersSetting({
@@ -998,13 +1046,13 @@ export function useProvidersSetting({
     selectableComputers,
     deviceKey: effectiveDeviceKey,
     device,
-    selectDevice: setSelectedDeviceKey,
+    selectDevice,
     client: targetClient,
     isRemoteTarget,
   } = useProviderTarget(devices, defaultDeviceKey);
   const fallback = device?.fallback ?? "off";
   const pageVisible = useSyncExternalStore(subscribePageVisibility, getPageVisibilitySnapshot, () => true);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busyKey, actionGuard] = useProviderActionGuard(effectiveDeviceKey);
   const queryKey = useMemo(() => PROVIDERS_QUERY_KEY(effectiveDeviceKey), [effectiveDeviceKey]);
 
   const {
@@ -1024,9 +1072,9 @@ export function useProvidersSetting({
   );
   useRefreshProviderDataWhenWorkFinishes(qc, status, targetClient);
 
-  const { rowErrors, setRowErrors, run } = useVendorActionRunner(qc, queryKey, effectiveDeviceKey, targetClient, setBusyKey);
+  const { rowErrors, run } = useVendorActionRunner(qc, queryKey, effectiveDeviceKey, targetClient, actionGuard);
   const vendorActions = useVendorActions(run, targetClient, qc, queryKey, effectiveDeviceKey);
-  const { gitError, setGitError, refresh, installGit } = useStatusActions(qc, queryKey, effectiveDeviceKey, targetClient, setBusyKey);
+  const { gitError, refresh, installGit } = useStatusActions(qc, queryKey, effectiveDeviceKey, targetClient, actionGuard);
   const isAuthFlowCancelled = useCallback(
     (vendor: AgentVendor, flowId: string) => isProviderAuthFlowCancelled(qc, effectiveDeviceKey, vendor, flowId),
     [effectiveDeviceKey, qc],
@@ -1034,15 +1082,6 @@ export function useProvidersSetting({
   const claimAuthFlowAutoOpen = useCallback(
     (vendor: AgentVendor, flowId: string) => claimProviderAuthFlowAutoOpen(qc, effectiveDeviceKey, vendor, flowId),
     [effectiveDeviceKey, qc],
-  );
-
-  const selectDevice = useCallback(
-    (nextKey: DeviceKey) => {
-      setRowErrors({});
-      setGitError(null);
-      setSelectedDeviceKey(nextKey);
-    },
-    [setGitError, setRowErrors, setSelectedDeviceKey],
   );
 
   const loadError: ErrorLike | null = enabled && queryError && !status ? webErrorText(queryError) : null;

@@ -2916,6 +2916,32 @@ input[type="search"]::-webkit-search-cancel-button {
   border-top: 1px solid var(--settings-divider);
   pointer-events: none;
 }
+/* CollapsibleGroup rows inside an info-card mirror capability-children so nested SettingsRow items keep crisp row dividers. */
+.settings-ui .info-card .collapsible-content {
+  margin-inline: calc(-1 * var(--row-bleed-x));
+  padding-inline: var(--row-bleed-x);
+  padding-left: calc(var(--row-bleed-x) + 1rem);
+  background: var(--settings-sheet);
+}
+.settings-ui .info-card .collapsible-content[data-state="open"]:not(:empty) {
+  border-top: 1px solid var(--settings-divider);
+}
+.settings-ui .info-card .collapsible-content > * {
+  position: relative;
+}
+.settings-ui .info-card .collapsible-content > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: calc(-1 * var(--row-bleed-x));
+  left: 0;
+  border-top: 1px solid var(--settings-divider);
+  pointer-events: none;
+}
+.settings-ui .info-card .collapsible-content > * + .info-row::before {
+  right: 0;
+  left: var(--row-bleed-x);
+}
 /* A computer's heading inside Channels' Project groups: a flat band so each computer's groups read as one block. */
 .settings-ui .info-card > .channel-computer {
   margin-inline: calc(-1 * var(--row-bleed-x));
@@ -2953,16 +2979,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .settings-ui .info-icon svg {
   width: 1.25rem;
   height: 1.25rem;
-}
-.settings-rank {
-  display: inline-flex;
-  width: 1.25rem;
-  justify-content: center;
-  font-size: var(--text-minor);
-  line-height: 1.25rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
 }
 .settings-ui .info-detail {
   margin-top: 0;
@@ -3094,6 +3110,10 @@ input[type="search"]::-webkit-search-cancel-button {
 .settings-ui .tool-badge {
   background-color: var(--control-selected-surface);
   color: var(--control-selected);
+}
+.settings-ui .tool-badge[data-tone="positive"] {
+  background-color: var(--control-positive-surface);
+  color: var(--control-positive-hover);
 }
 .settings-count {
   display: inline-flex;

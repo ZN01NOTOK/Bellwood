@@ -109,7 +109,7 @@ export function CollapsibleGroup({
             />
           </CollapsibleTrigger>
         </h2>
-        <CollapsibleContent className="pl-4">{children}</CollapsibleContent>
+        <CollapsibleContent className="collapsible-content pl-4">{children}</CollapsibleContent>
       </Collapsible>
     </section>
   );

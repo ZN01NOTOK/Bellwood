@@ -156,6 +156,11 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     : undefined;
   const pickedView = effectivePickedDevice === null ? undefined : fleet.devices.find((d) => d.key === effectivePickedDevice);
   const current = routedDevice ?? pickedView ?? local;
+  const routerActive = route?.view === "router" || (route === null && pickedDevice === null);
+  const defaultSettingsDevice: DeviceKey =
+    routerActive || current.key === LOCAL_DEVICE || current.status !== "online" ? LOCAL_DEVICE : current.key;
+  const defaultSettingsDeviceRef = useRef<DeviceKey>(defaultSettingsDevice);
+  defaultSettingsDeviceRef.current = defaultSettingsDevice;
   const hub = fleet.hub(current.key);
   const { state } = current;
   const remote = current.key !== LOCAL_DEVICE;
@@ -164,9 +169,10 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const drafts = useDraftStore<string>();
   const staging = useStagingStore<string>();
   const [creating, setCreating] = useState(false);
-  const openSettings = useCallback(() => showSettings({}), [showSettings]);
+  const openSettings = useCallback(() => showSettings({ device: defaultSettingsDeviceRef.current }), [showSettings]);
   const openSettingsSection = useCallback((section: SettingsSection, device?: DeviceKey) => {
-    if (nav.settings === null || device !== undefined) showSettings({ section, ...(device === undefined ? {} : { device }) });
+    if (nav.settings === null) showSettings({ section, device: device ?? defaultSettingsDeviceRef.current });
+    else if (device !== undefined) showSettings({ section, device });
     else showSettingsSection(section);
   }, [nav.settings, showSettings, showSettingsSection]);
   const openManageProviders = useCallback((target: DeviceKey) => {
@@ -195,7 +201,6 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const routedWorker = route?.view === "worker" && state.conversations[route.id]?.conversation.kind !== "pm" ? route.id : null;
   const openWorker = routedWorker;
   const workerView = openWorker === null ? undefined : state.conversations[openWorker];
-  const routerActive = route?.view === "router" || (route === null && pickedDevice === null);
   const routedEntry =
     route === null || route.view === "router"
       ? undefined
@@ -510,7 +515,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       storeForDevice,
       created,
       creating,
-      settingsDevice: nav.settings?.device ?? LOCAL_DEVICE,
+      settingsDevice: nav.settings?.device ?? defaultSettingsDevice,
       settingsComputers,
       computerPms,
       deviceSettings,

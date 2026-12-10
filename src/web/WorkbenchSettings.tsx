@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import type { Pm, ServerInfo } from "../shared/index.ts";
 import { localClient } from "./client.ts";
 import { AccountSettings } from "./components/AccountSettings.tsx";
@@ -12,7 +12,7 @@ import type { DeviceKey } from "./devices.ts";
 import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/MobileSettings.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
-import type { SettingsComputer } from "./settings-device-target.ts";
+import { SettingsDeviceTargetProvider, useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
 import { useProviderSheet, type ProviderSheetApi, type RelayDraftApi } from "./settings-drafts.ts";
 import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
 import { Surface, SurfaceOutlet } from "./shell-surfaces.tsx";
@@ -40,6 +40,19 @@ type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & {
   onClose?: () => void;
 };
 
+function SettingsTargetScope({
+  computers,
+  device,
+  children,
+}: {
+  computers: readonly SettingsComputer[];
+  device: DeviceKey;
+  children: ReactNode;
+}) {
+  const target = useSettingsDeviceTarget(computers, device);
+  return <SettingsDeviceTargetProvider value={target}>{children}</SettingsDeviceTargetProvider>;
+}
+
 export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open = true, quotaReady = false, localServer, ...props }: SettingsProps & {
   mobile: boolean;
   open?: boolean;
@@ -51,10 +64,12 @@ export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open 
     current,
   });
   if (!open) return null;
-  // Settings belong to the account and this computer, never to the computer picked in the sidebar.
+  // Account-level pages query this computer via DeviceScope; per-computer tabs share one picked Computer via SettingsTargetScope.
   return (
     <DeviceScope client={localClient} server={localServer}>
-      <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} />
+      <SettingsTargetScope computers={props.computers} device={props.device}>
+        <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} />
+      </SettingsTargetScope>
     </DeviceScope>
   );
 });

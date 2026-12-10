@@ -277,10 +277,13 @@ describe("createMesh", () => {
     await loginNode(b);
     expect(b.mesh.status().state).toBe("awaiting_approval");
     await waitFor(() => signedIn(a).approvals.length === 1);
-    expect(signedIn(a).approvals[0]).toMatchObject({ requestId: DEVICE_B, sas: null, device: { id: DEVICE_B } });
+    expect(signedIn(a).approvals[0]).toMatchObject({ requestId: DEVICE_B, sas: null, localConfirmed: false, device: { id: DEVICE_B } });
     await a.mesh.beginApproval(DEVICE_B);
     await waitFor(() => signedIn(a).approvals[0]?.sas != null);
     expect(signedIn(a).approvals[0]!.sas).toMatch(/^\d{6}$/);
+    expect(signedIn(a).approvals[0]!.localConfirmed).toBe(false);
+    const afterConfirm = await a.mesh.answerApproval(DEVICE_B, true);
+    expect(afterConfirm.state === "signed_in" && afterConfirm.approvals[0]?.localConfirmed).toBe(true);
     await approveNode(a, b).catch(() => {});
     await waitFor(() => b.mesh.status().state === "signed_in");
     await (await a.mesh.request(DEVICE_B, API_PATHS.peerTrust)).text();

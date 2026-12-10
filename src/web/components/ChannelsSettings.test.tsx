@@ -275,7 +275,7 @@ function account(over: Partial<Extract<AccountStatusView, { state: "signed_in" }
   };
 }
 
-type Route = (method: string, body: unknown) => Response;
+type Route = (method: string, body: unknown) => Response | Promise<Response>;
 
 function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route>, lookOf?: FleetLookOf) {
   const fetch = vi.fn(async (path: string, options: RequestInit = {}) => {
@@ -293,34 +293,38 @@ function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route
 }
 
 const connected = { ...app, state: "connected", ownerOpenId: "ou_owner", ownerName: "Alex" };
-const rows = (region: HTMLElement) =>
-  Array.from(region.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => [r.querySelector(".settings-rank")?.textContent, r.querySelector("label")?.textContent]);
+const computerLabels = (region: HTMLElement) =>
+  Array.from(region.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => r.querySelector("label")?.textContent);
 
 describe("Channels across computers", () => {
-  it("shows every computer's hub rank and groups, and routes each change to the computer that owns it", async () => {
+  it("shows the active host, promotes another computer directly to host, and routes each group change to the computer that owns it", async () => {
     const user = userEvent.setup();
     let priority = [MAC, TOKYO];
+    let holder = MAC;
     const tokyoLook = slimeLookOf("kiwi", "sky");
     const write = vi.fn((_method: string, body: unknown) => Response.json(body));
     const fetch = setupFleet(
       [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
       {
-        "/api/account": () => Response.json(account({ centerPriority: priority })),
+        "/api/account": () => Response.json(account({ centerPriority: priority, feishuHolder: holder })),
         "PUT /api/account/priority": (_m, body) => {
           priority = (body as { priority: string[] }).priority;
-          return Response.json(account({ centerPriority: priority }));
+          holder = priority[0]!;
+          return Response.json(account({ centerPriority: priority, feishuHolder: holder }));
         },
-        "/api/feishu": () => Response.json({ ...connected, hosting: false, chats: [group(5, "Mac studio")] }),
-        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...connected, hosting: true, chats: [group(5, "Tokyo lab")] }),
+        "/api/feishu": () => Response.json({ ...connected, hosting: holder === MAC, chats: [group(5, "Mac studio")] }),
+        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...connected, hosting: holder === TOKYO, chats: [group(5, "Tokyo lab")] }),
         [`PUT /d/${TOKYO}/api/feishu/chats/5/policy`]: (m, body) => write(m, body),
-        [`POST /d/${TOKYO}/api/feishu/resync`]: () => Response.json({ ...connected, hosting: true, chats: [group(5, "Tokyo lab")] }),
+        [`POST /d/${TOKYO}/api/feishu/resync`]: () => Response.json({ ...connected, hosting: holder === TOKYO, chats: [group(5, "Tokyo lab")] }),
       },
       (device, id) => (device === TOKYO && id === 5 ? tokyoLook : defaultLookOf(id)),
     );
     const hubs = await screen.findByRole("region", { name: "Computers" });
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
-    expect(within(hubs).getByText("Hub")).toBeVisible();
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Mac", "Tokyo"]));
+    expect(within(hubs).getByText("Host")).toBeVisible();
     expect(within(hubs).getByText("This computer")).toBeVisible();
+    expect(within(hubs).queryByRole("button", { name: /^Move / })).toBeNull();
+    expect(hubs.querySelector(".settings-rank")).toBeNull();
 
     const groups = screen.getByRole("region", { name: "Project groups" });
     expect(within(groups).getByRole("heading", { name: /Mac/ })).toBeVisible();
@@ -335,9 +339,10 @@ describe("Channels across computers", () => {
     await user.click(within(groups).getByRole("button", { name: "Resync Tokyo" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(`/d/${TOKYO}/api/feishu/resync`, expect.objectContaining({ method: "POST" })));
 
-    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    await user.click(within(hubs).getByRole("button", { name: "Set Tokyo as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Tokyo", "Mac"]));
     expect(priority).toEqual([TOKYO, MAC]);
+    expect(within(hubs).getByRole("button", { name: "Set Mac as host" })).toBeVisible();
   });
 
   it("keeps this computer editable when another computer is offline or runs an older version", async () => {
@@ -397,8 +402,8 @@ describe("Channels across computers", () => {
     const hubs = await screen.findByRole("region", { name: "Computers" });
     expect(await within(hubs).findByRole("alert")).toBeVisible();
     expect(await within(hubs).findByText("Needs update")).toBeVisible();
-    expect(within(hubs).getByText("Hub")).toBeVisible();
-    expect(within(hubs).queryByRole("button", { name: /^Move / })).toBeNull();
+    expect(within(hubs).getByText("Host")).toBeVisible();
+    expect(within(hubs).queryByRole("button", { name: /as host$/ })).toBeNull();
     old = false;
     await user.click(within(hubs).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(within(hubs).queryByText("Needs update")).toBeNull());
@@ -437,7 +442,7 @@ describe("Channels across computers", () => {
     await user.click(screen.getByText("Refresh"));
     expect(await screen.findByText("New binding code")).toBeVisible();
     expect(screen.getByText("111222")).toBeVisible();
-    await user.click(within(screen.getByRole("region", { name: "Computers" })).getByRole("button", { name: "Move Tokyo up" }));
+    await user.click(within(screen.getByRole("region", { name: "Computers" })).getByRole("button", { name: "Set Tokyo as host" }));
     expect(await screen.findByText("Show binding code")).toBeVisible();
     expect(screen.queryByText("111222")).toBeNull();
     await user.click(screen.getByText("Show binding code"));
@@ -452,8 +457,8 @@ describe("Channels across computers", () => {
     });
     hubFleet({ "/api/feishu/bind-code": () => late });
     await user.click(await screen.findByText("Show binding code"));
-    await user.click(within(screen.getByRole("region", { name: "Computers" })).getByRole("button", { name: "Move Tokyo up" }));
-    await waitFor(() => expect(rows(screen.getByRole("region", { name: "Computers" }))).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    await user.click(within(screen.getByRole("region", { name: "Computers" })).getByRole("button", { name: "Set Tokyo as host" }));
+    await waitFor(() => expect(computerLabels(screen.getByRole("region", { name: "Computers" }))).toEqual(["Tokyo", "Mac"]));
     answer("999888");
     await waitFor(() => expect(screen.getByText("Show binding code").closest("button")).toBeEnabled());
     expect(screen.queryByText("999888")).toBeNull();
@@ -470,19 +475,19 @@ describe("Channels across computers", () => {
       [`/d/${TOKYO}/api/feishu/bind-code`]: () => Response.json({ code: "004321", expiresAt: Date.now() + 60_000 }),
     });
     const hubs = await screen.findByRole("region", { name: "Computers" });
-    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    await user.click(within(hubs).getByRole("button", { name: "Set Tokyo as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Tokyo", "Mac"]));
     await user.click(await screen.findByText("Show binding code"));
     expect(await screen.findByText("004321")).toBeVisible();
 
     state.next = MAC;
-    await user.click(within(hubs).getByRole("button", { name: "Move Mac up" }));
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
+    await user.click(within(hubs).getByRole("button", { name: "Set Mac as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Mac", "Tokyo"]));
     await user.click(await screen.findByText("Show binding code"));
 
     state.next = TOKYO;
-    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    await user.click(within(hubs).getByRole("button", { name: "Set Tokyo as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Tokyo", "Mac"]));
     expect(await screen.findByText("004321")).toBeVisible();
 
     resolveMac("999888");
@@ -491,8 +496,8 @@ describe("Channels across computers", () => {
     expect(screen.queryByText("999888")).toBeNull();
 
     state.next = MAC;
-    await user.click(within(hubs).getByRole("button", { name: "Move Mac up" }));
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
+    await user.click(within(hubs).getByRole("button", { name: "Set Mac as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Mac", "Tokyo"]));
     expect(screen.queryByText("999888")).toBeNull();
   });
 
@@ -506,11 +511,11 @@ describe("Channels across computers", () => {
     const hubs = await screen.findByRole("region", { name: "Computers" });
     await user.click(await screen.findByText("Show binding code"));
 
-    await user.click(within(hubs).getByRole("button", { name: "Move Tokyo up" }));
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Tokyo"], ["2", "Mac"]]));
+    await user.click(within(hubs).getByRole("button", { name: "Set Tokyo as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Tokyo", "Mac"]));
     state.next = MAC;
-    await user.click(within(hubs).getByRole("button", { name: "Move Mac up" }));
-    await waitFor(() => expect(rows(hubs)).toEqual([["1", "Mac"], ["2", "Tokyo"]]));
+    await user.click(within(hubs).getByRole("button", { name: "Set Mac as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Mac", "Tokyo"]));
 
     resolveMac("999888");
     await waitFor(() => expect(screen.getByText("Show binding code").closest("button")).toBeEnabled());
@@ -532,5 +537,187 @@ describe("Channels across computers", () => {
     await Promise.resolve();
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+
+  it("auto-collapses long project group lists, supports toggling, keyword search, and an empty-match state", async () => {
+    const user = userEvent.setup();
+    const macChats = Array.from({ length: 10 }, (_, i) => group(i + 1, i === 3 ? "Billing Core" : `Mac Project ${i + 1}`));
+    const tokyoChats = Array.from({ length: 8 }, (_, i) => group(i + 20, i === 2 ? "Billing Mobile" : `Tokyo Lab ${i + 1}`));
+    setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ centerPriority: [MAC, TOKYO], feishuHolder: MAC })),
+        "/api/feishu": () => Response.json({ ...connected, hosting: true, chats: macChats }),
+        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...connected, hosting: false, chats: tokyoChats }),
+      },
+    );
+    const groups = await screen.findByRole("region", { name: "Project groups" });
+    const toggle = await within(groups).findByRole("button", { name: "Show 18" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(groups).queryByRole("region", { name: "Billing Core" })).toBeNull();
+
+    // Typing in search expands automatically and filters across computers.
+    const search = within(groups).getByRole("searchbox", { name: "Search project groups" });
+    await user.type(search, "billing");
+    expect(within(groups).getByRole("region", { name: "Billing Core" })).toBeVisible();
+    expect(within(groups).getByRole("region", { name: "Billing Mobile" })).toBeVisible();
+    expect(within(groups).queryByRole("region", { name: "Mac Project 1" })).toBeNull();
+
+    // Unmatched query renders a clear empty state with Show all.
+    await user.clear(search);
+    await user.type(search, "nonexistent");
+    expect(within(groups).getByRole("status")).toHaveTextContent("No project groups match “nonexistent”.");
+    await user.click(within(groups).getByRole("button", { name: "Show all" }));
+    expect(search).toHaveValue("");
+    expect(within(groups).getByRole("button", { name: "Show 18" })).toHaveAttribute("aria-expanded", "false");
+
+    // Manual expand and collapse.
+    await user.click(within(groups).getByRole("button", { name: "Show 18" }));
+    expect(within(groups).getByRole("button", { name: "Hide" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(groups).getByRole("region", { name: "Mac Project 1" })).toBeVisible();
+    await user.click(within(groups).getByRole("button", { name: "Hide" }));
+    expect(within(groups).queryByRole("region", { name: "Mac Project 1" })).toBeNull();
+  });
+
+  it.each([
+    ["loading", () => new Promise<Response>(() => {}), "Loading…"],
+    ["needs_update", () => Response.json({ code: "forbidden_peer" }, { status: 403 }), "Needs update"],
+    ["error", () => Response.json({ code: "internal" }, { status: 500 }), "Couldn't load"],
+    ["not_synced", () => Response.json(empty), "Not synced"],
+    ["disabled", () => Response.json({ ...connected, state: "disabled", hosting: false }), "Disabled"],
+    ["auth_failed", () => Response.json({ ...connected, state: "auth_failed", hosting: false }), "Authentication failed"],
+  ])("blocks ineligible %s peer from being set as host and lets the active host recover from rank 2", async (_label, tokyoReply, statusLabel) => {
+    const user = userEvent.setup();
+    let priority = [MAC, TOKYO];
+    const fleet = setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ centerPriority: priority, feishuHolder: MAC })),
+        "PUT /api/account/priority": (_m, body) => {
+          priority = (body as { priority: string[] }).priority;
+          return Response.json(account({ centerPriority: priority, feishuHolder: MAC }));
+        },
+        "/api/feishu": () => Response.json({ ...connected, hosting: true, chats: [] }),
+        [`/d/${TOKYO}/api/feishu`]: tokyoReply,
+      },
+    );
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    expect(await within(hubs).findByText(statusLabel)).toBeVisible();
+    expect(within(hubs).queryByRole("button", { name: "Set Tokyo as host" })).toBeNull();
+    fleet.unmount();
+
+    // When the ineligible peer already sits at rank 1, it must not stick on "Switching…" and the active host can reclaim rank 1.
+    priority = [TOKYO, MAC];
+    setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ centerPriority: priority, feishuHolder: MAC })),
+        "PUT /api/account/priority": (_m, body) => {
+          priority = (body as { priority: string[] }).priority;
+          return Response.json(account({ centerPriority: priority, feishuHolder: MAC }));
+        },
+        "/api/feishu": () => Response.json({ ...connected, hosting: true, chats: [] }),
+        [`/d/${TOKYO}/api/feishu`]: tokyoReply,
+      },
+    );
+    const stuckHubs = await screen.findByRole("region", { name: "Computers" });
+    expect(await within(stuckHubs).findByText(statusLabel)).toBeVisible();
+    expect(within(stuckHubs).queryByText("Switching…")).toBeNull();
+    expect(within(stuckHubs).getByText("Host")).toBeVisible();
+    await user.click(within(stuckHubs).getByRole("button", { name: "Keep Mac as host" }));
+    await waitFor(() => expect(computerLabels(stuckHubs)).toEqual(["Mac", "Tokyo"]));
+    expect(priority).toEqual([MAC, TOKYO]);
+    expect(within(stuckHubs).queryByRole("button", { name: "Keep Mac as host" })).toBeNull();
+  });
+
+  it("lets the active host cancel a pending host switch when rank 1 is eligible but has not taken the lease yet", async () => {
+    const user = userEvent.setup();
+    let priority = [TOKYO, MAC];
+    setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ centerPriority: priority, feishuHolder: MAC })),
+        "PUT /api/account/priority": (_m, body) => {
+          priority = (body as { priority: string[] }).priority;
+          return Response.json(account({ centerPriority: priority, feishuHolder: MAC }));
+        },
+        "/api/feishu": () => Response.json({ ...connected, hosting: true, chats: [] }),
+        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...connected, hosting: false, chats: [] }),
+      },
+    );
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    expect(await within(hubs).findByText("Switching…")).toBeVisible();
+    expect(within(hubs).getByText("Host")).toBeVisible();
+
+    await user.click(within(hubs).getByRole("button", { name: "Keep Mac as host" }));
+    await waitFor(() => expect(computerLabels(hubs)).toEqual(["Mac", "Tokyo"]));
+    expect(priority).toEqual([MAC, TOKYO]);
+    expect(within(hubs).queryByText("Switching…")).toBeNull();
+    expect(within(hubs).getByRole("button", { name: "Set Tokyo as host" })).toBeVisible();
+  });
+
+  it("surfaces node resync errors when project groups are collapsed or filtered out by search", async () => {
+    const user = userEvent.setup();
+    let failTokyo = true;
+    const macChats = Array.from({ length: 10 }, (_, i) => group(i + 1, `Mac Project ${i + 1}`));
+    const tokyoChats = Array.from({ length: 8 }, (_, i) => group(i + 20, `Tokyo Lab ${i + 1}`));
+    setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ centerPriority: [MAC, TOKYO], feishuHolder: MAC })),
+        "/api/feishu": () => Response.json({ ...connected, hosting: true, chats: macChats }),
+        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...connected, hosting: false, chats: tokyoChats }),
+        "POST /api/feishu/resync": () => Response.json({ ...connected, hosting: true, chats: macChats }),
+        [`POST /d/${TOKYO}/api/feishu/resync`]: () =>
+          failTokyo ? Response.json({ code: "internal" }, { status: 500 }) : Response.json({ ...connected, hosting: false, chats: tokyoChats }),
+      },
+    );
+    const groups = await screen.findByRole("region", { name: "Project groups" });
+    expect(await within(groups).findByRole("button", { name: "Show 18" })).toHaveAttribute("aria-expanded", "false");
+
+    // Collapsed auto-hide state still shows the failing computer's alert.
+    await user.click(within(groups).getByRole("button", { name: "Resync all" }));
+    expect(await within(groups).findByRole("alert")).toHaveTextContent(/Tokyo.*The request failed/);
+
+    // Filtering to another computer keeps the hidden failing computer's alert visible.
+    const search = within(groups).getByRole("searchbox", { name: "Search project groups" });
+    await user.type(search, "Mac Project 1");
+    expect(within(groups).getByRole("region", { name: "Mac Project 1" })).toBeVisible();
+    expect(within(groups).getByRole("alert")).toHaveTextContent(/Tokyo.*The request failed/);
+
+    // Empty-match search state also keeps the alert visible.
+    await user.clear(search);
+    await user.type(search, "nonexistent");
+    expect(within(groups).getByRole("status")).toHaveTextContent("No project groups match “nonexistent”.");
+    expect(within(groups).getByRole("alert")).toHaveTextContent(/Tokyo.*The request failed/);
+
+    // Expanding shows Tokyo's alert once inside its own section, without duplication.
+    await user.click(within(groups).getByRole("button", { name: "Show all" }));
+    await user.click(within(groups).getByRole("button", { name: "Show 18" }));
+    expect(within(groups).getAllByRole("alert")).toHaveLength(1);
+
+    // Collapsing again keeps the alert visible until a succeeding resync clears it.
+    await user.click(within(groups).getByRole("button", { name: "Hide" }));
+    expect(within(groups).getByRole("alert")).toHaveTextContent(/Tokyo.*The request failed/);
+
+    failTokyo = false;
+    await user.click(within(groups).getByRole("button", { name: "Resync all" }));
+    await waitFor(() => expect(within(groups).queryByRole("alert")).toBeNull());
+  });
+
+  it("shows single-device resync error while project groups are auto-collapsed", async () => {
+    const user = userEvent.setup();
+    const chats = Array.from({ length: 7 }, (_, i) => group(i + 1, `Local Project ${i + 1}`));
+    setup(
+      () => Response.json({ ...connected, chats }),
+      (path) => {
+        expect(path).toBe("/api/feishu/resync");
+        return Response.json({ code: "internal" }, { status: 500 });
+      },
+    );
+    const groups = await screen.findByRole("region", { name: "Project groups" });
+    expect(await within(groups).findByRole("button", { name: "Show 7" })).toHaveAttribute("aria-expanded", "false");
+    await user.click(within(groups).getByRole("button", { name: "Resync groups" }));
+    expect(await within(groups).findByRole("alert")).toHaveTextContent(/The request failed/);
   });
 });

@@ -294,6 +294,7 @@ export interface ApprovalCeremony {
   readonly requestId: string;
   readonly role: "approver" | "joiner";
   sas(): string | null;
+  localConfirmed(): boolean;
   peerCertPem(): string | null;
   receive(signal: ApprovalSignal): Promise<ApprovalSignal[]>;
   /** Signals the peer may still be missing; safe to resend because the peer replays its reply to a duplicate. */
@@ -401,6 +402,7 @@ export function startApproval(input: {
     role,
     expiresAt: input.expiresAt,
     sas: () => (step === "sas" || step === "approved" ? sas : null),
+    localConfirmed: () => localConfirmed,
     peerCertPem: () => peerCert,
     async receive(signal) {
       if (step === "approved" || step === "aborted" || signal.requestId !== requestId) return [];

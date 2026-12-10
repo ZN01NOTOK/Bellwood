@@ -51,6 +51,7 @@ export interface MeshApprovalView {
   requestedAt: number;
   expiresAt: number;
   sas: string | null;
+  localConfirmed?: boolean;
 }
 
 export type RelayConnectionState = "connecting" | "connected" | "unreachable";

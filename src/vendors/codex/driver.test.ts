@@ -3081,7 +3081,6 @@ describe("CodexDriver tokenUsage 口径与跨轮/恢复累计", () => {
     "HTTP 503 Service Unavailable",
     "database is locked",
     "Failed to load thread thr_saved_keep: database is locked",
-    "rate_limit_exceeded",
     "Internal server error",
   ])("thread/resume 遇到非白名单错误（%s）时抛 spawn_failed 并保留原 vendorSessionId", async (failResumeWith) => {
     const t = makeCodexHarness({
@@ -3101,6 +3100,26 @@ describe("CodexDriver tokenUsage 口径与跨轮/恢复累计", () => {
     });
     expect(t.store.get(s.id)!.vendorSessionId, failResumeWith).toBe("thr_saved_keep");
     expect(t.rpcIn().map((r) => r.method), failResumeWith).toEqual(["initialize", "initialized", "thread/resume"]);
+  });
+
+  it("thread/resume 遇到 rate_limit_exceeded 时抛不可重试 quota_exceeded 并保留原 vendorSessionId", async () => {
+    const t = makeCodexHarness({
+      script: {
+        failResumeWith: "rate_limit_exceeded",
+        startThreadId: "thr_should_not_create",
+      },
+    });
+    const s = t.addSession({
+      hasCompletedTurn: true,
+      vendorSessionId: "thr_saved_keep",
+    });
+
+    await expect(t.driver.send(s.id, user(1, "你好"))).rejects.toMatchObject({
+      code: "quota_exceeded",
+      retryable: false,
+    });
+    expect(t.store.get(s.id)!.vendorSessionId).toBe("thr_saved_keep");
+    expect(t.rpcIn().map((r) => r.method)).toEqual(["initialize", "initialized", "thread/resume"]);
   });
 
   it.each([

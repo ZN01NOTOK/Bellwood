@@ -40,6 +40,7 @@ import {
 } from "./target-port.ts";
 import { createRouterDispatcher, type RouterDispatcher } from "./dispatcher.ts";
 import { createRouterTurnPurposes, createRouterTurnRunner } from "./single-turn.ts";
+import { createObservedQuotaStore } from "../quota/observed-quota.ts";
 
 class FakeRouterDriver implements Driver {
   readonly started: SessionId[] = [];
@@ -1481,6 +1482,98 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       peerAgent.destroy();
       peerServer.closeAllConnections();
       await new Promise<void>((resolve) => peerServer.close(() => resolve()));
+    }
+  });
+
+  it("Track B: 热缓存直接跳过限额厂商；冷缓存首次撞 auth/quota/missing 且零投递副作用时重选健康厂商重跑最多 1 次，已有投递绝不重跑", async () => {
+    const observedQuota = createObservedQuotaStore();
+    const fallbackDispatcher = createRouterDispatcher({
+      ledger,
+      observedQuota,
+      runTurn: createRouterTurnRunner({ ledger, driver, tokens, purposes: createRouterTurnPurposes(), stateDir, launchDir, cleanupGraceMs: 50 }),
+      sandboxGuard,
+      targetRegistry: {
+        selfDeviceId: () => "dev-local",
+        getPort: (id: string) => (id === "self" || id === "dev-local" ? localPort : null),
+        listPorts: () => [localPort],
+        listAllDigests: async () => [{ port: localPort, result: await localPort.getDigest() }],
+      },
+      models: {
+        list: async () => [AVAILABLE_CLAUDE_CATALOG, { ...bundledModelCatalog("codex"), availability: "available" }],
+      },
+      resolveAttachment: (id) => attachmentMetaOf(uploadsDir, id),
+      agentTimeoutMs: 500,
+    });
+    try {
+      // 1) Cold cache: first turn on claude hits 429 with zero deliveries -> auto-switches to codex and succeeds.
+      const seenVendors: string[] = [];
+      driver.onTurn = async ({ sessionId, input, emit }) => {
+        const row = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", sessionId)!;
+        seenVendors.push(row.vendor);
+        if (seenVendors.length === 1) {
+          emit({
+            type: "turn.ended",
+            ok: false,
+            interrupted: false,
+            messageIds: input.messageIds,
+            durationMs: 3,
+            error: { subtype: "quota_exceeded", message: "429 rate_limit_error" },
+            at: Date.now(),
+          });
+          return;
+        }
+        emit({ type: "agent.text", uuid: "fb-ok", text: "切到备用厂商回答成功", at: Date.now() });
+        emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 4, at: Date.now() });
+      };
+      const cmdCold = await fallbackDispatcher.submitCommand({ clientId: "fb-cold-1", text: "帮我看一下所有项目近况" });
+      expect(seenVendors).toEqual(["claude", "codex"]);
+      expect(cmdCold.status).toBe("answered");
+      expect(cmdCold.vendor).toBe("codex");
+      expect(cmdCold.plan?.reply).toContain("切到备用厂商回答成功");
+
+      // 2) Warm cache: observedQuota marks claude limited -> picks codex on the first attempt with zero wasted turn on claude.
+      observedQuota.observeTurnError("claude", "429 rate_limit_error");
+      seenVendors.length = 0;
+      driver.onTurn = async ({ sessionId, input, emit }) => {
+        const row = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", sessionId)!;
+        seenVendors.push(row.vendor);
+        emit({ type: "agent.text", uuid: "warm-ok", text: "热缓存直达备用厂商", at: Date.now() });
+        emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 4, at: Date.now() });
+      };
+      const cmdWarm = await fallbackDispatcher.submitCommand({ clientId: "fb-warm-1", text: "再看一眼" });
+      expect(seenVendors).toEqual(["codex"]);
+      expect(cmdWarm.status).toBe("answered");
+      expect(cmdWarm.vendor).toBe("codex");
+
+      // 3) Side-effect guard: once router_command_deliveries has dispatched an op, hitting 429 later in the turn MUST NOT re-run!
+      observedQuota.clearVendor("claude");
+      seenVendors.length = 0;
+      driver.onTurn = async ({ sessionId, input, emit }) => {
+        const row = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", sessionId)!;
+        seenVendors.push(row.vendor);
+        const commandId = sandboxGuard.commandOf(sessionId)!;
+        await fallbackDispatcher.handleAgentDispatch(sessionId, commandId, {
+          op: "pm",
+          device: "self",
+          pmId: pm1Id,
+          text: "只许投递一次",
+        });
+        emit({
+          type: "turn.ended",
+          ok: false,
+          interrupted: false,
+          messageIds: input.messageIds,
+          durationMs: 3,
+          error: { subtype: "quota_exceeded", message: "429 rate_limit after tool" },
+          at: Date.now(),
+        });
+      };
+      const cmdDispatched = await fallbackDispatcher.submitCommand({ clientId: "fb-side-effect-1", text: "给项目一发指令" });
+      expect(seenVendors).toEqual(["claude"]);
+      expect(cmdDispatched.status).toBe("dispatched");
+      expect(cmdDispatched.dispatched).toHaveLength(1);
+    } finally {
+      await fallbackDispatcher.close();
     }
   });
 });

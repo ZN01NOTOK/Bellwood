@@ -4,7 +4,8 @@ import type { CapabilityKey, WorkerCapabilities } from "../../../shared/pm-capab
 import type { HubCallContext } from "../../../shared/ledger.ts";
 import { workerWorktreePath } from "../../../shared/paths.ts";
 import { UserBlockedError, userBlockerKindOf } from "../../../shared/user-blockers.ts";
-import { AGENT_VENDORS, checkEffort, checkModel, checkModelEffort, isAgentVendor, modelEffortsOf, normalizeEffortInput, splitModelEffort, type AgentVendor } from "../../../shared/vendors.ts";
+import { AGENT_VENDORS, WILDCARD_QUOTA_BUCKET, checkEffort, checkModel, checkModelEffort, isAgentVendor, modelEffortsOf, normalizeEffortInput, splitModelEffort, vendorLabel, type AgentVendor } from "../../../shared/vendors.ts";
+import type { BucketQuotaObservation } from "../../quota/observed-quota.ts";
 import { workerBranchName } from "../../../shared/worker.ts";
 import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { writeWorkerCapabilities } from "../capability-rows.ts";
@@ -60,6 +61,39 @@ export function probeWorkspaceForStep(
 export function checkTargetVendorUsable(w: WorkersCtx, vendor: AgentVendor): void {
   const kind = userBlockerKindOf(w.ctx.vendorAvailability(vendor));
   if (kind !== null) throw new UserBlockedError({ kind, vendor, device: w.ctx.deviceName() });
+}
+
+function formatAutoDispatchQuotaBlock(
+  w: WorkersCtx,
+  vendor: AgentVendor,
+  model: string | null,
+  quota: BucketQuotaObservation,
+): string {
+  const scopeParts: string[] = [vendorLabel(vendor)];
+  if (model !== null && model.trim() !== "") scopeParts.push(`模型 ${model.trim()}`);
+  if (quota.bucket !== WILDCARD_QUOTA_BUCKET) scopeParts.push(`分桶 ${quota.bucket}`);
+  const targetDesc = `${vendor}（${scopeParts.join("，")}）`;
+  const statusDesc =
+    quota.kind === "auth_failed"
+      ? `当前鉴权失败${quota.reason ? `：${quota.reason}` : ""}（暂避至 ${new Date(quota.expiresAt).toISOString()}）`
+      : quota.resetsAt !== null
+        ? `当前限额已用完（预计恢复时间：${new Date(quota.resetsAt * 1000).toISOString()}）`
+        : `当前限额已用完（暂避至 ${new Date(quota.expiresAt).toISOString()}）`;
+  const healthyVendors = AGENT_VENDORS.filter((v) => {
+    if (v === vendor) return false;
+    const h = w.ctx.vendorModelHealth(v, null);
+    return h.healthy && h.availability === "available";
+  });
+  const healthyDesc =
+    healthyVendors.length > 0
+      ? `当前健康可用厂商：${healthyVendors.map((v) => `${v}（${vendorLabel(v)}）`).join("、")}`
+      : "当前暂无其他已确认可用的健康厂商";
+  return `目标厂商 ${targetDesc}${statusDesc}；${healthyDesc}`;
+}
+
+export function checkTargetVendorAutoDispatchable(w: WorkersCtx, vendor: AgentVendor, model: string | null): void {
+  const quota = w.ctx.vendorQuotaBlock(vendor, model);
+  if (quota !== null) throw fail("conflict", formatAutoDispatchQuotaBlock(w, vendor, model, quota));
 }
 
 export const assertAgentVendor = (vendor: string): void => {

@@ -2,7 +2,7 @@ import { LRUCache } from "lru-cache";
 import { redactSecrets } from "../ledger/redact.ts";
 import type { Db } from "../store/db.ts";
 import type { QuotaResponse } from "../../shared/api.ts";
-import { isQuotaExhausted, truncateChars, type RateLimitInfo } from "../../shared/domain.ts";
+import { isQuotaExhausted, truncateChars, type RateLimitInfo, type SessionId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import type { HubBucketQuota, HubModelQuota, HubVendorQuota } from "../../shared/hub.ts";
 import {
@@ -29,6 +29,7 @@ import {
   isRateLimitWindowExhausted,
   isValidRateLimitWindow,
   loadPersistedSessionRateLimits,
+  persistObservedSessionRateLimit,
   persistedObservedAt,
   validRateLimitWindows,
   type PersistedSessionRateLimit,
@@ -70,6 +71,7 @@ export interface ObserveRateLimitOptions {
 export interface ObserveTurnErrorOptions {
   readonly subtype?: string;
   readonly model?: string | null;
+  readonly sessionId?: SessionId;
   readonly at?: number;
 }
 
@@ -502,6 +504,9 @@ function reconcileWildcardFallback(
   return { clearedInMemory, confirmedAllowed, clearUnscoped };
 }
 
+const entryBucket = (entry: PersistedSessionRateLimit): string =>
+  entry.rateLimit.bucket ?? resolveQuotaBucket(entry.vendor, entry.model);
+
 function hydrateRateLimitEntries(
   entries: readonly PersistedSessionRateLimit[],
   at: number,
@@ -511,7 +516,7 @@ function hydrateRateLimitEntries(
 ): number {
   const latestAllowedByBucket = new Map<string, Map<string, number>>();
   for (const entry of entries) {
-    const key = bucketKey(entry.vendor, resolveQuotaBucket(entry.vendor, entry.model));
+    const key = bucketKey(entry.vendor, entryBucket(entry));
     for (const [winKey, w] of validRateLimitWindows(entry.rateLimit)) {
       if ((w.resetsAt > 0 && w.resetsAt * 1000 <= at) || !isRateLimitWindowConfirmedAllowed(w)) continue;
       let byWin = latestAllowedByBucket.get(key);
@@ -524,14 +529,16 @@ function hydrateRateLimitEntries(
   }
   const hydrated = new Set<string>();
   for (const entry of entries) {
-    const bucket = resolveQuotaBucket(entry.vendor, entry.model);
+    const bucket = entryBucket(entry);
     const key = bucketKey(entry.vendor, bucket);
     const exhaustedWindows = validRateLimitWindows(entry.rateLimit).filter(([, w]) => isRateLimitWindowExhausted(w));
+    let maxWinReset: number | null = null;
     if (exhaustedWindows.length > 0) {
       const state = ensureState(entry.vendor, bucket, at);
       const allowedMap = latestAllowedByBucket.get(key);
       let changed = false;
       for (const [winKey, w] of exhaustedWindows) {
+        if (w.resetsAt > 0 && (maxWinReset === null || w.resetsAt > maxWinReset)) maxWinReset = w.resetsAt;
         const observedAt = persistedObservedAt(w.observedAt, entry.updatedAt);
         if ((allowedMap?.get(winKey) ?? -Infinity) > observedAt) continue;
         const resetsAt = w.resetsAt > 0 ? w.resetsAt : null;
@@ -546,7 +553,11 @@ function hydrateRateLimitEntries(
         commitState(state);
         hydrated.add(key);
       }
-      continue;
+      const hasIndependentUnscoped =
+        isQuotaExhausted(entry.rateLimit, at) &&
+        entry.rateLimit.resetsAt !== null &&
+        (maxWinReset === null || entry.rateLimit.resetsAt > maxWinReset);
+      if (!hasIndependentUnscoped) continue;
     }
     if (!isQuotaExhausted(entry.rateLimit, at)) continue;
     const resetsAt = entry.rateLimit.resetsAt;
@@ -638,7 +649,8 @@ export function createObservedQuotaStore({
         commitState(state);
         return projectObservation(state);
       }
-      const state = ensureState(vendor, resolveQuotaBucket(vendor, options.model, errorMessage), at);
+      const bucket = resolveQuotaBucket(vendor, options.model, errorMessage);
+      const state = ensureState(vendor, bucket, at);
       if (state.auth !== null && at >= state.auth.observedAt) state.auth = null;
       const inheritedReset = state.unscoped?.resetsAt ?? maxWindowReset(state.windows);
       const reset = parseQuotaResetAt(errorMessage, at) ?? inheritedReset;
@@ -650,6 +662,9 @@ export function createObservedQuotaStore({
           observedAt: at,
           expiresAt: reset === null ? at + fallbackTtlMs : reset * 1000,
         };
+        if (db !== undefined && options.sessionId !== undefined) {
+          persistObservedSessionRateLimit(db, options.sessionId, vendor, bucket, reset, at);
+        }
       }
       commitState(state);
       return projectObservation(state);
@@ -748,11 +763,19 @@ export function observeDriverQuota(
   store: ObservedQuotaStore,
   vendor: AgentVendor,
   event: DriverEvent,
-  options?: { readonly model?: string | null },
+  options?: { readonly model?: string | null; readonly sessionId?: SessionId },
 ): void {
   const model = options?.model;
+  const sessionId = options?.sessionId;
   if (event.type === "rate_limit") store.observeRateLimit(vendor, event.info, { model, at: event.at });
   if (event.type !== "turn.ended") return;
   if (event.ok && !event.interrupted) store.observeTurnSuccess(vendor, { model });
-  else if (event.error) store.observeTurnError(vendor, event.error.message, { subtype: event.error.subtype, model, at: event.at });
+  else if (event.error) {
+    store.observeTurnError(vendor, event.error.message, {
+      subtype: event.error.subtype,
+      model,
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      at: event.at,
+    });
+  }
 }

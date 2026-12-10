@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  DriverError,
   EMPTY_TOKEN_USAGE,
   type AgentSessionRow,
   type Driver,
@@ -161,6 +162,41 @@ describe("createMultiVendorDriver：多厂商驱动分发", () => {
 
     await expect(multi.start(1)).rejects.toThrow(/codex/);
     await expect(multi.send(1, { messageIds: [1], source: "user", text: "x" })).rejects.toThrow(/codex/);
+  });
+
+  it("start() 与 send() 抛错时同步触发 onCallError 并原样重抛错误", async () => {
+    const store: SessionStore = {
+      get: (id) => (id === 1 ? makeRow(1, "claude") : id === 2 ? makeRow(2, "agy") : null),
+      update: () => {
+        throw new Error("not found");
+      },
+      listWithProcess: () => [],
+    };
+    const startErr = new DriverError("auth_failed", "401 unauthorized", "claude");
+    const sendErr = new DriverError("agy_not_found", "spawn agy ENOENT", "agy");
+    const claude = makeFakeDriver("claude");
+    claude.start = vi.fn(async () => {
+      throw startErr;
+    });
+    const agy = makeFakeDriver("agy");
+    agy.send = vi.fn(async () => {
+      throw sendErr;
+    });
+    const observed: Array<[SessionId, unknown]> = [];
+    const multi = createMultiVendorDriver({
+      store,
+      drivers: { claude, agy },
+      onCallError: (sessionId, err) => {
+        observed.push([sessionId, err]);
+      },
+    });
+
+    await expect(multi.start(1)).rejects.toBe(startErr);
+    await expect(multi.send(2, { messageIds: [9], source: "user", text: "hi" })).rejects.toBe(sendErr);
+    expect(observed).toEqual([
+      [1, startErr],
+      [2, sendErr],
+    ]);
   });
 
   it("onEvent 汇总所有已注册 driver 的事件，cleanupStale 与 shutdown 调用所有已注册 driver", async () => {

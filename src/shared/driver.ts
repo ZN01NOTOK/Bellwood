@@ -274,6 +274,7 @@ export const DRIVER_ERROR_CODES = [
   "spawn_failed",
   ...SANDBOX_DRIVER_ERROR_CODES,
   "auth_failed",
+  "quota_exceeded",
   "invalid_input",
   "bad_output_line",
   "start_args_conflict",

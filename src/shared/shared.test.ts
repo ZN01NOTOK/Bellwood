@@ -14,6 +14,7 @@ import {
   LedgerRequestError,
   MAX_NAME_CHARS,
   MAX_PERSONA_BYTES,
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
   PERSONA_ACTORS,
   PROJECT_STATUSES,
   SYSTEM_EVENTS,
@@ -318,6 +319,17 @@ describe("M2：额度", () => {
     expect(isQuotaExhausted(undefined)).toBe(false);
   });
 
+  it("resetsAt 为 null 且带合法 observedAt 的文本型限额按 15 分钟 TTL 自动过期，不传 nowMs 时保留清除语义", () => {
+    const observedAt = 1_710_000_000_000;
+    const textQuota: RateLimitInfo = { status: "rejected", resetsAt: null, windows: {}, observedAt };
+    expect(isQuotaExhausted(textQuota, observedAt)).toBe(true);
+    expect(isQuotaExhausted(textQuota, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS - 1)).toBe(true);
+    expect(isQuotaExhausted(textQuota, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBe(false);
+    expect(isQuotaExhausted(textQuota)).toBe(true);
+    expect(isQuotaExhausted({ status: "rejected", resetsAt: null, windows: {} }, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBe(true);
+    expect(isQuotaExhausted({ status: "rejected", resetsAt: null, windows: {}, observedAt: 0 }, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBe(true);
+  });
+
   it("clearRateLimitRejection handles legacy null or non-object windows without throwing", () => {
     expect(clearRateLimitRejection({ status: "rejected", resetsAt: 123, windows: null as never })).toBeNull();
     expect(clearRateLimitRejection({ status: "rejected", resetsAt: 123, windows: undefined as never })).toBeNull();
@@ -437,16 +449,19 @@ describe("M2：动作", () => {
     expect(ACTION_RETRY["session.end"]).toEqual(ACTION_RETRY["session.start"]);
   });
 
-  it("会话已结束、鉴权失败与沙箱不可用：不可重试的驱动层错误", () => {
+  it("会话已结束、鉴权失败、额度用完与沙箱不可用：不可重试的驱动层错误", () => {
     expect(DRIVER_ERROR_CODES).toContain("session_ended");
     expect(DRIVER_ERROR_CODES).toContain("auth_failed");
+    expect(DRIVER_ERROR_CODES).toContain("quota_exceeded");
     expect(DRIVER_ERROR_CODES).toContain("sandbox_unavailable");
     expect(DRIVER_ERROR_CODES).toContain("win32_mxc_unavailable");
     expect(RETRYABLE_DRIVER_ERRORS).not.toContain("auth_failed");
+    expect(RETRYABLE_DRIVER_ERRORS).not.toContain("quota_exceeded");
     expect(RETRYABLE_DRIVER_ERRORS).not.toContain("sandbox_unavailable");
     expect(RETRYABLE_DRIVER_ERRORS).not.toContain("win32_mxc_unavailable");
     expect(new DriverError("session_ended", "session 3").retryable).toBe(false);
     expect(new DriverError("auth_failed", "HTTP 403 PERMISSION_DENIED", "agy").retryable).toBe(false);
+    expect(new DriverError("quota_exceeded", "HTTP 429 rate_limit_error", "claude").retryable).toBe(false);
     expect(new DriverError("sandbox_unavailable", "no os sandbox", "pi").retryable).toBe(false);
     expect(new DriverError("win32_mxc_unavailable", "no mxc", "codex").retryable).toBe(false);
   });

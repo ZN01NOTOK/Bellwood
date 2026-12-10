@@ -5,6 +5,7 @@ import { formatArchiveRemaining, formatTime } from "./format.ts";
 import {
   CHANGE_TYPES,
   DEFAULT_AGENT_VENDOR,
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
   PM_ARCHIVE_RETENTION_MS,
   ROUTER_STREAM_LIVE_MAX,
   applyReminderChange,
@@ -620,6 +621,13 @@ describe("selectors", () => {
     expect(isWaitingForQuota(rl("allowed"))).toBe(false);
     expect(isWaitingForQuota(makeSession())).toBe(false);
     expect(isWaitingForQuota(null)).toBe(false);
+  });
+
+  it("isWaitingForQuota：文本型限额（resetsAt 为 null 且带 observedAt）满 15 分钟自动恢复 false", () => {
+    const observedAt = 1_710_000_000_000;
+    const session = makeSession({ rateLimit: { status: "rejected", resetsAt: null, windows: {}, observedAt } });
+    expect(isWaitingForQuota(session, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS - 1)).toBe(true);
+    expect(isWaitingForQuota(session, observedAt + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBe(false);
   });
 
   it("真人发消息（pendingAdd / message.created）、点重试（retryStart）、项目经理发给 Worker（sender pm）撤掉会话旧 rejected；wakeup 与系统消息保留；未限额时 sessions 引用不变", () => {

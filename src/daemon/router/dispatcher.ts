@@ -34,6 +34,11 @@ import { within } from "../driver/base-driver.ts";
 import type { SqliteLedger } from "../ledger/index.ts";
 import type { RouterDelivery } from "../ledger/router-command-retries.ts";
 import type { RouterCommandRun } from "../ledger/router-command-deliveries.ts";
+import {
+  createCatalogModelBlockPredicate,
+  isRetryableVendorSwitchFailure,
+  type ActiveQuotaReader,
+} from "../quota/vendor-health.ts";
 import { formatOpReceiptText, toDispatchedTarget } from "./delivery-receipt.ts";
 import { resolveRouterModel, type ResolvedRouterModel } from "./model-resolver.ts";
 import {
@@ -75,6 +80,7 @@ export interface RouterDispatcherOptions {
     "selfDeviceId" | "getPort" | "listPorts" | "listAllDigests"
   >;
   models: { list(options?: { vendor?: AgentVendor }): Promise<ModelCatalog[]> };
+  observedQuota?: ActiveQuotaReader;
   resolveAttachment: (id: string) => RouterCommandAttachment | null;
   agentTimeoutMs?: number;
   maxConcurrentTrackB?: number;
@@ -423,6 +429,12 @@ function trackBTurnText(
 
 type TrackBTurn = { result: RouterTurnResult; state: ActiveTrackBState; abortReason: string };
 
+function hasZeroTrackBSideEffects(ledger: SqliteLedger, commandId: RouterCommandId, turn: TrackBTurn): boolean {
+  if (turn.state.inflight.size > 0) return false;
+  if (ledger.routerCommandDeliveries.list(commandId).length > 0) return false;
+  return (ledger.getRouterCommand(commandId)?.dispatched?.length ?? 0) === 0;
+}
+
 function recordTrackBOutcome(
   ledger: SqliteLedger,
   params: TrackBParams,
@@ -721,7 +733,9 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       ]);
 
       const settings = ledger.getRouterSettings();
-      const resolved = resolveRouterModel(settings, catalogs);
+      let resolved = resolveRouterModel(settings, catalogs, {
+        isBlocked: createCatalogModelBlockPredicate(catalogs, options.observedQuota),
+      });
       if (!resolved.ok) {
         return ledger.updateRouterCommand(params.commandId, {
           status: "failed",
@@ -747,7 +761,34 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
         status: "planning",
       });
 
-      const turn = await runTrackBTurn(params, resolved, trackBTurnText(ledger, params, fleet));
+      const turnText = trackBTurnText(ledger, params, fleet);
+      let turn = await runTrackBTurn(params, resolved, turnText);
+      if (
+        !closed &&
+        !turn.result.ok &&
+        turn.result.reason === "error" &&
+        hasZeroTrackBSideEffects(ledger, params.commandId, turn) &&
+        isRetryableVendorSwitchFailure(turn.result.errorRaw ?? turn.result.error, resolved.vendor)
+      ) {
+        const excluded = new Set<AgentVendor>([resolved.vendor]);
+        const freshCatalogs = await models.list();
+        if (!closed && hasZeroTrackBSideEffects(ledger, params.commandId, turn)) {
+          const fallback = resolveRouterModel(ledger.getRouterSettings(), freshCatalogs, {
+            isBlocked: createCatalogModelBlockPredicate(freshCatalogs, options.observedQuota),
+            excludeVendors: excluded,
+          });
+          if (fallback.ok && fallback.vendor !== resolved.vendor) {
+            resolved = fallback;
+            ledger.updateRouterCommand(params.commandId, {
+              vendor: resolved.vendor,
+              model: resolved.model,
+              effort: resolved.effort,
+              status: "planning",
+            });
+            turn = await runTrackBTurn(params, resolved, turnText);
+          }
+        }
+      }
       return recordTrackBOutcome(ledger, params, resolved, turn, agentTimeoutMs);
     } finally {
       releaseSlot();

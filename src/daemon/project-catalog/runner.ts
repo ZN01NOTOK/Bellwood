@@ -9,6 +9,8 @@ import {
 import { LOG_PREFIX } from "../../shared/names.ts";
 import { parseCatalogReply, type CatalogFailure, type CatalogJob, type LedgerProjectCatalogWork } from "../../shared/project-catalog.ts";
 import type { RouterModelResolution } from "../../shared/router-model.ts";
+import type { AgentVendor } from "../../shared/vendors.ts";
+import { isRetryableVendorSwitchFailure } from "../quota/vendor-health.ts";
 import type { RouterTurnRunner } from "../router/single-turn.ts";
 import { buildCatalogTurnText } from "./prompt.ts";
 
@@ -32,7 +34,7 @@ export interface ColdStartFile {
 export interface ProjectCatalogRunnerOptions {
   ledger: LedgerProjectCatalogWork;
   runTurn: RouterTurnRunner;
-  resolveModel: () => Promise<RouterModelResolution>;
+  resolveModel: (options?: { excludeVendors?: ReadonlySet<AgentVendor> }) => Promise<RouterModelResolution>;
   readFiles?: (mainFolder: string) => Promise<ColdStartFile[]>;
   log: (line: string) => void;
   concurrency?: number;
@@ -73,19 +75,44 @@ export function createProjectCatalogRunner(options: ProjectCatalogRunnerOptions)
   };
 
   const runJob = async (job: CatalogJob, signal: AbortSignal, reasonOf: () => AbortReason | null): Promise<CatalogFailure | null> => {
-    const resolved = await resolveModel();
-    if (!resolved.ok) return { reason: "model_unavailable", detail: resolved.message };
+    const firstResolved = await resolveModel();
+    if (signal.aborted) return { reason: reasonOf() ?? "shutdown" };
+    if (!firstResolved.ok) return { reason: "model_unavailable", detail: firstResolved.message };
     const input = job.input.previous === null ? { ...job.input, files: await readFiles(job.input.project.mainFolder) } : job.input;
     if (signal.aborted) return { reason: reasonOf() ?? "shutdown" };
-    const result = await runTurn({
+    const turnText = buildCatalogTurnText(input);
+    let activeModel = firstResolved;
+    let result = await runTurn({
       purpose: "catalog",
-      vendor: resolved.vendor,
-      model: resolved.model,
-      effort: resolved.effort,
-      text: buildCatalogTurnText(input),
+      vendor: activeModel.vendor,
+      model: activeModel.model,
+      effort: activeModel.effort,
+      text: turnText,
       timeoutMs,
       signal,
     });
+    if (
+      !result.ok &&
+      result.reason === "error" &&
+      !signal.aborted &&
+      isRetryableVendorSwitchFailure(result.errorRaw ?? result.error, activeModel.vendor)
+    ) {
+      const fallback = await resolveModel({ excludeVendors: new Set([activeModel.vendor]) });
+      if (signal.aborted) return { reason: reasonOf() ?? "shutdown" };
+      if (fallback.ok && fallback.vendor !== activeModel.vendor) {
+        activeModel = fallback;
+        result = await runTurn({
+          purpose: "catalog",
+          vendor: activeModel.vendor,
+          model: activeModel.model,
+          effort: activeModel.effort,
+          text: turnText,
+          timeoutMs,
+          signal,
+        });
+      }
+    }
+    if (signal.aborted) return { reason: reasonOf() ?? "shutdown" };
     if (!result.ok) {
       if (result.reason === "aborted") return { reason: reasonOf() ?? "shutdown" };
       if (result.reason === "timeout") return { reason: "timeout", detail: result.error };
@@ -94,7 +121,7 @@ export function createProjectCatalogRunner(options: ProjectCatalogRunnerOptions)
     const catalog = parseCatalogReply(result.text);
     if (catalog === null) return { reason: "invalid_reply", detail: result.text.slice(0, 200) };
     report(`报项目 #${job.projectId} 写好`, () => ledger.catalogWritten(job, catalog, result.usage));
-    log(`${LOG_PREFIX} 项目档案：项目 #${job.projectId} 写好了（${resolved.vendor} ${resolved.model}，${(result.durationMs / 1000).toFixed(1)} 秒）`);
+    log(`${LOG_PREFIX} 项目档案：项目 #${job.projectId} 写好了（${activeModel.vendor} ${activeModel.model}，${(result.durationMs / 1000).toFixed(1)} 秒）`);
     return null;
   };
 

@@ -340,7 +340,12 @@ export function classifyTurnErrorMessage(
 export function classifyStartupDriverError(vendor: AgentVendor, detail: string): DriverError {
   if (isNestedMacOsSandboxError(detail)) return new DriverError("spawn_failed", detail, vendor);
   const kind = vendorFailureOf(detail, vendor)?.kind;
-  const code = kind === "auth" || kind === "account_blocked" ? "auth_failed" : "spawn_failed";
+  const code =
+    kind === "auth" || kind === "account_blocked"
+      ? "auth_failed"
+      : kind === "quota"
+        ? "quota_exceeded"
+        : "spawn_failed";
   return new DriverError(code, detail, vendor);
 }
 

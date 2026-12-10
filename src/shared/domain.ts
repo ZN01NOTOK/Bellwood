@@ -628,6 +628,7 @@ export interface RateLimitInfo {
   resetsAt: number | null;
   windows: Record<string, RateLimitWindow>;
   observedAt?: number;
+  bucket?: string;
 }
 
 export interface ApiRetryInfo {

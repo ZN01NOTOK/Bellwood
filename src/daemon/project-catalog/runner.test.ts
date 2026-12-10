@@ -189,6 +189,71 @@ describe("createProjectCatalogRunner", () => {
     await waitFor(() => !runner.busy());
     await runner.stop();
   });
+
+  it("冷缓存首次撞 auth/quota/missing 时排除故障厂商重选健康厂商最多重跑 1 次，403 account_blocked 不重跑", async () => {
+    const fallbackResolved = { ok: true, vendor: "codex", model: "gpt-6-luna", effort: "low", source: "preset" } as unknown as RouterModelResolution;
+    const { ledger, written, failed } = fakeLedger([jobOf(1), jobOf(2), jobOf(3)]);
+    const resolveCalls: Array<ReadonlySet<string> | undefined> = [];
+    const resolveModel = vi.fn(async (opts?: { excludeVendors?: ReadonlySet<string> }) => {
+      resolveCalls.push(opts?.excludeVendors);
+      return opts?.excludeVendors?.has("claude") ? fallbackResolved : resolved;
+    });
+    const { runner, turns } = runnerWith(ledger, { resolveModel, concurrency: 1 });
+
+    // Job 1: first turn hits 429 quota -> retries once on codex and writes catalog.
+    runner.wake();
+    await waitFor(() => turns.calls.length === 1);
+    expect(turns.calls[0]!.request.vendor).toBe("claude");
+    turns.calls[0]!.resolve({
+      ok: false,
+      reason: "error",
+      error: "Claude 额度用完了",
+      errorRaw: "quota_exceeded: 429 rate_limit_error",
+      partialText: "",
+      durationMs: 3,
+    });
+    await waitFor(() => turns.calls.length === 2);
+    expect(turns.calls[1]!.request.vendor).toBe("codex");
+    expect([...(resolveCalls[1] ?? [])]).toEqual(["claude"]);
+    turns.reply(1, JSON.stringify(catalog));
+    await waitFor(() => written.length === 1);
+
+    // Job 2: both primary (missing) and fallback (auth) fail -> stops after 1 retry (2 turns total for job 2).
+    await waitFor(() => turns.calls.length === 3);
+    turns.calls[2]!.resolve({
+      ok: false,
+      reason: "error",
+      error: "找不到 Claude",
+      errorRaw: "claude_not_found: spawn claude ENOENT",
+      partialText: "",
+      durationMs: 2,
+    });
+    await waitFor(() => turns.calls.length === 4);
+    turns.calls[3]!.resolve({
+      ok: false,
+      reason: "error",
+      error: "Codex 未登录",
+      errorRaw: "auth_failed: 401 unauthorized",
+      partialText: "",
+      durationMs: 2,
+    });
+    await waitFor(() => failed.length === 1);
+    expect(failed[0]!.job.projectId).toBe(2);
+
+    // Job 3: 403 account_blocked does NOT trigger vendor-switch retry.
+    await waitFor(() => turns.calls.length === 5);
+    turns.calls[4]!.resolve({
+      ok: false,
+      reason: "error",
+      error: "Claude 账号受限或无权限（403）",
+      errorRaw: "auth_failed: 403 PERMISSION_DENIED",
+      partialText: "",
+      durationMs: 2,
+    });
+    await waitFor(() => failed.length === 2);
+    expect(turns.calls).toHaveLength(5);
+    await runner.stop();
+  });
 });
 
 describe("readColdStartFiles", () => {

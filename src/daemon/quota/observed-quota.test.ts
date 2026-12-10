@@ -1,8 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { QuotaResponse } from "../../shared/api.ts";
 import { MAX_QUOTA_REASON_CHARS, OBSERVED_QUOTA_FALLBACK_TTL_MS } from "../../shared/limits.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { workerOpsFixture } from "../ledger/test-helpers.ts";
+import { removeTreeWithRetry } from "../platform/index.ts";
+import { migrate, openDatabase } from "../store/index.ts";
 import { createSessionStore } from "../store/session-store.ts";
 import { createObservedQuotaStore, formatVendorQuotaStatus, loadPersistedSessionRateLimits, mergeVendorQuota, observeDriverQuota, parseQuotaResetAt } from "./observed-quota.ts";
 
@@ -594,5 +599,94 @@ describe("multi-window rate-limit preservation", () => {
     expect(store.reconcileFetched("claude", bothExhausted, NOW, NOW)).toBe("recorded");
     const after5hExpired = FIVE_HOUR_RESET * 1000 + 1_000;
     expect(store.getActive("claude", { at: after5hExpired })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+  });
+
+  it("persists text-based quota errors to agent_sessions.rate_limit and preserves active windows and deadlines across a SQLite reopen", () => {
+    const dir = mkdtempSync(join(tmpdir(), "observed-quota-reopen-"));
+    onTestFinished(() => removeTreeWithRetry(dir));
+    const dbFile = join(dir, "hub.sqlite");
+    const db1 = openDatabase(dbFile);
+    migrate(db1);
+    let closed1 = false;
+    onTestFinished(() => { if (!closed1) db1.close(); });
+
+    const cursorSid = Number(
+      db1.run(
+        `INSERT INTO agent_sessions (role, vendor, model, vendor_session_id, cwd, add_dirs, generation, status, created_at, updated_at)
+         VALUES ('worker', 'cursor', 'gpt-5', 'cursor-s1', ?, '[]', 1, 'idle', ?, ?)`,
+        dir, NOW, NOW,
+      ).lastInsertRowid,
+    );
+    const agySid = Number(
+      db1.run(
+        `INSERT INTO agent_sessions (role, vendor, model, vendor_session_id, cwd, add_dirs, generation, status, created_at, updated_at)
+         VALUES ('pm', 'agy', NULL, 'agy-s1', ?, '[]', 1, 'idle', ?, ?)`,
+        dir, NOW, NOW,
+      ).lastInsertRowid,
+    );
+    const codexSid = Number(
+      db1.run(
+        `INSERT INTO agent_sessions (role, vendor, model, vendor_session_id, cwd, add_dirs, generation, status, created_at, updated_at)
+         VALUES ('pm', 'codex', NULL, 'codex-s1', ?, '[]', 1, 'idle', ?, ?)`,
+        dir, NOW, NOW,
+      ).lastInsertRowid,
+    );
+    createSessionStore(db1, { now: () => NOW }).update(codexSid, {
+      rateLimit: {
+        status: "rejected",
+        resetsAt: SEVEN_DAY_RESET,
+        windows: {
+          seven_day: { utilization: 1, resetsAt: SEVEN_DAY_RESET, status: "rejected" },
+        },
+      },
+    });
+
+    const store1 = createObservedQuotaStore({ db: db1, now: () => NOW });
+    store1.observeTurnError("cursor", "HTTP 429: usage limit reached, resets in 30m", {
+      model: "gpt-5",
+      sessionId: cursorSid,
+      at: NOW,
+    });
+    // Agy session with model=null receives a third-party group text error; bucket override must survive reopen without widening to '*'.
+    store1.observeTurnError("agy", "429 third-party quota reached", {
+      model: null,
+      sessionId: agySid,
+      at: NOW + 1_000,
+    });
+    // Text error without reset on a session that already has an active 7d window must keep the 7d window and deadline.
+    store1.observeTurnError("codex", "429 rate_limit_error", {
+      model: null,
+      sessionId: codexSid,
+      at: NOW + 2_000,
+    });
+
+    db1.close();
+    closed1 = true;
+
+    const db2 = openDatabase(dbFile);
+    migrate(db2);
+    onTestFinished(() => db2.close());
+
+    const reopenedAt = NOW + 60_000;
+    const store2 = createObservedQuotaStore({ db: db2, now: () => reopenedAt });
+    store2.hydrateFromRateLimits(loadPersistedSessionRateLimits(db2), reopenedAt);
+
+    const expectedCursorReset = Math.floor(NOW / 1000) + 1800;
+    expect(store2.getActive("cursor", { bucket: "gpt-5", at: reopenedAt })).toMatchObject({
+      kind: "limited",
+      resetsAt: expectedCursorReset,
+      expiresAt: expectedCursorReset * 1000,
+    });
+    expect(store2.getActive("agy", { bucket: "claude_gpt", at: reopenedAt })).toMatchObject({
+      kind: "limited",
+      resetsAt: null,
+      expiresAt: NOW + 1_000 + OBSERVED_QUOTA_FALLBACK_TTL_MS,
+    });
+    expect(store2.getActive("agy", { bucket: "*", at: reopenedAt })).toBeNull();
+    expect(store2.getActive("codex", { at: reopenedAt })).toMatchObject({
+      kind: "limited",
+      resetsAt: SEVEN_DAY_RESET,
+      rejectedWindows: ["seven_day"],
+    });
   });
 });

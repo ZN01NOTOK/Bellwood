@@ -20,6 +20,8 @@ import { composerBaseOf } from "../vendors/index.ts";
 import type { ModelCatalogs } from "../driver/model-catalog.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
 import { osSandboxAvailable } from "../driver/write-scope.ts";
+import type { BucketQuotaObservation } from "../quota/observed-quota.ts";
+import { checkVendorModelHealth, type ActiveQuotaReader, type VendorModelHealth } from "../quota/vendor-health.ts";
 
 export type { StopEvent };
 
@@ -82,6 +84,8 @@ export interface LedgerContext {
   reportHealthIn(p: Pending, module: HealthModule, error: string | null, vendor?: AgentVendor | null): void;
   modelCatalog(vendor: AgentVendor): ModelCatalog | null;
   vendorAvailability(vendor: AgentVendor): VendorAvailability;
+  vendorModelHealth(vendor: AgentVendor, model?: string | null): VendorModelHealth;
+  vendorQuotaBlock(vendor: AgentVendor, model?: string | null): BucketQuotaObservation | null;
   modelLabel(vendor: AgentVendor, model: string | null): string;
   modelShortLabel(vendor: AgentVendor, model: string | null): string;
   commandBlockReason(session: Pick<AgentSessionRow, "vendor" | "cwd" | "addDirs">, text: string): string | null;
@@ -115,6 +119,7 @@ export interface LedgerFiles {
 export interface LedgerContextOptions {
   now?: () => number;
   models?: Pick<ModelCatalogs, "current" | "availability">;
+  observedQuota?: ActiveQuotaReader;
   knownCommands?: (session: Pick<AgentSessionRow, "vendor" | "cwd" | "addDirs">) => ComposerCommand[] | null;
   initialSeq?: number;
   changeBufferSize?: number;
@@ -200,6 +205,18 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
 
   const modelCatalog = (vendor: AgentVendor) => options.models?.current(vendor) ?? null;
   const vendorAvailability = (vendor: AgentVendor): VendorAvailability => options.models?.availability(vendor) ?? "unknown";
+  const vendorHealthDeps = {
+    availability: vendorAvailability,
+    defaultModelId: (vendor: AgentVendor) => modelCatalog(vendor)?.defaultModelId ?? null,
+    observedQuota: options.observedQuota,
+    now,
+  };
+  const vendorModelHealth = (vendor: AgentVendor, model?: string | null): VendorModelHealth =>
+    checkVendorModelHealth(vendorHealthDeps, vendor, model);
+  const vendorQuotaBlock = (vendor: AgentVendor, model?: string | null): BucketQuotaObservation | null => {
+    const health = vendorModelHealth(vendor, model);
+    return !health.healthy && (health.reason === "limited" || health.reason === "auth_failed") ? health.quota : null;
+  };
   const label = (vendor: AgentVendor, model: string | null) => {
     const catalog = modelCatalog(vendor);
     return catalog === null ? modelLabel(vendor, model) : modelLabel(vendor, model, catalog);
@@ -227,6 +244,8 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
     reportHealthIn,
     modelCatalog,
     vendorAvailability,
+    vendorModelHealth,
+    vendorQuotaBlock,
     modelLabel: label,
     modelShortLabel: shortLabel,
     commandBlockReason,

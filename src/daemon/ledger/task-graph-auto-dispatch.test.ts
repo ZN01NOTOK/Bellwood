@@ -32,6 +32,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
 import { buildStepFirstMessage, refreshHandoffBranch, upstreamReportFilePath } from "./task-graph-handoff.ts";
+import { createObservedQuotaStore, type ObservedQuotaStore } from "../quota/observed-quota.ts";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -88,6 +89,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
   let repoDir: string;
   let now: number;
   let ledger: SqliteLedger;
+  let observedQuota: ObservedQuotaStore;
   let enqueued: AnyActionRow[];
   let availabilityByVendor: Partial<Record<AgentVendor, VendorAvailability>>;
   let lin: { pmId: PmId; conversationId: ConversationId; sessionId: SessionId };
@@ -118,6 +120,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
 
     db = openTestDb();
     migrate(db);
+    observedQuota = createObservedQuotaStore({ db, now: () => now });
     ledger = createLedger(db, {
       now: () => now,
       pmHomeRoot,
@@ -127,6 +130,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
       setupLogsDir,
       userHome: root,
       osSandboxed: () => true,
+      observedQuota,
       models: { current: () => null, availability: (vendor) => availabilityByVendor[vendor] ?? "available" },
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
@@ -1076,5 +1080,111 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     const verifyBranch = db.get<{ branch: string }>("SELECT branch FROM workers WHERE id = ?", w2Id)!.branch;
     const refreshed = refreshHandoffBranch(withTrailingSystemNote, verifyBranch, "hub/renamed-branch");
     expect(refreshed).toContain("- 分支：hub/renamed-branch");
+  });
+
+  it("自动派单命中 limited 或桶级 auth_failed 时 SAVEPOINT 无痕回滚、置 waiting:pm(failed) 并唤醒 PM（带恢复时间与健康厂商），手动 worker start 不被 15m TTL 锁死", async () => {
+    availabilityByVendor = {
+      claude: "available",
+      codex: "available",
+      cursor: "available",
+      pi: "available",
+      agy: "signed_out",
+      kimi: "not_installed",
+      deepseek: "not_installed",
+      opencode: "not_installed",
+    };
+    const cursorResetSec = Math.floor(now / 1000) + 1800;
+    const cursorResetIso = new Date(cursorResetSec * 1000).toISOString();
+    observedQuota.observeTurnError("cursor", `429 usage limit reached, reset_at: ${cursorResetSec}`, {
+      model: "gpt-5",
+      at: now,
+    });
+
+    const created = ledger.hubCall(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "限额容灾自动交棒",
+        steps: [
+          { key: "impl", title: "主线实现", brief: "完成主线实现" },
+          { key: "rev", title: "Cursor 审查", vendor: "cursor", model: "gpt-5", review: true, brief: "做独立审查" },
+        ],
+      }),
+    });
+    const graphId = created.data.graph.id;
+    const wImpl = created.data.graph.nodes[0]!.activeWorkerId!;
+    await runWorktreeCreate(wImpl);
+
+    const workersBeforeHandoff = db.get<{ n: number }>("SELECT count(*) AS n FROM workers")!.n;
+    enqueued.length = 0;
+
+    // Upstream finishes -> downstream cursor/gpt-5 is limited -> SAVEPOINT rolls back (0 new workers, 0 worktree.create), step waiting:pm(failed), PM woken with reset time & healthy vendors.
+    runWorkerReportTurn(wImpl, buildReportBlock({ status: "做完了", summary: "实现完毕", handoff: "看 src/a.ts" }));
+
+    const workersAfterHandoff = db.get<{ n: number }>("SELECT count(*) AS n FROM workers")!.n;
+    expect(workersAfterHandoff).toBe(workersBeforeHandoff);
+    expect(enqueued.filter((a) => a.type === "worktree.create")).toHaveLength(0);
+
+    const afterHandoff = ledger.hubCall(lin.sessionId, "graph.show", { graphId }).data.graph;
+    const revNode = afterHandoff.nodes[1]!;
+    expect(revNode).toMatchObject({
+      key: "rev",
+      status: "waiting",
+      waitingFor: "pm",
+      waitReason: "failed",
+      activeWorkerId: null,
+      workerIds: [],
+      userBlocker: null,
+    });
+
+    const pmWakeTexts = enqueued
+      .filter((a): a is Extract<AnyActionRow, { type: "session.send" }> => a.type === "session.send" && a.params.sessionId === lin.sessionId)
+      .map((a) => ledger.getMessage(a.params.messageId)!.text);
+    expect(pmWakeTexts).toHaveLength(1);
+    expect(pmWakeTexts[0]).toContain("自动开工未成功");
+    expect(pmWakeTexts[0]).toContain(cursorResetIso);
+    expect(pmWakeTexts[0]).toContain("codex");
+    expect(pmWakeTexts[0]).not.toContain("agy（Antigravity）");
+
+    // Manual hub worker start on a vendor with an active 15m fallback TTL is NOT hard-locked.
+    observedQuota.observeTurnError("cursor", "429 usage limit without reset timestamp", {
+      model: "auto",
+      at: now + 1_000,
+    });
+    const manual = ledger.hubCall(lin.sessionId, "worker.start", {
+      node: "rev",
+      graphId,
+      vendor: "cursor",
+      model: "auto",
+    });
+    expect(manual.data.worker.id).toBeGreaterThan(wImpl);
+
+    // Bucket-scoped auth_failed on pi blocks only the failing provider bucket while sibling provider bucket auto-dispatches cleanly.
+    observedQuota.observeTurnError("pi", "401 invalid_api_key", {
+      subtype: "auth_required",
+      model: "anthropic/claude-sonnet-5-5",
+      at: now + 2_000,
+    });
+    ledger.hubCall(lin.sessionId, "graph.cancel", { graphId });
+    enqueued.length = 0;
+    const workersBeforePi = db.get<{ n: number }>("SELECT count(*) AS n FROM workers")!.n;
+    const piGraphRes = ledger.hubCall(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "分桶鉴权隔离",
+        nodes: [
+          { key: "bad", title: "坏桶", vendor: "pi", model: "anthropic/claude-sonnet-5-5", brief: "会拦下" },
+          { key: "good", title: "好桶", vendor: "pi", model: "openai/gpt-5", readonly: true, brief: "照常派" },
+        ],
+      }),
+    });
+    expect(piGraphRes.text).toContain("自动开工未成功");
+    expect(piGraphRes.text).toContain("鉴权失败");
+    const piNodes = piGraphRes.data.graph.nodes;
+    expect(piNodes.find((n) => n.key === "bad")).toMatchObject({
+      status: "waiting",
+      waitingFor: "pm",
+      waitReason: "failed",
+      activeWorkerId: null,
+    });
+    expect(piNodes.find((n) => n.key === "good")?.status).toBe("running");
+    expect(db.get<{ n: number }>("SELECT count(*) AS n FROM workers")!.n).toBe(workersBeforePi + 1);
   });
 });

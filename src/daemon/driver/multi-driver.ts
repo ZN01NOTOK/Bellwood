@@ -14,13 +14,14 @@ import {
 
 export { DriverSessionError } from "../../shared/index.ts";
 
-interface MultiVendorDriverOptions {
+export interface MultiVendorDriverOptions {
   store: SessionStore;
   drivers: Partial<Record<AgentVendor, Driver>>;
+  onCallError?: (sessionId: SessionId, error: unknown) => void;
 }
 
 export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driver {
-  const { store, drivers } = options;
+  const { store, drivers, onCallError } = options;
   const registeredDrivers = (): Driver[] => [...new Set(Object.values(drivers).filter((d): d is Driver => d !== undefined))];
 
   const requireDriverForSession = (sessionId: SessionId): Driver => {
@@ -33,13 +34,27 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
 
   return {
     async start(sessionId: SessionId): Promise<void> {
-      const driver = requireDriverForSession(sessionId);
-      return driver.start(sessionId);
+      try {
+        const driver = requireDriverForSession(sessionId);
+        return await driver.start(sessionId);
+      } catch (error) {
+        try {
+          onCallError?.(sessionId, error);
+        } catch {}
+        throw error;
+      }
     },
 
     async send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult> {
-      const driver = requireDriverForSession(sessionId);
-      return driver.send(sessionId, input);
+      try {
+        const driver = requireDriverForSession(sessionId);
+        return await driver.send(sessionId, input);
+      } catch (error) {
+        try {
+          onCallError?.(sessionId, error);
+        } catch {}
+        throw error;
+      }
     },
 
     async interrupt(sessionId: SessionId): Promise<void> {

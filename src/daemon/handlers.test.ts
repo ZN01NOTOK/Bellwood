@@ -289,6 +289,44 @@ describe("session.send 处理函数", () => {
     }
   });
 
+  it("PM 自身会话未记 rateLimit 但 observedQuota 标记该厂商/分桶限额时：系统唤醒同样退避，健康邻桶与真人主动发消息不受阻", async () => {
+    const { createObservedQuotaStore } = await import("./quota/observed-quota.ts");
+    const observedQuota = createObservedQuotaStore({ now: () => NOW });
+    observedQuota.observeTurnError("agy", "429 third-party quota reached, resets in 90s", {
+      model: "claude-opus-5-5",
+      at: NOW,
+    });
+    const sysWake = message({ sender: "system", meta: { event: "pm.wakeup", source: "task_graph", ref: "r1" } });
+
+    // Same bucket (agy + claude-sonnet-5-5 -> claude_gpt): system wakeup backs off 90s + 1s pad = 91_000ms.
+    const { d: limitedDeps, send: limitedSend } = deps({ message: sysWake });
+    limitedDeps.sessions = { get: () => ({ vendor: "agy", model: "claude-sonnet-5-5", rateLimit: null }) as AgentSessionRow };
+    limitedDeps.observedQuota = observedQuota;
+    expect(
+      await createSessionSendHandler(limitedDeps)(action("session.send", { sessionId: 1, messageId: 7, source: "system" })),
+    ).toEqual({ kind: "later", delayMs: 91_000, reason: "rate_limited" });
+    expect(limitedSend).not.toHaveBeenCalled();
+
+    // Human message on the same limited bucket still goes straight through.
+    const humanMsg = message({ sender: "user", meta: null, text: "立刻试一下" });
+    const { d: humanDeps, send: humanSend, getMessage } = deps();
+    getMessage.mockReturnValueOnce(humanMsg).mockReturnValueOnce({ ...humanMsg, status: "delivered" });
+    humanDeps.sessions = { get: () => ({ vendor: "agy", model: "claude-sonnet-5-5", rateLimit: null }) as AgentSessionRow };
+    humanDeps.observedQuota = observedQuota;
+    expect(await createSessionSendHandler(humanDeps)(sendAction())).toEqual({ kind: "done" });
+    expect(humanSend).toHaveBeenCalledTimes(1);
+
+    // Sibling healthy bucket on the same vendor (agy + gemini-4-neon -> gemini): system wakeup sends immediately!
+    const { d: healthyDeps, send: healthySend, getMessage: getHealthyMsg } = deps();
+    getHealthyMsg.mockReturnValueOnce(sysWake).mockReturnValueOnce({ ...sysWake, status: "delivered" });
+    healthyDeps.sessions = { get: () => ({ vendor: "agy", model: "gemini-4-neon", rateLimit: null }) as AgentSessionRow };
+    healthyDeps.observedQuota = observedQuota;
+    expect(
+      await createSessionSendHandler(healthyDeps)(action("session.send", { sessionId: 1, messageId: 7, source: "system" })),
+    ).toEqual({ kind: "done" });
+    expect(healthySend).toHaveBeenCalledTimes(1);
+  });
+
   it("消息不在了，或者已经有结果（已回复、已停止）→ done，不再发", async () => {
     for (const m of [null, message({ status: "replied" }), message({ status: "stopped" }), message({ status: "cancelled" })]) {
       const { d, send } = deps({ message: m });

@@ -437,16 +437,19 @@ describe("M2：动作", () => {
     expect(ACTION_RETRY["session.end"]).toEqual(ACTION_RETRY["session.start"]);
   });
 
-  it("会话已结束、鉴权失败与沙箱不可用：不可重试的驱动层错误", () => {
+  it("会话已结束、鉴权失败、额度用完与沙箱不可用：不可重试的驱动层错误", () => {
     expect(DRIVER_ERROR_CODES).toContain("session_ended");
     expect(DRIVER_ERROR_CODES).toContain("auth_failed");
+    expect(DRIVER_ERROR_CODES).toContain("quota_exceeded");
     expect(DRIVER_ERROR_CODES).toContain("sandbox_unavailable");
     expect(DRIVER_ERROR_CODES).toContain("win32_mxc_unavailable");
     expect(RETRYABLE_DRIVER_ERRORS).not.toContain("auth_failed");
+    expect(RETRYABLE_DRIVER_ERRORS).not.toContain("quota_exceeded");
     expect(RETRYABLE_DRIVER_ERRORS).not.toContain("sandbox_unavailable");
     expect(RETRYABLE_DRIVER_ERRORS).not.toContain("win32_mxc_unavailable");
     expect(new DriverError("session_ended", "session 3").retryable).toBe(false);
     expect(new DriverError("auth_failed", "HTTP 403 PERMISSION_DENIED", "agy").retryable).toBe(false);
+    expect(new DriverError("quota_exceeded", "HTTP 429 rate_limit_error", "claude").retryable).toBe(false);
     expect(new DriverError("sandbox_unavailable", "no os sandbox", "pi").retryable).toBe(false);
     expect(new DriverError("win32_mxc_unavailable", "no mxc", "codex").retryable).toBe(false);
   });

@@ -9,6 +9,7 @@ import { toWorkerRecord } from "../rows.ts";
 import type { TaskGraphWorkersBridge } from "../task-graphs.ts";
 import {
   assertAgentVendor,
+  checkTargetVendorAutoDispatchable,
   checkTargetVendorUsable,
   resolveWorkerModelEffort,
   insertWorkerRowsIn,
@@ -48,6 +49,7 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
     effort: input.effort ?? undefined,
     defaults: vendor === input.pmVendor ? { model: input.pmModel, effort: input.pmEffort } : null,
   });
+  checkTargetVendorAutoDispatchable(w, vendor, effective.model);
 
   let useDetachedReadonly = false;
   if (input.sandboxStepId === undefined) {

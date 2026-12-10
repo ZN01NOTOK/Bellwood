@@ -51,6 +51,7 @@ import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat,
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
 import { createObservedQuotaStore, loadPersistedSessionRateLimits } from "./quota/observed-quota.ts";
+import { createCatalogModelBlockPredicate } from "./quota/vendor-health.ts";
 import { createProviderQuota } from "./quota/provider-quota.ts";
 import { vendorTranscriptPath } from "./driver/transcript.ts";
 import type { LedgerOptions } from "./ledger/ledger.ts";
@@ -442,7 +443,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.providerManager = providerManager;
     const device = loadOrCreateDevice(paths.deviceFile, defaultDeviceName(hostname()));
     const ledger = createLedger(db, {
-      models, worktreeBranchProbe: createWorktreeBranchProbe(),
+      models, observedQuota, worktreeBranchProbe: createWorktreeBranchProbe(),
       deviceName: () => device.name,
       knownCommands: (session) => parts.commands?.cached(session) ?? null,
       pmHomeRoot: paths.pmHomeDir,
@@ -545,8 +546,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     });
     const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since));
     const launch = { appApprovals: ledger.appApprovals, canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), store: sessions, log, redact: memoryEnv.redact, prepareLaunch, personaNote, pmMemoryDir, roleMemoryDir, activeRoleIdsForPm: ledger.activeRoleIdsForPm, sessionPreamble: (sessionId: number, options?: { readonly reservedBytes?: number }) => ledger.sessionPreamble(sessionId, options), deliverySuffix: ledger.deliverySuffix, onSessionQuiescent: (sessionId: number) => ledger.onSessionQuiescent?.(sessionId) };
+    const quotaObserver = createDriverQuotaObserver({ sessions, models, observedQuota });
     const driver = createMultiVendorDriver({
       store: sessions,
+      onCallError: (sessionId, error) => { if (!closing) quotaObserver.observeCallError(sessionId, error); },
       drivers: createVendorDrivers(
         Object.fromEntries(
           AGENT_VENDORS.map((vendor): [AgentVendor, VendorDriverDeps] => [
@@ -591,7 +594,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         if (session) commands.update(session, event.commands);
       }),
     );
-    parts.unsubscribe.push(driver.onEvent(createDriverQuotaObserver({ sessions, models, observedQuota })));
+    parts.unsubscribe.push(driver.onEvent((sessionId, event) => { if (!closing) quotaObserver(sessionId, event); }));
 
     await driver.cleanupStale();
     void sessionScope.sweepStartupOrphans(db).catch((err) => log(`${LOG_PREFIX} 启动清理临时目录失败：${err instanceof Error ? err.message : String(err)}`));
@@ -610,7 +613,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.terminals = terminals;
     const sessionProcesses = createSessionProcessReaper({ db, activeTerminalTags: terminals.activeTagIds, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
     const deps = {
-      driver, ledger, sessions, tokens, setup, probeDiffNumstat, probeHandoffGitNav, probePr,
+      driver, ledger, sessions, observedQuota, defaultModelId: (v: AgentVendor) => models.current(v)?.defaultModelId ?? null, tokens, setup, probeDiffNumstat, probeHandoffGitNav, probePr,
       shutdownSignal: closingController.signal,
       sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, reapSessionProcesses: sessionProcesses.reapSession,
       onSessionEnded: (sessionId: number) => { if (!closing && ledger.isReviewWorktreeSession(sessionId)) parts.worktreeCleanup?.scheduleReviewCleanup(); },
@@ -709,7 +712,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const catalogRunner = createProjectCatalogRunner({
       ledger: ledger.projectCatalog,
       runTurn: runRouterTurn,
-      resolveModel: async () => resolveRouterModel(ledger.getRouterSettings(), await models.list()),
+      resolveModel: async (opts) => { const cats = await models.list(); return resolveRouterModel(ledger.getRouterSettings(), cats, { isBlocked: createCatalogModelBlockPredicate(cats, observedQuota), ...(opts?.excludeVendors ? { excludeVendors: opts.excludeVendors } : {}) }); },
       log,
     });
     parts.catalogRunner = catalogRunner;
@@ -836,7 +839,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       runTurn: runRouterTurn,
       sandboxGuard,
       targetRegistry: routerTargetRegistry,
-      models,
+      models, observedQuota,
       resolveAttachment: (id) => {
         const att = resolveUpload(uploadsDir, id);
         return att === null ? null : { id: att.id, name: att.name, mime: att.mime, size: att.size };

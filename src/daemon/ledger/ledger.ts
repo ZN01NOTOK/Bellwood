@@ -124,6 +124,7 @@ export interface LedgerOptions {
   now?: () => number;
   deviceName?: () => string;
   models?: LedgerContextOptions["models"];
+  observedQuota?: LedgerContextOptions["observedQuota"];
   knownCommands?: LedgerContextOptions["knownCommands"];
   /** Fixture override for the first seq; production starts each boot at 0 and clients scope seq by the UI server boot ID. */
   initialSeq?: number;

@@ -301,4 +301,40 @@ describe("resolveRouterModel（零厂商分支 Router 模型选型器）", () =>
       expect(resEmpty.vendors.every((v) => v.availability === "unknown")).toBe(true);
     }
   });
+
+  it("支持 isBlocked 与 excludeVendors 跳过限额或桶级鉴权失败厂商并自动回退下一健康厂商", () => {
+    const catalogs = allCatalogsWith({
+      [firstVendor]: "available",
+      [secondVendor]: "available",
+      [thirdVendor]: "signed_out",
+    });
+
+    // 首选厂商被限额阻断时自然回退到第二健康厂商，并记录 fallbackFromPreferred
+    const blockedFirst = resolveRouterModel(
+      { vendor: firstVendor, model: null, effort: null },
+      catalogs,
+      { isBlocked: (v) => v === firstVendor },
+    );
+    expect(blockedFirst).toEqual({
+      ok: true,
+      vendor: secondVendor,
+      model: vendorSpec(secondVendor).models.routerDefault.model,
+      effort: vendorSpec(secondVendor).models.routerDefault.effort,
+      source: "preset",
+      fallbackFromPreferred: { vendor: firstVendor, availability: "available" },
+    });
+
+    // excludeVendors 同样跳过指定厂商
+    const excludedFirst = resolveRouterModel(null, catalogs, { excludeVendors: [firstVendor] });
+    expect(excludedFirst).toMatchObject({ ok: true, vendor: secondVendor });
+
+    // 所有已登录厂商均被限额阻断（即便另有未登录厂商）时返回 no_available_vendor，不误报“均未登录”
+    const allBlocked = resolveRouterModel(null, catalogs, {
+      isBlocked: (v) => v === firstVendor || v === secondVendor,
+    });
+    expect(allBlocked.ok).toBe(false);
+    if (!allBlocked.ok) {
+      expect(allBlocked.code).toBe("no_available_vendor");
+    }
+  });
 });

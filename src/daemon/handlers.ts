@@ -6,11 +6,13 @@ import {
   SessionTokenRevokedError,
   WORKER_FIRST_TURN_RECHECK_MS,
   diffReviewSnapshot,
+  isAgentVendor,
   isChecklistReminder, workerEventOf,
   isQuotaExhausted,
   type ActionHandler,
   type ActionResult,
   type ActionRow,
+  type AgentVendor,
   type Driver,
   type Ledger,
   type Message,
@@ -27,6 +29,7 @@ import {
 } from "../shared/index.ts";
 import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, GitOptions, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
+import { activeQuotaObservation, type ActiveQuotaReader } from "./quota/vendor-health.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import type { SideChatMemoryStore } from "./side-chat-memory.ts";
 import type { SetupRunner } from "./setup/index.ts";
@@ -54,6 +57,8 @@ export interface HandlerDeps {
     | "deliveryOf"
   >;
   sessions: Pick<SessionStore, "get">;
+  observedQuota?: ActiveQuotaReader;
+  defaultModelId?: (vendor: AgentVendor) => string | null;
   tokens: Pick<SessionTokens, "revoke">;
   probeDiffNumstat?: (repoFolder: string, branch: string, options?: GitOptions & { baseCommit?: string | null; range?: { readonly from: string; readonly to: string } }) => Promise<readonly DiffFileStat[] | null>;
   probeHandoffGitNav?: (repoFolder: string | null, source: WorkerHandoffNavSourceTarget, options?: GitOptions) => Promise<UpstreamGitNav | null>;
@@ -77,11 +82,31 @@ export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver">): Ac
   };
 }
 
-function rateLimitWaitMs(deps: Pick<HandlerDeps, "sessions" | "now">, sessionId: number): number | null {
-  const info = deps.sessions.get(sessionId)?.rateLimit;
-  if (!info || !isQuotaExhausted(info) || info.resetsAt === null) return null;
-  const wait = info.resetsAt * 1000 - (deps.now ?? Date.now)();
-  return wait > 0 ? wait : null;
+function rateLimitWaitMs(
+  deps: Pick<HandlerDeps, "sessions" | "observedQuota" | "defaultModelId" | "now">,
+  sessionId: number,
+): number | null {
+  const nowMs = (deps.now ?? Date.now)();
+  const session = deps.sessions.get(sessionId);
+  if (!session) return null;
+  let waitMs: number | null = null;
+  const info = session.rateLimit;
+  if (info && isQuotaExhausted(info) && info.resetsAt !== null) {
+    const wait = info.resetsAt * 1000 - nowMs;
+    if (wait > 0) waitMs = wait;
+  }
+  if (deps.observedQuota && isAgentVendor(session.vendor)) {
+    const obs = activeQuotaObservation(deps.observedQuota, session.vendor, session.model, {
+      defaultModelId: deps.defaultModelId?.(session.vendor) ?? null,
+      at: nowMs,
+    });
+    if (obs !== null && obs.kind === "limited") {
+      const deadlineMs = obs.resetsAt !== null ? obs.resetsAt * 1000 : obs.expiresAt;
+      const wait = deadlineMs - nowMs;
+      if (wait > 0) waitMs = waitMs === null ? wait : Math.max(waitMs, wait);
+    }
+  }
+  return waitMs;
 }
 
 function waitsForRateLimitReset(

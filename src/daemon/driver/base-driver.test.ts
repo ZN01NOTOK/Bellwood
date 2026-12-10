@@ -41,7 +41,7 @@ import {
   type PendingEntry,
 } from "./base-driver.ts";
 import { claudeComposerBase } from "../../vendors/claude/composer.ts";
-import { MACOS_NESTED_SANDBOX_MESSAGE } from "../../shared/errors.ts";
+import { MACOS_NESTED_SANDBOX_MESSAGE, describeFailure } from "../../shared/errors.ts";
 
 interface DummyBatch extends BaseBatch {
   text: string;
@@ -680,6 +680,11 @@ describe("BaseSessionDriver 公共状态机", () => {
     const blocked403 = classifyStartupDriverError("agy", "agy exited before init: 403 PERMISSION_DENIED");
     expect(blocked403.code).toBe("auth_failed");
     expect(blocked403.retryable).toBe(false);
+
+    const quota429 = classifyStartupDriverError("claude", "claude exited before system/init (exit code 1): HTTP 429 rate_limit_error");
+    expect(quota429.code).toBe("quota_exceeded");
+    expect(quota429.retryable).toBe(false);
+    expect(describeFailure(quota429.message, { vendor: "claude" }).kind).toBe("quota");
 
     const sandbox = classifyStartupDriverError("claude", "sandbox-exec: sandbox_apply: Operation not permitted");
     expect(sandbox.code).toBe("spawn_failed");

@@ -29,6 +29,8 @@ import type {
 import { getAgentSession } from "../store/index.ts";
 import type { HubArgs, HubResult } from "../../shared/hub.ts";
 import {
+  OBSERVED_QUOTA_CACHE_MAX,
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
   ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX,
   ROUTER_AUDIT_LOG_MAX_ROWS,
   ROUTER_STREAM_PAGE_SIZE,
@@ -1044,10 +1046,22 @@ export function createLedgerRouter(
 
   /** agent_sessions.id has no AUTOINCREMENT, so deleting the max row would let the next insert reuse an id that the driver and token table still mark as ended. */
   const pruneEndedAssistantSessions = (): void => {
+    const t = now();
+    const activeRateLimitSql =
+      `CASE WHEN rate_limit IS NOT NULL AND json_valid(rate_limit) = 1 THEN (` +
+      `json_extract(rate_limit, '$.status') = 'rejected' AND (` +
+      `(typeof(json_extract(rate_limit, '$.resetsAt')) IN ('integer', 'real') AND json_extract(rate_limit, '$.resetsAt') * 1000 > ?) OR ` +
+      `(json_extract(rate_limit, '$.resetsAt') IS NULL AND COALESCE(json_extract(rate_limit, '$.observedAt'), updated_at) + ${OBSERVED_QUOTA_FALLBACK_TTL_MS} > ?))) ` +
+      `ELSE 0 END = 1`;
+    const bucketKeySql = `COALESCE(CASE WHEN json_valid(rate_limit) = 1 THEN json_extract(rate_limit, '$.bucket') END, model, '')`;
+    const retainedRateLimits =
+      `SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY vendor, ${bucketKeySql} ORDER BY updated_at DESC, id DESC) AS rn ` +
+      `FROM agent_sessions WHERE role = 'assistant' AND status = 'ended' AND ${activeRateLimitSql}) ` +
+      `WHERE rn = 1 LIMIT ${OBSERVED_QUOTA_CACHE_MAX}`;
     const prunable =
-      "SELECT id FROM agent_sessions WHERE role = 'assistant' AND status = 'ended' AND id < (SELECT MAX(id) FROM agent_sessions)";
-    db.run(`DELETE FROM session_persona_seen WHERE session_id IN (${prunable})`);
-    db.run(`DELETE FROM agent_sessions WHERE id IN (${prunable})`);
+      `SELECT id FROM agent_sessions WHERE role = 'assistant' AND status = 'ended' AND id < (SELECT MAX(id) FROM agent_sessions) AND id NOT IN (${retainedRateLimits})`;
+    db.run(`DELETE FROM session_persona_seen WHERE session_id IN (${prunable})`, t, t);
+    db.run(`DELETE FROM agent_sessions WHERE id IN (${prunable})`, t, t);
   };
 
   const endAssistantSession = (sessionId: SessionId): void => {

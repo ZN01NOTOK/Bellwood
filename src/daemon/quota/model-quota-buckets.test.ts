@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { QuotaResponse } from "../../shared/api.ts";
+import { DriverError } from "../../shared/driver.ts";
 import type { HubVendorModels } from "../../shared/hub.ts";
 import { MODEL_CATALOG_FINGERPRINT_COOLDOWN_MS, OBSERVED_AUTH_FALLBACK_TTL_MS } from "../../shared/limits.ts";
 import {
@@ -469,6 +470,32 @@ describe("model-level quota buckets regression", () => {
     });
     expect(reported.some((r) => r.availability === "signed_out")).toBe(false);
     expect(observed.getActive("claude", { at: NOW + 900 })).toBeNull();
+
+    // Startup/send call errors (observeCallError) write through missing, vendor auth, bucket auth, and quota while keeping 403 account_blocked safe.
+    sessionMap.set(4, { vendor: "codex", model: null });
+    sessionMap.set(5, { vendor: "cursor", model: "gpt-5" });
+    observer.observeCallError(4, new DriverError("codex_not_found", "/usr/bin/codex: ENOENT", "codex"), NOW + 1_000);
+    expect(reported).toContainEqual({ vendor: "codex", availability: "not_installed" });
+
+    reported.length = 0;
+    observer.observeCallError(3, new DriverError("auth_failed", "claude exited before system/init: HTTP 403 PERMISSION_DENIED", "claude"), NOW + 1_100);
+    observer.observeCallError(3, new DriverError("auth_failed", "account_blocked: workspace disabled", "claude"), NOW + 1_150);
+    expect(reported).toEqual([]);
+    expect(observed.getActive("claude", { at: NOW + 1_200 })).toBeNull();
+
+    observer.observeCallError(3, new DriverError("auth_failed", "claude exited before system/init: Not logged in", "claude"), NOW + 1_300);
+    expect(reported).toEqual([{ vendor: "claude", availability: "signed_out" }]);
+
+    reported.length = 0;
+    observer.observeCallError(2, new DriverError("auth_failed", "pi get_state failed: 401 invalid_api_key", "pi"), NOW + 1_400);
+    expect(reported).toEqual([]);
+    expect(observed.getActive("pi", { bucket: "anthropic", at: NOW + 1_450 })?.kind).toBe("auth_failed");
+
+    observer.observeCallError(5, new DriverError("quota_exceeded", "cursor exited before init: 429 usage limit reached, resets in 30m", "cursor"), NOW + 1_500);
+    expect(observed.getActive("cursor", { bucket: "gpt-5", at: NOW + 1_600 })).toMatchObject({
+      kind: "limited",
+      resetsAt: (NOW + 1_500) / 1000 + 1800,
+    });
   });
 
   it("hydrates and clears SQLite persisted rate limits per bucket without cross-contaminating sibling buckets", () => {

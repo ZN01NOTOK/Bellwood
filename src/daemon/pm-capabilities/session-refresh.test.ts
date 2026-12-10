@@ -201,4 +201,16 @@ describe("capability refresh in existing sessions", () => {
     rmSync(skill, { recursive: true });
     expect(await fingerprint()).toEqual(before);
   });
+
+  it.each(["cursor", "kimi"] as const)("ignores project capability toggles for %s while keeping global inventory fingerprint", async (vendor) => {
+    const pm = { ...session, vendor };
+    addMcp(vendor);
+    const before = await prepareLaunch(pm);
+    expect(before.capabilities).toBeUndefined();
+    expect(before.capabilityCheck?.fingerprint).toBeDefined();
+    ledger.patchCapabilities({ kind: "default" }, { set: { "mcp:calendar": false } });
+    const after = await prepareLaunch(pm);
+    expect(after.capabilities).toBeUndefined();
+    expect(after.capabilityCheck?.fingerprint).toBe(before.capabilityCheck?.fingerprint);
+  });
 });

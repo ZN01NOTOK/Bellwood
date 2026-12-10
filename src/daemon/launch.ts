@@ -308,11 +308,11 @@ async function sessionCapabilities(
 ): Promise<{ capabilities?: SessionCapabilities; capabilityFingerprint?: string; inventory?: CapabilityInventory }> {
   if (inventory === undefined || !isAgentVendor(vendor)) return {};
   const snapshot = await inventory.get({ projectDir });
-  if (VENDOR_DAEMONS[vendor].capabilityLaunch === undefined) return { inventory: snapshot };
   const policy = readPolicy();
   if (policy === undefined) return {};
-  const capabilities = resolveSessionCapabilities(policy, snapshot, vendor) ?? undefined;
-  const launch = capabilities === undefined ? undefined : VENDOR_DAEMONS[vendor].capabilityLaunch(capabilities);
+  const capabilityLaunch = VENDOR_DAEMONS[vendor].capabilityLaunch;
+  const capabilities = capabilityLaunch === undefined ? undefined : resolveSessionCapabilities(policy, snapshot, vendor) ?? undefined;
+  const launch = capabilityLaunch === undefined || capabilities === undefined ? undefined : capabilityLaunch(capabilities);
   const external = inventoryFingerprint(snapshot, vendor);
   const capabilityFingerprint = external === undefined && launch === undefined ? undefined : hash([external, launch]);
   return { capabilities, capabilityFingerprint, inventory: snapshot };

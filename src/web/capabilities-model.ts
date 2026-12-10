@@ -11,6 +11,7 @@ import {
   capabilityPinned,
   layerCapabilityPolicy,
   vendorLabel,
+  vendorSupportsCapabilityIsolation,
   type AgentVendor,
   type CapabilitiesPatch,
   type CapabilitiesView,
@@ -53,9 +54,9 @@ export function capabilityProjectOptions(pms: readonly Pm[]): readonly Capabilit
   return options;
 }
 
-export const CAPABILITY_KIND_TAGS: Readonly<Record<CapabilityKind, string>> = { mcp: "MCP", skill: "Skill", connector: "App" };
+export const CAPABILITY_KIND_TAGS: Readonly<Record<CapabilityKind, string>> = { mcp: "MCP", skill: "Skill", connector: "Connector" };
 
-const LIST_LABELS: Readonly<Record<CapabilityKind, string>> = { mcp: "MCP servers", skill: "Skills", connector: "Apps" };
+const LIST_LABELS: Readonly<Record<CapabilityKind, string>> = { mcp: "MCP servers", skill: "Skills", connector: "Connectors" };
 
 const KIND_ORDER: Readonly<Record<CapabilityKind, number>> = { mcp: 0, skill: 1, connector: 2 };
 
@@ -66,6 +67,8 @@ export interface CapabilityRow {
   description: string | null;
   enabled: boolean;
   pinned: boolean;
+  controllable: boolean;
+  sharedVendors: readonly AgentVendor[];
   audience: readonly AgentVendor[] | null;
 }
 
@@ -73,7 +76,10 @@ export interface CapabilityUnit {
   id: string;
   label: string;
   single: boolean;
+  controllable: boolean;
+  controllableTotal: number;
   audience: readonly AgentVendor[] | null;
+  sharedVendors: readonly AgentVendor[];
   rows: readonly CapabilityRow[];
   enabled: number;
   pinned: number;
@@ -85,8 +91,10 @@ export interface CapabilitySection {
   id: CapabilitySectionId;
   label: string;
   secondary: boolean;
+  controllable: boolean;
   units: readonly CapabilityUnit[];
   total: number;
+  controllableTotal: number;
   enabled: number;
   pinned: number;
 }
@@ -94,6 +102,8 @@ export interface CapabilitySection {
 interface RowShape {
   item: CapabilityItem;
   name: string;
+  controllable: boolean;
+  sharedVendors: readonly AgentVendor[];
   audience: readonly AgentVendor[] | null;
 }
 
@@ -103,6 +113,7 @@ interface UnitShape {
   single: boolean;
   order: number;
   audience: readonly AgentVendor[] | null;
+  sharedVendors: readonly AgentVendor[];
   rows: RowShape[];
 }
 
@@ -145,6 +156,8 @@ function unionVendors(rows: readonly RowShape[]): readonly AgentVendor[] {
 
 function finishUnit(unit: UnitShape, showsAudience: boolean): void {
   unit.rows.sort((a, b) => KIND_ORDER[a.item.kind] - KIND_ORDER[b.item.kind] || a.name.localeCompare(b.name) || a.item.key.localeCompare(b.item.key));
+  const sharedSet = new Set(unit.rows.flatMap((r) => r.sharedVendors));
+  unit.sharedVendors = AGENT_VENDORS.filter((v) => sharedSet.has(v));
   if (!showsAudience) return;
   const union = unionVendors(unit.rows);
   unit.audience = union.length < AGENT_VENDORS.length ? union : null;
@@ -175,9 +188,16 @@ function computeLayout(inventory: CapabilityInventory, lead: AgentVendor | null)
       const units = sections.get(sectionId) ?? new Map<string, UnitShape>();
       sections.set(sectionId, units);
       const shape = unitOf(item, group);
-      const unit = units.get(shape.id) ?? { ...shape, audience: null, rows: [] };
+      const unit = units.get(shape.id) ?? { ...shape, audience: null, sharedVendors: [], rows: [] };
       units.set(shape.id, unit);
-      unit.rows.push({ item, name: rowName(item, group), audience: null });
+      const sharedVendors = item.vendors.filter((v) => !vendorSupportsCapabilityIsolation(v, item.kind, inventory));
+      unit.rows.push({
+        item,
+        name: rowName(item, group),
+        controllable: item.vendors.length > sharedVendors.length,
+        sharedVendors,
+        audience: null,
+      });
     }
   }
   return [...sections]
@@ -211,33 +231,64 @@ function computeSections(view: ViewState, lead: AgentVendor | null): readonly Ca
   const layer = view.inheritance?.layer ?? null;
   return capabilityLayout(view.inventory, lead).map((section) => {
     const units = section.units.map((unit): CapabilityUnit => {
-      const rows = unit.rows.map(({ item, name, audience }): CapabilityRow => ({
+      const rows = unit.rows.map(({ item, name, controllable, sharedVendors, audience }): CapabilityRow => ({
         key: item.key,
         kind: item.kind,
         name,
         description: item.description,
-        enabled: capabilityEnabled(view.policy, item.key),
-        pinned: layer !== null && capabilityPinned(layer, item.key),
+        enabled: controllable ? capabilityEnabled(view.policy, item.key) : true,
+        pinned: controllable && layer !== null && capabilityPinned(layer, item.key),
+        controllable,
+        sharedVendors,
         audience,
       }));
-      return { id: unit.id, label: unit.label, single: unit.single, audience: unit.audience, rows, ...countRows(rows) };
+      const counts = countRows(rows);
+      return {
+        id: unit.id,
+        label: unit.label,
+        single: unit.single,
+        controllable: counts.controllableTotal > 0,
+        audience: unit.audience,
+        sharedVendors: unit.sharedVendors,
+        rows,
+        ...counts,
+      };
     });
-    return { id: section.id, label: section.label, secondary: section.secondary, units, ...sumUnits(units) };
+    const counts = sumUnits(units);
+    return {
+      id: section.id,
+      label: section.label,
+      secondary: section.secondary,
+      controllable: counts.controllableTotal > 0,
+      units,
+      ...counts,
+    };
   });
 }
 
-function countRows(rows: readonly CapabilityRow[]): { enabled: number; pinned: number } {
+function countRows(rows: readonly CapabilityRow[]): { enabled: number; pinned: number; controllableTotal: number } {
   let enabled = 0;
   let pinned = 0;
+  let controllableTotal = 0;
   for (const row of rows) {
+    if (!row.controllable) continue;
+    controllableTotal++;
     if (row.enabled) enabled++;
     if (row.pinned) pinned++;
   }
-  return { enabled, pinned };
+  return { enabled, pinned, controllableTotal };
 }
 
-function sumUnits(units: readonly CapabilityUnit[]): { total: number; enabled: number; pinned: number } {
-  return units.reduce((sum, u) => ({ total: sum.total + u.rows.length, enabled: sum.enabled + u.enabled, pinned: sum.pinned + u.pinned }), { total: 0, enabled: 0, pinned: 0 });
+function sumUnits(units: readonly CapabilityUnit[]): { total: number; controllableTotal: number; enabled: number; pinned: number } {
+  return units.reduce(
+    (sum, u) => ({
+      total: sum.total + u.rows.length,
+      controllableTotal: sum.controllableTotal + u.controllableTotal,
+      enabled: sum.enabled + u.enabled,
+      pinned: sum.pinned + u.pinned,
+    }),
+    { total: 0, controllableTotal: 0, enabled: 0, pinned: 0 },
+  );
 }
 
 const sectionsCache = new WeakMap<ViewState, Map<string, readonly CapabilitySection[]>>();
@@ -264,18 +315,24 @@ export function filterCapabilitySections(sections: readonly CapabilitySection[],
   return sections.flatMap((section) => {
     const units = section.units.flatMap((unit): CapabilityUnit[] => {
       const rows = unit.label.toLowerCase().includes(needle) ? unit.rows : unit.rows.filter((row) => rowMatches(row, needle));
-      return rows.length === 0 ? [] : [rows === unit.rows ? unit : { ...unit, rows, ...countRows(rows) }];
+      if (rows.length === 0) return [];
+      if (rows === unit.rows) return [unit];
+      const counts = countRows(rows);
+      return [{ ...unit, rows, controllable: counts.controllableTotal > 0, ...counts }];
     });
-    return units.length === 0 ? [] : [{ ...section, units, ...sumUnits(units) }];
+    if (units.length === 0) return [];
+    const counts = sumUnits(units);
+    return [{ ...section, units, controllable: counts.controllableTotal > 0, ...counts }];
   });
 }
 
 export function capabilityTotals(sections: readonly CapabilitySection[]): { enabled: number; total: number; pinned: number } {
-  return sumUnits(sections.flatMap((s) => s.units));
+  const { enabled, controllableTotal, pinned } = sumUnits(sections.flatMap((s) => s.units));
+  return { enabled, total: controllableTotal, pinned };
 }
 
 export function rowsPatches(rows: readonly CapabilityRow[], on: boolean): CapabilitiesPatch[] {
-  const keys = rows.filter((row) => row.enabled !== on).map((row) => row.key);
+  const keys = rows.filter((row) => row.controllable && row.enabled !== on).map((row) => row.key);
   const patches: CapabilitiesPatch[] = [];
   for (let i = 0; i < keys.length; i += PM_CAPABILITY_PATCH_MAX_KEYS) {
     patches.push({ set: Object.fromEntries(keys.slice(i, i + PM_CAPABILITY_PATCH_MAX_KEYS).map((key) => [key, on])) });

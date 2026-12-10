@@ -6,7 +6,7 @@ import type { HubCallContext } from "../../../shared/ledger.ts";
 import { TAKEOVER_PREDECESSORS_MAX } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { reviewTakeoverWorkspaceNote } from "../../../shared/review.ts";
-import type { AgentVendor } from "../../../shared/vendors.ts";
+import { vendorLabel, type AgentVendor } from "../../../shared/vendors.ts";
 import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { SETUP_RECEIPT_NOTE, buildWorkerFirstMessage } from "../../prompt.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
@@ -14,6 +14,8 @@ import { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../driver/write-scope.ts";
 import {
   INHERIT_WORKER_CAPABILITIES,
   blockedWorkerCapabilities,
+  vendorSupportsAnyCapabilityIsolation,
+  vendorSupportsCapabilityIsolation,
   workerCapabilitiesOf,
   type CapabilityPolicy,
   type WorkerCapabilities,
@@ -291,14 +293,20 @@ function takeoverMessage(
   );
 }
 
-function capabilitiesReceiptNote(caps: WorkerCapabilities, project: CapabilityPolicy): string {
+function capabilitiesReceiptNote(caps: WorkerCapabilities, project: CapabilityPolicy, vendor: AgentVendor): string {
   if (caps.mode === "inherit") return "";
-  if (caps.mode === "none") return "。它不带外接能力（不挂 MCP、Skill、连接器；读写文件、终端和 hub 照常）";
+  if (!vendorSupportsAnyCapabilityIsolation(vendor)) {
+    return `。注意：${vendorLabel(vendor)} 不支持按会话隔离外接能力，--caps ${caps.mode} 不会生效，仍沿用其本机全局配置`;
+  }
+  const skillSharedNote = vendorSupportsCapabilityIsolation(vendor, "skill")
+    ? ""
+    : `（${vendorLabel(vendor)} 不支持按会话隔离 Skill，仅 MCP 受控）`;
+  if (caps.mode === "none") return `。它不带外接能力（不挂 MCP、Skill、连接器；读写文件、终端和 hub 照常）${skillSharedNote}`;
   const blocked = blockedWorkerCapabilities(project, caps);
   const mounted = caps.allow.filter((key) => !blocked.includes(key));
   const head = mounted.length === 0 ? "。点名的外接能力一项都挂不上，等于不带" : `。外接能力只挂 ${mounted.join("、")}`;
   const blockedNote = blocked.length === 0 ? "" : `；${blocked.join("、")} 在这个项目的能力设置里是关的，挂不上，要用先请用户在项目资料页的 Capabilities 里打开（${HUB_HELP_ONLY_COMMANDS.caps}）`;
-  return `${head}${blockedNote}`;
+  return `${head}${blockedNote}${skillSharedNote}`;
 }
 
 function startReceipt(
@@ -330,7 +338,7 @@ function startReceipt(
   }
   if (space.workspace === "main" && args.noWorktree !== true) notes.push("（主文件夹不是有提交的 git 仓库，所以没建 worktree）");
   if (agent.readonly) notes.push("。它是只读的，只看不改");
-  notes.push(capabilitiesReceiptNote(agent.capabilities, readPmCapabilityPolicy(w.db, worker.pm_id)));
+  notes.push(capabilitiesReceiptNote(agent.capabilities, readPmCapabilityPolicy(w.db, worker.pm_id), agent.vendor));
   notes.push(`。你交办的一轮结束后，汇报会自动发给你；打回用 ${HUB_COMMAND} worker send ${id} --stdin，收工用 ${HUB_COMMAND} worker end ${id}。`);
   const freshWorktree = space.workspace === "worktree" && space.effectiveInherit === null;
   if (freshWorktree && project.setup_command !== null) notes.push(SETUP_RECEIPT_NOTE);

@@ -377,8 +377,12 @@ describe("createCapabilityInventory", () => {
 
     const before = snapshotTreeHashes(userHome);
     const inv = createCapabilityInventory({ ctx: { userHome, env: {} }, now: () => now });
-    await inv.get({ projectDir: null });
+    const snapshot = await inv.get({ projectDir: null });
     const after = snapshotTreeHashes(userHome);
     expect(after).toEqual(before);
+    expect(snapshot.vendorIsolation?.cursor).toEqual({ skill: "shared", mcp: "shared", connector: "shared" });
+    expect(snapshot.vendorIsolation?.kimi).toEqual({ skill: "shared", mcp: "shared", connector: "shared" });
+    expect(snapshot.vendorIsolation?.agy).toEqual({ skill: "shared", mcp: "session", connector: "shared" });
+    expect(snapshot.vendorIsolation?.claude).toEqual({ skill: "session", mcp: "session", connector: "session" });
   });
 });

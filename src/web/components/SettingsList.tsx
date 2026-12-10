@@ -173,9 +173,9 @@ export function InfoAction({ danger = false, className, ...props }: ComponentPro
   return <button type="button" className={cn("info-action touch-target", danger && "info-action-danger", className)} {...props} />;
 }
 
-export function ReadonlyValue({ id, children }: { id?: string; children: ReactNode }) {
+export function ReadonlyValue({ id, title, children }: { id?: string; title?: string; children: ReactNode }) {
   return (
-    <span id={id} className="info-val type-row truncate tabular-nums">
+    <span id={id} title={title} className="info-val type-row truncate tabular-nums">
       {children}
     </span>
   );

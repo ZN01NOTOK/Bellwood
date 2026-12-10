@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { applyEdits, modify } from "jsonc-parser";
 import type { CanonicalMcpServer, ScannedCloudConnector, VendorSyncAdapter, VendorSyncContext } from "../daemon-types.ts";
 import { isPlainObject, readJsoncObjectFile, type JsoncDocument } from "../_common/sync/jsonc.ts";
-import { OAUTH_NON_SYNCABLE_REASON, cleanStringArray, cleanStringMap, materializeMcpForVendor } from "../_common/sync/mcp.ts";
+import {
+  OAUTH_NON_SYNCABLE_REASON,
+  cleanStringArray,
+  cleanStringMap,
+  extractBearerTokenEnvVar,
+  materializeHttpHeaders,
+  materializeMcpForVendor,
+} from "../_common/sync/mcp.ts";
 import { OPENCODE_CONFIG_REL } from "./spec.ts";
 
 function openCodeConfigPaths(ctx: VendorSyncContext): readonly [string, string] {
@@ -44,7 +51,15 @@ export function parseOpenCodeMcpEntry(name: string, raw: unknown): { server?: Ca
   }
   if (raw.type === "remote" && typeof raw.url === "string" && raw.url.trim() !== "") {
     if (isPlainObject(raw.oauth)) return { nonSyncable: { name, kind: "oauth_mcp", reason: OAUTH_NON_SYNCABLE_REASON } };
-    return { server: { transport: "http", url: raw.url.trim(), headers: cleanStringMap(raw.headers) } };
+    const { headers, bearerTokenEnvVar } = extractBearerTokenEnvVar(cleanStringMap(raw.headers));
+    return {
+      server: {
+        transport: "http",
+        url: raw.url.trim(),
+        headers,
+        ...(bearerTokenEnvVar ? { bearerTokenEnvVar } : {}),
+      },
+    };
   }
   return {};
 }
@@ -58,10 +73,11 @@ function serializeOpenCodeMcpEntry(server: CanonicalMcpServer): Record<string, u
       ...(Object.keys(materialized.env).length > 0 ? { environment: { ...materialized.env } } : {}),
     };
   }
+  const headers = materializeHttpHeaders(materialized, "opencode");
   return {
     type: "remote",
     url: materialized.url,
-    ...(Object.keys(materialized.headers).length > 0 ? { headers: { ...materialized.headers } } : {}),
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
   };
 }
 

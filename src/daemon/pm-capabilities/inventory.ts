@@ -12,6 +12,7 @@ import {
   capabilityKey,
   type CapabilityGroup,
   type CapabilityInventory,
+  type CapabilityIsolationMap,
   type CapabilityItem,
   type CapabilityKind,
   type CapabilityKey,
@@ -118,6 +119,18 @@ function groupLabelFor(source: CapabilitySource, pluginLabels: ReadonlyMap<strin
     case "account":
       return vendorSpec(source.vendor).label;
   }
+}
+
+const ALL_SHARED_ISOLATION: CapabilityIsolationMap = { skill: "shared", mcp: "shared", connector: "shared" };
+
+function buildVendorIsolationMap(): Readonly<Partial<Record<AgentVendor, CapabilityIsolationMap>>> {
+  const map: Partial<Record<AgentVendor, CapabilityIsolationMap>> = {};
+  for (const vendor of AGENT_VENDORS) {
+    map[vendor] = VENDOR_DAEMONS[vendor].capabilityLaunch
+      ? vendorSpec(vendor).capabilities.isolation
+      : ALL_SHARED_ISOLATION;
+  }
+  return map;
 }
 
 interface MutableItem {
@@ -406,12 +419,7 @@ export function createCapabilityInventory(options: CapabilityInventoryOptions): 
 
     const groups: CapabilityGroup[] = [...groupsById.values()].sort((a, b) => cmpStr(a.id, b.id));
     return {
-      inventory: {
-        scannedAt,
-        items,
-        groups,
-        truncated,
-      },
+      inventory: { scannedAt, items, groups, truncated, vendorIsolation: buildVendorIsolationMap() },
       hadError,
     };
   }

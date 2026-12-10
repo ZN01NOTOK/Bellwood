@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { AGENT_VENDORS, DEFAULT_AGENT_VENDOR, vendorLabel, type StateSnapshot } from "../shared/index.ts";
+import { AGENT_VENDORS, DEFAULT_AGENT_VENDOR, vendorLabel, vendorSupportsCapabilityIsolation, type StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { capabilitiesQueryKey } from "./capabilities-model.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
@@ -9,7 +9,7 @@ import { queryClient } from "./query-client.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
 const lead = vendorLabel(DEFAULT_AGENT_VENDOR);
-const other = vendorLabel(AGENT_VENDORS.find((v) => v !== DEFAULT_AGENT_VENDOR)!);
+const other = vendorLabel(AGENT_VENDORS.find((v) => v !== DEFAULT_AGENT_VENDOR && vendorSupportsCapabilityIsolation(v, "skill"))!);
 
 function snapshot(): StateSnapshot {
   return makeSnapshot({
@@ -324,5 +324,42 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     expect(settingsDesc).toHaveClass("capability-desc");
     expect(settingsDesc.closest(".settings-ui")).not.toBeNull();
     expect(settingsDesc.closest(".info-sheet")).toBeNull();
+  });
+
+  it("Cursor/Kimi 专属项不渲染假开关而显示 Global only，Cursor 项目页顶部如实提示仅作用于其他厂商", async () => {
+    window.history.replaceState(null, "", "#/pm/1/capabilities");
+    const base = makeSnapshot({
+      pms: [makePm({ id: 1, name: "Cursor PM", vendor: "cursor" })],
+      projects: [makeProject({ id: 1, name: "foo", pmId: 1, conversationId: 1 })],
+      folders: [makeFolder({ id: 1, projectId: 1, path: "/work/foo", isMain: true })],
+      conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "pm-1" } })],
+    });
+    const api = new FakeApi(base);
+    api.capabilityInventory = {
+      scannedAt: 1_000,
+      truncated: false,
+      items: [
+        { key: "mcp:cursor-only", kind: "mcp", name: "cursor-only", description: null, groupId: "mcp:global", vendors: ["cursor"] },
+        { key: "mcp:shared-mcp", kind: "mcp", name: "shared-mcp", description: null, groupId: "mcp:global", vendors: ["claude", "cursor"] },
+      ],
+      groups: [
+        { id: "mcp:global", kind: "mcp", label: "Global", source: { kind: "global" }, itemKeys: ["mcp:cursor-only", "mcp:shared-mcp"] },
+      ],
+    };
+    api.install();
+    installFakeWebSocket();
+    render(<App />);
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.last.open());
+
+    const caps = await screen.findByRole("complementary", { name: "Cursor PM's settings" });
+    const cursorRegion = await within(caps).findByRole("region", { name: "Cursor" });
+    expect(within(cursorRegion).queryByRole("switch")).toBeNull();
+    expect(within(cursorRegion).getByText("Global only")).toBeVisible();
+
+    const sharedRegion = within(caps).getByRole("region", { name: "Shared" });
+    expect(within(sharedRegion).getByRole("switch", { name: "shared-mcp" })).toBeInTheDocument();
+    expect(within(sharedRegion).getByText("Claude Code, Cursor (global)")).toBeVisible();
+    expect(within(caps).getByRole("status")).toHaveTextContent("Cursor uses global config only");
   });
 });

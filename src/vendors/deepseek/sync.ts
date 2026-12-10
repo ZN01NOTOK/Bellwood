@@ -15,7 +15,11 @@ export function resolveDeepSeekMcpConfigPath(ctx: VendorSyncContext): string {
   return join(resolveDeepSeekHome(ctx.userHome, ctx.env), "mcp.json");
 }
 
-export function canonicalToAcpMcpServer(name: string, server: CanonicalMcpServer): McpServer {
+export function canonicalToAcpMcpServer(
+  name: string,
+  server: CanonicalMcpServer,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): McpServer {
   const materialized = materializeMcpForVendor(server, false);
   if (materialized.transport === "stdio") {
     return {
@@ -25,15 +29,28 @@ export function canonicalToAcpMcpServer(name: string, server: CanonicalMcpServer
       env: Object.entries(materialized.env).map(([k, v]) => ({ name: k, value: v })),
     };
   }
+  const headers = Object.entries(materialized.headers).map(([k, v]) => ({ name: k, value: v }));
+  if (
+    materialized.transport === "http" &&
+    materialized.bearerTokenEnvVar &&
+    !headers.some((h) => h.name.toLowerCase() === "authorization") &&
+    !/^HUB_/i.test(materialized.bearerTokenEnvVar)
+  ) {
+    const token = env[materialized.bearerTokenEnvVar];
+    if (token) headers.push({ name: "Authorization", value: `Bearer ${token}` });
+  }
   return {
     type: "http",
     name,
     url: materialized.url,
-    headers: Object.entries(materialized.headers).map(([k, v]) => ({ name: k, value: v })),
+    headers,
   };
 }
 
-export function loadDeepSeekAcpMcpServers(dshHome: string): McpServer[] {
+export function loadDeepSeekAcpMcpServers(
+  dshHome: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): McpServer[] {
   const configPath = join(dshHome, "mcp.json");
   let doc: ReturnType<typeof readJsoncObjectFile>;
   try {
@@ -46,7 +63,7 @@ export function loadDeepSeekAcpMcpServers(dshHome: string): McpServer[] {
   for (const [name, rawEntry] of Object.entries(doc.data.mcpServers)) {
     const parsed = parseCommonJsonMcpEntry(name, rawEntry);
     if (parsed.server) {
-      out.push(canonicalToAcpMcpServer(name, parsed.server));
+      out.push(canonicalToAcpMcpServer(name, parsed.server, env));
     }
   }
   return out;

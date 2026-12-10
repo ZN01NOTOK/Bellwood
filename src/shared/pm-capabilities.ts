@@ -1,7 +1,7 @@
 import { isOneOf, type PmId } from "./domain.ts";
 import { checkHubLimit, checkHubLimitAmount, formatHubLimitViolations } from "./hub-limits.ts";
 import { CAPABILITY_KEY_MAX_CODE_UNITS } from "./limits.ts";
-import type { AgentVendor } from "../vendors/registry.ts";
+import { vendorSpec, type AgentVendor } from "./vendors.ts";
 
 export const CAPABILITY_KINDS = ["skill", "mcp", "connector"] as const;
 export type CapabilityKind = (typeof CAPABILITY_KINDS)[number];
@@ -42,6 +42,8 @@ export interface CapabilityInventory {
   items: readonly CapabilityItem[];
   groups: readonly CapabilityGroup[];
   truncated: boolean;
+  /** Runtime per-vendor isolation derived from each vendor's capabilityLaunch + spec.isolation. */
+  vendorIsolation?: Readonly<Partial<Record<AgentVendor, CapabilityIsolationMap>>>;
 }
 
 type CapabilityBaseMap = Readonly<Record<CapabilityKind, CapabilityBase>>;
@@ -98,9 +100,32 @@ export interface SessionCapabilities {
   allow: { skills: readonly SkillRef[]; mcp: readonly string[] };
 }
 
-type CapabilityIsolation = "session" | "tool_deny" | "shared";
+export type CapabilityIsolation = "session" | "tool_deny" | "shared";
 
 export type CapabilityIsolationMap = Readonly<Record<CapabilityKind, CapabilityIsolation>>;
+
+export function effectiveCapabilityIsolation(
+  vendor: AgentVendor,
+  kind: CapabilityKind,
+  inventory?: Pick<CapabilityInventory, "vendorIsolation">,
+): CapabilityIsolation {
+  return inventory?.vendorIsolation?.[vendor]?.[kind] ?? vendorSpec(vendor).capabilities.isolation[kind];
+}
+
+export function vendorSupportsCapabilityIsolation(
+  vendor: AgentVendor,
+  kind: CapabilityKind,
+  inventory?: Pick<CapabilityInventory, "vendorIsolation">,
+): boolean {
+  return effectiveCapabilityIsolation(vendor, kind, inventory) !== "shared";
+}
+
+export function vendorSupportsAnyCapabilityIsolation(
+  vendor: AgentVendor,
+  inventory?: Pick<CapabilityInventory, "vendorIsolation">,
+): boolean {
+  return CAPABILITY_KINDS.some((kind) => vendorSupportsCapabilityIsolation(vendor, kind, inventory));
+}
 
 export type PmCapabilitiesStart = { from: "default" } | { from: "pm"; pmId: PmId };
 
@@ -227,9 +252,11 @@ export function resolveSessionCapabilities(
   inventory: CapabilityInventory,
   vendor: AgentVendor,
 ): SessionCapabilities | null {
+  if (!vendorSupportsAnyCapabilityIsolation(vendor, inventory)) return null;
   const connectorPrefix = `connector:${vendor}:`;
   const visibleItems = inventory.items.filter((item) => {
     if (!item.vendors.includes(vendor)) return false;
+    if (!vendorSupportsCapabilityIsolation(vendor, item.kind, inventory)) return false;
     if (item.kind === "connector") return item.key.startsWith(connectorPrefix);
     return true;
   });
@@ -269,9 +296,7 @@ export function resolveSessionCapabilities(
   }
 
   if (
-    policy.base.skill === "all" &&
-    policy.base.mcp === "all" &&
-    policy.base.connector === "all" &&
+    CAPABILITY_KINDS.every((kind) => !vendorSupportsCapabilityIsolation(vendor, kind, inventory) || policy.base[kind] === "all") &&
     !anyDisabled
   ) {
     return null;

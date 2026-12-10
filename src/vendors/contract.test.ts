@@ -15,6 +15,7 @@ import { FORKERS } from "../daemon/handover/forkers.ts";
 import { DAEMON_VENDORS } from "../daemon/vendors/index.ts";
 import { VENDOR_DAEMONS } from "./daemon-registry.ts";
 import { VENDOR_PATHS } from "./paths-registry.ts";
+import { vendorSupportsAnyCapabilityIsolation } from "../shared/pm-capabilities.ts";
 import { AGENT_VENDORS, VENDOR_AVAILABILITIES, vendorSpec } from "../shared/vendors.ts";
 import { VENDOR_LIST } from "./registry.ts";
 import { ROOT, browserUnsafeImports, describeSpecContract, importsOf, otherVendorDirImports, runtimeImportsDeep } from "./test-helpers.ts";
@@ -148,6 +149,10 @@ describe.each(AGENT_VENDORS)("厂商契约（守护进程侧）：%s", (id) => {
     expect(result.nonSyncable).toEqual([]);
     const globalTarget = sync!.skillTarget({ userHome: emptyHome, env: {} }, { kind: "global" });
     expect(["native", "symlink"]).toContain(globalTarget.mode);
+  });
+
+  it("S11b 能力隔离声明与 capabilityLaunch 严格一致：标了非 shared 必有 capabilityLaunch，全 shared 则无", () => {
+    expect(Boolean(VENDOR_DAEMONS[id].capabilityLaunch)).toBe(vendorSupportsAnyCapabilityIsolation(id));
   });
 
   it("S12 全厂商安装与界面内登录适配器：每家都提供 setup，三平台脚本源强制 https://，空主目录下只读 inspectAuth 不抛不建文件", async () => {

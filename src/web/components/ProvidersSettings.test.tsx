@@ -260,7 +260,7 @@ describe("桌面端 Settings → Providers", () => {
     await within(panel).findByText("alice@example.com");
 
     expect(panel.textContent).not.toContain("·");
-    expect(within(panel).getByRole("region", { name: "Integrations" })).toHaveTextContent("Vendor sync");
+    expect(within(panel).getByRole("region", { name: "Capabilities" })).toHaveTextContent("Vendor sync");
     expect(within(panel).queryByRole("region", { name: "Environment" })).toBeNull();
     expect(within(panel).queryByRole("combobox", { name: "Computer" })).toBeNull();
 

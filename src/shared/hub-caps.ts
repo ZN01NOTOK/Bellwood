@@ -4,6 +4,7 @@ import { HUB_CAPS_LIST_MAX } from "./limits.ts";
 import {
   CAPABILITY_KINDS,
   capabilityEnabled,
+  vendorSupportsCapabilityIsolation,
   type CapabilityInventory,
   type CapabilityKey,
   type CapabilityKind,
@@ -22,6 +23,7 @@ export interface HubCapabilityEntry {
   kind: CapabilityKind;
   name: string;
   enabled: boolean;
+  controllable: boolean;
   vendors: readonly AgentVendor[];
   computerUseEligible: boolean;
 }
@@ -55,14 +57,19 @@ export function formatHubCapabilities(
   const cuKeys = computerUseEligibleKeys(inventory, args.vendor, platform);
   const matched: HubCapabilityEntry[] = inventory.items
     .filter((item) => (args.kind === undefined || item.kind === args.kind) && (args.vendor === undefined || item.vendors.includes(args.vendor)))
-    .map((item) => ({
-      key: item.key,
-      kind: item.kind,
-      name: item.name,
-      enabled: capabilityEnabled(policy, item.key),
-      vendors: item.vendors,
-      computerUseEligible: cuKeys.has(item.key),
-    }))
+    .map((item) => {
+      const relevantVendors = args.vendor === undefined ? item.vendors : [args.vendor];
+      const controllable = relevantVendors.some((v) => vendorSupportsCapabilityIsolation(v, item.kind, inventory));
+      return {
+        key: item.key,
+        kind: item.kind,
+        name: item.name,
+        enabled: controllable ? capabilityEnabled(policy, item.key) : true,
+        controllable,
+        vendors: item.vendors,
+        computerUseEligible: cuKeys.has(item.key),
+      };
+    })
     .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   const totalMatched = matched.length;
@@ -80,7 +87,7 @@ export function formatHubCapabilities(
     lines.push("当前没有匹配的外接能力。");
   } else {
     for (const item of items) {
-      const state = item.enabled ? "开启" : "关闭";
+      const state = !item.controllable ? "全局常开" : item.enabled ? "开启" : "关闭";
       const cuNote = item.computerUseEligible ? " [支持 --no-outer-sandbox]" : "";
       lines.push(`  - ${item.key} [${state}]，厂商 ${item.vendors.join("/")}${cuNote}`);
     }

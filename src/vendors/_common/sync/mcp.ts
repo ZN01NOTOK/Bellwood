@@ -80,6 +80,44 @@ export function materializeMcpForVendor(server: CanonicalMcpServer, supportsSseM
   return server;
 }
 
+const BEARER_ENV_VAR_RE = /^Bearer\s+(?:\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\})$/i;
+
+function hasAuthorizationHeader(headers: Readonly<Record<string, string>>): boolean {
+  return Object.keys(headers).some((k) => k.toLowerCase() === "authorization");
+}
+
+export function extractBearerTokenEnvVar(headers: Readonly<Record<string, string>>): {
+  headers: Record<string, string>;
+  bearerTokenEnvVar?: string;
+} {
+  let bearerTokenEnvVar: string | undefined;
+  const rest: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (bearerTokenEnvVar === undefined && key.toLowerCase() === "authorization") {
+      const match = BEARER_ENV_VAR_RE.exec(value.trim());
+      const envVar = match?.[1] ?? match?.[2];
+      if (envVar) {
+        bearerTokenEnvVar = envVar;
+        continue;
+      }
+    }
+    rest[key] = value;
+  }
+  return bearerTokenEnvVar ? { headers: rest, bearerTokenEnvVar } : { headers: rest };
+}
+
+export function materializeHttpHeaders(
+  server: Extract<CanonicalMcpServer, { transport: "http" | "sse" }>,
+  syntax: "dollar" | "opencode" = "dollar",
+): Record<string, string> {
+  const headers: Record<string, string> = { ...server.headers };
+  if (server.transport === "http" && server.bearerTokenEnvVar && !hasAuthorizationHeader(headers)) {
+    headers.Authorization =
+      syntax === "opencode" ? `Bearer {env:${server.bearerTokenEnvVar}}` : `Bearer \${${server.bearerTokenEnvVar}}`;
+  }
+  return headers;
+}
+
 function stripTransientFields(server: CanonicalMcpServer): Record<string, unknown> {
   if (server.transport === "stdio") {
     return {
@@ -90,11 +128,13 @@ function stripTransientFields(server: CanonicalMcpServer): Record<string, unknow
     };
   }
   if (server.transport === "http") {
+    const extracted = extractBearerTokenEnvVar(server.headers);
+    const bearerTokenEnvVar = server.bearerTokenEnvVar ?? extracted.bearerTokenEnvVar;
     return {
       transport: "http",
       url: server.url,
-      headers: { ...server.headers },
-      ...(server.bearerTokenEnvVar ? { bearerTokenEnvVar: server.bearerTokenEnvVar } : {}),
+      headers: extracted.headers,
+      ...(bearerTokenEnvVar ? { bearerTokenEnvVar } : {}),
     };
   }
   return {
@@ -185,13 +225,24 @@ export function parseCommonJsonMcpEntry(
         : typeof rawEntry.transport === "string"
           ? rawEntry.transport.trim().toLowerCase()
           : "";
-    const headers = cleanStringMap(rawEntry.headers);
+    const rawHeaders = cleanStringMap(rawEntry.headers);
     const isSse = rawType === "sse" || (rawType === "" && isLegacySseEndpointUrl(rawUrl));
+    if (isSse) {
+      return {
+        server: {
+          transport: "sse",
+          url: rawUrl,
+          headers: rawHeaders,
+        },
+      };
+    }
+    const { headers, bearerTokenEnvVar } = extractBearerTokenEnvVar(rawHeaders);
     return {
       server: {
-        transport: isSse ? "sse" : "http",
+        transport: "http",
         url: rawUrl,
         headers,
+        ...(bearerTokenEnvVar ? { bearerTokenEnvVar } : {}),
       },
     };
   }
@@ -212,10 +263,11 @@ export function serializeCommonJsonMcpEntry(
       ...(Object.keys(materialized.env).length > 0 ? { env: { ...materialized.env } } : {}),
     };
   }
+  const headers = materializeHttpHeaders(materialized, "dollar");
   return {
     ...(options.explicitType ? { type: materialized.transport } : {}),
     url: materialized.url,
-    ...(Object.keys(materialized.headers).length > 0 ? { headers: { ...materialized.headers } } : {}),
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
   };
 }
 

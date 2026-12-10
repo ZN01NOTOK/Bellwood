@@ -12,6 +12,7 @@ import {
   MAX_REWOUND_PENDING_KEYS,
   PM_CAPABILITY_INVENTORY_MAX_ITEMS,
   parseLocalDay,
+  vendorSupportsCapabilityIsolation,
   workerEventOf,
   workerLineSummaries,
   MAX_CONVERSATION_LOOKUP_STATES,
@@ -946,8 +947,9 @@ function maxInventory(): CapabilityInventory {
   const items: CapabilityItem[] = [];
   const groups: CapabilityGroup[] = [];
   const perKind = PM_CAPABILITY_INVENTORY_MAX_ITEMS / 40 / 2;
+  const isolatable = AGENT_VENDORS.filter((v) => vendorSupportsCapabilityIsolation(v, "skill") && vendorSupportsCapabilityIsolation(v, "mcp"));
   for (let g = 0; g < 40; g++) {
-    const vendor = AGENT_VENDORS[g % 2]!;
+    const vendor = isolatable[g % 2]!;
     const source = { kind: "plugin", vendor, plugin: `p${g}@market` } as const;
     for (const kind of ["mcp", "skill"] as const) {
       const id = `${kind}:plugin:${vendor}:p${g}`;

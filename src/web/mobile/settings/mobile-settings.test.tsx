@@ -319,7 +319,7 @@ describe("子页", () => {
     fireEvent.click(screen.getByRole("button", { name: "Scan…" }));
     const mcp = await screen.findByRole("region", { name: "MCP servers" });
     expect(screen.getByRole("region", { name: "Skills" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Cloud connectors" })).toHaveTextContent("Not syncable");
+    expect(screen.getByRole("region", { name: "Connectors" })).toHaveTextContent("Not syncable");
     expect(within(mcp).getByText("Add to Codex")).toBeInTheDocument();
     expect(within(mcp).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();

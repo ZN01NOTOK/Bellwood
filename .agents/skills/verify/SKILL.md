@@ -1,6 +1,6 @@
 ---
 name: verify
-description: "Run the local end-to-end smoke check for Bellwood: build the web app, start a real daemon in a throwaway data directory, log in, render the workbench in headless Chromium, and shut everything down cleanly. Use before you hand off or review a change, together with typecheck and the related tests."
+description: "Run the local end-to-end smoke check for Bellwood: build the web app, start a real daemon in a throwaway data directory, log in, render the workbench in headless Chromium, and shut everything down cleanly. Use when reproducing or verifying UI, startup, or smoke behavior locally (cloud CI runs verify-smoke on every PR)."
 ---
 
 # Verify
@@ -52,8 +52,8 @@ The check writes `composer-layout.txt` and interaction screenshots under the sam
 
 ## When to use it
 
-- Before you push: run `pnpm typecheck`, `pnpm test:related`, and `pnpm verify`. After you push, Implementation Workers hand off right away so verification and cloud CI run together; wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>` (or `node scripts/wait-checks.ts` on the PR branch) instead of `gh pr checks --watch` only when the PR touches platform code that this machine cannot test (Linux `bwrap`, Windows native, or desktop packaging), when `pnpm test:related` lists test files that the sandbox made skip, or when the PR has no immediately following review step, so pending `bellwood/review` does not hang and merge conflicts fail immediately (`docs/review-and-merge.md`, "Cloud checks and handoff").
-- In an independent review: run it on the commit under review.
+- Local vs cloud: run `pnpm lint`, `pnpm typecheck`, and `pnpm test:related` locally before pushing; cloud CI runs `verify-smoke (ubuntu)` on every PR, so run `pnpm verify` locally only when verifying UI or smoke behavior. After you push, Implementation Workers hand off right away so verification and cloud CI run together; wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>` (or `node scripts/wait-checks.ts` on the PR branch) instead of `gh pr checks --watch` only when the PR touches platform code that this machine cannot test (Linux `bwrap`, Windows native, or desktop packaging), when `pnpm test:related` lists test files that the sandbox made skip, or when the PR has no immediately following review step, so pending `bellwood/review` does not hang and merge conflicts fail immediately (`docs/review-and-merge.md`, "Cloud checks and handoff").
+- In an independent review: run it on the commit under review when verifying UI or smoke behavior locally.
 - Changes to the Linux `bwrap` sandbox, Windows native code, or packaging cannot be tested here. The matching cloud job on the PR is their only test.
 
 If a run fails, read the error line in `smoke-runs.txt` first. It names the step and includes the daemon's stderr when the daemon exits early. Never rerun a failed cloud job with `gh run rerun` to hide a flaky test. Report the flake as a finding.

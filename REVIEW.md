@@ -18,11 +18,11 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 Run both checks before grading any diff or issuing a verdict:
 
 1. **Match the PR head and confirm a clean working tree.** Compare `git rev-parse HEAD` against the PR head commit and check `git status`. If `HEAD` does not match the PR head, or the working tree has unrelated edits or untracked artifacts, stop right away. Report a problem (status "有问题") and state that the branch is `not reviewable` or `unable to review`, naming the commit mismatch or dirty paths so the Project Manager can fix the checkout. Never issue `PASS` or `FAIL` on a mismatched or dirty checkout.
-2. **Wait for cloud CI when a PR exists.** If the branch has a PR, run `node scripts/wait-checks.ts <PR>` (never `gh pr checks --watch`, and do not rely on `gh pr checks` alone) before issuing a verdict. If no PR exists yet, run `pnpm test:related` locally instead.
+2. **Check cloud CI without issuing non-product `FAIL`s.** If the branch has a PR, check cloud CI with `node scripts/wait-checks.ts <PR>` (never `gh pr checks --watch`, and do not rely on `gh pr checks` alone); if no PR exists yet, run `pnpm test:related` locally instead. Red CI checks, merge conflicts, and unavailable-vendor prompt-cache waivers are merge-gate conditions handled by the Project Manager: record them in the report's "问题" field, and do not issue a product `FAIL` solely for them (a measured `TokenUsage.cacheRead` regression still fails the verdict and blocks merge).
 
 ## Match rules by path
 
-1. List the changed files with `git diff --name-only origin/main...HEAD`.
+1. Run `node scripts/match-review-rules.ts --git` (or pass planned file paths before editing) to match `git diff --name-only origin/main...HEAD` against each rule's `Trigger:` patterns.
 2. A rule applies when at least one changed file matches one of its `Trigger:` patterns. `*` matches inside one path segment, including dotfiles. `**` matches any number of directories, including hidden directories at any nesting depth.
 3. For each rule that applies, do what its `Check:` line says. Skip the rest. If no rule applies, skip this layer.
 4. In the hand-off, list the rules that applied.
@@ -31,13 +31,13 @@ Run both checks before grading any diff or issuing a verdict:
 
 Start each finding in the report's "问题" field with one tag:
 
-- `[Important]`: either a defect the diff adds, or a same-root-cause variant of the defect the PR set out to fix left unfixed, shown by a run (a failing test, a reproduction script, or command output); or a violation the diff adds of a written rule in `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line. Only an `[Important]` finding can make the verdict `FAIL`.
-- `[Nit]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
+- `[Important]`: a defect the diff adds, or an unfixed same-root-cause variant inside a diff-touched function or its direct callers, shown by a run (a failing test, a reproduction script, or command output); newly added guards, defensive code, or tests beyond what the PR needs; or a violation the diff adds of a written rule in `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line. Only an `[Important]` finding can make the verdict `FAIL`. Do not issue a product `FAIL` for red CI, merge conflicts, or unavailable-vendor prompt-cache waivers (note them in "问题" for the Project Manager at the merge gate; a measured `TokenUsage.cacheRead` regression still fails the verdict).
+- `[Nit]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown, as well as same-root-cause variants outside diff-touched functions and their direct callers. Note it in the report's "问题" field (or track as follow-up) and judge `PASS`, never `FAIL`.
 - `[Pre-existing]`: the problem is already on `main`, this PR did not add it, and fixing it is not part of the PR's goal. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
 
 ## Add or remove a rule
 
-Use the [per-fix, second-occurrence and nightly maintenance policy](docs/review-and-merge.md#updating-tests-and-reviewmd). Each rule lists its changed paths under `Trigger:`, the decision a reviewer must make under `Check:`, and the incidents under `Seen in:`.
+Use the [per-fix, third-occurrence net-zero and nightly maintenance policy](docs/review-and-merge.md#updating-tests-and-reviewmd). Each rule lists its changed paths under `Trigger:`, the decision a reviewer must make under `Check:`, and the incidents under `Seen in:`.
 
 ## Paths that require a review stamp
 
@@ -256,7 +256,7 @@ Seen in: #491, #520, #640
 
 Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`, `REVIEW.md`
 
-Check: When changing a guard or regression test, run an isolated negative control on a fixture or temporary copy of the guarded input (removing the copy step, index, or inspected branch) so each branch fails on its own rather than being masked by a sibling branch, `settle()`, `runControl`, or a fallback. Use decreasing per-file count caps for legacy waivers, never file-level allowlists that hide new violations, and verify budget and geometry fixtures fill real `limits.ts` caps with realistic inputs rather than hardcoding attributes (such as `title`) that the production component omits. `test/ast-guard.test.ts` forbids only inline wrapper checks in `oxc-parser` guards; verify AST guards unwrap every inspected expression, argument, option, and member read via `test/ast-guard.ts` (including `TSInstantiationExpression`), keep early-return ordering sound, and cover destructured/default `params`, nested callbacks, conditional/aliased options (`AssignmentExpression`, `export const`, `Object.assign`, `.apply`), import/`ns.default` aliases, comments, duplicated queries, and filesystem order. For CSS/TSX guards, parse CSS with `test/css-guard.ts` balanced blocks (never `{...}` regexes) and check Tailwind arbitrary values, modifiers, `_` space escapes, inline styles, and tight selector allowlists. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded; for growing evidence histories, also test appending a valid record.
+Check: When adding or changing a guard or regression test, run an isolated negative control reproducing a real historical bug on a fixture or temporary copy so each guarded branch fails on its own rather than being masked by a sibling branch or fallback. Use decreasing per-file count caps for legacy waivers rather than file-level allowlists that hide new violations. Do not add speculative AST/CSS variant coverage or extra guards beyond real failure modes.
 
 Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665
 

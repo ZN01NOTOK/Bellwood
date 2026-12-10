@@ -348,6 +348,7 @@ describe("matchStampPaths", () => {
     expect(gate).toMatch(/Skip this check for other changes/iu);
     expect(gate).toMatch(/measured regression of `TokenUsage\.cacheRead` fails the verdict and blocks merge/iu);
     expect(gate).toMatch(/cannot run either locally or on the testbed.*decision card for that vendor/iu);
+    expect(gate).toMatch(/without issuing a product `FAIL`/u);
     expect(gate).toContain("decision card ID and the user's exact quote in the PR body");
     const merge = sectionText(policy, "## Merging and post-merge");
     expect(merge).toContain("records the decision card ID and the user's exact quote in the PR body");
@@ -372,21 +373,23 @@ describe("matchStampPaths", () => {
     expect(verdict).toMatch(/run the change on the real surface below, parent against head/u);
     expect(verdict).toMatch(/Documentation and rule-only PRs.*guard tests passing.*one read of the diff by a Worker that did not write it/u);
     expect(verdict).toMatch(/git patch-id --stable.*An equal patch id keeps the verdict without a new run/u);
-    expect(verdict).toContain("Rounds have no fixed count");
-    expect(verdict).toContain("checks that the fix covers every variant with the same root cause");
-    expect(verdict).toContain("writes down the premise that every failed fix assumed and tests it before dispatching another fix");
+    expect(verdict).toMatch(/Review rounds cap at 2.*after a second `FAIL`.*read-only premise review/u);
+    expect(verdict).toMatch(/same-root-cause variants within diff-touched functions and their direct callers/u);
     const grade = sectionText(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"), "## Grade every finding");
     expect(grade).toMatch(/`\[Important\]`:.*shown by a run \(a failing test, a reproduction script, or command output\).*naming the rule and the changed line/u);
+    expect(grade).toMatch(/newly added guards, defensive code, or tests beyond what the PR needs/u);
+    expect(grade).toMatch(/Do not issue a product `FAIL` for red CI, merge conflicts, or unavailable-vendor prompt-cache waivers/u);
     expect(grade).toMatch(/`\[Nit\]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown/u);
   });
 
-  it("distinguishes per-fix, second-occurrence, and nightly maintenance in the review policy", () => {
+  it("distinguishes per-fix, third-occurrence net-zero, and nightly maintenance in the review policy", () => {
     const policy = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
     const maintenance = sectionText(policy, "### Updating tests and `REVIEW.md`");
-    expect(maintenance).toContain("A finding's reproduction is one instance");
-    expect(maintenance).toContain("list every variant with the same root cause");
-    expect(maintenance).toContain("add a regression test or structural guard for each variant in the same PR");
-    expect(maintenance.split("**Second occurrence (`REVIEW.md` rule).**")[1]?.split("\n")[0]).toContain("at least 2 PRs");
+    expect(maintenance).toMatch(/diff-touched functions and their direct callers.*minimal regression test/u);
+    expect(maintenance).toMatch(/do not add a structural guard per fix/iu);
+    const third = maintenance.split("**Third occurrence, net-zero (`REVIEW.md` rule or structural guard).**")[1]?.split("\n")[0] ?? "";
+    expect(third).toContain("at least 3 distinct PRs");
+    expect(third).toContain("<= 0");
     const nightly = maintenance.split("**Nightly review pass (00:00).**")[1]?.split("\n")[0] ?? "";
     expect(nightly).toContain("different PRs");
     expect(nightly).toContain("open PRs");
@@ -401,7 +404,7 @@ describe("matchStampPaths", () => {
     expect(agents).toContain("docs/review-and-merge.md");
     for (const path of ["AGENTS.md", "REVIEW.md", "docs/review-and-merge.md"]) {
       const doc = readFileSync(join(REPO_ROOT, path), "utf8");
-      expect(doc).not.toMatch(/plan-standard|Plan first|code skeleton|both tracks|two tracks|After 3 rounds with an open/iu);
+      expect(doc).not.toMatch(/plan-standard|Plan first|code skeleton|both tracks|two tracks|After 3 rounds with an open|Rounds have no fixed count/iu);
       expect(doc).not.toMatch(/start-to-finish screenshot sequence|`not verified` record|Aggregation and rounds|real-environment review/iu);
       expect(doc).not.toMatch(/on a different vendor from the implementation|Findings and follow-up rounds|required reviews pass|review judges `PASS`/iu);
       expect(doc).not.toMatch(/record(?:ed|ing)? (?:real[- ]CLI )?samples?|replay recorded/iu);

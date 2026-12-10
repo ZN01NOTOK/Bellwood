@@ -21,5 +21,4 @@
 - [ ] `pnpm lint`
 - [ ] `pnpm typecheck`
 - [ ] `pnpm test:related`
-- [ ] `pnpm verify`
 - [ ] Every PR check finished green

@@ -1,4 +1,13 @@
-import { normalizeWorkerTitle, type WorkerRecord } from "../../../shared/domain.ts";
+import { normalizeWorkerTitle, type ProjectId, type SessionId, type WorkerRecord } from "../../../shared/domain.ts";
+import {
+  ROLE_BARE_DISPATCH_REMIND_THRESHOLD,
+  ROLE_BARE_DISPATCH_REMIND_WINDOW_MS,
+  ROLE_DISPATCH_REMINDER_SESSIONS_MAX,
+  ROLE_SCORECARD_SHORT_WINDOW_DAYS,
+  WORKER_ROLES_MAX_PER_PROJECT,
+} from "../../../shared/limits.ts";
+import { localDayFromMs } from "../../../shared/memory.ts";
+import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { AgentVendor } from "../../../shared/vendors.ts";
 import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
@@ -23,6 +32,69 @@ import { newReviewJson, validMaxTimeMs, validTask } from "./text.ts";
 import type { WorkersCtx } from "./types.ts";
 
 export type DispatchStepInput = Parameters<TaskGraphWorkersBridge["dispatchStepWorkerIn"]>[1];
+
+function recordReminderDay(map: Map<SessionId, string>, sessionId: SessionId, dayKey: string): void {
+  if (map.has(sessionId)) map.delete(sessionId);
+  while (map.size >= ROLE_DISPATCH_REMINDER_SESSIONS_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  map.set(sessionId, dayKey);
+}
+
+export function forgetRoleDispatchReminder(w: WorkersCtx, sessionId: SessionId): void {
+  w.roleDispatchReminders.delete(sessionId);
+}
+
+export function clearRoleDispatchReminders(w: WorkersCtx): void {
+  w.roleDispatchReminders.clear();
+}
+
+/** At most one bare-dispatch reminder per PM session per local day, appended to command receipts without touching prompts. */
+export function bareRoleDispatchReminderIn(
+  w: WorkersCtx,
+  p: Pending,
+  sessionId: SessionId,
+  projectId: ProjectId,
+): string | null {
+  const nowMs = w.now();
+  const dayKey = localDayFromMs(nowMs);
+  if (w.roleDispatchReminders.get(sessionId) === dayKey) return null;
+
+  const activeRoles =
+    w.options.workerRoles !== undefined
+      ? w.options.workerRoles.catalogForProject(projectId).map((r) => r.name)
+      : w.db
+          .all<{ name: string }>(
+            "SELECT name FROM worker_roles WHERE project_id = ? AND archived_at IS NULL ORDER BY id ASC LIMIT ?",
+            projectId,
+            WORKER_ROLES_MAX_PER_PROJECT,
+          )
+          .map((r) => r.name);
+
+  if (activeRoles.length > 0) {
+    p.after.push(() => recordReminderDay(w.roleDispatchReminders, sessionId, dayKey));
+    return `本次未挂角色；可用：${activeRoles.join("、")}`;
+  }
+
+  const cutoff = nowMs - ROLE_BARE_DISPATCH_REMIND_WINDOW_MS;
+  const bareCount =
+    w.db.get<{ count: number }>(
+      `SELECT COUNT(*) AS count
+         FROM workers w
+        WHERE w.project_id = ?
+          AND w.kind = 'task'
+          AND w.created_at >= ?
+          AND NOT EXISTS (SELECT 1 FROM worker_role_assignments wra WHERE wra.worker_id = w.id)`,
+      projectId,
+      cutoff,
+    )?.count ?? 0;
+
+  if (bareCount < ROLE_BARE_DISPATCH_REMIND_THRESHOLD) return null;
+  p.after.push(() => recordReminderDay(w.roleDispatchReminders, sessionId, dayKey));
+  return `近 ${ROLE_SCORECARD_SHORT_WINDOW_DAYS} 天裸派 ${bareCount} 个 Worker；反复出现的同类活可用 \`${HUB_COMMAND} role set\` 沉淀规矩`;
+}
 
 export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchStepInput): WorkerRecord {
   w.persona.assertPmNotArchived(input.pmId);

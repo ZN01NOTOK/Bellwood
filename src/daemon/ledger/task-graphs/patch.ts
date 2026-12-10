@@ -382,8 +382,10 @@ export function patchIn(
   const progressNote = unlockedNoteOf(progress, graph).replace(/^；/u, "");
   const doneNotes = plan.doneSteps.map((node) => `\n步骤「${node.node_key}」${node.status === "done" ? "已经完成" : "已放行"}。`).join("");
   const hint = formatUpdatedWaitingPmHint(graph, new Set(plan.updates.map((u) => u.cur.node_key)));
+  const hasBareDispatched = progress.dispatched.some((d) => !graph.nodes.find((n) => n.key === d.key)?.role);
+  const roleReminder = hasBareDispatched ? (g.options.workers?.()?.bareRoleDispatchReminderIn?.(p, caller.id, graphRow.project_id) ?? null) : null;
   return {
-    text: [`已更新${formatGraphText(graph, true, { ...g, pmVendor: caller.vendor })}${doneNotes}`, progressNote, hint].filter(Boolean).join("\n"),
+    text: [`已更新${formatGraphText(graph, true, { ...g, pmVendor: caller.vendor })}${doneNotes}`, progressNote, hint, roleReminder].filter(Boolean).join("\n"),
     data: { graph },
   };
 }

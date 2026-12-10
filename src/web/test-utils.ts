@@ -11,6 +11,8 @@ import {
   defaultCapabilityPolicy,
   layerCapabilityPolicy,
   emptyRouterSlice,
+  emptyWorkerRoleBareBaseline,
+  emptyWorkerRoleScorecard,
   isQuietMessage,
   parseMemoryOwnerKey,
   serverInfoFor,
@@ -165,12 +167,13 @@ export function makeToolMessage(over: Partial<Message> & Pick<Message, "id">): M
 }
 
 export function makeWorkerRoleView(over: Partial<WorkerRoleView> = {}): WorkerRoleView {
+  const revision = over.revision ?? 1;
   return {
     id: 1,
     projectId: 1,
     name: "reviewer",
     summary: "Reviews PR diffs",
-    revision: 1,
+    revision,
     memoryBytes: 24,
     fileCount: 0,
     findingCount: 0,
@@ -178,6 +181,7 @@ export function makeWorkerRoleView(over: Partial<WorkerRoleView> = {}): WorkerRo
     createdAt: 1_000,
     updatedAt: 2_000,
     recentWorkers: [],
+    scorecard: emptyWorkerRoleScorecard(revision),
     ...over,
   };
 }
@@ -191,6 +195,7 @@ export function makeWorkerRoleDetail(over: Partial<WorkerRoleDetail> = {}): Work
     files: [],
     changes: [],
     envKeys: [],
+    bareBaseline: emptyWorkerRoleBareBaseline(),
     ...over,
   };
 }
@@ -514,7 +519,7 @@ export class FakeApi {
   });
   getWorkerRoles: (projectId: number, includeArchived: boolean) => Reply | Promise<Reply> = () => ({
     status: 200,
-    body: { roles: [] } satisfies WorkerRolesListResponse,
+    body: { roles: [], bareBaseline: emptyWorkerRoleBareBaseline() } satisfies WorkerRolesListResponse,
   });
   postWorkerRole: (projectId: number, body: CreateWorkerRoleRequest) => Reply | Promise<Reply> = (projectId, body) => ({
     status: 201,

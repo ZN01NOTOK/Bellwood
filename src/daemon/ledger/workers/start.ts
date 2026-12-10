@@ -43,6 +43,7 @@ import {
   type WorkspaceProbe,
 } from "./create.ts";
 import { endOpenUpstreamIn, endWorkerIn, type EndedWorker } from "./lifecycle.ts";
+import { bareRoleDispatchReminderIn } from "./dispatch.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
 import { WORKTREE_DIRTY_NOTE, describeWorkspace, newReviewJson, notStarted, validMaxTimeMs, validTask } from "./text.ts";
@@ -453,7 +454,10 @@ export function startIn(
         : () => w.options.taskGraphs?.bindWorkerStartedIn(p, bindTarget, worker.id, { vendor: agent.vendor, model: session.model, effort: session.effort }),
   });
   const text = startReceipt(w, worker, project, card, args, { agent, brief, space, role: resolvedRole }, { bindTarget, takeover, endedOld });
+  const roleReminder = resolvedRole === null ? bareRoleDispatchReminderIn(w, p, caller.id, project.id) : null;
+  const receipt = computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`;
+  const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;
   const baseWorkerRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseWorkerRecord : { ...baseWorkerRecord, roleName: resolvedRole.name };
-  return { text: computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`, data: { worker: workerRecord } };
+  return { text: finalText, data: { worker: workerRecord } };
 }

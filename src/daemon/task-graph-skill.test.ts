@@ -199,6 +199,7 @@ describe("任务图技能正文", () => {
     expect([...ORCHESTRATION_SKILL_DESCRIPTION].length).toBeLessThanOrEqual(ORCHESTRATION_SKILL_DESCRIPTION_MAX_CHARS);
     expect(Buffer.byteLength(md, "utf8")).toBeLessThanOrEqual(ORCHESTRATION_SKILL_MAX_BYTES);
     expect(orchestrationSkillMarkdown()).toBe(md);
+    expect(md).not.toContain("直接派裸 Worker");
     expect(md).not.toMatch(/\/Users\/|\/launch\/|\d{4}-\d{2}-\d{2}/);
     expect(productSkillsCatalogEntry()).toContain(TASK_GRAPH_SKILL_NAME);
     expect(productSkillsCatalogEntry()).toContain(ORCHESTRATION_SKILL_NAME);

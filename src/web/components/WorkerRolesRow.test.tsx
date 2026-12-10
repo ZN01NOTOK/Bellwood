@@ -374,4 +374,82 @@ describe("WorkerRolesRow", () => {
     expect(screen.getByDisplayValue("Project 2 tester")).toBeInTheDocument();
     expect(onRolesChanged).not.toHaveBeenCalled();
   });
+
+  it("renders objective scorecard metrics, revision delta, and project no-role baseline without middle dots", async () => {
+    const user = userEvent.setup();
+    const nowMs = Date.now();
+    const bareBaseline = {
+      uses7d: 2,
+      uses14d: 4,
+      lastUsedAt: nowMs - 3_600_000,
+      settled14d: 0,
+      firstPass14d: 0,
+      deliveredReviewFail: { count: 0, total: 0 },
+      asReviewerFail: { count: 0, total: 0 },
+      rework: { count: 1, total: 4 },
+      timeout: { count: 0, total: 4 },
+      problem: { count: 1, total: 4 },
+    };
+    const roleDetail = makeWorkerRoleDetail({
+      id: 11,
+      name: "builder",
+      summary: "Implements features",
+      revision: 2,
+      scorecard: {
+        uses7d: 3,
+        uses14d: 5,
+        lastUsedAt: nowMs - 1_800_000,
+        settled14d: 4,
+        firstPass14d: 3,
+        deliveredReviewFail: { count: 1, total: 3 },
+        asReviewerFail: { count: 0, total: 0 },
+        rework: { count: 1, total: 5 },
+        timeout: { count: 0, total: 5 },
+        problem: { count: 0, total: 5 },
+        revisionCount: 1,
+        byRevision: [
+          { revision: 2, uses: 3, settled: 2, firstPass: 2, rework: 0, deliveredReviewFail: 0, deliveredReviewTotal: 2 },
+          { revision: 1, uses: 2, settled: 2, firstPass: 1, rework: 1, deliveredReviewFail: 1, deliveredReviewTotal: 1 },
+        ],
+        revisionComparison: {
+          beforeRevisionMax: 1,
+          currentRevision: 2,
+          before: { count: 1, total: 2 },
+          after: { count: 2, total: 2 },
+        },
+      },
+      bareBaseline,
+    });
+    api.getWorkerRoles = () => ({ status: 200, body: { roles: [roleDetail], bareBaseline } });
+    api.getWorkerRole = () => ({ status: 200, body: roleDetail });
+
+    const { container } = renderRoles();
+
+    expect(await screen.findByText("builder")).toBeInTheDocument();
+    expect(screen.getByText("3/5 runs, 75% pass")).toBeInTheDocument();
+    const baselineRegion = screen.getByRole("region", { name: "No-role baseline (14d)" });
+    expect(within(baselineRegion).getByText("—")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("\u00b7");
+
+    await user.click(screen.getByRole("button", { name: /builder/ }));
+    const scorecardRegion = await screen.findByRole("region", { name: "Scorecard (14d)" });
+    expect(within(scorecardRegion).getByText("3 / 5")).toBeInTheDocument();
+    expect(within(scorecardRegion).getByText("r2 (1 edit)")).toBeInTheDocument();
+    expect(within(scorecardRegion).getByText("75% (3/4)")).toBeInTheDocument();
+    expect(within(scorecardRegion).getByText("33% (1/3)")).toBeInTheDocument();
+    expect(within(scorecardRegion).getByText("50% to 100%")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /By revision/ }));
+    expect(screen.getByText("3 runs, 100% pass (2/2), FAIL 0/2")).toBeInTheDocument();
+    expect(screen.getByText("2 runs, 50% pass (1/2), FAIL 1/1")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("\u00b7");
+  });
+
+  it("hides no-role baseline section when project has zero bare workers in 14d", async () => {
+    const role = makeWorkerRoleView({ id: 1, name: "reviewer", summary: "Reviews PR diffs" });
+    api.getWorkerRoles = () => ({ status: 200, body: { roles: [role] } });
+    renderRoles();
+    expect(await screen.findByText("reviewer")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "No-role baseline (14d)" })).not.toBeInTheDocument();
+  });
 });

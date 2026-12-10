@@ -62,7 +62,7 @@ export interface LedgerWorkersOptions {
   userBlockers?: Pick<LedgerUserBlockers, "raiseIn" | "attachWorkerIn">;
   takeover?: LedgerTakeover;
   turns: Pick<LedgerTurns, "turnOf" | "publishTurnIn" | "runningTurnOf">;
-  workerRoles?: Pick<LedgerWorkerRoles, "resolveForDispatch" | "resolveForSession">;
+  workerRoles?: Pick<LedgerWorkerRoles, "resolveForDispatch" | "resolveForSession" | "catalogForProject">;
   reconcileWorkerGraph?: (workerId: WorkerId) => Promise<void> | null;
   log?: (line: string) => void;
 }
@@ -87,6 +87,8 @@ export interface WorkersCtx {
   /** Turns interrupted by endIn are not reported back because the PM stopped them itself. */
   /** Only the timers live in memory; duration, deadline and reminder state persist in worker_turn_timeouts for restart recovery. */
   maxTimeTimers: Map<ConversationId, MaxTimeTimer>;
+  /** Tracks local day (YYYY-MM-DD) when a PM session last saw a bare-role dispatch reminder, bounded by ROLE_DISPATCH_REMINDER_SESSIONS_MAX. */
+  roleDispatchReminders: Map<SessionId, string>;
   backgroundWaits: LedgerTurnBackgroundWaits;
 }
 

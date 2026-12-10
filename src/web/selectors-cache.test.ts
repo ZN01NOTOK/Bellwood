@@ -1,6 +1,6 @@
 import { openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
 import { EMPTY_SHARED_REFS, memoryAuditViewOf, memoryTreeNodesOf, roleSharedRefsOf } from "./memory-model.ts";
-import { partitionWorkerRoles, recentWorkerStatusView, roleMetaSummary } from "./worker-roles-model.ts";
+import { partitionWorkerRoles, recentWorkerStatusView, roleMetaSummary, roleScorecardInlineSummary } from "./worker-roles-model.ts";
 import { projectFileRowsOf, projectFilePreviewOf, breadcrumbSegmentsOf } from "./project-files-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "./work-status.ts";
 // 网页 selector 的缓存守卫：按“跑了一个月”的规模（300 个 Worker、3 万条消息）算，重算要快，输入没变要返回同一个引用，
@@ -1543,6 +1543,17 @@ it("keeps Worker role partition, metadata, and recent-Worker status views refere
   expect(roleMetaSummary(activeRole)).toBe(meta);
   expect(meta).toEqual({ revisionText: "r2", fileText: "2 files", findingText: "1 issue" });
   expect(roleMetaSummary({ ...activeRole, revision: 3 })).not.toBe(meta);
+
+  expect(roleScorecardInlineSummary(activeRole)).toBeNull();
+  const scoredRole = makeWorkerRoleView({
+    ...activeRole,
+    scorecard: { ...activeRole.scorecard, uses7d: 2, uses14d: 4, settled14d: 4, firstPass14d: 3 },
+  });
+  const inline = roleScorecardInlineSummary(scoredRole);
+  expect(roleScorecardInlineSummary(scoredRole)).toBe(inline);
+  expect(inline).toMatchObject({ usageText: "2/4 runs", passText: "75% pass" });
+  expect(inline?.tooltip).toContain("14d: 4");
+  expect(roleScorecardInlineSummary({ ...scoredRole, scorecard: { ...scoredRole.scorecard, uses7d: 3 } })).not.toBe(inline);
 
   const workerStatus = recentWorkerStatusView(recent);
   expect(recentWorkerStatusView(recent)).toBe(workerStatus);

@@ -32,6 +32,71 @@ export interface WorkerRoleRecentWorker {
   updatedAt: number;
 }
 
+export interface RoleRateMetric {
+  readonly count: number;
+  readonly total: number;
+}
+
+export interface RoleRevisionScore {
+  readonly revision: number;
+  readonly uses: number;
+  readonly settled: number;
+  readonly firstPass: number;
+  readonly rework: number;
+  readonly deliveredReviewFail: number;
+  readonly deliveredReviewTotal: number;
+}
+
+export interface RoleRevisionComparison {
+  readonly beforeRevisionMax: number;
+  readonly currentRevision: number;
+  readonly before: RoleRateMetric;
+  readonly after: RoleRateMetric;
+}
+
+export interface WorkerRoleBareBaseline {
+  readonly uses7d: number;
+  readonly uses14d: number;
+  readonly lastUsedAt: number | null;
+  readonly settled14d: number;
+  readonly firstPass14d: number;
+  readonly deliveredReviewFail: RoleRateMetric;
+  readonly asReviewerFail: RoleRateMetric;
+  readonly rework: RoleRateMetric;
+  readonly timeout: RoleRateMetric;
+  readonly problem: RoleRateMetric;
+}
+
+export interface WorkerRoleScorecard extends WorkerRoleBareBaseline {
+  readonly revisionCount: number;
+  readonly byRevision: readonly RoleRevisionScore[];
+  readonly revisionComparison: RoleRevisionComparison | null;
+}
+
+export function emptyWorkerRoleBareBaseline(): WorkerRoleBareBaseline {
+  return {
+    uses7d: 0,
+    uses14d: 0,
+    lastUsedAt: null,
+    settled14d: 0,
+    firstPass14d: 0,
+    deliveredReviewFail: { count: 0, total: 0 },
+    asReviewerFail: { count: 0, total: 0 },
+    rework: { count: 0, total: 0 },
+    timeout: { count: 0, total: 0 },
+    problem: { count: 0, total: 0 },
+  };
+}
+
+export function emptyWorkerRoleScorecard(revision = 1): WorkerRoleScorecard {
+  return {
+    ...emptyWorkerRoleBareBaseline(),
+    revisionCount: Math.max(0, revision - 1),
+    byRevision: [],
+    revisionComparison: null,
+  };
+}
+
 export interface WorkerRoleView {
   id: WorkerRoleId;
   projectId: ProjectId;
@@ -45,6 +110,7 @@ export interface WorkerRoleView {
   createdAt: number;
   updatedAt: number;
   recentWorkers: WorkerRoleRecentWorker[];
+  scorecard: WorkerRoleScorecard;
 }
 
 export interface WorkerRoleDetail extends WorkerRoleView {
@@ -53,6 +119,7 @@ export interface WorkerRoleDetail extends WorkerRoleView {
   files: readonly MemoryTreeItem[];
   changes: readonly WorkerRoleChange[];
   envKeys: readonly string[];
+  bareBaseline: WorkerRoleBareBaseline;
 }
 
 export interface RoleCatalogLine {

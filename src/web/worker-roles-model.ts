@@ -1,5 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  ROLE_SCORECARD_LONG_WINDOW_DAYS,
+  ROLE_SCORECARD_SHORT_WINDOW_DAYS,
   checkMemoryEnvEntries,
   checkMemoryEnvKey,
   memoryOwnerKey,
@@ -27,6 +29,12 @@ export interface RoleMetaSummary {
   readonly revisionText: string;
   readonly fileText: string | null;
   readonly findingText: string | null;
+}
+
+export interface RoleScorecardInlineSummary {
+  readonly usageText: string;
+  readonly passText: string | null;
+  readonly tooltip: string;
 }
 
 export interface RecentWorkerStatusView {
@@ -76,6 +84,7 @@ export function sameEnvTarget(a: EnvTarget, b: EnvTarget): boolean {
 
 const partitionCache = new WeakMap<readonly WorkerRoleView[], PartitionedWorkerRoles>();
 const metaCache = new WeakMap<WorkerRoleView, RoleMetaSummary>();
+const scorecardInlineCache = new WeakMap<WorkerRoleView, RoleScorecardInlineSummary | null>();
 const workerStatusCache = new WeakMap<WorkerRoleRecentWorker, RecentWorkerStatusView>();
 
 function advanceGeneration(state: QueryGeneration): void {
@@ -173,6 +182,29 @@ export function roleMetaSummary(role: WorkerRoleView): RoleMetaSummary {
     findingText,
   };
   metaCache.set(role, result);
+  return result;
+}
+
+export function roleScorecardInlineSummary(role: WorkerRoleView): RoleScorecardInlineSummary | null {
+  if (scorecardInlineCache.has(role)) return scorecardInlineCache.get(role) ?? null;
+  const s = role.scorecard;
+  if (s.uses14d === 0) {
+    scorecardInlineCache.set(role, null);
+    return null;
+  }
+  const usageText = `${s.uses7d}/${s.uses14d} runs`;
+  const passText = s.settled14d > 0 ? `${Math.round((s.firstPass14d / s.settled14d) * 100)}% pass` : null;
+  const tooltipParts = [`${ROLE_SCORECARD_SHORT_WINDOW_DAYS}d: ${s.uses7d}, ${ROLE_SCORECARD_LONG_WINDOW_DAYS}d: ${s.uses14d}`];
+  if (s.settled14d > 0) tooltipParts.push(`first-pass ${s.firstPass14d}/${s.settled14d}`);
+  if (s.deliveredReviewFail.total > 0) {
+    tooltipParts.push(`review FAIL ${s.deliveredReviewFail.count}/${s.deliveredReviewFail.total}`);
+  }
+  const result: RoleScorecardInlineSummary = {
+    usageText,
+    passText,
+    tooltip: tooltipParts.join(", "),
+  };
+  scorecardInlineCache.set(role, result);
   return result;
 }
 

@@ -113,6 +113,8 @@ export interface FakeScript {
    * 见 docs/composer-commands.md 的 T1）。不给就不带 commands。
    */
   commands?: unknown[];
+  /** Models returned in the initialize control_response (defaults to []). */
+  models?: unknown[];
   subscriptionQuota?: Record<string, { utilization: number; resets_at: string }>;
   /** 标准输入关掉也不退出（测空闲关闭的升级）。 */
   ignoreStdinEnd?: boolean;
@@ -343,6 +345,14 @@ function nextTurnIndex(): number {
 
 const argv = process.argv.slice(2);
 log({ kind: "argv", pid: myPid, argv, cwd: process.cwd() });
+if (argv[0] === "auth" && argv[1] === "status") {
+  process.stdout.write(`${JSON.stringify({ loggedIn: true })}\n`);
+  exit(0);
+}
+if (!argv.includes("-p") && argv.some((a) => a === "--version" || a === "-v" || a === "-V")) {
+  process.stdout.write("2.1.323 (Claude Code)\n");
+  exit(0);
+}
 if (process.env.FAKE_CLAUDE_PROBE) {
   try {
     writeFileSync(process.env.FAKE_CLAUDE_PROBE, "probe");
@@ -832,7 +842,7 @@ function onLine(line: string): void {
       const queued = inbox.flatMap((e) => (e.uuid === undefined ? [] : [e.uuid]));
       const body =
         msg.request?.subtype === "initialize"
-          ? { commands: script.commands, models: [] }
+          ? { commands: script.commands, models: script.models ?? [] }
           : msg.request?.subtype === "mcp_status"
             ? { mcpServers: script.mcpServers ?? [] }
             : cancel

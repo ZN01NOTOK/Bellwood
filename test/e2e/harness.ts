@@ -8,7 +8,9 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJsonLog } from "../append-log.ts";
 import type { FakeLogEntry, FakeScript } from "../fake-claude/fake-claude.ts";
-import { wrapScriptAsPlatformCli } from "../fake-cli-shim.ts";
+import { FAKE_ACP_AGENT_PATH, wrapScriptAsPlatformCli } from "../fake-cli-shim.ts";
+import type { FakeAcpLogEntry, FakeAcpScript } from "../../src/vendors/_common/acp/fixtures/fake-acp-agent.ts";
+import { AGY_FORCE_FILE_TOKEN_STORAGE_ENV } from "../../src/vendors/agy/paths.ts";
 import { WORKER_ENV } from "../../src/vendors/claude/settings.ts";
 import { PARENT_SESSION_ENV } from "../../src/daemon/driver/protocol.ts";
 import {
@@ -25,6 +27,7 @@ import {
   TEST_DAEMON_STOP_WAIT_MS,
   VENDOR_LIST,
   WS_HEARTBEAT_TEXT,
+  type AgentVendor,
   type Change,
   type CreatePmRequest,
   type CreatePmResponse,
@@ -115,18 +118,51 @@ export interface RunningDaemon {
   exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
 }
 
+export {
+  startWorkbench,
+  type BuildWebMode,
+  type CapturedDesktopShot,
+  type DesktopShotSpec,
+  type OpenWorkbenchPageOptions,
+  type StartWorkbenchOptions,
+  type WorkbenchEngine,
+  type WorkbenchHandle,
+} from "./workbench-browser.ts";
+
+export type FakeVendorBinding = "fake-claude" | "fake-acp" | string;
+export type StartVendors = Partial<Record<AgentVendor, FakeVendorBinding>>;
+
+export interface MakeEnvOptions {
+  root?: string;
+  prefix?: string;
+  detached?: boolean;
+  isolateUserHome?: boolean;
+}
+
+export interface StartDaemonOptions {
+  vendorPath?: string;
+  vendors?: StartVendors;
+  env?: Record<string, string>;
+  main?: string;
+}
+
 export interface E2eEnv {
   dir: string;
   home: string;
+  /** Isolated HOME/USERPROFILE directory created when isolateUserHome is true. */
+  userHome?: string;
   /** 假 claude 的记录和状态目录（跨守护进程重启保留，--resume 才认得会话）。 */
   fakeDir: string;
   /** 换剧本：下一次假 claude 起进程时生效。 */
   setScript(script: FakeScript): void;
-  /** vendorPath：默认厂商（名单第一家）的可执行文件，默认假 claude；别家一律指到不存在的路径。main：换守护进程入口（默认 MAIN）。 */
-  start(options?: { vendorPath?: string; env?: Record<string, string>; main?: string }): Promise<RunningDaemon>;
+  /** Replace the fake-acp-agent script used by vendors bound to "fake-acp". */
+  setAcpScript(script: FakeAcpScript): void;
+  /** vendorPath：默认厂商（名单第一家）的可执行文件，默认假 claude；vendors 可按厂商注入 "fake-claude" / "fake-acp" / 自定义路径；其余一律指到不存在的路径。main：换守护进程入口（默认 MAIN）。 */
+  start(options?: StartDaemonOptions): Promise<RunningDaemon>;
   /** 起一个预期马上退出的守护进程（比如第二个），返回退出码和输出。 */
   runToExit(): Promise<{ code: number | null; stdout: string; stderr: string }>;
   log(): FakeLogEntry[];
+  acpLog(): FakeAcpLogEntry[];
   /** 假 claude 收到的用户消息的文字：几个 text 块之间空一行连起来（我们加的字各占一块，原文放最后一块）。 */
   stdinTexts(): string[];
   /** 同上，每条消息的 text 块分开。 */
@@ -151,41 +187,130 @@ export interface E2eEnv {
   cleanup(options?: { keepDir?: boolean }): Promise<void>;
 }
 
+const ISOLATED_USER_HOME_STRIP_ENV = new Set([
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "GEMINI_CLI_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+]);
+
+function buildDaemonEnv(params: {
+  inherited: Record<string, string | undefined>;
+  home: string;
+  userHome?: string;
+  fakeDir: string;
+  defaultFakeClaude: string;
+  acpBinFor: (vendor: AgentVendor) => string;
+  logFile: string;
+  scriptFile: string;
+  acpLogFile: string;
+  acpScriptFile: string;
+  acpStateDir: string;
+  vendorPath: string;
+  vendors?: StartVendors;
+  extra?: Record<string, string>;
+}): Record<string, string | undefined> {
+  const vendorEntries = VENDOR_LIST.map(({ id, cli }) => {
+    const binding = params.vendors?.[id];
+    const resolved =
+      binding === "fake-claude"
+        ? params.defaultFakeClaude
+        : binding === "fake-acp"
+          ? params.acpBinFor(id)
+          : binding !== undefined
+            ? binding
+            : id === DEFAULT_AGENT_VENDOR
+              ? params.vendorPath
+              : join(params.fakeDir, `no-${id}`);
+    return [cli.envVar, resolved] as const;
+  });
+  return {
+    ...params.inherited,
+    ...(process.platform === "win32"
+      ? { PATH: `${dirname(process.execPath)};${process.env.PATH ?? process.env.Path ?? ""}` }
+      : {}),
+    ...(params.userHome !== undefined
+      ? {
+          HOME: params.userHome,
+          USERPROFILE: params.userHome,
+          ...(process.platform === "darwin" ? { [AGY_FORCE_FILE_TOKEN_STORAGE_ENV]: "1" } : {}),
+        }
+      : {}),
+    [ENV_HOME]: params.home,
+    // Tests read the ledger and inject triggers into it while the daemon runs.
+    [ENV_DB_SHARED_ACCESS]: "1",
+    ...Object.fromEntries(vendorEntries),
+    [ENV_PORT]: "0",
+    FAKE_CLAUDE_LOG: params.logFile,
+    FAKE_CLAUDE_SCRIPT: params.scriptFile,
+    FAKE_CLAUDE_STATE: params.fakeDir,
+    FAKE_ACP_LOG: params.acpLogFile,
+    FAKE_ACP_SCRIPT: params.acpScriptFile,
+    FAKE_ACP_STATE: params.acpStateDir,
+    ...params.extra,
+  };
+}
+
 /** root：临时目录建在哪（默认 shortTmp()）；prefix：目录名前缀（默认 ah-e2e-，要 ah-<字母数字>- 的形状，removeOwnClaudeProjects 才认）。 */
-export function makeEnv(options: { root?: string; prefix?: string; detached?: boolean } = {}): E2eEnv {
+export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
   const dir = mkdtempSync(join(options.root ?? shortTmp(), options.prefix ?? "ah-e2e-"));
   const home = join(dir, "home");
+  const userHome = options.isolateUserHome ? join(dir, "user-home") : undefined;
+  if (userHome !== undefined) mkdirSync(userHome, { recursive: true });
   const fakeDir = join(dir, "fake");
-  mkdirSync(fakeDir, { recursive: true });
+  const acpStateDir = join(fakeDir, "acp-state");
+  mkdirSync(acpStateDir, { recursive: true });
   const logFile = join(fakeDir, "fake-claude.log");
   const scriptFile = join(fakeDir, "script.json");
+  const acpLogFile = join(fakeDir, "fake-acp.log");
+  const acpScriptFile = join(fakeDir, "acp-script.json");
   writeFileSync(scriptFile, "{}");
+  writeFileSync(acpScriptFile, "{}");
   const defaultFakeClaude = wrapScriptAsPlatformCli(FAKE_CLAUDE, fakeDir, "fake-claude");
+  const acpBins = new Map<AgentVendor, string>();
+  const acpBinFor = (vendor: AgentVendor): string => {
+    let bin = acpBins.get(vendor);
+    if (bin === undefined) {
+      bin = wrapScriptAsPlatformCli(FAKE_ACP_AGENT_PATH, fakeDir, `fake-acp-${vendor}`);
+      acpBins.set(vendor, bin);
+    }
+    return bin;
+  };
   type Exit = { code: number | null; signal: NodeJS.Signals | null };
   /** 还没退出的守护进程，和怎么让它正常关机（start 起的走 terminate，runToExit 起的没有，收尾直接 SIGKILL）。 */
   const running = new Map<ChildProcess, { exited: Promise<Exit>; stop?: () => Promise<Exit> }>();
 
   // 在 agent 的会话里（比如 Worker）跑测试时，那家的父会话变量（含 Worker 才有的）会传下去，假 claude 就把项目经理也当成 Worker：去掉
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !PARENT_SESSION_ENV.includes(key) && !(key in WORKER_ENV)));
-  // 各家可执行文件按名单来：默认厂商用给的（假 claude），别家指到不存在的路径，免得起了这台机器上真装着的
-  const baseEnv = (vendorPath: string, extra: Record<string, string> = {}) => ({
-    ...inherited,
-    ...(process.platform === "win32"
-      ? { PATH: `${dirname(process.execPath)};${process.env.PATH ?? process.env.Path ?? ""}` }
-      : {}),
-    [ENV_HOME]: home,
-    // Tests read the ledger and inject triggers into it while the daemon runs.
-    [ENV_DB_SHARED_ACCESS]: "1",
-    ...Object.fromEntries(VENDOR_LIST.map(({ id, cli }) => [cli.envVar, id === DEFAULT_AGENT_VENDOR ? vendorPath : join(fakeDir, `no-${id}`)])),
-    [ENV_PORT]: "0",
-    FAKE_CLAUDE_LOG: logFile,
-    FAKE_CLAUDE_SCRIPT: scriptFile,
-    FAKE_CLAUDE_STATE: fakeDir,
-    ...extra,
-  });
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !PARENT_SESSION_ENV.includes(key) &&
+        !(key in WORKER_ENV) &&
+        !(userHome !== undefined && ISOLATED_USER_HOME_STRIP_ENV.has(key)),
+    ),
+  );
 
-  const spawnDaemon = (vendorPath: string, extra?: Record<string, string>, main = MAIN) => {
-    const child = spawn(process.execPath, [main], { detached: options.detached ?? false, env: baseEnv(vendorPath, extra), stdio: ["ignore", "pipe", "pipe"] });
+  const spawnDaemon = (vendorPath: string, vendors?: StartVendors, extra?: Record<string, string>, main = MAIN) => {
+    const env = buildDaemonEnv({
+      inherited,
+      home,
+      userHome,
+      fakeDir,
+      defaultFakeClaude,
+      acpBinFor,
+      logFile,
+      scriptFile,
+      acpLogFile,
+      acpScriptFile,
+      acpStateDir,
+      vendorPath,
+      vendors,
+      extra,
+    });
+    const child = spawn(process.execPath, [main], { detached: options.detached ?? false, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout!.setEncoding("utf8").on("data", (c: string) => (out += c));
@@ -201,24 +326,27 @@ export function makeEnv(options: { root?: string; prefix?: string; detached?: bo
   };
 
   const log = () => readJsonLog<FakeLogEntry>(logFile);
+  const acpLog = () => readJsonLog<FakeAcpLogEntry>(acpLogFile);
 
   return {
     dir,
     home,
+    ...(userHome !== undefined ? { userHome } : {}),
     fakeDir,
     setScript: (script) => writeFileSync(scriptFile, JSON.stringify(script)),
-    async start(options = {}) {
-      const d = spawnDaemon(options.vendorPath ?? defaultFakeClaude, options.env, options.main);
+    setAcpScript: (script) => writeFileSync(acpScriptFile, JSON.stringify(script)),
+    async start(startOptions = {}) {
+      const d = spawnDaemon(startOptions.vendorPath ?? defaultFakeClaude, startOptions.vendors, startOptions.env, startOptions.main);
       const match = await Promise.race([
         waitUntil("login url", () => LOGIN_URL.exec(d.out()) ?? undefined, 15_000),
         d.exited.then(({ code }) => {
           throw new Error(`daemon exited early (code ${code}): ${d.err()}`);
         }),
       ]);
-      const uiToken = readFileSync(resolveHubPaths({ [ENV_HOME]: home, ...options.env }, dir).uiTokenFile, "utf8").trim();
+      const uiToken = readFileSync(resolveHubPaths({ [ENV_HOME]: home, ...startOptions.env }, dir).uiTokenFile, "utf8").trim();
       const terminate = async () => {
         if (process.platform === "win32") {
-          const adminPipe = resolveHubPaths({ [ENV_HOME]: home, ...options.env }, dir, { platform: "win32" }).adminSock;
+          const adminPipe = resolveHubPaths({ [ENV_HOME]: home, ...startOptions.env }, dir, { platform: "win32" }).adminSock;
           await new Promise<void>((resolve) => {
             const req = request(
               {
@@ -256,6 +384,7 @@ export function makeEnv(options: { root?: string; prefix?: string; detached?: bo
       return { code, stdout: d.out(), stderr: d.err() };
     },
     log,
+    acpLog,
     stdinTexts: () => userBlocks(log()).map((b) => b.join("\n\n")),
     stdinBlocks: () => userBlocks(log()),
     stdinTextsOf: (pid) => userBlocks(log().filter((e) => e.pid === pid)).map((b) => b.join("\n\n")),
@@ -304,8 +433,9 @@ export function makeEnv(options: { root?: string; prefix?: string; detached?: bo
           }
         }),
       );
-      // 万一有假 claude 留下（测试失败、守护进程被 SIGKILL 时），也结束掉，等它们真的没了再删目录
-      const leftovers = this.argvs().flatMap(({ pid }) => {
+      // 万一有假 claude 或假 ACP 进程留下（测试失败、守护进程被 SIGKILL 时），也结束掉，等它们真的没了再删目录
+      const seenPids = new Set<number>([...this.argvs().map((a) => a.pid), ...acpLog().map((e) => e.pid)]);
+      const leftovers = [...seenPids].flatMap((pid) => {
         const realPid = pid >= 1_000_000 ? hostPidOfFake(fakeDir, pid) : isAlive(pid) ? pid : null;
         if (realPid === null) return [];
         try {

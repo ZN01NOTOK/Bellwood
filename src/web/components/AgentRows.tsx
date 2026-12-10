@@ -25,6 +25,7 @@ import {
 import { Loader2 } from "../ui/icons.ts";
 import { Input } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select.tsx";
+import { VendorMark } from "../ui/vendor-marks.tsx";
 import { ReadonlyValue, SettingsRow } from "./SettingsList.tsx";
 
 export interface AgentDraft {
@@ -133,7 +134,7 @@ export function AgentRows({
               <SelectContent>
                 {vendors.map((c) => (
                   <SelectItem key={c.vendor} value={c.vendor} disabled={!isSelectable(c.availability)}>
-                    {vendorOptionLabel(c)}
+                    <span className="inline-flex items-center gap-2"><VendorMark vendor={c.vendor} />{vendorOptionLabel(c)}</span>
                   </SelectItem>
                 ))}
                 {onManageProviders !== undefined && (

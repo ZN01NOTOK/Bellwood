@@ -469,7 +469,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.keyboard("{Enter}");
     expect(box.value).toBe("");
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(tag()).toHaveTextContent("Claude CodeOpusHigh");
+    expect(tag()).toHaveTextContent("OpusHigh");
     expect(posts(api)).toHaveLength(0);
   });
 
@@ -492,7 +492,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
   const tag = () => screen.getByRole("button", { name: /^Worker model/ });
   const queryTag = () => screen.queryByRole("button", { name: /^Worker model/ });
 
-  it("标签：在待发文件那一排最前面，Bot 图标 + 各项 gap-2 不用 “·”，× 读屏名字 Remove；Default 的项不显示", async () => {
+  it("标签：带 Workers 前缀、品牌标志与右侧移除按钮；Default 的项不显示", async () => {
     const { box, user } = await boot();
     await user.type(box, "/hub:worker claude ");
     await waitFor(() => expect(labels()).toEqual(["Default", "Opus"]));
@@ -503,16 +503,16 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     const chip = tag();
     expect(chip).toHaveAccessibleName("Worker model: Claude Code");
     expect(chip.textContent).toBe("Claude Code");
-    expect(chip).toHaveClass("gap-2");
-    expect(chip.querySelector("svg")).toHaveClass("size-4", "text-muted-foreground");
-    expect(chip.querySelector("svg")).toHaveAttribute("data-icon", "line");
+    expect(chip.getAttribute("title")).toBe("Claude Code");
+    expect(chip.querySelector("svg")).toHaveClass("size-4", "shrink-0");
     const li = chip.closest("li")!;
     // A chip is a flat paper fill with the chip radius: no outline inside the composer's frame.
-    expect(li).toHaveClass("rounded-xs", "bg-panel", "py-1", "pr-1", "pl-3", "text-minor");
+    expect(li).toHaveClass("rounded-xs", "bg-panel", "py-1", "pr-1", "pl-2", "text-minor");
+    expect(li.textContent).toBe("WorkersClaude Code×");
     expect(li.className).not.toMatch(/(?:^|\s)border(?:-|\s|$)/);
     expect(li.parentElement).toHaveAccessibleName("Files to send");
     expect(li.parentElement!.firstElementChild).toBe(li);
-    expect(screen.getByRole("button", { name: "Remove" })).toHaveClass("touch-target", "size-6");
+    expect(screen.getByRole("button", { name: "Remove" })).toHaveClass("touch-target", "size-5");
     expect(li.textContent).not.toContain("·");
     expect(box).toHaveFocus();
   });
@@ -599,7 +599,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     expect(posts(api)[0]!.body).toMatchObject({ text: "修一下登录", workerPick: { vendor: "claude", model: "opus", effort: "high" } });
     expect(queryTag()).toBeNull();
     const sent = await screen.findByRole("group", { name: "Worker model" });
-    expect(sent).toHaveTextContent("Claude CodeOpusHigh");
+    expect(sent).toHaveTextContent("OpusHigh");
     expect(within(sent).queryByRole("button")).toBeNull();
 
     // 下一条不带
@@ -624,7 +624,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await pickHigh(user, box);
     await user.type(box, "修一下登录{Enter}");
     const retry = await screen.findByRole("button", { name: "Not sent. Click to resend" });
-    expect(screen.getByRole("group", { name: "Worker model" })).toHaveTextContent("Claude CodeOpusHigh");
+    expect(screen.getByRole("group", { name: "Worker model" })).toHaveTextContent("OpusHigh");
     api.postMessage = () => ({ status: 200, body: { messageId: 9 } });
     await user.click(retry);
     await waitFor(() => expect(posts(api)).toHaveLength(2));
@@ -646,7 +646,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await pickHigh(user, box);
     await user.type(box, "超时测试{Enter}");
     const retry = await screen.findByRole("button", { name: "Not sent. Click to resend" });
-    expect(screen.getByRole("group", { name: "Worker model" })).toHaveTextContent("Claude CodeOpusHigh");
+    expect(screen.getByRole("group", { name: "Worker model" })).toHaveTextContent("OpusHigh");
     failTimeout = false;
     await user.click(retry);
     await waitFor(() => expect(posts(api)).toHaveLength(1));

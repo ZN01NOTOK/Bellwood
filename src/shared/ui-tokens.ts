@@ -1,3 +1,5 @@
+import type { AgentVendor } from "../vendors/registry.ts";
+
 export const UI_SCALES = ["sm", "md", "lg", "xl"] as const;
 export type UiScale = (typeof UI_SCALES)[number];
 export const DEFAULT_UI_SCALE: UiScale = "md";
@@ -571,6 +573,36 @@ export const GRAPH_EDGE_COLORS = {
   causal: "#454545",
   nonCausal: "#e2e2e2",
 } as const;
+
+export interface VendorMarkColor {
+  readonly primary: string;
+  readonly secondary?: string;
+  readonly tertiary?: string;
+  readonly quaternary?: string;
+}
+
+export const VENDOR_MARK_SHAPE_INDEX = {
+  claude: 0,
+  agy: 1,
+  codex: 2,
+  pi: 3,
+  deepseek: 4,
+  cursor: 5,
+  opencode: 6,
+  kimi: 7,
+} as const satisfies Readonly<Record<AgentVendor, number>>;
+
+// Vendor marks keep their brand colors in this token registry.
+export const VENDOR_MARK_COLORS = {
+  claude: { primary: "#d97757" },
+  agy: { primary: "#4285f4", secondary: "#ea4335", tertiary: "#fbbc04", quaternary: "#34a853" },
+  codex: { primary: "#0d0d0d" },
+  pi: { primary: "#262626" },
+  deepseek: { primary: "#4d6bfe" },
+  cursor: { primary: "#26251e", secondary: "#6f6e69" },
+  opencode: { primary: "#211e1e", secondary: "#9a9898" },
+  kimi: { primary: "#0d0d0d", secondary: "#1783ff" },
+} as const satisfies Readonly<Record<AgentVendor, VendorMarkColor>>;
 
 export const FORBIDDEN_SCARLET_HEXES = [
   "d92d20",

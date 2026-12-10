@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RELAUNCH_NOTE } from "../../shared/index.ts";
 import type { FakeScript, FakeTurn } from "../../../test/fake-claude/fake-claude.ts";
 import { makePersonaFixture, type PersonaFixture } from "./persona-fixture.ts";
+import { personaSeenAfterCompaction, personaSeenAtStart, type PersonaSeenHolder } from "./persona-note.ts";
 import { createClaudeDriver } from "../../vendors/claude/driver.ts";
 import { FAKE_CLAUDE, makeHarness, realSleep, type Harness } from "./test-helpers.ts";
 
@@ -372,5 +373,68 @@ describe("claude：性格设定、模式改了不重启", () => {
     await turn(t, 2, "二", 2);
     expect(t.stdinBlocks()).toEqual([["一"], ["二"]]);
     expect(t.of("driver.error").map((e) => e.code)).toContain("internal_error");
+  });
+
+  it("收到 context.compacted 后退回启动态，下一条消息自动经 personaUpdateNote 补发最新记忆（含 PM 自己改过的记忆与 --resume 后压缩）", async () => {
+    const boundary = (uuid: string) => ({
+      type: "system",
+      subtype: "compact_boundary",
+      session_id: "s",
+      uuid,
+      compact_metadata: { trigger: "manual", pre_tokens: 40_000, post_tokens: 5_000 },
+    });
+    const { t, f } = harness(
+      {
+        turns: [
+          { steps: [{ text: "一" }] },
+          { steps: [{ text: "二" }] },
+          { steps: [{ raw: JSON.stringify(boundary("cb-1")) }], result: { result: "" } },
+          { steps: [{ text: "四" }] },
+          { steps: [{ text: "五" }] },
+          { steps: [{ raw: JSON.stringify(boundary("cb-2")) }], result: { result: "" } },
+          { steps: [{ text: "七" }] },
+        ],
+      },
+      { idleCloseMs: 60 },
+    );
+    t.driver.onEvent((_id, ev) => {
+      if (ev.type === "context.compacted") f.applyEvent(ev);
+    });
+    t.addSession();
+
+    // 第 1 轮启动；然后 PM 自己改了记忆，第 2 轮只收到简短确认
+    await turn(t, 1, "一", 1);
+    f.selfEdit("- [rule] PM 自己记下的长期规矩");
+    await turn(t, 2, "二", 2);
+    expect(t.stdinBlocks()[1]![0]).toBe(SELF_NOTE);
+
+    // 第 3 轮触发 context.compacted → 第 4 轮必须重发完整最新记忆（不再只发“已生效”），第 5 轮不再重复
+    await turn(t, 3, "/compact", 3);
+    expect(t.of("context.compacted")).toHaveLength(1);
+    await turn(t, 4, "四", 4);
+    expect(t.stdinBlocks()[3]![0]).toContain(FULL);
+    expect(t.stdinBlocks()[3]![0]).toContain("PM 自己记下的长期规矩");
+    expect(t.stdinBlocks()[3]![1]).toBe("四");
+    await turn(t, 5, "五", 5);
+    expect(t.stdinBlocks()[4]).toEqual(["五"]);
+
+    // 闲置退出后 --resume 拉起，再触发一次 context.compacted → 依然能退回启动态并补发最新记忆
+    await t.waitFor("session.exited");
+    await turn(t, 6, "/compact", 6);
+    expect(t.of("context.compacted")).toHaveLength(2);
+    await turn(t, 7, "七", 7);
+    expect(t.stdinBlocks()[6]![0]).toContain(FULL);
+    expect(t.stdinBlocks()[6]![0]).toContain("PM 自己记下的长期规矩");
+    expect(t.stdinBlocks()[6]![1]).toBe("七");
+  });
+
+  it("ACP 恢复会话重注提示词时记住 personaLaunched，压缩后退回该版本而非 0；未重注的恢复会话退回 0", () => {
+    const rebakedHolder: PersonaSeenHolder = { personaSeen: null, personaLaunched: null };
+    expect(personaSeenAtStart(rebakedHolder, null, 5, true)).toBe(5);
+    expect(personaSeenAfterCompaction(rebakedHolder, 5, true)).toBe(5);
+
+    const nonRebakedHolder: PersonaSeenHolder = { personaSeen: 5, personaLaunched: null };
+    expect(personaSeenAtStart(nonRebakedHolder, null, 5, false)).toBe(5);
+    expect(personaSeenAfterCompaction(nonRebakedHolder, 5, true)).toBe(0);
   });
 });

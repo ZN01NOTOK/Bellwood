@@ -33,6 +33,7 @@ import { HANDOVER_EMPTY_REASON, HANDOVER_NOT_WRITTEN_TEXT, HANDOVER_STALE_HINT }
 import { OMITTED_MARK, generationMark } from "./handover-recent.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
+import { collectPmContextSnapshot } from "./pm-context-snapshot.ts";
 import { VENDOR_SWITCH_ANCHOR_HINT, VENDOR_SWITCH_TRUNCATED_HINT } from "./vendor-switch-context.ts";
 
 /** 开场说明里“在等用户的提问卡”一节的开头（后面是正文）。 */
@@ -355,21 +356,25 @@ describe("开始复制（claimHandover）", () => {
       "你的对话太长了，系统要自动给你换一个新会话",
       "没有 hub 凭证，不要调用工具",
       "替换掉你现在的全部上下文",
+      "跨代用户原话专道",
       "约 3 万字你和用户的原话",
       "`hub worker search`",
       TRANSCRIPT,
       "连去找都不会知道要去找",
-      "保留原话",
-      "原话会另外带给新会话，这里不用抄",
-      "第 1 节原样带过来",
+      "1. 当前主目标与阶段：",
+      "显式标明作废",
+      "3. 已完成、作废、试过和否掉的：",
+      "5. 下一步：",
+      "用户原话和最近对话会另外带给新会话，这里不用抄",
       "2000 字",
       "不调用工具、不回复用户、不派活",
     ])
       expect(job.prompt).toContain(part);
     expect(job.prompt).not.toContain("一字不改");
+    expect(job.prompt).not.toContain("第 1 节原样带过来");
+    expect(job.prompt).not.toContain("用户这段时间说过的话");
     // 在等谁拍板由账本说了算（新会话开场说明里的“在等用户的提问卡”），不再让模型凭记忆写
     expect(job.prompt).not.toContain("在等用户拍板的事");
-    expect(job.prompt).toContain("6. 下一步：");
     // 领走了就没有了
     expect(ledger.claimHandover()).toBeNull();
   });
@@ -634,7 +639,9 @@ describe("开场说明：只给到新会话读到为止", () => {
 });
 
 describe("没成：失败、超时、空文字、退避", () => {
-  it("出错：failed、算一次，马上登记下一行；退避内不领，过了退避才领；退避每次翻倍；满 AUTO_RENEW_MAX_ATTEMPTS 次记日志、这一代不再自动试", () => {
+  it("出错：failed、算一次，马上登记下一行；退避内不领，过了退避才领；退避每次翻倍；满 AUTO_RENEW_MAX_ATTEMPTS 次走兜底切代（无锚点走空交接兜底）", () => {
+    const u1 = post("第一代关键用户原话");
+    turn(firstSession, [u1], ["收到"]);
     reachThreshold();
     let backoff = AUTO_RENEW_RETRY_BACKOFF_MS;
     for (let attempt = 1; attempt <= AUTO_RENEW_MAX_ATTEMPTS; attempt++) {
@@ -652,14 +659,179 @@ describe("没成：失败、超时、空文字、退避", () => {
     expect(logs).toEqual([expect.stringContaining(`试了 ${AUTO_RENEW_MAX_ATTEMPTS} 次`)]);
     expect(rows().filter((r) => r.status === "queued")).toEqual([]);
     expect(notices()).toEqual([]);
-    // 这一代再怎么到门槛也不再自动试
-    now += AUTO_RENEW_RETRY_BACKOFF_MS * 100;
-    reachThreshold();
-    ledger.runAutoRenew();
-    expect(rows().filter((r) => r.status === "queued")).toEqual([]);
-    // 手动的照常能用，写成了就换代
-    renewNow();
+    // 第 3 次失败后自动走空交接兜底切到第 2 代，不再永久卡死在旧会话
     expect(sessions()).toHaveLength(2);
+    const g2 = sessions()[1]!.id;
+    const preamble = ledger.sessionPreamble(g2)!;
+    expect(preamble).toContain("（上一个会话没有写交接）");
+    expect(preamble).toContain("第一代关键用户原话");
+    expect(preamble).toContain("用户原话里仍生效、记忆里没有的长期规矩及时");
+  });
+
+  it("满 AUTO_RENEW_MAX_ATTEMPTS 次失败且存在上一代成功交接锚点：沿用锚点并标滞后提示；连续两代兜底不套娃滞后提示", () => {
+    const m1 = post("第一代规矩：严守契约");
+    turn(firstSession, [m1], ["明白"]);
+    const { g2 } = renewNow("第一代成功交接锚点正文");
+    const m2 = post("第二代最新要求");
+    turn(g2, [m2], ["好的"]);
+
+    // 第 2 代连续 3 次自动写交接超时 → 兜底切到第 3 代并沿用第 1 代锚点
+    setContext(g2, AUTO_RENEW_CONTEXT_TOKENS);
+    ledger.applyDriverEvent(g2, { type: "turn.ended", at: now, ok: true, interrupted: false, messageIds: [], durationMs: 1 });
+    let backoff = AUTO_RENEW_RETRY_BACKOFF_MS;
+    for (let attempt = 1; attempt <= AUTO_RENEW_MAX_ATTEMPTS; attempt++) {
+      const job = ledger.claimHandover()!;
+      expect(job).not.toBeNull();
+      ledger.handoverFailed(job.handoverId, { kind: "timeout", detail: "超时" });
+      if (attempt < AUTO_RENEW_MAX_ATTEMPTS) {
+        now += backoff;
+        backoff *= 2;
+      }
+    }
+    expect(sessions()).toHaveLength(3);
+    const g3 = sessions()[2]!.id;
+    const p3 = ledger.sessionPreamble(g3)!;
+    expect(p3).toContain("第一代成功交接锚点正文");
+    expect(p3).toContain("明显滞后");
+    expect(p3).toContain("第一代规矩：严守契约");
+    expect(p3).toContain("第二代最新要求");
+    // 兜底切代行不充当锚点：分叉上下文快照仍从真实锚点 cutMessageId 起取，保留锚点到兜底切点之间的消息
+    const snap3 = collectPmContextSnapshot(db, {
+      pmId,
+      pmConversationId: conversationId,
+      targetSessionId: g3,
+      sourceSessionId: g3,
+      maxHistoryBytes: VENDOR_SWITCH_CONTEXT_MAX_BYTES,
+      findTranscript: () => null,
+      at: now,
+    });
+    expect(snap3.anchor.summaryText).toBe("第一代成功交接锚点正文");
+    expect(snap3.anchor.cutMessageId).toBeLessThan(m2);
+    expect(snap3.historyEntriesNewestFirst.join("\n")).toContain("第二代最新要求");
+    expect(snap3.historyEntriesNewestFirst.join("\n")).toContain("好的");
+
+    // 第 3 代同样连续 3 次自动写交接失败 → 仍沿用最初成功锚点，不套娃滞后提示
+    const m3 = post("第三代补充指令");
+    turn(g3, [m3], ["了解"]);
+    setContext(g3, AUTO_RENEW_CONTEXT_TOKENS);
+    ledger.applyDriverEvent(g3, { type: "turn.ended", at: now, ok: true, interrupted: false, messageIds: [], durationMs: 1 });
+    backoff = AUTO_RENEW_RETRY_BACKOFF_MS;
+    for (let attempt = 1; attempt <= AUTO_RENEW_MAX_ATTEMPTS; attempt++) {
+      const job = ledger.claimHandover()!;
+      expect(job).not.toBeNull();
+      ledger.handoverFailed(job.handoverId, { kind: "timeout", detail: "再次超时" });
+      if (attempt < AUTO_RENEW_MAX_ATTEMPTS) {
+        now += backoff;
+        backoff *= 2;
+      }
+    }
+    expect(sessions()).toHaveLength(4);
+    const g4 = sessions()[3]!.id;
+    const p4 = ledger.sessionPreamble(g4)!;
+    expect(p4).toContain("第一代成功交接锚点正文");
+    expect(p4.match(/明显滞后/g)).toHaveLength(1);
+    expect(p4).toContain("第三代补充指令");
+  });
+
+  it("历史仅有旧版 session.renewed 锚点（无 handovers 行）时，兜底切代后分叉上下文仍以旧版锚点为起点保留中间消息", () => {
+    db.run(
+      "INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at) VALUES (?, NULL, 'system', 'text', ?, ?, ?, NULL, ?, ?)",
+      conversationId,
+      "旧版无交接行锚点",
+      JSON.stringify({ event: "session.renewed", sessionId: firstSession }),
+      "legacy-renewed-anchor",
+      now,
+      now,
+    );
+    const mAfter = post("旧版锚点后的关键要求");
+    turn(firstSession, [mAfter], ["已记下旧版锚点后的要求"]);
+
+    reachThreshold();
+    let backoff = AUTO_RENEW_RETRY_BACKOFF_MS;
+    for (let attempt = 1; attempt <= AUTO_RENEW_MAX_ATTEMPTS; attempt++) {
+      const job = ledger.claimHandover()!;
+      ledger.handoverFailed(job.handoverId, { kind: "timeout", detail: "超时" });
+      if (attempt < AUTO_RENEW_MAX_ATTEMPTS) {
+        now += backoff;
+        backoff *= 2;
+      }
+    }
+    const g2 = sessions()[1]!.id;
+    const snap = collectPmContextSnapshot(db, {
+      pmId,
+      pmConversationId: conversationId,
+      targetSessionId: g2,
+      sourceSessionId: g2,
+      maxHistoryBytes: VENDOR_SWITCH_CONTEXT_MAX_BYTES,
+      findTranscript: () => null,
+      at: now,
+    });
+    expect(snap.anchor.summaryText).toBe("旧版无交接行锚点");
+    expect(snap.anchor.cutMessageId).toBeLessThan(mAfter);
+    expect(snap.historyEntriesNewestFirst.join("\n")).toContain("旧版锚点后的关键要求");
+  });
+
+  it("第 3 次自动写交接失败时旧会话正在回复用户：等超时不作废、切点后超长回复也不退回重试，空闲后自动完成兜底切代", () => {
+    reachThreshold();
+    let backoff = AUTO_RENEW_RETRY_BACKOFF_MS;
+    let lastJob = ledger.claimHandover()!;
+    for (let attempt = 1; attempt < AUTO_RENEW_MAX_ATTEMPTS; attempt++) {
+      ledger.handoverFailed(lastJob.handoverId, { kind: "timeout", detail: "超时" });
+      now += backoff;
+      backoff *= 2;
+      lastJob = ledger.claimHandover()!;
+    }
+    // 第 3 次后台写交接失败瞬间，原会话正在处理新用户消息
+    const busyMsg = post("正在聊着呢");
+    turnStart(firstSession, [busyMsg]);
+    ledger.handoverFailed(lastJob.handoverId, { kind: "timeout", detail: "超时" });
+    expect(sessions()).toHaveLength(1);
+    expect(rows().at(-1)).toMatchObject({ status: "ready", method: "fallback" });
+
+    // 等待超过 HANDOVER_READY_MAX_MS 也不会把 fallback 标成 stale 作废退回 40 分钟退避重来
+    now += HANDOVER_READY_MAX_MS + 1_000;
+    ledger.runAutoRenew();
+    expect(rows().at(-1)).toMatchObject({ status: "ready", method: "fallback" });
+
+    // 本轮产出超过 HANDOVER_POST_CUT_MAX_CHARS 的回复也不会触发 post_cut 作废，空闲后立即切代
+    turnEnd(firstSession, [busyMsg], [`${"a".repeat(HANDOVER_POST_CUT_MAX_CHARS)}刚才那句答完了`]);
+    expect(sessions()).toHaveLength(2);
+    const p2 = ledger.sessionPreamble(sessions()[1]!.id)!;
+    expect(p2).toContain("正在聊着呢");
+    expect(p2).toContain("刚才那句答完了");
+  });
+
+  it("兜底行 ready 期间用户切换厂商：不把过期锚点当现成交接复用，改为 vendor_switch 无损切代", () => {
+    const { g2 } = renewNow("第一代锚点正文");
+    const m2 = post("二代新上下文");
+    turn(g2, [m2], ["已记下二代"]);
+
+    setContext(g2, AUTO_RENEW_CONTEXT_TOKENS);
+    ledger.applyDriverEvent(g2, { type: "turn.ended", at: now, ok: true, interrupted: false, messageIds: [], durationMs: 1 });
+    let backoff = AUTO_RENEW_RETRY_BACKOFF_MS;
+    let lastJob = ledger.claimHandover()!;
+    for (let attempt = 1; attempt < AUTO_RENEW_MAX_ATTEMPTS; attempt++) {
+      ledger.handoverFailed(lastJob.handoverId, { kind: "timeout", detail: "超时" });
+      now += backoff;
+      backoff *= 2;
+      lastJob = ledger.claimHandover()!;
+    }
+    const busyMsg = post("切厂商前最后一问");
+    turnStart(g2, [busyMsg]);
+    ledger.handoverFailed(lastJob.handoverId, { kind: "timeout", detail: "超时" });
+    expect(rows().at(-1)).toMatchObject({ status: "ready", method: "fallback", text: "第一代锚点正文" });
+
+    ledger.editPersona(pmId, { vendor: "codex", model: "gpt-6-luna" }, { kind: "user" });
+    expect(rows().at(-1)).toMatchObject({ status: "ready", method: "vendor_switch", to_vendor: "codex", to_model: "gpt-6-luna" });
+
+    turnEnd(g2, [busyMsg], ["答完再切"]);
+    const g3 = sessions()[2]!.id;
+    expect(rows().at(-1)).toMatchObject({ status: "switched", method: "vendor_switch", to_session_id: g3 });
+    const p3 = ledger.sessionPreamble(g3)!;
+    expect(p3).toContain(VENDOR_SWITCH_ANCHOR_HINT);
+    expect(p3).toContain("第一代锚点正文");
+    expect(p3).toContain("二代新上下文");
+    expect(p3).toContain("切厂商前最后一问");
   });
 
   it("写出来是空的：failed（handover_empty），算一次", () => {

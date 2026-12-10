@@ -49,7 +49,7 @@ import {
 import type { VendorComposerBase } from "../vendors/types.ts";
 import { idleDelayMs } from "./background-tasks.ts";
 import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
-import { personaSeenFromRow, takePersonaNote, type PersonaNoteTaken } from "./persona-note.ts";
+import { personaSeenAfterCompaction, personaSeenFromRow, takePersonaNote, type PersonaNoteTaken } from "./persona-note.ts";
 import {
   forceKill,
   forceKillTree,
@@ -1141,16 +1141,16 @@ export abstract class BaseSessionDriver<
   }
 
   protected emit(sessionId: SessionId, event: DriverEvent): void {
-    if (event.type === "turn.ended" && !event.ok && !event.interrupted) {
-      const st = this.sessions.get(sessionId);
-      const proc = st?.proc;
-      if (st && proc && !proc.closing) {
-        const retire = shouldRetireProcessAfterTurn(this.vendor, event.error);
-        if (retire !== null) {
-          proc.retireReason = retire;
-          if (retire === "session_poisoned") st.resumeHint = false;
-        }
+    const st = this.sessions.get(sessionId);
+    const proc = st?.proc;
+    if (st && proc && event.type === "turn.ended" && !event.ok && !event.interrupted && !proc.closing) {
+      const retire = shouldRetireProcessAfterTurn(this.vendor, event.error);
+      if (retire !== null) {
+        proc.retireReason = retire;
+        if (retire === "session_poisoned") st.resumeHint = false;
       }
+    } else if (st && proc && event.type === "context.compacted") {
+      this.setPersonaSeen(st, personaSeenAfterCompaction(st, proc.personaLaunched, proc.resume));
     }
     for (const listener of [...this.#listeners]) {
       try {

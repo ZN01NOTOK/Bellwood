@@ -19,6 +19,8 @@ import {
   WORKER_ROLES_MAX_PER_PROJECT,
   WORKER_ROLE_CATALOG_MAX_BYTES,
   blockedWorkerCapabilities,
+  filterExpiredUntilEntries,
+  localDayFromMs,
   utf8Bytes,
 } from "../shared/index.ts";
 import type {
@@ -542,7 +544,7 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
 }
 
 function memoryBody(resident: string): string | null {
-  const text = resident.trim();
+  const text = filterExpiredUntilEntries(resident, localDayFromMs(Date.now())).trim();
   return text === "" ? null : `# 你的记忆\n\n${text}`;
 }
 

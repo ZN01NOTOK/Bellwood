@@ -5,6 +5,7 @@ export const CODEX_RESUME_REBAKES = false;
 
 export interface PersonaSeenHolder {
   personaSeen: number | null;
+  personaLaunched?: number | null;
 }
 
 export interface PersonaNoteTaken {
@@ -14,8 +15,20 @@ export interface PersonaNoteTaken {
 
 export function personaSeenAtStart(holder: PersonaSeenHolder, row: AgentSessionRow | null, launched: number | null, rebaked: boolean): number | null {
   if (launched === null) return null;
-  if (rebaked) return launched;
+  if (rebaked) {
+    holder.personaLaunched = launched;
+    return launched;
+  }
   return holder.personaSeen ?? row?.personaRevision ?? 0;
+}
+
+export function personaSeenAfterCompaction(
+  holder: PersonaSeenHolder,
+  procLaunched: number | null,
+  resumed: boolean,
+): number | null {
+  if (procLaunched === null) return null;
+  return holder.personaLaunched ?? (resumed ? 0 : procLaunched);
 }
 
 export function personaSeenFromRow(row: AgentSessionRow | null): number | null {

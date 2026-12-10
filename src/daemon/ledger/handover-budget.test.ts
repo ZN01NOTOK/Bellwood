@@ -439,4 +439,79 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
       expect(checkAcpUserBlocks(oversizedRaw)).toMatch(/exceeds/u);
     });
   });
+
+  describe("user-words lossless lane, ask chosenOption formatting, and rewind filtering", () => {
+    it("carries chronological dated cross-generation user words before recent history, truncates >600-char single messages with #id, excludes rewound messages, and preserves ask chosenOption", () => {
+      now = Date.UTC(2026, 11, 10, 4, 0, 0);
+      const earlyUserId = completeUserTurn(firstSession, "第一代核心规矩：永远保持简洁", "甲".repeat(25_000));
+      const longUserId = completeUserTurn(firstSession, `长需求头_${"字".repeat(700)}_TAIL_SHOULD_TRUNCATE`, "乙".repeat(15_000));
+      // Seed a rewound user message that must be excluded across every handover path.
+      const rewoundId = ledger.postUserMessage({ conversationId, clientId: "c-rewound", text: "已撤回的误发指令" }).messageId;
+      db.run(
+        "UPDATE messages SET status = 'stopped', meta = ? WHERE id = ?",
+        JSON.stringify({ rewound: true }),
+        rewoundId,
+      );
+      // Seed a PM ask card with chosenOption so ordinary handover preserves the settled choice.
+      db.run(
+        "INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at) VALUES (?, ?, 'agent', 'text', ?, ?, ?, NULL, ?, ?)",
+        conversationId,
+        firstSession,
+        "发版策略怎么选？",
+        JSON.stringify({ needsUser: true, answered: true, options: ["灰度发布", "全量发布"], chosenOption: "灰度发布" }),
+        "ask-settled-1",
+        now + 5,
+        now + 5,
+      );
+      const latestUserId = completeUserTurn(firstSession, "第二条关键约束：不准改迁移", "好的");
+
+      const g2 = manualRenew("第一代交接摘要");
+      const preamble = ledger.sessionPreamble(g2)!;
+
+      const userWordsIdx = preamble.indexOf("## 用户历代原话");
+      const recentIdx = preamble.indexOf("## 最近的原话");
+      expect(userWordsIdx).toBeGreaterThan(-1);
+      expect(recentIdx).toBeGreaterThan(userWordsIdx);
+
+      const userWordsSection = preamble.slice(userWordsIdx, recentIdx);
+      expect(userWordsSection).toContain(`#${earlyUserId}] 第一代核心规矩：永远保持简洁`);
+      expect(userWordsSection).toContain(`#${longUserId}] 长需求头_`);
+      expect(userWordsSection).not.toContain("_TAIL_SHOULD_TRUNCATE");
+      expect(userWordsSection).toContain(`原消息 #${longUserId}`);
+      expect(userWordsSection).toContain(`#${latestUserId}] 第二条关键约束：不准改迁移`);
+      expect(userWordsSection.indexOf(`#${earlyUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${longUserId}`));
+      expect(userWordsSection.indexOf(`#${longUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${latestUserId}`));
+      expect(preamble).not.toContain("已撤回的误发指令");
+
+      const recentSection = preamble.slice(recentIdx);
+      expect(recentSection).toContain("发版策略怎么选？");
+      expect(recentSection).toContain("已选「灰度发布」");
+      // The early user message was pushed out of the 30k mixed window by huge agent replies, yet survives in the user-words lane.
+      expect(recentSection).not.toContain("第一代核心规矩：永远保持简洁");
+
+      // Ordinary renewal on agy with tight reservedBytes still carries the user-words lane within AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES.
+      db.run("UPDATE agent_sessions SET vendor = 'agy' WHERE id = ?", g2);
+      const reservedBytes = 32 * 1024;
+      const agyRenewPreamble = ledger.sessionPreamble(g2, { reservedBytes })!;
+      expect(agyRenewPreamble).toContain("## 用户历代原话");
+      expect(agyRenewPreamble).toContain("第一代核心规矩：永远保持简洁");
+      expect(agyRenewPreamble).not.toContain("已撤回的误发指令");
+      expect(utf8Bytes(agyRenewPreamble) + reservedBytes).toBeLessThanOrEqual(AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
+
+      // Vendor switch also excludes rewound messages and stays within agy budget.
+      const g2RewoundId = ledger.postUserMessage({ conversationId, clientId: "c-rewound-g2", text: "二代撤回消息" }).messageId;
+      db.run(
+        "UPDATE messages SET status = 'stopped', meta = ? WHERE id = ?",
+        JSON.stringify({ rewound: true }),
+        g2RewoundId,
+      );
+      completeUserTurn(g2, "二代有效指令", "收到");
+      ledger.editPersona(pmId, { vendor: "agy" }, { kind: "user" });
+      const agySwitchSession = currentSession();
+      const agySwitchPreamble = ledger.sessionPreamble(agySwitchSession, { reservedBytes })!;
+      expect(agySwitchPreamble).toContain("二代有效指令");
+      expect(agySwitchPreamble).not.toContain("二代撤回消息");
+      expect(utf8Bytes(agySwitchPreamble) + reservedBytes).toBeLessThanOrEqual(AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
+    });
+  });
 });

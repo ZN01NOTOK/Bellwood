@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
 import type { MemoryTreeResponse } from "../../shared/api.ts";
-import { normalizeName, utf8Bytes } from "../../shared/domain.ts";
+import { normalizeName, systemMessageDedupeKey, utf8Bytes } from "../../shared/domain.ts";
 import type {
   AgentSessionRow,
   ConversationId,
@@ -155,6 +155,12 @@ export interface PersonaHandoverHooks {
 }
 
 const pmOwner = (pmId: PmId): MemoryOwner => ({ kind: "pm", pmId });
+
+function latestCompactionAt(db: Db, conversationId: ConversationId | null, sessionId: SessionId): number | null {
+  if (conversationId === null) return null;
+  const key = systemMessageDedupeKey(conversationId, { event: "context.compacted", sessionId, uuid: "*", trigger: null });
+  return db.get<{ at: number | null }>("SELECT max(created_at) AS at FROM messages WHERE dedupe_key GLOB ?", key)?.at ?? null;
+}
 
 function createPersonaMemoryFileAccessors(deps: {
   db: Db;
@@ -362,8 +368,9 @@ export function createLedgerPersona(
     const base = db.get<PersonaChangeDbRow>("SELECT * FROM persona_changes WHERE id = ? AND pm_id = ?", sinceRevision, pm.id);
     const seenText = base?.text_after ?? after[0]!.text_before;
     const text = pm.persona ?? "";
+    const compactedAt = latestCompactionAt(db, session.conversationId, sessionId);
     const bySelf = (changed: (r: PersonaChangeDbRow) => boolean) =>
-      after.filter(changed).every((r) => r.actor === "pm" && r.session_id === sessionId);
+      after.filter(changed).every((r) => r.actor === "pm" && r.session_id === sessionId && (compactedAt === null || r.created_at > compactedAt));
     return {
       revision: after.at(-1)!.id,
       persona: text === seenText ? null : { text, bySelf: bySelf((r) => r.text_before !== r.text_after) },

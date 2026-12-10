@@ -6,6 +6,7 @@ import {
   HANDOVER_RECENT_MAX_BYTES,
   HANDOVER_REPORTS_MAX_BYTES,
   HANDOVER_SUMMARY_MAX_BYTES,
+  HANDOVER_USER_WORDS_MAX_BYTES,
   SKILL_CARRYOVER_DESCRIPTION_MAX_CHARS,
   SKILL_CARRYOVER_INDEX_MAX_BYTES,
   SKILL_CARRYOVER_LIST_MAX,
@@ -37,6 +38,9 @@ export interface HandoverPreambleSections {
   readonly skillsIndex: string | null;
   readonly summaryHeading: string;
   readonly summaryBody: string | null;
+  readonly userWordsHeading?: string;
+  readonly userWordsEntriesNewestFirst?: readonly string[];
+  readonly userWordsTruncatedHint?: string;
   readonly historyHeading: string;
   readonly historyEntriesNewestFirst: readonly string[];
   readonly historyEmptyText: string;
@@ -52,6 +56,7 @@ export interface PreambleBudgetOptions {
   readonly reservedBytes?: number;
   readonly maxSingleMessageBytes?: number;
   readonly summaryMaxBytes?: number;
+  readonly userWordsMaxBytes?: number;
   readonly historyMaxBytes?: number;
   readonly liveStateMaxBytes?: number;
   readonly reportsMaxBytes?: number;
@@ -80,7 +85,7 @@ const SKILLS_INDEX_INTRO = "以下是上一个会话用过的技能路径，不�
 const MISSING_SKILLS_PREFIX = "读不到了（文件没了或不在技能目录里）：";
 const SUMMARY_CUT_NOTE = "\n\n（交接摘要已按预算截断）";
 const LEGACY_CUT_NOTE = "\n\n（旧版开场说明超长，已按预算截断）";
-const SPEAKER_PREFIX_RE = /^(?:用户：|你：)/u;
+const SPEAKER_PREFIX_RE = /^(?:用户：|你：|\[(?:\d{4}-\d{2}-\d{2} )?#\d+\] )/u;
 const SEP_BYTES = 2;
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
@@ -460,6 +465,24 @@ function fitHistoryToBudget(
   return { text: `${sections.historyHeading}\n\n${body}`, truncated: true };
 }
 
+function estimateChronologicalSectionBytes(
+  heading: string,
+  entriesNewestFirst: readonly string[],
+  emptyText: string,
+  maxBytes: number,
+): number {
+  const headBytes = utf8Bytes(heading) + SEP_BYTES;
+  if (entriesNewestFirst.length === 0) {
+    return Math.min(maxBytes, headBytes + utf8Bytes(emptyText));
+  }
+  let total = headBytes;
+  for (let i = 0; i < entriesNewestFirst.length; i++) {
+    total += (i > 0 ? SEP_BYTES : 0) + utf8Bytes(entriesNewestFirst[i]!);
+    if (total >= maxBytes) return maxBytes;
+  }
+  return total;
+}
+
 export function assembleBudgetedPreamble(
   sections: HandoverPreambleSections,
   options: PreambleBudgetOptions,
@@ -478,6 +501,7 @@ export function assembleBudgetedPreamble(
   }
 
   const summaryMaxBytes = options.summaryMaxBytes ?? HANDOVER_SUMMARY_MAX_BYTES;
+  const userWordsMaxBytes = options.userWordsMaxBytes ?? HANDOVER_USER_WORDS_MAX_BYTES;
   const historyMaxBytes = options.historyMaxBytes ?? HANDOVER_RECENT_MAX_BYTES;
   const liveStateMaxBytes = options.liveStateMaxBytes ?? HANDOVER_LIVE_STATE_MAX_BYTES;
   const reportsMaxBytes = options.reportsMaxBytes ?? HANDOVER_REPORTS_MAX_BYTES;
@@ -542,6 +566,40 @@ export function assembleBudgetedPreamble(
   }
 
   const historyHeadingOverhead = utf8Bytes(sections.historyHeading) + SEP_BYTES;
+  let userWordsPart: string | null = null;
+  if (
+    sections.userWordsHeading !== undefined &&
+    sections.userWordsEntriesNewestFirst !== undefined &&
+    sections.userWordsEntriesNewestFirst.length > 0
+  ) {
+    const userWordsHeadingOverhead = utf8Bytes(sections.userWordsHeading) + SEP_BYTES;
+    const userWordsCapMax = userWordsMaxBytes + userWordsHeadingOverhead;
+    const available = Math.max(0, remaining - SEP_BYTES);
+    const historyNeed = estimateChronologicalSectionBytes(
+      sections.historyHeading,
+      sections.historyEntriesNewestFirst,
+      sections.historyEmptyText,
+      historyMaxBytes + historyHeadingOverhead,
+    );
+    const userWordsCap =
+      available >= userWordsCapMax + SEP_BYTES + historyNeed
+        ? userWordsCapMax
+        : historyNeed === 0
+          ? Math.min(userWordsCapMax, available)
+          : Math.min(userWordsCapMax, Math.max(available - historyNeed - SEP_BYTES, Math.floor(available * 0.45)));
+    const fitted = fitHistoryToBudget(
+      {
+        historyHeading: sections.userWordsHeading,
+        historyEntriesNewestFirst: sections.userWordsEntriesNewestFirst,
+        historyEmptyText: "",
+        historyTruncatedHint: sections.userWordsTruncatedHint ?? "",
+      },
+      userWordsCap,
+    );
+    userWordsPart = fitted.text;
+    if (userWordsPart !== null) remaining -= SEP_BYTES + utf8Bytes(userWordsPart);
+  }
+
   const historyCap = Math.min(historyMaxBytes + historyHeadingOverhead, Math.max(0, remaining - SEP_BYTES));
   const historyFitted = fitHistoryToBudget(sections, historyCap);
 
@@ -549,6 +607,7 @@ export function assembleBudgetedPreamble(
     headerPart,
     skillsPart,
     summaryPart,
+    userWordsPart,
     historyFitted.text,
     reportsPart,
     ...liveFitted.kept,

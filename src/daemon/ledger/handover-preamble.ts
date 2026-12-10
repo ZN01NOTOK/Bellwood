@@ -6,9 +6,12 @@ import type { HandoverId } from "../../shared/handover.ts";
 import {
   HANDOVER_RECENT_CHARS,
   HANDOVER_RECENT_MAX_BYTES,
+  HANDOVER_USER_WORDS_CHARS,
+  HANDOVER_USER_WORDS_ENTRY_MAX_CHARS,
   VENDOR_SWITCH_CONTEXT_MAX_BYTES,
 } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
+import { isRewoundMessage } from "../../shared/rewind.ts";
 import { workerLineText } from "../../shared/worker.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
 import {
@@ -17,13 +20,19 @@ import {
   fitLegacyPreambleToBudget,
   type PreambleBudgetOptions,
 } from "./handover-budget.ts";
-import { pickRecent, recentEntriesNewestFirst, type RecentMessage } from "./handover-recent.ts";
-import { HANDOVER_STALE_HINT, sessionPreambleHeader } from "./handover-text.ts";
+import {
+  pickRecent,
+  pickUserWordsEntriesNewestFirst,
+  recentEntriesNewestFirst,
+  type RecentMessage,
+} from "./handover-recent.ts";
+import { HANDOVER_FALLBACK_STALE_HINT, HANDOVER_STALE_HINT, sessionPreambleHeader } from "./handover-text.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
 import {
   VENDOR_SWITCH_ANCHOR_HINT,
   VENDOR_SWITCH_TRUNCATED_HINT,
   describeGenerationTranscripts,
+  formatPmAgentText,
   vendorSwitchPreambleHeader,
   type TranscriptLookup,
 } from "./vendor-switch-context.ts";
@@ -50,6 +59,8 @@ export interface RenewedMessageMeta {
 }
 
 const NOT_HANDOVER_TURN = "COALESCE(json_extract(CASE WHEN json_valid(m.meta) THEN m.meta END, '$.handover'), 0) != 1";
+const USER_WORDS_HEADING = "## 用户历代原话（按时间顺序，保留原话）";
+const USER_WORDS_TRUNCATED_HINT = "（注：更早的用户原话已按消息预算省略，以下为离当前最近的用户原话）";
 const RECENT_PAGE = 100;
 
 export function* recentRowsOf(
@@ -57,7 +68,12 @@ export function* recentRowsOf(
   conversationId: ConversationId,
   upTo = Number.MAX_SAFE_INTEGER - 1,
   excludeSessionId?: SessionId,
+  senderOnly?: "user",
 ): Generator<RecentMessage> {
+  const senderFilter =
+    senderOnly === "user"
+      ? "m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped')"
+      : `((m.sender = 'agent' AND ${NOT_HANDOVER_TURN}) OR (m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped')))`;
   let before = upTo + 1;
   for (;;) {
     const rows =
@@ -65,7 +81,7 @@ export function* recentRowsOf(
         ? db.all<MessageDbRow & { generation: number | null }>(
             `SELECT m.*, s.generation AS generation FROM messages m LEFT JOIN agent_sessions s ON s.id = m.session_id
              WHERE m.conversation_id = ? AND m.id < ? AND m.kind = 'text'
-               AND ((m.sender = 'agent' AND ${NOT_HANDOVER_TURN}) OR (m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped')))
+               AND ${senderFilter}
              ORDER BY m.id DESC LIMIT ?`,
             conversationId,
             before,
@@ -75,14 +91,25 @@ export function* recentRowsOf(
             `SELECT m.*, s.generation AS generation FROM messages m LEFT JOIN agent_sessions s ON s.id = m.session_id
              WHERE m.conversation_id = ? AND m.id < ? AND m.kind = 'text'
                AND (m.session_id IS NULL OR m.session_id != ?)
-               AND ((m.sender = 'agent' AND ${NOT_HANDOVER_TURN}) OR (m.sender = 'user' AND m.status IN ('replied', 'failed', 'stopped')))
+               AND ${senderFilter}
              ORDER BY m.id DESC LIMIT ?`,
             conversationId,
             before,
             excludeSessionId,
             RECENT_PAGE,
           );
-    for (const row of rows) yield { id: row.id, sender: row.sender === "user" ? "user" : "agent", text: agentTextOf(toMessage(row)), generation: row.generation ?? 1 };
+    for (const row of rows) {
+      const msg = toMessage(row);
+      if (isRewoundMessage(msg)) continue;
+      const isUser = msg.sender === "user";
+      yield {
+        id: row.id,
+        sender: isUser ? "user" : "agent",
+        text: isUser ? agentTextOf(msg) : formatPmAgentText(msg),
+        generation: row.generation ?? 1,
+        createdAt: row.created_at,
+      };
+    }
     if (rows.length < RECENT_PAGE) return;
     before = rows.at(-1)!.id;
   }
@@ -167,6 +194,11 @@ export function buildBudgetedSessionPreamble(input: {
         : getAgentSession(db, renewedMeta.fromSessionId);
   const cut = handoverRow !== undefined ? (handoverRow.cut_message_id ?? 0) : (renewedMeta?.turnStartId ?? renewedRow.id);
   const upTo = handoverRow !== undefined ? Number.MAX_SAFE_INTEGER - 1 : cut;
+  const userWordsEntriesNewestFirst = pickUserWordsEntriesNewestFirst(
+    recentRowsOf(db, session.conversationId, upTo, session.id, "user"),
+    HANDOVER_USER_WORDS_CHARS,
+    HANDOVER_USER_WORDS_ENTRY_MAX_CHARS,
+  );
   const { picked } = pickRecent(recentRowsOf(db, session.conversationId, upTo, session.id), cut, HANDOVER_RECENT_CHARS);
   const handoverText = handoverRow?.text ?? renewedRow.text;
   const skills = handoverRow?.skills_section ?? null;
@@ -185,7 +217,13 @@ export function buildBudgetedSessionPreamble(input: {
       }),
       skillsIndex: skills,
       summaryHeading: "## 交接",
-      summaryBody: handoverText.trim() === "" ? "（上一个会话没有写交接）" : `${HANDOVER_STALE_HINT}\n\n${handoverText}`,
+      summaryBody:
+        handoverText.trim() === ""
+          ? "（上一个会话没有写交接）"
+          : `${handoverRow?.method === "fallback" ? HANDOVER_FALLBACK_STALE_HINT : HANDOVER_STALE_HINT}\n\n${handoverText}`,
+      userWordsHeading: USER_WORDS_HEADING,
+      userWordsEntriesNewestFirst,
+      userWordsTruncatedHint: USER_WORDS_TRUNCATED_HINT,
       historyHeading: "## 最近的原话",
       historyEntriesNewestFirst: recentEntriesNewestFirst(picked),
       historyEmptyText: "（没有）",

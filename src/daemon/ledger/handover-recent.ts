@@ -1,10 +1,12 @@
 import type { MessageId } from "../../shared/domain.ts";
+import { localDayFromMs } from "../../shared/memory.ts";
 
 export interface RecentMessage {
   id: MessageId;
   sender: "user" | "agent";
   text: string;
   generation: number;
+  createdAt?: number;
 }
 
 export const OMITTED_MARK = "（前面略）";
@@ -43,4 +45,34 @@ export function recentEntriesNewestFirst(picked: readonly RecentMessage[]): stri
     parts.push(`${row.sender === "user" ? "用户" : "你"}：${row.text}`);
   });
   return parts.reverse();
+}
+
+function truncateHeadChars(text: string, maxChars: number): { text: string; truncated: boolean } {
+  if (text.length <= maxChars) return { text, truncated: false };
+  const chars = [...text];
+  if (chars.length <= maxChars) return { text, truncated: false };
+  return { text: chars.slice(0, maxChars).join(""), truncated: true };
+}
+
+export function pickUserWordsEntriesNewestFirst(
+  rows: Iterable<RecentMessage>,
+  limitChars: number,
+  entryMaxChars: number,
+): string[] {
+  const entries: string[] = [];
+  let used = 0;
+  for (const row of rows) {
+    if (row.sender !== "user") continue;
+    const trimmed = row.text.trim();
+    if (trimmed === "") continue;
+    const head = truncateHeadChars(trimmed, entryMaxChars);
+    const body = head.truncated ? `${head.text}…（单条已截断，原消息 #${row.id}）` : head.text;
+    const prefix = row.createdAt === undefined ? `[#${row.id}] ` : `[${localDayFromMs(row.createdAt)} #${row.id}] `;
+    const entry = `${prefix}${body}`;
+    if (used + entry.length > limitChars) break;
+    entries.push(entry);
+    used += entry.length;
+    if (used >= limitChars) break;
+  }
+  return entries;
 }

@@ -1,4 +1,4 @@
-import { HANDOVER_RECENT_CHARS } from "../../shared/limits.ts";
+import { HANDOVER_RECENT_CHARS, HANDOVER_USER_WORDS_CHARS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { isAgentVendor, vendorLabel, vendorSpec } from "../../shared/vendors.ts";
 
@@ -35,26 +35,28 @@ export function handoverRequestText(options: {
 - 最新的系统提示词和记忆；
 - 你这个会话加载过的技能索引（系统自动带上路径和简介，新会话按需读取，交接里不用写）；
 - 这份交接；
+- 跨代用户原话专道（约 ${HANDOVER_USER_WORDS_CHARS / 10_000} 万字用户原话，系统确定性带上，交接里不用抄）；
 - 交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话（写交接期间又聊的也会全部带上）；
 - 能搜的账本：${SEARCH_COMMANDS}（派过的活、Worker 的汇报都在里面）；
 - ${transcriptLine(options.transcriptPath)}。
-交接里漏掉的，新会话连去找都不会知道要去找。所以要写的是理解，不是流水账：用户想做成什么、为什么，定了什么，试过和否掉了什么，做到哪了，下一步是什么。${vendorNote}
+交接里漏掉的，新会话连去找都不会知道要去找。所以要写的是理解，不是流水账：当前主目标和阶段、定了什么、已完成或否掉了什么、做到哪了、下一步是什么。${vendorNote}
 
 按下面几节写：
-1. 用户要做成什么、为什么：用户明确提过的每个要求和背后的用意，写细。
+1. 当前主目标与阶段：每代重写当前仍在进行的主目标、意图和所处阶段；已完成、被取代或已放弃的旧目标不要留在这里，挪进第 3 节并显式标明作废。
 2. 定下的事：做法、约束、分工；用户纠正过的做法单独写清楚（原来怎么做、用户要怎么做）。
-3. 试过和否掉的：试过什么办法、为什么不行，免得新会话再走一遍。
+3. 已完成、作废、试过和否掉的：已结束或已放弃的旧目标（显式标明作废）、试过但行不通的办法及原因，免得新会话重新捡起或再走一遍。
 4. 进行中的 Worker 与未完事项（如有分支或 PR 一并注明）：编号、在做什么、到哪一步、在等什么。
-5. 用户这段时间说过的话：要点逐条列全，规矩、约束类的保留原话。
-6. 下一步：写清楚最后在做什么、做到哪了、接下来要做什么。原话会另外带给新会话，这里不用抄。
+5. 下一步：写清楚最后在做什么、做到哪了、接下来要做什么。用户原话和最近对话会另外带给新会话，这里不用抄。
 
-你这个会话开头要是带着上一份交接：它的第 1 节原样带过来，再补上之后新的。
 控制在 2000 字左右。做过的细节（任务说明、汇报全文、命令输出）账本里搜得到，不往交接里抄，写一句去哪搜就行。
 ${only}`;
 }
 
 export const HANDOVER_STALE_HINT =
   "下面的交接是此前保存的摘要，可能稍有滞后；如与后面的最新对话冲突，以最新对话为准，任务进度请核对 Worker 实际状态。";
+
+export const HANDOVER_FALLBACK_STALE_HINT =
+  "注意：上一个会话连续多次自动写交接未完成，系统已自动兜底换代；下面沿用的是更早一代保存的交接摘要，明显滞后，请务必以下方的跨代用户原话、最近原话和实时账本状态为准。";
 
 export function sessionPreambleHeader(options: {
   auto: boolean;
@@ -73,7 +75,7 @@ export function sessionPreambleHeader(options: {
       ? `上一个会话的原始记录：格式是 ${options.fromVendor} 的，读不了，只看交接和原话`
       : transcriptLine(options.transcriptPath);
   return `【系统】这是新会话：你还是同一个项目经理，接着上一个会话干。${reasonLine}
-下面${options.hasSkills ? "先是上一个会话加载过的技能索引，再" : ""}是上一个会话写的交接，和交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话。交接写于切点，之后的事看下面的原话和 Worker 汇报目录。还在跑的 Worker 照常会把汇报发给你。做过的细节用 ${SEARCH_COMMANDS} 搜；${transcript}。
+下面${options.hasSkills ? "先是上一个会话加载过的技能索引，再" : ""}是上一个会话写的交接、跨代用户原话专道，和交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话。交接写于切点，之后的事看下面的原话和 Worker 汇报目录；用户原话里仍生效、记忆里没有的长期规矩及时用 \`${HUB_COMMAND} memory set\` 落记忆。还在跑的 Worker 照常会把汇报发给你。做过的细节用 ${SEARCH_COMMANDS} 搜；${transcript}。
 不用回复“已接上”：读完直接处理这段说明后面的那条消息。`;
 }
 

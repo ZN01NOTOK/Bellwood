@@ -53,6 +53,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
       roleMemoryDir,
       dataHome,
       userHome: root,
+      osSandboxed: () => true,
     });
   });
 
@@ -480,7 +481,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
     );
     db.run("INSERT INTO task_graph_edges (graph_id, from_key, to_key) VALUES (?, 'impl', 'rev')", g1);
 
-    // 3. r1 builder (8d ago): completed graph step cleanly with gate-decide & user-blocker-resumed (negative controls: neither counts as rework).
+    // 3. r1 builder (8d ago): confirmed checkpoint step with gate-decide & user-blocker-resumed (negative controls: neither counts as rework).
     const t8d = now - ROLE_SCORECARD_SHORT_WINDOW_MS - 24 * 60 * 60 * 1000;
     const bR1Pass = insertWorker({
       projectId: a.project.id,
@@ -520,8 +521,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
       t8d + 120,
     )!.id;
     db.run(
-      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-       VALUES (?, 'impl', 'Impl', 'done', 0, ?, ?, ?)`,
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'impl', 'Impl', 'done', 1, 0, ?, ?, ?)`,
       gR1Pass,
       JSON.stringify([bR1Pass.id]),
       t8d,
@@ -628,15 +629,17 @@ describe("worker roles ledger, memory audit, and retention", () => {
       t1d + 220,
     )!.id;
     db.run(
-      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-       VALUES (?, 'impl', 'Impl', 'done', 0, ?, ?, ?)`,
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'impl', 'Impl', 'done', 1, 0, ?, ?, ?)`,
       gR2Rough,
       JSON.stringify([bR2Rough.id]),
       t1d,
       t1d + 220,
     );
 
-    // 5b. Negative control: off-graph r2 builder that ONLY self-reported done (no task graph / downstream verification) must NOT enter First-pass denominator or numerator.
+    // 5b. Negative controls:
+    // - off-graph r2 builder that ONLY self-reported done must NOT enter First-pass denominator or numerator;
+    // - in-graph r2 builder on a plain step (confirm=0, no downstream review) that self-reported done must ALSO NOT enter First-pass.
     const bR2OffGraphDone = insertWorker({
       projectId: a.project.id,
       pmId: a.pm.id,
@@ -647,6 +650,34 @@ describe("worker roles ledger, memory audit, and retention", () => {
       roleRevision: 2,
     });
     insertReport(a.conversation.id, bR2OffGraphDone.id, bR2OffGraphDone.convId, "done", t1d + 350);
+
+    const bR2UnverifiedStep = insertWorker({
+      projectId: a.project.id,
+      pmId: a.pm.id,
+      pmConvId: a.conversation.id,
+      title: "r2-in-graph-unverified-done",
+      createdAt: t1d + 400,
+      roleId: builderV1.id,
+      roleRevision: 2,
+    });
+    insertReport(a.conversation.id, bR2UnverifiedStep.id, bR2UnverifiedStep.convId, "done", t1d + 450);
+    const gUnverified = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GUnverified', 'completed', ?, ?) RETURNING id`,
+      a.project.id,
+      a.pm.id,
+      a.conversation.id,
+      t1d + 400,
+      t1d + 460,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 'plain', 'Plain', 'done', 0, 0, ?, ?, ?)`,
+      gUnverified,
+      JSON.stringify([bR2UnverifiedStep.id]),
+      t1d + 400,
+      t1d + 460,
+    );
 
     // 6. r2 builder still open & running (counts in uses7d/uses14d, NOT in settled14d).
     const tNow = now - 10_000;
@@ -699,17 +730,17 @@ describe("worker roles ledger, memory audit, and retention", () => {
 
     const builderDetail = ledger.getWorkerRole(a.project.id, "builder");
     expect(builderDetail.scorecard).toMatchObject({
-      uses7d: 4, // bR2Pass, bR2Rough, bR2OffGraphDone, r2-open
-      uses14d: 6, // + bR1Fail, bR1Pass (oldW excluded)
+      uses7d: 5, // bR2Pass, bR2Rough, bR2OffGraphDone, bR2UnverifiedStep, r2-open
+      uses14d: 7, // + bR1Fail, bR1Pass (oldW excluded)
       lastUsedAt: tNow,
       revisionCount: 1,
-      settled14d: 4, // bR2OffGraphDone & r2-open excluded (no objective downstream verification)
+      settled14d: 4, // bR2OffGraphDone, bR2UnverifiedStep & r2-open excluded (no objective downstream verification)
       firstPass14d: 2, // bR1Pass + bR2Pass (bR1Fail failed downstream review, bR2Rough reworked/timed out/problem)
       deliveredReviewFail: { count: 1, total: 2 },
       asReviewerFail: { count: 0, total: 0 },
-      rework: { count: 1, total: 6 },
-      timeout: { count: 1, total: 6 },
-      problem: { count: 1, total: 6 },
+      rework: { count: 1, total: 7 },
+      timeout: { count: 1, total: 7 },
+      problem: { count: 1, total: 7 },
       revisionComparison: {
         beforeRevisionMax: 1,
         currentRevision: 2,
@@ -718,7 +749,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
       },
     });
     expect(builderDetail.scorecard.byRevision).toEqual([
-      { revision: 2, uses: 4, settled: 2, firstPass: 1, rework: 1, deliveredReviewFail: 0, deliveredReviewTotal: 1 },
+      { revision: 2, uses: 5, settled: 2, firstPass: 1, rework: 1, deliveredReviewFail: 0, deliveredReviewTotal: 1 },
       { revision: 1, uses: 2, settled: 2, firstPass: 1, rework: 0, deliveredReviewFail: 1, deliveredReviewTotal: 1 },
     ]);
 
@@ -800,8 +831,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
       now - 500,
     )!.id;
     db.run(
-      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-       VALUES (?, 's1', 'Step 1', 'done', 0, ?, ?, ?)`,
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 's1', 'Step 1', 'done', 1, 0, ?, ?, ?)`,
       gId,
       JSON.stringify([wTakeoverOld.id, wTakeoverNew.id]),
       now - 2_000,
@@ -896,8 +927,8 @@ describe("worker roles ledger, memory audit, and retention", () => {
         at + 50,
       )!.id;
       db.run(
-        `INSERT INTO task_graph_steps (graph_id, node_key, title, status, review, worker_ids_json, created_at, updated_at)
-         VALUES (?, 's1', 'Step', 'done', 0, ?, ?, ?)`,
+        `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+         VALUES (?, 's1', 'Step', 'done', 1, 0, ?, ?, ?)`,
         gid,
         JSON.stringify([wid]),
         at,
@@ -990,5 +1021,81 @@ describe("worker roles ledger, memory audit, and retention", () => {
       uses14d: 0,
       lastUsedAt: tOld,
     });
+  });
+
+  it("counts explicit confirm rejection as settled rework (not first-pass) and ignores non-canonical Chinese meta.status", () => {
+    const { pm, project, conversation } = makePmWithProject("核验口径PM", repoA);
+    const role = ledger.setWorkerRole({ kind: "user" }, project.id, "impl", { summary: "实现", text: "- [rule] ok" }).role;
+
+    const seed = (title: string, at: number) => {
+      const wc = db.get<{ id: number }>(
+        "INSERT INTO conversations (kind, pm_id, project_id, title, created_at) VALUES ('worker', ?, ?, ?, ?) RETURNING id",
+        pm.id,
+        project.id,
+        title,
+        at,
+      )!.id;
+      const wid = db.get<{ id: number }>(
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, created_at, updated_at, kind)
+         VALUES (?, ?, ?, ?, ?, 't', 'main', 'ended', ?, ?, 'task') RETURNING id`,
+        project.id,
+        pm.id,
+        conversation.id,
+        wc,
+        title,
+        at,
+        at,
+      )!.id;
+      db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, 1)", wid, role.id);
+      return { id: wid, convId: wc };
+    };
+
+    // 1. Confirm checkpoint rejected via resumed gate-decide message -> settled, reworked, NOT first-pass.
+    const wRejected = seed("checkpoint-rejected", now - 2_000);
+    const gRej = db.get<{ id: number }>(
+      `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'GRej', 'active', ?, ?) RETURNING id`,
+      project.id,
+      pm.id,
+      conversation.id,
+      now - 2_000,
+      now - 1_500,
+    )!.id;
+    db.run(
+      `INSERT INTO task_graph_steps (graph_id, node_key, title, status, confirm, review, worker_ids_json, created_at, updated_at)
+       VALUES (?, 's1', 'Step', 'done', 1, 0, ?, ?, ?)`,
+      gRej,
+      JSON.stringify([wRejected.id]),
+      now - 2_000,
+      now - 1_500,
+    );
+    db.run(
+      `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, 'pm', 'text', '【用户检查点打回】步骤「Step」未通过用户检查点确认', ?, 'replied', ?, ?)`,
+      wRejected.convId,
+      wRejected.id,
+      `pm:worker:${wRejected.id}:gate-decide:${gRej}:s1:rej1`,
+      now - 1_800,
+      now - 1_800,
+    );
+
+    // 2. Non-canonical Chinese meta.status ("有问题") is dead data never emitted by insertReport -> not counted as problem.
+    const wBogusMeta = seed("non-canonical-meta", now - 1_000);
+    db.run(
+      `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, 'system', 'worker', 'report', ?, ?, 'replied', ?, ?)`,
+      conversation.id,
+      wBogusMeta.id,
+      JSON.stringify({ event: "report", status: "有问题" }),
+      `worker:${wBogusMeta.id}:report:1`,
+      now - 900,
+      now - 900,
+    );
+
+    const sc = ledger.getWorkerRole(project.id, "impl").scorecard;
+    expect(sc.settled14d).toBe(1);
+    expect(sc.firstPass14d).toBe(0);
+    expect(sc.rework).toEqual({ count: 1, total: 2 });
+    expect(sc.problem).toEqual({ count: 0, total: 2 });
   });
 });

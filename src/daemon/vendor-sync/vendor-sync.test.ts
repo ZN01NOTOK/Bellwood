@@ -1232,7 +1232,7 @@ http_headers = { X-Org = "acme" }
       removeSkillKeys: [],
     });
 
-    // 1. 通用 JSON 厂商（Claude/Cursor/AGY/Pi/Kimi/DeepSeek）落盘保留 Authorization 环境变量占位符
+    // 1. 通用 JSON 厂商按各自 CLI 真实契约落盘保留认证环境变量引用
     const claudeEntry = claudeServers().private_api as { type: string; url: string; headers: Record<string, string> };
     expect(claudeEntry).toEqual({
       type: "http",
@@ -1240,10 +1240,8 @@ http_headers = { X-Org = "acme" }
       headers: { "X-Org": "acme", Authorization: "Bearer ${MY_API_TOKEN}" },
     });
     for (const rel of [
-      ".cursor/mcp.json",
       ".gemini/config/mcp_config.json",
       ".pi/agent/mcp.json",
-      ".kimi-code/mcp.json",
       ".dsh/mcp.json",
     ]) {
       const parsed = parseJsonc(readFileSync(join(userHome, rel), "utf8")) as {
@@ -1254,6 +1252,23 @@ http_headers = { X-Org = "acme" }
         Authorization: "Bearer ${MY_API_TOKEN}",
       });
     }
+    // Cursor 使用 ${env:VAR} 占位符语法
+    const cursorParsed = parseJsonc(readFileSync(join(userHome, ".cursor/mcp.json"), "utf8")) as {
+      mcpServers: Record<string, { url: string; headers?: Record<string, string> }>;
+    };
+    expect(cursorParsed.mcpServers.private_api?.headers, ".cursor/mcp.json").toEqual({
+      "X-Org": "acme",
+      Authorization: "Bearer ${env:MY_API_TOKEN}",
+    });
+    // Kimi 使用原生顶层 bearerTokenEnvVar 字段（不展开 headers 内的 ${VAR}）
+    const kimiParsed = parseJsonc(readFileSync(join(userHome, ".kimi-code/mcp.json"), "utf8")) as {
+      mcpServers: Record<string, { url: string; headers?: Record<string, string>; bearerTokenEnvVar?: string }>;
+    };
+    expect(kimiParsed.mcpServers.private_api, ".kimi-code/mcp.json").toEqual({
+      url: "https://mcp.example.com/v1",
+      headers: { "X-Org": "acme" },
+      bearerTokenEnvVar: "MY_API_TOKEN",
+    });
 
     // 2. OpenCode 使用原生 {env:VAR} 语法
     const ocParsed = parseJsonc(readFileSync(join(userHome, ".config", "opencode", "opencode.json"), "utf8")) as {

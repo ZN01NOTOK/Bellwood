@@ -45,6 +45,7 @@ interface PmSendRow {
   conversation_id: number;
   pm_msg_count: number;
   pm_send_count: number;
+  checkpoint_reject_count: number;
 }
 
 interface StepRow {
@@ -53,6 +54,7 @@ interface StepRow {
   node_key: string;
   status: string;
   skipped: number;
+  confirm: number;
   review: number;
   active_worker_id: number | null;
   worker_ids_json: string;
@@ -72,7 +74,8 @@ interface VerdictEvent {
 }
 
 interface WorkerFacts {
-  completedStep: boolean;
+  confirmedStep: boolean;
+  checkpointRejected: boolean;
   replacedInStep: boolean;
   inReviewStep: boolean;
   reworked: boolean;
@@ -86,7 +89,8 @@ interface WorkerFacts {
 
 function emptyFacts(isReviewWorker: boolean): WorkerFacts {
   return {
-    completedStep: false,
+    confirmedStep: false,
+    checkpointRejected: false,
     replacedInStep: false,
     inReviewStep: false,
     reworked: false,
@@ -178,13 +182,7 @@ function collectMessageFacts(
       }
       if (event === "report") {
         const status = typeof meta?.status === "string" ? meta.status : "";
-        if (
-          status === "problem" ||
-          status === "gave_up" ||
-          status === "unformatted" ||
-          status === "有问题" ||
-          status === "放弃了"
-        ) {
+        if (status === "problem" || status === "gave_up" || status === "unformatted") {
           facts.hadProblem = true;
         }
         const parsed = parseWorkerReport(row.text);
@@ -200,22 +198,28 @@ function collectMessageFacts(
     const rows = db.all<PmSendRow>(
       `SELECT conversation_id,
               COUNT(*) AS pm_msg_count,
-              SUM(CASE WHEN dedupe_key LIKE 'pm:worker:%' AND dedupe_key NOT LIKE 'pm:worker:%:task' THEN 1 ELSE 0 END) AS pm_send_count
+              SUM(CASE WHEN dedupe_key LIKE 'pm:worker:%' AND dedupe_key NOT LIKE 'pm:worker:%:task' THEN 1 ELSE 0 END) AS pm_send_count,
+              SUM(CASE WHEN dedupe_key LIKE 'pm:worker:%:gate-decide:%' AND text LIKE '【用户检查点打回】%' THEN 1 ELSE 0 END) AS checkpoint_reject_count
          FROM messages
         WHERE conversation_id IN (${placeholders(chunk.length)})
           AND sender = 'pm'
           AND kind = 'text'
           AND dedupe_key NOT LIKE 'user-blocker-resumed:%'
-          AND dedupe_key NOT LIKE 'pm:worker:%:gate-decide:%'
+          AND (dedupe_key NOT LIKE 'pm:worker:%:gate-decide:%' OR text LIKE '【用户检查点打回】%')
         GROUP BY conversation_id`,
       ...chunk,
     );
     for (const row of rows) {
       const workerId = workerByConv.get(row.conversation_id);
       if (workerId === undefined) continue;
+      const facts = factsByWorker.get(workerId);
+      if (facts === undefined) continue;
+      if (row.checkpoint_reject_count > 0) {
+        facts.checkpointRejected = true;
+        facts.reworked = true;
+      }
       if (row.pm_send_count > 0 || row.pm_msg_count > 1) {
-        const facts = factsByWorker.get(workerId);
-        if (facts !== undefined) facts.reworked = true;
+        facts.reworked = true;
       }
     }
   });
@@ -229,7 +233,7 @@ function collectGraphFacts(
   factsByWorker: Map<WorkerId, WorkerFacts>,
 ): void {
   const steps = db.all<StepRow>(
-    `SELECT s.id, s.graph_id, s.node_key, s.status, s.skipped, s.review,
+    `SELECT s.id, s.graph_id, s.node_key, s.status, s.skipped, s.confirm, s.review,
             s.active_worker_id, s.worker_ids_json, s.artifact_json, s.updated_at
        FROM task_graph_steps s
        JOIN task_graphs g ON g.id = s.graph_id
@@ -245,6 +249,7 @@ function collectGraphFacts(
   const stepsByGraph = new Map<number, Map<string, { step: StepRow; workerIds: WorkerId[]; verdicts: VerdictEvent[] }>>();
   for (const step of steps) {
     const workerIds = uniqueStepWorkerIds(step);
+    const storedArtifact = readStoredArtifact(step.artifact_json);
     if (workerIds.length > 1) {
       for (let i = 0; i < workerIds.length - 1; i++) {
         const facts = factsByWorker.get(workerIds[i]!);
@@ -254,11 +259,17 @@ function collectGraphFacts(
         }
       }
     }
-    if (step.status === "done" && step.skipped === 0) {
+    if (step.confirm === 1 && step.review === 0) {
       const lastId = workerIds.at(-1);
-      if (lastId !== undefined) {
-        const facts = factsByWorker.get(lastId);
-        if (facts !== undefined) facts.completedStep = true;
+      const lastFacts = lastId !== undefined ? factsByWorker.get(lastId) : undefined;
+      if (lastFacts !== undefined) {
+        if (step.status === "done" && step.skipped === 0) {
+          lastFacts.confirmedStep = true;
+        }
+        if (storedArtifact.checkpointRejectionClientId !== undefined) {
+          lastFacts.checkpointRejected = true;
+          lastFacts.reworked = true;
+        }
       }
     }
 
@@ -272,7 +283,7 @@ function collectGraphFacts(
           for (const v of facts.reviewVerdicts) verdicts.push(v);
         }
       }
-      const artifactVerdict = readStoredArtifact(step.artifact_json).artifact?.reviewVerdict;
+      const artifactVerdict = storedArtifact.artifact?.reviewVerdict;
       if (artifactVerdict === "PASS" || artifactVerdict === "FAIL") {
         const lastWid = workerIds.at(-1);
         const lastFacts = lastWid !== undefined ? factsByWorker.get(lastWid) : undefined;
@@ -340,15 +351,17 @@ function evaluateWorker(facts: WorkerFacts) {
   const hasAsReviewerVerdict = facts.isReviewWorker && facts.reviewVerdicts.length > 0;
   const asReviewerFailed = hasAsReviewerVerdict && facts.reviewVerdicts.some((v) => v.verdict === "FAIL");
   const hasReviewStepVerdict = facts.inReviewStep && hasAsReviewerVerdict;
-  // First-pass only scores runs with an objective downstream verification outcome, never self-reported done.
+  // First-pass only scores runs with an objective verification anchor (downstream review, explicit confirm checkpoint, step takeover, or verified review step), never self-reported done.
   const settled =
-    facts.completedStep ||
+    facts.confirmedStep ||
+    facts.checkpointRejected ||
     facts.replacedInStep ||
     facts.hasDeliveredReview ||
     hasReviewStepVerdict;
   const firstPass =
     settled &&
-    (facts.completedStep || (facts.hasDeliveredReview && !facts.deliveredReviewFailed) || hasReviewStepVerdict) &&
+    (facts.confirmedStep || (facts.hasDeliveredReview && !facts.deliveredReviewFailed) || hasReviewStepVerdict) &&
+    !facts.checkpointRejected &&
     !facts.replacedInStep &&
     !facts.reworked &&
     !facts.deliveredReviewFailed &&

@@ -755,6 +755,7 @@ export class FakeLedger {
       },
       getPersona: (p) => this.getPersona(p),
       listWorkerRoles: () => [],
+      listWorkerRolesWithBaseline: () => ({ roles: [], bareBaseline: emptyWorkerRoleBareBaseline() }),
       getWorkerRoleBareBaseline: () => emptyWorkerRoleBareBaseline(),
       getWorkerRole: () => { throw new Error("getWorkerRole not used in UI tests"); },
       getWorkerRoleById: () => { throw new Error("getWorkerRoleById not used in UI tests"); },

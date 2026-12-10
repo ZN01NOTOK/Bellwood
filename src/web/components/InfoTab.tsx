@@ -613,7 +613,7 @@ export function InfoTab({
   if (activePage !== null) {
     return (
       <PanelBody mode="scroll" paddedTop className={INFO_SHEET}>
-        <div className="info-list grid max-w-160 grid-cols-1">
+        <div className="info-list mx-auto grid w-full max-w-160 grid-cols-1">
           {load.phase === "loading" && <PanelState variant="loading" />}
           {load.phase === "error" && (
             <PanelState variant="error" message={errorLine(load.info)} onRetry={retry} />

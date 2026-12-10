@@ -2069,12 +2069,18 @@ input[type="search"]::-webkit-search-cancel-button {
 .work-panel-tab[data-state="active"] .work-panel-tab-count {
   color: var(--foreground-soft);
 }
+.panel-col-pad,
 [data-panel-body="scroll"] {
-  padding-inline: var(--panel-pad-x);
+  --panel-col-max: 40rem;
+  padding-inline: max(var(--panel-pad-x), (100% - var(--panel-col-max)) / 2);
+}
+[data-panel-body="scroll"] {
   padding-bottom: var(--panel-pad-bottom);
 }
 .work-panel-scroll-virtual {
-  padding: 0 calc(var(--panel-pad-x) - var(--row-bleed-x)) var(--panel-pad-bottom);
+  --panel-col-max: 40rem;
+  padding-inline: calc(max(var(--panel-pad-x), (100% - var(--panel-col-max)) / 2) - var(--row-bleed-x));
+  padding-bottom: var(--panel-pad-bottom);
 }
 [data-panel-section="default"] {
   padding: var(--section-pad-y) 0;

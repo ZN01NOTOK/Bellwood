@@ -94,7 +94,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
     onClose={layout !== "page" ? onClose : undefined} title={<h1 className="type-panel-title truncate text-foreground">Files</h1>}
     actions={<Button variant="ghost" size="icon" embedded title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw {...HEADER_ICON} /></Button>} />}>
     {folder && <>
-      <div className="space-y-2 px-[var(--panel-pad-x)] py-3">
+      <div className="panel-col-pad space-y-2 py-3">
         {folders.length > 1 && <Select value={String(folder.id)} onValueChange={id => chooseFolder(Number(id))}>
           <SelectTrigger variant="plain" className="max-w-full pl-0" aria-label="Project folder"><SelectValue /></SelectTrigger><SelectContent>
             {folders.map(f => <SelectItem key={f.id} value={String(f.id)}>{folderBaseName(f.path)}</SelectItem>)}
@@ -107,7 +107,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
         </nav>}
         <SearchField label="Search files" value={query} onChange={setQuery} />
       </div>
-      {dir.isFetching && dir.data && !term && <span role="status" className="type-meta px-[var(--panel-pad-x)] py-1 text-muted-foreground">Refreshing…</span>}
+      {dir.isFetching && dir.data && !term && <span role="status" className="panel-col-pad type-meta py-1 text-muted-foreground">Refreshing…</span>}
     </>}
     {failed ? <PanelState variant="error" message="Can't read this folder" onRetry={refresh} /> :
       !folder ? <PanelState variant="empty" message="No folders" /> :
@@ -119,6 +119,6 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
         if (previewKindOfFile(file) === "image") setImage(file); else select(entry.relPath);
       }} />}
     {image && <ImageLightbox file={image} open onOpenChange={open => { if (!open) setImage(null); }} />}
-    {(term ? search.data?.truncated : dir.data?.truncated) && <p className="type-meta px-[var(--panel-pad-x)] py-2 text-muted-foreground">Showing a limited list. Search to narrow the results.</p>}
+    {(term ? search.data?.truncated : dir.data?.truncated) && <p className="panel-col-pad type-meta py-2 text-muted-foreground">Showing a limited list. Search to narrow the results.</p>}
   </WorkPanel>;
 }

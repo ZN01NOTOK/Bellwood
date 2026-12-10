@@ -1576,6 +1576,18 @@ describe("InfoTab", () => {
     expect(await screen.findByRole("textbox", { name: "Memory" })).toBeDisabled();
     capsSpy.mockRestore();
   });
+
+  it("centers Info subpage content and wide panel scroll/virtual bodies without narrowing narrow sidebars", async () => {
+    const { container } = renderInfo({ page: "schedules" });
+    await screen.findByRole("region", { name: "Schedules" });
+    const list = container.querySelector<HTMLElement>(".info-list");
+    expect(list).not.toBeNull();
+    expect(list).toHaveClass("mx-auto", "w-full", "max-w-160");
+
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\.panel-col-pad,\s*\[data-panel-body="scroll"\]\s*\{[^}]*--panel-col-max:\s*40rem;[^}]*padding-inline:\s*max\(var\(--panel-pad-x\),\s*\(100% - var\(--panel-col-max\)\) \/ 2\);/);
+    expect(css).toMatch(/\.work-panel-scroll-virtual\s*\{[^}]*--panel-col-max:\s*40rem;[^}]*padding-inline:\s*calc\(max\(var\(--panel-pad-x\),\s*\(100% - var\(--panel-col-max\)\) \/ 2\) - var\(--row-bleed-x\)\);/);
+  });
 });
 
 describe("WorkerDetailHeader", () => {

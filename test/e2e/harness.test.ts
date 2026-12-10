@@ -75,13 +75,21 @@ it("fake-claude and fake-acp-agent answer version and auth probes without blocki
     });
     expect(JSON.parse(authOut)).toEqual({ loggedIn: true });
 
-    const claudeVer = execFileSync(process.execPath, [FAKE_CLAUDE_PATH, "--version"], {
-      env: claudeEnv,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    expect(claudeVer.trim()).toMatch(/\d+\.\d+\.\d+/);
-    expect(env.log()).toEqual([]);
+    for (const flag of ["--version", "-v", "-V"]) {
+      const claudeVer = execFileSync(process.execPath, [FAKE_CLAUDE_PATH, flag], {
+        env: claudeEnv,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      expect(claudeVer.trim()).toMatch(/\d+\.\d+\.\d+/);
+    }
+    expect(env.argvs().map((entry) => entry.argv)).toEqual([
+      ["auth", "status", "--json"],
+      ["--version"],
+      ["-v"],
+      ["-V"],
+    ]);
+    expect(env.log().map((entry) => entry.kind)).toEqual(["argv", "exit", "argv", "exit", "argv", "exit", "argv", "exit"]);
 
     for (const flag of ["--version", "-v", "-V"]) {
       const acpVer = execFileSync(process.execPath, [FAKE_ACP_AGENT_PATH, flag], {

@@ -344,15 +344,15 @@ function nextTurnIndex(): number {
 // --- 参数 ---
 
 const argv = process.argv.slice(2);
+log({ kind: "argv", pid: myPid, argv, cwd: process.cwd() });
 if (argv[0] === "auth" && argv[1] === "status") {
   process.stdout.write(`${JSON.stringify({ loggedIn: true })}\n`);
-  process.exit(0);
+  exit(0);
 }
 if (!argv.includes("-p") && argv.some((a) => a === "--version" || a === "-v" || a === "-V")) {
   process.stdout.write("2.1.323 (Claude Code)\n");
-  process.exit(0);
+  exit(0);
 }
-log({ kind: "argv", pid: myPid, argv, cwd: process.cwd() });
 if (process.env.FAKE_CLAUDE_PROBE) {
   try {
     writeFileSync(process.env.FAKE_CLAUDE_PROBE, "probe");

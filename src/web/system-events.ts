@@ -84,8 +84,18 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
         text: Array.isArray(event.tools) && event.tools.length > 0 ? formatSteerInterruptedNotice(event.tools) : text,
         tone: "neutral",
       };
-    case "turn.continued":
-      return { family: "system", icon: "refresh", tag: "Continued", text, tone: "neutral" };
+    case "turn.continued": {
+      if (message.status !== "failed") return { family: "system", icon: "refresh", tag: "Continued", text, tone: "neutral" };
+      const raw = message.failureReason;
+      return {
+        family: "danger",
+        icon: "error",
+        tag: "Continue failed",
+        text: raw === null ? text : describeFailure(raw, { unknown: "raw", vendor }).text,
+        tone: "danger",
+        ...(raw !== null ? { rawTitle: raw } : {}),
+      };
+    }
     case "schedule.failed": {
       const reason =
         event.rawReason === undefined ? null : describeFailure(event.rawReason, { unknown: "raw", vendor: event.vendor ?? vendor }).text;

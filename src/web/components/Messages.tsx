@@ -297,6 +297,7 @@ export const TurnView = memo(
             />
             {!running && failedTurn !== null && actions.resume !== undefined && failedTurn.failureReason !== null && (
               <ContinueKey
+                key={failedTurn.id}
                 turn={failedTurn}
                 failure={describeFailure(failedTurn.failureReason, { vendor: actions.vendorOf?.(failedTurn.conversationId, failedTurn.sessionId) })}
                 resume={actions.resume}

@@ -22,15 +22,39 @@ export function switchableFailure(kind: Failure["kind"] | undefined): boolean {
   return kind !== undefined && SWITCHABLE.has(kind);
 }
 
-/** The conversation's last turn when it failed after producing output and no Continue for it is pending. */
-export function continuableTurn(messages: readonly Message[], turns: readonly TurnSummary[] | undefined): TurnSummary | null {
+/** `turn` is the failed turn a Continue resumes; `anchorId` is the output turn that shows the key. */
+export interface ContinuableTurn {
+  anchorId: TurnId;
+  turn: TurnSummary;
+}
+
+/** The output turn a failed, zero-output Continue turn was resuming. */
+function failedContinuationOf(messages: readonly Message[], turn: TurnSummary): TurnId | null {
+  if (turn.inputs.length === 0) return null;
+  const ids = new Set(turn.inputs.map((input) => input.messageId));
+  const first = Math.min(...ids);
+  for (let i = messages.length - 1; i >= 0 && messages[i]!.id >= first; i--) {
+    const message = messages[i]!;
+    const event = ids.has(message.id) ? systemEventOf(message) : null;
+    if (event?.event === "turn.continued" && message.status === "failed") return event.turnId;
+  }
+  return null;
+}
+
+/** The conversation's last turn when it failed after producing output, or failed before output while continuing such a turn, with no Continue pending. */
+export function continuableTurn(messages: readonly Message[], turns: readonly TurnSummary[] | undefined): ContinuableTurn | null {
   const last = turns?.at(-1);
-  if (last === undefined || last.outcome !== "failed" || last.failureReason === null || last.firstOutputId === null) return null;
+  if (last === undefined || last.outcome !== "failed" || last.failureReason === null) return null;
+  if (last.firstOutputId === null) {
+    const anchorId = failedContinuationOf(messages, last);
+    const anchor = anchorId === null ? undefined : turns!.find((t) => t.id === anchorId);
+    return anchor === undefined || anchor.firstOutputId === null ? null : { anchorId: anchor.id, turn: last };
+  }
   for (let i = messages.length - 1; i >= 0 && messages[i]!.id > last.firstOutputId; i--) {
     const event = systemEventOf(messages[i]!);
     if (event?.event === "turn.continued" && event.turnId === last.id && messages[i]!.status !== "failed") return null;
   }
-  return last;
+  return { anchorId: last.id, turn: last };
 }
 
 export function inputSpent(turns: readonly TurnSummary[] | undefined, messageId: MessageId): boolean {

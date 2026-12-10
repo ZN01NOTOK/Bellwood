@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { PutPmFallbackResponse } from "../../shared/api.ts";
 import { AGENT_VENDORS, bundledModelCatalog, type Pm } from "../../shared/index.ts";
 import { serverInfoFor } from "../../shared/server-info.ts";
 import { ApiError, type HubClient } from "../client.ts";
@@ -12,13 +13,26 @@ import { makePm } from "../test-utils.ts";
 import { PmFallbackRow, ProvidersFallbackGroup } from "./FallbackSettings.tsx";
 
 function wrap(client: Partial<HubClient>, children: ReactNode) {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
+  const queryClient = new QueryClient();
+  const tree = (node: ReactNode) => (
+    <QueryClientProvider client={queryClient}>
       <DeviceScope client={client as HubClient} server={serverInfoFor("darwin")}>
-        {children}
+        {node}
       </DeviceScope>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const result = render(tree(children));
+  return { ...result, rerender: (node: ReactNode) => result.rerender(tree(node)) };
+}
+
+function deferred() {
+  let resolve!: (value: PutPmFallbackResponse) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<PutPmFallbackResponse>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 async function pick(name: string) {
@@ -55,6 +69,42 @@ describe("PM Fallback in Info > Model", () => {
     await pick("Codex");
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save");
     expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Default (Off)");
+  });
+
+  it("ignores an older save that fails after a newer one", async () => {
+    const saves = [deferred(), deferred()];
+    const putPmFallback = vi.fn((_pmId: number, _body: { vendor: string }) => saves[putPmFallback.mock.calls.length - 1]!.promise);
+    const row = (fallback: Pm["fallback"]) => <PmFallbackRow pm={makePm({ id: 4, fallback })} defaultFallback="off" disabled={false} />;
+    const { rerender } = wrap({ putPmFallback }, row(undefined));
+    await pick("Codex");
+    await pick("Antigravity");
+    saves[0]!.reject(new ApiError(500, { code: null, text: "Server error", raw: "boom" }));
+    await act(() => Promise.resolve());
+    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Antigravity");
+    saves[1]!.resolve({ pm: makePm({ id: 4, fallback: "agy" }) });
+    rerender(row("agy"));
+    await act(() => Promise.resolve());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Antigravity");
+  });
+
+  it("keeps a switch back to the saved value until that save lands, over an older echo", async () => {
+    const saves = [deferred(), deferred()];
+    const putPmFallback = vi.fn((_pmId: number, _body: { vendor: string }) => saves[putPmFallback.mock.calls.length - 1]!.promise);
+    const row = (fallback: Pm["fallback"]) => <PmFallbackRow pm={makePm({ id: 4, fallback })} defaultFallback="off" disabled={false} />;
+    const { rerender } = wrap({ putPmFallback }, row(undefined));
+    await pick("Codex");
+    await pick("Default (Off)");
+    expect(putPmFallback).toHaveBeenLastCalledWith(4, { vendor: "default" });
+    saves[0]!.resolve({ pm: makePm({ id: 4, fallback: "codex" }) });
+    rerender(row("codex"));
+    await act(() => Promise.resolve());
+    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Default (Off)");
+    saves[1]!.resolve({ pm: makePm({ id: 4 }) });
+    rerender(row(undefined));
+    await act(() => Promise.resolve());
+    rerender(row("codex"));
+    expect(screen.getByRole("combobox", { name: "Fallback" })).toHaveTextContent("Codex");
   });
 });
 

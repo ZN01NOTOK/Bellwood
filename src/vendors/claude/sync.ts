@@ -100,6 +100,13 @@ function collectClaudeCloudConnectors(
   return out;
 }
 
+function isEmptyPluginMcpEntry(rawEntry: unknown): boolean {
+  if (!isPlainObject(rawEntry)) return true;
+  const hasCommand = typeof rawEntry.command === "string" && rawEntry.command.trim() !== "";
+  const hasUrl = typeof rawEntry.url === "string" && rawEntry.url.trim() !== "";
+  return !hasCommand && !hasUrl;
+}
+
 function collectClaudePluginDir(
   pluginRoot: string,
   pluginId: string,
@@ -124,18 +131,127 @@ function collectClaudePluginDir(
   const mcpJson = readJsoncObjectFile(join(pluginRoot, ".mcp.json"));
   if (mcpJson.exists) {
     const table = isPlainObject(mcpJson.data.mcpServers) ? mcpJson.data.mcpServers : mcpJson.data;
-    for (const k of Object.keys(table)) {
-      if (k.trim() !== "") mcpNames.add(k.trim());
+    for (const [k, rawEntry] of Object.entries(table)) {
+      if (k.trim() !== "" && !isEmptyPluginMcpEntry(rawEntry)) mcpNames.add(k.trim());
     }
   }
   const pluginJson = readJsoncObjectFile(join(pluginRoot, ".claude-plugin", "plugin.json"));
   if (pluginJson.exists && isPlainObject(pluginJson.data.mcpServers)) {
-    for (const k of Object.keys(pluginJson.data.mcpServers)) {
-      if (k.trim() !== "") mcpNames.add(k.trim());
+    for (const [k, rawEntry] of Object.entries(pluginJson.data.mcpServers)) {
+      if (k.trim() !== "" && !isEmptyPluginMcpEntry(rawEntry)) mcpNames.add(k.trim());
     }
   }
   for (const mName of [...mcpNames].sort()) {
     out.mcp.push({ name: `plugin:${pluginLabel}:${mName}`, source });
+  }
+}
+
+function isDisabledPluginPreference(pref: unknown): boolean {
+  if (typeof pref !== "string") return false;
+  const normalized = pref.trim().toLowerCase();
+  return normalized === "disabled" || normalized === "uninstalled";
+}
+
+function scanClaudeSyncedAccount(
+  accPath: string,
+  enabledPlugins: Record<string, unknown>,
+  seenPluginIds: Set<string>,
+  out: VendorCapabilityScan,
+): void {
+  // Claude loads synced plugins even when installationPreference is "available" and keys enabledPlugins by <label>@synced.
+  const manifest = readJsoncObjectFile(join(accPath, "manifest.json"));
+  if (manifest.exists && Array.isArray(manifest.data.plugins)) {
+    for (const raw of manifest.data.plugins) {
+      if (!isPlainObject(raw)) continue;
+      if (isDisabledPluginPreference(raw.installationPreference)) continue;
+      const rawName = typeof raw.name === "string" ? raw.name.trim() : "";
+      if (!rawName) continue;
+      const hasGen = typeof raw.generation === "number" && Number.isInteger(raw.generation) && raw.generation >= 0;
+      const dirName = hasGen ? `${rawName}~g${raw.generation}` : rawName;
+      const pluginRoot = join(accPath, dirName);
+      try {
+        if (!statSync(pluginRoot).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      if (raw.installationPreference === undefined) {
+        const meta = readJsoncObjectFile(join(accPath, `${dirName}.meta.json`));
+        if (meta.exists && isDisabledPluginPreference(meta.data.installation_preference)) continue;
+      }
+      const pj = readJsoncObjectFile(join(pluginRoot, ".claude-plugin", "plugin.json"));
+      const label = typeof pj.data.name === "string" && pj.data.name.trim() !== "" ? pj.data.name.trim() : rawName;
+      const pluginId = `${label}@synced`;
+      if (enabledPlugins[pluginId] === false || seenPluginIds.has(pluginId)) continue;
+      seenPluginIds.add(pluginId);
+      collectClaudePluginDir(pluginRoot, pluginId, label, out);
+    }
+    return;
+  }
+
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(accPath).sort();
+  } catch {
+    return;
+  }
+  const latestByBase = new Map<string, { entry: string; gen: number }>();
+  for (const entry of entries) {
+    if (entry.startsWith(".") || entry.endsWith(".json")) continue;
+    const pluginRoot = join(accPath, entry);
+    try {
+      if (!statSync(pluginRoot).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    const genMatch = /^(.+)~g(\d+)$/.exec(entry);
+    const baseName = genMatch ? genMatch[1]! : entry;
+    const gen = genMatch ? Number(genMatch[2]) : -1;
+    const prev = latestByBase.get(baseName);
+    if (!prev || gen > prev.gen) latestByBase.set(baseName, { entry, gen });
+  }
+  for (const { entry } of latestByBase.values()) {
+    const meta = readJsoncObjectFile(join(accPath, `${entry}.meta.json`));
+    if (meta.exists && isDisabledPluginPreference(meta.data.installation_preference)) continue;
+    const pluginRoot = join(accPath, entry);
+    const pj = readJsoncObjectFile(join(pluginRoot, ".claude-plugin", "plugin.json"));
+    const fallbackName = entry.replace(/~g\d+$/, "");
+    const label = typeof pj.data.name === "string" && pj.data.name.trim() !== "" ? pj.data.name.trim() : fallbackName;
+    const pluginId = `${label}@synced`;
+    if (enabledPlugins[pluginId] === false || seenPluginIds.has(pluginId)) continue;
+    seenPluginIds.add(pluginId);
+    collectClaudePluginDir(pluginRoot, pluginId, label, out);
+  }
+}
+
+function scanClaudeSyncedSkills(configDir: string, out: VendorCapabilityScan): void {
+  const syncedRoot = join(configDir, "skills", "synced");
+  let accountDirs: string[] = [];
+  try {
+    accountDirs = readdirSync(syncedRoot).sort();
+  } catch {
+    return;
+  }
+  const seen = new Set<string>();
+  for (const acc of accountDirs) {
+    if (acc.startsWith(".")) continue;
+    const accPath = join(syncedRoot, acc);
+    try {
+      if (!statSync(accPath).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    for (const dirName of listCanonicalSkillNames(accPath).names) {
+      const skillName = `anthropic-skills:${dirName}`;
+      if (seen.has(skillName)) continue;
+      seen.add(skillName);
+      const dir = join(accPath, dirName);
+      out.skills.push({
+        name: skillName,
+        dir,
+        description: readSkillDescription(dir),
+        source: { kind: "vendor_bundled", vendor: "claude" },
+      });
+    }
   }
 }
 
@@ -176,27 +292,7 @@ function scanClaudePlugins(configDir: string, out: VendorCapabilityScan): void {
     } catch {
       continue;
     }
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(accPath).sort();
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.startsWith(".") || entry.endsWith(".json")) continue;
-      const pluginRoot = join(accPath, entry);
-      try {
-        if (!statSync(pluginRoot).isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      const pj = readJsoncObjectFile(join(pluginRoot, ".claude-plugin", "plugin.json"));
-      const label = typeof pj.data.name === "string" && pj.data.name.trim() !== "" ? pj.data.name.trim() : entry;
-      const pluginId = `${label}@synced`;
-      if (enabledPlugins[pluginId] === false || seenPluginIds.has(pluginId)) continue;
-      seenPluginIds.add(pluginId);
-      collectClaudePluginDir(pluginRoot, pluginId, label, out);
-    }
+    scanClaudeSyncedAccount(accPath, enabledPlugins, seenPluginIds, out);
   }
 }
 
@@ -270,7 +366,9 @@ export const claudeSyncAdapter: VendorSyncAdapter = {
       const display = conn.name.startsWith("claude.ai ") ? conn.name.slice("claude.ai ".length) : conn.name;
       out.connectors.push({ id: conn.name, name: display });
     }
-    scanClaudePlugins(resolveClaudeConfigDir(ctx), out);
+    const configDir = resolveClaudeConfigDir(ctx);
+    scanClaudePlugins(configDir, out);
+    scanClaudeSyncedSkills(configDir, out);
     return out;
   },
 };

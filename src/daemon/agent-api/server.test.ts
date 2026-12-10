@@ -521,6 +521,29 @@ describe("agent api over inject", () => {
       ]);
       expect(ledger.contexts).toEqual([{ transcript: "/vendor/v-1.jsonl" }, { transcript: null }, { transcript: null }]);
     });
+
+    it("worker.start 带 caps: custom 时预取 capabilityInventory 传给账本（无需 noOuterSandbox 或 node）", async () => {
+      const snapshot = { scannedAt: 1, truncated: false, groups: [], items: [] };
+      const getInventory = vi.fn(async () => snapshot);
+      ledger.startFolder = "/proj";
+      await app.close();
+      app = createAgentApi({
+        ledger,
+        tokens,
+        capabilityInventory: { get: getInventory },
+      });
+      await app.ready();
+      const res = await call("worker.start", {
+        title: "自定义能力",
+        task: "查一下",
+        noWorktree: true,
+        caps: "custom",
+        allow: ["mcp:plugin:sales:salesforce"],
+      });
+      expect(res.statusCode).toBe(200);
+      expect(getInventory).toHaveBeenCalledWith({ projectDir: "/proj" });
+      expect(ledger.contexts.at(-1)?.capabilityInventory).toBe(snapshot);
+    });
   });
 
   describe("hub ask / router report 的 --file：调 hubCall 之前先在事务外存副本", () => {

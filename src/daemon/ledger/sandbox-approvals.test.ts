@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMPUTER_USE, COMPUTER_USE_INVENTORY } from "../../../test/sandbox-approval-fixture.ts";
+import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../../../test/sandbox-approval-fixture.ts";
 import { askOf, hubPath, isTaskNodeWaitingDecision, SANDBOX_APPROVALS_RETENTION_MS, SANDBOX_APPROVALS_TERMINAL_MAX_ROWS, type CapabilityInventory, type HubArgs } from "../../shared/index.ts";
 import { createAgentApi } from "../agent-api/server.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
@@ -28,6 +28,7 @@ function fixture() {
   });
   let ledger = create();
   const pm = ledger.createPm({ name: "Example", vendor: "codex", persona: "", defaultModel: null });
+  ledger.patchCapabilities({ kind: "pm", pmId: pm.pm.id }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
   ledger.hubCall(pm.sessionId, "project.create", { folder: workspace });
   const tokens = createSessionTokens();
   const hubToken = tokens.issue(pm.sessionId);

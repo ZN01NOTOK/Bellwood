@@ -5,6 +5,7 @@ import {
   PM_CAPABILITY_PATCH_MAX_KEYS,
   applyCapabilitiesPatch,
   defaultCapabilityPolicy,
+  pluginCapabilityKey,
   vendorLabel,
   vendorSupportsCapabilityIsolation,
   type CapabilityInventory,
@@ -18,7 +19,9 @@ import {
   filterCapabilitySections,
   patchedView,
   resetView,
+  rowPatches,
   rowsPatches,
+  unitPatches,
 } from "./capabilities-model.ts";
 import { makeCapabilitiesView, makeCapabilityInventory, makePm } from "./test-utils.ts";
 
@@ -98,8 +101,8 @@ describe("按项目和插件归拢：谁能用一眼看清", () => {
     expect(unitIn(`vendor:${vendor}`, "slack").rows.map((r) => [r.kind, r.name])).toEqual([["mcp", "slack"]]);
   });
 
-  it("开关状态和计数照生效选择算：Project defaults 全开、总助全关", () => {
-    expect(capabilityTotals(capabilitySections(defaultsView))).toEqual({ enabled: 10, total: 10, pinned: 0 });
+  it("开关状态和计数照生效选择算：Project defaults 默认开普通项、关插件包；总助全关", () => {
+    expect(capabilityTotals(capabilitySections(defaultsView))).toEqual({ enabled: 7, total: 10, pinned: 0 });
     expect(capabilityTotals(capabilitySections(routerView))).toEqual({ enabled: 0, total: 10, pinned: 0 });
     const view = makeCapabilitiesView({ kind: "router" }, { policy: applyCapabilitiesPatch(defaultCapabilityPolicy("router"), { set: { "mcp:plugin:design:figma": true } }) });
     const design = capabilitySections(view).flatMap((s) => s.units).find((u) => u.label === "design")!;
@@ -107,17 +110,18 @@ describe("按项目和插件归拢：谁能用一眼看清", () => {
   });
 
   it("项目的特例：拨过的项和它所在的插件行都标出来，计数跟着变", () => {
-    const view = patchedView(pmView, { set: { "skill:design:critique": false, "mcp:playwright": false } });
+    const view = patchedView(pmView, { set: { [pluginCapabilityKey(vendor, "design@synced")]: true, "skill:design:critique": false, "mcp:playwright": false } });
     const sections = capabilitySections(view);
-    expect(capabilityTotals(sections)).toEqual({ enabled: 8, total: 10, pinned: 2 });
+    expect(capabilityTotals(sections)).toEqual({ enabled: 7, total: 10, pinned: 2 });
     const design = sections.flatMap((s) => s.units).find((u) => u.label === "design")!;
+    expect(design.pluginPinned).toBe(true);
     expect(design.rows.map((r) => [r.name, r.enabled, r.pinned])).toEqual([
       ["figma", true, false],
       ["critique", false, true],
     ]);
     expect(capabilityCustomized(view)).toBe(true);
     expect(capabilityCustomized(resetView(view))).toBe(false);
-    expect(capabilityTotals(capabilitySections(resetView(view)))).toEqual({ enabled: 10, total: 10, pinned: 0 });
+    expect(capabilityTotals(capabilitySections(resetView(view)))).toEqual({ enabled: 7, total: 10, pinned: 0 });
   });
 
   it("拨回和 Project defaults 一样的值就不再算特例", () => {
@@ -168,6 +172,20 @@ describe("开关请求体", () => {
     const design = capabilitySections(view).flatMap((s) => s.units).find((u) => u.label === "design")!;
     expect(rowsPatches(design.rows, true)).toEqual([{ set: { "skill:design:critique": true } }]);
     expect(rowsPatches(design.rows.filter((r) => r.enabled), true)).toEqual([]);
+  });
+
+  it("插件整包开关发 plugin:<vendor>:<id> 并清理子项特例；子项单开单关不遗留脏状态", () => {
+    const designOff = capabilitySections(defaultsView).flatMap((s) => s.units).find((u) => u.label === "design")!;
+    expect(unitPatches(designOff, true, defaultsView)).toEqual([{ set: { [pluginCapabilityKey(vendor, "design@synced")]: true } }]);
+    const opened = patchedView(defaultsView, { set: { [pluginCapabilityKey(vendor, "design@synced")]: true, "skill:design:critique": false } });
+    const designHalf = capabilitySections(opened).flatMap((s) => s.units).find((u) => u.label === "design")!;
+    expect(unitPatches(designHalf, false, opened)).toEqual([
+      { set: { [pluginCapabilityKey(vendor, "design@synced")]: false, "skill:design:critique": null } },
+    ]);
+    const figma = designHalf.rows.find((r) => r.name === "figma")!;
+    expect(rowPatches(designHalf, figma, false, opened)).toEqual([
+      { set: { [pluginCapabilityKey(vendor, "design@synced")]: false, "skill:design:critique": null } },
+    ]);
   });
 
   it("超过单次上限时分批发，且跳过不可按项目开关的项", () => {

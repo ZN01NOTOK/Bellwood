@@ -17,6 +17,7 @@ import {
   vendorSupportsAnyCapabilityIsolation,
   vendorSupportsCapabilityIsolation,
   workerCapabilitiesOf,
+  type CapabilityInventory,
   type CapabilityPolicy,
   type WorkerCapabilities,
 } from "../../../shared/pm-capabilities.ts";
@@ -294,16 +295,21 @@ function takeoverMessage(
   );
 }
 
-function capabilitiesReceiptNote(caps: WorkerCapabilities, project: CapabilityPolicy, vendor: AgentVendor): string {
+function capabilitiesReceiptNote(
+  caps: WorkerCapabilities,
+  project: CapabilityPolicy,
+  vendor: AgentVendor,
+  inventory?: CapabilityInventory,
+): string {
   if (caps.mode === "inherit") return "";
-  if (!vendorSupportsAnyCapabilityIsolation(vendor)) {
+  if (!vendorSupportsAnyCapabilityIsolation(vendor, inventory)) {
     return `。注意：${vendorLabel(vendor)} 不支持按会话隔离外接能力，--caps ${caps.mode} 不会生效，仍沿用其本机全局配置`;
   }
-  const skillSharedNote = vendorSupportsCapabilityIsolation(vendor, "skill")
+  const skillSharedNote = vendorSupportsCapabilityIsolation(vendor, "skill", inventory)
     ? ""
     : `（${vendorLabel(vendor)} 不支持按会话隔离 Skill，仅 MCP 受控）`;
   if (caps.mode === "none") return `。它不带外接能力（不挂 MCP、Skill、连接器；读写文件、终端和 hub 照常）${skillSharedNote}`;
-  const blocked = blockedWorkerCapabilities(project, caps);
+  const blocked = blockedWorkerCapabilities(project, caps, inventory, vendor);
   const mounted = caps.allow.filter((key) => !blocked.includes(key));
   const head = mounted.length === 0 ? "。点名的外接能力一项都挂不上，等于不带" : `。外接能力只挂 ${mounted.join("、")}`;
   const blockedNote = blocked.length === 0 ? "" : `；${blocked.join("、")} 在这个项目的能力设置里是关的，挂不上，要用先请用户在项目资料页的 Capabilities 里打开（${HUB_HELP_ONLY_COMMANDS.caps}）`;
@@ -318,6 +324,7 @@ function startReceipt(
   args: StartArgs,
   start: { agent: StartAgent; brief: StartTask; space: StartWorkspace; role: ResolvedWorkerRole | null },
   handover: { bindTarget: WorkerBindTarget | undefined; takeover: Takeover | null; endedOld: EndedWorker[] },
+  inventory?: CapabilityInventory,
 ): string {
   const { id, title } = worker;
   const { agent, brief, space, role } = start;
@@ -339,7 +346,7 @@ function startReceipt(
   }
   if (space.workspace === "main" && args.noWorktree !== true) notes.push("（主文件夹不是有提交的 git 仓库，所以没建 worktree）");
   if (agent.readonly) notes.push("。它是只读的，只看不改");
-  notes.push(capabilitiesReceiptNote(agent.capabilities, readPmCapabilityPolicy(w.db, worker.pm_id), agent.vendor));
+  notes.push(capabilitiesReceiptNote(agent.capabilities, readPmCapabilityPolicy(w.db, worker.pm_id), agent.vendor, inventory));
   notes.push(`。你交办的一轮结束后，汇报会自动发给你；打回用 ${HUB_COMMAND} worker send ${id} --stdin，收工用 ${HUB_COMMAND} worker end ${id}。`);
   const freshWorktree = space.workspace === "worktree" && space.effectiveInherit === null;
   if (freshWorktree && project.setup_command !== null) notes.push(SETUP_RECEIPT_NOTE);
@@ -453,7 +460,7 @@ export function startIn(
         ? undefined
         : () => w.options.taskGraphs?.bindWorkerStartedIn(p, bindTarget, worker.id, { vendor: agent.vendor, model: session.model, effort: session.effort }),
   });
-  const text = startReceipt(w, worker, project, card, args, { agent, brief, space, role: resolvedRole }, { bindTarget, takeover, endedOld });
+  const text = startReceipt(w, worker, project, card, args, { agent, brief, space, role: resolvedRole }, { bindTarget, takeover, endedOld }, context.capabilityInventory);
   const roleReminder = resolvedRole === null ? bareRoleDispatchReminderIn(w, p, caller.id, project.id) : null;
   const receipt = computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`;
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;

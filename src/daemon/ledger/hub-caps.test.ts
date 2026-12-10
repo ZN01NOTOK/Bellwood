@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hubPath } from "../../shared/hub.ts";
 import { formatHubCapabilities, type HubCapsArgs, type HubCapsData } from "../../shared/hub-caps.ts";
 import { HUB_CAPS_LIST_MAX } from "../../shared/limits.ts";
-import { defaultCapabilityPolicy, type CapabilityInventory } from "../../shared/pm-capabilities.ts";
+import { applyCapabilitiesPatch, defaultCapabilityPolicy, pluginCapabilityKey, type CapabilityInventory } from "../../shared/pm-capabilities.ts";
 import { validateNoOuterSandboxRequest } from "../../shared/sandbox-approval.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { createAgentApi } from "../agent-api/server.ts";
@@ -69,6 +69,7 @@ function makeLedger(): SqliteLedger {
     now: () => 20_000,
     pmHomeRoot: join(dataHome, "pm-home"),
     dataHome,
+    osSandboxed: () => true,
     workerPlatform: "darwin",
     resolveFolder: createResolveFolder({ dataHome, userHome: root }),
   });
@@ -92,16 +93,38 @@ afterEach(() => {
 });
 
 describe("S4: read-only hub caps formatter, filtering, policy freshness, and bounds", () => {
-  it("lists effective enabled/disabled state, filters by kind and vendor, and marks Computer Use keys", () => {
-    const policy = {
+  it("lists effective enabled/disabled state, folds disabled plugins by default and expands with --all, filters by kind and vendor, and marks Computer Use keys", () => {
+    const inv = sampleInventory();
+    const defaultPolicy = {
       ...defaultCapabilityPolicy("pm"),
       overrides: { "mcp:peekaboo": false },
     };
-    const inv = sampleInventory();
+    const folded = formatHubCapabilities(defaultPolicy, inv, {}, "darwin");
+    expect(folded.data.foldedPluginCount).toBe(1);
+    expect(folded.data.foldedPluginItemCount).toBe(1);
+    expect(folded.data.items.some((i) => i.key === "mcp:cua_repl")).toBe(false);
+    expect(folded.data.items.map((i) => i.key)).toEqual(["skill:verify", "mcp:peekaboo"]);
+    expect(folded.text).toContain("已折叠 1 个未开启插件（共 1 项），加 --all 查看全部");
+
+    const expanded = formatHubCapabilities(defaultPolicy, inv, { all: true }, "darwin");
+    expect(expanded.data.foldedPluginCount).toBe(0);
+    expect(expanded.data.items.find((i) => i.key === "mcp:cua_repl")).toMatchObject({
+      enabled: false,
+      computerUseEligible: true,
+    });
+    expect(expanded.text).toContain("mcp:cua_repl");
+    expect(expanded.text).toContain("支持 --no-outer-sandbox");
+
+    const policy = applyCapabilitiesPatch(defaultPolicy, {
+      set: { [pluginCapabilityKey("codex", "computer-use@openai-bundled")]: true },
+    });
     const allArgs: HubCapsArgs = {};
     const all: { text: string; data: HubCapsData } = formatHubCapabilities(policy, inv, allArgs, "darwin");
     expect(all.data.items.find((i) => i.key === "mcp:peekaboo")?.enabled).toBe(false);
-    expect(all.data.items.find((i) => i.key === "mcp:cua_repl")?.computerUseEligible).toBe(true);
+    expect(all.data.items.find((i) => i.key === "mcp:cua_repl")).toMatchObject({
+      enabled: true,
+      computerUseEligible: true,
+    });
     expect(all.text).toContain("mcp:cua_repl");
     expect(all.text).toContain("支持 --no-outer-sandbox");
     expect(all.text).toContain("mcp:peekaboo");
@@ -379,6 +402,15 @@ describe("S6 regression: agent-api preloads capabilityInventory consistently for
       groups: [],
       truncated: false,
     };
+    ledger.patchCapabilities(
+      { kind: "pm", pmId },
+      {
+        set: {
+          [pluginCapabilityKey("codex", "unified-computer-use@openai-bundled")]: true,
+          [pluginCapabilityKey("codex", "computer-use@openai-bundled")]: true,
+        },
+      },
+    );
     const api = await createApiHarness(pluginInv);
     try {
       const createRes = await api.post("graph.create", {

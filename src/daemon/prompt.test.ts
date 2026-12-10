@@ -901,6 +901,36 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
       },
     });
     expect(allBlockedPrompt).toContain("点名的外接能力（mcp:blocked）在项目设置中未开启，本次未挂载任何外部 MCP、Skill 或连接器。");
+
+    const pluginBlockedPrompt = buildSystemPrompt(writableSeat, "claude", {
+      cwd: "/w/5",
+      runtime: {
+        workspace: { kind: "worktree", cwd: "/w/5", mainFolder: "/work/bare", writableAddDirs: [] },
+        sandbox: deriveSandboxBoundary({ vendor: "claude", platform: "darwin", readonly: false, osSandboxed: true }),
+        capabilities: deriveCapabilitiesBoundary(
+          { mode: "custom", allow: ["mcp:cua_repl"] },
+          defaultCapabilityPolicy("pm"),
+          {
+            scannedAt: 1,
+            truncated: false,
+            groups: [],
+            items: [
+              {
+                key: "mcp:cua_repl",
+                kind: "mcp",
+                name: "cua_repl",
+                description: null,
+                groupId: "mcp:plugin:claude:cua@synced",
+                vendors: ["claude"],
+                plugins: { claude: "cua@synced" },
+              },
+            ],
+          },
+          "claude",
+        ),
+      },
+    });
+    expect(pluginBlockedPrompt).toContain("点名的外接能力（mcp:cua_repl）在项目设置中未开启，本次未挂载任何外部 MCP、Skill 或连接器。");
   });
 
   it("同项目同角色同沙箱同能力的两个 Worker（不同 worktree / review cwd）生成 100% 字节一致的 System Prompt，同时保留可写附加目录与无沙箱路径指引", () => {

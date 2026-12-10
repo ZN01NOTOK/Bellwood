@@ -130,6 +130,31 @@ describe("统一能力底座：总助能力、Worker 三档、项目准备命令
     expect(inheritedOff.text).toContain("点名的外接能力一项都挂不上");
     expect(inheritedOff.text).toContain("mcp:codegraph 在这个项目的能力设置里是关的");
 
+    const pluginInv = {
+      scannedAt: 1,
+      truncated: false,
+      groups: [],
+      items: [
+        {
+          key: "mcp:plugin:sales:salesforce",
+          kind: "mcp" as const,
+          name: "plugin:sales:salesforce",
+          description: null,
+          groupId: "mcp:plugin:claude:sales@synced",
+          vendors: ["claude" as const],
+          plugins: { claude: "sales@synced" },
+        },
+      ],
+    };
+    const pluginBlocked = ledger.hubCall(
+      lin.sessionId,
+      "worker.start",
+      { title: "插件默认关", task: "t", vendor: "claude", noWorktree: true, caps: "custom", allow: ["mcp:plugin:sales:salesforce"] },
+      { capabilityInventory: pluginInv },
+    );
+    expect(pluginBlocked.text).toContain("点名的外接能力一项都挂不上");
+    expect(pluginBlocked.text).toContain("mcp:plugin:sales:salesforce 在这个项目的能力设置里是关的");
+
     for (const args of [{ caps: "custom" }, { caps: "none", allow: ["mcp:x"] }, { allow: ["mcp:x"] }, { caps: "all" }, { caps: "custom", allow: ["bogus"] }]) {
       expect(() => start({ title: "坏", task: "t", ...(args as object) })).toThrowError(LedgerRequestError);
     }

@@ -1026,6 +1026,107 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(visibleMcpVendorBadges(hostItem, true)).toBe(hostItem.vendors);
   });
 
+  it("applyVendorSync advances capabilities generation before and after write and invalidates [\"capabilities\", device]", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    api.vendorSyncPreview = () => ({ status: 200, body: preview });
+    api.vendorSyncApply = () => ({
+      status: 200,
+      body: { backupId: null, syncedMcpCount: 1, removedMcpCount: 0, linkedSkillCount: 0, unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1 },
+    });
+    api.install();
+    const { qc, wrapper } = makeWrapper();
+    const { queryGenerationOf } = await import("./query-client.ts");
+    const localGen = queryGenerationOf(qc, "capabilities::default");
+    const otherGen = queryGenerationOf(qc, "capabilities:tokyo:default");
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useVendorSyncSetting(undefined, "capabilities"), { wrapper });
+
+    act(() => result.current.previewVendorSync());
+    await waitFor(() => expect(result.current.preview).not.toBeNull());
+    const genBefore = localGen.gen;
+    const otherBefore = otherGen.gen;
+    act(() => result.current.applyVendorSync());
+    await waitFor(() => expect(result.current.preview).toBeNull());
+
+    expect(localGen.gen).toBeGreaterThan(genBefore);
+    expect(otherGen.gen).toBe(otherBefore);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["capabilities", ""] });
+  });
+
+  it("applyVendorSync finishing after unmount still advances generation and invalidates [\"capabilities\", device]", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const localApply = makeGate();
+    api.vendorSyncPreview = () => ({ status: 200, body: preview });
+    api.vendorSyncApply = async () => {
+      await localApply.gate;
+      return {
+        status: 200,
+        body: { backupId: null, syncedMcpCount: 1, removedMcpCount: 0, linkedSkillCount: 0, unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1 },
+      };
+    };
+    api.install();
+    const { qc, wrapper } = makeWrapper();
+    const { queryGenerationOf } = await import("./query-client.ts");
+    const localGen = queryGenerationOf(qc, "capabilities::default");
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const { result, unmount } = renderHook(() => useVendorSyncSetting(localClient, "capabilities"), { wrapper });
+
+    act(() => result.current.previewVendorSync());
+    await waitFor(() => expect(result.current.preview).not.toBeNull());
+    const genBefore = localGen.gen;
+    act(() => result.current.applyVendorSync());
+    await waitFor(() => expect(result.current.applying).toBe(true));
+    expect(localGen.gen).toBe(genBefore + 1);
+
+    unmount();
+    await settle(localApply.release, localApply.gate);
+    expect(localGen.gen).toBe(genBefore + 2);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["capabilities", ""] });
+  });
+
+  it("applyVendorSync finishing after switching computers still invalidates the original computer without overwriting the active summary", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const localApply = makeGate();
+    api.vendorSyncPreview = () => ({ status: 200, body: preview });
+    api.vendorSyncApply = async (_body, device) => {
+      if (device === null) {
+        await localApply.gate;
+        return {
+          status: 200,
+          body: { backupId: null, syncedMcpCount: 1, removedMcpCount: 0, linkedSkillCount: 0, unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1 },
+        };
+      }
+      return {
+        status: 200,
+        body: { backupId: null, syncedMcpCount: 2, removedMcpCount: 0, linkedSkillCount: 0, unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1 },
+      };
+    };
+    api.install();
+    const { qc, wrapper } = makeWrapper();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const tokyoClient = createClient("tokyo");
+    const { result, rerender } = renderHook(({ client }) => useVendorSyncSetting(client, "capabilities"), {
+      wrapper,
+      initialProps: { client: localClient },
+    });
+
+    act(() => result.current.previewVendorSync());
+    await waitFor(() => expect(result.current.preview).not.toBeNull());
+    act(() => result.current.applyVendorSync());
+    await waitFor(() => expect(result.current.applying).toBe(true));
+
+    rerender({ client: tokyoClient });
+    act(() => result.current.previewVendorSync());
+    await waitFor(() => expect(result.current.preview).not.toBeNull());
+    act(() => result.current.applyVendorSync());
+    await waitFor(() => expect(result.current.lastSummary).toBe("2 MCP synced"));
+
+    invalidateSpy.mockClear();
+    await settle(localApply.release, localApply.gate);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["capabilities", ""] });
+    expect(result.current.lastSummary).toBe("2 MCP synced");
+  });
+
   it("hasVendorSyncChanges returns false when every item is already synced or non-destructive no-op, and true for adds or removals", () => {
     expect(hasVendorSyncChanges(null, new Set(), new Set())).toBe(false);
     const allSynced: VendorSyncPreviewResponse = {

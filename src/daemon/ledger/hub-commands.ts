@@ -55,6 +55,7 @@ const modelsArgsSchema = z.object({
 const capsArgsSchema = z.object({
   kind: z.enum(CAPABILITY_KINDS).optional(),
   vendor: z.custom<AgentVendor>(isAgentVendor).optional(),
+  all: z.boolean().optional(),
 });
 
 const askArgsSchema = z.object({
@@ -264,6 +265,7 @@ function capsIn(
     {
       ...(parsed.data.kind !== undefined ? { kind: parsed.data.kind as CapabilityKind } : {}),
       ...(parsed.data.vendor !== undefined ? { vendor: parsed.data.vendor } : {}),
+      ...(parsed.data.all === true ? { all: true } : {}),
     },
     workerPlatform,
   );

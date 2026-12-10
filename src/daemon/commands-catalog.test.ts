@@ -1,7 +1,7 @@
 // 命令列表的缓存（方案第 5 节 8、20、22；正在跑的会话、commands_changed）。
 import { describe, expect, it, vi } from "vitest";
-import { COMMANDS_FRESH_MS, COMMANDS_RETRY_MS, type ComposerCommand } from "../shared/index.ts";
-import { createCommandCatalogs, type CommandsRequest } from "./commands-catalog.ts";
+import { COMMANDS_FRESH_MS, COMMANDS_RETRY_MS, defaultCapabilityPolicy, type ComposerCommand, type SessionCapabilities } from "../shared/index.ts";
+import { createCommandCatalogs, createSessionCapabilitiesResolver, filterCommandsByCapabilities, type CommandsRequest } from "./commands-catalog.ts";
 import { claudeComposerBase } from "../vendors/claude/composer.ts";
 import type { VendorComposer } from "./vendors/index.ts";
 
@@ -217,5 +217,122 @@ describe("命令列表", () => {
     expect(t.catalogs.cached(target("/c"))).not.toBeNull();
     await t.catalogs.list({ ...REQ, cwd: "/a" });
     expect(t.query).toHaveBeenCalledTimes(4);
+  });
+
+  it("按会话生效 CapabilityPolicy 过滤 / 斜杠命令（含禁用的技能、Pi skill: 前缀、关闭插件与 MCP 提示词），保留 builtin 且不污染底层缓存", async () => {
+    const raw: ComposerCommand[] = [
+      { name: "compact", description: "Compact", builtin: true },
+      { name: "verify", description: "Global skill" },
+      { name: "skill:verify", description: "Pi skill" },
+      { name: "sales:call-prep", description: "Plugin skill" },
+      { name: "sales:extra-cmd", description: "Plugin slash cmd" },
+      { name: "anthropic-skills:pdf", description: "Synced skill" },
+      { name: "mcp__linear__create_issue", description: "MCP prompt" },
+      { name: "mcp__codegraph__explore", description: "Allowed MCP prompt" },
+    ];
+    const deniedCaps: SessionCapabilities = {
+      deny: {
+        skills: ["verify", "sales:call-prep", "anthropic-skills:pdf"],
+        mcp: ["linear"],
+        connectors: [],
+        plugins: ["sales@synced"],
+        pluginOf: { skills: { "sales:call-prep": "sales@synced" }, mcp: {} },
+      },
+      allow: { skills: [], mcp: ["codegraph"] },
+    };
+    expect(names(filterCommandsByCapabilities(raw, deniedCaps))).toEqual(["compact", "mcp__codegraph__explore"]);
+
+    let activeCaps: SessionCapabilities | null = deniedCaps;
+    const query = vi.fn(async () => raw);
+    const catalogs = createCommandCatalogs({
+      vendors: { claude: { ...claudeComposerBase, queryCommands: query } },
+      queryRunning: async () => null,
+      resolveCapabilities: () => activeCaps,
+    });
+    expect(names(await catalogs.list(REQ))).toEqual(["compact", "mcp__codegraph__explore"]);
+    // Underlying cache stays unfiltered so another session or updated policy sees restored commands without re-probing.
+    activeCaps = null;
+    expect(names(await catalogs.list(REQ))).toEqual(names(raw));
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("createSessionCapabilitiesResolver 按会话角色与策略解析有效能力（关闭的插件从 / 命令中过滤）", async () => {
+    const resolver = createSessionCapabilitiesResolver({
+      sessions: {
+        get: (id) => (id === 1 ? { role: "pm", pmId: 1 } : id === 2 ? { role: "assistant", pmId: null } : null),
+      },
+      ledger: {
+        getRouterCapabilityPolicy: () => defaultCapabilityPolicy("router"),
+        getPmCapabilityPolicy: () => defaultCapabilityPolicy("pm"),
+        pmProjectMainFolder: () => "/repo",
+        getLaunchContext: () => ({}),
+      },
+      capabilityInventory: {
+        get: async () => ({
+          scannedAt: 1,
+          truncated: false,
+          groups: [],
+          items: [
+            { key: "skill:sales:call-prep", kind: "skill", name: "sales:call-prep", description: null, groupId: "g", vendors: ["claude"], dir: "/p", plugins: { claude: "sales@synced" } },
+            { key: "skill:verify", kind: "skill", name: "verify", description: null, groupId: "s", vendors: ["claude"], dir: "/s" },
+          ],
+        }),
+      },
+    });
+    const pmCaps = await resolver({ ...REQ, sessionId: 1 });
+    expect(pmCaps?.deny.plugins).toEqual(["sales@synced"]);
+    expect(pmCaps?.deny.skills).toEqual(["sales:call-prep"]);
+    const routerCaps = await resolver({ ...REQ, sessionId: 2 });
+    expect(routerCaps?.deny.skills).toEqual(["sales:call-prep", "verify"]);
+  });
+
+  it("关机后 list 不再调用 resolveCapabilities，且 createSessionCapabilitiesResolver 在 await inventory 后发现信号中止不再访问 ledger", async () => {
+    const resolveCapabilities = vi.fn(async () => null);
+    const catalogs = createCommandCatalogs({
+      vendors: { claude: { ...claudeComposerBase, queryCommands: async () => LIST } },
+      queryRunning: async () => null,
+      resolveCapabilities,
+    });
+    await catalogs.list(REQ);
+    expect(resolveCapabilities).toHaveBeenCalledTimes(1);
+    await catalogs.close();
+    expect(names(await catalogs.list(REQ))).toEqual(VISIBLE);
+    expect(resolveCapabilities).toHaveBeenCalledTimes(1);
+
+    const ac = new AbortController();
+    let releaseInventory!: () => void;
+    const heldInventory = new Promise<void>((resolve) => {
+      releaseInventory = resolve;
+    });
+    const getRouterCapabilityPolicy = vi.fn(() => defaultCapabilityPolicy("router"));
+    const getPmCapabilityPolicy = vi.fn(() => defaultCapabilityPolicy("pm"));
+    const getLaunchContext = vi.fn(() => ({}));
+    const resolver = createSessionCapabilitiesResolver({
+      sessions: {
+        get: (id) => (id === 1 ? { role: "assistant", pmId: null } : { role: "worker", pmId: 1 }),
+      },
+      ledger: {
+        getRouterCapabilityPolicy,
+        getPmCapabilityPolicy,
+        pmProjectMainFolder: () => "/repo",
+        getLaunchContext,
+      },
+      capabilityInventory: {
+        get: async () => {
+          await heldInventory;
+          return { scannedAt: 1, truncated: false, groups: [], items: [] };
+        },
+      },
+      signal: ac.signal,
+    });
+    const routerPending = resolver({ ...REQ, sessionId: 1 });
+    const workerPending = resolver({ ...REQ, sessionId: 2 });
+    ac.abort();
+    releaseInventory();
+    await expect(routerPending).resolves.toBeNull();
+    await expect(workerPending).resolves.toBeNull();
+    expect(getRouterCapabilityPolicy).not.toHaveBeenCalled();
+    expect(getPmCapabilityPolicy).not.toHaveBeenCalled();
+    expect(getLaunchContext).not.toHaveBeenCalled();
   });
 });

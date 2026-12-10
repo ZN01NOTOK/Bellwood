@@ -3,9 +3,11 @@
 import { HUB_CAPS_LIST_MAX } from "./limits.ts";
 import {
   CAPABILITY_KINDS,
-  capabilityEnabled,
+  capabilityItemEnabled,
   vendorSupportsCapabilityIsolation,
+  type CapabilityGroup,
   type CapabilityInventory,
+  type CapabilityItem,
   type CapabilityKey,
   type CapabilityKind,
   type CapabilityPolicy,
@@ -16,6 +18,7 @@ import { AGENT_VENDORS, vendorSpec, type AgentVendor } from "./vendors.ts";
 export interface HubCapsArgs {
   kind?: CapabilityKind;
   vendor?: AgentVendor;
+  all?: boolean;
 }
 
 export interface HubCapabilityEntry {
@@ -33,6 +36,8 @@ export interface HubCapsData {
   items: readonly HubCapabilityEntry[];
   totalMatched: number;
   truncated: boolean;
+  foldedPluginCount: number;
+  foldedPluginItemCount: number;
 }
 
 const KIND_ORDER: Readonly<Record<CapabilityKind, number>> = { mcp: 0, skill: 1, connector: 2 };
@@ -48,6 +53,32 @@ function computerUseEligibleKeys(inventory: CapabilityInventory, vendor: AgentVe
   return keys;
 }
 
+function pluginEntriesOf(
+  item: CapabilityItem,
+  group: CapabilityGroup | undefined,
+  vendor: AgentVendor | undefined,
+): Array<[AgentVendor, string]> {
+  if (vendor !== undefined) {
+    const pid = item.plugins?.[vendor] ?? (group?.source.kind === "plugin" && group.source.vendor === vendor ? group.source.plugin : undefined);
+    return pid !== undefined ? [[vendor, pid]] : [];
+  }
+  if (item.plugins !== undefined) {
+    const entries = (Object.entries(item.plugins) as Array<[AgentVendor, string | undefined]>).filter(
+      (entry): entry is [AgentVendor, string] => entry[1] !== undefined,
+    );
+    if (entries.length > 0) return entries;
+  }
+  if (group?.source.kind === "plugin") return [[group.source.vendor, group.source.plugin]];
+  return [];
+}
+
+function sourcePriorityOf(group: CapabilityGroup | undefined, isPlugin: boolean): number {
+  if (group?.source.kind === "project") return 0;
+  if (group?.source.kind === "global") return 1;
+  if (!isPlugin && group === undefined) return 1;
+  return 2;
+}
+
 export function formatHubCapabilities(
   policy: CapabilityPolicy,
   inventory: CapabilityInventory,
@@ -55,41 +86,81 @@ export function formatHubCapabilities(
   platform: string = process.platform,
 ): { text: string; data: HubCapsData } {
   const cuKeys = computerUseEligibleKeys(inventory, args.vendor, platform);
-  const matched: HubCapabilityEntry[] = inventory.items
-    .filter((item) => (args.kind === undefined || item.kind === args.kind) && (args.vendor === undefined || item.vendors.includes(args.vendor)))
-    .map((item) => {
-      const relevantVendors = args.vendor === undefined ? item.vendors : [args.vendor];
-      const controllable = relevantVendors.some((v) => vendorSupportsCapabilityIsolation(v, item.kind, inventory));
-      return {
+  const groupById = new Map(inventory.groups.map((g) => [g.id, g]));
+  const foldedPlugins = new Set<string>();
+  let foldedPluginItemCount = 0;
+
+  const visible: Array<{ entry: HubCapabilityEntry; priority: number }> = [];
+  for (const item of inventory.items) {
+    if (args.kind !== undefined && item.kind !== args.kind) continue;
+    if (args.vendor !== undefined && !item.vendors.includes(args.vendor)) continue;
+    const group = groupById.get(item.groupId);
+    const pluginEntries = pluginEntriesOf(item, group, args.vendor);
+    const isPlugin = pluginEntries.length > 0;
+    const effectiveItem =
+      item.plugins === undefined && pluginEntries.length > 0
+        ? { ...item, plugins: Object.fromEntries(pluginEntries) as Partial<Record<AgentVendor, string>> }
+        : item;
+    const relevantVendors = args.vendor === undefined ? item.vendors : [args.vendor];
+    const controllable = relevantVendors.some((v) => vendorSupportsCapabilityIsolation(v, item.kind, inventory));
+    const enabled = controllable ? capabilityItemEnabled(policy, effectiveItem, args.vendor) : true;
+
+    if (args.all !== true && isPlugin && controllable && !enabled) {
+      foldedPluginItemCount++;
+      for (const [v, pid] of pluginEntries) foldedPlugins.add(`${v}:${pid}`);
+      continue;
+    }
+
+    visible.push({
+      priority: sourcePriorityOf(group, isPlugin),
+      entry: {
         key: item.key,
         kind: item.kind,
         name: item.name,
-        enabled: controllable ? capabilityEnabled(policy, item.key) : true,
+        enabled,
         controllable,
         vendors: item.vendors,
         computerUseEligible: cuKeys.has(item.key),
-      };
-    })
-    .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      },
+    });
+  }
 
+  visible.sort(
+    (a, b) =>
+      Number(b.entry.enabled) - Number(a.entry.enabled) ||
+      a.priority - b.priority ||
+      KIND_ORDER[a.entry.kind] - KIND_ORDER[b.entry.kind] ||
+      (a.entry.key < b.entry.key ? -1 : a.entry.key > b.entry.key ? 1 : 0),
+  );
+
+  const matched = visible.map((v) => v.entry);
   const totalMatched = matched.length;
   const truncated = totalMatched > HUB_CAPS_LIST_MAX;
   const items = truncated ? matched.slice(0, HUB_CAPS_LIST_MAX) : matched;
+  const foldedPluginCount = foldedPlugins.size;
 
   const baseSummary = CAPABILITY_KINDS.map((kind) => `${kind} ${policy.base[kind] === "all" ? "全开" : "全关"}`).join("，");
   const filters: string[] = [];
   if (args.kind !== undefined) filters.push(`类别=${args.kind}`);
   if (args.vendor !== undefined) filters.push(`厂商=${args.vendor}`);
+  if (args.all === true) filters.push("含未开启插件");
   const filterNote = filters.length === 0 ? "" : `（筛选：${filters.join("，")}）`;
   const lines = [`项目外接能力策略：${baseSummary}${filterNote}`];
 
   if (items.length === 0) {
-    lines.push("当前没有匹配的外接能力。");
+    if (foldedPluginItemCount > 0) {
+      lines.push(`当前没有已开启的外接能力；已折叠 ${foldedPluginCount} 个未开启插件（共 ${foldedPluginItemCount} 项），加 --all 查看全部。`);
+    } else {
+      lines.push("当前没有匹配的外接能力。");
+    }
   } else {
     for (const item of items) {
       const state = !item.controllable ? "全局常开" : item.enabled ? "开启" : "关闭";
       const cuNote = item.computerUseEligible ? " [支持 --no-outer-sandbox]" : "";
       lines.push(`  - ${item.key} [${state}]，厂商 ${item.vendors.join("/")}${cuNote}`);
+    }
+    if (foldedPluginItemCount > 0) {
+      lines.push(`已折叠 ${foldedPluginCount} 个未开启插件（共 ${foldedPluginItemCount} 项），加 --all 查看全部。`);
     }
   }
   if (truncated) {
@@ -100,6 +171,6 @@ export function formatHubCapabilities(
   }
   return {
     text: lines.join("\n"),
-    data: { policy, items, totalMatched, truncated },
+    data: { policy, items, totalMatched, truncated, foldedPluginCount, foldedPluginItemCount },
   };
 }

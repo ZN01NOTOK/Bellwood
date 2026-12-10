@@ -283,9 +283,9 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     group: "caps",
     cli: "caps",
     summary: "查看当前项目可用的外接能力（skill/mcp/connector）及开关状态",
-    usage: `  ${hub} caps [--kind ${CAPABILITY_KINDS.join("|")}] [--vendor ${AGENT_VENDORS.join("|")}]
-                                                          查看当前项目可用的外接能力（skill/mcp/connector）、开关状态、适用厂商及是否支持 --no-outer-sandbox（只读）`,
-    allowedFlags: ["kind", "vendor"],
+    usage: `  ${hub} caps [--kind ${CAPABILITY_KINDS.join("|")}] [--vendor ${AGENT_VENDORS.join("|")}] [--all]
+                                                          查看当前项目可用的外接能力（skill/mcp/connector）、开关状态、适用厂商及是否支持 --no-outer-sandbox（默认折叠未开启插件，--all 展开全部，只读）`,
+    allowedFlags: ["kind", "vendor", "all"],
     minPositionals: 0,
     maxPositionals: 0,
   }),

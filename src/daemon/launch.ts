@@ -303,12 +303,12 @@ function ownerPrivateEnvOf(
 async function sessionCapabilities(
   inventory: LaunchPreparerOptions["capabilityInventory"],
   vendor: string,
-  readPolicy: () => CapabilityPolicy | undefined,
+  readPolicy: (snapshot: CapabilityInventory) => CapabilityPolicy | undefined,
   projectDir: string | null,
 ): Promise<{ capabilities?: SessionCapabilities; capabilityFingerprint?: string; inventory?: CapabilityInventory }> {
   if (inventory === undefined || !isAgentVendor(vendor)) return {};
   const snapshot = await inventory.get({ projectDir });
-  const policy = readPolicy();
+  const policy = readPolicy(snapshot);
   if (policy === undefined) return {};
   const capabilityLaunch = VENDOR_DAEMONS[vendor].capabilityLaunch;
   const capabilities = capabilityLaunch === undefined ? undefined : resolveSessionCapabilities(policy, snapshot, vendor) ?? undefined;
@@ -345,9 +345,9 @@ function agentCapabilityReader(options: LaunchPreparerOptions, vendor: AgentVend
   const pmId = ctx.pm.id;
   const worker = ctx.role === "worker" ? ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES : null;
   const projectDir = ctx.project?.mainFolder.trim() || null;
-  return () => sessionCapabilities(capabilityInventory, vendor, () => {
+  return () => sessionCapabilities(capabilityInventory, vendor, (snapshot) => {
     const project = capabilityPolicies.getPmCapabilityPolicy(pmId);
-    return worker === null ? project : workerCapabilityPolicy(project, worker);
+    return worker === null ? project : workerCapabilityPolicy(project, worker, snapshot, vendor);
   }, projectDir);
 }
 
@@ -452,12 +452,13 @@ function deriveLaunchRuntimeBoundary(input: {
   writeScope: WriteScope | null;
   homeDir?: string;
   projectPolicy?: CapabilityPolicy;
+  inventory?: CapabilityInventory;
 }): RuntimeEnvironmentBoundary {
-  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir, projectPolicy } = input;
+  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir, projectPolicy, inventory } = input;
   const readonly = ctx.worker?.readonly === true;
   const review = ctx.worker?.review !== undefined;
   const sandbox = deriveSandboxBoundary({ vendor, platform, readonly, osSandboxed, readonlyKernelSandboxed, outerSandbox });
-  const capabilities = deriveCapabilitiesBoundary(ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES, projectPolicy);
+  const capabilities = deriveCapabilitiesBoundary(ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES, projectPolicy, inventory, vendor);
   if (ctx.worker?.kind === "side_chat") return { sandbox, capabilities };
   return {
     workspace: {
@@ -662,6 +663,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           runtime: deriveLaunchRuntimeBoundary({
             ctx, session, vendor: vendor ?? promptVendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir,
             projectPolicy: options.capabilityPolicies?.getPmCapabilityPolicy(ctx.pm.id),
+            inventory,
           }),
         };
     if (!sideChatSnapshotReady) writeFileSync(promptFile, buildSystemPrompt(seat, promptVendor, promptEnv), { mode: 0o600 });

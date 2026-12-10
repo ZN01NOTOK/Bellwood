@@ -26,6 +26,7 @@ import {
 } from "../shared/index.ts";
 import type {
   AgentVendor,
+  CapabilityInventory,
   CapabilityKey,
   CapabilityPolicy,
   PersonaUpdate,
@@ -354,10 +355,15 @@ export function deriveSandboxBoundary(input: SandboxBoundaryInput): SandboxBound
 export function deriveCapabilitiesBoundary(
   capabilities: WorkerCapabilities = INHERIT_WORKER_CAPABILITIES,
   projectCapabilities?: CapabilityPolicy,
+  inventory?: CapabilityInventory,
+  vendor?: AgentVendor,
 ): CapabilitiesBoundary {
   if (capabilities.mode === "inherit") return { mode: "inherit" };
   if (capabilities.mode === "none") return { mode: "none" };
-  const blocked = projectCapabilities === undefined ? [] : blockedWorkerCapabilities(projectCapabilities, capabilities);
+  const blocked =
+    projectCapabilities === undefined
+      ? []
+      : blockedWorkerCapabilities(projectCapabilities, capabilities, inventory, vendor);
   const mounted = capabilities.allow.filter((key) => !blocked.includes(key));
   return { mode: "custom", mounted, blocked };
 }

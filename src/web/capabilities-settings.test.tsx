@@ -61,21 +61,33 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     expect(within(panel).queryByRole("region", { name: "MCP servers" })).not.toBeInTheDocument();
   });
 
-  it("插件包默认收起，一行总开关管它旗下的 MCP 和技能；展开后每项带种类小标和自己的开关", async () => {
+  it("插件包默认收起且默认关闭（Opt-in），整包开关发 plugin:<vendor>:<id>；半开态显示为开，点总开关整组全关", async () => {
     const { api, user } = await boot();
     const panel = await openCapabilities(user);
     const vendorSection = region(panel, lead);
     const design = within(vendorSection).getByRole("button", { name: /^design/ });
+    const designSwitch = within(vendorSection).getByRole("switch", { name: "design" });
     expect(design).toHaveAttribute("aria-expanded", "false");
-    expect(design).toHaveTextContent("2 of 2");
+    expect(design).toHaveTextContent("0 of 2");
+    expect(designSwitch).toHaveAttribute("aria-checked", "false");
     await user.click(design);
     expect(within(vendorSection).getByText("figma").parentElement).toHaveTextContent("figmaMCP");
     expect(within(vendorSection).getByText("critique").parentElement).toHaveTextContent("critiqueSkill");
-    await user.click(within(vendorSection).getByRole("switch", { name: "design" }));
-    await waitFor(() => expect(design).toHaveTextContent("0 of 2"));
-    expect(patches(api, /^\/api\/defaults\/capabilities$/)).toEqual([{ set: { "mcp:plugin:design:figma": false, "skill:design:critique": false } }]);
+    await user.click(designSwitch);
+    await waitFor(() => expect(design).toHaveTextContent("2 of 2"));
+    expect(designSwitch).toHaveAttribute("aria-checked", "true");
+    expect(patches(api, /^\/api\/defaults\/capabilities$/)).toEqual([{ set: { [`plugin:${DEFAULT_AGENT_VENDOR}:design@synced`]: true } }]);
+
     await user.click(within(vendorSection).getByRole("switch", { name: "critique" }));
     await waitFor(() => expect(design).toHaveTextContent("1 of 2"));
+    // Half-open group switch must render checked=true and turn the whole group off on click.
+    expect(designSwitch).toHaveAttribute("aria-checked", "true");
+    await user.click(designSwitch);
+    await waitFor(() => expect(design).toHaveTextContent("0 of 2"));
+    expect(designSwitch).toHaveAttribute("aria-checked", "false");
+    expect(patches(api, /^\/api\/defaults\/capabilities$/).at(-1)).toEqual({
+      set: { [`plugin:${DEFAULT_AGENT_VENDOR}:design@synced`]: false, "skill:design:critique": null },
+    });
   });
 
   it("独立的 MCP 直接露出成一行；只有部分厂商能用的标出是哪几家", async () => {
@@ -270,7 +282,7 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     const { api, user } = await boot("#/pm/1");
     const page = await screen.findByRole("complementary", { name: "小林's settings" });
     const entry = await within(within(page).getByRole("navigation", { name: "Project manager settings pages" })).findByRole("button", { name: /Capabilities/ });
-    await waitFor(() => expect(entry).toHaveTextContent("10/10"));
+    await waitFor(() => expect(entry).toHaveTextContent("7/10"));
     await user.click(entry);
     const caps = await screen.findByRole("complementary", { name: "小林's settings" });
     expect(window.location.hash).toBe("#/pm/1/capabilities");

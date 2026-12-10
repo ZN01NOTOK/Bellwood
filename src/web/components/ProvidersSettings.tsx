@@ -34,7 +34,7 @@ import {
 import { ProvidersFallbackGroup } from "./FallbackSettings.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
+import { VendorSyncRescanAction } from "./VendorSyncSettings.tsx";
 
 function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
   const status = model.status;
@@ -459,7 +459,6 @@ export function ProvidersSettings({
   deviceKeyRef.current = model.deviceKey;
   const childEscapeRef = useRef<(() => boolean) | null>(null);
   const rowButtonsRef = useRef(new Map<AgentVendor, HTMLButtonElement>());
-  const syncTriggerRef = useRef<HTMLButtonElement | null>(null);
   const lastTriggerRef = useRef<{ kind: "provider"; vendor: AgentVendor } | { kind: "vendor-sync" } | null>(null);
   const pendingRestoreFocusRef = useRef(false);
 
@@ -505,7 +504,7 @@ export function ProvidersSettings({
     pendingRestoreFocusRef.current = false;
     const target = lastTriggerRef.current;
     if (target === null) return;
-    const el = target.kind === "vendor-sync" ? syncTriggerRef.current : rowButtonsRef.current.get(target.vendor) ?? null;
+    const el = target.kind === "vendor-sync" ? null : rowButtonsRef.current.get(target.vendor) ?? null;
     if (el?.isConnected) el.focus();
   }, [activeDetail]);
 
@@ -573,11 +572,6 @@ export function ProvidersSettings({
     );
   };
 
-  const handleVendorSyncTrigger = () => {
-    lastTriggerRef.current = { kind: "vendor-sync" };
-    vendor.previewVendorSync();
-  };
-
   const handleCloseSettings = onClose
     ? () => {
         cancelActiveSignInIfOwned();
@@ -626,7 +620,6 @@ export function ProvidersSettings({
   const readyCount = model.status ? model.status.providers.filter((p) => p.availability === "available").length : null;
   const labels = activeDetail !== null ? detailLabelsOf(activeDetail) : null;
   const selectedVendor = split && activeDetail !== null && activeDetail.kind !== "vendor-sync" ? activeDetail.item.vendor : null;
-  const syncSelected = split && activeDetail?.kind === "vendor-sync";
   const splitOpen = split && activeDetail !== null;
   const detailPane = activeDetail !== null && labels !== null && (
     <ProvidersDetailPane
@@ -699,14 +692,6 @@ export function ProvidersSettings({
               onOpenSignIn={(v) => openProvider(v, "signin")}
               onOpenAccount={(v) => openProvider(v, "account")}
             />
-            {!mobile && (
-              <VendorSyncRow
-                vendor={vendor}
-                selected={syncSelected}
-                triggerRef={syncTriggerRef}
-                onTrigger={handleVendorSyncTrigger}
-              />
-            )}
           </div>
         </div>
         {detailPane}

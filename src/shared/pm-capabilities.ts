@@ -150,7 +150,7 @@ function sortedRecord(map: ReadonlyMap<string, string>): Record<string, string> 
   return Object.fromEntries([...map.entries()].sort(([a], [b]) => cmpStr(a, b)));
 }
 
-function kindOfCapabilityKey(key: CapabilityKey): CapabilityKind {
+function kindOfCapabilityKey(key: CapabilityKey): CapabilityKind | "plugin" {
   if (key.startsWith("skill:") && key.length > 6) return "skill";
   if (key.startsWith("mcp:") && key.length > 4) return "mcp";
   if (key.startsWith("connector:")) {
@@ -158,7 +158,23 @@ function kindOfCapabilityKey(key: CapabilityKey): CapabilityKind {
     const sep = rest.indexOf(":");
     if (sep > 0 && sep + 1 < rest.length) return "connector";
   }
+  if (key.startsWith("plugin:")) {
+    const rest = key.slice("plugin:".length);
+    const sep = rest.indexOf(":");
+    if (sep > 0 && sep + 1 < rest.length) return "plugin";
+  }
   throw new RangeError(`invalid capability key: ${key}`);
+}
+
+export function isPluginCapabilityKey(key: string): boolean {
+  if (!key.startsWith("plugin:")) return false;
+  const rest = key.slice("plugin:".length);
+  const sep = rest.indexOf(":");
+  return sep > 0 && sep + 1 < rest.length;
+}
+
+export function pluginCapabilityKey(vendor: AgentVendor, pluginId: string): CapabilityKey {
+  return `plugin:${vendor}:${pluginId}`;
 }
 
 export function isValidCapabilityKey(key: string): boolean {
@@ -176,12 +192,41 @@ export function defaultCapabilityPolicy(scope: CapabilityScope["kind"]): Capabil
   return { base: scope === "router" ? NO_CAPABILITIES_BASE : ALL_CAPABILITIES_BASE, overrides: {} };
 }
 
+function baseDefaultOf(base: CapabilityBaseMap, key: CapabilityKey): boolean {
+  const kind = kindOfCapabilityKey(key);
+  // Installed vendor plugins are opt-in by default so bundled catalogs stay off until enabled.
+  return kind === "plugin" ? false : base[kind] === "all";
+}
+
 export function capabilityEnabled(policy: CapabilityPolicy, key: CapabilityKey): boolean {
   if (Object.hasOwn(policy.overrides, key)) {
     return policy.overrides[key]!;
   }
-  const kind = kindOfCapabilityKey(key);
-  return policy.base[kind] === "all";
+  return baseDefaultOf(policy.base, key);
+}
+
+export function capabilityItemEnabled(
+  policy: CapabilityPolicy,
+  item: Pick<CapabilityItem, "key" | "plugins">,
+  vendor?: AgentVendor,
+): boolean {
+  if (Object.hasOwn(policy.overrides, item.key)) {
+    return policy.overrides[item.key]!;
+  }
+  if (vendor !== undefined) {
+    const pluginId = item.plugins?.[vendor];
+    if (pluginId !== undefined) return capabilityEnabled(policy, pluginCapabilityKey(vendor, pluginId));
+    return capabilityEnabled(policy, item.key);
+  }
+  if (item.plugins !== undefined) {
+    const entries = (Object.entries(item.plugins) as Array<[AgentVendor, string | undefined]>).filter(
+      (entry): entry is [AgentVendor, string] => entry[1] !== undefined,
+    );
+    if (entries.length > 0) {
+      return entries.some(([v, pluginId]) => capabilityEnabled(policy, pluginCapabilityKey(v, pluginId)));
+    }
+  }
+  return capabilityEnabled(policy, item.key);
 }
 
 export function capabilityKey(kind: CapabilityKind, name: string, vendor?: AgentVendor): CapabilityKey {
@@ -192,11 +237,24 @@ export function capabilityKey(kind: CapabilityKind, name: string, vendor?: Agent
   return `${kind}:${name}`;
 }
 
+function hasEnabledPluginOverride(overrides: ReadonlyMap<CapabilityKey, boolean>): boolean {
+  for (const [key, on] of overrides) {
+    if (on && isPluginCapabilityKey(key)) return true;
+  }
+  return false;
+}
+
 function withoutRedundant(base: CapabilityBaseMap, overrides: ReadonlyMap<CapabilityKey, boolean>): CapabilityPolicy {
+  const keepFalseUnderNone = hasEnabledPluginOverride(overrides);
   const kept: Record<CapabilityKey, boolean> = {};
   for (const key of [...overrides.keys()].sort(cmpStr)) {
     const on = overrides.get(key)!;
-    if (on !== (base[kindOfCapabilityKey(key)] === "all")) kept[key] = on;
+    const kind = kindOfCapabilityKey(key);
+    if (kind === "plugin") {
+      if (on) kept[key] = true;
+    } else if (on !== (base[kind] === "all") || (!on && keepFalseUnderNone)) {
+      kept[key] = on;
+    }
   }
   return { base, overrides: kept };
 }
@@ -215,11 +273,15 @@ export function capabilityLayerEmpty(layer: CapabilityLayer): boolean {
 }
 
 export function capabilityPinned(layer: CapabilityLayer, key: CapabilityKey): boolean {
-  return Object.hasOwn(layer.overrides, key) || layer.base[kindOfCapabilityKey(key)] !== undefined;
+  if (Object.hasOwn(layer.overrides, key)) return true;
+  const kind = kindOfCapabilityKey(key);
+  return kind !== "plugin" && layer.base[kind] !== undefined;
 }
 
 function inheritedEnabled(defaults: CapabilityPolicy, layer: CapabilityLayer, key: CapabilityKey): boolean {
-  const pinned = layer.base[kindOfCapabilityKey(key)];
+  const kind = kindOfCapabilityKey(key);
+  if (kind === "plugin") return capabilityEnabled(defaults, key);
+  const pinned = layer.base[kind];
   return pinned === undefined ? capabilityEnabled(defaults, key) : pinned === "all";
 }
 
@@ -231,7 +293,8 @@ export function layerCapabilityPolicy(defaults: CapabilityPolicy, layer: Capabil
   };
   const overrides = new Map<CapabilityKey, boolean>();
   for (const [key, on] of Object.entries(defaults.overrides)) {
-    if (layer.base[kindOfCapabilityKey(key)] === undefined) overrides.set(key, on);
+    const kind = kindOfCapabilityKey(key);
+    if (kind === "plugin" || layer.base[kind] === undefined) overrides.set(key, on);
   }
   for (const [key, on] of Object.entries(layer.overrides)) overrides.set(key, on);
   return withoutRedundant(base, overrides);
@@ -271,7 +334,7 @@ export function resolveSessionCapabilities(
   let anyDisabled = false;
 
   for (const item of visibleItems) {
-    const enabled = capabilityEnabled(policy, item.key);
+    const enabled = capabilityItemEnabled(policy, item, vendor);
     const pluginId = item.plugins?.[vendor];
     if (pluginId !== undefined) pluginAllOff.set(pluginId, (pluginAllOff.get(pluginId) ?? true) && !enabled);
     if (!enabled) {
@@ -296,8 +359,9 @@ export function resolveSessionCapabilities(
   }
 
   if (
-    CAPABILITY_KINDS.every((kind) => !vendorSupportsCapabilityIsolation(vendor, kind, inventory) || policy.base[kind] === "all") &&
-    !anyDisabled
+    !anyDisabled &&
+    (CAPABILITY_KINDS.every((kind) => !vendorSupportsCapabilityIsolation(vendor, kind, inventory) || policy.base[kind] === "all") ||
+      (allowSkillsByName.size === 0 && allowMcp.size === 0))
   ) {
     return null;
   }
@@ -348,7 +412,7 @@ export function workerCapabilitiesOf(mode: unknown, allow: unknown): WorkerCapab
       const violation = checkHubLimitAmount("worker.allowKey", key.length);
       if (violation !== null) return { error: formatHubLimitViolations([violation]) };
     }
-    if (typeof key !== "string" || !isValidCapabilityKey(key)) return { error: `不认识的能力 ${String(key)}：${CAPABILITY_KEY_HINT}` };
+    if (typeof key !== "string" || !isValidCapabilityKey(key) || isPluginCapabilityKey(key)) return { error: `不认识的能力 ${String(key)}：${CAPABILITY_KEY_HINT}` };
   }
   return { mode: "custom", allow: (keys as string[]).sort(cmpStr) };
 }
@@ -370,12 +434,34 @@ export function parseWorkerCapabilitiesJson(raw: string | null): WorkerCapabilit
   return "error" in caps ? { mode: "none" } : caps;
 }
 
-export function workerCapabilityPolicy(project: CapabilityPolicy, worker: WorkerCapabilities): CapabilityPolicy {
+export function workerCapabilityPolicy(
+  project: CapabilityPolicy,
+  worker: WorkerCapabilities,
+  inventory?: CapabilityInventory,
+  vendor?: AgentVendor,
+): CapabilityPolicy {
   if (worker.mode === "inherit") return project;
-  const allow = worker.mode === "custom" ? worker.allow.filter((key) => capabilityEnabled(project, key)) : [];
+  const itemsByKey = inventory ? new Map(inventory.items.map((item) => [item.key, item])) : null;
+  const allow =
+    worker.mode === "custom"
+      ? worker.allow.filter((key) => {
+          const item = itemsByKey?.get(key);
+          return item !== undefined ? capabilityItemEnabled(project, item, vendor) : capabilityEnabled(project, key);
+        })
+      : [];
   return { base: NO_CAPABILITIES_BASE, overrides: Object.fromEntries(allow.map((key) => [key, true])) };
 }
 
-export function blockedWorkerCapabilities(project: CapabilityPolicy, worker: WorkerCapabilities): CapabilityKey[] {
-  return worker.mode === "custom" ? worker.allow.filter((key) => !capabilityEnabled(project, key)) : [];
+export function blockedWorkerCapabilities(
+  project: CapabilityPolicy,
+  worker: WorkerCapabilities,
+  inventory?: CapabilityInventory,
+  vendor?: AgentVendor,
+): CapabilityKey[] {
+  if (worker.mode !== "custom") return [];
+  const itemsByKey = inventory ? new Map(inventory.items.map((item) => [item.key, item])) : null;
+  return worker.allow.filter((key) => {
+    const item = itemsByKey?.get(key);
+    return !(item !== undefined ? capabilityItemEnabled(project, item, vendor) : capabilityEnabled(project, key));
+  });
 }

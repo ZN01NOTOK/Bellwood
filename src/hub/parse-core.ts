@@ -76,7 +76,7 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
     return { command: "models", body, textSource: null };
   }
   if (group === "caps") {
-    allowOnly(values, ["kind", "vendor"], "caps");
+    allowOnly(values, ["kind", "vendor", "all"], "caps");
     expectPositionals(positionals.slice(1), 0, "caps");
     if (values.kind !== undefined && !(CAPABILITY_KINDS as readonly string[]).includes(values.kind)) {
       throw new UsageError(`--kind 只能是 ${CAPABILITY_KINDS.join("、")}`);
@@ -87,6 +87,7 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
     const body: Record<string, unknown> = {};
     if (values.kind !== undefined) body.kind = values.kind as CapabilityKind;
     if (values.vendor !== undefined) body.vendor = values.vendor;
+    if (values.all === true) body.all = true;
     return { command: "caps", body, textSource: null };
   }
   if (group === "project" && action === "create") {

@@ -1,11 +1,13 @@
-import type { CapabilityInventory, SandboxApprovalRecord, WorkerCapabilities } from "../src/shared/index.ts";
+import { pluginCapabilityKey, type CapabilityInventory, type SandboxApprovalRecord, type WorkerCapabilities } from "../src/shared/index.ts";
 
 export const COMPUTER_USE = "mcp:cua_repl";
+export const COMPUTER_USE_PLUGIN_ID = "unified-computer-use@openai-bundled";
+export const COMPUTER_USE_PLUGIN_KEY = pluginCapabilityKey("codex", COMPUTER_USE_PLUGIN_ID);
 export const COMPUTER_USE_CAPS: WorkerCapabilities = { mode: "custom", allow: [COMPUTER_USE] };
 export const COMPUTER_USE_INVENTORY = {
   scannedAt: 1, truncated: false, groups: [],
   items: [{ key: COMPUTER_USE, kind: "mcp", name: "cua_repl", description: null, groupId: "plugin", vendors: ["codex"],
-    plugins: { codex: "unified-computer-use@openai-bundled" } }],
+    plugins: { codex: COMPUTER_USE_PLUGIN_ID } }],
 } satisfies CapabilityInventory;
 
 export const SANDBOX_APPROVAL: SandboxApprovalRecord = {

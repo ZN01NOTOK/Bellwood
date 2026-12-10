@@ -254,14 +254,26 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
   );
 }
 
-const canHost = (row: HubOrderRow) =>
-  row.node !== null && row.node.phase !== "offline" && row.node.phase !== "unavailable";
+// Mirrors daemon FeishuService.eligibleForLease(): only ready, synced, enabled, non-auth-failed nodes can take the lease.
+const LEASE_ELIGIBLE_STATES: ReadonlySet<FeishuConnectionState> = new Set([
+  "connecting",
+  "awaiting_owner",
+  "needs_permission",
+  "connected",
+]);
+
+function canHost(row: HubOrderRow): boolean {
+  const node = row.node;
+  if (node === null || node.phase !== "ready" || node.status === null || node.sync === "unconfigured") return false;
+  return LEASE_ELIGIBLE_STATES.has(node.status.state);
+}
 
 function HubRow({ row, priority, anyHost, account, actions }: { row: HubOrderRow; priority: readonly DeviceId[]; anyHost: boolean; account: Account; actions: ChannelsActions }) {
   const moving = account.busy?.startsWith("priority") ?? false;
   const promoting = account.busy === `priority:${row.id}`;
   const node = row.node;
   const eligible = row.rank !== null && canHost(row);
+  const canKeepAsHost = row.isHub && eligible && row.rank !== null && row.rank > 1;
   return (
     <SettingsRow
       label={row.name}
@@ -273,7 +285,19 @@ function HubRow({ row, priority, anyHost, account, actions }: { row: HubOrderRow
         <span className="info-actions shrink-0">
           {node !== null && retryable(node) && <InfoAction onClick={() => actions.retryNode(node.key)}>Retry</InfoAction>}
           {row.isHub ? (
-            <Pill tone="positive">Host</Pill>
+            <>
+              <Pill tone="positive">Host</Pill>
+              {canKeepAsHost && (
+                <InfoAction
+                  aria-label={`Keep ${row.name} as host`}
+                  disabled={moving}
+                  onClick={() => void account.setPriority(promotePriority(priority, row.id), row.id)}
+                >
+                  {promoting && <Loader2 className="size-4" aria-hidden="true" />}
+                  Keep as host
+                </InfoAction>
+              )}
+            </>
           ) : eligible && row.rank === 1 ? (
             <span className="settings-meta">{anyHost ? "Switching…" : "Preferred host"}</span>
           ) : eligible ? (
@@ -364,6 +388,14 @@ function ProjectGroups({ view, actions }: { view: FeishuChannelsView; actions: C
       })
     : nodes.map((node) => ({ node, groups: node.groups }));
   const matchedCount = visibleNodes.reduce((sum, entry) => sum + entry.groups.length, 0);
+  const showCard = open || totalGroups === 0;
+  const renderedNodeKeys = new Set(showCard && !(searching && matchedCount === 0) ? visibleNodes.map(({ node }) => node.key) : []);
+  const hiddenErrors = nodes.flatMap((node) => {
+    if (renderedNodeKeys.has(node.key)) return [];
+    const error = actions.errors[`node:${node.key}`];
+    return error === undefined ? [] : [{ node, error }];
+  });
+  const showBody = showCard || hiddenErrors.length > 0;
 
   return (
     <SettingsGroup
@@ -383,7 +415,7 @@ function ProjectGroups({ view, actions }: { view: FeishuChannelsView; actions: C
       }
     >
       {totalGroups > 0 && (
-        <div className={cn("flex items-center gap-3", open && "mb-3")}>
+        <div className={cn("flex items-center gap-3", showBody && "mb-3")}>
           <SearchField label="Search project groups" value={query} onChange={setQuery} />
           <Button
             type="button"
@@ -408,20 +440,24 @@ function ProjectGroups({ view, actions }: { view: FeishuChannelsView; actions: C
           </Button>
         </div>
       )}
-      {(open || totalGroups === 0) && (
+      {showBody && (
         <div className="info-card">
-          {searching && matchedCount === 0 ? (
-            <div className={cn(INFO_ROW, "justify-between gap-x-4")}>
-              <p role="status" className="text-minor text-muted-foreground">
-                No project groups match “{query.trim()}”.
-              </p>
-              <InfoAction onClick={() => setQuery("")}>Show all</InfoAction>
-            </div>
-          ) : (
-            visibleNodes.map(({ node, groups }) => (
-              <NodeGroups key={node.key} node={node} groups={groups} multi={view.multiDevice} actions={actions} />
-            ))
-          )}
+          {hiddenErrors.map(({ node, error }) => (
+            <RowError key={node.key}>{view.multiDevice ? `${node.name}: ${failureText(error)}` : failureText(error)}</RowError>
+          ))}
+          {showCard &&
+            (searching && matchedCount === 0 ? (
+              <div className={cn(INFO_ROW, "justify-between gap-x-4")}>
+                <p role="status" className="text-minor text-muted-foreground">
+                  No project groups match “{query.trim()}”.
+                </p>
+                <InfoAction onClick={() => setQuery("")}>Show all</InfoAction>
+              </div>
+            ) : (
+              visibleNodes.map(({ node, groups }) => (
+                <NodeGroups key={node.key} node={node} groups={groups} multi={view.multiDevice} actions={actions} />
+              ))
+            ))}
         </div>
       )}
     </SettingsGroup>

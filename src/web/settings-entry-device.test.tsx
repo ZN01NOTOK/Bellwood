@@ -116,3 +116,41 @@ it("reads a remote project's capabilities from its computer and opens that compu
   expect(await within(caps).findByRole("combobox", { name: "Computer" })).toHaveTextContent("Tokyo");
   await waitFor(() => expect(remote.callsTo("GET", /^\/api\/defaults\/capabilities$/)).not.toHaveLength(0));
 });
+
+it("clears Providers row errors when switching shared Computer from Resources", async () => {
+  const { local, user } = await boot("#/c/1");
+  const baseStatus = local.providersStatus;
+  local.providersStatus = async (opts) => {
+    const reply = await baseStatus(opts);
+    const body = reply.body as { providers: Array<Record<string, unknown>> };
+    return {
+      ...reply,
+      body: {
+        ...body,
+        providers: body.providers.map((p) =>
+          p.vendor === "codex" ? { ...p, installed: false, availability: "not_installed", canInstall: true, canUpdate: false } : p,
+        ),
+      },
+    };
+  };
+  local.providerInstall = () => ({ status: 400, body: { error: "Mac Studio local disk full" } });
+
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = await screen.findByRole("dialog", { name: "Settings" });
+  await user.click(within(dialog).getByRole("tab", { name: "Providers" }));
+  const providers = within(dialog).getByRole("tabpanel", { name: "Providers" });
+  expect(await within(providers).findByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
+
+  await user.click(await within(providers).findByRole("button", { name: /^Install/ }));
+  expect(await within(providers).findByText("Mac Studio local disk full")).toBeVisible();
+
+  await user.click(within(dialog).getByRole("tab", { name: "Resources" }));
+  const resources = within(dialog).getByRole("tabpanel", { name: "Resources" });
+  await user.click(within(resources).getByRole("combobox", { name: "Computer" }));
+  await user.click(await screen.findByRole("option", { name: "Tokyo" }));
+
+  await user.click(within(dialog).getByRole("tab", { name: "Providers" }));
+  const reopened = within(dialog).getByRole("tabpanel", { name: "Providers" });
+  expect(await within(reopened).findByRole("combobox", { name: "Computer" })).toHaveTextContent("Tokyo");
+  expect(within(reopened).queryByText("Mac Studio local disk full")).toBeNull();
+});

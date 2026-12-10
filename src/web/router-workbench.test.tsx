@@ -1395,12 +1395,16 @@ describe("时间流：指令回合", () => {
     // 目标胶囊用完就收起
     expect(screen.queryByRole("button", { name: /Remove target/ })).toBeNull();
 
-    // 2. 本机目标不写设备（守护进程按本机处理）
+    // 2. 本机目标也显式携带真实 DeviceId（确保远端 Router Host 不会误判为 Host 自身）
     await user.type(input, "@agent");
     await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
     await user.type(input, "跑一遍全量测试{Enter}");
     await waitFor(() => expect(commandCalls()).toHaveLength(2));
-    expect((commandCalls()[1]?.body as { target: unknown }).target).toEqual({ pmId: 1, projectId: 10 });
+    expect((commandCalls()[1]?.body as { target: unknown }).target).toEqual({
+      deviceId: "00000000-0000-4000-8000-000000000001",
+      pmId: 1,
+      projectId: 10,
+    });
 
     // 3. 不带 @ 直接输入自然语言发令：没有 target
     await user.type(input, "帮我看看哪台机器在忙{Enter}");
@@ -2497,11 +2501,12 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     await openRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
-    // 窄窗防溢出结构校验：header 带 min-w-0 overflow-hidden justify-between，左侧组 shrink-0，右侧模型按钮 min-w-0 max-w-full overflow-hidden + 文本 truncate
+    // 窄窗防溢出结构校验：header 带 min-w-0 overflow-hidden justify-between，左侧组 min-w-0 flex-1（h1 shrink-0），右侧模型按钮 min-w-0 max-w-full overflow-hidden + 文本 truncate
     const heading = screen.getByRole("heading", { level: 1, name: "Router" });
     const header = heading.closest("header")!;
     expect(header).toHaveClass("min-w-0", "overflow-hidden", "justify-between");
-    expect(heading.parentElement).toHaveClass("min-w-0", "shrink-0");
+    expect(heading.parentElement).toHaveClass("min-w-0", "flex-1");
+    expect(heading).toHaveClass("shrink-0");
 
     const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${firstPresetShort}`) });
     expect(trigger).toHaveClass("min-w-0", "max-w-full", "overflow-hidden");
@@ -2534,5 +2539,137 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     // 手机端点击 Add provider… 关闭抽屉并钻取进入 #/settings/providers
     await user.click(within(drawer).getByRole("button", { name: "Add provider…" }));
     await waitFor(() => expect(window.location.hash).toBe("#/settings/providers"));
+  });
+
+  it("多设备选远端 Host 时展示 Hosted on <Host>、旧版 Host 回 403 forbidden_peer 展示升级提示，且上传附件期间切换 Host 不丢稿也不混发旧附件", async () => {
+    const tokyoSnap = makeSnapshot({
+      pms: [makePm({ id: 2, name: "东京PM" })],
+      projects: [makeProject({ id: 20, name: "tokyo-app", pmId: 2, conversationId: 2 })],
+      conversations: [makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 20, title: "东京PM" } })],
+      router: {
+        ...emptyRouterSlice(),
+        commands: [
+          {
+            id: 7,
+            clientId: "tokyo-cmd-7",
+            inputText: "来自东京主控的历史指令",
+            vendor: DEFAULT_AGENT_VENDOR,
+            model: null,
+            effort: null,
+            status: "answered",
+            plan: { intent: "answer", reply: "东京在线", actions: [] },
+            dispatched: null,
+            error: null,
+            durationMs: 20,
+            createdAt: 500,
+            updatedAt: 520,
+          },
+        ],
+      },
+    });
+
+    const localApi = new FakeApi(
+      makeSnapshot({
+        pms: [makePm({ id: 1, name: "本机PM" })],
+        projects: [makeProject({ id: 10, name: "local-app", pmId: 1, conversationId: 1 })],
+        conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "本机PM" } })],
+      }),
+    );
+    const tokyoApi = new FakeApi(tokyoSnap);
+    let currentHolder: string = TOKYO_ID;
+    let rejectTokyoCommand = false;
+    let releaseUpload: (() => void) | null = null;
+    const tokyoUploadCalls: number[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = new URL(String(input), "http://127.0.0.1:1");
+      if (url.pathname === "/api/devices") {
+        return Response.json({
+          devices: [
+            { id: LOCAL_ID, name: "MacBook", self: true, platform: "darwin", online: true, link: "local", fingerprint: null },
+            { id: TOKYO_ID, name: "Tokyo", self: false, platform: "linux", online: true, link: "relay", fingerprint: null },
+          ],
+        });
+      }
+      if (url.pathname === "/api/account") {
+        return Response.json({
+          state: "signed_in",
+          login: { provider: "github", userId: "1", login: "alice" },
+          accountId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          relayUrl: "https://relay.example",
+          relay: "connected",
+          devices: [
+            { id: LOCAL_ID, name: "MacBook", platform: "darwin", fingerprint: "a".repeat(64), self: true, online: true, link: "local", lastSeenAt: null },
+            { id: TOKYO_ID, name: "Tokyo", platform: "linux", fingerprint: "b".repeat(64), self: false, online: true, link: "relay", lastSeenAt: null },
+          ],
+          approvals: [],
+          centerPriority: [currentHolder, currentHolder === TOKYO_ID ? LOCAL_ID : TOKYO_ID],
+          feishuHolder: currentHolder,
+        });
+      }
+      const peerMatch = /^\/d\/([^/]+)(\/.*)$/.exec(url.pathname);
+      if (peerMatch?.[1] === TOKYO_ID) {
+        const rest = peerMatch[2]!;
+        if (rest === "/api/router/commands" && init?.method === "POST" && rejectTokyoCommand) {
+          return Response.json({ error: "forbidden", code: "forbidden_peer" }, { status: 403 });
+        }
+        if (rest === "/api/uploads" && init?.method === "POST") {
+          tokyoUploadCalls.push(1);
+          await new Promise<void>((resolve) => {
+            releaseUpload = resolve;
+          });
+          return Response.json({
+            attachments: [{ id: "tokyo-att-1", name: "spec.txt", mime: "text/plain", size: 4, path: "/tmp/spec.txt" }],
+          });
+        }
+        return tokyoApi.fetch(rest + url.search, init);
+      }
+      return localApi.fetch(input, init);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    window.history.replaceState(null, "", "/#/router");
+    installFakeWebSocket();
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    act(() => {
+      for (const ws of FakeWebSocket.instances) ws.open();
+    });
+
+    // 1. Hosted on Tokyo and shows Tokyo's command history.
+    expect(await screen.findByText("Hosted on Tokyo")).toBeVisible();
+    expect(await screen.findByText("来自东京主控的历史指令")).toBeVisible();
+
+    // 2. Legacy remote host returning 403 forbidden_peer shows upgrade banner.
+    rejectTokyoCommand = true;
+    const composer = screen.getByRole("textbox");
+    await user.type(composer, "测试旧版宿主{Enter}");
+    expect(await screen.findByText("Update Bellwood on Tokyo to share Router")).toBeVisible();
+
+    // 3. Upload started on Tokyo, then host switches to MacBook before upload finishes -> draft & staged file are preserved, no command sent to MacBook!
+    rejectTokyoCommand = false;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["demo"], "spec.txt", { type: "text/plain" });
+    await user.upload(fileInput, file);
+    await user.type(composer, "带附件的指令");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(tokyoUploadCalls).toHaveLength(1));
+
+    // Switch host to LOCAL_ID while upload to Tokyo is in flight.
+    currentHolder = LOCAL_ID;
+    const localWs = FakeWebSocket.instances.find((ws) => !ws.url.includes(TOKYO_ID))!;
+    act(() => {
+      localWs.push({ type: "account.updated" });
+    });
+    expect(await screen.findByText("Hosted on MacBook")).toBeVisible();
+
+    // Finish Tokyo's upload after host switched.
+    await act(async () => {
+      releaseUpload?.();
+    });
+    expect(composer).toHaveValue("带附件的指令");
+    expect(screen.getByText("spec.txt")).toBeVisible();
+    expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)).toHaveLength(0);
   });
 });

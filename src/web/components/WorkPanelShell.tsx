@@ -169,7 +169,7 @@ function renderInfoTab(
       onArchived={onArchived}
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
       onManageProviders={() => c.openManageProviders(current.key)}
-      onEditDefaults={() => c.openSettingsSection("capabilities", current.key)}
+      onEditDefaults={() => c.openSettingsSection("capabilities", current.key, "default")}
       defaultFallback={state.fallback ?? "off"}
     />
   );

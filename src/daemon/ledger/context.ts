@@ -1,7 +1,7 @@
 // The ledger is the only writer of business tables; changes, actions and stop requests are emitted only after commit.
 import { hostname } from "node:os";
 import type { AnyActionRow, NewAction } from "../../shared/actions.ts";
-import type { Change, ChangeType, ComposerCommand } from "../../shared/api.ts";
+import type { Change, ChangeType, ComposerCommand, DeviceId } from "../../shared/api.ts";
 import { normalizeHealthVendor, type AgentSessionRow, type HealthModule, type SessionId } from "../../shared/domain.ts";
 import { checkHubLimit, checkHubLimitAmount, formatHubLimitViolations, type HubLimitId } from "../../shared/hub-limits.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
@@ -50,6 +50,7 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
   "task_graph.updated": 6,
   "worker.ended": 6,
   "router.settings.updated": 6,
+  "router.capabilities.updated": 6,
   "fallback.updated": 6,
   "router.item.created": 6,
   "router.item.updated": 6,
@@ -94,7 +95,9 @@ export interface LedgerContext {
   /** Whether a read-only sandbox with no vendor tool layer behind it can be built (false on Windows without MXC). */
   readonlyKernelSandboxed(): boolean;
   workerPlatform: NodeJS.Platform;
+  deviceId: DeviceId;
   deviceName(): string;
+  notifyRouterConfigChanged(p: Pending): void;
   /** Monotonic write-transaction generation used to invalidate derived snapshots such as DeviceRouterDigest. */
   writeGeneration(): number;
 }
@@ -127,8 +130,13 @@ export interface LedgerContextOptions {
   osSandboxed?: () => boolean;
   readonlyKernelSandboxed?: () => boolean;
   workerPlatform?: NodeJS.Platform;
+  deviceId?: DeviceId;
   deviceName?: () => string;
+  onRouterConfigChanged?: () => void;
 }
+
+// Valid UUID fallback for isolated ledger tests that do not load device.json.
+const TEST_DEFAULT_DEVICE_ID = "00000000-0000-4000-8000-000000000000" as DeviceId;
 
 export function createLedgerContext(db: Db, options: LedgerContextOptions): LedgerContext {
   const osSandboxed = options.osSandboxed ?? (() => osSandboxAvailable());
@@ -255,7 +263,11 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
       options.readonlyKernelSandboxed ??
       (() => osSandboxed() && kernelReadonlySandboxAvailable(options.workerPlatform ?? process.platform, { available: true })),
     workerPlatform: options.workerPlatform ?? process.platform,
+    deviceId: options.deviceId ?? TEST_DEFAULT_DEVICE_ID,
     deviceName: options.deviceName ?? (() => hostname()),
+    notifyRouterConfigChanged: (p) => {
+      if (options.onRouterConfigChanged) p.after.push(options.onRouterConfigChanged);
+    },
     writeGeneration: () => generation,
   };
 }

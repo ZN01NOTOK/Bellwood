@@ -17,7 +17,7 @@ import {
   type UpdateRouterSettingsResponse,
 } from "../../shared/index.ts";
 import { routerTargetOpSchema } from "../router/index.ts";
-import { peerOf, type UiCtx } from "./context.ts";
+import type { UiCtx } from "./context.ts";
 import { fail, idParam, parseId, parseNodeKeyParam, parseOptionalPositiveInt, parseWithSchema } from "./http.ts";
 import {
   cancelTaskGraphBodySchema,
@@ -99,8 +99,7 @@ function registerRouterItemRoutes(routes: FastifyInstance, c: UiCtx): void {
 
 function registerRouterCommandRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { opts, ledger } = c;
-  routes.get(API_PATHS.routerCommands, async (req, reply): Promise<RouterCommandsPage> => {
-    if (peerOf(c, req) !== undefined) return fail(reply, "forbidden_peer") as never;
+  routes.get(API_PATHS.routerCommands, async (req): Promise<RouterCommandsPage> => {
     const query = req.query as PageQuery;
     const cursor = cursorOf(query);
     const limit = parseOptionalPositiveInt(query.limit, "limit");
@@ -108,7 +107,6 @@ function registerRouterCommandRoutes(routes: FastifyInstance, c: UiCtx): void {
   });
 
   routes.post(API_PATHS.routerCommands, async (req, reply): Promise<PostRouterCommandResponse> => {
-    if (peerOf(c, req) !== undefined) return fail(reply, "forbidden_peer") as never;
     if (!opts.routerDispatcher) return fail(reply, "unavailable", "当前服务未启用总助分派引擎") as never;
     const raw = parseWithSchema(postRouterCommandBodySchema, req.body);
     const command = await opts.routerDispatcher.submitCommand(raw, { background: true });
@@ -116,7 +114,6 @@ function registerRouterCommandRoutes(routes: FastifyInstance, c: UiCtx): void {
   });
 
   routes.post("/api/router/commands/:id/retry", async (req, reply): Promise<PostRouterCommandResponse> => {
-    if (peerOf(c, req) !== undefined) return fail(reply, "forbidden_peer") as never;
     if (!opts.routerDispatcher) return fail(reply, "unavailable", "当前服务未启用总助分派引擎") as never;
     const commandId = idParam(req.params, "router command id");
     const retry = parseWithSchema(retryRouterCommandBodySchema, req.body);

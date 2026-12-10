@@ -495,6 +495,7 @@ export function applyReminderChange(state: ReminderState, change: Change): Remin
     }
     case "router.settings.updated":
       return { ...next, router: { ...curRouter, settings: change.data.settings } };
+    case "router.capabilities.updated":
     case "fallback.updated":
       return next;
     case "router.item.created":

@@ -720,4 +720,29 @@ describe("Channels across computers", () => {
     await user.click(within(groups).getByRole("button", { name: "Resync groups" }));
     expect(await within(groups).findByRole("alert")).toHaveTextContent(/The request failed/);
   });
+
+  it("lets multi-device users without Feishu configured see the pickCenter Host and switch via Set as host", async () => {
+    const user = userEvent.setup();
+    let priority = [TOKYO, MAC];
+    setupFleet(
+      [computer(MAC, "Mac", "darwin", "online"), computer(TOKYO, "Tokyo", "linux", "online")],
+      {
+        "/api/account": () => Response.json(account({ centerPriority: priority, feishuHolder: null })),
+        "PUT /api/account/priority": (_m, body) => {
+          priority = (body as { priority: string[] }).priority;
+          return Response.json(account({ centerPriority: priority, feishuHolder: null }));
+        },
+        "/api/feishu": () => Response.json({ ...empty, hosting: false }),
+        [`/d/${TOKYO}/api/feishu`]: () => Response.json({ ...empty, hosting: false }),
+      },
+    );
+    const hubs = await screen.findByRole("region", { name: "Computers" });
+    const tokyoRow = (await within(hubs).findByText("Tokyo")).closest(".info-row") as HTMLElement;
+    const macRow = within(hubs).getByText("Mac").closest(".info-row") as HTMLElement;
+    expect(within(tokyoRow).getByText("Host")).toBeVisible();
+    const setMac = within(macRow).getByRole("button", { name: "Set Mac as host" });
+    await user.click(setMac);
+    await waitFor(() => expect(priority).toEqual([MAC, TOKYO]));
+    await waitFor(() => expect(within(macRow).getByText("Host")).toBeVisible());
+  });
 });

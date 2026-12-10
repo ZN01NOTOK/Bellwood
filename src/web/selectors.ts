@@ -1134,7 +1134,7 @@ export function fleetRouterView(devices: readonly FleetRouterDeviceInput[]): Fle
       targets.push({
         key: `${fp.key || "local"}:${conversation.id}`,
         deviceKey: fp.key,
-        deviceId: d.self ? "local" : d.id,
+        deviceId: d.id,
         deviceName: d.name,
         self: d.self,
         online: d.online,

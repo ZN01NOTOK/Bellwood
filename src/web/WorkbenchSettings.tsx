@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import type { Pm, ServerInfo } from "../shared/index.ts";
-import { localClient } from "./client.ts";
+import { localClient, type HubClient } from "./client.ts";
 import { AccountSettings } from "./components/AccountSettings.tsx";
 import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
+import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { ChannelsSettings } from "./components/ChannelsSettings.tsx";
 import { ProvidersSettings, type ProvidersHostSession } from "./components/ProvidersSettings.tsx";
 import { ResourcesSettings } from "./components/ResourcesSettings.tsx";
@@ -12,6 +13,7 @@ import type { DeviceKey } from "./devices.ts";
 import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/MobileSettings.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
+import type { RouterHost } from "./router-host.ts";
 import { SettingsDeviceTargetProvider, useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
 import { useProviderSheet, type ProviderSheetApi, type RelayDraftApi } from "./settings-drafts.ts";
 import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
@@ -29,6 +31,9 @@ export const settingsBodies = {
 type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & {
   /** The computer a contextual link opened Settings for; general entries pass this computer. */
   device: DeviceKey;
+  capabilityScope?: CapabilityScopeChoice;
+  routerHost?: RouterHost;
+  clientForDevice?: (deviceKey: DeviceKey) => HubClient;
   /** Every known computer, this one first, including when no account links them. */
   computers: readonly SettingsComputer[];
   /** Each computer's projects, for project-level Capabilities. */
@@ -119,7 +124,7 @@ function ProvidersSurface({
   );
 }
 
-function WorkbenchSettingsSurfaces({ mobile, device, computers, computerPms, relayDraft, onClose, ...props }: Omit<SettingsProps, "localServer" | "quotaReady"> & { mobile: boolean }) {
+function WorkbenchSettingsSurfaces({ mobile, device, capabilityScope, routerHost, clientForDevice, computers, computerPms, relayDraft, onClose, ...props }: Omit<SettingsProps, "localServer" | "quotaReady"> & { mobile: boolean }) {
   const vendorSyncPage = props.section === "vendor-sync";
   const selectionPage = vendorSyncPage ? "vendor-sync" : "providers";
   const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
@@ -174,7 +179,19 @@ function WorkbenchSettingsSurfaces({ mobile, device, computers, computerPms, rel
   return (
     <>
       {surfaces.includes("channels") && <Surface id="settings:channels"><ChannelsSettings devices={computers} /></Surface>}
-      {surfaces.includes("capabilities") && <Surface id="settings:capabilities"><CapabilitiesSettings devices={computers} pms={computerPms} defaultDeviceKey={device} /></Surface>}
+      {surfaces.includes("capabilities") && (
+        <Surface id="settings:capabilities">
+          <CapabilitiesSettings
+            devices={computers}
+            pms={computerPms}
+            defaultDeviceKey={device}
+            initialScope={capabilityScope}
+            routerHost={routerHost}
+            clientForDevice={clientForDevice}
+            onChangeHost={() => props.onOpen("channels")}
+          />
+        </Surface>
+      )}
       {surfaces.includes("resources") && <Surface id="settings:resources"><ResourcesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
       {surfaces.includes("account") && <Surface id="settings:account"><AccountSettings draft={relayDraft} /></Surface>}
       {showProviders && (

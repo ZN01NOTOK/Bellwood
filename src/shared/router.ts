@@ -9,14 +9,45 @@ import type {
   WorkerId,
 } from "./domain.ts";
 import type { Deliverable } from "./deliverables.ts";
+import type { CapabilityPolicy } from "./pm-capabilities.ts";
 import type { ProjectCatalogCard } from "./project-catalog.ts";
 import type { AgentVendor } from "./vendors.ts";
+
+export interface RouterCausalStamp {
+  rev: number;
+  writer: string;
+}
+
+export function compareCausalStamp(a: RouterCausalStamp, b: RouterCausalStamp): number {
+  if (a.rev !== b.rev) return a.rev < b.rev ? -1 : 1;
+  if (a.rev === 0 || a.writer === b.writer) return 0;
+  return a.writer < b.writer ? -1 : 1;
+}
 
 export interface RouterSettings {
   vendor: AgentVendor | null;
   model: string | null;
   effort: string | null;
   updatedAt: number;
+  rev?: number;
+  writer?: string;
+}
+
+export type RouterSyncDomain = "settings" | "capabilities";
+
+export interface RouterSettingsSyncSnapshot extends RouterCausalStamp {
+  vendor: AgentVendor | null;
+  model: string | null;
+  effort: string | null;
+}
+
+export interface RouterCapabilitiesSyncSnapshot extends RouterCausalStamp {
+  policy: CapabilityPolicy;
+}
+
+export interface RouterConfigSyncPayload {
+  settings: RouterSettingsSyncSnapshot;
+  capabilities: RouterCapabilitiesSyncSnapshot;
 }
 
 export const ROUTER_RESOLUTION_ACTORS = ["router", "conversation"] as const;

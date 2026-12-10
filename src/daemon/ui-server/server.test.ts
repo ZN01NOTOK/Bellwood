@@ -2600,7 +2600,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
     ]);
   });
 
-  it("GET /api/state：本机浏览器保留 router.commands，经设备令牌访问时自动剥离为空数组", async () => {
+  it("GET /api/state：本机浏览器与已信任 Account Mesh peer 均保留有界 router.commands 与 commandsHasMore", async () => {
     ledger.snapshotValue = {
       ...ledger.snapshotValue,
       router: {
@@ -2649,8 +2649,8 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
       const peerRes = await fetch(`${meshBridge.origin}/api/state`);
       expect(peerRes.status).toBe(200);
       const body = (await peerRes.json()) as { router: { commands: unknown[]; commandsHasMore: boolean; briefingsHasMore: boolean } };
-      expect(body.router.commands).toEqual([]);
-      expect(body.router.commandsHasMore).toBe(false);
+      expect(body.router.commands).toHaveLength(1);
+      expect(body.router.commandsHasMore).toBe(true);
       expect(body.router.briefingsHasMore).toBe(true);
     } finally {
       await meshBridge.close();
@@ -2658,7 +2658,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
     }
   });
 
-  it("Router 第 2 波接口：/api/router/commands（发令、游标分页、重试，禁远端令牌）、/items/:id/decide 与 archive、/target-ops", async () => {
+  it("Router 第 2 波接口：/api/router/commands（发令、游标分页、重试，放开已信任 peer 且未认证回 401）、/items/:id/decide 与 archive、/target-ops", async () => {
     const submitted: unknown[] = [];
     const retried: Array<{ id: number; retry: RetryRouterCommandRequest }> = [];
     const targetOps: unknown[] = [];
@@ -2790,6 +2790,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
       expect(retried).toEqual([{ id: 42, retry: { retryId: "r-42", fromRetryId: "r-41" } }]);
       expect((retryRes.json() as PostRouterCommandResponse).command.plan?.retryId).toBe("r-42");
 
+      // 4. Trusted Account Mesh peer may read, submit, and retry Router commands with the same strict schema validation
       for (const reqSpec of [
         { method: "GET" as const, url: "/api/router/commands" },
         { method: "POST" as const, url: "/api/router/commands", payload: { clientId: "p1", text: "hi" } },
@@ -2799,8 +2800,18 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
           method: reqSpec.method,
           ...(reqSpec.payload ? { headers: { "content-type": "application/json" }, body: JSON.stringify(reqSpec.payload) } : {}),
         });
-        expect(pRes.status).toBe(403);
+        expect(pRes.status).toBe(200);
       }
+      // Strict schema validation still applies to peer requests
+      const badPeerPost = await fetch(`${meshBridge.origin}/api/router/commands`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ clientId: "p-bad", text: "hi", unknownField: 1 }),
+      });
+      expect(badPeerPost.status).toBe(400);
+      // Unauthenticated requests without cookie or mesh mTLS still get 401
+      const unauthGet = await customApp.inject({ method: "GET", url: "/api/router/commands", headers: { host: customHost } });
+      expect(unauthGet.statusCode).toBe(401);
 
       const decideBrowser = await customApp.inject({
         method: "POST",

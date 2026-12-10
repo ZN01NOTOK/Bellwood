@@ -12,8 +12,8 @@ import { InfoTabs } from "./InfoTabs.tsx";
 export type CapabilityScopeChoice = "default" | "router" | "pm";
 
 const CHOICES: readonly { value: CapabilityScopeChoice; label: string }[] = [
-  { value: "default", label: "Project defaults" },
   { value: "router", label: "Router" },
+  { value: "default", label: "Project defaults" },
   { value: "pm", label: "Project" },
 ];
 

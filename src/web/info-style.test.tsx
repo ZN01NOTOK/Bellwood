@@ -187,7 +187,7 @@ describe("T6 Capabilities scope", () => {
     await user.click(within(dialog).getByRole("tab", { name: "Capabilities" }));
     const panel = within(dialog).getByRole("tabpanel", { name: "Capabilities" });
     const scope = await within(panel).findByRole("tablist", { name: "Scope" });
-    expect(within(scope).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Project defaults", "Router", "Project"]);
+    expect(within(scope).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Router", "Project defaults", "Project"]);
     expect(within(panel).queryByRole("radiogroup", { name: "Scope" })).toBeNull();
   });
 });

@@ -53,7 +53,7 @@ import type {
   WorkerStatus,
   Unsubscribe,
 } from "./domain.ts";
-import type { DeviceRouterDigest, RouterSettings } from "./router.ts";
+import type { DeviceRouterDigest, RouterConfigSyncPayload, RouterSettings } from "./router.ts";
 import type { HandoverId, LedgerHandoverWork } from "./handover.ts";
 import type { HubArgs, HubCommand, HubResult, HubVendorQuota, ProjectCard, WorkerPr, WorkerPrProbeResult } from "./hub.ts";
 import type { CapabilitiesPatch, CapabilityPolicy, CapabilityScope, PmCapabilitiesStart, ScopeCapabilities, WorkerCapabilities } from "./pm-capabilities.ts";
@@ -519,6 +519,8 @@ export interface Ledger extends LedgerHandoverWork {
   deliverySuffix?(sessionId: SessionId, messageIds: readonly MessageId[], preamble?: string): DeliverySuffix;
   archiveAllRouterReports(): ArchiveAllReportsResponse;
   updateRouterSettings(input: UpdateRouterSettingsRequest): RouterSettings;
+  exportRouterConfig?(): RouterConfigSyncPayload;
+  applyRemoteRouterConfig?(remote: RouterConfigSyncPayload): { config: RouterConfigSyncPayload; changed: { settings: boolean; capabilities: boolean } };
   listRouterCommands?(beforeCursor?: string, limit?: number): import("./api.ts").RouterCommandsPage;
   getRouterCommand?(id: import("./domain.ts").RouterCommandId): import("./router.ts").RouterCommandRecord | null;
   decideTaskNode(graphId: TaskGraphId, nodeKey: TaskNodeKey, input: DecideTaskNodeRequest): DecideTaskNodeResponse;

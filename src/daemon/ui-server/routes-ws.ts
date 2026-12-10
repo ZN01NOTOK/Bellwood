@@ -39,7 +39,6 @@ export function registerWsRoute(routes: FastifyInstance, c: UiCtx): void {
     const streamRequest = resolveChangeStreamRequest(new URL(req.url, "http://localhost").searchParams, c.instanceId);
     const isPeerSocket = peerOf(c, req) !== undefined;
     const send = (message: WsServerMessage) => {
-      if (isPeerSocket && (message.type === "router.command.created" || message.type === "router.command.updated")) return;
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
     };
     c.wsSenders.add(send);

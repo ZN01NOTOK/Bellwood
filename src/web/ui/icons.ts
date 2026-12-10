@@ -56,6 +56,7 @@ import {
   Server as LucideServer,
   Settings as LucideSettings,
   Shield as LucideShield,
+  SlidersHorizontal as LucideSlidersHorizontal,
   Smartphone as LucideSmartphone,
   Square as LucideSquare,
   Tablet as LucideTablet,
@@ -275,6 +276,7 @@ export const Search = smooth(LucideSearch, "Search");
 export const Server = smooth(LucideServer, "Server");
 export const Settings = smooth(LucideSettings, "Settings");
 export const Shield = smooth(LucideShield, "Shield");
+export const SlidersHorizontal = smooth(LucideSlidersHorizontal, "SlidersHorizontal");
 export const Smartphone = smooth(LucideSmartphone, "Smartphone");
 export const Square = smooth(LucideSquare, "Square");
 export const Terminal = smooth(LucideTerminal, "Terminal");

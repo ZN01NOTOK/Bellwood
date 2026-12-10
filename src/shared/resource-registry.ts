@@ -59,6 +59,7 @@ import {
   ROUTER_MAX_DISPATCH_TARGETS,
   ROUTER_ITEMS_TERMINAL_MAX_ROWS,
   ROUTER_ITEM_RETENTION_DAYS,
+  ROUTER_SYNC_META_MAX_ROWS,
   SANDBOX_APPROVALS_RETENTION_DAYS,
   APP_APPROVALS_RETENTION_DAYS,
   APP_APPROVALS_TERMINAL_MAX_ROWS,
@@ -370,6 +371,9 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("handoffs", "retained_metadata", "src/daemon/ledger/persona.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("health", "bounded_config", "src/daemon/ledger/context.ts", "src/daemon/ledger/context.ts", "overwrite"),
   table("router_settings", "bounded_config", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "overwrite"),
+  table("router_sync_meta", "bounded_config", "src/daemon/ledger/router.ts, src/daemon/ledger/pm-capabilities.ts", "src/daemon/ledger/router.ts, src/daemon/ledger/pm-capabilities.ts", "overwrite", [
+    limit("ROUTER_SYNC_META_MAX_ROWS", ROUTER_SYNC_META_MAX_ROWS, "rows"),
+  ]),
   table("fallback_default", "bounded_config", "src/daemon/ledger/fallback.ts", "src/daemon/ledger/fallback.ts", "overwrite"),
   table("pm_fallbacks", "bounded_config", "src/daemon/ledger/fallback.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("default_capability_policies", "bounded_config", "src/daemon/ledger/pm-capabilities.ts", "src/daemon/ledger/pm-capabilities.ts", "overwrite"),

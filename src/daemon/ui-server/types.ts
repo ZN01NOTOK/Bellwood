@@ -61,6 +61,7 @@ export interface UiServerOptions {
   peers?: Peers;
   mesh?: NonNullable<PeerRoutesOptions["mesh"]> & Pick<Mesh, "onChange" | "trust">;
   feishuPeer?: PeerRoutesOptions["feishuPeer"];
+  routerConfigPeer?: PeerRoutesOptions["routerConfigPeer"];
   peerProxy?: PeerRoutesOptions["proxy"];
   wsHeartbeatMs?: number;
   routerDispatcher?: RouterDispatcher;

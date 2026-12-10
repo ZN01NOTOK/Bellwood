@@ -3,6 +3,7 @@ import { memo, useRef, type RefObject } from "react";
 import type { ConversationId, RouterCommandId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import { FleetDeviceScopes, FleetLooks, type DeviceScopeLookup, type FleetLookOf } from "../device-scope.tsx";
+import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { SHELL_FRAME_PX, TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM } from "../limits.ts";
 import { retryStateOf, type RouterRetries } from "../router-commands.ts";
@@ -23,6 +24,7 @@ export interface RouterTopBarPopoverProps {
   anchorRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   turns: readonly RouterTurnEntry[];
+  hostKey?: DeviceKey;
   multiDevice: boolean;
   working: boolean;
   replyDraft: string;
@@ -45,6 +47,7 @@ export interface RouterTopBarPopoverProps {
 type TimelineProps = Pick<
   RouterTopBarPopoverProps,
   | "turns"
+  | "hostKey"
   | "multiDevice"
   | "retries"
   | "clientForDevice"
@@ -55,7 +58,7 @@ type TimelineProps = Pick<
   | "onOpenWorker"
 >;
 
-const QuickTimeline = memo(function QuickTimeline({ turns, multiDevice, retries, ...handlers }: TimelineProps) {
+const QuickTimeline = memo(function QuickTimeline({ turns, hostKey = LOCAL_DEVICE, multiDevice, retries, ...handlers }: TimelineProps) {
   const last = turns.at(-1);
   const lastKey = last === undefined ? "empty" : `${last.key}:${last.status}:${last.command?.updatedAt ?? 0}`;
   const { ref, contentRef, onScroll } = useStickToBottom({ lastKey, ownCount: turns.length, canLoadOlder: false, onLoadOlder: noop });
@@ -69,7 +72,7 @@ const QuickTimeline = memo(function QuickTimeline({ turns, multiDevice, retries,
     >
       <div ref={contentRef} className="flex flex-col px-4 pt-2 pb-5">
         {turns.map((entry) => (
-          <RouterTurnRow key={entry.key} entry={entry} multiDevice={multiDevice} {...retryStateOf(entry, retries)} {...handlers} />
+          <RouterTurnRow key={entry.key} entry={entry} hostKey={hostKey} multiDevice={multiDevice} {...retryStateOf(entry, retries)} {...handlers} />
         ))}
       </div>
     </div>

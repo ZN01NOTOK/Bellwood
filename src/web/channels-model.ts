@@ -8,7 +8,7 @@ import type {
   FeishuCredentialsRequest,
   FeishuStatusView,
 } from "../shared/feishu.ts";
-import type { AccountStatusView, DeviceId } from "../shared/index.ts";
+import { isDeviceId, pickCenter, type AccountStatusView, type DeviceId } from "../shared/index.ts";
 import { ApiError, localClient } from "./client.ts";
 import { LOCAL_DEVICE, placeholderSelf, type DeviceKey } from "./devices.ts";
 import { FEISHU_SETUP_POLL_MS } from "./limits.ts";
@@ -127,9 +127,24 @@ function hostKeyOf(computers: readonly SettingsComputer[], results: readonly Nod
   return local !== undefined && local.hosting === undefined ? LOCAL_DEVICE : null;
 }
 
+function routerCenterHostKey(
+  computers: readonly SettingsComputer[],
+  draft: readonly { device: SettingsComputer; phase: FeishuNodePhase }[],
+  signedIn: Extract<AccountStatusView, { state: "signed_in" }>,
+): DeviceKey | null {
+  const readyOnlineIds = new Set<DeviceId>();
+  for (const { device, phase } of draft) {
+    if (phase !== "ready") continue;
+    if (device.key !== LOCAL_DEVICE && device.status !== "online") continue;
+    if (isDeviceId(device.info.id)) readyOnlineIds.add(device.info.id);
+  }
+  const picked = pickCenter(signedIn.centerPriority, readyOnlineIds);
+  return picked === null ? null : (computers.find((c) => c.info.id === picked)?.key ?? null);
+}
+
 export function channelsViewOf(computers: readonly SettingsComputer[], results: readonly NodeResult[], account: AccountStatusView | null): FeishuChannelsView {
   const signedIn = account?.state === "signed_in" ? account : null;
-  const hostKey = hostKeyOf(computers, results, signedIn?.feishuHolder);
+  const feishuHostKey = hostKeyOf(computers, results, signedIn?.feishuHolder);
   const draft = computers.map((device, i) => {
     const result = results[i] ?? { data: undefined, error: null };
     const phase = phaseOf(device, result);
@@ -137,7 +152,13 @@ export function channelsViewOf(computers: readonly SettingsComputer[], results: 
     return { device, phase, status };
   });
   const ready = draft.flatMap((d) => (d.status === null ? [] : [{ key: d.device.key, self: d.device.key === LOCAL_DEVICE, status: d.status }]));
-  const primary = primaryOf(ready, hostKey);
+  const primary = primaryOf(ready, feishuHostKey);
+  const hostKey =
+    feishuHostKey !== null
+      ? feishuHostKey
+      : signedIn !== null && primary?.appId === null
+        ? routerCenterHostKey(computers, draft, signedIn)
+        : null;
   const nodes: FeishuNode[] = draft.map(({ device, phase, status }) => ({
     key: device.key,
     deviceId: device.info.id,

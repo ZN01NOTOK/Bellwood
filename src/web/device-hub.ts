@@ -43,7 +43,7 @@ import { ApiError, createClient, fetchDevices, localClient, onUnauthorized, type
 import { openChangeStream, planSnapshotRecovery, reconnectDelay, type ChangeStreamConnection } from "./connection.ts";
 import { LOCAL_DEVICE, OFFLINE_AFTER_MS, deviceStatus, placeholderSelf, sameDeviceInfo, type DeviceKey, type DeviceView, type LinkHistory } from "./devices.ts";
 import { ErrorNotice, errorText, newClientId } from "./format.ts";
-import { completedWorkKey, invalidateAccount, queryClient, useHubQueryClient } from "./query-client.ts";
+import { advanceQueryGeneration, completedWorkKey, invalidateAccount, queryClient, useHubQueryClient } from "./query-client.ts";
 import { parseRoute } from "./route.ts";
 import { uploadFiles } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState } from "./state.ts";
@@ -313,6 +313,9 @@ export class DeviceHub {
         this.qc.getQueryCache().find({ queryKey: projectTerminalKey(this.client.device, change.data.pm.id), exact: true })) {
       void invalidateProjectTerminal(this.qc, this.client.device, change.data.pm.id);
     }
+    if (change.type === "router.capabilities.updated") {
+      this.invalidateCachedRouterCapabilities();
+    }
     if (pmId !== null) {
       const queryKey = completedWorkKey(this.key, pmId);
       // Invalidation alone leaves a fetch with no cached data running.
@@ -350,6 +353,7 @@ export class DeviceHub {
       const queryKey = ["completed-work", this.key];
       void this.qc.cancelQueries({ queryKey });
       void this.qc.invalidateQueries({ queryKey });
+      this.invalidateCachedRouterCapabilities();
     }
     this.onBoot?.(cursor.bootId);
   }
@@ -478,10 +482,18 @@ export class DeviceHub {
             this.onAccountUpdated?.();
           }
           this.invalidateCachedTerminals();
+          this.invalidateCachedRouterCapabilities();
         }
       },
       onMessage: (message, connection) => this.receive(message, connection),
     });
+  }
+
+  private invalidateCachedRouterCapabilities(): void {
+    const queryKey = ["capabilities", this.key, "router"] as const;
+    if (!this.qc.getQueryCache().find({ queryKey, exact: true })) return;
+    advanceQueryGeneration(this.qc, `capabilities:${this.key}:router`);
+    void this.qc.invalidateQueries({ queryKey, exact: true });
   }
 
   private invalidateCachedTerminals(): void {

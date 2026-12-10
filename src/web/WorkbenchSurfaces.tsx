@@ -212,7 +212,16 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
     [nav, conversationKey, panelKey, workerKey],
   );
   const color = c.active?.look.color ?? null;
-  const { openSettingsSection, selectComputer, openDeviceConversation, openDeviceWorker } = c;
+  const { openSettingsSection, openManageProviders, selectComputer, openDeviceConversation, openDeviceWorker } = c;
+  const routerHostKey = c.routerHost.key;
+  const openRouterProviders = useCallback(
+    () => (routerHostKey === "" ? onManageLocalProviders() : openManageProviders(routerHostKey)),
+    [routerHostKey, onManageLocalProviders, openManageProviders],
+  );
+  const openRouterCapabilities = useCallback(
+    () => openSettingsSection("capabilities", undefined, "router"),
+    [openSettingsSection],
+  );
   const routerOnSelect = c.routerSummary.onSelect;
   const guardedExpand = useCallback(() => guard(routerOnSelect), [guard, routerOnSelect]);
   const guardedOpenDeviceConversation = useCallback<ShellContent["openDeviceConversation"]>(
@@ -234,6 +243,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         <RouterTopBar
           hidden={c.routerActive}
           devices={fleet.devices}
+          routerHost={c.routerHost}
           selfId={fleet.selfId}
           lookOf={c.routerView.lookOf}
           working={c.routerSummary.working}
@@ -267,6 +277,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
             notices={routerNotices}
             view={c.routerView}
             devices={fleet.devices}
+            routerHost={c.routerHost}
             selfId={fleet.selfId}
             draft={c.drafts.of(ROUTER_DRAFT_KEY)}
             staging={c.staging.of(ROUTER_DRAFT_KEY)}
@@ -274,7 +285,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
             storeForDevice={c.storeForDevice}
             onOpenConversation={guardedOpenDeviceConversation}
             onOpenWorker={guardedOpenDeviceWorker}
-            onManageProviders={onManageLocalProviders}
+            onManageProviders={openRouterProviders}
+            onOpenRouterCapabilities={openRouterCapabilities}
           />
         </Surface>
       )}

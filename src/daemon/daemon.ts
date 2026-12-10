@@ -106,9 +106,11 @@ import { createFeishuService, type FeishuService, type FeishuServiceOptions } fr
 import { createFeishuStore } from "./feishu/store.ts";
 import {
   createLocalTargetPort,
+  createRouterConfigSync,
   createRouterDispatcher,
   createRouterSandboxGuard,
   createRouterTargetRegistry,
+  type RouterConfigSync,
   type RouterDispatcher,
   type RouterSandboxGuard,
   type RouterTargetRegistry,
@@ -222,6 +224,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     routerTargetRegistry?: RouterTargetRegistry;
     feishuAccountBot?: FeishuAccountBot;
     feishuPeerSync?: FeishuPeerSync;
+    routerConfigSync?: RouterConfigSync;
     feishu?: FeishuService;
     sandboxGuard?: RouterSandboxGuard;
     ui?: RunningUiServer;
@@ -289,6 +292,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (parts.watches) await step("后台盯的条件", () => parts.watches!.close());
     parts.feishuAccountBot?.close();
     if (parts.feishuPeerSync) await step("飞书跨机同步", () => parts.feishuPeerSync!.close());
+    if (parts.routerConfigSync) await step("总助配置跨机同步", () => parts.routerConfigSync!.close());
     if (parts.feishu) await step("飞书", () => parts.feishu!.close());
     if (parts.routerDispatcher) await step("总助分派引擎", () => parts.routerDispatcher!.close());
     if (executor) {
@@ -444,7 +448,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const device = loadOrCreateDevice(paths.deviceFile, defaultDeviceName(hostname()));
     const ledger = createLedger(db, {
       models, observedQuota, worktreeBranchProbe: createWorktreeBranchProbe(),
-      deviceName: () => device.name,
+      deviceId: device.id, deviceName: () => device.name,
+      onRouterConfigChanged: () => { if (!closing) parts.routerConfigSync?.onLocalConfigChanged(); },
       knownCommands: (session) => parts.commands?.cached(session) ?? null,
       pmHomeRoot: paths.pmHomeDir,
       sideChatHomeDir: paths.sideChatHomeDir,
@@ -848,13 +853,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     });
     parts.routerDispatcher = routerDispatcher;
     const { lease: feishuLease, unsubscribe: unsubscribeFeishuLease } = createFeishuLease(mesh, device.id, () => parts.feishu);
-    const feishuPeerSync = createFeishuPeerSync({
-      mesh,
-      feishu: () => parts.feishu,
-      signal: closingController.signal,
-      log: (line) => log(`${LOG_PREFIX} ${line}`),
-    });
+    const feishuPeerSync = createFeishuPeerSync({ mesh, feishu: () => parts.feishu, signal: closingController.signal, log: (line) => log(`${LOG_PREFIX} ${line}`) });
     parts.feishuPeerSync = feishuPeerSync;
+    const routerConfigSync = createRouterConfigSync({ mesh, exportConfig: () => ledger.exportRouterConfig(), applyRemoteConfig: (payload) => ledger.applyRemoteRouterConfig(payload), signal: closingController.signal, log: (line) => log(`${LOG_PREFIX} ${line}`) });
+    parts.routerConfigSync = routerConfigSync;
 
     const onlinePeers = new Set<string>();
     const onlineListeners = new Set<(id: string) => void>();
@@ -870,6 +872,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         onlinePeers.add(peer.id);
         for (const fn of onlineListeners) fn(peer.id);
         feishuPeerSync.onPeerOnline(peer.id);
+        routerConfigSync.onPeerOnline(peer.id);
       }
     };
 
@@ -877,6 +880,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       unsubscribeFeishuLease,
       mesh.onChange(checkPeerTransitions),
       mesh.trust.onChange(() => {
+        routerConfigSync.onTrustChanged();
         checkPeerTransitions();
       }),
     );
@@ -1002,6 +1006,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         exportInboundState: () => feishu.exportInboundState?.() ?? null,
         applyInboundState: (state) => feishu.applyInboundState?.(state),
       },
+      routerConfigPeer: { applyRemoteConfig: (payload) => ledger.applyRemoteRouterConfig(payload) },
       routerDispatcher,
       routerLocalPort,
       resources: parts.resources.inspector,

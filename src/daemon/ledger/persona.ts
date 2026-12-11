@@ -377,6 +377,19 @@ export function createLedgerPersona(
     };
   };
 
+  // A revert posts a chat row exactly when its target did, so the chat Undo button never outlives the latest change.
+  const isSilentChange = (id: PersonaChangeId): boolean => {
+    for (let next: number | null = id; next !== null; ) {
+      const row: Pick<PersonaChangeDbRow, "actor" | "text_before" | "text_after" | "revert_of"> | undefined = db.get(
+        "SELECT actor, text_before, text_after, revert_of FROM persona_changes WHERE id = ?",
+        next,
+      );
+      if (row === undefined || row.actor !== "user" || row.text_before !== row.text_after) return false;
+      next = row.revert_of;
+    }
+    return true;
+  };
+
   const editPersonaIn = (
     p: Pending,
     pm: PmDbRow,
@@ -442,7 +455,8 @@ export function createLedgerPersona(
     );
     p.changes.push({ type: "pm.updated", data: { pm: toPm(pmRow(pm.id)!) } });
     const settingOnly = agentChanged && next.text === textBefore;
-    if (conversationId !== undefined && !(editor.actor === "user" && settingOnly)) {
+    const silent = editor.actor === "user" && settingOnly && (revertOf === null || isSilentChange(revertOf));
+    if (conversationId !== undefined && !silent) {
       const notes = agentNotes(agentBefore, next.agent, ctx.modelLabel, ctx.modelCatalog);
       const settingNote = notes.length === 0 ? "" : `（${notes.join("，")}）`;
       const reasonNote = next.reason === null ? "" : `。理由：${next.reason}`;

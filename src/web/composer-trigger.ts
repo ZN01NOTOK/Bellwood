@@ -63,7 +63,6 @@ export function leadingCommandEnd(value: string, commands: readonly Pick<Compose
   const end = wordEndFrom(value, 1);
   if (end <= 1) return null;
   const name = value.slice(1, end);
-  if (name.includes("/")) return null;
   return commands.some((c) => c.name === name) ? end : null;
 }
 

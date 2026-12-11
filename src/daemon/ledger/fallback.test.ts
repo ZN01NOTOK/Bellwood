@@ -134,6 +134,13 @@ describe("Automatic fallback triggers 1-4 and guards G1-G6", () => {
     expect(persona.changes[0]).toMatchObject({ actor: "fallback", vendorBefore: "claude", vendorAfter: "codex" });
     const sysMessages = (ledger.snapshot().conversations.find((c) => c.conversation.id === convId)?.messages ?? []).filter((m) => m.sender === "system");
     expect(sysMessages.some((m) => (m.meta as { event?: string } | null)?.event === "persona.changed" && m.text.includes("自动切换了"))).toBe(true);
+
+    const undo = ledger.revertPersonaChange(persona.changes[0]!.id).change!;
+    const revertRows = (ledger.snapshot().conversations.find((c) => c.conversation.id === convId)?.messages ?? []).filter(
+      (m) => (m.meta as { revertOf?: number | null } | null)?.revertOf === persona.changes[0]!.id,
+    );
+    expect(revertRows).toHaveLength(1);
+    expect(revertRows[0]!.meta).toMatchObject({ event: "persona.changed", personaChangeId: undo.id });
   });
 
   it("Trigger 1 + G4: never auto-switches when the failed turn produced text or ran a tool", async () => {

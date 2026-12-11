@@ -525,6 +525,7 @@ describe("M2：界面接口", () => {
       "schedule.updated",
       "schedule.removed",
       "router.settings.updated",
+      "router.capabilities.updated",
       "fallback.updated",
       "router.item.created",
       "router.item.updated",

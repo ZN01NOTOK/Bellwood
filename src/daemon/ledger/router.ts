@@ -44,7 +44,12 @@ import {
   ROUTER_STREAM_PAGE_MAX_BYTES,
   ROUTER_WORKER_LIST_MAX,
 } from "../../shared/limits.ts";
-import { defaultRouterSettings } from "../../shared/router.ts";
+import {
+  applyRemoteRouterConfigSnapshot,
+  bumpRouterSyncMetaIn,
+  exportRouterConfigSnapshot,
+  readRouterSettingsWithStamp,
+} from "./router-sync-meta.ts";
 import { purgeRouterExpiredIn } from "./db-table-retention.ts";
 import { createRouterCommandDeliveries } from "./router-command-deliveries.ts";
 import {
@@ -67,6 +72,7 @@ import type {
   RouterCommandDispatchedTarget,
   RouterCommandRecord,
   RouterCommandStatus,
+  RouterConfigSyncPayload,
   RouterDecisionStatus,
   RouterItem,
   RouterReportLink,
@@ -104,14 +110,6 @@ interface RouterItemDbRow {
   resolution_json: string | null;
   ask_message_id: number | null;
   created_at: number;
-  updated_at: number;
-}
-
-interface RouterSettingsDbRow {
-  id: number;
-  vendor: string | null;
-  model: string | null;
-  effort: string | null;
   updated_at: number;
 }
 
@@ -589,6 +587,7 @@ export function createLedgerRouter(
         if (bad !== null) throw fail("invalid", bad);
       }
       const t = now();
+      const stamp = bumpRouterSyncMetaIn(db, "settings", ctx.deviceId);
       db.run(
         `INSERT INTO router_settings (id, vendor, model, effort, updated_at)
          VALUES (1, ?, ?, ?, ?)
@@ -602,8 +601,9 @@ export function createLedgerRouter(
         effort,
         t,
       );
-      const settings: RouterSettings = { vendor, model, effort, updatedAt: t };
+      const settings: RouterSettings = { vendor, model, effort, updatedAt: t, rev: stamp.rev, writer: stamp.writer };
       p.changes.push({ type: "router.settings.updated", data: { settings } });
+      ctx.notifyRouterConfigChanged(p);
       appendAuditIn("user", "router.settings.update", null, null, { vendor, model, effort });
       return settings;
     });
@@ -671,16 +671,10 @@ export function createLedgerRouter(
     return { items: kept, nextCursor, hasMore };
   };
 
-  const getSettings = (): RouterSettings => {
-    const row = db.get<RouterSettingsDbRow>("SELECT * FROM router_settings WHERE id = 1");
-    if (row === undefined) return defaultRouterSettings();
-    return {
-      vendor: row.vendor !== null && isAgentVendor(row.vendor) ? row.vendor : null,
-      model: row.model,
-      effort: row.effort,
-      updatedAt: row.updated_at,
-    };
-  };
+  const getSettings = (): RouterSettings => readRouterSettingsWithStamp(db, ctx.deviceId);
+  const exportConfig = (): RouterConfigSyncPayload => exportRouterConfigSnapshot(db, ctx.deviceId);
+  const applyRemoteConfig = (remote: RouterConfigSyncPayload) =>
+    applyRemoteRouterConfigSnapshot(ctx, remote, (actor, action, detail) => appendAuditIn(actor, action, null, null, detail));
 
   const snapshotSlice = (): RouterSlice => {
     const settings = getSettings();
@@ -1252,6 +1246,8 @@ export function createLedgerRouter(
     archiveAllReports,
     updateSettings,
     getSettings,
+    exportConfig,
+    applyRemoteConfig,
     listItems,
     createCommand,
     updateCommand,

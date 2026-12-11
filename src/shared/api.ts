@@ -170,6 +170,7 @@ export const API_PATHS = {
   peerFeishuInboundState: "/api/peer/feishu/inbound-state",
   peerFeishuChats: "/api/peer/feishu/chats",
   peerFeishuApp: "/api/peer/feishu/app",
+  peerRouterConfig: "/api/peer/router/config",
 
   account: "/api/account",
   accountLogin: "/api/account/login",
@@ -546,6 +547,7 @@ export const CHANGE_TYPES = [
   "schedule.updated",
   "schedule.removed",
   "router.settings.updated",
+  "router.capabilities.updated",
   "fallback.updated",
   "router.item.created",
   "router.item.updated",
@@ -576,6 +578,7 @@ export interface ChangeDataMap {
   "schedule.updated": { schedule: ScheduleRecord };
   "schedule.removed": { scheduleId: ScheduleId };
   "router.settings.updated": { settings: RouterSettings };
+  "router.capabilities.updated": { rev: number; writer: string; updatedAt: number };
   "fallback.updated": { vendor: FallbackChoice };
   "router.item.created": { item: RouterItem };
   "router.item.updated": { item: RouterItem };

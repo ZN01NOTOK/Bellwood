@@ -535,6 +535,8 @@ export function applyChange(state: HubState, change: Change): HubState {
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "router.settings.updated":
       return { ...next, router: { ...state.router, settings: change.data.settings } };
+    case "router.capabilities.updated":
+      return next;
     case "fallback.updated":
       return { ...next, fallback: change.data.vendor };
     case "router.item.created":

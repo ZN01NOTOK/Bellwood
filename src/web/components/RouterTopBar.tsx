@@ -1,5 +1,5 @@
 // Invariant: preserves the 40px .shell-topbar[data-window-drag] strip across all desktop routes while marking the interactive input wrapper [data-no-drag].
-import { memo, useCallback, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { ROUTER_COMMAND_MAX_CHARS, type ConversationId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import type { DeviceScopeLookup, FleetLookOf } from "../device-scope.tsx";
@@ -7,6 +7,7 @@ import { LOCAL_DEVICE, type DeviceView } from "../devices.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { TOPBAR_ROUTER_INPUT_MAX_REM } from "../limits.ts";
 import { useRouterCommands } from "../router-commands.ts";
+import { routerHostStateOf, type RouterHost } from "../router-host.ts";
 import { routerTurnsOf, type RouterTurnEntry } from "../router-stream.ts";
 import {
   CLOSED_TOPBAR_SESSION,
@@ -31,6 +32,7 @@ const NO_TURNS: readonly RouterTurnEntry[] = [];
 
 export interface RouterTopBarProps {
   devices: readonly DeviceView[];
+  routerHost?: RouterHost;
   selfId: string | null;
   lookOf: FleetLookOf;
   working: boolean;
@@ -73,6 +75,7 @@ function useDeviceScopeLookup(devices: readonly DeviceView[], clientForDevice: (
 
 function QuickRouter({
   devices,
+  routerHost,
   selfId,
   lookOf,
   working,
@@ -93,12 +96,25 @@ function QuickRouter({
 
   const resolvedSelfId = selfId ?? undefined;
   const local = devices.find((d) => d.key === LOCAL_DEVICE);
-  const liveTurns = local === undefined ? NO_TURNS : routerTurnsOf(local.state, resolvedSelfId);
-  const commands = useRouterCommands(liveTurns, resolvedSelfId);
+  const hostKey = routerHost?.key ?? LOCAL_DEVICE;
+  const hostState = routerHost !== undefined ? routerHostStateOf(routerHost, devices) : local?.state;
+  const hostResolving = routerHost?.resolving ?? false;
+
+  const prevHostKeyRef = useRef(hostKey);
+  useEffect(() => {
+    if (prevHostKeyRef.current !== hostKey) {
+      prevHostKeyRef.current = hostKey;
+      setSession(CLOSED_TOPBAR_SESSION);
+    }
+  }, [hostKey]);
+
+  const liveTurns = hostState === undefined || hostResolving ? NO_TURNS : routerTurnsOf(hostState, resolvedSelfId);
+  const commands = useRouterCommands(liveTurns, resolvedSelfId, hostKey, clientForDevice);
   const turns = selectQuickRouterTurns(session.clientIds, liveTurns, commands.pendingTurns);
   const deviceScopeLookup = useDeviceScopeLookup(devices, clientForDevice);
 
   const submit = (text: string, field: Field): boolean => {
+    if (hostResolving) return false;
     const check = canSubmitQuickMessage(text);
     if (!check.ok) {
       if (check.reason === "too_long") setInvalid(field);
@@ -200,6 +216,7 @@ function QuickRouter({
         anchorRef={anchorRef}
         contentRef={popoverRef}
         turns={turns}
+        hostKey={hostKey}
         multiDevice={devices.length > 1}
         working={working}
         replyDraft={replyDraft}

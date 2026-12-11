@@ -11,7 +11,7 @@ import {
   type RouterItem,
   type RouterReportItem,
 } from "../shared/index.ts";
-import { deviceKeyOf } from "./devices.ts";
+import { LOCAL_DEVICE, deviceKeyOf, type DeviceKey } from "./devices.ts";
 import type { HubState } from "./state.ts";
 
 type RouterDispatchOp = NonNullable<RouterCommandRecord["dispatched"]>[number]["op"];
@@ -462,6 +462,7 @@ interface ReadyDeviceStreamDep {
 
 let lastFleetStreamMemo: {
   selfKey: string;
+  hostKey: DeviceKey;
   multiDevice: boolean;
   localCommands: readonly RouterCommandRecord[] | null;
   oldestCommandCursor: string | null;
@@ -475,6 +476,7 @@ let lastFleetStreamMemo: {
 export function fleetRouterStream(
   devices: readonly RouterStreamDeviceInput[],
   selfId?: string,
+  hostKey: DeviceKey = LOCAL_DEVICE,
 ): FleetRouterStream {
   const selfKey = selfId ?? "";
   const multiDevice = devices.length > 1;
@@ -488,14 +490,15 @@ export function fleetRouterStream(
     const d = devices[i]!;
     if (d.state.phase !== "ready") continue;
     const slice = routerStreamOf(d.state);
-    if (d.self) {
+    const deviceKey = d.self ? LOCAL_DEVICE : d.key;
+    if (deviceKey === hostKey) {
       localCommands = slice.commands;
       oldestCommandCursor = slice.oldestCommandCursor;
       oldestCommand = slice.oldestCommand;
       commandsHasMore = slice.commandsHasMore;
     }
     readyDeps.push({
-      key: d.self ? "" : d.key,
+      key: deviceKey,
       name: d.name,
       self: d.self,
       online: d.online,
@@ -506,6 +509,7 @@ export function fleetRouterStream(
   if (
     lastFleetStreamMemo !== null &&
     lastFleetStreamMemo.selfKey === selfKey &&
+    lastFleetStreamMemo.hostKey === hostKey &&
     lastFleetStreamMemo.multiDevice === multiDevice &&
     lastFleetStreamMemo.localCommands === localCommands &&
     lastFleetStreamMemo.oldestCommandCursor === oldestCommandCursor &&
@@ -584,6 +588,7 @@ export function fleetRouterStream(
       : { turns, oldestCommandCursor, oldestCommand, commandsHasMore, devices: devicesOut, multiDevice };
   lastFleetStreamMemo = {
     selfKey,
+    hostKey,
     multiDevice,
     localCommands,
     oldestCommandCursor,

@@ -262,17 +262,33 @@ const LEASE_ELIGIBLE_STATES: ReadonlySet<FeishuConnectionState> = new Set([
   "connected",
 ]);
 
-function canHost(row: HubOrderRow): boolean {
+function canHost(row: HubOrderRow, feishuConfigured: boolean): boolean {
   const node = row.node;
-  if (node === null || node.phase !== "ready" || node.status === null || node.sync === "unconfigured") return false;
+  if (node === null || node.phase !== "ready") return false;
+  if (!feishuConfigured) return true;
+  if (node.status === null || node.sync === "unconfigured") return false;
   return LEASE_ELIGIBLE_STATES.has(node.status.state);
 }
 
-function HubRow({ row, priority, anyHost, account, actions }: { row: HubOrderRow; priority: readonly DeviceId[]; anyHost: boolean; account: Account; actions: ChannelsActions }) {
+function HubRow({
+  row,
+  priority,
+  anyHost,
+  feishuConfigured,
+  account,
+  actions,
+}: {
+  row: HubOrderRow;
+  priority: readonly DeviceId[];
+  anyHost: boolean;
+  feishuConfigured: boolean;
+  account: Account;
+  actions: ChannelsActions;
+}) {
   const moving = account.busy?.startsWith("priority") ?? false;
   const promoting = account.busy === `priority:${row.id}`;
   const node = row.node;
-  const eligible = row.rank !== null && canHost(row);
+  const eligible = row.rank !== null && canHost(row, feishuConfigured);
   const canKeepAsHost = row.isHub && eligible && row.rank !== null && row.rank > 1;
   return (
     <SettingsRow
@@ -316,7 +332,19 @@ function HubRow({ row, priority, anyHost, account, actions }: { row: HubOrderRow
   );
 }
 
-function HubGroup({ rows, priority, account, actions }: { rows: readonly HubOrderRow[]; priority: readonly DeviceId[]; account: Account; actions: ChannelsActions }) {
+function HubGroup({
+  rows,
+  priority,
+  feishuConfigured,
+  account,
+  actions,
+}: {
+  rows: readonly HubOrderRow[];
+  priority: readonly DeviceId[];
+  feishuConfigured: boolean;
+  account: Account;
+  actions: ChannelsActions;
+}) {
   const error = account.error ?? account.loadError;
   const anyHost = rows.some((row) => row.isHub);
   return (
@@ -324,7 +352,7 @@ function HubGroup({ rows, priority, account, actions }: { rows: readonly HubOrde
       {rows.length === 0 ? (
         <p className="py-2 text-minor text-muted-foreground">No computer can host the Feishu bot</p>
       ) : (
-        rows.map((row) => <HubRow key={row.id} row={row} priority={priority} anyHost={anyHost} account={account} actions={actions} />)
+        rows.map((row) => <HubRow key={row.id} row={row} priority={priority} anyHost={anyHost} feishuConfigured={feishuConfigured} account={account} actions={actions} />)
       )}
       {error && <RowError error={error} />}
     </SettingsGroup>
@@ -496,7 +524,15 @@ export function ChannelsSettings({ devices = null }: { devices?: readonly Settin
   return (
     <>
       <BotGroup key={bot.status.appId ?? "setup"} view={view} bot={bot} actions={actions} fetching={fetching} />
-      {view.hubOrder !== null && <HubGroup rows={view.hubOrder} priority={view.priority} account={account} actions={actions} />}
+      {view.hubOrder !== null && (
+        <HubGroup
+          rows={view.hubOrder}
+          priority={view.priority}
+          feishuConfigured={bot.status.appId !== null}
+          account={account}
+          actions={actions}
+        />
+      )}
       {bot.canManageGroups && <ProjectGroups view={view} actions={actions} />}
     </>
   );

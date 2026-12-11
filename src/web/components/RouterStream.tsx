@@ -18,7 +18,8 @@ import {
   type RouterReportItem,
   type RouterReportLink,
 } from "../../shared/index.ts";
-import { localClient, type HubClient } from "../client.ts";
+import { ApiError, type HubClient } from "../client.ts";
+import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { formatTime } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
@@ -367,6 +368,7 @@ function addAckedBriefing(set: Set<string>, key: string): void {
 
 export const RouterStream = memo(function RouterStream({
   stream,
+  hostKey = LOCAL_DEVICE,
   selfId,
   pendingTurns,
   hasDecisions,
@@ -379,8 +381,10 @@ export const RouterStream = memo(function RouterStream({
   onRetryUnsent,
   onOpenConversation,
   onOpenWorker,
+  onForbiddenPeer,
 }: {
   stream: FleetRouterStream;
+  hostKey?: DeviceKey;
   selfId: string | undefined;
   pendingTurns: readonly RouterTurnEntry[];
   hasDecisions: boolean;
@@ -393,15 +397,16 @@ export const RouterStream = memo(function RouterStream({
   onRetryUnsent: (clientId: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
   onOpenWorker: (deviceKey: string, conversationId: ConversationId) => void;
+  onForbiddenPeer?: () => void;
 }) {
   const qc = useHubQueryClient();
 
   const commandsQuery = useInfiniteQuery(
     {
-      queryKey: ["router-stream", "commands", stream.oldestCommandCursor] as const,
+      queryKey: ["router-stream", "commands", hostKey, stream.oldestCommandCursor] as const,
       initialPageParam: stream.oldestCommandCursor,
       queryFn: ({ pageParam }) =>
-        localClient.fetchRouterCommands({ cursor: pageParam, limit: ROUTER_STREAM_PAGE_SIZE }),
+        clientForDevice(hostKey).fetchRouterCommands({ cursor: pageParam, limit: ROUTER_STREAM_PAGE_SIZE }),
       getNextPageParam: (lastPage) => (lastPage.hasMore && lastPage.nextCursor ? lastPage.nextCursor : undefined),
       getPreviousPageParam: () => undefined,
       maxPages: ROUTER_STREAM_MAX_PAGES,
@@ -411,6 +416,13 @@ export const RouterStream = memo(function RouterStream({
     },
     qc,
   );
+
+  useEffect(() => {
+    const err = commandsQuery.error;
+    if (err instanceof ApiError && err.status === 403 && err.code === "forbidden_peer") {
+      onForbiddenPeer?.();
+    }
+  }, [commandsQuery.error, onForbiddenPeer]);
 
   const { snapshots: briefingSnapshots, fetchDevicePage } = useDeviceBriefingPagers(
     stream.devices,
@@ -699,6 +711,7 @@ export const RouterStream = memo(function RouterStream({
             <RouterTurnRow
               key={entry.key}
               entry={entry}
+              hostKey={hostKey}
               multiDevice={stream.multiDevice}
               clientForDevice={clientForDevice}
               storeForDevice={storeForDevice}

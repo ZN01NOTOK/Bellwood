@@ -87,6 +87,8 @@ export interface SqliteLedger extends Ledger {
   isReviewWorktreeSession(sessionId: SessionId): boolean;
   isWorkerCleanable(workerId: WorkerId): boolean;
   getRouterSettings: LedgerRouter["getSettings"];
+  exportRouterConfig: LedgerRouter["exportConfig"];
+  applyRemoteRouterConfig: LedgerRouter["applyRemoteConfig"];
   createRouterCommand: LedgerRouter["createCommand"];
   updateRouterCommand: LedgerRouter["updateCommand"];
   claimRouterCommandRetry: LedgerRouter["claimCommandRetry"];
@@ -124,7 +126,9 @@ export interface SqliteLedger extends Ledger {
 export interface LedgerOptions {
   worktreeBranchProbe?: WorktreeBranchProbe;
   now?: () => number;
+  deviceId?: LedgerContextOptions["deviceId"];
   deviceName?: () => string;
+  onRouterConfigChanged?: LedgerContextOptions["onRouterConfigChanged"];
   models?: LedgerContextOptions["models"];
   observedQuota?: LedgerContextOptions["observedQuota"];
   knownCommands?: LedgerContextOptions["knownCommands"];
@@ -851,6 +855,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     isWorkerCleanable: workers.isWorkerCleanable,
     getRouterDigest: router.getDigest,
     getRouterSettings: router.getSettings,
+    exportRouterConfig: router.exportConfig,
+    applyRemoteRouterConfig: router.applyRemoteConfig,
     listRouterItems: router.listItems,
     resolveRouterItem: router.resolveItem,
     answerAsk: router.answerAsk,

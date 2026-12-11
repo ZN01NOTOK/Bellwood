@@ -126,6 +126,7 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
       peers: opts.peers,
       ...(opts.mesh ? { mesh: opts.mesh } : {}),
       ...(opts.feishuPeer ? { feishuPeer: opts.feishuPeer } : {}),
+      ...(opts.routerConfigPeer ? { routerConfigPeer: opts.routerConfigPeer } : {}),
       peerOf: (req) => peerOf(c, req),
       clientScopeOf: (req) => createHash("sha256").update(clientOwnerKeyOf(c, req)).digest("hex").slice(0, 24),
       sameMachineOf: (req) => contextOf(c, req)?.rule.sameMachine === true,
@@ -160,14 +161,12 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
 
   routes.get(API_PATHS.state, async (req): Promise<StateSnapshot> => {
     const snap = ledger.snapshot();
-    const router = peerOf(c, req) !== undefined ? { ...snap.router, commands: [], commandsHasMore: false } : snap.router;
     const readonlySandbox =
       c.serverInfo.readonlySandbox ??
       (c.serverInfo.platform === "win32" ? buildReadonlySandboxFallbackInfo(getWin32MxcSupportStatus()) : undefined);
     const serverBase = readonlySandbox !== undefined ? { ...c.serverInfo, readonlySandbox } : c.serverInfo;
     return {
       ...snap,
-      router,
       server: serverInfoForClient(serverBase, clientAddress(c, req)),
       bootId: c.instanceId,
     };

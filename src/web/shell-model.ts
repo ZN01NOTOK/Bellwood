@@ -11,11 +11,13 @@ import {
   type WorkerId,
 } from "../shared/index.ts";
 import type { AppRailRouter } from "./components/AppRail.tsx";
+import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { useDevices } from "./device-hub.ts";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
 import { LOCAL_DEVICE, conversationKey, deviceKeyOf, deviceNotices, isReadOnly, routeDeviceOf, type DeviceKey } from "./devices.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import { railComputersOf } from "./rail-model.ts";
+import { routerHostStateOf, useRouterHost } from "./router-host.ts";
 import {
   activeGraphsOf,
   fleetRouterView,
@@ -170,9 +172,9 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const staging = useStagingStore<string>();
   const [creating, setCreating] = useState(false);
   const openSettings = useCallback(() => showSettings({ device: defaultSettingsDeviceRef.current }), [showSettings]);
-  const openSettingsSection = useCallback((section: SettingsSection, device?: DeviceKey) => {
-    if (nav.settings === null) showSettings({ section, device: device ?? defaultSettingsDeviceRef.current });
-    else if (device !== undefined) showSettings({ section, device });
+  const openSettingsSection = useCallback((section: SettingsSection, device?: DeviceKey, capabilityScope?: CapabilityScopeChoice) => {
+    if (nav.settings === null) showSettings({ section, device: device ?? defaultSettingsDeviceRef.current, ...(capabilityScope !== undefined ? { capabilityScope } : {}) });
+    else if (device !== undefined || capabilityScope !== undefined) showSettings({ section, device: device ?? nav.settings.device, ...(capabilityScope !== undefined ? { capabilityScope } : {}) });
     else showSettingsSection(section);
   }, [nav.settings, showSettings, showSettingsSection]);
   const openManageProviders = useCallback((target: DeviceKey) => {
@@ -438,11 +440,12 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     () => (sidebarActive === null ? null : { device: current.key, id: sidebarActive }),
     [current.key, sidebarActive],
   );
+  const routerHost = useRouterHost(fleet);
   const routerView = useMemo(
     () =>
       fleetRouterView(
         fleet.devices.map((d) => ({
-          id: d.key === LOCAL_DEVICE ? "local" : d.key,
+          id: d.info.id || "local",
           key: d.key,
           name: d.info.name,
           self: d.key === LOCAL_DEVICE,
@@ -452,7 +455,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       ),
     [fleet.devices],
   );
-  const routerWorking = local.state.router.commands.some((c) => c.status === "planning");
+  const routerWorking = !routerHost.resolving && routerHostStateOf(routerHost, fleet.devices).router.commands.some((c) => c.status === "planning");
   const routerSummary = useMemo<AppRailRouter>(
     () => ({
       active: routerActive,
@@ -516,6 +519,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       created,
       creating,
       settingsDevice: nav.settings?.device ?? defaultSettingsDevice,
+      settingsCapabilityScope: nav.settings?.capabilityScope,
       settingsComputers,
       computerPms,
       deviceSettings,
@@ -552,6 +556,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       refreshFleet,
       reminders,
       routerActive,
+      routerHost,
       routerSummary,
       routerView,
       select,

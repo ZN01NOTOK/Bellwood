@@ -52,7 +52,7 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     expect(api.callsTo("GET", /capabilities/)).toHaveLength(0);
     const panel = await openCapabilities(user);
     const scope = within(panel).getByRole("tablist", { name: "Scope" });
-    expect(within(scope).getAllByRole("tab").map((r) => r.textContent)).toEqual(["Project defaults", "Router", "Project"]);
+    expect(within(scope).getAllByRole("tab").map((r) => r.textContent)).toEqual(["Router", "Project defaults", "Project"]);
     expect(within(scope).getByRole("tab", { name: "Project defaults" })).toHaveAttribute("aria-selected", "true");
     expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/)).toHaveLength(1);
     expect(within(panel).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Shared", lead, other]);
@@ -373,5 +373,128 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     expect(within(sharedRegion).getByRole("switch", { name: "shared-mcp" })).toBeInTheDocument();
     expect(within(sharedRegion).getByText("Claude Code, Cursor (global)")).toBeVisible();
     expect(within(caps).getByRole("status")).toHaveTextContent("Cursor uses global config only");
+  });
+});
+
+describe("多设备 Router 提级与顶栏入口", () => {
+  it("从 #/router 顶栏 Capabilities 浮层点 Open in Settings 直达 Settings → Capabilities (Router)，多设备隐藏 Computer/CLI sync 并绑定 Router Host、Change host 跳 Channels，且收 router.capabilities.updated 立即刷新", async () => {
+    const LOCAL_ID = "00000000-0000-4000-8000-000000000001";
+    const TOKYO_ID = "00000000-0000-4000-8000-000000000002";
+    const localApi = new FakeApi(snapshot());
+    const tokyoApi = new FakeApi(snapshot());
+    tokyoApi.capabilityInventory = {
+      scannedAt: 2_000,
+      truncated: false,
+      items: [
+        {
+          key: "mcp:tokyo-tool",
+          kind: "mcp",
+          name: "tokyo-tool",
+          description: "Run remote diagnostics",
+          groupId: "mcp:global",
+          vendors: ["claude", "codex"],
+        },
+      ],
+      groups: [
+        { id: "mcp:global", kind: "mcp", label: "Global", source: { kind: "global" }, itemKeys: ["mcp:tokyo-tool"] },
+      ],
+    };
+
+    const accountBody = {
+      state: "signed_in",
+      login: { provider: "github", userId: "1", login: "alice" },
+      accountId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      relayUrl: "https://relay.example",
+      relay: "connected",
+      devices: [
+        { id: LOCAL_ID, name: "MacBook", platform: "darwin", fingerprint: "a".repeat(64), self: true, online: true, link: "local", lastSeenAt: null },
+        { id: TOKYO_ID, name: "Tokyo", platform: "linux", fingerprint: "b".repeat(64), self: false, online: true, link: "relay", lastSeenAt: null },
+      ],
+      approvals: [],
+      centerPriority: [TOKYO_ID, LOCAL_ID],
+      feishuHolder: TOKYO_ID,
+    };
+
+    window.history.replaceState(null, "", "/#/router");
+    const fetchMock = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = new URL(String(input), "http://127.0.0.1:1");
+      if (url.pathname === "/api/devices") {
+        return Response.json({
+          devices: [
+            { id: LOCAL_ID, name: "MacBook", self: true, platform: "darwin", online: true, link: "local", fingerprint: null },
+            { id: TOKYO_ID, name: "Tokyo", self: false, platform: "linux", online: true, link: "relay", fingerprint: null },
+          ],
+        });
+      }
+      if (url.pathname === "/api/account") return Response.json(accountBody);
+      if (url.pathname === "/api/feishu" || url.pathname === `/d/${TOKYO_ID}/api/feishu`) {
+        return Response.json({ state: "unconfigured", appId: null, botName: null, ownerOpenId: null, ownerName: null, registration: null, lastError: null, missing: [], chats: [], hosting: false });
+      }
+      const peerMatch = /^\/d\/([^/]+)(\/.*)$/.exec(url.pathname);
+      if (peerMatch?.[1] === TOKYO_ID) return tokyoApi.fetch(peerMatch[2]! + url.search, init);
+      return localApi.fetch(input, init);
+    };
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      installFakeWebSocket();
+      const user = userEvent.setup();
+      render(<App />);
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+      act(() => {
+        for (const ws of FakeWebSocket.instances) ws.open();
+      });
+
+      // Top bar stays clean without Hosted on subtitle; Capabilities popover is compact (no Hosted on header, no vendor list, .info-sheet hides .capability-desc).
+      const routerHeader = (await screen.findByRole("heading", { level: 1, name: "Router" })).closest("header")!;
+      expect(within(routerHeader).queryByText(/Hosted on/)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Router capabilities" }));
+      const popover = await screen.findByRole("dialog", { name: "Router capabilities" });
+      expect(await within(popover).findByRole("switch", { name: "tokyo-tool" })).toBeInTheDocument();
+      expect(within(popover).queryByText(/Hosted on/)).toBeNull();
+      expect(within(popover).queryByText(/Claude Code/)).toBeNull();
+      const popoverDesc = within(popover).getByText("Run remote diagnostics");
+      expect(popoverDesc).toHaveClass("capability-desc");
+      expect(popoverDesc.closest(".info-sheet")).not.toBeNull();
+
+      // Open in Settings closes popover and opens Settings -> Capabilities directly on the Router tab (showing host card, descriptions, and vendor audience).
+      await user.click(within(popover).getByRole("button", { name: "Open in Settings" }));
+      const dialog = await screen.findByRole("dialog", { name: "Settings" });
+      expect(within(dialog).getByRole("tab", { name: "Capabilities" })).toHaveAttribute("aria-selected", "true");
+      const panel = within(dialog).getByRole("tabpanel", { name: "Capabilities" });
+      expect(within(panel).getByRole("tab", { name: "Router" })).toHaveAttribute("aria-selected", "true");
+      expect(within(panel).queryByRole("combobox", { name: "Computer" })).toBeNull();
+      expect(within(panel).queryByRole("button", { name: /CLI config sync/ })).toBeNull();
+      expect(within(panel).getByText("Hosted on Tokyo")).toBeVisible();
+      expect(await within(panel).findByRole("switch", { name: "tokyo-tool" })).toHaveAttribute("aria-checked", "false");
+      expect(within(panel).getByText("Claude Code, Codex")).toBeVisible();
+      expect(within(panel).getByText("Run remote diagnostics").closest(".info-sheet")).toBeNull();
+
+      // Pushing router.capabilities.updated over Tokyo's WS invalidates and refreshes Tokyo's router capabilities.
+      const prevCalls = tokyoApi.callsTo("GET", /^\/api\/router\/capabilities$/).length;
+      const tokyoWs = FakeWebSocket.instances.find((ws) => ws.url.includes(TOKYO_ID))!;
+      act(() => {
+        tokyoWs.push({
+          seq: 99,
+          type: "router.capabilities.updated",
+          data: { rev: 2, writer: TOKYO_ID, updatedAt: 3_000 },
+        });
+      });
+      await waitFor(() =>
+        expect(tokyoApi.callsTo("GET", /^\/api\/router\/capabilities$/).length).toBeGreaterThan(prevCalls),
+      );
+
+      // Switching to Project defaults reveals Computer selector and CLI config sync.
+      await user.click(within(panel).getByRole("tab", { name: "Project defaults" }));
+      expect(await within(panel).findByRole("combobox", { name: "Computer" })).toBeVisible();
+      expect(within(panel).getByRole("button", { name: /CLI config sync/ })).toBeVisible();
+
+      // Switching back to Router and clicking Change host jumps to Settings -> Channels.
+      await user.click(within(panel).getByRole("tab", { name: "Router" }));
+      await user.click(within(panel).getByRole("button", { name: "Change host" }));
+      expect(within(dialog).getByRole("tab", { name: "Channels" })).toHaveAttribute("aria-selected", "true");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

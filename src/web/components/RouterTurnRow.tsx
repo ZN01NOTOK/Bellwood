@@ -2,7 +2,8 @@ import { memo, type ReactNode } from "react";
 import { sanitizeAgentText, type ConversationId, type RouterCommandId } from "../../shared/index.ts";
 import { defaultLookOf } from "../../shared/slimes.ts";
 import { ApiError, type HubClient } from "../client.ts";
-import { useFleetLookOf } from "../device-scope.tsx";
+import { DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
+import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { errorLine, errorText, errorTitle, formatTime, type ErrorLike } from "../format.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { cn } from "../lib/utils.ts";
@@ -20,6 +21,7 @@ const ROUTER_IDENTITY = { name: "Router", look: defaultLookOf(0) } as const;
 
 export interface RouterTurnRowProps {
   entry: RouterTurnEntry;
+  hostKey?: DeviceKey;
   multiDevice: boolean;
   clientForDevice: (deviceKey: string) => HubClient;
   storeForDevice: DeviceStoreLookup;
@@ -66,7 +68,9 @@ function DestinationRow({
 
 function unsentMarkOf(entry: RouterTurnEntry, onRetryUnsent: (clientId: string) => void): ReactNode {
   const err = entry.unsentError;
-  const rejected = err instanceof ApiError && err.status === 400;
+  const rejected =
+    err instanceof ApiError &&
+    (err.status === 400 || (err.status === 403 && err.code === "forbidden_peer"));
   const info = err !== undefined ? errorText(err) : undefined;
   return (
     <UnsentMark
@@ -83,6 +87,7 @@ function unsentMarkOf(entry: RouterTurnEntry, onRetryUnsent: (clientId: string) 
  */
 export const RouterTurnRow = memo(function RouterTurnRow({
   entry,
+  hostKey = LOCAL_DEVICE,
   multiDevice,
   clientForDevice,
   storeForDevice,
@@ -121,7 +126,9 @@ export const RouterTurnRow = memo(function RouterTurnRow({
                 {entry.inputText}
               </div>
             )}
-            <AttachmentList attachments={entry.attachments} />
+            <DeviceScopeOf deviceKey={hostKey}>
+              <AttachmentList attachments={entry.attachments} />
+            </DeviceScopeOf>
           </SentBody>
         </article>
 

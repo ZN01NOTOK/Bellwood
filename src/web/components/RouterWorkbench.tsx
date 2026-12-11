@@ -1,4 +1,4 @@
-import { ChevronRight, X } from "../ui/icons.ts";
+import { ChevronRight, Loader2, TriangleAlert, X } from "../ui/icons.ts";
 import {
   memo,
   useCallback,
@@ -11,12 +11,13 @@ import {
 import { useStore } from "zustand";
 import {
   defaultRouterSettings,
+  isDeviceId,
   type Attachment,
   type ConversationId,
   type PostRouterCommandTarget,
 } from "../../shared/index.ts";
-import { localClient, type HubClient } from "../client.ts";
-import { DeviceScopeOf, FleetDeviceScopes, FleetLooks, type DeviceScopeLookup } from "../device-scope.tsx";
+import { ApiError, type HubClient } from "../client.ts";
+import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, type DeviceScopeLookup } from "../device-scope.tsx";
 import type { ComposerSource, MenuItem } from "../composer-suggest.ts";
 import { submitDecision } from "../decision-actions.ts";
 import {
@@ -30,6 +31,7 @@ import { LOCAL_DEVICE, isReadOnly, type DeviceView } from "../devices.ts";
 import { errorText, formatTime, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useRouterCommands } from "../router-commands.ts";
+import { routerHostStateOf, type RouterHost } from "../router-host.ts";
 import { fleetRouterStream, type FleetRouterStream, type RouterStreamDeviceInput } from "../router-stream.ts";
 import type {
   FleetDecisionEntry,
@@ -44,6 +46,7 @@ import { DraftComposer } from "./Composer.tsx";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { RouterAvatar } from "./RouterAvatar.tsx";
+import { RouterCapabilitiesPopover } from "./RouterCapabilitiesPopover.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { RouterDecisionCard } from "./RouterDecisionCard.tsx";
@@ -58,6 +61,25 @@ const CHIP_REMOVE_CLASS =
 
 const NO_APPROVAL_CARDS: readonly ReactNode[] = [];
 const DEFAULT_ROUTER_SETTINGS = defaultRouterSettings();
+
+function fallbackRouterHostOf(devices: readonly DeviceView[], selfId: string | null): RouterHost {
+  const local = devices.find((d) => d.key === LOCAL_DEVICE) ?? devices[0]!;
+  return {
+    key: LOCAL_DEVICE,
+    deviceId: selfId !== null && isDeviceId(selfId) ? selfId : isDeviceId(local.info.id) ? local.info.id : null,
+    name: local.info.name,
+    self: true,
+    multiDevice: devices.length > 1,
+    resolving: false,
+    ready: local.state.phase === "ready",
+    status: local.status,
+    vendor: local.state.router.settings.vendor,
+  };
+}
+
+function isForbiddenPeerError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403 && err.code === "forbidden_peer";
+}
 
 function useFleetApprovalCards(devices: readonly DeviceView[], multiDevice: boolean): readonly ReactNode[] {
   const inputs = devices.flatMap((device) => {
@@ -497,6 +519,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   notices,
   view,
   devices,
+  routerHost,
   selfId,
   draft,
   staging,
@@ -505,12 +528,14 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   onOpenConversation,
   onOpenWorker,
   onManageProviders,
+  onOpenRouterCapabilities,
 }: {
   leading?: ReactNode;
   toolbar?: ReactNode;
   notices?: ReactNode;
   view: FleetRouterView;
   devices: readonly DeviceView[];
+  routerHost?: RouterHost;
   selfId: string | null;
   draft: DraftSlot;
   staging: StagedFiles;
@@ -519,13 +544,23 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
   onOpenWorker: (deviceKey: string, conversationId: ConversationId) => void;
   onManageProviders?: () => void;
+  onOpenRouterCapabilities?: () => void;
 }) {
   const mobile = useMobileShell();
   const resolvedSelfId = selfId ?? undefined;
-  const localSettings = useMemo(() => {
-    const localDevice = devices.find((d) => d.key === LOCAL_DEVICE) ?? devices[0];
-    return localDevice?.state.router.settings ?? DEFAULT_ROUTER_SETTINGS;
-  }, [devices]);
+  const activeHost = useMemo(() => routerHost ?? fallbackRouterHostOf(devices, selfId), [routerHost, devices, selfId]);
+  const hostClient = clientForDevice(activeHost.key);
+  const hostState = routerHostStateOf(activeHost, devices);
+  const hostSettings = hostState.router.settings ?? DEFAULT_ROUTER_SETTINGS;
+  const activeHostRef = useRef(activeHost);
+  activeHostRef.current = activeHost;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const [forbiddenHostKey, setForbiddenHostKey] = useState<string | null>(null);
+  const markForbiddenPeer = useCallback(() => setForbiddenHostKey(activeHostRef.current.key), []);
 
   const devicesRef = useRef(devices);
   devicesRef.current = devices;
@@ -562,11 +597,14 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       online: d.key === LOCAL_DEVICE || !isReadOnly(d.status),
       state: d.state,
     }));
-    return fleetRouterStream(inputs, resolvedSelfId);
-  }, [devices, resolvedSelfId]);
+    return fleetRouterStream(inputs, resolvedSelfId, activeHost.key);
+  }, [devices, resolvedSelfId, activeHost.key]);
 
-  const commands = useRouterCommands(stream.turns, resolvedSelfId);
+  const commands = useRouterCommands(stream.turns, resolvedSelfId, activeHost.key, clientForDevice);
   const { send: sendCommand } = commands;
+  const hostNeedsUpdate =
+    !activeHost.self &&
+    (forbiddenHostKey === activeHost.key || commands.pendingTurns.some((t) => isForbiddenPeerError(t.unsentError)));
 
   const selectedTarget = useMemo<RouterTargetCandidate | null>(
     () => (selectedTargetKey === null ? null : (view.targets.find((t) => t.key === selectedTargetKey) ?? null)),
@@ -613,14 +651,16 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   const handleComposerSend = useCallback(
     (text: string, files: File[]): void | Promise<void> => {
       const trimmed = text.trim();
-      if (trimmed === "" && files.length === 0) return;
+      if ((trimmed === "" && files.length === 0) || activeHostRef.current.resolving) return;
 
+      const submitHostKey = activeHostRef.current.key;
+      const submitClient = clientForDevice(submitHostKey);
       const targetKey = selectedTargetKey;
       const targetSnap = selectedTarget;
       let targetPayload: PostRouterCommandTarget | undefined;
       if (targetSnap !== null) {
         targetPayload = {
-          ...(targetSnap.self ? {} : { deviceId: targetSnap.deviceId }),
+          ...(isDeviceId(targetSnap.deviceId) ? { deviceId: targetSnap.deviceId } : {}),
           pmId: targetSnap.pmId,
           ...(targetSnap.projectId !== null ? { projectId: targetSnap.projectId } : {}),
         };
@@ -637,14 +677,18 @@ export const RouterWorkbench = memo(function RouterWorkbench({
         return;
       }
 
-      return uploadFiles(files, localClient).then((uploaded) => {
+      return uploadFiles(files, submitClient).then((uploaded) => {
+        // Never drop draft/staging or send old-host attachmentIds if the Router Host switched mid-upload.
+        if (!mountedRef.current || activeHostRef.current.key !== submitHostKey) {
+          throw new Error("Router host changed while uploading files. Send again to retry.");
+        }
         draft.clearIfMatch(trimmed);
         draft.clearTargetIfMatch(targetKey);
         staging.removeSent(files);
         dispatchCommand(uploaded);
       });
     },
-    [selectedTargetKey, selectedTarget, draft, staging, sendCommand],
+    [selectedTargetKey, selectedTarget, draft, staging, sendCommand, clientForDevice],
   );
 
   const targetChip = useMemo(
@@ -661,10 +705,20 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   );
 
   const hasDecisions = visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
+  const hostReconnecting = !activeHost.self && activeHost.status !== "online";
+  const showHostLoading = activeHost.resolving || (!activeHost.ready && !activeHost.self);
   const routerTop = useMemo(
     () => (
       <>
         {notices}
+        {hostNeedsUpdate && (
+          <div className="chat-column flex shrink-0 pt-3 pb-1">
+            <div role="status" className="flex w-fit max-w-full items-center gap-2 rounded-sm border border-border bg-panel px-4 py-2 text-minor text-foreground">
+              <TriangleAlert className="size-4 shrink-0 text-warn-foreground" aria-hidden="true" />
+              <span>Update Bellwood on {activeHost.name} to share Router</span>
+            </div>
+          </div>
+        )}
         <RouterNeedsYouTray
           decisions={visibleDecisions}
           sandboxCards={sandboxCards}
@@ -683,6 +737,8 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     ),
     [
       notices,
+      hostNeedsUpdate,
+      activeHost.name,
       visibleDecisions,
       sandboxCards,
       closedDraft,
@@ -706,32 +762,54 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           data-window-drag
           className="flex h-11 min-w-0 shrink-0 items-center justify-between gap-3 overflow-hidden border-b border-border pr-3 pl-4"
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {leading}
-            <RouterAvatar size={24} working={stream.turns.some((entry) => entry.status === "planning")} />
-            <h1 className="truncate text-title font-semibold text-foreground">Router</h1>
+            <RouterAvatar size={24} working={!showHostLoading && stream.turns.some((entry) => entry.status === "planning")} />
+            <h1 className="shrink-0 text-title font-semibold text-foreground">Router</h1>
+            {hostReconnecting && (
+              <span className="min-w-0 truncate text-xs text-muted-foreground">Connecting…</span>
+            )}
           </div>
-          <div className="flex min-w-0 items-center gap-2">
-            {toolbar}
-            <RouterModelPicker settings={localSettings} mobile={mobile} onManageProviders={onManageProviders} />
-          </div>
+          <DeviceScope client={hostClient} server={hostState.server}>
+            <div className="flex shrink-0 items-center gap-2">
+              {toolbar}
+              {!mobile && (
+                <RouterCapabilitiesPopover
+                  routerHost={activeHost}
+                  client={hostClient}
+                  lead={hostSettings.vendor}
+                  onOpenSettings={onOpenRouterCapabilities}
+                />
+              )}
+              <RouterModelPicker key={activeHost.key} settings={hostSettings} mobile={mobile} onManageProviders={onManageProviders} />
+            </div>
+          </DeviceScope>
         </header>
 
-        <RouterStream
-          stream={stream}
-          selfId={resolvedSelfId}
-          pendingTurns={commands.pendingTurns}
-          hasDecisions={hasDecisions}
-          top={routerTop}
-          resetScrollToken={scrollResetToken}
-          clientForDevice={clientForDevice}
-          storeForDevice={storeForDevice}
-          retries={commands.retries}
-          onRetryCommand={commands.retryCommand}
-          onRetryUnsent={commands.retryUnsent}
-          onOpenConversation={onOpenConversation}
-          onOpenWorker={onOpenWorker}
-        />
+        {showHostLoading ? (
+          <div role="status" className="flex flex-1 items-center justify-center gap-2 px-6 text-minor text-muted-foreground">
+            <Loader2 className="size-4" aria-hidden="true" />
+            <span>Connecting…</span>
+          </div>
+        ) : (
+          <RouterStream
+            stream={stream}
+            hostKey={activeHost.key}
+            selfId={resolvedSelfId}
+            pendingTurns={commands.pendingTurns}
+            hasDecisions={hasDecisions}
+            top={routerTop}
+            resetScrollToken={scrollResetToken}
+            clientForDevice={clientForDevice}
+            storeForDevice={storeForDevice}
+            retries={commands.retries}
+            onRetryCommand={commands.retryCommand}
+            onRetryUnsent={commands.retryUnsent}
+            onOpenConversation={onOpenConversation}
+            onOpenWorker={onOpenWorker}
+            onForbiddenPeer={markForbiddenPeer}
+          />
+        )}
 
         <div className="chat-column relative z-10 w-full shrink-0 bg-background pt-2 composer-dock">
           <DraftComposer

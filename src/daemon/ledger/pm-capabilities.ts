@@ -19,6 +19,7 @@ import {
 } from "../../shared/pm-capabilities.ts";
 import type { Ledger } from "../../shared/ledger.ts";
 import { fail, type LedgerContext } from "./context.ts";
+import { bumpRouterSyncMetaIn } from "./router-sync-meta.ts";
 import { PM_SELECT, toPm, type PmDbRow } from "./rows.ts";
 
 export interface LedgerPmCapabilities
@@ -128,6 +129,18 @@ function persistScopePolicy(db: Db, scope: "default" | "router", policy: Capabil
   persistLayer(db, SCOPE_TABLES[scope], { base, overrides: policy.overrides }, updatedAt);
 }
 
+export function readRouterCapabilityPolicy(db: Db): CapabilityPolicy {
+  return readScopePolicy(db, "router");
+}
+
+export function persistRouterCapabilityPolicyIn(db: Db, policy: CapabilityPolicy, updatedAt: number): void {
+  assertOverridesFit(policy.overrides);
+  for (const key of Object.keys(policy.overrides)) {
+    if (!isValidCapabilityKey(key)) throw fail("invalid", `不合法的能力键：${key}`);
+  }
+  persistScopePolicy(db, "router", policy, updatedAt);
+}
+
 function readPmInheritance(db: Db, pmId: PmId): CapabilityInheritance {
   return { defaults: readScopePolicy(db, "default"), layer: readLayer(db, pmTables(pmId)) };
 }
@@ -171,6 +184,18 @@ export function createLedgerPmCapabilities(ctx: LedgerContext): LedgerPmCapabili
     patchCapabilities(scope, patch) {
       validatePatch(patch);
       if (scope.kind === "pm") return writePmLayer(scope.pmId, ({ defaults, layer }) => applyCapabilityLayerPatch(defaults, layer, patch));
+      if (scope.kind === "router") {
+        return write((p) => {
+          const policy = applyCapabilitiesPatch(readScopePolicy(db, "router"), patch);
+          assertOverridesFit(policy.overrides);
+          const t = now();
+          const stamp = bumpRouterSyncMetaIn(db, "capabilities", ctx.deviceId);
+          persistScopePolicy(db, "router", policy, t);
+          p.changes.push({ type: "router.capabilities.updated", data: { rev: stamp.rev, writer: stamp.writer, updatedAt: t } });
+          ctx.notifyRouterConfigChanged(p);
+          return { policy, inheritance: null };
+        });
+      }
       return db.transaction(() => {
         const policy = applyCapabilitiesPatch(readScopePolicy(db, scope.kind), patch);
         assertOverridesFit(policy.overrides);

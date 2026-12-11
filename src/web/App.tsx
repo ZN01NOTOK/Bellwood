@@ -441,6 +441,9 @@ function Workbench({
             quota={mobile ? sessionQuotaOf(model.local.state) : undefined}
             quotaReady={model.local.state.phase === "ready"}
             device={c.settingsDevice}
+            capabilityScope={c.settingsCapabilityScope}
+            routerHost={c.routerHost}
+            clientForDevice={c.clientForDevice}
             computers={c.settingsComputers}
             computerPms={c.computerPms}
             localServer={model.local.state.server}

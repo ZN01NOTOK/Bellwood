@@ -4,7 +4,7 @@ import { z } from "zod";
 import { API_ERRORS } from "../../shared/errors.ts";
 import type { PmId } from "../../shared/domain.ts";
 import type { FeishuChatId } from "../../shared/feishu.ts";
-import { API_PATHS, isDeviceId, type ApiErrorBody, type DeviceId, type DevicesResponse } from "../../shared/index.ts";
+import { API_PATHS, isDeviceId, type ApiErrorBody, type DeviceId, type DevicesResponse, type RouterConfigSyncPayload } from "../../shared/index.ts";
 import type { AccountStatusView } from "../../shared/mesh.ts";
 import {
   feishuForwardedEventSchema,
@@ -14,7 +14,8 @@ import {
   type FeishuPeerAppSync,
 } from "../feishu/account-bot.ts";
 import { parseFeishuInboundStateSnapshot, type FeishuInboundStateSnapshot } from "../feishu/inbound-checkpoint.ts";
-import { FEISHU_INBOUND_CHECKPOINT_PLAINTEXT_MAX_BYTES } from "../../shared/limits.ts";
+import { FEISHU_INBOUND_CHECKPOINT_PLAINTEXT_MAX_BYTES, ROUTER_CONFIG_SYNC_MAX_BYTES } from "../../shared/limits.ts";
+import { routerConfigSyncPayloadSchema } from "../router/config-sync.ts";
 import type { FeishuCardActionResponse } from "../feishu/transport.ts";
 import type { Mesh } from "../mesh/index.ts";
 import {
@@ -34,6 +35,10 @@ export interface FeishuPeerRoutesPort {
   applyInboundState?(state: FeishuInboundStateSnapshot): void;
 }
 
+export interface RouterConfigPeerRoutesPort {
+  applyRemoteConfig(payload: RouterConfigSyncPayload): { config: RouterConfigSyncPayload };
+}
+
 export interface PeerRoutesOptions {
   peers: Peers;
   mesh?: Pick<
@@ -44,6 +49,7 @@ export interface PeerRoutesOptions {
     onChange?: Mesh["onChange"];
   };
   feishuPeer?: FeishuPeerRoutesPort;
+  routerConfigPeer?: RouterConfigPeerRoutesPort;
   peerOf: (req: FastifyRequest) => DeviceId | undefined;
   clientScopeOf?: (req: FastifyRequest) => string | undefined;
   sameMachineOf?: (req: FastifyRequest) => boolean;
@@ -286,6 +292,23 @@ export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions):
       await feishuPeer.applyApp(sync);
       return reply.code(204).send();
     });
+  }
+  if (opts.routerConfigPeer !== undefined) {
+    const routerConfigPeer = opts.routerConfigPeer;
+    app.put(
+      API_PATHS.peerRouterConfig,
+      {
+        bodyLimit: ROUTER_CONFIG_SYNC_MAX_BYTES,
+        onRequest: async (req) => {
+          requirePeer(req);
+        },
+      },
+      async (req, reply) => {
+        const payload = parseOr400(routerConfigSyncPayloadSchema, req.body);
+        const { config } = routerConfigPeer.applyRemoteConfig(payload);
+        return reply.header("cache-control", "no-store").send({ config });
+      },
+    );
   }
 
   // A separate plugin so request bodies stream through unparsed.

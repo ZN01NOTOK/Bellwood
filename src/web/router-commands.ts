@@ -10,7 +10,8 @@ import {
   type RouterCommandId,
   type RouterCommandRecord,
 } from "../shared/index.ts";
-import { localClient } from "./client.ts";
+import { localClient, type HubClient } from "./client.ts";
+import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, newClientId, type ErrorLike } from "./format.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import { runRetryIdOf, turnEntryOfCommand, type RouterTurnEntry } from "./router-stream.ts";
@@ -19,6 +20,7 @@ export const ROUTER_COMMAND_MUTATION_KEY = ["router-command"] as const;
 export const ROUTER_RETRY_MUTATION_KEY = ["router-command-retry"] as const;
 
 export interface RouterCommandVariables {
+  hostKey?: DeviceKey;
   clientId: string;
   text: string;
   attachments: Attachment[];
@@ -29,6 +31,7 @@ export interface RouterCommandVariables {
 }
 
 export interface RouterRetryVariables extends RetryRouterCommandRequest {
+  hostKey?: DeviceKey;
   commandId: RouterCommandId;
 }
 
@@ -75,18 +78,28 @@ const NO_PENDING_TURNS: readonly RouterTurnEntry[] = [];
 const NO_ATTACHMENTS: Attachment[] = [];
 const NO_RETRIES: RouterRetries = {};
 const NOT_RETRYING = { retryPending: false, retryError: undefined } as const;
+const defaultClientLookup = (): HubClient => localClient;
+
+const hostKeyOf = (vars: { hostKey?: DeviceKey } | undefined): DeviceKey => vars?.hostKey ?? LOCAL_DEVICE;
 
 /**
  * Precondition: confirmedClientIds contains the clientIds already present in live server turns.
- * Postcondition: removes every succeeded mutation whose clientId is confirmed and evicts the oldest non-pending mutations past ROUTER_STREAM_LIVE_MAX.
+ * Postcondition: removes every succeeded mutation for hostKey whose clientId is confirmed and evicts the oldest non-pending mutations for hostKey past ROUTER_STREAM_LIVE_MAX.
  */
-export function pruneRouterCommandMutations(qc: QueryClient, confirmedClientIds: ReadonlySet<string>): void {
+export function pruneRouterCommandMutations(
+  qc: QueryClient,
+  confirmedClientIds: ReadonlySet<string>,
+  hostKey: DeviceKey = LOCAL_DEVICE,
+): void {
   const cache = qc.getMutationCache();
   for (const m of cache.findAll({ mutationKey: ROUTER_COMMAND_MUTATION_KEY })) {
     const vars = m.state.variables as RouterCommandVariables | undefined;
+    if (hostKeyOf(vars) !== hostKey) continue;
     if (m.state.status === "success" && vars && confirmedClientIds.has(vars.clientId)) cache.remove(m);
   }
-  const remaining = cache.findAll({ mutationKey: ROUTER_COMMAND_MUTATION_KEY });
+  const remaining = cache
+    .findAll({ mutationKey: ROUTER_COMMAND_MUTATION_KEY })
+    .filter((m) => hostKeyOf(m.state.variables as RouterCommandVariables | undefined) === hostKey);
   let excess = remaining.length - ROUTER_STREAM_LIVE_MAX;
   for (const m of remaining) {
     if (excess <= 0) break;
@@ -215,11 +228,17 @@ export function buildRouterRetries(rawRetries: readonly (RawRouterRetry | null)[
  * Precondition: liveTurns are confirmed server turns.
  * Postcondition: keeps in-flight retries and removes each settled one that no longer speaks for its failed command: replaced by a newer retry, or its command gone, no longer failing, or showing another run.
  */
-export function pruneRouterRetryMutations(qc: QueryClient, liveTurns: readonly RouterTurnEntry[]): void {
+export function pruneRouterRetryMutations(
+  qc: QueryClient,
+  liveTurns: readonly RouterTurnEntry[],
+  hostKey: DeviceKey = LOCAL_DEVICE,
+): void {
   const failed = new Map<RouterCommandId, RouterCommandRecord>();
   for (const t of liveTurns) if (t.command?.status === "failed") failed.set(t.command.id, t.command);
   const cache = qc.getMutationCache();
-  const all = cache.findAll({ mutationKey: ROUTER_RETRY_MUTATION_KEY });
+  const all = cache
+    .findAll({ mutationKey: ROUTER_RETRY_MUTATION_KEY })
+    .filter((m) => hostKeyOf(retryVarsOf(m)) === hostKey);
   const latest = new Map<RouterCommandId, (typeof all)[number]>();
   for (const m of all) {
     const vars = retryVarsOf(m);
@@ -233,16 +252,31 @@ export function pruneRouterRetryMutations(qc: QueryClient, liveTurns: readonly R
   }
 }
 
-function useCommandRetries(liveTurns: readonly RouterTurnEntry[], qc: QueryClient) {
+function useCommandRetries(
+  liveTurns: readonly RouterTurnEntry[],
+  qc: QueryClient,
+  hostKey: DeviceKey,
+  clientForDeviceRef: { readonly current: (key: DeviceKey) => HubClient },
+) {
   const { mutate } = useMutation<PostRouterCommandResponse, unknown, RouterRetryVariables>(
     {
       mutationKey: ROUTER_RETRY_MUTATION_KEY,
       gcTime: Infinity,
-      mutationFn: ({ commandId, retryId, fromRetryId }) => localClient.postRetryRouterCommand(commandId, { retryId, fromRetryId }),
+      mutationFn: ({ hostKey: targetHost, commandId, retryId, fromRetryId }) =>
+        clientForDeviceRef.current(targetHost ?? LOCAL_DEVICE).postRetryRouterCommand(commandId, { retryId, fromRetryId }),
     },
     qc,
   );
-  const rawRetries = useMutationState({ filters: { mutationKey: ROUTER_RETRY_MUTATION_KEY }, select: selectRouterRetry }, qc);
+  const rawRetries = useMutationState(
+    {
+      filters: {
+        mutationKey: ROUTER_RETRY_MUTATION_KEY,
+        predicate: (m) => hostKeyOf(retryVarsOf(m)) === hostKey,
+      },
+      select: selectRouterRetry,
+    },
+    qc,
+  );
 
   const prevRetriesRef = useRef(NO_RETRIES);
   const retries = useMemo(() => {
@@ -252,19 +286,25 @@ function useCommandRetries(liveTurns: readonly RouterTurnEntry[], qc: QueryClien
   }, [rawRetries]);
 
   useEffect(() => {
-    if (rawRetries.length > 0) pruneRouterRetryMutations(qc, liveTurns);
-  }, [rawRetries, liveTurns, qc]);
+    if (rawRetries.length > 0) pruneRouterRetryMutations(qc, liveTurns, hostKey);
+  }, [rawRetries, liveTurns, qc, hostKey]);
 
   const retryCommand = useCallback(
     (commandId: RouterCommandId, fromRetryId: string | null) => {
       const cache = qc.getMutationCache();
-      const earlier = cache.findAll({ mutationKey: ROUTER_RETRY_MUTATION_KEY, predicate: (m) => retryVarsOf(m)?.commandId === commandId });
-      // The cache is shared by every surface, so a retry of this run that is posting or accepted blocks a second POST anywhere.
+      const earlier = cache.findAll({
+        mutationKey: ROUTER_RETRY_MUTATION_KEY,
+        predicate: (m) => {
+          const vars = retryVarsOf(m);
+          return hostKeyOf(vars) === hostKey && vars?.commandId === commandId;
+        },
+      });
+      // The cache is shared by every surface, so a retry of this run on this host blocks a second POST anywhere.
       if (earlier.some((m) => m.state.status !== "error" && retryVarsOf(m)?.fromRetryId === fromRetryId)) return;
       for (const m of earlier) if (m.state.status === "success" || m.state.status === "error") cache.remove(m);
-      mutate({ commandId, retryId: newClientId(), fromRetryId });
+      mutate({ hostKey, commandId, retryId: newClientId(), fromRetryId });
     },
-    [qc, mutate],
+    [qc, mutate, hostKey],
   );
 
   return { retries, retryCommand };
@@ -272,16 +312,23 @@ function useCommandRetries(liveTurns: readonly RouterTurnEntry[], qc: QueryClien
 
 /**
  * Precondition: called inside a React component under QueryClientProvider.
- * Postcondition: returns stable send, retryUnsent, and retryCommand callbacks backed by ROUTER_COMMAND_MUTATION_KEY and ROUTER_RETRY_MUTATION_KEY, plus referentially stable pendingTurns and retry state shared by every surface.
+ * Postcondition: returns stable send, retryUnsent, and retryCommand callbacks backed by ROUTER_COMMAND_MUTATION_KEY and ROUTER_RETRY_MUTATION_KEY scoped by hostKey, plus referentially stable pendingTurns and retry state shared by every surface.
  */
-export function useRouterCommands(liveTurns: readonly RouterTurnEntry[], selfId: string | undefined): RouterCommandsState {
+export function useRouterCommands(
+  liveTurns: readonly RouterTurnEntry[],
+  selfId: string | undefined,
+  hostKey: DeviceKey = LOCAL_DEVICE,
+  clientForDevice: (key: DeviceKey) => HubClient = defaultClientLookup,
+): RouterCommandsState {
   const qc = useHubQueryClient();
+  const clientForDeviceRef = useRef(clientForDevice);
+  clientForDeviceRef.current = clientForDevice;
   const { mutate } = useMutation<PostRouterCommandResponse, unknown, RouterCommandVariables>(
     {
       mutationKey: ROUTER_COMMAND_MUTATION_KEY,
       gcTime: Infinity,
       mutationFn: (vars) =>
-        localClient.postRouterCommand({
+        clientForDeviceRef.current(vars.hostKey ?? LOCAL_DEVICE).postRouterCommand({
           clientId: vars.clientId,
           text: vars.text,
           ...(vars.attachmentIds.length > 0 ? { attachmentIds: vars.attachmentIds } : {}),
@@ -291,7 +338,16 @@ export function useRouterCommands(liveTurns: readonly RouterTurnEntry[], selfId:
     },
     qc,
   );
-  const rawMutations = useMutationState({ filters: { mutationKey: ROUTER_COMMAND_MUTATION_KEY }, select: selectRouterMutation }, qc);
+  const rawMutations = useMutationState(
+    {
+      filters: {
+        mutationKey: ROUTER_COMMAND_MUTATION_KEY,
+        predicate: (m) => hostKeyOf(m.state.variables as RouterCommandVariables | undefined) === hostKey,
+      },
+      select: selectRouterMutation,
+    },
+    qc,
+  );
 
   const prevPendingRef = useRef<readonly RouterTurnEntry[]>(NO_PENDING_TURNS);
   const pendingTurns = useMemo(() => {
@@ -304,13 +360,14 @@ export function useRouterCommands(liveTurns: readonly RouterTurnEntry[], selfId:
     if (rawMutations.length === 0) return;
     const confirmed = new Set<string>();
     for (const t of liveTurns) if (t.clientId) confirmed.add(t.clientId);
-    pruneRouterCommandMutations(qc, confirmed);
-  }, [rawMutations.length, liveTurns, qc]);
+    pruneRouterCommandMutations(qc, confirmed, hostKey);
+  }, [rawMutations.length, liveTurns, qc, hostKey]);
 
   const send = useCallback(
     ({ text, attachments = NO_ATTACHMENTS, target, routerOnly = false }: SendRouterCommandInput) => {
       const clientId = newClientId();
       mutate({
+        hostKey,
         clientId,
         text,
         attachments,
@@ -321,7 +378,7 @@ export function useRouterCommands(liveTurns: readonly RouterTurnEntry[], selfId:
       });
       return clientId;
     },
-    [mutate],
+    [mutate, hostKey],
   );
 
   const retryUnsent = useCallback(
@@ -330,16 +387,16 @@ export function useRouterCommands(liveTurns: readonly RouterTurnEntry[], selfId:
       let latest: RouterCommandVariables | undefined;
       for (const m of cache.findAll({ mutationKey: ROUTER_COMMAND_MUTATION_KEY })) {
         const vars = m.state.variables as RouterCommandVariables | undefined;
-        if (vars?.clientId !== clientId) continue;
+        if (hostKeyOf(vars) !== hostKey || vars?.clientId !== clientId) continue;
         latest = vars;
         if (m.state.status === "error") cache.remove(m);
       }
       if (latest !== undefined) mutate(latest);
     },
-    [qc, mutate],
+    [qc, mutate, hostKey],
   );
 
-  const { retries, retryCommand } = useCommandRetries(liveTurns, qc);
+  const { retries, retryCommand } = useCommandRetries(liveTurns, qc, hostKey, clientForDeviceRef);
 
   return useMemo(
     () => ({ send, pendingTurns, retryUnsent, retries, retryCommand }),

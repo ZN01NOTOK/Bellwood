@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -300,5 +301,39 @@ describe("ActionElapsed", () => {
     unmount();
     expect(clearSpy.mock.calls.length).toBeGreaterThan(clearedBefore);
     clearSpy.mockRestore();
+  });
+});
+
+describe("checklist rail geometry", () => {
+  const css = readFileSync("src/web/styles.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selectors: m[1]!.split(",").map((s) => s.trim()),
+    body: m[2]!,
+  }));
+  const decls = (selector: string, prop: string): string[] =>
+    rules
+      .filter((r) => r.selectors.includes(selector))
+      .flatMap((r) => [...r.body.matchAll(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`, "g"))].map((m) => m[1]!.trim()));
+  const ITEM = ".turn-progress-item";
+
+  it("derives the rail, its end caps, and the expanded-process indent from one icon size that tracks .work-status-icon", () => {
+    const iconSize = decls(".work-status-icon", "width");
+    expect(iconSize).toHaveLength(1);
+    expect(decls(".work-status-icon", "height")).toEqual(iconSize);
+    expect(decls(ITEM, "--pc-icon-size")).toEqual(iconSize);
+
+    const railLeft = decls(`${ITEM}:last-child:not(:first-child)::before`, "left");
+    expect(railLeft).toHaveLength(1);
+    expect(railLeft[0]).toContain("var(--pc-icon-size)");
+    expect(decls(ITEM, "--pc-icon-cy").join(" ")).toContain("var(--pc-icon-size)");
+    expect(decls(".turn-progress-step-process", "padding-left").join(" ")).toContain("var(--pc-icon-size)");
+  });
+
+  it("sizes the checklist icon from the same variable and keeps the end-cap offset single-sourced", () => {
+    const iconSelector = ".turn-progress-row .turn-progress-icon";
+    expect(decls(iconSelector, "width")).toEqual(["var(--pc-icon-size)"]);
+    expect(decls(iconSelector, "height")).toEqual(["var(--pc-icon-size)"]);
+    const allCy = rules.flatMap((r) => (r.selectors.some((s) => s.includes("turn-progress")) ? [...r.body.matchAll(/--pc-icon-cy\s*:/g)] : []));
+    expect(allCy).toHaveLength(1);
   });
 });

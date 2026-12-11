@@ -48,7 +48,7 @@ export function invalidatePersona(qc: QueryClient, device: string | null, pmId: 
   return qc.invalidateQueries({ queryKey: personaQueryKey(device, pmId) });
 }
 
-export function usePersona(pmId: number, rev: number) {
+export function usePersona(pmId: number, rev: number, enabled = true) {
   const client = useClient();
   const qc = useHubQueryClient();
   const genId = personaGenId(client.device, pmId);
@@ -58,16 +58,18 @@ export function usePersona(pmId: number, rev: number) {
       queryKey,
       queryFn: guardedQueryFn(qc, genId, queryKey, () => client.fetchPersona(pmId)),
       staleTime: 0,
+      enabled,
     },
     qc,
   );
+  const hasPendingSwitch = persona?.switchingToVendor != null;
   const prevRev = useRef(rev);
   useEffect(() => {
     if (prevRev.current !== rev) {
       prevRev.current = rev;
-      void refetch();
+      if (enabled || hasPendingSwitch) void refetch();
     }
-  }, [rev, refetch]);
+  }, [rev, enabled, hasPendingSwitch, refetch]);
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);

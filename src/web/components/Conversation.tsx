@@ -20,6 +20,7 @@ import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTe
 import { FileDropZone } from "./FileDropZone.tsx";
 import { MessageList } from "./MessageList.tsx";
 import type { MessageActions } from "./Messages.tsx";
+import { PmModelSwitcher } from "./PmModelSwitcher.tsx";
 import { inputSpent, type ResumeContext } from "./RetryMenu.tsx";
 import { RowError } from "./SettingsList.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
@@ -92,6 +93,7 @@ export const Conversation = memo(function Conversation({
   onOpenProfile,
   onManageProviders,
   defaultFallback,
+  personaRev = 0,
 }: {
   entry: ConversationEntry;
   view: ConversationView;
@@ -124,6 +126,7 @@ export const Conversation = memo(function Conversation({
   onManageProviders?: () => void;
   /** This computer's Fallback, which a PM set to Default follows. */
   defaultFallback?: FallbackChoice;
+  personaRev?: number;
 }) {
   const id = view.conversation.id;
   const streamSource = useMemo(() => streams && id !== undefined ? { id, store: streams } : undefined, [streams, id]);
@@ -146,7 +149,15 @@ export const Conversation = memo(function Conversation({
   const source = useMemo(() => conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined), [id, client, isPm]);
   const messages = useMemo(() => visibleMessages(view.messages), [view.messages]);
   const archived = entry.pm?.archivedAt != null;
+  const readOnly = !!link?.readOnly || !!link?.waiting;
   const sideChatPm = isPm && !archived ? entry.pm?.id ?? null : null;
+  const modelSwitcher = useMemo(
+    () =>
+      !mobile && isPm && !archived && !readOnly && entry.pm !== null ? (
+        <PmModelSwitcher pm={entry.pm} rev={personaRev} onManageProviders={onManageProviders} />
+      ) : null,
+    [mobile, isPm, archived, readOnly, entry.pm, personaRev, onManageProviders],
+  );
   const { guard } = useUnsavedGuard();
   const { submit, busy, error } = useSideChatSend(onSideChatSend);
   const move = useCallback(async () => {
@@ -182,7 +193,7 @@ export const Conversation = memo(function Conversation({
   const statusNode = useAgentStatusNode(session);
   const avatarSize = mobile ? 34 : 24;
   return (
-    <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={!!link?.readOnly || !!link?.waiting} mobile={mobile}>
+    <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={readOnly} mobile={mobile}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" aria-label={entry.name} onFiles={staging.add}>
       <header
         data-window-drag
@@ -220,7 +231,7 @@ export const Conversation = memo(function Conversation({
           )}
         </div>
         <div className={mobile ? "ml-auto flex shrink-0 items-center gap-2" : "chat-head-tools"}>
-          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={onSideChatDraft} />}
+          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={busy} onStartSideChat={onSideChatDraft} />}
           <ConversationTerminalSlot slot="trigger" />
           {toolbar}
         </div>
@@ -264,6 +275,7 @@ export const Conversation = memo(function Conversation({
             onRewind={onRewind ? handleRewind : undefined}
             link={link}
             source={source}
+            trailingAction={modelSwitcher}
             onManageProviders={onManageProviders}
             onSend={handleSend}
           />

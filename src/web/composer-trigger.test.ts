@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ComposerSource, FILE_SEARCH_DEBOUNCE_MS, useComposerSuggest } from "./composer-suggest.ts";
 import { HUB_COMPOSER_COMMANDS } from "../shared/index.ts";
-import { detectComposerTrigger, insertSelection, rankCommands, rankMatches, removeLeadingCommand, splitPath, WORKER_COMMAND } from "./composer-trigger.ts";
+import { detectComposerTrigger, insertSelection, leadingCommandEnd, rankCommands, rankMatches, removeLeadingCommand, splitPath, WORKER_COMMAND } from "./composer-trigger.ts";
 import { queryClient } from "./query-client.ts";
 
 afterEach(() => {
@@ -161,6 +161,29 @@ describe("removeLeadingCommand", () => {
     expect(removeLeadingCommand("/hub:worker claude \n第一行\n第二行", 19)).toBe("第一行\n第二行");
     expect(removeLeadingCommand("/hub:worker claude \n第一行\n第二行", 18)).toBe("第一行\n第二行");
     expect(removeLeadingCommand("/hub:worker claude", 18)).toBe("");
+  });
+});
+
+describe("leadingCommandEnd", () => {
+  const cmds = [...HUB_COMPOSER_COMMANDS, { name: "compact", description: "Compact" }, { name: "review", description: "Review" }];
+
+  it("matches only when the leading token exactly equals a known command", () => {
+    expect(leadingCommandEnd("/hub:worker", cmds)).toBe(11);
+    expect(leadingCommandEnd("/hub:worker claude opus", cmds)).toBe(11);
+    expect(leadingCommandEnd("/compact focus on tests", cmds)).toBe(8);
+    expect(leadingCommandEnd("/review\nsecond line", cmds)).toBe(7);
+    expect(leadingCommandEnd("/compact\tmore", cmds)).toBe(8);
+  });
+
+  it("rejects partial commands, paths, mid-text slashes, and empty command lists", () => {
+    expect(leadingCommandEnd("/", cmds)).toBeNull();
+    expect(leadingCommandEnd("/wor", cmds)).toBeNull();
+    expect(leadingCommandEnd("/hub:wor", cmds)).toBeNull();
+    expect(leadingCommandEnd("/compact2", cmds)).toBeNull();
+    expect(leadingCommandEnd("/usr/bin/env", cmds)).toBeNull();
+    expect(leadingCommandEnd(" /compact", cmds)).toBeNull();
+    expect(leadingCommandEnd("please /compact", cmds)).toBeNull();
+    expect(leadingCommandEnd("/compact", [])).toBeNull();
   });
 });
 

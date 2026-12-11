@@ -58,6 +58,14 @@ export function removeLeadingCommand(text: string, end: number): string {
   return text.slice(text[afterSpace] === "\n" ? afterSpace + 1 : afterSpace);
 }
 
+export function leadingCommandEnd(value: string, commands: readonly Pick<ComposerCommand, "name">[]): number | null {
+  if (!value.startsWith("/") || commands.length === 0) return null;
+  const end = wordEndFrom(value, 1);
+  if (end <= 1) return null;
+  const name = value.slice(1, end);
+  return commands.some((c) => c.name === name) ? end : null;
+}
+
 export function insertSelection(text: string, trigger: Pick<ComposerTrigger, "start" | "end">, insert: string): { text: string; cursor: number } {
   const tail = text[trigger.end] === " " ? trigger.end + 1 : trigger.end;
   const inserted = `${insert} `;

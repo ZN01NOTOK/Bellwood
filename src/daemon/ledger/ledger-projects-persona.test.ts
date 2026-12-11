@@ -590,10 +590,10 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
     // 会话那一行改了：驱动层下一条消息前比出不一样，--resume 重启
     expect(sessionRow(lin.sessionId)).toMatchObject({ model: "haiku", effort: "low", hasCompletedTurn: false, updatedAt: 3_000 });
     expect(sessionRow(zhou.sessionId)).toMatchObject({ model: null, effort: null });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的设置（模型：默认 → Haiku，思考程度：默认 → Low）");
-    expect(changes.map((c) => c.type)).toEqual(["pm.updated", "message.created", "session.status"]);
+    expect(messagesIn(lin.conversationId)).toEqual([]);
+    expect(changes.map((c) => c.type)).toEqual(["pm.updated", "session.status"]);
     expect(changes[0]).toMatchObject({ data: { pm: { id: lin.pmId, vendor: "claude", defaultModel: "haiku", effort: "low" } } });
-    expect(changes[2]).toMatchObject({ data: { session: { sessionId: lin.sessionId, model: "haiku", effort: "low" } } });
+    expect(changes[1]).toMatchObject({ data: { session: { sessionId: lin.sessionId, model: "haiku", effort: "low" } } });
     // 不登记重启动作：下一条消息前驱动层自己重启
     expect(enqueued).toEqual([]);
   });
@@ -647,15 +647,15 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
       ],
     };
     const withCatalog = createLedger(db, options({ models: { current: (vendor) => (vendor === "claude" ? catalog : null), availability: () => "available" } }));
-    withCatalog.editPersona(lin.pmId, { model: "claude-opus-4-6" }, { kind: "user" });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的设置（模型：默认 → Opus 4.6）");
-    withCatalog.editPersona(lin.pmId, { model: "claude-opus-4-1" }, { kind: "user" });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的设置（模型：Opus 4.6 → claude-opus-4-1）");
-    withCatalog.editPersona(lin.pmId, { model: "opus" }, { kind: "user" });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的设置（模型：claude-opus-4-1 → Opus 5.5）");
+    withCatalog.editPersona(lin.pmId, { text: "版本1", model: "claude-opus-4-6" }, { kind: "user" });
+    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的记忆（模型：默认 → Opus 4.6）");
+    withCatalog.editPersona(lin.pmId, { text: "版本2", model: "claude-opus-4-1" }, { kind: "user" });
+    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的记忆（模型：Opus 4.6 → claude-opus-4-1）");
+    withCatalog.editPersona(lin.pmId, { text: "版本3", model: "opus" }, { kind: "user" });
+    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的记忆（模型：claude-opus-4-1 → Opus 5.5）");
     catalog = null;
-    withCatalog.editPersona(lin.pmId, { model: "claude-opus-4-6" }, { kind: "user" });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的设置（模型：Opus → claude-opus-4-6）");
+    withCatalog.editPersona(lin.pmId, { text: "版本4", model: "claude-opus-4-6" }, { kind: "user" });
+    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的记忆（模型：Opus → claude-opus-4-6）");
   });
 
   it("改回默认（null）、自定义完整模型名；和现在一样就什么也不写", () => {
@@ -665,7 +665,7 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
     expect(sessionRow(lin.sessionId)).toMatchObject({ model: null, effort: null });
     const custom = ledger.editPersona(lin.pmId, { model: "claude-sonnet-5-5[1m]" }, { kind: "user" });
     expect(custom.persona).toMatchObject({ model: "claude-sonnet-5-5[1m]", effort: null });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的设置（模型：默认 → claude-sonnet-5-5[1m]）");
+    expect(messagesIn(lin.conversationId)).toEqual([]);
     const records = count("persona_changes");
     expect(ledger.editPersona(lin.pmId, { vendor: "claude", model: "claude-sonnet-5-5[1m]", effort: null }, { kind: "user" }).change).toBeNull();
     expect(count("persona_changes")).toBe(records);
@@ -679,13 +679,14 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
     db.run("UPDATE agent_sessions SET model = ?, effort = NULL WHERE id = ?", "gemini-4-argon-high", agy.sessionId);
     const text = ledger.editPersona(agy.pm.id, { text: "新习惯" }, { kind: "user" });
     expect(text.persona).toMatchObject({ model: "gemini-4-argon-high", effort: null });
+    const beforeCount = messagesIn(agy.conversation.id).length;
     const { persona } = ledger.editPersona(agy.pm.id, { effort: "low" }, { kind: "user" });
     expect(persona).toMatchObject({ vendor: "agy", model: "gemini-4-argon", effort: "low" });
     expect(sessionRow(agy.sessionId)).toMatchObject({ model: "gemini-4-argon", effort: "low" });
-    // 对话里的系统消息：模型没变不写，思考程度单独一段（老数据里的 high 是从完整 ID 里拆出来的）
-    expect(messagesIn(agy.conversation.id).at(-1)!.text).toBe("你改了阿亮的设置（思考程度：High → Low）");
-    expect(ledger.editPersona(agy.pm.id, { effort: "Medium" }, { kind: "user" }).persona).toMatchObject({ model: "gemini-4-argon", effort: "medium" });
-    expect(messagesIn(agy.conversation.id).at(-1)!.text).toBe("你改了阿亮的设置（思考程度：Low → Medium）");
+    // 用户纯改思考程度不往聊天插系统提醒行；但同时改记忆正文时会带上思考程度变化
+    expect(messagesIn(agy.conversation.id)).toHaveLength(beforeCount);
+    expect(ledger.editPersona(agy.pm.id, { text: "再改一次习惯", effort: "Medium" }, { kind: "user" }).persona).toMatchObject({ model: "gemini-4-argon", effort: "medium" });
+    expect(messagesIn(agy.conversation.id).at(-1)!.text).toBe("你改了阿亮的记忆（思考程度：Low → Medium）");
   });
 
   it("agy 只给完整 ID：拆成 模型 + 思考程度；完整 ID 加对不上的思考程度：invalid", () => {
@@ -761,9 +762,7 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
       to_model: null,
       to_effort: null,
     });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe(
-      "你改了小林的设置（厂商：Claude Code → Codex，模型：Opus → 默认，思考程度：Max → 默认）",
-    );
+    expect(messagesIn(lin.conversationId)).toEqual([]);
 
     // 换厂商等待期间继续改新厂商下的模型、思考程度和正文
     const refined = ledger.editPersona(lin.pmId, { model: "gpt-6-luna", effort: "high", text: "新习惯" }, { kind: "user" });
@@ -858,12 +857,16 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
   it("撤销：模型、思考程度一起改回去，会话那一行也改回去；撤销老的只改性格设定的记录不动模型", () => {
     const textOnly = ledger.editPersona(lin.pmId, { text: "改一下" }, { kind: "user" }).change!;
     expect(textOnly).toMatchObject({ modelBefore: null, modelAfter: null });
+    const countAfterTextEdit = messagesIn(lin.conversationId).length;
     const agent = ledger.editPersona(lin.pmId, { model: "haiku", effort: "low" }, { kind: "user" }).change!;
+    expect(messagesIn(lin.conversationId)).toHaveLength(countAfterTextEdit);
     const reverted = ledger.revertPersonaChange(agent.id);
     expect(reverted.persona).toMatchObject({ model: null, effort: null, text: "改一下" });
     expect(reverted.change).toMatchObject({ revertOf: agent.id, modelBefore: "haiku", modelAfter: null, effortBefore: "low", effortAfter: null });
     expect(sessionRow(lin.sessionId)).toMatchObject({ model: null, effort: null });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("已撤销小林的上一次设置修改（模型：Haiku → 默认，思考程度：Low → 默认）");
+    // 纯设置修改和对其撤销都不向聊天流插入 persona.changed 系统行，但账本留痕可查
+    expect(messagesIn(lin.conversationId)).toHaveLength(countAfterTextEdit);
+    expect(ledger.getPersona(lin.pmId).changes[0]).toMatchObject({ id: reverted.change!.id, revertOf: agent.id });
   });
 });
 

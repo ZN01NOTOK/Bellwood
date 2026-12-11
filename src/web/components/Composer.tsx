@@ -6,7 +6,7 @@ import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useSta
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
 import { type ComposerSource, useComposerSuggest } from "../composer-suggest.ts";
-import { WORKER_COMMAND } from "../composer-trigger.ts";
+import { leadingCommandEnd, WORKER_COMMAND } from "../composer-trigger.ts";
 import { NATIVE_MULTILINE_SIZING, useComposerSoftWrap } from "../composer-layout.ts";
 import { byteLength, errorLine, errorTitle } from "../format.ts";
 import { cn } from "../lib/utils.ts";
@@ -14,6 +14,7 @@ import { COMPOSER_MAX_HEIGHT_PX } from "../limits.ts";
 import { formatBytes, readDropped, useNoticeAutoHide, type ComposerNotice, type DraftSlot, type StagedFiles } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
 import type { StopControl } from "../useStop.ts";
+import { ComposerCommandMirror } from "./ComposerCommandMirror.tsx";
 import { ComposerMenu, optionId } from "./ComposerMenu.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { AgentPickLabel, useWorkerPickLabels, workerPickFullLabel } from "./WorkerPickTag.tsx";
@@ -52,17 +53,18 @@ const FRAME_CLASS = "composer-frame bg-background";
 // sizing differs once the draft wraps: one fixed line, then the browser's own content sizing up to the height cap.
 const ROW_CLASS = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
 const TEXT_TYPE = "px-2 leading-6";
-const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 ${TEXT_TYPE}`;
+// The stable gutter keeps the textarea and its overflow-hidden mirrors at one wrap width once the textarea starts scrolling.
+const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 [scrollbar-gutter:stable] ${TEXT_TYPE}`;
 // WebKit repaints only the cleared text's old rect when the placeholder returns; restyling on :placeholder-shown repaints all of it.
 const TEXTAREA_CLASS =
   `${TEXT_METRICS} resize-none bg-transparent caret-foreground outline-none placeholder-shown:text-muted-foreground placeholder:text-muted-foreground disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground`;
 const MIRROR_CLASS = `composer-text-measure ${TEXT_METRICS} invisible overflow-hidden whitespace-pre-wrap [overflow-wrap:break-word]`;
 const TEXT_LIMIT = { maxHeight: COMPOSER_MAX_HEIGHT_PX };
-const PROBE_CLASS = `composer-text-measure invisible absolute inset-x-0 top-0 h-[1em] ${TEXT_TYPE}`;
 const TEXT_CELL = "col-start-1 col-end-4 row-start-1 row-end-2";
+const COMMAND_MIRROR_CLASS = `${TEXT_METRICS} ${TEXT_CELL}`;
 const SINGLE_ROW_HEIGHT_CLASS = "h-10 pointer-coarse:h-11";
 const ATTACH_CLASS = "col-start-1 row-start-2 size-8 text-foreground";
-const ACTIONS_CLASS = "flex items-center gap-2 justify-self-end col-start-3 row-start-2";
+const ACTIONS_CLASS = "flex min-w-0 items-center gap-2 justify-self-end col-start-3 row-start-2";
 const SEND_SIZE = "size-8";
 
 function StopButton({ stop }: { stop: StopControl }) {
@@ -192,6 +194,123 @@ function ComposerStatus({ notice, onDismiss }: { notice: ComposerNotice; onDismi
   );
 }
 
+function ComposerAttachButton({ disabled, onFiles }: { disabled: boolean; onFiles: (files: File[]) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        aria-label="Choose files"
+        onChange={(e) => {
+          onFiles(Array.from(e.target.files ?? []));
+          e.target.value = "";
+        }}
+      />
+      <Button variant="ghost" size="icon" aria-label="Add files" disabled={disabled} onClick={() => picker.current?.click()} className={ATTACH_CLASS}>
+        <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+      </Button>
+    </>
+  );
+}
+
+function ComposerActions({
+  trailingAction,
+  sideChat,
+  hasContent,
+  disabled,
+  canSend,
+  picking,
+  showStop,
+  stop,
+  bounce,
+  onSubmit,
+}: {
+  trailingAction: React.ReactNode;
+  sideChat: { pmBusy: boolean; openCount: number; busy: boolean; move: () => void } | undefined;
+  hasContent: boolean;
+  disabled: boolean;
+  canSend: boolean;
+  picking: boolean;
+  showStop: boolean;
+  stop: StopControl | undefined;
+  bounce: boolean;
+  onSubmit: () => void;
+}) {
+  return (
+    <div className={ACTIONS_CLASS}>
+      {trailingAction}
+      {sideChat && (
+        <BusyDraftSideChatButton
+          visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent, archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })}
+          disabled={!canSend || picking || sideChat.busy}
+          onMoveDraftToSideChat={sideChat.move}
+        />
+      )}
+      {showStop && stop !== undefined ? (
+        <StopButton stop={stop} />
+      ) : (
+        <Button
+          variant="send"
+          size="icon"
+          aria-label="Send"
+          disabled={!canSend || picking}
+          onClick={onSubmit}
+          className={cn(SEND_SIZE, bounce && "composer-send-bounce")}
+        >
+          <ArrowUp className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function useComposerGlobalEscape({
+  disabled,
+  composing,
+  ownTextarea,
+  menuOpen,
+  dismissMenu,
+  stop,
+  onRewind,
+}: {
+  disabled: boolean;
+  composing: boolean;
+  ownTextarea: React.RefObject<HTMLTextAreaElement | null>;
+  menuOpen: boolean;
+  dismissMenu: () => void;
+  stop: StopControl | undefined;
+  onRewind: ((stopping: boolean) => boolean) | undefined;
+}) {
+  const handleGlobalKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (disabled || e.key !== "Escape" || e.defaultPrevented || e.repeat) return;
+    if (composing || e.isComposing || e.keyCode === 229) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target instanceof Node && !document.contains(e.target)) return;
+    if (document.activeElement?.closest("[data-terminal-pane]") || hasOpenOverlay() || isOtherEditable(e.target, ownTextarea.current)) return;
+    if (menuOpen) {
+      e.preventDefault();
+      dismissMenu();
+      return;
+    }
+    const canStop = stop?.canStop ?? (stop !== undefined && stop.busy && !stop.stopping);
+    if (canStop) {
+      e.preventDefault();
+      stop!.onStop();
+      return;
+    }
+    if (onRewind?.(stop?.stopping ?? false)) {
+      e.preventDefault();
+    }
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, []);
+}
+
 export interface ComposerLink {
   readOnly: string | null;
   waiting: boolean;
@@ -204,6 +323,7 @@ export const Composer = memo(function Composer({
   workerPick = null,
   onWorkerPick,
   leadingChip = null,
+  trailingAction = null,
   onSelectTarget,
   onManageProviders,
   stop: stopProp,
@@ -223,6 +343,7 @@ export const Composer = memo(function Composer({
   workerPick?: WorkerPick | null;
   onWorkerPick?: (pick: WorkerPick | null) => void;
   leadingChip?: React.ReactNode;
+  trailingAction?: React.ReactNode;
   onSelectTarget?: (targetKey: string, text: string) => void;
   onManageProviders?: () => void;
   disabled?: boolean;
@@ -241,7 +362,7 @@ export const Composer = memo(function Composer({
   const placeholder = readOnly ?? placeholderProp;
   const stop = readOnly === null ? stopProp : undefined;
   const ref = useRef<HTMLTextAreaElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
+  const mirrorRef = useRef<HTMLDivElement>(null);
   const { files, busy, notice } = staging;
   useNoticeAutoHide(staging);
   useEffect(() => { staging.ensurePreviews?.(); }, [staging]);
@@ -258,13 +379,12 @@ export const Composer = memo(function Composer({
     else if (!hasContent) setBounce(false);
     hadContent.current = hasContent;
   }, [hasContent]);
-  const probe = useRef<HTMLDivElement>(null);
   const [composing, setComposing] = useState<{ value: string; multiline: boolean; height: number | null } | null>(null);
   const sizingValue = (composing?.value ?? value).slice(0, MAX_MESSAGE_BYTES);
   const hasNewline = sizingValue.includes("\n");
   const hasLeadingChip = leadingChip !== null && leadingChip !== undefined && leadingChip !== false;
   const hasChips = files.length > 0 || workerPick !== null || hasLeadingChip;
-  const softWrapped = useComposerSoftWrap(probe, hasChips || hasNewline || composing !== null ? "" : sizingValue);
+  const softWrapped = useComposerSoftWrap(ref, hasChips || hasNewline || composing !== null ? "" : sizingValue);
   const multiline = composing?.multiline ?? (hasChips || hasNewline || softWrapped);
   const nativeSizing = multiline && NATIVE_MULTILINE_SIZING;
   const [cursor, setCursor] = useState(0);
@@ -323,32 +443,17 @@ export const Composer = memo(function Composer({
   useEffect(() => {
     if (autoFocus && !disabled && pointerMatches(POINTER_FINE, true)) ref.current?.focus({ preventScroll: true });
   }, []);
-  const handleGlobalKeyDown = useEffectEvent((e: KeyboardEvent) => {
-    if (disabled) return;
-    if (e.key !== "Escape" || e.defaultPrevented || e.repeat) return;
-    if (composing !== null || e.isComposing || e.keyCode === 229) return;
-    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (e.target instanceof Node && !document.contains(e.target)) return;
-    if (document.activeElement?.closest("[data-terminal-pane]") || hasOpenOverlay() || isOtherEditable(e.target, ref.current)) return;
-    if (suggest.menu !== null) {
-      e.preventDefault();
-      suggest.dismiss();
-      return;
-    }
-    const canStop = stop?.canStop ?? (stop !== undefined && stop.busy && !stop.stopping);
-    if (canStop) {
-      e.preventDefault();
-      stop!.onStop();
-      return;
-    }
-    if (onRewind?.(stop?.stopping ?? false)) {
-      e.preventDefault();
-    }
+  useComposerGlobalEscape({
+    disabled,
+    composing: composing !== null,
+    ownTextarea: ref,
+    menuOpen: suggest.menu !== null,
+    dismissMenu: suggest.dismiss,
+    stop,
+    onRewind,
   });
-  useEffect(() => {
-    window.addEventListener("keydown", handleGlobalKeyDown);
-    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, []);
+  const commandEnd = !disabled && composing === null ? leadingCommandEnd(value, suggest.commands) : null;
+  const mirrorActive = commandEnd !== null;
   const prevFocusRev = useRef(focusRev);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -368,7 +473,8 @@ export const Composer = memo(function Composer({
       el.setSelectionRange(pendingCursor.current, pendingCursor.current);
       pendingCursor.current = null;
     }
-  }, [value, focusRev, disabled]);
+    if (mirrorRef.current) mirrorRef.current.scrollTop = el.scrollTop;
+  }, [value, focusRev, disabled, mirrorActive]);
   const changeInput = (el: HTMLTextAreaElement) => {
     if (!el.value.startsWith(`/${WORKER_COMMAND}`)) repickCaret.current = null;
     setCursor(el.selectionStart);
@@ -417,7 +523,7 @@ export const Composer = memo(function Composer({
               {sizingValue}{"\u200b"}
             </div>
           )}
-          <div aria-hidden="true" ref={probe} className={`${PROBE_CLASS} ${TEXT_CELL}`} />
+          {commandEnd !== null && <ComposerCommandMirror mirrorRef={mirrorRef} value={value} commandEnd={commandEnd} className={COMMAND_MIRROR_CLASS} />}
           <textarea
             ref={ref}
             rows={1}
@@ -428,13 +534,21 @@ export const Composer = memo(function Composer({
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
-            className={`${TEXTAREA_CLASS} ${TEXT_CELL} ${!multiline ? SINGLE_ROW_HEIGHT_CLASS : nativeSizing ? "" : "absolute inset-0 h-full"}`}
+            className={cn(
+              TEXTAREA_CLASS,
+              TEXT_CELL,
+              !multiline ? cn("relative", SINGLE_ROW_HEIGHT_CLASS) : nativeSizing ? "relative" : "absolute inset-0 h-full",
+              mirrorActive && "text-transparent",
+            )}
             style={nativeSizing ? { ...TEXT_LIMIT, fieldSizing: "content", height: composing?.height ?? undefined } : undefined}
             value={value}
             aria-autocomplete={source ? "list" : undefined}
             aria-controls={menu ? menuId : undefined}
             aria-activedescendant={menu && menu.items.length > 0 && menu.activeIndex >= 0 ? optionId(menuId, menu.activeIndex) : undefined}
             onChange={(e) => changeInput(e.currentTarget)}
+            onScroll={(e) => {
+              if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
+            }}
             onCompositionStart={(e) => setComposing({
               value: e.currentTarget.value,
               multiline,
@@ -461,46 +575,20 @@ export const Composer = memo(function Composer({
               submit();
             }}
           />
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            aria-label="Choose files"
-            onChange={(e) => {
-              staging.add(Array.from(e.target.files ?? []));
-              e.target.value = "";
-            }}
-          />
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Add files"
-            disabled={busy || disabled}
-            onClick={() => picker.current?.click()}
-            className={ATTACH_CLASS}
-          >
-            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </Button>
+          <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
           {status && <ComposerStatus notice={status} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
-          <div className={ACTIONS_CLASS}>
-            {sideChat && <BusyDraftSideChatButton visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent,
-              archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })} disabled={!canSend || picking || sideChat.busy} onMoveDraftToSideChat={sideChat.move} />}
-            {showStop ? (
-              <StopButton stop={stop} />
-            ) : (
-              <Button
-                variant="send"
-                size="icon"
-                aria-label="Send"
-                disabled={!canSend || picking}
-                onClick={submit}
-                className={cn(SEND_SIZE, bounce && "composer-send-bounce")}
-              >
-                <ArrowUp className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              </Button>
-            )}
-          </div>
+          <ComposerActions
+            trailingAction={trailingAction}
+            sideChat={sideChat}
+            hasContent={hasContent}
+            disabled={disabled}
+            canSend={canSend}
+            picking={picking}
+            showStop={showStop}
+            stop={stop}
+            bounce={bounce}
+            onSubmit={submit}
+          />
         </div>
       </div>
     </>

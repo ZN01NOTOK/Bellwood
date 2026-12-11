@@ -269,13 +269,14 @@ describe("New and changed behavior: Antigravity effort display labels", () => {
       const showTurn1 = ledger.hubCall(created.sessionId, "worker.show", { workerId: started.data.worker.id });
       expect(showTurn1.text).toContain("厂商 Antigravity，模型 Gemini 4 Neon，思考程度 XHigh");
 
-      // Change PM effort from high back to XHigh while work exists, verifying system note and stored key.
+      // Change PM effort from high back to XHigh while work exists: the history keeps the stored key and chat stays quiet.
       now += 1_000;
       ledger.editPersona(created.pm.id, { effort: "high" }, { kind: "user" });
       now += 1_000;
       ledger.editPersona(created.pm.id, { effort: "XHigh" }, { kind: "user" });
+      expect(ledger.getPersona(created.pm.id).changes[0]).toMatchObject({ effortBefore: "high", effortAfter: "xhigh" });
       const messages = ledger.snapshot().conversations.find((c) => c.conversation.id === created.conversation.id)?.messages ?? [];
-      expect(messages.at(-1)?.text).toContain("思考程度：High → XHigh");
+      expect(messages.some((m) => m.text.includes("思考程度"))).toBe(false);
 
       // Simulate a legacy row storing suffixed model ID and reopen a fresh ledger instance on the same DB.
       const legacyWorker = ledger.hubCall(created.sessionId, "worker.start", {

@@ -33,7 +33,7 @@ export function AgentPickLabel({
   const effort = pick.effort === null ? undefined : labels[pick.model === null ? 1 : 2] ?? pick.effort;
   const fullLabel = workerPickFullLabel(labels, pick);
   return (
-    <span title={title === undefined ? fullLabel : title ?? undefined} aria-label={fullLabel} className={cn("inline-flex min-w-0 items-center gap-1", className)}>
+    <span title={title === undefined ? fullLabel : title ?? undefined} className={cn("inline-flex min-w-0 items-center gap-1", className)}>
       <VendorMark vendor={pick.vendor} />
       <span className="min-w-0 truncate font-normal text-foreground">{primary}</span>
       {effort !== undefined && <span className="shrink-0 text-muted-foreground">{effort}</span>}

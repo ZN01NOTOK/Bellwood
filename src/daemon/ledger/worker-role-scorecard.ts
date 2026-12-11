@@ -1,4 +1,4 @@
-import type { ProjectId, WorkerId } from "../../shared/domain.ts";
+import { CONFIRM_PASS_OPTION, type ProjectId, type WorkerId } from "../../shared/domain.ts";
 import {
   ROLE_SCORECARD_LONG_WINDOW_MS,
   ROLE_SCORECARD_REVISIONS_MAX,
@@ -45,14 +45,17 @@ interface PmSendRow {
   conversation_id: number;
   pm_msg_count: number;
   pm_send_count: number;
+  checkpoint_reject_count: number;
 }
 
 interface StepRow {
   id: number;
   graph_id: number;
+  conversation_id: number;
   node_key: string;
   status: string;
   skipped: number;
+  confirm: number;
   review: number;
   active_worker_id: number | null;
   worker_ids_json: string;
@@ -66,13 +69,26 @@ interface EdgeRow {
   to_key: string;
 }
 
+interface CheckpointRejectionRow {
+  meta: string;
+  updated_at: number;
+}
+
+interface GraphStepEntry {
+  step: StepRow;
+  workerIds: WorkerId[];
+  verdicts: VerdictEvent[];
+  hasDownstreamReview: boolean;
+}
+
 interface VerdictEvent {
   verdict: ReviewVerdict;
   createdAt: number;
 }
 
 interface WorkerFacts {
-  completedStep: boolean;
+  confirmedStep: boolean;
+  checkpointRejected: boolean;
   replacedInStep: boolean;
   inReviewStep: boolean;
   reworked: boolean;
@@ -86,7 +102,8 @@ interface WorkerFacts {
 
 function emptyFacts(isReviewWorker: boolean): WorkerFacts {
   return {
-    completedStep: false,
+    confirmedStep: false,
+    checkpointRejected: false,
     replacedInStep: false,
     inReviewStep: false,
     reworked: false,
@@ -178,13 +195,7 @@ function collectMessageFacts(
       }
       if (event === "report") {
         const status = typeof meta?.status === "string" ? meta.status : "";
-        if (
-          status === "problem" ||
-          status === "gave_up" ||
-          status === "unformatted" ||
-          status === "有问题" ||
-          status === "放弃了"
-        ) {
+        if (status === "problem" || status === "gave_up" || status === "unformatted") {
           facts.hadProblem = true;
         }
         const parsed = parseWorkerReport(row.text);
@@ -200,23 +211,87 @@ function collectMessageFacts(
     const rows = db.all<PmSendRow>(
       `SELECT conversation_id,
               COUNT(*) AS pm_msg_count,
-              SUM(CASE WHEN dedupe_key LIKE 'pm:worker:%' AND dedupe_key NOT LIKE 'pm:worker:%:task' THEN 1 ELSE 0 END) AS pm_send_count
+              SUM(CASE WHEN dedupe_key LIKE 'pm:worker:%' AND dedupe_key NOT LIKE 'pm:worker:%:task' THEN 1 ELSE 0 END) AS pm_send_count,
+              SUM(CASE WHEN dedupe_key LIKE 'pm:worker:%:gate-decide:%' AND text LIKE '【用户检查点打回】%' THEN 1 ELSE 0 END) AS checkpoint_reject_count
          FROM messages
         WHERE conversation_id IN (${placeholders(chunk.length)})
           AND sender = 'pm'
           AND kind = 'text'
           AND dedupe_key NOT LIKE 'user-blocker-resumed:%'
-          AND dedupe_key NOT LIKE 'pm:worker:%:gate-decide:%'
+          AND (dedupe_key NOT LIKE 'pm:worker:%:gate-decide:%' OR text LIKE '【用户检查点打回】%')
         GROUP BY conversation_id`,
       ...chunk,
     );
     for (const row of rows) {
       const workerId = workerByConv.get(row.conversation_id);
       if (workerId === undefined) continue;
-      if (row.pm_send_count > 0 || row.pm_msg_count > 1) {
-        const facts = factsByWorker.get(workerId);
-        if (facts !== undefined) facts.reworked = true;
+      const facts = factsByWorker.get(workerId);
+      if (facts === undefined) continue;
+      if (row.checkpoint_reject_count > 0) {
+        facts.checkpointRejected = true;
+        facts.reworked = true;
       }
+      if (row.pm_send_count > 0 || row.pm_msg_count > 1) {
+        facts.reworked = true;
+      }
+    }
+  });
+}
+
+function collectCheckpointRejections(
+  db: Db,
+  pmConvIds: readonly number[],
+  cutoff14d: number,
+  stepsByGraph: ReadonlyMap<number, ReadonlyMap<string, GraphStepEntry>>,
+  workerCreatedAt: ReadonlyMap<WorkerId, number>,
+  factsByWorker: Map<WorkerId, WorkerFacts>,
+): void {
+  forEachChunk(pmConvIds, (chunk) => {
+    const rows = db.all<CheckpointRejectionRow>(
+      `SELECT meta, updated_at
+         FROM messages
+        WHERE conversation_id IN (${placeholders(chunk.length)})
+          AND sender = 'agent'
+          AND kind = 'text'
+          AND updated_at >= ?
+          AND json_valid(meta)
+          AND json_type(meta, '$.gateRef.checkpoint') IS 'true'
+          AND json_type(meta, '$.answered') IS 'true'
+          AND json_type(meta, '$.closed') IS NOT 'true'
+          AND json_type(meta, '$.dismissed') IS NOT 'true'
+          AND meta ->> '$.chosenOption' IS NOT ?
+        ORDER BY id DESC
+        LIMIT ?`,
+      ...chunk,
+      cutoff14d,
+      CONFIRM_PASS_OPTION,
+      ROLE_SCORECARD_SCAN_MAX_WORKERS,
+    );
+    for (const row of rows) {
+      const meta = parseMeta(row.meta);
+      const rawGateRef = meta?.gateRef;
+      const gateRef =
+        rawGateRef !== null && typeof rawGateRef === "object" && !Array.isArray(rawGateRef)
+          ? (rawGateRef as Record<string, unknown>)
+          : null;
+      if (
+        gateRef?.checkpoint !== true ||
+        typeof gateRef.graphId !== "number" ||
+        typeof gateRef.nodeKey !== "string" ||
+        meta?.answered !== true ||
+        meta?.closed === true ||
+        meta?.dismissed === true ||
+        meta?.chosenOption === CONFIRM_PASS_OPTION
+      ) {
+        continue;
+      }
+      const entry = stepsByGraph.get(gateRef.graphId)?.get(gateRef.nodeKey);
+      if (entry === undefined || entry.workerIds.length === 0) continue;
+      const targetWid = matchReviewedUpstreamWorker(entry.workerIds, workerCreatedAt, row.updated_at);
+      const facts = factsByWorker.get(targetWid);
+      if (facts === undefined) continue;
+      facts.checkpointRejected = true;
+      facts.reworked = true;
     }
   });
 }
@@ -229,7 +304,7 @@ function collectGraphFacts(
   factsByWorker: Map<WorkerId, WorkerFacts>,
 ): void {
   const steps = db.all<StepRow>(
-    `SELECT s.id, s.graph_id, s.node_key, s.status, s.skipped, s.review,
+    `SELECT s.id, s.graph_id, g.conversation_id, s.node_key, s.status, s.skipped, s.confirm, s.review,
             s.active_worker_id, s.worker_ids_json, s.artifact_json, s.updated_at
        FROM task_graph_steps s
        JOIN task_graphs g ON g.id = s.graph_id
@@ -242,24 +317,21 @@ function collectGraphFacts(
   );
   if (steps.length === 0) return;
 
-  const stepsByGraph = new Map<number, Map<string, { step: StepRow; workerIds: WorkerId[]; verdicts: VerdictEvent[] }>>();
+  const stepsByGraph = new Map<number, Map<string, GraphStepEntry>>();
+  const pmConvIds = new Set<number>();
   for (const step of steps) {
+    pmConvIds.add(step.conversation_id);
     const workerIds = uniqueStepWorkerIds(step);
     if (workerIds.length > 1) {
       for (let i = 0; i < workerIds.length - 1; i++) {
         const facts = factsByWorker.get(workerIds[i]!);
-        if (facts !== undefined) {
-          facts.reworked = true;
-          facts.replacedInStep = true;
-        }
+        if (facts !== undefined) facts.reworked = true;
       }
     }
-    if (step.status === "done" && step.skipped === 0) {
+    if (step.confirm === 1 && step.review === 0 && step.status === "done" && step.skipped === 0) {
       const lastId = workerIds.at(-1);
-      if (lastId !== undefined) {
-        const facts = factsByWorker.get(lastId);
-        if (facts !== undefined) facts.completedStep = true;
-      }
+      const lastFacts = lastId !== undefined ? factsByWorker.get(lastId) : undefined;
+      if (lastFacts !== undefined) lastFacts.confirmedStep = true;
     }
 
     const verdicts: VerdictEvent[] = [];
@@ -291,7 +363,7 @@ function collectGraphFacts(
       graphMap = new Map();
       stepsByGraph.set(step.graph_id, graphMap);
     }
-    graphMap.set(step.node_key, { step, workerIds, verdicts });
+    graphMap.set(step.node_key, { step, workerIds, verdicts, hasDownstreamReview: false });
   }
 
   const graphIds = [...stepsByGraph.keys()];
@@ -309,6 +381,7 @@ function collectGraphFacts(
       const toEntry = graphMap.get(edge.to_key);
       if (fromEntry === undefined || toEntry === undefined) continue;
       if (fromEntry.step.review !== 0 || toEntry.step.review !== 1) continue;
+      fromEntry.hasDownstreamReview = true;
       if (fromEntry.workerIds.length === 0 || toEntry.verdicts.length === 0) continue;
 
       for (const ev of toEntry.verdicts) {
@@ -320,6 +393,20 @@ function collectGraphFacts(
       }
     }
   });
+
+  // Only steps with an objective First-pass anchor count replaced attempts in settled14d so unverified plain steps cannot lock at 0%.
+  for (const graphMap of stepsByGraph.values()) {
+    for (const entry of graphMap.values()) {
+      if (entry.workerIds.length <= 1) continue;
+      if (entry.step.confirm !== 1 && entry.step.review !== 1 && !entry.hasDownstreamReview) continue;
+      for (let i = 0; i < entry.workerIds.length - 1; i++) {
+        const facts = factsByWorker.get(entry.workerIds[i]!);
+        if (facts !== undefined) facts.replacedInStep = true;
+      }
+    }
+  }
+
+  collectCheckpointRejections(db, [...pmConvIds], cutoff14d, stepsByGraph, workerCreatedAt, factsByWorker);
 }
 
 function matchReviewedUpstreamWorker(
@@ -333,22 +420,24 @@ function matchReviewedUpstreamWorker(
     const created = workerCreatedAt.get(wid);
     if (created !== undefined && created <= verdictAt) matched = wid;
   }
-  return matched ?? upstreamWorkerIds[upstreamWorkerIds.length - 1]!;
+  return matched ?? upstreamWorkerIds[0]!;
 }
 
 function evaluateWorker(facts: WorkerFacts) {
   const hasAsReviewerVerdict = facts.isReviewWorker && facts.reviewVerdicts.length > 0;
   const asReviewerFailed = hasAsReviewerVerdict && facts.reviewVerdicts.some((v) => v.verdict === "FAIL");
   const hasReviewStepVerdict = facts.inReviewStep && hasAsReviewerVerdict;
-  // First-pass only scores runs with an objective downstream verification outcome, never self-reported done.
+  // First-pass only scores runs with an objective verification anchor (downstream review, explicit confirm checkpoint, anchored step takeover, or verified review step), never self-reported done.
   const settled =
-    facts.completedStep ||
+    facts.confirmedStep ||
+    facts.checkpointRejected ||
     facts.replacedInStep ||
     facts.hasDeliveredReview ||
     hasReviewStepVerdict;
   const firstPass =
     settled &&
-    (facts.completedStep || (facts.hasDeliveredReview && !facts.deliveredReviewFailed) || hasReviewStepVerdict) &&
+    (facts.confirmedStep || (facts.hasDeliveredReview && !facts.deliveredReviewFailed) || hasReviewStepVerdict) &&
+    !facts.checkpointRejected &&
     !facts.replacedInStep &&
     !facts.reworked &&
     !facts.deliveredReviewFailed &&

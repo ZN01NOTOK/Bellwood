@@ -30,6 +30,39 @@ describe("common MCP sync bearerTokenEnvVar round-trip and equality", () => {
     expect(isVendorMcpUpToDate(parsed.server, codexHttp, true)).toBe(true);
   });
 
+  it("serializes dollar_env syntax for Cursor (${env:VAR}) and round-trips through parseCommonJsonMcpEntry", () => {
+    const serialized = serializeCommonJsonMcpEntry(codexHttp, {
+      supportsSseMcp: true,
+      explicitType: false,
+      envSyntax: "dollar_env",
+    });
+    expect(serialized).toEqual({
+      url: "https://mcp.example.com/v1",
+      headers: {
+        "X-Org": "acme",
+        Authorization: "Bearer ${env:MY_API_TOKEN}",
+      },
+    });
+
+    const parsed = parseCommonJsonMcpEntry("cursor_api", serialized);
+    expect(parsed.server).toEqual(codexHttp);
+    expect(isVendorMcpUpToDate(parsed.server, codexHttp, true)).toBe(true);
+  });
+
+  it("parses native bearerTokenEnvVar field alongside headers", () => {
+    const kimiStyle = parseCommonJsonMcpEntry("kimi_api", {
+      url: "https://mcp.example.com/v1",
+      headers: { "X-Org": "acme" },
+      bearerTokenEnvVar: "KIMI_MCP_TOKEN",
+    });
+    expect(kimiStyle.server).toEqual({
+      transport: "http",
+      url: "https://mcp.example.com/v1",
+      headers: { "X-Org": "acme" },
+      bearerTokenEnvVar: "KIMI_MCP_TOKEN",
+    });
+  });
+
   it("parses ${env:VAR} and {env:VAR} bearer placeholders into bearerTokenEnvVar while leaving literal bearer tokens as static headers", () => {
     const cursorStyle = parseCommonJsonMcpEntry("cursor_api", {
       url: "https://mcp.example.com/v1",

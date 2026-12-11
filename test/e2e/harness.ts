@@ -188,9 +188,16 @@ export interface E2eEnv {
 }
 
 const ISOLATED_USER_HOME_STRIP_ENV = new Set([
+  ...VENDOR_LIST.flatMap((spec) => ("configHome" in spec.home && spec.home.configHome ? [spec.home.configHome.env.toUpperCase()] : [])),
   "CLAUDE_CONFIG_DIR",
   "CODEX_HOME",
+  "DSH_HOME",
+  "DSH_PROFILE_DIR",
   "GEMINI_CLI_HOME",
+  "KIMI_CODE_HOME",
+  "OPENCODE_CONFIG_CONTENT",
+  "PI_CODING_AGENT_DIR",
+  "PI_CODING_AGENT_SESSION_DIR",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
   "XDG_STATE_HOME",
@@ -289,7 +296,7 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
       ([key]) =>
         !PARENT_SESSION_ENV.includes(key) &&
         !(key in WORKER_ENV) &&
-        !(userHome !== undefined && ISOLATED_USER_HOME_STRIP_ENV.has(key)),
+        !(userHome !== undefined && ISOLATED_USER_HOME_STRIP_ENV.has(key.toUpperCase())),
     ),
   );
 

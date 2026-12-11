@@ -31,10 +31,7 @@ export function registerRoleRoutes(routes: FastifyInstance, c: UiCtx): void {
   routes.get("/api/projects/:id/roles", async (req): Promise<WorkerRolesListResponse> => {
     const projectId = idParam(req.params, "project id");
     const includeArchived = includeArchivedParam(req.query);
-    return {
-      roles: ledger.listWorkerRoles(projectId, { includeArchived }),
-      bareBaseline: ledger.getWorkerRoleBareBaseline(projectId),
-    };
+    return ledger.listWorkerRolesWithBaseline(projectId, { includeArchived });
   });
 
   routes.post("/api/projects/:id/roles", async (req, reply) => {

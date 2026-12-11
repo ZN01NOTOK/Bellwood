@@ -8,8 +8,14 @@ function resolveKimiMcpConfigPath(ctx: VendorSyncContext): string {
   return join(resolveKimiHome(ctx.userHome, ctx.env), "mcp.json");
 }
 
-// Kimi treats a url without "transport" as Streamable HTTP, so SSE must be named explicitly.
+// Kimi treats a url without "transport" as Streamable HTTP, so SSE must be named explicitly,
+// and expands bearer tokens only from its native top-level bearerTokenEnvVar field.
 function serializeKimiMcpEntry(server: CanonicalMcpServer): Record<string, unknown> {
+  if (server.transport === "http" && server.bearerTokenEnvVar) {
+    const { bearerTokenEnvVar, ...rest } = server;
+    const entry = serializeCommonJsonMcpEntry(rest, { supportsSseMcp: true, explicitType: false });
+    return { ...entry, bearerTokenEnvVar };
+  }
   const entry = serializeCommonJsonMcpEntry(server, { supportsSseMcp: true, explicitType: false });
   return server.transport === "sse" ? { transport: "sse", ...entry } : entry;
 }

@@ -3,6 +3,7 @@ import type { HubArgs, HubResult } from "../../shared/hub.ts";
 import { ROLE_SCORECARD_LONG_WINDOW_DAYS, ROLE_SCORECARD_SHORT_WINDOW_DAYS } from "../../shared/limits.ts";
 import { formatMemoryFindings } from "../../shared/memory-audit.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
+import { WORKER_REPORT_STATUS_LABELS } from "../../shared/worker.ts";
 import type { RoleRateMetric, WorkerRoleBareBaseline, WorkerRoleDetail, WorkerRoleView } from "../../shared/worker-roles.ts";
 import { fail, type Pending } from "./context.ts";
 import type { LedgerProjects } from "./projects.ts";
@@ -35,9 +36,19 @@ function formatMetric(metric: RoleRateMetric): string {
   return formatRate(metric.count, metric.total);
 }
 
+const REPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  ...WORKER_REPORT_STATUS_LABELS,
+  unformatted: "没按格式",
+};
+
+function formatRecentWorkerState(w: { reportStatus: string | null; status: string }): string {
+  if (w.reportStatus !== null) return REPORT_STATUS_LABELS[w.reportStatus] ?? w.reportStatus;
+  return w.status === "ended" ? "已收工" : "进行中";
+}
+
 function formatRecentSummary(role: Pick<WorkerRoleView, "recentWorkers">): string {
   if (role.recentWorkers.length === 0) return "";
-  const items = role.recentWorkers.map((w) => `#${w.workerId} ${w.reportStatus ?? (w.status === "ended" ? "已收工" : "进行中")}`);
+  const items = role.recentWorkers.map((w) => `#${w.workerId} ${formatRecentWorkerState(w)}`);
   return ` | 最近：${items.join("、")}`;
 }
 
@@ -52,7 +63,7 @@ function formatListScorecard(role: WorkerRoleView): string {
   if (s.deliveredReviewFail.total > 0) parts.push(`被审 FAIL ${formatMetric(s.deliveredReviewFail)}`);
   if (s.asReviewerFail.total > 0) parts.push(`审查判 FAIL ${formatMetric(s.asReviewerFail)}`);
   if (s.rework.total > 0 || s.timeout.total > 0 || s.problem.total > 0) {
-    parts.push(`返工 ${formatMetric(s.rework)}，超时 ${formatMetric(s.timeout)}，problem ${formatMetric(s.problem)}`);
+    parts.push(`返工 ${formatMetric(s.rework)}，超时 ${formatMetric(s.timeout)}，问题 ${formatMetric(s.problem)}`);
   }
   if (s.revisionComparison !== null) {
     const c = s.revisionComparison;
@@ -72,7 +83,7 @@ function formatBareBaselineLine(b: WorkerRoleBareBaseline): string {
   if (b.deliveredReviewFail.total > 0) parts.push(`被审 FAIL ${formatMetric(b.deliveredReviewFail)}`);
   if (b.asReviewerFail.total > 0) parts.push(`审查判 FAIL ${formatMetric(b.asReviewerFail)}`);
   if (b.rework.total > 0 || b.timeout.total > 0 || b.problem.total > 0) {
-    parts.push(`返工 ${formatMetric(b.rework)}，超时 ${formatMetric(b.timeout)}，problem ${formatMetric(b.problem)}`);
+    parts.push(`返工 ${formatMetric(b.rework)}，超时 ${formatMetric(b.timeout)}，问题 ${formatMetric(b.problem)}`);
   }
   return `同项目无角色裸派基线（${ROLE_SCORECARD_LONG_WINDOW_DAYS}天）：${parts.join(" | ")}`;
 }
@@ -99,7 +110,7 @@ function formatDetailScorecard(role: WorkerRoleDetail): string {
     `- 首轮通过率：${formatRate(s.firstPass14d, s.settled14d)}`,
     `- 下游审查判 FAIL（作为被审交付）：${formatMetric(s.deliveredReviewFail)}`,
     `- 下游审查判 FAIL（自身作为审查步）：${formatMetric(s.asReviewerFail)}`,
-    `- 返工：${formatMetric(s.rework)}；超时：${formatMetric(s.timeout)}；problem：${formatMetric(s.problem)}`,
+    `- 返工：${formatMetric(s.rework)}；超时：${formatMetric(s.timeout)}；问题：${formatMetric(s.problem)}`,
   ];
   if (s.revisionComparison !== null) {
     const c = s.revisionComparison;
@@ -136,7 +147,7 @@ function formatRoleDetailText(role: WorkerRoleDetail): string {
   sections.push(formatDetailScorecard(role));
   if (role.recentWorkers.length > 0) {
     const workerLines = role.recentWorkers.map((w) => {
-      const state = w.reportStatus ?? (w.status === "ended" ? "已收工" : "进行中");
+      const state = formatRecentWorkerState(w);
       const rev = w.roleRevision === null ? "" : `（r${w.roleRevision}）`;
       return `- #${w.workerId}  ${state}  ${formatDay(w.createdAt)}  ${w.title}${rev}`;
     });
@@ -159,8 +170,7 @@ export function runRoleHubCommand(
   }
   switch (command) {
     case "role.list": {
-      const roles = deps.workerRoles.list(project.id);
-      const bareBaseline = deps.workerRoles.bareBaseline(project.id);
+      const { roles, bareBaseline } = deps.workerRoles.listWithBaseline(project.id);
       return { text: formatRoleListText(roles, bareBaseline), data: { roles, bareBaseline } };
     }
     case "role.show": {

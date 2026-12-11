@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { API_PATHS, type ModelsResponse, type ProvidersStatusResponse } from "../../src/shared/index.ts";
+import { API_PATHS, VENDOR_LIST, type ModelsResponse, type ProvidersStatusResponse } from "../../src/shared/index.ts";
 import type { FakeLogEntry } from "../fake-claude/fake-claude.ts";
 import { FAKE_ACP_AGENT_PATH } from "../fake-cli-shim.ts";
 import { agentTexts, Client, isAlive, makeEnv, shortTmp, startWorkbench, waitForStatus, waitUntil } from "./harness.ts";
@@ -104,10 +104,46 @@ it("fake-claude and fake-acp-agent answer version and auth probes without blocki
 });
 
 it("supports isolateUserHome, multi-vendor fake-claude + fake-acp, and custom initialize models", async () => {
+  const vendorHomeOverrides: Record<string, string> = {
+    CLAUDE_CONFIG_DIR: "/host/claude-leak",
+    CODEX_HOME: "/host/codex-leak",
+    DSH_HOME: "/host/dsh-leak",
+    KIMI_CODE_HOME: "/host/kimi-leak",
+    PI_CODING_AGENT_DIR: "/host/pi-leak",
+    PI_CODING_AGENT_SESSION_DIR: "/host/pi-sessions-leak",
+    OPENCODE_CONFIG_CONTENT: '{"permission":"allow"}',
+  };
+  for (const spec of VENDOR_LIST) {
+    if ("configHome" in spec.home && spec.home.configHome) {
+      vendorHomeOverrides[spec.home.configHome.env] ??= `/host/${spec.id}-leak`;
+    }
+  }
+  const prevEnv = new Map<string, string | undefined>();
+  for (const [k, v] of Object.entries(vendorHomeOverrides)) {
+    prevEnv.set(k, process.env[k]);
+    process.env[k] = v;
+  }
   const env = makeEnv({ isolateUserHome: true });
+  for (const [k, prev] of prevEnv) {
+    if (prev === undefined) delete process.env[k];
+    else process.env[k] = prev;
+  }
   try {
     expect(env.userHome).toBe(join(env.dir, "user-home"));
     expect(existsSync(env.userHome!)).toBe(true);
+    // Probe the actual daemon process.env directly so no env-log whitelist can hide leaked vendor home vars.
+    const envDumpPath = join(env.dir, "daemon-env.json");
+    const envProbeMain = join(env.dir, "probe-env.mjs");
+    writeFileSync(
+      envProbeMain,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(envDumpPath)}, JSON.stringify(process.env));\nprocess.exit(0);\n`,
+    );
+    await env.start({ main: envProbeMain }).catch(() => undefined);
+    const daemonEnv = JSON.parse(readFileSync(envDumpPath, "utf8")) as Record<string, string | undefined>;
+    for (const key of Object.keys(vendorHomeOverrides)) {
+      expect(daemonEnv[key], `${key} must be stripped from daemon env under isolateUserHome`).toBeUndefined();
+    }
+    expect(daemonEnv.HOME).toBe(env.userHome);
     env.setScript({
       models: [{ value: "claude-sonnet-4-6", displayName: "Sonnet 4.6" }],
       defaultTurn: { steps: [{ text: "hello from claude" }] },

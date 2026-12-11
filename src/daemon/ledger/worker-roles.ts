@@ -652,7 +652,10 @@ export function createLedgerWorkerRoles(
   const env: RolesEnv = { ctx, messages, persona, memoryStore, hooks };
   const { db, now, write } = ctx;
 
-  const list = (projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[] => {
+  const listWithBaseline = (
+    projectId: ProjectId,
+    options?: { includeArchived?: boolean },
+  ): { roles: WorkerRoleView[]; bareBaseline: WorkerRoleBareBaseline } => {
     requireActiveProject(db, projectId);
     const nowMs = now();
     const today = localDayFromMs(nowMs);
@@ -661,8 +664,12 @@ export function createLedgerWorkerRoles(
     const sql = options?.includeArchived
       ? "SELECT * FROM worker_roles WHERE project_id = ? ORDER BY archived_at IS NOT NULL, id ASC"
       : "SELECT * FROM worker_roles WHERE project_id = ? AND archived_at IS NULL ORDER BY id ASC";
-    return db.all<WorkerRoleDbRow>(sql, projectId).map((row) => buildRoleView(env, row, today, sharedFiles, scorecards));
+    const roles = db.all<WorkerRoleDbRow>(sql, projectId).map((row) => buildRoleView(env, row, today, sharedFiles, scorecards));
+    return { roles, bareBaseline: scorecards.bareBaseline() };
   };
+
+  const list = (projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[] =>
+    listWithBaseline(projectId, options).roles;
 
   const bareBaseline = (projectId: ProjectId): WorkerRoleBareBaseline => {
     requireActiveProject(db, projectId);
@@ -776,6 +783,7 @@ export function createLedgerWorkerRoles(
 
   return {
     list,
+    listWithBaseline,
     bareBaseline,
     show,
     showById,
@@ -794,6 +802,7 @@ export function createLedgerWorkerRoles(
     assertRoleMemoryAccess,
     api: {
       listWorkerRoles: list,
+      listWorkerRolesWithBaseline: listWithBaseline,
       getWorkerRoleBareBaseline: bareBaseline,
       getWorkerRole: show,
       getWorkerRoleById: showById,

@@ -106,14 +106,20 @@ export function extractBearerTokenEnvVar(headers: Readonly<Record<string, string
   return bearerTokenEnvVar ? { headers: rest, bearerTokenEnvVar } : { headers: rest };
 }
 
+export type HttpHeaderEnvSyntax = "dollar" | "dollar_env" | "opencode";
+
 export function materializeHttpHeaders(
   server: Extract<CanonicalMcpServer, { transport: "http" | "sse" }>,
-  syntax: "dollar" | "opencode" = "dollar",
+  syntax: HttpHeaderEnvSyntax = "dollar",
 ): Record<string, string> {
   const headers: Record<string, string> = { ...server.headers };
   if (server.transport === "http" && server.bearerTokenEnvVar && !hasAuthorizationHeader(headers)) {
     headers.Authorization =
-      syntax === "opencode" ? `Bearer {env:${server.bearerTokenEnvVar}}` : `Bearer \${${server.bearerTokenEnvVar}}`;
+      syntax === "opencode"
+        ? `Bearer {env:${server.bearerTokenEnvVar}}`
+        : syntax === "dollar_env"
+          ? `Bearer \${env:${server.bearerTokenEnvVar}}`
+          : `Bearer \${${server.bearerTokenEnvVar}}`;
   }
   return headers;
 }
@@ -236,7 +242,12 @@ export function parseCommonJsonMcpEntry(
         },
       };
     }
-    const { headers, bearerTokenEnvVar } = extractBearerTokenEnvVar(rawHeaders);
+    const explicitBearer =
+      typeof rawEntry.bearerTokenEnvVar === "string" && rawEntry.bearerTokenEnvVar.trim() !== ""
+        ? rawEntry.bearerTokenEnvVar.trim()
+        : undefined;
+    const { headers, bearerTokenEnvVar: headerBearer } = extractBearerTokenEnvVar(rawHeaders);
+    const bearerTokenEnvVar = explicitBearer ?? headerBearer;
     return {
       server: {
         transport: "http",
@@ -252,7 +263,7 @@ export function parseCommonJsonMcpEntry(
 
 export function serializeCommonJsonMcpEntry(
   server: CanonicalMcpServer,
-  options: { supportsSseMcp: boolean; explicitType?: boolean },
+  options: { supportsSseMcp: boolean; explicitType?: boolean; envSyntax?: "dollar" | "dollar_env" },
 ): Record<string, unknown> {
   const materialized = materializeMcpForVendor(server, options.supportsSseMcp);
   if (materialized.transport === "stdio") {
@@ -263,7 +274,7 @@ export function serializeCommonJsonMcpEntry(
       ...(Object.keys(materialized.env).length > 0 ? { env: { ...materialized.env } } : {}),
     };
   }
-  const headers = materializeHttpHeaders(materialized, "dollar");
+  const headers = materializeHttpHeaders(materialized, options.envSyntax ?? "dollar");
   return {
     ...(options.explicitType ? { type: materialized.transport } : {}),
     url: materialized.url,

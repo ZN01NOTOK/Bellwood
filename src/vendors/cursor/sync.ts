@@ -42,6 +42,7 @@ export const cursorSyncAdapter: VendorSyncAdapter = {
       serializedUpsert[name] = serializeCommonJsonMcpEntry(spec, {
         supportsSseMcp: true,
         explicitType: false,
+        envSyntax: "dollar_env",
       });
     }
 

@@ -504,7 +504,8 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     expect(chip).toHaveAccessibleName("Worker model: Claude Code");
     expect(chip.textContent).toBe("Claude Code");
     expect(chip.getAttribute("title")).toBe("Claude Code");
-    expect(chip.querySelector("[aria-label]")).toHaveAttribute("aria-label", "Claude Code");
+    expect(chip.querySelector("span[title]")).toHaveAttribute("title", "Claude Code");
+    expect(chip.querySelector("span[aria-label]")).toBeNull();
     expect(chip.querySelector("img")).toHaveClass("size-4", "shrink-0");
     const li = chip.closest("li")!;
     // A chip is a flat paper fill with the chip radius: no outline inside the composer's frame.
@@ -606,8 +607,8 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     const sent = await screen.findByRole("group", { name: "Worker model" });
     expect(sent).toHaveTextContent("OpusHigh");
     expect(sent).toHaveAttribute("title", "Claude Code Opus High");
-    expect(sent.querySelector("[aria-label]")).toHaveAttribute("aria-label", "Claude Code Opus High");
-    expect(sent.querySelector("[aria-label]")).toHaveAttribute("title", "Claude Code Opus High");
+    expect(sent.querySelector("span[title]")).toHaveAttribute("title", "Claude Code Opus High");
+    expect(sent.querySelector("span[aria-label]")).toBeNull();
     expect(within(sent).queryByRole("button")).toBeNull();
 
     // 下一条不带
@@ -692,7 +693,8 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     expect(chips).toHaveLength(1);
     expect(chips[0]!.textContent).toBe("Claude CodeHigh");
     expect(chips[0]).toHaveAttribute("title", "Claude Code High");
-    expect(chips[0]!.querySelector("[aria-label]")).toHaveAttribute("aria-label", "Claude Code High");
+    expect(chips[0]!.querySelector("span[title]")).toHaveAttribute("title", "Claude Code High");
+    expect(chips[0]!.querySelector("span[aria-label]")).toBeNull();
     expect(chips[0]).toHaveClass("rounded-xs", "bg-panel", "text-minor", "gap-2", "mb-1.5");
     expect(chips[0]!.className).not.toMatch(/(?:^|\s)border(?:-|\s|$)/);
     const bubble = screen.getByText("派人做");

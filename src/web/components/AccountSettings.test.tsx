@@ -147,7 +147,7 @@ describe("AccountSettings", () => {
     expect(api.callsTo("POST", /^\/api\/account\/login$/)[0]?.body).toEqual({ relayUrl: "https://custom-relay.test" });
   });
 
-  it("shows a disabled waiting state immediately after Match until the peer confirms", async () => {
+  it("shows a waiting status beside the code with Cancel as the only button after Match until the peer confirms", async () => {
     const api = withAccount(
       signedIn({
         devices: [
@@ -174,10 +174,12 @@ describe("AccountSettings", () => {
     });
     const waiting = await screen.findByRole("region", { name: "Waiting to join" });
     fireEvent.click(within(waiting).getByRole("button", { name: "Match" }));
-    const pendingBtn = await within(waiting).findByRole("button", { name: "Waiting for Linux to confirm…" });
-    expect(pendingBtn).toBeDisabled();
+    const pending = await within(waiting).findByTestId("pairing-wait");
+    expect(pending).toHaveAttribute("role", "status");
+    expect(pending).toHaveTextContent("Waiting for Linux to confirm…");
+    expect(within(waiting).queryByRole("button", { name: /Waiting for/ })).toBeNull();
     expect(within(waiting).getByTestId("sas-code")).toHaveTextContent("042 917");
-    expect(within(waiting).queryByRole("button", { name: "Match" })).toBeNull();
+    expect(within(waiting).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel"]);
     expect(api.callsTo("POST", new RegExp(`^/api/account/approvals/${LINUX}/answer$`))[0]?.body).toEqual({ match: true });
 
     fireEvent.click(within(waiting).getByRole("button", { name: "Cancel" }));

@@ -133,7 +133,7 @@ describe("AppRail", () => {
     expect(screen.getByRole("button", { name: "Office Mini, offline, 2 waiting" })).toBeInTheDocument();
   });
 
-  it("marks the selected computer current with a solid icon and its status dot, and keeps the waiting count in its name only", async () => {
+  it("marks the selected computer current with a solid icon and its status dot, and flags waiting work with an amber tile dot", async () => {
     const user = userEvent.setup();
     const onSelectComputer = vi.fn();
     const computers: RailComputer[] = [
@@ -146,8 +146,9 @@ describe("AppRail", () => {
     expect(screen.getByRole("button", { name: "MacBook Pro, 1 waiting" })).not.toHaveAttribute("aria-current");
     expect(screen.getByTestId("rail-device-dot-local")).toHaveClass("bg-success");
     expect(screen.getByTestId("rail-device-dot-tokyo")).toHaveClass("bg-rail-ink-soft");
-    expect(screen.queryByTestId("rail-device-badge-tokyo")).toBeNull();
-    expect(screen.queryByTestId("rail-device-badge-local")).toBeNull();
+    expect(screen.getByTestId("rail-device-pending-tokyo")).toHaveClass("bg-rail-warn", "top-1", "right-1");
+    expect(screen.getByTestId("rail-device-pending-local")).toHaveClass("bg-rail-warn");
+    expect(screen.getByRole("button", { name: "Office Mini, offline, 4 waiting" })).toHaveAttribute("title", "Office Mini, offline, 4 waiting");
     const selectedTile = screen.getByRole("button", { name: "Office Mini, offline, 4 waiting" }).firstElementChild!;
     expect(selectedTile).toHaveClass("bg-rail-selected", "rounded-panel");
     expect(selectedTile.querySelector("svg")!.outerHTML).toMatch(/fill="currentColor"/);
@@ -159,18 +160,19 @@ describe("AppRail", () => {
     expect(onSelectComputer).toHaveBeenCalledWith(LOCAL_DEVICE);
   });
 
-  it("anchors each status dot on its device icon, so a selected and an unselected cell put the dot in the same place", () => {
+  it("anchors each status dot in its tile corner clear of the device icon, the same place whether or not the cell is selected", () => {
     const computers: RailComputer[] = [
       { key: LOCAL_DEVICE, name: "MacBook Pro", platform: "darwin", status: "online", badge: 0 },
       { key: "tokyo", name: "Tokyo", platform: "linux", status: "online", badge: 0 },
     ];
     renderRail({ computers, selectedComputer: LOCAL_DEVICE });
+    expect(screen.queryByTestId(/rail-device-pending-/)).toBeNull();
     for (const key of ["local", "tokyo"]) {
       const dot = screen.getByTestId(`rail-device-dot-${key}`);
-      const anchor = dot.parentElement!;
-      expect(anchor.querySelector("svg")).not.toBeNull();
-      expect(anchor).toHaveClass("relative");
-      expect(dot).toHaveClass("absolute", "rounded-full", "-right-1", "-bottom-0.5");
+      const tile = dot.parentElement!;
+      expect(tile).toHaveClass("relative", "size-12");
+      expect(tile.querySelector(":scope > svg")).not.toBeNull();
+      expect(dot).toHaveClass("absolute", "rounded-full", "right-1", "bottom-1");
       // The halo follows the tile, so the dot reads as cut out of whatever surface sits behind it.
       expect(dot.className).toContain("shadow-[0_0_0_2px_var(--dot-ring)]");
     }

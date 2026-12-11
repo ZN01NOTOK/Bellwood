@@ -235,12 +235,7 @@ function OverviewGroup({
         <StatTile
           label="Background processes"
           value={String(snapshot.processes.trackedCount)}
-          detail={
-            <>
-              <span>{`${snapshot.processes.trackedCount} running`}</span>
-              {snapshot.processes.leakedCount > 0 && <Flagged>{`${snapshot.processes.leakedCount} leftover`}</Flagged>}
-            </>
-          }
+          detail={snapshot.processes.leakedCount > 0 ? <Flagged>{`${snapshot.processes.leakedCount} leftover`}</Flagged> : undefined}
         />
       </div>
       {lastCleanup !== null && <p className="settings-meta mt-3 tabular-nums">{summarizeCleanup(lastCleanup)}</p>}
@@ -248,11 +243,20 @@ function OverviewGroup({
   );
 }
 
+function BreakdownHeading({ children }: { children: string }) {
+  return <h3 className="type-section-label flex min-h-8 items-center pt-1 text-muted-foreground">{children}</h3>;
+}
+
 function StorageDetailsGroup({ snapshot }: { snapshot: ResourcesSnapshot }) {
-  const topTables = snapshot.database.tables.filter((t) => t.rows > 0 || (t.bytes ?? 0) > 0).slice(0, 8);
+  const directories = [...snapshot.directories].sort((a, b) => b.bytes - a.bytes);
+  const topTables = snapshot.database.tables
+    .filter((t) => t.rows > 0 || (t.bytes ?? 0) > 0)
+    .sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1))
+    .slice(0, 8);
   return (
     <CollapsibleGroup title="Storage breakdown" summary={formatBytes(snapshot.totalDiskBytes)}>
-      {snapshot.directories.map((dir) => (
+      {directories.length > 0 && <BreakdownHeading>Folders</BreakdownHeading>}
+      {directories.map((dir) => (
         <SettingsRow
           key={dir.id}
           label={humanDirectoryLabel(dir)}
@@ -273,11 +277,12 @@ function StorageDetailsGroup({ snapshot }: { snapshot: ResourcesSnapshot }) {
         >
           {(id) => (
             <ReadonlyValue id={id}>
-              <span className="tabular-nums">{dir.truncated ? `${formatBytes(dir.bytes)}+` : formatBytes(dir.bytes)}</span>
+              <span className="storage-size tabular-nums">{dir.truncated ? `${formatBytes(dir.bytes)}+` : formatBytes(dir.bytes)}</span>
             </ReadonlyValue>
           )}
         </SettingsRow>
       ))}
+      {topTables.length > 0 && <BreakdownHeading>Database</BreakdownHeading>}
       {topTables.map((table) => (
         <SettingsRow
           key={table.table}
@@ -292,7 +297,7 @@ function StorageDetailsGroup({ snapshot }: { snapshot: ResourcesSnapshot }) {
         >
           {(id) => (
             <ReadonlyValue id={id}>
-              <span className="tabular-nums">{table.bytes === null ? "—" : formatBytes(table.bytes)}</span>
+              <span className="storage-size tabular-nums">{table.bytes === null ? "—" : formatBytes(table.bytes)}</span>
             </ReadonlyValue>
           )}
         </SettingsRow>

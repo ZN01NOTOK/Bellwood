@@ -8,7 +8,7 @@ import { MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { Loader2 } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight, Loader2 } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
@@ -152,6 +152,15 @@ const CompletedItemRow = memo(function CompletedItemRow({
         <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
           {clockTime}
         </time>
+        {item.kind === "graph" ? (
+          <ChevronDown
+            data-completed-disclosure
+            className={cn("work-row-chevron size-4 shrink-0 transition-transform motion-reduce:transition-none", isExpanded && "rotate-180")}
+            aria-hidden="true"
+          />
+        ) : (
+          <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
+        )}
       </div>
       {expandedFlow !== null && expandedGraph !== null && (
         <div className="work-completed-exp">

@@ -23,6 +23,15 @@ function scansRepoSourceTree(text: string): boolean {
   );
 }
 
+// Recursive walks whose root is a variable (a constant, a path helper) that the root-name rules above cannot see; skips tests that create their own temp directory or walk a harness property such as `t.dir`.
+const RECURSIVE_READDIR = /\breaddir(?:Sync)?\s*\(\s*(?!(?!import\.meta\b|process\.cwd\b)\w+\.\w)[^;]*\brecursive\s*:\s*true/;
+const SELF_RECURSIVE_WALKER = /\bfunction\s+(\w+)\s*\([^)]*\)[^{]*\{(?:(?!\n\}\n)[\s\S])*?\breaddir(?:Sync)?\s*\((?:(?!\n\}\n)[\s\S])*?\b\1\s*\(/;
+const MAKES_TEMP_DIR = /\b(?:mkdtemp(?:Sync)?|tmpdir)\s*\(/;
+
+function scansViaRecursiveWalk(file: string, text: string): boolean {
+  return /^(?:src|scripts|test)\//.test(file) && !MAKES_TEMP_DIR.test(text) && (RECURSIVE_READDIR.test(text) || SELF_RECURSIVE_WALKER.test(text));
+}
+
 describe("scripts/test-related.ts", () => {
   const dirs: string[] = [];
   afterEach(() => {
@@ -116,9 +125,13 @@ describe("scripts/test-related.ts", () => {
     }).split("\0").filter(Boolean);
     for (const file of files) {
       if (!existsSync(join(REPO_ROOT, file)) || covered.has(file)) continue;
-      if (scansRepoSourceTree(readFileSync(join(REPO_ROOT, file), "utf8"))) uncovered.push(file);
+      const text = readFileSync(join(REPO_ROOT, file), "utf8");
+      if (scansRepoSourceTree(text) || scansViaRecursiveWalk(file, text)) uncovered.push(file);
     }
-    expect(uncovered).toEqual([]);
+    expect(
+      uncovered,
+      "These tests walk the repo directory tree but are not registered, so test:related can skip them and a violation would only surface in CI. Add each file to ALWAYS_RUN_TESTS in scripts/test-related.ts (or to SCOPED_SOURCE_GUARDS in scripts/local-gate-select.ts if it only reads a narrow source scope). If a test only walks a temp directory it creates itself, create it with mkdtemp so it is not mistaken for a repo scan.",
+    ).toEqual([]);
   });
 
   it("waits for the Vitest process group to exit before deleting the temp dir when SIGTERM hits Vitest directly", { timeout: 45_000 }, async () => {
@@ -279,6 +292,22 @@ process.exit(code);
       .filter(Boolean);
     const plan = selectFastLocalTests({ changedFiles: ["test/ui-hig-guard.ts"], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
     expect(plan.testFiles).toContain("src/web/ui-contract.test.ts");
+  });
+
+  it("detects recursive walks whose root is a variable, and ignores temp-dir and harness-dir walks", () => {
+    const guard = [
+      'const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");',
+      "function listFiles(dir: string) {",
+      "  return readdirSync(join(ROOT, dir), { withFileTypes: true, recursive: true });",
+      "}",
+    ].join("\n");
+    const walker = ["function walk(dir: string): string[] {", "  return readdirSync(dir).flatMap((name) => walk(join(dir, name)));", "}", ""].join("\n");
+    expect(scansRepoSourceTree(guard)).toBe(false);
+    expect(scansViaRecursiveWalk("src/new-guard.test.ts", guard)).toBe(true);
+    expect(scansViaRecursiveWalk("src/new-guard.test.ts", walker)).toBe(true);
+    expect(scansViaRecursiveWalk(".agents/skills/x/scripts/guard.test.ts", guard)).toBe(false);
+    expect(scansViaRecursiveWalk("src/a.test.ts", `${guard}\nconst d = mkdtempSync(join(tmpdir(), "x"));`)).toBe(false);
+    expect(scansViaRecursiveWalk("src/a.test.ts", "readdirSync(t.dir, { recursive: true });")).toBe(false);
   });
 
   it("selects all scroll-follow and virtual-list suites when scroll modules change", async () => {

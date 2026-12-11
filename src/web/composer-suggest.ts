@@ -81,6 +81,7 @@ const NO_COMMANDS: readonly ComposerCommand[] = [];
 
 export interface ComposerSuggest {
   menu: MenuState | null;
+  commands: readonly ComposerCommand[];
   handleKey: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   select: (item: MenuItem) => void;
   highlight: (index: number) => void;
@@ -119,6 +120,7 @@ export function useComposerSuggest({
   }, [detected]);
 
   const commandOpen = trigger?.kind === "command" && source !== undefined;
+  const leadingSlash = enabled && source !== undefined && value.startsWith("/") && !value.slice(1).split(/\s/, 1)[0]!.includes("/");
   const hubCommands = source?.hubCommands ?? NO_COMMANDS;
   const hasHub = hubCommands.length > 0;
   const catalogs = useModelCatalogs(hasHub && (trigger?.kind === "command" || trigger?.kind === "worker"));
@@ -133,7 +135,7 @@ export function useComposerSuggest({
           return null;
         }
       },
-      enabled: commandOpen,
+      enabled: commandOpen || leadingSlash,
       staleTime: 0,
       placeholderData: keepPreviousData,
     },
@@ -280,6 +282,7 @@ export function useComposerSuggest({
 
   return {
     menu: content === null ? null : { ...content, activeIndex },
+    commands: allCommands,
     handleKey,
     select,
     highlight,

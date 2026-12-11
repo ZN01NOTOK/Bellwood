@@ -166,6 +166,7 @@ function ConversationPane({
         onOpenProfile={openProfile}
         onManageProviders={onManageCurrentProviders}
         defaultFallback={state.fallback}
+        personaRev={c.active.pm ? (state.personaRev[c.active.pm.id] ?? 0) : 0}
         link={c.link}
       />
     );

@@ -745,3 +745,54 @@ it("does not read textarea height when editing or replacing a multiline draft", 
   expect(measure).not.toHaveBeenCalled();
   expect(box.style.height).toBe("");
 });
+
+describe("Composer leading slash command highlight mirror", () => {
+  const commandSource = (): composerSuggest.ComposerSource => ({
+    commands: vi.fn(async () => [{ name: "compact", description: "Compact context" }]),
+    files: vi.fn(async () => ({ entries: [], truncated: false })),
+    hubCommands: shared.HUB_COMPOSER_COMMANDS,
+  });
+
+  it("highlights exact leading hub and vendor commands in cobalt blue without bold, falls back during IME composition, and syncs scrollTop", async () => {
+    const src = commandSource();
+    const staged = staging();
+    const { container, rerender } = render(
+      <Composer value="/hub:worker fix bug" placeholder="Message" staging={staged} source={src} onChange={() => {}} onSend={() => {}} />,
+    );
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    const mirror = () => container.querySelector<HTMLDivElement>("[data-composer-command-mirror]");
+
+    expect(mirror()).not.toBeNull();
+    const cmdSpan = mirror()!.querySelector("span");
+    expect(cmdSpan).toHaveTextContent("/hub:worker");
+    expect(cmdSpan).toHaveClass("text-control-selected");
+    expect(cmdSpan!.className).not.toMatch(/font-(?:medium|semibold|bold)/);
+    expect(box).toHaveClass("text-transparent", "caret-foreground");
+
+    // Scroll syncs mirror scrollTop without React re-render.
+    box.scrollTop = 42;
+    fireEvent.scroll(box);
+    expect(mirror()!.scrollTop).toBe(42);
+
+    // IME composition falls back cleanly to the native textarea.
+    fireEvent.compositionStart(box);
+    expect(mirror()).toBeNull();
+    expect(box).not.toHaveClass("text-transparent");
+    fireEvent.compositionEnd(box);
+    expect(mirror()).not.toBeNull();
+    expect(box).toHaveClass("text-transparent");
+
+    // Partial commands and Unix paths stay on native textarea.
+    rerender(<Composer value="/hub:wor" placeholder="Message" staging={staged} source={src} onChange={() => {}} onSend={() => {}} />);
+    expect(mirror()).toBeNull();
+    expect(box).not.toHaveClass("text-transparent");
+
+    rerender(<Composer value="/usr/bin/env" placeholder="Message" staging={staged} source={src} onChange={() => {}} onSend={() => {}} />);
+    expect(mirror()).toBeNull();
+
+    // Vendor command lights up once loaded.
+    rerender(<Composer value="/compact keep summary" placeholder="Message" staging={staged} source={src} onChange={() => {}} onSend={() => {}} />);
+    await waitFor(() => expect(mirror()?.querySelector("span")).toHaveTextContent("/compact"));
+    expect(mirror()!.querySelector("span")).toHaveClass("text-control-selected");
+  });
+});

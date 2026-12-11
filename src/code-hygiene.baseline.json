@@ -30,7 +30,6 @@
     "src/daemon/router/dispatcher.ts#createRouterDispatcher": 704,
     "src/daemon/router/target-port.ts#createRouterTargetRegistry": 274,
     "src/daemon/vendor-sync/engine.ts#createVendorSyncService": 292,
-    "src/web/components/Composer.tsx#Composer": 315,
     "src/web/components/RouterModelPicker.tsx#RouterModelPicker": 423,
     "src/web/components/RouterStream.tsx#RouterStream": 426,
     "src/web/components/RouterWorkbench.tsx#RouterWorkbench": 431,

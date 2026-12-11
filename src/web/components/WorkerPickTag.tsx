@@ -17,13 +17,23 @@ export function workerPickFullLabel(labels: readonly string[], pick: WorkerPick)
   return [name, model, effort].filter(Boolean).join(" ");
 }
 
-export function AgentPickLabel({ labels, pick, className }: { labels: readonly string[]; pick: WorkerPick; className?: string }) {
+export function AgentPickLabel({
+  labels,
+  pick,
+  title,
+  className,
+}: {
+  labels: readonly string[];
+  pick: WorkerPick;
+  title?: string | null;
+  className?: string;
+}) {
   const name = labels[0] ?? vendorLabel(pick.vendor);
   const primary = pick.model === null ? name : labels[1] ?? pick.model;
   const effort = pick.effort === null ? undefined : labels[pick.model === null ? 1 : 2] ?? pick.effort;
   const fullLabel = workerPickFullLabel(labels, pick);
   return (
-    <span title={fullLabel} aria-label={fullLabel} className={cn("inline-flex min-w-0 items-center gap-1", className)}>
+    <span title={title === undefined ? fullLabel : title ?? undefined} aria-label={fullLabel} className={cn("inline-flex min-w-0 items-center gap-1", className)}>
       <VendorMark vendor={pick.vendor} />
       <span className="min-w-0 truncate font-normal text-foreground">{primary}</span>
       {effort !== undefined && <span className="shrink-0 text-muted-foreground">{effort}</span>}

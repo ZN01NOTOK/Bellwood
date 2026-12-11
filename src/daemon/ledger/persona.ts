@@ -441,20 +441,21 @@ export function createLedgerPersona(
       )!,
     );
     p.changes.push({ type: "pm.updated", data: { pm: toPm(pmRow(pm.id)!) } });
-    const notes = agentNotes(agentBefore, next.agent, ctx.modelLabel, ctx.modelCatalog);
-    const settingNote = notes.length === 0 ? "" : `（${notes.join("，")}）`;
-    const reasonNote = next.reason === null ? "" : `。理由：${next.reason}`;
-    const what = agentChanged && next.text === textBefore ? "设置" : "记忆";
-    let text: string;
-    if (revertOf !== null) text = `已撤销${pm.name}的上一次${what}修改${settingNote}`;
-    else if (editor.actor === "pm") text = `${pm.name}改了自己的记忆${settingNote}${reasonNote}`;
-    else if (editor.actor === "file") text = `发现${pm.name}的记忆文件被手改过，已按文件更新`;
-    else if (editor.actor === "fallback") text = `自动切换了${pm.name}的${what}${settingNote}${reasonNote}`;
-    else text = `你改了${pm.name}的${what}${settingNote}${reasonNote}`;
-    if (conversationId !== undefined) {
+    const settingOnly = agentChanged && next.text === textBefore;
+    if (conversationId !== undefined && !(editor.actor === "user" && settingOnly)) {
+      const notes = agentNotes(agentBefore, next.agent, ctx.modelLabel, ctx.modelCatalog);
+      const settingNote = notes.length === 0 ? "" : `（${notes.join("，")}）`;
+      const reasonNote = next.reason === null ? "" : `。理由：${next.reason}`;
+      const what = settingOnly ? "设置" : "记忆";
+      const text =
+        revertOf !== null ? `已撤销${pm.name}的上一次${what}修改${settingNote}` :
+        editor.actor === "pm" ? `${pm.name}改了自己的记忆${settingNote}${reasonNote}` :
+        editor.actor === "file" ? `发现${pm.name}的记忆文件被手改过，已按文件更新` :
+        editor.actor === "fallback" ? `自动切换了${pm.name}的${what}${settingNote}${reasonNote}` :
+        `你改了${pm.name}的${what}${settingNote}${reasonNote}`;
       insertSystemMessage(p, conversationId, { event: "persona.changed", pmId: pm.id, personaChangeId: change.id, revertOf }, text);
-      if (switchingVendor) hooks.switchVendorIn?.(p, conversationId, next.agent);
     }
+    if (conversationId !== undefined && switchingVendor) hooks.switchVendorIn?.(p, conversationId, next.agent);
     p.after.push(() => {
       persistPersonaFile(pm.id, next.text);
       persistPmMemoryIndex(pm.id, next.text);

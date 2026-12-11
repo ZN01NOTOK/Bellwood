@@ -32,8 +32,8 @@ Run both checks before grading any diff or issuing a verdict:
 Start each finding in the report's "问题" field with one tag:
 
 - `[Important]`: a defect the diff adds, or an unfixed same-root-cause variant inside a diff-touched function or its direct callers, shown by a run (a failing test, a reproduction script, or command output); newly added guards, defensive code, or tests beyond what the PR needs; or a violation the diff adds of a written rule in `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line. Only an `[Important]` finding can make the verdict `FAIL`. Do not issue a product `FAIL` for red CI, merge conflicts, or unavailable-vendor prompt-cache waivers (note them in "问题" for the Project Manager at the merge gate; a measured `TokenUsage.cacheRead` regression still fails the verdict).
-- `[Nit]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown, as well as same-root-cause variants outside diff-touched functions and their direct callers. Note it in the report's "问题" field (or track as follow-up) and judge `PASS`, never `FAIL`.
-- `[Pre-existing]`: the problem is already on `main`, this PR did not add it, and fixing it is not part of the PR's goal. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
+- `[Nit]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown, as well as same-root-cause variants outside diff-touched functions and their direct callers. Note it in the report's "问题" field (or track as follow-up) and judge `PASS`, never `FAIL`. A finding whose consequence is writing a value into the ledger or accepting a value sent by a peer cannot be graded `[Nit]` from reading alone: run it against a temporary ledger first and grade by what the run shows.
+- `[Pre-existing]`: the faulty line is already on `origin/main`, this PR did not add it, and fixing it is not part of the PR's goal. A defect that fails only because of a line this diff adds is never `[Pre-existing]`. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
 
 ## Add or remove a rule
 

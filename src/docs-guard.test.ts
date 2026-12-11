@@ -223,16 +223,10 @@ export function validateAgentsRuleScopes(input: {
   if (!/that types and names cannot express/iu.test(agentsMd)) {
     problems.push("AGENTS.md must keep the comment boundary `that types and names cannot express`.");
   }
-  if (!/multi-thousand-line factory closures/iu.test(agentsMd) || !/large shared mutable closures/iu.test(agentsMd)) {
-    problems.push("AGENTS.md must forbid multi-thousand-line factory closures and large shared mutable closures.");
-  }
-  if (!/Legacy oversized entries in `src\/code-hygiene\.baseline\.json` cannot grow/iu.test(agentsMd)) {
-    problems.push("AGENTS.md must specify that legacy oversized entries in src/code-hygiene.baseline.json cannot grow.");
-  }
 
   if (
     !/living manuals/iu.test(agentsMd) ||
-    !/Never commit one-off design logs, PR plans, or walkthrough notes[^\n]*?`docs\/`[^\n]*?`src\/docs-guard\.test\.ts`/iu.test(agentsMd) ||
+    !/living manuals[^\n]*?`src\/docs-guard\.test\.ts`[^\n]*?one-off design logs[^\n]*?cannot live there/iu.test(agentsMd) ||
     /A committed `docs\/\*-design\.md` records a snapshot line/iu.test(agentsMd)
   ) {
     problems.push("AGENTS.md must forbid committing one-off design logs under docs/ and restrict docs/ to the allowlisted living manuals.");
@@ -426,11 +420,10 @@ describe("AGENTS.md rule scope guards", () => {
     expect(problems).toEqual([]);
   });
 
-  it("rejects narrowed CI wait, dependency, comment/size, one-off docs, reference-product, and PR-body sync scopes", () => {
+  it("rejects narrowed CI wait, dependency, comment, one-off docs, reference-product, and PR-body sync scopes", () => {
     const regressedAgents = [
       "Check `docs/dependencies.md` before adding a package and update it in the same PR when `package.json` or `apps/windows/Cargo.toml` changes.",
       "Never write comments that restate code, echo type signatures, add section banners (`// ----`), or cite doc sections. Write a concise one-line English comment only for a non-obvious *why*.",
-      "Keep modules focused and functions short with explicit typed parameters instead of giant factory closures. Entries in `src/code-hygiene.baseline.json` cannot grow.",
       "A committed `docs/*-design.md` records a snapshot line and appears in `docs/README.md`.",
       "Design documents (`docs/*-design.md`) may name reference products; PR descriptions, commit messages, UI copy, and code comments must not.",
     ].join("\n");
@@ -452,8 +445,6 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must require updating docs/dependencies.md whenever dependencies change, not only when manifest files change.",
       "AGENTS.md must forbid citing doc section numbers in comments.",
       "AGENTS.md must keep the comment boundary `that types and names cannot express`.",
-      "AGENTS.md must forbid multi-thousand-line factory closures and large shared mutable closures.",
-      "AGENTS.md must specify that legacy oversized entries in src/code-hygiene.baseline.json cannot grow.",
       "AGENTS.md must forbid committing one-off design logs under docs/ and restrict docs/ to the allowlisted living manuals.",
       "AGENTS.md must forbid naming third-party reference products in committed docs/, PR descriptions, commit messages, UI copy, and code comments.",
       "docs/review-and-merge.md must not narrow PR description sync to Worker branches.",

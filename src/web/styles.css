@@ -1894,7 +1894,11 @@ input[type="search"]::-webkit-search-cancel-button {
   list-style: none;
 }
 .turn-progress-item {
-  --pc-icon-cy: 0.8125rem;
+  --pc-icon-size: 1rem;
+  --pc-icon-gap: 0.5625rem;
+  --pc-row-pad: 0.1875rem;
+  --pc-icon-top: 0.1875rem;
+  --pc-icon-cy: calc(var(--pc-row-pad) + var(--pc-icon-top) + var(--pc-icon-size) / 2);
   position: relative;
 }
 .turn-progress-item:first-child:not(:last-child)::before,
@@ -1902,7 +1906,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .turn-progress-item:last-child:not(:first-child)::before {
   content: "";
   position: absolute;
-  left: calc(0.4375rem - 0.675px);
+  left: calc(var(--pc-icon-size) / 2 - 0.675px);
   width: 1.35px;
   background: var(--checklist-rail);
   pointer-events: none;
@@ -1925,9 +1929,9 @@ input[type="search"]::-webkit-search-cancel-button {
   z-index: 1;
   display: flex;
   align-items: flex-start;
-  gap: 0.5625rem;
+  gap: var(--pc-icon-gap);
   min-height: 1.625rem;
-  padding-block: 0.1875rem;
+  padding-block: var(--pc-row-pad);
   font-size: var(--text-minor);
   line-height: 1.25rem;
 }
@@ -1938,12 +1942,14 @@ input[type="search"]::-webkit-search-cancel-button {
 .turn-progress-step-trigger:hover {
   --pc-icon-bg: var(--hover);
 }
-.turn-progress-icon {
-  margin-top: 0.1875rem;
+.turn-progress-row .turn-progress-icon {
+  width: var(--pc-icon-size);
+  height: var(--pc-icon-size);
+  margin-top: var(--pc-icon-top);
   background: var(--pc-icon-bg, var(--background));
 }
 .turn-progress-step-process {
-  padding-left: 1.4375rem;
+  padding-left: calc(var(--pc-icon-size) + var(--pc-icon-gap));
 }
 .turn-progress-done {
   color: var(--checklist-done-text);
@@ -1953,11 +1959,10 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 @media (pointer: coarse) {
   .turn-progress-list[data-ended] .turn-progress-item {
-    --pc-icon-cy: 1.375rem;
+    --pc-row-pad: 0.75rem;
   }
   .turn-progress-list[data-ended] .turn-progress-row {
     min-height: 2.75rem;
-    padding-block: 0.75rem;
   }
 }
 

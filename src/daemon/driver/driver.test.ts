@@ -1133,15 +1133,20 @@ describe("清理残留进程", () => {
     for (let i = 0; i < 100 && child.exitCode === null && child.signalCode === null; i++) await realSleep(50);
     return child.exitCode !== null || child.signalCode !== null;
   };
-  const waitArgv = async (t: Harness) => {
-    for (let i = 0; i < 100 && t.argvs().length === 0; i++) await realSleep(50);
+  // Wait until fake-claude installs its SIGINT handler; waiting only on argv leaves a startup window where default SIGINT kills it before logging.
+  const waitReady = async (t: Harness) => {
+    for (let i = 0; i < 200; i++) {
+      if (t.log().some((e) => e.kind === "ready")) return;
+      await realSleep(25);
+    }
+    throw new Error("fake claude never became ready");
   };
 
   it.runIf(canRunPs)("命令行是 claude 且带着会话 ID：SIGINT 结束，那一行 pid 置空、状态空闲", async () => {
     const t = harness();
     const s = t.addSession({ status: "running" });
     const stray = strayClaude(t, s.vendorSessionId);
-    await waitArgv(t);
+    await waitReady(t);
     t.store.update(s.id, { pid: stray.pid! });
     await t.driver.cleanupStale();
     expect(await gone(stray)).toBe(true);
@@ -1153,7 +1158,7 @@ describe("清理残留进程", () => {
     const t = harness({ driver: { interruptGraceMs: 300 }, script: { ignoreSigint: true } });
     const s = t.addSession({ status: "running" });
     const stray = strayClaude(t, s.vendorSessionId);
-    await waitArgv(t);
+    await waitReady(t);
     t.store.update(s.id, { pid: stray.pid! });
     await t.driver.cleanupStale();
     expect(await gone(stray)).toBe(true);

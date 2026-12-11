@@ -17,12 +17,9 @@ function finiteOrNull(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-function procSessionPrefix(st: SessionState): string {
-  return st.proc?.sessionId ?? String(st.id);
-}
-
+// turnSeq restarts at 0 with each SessionState, so the per-state random scope keeps uuids unique across daemon restarts.
 function scopedUuid(st: SessionState, suffix: string): string {
-  return `pi:${procSessionPrefix(st)}:t${st.turnSeq}:${suffix}`;
+  return `pi:${st.toolScope}:t${st.turnSeq}:${suffix}`;
 }
 
 function emitThinkingOnce(host: PiDriverHost, st: SessionState, key: string, at: number): void {

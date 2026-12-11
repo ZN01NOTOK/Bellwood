@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createCodexAppApprovalState } from "./app-approval.ts";
 import { untakenReleaseCause } from "../../daemon/driver/stop-untaken.ts";
 import { checklistLaunchArgs } from "../_common/checklist.ts";
@@ -104,6 +105,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       ...createBaseSessionState<Proc, Batch>(id),
       activeTurnId: null,
       turnSeq: 0,
+      uuidScope: randomUUID(),
       interruptRequestId: null,
       usageThreadId: null,
       lastThreadTotal: null,

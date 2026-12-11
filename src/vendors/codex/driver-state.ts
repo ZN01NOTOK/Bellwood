@@ -58,6 +58,7 @@ export interface Proc extends BaseProc<StartupOutcome> {
 export interface SessionState extends BaseSessionState<Proc, Batch> {
   activeTurnId: string | null;
   turnSeq: number;
+  uuidScope: string;
   interruptRequestId: number | string | null;
   usageThreadId: string | null;
   lastThreadTotal: CodexUsageCounts | null;
@@ -79,10 +80,10 @@ export function nonEmptyString(v: unknown): string | null {
   return typeof v === "string" && v !== "" ? v : null;
 }
 
-// codex can reuse item ids across turns and restarts.
+// codex can reuse turn and item ids, and turnSeq restarts at 0 after a daemon restart, so the per-state random scope keeps uuids unique across restarts.
 export function scopedUuid(st: SessionState, itemId: string): string {
   const turnPrefix = st.activeTurnId ? `${st.activeTurnId}:${st.turnSeq}` : `turn-${st.turnSeq}`;
-  return `${turnPrefix}:${itemId}`;
+  return `${st.uuidScope}:${turnPrefix}:${itemId}`;
 }
 
 export function newBatch(

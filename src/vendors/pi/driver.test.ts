@@ -778,3 +778,23 @@ describe("PiDriver 鉴权失败、403 退休与跨账号损坏恢复", () => {
     expect(hPoison.store.get(poisonRow.id)!.hasCompletedTurn).toBe(false);
   });
 });
+
+describe("PiDriver：守护进程重启后的事件 uuid", () => {
+  it("two driver generations resuming the same vendorSessionId never emit the same agent.text / thinking / tool uuid", async () => {
+    const turn = { thinkingDeltas: ["想一想"], tools: [{ id: "call-1", name: "read", arguments: { path: "a" } }], textDeltas: ["回复"] };
+    const run = async (resume: boolean): Promise<string[]> => {
+      const h = makePiHarness({ script: { turns: [turn] } });
+      const row = h.addSession({ vendorSessionId: "pi-sess-shared", hasCompletedTurn: resume });
+      await h.driver.send(row.id, { messageIds: [1], source: "user", text: "hi" });
+      await h.waitFor("turn.ended");
+      const uuids = [...h.of("agent.thinking"), ...h.of("agent.text"), ...h.of("agent.tool")].map((e) => e.uuid);
+      await h.driver.shutdown();
+      return uuids;
+    };
+    const before = await run(false);
+    const after = await run(true);
+    expect(before).toHaveLength(3);
+    expect(after).toHaveLength(3);
+    expect(before.filter((u) => after.includes(u))).toEqual([]);
+  });
+});

@@ -881,7 +881,7 @@ describe("CodexDriver 首次启动握手与完整一轮事件流", () => {
     // 4. reasoning -> agent.thinking（带跨轮唯一且本轮稳定的 uuid）
     const thinkings = t.of("agent.thinking");
     expect(thinkings.length).toBeGreaterThanOrEqual(1);
-    expect(thinkings[0]!.uuid).toBe("turn-1:1:reason-1");
+    expect(thinkings[0]!.uuid).toMatch(/^[0-9a-f-]{36}:turn-1:1:reason-1$/);
 
     // 5. tools -> agent.tool & agent.tool_result
     const tools = t.of("agent.tool");
@@ -919,7 +919,7 @@ describe("CodexDriver 首次启动握手与完整一轮事件流", () => {
     const texts = t.of("agent.text");
     expect(texts).toHaveLength(1);
     expect(texts[0]).toMatchObject({
-      uuid: "turn-1:1:msg-turn-1",
+      uuid: expect.stringMatching(/^[0-9a-f-]{36}:turn-1:1:msg-turn-1$/),
       text: "你好，我是 Codex！",
     });
 
@@ -1664,6 +1664,29 @@ describe("CodexDriver 跨轮 item.id 防撞车与残留进程清理", () => {
     const tools = t.of("agent.tool");
     expect(tools).toHaveLength(2);
     expect(tools[0]!.uuid).not.toBe(tools[1]!.uuid);
+  });
+
+  it("two driver generations resuming the same vendorSessionId never emit the same agent.text / thinking / tool uuid", async () => {
+    const turn = {
+      reasoningDeltas: ["想一想"],
+      messageItemId: "item_shared_1",
+      messageDeltas: ["回复"],
+      tools: [{ id: "tool_shared_1", type: "commandExecution" as const, command: "ls" }],
+    };
+    const run = async (resume: boolean): Promise<string[]> => {
+      const t = makeCodexHarness({ script: { turns: [turn] } });
+      const s = t.addSession({ vendorSessionId: "thread-shared", hasCompletedTurn: resume });
+      await t.driver.send(s.id, user(1, "hi"));
+      await t.waitFor("turn.ended");
+      const uuids = [...t.of("agent.thinking"), ...t.of("agent.text"), ...t.of("agent.tool")].map((e) => e.uuid);
+      await t.driver.shutdown();
+      return uuids;
+    };
+    const before = await run(false);
+    const after = await run(true);
+    expect(before).toHaveLength(3);
+    expect(after).toHaveLength(3);
+    expect(before.filter((u) => after.includes(u))).toEqual([]);
   });
 
   it.skipIf(process.platform === "win32")("cleanupStale() 识别并清理残留的 codex app-server 进程且将 pid 置空", async () => {

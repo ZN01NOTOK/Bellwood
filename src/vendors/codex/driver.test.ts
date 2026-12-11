@@ -1674,7 +1674,7 @@ describe("CodexDriver 跨轮 item.id 防撞车与残留进程清理", () => {
       tools: [{ id: "tool_shared_1", type: "commandExecution" as const, command: "ls" }],
     };
     const run = async (resume: boolean): Promise<string[]> => {
-      const t = makeCodexHarness({ script: { turns: [turn] } });
+      const t = makeCodexHarness({ script: { startThreadId: "thread-shared", turns: [turn] } });
       const s = t.addSession({ vendorSessionId: "thread-shared", hasCompletedTurn: resume });
       await t.driver.send(s.id, user(1, "hi"));
       await t.waitFor("turn.ended");

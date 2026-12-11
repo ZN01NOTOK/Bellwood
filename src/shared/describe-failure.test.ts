@@ -32,9 +32,31 @@ describe("describeFailure：错误分类", () => {
   });
 
   it("网络断了：通用的网络错误，不分厂商", () => {
-    for (const raw of ["fetch failed: ECONNRESET", "getaddrinfo ENOTFOUND api.anthropic.com", "socket hang up", "API Error: Connection error."]) {
-      expect(describeFailure(raw)).toMatchObject({ kind: "network", text: "网络断了，稍后重试" });
+    for (const raw of [
+      "fetch failed: ECONNRESET",
+      "getaddrinfo ENOTFOUND api.anthropic.com",
+      "socket hang up",
+      "API Error: Connection error.",
+      "terminated: other side closed (UND_ERR_SOCKET)",
+      "UND_ERR_CONNECT_TIMEOUT",
+      "UND_ERR_HEADERS_TIMEOUT",
+      "UND_ERR_BODY_TIMEOUT",
+      "UND_ERR_CLOSED",
+      "UND_ERR_ABRT",
+      "other side closed",
+      "read ECONNABORTED",
+    ]) {
+      expect(describeFailure(raw, { vendor: "pi" }), raw).toEqual({
+        kind: "network",
+        text: "网络断了，稍后重试",
+        raw,
+      });
     }
+    expect(describeFailure("write EPIPE", { vendor: "pi" })).toEqual({
+      kind: "unknown",
+      text: "出错了",
+      raw: "write EPIPE",
+    });
   });
 
   it("没能启动：驱动层的启动错误码", () => {

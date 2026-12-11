@@ -229,6 +229,24 @@ export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<s
   st.toolPreviews.clear();
 
   const msgSeq = st.assistantMsgSeq || 1;
+  const counts = parsePiTokenCounts(message.usage);
+  if (counts) {
+    st.turnTokenTotals = addPiTokenCounts(st.turnTokenTotals, counts);
+    st.hasMessageUsageInTurn = true;
+    observeLiveUsage(host, st, message.usage, msgSeq);
+  }
+
+  if (message.stopReason === "error") {
+    for (const key of st.textBuffers.keys()) {
+      if (key.startsWith(`${msgSeq}:`)) st.textBuffers.delete(key);
+    }
+    st.turnErrorMessage =
+      typeof message.errorMessage === "string" && message.errorMessage.trim() !== ""
+        ? message.errorMessage.trim()
+        : "assistant error";
+    return;
+  }
+
   const blocks = extractPiAssistantBlocks(message);
   if (blocks.hasThinking) {
     const hasAnyForMsg = [...st.emittedThinkingKeys].some((k) => k.startsWith(`${msgSeq}:`));
@@ -243,20 +261,10 @@ export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<s
     emitToolOnce(host, st, tc.id, tc.name, tc.arguments, at);
   }
 
-  const counts = parsePiTokenCounts(message.usage);
-  if (counts) {
-    st.turnTokenTotals = addPiTokenCounts(st.turnTokenTotals, counts);
-    st.hasMessageUsageInTurn = true;
-    observeLiveUsage(host, st, message.usage, msgSeq);
-  }
-
   if (message.stopReason === "aborted") {
     st.turnInterrupted = true;
-  } else if (message.stopReason === "error") {
-    st.turnErrorMessage =
-      typeof message.errorMessage === "string" && message.errorMessage.trim() !== ""
-        ? message.errorMessage.trim()
-        : "assistant error";
+  } else {
+    st.turnErrorMessage = null;
   }
 }
 

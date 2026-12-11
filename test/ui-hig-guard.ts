@@ -587,7 +587,7 @@ export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>>
   "src/web/WorkbenchSurfaces.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/AccountSettings.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/AppApprovalCard.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/AppRail.tsx#tsx-off-grid-spacing": 11,
+  "src/web/components/AppRail.tsx#tsx-off-grid-spacing": 10,
   "src/web/components/AskCard.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/Attachments.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/BrowserSessions.tsx#tsx-off-grid-spacing": 1,

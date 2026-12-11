@@ -48,12 +48,22 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
   const { device, requestId, sas, localConfirmed = false } = approval;
   const busy = account.busy?.endsWith(`:${requestId}`) ?? false;
   const confirming = account.busy === `answer:match:${requestId}`;
-  const waitingLabel = `Waiting for ${device.name} to confirm…`;
+  const waitingForPeer = sas !== null && localConfirmed;
+  const detail = sas === null
+    ? (joining ? "Waiting for verification" : `${platformLabel(device.platform)} wants to join`)
+    : waitingForPeer
+      ? (
+          <span role="status" data-testid="pairing-wait" className="flex min-w-0 items-center gap-2" title={`Waiting for ${device.name} to confirm…`}>
+            <Loader2 className="size-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">Waiting for {device.name} to confirm…</span>
+          </span>
+        )
+      : platformLabel(device.platform);
   return (
     <SettingsRow
       label={joining ? `Approve on ${device.name}` : device.name}
       icon={<PlatformIcon platform={device.platform} size="inherit" />}
-      detail={sas === null ? (joining ? "Waiting for verification" : `${platformLabel(device.platform)} wants to join`) : platformLabel(device.platform)}
+      detail={detail}
     >
       {() =>
         sas === null ? (
@@ -66,16 +76,10 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
         ) : (
           <span className="info-actions justify-end pointer-coarse:gap-y-3.5">
             <SasCode code={sas} />
-            {localConfirmed ? (
-              <>
-                <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, false)}>
-                  Cancel
-                </InfoAction>
-                <Button size="sm" disabled className="max-w-full" title={waitingLabel}>
-                  <Loader2 aria-hidden="true" />
-                  <span className="truncate">{waitingLabel}</span>
-                </Button>
-              </>
+            {waitingForPeer ? (
+              <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, false)}>
+                Cancel
+              </InfoAction>
             ) : (
               <>
                 <InfoAction disabled={busy} onClick={() => void account.answerApproval(requestId, false)}>

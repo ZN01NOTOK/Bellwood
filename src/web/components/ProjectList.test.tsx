@@ -141,7 +141,7 @@ describe("ProjectList", () => {
     expect(screen.getByRole("button", { name: /^Old Work(?:\s+Deletes|\s*$)/ })).toBeInTheDocument();
   });
 
-  it("marks the active row and keeps every name at one weight, naming the waiting state only for screen readers", () => {
+  it("marks the active row, keeps every name at one weight, and shows an amber ask dot and a cobalt reply dot", () => {
     renderList({
       entries: [entry(1, { name: "Ask PM" }), entry(2, { name: "Wait PM" }), entry(3, { name: "Read PM", text: "Done." })],
       active: { device: LOCAL_DEVICE, id: 1 },
@@ -156,6 +156,12 @@ describe("ProjectList", () => {
     const nameClasses = ["Ask PM", "Wait PM", "Read PM"].map((name) => screen.getByText(name).className);
     expect(new Set(nameClasses).size).toBe(1);
     expect(within(readBtn).queryByText("Done.")).toBeNull();
+
+    expect(within(activeBtn).getByTestId("project-row-attention")).toHaveAttribute("data-attention", "asking");
+    expect(within(activeBtn).getByTestId("project-row-attention")).toHaveClass("bg-list-ask");
+    const waitBtn = screen.getByRole("button", { name: /^Wait PM\s+Your turn$/ });
+    expect(within(waitBtn).getByTestId("project-row-attention")).toHaveClass("bg-list-reply");
+    expect(within(readBtn).queryByTestId("project-row-attention")).toBeNull();
   });
 
   it("pins and unpins from the row shortcut and disables it while the computer is offline", async () => {

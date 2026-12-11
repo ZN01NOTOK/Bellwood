@@ -84,23 +84,24 @@ function ComputerCell({ computer, selected, onSelect }: { computer: RailComputer
   else if (computer.status === "reconnecting") ariaParts.push("reconnecting");
   if (computer.badge > 0) ariaParts.push(`${computer.badge} waiting`);
   const testKey = computer.key || "local";
+  const label = ariaParts.join(", ");
   return (
     <button
       type="button"
-      title={computer.name}
-      aria-label={ariaParts.join(", ")}
+      title={label}
+      aria-label={label}
       aria-current={selected ? "true" : undefined}
       onClick={onSelect}
-      className={ITEM}
+      className={cn(ITEM, "w-full min-w-0")}
     >
       <span className={cn(TILE, "size-12", selected ? TILE_ON : TILE_REST, offline ? "text-rail-ink-soft" : "text-rail-ink")}>
-        {/* The dot belongs to the icon, so it stays beside it whether or not the tile is selected. */}
-        <span className="relative grid">
-          <PlatformIcon platform={computer.platform} size="inherit" solid={selected} className="size-pixel" />
-          <span data-testid={`rail-device-dot-${testKey}`} data-status={computer.status} aria-hidden="true" className={cn(DOT, "-right-1 -bottom-0.5", STATUS_DOT[computer.status])} />
-        </span>
+        <PlatformIcon platform={computer.platform} size="inherit" solid={selected} className="size-pixel" />
+        <span data-testid={`rail-device-dot-${testKey}`} data-status={computer.status} aria-hidden="true" className={cn(DOT, "right-1 bottom-1", STATUS_DOT[computer.status])} />
+        {computer.badge > 0 && (
+          <span data-testid={`rail-device-pending-${testKey}`} aria-hidden="true" className={cn(DOT, "top-1 right-1 bg-rail-warn")} />
+        )}
       </span>
-      <span className={cn(LABEL, offline ? "text-rail-ink-soft" : "text-rail-ink")}>{computer.name}</span>
+      <span className={cn(LABEL, "max-w-full", offline ? "text-rail-ink-soft" : "text-rail-ink")}>{computer.name}</span>
     </button>
   );
 }

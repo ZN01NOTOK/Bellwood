@@ -1306,9 +1306,14 @@ describe("CompletedTab", () => {
     const trigger = screen.getByRole("button", { name: "Composer layout fix, done" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(container.querySelector('[data-overview-step="s1"]')).toBeNull();
+    const disclosure = container.querySelector('[data-completed-key="graph:5"] [data-completed-disclosure]');
+    expect(disclosure).not.toBeNull();
+    expect(disclosure).not.toHaveClass("rotate-180");
+    expect(screen.getByRole("link", { name: "#436" })).toHaveClass("work-completed-pr");
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(disclosure).toHaveClass("rotate-180");
     const step1 = container.querySelector<HTMLElement>('[data-overview-step="s1"]')!;
     expect(step1).toHaveAttribute("aria-label", "Find hotspot, done");
     expect(container.querySelector('[data-overview-step="s2"]')).toHaveAttribute("aria-label", "Implement and benchmark, done");
@@ -1577,16 +1582,20 @@ describe("InfoTab", () => {
     capsSpy.mockRestore();
   });
 
-  it("centers Info subpage content and wide panel scroll/virtual bodies without narrowing narrow sidebars", async () => {
+  it("keeps Info subpages and wide panel scroll/virtual bodies on the header keyline instead of a centered column", async () => {
     const { container } = renderInfo({ page: "schedules" });
     await screen.findByRole("region", { name: "Schedules" });
     const list = container.querySelector<HTMLElement>(".info-list");
     expect(list).not.toBeNull();
-    expect(list).toHaveClass("mx-auto", "w-full", "max-w-160");
+    expect(list).toHaveClass("w-full");
+    expect(list).not.toHaveClass("mx-auto");
+    expect(list).not.toHaveClass("max-w-160");
 
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.panel-col-pad,\s*\[data-panel-body="scroll"\]\s*\{[^}]*--panel-col-max:\s*40rem;[^}]*padding-inline:\s*max\(var\(--panel-pad-x\),\s*\(100% - var\(--panel-col-max\)\) \/ 2\);/);
-    expect(css).toMatch(/\.work-panel-scroll-virtual\s*\{[^}]*--panel-col-max:\s*40rem;[^}]*padding-inline:\s*calc\(max\(var\(--panel-pad-x\),\s*\(100% - var\(--panel-col-max\)\) \/ 2\) - var\(--row-bleed-x\)\);/);
+    expect(css).not.toContain("--panel-col-max");
+    expect(css).toMatch(/\.panel-col-pad,\s*\[data-panel-body="scroll"\]\s*\{\s*padding-inline:\s*var\(--panel-pad-x\);\s*\}/);
+    expect(css).toMatch(/\.work-panel-scroll-virtual\s*\{[^}]*padding-inline:\s*calc\(var\(--panel-pad-x\) - var\(--row-bleed-x\)\);/);
+    expect(css).toMatch(/:root\s*\{[^}]*--panel-pad-x:\s*1\.25rem;[^}]*--header-pad-start:\s*1\.25rem;/);
   });
 });
 

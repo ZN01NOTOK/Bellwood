@@ -58,6 +58,8 @@
   --color-list-ink: var(--list-ink);
   --color-list-ink-soft: var(--list-ink-soft);
   --color-list-ink-disabled: var(--list-ink-disabled);
+  --color-list-ask: var(--list-ask);
+  --color-list-reply: var(--list-reply);
   --color-select-line: var(--select-line);
   --color-brand-ink: var(--brand-ink);
   --color-panel: var(--panel);
@@ -309,9 +311,12 @@ html[data-ui-scale="xl"] {
   --list-ink-soft: #eed8c0;
   --list-ink-disabled: #c5aa8d;
   --list-tile-muted: #d5ccc0;
+  --list-ask: var(--rail-warn);
+  --list-reply: #9cc3ee;
   --row-selected: #fffaf2;
   --row-selected-ink: #24140a;
   --row-selected-ink-soft: #7e6550;
+  --row-selected-ask: #b86e00;
   --brand-ink: #4a2e00;
   --select-line: #e0b03c;
   --background: #ffffff;
@@ -830,6 +835,8 @@ input[type="search"]::-webkit-search-cancel-button {
   --list-ink: var(--row-selected-ink);
   --list-ink-soft: var(--row-selected-ink-soft);
   --list-ink-disabled: var(--disabled-foreground);
+  --list-ask: var(--row-selected-ask);
+  --list-reply: var(--control-selected);
   --list-hover: rgb(36 20 10 / 0.06);
   --border-focus: var(--row-selected-ink);
   background-color: var(--row-selected);
@@ -2071,15 +2078,13 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .panel-col-pad,
 [data-panel-body="scroll"] {
-  --panel-col-max: 40rem;
-  padding-inline: max(var(--panel-pad-x), (100% - var(--panel-col-max)) / 2);
+  padding-inline: var(--panel-pad-x);
 }
 [data-panel-body="scroll"] {
   padding-bottom: var(--panel-pad-bottom);
 }
 .work-panel-scroll-virtual {
-  --panel-col-max: 40rem;
-  padding-inline: calc(max(var(--panel-pad-x), (100% - var(--panel-col-max)) / 2) - var(--row-bleed-x));
+  padding-inline: calc(var(--panel-pad-x) - var(--row-bleed-x));
   padding-bottom: var(--panel-pad-bottom);
 }
 [data-panel-section="default"] {
@@ -2482,13 +2487,15 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--muted-foreground);
 }
 .work-completed-pr {
-  color: var(--muted-foreground);
+  padding: 0 0.375rem;
+  background: var(--tag-plum-surface);
+  color: var(--tag-plum-ink);
+  font-weight: 500;
   text-decoration: none;
   border-radius: var(--radius-xs);
   outline: none;
 }
 .work-completed-pr:hover {
-  color: var(--foreground);
   text-decoration: underline;
 }
 .work-completed-pr:focus-visible {
@@ -2941,6 +2948,10 @@ input[type="search"]::-webkit-search-cancel-button {
 .settings-ui .info-card .collapsible-content > * + .info-row::before {
   right: 0;
   left: var(--row-bleed-x);
+}
+/* Sizes clear the group chevron column (16px icon + 12px row gap) so they line up under the breakdown total. */
+.settings-ui .storage-size {
+  padding-inline-end: 1.75rem;
 }
 /* A computer's heading inside Channels' Project groups: a flat band so each computer's groups read as one block. */
 .settings-ui .info-card > .channel-computer {

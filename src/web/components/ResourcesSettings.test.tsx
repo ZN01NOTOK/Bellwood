@@ -83,7 +83,7 @@ describe("ResourcesSettings", () => {
     expect(within(overview).getByText("Files & workspaces")).toBeVisible();
     expect(within(overview).getByText("Worker workspaces")).toBeVisible();
     expect(within(overview).getByText("Background processes")).toBeVisible();
-    expect(within(overview).getByText("2 running")).toBeVisible();
+    expect(within(overview).queryByText("2 running")).toBeNull();
     expect(within(overview).getByText("3 ready to clean")).toBeVisible();
 
     const breakdown = screen.getByRole("region", { name: "Storage breakdown" });
@@ -93,7 +93,39 @@ describe("ResourcesSettings", () => {
     expect(within(breakdown).getByText("12,000 records")).toBeVisible();
   });
 
-  it("keeps explicit running semantics alongside leftover processes in the Background processes stat tile", async () => {
+  it("groups the storage breakdown into Folders then Database, each largest first, with sizes on the total's column", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const base = makeResources([]);
+    api.resources = () => ({
+      status: 200,
+      body: {
+        ...base,
+        directories: [...base.directories].reverse(),
+        database: {
+          ...base.database,
+          tables: [
+            { table: "messages", bytes: 9 * 1024 * 1024, rows: 12_000, rowLimit: null, warning: false },
+            { table: "step_logs", bytes: 11 * 1024 * 1024, rows: 40_000, rowLimit: null, warning: false },
+          ],
+        },
+      },
+    });
+    api.install();
+    renderPanel();
+
+    const breakdown = await screen.findByRole("region", { name: "Storage breakdown" });
+    await user.click(within(breakdown).getByRole("button", { name: /Storage breakdown/ }));
+    const order = [...breakdown.querySelectorAll("h3, [data-slot=settings-row] label")].map((el) => el.textContent);
+    expect(order[0]).toBe("Folders");
+    expect(order.indexOf("Worker workspaces")).toBeLessThan(order.indexOf("Delivered files"));
+    expect(order.indexOf("Delivered files")).toBeLessThan(order.indexOf("Database"));
+    expect(order.indexOf("Database")).toBeLessThan(order.indexOf("Chat messages"));
+    const sizes = [...breakdown.querySelectorAll(".storage-size")].map((el) => el.textContent);
+    expect(sizes).toEqual(["12 MB", "4.0 MB", "11 MB", "9.0 MB"]);
+  });
+
+  it("shows only the leftover count under the Background processes stat tile", async () => {
     const api = new FakeApi(makeSnapshot({}));
     const withLeaked: ResourcesSnapshot = {
       ...makeResources([]),
@@ -105,7 +137,7 @@ describe("ResourcesSettings", () => {
 
     const tile = await screen.findByRole("group", { name: "Background processes" });
     expect(within(tile).getByText("2")).toBeVisible();
-    expect(within(tile).getByText("2 running")).toBeVisible();
+    expect(within(tile).queryByText("2 running")).toBeNull();
     expect(within(tile).getByText("1 leftover")).toBeVisible();
   });
 

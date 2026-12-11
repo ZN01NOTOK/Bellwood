@@ -101,7 +101,18 @@ const ProjectRow = memo(function ProjectRow({
         >
           {entry.name}
         </span>{" "}
-        {waitsOnYou !== null && <span className="sr-only">{waitsOnYou}</span>}
+        {waitsOnYou !== null && (
+          <>
+            <span
+              aria-hidden="true"
+              data-testid="project-row-attention"
+              data-attention={asking ? "asking" : "waiting"}
+              title={waitsOnYou}
+              className={cn("size-2 shrink-0 rounded-full", asking ? "bg-list-ask" : "bg-list-reply")}
+            />
+            <span className="sr-only">{waitsOnYou}</span>
+          </>
+        )}
         {archivedAt !== null && (
           <span className="project-row-meta shrink-0 text-xs text-list-ink-soft tabular-nums"><ArchiveRemaining archivedAt={archivedAt} /></span>
         )}
@@ -117,7 +128,7 @@ const ProjectRow = memo(function ProjectRow({
             onClick={() => onTogglePin(pm.id, !pinned)}
             className={cn(
               "grid cursor-pointer place-items-center text-list-ink-soft transition-colors hover:bg-list-hover hover:text-list-ink focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-not-allowed disabled:text-list-ink-disabled disabled:hover:bg-transparent disabled:hover:text-list-ink-disabled",
-              pageLayout ? "size-11 rounded-sm" : "size-7",
+              pageLayout ? "size-11 rounded-sm" : "size-6 rounded-sm",
             )}
           >
             {pinned ? <PinFilled className="size-pixel-sm" /> : <Pin className="size-pixel-sm" />}

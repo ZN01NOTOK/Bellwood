@@ -145,6 +145,22 @@ describe("拒写超出 JS 安全整数范围的整数", () => {
     expect(xs()).toEqual([]);
   });
 
+  it("纯 SELECT 带超范围参数不拦：只是查不到", () => {
+    db.run("INSERT INTO t VALUES (1)");
+    expect(db.all("SELECT x FROM t WHERE x < ?", unsafe)).toEqual([{ x: 1 }]);
+    expect(db.get("SELECT x FROM t WHERE x > ?", unsafe)).toBeUndefined();
+    expect(db.all("-- c\n  select x from t where x = ?", 2n ** 60n)).toEqual([]);
+    expect(db.all("WITH c AS (SELECT x FROM t) SELECT x FROM c WHERE x > ?", unsafe)).toEqual([]);
+  });
+
+  it("以 WITH 开头的写语句经 get/all 同样被拦", () => {
+    expect(() => db.all("WITH c AS (SELECT ? AS v) INSERT INTO t SELECT v FROM c RETURNING x", unsafe)).toThrow(/safe integer range/);
+    expect(() => db.get("WITH c AS (SELECT 1) UPDATE t SET x = ? RETURNING x", unsafe)).toThrow(/safe integer range/);
+    expect(() => db.all("REPLACE INTO t VALUES (?) RETURNING x", unsafe)).toThrow(/safe integer range/);
+    expect(() => db.all("DELETE FROM t WHERE x < ? RETURNING x", unsafe)).toThrow(/safe integer range/);
+    expect(xs()).toEqual([]);
+  });
+
   it("事务里抛错整体回滚，之前的写入撤销，表仍可读", () => {
     expect(() =>
       db.transaction(() => {

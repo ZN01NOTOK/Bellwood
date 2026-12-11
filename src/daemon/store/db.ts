@@ -23,6 +23,16 @@ function assertReadableParams(sql: string, params: readonly SqlValue[]): void {
   });
 }
 
+const LEADING_COMMENTS = /^\s*(?:(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)\s*)*/;
+const WRITE_KEYWORD = /\b(?:insert|update|delete)\b|\breplace\s+into\b/i;
+
+// node:sqlite exposes no read-only flag; anything not clearly a SELECT/VALUES (or a WITH without write keywords) counts as a write, so RETURNING and WITH-led writes stay guarded.
+function mayWrite(sql: string): boolean {
+  const body = sql.replace(LEADING_COMMENTS, "");
+  if (/^(?:select|values)\b/i.test(body)) return false;
+  return !(/^with\b/i.test(body) && !WRITE_KEYWORD.test(body));
+}
+
 export interface Db {
   exec(sql: string): void;
   run(sql: string, ...params: SqlValue[]): RunResult;
@@ -107,11 +117,11 @@ export function openDatabase(file: string, options: OpenDatabaseOptions = {}): D
       return { changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) };
     },
     get<T>(sql: string, ...params: SqlValue[]) {
-      assertReadableParams(sql, params);
+      if (mayWrite(sql)) assertReadableParams(sql, params);
       return prepare(sql).get(...params) as T | undefined;
     },
     all<T>(sql: string, ...params: SqlValue[]) {
-      assertReadableParams(sql, params);
+      if (mayWrite(sql)) assertReadableParams(sql, params);
       return prepare(sql).all(...params) as T[];
     },
     transaction(fn) {

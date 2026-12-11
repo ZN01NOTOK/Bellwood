@@ -23,13 +23,84 @@ function scansRepoSourceTree(text: string): boolean {
   );
 }
 
-// Recursive walks whose root is a variable (a constant, a path helper) that the root-name rules above cannot see; skips tests that create their own temp directory or walk a harness property such as `t.dir`.
+// Recursive walks whose root is a variable (a constant, a path helper) that the root-name rules above cannot see; skips walks whose root is derived from a directory this file creates with mkdtemp, or a harness property such as `t.dir`.
 const RECURSIVE_READDIR = /\breaddir(?:Sync)?\s*\(\s*(?!(?!import\.meta\b|process\.cwd\b)\w+\.\w)[^;]*\brecursive\s*:\s*true/;
 const SELF_RECURSIVE_WALKER = /\bfunction\s+(\w+)\s*\([^)]*\)[^{]*\{(?:(?!\n\}\n)[\s\S])*?\breaddir(?:Sync)?\s*\((?:(?!\n\}\n)[\s\S])*?\b\1\s*\(/;
 const MAKES_TEMP_DIR = /\b(?:mkdtemp(?:Sync)?|tmpdir)\s*\(/;
 
+function identifiers(expr: string): string[] {
+  return expr.match(/(?<![.\w])[A-Za-z_$][\w$]*/g) ?? [];
+}
+
+// Names assigned from an expression that creates a temp directory or builds on a name that does.
+function tempDerivedNames(text: string): Set<string> {
+  const assignments = [...text.matchAll(/(?:\b(?:const|let|var)\s+)?\b([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=(?!=)([^\n]*)/g)].map((m) => ({ name: m[1] ?? "", expr: m[2] ?? "" }));
+  const names = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const { name, expr } of assignments) {
+      if (!names.has(name) && (MAKES_TEMP_DIR.test(expr) || identifiers(expr).some((id) => names.has(id)))) {
+        names.add(name);
+        grew = true;
+      }
+    }
+  }
+  return names;
+}
+
+function callArguments(text: string, openParen: number): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let start = openParen + 1;
+  for (let i = openParen; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if ("([{".includes(ch)) depth++;
+    else if (")]}".includes(ch)) {
+      depth--;
+      if (depth === 0) {
+        args.push(text.slice(start, i));
+        return args;
+      }
+    } else if (ch === "," && depth === 1) {
+      args.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return args;
+}
+
+function enclosingFunction(text: string, index: number): { name: string; params: string[] } | undefined {
+  const found = [...text.slice(0, index).matchAll(/\bfunction\s+(\w+)\s*\(([^)]*)\)[^{]*\{/g)].at(-1);
+  if (found === undefined) return undefined;
+  const bodyStart = found.index + found[0].length - 1;
+  const [body] = callArguments(text, bodyStart);
+  if (index > bodyStart + (body?.length ?? 0)) return undefined;
+  const params = (found[2] ?? "").split(",").map((p) => p.trim().split(/[\s:?=]/)[0] ?? "").filter(Boolean);
+  return { name: found[1] ?? "", params };
+}
+
+// True when `expr`, used at `index`, is rooted in a mkdtemp-derived name, directly or through the arguments every call of the enclosing helper passes.
+function isTempRooted(text: string, expr: string, index: number, temp: Set<string>, seen = new Set<string>()): boolean {
+  const fn = enclosingFunction(text, index);
+  const ids = identifiers(expr);
+  const params = ids.filter((id) => fn?.params.includes(id));
+  if (params.length === 0) return ids.some((id) => temp.has(id));
+  if (fn === undefined || seen.has(fn.name)) return false;
+  const paramIndex = fn.params.indexOf(params[0] ?? "");
+  const declaration = text.search(new RegExp(`\\bfunction\\s+${fn.name}\\s*\\(`));
+  const calls = [...text.matchAll(new RegExp(`(?<![.\\w])${fn.name}\\s*\\(`, "g"))].filter((m) => m.index !== declaration + "function ".length);
+  const outside = calls.filter((m) => !identifiers(callArguments(text, m.index + m[0].length - 1)[paramIndex] ?? "").some((id) => fn.params.includes(id)));
+  return outside.length > 0 && outside.every((m) => isTempRooted(text, callArguments(text, m.index + m[0].length - 1)[paramIndex] ?? "", m.index, temp, new Set([...seen, fn.name])));
+}
+
+function walksOnlyOwnTempDirs(text: string): boolean {
+  const temp = tempDerivedNames(text);
+  const sites = [...text.matchAll(/\breaddir(?:Sync)?\s*\(/g)];
+  return sites.every((m) => isTempRooted(text, callArguments(text, m.index + m[0].length - 1)[0] ?? "", m.index, temp));
+}
+
 function scansViaRecursiveWalk(file: string, text: string): boolean {
-  return /^(?:src|scripts|test)\//.test(file) && !MAKES_TEMP_DIR.test(text) && (RECURSIVE_READDIR.test(text) || SELF_RECURSIVE_WALKER.test(text));
+  return /^(?:src|scripts|test)\//.test(file) && (RECURSIVE_READDIR.test(text) || SELF_RECURSIVE_WALKER.test(text)) && !walksOnlyOwnTempDirs(text);
 }
 
 describe("scripts/test-related.ts", () => {
@@ -130,7 +201,7 @@ describe("scripts/test-related.ts", () => {
     }
     expect(
       uncovered,
-      "These tests walk the repo directory tree but are not registered, so test:related can skip them and a violation would only surface in CI. Add each file to ALWAYS_RUN_TESTS in scripts/test-related.ts (or to SCOPED_SOURCE_GUARDS in scripts/local-gate-select.ts if it only reads a narrow source scope). If a test only walks a temp directory it creates itself, create it with mkdtemp so it is not mistaken for a repo scan.",
+      "These tests walk the repo directory tree but are not registered, so test:related can skip them and a violation would only surface in CI. Add each file to ALWAYS_RUN_TESTS in scripts/test-related.ts (or to SCOPED_SOURCE_GUARDS in scripts/local-gate-select.ts if it only reads a narrow source scope).",
     ).toEqual([]);
   });
 
@@ -306,7 +377,11 @@ process.exit(code);
     expect(scansViaRecursiveWalk("src/new-guard.test.ts", guard)).toBe(true);
     expect(scansViaRecursiveWalk("src/new-guard.test.ts", walker)).toBe(true);
     expect(scansViaRecursiveWalk(".agents/skills/x/scripts/guard.test.ts", guard)).toBe(false);
-    expect(scansViaRecursiveWalk("src/a.test.ts", `${guard}\nconst d = mkdtempSync(join(tmpdir(), "x"));`)).toBe(false);
+    // Creating a temp dir somewhere in the file does not exempt a walk that is rooted elsewhere.
+    expect(scansViaRecursiveWalk("src/a.test.ts", `${guard}\nconst d = mkdtempSync(join(tmpdir(), "x"));`)).toBe(true);
+    expect(scansViaRecursiveWalk("src/a.test.ts", `${walker}\nconst d = mkdtempSync(join(tmpdir(), "x"));\nwalk(REPLAY_DIR);`)).toBe(true);
+    expect(scansViaRecursiveWalk("src/a.test.ts", `${walker}\nconst d = mkdtempSync(join(tmpdir(), "x"));\nconst sub = join(d, "a");\nwalk(sub);`)).toBe(false);
+    expect(scansViaRecursiveWalk("src/a.test.ts", 'const d = mkdtempSync(join(tmpdir(), "x"));\nreaddirSync(d, { recursive: true });')).toBe(false);
     expect(scansViaRecursiveWalk("src/a.test.ts", "readdirSync(t.dir, { recursive: true });")).toBe(false);
   });
 

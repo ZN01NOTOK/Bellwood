@@ -60,7 +60,6 @@ const TEXTAREA_CLASS =
   `${TEXT_METRICS} resize-none bg-transparent caret-foreground outline-none placeholder-shown:text-muted-foreground placeholder:text-muted-foreground disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground`;
 const MIRROR_CLASS = `composer-text-measure ${TEXT_METRICS} invisible overflow-hidden whitespace-pre-wrap [overflow-wrap:break-word]`;
 const TEXT_LIMIT = { maxHeight: COMPOSER_MAX_HEIGHT_PX };
-const PROBE_CLASS = `composer-text-measure invisible absolute inset-x-0 top-0 h-[1em] ${TEXT_TYPE}`;
 const TEXT_CELL = "col-start-1 col-end-4 row-start-1 row-end-2";
 const COMMAND_MIRROR_CLASS = `${TEXT_METRICS} ${TEXT_CELL}`;
 const SINGLE_ROW_HEIGHT_CLASS = "h-10 pointer-coarse:h-11";
@@ -380,13 +379,12 @@ export const Composer = memo(function Composer({
     else if (!hasContent) setBounce(false);
     hadContent.current = hasContent;
   }, [hasContent]);
-  const probe = useRef<HTMLDivElement>(null);
   const [composing, setComposing] = useState<{ value: string; multiline: boolean; height: number | null } | null>(null);
   const sizingValue = (composing?.value ?? value).slice(0, MAX_MESSAGE_BYTES);
   const hasNewline = sizingValue.includes("\n");
   const hasLeadingChip = leadingChip !== null && leadingChip !== undefined && leadingChip !== false;
   const hasChips = files.length > 0 || workerPick !== null || hasLeadingChip;
-  const softWrapped = useComposerSoftWrap(probe, hasChips || hasNewline || composing !== null ? "" : sizingValue);
+  const softWrapped = useComposerSoftWrap(ref, hasChips || hasNewline || composing !== null ? "" : sizingValue);
   const multiline = composing?.multiline ?? (hasChips || hasNewline || softWrapped);
   const nativeSizing = multiline && NATIVE_MULTILINE_SIZING;
   const [cursor, setCursor] = useState(0);
@@ -525,7 +523,6 @@ export const Composer = memo(function Composer({
               {sizingValue}{"\u200b"}
             </div>
           )}
-          <div aria-hidden="true" ref={probe} className={`${PROBE_CLASS} ${TEXT_CELL}`} />
           {commandEnd !== null && <ComposerCommandMirror mirrorRef={mirrorRef} value={value} commandEnd={commandEnd} className={COMMAND_MIRROR_CLASS} />}
           <textarea
             ref={ref}

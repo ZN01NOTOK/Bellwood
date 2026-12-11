@@ -8,10 +8,10 @@ interface LineMeasure {
   measure(value: string): number;
 }
 
-export function useComposerSoftWrap(probe: RefObject<HTMLDivElement | null>, value: string): boolean {
+export function useComposerSoftWrap(target: RefObject<HTMLElement | null>, value: string): boolean {
   const [line, setLine] = useState<LineMeasure | null>(null);
   useEffect(() => {
-    const node = probe.current;
+    const node = target.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     let context: CanvasRenderingContext2D | null = null;
     const observer = new ResizeObserver(([entry]) => {
@@ -24,7 +24,7 @@ export function useComposerSoftWrap(probe: RefObject<HTMLDivElement | null>, val
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [probe]);
+  }, [target]);
   if (line === null || value === "") return false;
   if (value.length > COMPOSER_WRAP_PROBE_CHARS && line.measure(value.slice(0, COMPOSER_WRAP_PROBE_CHARS)) > line.width) return true;
   return line.measure(value) > line.width;

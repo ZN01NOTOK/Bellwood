@@ -128,8 +128,17 @@ function persistScopePolicy(db: Db, scope: "default" | "router", policy: Capabil
   persistLayer(db, SCOPE_TABLES[scope], { base, overrides: policy.overrides }, updatedAt);
 }
 
+function pmPluginsLegacy(db: Db, pmId: PmId): boolean {
+  return (db.get<{ pm_id: number }>("SELECT pm_id FROM pm_plugin_legacy WHERE pm_id = ?", pmId) ?? null) !== null;
+}
+
+// The legacy flag rides on the defaults so web-side patch and layering helpers keep it without extra parameters.
 function readPmInheritance(db: Db, pmId: PmId): CapabilityInheritance {
-  return { defaults: readScopePolicy(db, "default"), layer: readLayer(db, pmTables(pmId)) };
+  const defaults = readScopePolicy(db, "default");
+  return {
+    defaults: pmPluginsLegacy(db, pmId) ? { ...defaults, legacyPlugins: true } : defaults,
+    layer: readLayer(db, pmTables(pmId)),
+  };
 }
 
 export function readPmCapabilityPolicy(db: Db, pmId: PmId): CapabilityPolicy {
@@ -212,6 +221,7 @@ export function createLedgerPmCapabilities(ctx: LedgerContext): LedgerPmCapabili
         }
         requirePm(start.pmId);
         persistLayer(db, pmTables(pmId), readLayer(db, pmTables(start.pmId)), now());
+        if (pmPluginsLegacy(db, start.pmId)) db.run("INSERT OR IGNORE INTO pm_plugin_legacy (pm_id) VALUES (?)", pmId);
       });
     },
   };

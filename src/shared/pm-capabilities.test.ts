@@ -225,6 +225,39 @@ describe("resolveSessionCapabilities", () => {
     expect(resolvedPartial?.deny.pluginOf.skills).toEqual({ "sales:call-prep": "sales@synced" });
   });
 
+  it("存量项目（legacyPlugins）升级后插件开关保持升级前状态：未设置的插件照旧跟随 skill/mcp 基线，关掉的插件和单项可持久化", () => {
+    const items: CapabilityItem[] = [
+      { key: "skill:sales:call-prep", kind: "skill", name: "sales:call-prep", description: null, groupId: "p-skill", vendors: ["claude"], dir: "/p/call-prep", plugins: { claude: "sales@synced" } },
+      { key: "mcp:plugin:sales:crm", kind: "mcp", name: "plugin:sales:crm", description: null, groupId: "p-mcp", vendors: ["claude"], plugins: { claude: "sales@synced" } },
+    ];
+    const inv = makeInventory(items);
+    const plugin = pluginCapabilityKey("claude", "sales@synced");
+    const legacyDefaults: CapabilityPolicy = { ...defaultCapabilityPolicy("default"), legacyPlugins: true };
+    const legacy = layerCapabilityPolicy(legacyDefaults, EMPTY_CAPABILITY_LAYER);
+
+    // Before the opt-in default this project saw every plugin item; the upgrade must not change that.
+    expect(legacy.legacyPlugins).toBe(true);
+    expect(capabilityEnabled(legacy, plugin)).toBe(true);
+    expect(resolveSessionCapabilities(legacy, inv, "claude")).toBeNull();
+    // A project created after the upgrade has no marker, so the same plugin starts off.
+    const fresh = layerCapabilityPolicy(defaultCapabilityPolicy("default"), EMPTY_CAPABILITY_LAYER);
+    expect(fresh.legacyPlugins).toBeUndefined();
+    expect(capabilityEnabled(fresh, plugin)).toBe(false);
+    expect(resolveSessionCapabilities(fresh, inv, "claude")?.deny.plugins).toEqual(["sales@synced"]);
+
+    // A kind the project had switched off stays off for the plugin's items of that kind.
+    const mcpNone = layerCapabilityPolicy(legacyDefaults, { base: { mcp: "none" }, overrides: {} });
+    expect(resolveSessionCapabilities(mcpNone, inv, "claude")?.deny.mcp).toEqual(["plugin:sales:crm"]);
+    expect(resolveSessionCapabilities(mcpNone, inv, "claude")?.deny.skills).toEqual([]);
+
+    // Turning a plugin off sticks in a legacy project and turning it back on returns to the inherited state.
+    const off = applyCapabilityLayerPatch(legacyDefaults, EMPTY_CAPABILITY_LAYER, { set: { [plugin]: false } });
+    expect(off.overrides).toEqual({ [plugin]: false });
+    const offPolicy = layerCapabilityPolicy(legacyDefaults, off);
+    expect(resolveSessionCapabilities(offPolicy, inv, "claude")?.deny.plugins).toEqual(["sales@synced"]);
+    expect(applyCapabilityLayerPatch(legacyDefaults, off, { set: { [plugin]: true } }).overrides).toEqual({});
+  });
+
   it("插件归属按厂商算，不看分组：同名技能归在 claude 的插件组里，codex 的插件只算 codex 自己从插件拿到的项", () => {
     const items: CapabilityItem[] = [
       { key: "skill:slack:slack-api", kind: "skill", name: "slack:slack-api", description: null, groupId: "skill:plugin:claude:slack@claude-plugins-official", vendors: ["claude", "codex"], dir: "/c/slack-api", plugins: { claude: "slack@claude-plugins-official", codex: "slack@claude-plugins-official" } },

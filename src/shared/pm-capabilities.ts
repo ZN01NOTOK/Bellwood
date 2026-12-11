@@ -54,6 +54,8 @@ const NO_CAPABILITIES_BASE: CapabilityBaseMap = { skill: "none", mcp: "none", co
 export interface CapabilityPolicy {
   base: CapabilityBaseMap;
   overrides: Readonly<Record<CapabilityKey, boolean>>;
+  /** Set for projects that existed before vendor plugins became opt-in: unset plugins keep following their kind bases. */
+  legacyPlugins?: true;
 }
 
 export type CapabilityScope = { kind: "default" } | { kind: "router" } | { kind: "pm"; pmId: PmId };
@@ -192,17 +194,25 @@ export function defaultCapabilityPolicy(scope: CapabilityScope["kind"]): Capabil
   return { base: scope === "router" ? NO_CAPABILITIES_BASE : ALL_CAPABILITIES_BASE, overrides: {} };
 }
 
-function baseDefaultOf(base: CapabilityBaseMap, key: CapabilityKey): boolean {
+function baseDefaultOf(policy: CapabilityPolicy, key: CapabilityKey): boolean {
   const kind = kindOfCapabilityKey(key);
-  // Installed vendor plugins are opt-in by default so bundled catalogs stay off until enabled.
-  return kind === "plugin" ? false : base[kind] === "all";
+  if (kind !== "plugin") return policy.base[kind] === "all";
+  // Installed vendor plugins are opt-in by default, except in projects that predate that default.
+  return policy.legacyPlugins === true && (policy.base.skill === "all" || policy.base.mcp === "all");
 }
 
 export function capabilityEnabled(policy: CapabilityPolicy, key: CapabilityKey): boolean {
   if (Object.hasOwn(policy.overrides, key)) {
     return policy.overrides[key]!;
   }
-  return baseDefaultOf(policy.base, key);
+  return baseDefaultOf(policy, key);
+}
+
+// A legacy project's unset plugin behaves exactly as before: each item follows its own kind base.
+function pluginItemEnabled(policy: CapabilityPolicy, item: Pick<CapabilityItem, "key">, vendor: AgentVendor, pluginId: string): boolean {
+  const pluginKey = pluginCapabilityKey(vendor, pluginId);
+  if (policy.legacyPlugins === true && !Object.hasOwn(policy.overrides, pluginKey)) return capabilityEnabled(policy, item.key);
+  return capabilityEnabled(policy, pluginKey);
 }
 
 export function capabilityItemEnabled(
@@ -215,7 +225,7 @@ export function capabilityItemEnabled(
   }
   if (vendor !== undefined) {
     const pluginId = item.plugins?.[vendor];
-    if (pluginId !== undefined) return capabilityEnabled(policy, pluginCapabilityKey(vendor, pluginId));
+    if (pluginId !== undefined) return pluginItemEnabled(policy, item, vendor, pluginId);
     return capabilityEnabled(policy, item.key);
   }
   if (item.plugins !== undefined) {
@@ -223,7 +233,7 @@ export function capabilityItemEnabled(
       (entry): entry is [AgentVendor, string] => entry[1] !== undefined,
     );
     if (entries.length > 0) {
-      return entries.some(([v, pluginId]) => capabilityEnabled(policy, pluginCapabilityKey(v, pluginId)));
+      return entries.some(([v, pluginId]) => pluginItemEnabled(policy, item, v, pluginId));
     }
   }
   return capabilityEnabled(policy, item.key);
@@ -244,19 +254,23 @@ function hasEnabledPluginOverride(overrides: ReadonlyMap<CapabilityKey, boolean>
   return false;
 }
 
-function withoutRedundant(base: CapabilityBaseMap, overrides: ReadonlyMap<CapabilityKey, boolean>): CapabilityPolicy {
+function withoutRedundant(
+  base: CapabilityBaseMap,
+  overrides: ReadonlyMap<CapabilityKey, boolean>,
+  legacyPlugins?: true,
+): CapabilityPolicy {
   const keepFalseUnderNone = hasEnabledPluginOverride(overrides);
   const kept: Record<CapabilityKey, boolean> = {};
   for (const key of [...overrides.keys()].sort(cmpStr)) {
     const on = overrides.get(key)!;
     const kind = kindOfCapabilityKey(key);
     if (kind === "plugin") {
-      if (on) kept[key] = true;
+      if (on || legacyPlugins === true) kept[key] = on;
     } else if (on !== (base[kind] === "all") || (!on && keepFalseUnderNone)) {
       kept[key] = on;
     }
   }
-  return { base, overrides: kept };
+  return legacyPlugins === true ? { base, overrides: kept, legacyPlugins } : { base, overrides: kept };
 }
 
 export function applyCapabilitiesPatch(policy: CapabilityPolicy, patch: CapabilitiesPatch): CapabilityPolicy {
@@ -265,7 +279,7 @@ export function applyCapabilitiesPatch(policy: CapabilityPolicy, patch: Capabili
     if (value === null) overrides.delete(key);
     else overrides.set(key, value);
   }
-  return withoutRedundant(policy.base, overrides);
+  return withoutRedundant(policy.base, overrides, policy.legacyPlugins);
 }
 
 export function capabilityLayerEmpty(layer: CapabilityLayer): boolean {
@@ -278,26 +292,30 @@ export function capabilityPinned(layer: CapabilityLayer, key: CapabilityKey): bo
   return kind !== "plugin" && layer.base[kind] !== undefined;
 }
 
+function layeredBase(defaults: CapabilityPolicy, layer: CapabilityLayer): CapabilityBaseMap {
+  return {
+    skill: layer.base.skill ?? defaults.base.skill,
+    mcp: layer.base.mcp ?? defaults.base.mcp,
+    connector: layer.base.connector ?? defaults.base.connector,
+  };
+}
+
 function inheritedEnabled(defaults: CapabilityPolicy, layer: CapabilityLayer, key: CapabilityKey): boolean {
   const kind = kindOfCapabilityKey(key);
-  if (kind === "plugin") return capabilityEnabled(defaults, key);
+  if (kind === "plugin") return capabilityEnabled({ ...defaults, base: layeredBase(defaults, layer) }, key);
   const pinned = layer.base[kind];
   return pinned === undefined ? capabilityEnabled(defaults, key) : pinned === "all";
 }
 
 export function layerCapabilityPolicy(defaults: CapabilityPolicy, layer: CapabilityLayer): CapabilityPolicy {
-  const base: CapabilityBaseMap = {
-    skill: layer.base.skill ?? defaults.base.skill,
-    mcp: layer.base.mcp ?? defaults.base.mcp,
-    connector: layer.base.connector ?? defaults.base.connector,
-  };
+  const base = layeredBase(defaults, layer);
   const overrides = new Map<CapabilityKey, boolean>();
   for (const [key, on] of Object.entries(defaults.overrides)) {
     const kind = kindOfCapabilityKey(key);
     if (kind === "plugin" || layer.base[kind] === undefined) overrides.set(key, on);
   }
   for (const [key, on] of Object.entries(layer.overrides)) overrides.set(key, on);
-  return withoutRedundant(base, overrides);
+  return withoutRedundant(base, overrides, defaults.legacyPlugins);
 }
 
 // A choice that matches what the project would inherit drops its pin, so the item follows Project defaults again.

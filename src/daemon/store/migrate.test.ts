@@ -236,6 +236,17 @@ describe("migration set integrity", () => {
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });
 
+  it("0073 marks projects that exist at upgrade as plugin-legacy and leaves later projects unmarked", () => {
+    db = openDatabase(join(dir, "hub-0073.sqlite"));
+    expect(migrate(db, releasedMigrations(72)).to).toBe(72);
+    db.run("INSERT INTO pms (name, vendor, persona, created_at) VALUES ('old', 'claude', '', 1)");
+    expect(tableExists(db, "pm_plugin_legacy")).toBe(false);
+
+    expect(migrate(db, DEFAULT_MIGRATIONS_DIR).applied).toContain(73);
+    db.run("INSERT INTO pms (name, vendor, persona, created_at) VALUES ('new', 'claude', '', 2)");
+    expect(db.all<{ name: string }>("SELECT p.name FROM pm_plugin_legacy l JOIN pms p ON p.id = l.pm_id")).toEqual([{ name: "old" }]);
+  });
+
   it("the latest migration is idempotent when re-executed after a user_version rollback", () => {
     db = openDatabase(join(dir, "hub-latest-idempotent.sqlite"));
     const latest = migrate(db, DEFAULT_MIGRATIONS_DIR).to;

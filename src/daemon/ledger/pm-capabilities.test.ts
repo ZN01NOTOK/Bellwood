@@ -55,6 +55,28 @@ describe("createLedgerPmCapabilities", () => {
     expect(() => caps.getPmCapabilityPolicy(999_999)).toThrowError(LedgerRequestError);
   });
 
+  it("存量项目带 pm_plugin_legacy 标记：策略带 legacyPlugins 并随克隆继承；新建项目没有标记，插件默认关闭", () => {
+    const old = insertPm("老项目");
+    db.run("INSERT INTO pm_plugin_legacy (pm_id) VALUES (?)", old);
+    const fresh = insertPm("新项目");
+
+    expect(caps.getPmCapabilityPolicy(old)).toEqual({ ...ALL_ON, legacyPlugins: true });
+    expect(caps.getCapabilities(pm(old)).inheritance?.defaults.legacyPlugins).toBe(true);
+    expect(caps.getPmCapabilityPolicy(fresh)).toEqual(ALL_ON);
+    expect(caps.getCapabilities(DEFAULTS).policy).toEqual(ALL_ON);
+
+    const plugin = "plugin:claude:sales@synced";
+    caps.patchCapabilities(pm(old), { set: { [plugin]: false } });
+    expect(caps.getPmCapabilityPolicy(old).overrides).toEqual({ [plugin]: false });
+
+    const clone = insertPm("克隆老项目");
+    caps.init(clone, { from: "pm", pmId: old });
+    expect(caps.getPmCapabilityPolicy(clone)).toEqual({ ...ALL_ON, overrides: { [plugin]: false }, legacyPlugins: true });
+    const fromFresh = insertPm("克隆新项目");
+    caps.init(fromFresh, { from: "pm", pmId: fresh });
+    expect(caps.getPmCapabilityPolicy(fromFresh).legacyPlugins).toBeUndefined();
+  });
+
   it("改 Project defaults：没钉住的项目跟着变，项目自己的特例照旧", () => {
     const follower = insertPm("跟默认");
     const pinned = insertPm("钉住");

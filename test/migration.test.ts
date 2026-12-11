@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/daemon/store/db.ts";
 import type { Db } from "../src/daemon/store/db.ts";
 import { createSessionStore } from "../src/daemon/store/session-store.ts";
@@ -211,15 +211,19 @@ const ALL_VERSIONS = readdirSync(migrationsDir)
   .sort((a, b) => a - b);
 const LATEST_VERSION = ALL_VERSIONS.at(-1)!;
 
+const cachedMigrationDirs = new Map<number, string>();
+
 /** 只有编号不超过 version 的迁移的目录：模拟老版本的守护进程建出来的库。 */
 function migrationsUpTo(version: number): string {
+  const cached = cachedMigrationDirs.get(version);
+  if (cached !== undefined) return cached;
   const old = mkdtempSync(join(tmpdir(), `agent-hub-m${version}-`));
   for (const name of readdirSync(migrationsDir)) {
     const match = /^(\d+)_.*\.sql$/.exec(name);
     if (match !== null && Number(match[1]) <= version) copyFileSync(join(migrationsDir, name), join(old, name));
   }
   writeMigrationManifest(old);
-  extraDirs.push(old);
+  cachedMigrationDirs.set(version, old);
   return old;
 }
 
@@ -233,6 +237,10 @@ const openDbs: Db[] = [];
 afterEach(() => {
   for (const db of openDbs.splice(0)) db.close();
   for (const d of extraDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+afterAll(() => {
+  for (const d of cachedMigrationDirs.values()) rmSync(d, { recursive: true, force: true });
+  cachedMigrationDirs.clear();
 });
 
 function open(): Db {
@@ -1082,11 +1090,14 @@ describe("0008_schedules：从 0007 的库升级", () => {
 
 describe("迁移器：迁移期间关外键，提交前检查", () => {
   it("迁移留下悬空引用就整个回滚，user_version 不变，外键检查恢复", () => {
-    const dir = m1MigrationsDir();
-    writeMigration(dir, "0002_bad.sql", "INSERT INTO conversations (kind, pm_id, title, created_at) VALUES ('pm', 42, 'x', 0);");
+    // Use an uncached scratch copy because this test mutates the directory with 0002_bad.sql.
+    const badMigrations = mkdtempSync(join(tmpdir(), "agent-hub-m1-bad-"));
+    extraDirs.push(badMigrations);
+    copyFileSync(join(migrationsDir, "0001_init.sql"), join(badMigrations, "0001_init.sql"));
+    writeMigration(badMigrations, "0002_bad.sql", "INSERT INTO conversations (kind, pm_id, title, created_at) VALUES ('pm', 42, 'x', 0);");
     const db = open();
     // 报错里带出是哪些行
-    expect(() => migrate(db, dir)).toThrow(/0002_bad\.sql.*foreign key.*conversations rowid 1 → pms/i);
+    expect(() => migrate(db, badMigrations)).toThrow(/0002_bad\.sql.*foreign key.*conversations rowid 1 → pms/i);
     expect(userVersion(db)).toBe(1);
     expect(db.get("SELECT count(*) AS n FROM conversations")).toEqual({ n: 0 });
     expect(db.get<{ foreign_keys: number }>("PRAGMA foreign_keys")?.foreign_keys).toBe(1);

@@ -6,6 +6,7 @@ import {
   API_PATHS,
   compareCausalStamp,
   ROUTER_CONFIG_SYNC_MAX_BYTES,
+  ROUTER_SYNC_REV_MAX,
   type Change,
   type DeviceId,
   type RouterConfigSyncPayload,
@@ -151,6 +152,24 @@ describe("ledger router causal sync", () => {
     expect(a.ledger.getRouterSettings()).toMatchObject({ vendor: "codex", rev: 1, writer: DEV_B });
     expect(b.ledger.getRouterSettings()).toMatchObject({ vendor: "codex", rev: 1, writer: DEV_B });
   });
+
+  it("refuses a local edit past the rev cap after a peer sends the max accepted rev, keeping the ledger readable", () => {
+    const a = makeLedger(DEV_A);
+    const peer = a.ledger.exportRouterConfig();
+    const maxed: RouterConfigSyncPayload = {
+      settings: { ...peer.settings, rev: ROUTER_SYNC_REV_MAX, writer: DEV_B, vendor: "codex", model: null, effort: null },
+      capabilities: { ...peer.capabilities, rev: ROUTER_SYNC_REV_MAX, writer: DEV_B },
+    };
+    expect(routerConfigSyncPayloadSchema.safeParse(maxed).success).toBe(true);
+    a.ledger.applyRemoteRouterConfig(maxed);
+
+    expect(() => a.ledger.updateRouterSettings({ vendor: "claude", model: null, effort: null })).toThrow(/上限/);
+    expect(() => a.ledger.patchCapabilities({ kind: "router" }, { set: { "skill:demo": true } })).toThrow(/上限/);
+
+    expect(a.ledger.getRouterSettings()).toMatchObject({ vendor: "codex", rev: ROUTER_SYNC_REV_MAX, writer: DEV_B });
+    expect(a.ledger.exportRouterConfig().capabilities).toMatchObject({ rev: ROUTER_SYNC_REV_MAX, writer: DEV_B });
+    expect(() => a.ledger.snapshot()).not.toThrow();
+  });
 });
 
 describe("routerConfigSyncPayloadSchema", () => {
@@ -180,6 +199,20 @@ describe("routerConfigSyncPayloadSchema", () => {
           policy: { ...valid.capabilities.policy, overrides: { "bad key": false } },
         },
       }).success,
+    ).toBe(false);
+  });
+
+  it("rejects a rev above the cap in either domain so a peer cannot push the local counter past safe integers", () => {
+    const valid: RouterConfigSyncPayload = {
+      settings: { rev: ROUTER_SYNC_REV_MAX, writer: DEV_A, vendor: null, model: null, effort: null },
+      capabilities: { rev: ROUTER_SYNC_REV_MAX, writer: DEV_A, policy: { base: { skill: "all", mcp: "all", connector: "all" }, overrides: {} } },
+    };
+    expect(routerConfigSyncPayloadSchema.safeParse(valid).success).toBe(true);
+    expect(
+      routerConfigSyncPayloadSchema.safeParse({ ...valid, settings: { ...valid.settings, rev: Number.MAX_SAFE_INTEGER } }).success,
+    ).toBe(false);
+    expect(
+      routerConfigSyncPayloadSchema.safeParse({ ...valid, capabilities: { ...valid.capabilities, rev: ROUTER_SYNC_REV_MAX + 1 } }).success,
     ).toBe(false);
   });
 });

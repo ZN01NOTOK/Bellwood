@@ -11,6 +11,7 @@ import {
   PM_CAPABILITY_OVERRIDES_MAX,
   ROUTER_CONFIG_SYNC_MAX_BYTES,
   ROUTER_CONFIG_SYNC_PEER_ONLINE_DELAY_MS,
+  ROUTER_SYNC_REV_MAX,
 } from "../../shared/limits.ts";
 import { isValidCapabilityKey } from "../../shared/pm-capabilities.ts";
 import type { RouterConfigSyncPayload } from "../../shared/router.ts";
@@ -33,7 +34,7 @@ function checkCausalStamp(stamp: { rev: number; writer: string }, ctx: z.Refinem
 
 const routerSettingsSyncSchema = z
   .strictObject({
-    rev: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    rev: z.number().int().min(0).max(ROUTER_SYNC_REV_MAX),
     writer: z.string().max(64),
     vendor: z.enum(AGENT_VENDORS).nullable(),
     model: z.string().max(256).nullable(),
@@ -48,7 +49,7 @@ const routerSettingsSyncSchema = z
 
 const routerCapabilitiesSyncSchema = z
   .strictObject({
-    rev: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    rev: z.number().int().min(0).max(ROUTER_SYNC_REV_MAX),
     writer: z.string().max(64),
     policy: z.strictObject({
       base: z.strictObject({

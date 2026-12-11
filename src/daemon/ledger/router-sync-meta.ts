@@ -9,7 +9,8 @@ import {
 } from "../../shared/router.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
 import type { Db } from "../store/index.ts";
-import type { LedgerContext } from "./context.ts";
+import { ROUTER_SYNC_REV_MAX } from "../../shared/limits.ts";
+import { fail, type LedgerContext } from "./context.ts";
 import { persistRouterCapabilityPolicyIn, readRouterCapabilityPolicy } from "./pm-capabilities.ts";
 
 interface RouterSyncMetaDbRow {
@@ -56,6 +57,7 @@ export function ensureRouterSyncMetaIn(db: Db, domain: RouterSyncDomain, selfDev
 
 export function bumpRouterSyncMetaIn(db: Db, domain: RouterSyncDomain, selfDeviceId: DeviceId): RouterCausalStamp {
   const current = ensureRouterSyncMetaIn(db, domain, selfDeviceId);
+  if (current.rev >= ROUTER_SYNC_REV_MAX) throw fail("invalid", "Router 配置同步版本号已达上限，无法再修改");
   const next: RouterCausalStamp = { rev: current.rev + 1, writer: selfDeviceId };
   writeRouterSyncMetaIn(db, domain, next);
   return next;

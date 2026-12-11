@@ -92,6 +92,14 @@ Check: Persist or derive from the data directory everything the next run needs t
 
 Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549, #600
 
+### Database transactions stay synchronous
+
+Trigger: `src/daemon/store/**`, `src/daemon/ledger/**`
+
+Check: Trace code that catches an inner transaction error with the inner writes rolled back (`src/daemon/resources/registry.test.ts` guards async transaction callbacks, direct sync file/process I/O outside `p.after.push`, and network or child-process imports in `store/` and `ledger/`).
+
+Seen in: #34, #369
+
 ### Caches key on identity, have a limit, and retry failures soon
 
 Trigger: `src/daemon/commands-catalog.ts`, `src/daemon/driver/model-catalog.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/skill-files.ts`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/platform/win32/**`, `src/daemon/quota/**`, `src/shared/paths.ts`, `src/web/*-model.ts`

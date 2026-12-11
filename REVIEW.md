@@ -18,7 +18,7 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 Run both checks before grading any diff or issuing a verdict:
 
 1. **Match the PR head and confirm a clean working tree.** Compare `git rev-parse HEAD` against the PR head commit and check `git status`. If `HEAD` does not match the PR head, or the working tree has unrelated edits or untracked artifacts, stop right away. Report a problem (status "有问题") and state that the branch is `not reviewable` or `unable to review`, naming the commit mismatch or dirty paths so the Project Manager can fix the checkout. Never issue `PASS` or `FAIL` on a mismatched or dirty checkout.
-2. **Check cloud CI without issuing non-product `FAIL`s.** If the branch has a PR, check cloud CI with `node scripts/wait-checks.ts <PR>` (never `gh pr checks --watch`, and do not rely on `gh pr checks` alone); if no PR exists yet, run `pnpm test:related` locally instead. Red CI checks, merge conflicts, and unavailable-vendor prompt-cache waivers are merge-gate conditions handled by the Project Manager: record them in the report's "问题" field, and do not issue a product `FAIL` solely for them (a measured `TokenUsage.cacheRead` regression still fails the verdict and blocks merge).
+2. **Check cloud CI.** If the branch has a PR, run `node scripts/wait-checks.ts <PR>` as [waiting for CI](docs/review-and-merge.md#cloud-checks-and-handoff) describes; if no PR exists yet, run `pnpm test:related` locally instead. Record red checks and merge conflicts as "Grade every finding" says.
 
 ## Match rules by path
 
@@ -37,7 +37,7 @@ Start each finding in the report's "问题" field with one tag:
 
 ## Add or remove a rule
 
-Use the [per-fix, third-occurrence net-zero and nightly maintenance policy](docs/review-and-merge.md#updating-tests-and-reviewmd). Each rule lists its changed paths under `Trigger:`, the decision a reviewer must make under `Check:`, and the incidents under `Seen in:`.
+Follow [updating tests and `REVIEW.md`](docs/review-and-merge.md#updating-tests-and-reviewmd). Each rule lists its changed paths under `Trigger:`, the decision a reviewer must make under `Check:`, and the incidents under `Seen in:`.
 
 ## Paths that require a review stamp
 
@@ -92,14 +92,6 @@ Check: Persist or derive from the data directory everything the next run needs t
 
 Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549, #600
 
-### Database transactions stay synchronous
-
-Trigger: `src/daemon/store/**`, `src/daemon/ledger/**`
-
-Check: Trace code that catches an inner transaction error with the inner writes rolled back (`src/daemon/resources/registry.test.ts` guards async transaction callbacks, direct sync file/process I/O outside `p.after.push`, and network or child-process imports in `store/` and `ledger/`).
-
-Seen in: #34, #369
-
 ### Caches key on identity, have a limit, and retry failures soon
 
 Trigger: `src/daemon/commands-catalog.ts`, `src/daemon/driver/model-catalog.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/skill-files.ts`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/platform/win32/**`, `src/daemon/quota/**`, `src/shared/paths.ts`, `src/web/*-model.ts`
@@ -122,7 +114,7 @@ Trigger: `src/web/App.tsx`, `src/web/selectors.ts`, `src/web/device-hub.ts`, `sr
 
 Check: With unchanged inputs, follow references from selectors, memoized pane props (never raw fleet lists that churn on background pulses), and JSX slots through pane wrappers to memoized children. Check that a background Worker pulse leaves unrelated components idle and that changed inputs invalidate the cached result.
 
-Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648
+Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648, #688
 
 ### Stale in-flight requests never overwrite newer state or navigation
 
@@ -138,7 +130,7 @@ Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/s
 
 Check: Inspect the changed screen at wide and narrow widths and at `Default` and `XL` font scales against `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, and the [UI standard](docs/ui-standard.md) in a real-browser render of an isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)). Check that dynamic labels, multi-digit IDs, unbreakable names or versions, narrow-header grids (`minmax(0, 1fr)`), dialog titles next to action toolbars, `XL` split-pane thresholds, and scrolled pages under floating or sticky controls never clip, overlap, or hijack clicks (`elementFromPoint`), that truncated headings or labels carry a `title` attribute, and that badges, concentric radii (`embedded` controls), focus outlines, and overlays stay inside fixed shell boundaries without visual slicing or hit-target splitting. Verify interactive `:hover`/`:active` states and computed radii render (watch for Tailwind v4 `@layer utilities` overriding `@layer components` and later CSS rules overriding earlier control classes), destructive or submit controls stay outside a card or toggle's primary click center, focus rings stay visible, async mounts or drawer closes do not steal focus, and disclosure states reset per `src/shared/ui-rules.ts`. For scroll-follow, virtual-list, or single-scroll changes, verify initial send, small upward scroll or key navigation, input focus not resetting scroll, jump targets, and resize on Chromium and WebKit.
 
-Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664
+Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689
 
 ### A rewrite keeps what the old code guaranteed
 
@@ -226,7 +218,7 @@ Trigger: `src/daemon/ledger/**`, `src/daemon/handlers.ts`, `src/daemon/router/si
 
 Check: When adding or tightening a ledger state rule (slot admission, pre-start message queueing, watch suppression, steer cancellation/failure handoff, cleanup readiness, or `side_chat` vs task `worker` gating), list every sibling transition, error/early-return exit, and reader path over that state (including eval idle-check SQL) and verify none bypasses it. Share one helper, predicate, or SQLite trigger instead of duplicating conditions across callers.
 
-Seen in: `59358e6e`, #491, #497, #494, #502, #509, #541, #573, #600, #601, #607, #652
+Seen in: `59358e6e`, #491, #497, #494, #502, #509, #541, #573, #600, #601, #607, #652, #689
 
 ### Later events never overwrite an earlier stop, failure, or source classification
 
@@ -258,7 +250,7 @@ Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`, `REVIEW.md`
 
 Check: When adding or changing a guard or regression test, run an isolated negative control reproducing a real historical bug on a fixture or temporary copy so each guarded branch fails on its own rather than being masked by a sibling branch or fallback. Use decreasing per-file count caps for legacy waivers rather than file-level allowlists that hide new violations. Do not add speculative AST/CSS variant coverage or extra guards beyond real failure modes.
 
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665
+Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665, #693, #694
 
 ### A passing verification result identifies the check that ran
 

@@ -9,8 +9,16 @@ interface FakePiToolCall {
   arguments?: Record<string, unknown>;
   argDeltas?: string[];
   partialShape?: boolean;
+  incomplete?: boolean;
   output?: string;
   isError?: boolean;
+}
+
+interface FakePiFailedAttempt {
+  textDeltas?: string[];
+  tools?: FakePiToolCall[];
+  errorMessage: string;
+  delayMs?: number;
 }
 
 interface FakePiTurnScript {
@@ -24,6 +32,7 @@ interface FakePiTurnScript {
   ignoreAbort?: boolean;
   blockingUiMethod?: "select" | "confirm" | "input" | "editor";
   autoRetry?: { attempt: number; maxAttempts: number; delayMs: number; errorMessage: string };
+  failedAttempts?: FakePiFailedAttempt[];
   textDeltas?: string[];
   finalText?: string;
   usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
@@ -240,6 +249,68 @@ async function executeTurn(promptText, turnScript) {
     });
   }
 
+  const failedAttempts = Array.isArray(turnScript.failedAttempts) ? turnScript.failedAttempts : [];
+  const maxAttempts = turnScript.autoRetry?.maxAttempts ?? failedAttempts.length;
+  for (let attemptIdx = 0; attemptIdx < failedAttempts.length; attemptIdx += 1) {
+    const failed = failedAttempts[attemptIdx];
+    send({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
+    const partialBlocks = [];
+    let partialContentIdx = 0;
+    for (const t of failed.tools || []) {
+      const args = t.arguments || {};
+      if (t.partialShape) {
+        send({
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "toolcall_start",
+            contentIndex: partialContentIdx,
+            partial: { role: "assistant", content: [...partialBlocks, { type: "toolCall", id: t.id, name: t.name, arguments: {} }] },
+          },
+        });
+      } else {
+        send({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: partialContentIdx, id: t.id, toolName: t.name } });
+      }
+      for (const d of t.argDeltas || []) {
+        send({ type: "message_update", assistantMessageEvent: { type: "toolcall_delta", contentIndex: partialContentIdx, delta: d } });
+      }
+      if (!t.incomplete) {
+        send({
+          type: "message_update",
+          assistantMessageEvent: { type: "toolcall_end", contentIndex: partialContentIdx, toolCall: { type: "toolCall", id: t.id, name: t.name, arguments: args } },
+        });
+      }
+      partialBlocks.push({ type: "toolCall", id: t.id, name: t.name, arguments: args });
+      partialContentIdx += 1;
+    }
+    const failedTextDeltas = failed.textDeltas || [];
+    if (failedTextDeltas.length > 0) {
+      send({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: partialContentIdx } });
+      for (const d of failedTextDeltas) {
+        send({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: partialContentIdx, delta: d } });
+      }
+      partialBlocks.push({ type: "text", text: failedTextDeltas.join("") });
+    }
+    const failedMsg = {
+      role: "assistant",
+      content: partialBlocks,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      stopReason: "error",
+      errorMessage: failed.errorMessage,
+    };
+    send({ type: "message_end", message: failedMsg });
+    send({ type: "turn_end", message: failedMsg, toolResults: [] });
+    send({ type: "agent_end", messages: [userMsg, failedMsg], willRetry: true });
+    send({
+      type: "auto_retry_start",
+      attempt: attemptIdx + 1,
+      maxAttempts,
+      delayMs: failed.delayMs ?? 10,
+      errorMessage: failed.errorMessage,
+    });
+    send({ type: "agent_start" });
+    send({ type: "turn_start" });
+  }
+
   if (turnScript.blockingUiMethod) {
     const uiId = "ui-req-1";
     await new Promise((resolve) => {
@@ -374,7 +445,9 @@ async function executeTurn(promptText, turnScript) {
     for (const d of textDeltas) {
       send({ type: "message_update", usage: usageRaw, assistantMessageEvent: { type: "text_delta", contentIndex, delta: d } });
     }
-    send({ type: "message_update", usage: usageRaw, assistantMessageEvent: { type: "text_end", contentIndex, content: finalText } });
+    if (!turnScript.errorMessage) {
+      send({ type: "message_update", usage: usageRaw, assistantMessageEvent: { type: "text_end", contentIndex, content: finalText } });
+    }
     contentBlocks.push({ type: "text", text: finalText });
   }
 
@@ -396,8 +469,14 @@ async function executeTurn(promptText, turnScript) {
     ...(turnScript.errorMessage ? { errorMessage: turnScript.errorMessage } : {}),
   };
   send({ type: "message_end", message: assistantMsg });
+  if (failedAttempts.length > 0 && !turnScript.errorMessage) {
+    send({ type: "auto_retry_end", success: true, attempt: failedAttempts.length });
+  }
   send({ type: "turn_end", message: assistantMsg, toolResults: [] });
   send({ type: "agent_end", messages: [assistantMsg], willRetry: false });
+  if (failedAttempts.length > 0 && turnScript.errorMessage) {
+    send({ type: "auto_retry_end", success: false, attempt: failedAttempts.length, finalError: turnScript.errorMessage });
+  }
 
   currentTurn = null;
   steeredQueue = [];

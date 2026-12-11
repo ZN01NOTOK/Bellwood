@@ -196,19 +196,23 @@ class PiForkTurn {
 
   #onMessageEnd(message: Record<string, unknown> | null): void {
     if (message?.role !== "assistant") return;
-    const blocks = extractPiAssistantBlocks(message);
-    for (const t of blocks.texts) this.#texts.push(t.text);
     const counts = parsePiTokenCounts(message.usage);
     if (counts) {
       this.#turnCounts = addPiTokenCounts(this.#turnCounts, counts);
       this.#lastAssistantContext = counts.input + counts.cacheRead + counts.cacheWrite;
     }
-    if (message.stopReason === "error") {
+    if (message.stopReason === "error" || message.stopReason === "aborted") {
       this.#turnError =
         typeof message.errorMessage === "string" && message.errorMessage !== ""
           ? message.errorMessage
-          : "assistant error";
+          : message.stopReason === "aborted"
+            ? "aborted"
+            : "assistant error";
+      return;
     }
+    this.#turnError = null;
+    const blocks = extractPiAssistantBlocks(message);
+    for (const t of blocks.texts) this.#texts.push(t.text);
   }
 
   #onClose(code: number | null, sig: NodeJS.Signals | null): void {

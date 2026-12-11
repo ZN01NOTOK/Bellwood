@@ -390,4 +390,75 @@ describe("Pi 复制会话写交接（handover.ts）", () => {
       vi.useRealTimers();
     }
   });
+
+  it("PiForkTurn 自动重试恢复时丢弃残缺文本并成功返回；重试耗尽时拒绝并抛错", async () => {
+    const dir = makeTempDir();
+    const agentDir = join(dir, ".pi", "agent");
+    const srcSessionDir = join(agentDir, "sessions", piSessionDirName(dir));
+    mkdirSync(srcSessionDir, { recursive: true });
+    writeFileSync(
+      join(srcSessionDir, "2026-11-11T00-00-00-000Z_src-retry.jsonl"),
+      '{"type":"session","version":3,"id":"src-retry"}\n',
+    );
+
+    const fake = writeFakePiBinary(dir, {
+      turns: [
+        {
+          failedAttempts: [
+            {
+              textDeltas: ["partial-broken-handover"],
+              errorMessage: "terminated: other side closed (UND_ERR_SOCKET)",
+            },
+          ],
+          textDeltas: ["## 恢复后的完整交接"],
+          usage: { input: 300, output: 40 },
+          contextTokens: 340,
+        },
+      ],
+    });
+
+    const env = {
+      FAKE_PI_SCRIPT: fake.scriptPath,
+      FAKE_PI_LOG: fake.logPath,
+      PI_CODING_AGENT_DIR: agentDir,
+    };
+    const forker = createPiForker({ homeDir: dir, env });
+    const src: ForkSource = {
+      sessionId: 10,
+      vendor: "pi",
+      vendorSessionId: "src-retry",
+      cwd: dir,
+      addDirs: [],
+      model: null,
+      effort: null,
+      executablePath: fake.binPath,
+      launch: { promptFile: "", env: {}, fingerprint: "fp-retry" },
+    };
+
+    const h1 = await forker.fork(src, new AbortController().signal);
+    const recovered = await forker.write(src, h1, "请写交接", new AbortController().signal);
+    expect(recovered.text).toBe("## 恢复后的完整交接");
+    await forker.remove(h1);
+
+    fake.updateScript({
+      turns: [
+        {
+          failedAttempts: [
+            {
+              textDeltas: ["partial-broken-1"],
+              errorMessage: "terminated: other side closed (UND_ERR_SOCKET)",
+            },
+          ],
+          textDeltas: ["partial-broken-2"],
+          errorMessage: "terminated: other side closed (UND_ERR_SOCKET)",
+          usage: { input: 0, output: 0 },
+        },
+      ],
+    });
+    const h2 = await forker.fork(src, new AbortController().signal);
+    await expect(forker.write(src, h2, "请写交接", new AbortController().signal)).rejects.toThrow(
+      /terminated: other side closed \(UND_ERR_SOCKET\)/,
+    );
+    await forker.remove(h2);
+  });
 });

@@ -798,3 +798,85 @@ describe("PiDriver：守护进程重启后的事件 uuid", () => {
     expect(before.filter((u) => after.includes(u))).toEqual([]);
   });
 });
+
+describe("PiDriver：单轮内错误自动重试恢复与耗尽", () => {
+  it("自动重试恢复后判定 ok:true，重置后续 text_delta 并零残缺 agent.text / agent.tool 写入", async () => {
+    const h = makePiHarness({
+      script: {
+        turns: [
+          {
+            failedAttempts: [
+              {
+                textDeltas: ["partial-broken-1"],
+                tools: [
+                  {
+                    id: "call-broken-1",
+                    name: "edit",
+                    partialShape: true,
+                    incomplete: true,
+                    argDeltas: ['{"path":"/tmp/x"'],
+                    arguments: { path: "/tmp/x" },
+                  },
+                ],
+                errorMessage: "terminated: other side closed (UND_ERR_SOCKET)",
+                delayMs: 20,
+              },
+            ],
+            textDeltas: ["recovered-", "ok"],
+            usage: { input: 15, output: 5 },
+            contextTokens: 20,
+          },
+        ],
+      },
+    });
+    const row = h.addSession();
+
+    await h.driver.send(row.id, { messageIds: [201], source: "user", text: "hi" });
+    const ended = await h.waitFor("turn.ended");
+    expect(ended).toMatchObject({ ok: true, interrupted: false, messageIds: [201] });
+    expect(ended.error).toBeUndefined();
+    expect(h.of("api_retry")[0]?.info.error).toBe("terminated: other side closed (UND_ERR_SOCKET)");
+    expect(h.of("agent.tool")).toEqual([]);
+    expect(h.of("agent.text").map((e) => e.text)).toEqual(["recovered-ok"]);
+    expect(h.of("agent.text_delta").map((e) => ({ delta: e.delta, reset: e.reset }))).toEqual([
+      { delta: "partial-broken-1", reset: true },
+      { delta: "recovered-", reset: true },
+      { delta: "ok", reset: undefined },
+    ]);
+    expect(h.store.get(row.id)!.hasCompletedTurn).toBe(true);
+  });
+
+  it("自动重试耗尽后仍判定 ok:false 且 flushBufferedTexts 不刷出残缺错误文本", async () => {
+    const h = makePiHarness({
+      script: {
+        turns: [
+          {
+            failedAttempts: [
+              {
+                textDeltas: ["partial-broken-1"],
+                errorMessage: "terminated: other side closed (UND_ERR_SOCKET)",
+                delayMs: 20,
+              },
+            ],
+            textDeltas: ["partial-broken-2"],
+            errorMessage: "terminated: other side closed (UND_ERR_SOCKET)",
+            usage: { input: 0, output: 0 },
+          },
+        ],
+      },
+    });
+    const row = h.addSession();
+
+    await h.driver.send(row.id, { messageIds: [202], source: "user", text: "hi" });
+    const ended = await h.waitFor("turn.ended");
+    expect(ended).toMatchObject({
+      ok: false,
+      interrupted: false,
+      messageIds: [202],
+      error: { message: "terminated: other side closed (UND_ERR_SOCKET)" },
+    });
+    expect(h.of("agent.text")).toEqual([]);
+    expect(h.of("agent.tool")).toEqual([]);
+  });
+});
+

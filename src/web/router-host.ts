@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isDeviceId, pickCenter, type AccountStatusView, type DeviceId } from "../shared/index.ts";
+import { isDeviceId, pickCenter, type AccountStatusView, type AgentVendor, type DeviceId } from "../shared/index.ts";
 import { LOCAL_DEVICE, isReadOnly, type DeviceKey, type DeviceStatus, type DeviceView } from "./devices.ts";
 import { ROUTER_HOST_FAILOVER_GRACE_MS } from "./limits.ts";
 import { useAccount } from "./settings-model.ts";
 import type { HubState } from "./state.ts";
 
+// Primitives only: Settings receives this object and must stay still on the host's live event pulses.
 export interface RouterHost {
   readonly key: DeviceKey;
   readonly deviceId: DeviceId | null;
@@ -14,7 +15,12 @@ export interface RouterHost {
   readonly resolving: boolean;
   readonly ready: boolean;
   readonly status: DeviceStatus;
-  readonly state: HubState;
+  readonly vendor: AgentVendor | null;
+}
+
+export function routerHostStateOf(host: RouterHost, devices: readonly DeviceView[]): HubState {
+  const device = devices.find((d) => d.key === host.key) ?? devices.find((d) => d.key === LOCAL_DEVICE) ?? devices[0]!;
+  return device.state;
 }
 
 export interface SelectRouterHostInput {
@@ -54,7 +60,7 @@ function hostFromDevice(
     resolving: options.resolving,
     ready: options.ready,
     status: device.status,
-    state: device.state,
+    vendor: device.state.router.settings.vendor,
   };
 }
 
@@ -184,7 +190,7 @@ function sameRouterHost(a: RouterHost, b: RouterHost): boolean {
     a.resolving === b.resolving &&
     a.ready === b.ready &&
     a.status === b.status &&
-    a.state === b.state
+    a.vendor === b.vendor
   );
 }
 

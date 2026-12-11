@@ -31,7 +31,7 @@ import { LOCAL_DEVICE, isReadOnly, type DeviceView } from "../devices.ts";
 import { errorText, formatTime, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useRouterCommands } from "../router-commands.ts";
-import type { RouterHost } from "../router-host.ts";
+import { routerHostStateOf, type RouterHost } from "../router-host.ts";
 import { fleetRouterStream, type FleetRouterStream, type RouterStreamDeviceInput } from "../router-stream.ts";
 import type {
   FleetDecisionEntry,
@@ -73,7 +73,7 @@ function fallbackRouterHostOf(devices: readonly DeviceView[], selfId: string | n
     resolving: false,
     ready: local.state.phase === "ready",
     status: local.status,
-    state: local.state,
+    vendor: local.state.router.settings.vendor,
   };
 }
 
@@ -550,7 +550,8 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   const resolvedSelfId = selfId ?? undefined;
   const activeHost = useMemo(() => routerHost ?? fallbackRouterHostOf(devices, selfId), [routerHost, devices, selfId]);
   const hostClient = clientForDevice(activeHost.key);
-  const hostSettings = activeHost.state.router.settings ?? DEFAULT_ROUTER_SETTINGS;
+  const hostState = routerHostStateOf(activeHost, devices);
+  const hostSettings = hostState.router.settings ?? DEFAULT_ROUTER_SETTINGS;
   const activeHostRef = useRef(activeHost);
   activeHostRef.current = activeHost;
   const mountedRef = useRef(true);
@@ -769,7 +770,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
               <span className="min-w-0 truncate text-xs text-muted-foreground">Connecting…</span>
             )}
           </div>
-          <DeviceScope client={hostClient} server={activeHost.state.server}>
+          <DeviceScope client={hostClient} server={hostState.server}>
             <div className="flex shrink-0 items-center gap-2">
               {toolbar}
               {!mobile && (

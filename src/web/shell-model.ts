@@ -17,7 +17,7 @@ import type { DeviceStoreLookup } from "./forward-reply.ts";
 import { LOCAL_DEVICE, conversationKey, deviceKeyOf, deviceNotices, isReadOnly, routeDeviceOf, type DeviceKey } from "./devices.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import { railComputersOf } from "./rail-model.ts";
-import { useRouterHost } from "./router-host.ts";
+import { routerHostStateOf, useRouterHost } from "./router-host.ts";
 import {
   activeGraphsOf,
   fleetRouterView,
@@ -455,7 +455,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       ),
     [fleet.devices],
   );
-  const routerWorking = !routerHost.resolving && routerHost.state.router.commands.some((c) => c.status === "planning");
+  const routerWorking = !routerHost.resolving && routerHostStateOf(routerHost, fleet.devices).router.commands.some((c) => c.status === "planning");
   const routerSummary = useMemo<AppRailRouter>(
     () => ({
       active: routerActive,

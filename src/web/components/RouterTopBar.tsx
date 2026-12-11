@@ -7,7 +7,7 @@ import { LOCAL_DEVICE, type DeviceView } from "../devices.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { TOPBAR_ROUTER_INPUT_MAX_REM } from "../limits.ts";
 import { useRouterCommands } from "../router-commands.ts";
-import type { RouterHost } from "../router-host.ts";
+import { routerHostStateOf, type RouterHost } from "../router-host.ts";
 import { routerTurnsOf, type RouterTurnEntry } from "../router-stream.ts";
 import {
   CLOSED_TOPBAR_SESSION,
@@ -97,7 +97,7 @@ function QuickRouter({
   const resolvedSelfId = selfId ?? undefined;
   const local = devices.find((d) => d.key === LOCAL_DEVICE);
   const hostKey = routerHost?.key ?? LOCAL_DEVICE;
-  const hostState = routerHost?.state ?? local?.state;
+  const hostState = routerHost !== undefined ? routerHostStateOf(routerHost, devices) : local?.state;
   const hostResolving = routerHost?.resolving ?? false;
 
   const prevHostKeyRef = useRef(hostKey);

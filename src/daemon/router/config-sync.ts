@@ -10,6 +10,7 @@ import {
   MESH_MAX_DEVICES_PER_ACCOUNT,
   PM_CAPABILITY_OVERRIDES_MAX,
   ROUTER_CONFIG_SYNC_MAX_BYTES,
+  ROUTER_CONFIG_SYNC_PEER_ONLINE_DELAY_MS,
 } from "../../shared/limits.ts";
 import { isValidCapabilityKey } from "../../shared/pm-capabilities.ts";
 import type { RouterConfigSyncPayload } from "../../shared/router.ts";
@@ -89,6 +90,7 @@ export interface RouterConfigSyncOptions {
   log: (line: string) => void;
   timeoutMs?: number;
   retryDelayMs?: (attempt: number) => number;
+  peerOnlineDelayMs?: number;
 }
 
 export interface RouterConfigSync {
@@ -116,6 +118,7 @@ export function createRouterConfigSync(options: RouterConfigSyncOptions): Router
   const { mesh, exportConfig, applyRemoteConfig, log } = options;
   const timeoutMs = options.timeoutMs ?? FEISHU_FORWARD_TIMEOUT_MS;
   const delayFor = options.retryDelayMs ?? ((attempt: number) => FEISHU_CONTROL_RETRY_MS * attempt);
+  const peerOnlineDelayMs = options.peerOnlineDelayMs ?? ROUTER_CONFIG_SYNC_PEER_ONLINE_DELAY_MS;
   const stopController = new AbortController();
   const lifeSignal = AbortSignal.any([options.signal, stopController.signal]);
   const inflight = new Set<Promise<void>>();
@@ -180,7 +183,7 @@ export function createRouterConfigSync(options: RouterConfigSyncOptions): Router
     applyRemoteConfig(parsed.data);
   };
 
-  const syncPeer = (peerId: DeviceId): void => {
+  const syncPeer = (peerId: DeviceId, delayMs = 0): void => {
     if (!canReach(peerId) || unsupported.has(peerId)) return;
     peerControllers.get(peerId)?.abort();
     const controller = new AbortController();
@@ -189,6 +192,7 @@ export function createRouterConfigSync(options: RouterConfigSyncOptions): Router
     void track(
       (async () => {
         try {
+          if (delayMs > 0) await waitForRetry(delayMs, signal);
           await syncOnce(peerId, signal);
         } catch (initialError) {
           if (signal.aborted) return;
@@ -220,7 +224,8 @@ export function createRouterConfigSync(options: RouterConfigSyncOptions): Router
     },
     onPeerOnline(peerId) {
       unsupported.delete(peerId);
-      syncPeer(peerId);
+      // Presence reports a peer online before its LAN candidates; dialing now would pin the keep-alive link to the relay.
+      syncPeer(peerId, peerOnlineDelayMs);
     },
     onTrustChanged() {
       for (const [peerId, controller] of peerControllers) {

@@ -119,7 +119,7 @@ export function CapabilitiesSettings({
                 key={`${routerHostKey}:router`}
                 scope={scope}
                 client={routerClient}
-                lead={routerHost?.state.router.settings.vendor ?? null}
+                lead={routerHost?.vendor ?? null}
               />
             )}
           </>

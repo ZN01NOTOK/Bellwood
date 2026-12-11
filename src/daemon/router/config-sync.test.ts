@@ -249,6 +249,7 @@ describe("createRouterConfigSync", () => {
       signal: ac.signal,
       log: () => {},
       retryDelayMs: () => 5,
+      peerOnlineDelayMs: 0,
     });
 
     // 1. 1-RTT bidirectional convergence: A pushes settings rev=1, B replies with capabilities rev=1.
@@ -311,11 +312,61 @@ describe("createRouterConfigSync", () => {
       signal: ac.signal,
       log: () => {},
       retryDelayMs: () => 5,
+      peerOnlineDelayMs: 0,
     });
 
     sync.onPeerOnline(DEV_B);
     await new Promise((r) => setTimeout(r, 30));
     await sync.close();
     expect(applySpy).not.toHaveBeenCalled();
+  });
+
+  it("defers the peer-online sync so the first dial sees the peer's LAN candidates, and close() cancels the wait", async () => {
+    const a = makeLedger(DEV_A);
+    const requests: DeviceId[] = [];
+    const make = () =>
+      createRouterConfigSync({
+        mesh: {
+          selfId: DEV_A,
+          status: () => ({
+            state: "signed_in",
+            login: { provider: "github", userId: "1", login: "u" },
+            accountId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaa" as never,
+            relayUrl: "https://relay.example",
+            relay: "connected",
+            devices: [],
+            approvals: [],
+            centerPriority: [DEV_A, DEV_B],
+            feishuHolder: DEV_A,
+          }),
+          isOnline: () => true,
+          trust: {
+            list: () => [trustedEntry(DEV_B)],
+            get: (id) => (id === DEV_B ? trustedEntry(DEV_B) : undefined),
+          },
+          request: async (peerId) => {
+            requests.push(peerId);
+            return Response.json({ config: a.ledger.exportRouterConfig() });
+          },
+        },
+        exportConfig: () => a.ledger.exportRouterConfig(),
+        applyRemoteConfig: (remote) => a.ledger.applyRemoteRouterConfig(remote),
+        signal: new AbortController().signal,
+        log: () => {},
+        peerOnlineDelayMs: 40,
+      });
+
+    const deferred = make();
+    deferred.onPeerOnline(DEV_B);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(requests).toEqual([]);
+    await vi.waitFor(() => expect(requests).toEqual([DEV_B]));
+    await deferred.close();
+
+    const closed = make();
+    closed.onPeerOnline(DEV_B);
+    await closed.close();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(requests).toEqual([DEV_B]);
   });
 });

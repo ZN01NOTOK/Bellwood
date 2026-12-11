@@ -210,6 +210,13 @@ export function validateAgentsRuleScopes(input: {
     problems.push(".agents/skills/verify/SKILL.md must align CI wait exceptions with docs/review-and-merge.md instead of waiting unconditionally after push.");
   }
 
+  if (
+    !/docs\/dependencies\.md(?:(?!\.\s)[^\n])*whenever dependencies change/iu.test(agentsMd) ||
+    /docs\/dependencies\.md(?:(?!\.\s)[^\n])*when `(?:package\.json|apps\/windows\/Cargo\.toml)`/iu.test(agentsMd)
+  ) {
+    problems.push("AGENTS.md must require updating docs/dependencies.md whenever dependencies change, not only when manifest files change.");
+  }
+
   if (!/cite doc section numbers/iu.test(agentsMd)) {
     problems.push("AGENTS.md must forbid citing doc section numbers in comments.");
   }
@@ -219,7 +226,7 @@ export function validateAgentsRuleScopes(input: {
 
   if (
     !/living manuals/iu.test(agentsMd) ||
-    !/living manuals[^\n]*?`src\/docs-guard\.test\.ts`[^\n]*?one-off design logs/iu.test(agentsMd) ||
+    !/living manuals[^\n]*?`src\/docs-guard\.test\.ts`[^\n]*?one-off design logs[^\n]*?cannot live there/iu.test(agentsMd) ||
     /A committed `docs\/\*-design\.md` records a snapshot line/iu.test(agentsMd)
   ) {
     problems.push("AGENTS.md must forbid committing one-off design logs under docs/ and restrict docs/ to the allowlisted living manuals.");
@@ -413,8 +420,9 @@ describe("AGENTS.md rule scope guards", () => {
     expect(problems).toEqual([]);
   });
 
-  it("rejects narrowed CI wait, comment, one-off docs, reference-product, and PR-body sync scopes", () => {
+  it("rejects narrowed CI wait, dependency, comment, one-off docs, reference-product, and PR-body sync scopes", () => {
     const regressedAgents = [
+      "Check `docs/dependencies.md` before adding a package and update it in the same PR when `package.json` or `apps/windows/Cargo.toml` changes.",
       "Never write comments that restate code, echo type signatures, add section banners (`// ----`), or cite doc sections. Write a concise one-line English comment only for a non-obvious *why*.",
       "A committed `docs/*-design.md` records a snapshot line and appears in `docs/README.md`.",
       "Design documents (`docs/*-design.md`) may name reference products; PR descriptions, commit messages, UI copy, and code comments must not.",
@@ -434,6 +442,7 @@ describe("AGENTS.md rule scope guards", () => {
     ).toEqual([
       "docs/review-and-merge.md must scope CI wait exceptions to platform code this machine cannot test, sandbox-skipped tests, or PRs with no immediately following review step.",
       ".agents/skills/verify/SKILL.md must align CI wait exceptions with docs/review-and-merge.md instead of waiting unconditionally after push.",
+      "AGENTS.md must require updating docs/dependencies.md whenever dependencies change, not only when manifest files change.",
       "AGENTS.md must forbid citing doc section numbers in comments.",
       "AGENTS.md must keep the comment boundary `that types and names cannot express`.",
       "AGENTS.md must forbid committing one-off design logs under docs/ and restrict docs/ to the allowlisted living manuals.",

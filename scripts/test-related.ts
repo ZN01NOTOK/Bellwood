@@ -37,7 +37,6 @@ export const ALWAYS_RUN_TESTS = [
   "src/web/query-write-guard.test.ts",
   "src/web/web-guard.test.ts",
   "test/ast-guard.test.ts",
-  "test/eval/fixtures.test.ts",
   "test/sandbox-probes.test.ts",
 ] as const;
 

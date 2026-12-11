@@ -387,7 +387,7 @@ describe("matchStampPaths", () => {
     const maintenance = sectionText(policy, "### Updating tests and `REVIEW.md`");
     expect(maintenance).toMatch(/diff-touched functions and their direct callers.*minimal regression test/u);
     expect(maintenance).toMatch(/do not add a structural guard per fix/iu);
-    const third = maintenance.split("**Third occurrence, net-zero (`REVIEW.md` rule or structural guard).**")[1]?.split("\n")[0] ?? "";
+    const third = maintenance.split("**New guards and rules (outside a fix PR).**")[1]?.split("\n")[0] ?? "";
     expect(third).toContain("at least 3 distinct PRs");
     expect(third).toContain("<= 0");
     const nightly = maintenance.split("**Nightly review pass (00:00).**")[1]?.split("\n")[0] ?? "";

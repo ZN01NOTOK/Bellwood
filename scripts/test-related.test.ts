@@ -276,6 +276,17 @@ process.exit(code);
     }
   });
 
+  it("selects test/eval/fixtures.test.ts only when test/eval files change", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    const select = (changedFiles: string[]) => selectFastLocalTests({ changedFiles, allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS }).testFiles;
+    expect(ALWAYS_RUN_TESTS).not.toContain("test/eval/fixtures.test.ts");
+    expect(select(["test/eval/replay/install/prelude.md"])).toContain("test/eval/fixtures.test.ts");
+    expect(select(["README.md"])).not.toContain("test/eval/fixtures.test.ts");
+  });
+
   it("selects src/web/ui-contract.test.ts when only test/ui-hig-guard.ts changes", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })

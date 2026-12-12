@@ -963,27 +963,23 @@ function useVendorActions(
 ) {
   return useMemo(() => {
     const synced: VendorActionOptions = { syncModelsImmediately: true, rethrow: true };
-    const cancel = (vendor: AgentVendor, flowId: string, onlyIfWaiting?: true, abandonedSource?: ProviderStatusItem) =>
-      run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, { flowId, onlyIfWaiting }), {
-        rethrow: onlyIfWaiting,
-        mergeItem: (existing, incoming) => mergeAuthCancel(qc, deviceKey, existing, incoming, flowId, abandonedSource),
-      });
-    const cleanupAuth = (vendor: AgentVendor, id: string, source?: ProviderStatusItem) =>
-      cleanupAuthFlow(qc, deviceKey, vendor, id, () => cancel(vendor, id, true, source));
+    const runAuth = async (vendor: AgentVendor, action: string, request: Promise<ProviderStatusItem>, mergeItem: VendorActionOptions["mergeItem"]) => {
+      await run(vendor, action, () => request, { rethrow: true, mergeItem });
+      return request;
+    };
+    const cleanupAuth = (vendor: AgentVendor, flowId: string) =>
+      cleanupAuthFlow(qc, deviceKey, vendor, flowId, () =>
+        runAuth(vendor, "auth-cancel", client.postProviderAuthCancel(vendor, { flowId, onlyIfWaiting: true }),
+          (existing, incoming) => mergeAuthCancel(existing, incoming, flowId)));
     return {
       install: (vendor: AgentVendor) => run(vendor, "install", () => client.postProviderInstall(vendor)),
       update: (vendor: AgentVendor) => run(vendor, "update", () => client.postProviderUpdate(vendor)),
       cancelJob: (vendor: AgentVendor, body: ProviderCancelJobRequest) =>
         run(vendor, "cancel-job", () => client.postProviderJobCancel(vendor, body)),
       startAuth: (vendor: AgentVendor, body: ProviderStartAuthRequest, owner: AuthStartOwner) =>
-        queueAuthStart(qc, deviceKey, vendor, owner, async (source) => {
-          const request = client.postProviderAuthStart(vendor, body);
-          await run(vendor, "auth-start", () => request, {
-            rethrow: true,
-            mergeItem: (existing, incoming) => mergeAuthStart(qc, deviceKey, source, existing, incoming, owner.active()),
-          });
-          return request;
-        }, cleanupAuth),
+        queueAuthStart(qc, deviceKey, vendor, owner, (source) =>
+          runAuth(vendor, "auth-start", client.postProviderAuthStart(vendor, body),
+            (existing, incoming) => mergeAuthStart(qc, deviceKey, source, existing, incoming, owner.active())), cleanupAuth),
       submitAuth: (vendor: AgentVendor, body: ProviderSubmitAuthRequest) =>
         run(vendor, "auth-submit", () => client.postProviderAuthSubmit(vendor, body), {
           ...synced,
@@ -996,7 +992,9 @@ function useVendorActions(
         markProviderAuthFlowCancelled(qc, deviceKey, vendor, flowId);
         advanceQueryGeneration(qc, providerGenerationId(deviceKey));
         qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) => clearCancelledAuthFlow(prev, vendor, flowId));
-        return cancel(vendor, flowId);
+        return run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, { flowId }), {
+          mergeItem: (existing, incoming) => mergeAuthFlowResult(existing, incoming, flowId),
+        });
       },
       saveApiKey: (vendor: AgentVendor, body: ProviderSaveApiKeyRequest) =>
         run(vendor, "auth-api-key", () => client.postProviderAuthApiKey(vendor, body), synced),

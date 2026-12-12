@@ -249,12 +249,13 @@ function mockSheetResize(initialWidth: number) {
 }
 
 describe("remote sign-in synchronization", () => {
-  async function prepareFlow({ switchAccount = false, deviceCode = false, starting = false } = {}) {
+  async function prepareFlow({ switchAccount = false, deviceCode = false, starting = false, prior = "", legacy = false } = {}) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const api = new FakeApi(makeSnapshot({}));
     const mixed = makeMixedProviders();
     let item = mixed.providers[switchAccount ? 0 : 2]!;
+    if (switchAccount) item = { ...item, authMethods: [...item.authMethods, { id: "device_code", kind: "device_code", label: "Device code" }] };
     const flow: NonNullable<ProviderStatusItem["authFlow"]> = {
       flowId: "remote-flow",
       methodId: deviceCode ? "device_code" : "browser",
@@ -268,9 +269,10 @@ describe("remote sign-in synchronization", () => {
       expiresAt: Date.now() + 300_000,
     };
     const update = (authFlow: ProviderStatusItem["authFlow"], seq?: number) => {
-      item = { ...item, authFlow, authRevision: seq === undefined ? undefined : { instance: "daemon", epoch: 1, seq } };
+      item = { ...item, authFlow, authRevision: legacy || seq === undefined ? undefined : { instance: "daemon", epoch: 1, seq } };
       return { status: 200, body: item };
     };
+    if (prior === "succeeded" || prior === "cancelled") update({ ...flow, flowId: "history", phase: prior }, 1);
     api.providersStatus = () => ({ status: 200, body: { ...mixed, providers: [item] } });
     api.providerAuthStart = () => update(starting ? { ...flow, phase: "starting", authorizeUrl: null } : flow);
     api.providerAuthCancel = () => update(null);
@@ -289,7 +291,11 @@ describe("remote sign-in synchronization", () => {
       await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
       await within(row).findByText("ready@example.test");
     };
-    return { api, user, pane, poll, flow, open, vendor: item.vendor, update, row };
+    const refreshVersion = async () => {
+      item = { ...item, version: "new-version" };
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+    };
+    return { api, user, pane, poll, flow, open, vendor: item.vendor, update, row, refreshVersion };
   }
 
   async function openFlow(options: Parameters<typeof prepareFlow>[0] = {}) {
@@ -300,12 +306,30 @@ describe("remote sign-in synchronization", () => {
     return setup;
   }
 
+  it.each(["same", "unrelated", "other client"])("finishes a switch after changing methods only for the displayed verification (%s)", async (result) => {
+    const { api, user, pane, flow, update, poll } = await openFlow({ switchAccount: true });
+    api.providerAuthCancel = () => update({ ...flow, phase: "verifying" });
+    await user.click(within(pane).getByRole("tab", { name: "Device code" }));
+    expect(await within(pane).findByText("Verifying…")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(within(pane).getByText("Verifying…")).toBeVisible();
+    await poll({ ...flow, phase: "succeeded", flowId: result === "unrelated" ? "old" : flow.flowId, ownedByOtherClient: result === "other client" });
+    expect(api.callsTo("POST", /auth\/start$/)).toHaveLength(1);
+    if (result === "same") {
+      expect(screen.getByRole("button", { name: "Switch account" })).toBeVisible();
+      expect(screen.queryByRole("region", { name: /Sign in to/ })).toBeNull();
+    } else expect(screen.getByRole("region", { name: /Sign in to/ })).toBeVisible();
+  });
+
   it.each([
     ["device", "cancelled"], ["account", "cancelled"], ["device", "verifying"],
     ["refreshed", "verifying"], ["refreshed", "cancelled"], ["expired", "verifying"], ["cleared", "verifying"],
+    ["empty account", "verifying"], ["cancelled", "verifying"], ["succeeded", "verifying"],
+    ["legacy", "verifying"], ["read error", "verifying"], ["replacement", "verifying"],
   ] as const)("serializes reopened starts through cleanup (%s, %s)", async (scenario, phase) => {
-    const switchAccount = scenario === "account";
-    const { api, user, row, flow, open, update, poll } = await prepareFlow({ switchAccount });
+    const switchAccount = scenario === "account" || scenario === "empty account" || scenario === "succeeded";
+    const legacy = scenario === "legacy" || scenario === "read error";
+    const { api, user, row, flow, open, update, poll, refreshVersion } = await prepareFlow({ switchAccount, prior: legacy ? "cancelled" : scenario, legacy });
     const first = deferred<void>();
     const cleanup = deferred<void>();
     const next = switchAccount ? { ...flow, flowId: "next", authorizeUrl: "https://example.test/next" }
@@ -313,7 +337,7 @@ describe("remote sign-in synchronization", () => {
     let starts = 0;
     api.providerAuthStart = async () => {
       if (++starts > 1) return update(next, 5);
-      const created = switchAccount ? update(flow, 2) : null;
+      const created = scenario === "account" ? update(flow, 2) : null;
       await first.promise;
       return created ?? update(flow, 2);
     };
@@ -326,31 +350,38 @@ describe("remote sign-in synchronization", () => {
     if (!switchAccount) await user.click(screen.getByRole("button", { name: "Done" }));
     await user.click(within(row).getByRole("button"));
     if (switchAccount) await user.click(await screen.findByRole("button", { name: "Switch account" }));
-    await user.click(await screen.findByRole("button", { name: switchAccount ? "Open sign-in page" : "Get device code" }));
+    if (switchAccount && scenario !== "account") await user.click(screen.getByRole("tab", { name: "Device code" }));
+    await user.click(await screen.findByRole("button", { name: scenario === "account" ? "Open sign-in page" : "Get device code" }));
     expect(starts).toBe(1);
-    if (scenario === "refreshed") {
-      update(null, 1);
-      await user.click(screen.getByRole("button", { name: "Refresh" }));
-    }
+    if (scenario === "refreshed" || scenario === "empty account") update(null, 1);
+    if (legacy || scenario === "refreshed" || scenario === "empty account" || scenario === "cancelled" || scenario === "succeeded") await refreshVersion();
     await act(async () => first.resolve());
     expect(api.callsTo("POST", /auth\/cancel$/).map((call) => call.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
     expect(starts).toBe(1);
-    if (scenario === "expired" || scenario === "cleared") {
-      update(scenario === "expired" ? { ...flow, phase: "expired" } : null, 4);
+    if (scenario === "expired" || scenario === "cleared" || scenario === "replacement") {
+      update(scenario === "replacement" ? next : scenario === "expired" ? { ...flow, phase: "expired" } : null, 4);
       await user.click(screen.getByRole("button", { name: "Refresh" }));
     }
     const read = deferred<void>();
     const status = api.providersStatus;
     api.providersStatus = async (options) => {
       await read.promise;
+      if (scenario === "read error") return { status: 503, body: { error: "Offline" } };
       return status(options);
     };
     await act(async () => cleanup.resolve());
-    if (phase === "verifying" && (scenario === "device" || scenario === "refreshed")) {
+    if (phase === "verifying" && scenario !== "expired" && scenario !== "cleared") {
       expect(starts).toBe(1);
       await act(async () => read.resolve());
+      if (scenario === "read error" || scenario === "replacement") {
+        if (scenario === "read error") expect(screen.getByRole("button", { name: "Get device code" })).toBeEnabled();
+        else expect(screen.getByText("NEXT")).toBeVisible();
+        expect(starts).toBe(1);
+        return;
+      }
       expect(await screen.findByText("Verifying…")).toBeVisible();
       await poll({ ...flow, phase: "succeeded" });
+      if (switchAccount) expect(screen.getByRole("button", { name: "Switch account" })).toBeVisible();
       expect(screen.queryByRole("region", { name: /Sign in to/ })).toBeNull();
       expect(starts).toBe(1);
       return;

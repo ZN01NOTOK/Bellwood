@@ -131,13 +131,17 @@ function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingMod
   );
   const observe = useCallback((current: CachedProviderItem) => {
     const { vendor, authFlow: flow } = current;
+    if (flow?.phase === "verifying") {
+      watchedFlowIdRef.current = flow.ownedByOtherClient ? null : flow.flowId;
+      return;
+    }
     const watched = watchedFlowIdRef.current;
     if (watched && model.isAuthFlowCancelled(vendor, watched)) {
       watchedFlowIdRef.current = null;
       return;
     }
     const owned = flow !== null && !flow.ownedByOtherClient && watched === flow.flowId;
-    if (flow?.phase === "verifying" || (owned && flow.phase === "starting")) return;
+    if (owned && flow.phase === "starting") return;
     // A late action from a closed sheet can update the row, but cannot finish a reopened sheet.
     if (!returnToAccount && isProviderAuthenticated(current) && (owned || !current.fromAction)) {
       watchedFlowIdRef.current = null;

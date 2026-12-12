@@ -395,6 +395,7 @@ export const providerSubmitAuthBodySchema = z
 export const providerCancelAuthBodySchema = z
   .object({
     flowId: z.string().min(1).max(128),
+    onlyIfWaiting: z.boolean().optional(),
   })
   .strict();
 

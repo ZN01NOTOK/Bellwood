@@ -874,6 +874,8 @@ function useRefreshProviderDataWhenWorkFinishes(qc: QueryClient, status: Provide
   }, [qc, status, targetClient]);
 }
 
+export type CachedProviderItem = ProviderStatusItem & { fromAction?: boolean };
+
 type VendorActionOptions = {
   syncModelsImmediately?: boolean;
   rethrow?: boolean;
@@ -905,9 +907,10 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], de
           ? undefined
           : {
               ...prev,
-              providers: prev.providers.map((existing) =>
-                existing.vendor === sanitized.vendor ? (mergeItem ? mergeItem(existing, sanitized) : sanitized) : existing,
-              ),
+              providers: prev.providers.map((existing): CachedProviderItem => {
+                if (existing.vendor !== sanitized.vendor) return existing;
+                return { ...(mergeItem ? mergeItem(existing, sanitized) : sanitized), fromAction: true };
+              }),
             },
       );
       return sanitized;
@@ -972,9 +975,12 @@ function useVendorActions(
       submitAuth: (vendor: AgentVendor, body: ProviderSubmitAuthRequest) =>
         run(vendor, "auth-submit", () => client.postProviderAuthSubmit(vendor, body), synced),
       cancelAuth: (vendor: AgentVendor, body: ProviderCancelAuthRequest) => {
-        markProviderAuthFlowCancelled(qc, deviceKey, vendor, body.flowId);
-        qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) => clearCancelledAuthFlow(prev, vendor, body.flowId));
+        if (!body.onlyIfWaiting) {
+          markProviderAuthFlowCancelled(qc, deviceKey, vendor, body.flowId);
+          qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) => clearCancelledAuthFlow(prev, vendor, body.flowId));
+        }
         return run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, body), {
+          rethrow: body.onlyIfWaiting,
           mergeItem: (existing, incoming) => preserveNewerActiveAuthFlow(existing, incoming, body.flowId),
         });
       },

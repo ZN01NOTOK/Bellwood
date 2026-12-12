@@ -822,8 +822,8 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (flow.ownerKey !== ownerKey) {
         throw new ProviderRequestError(403, "Sign-in session belongs to another client");
       }
-      const aborted = await abortAndWaitAuthFlow(slot);
-      if (!aborted) authRevision.touch();
+      if (req.onlyIfWaiting && flow.phase !== "waiting_browser" && flow.phase !== "waiting_device_code") return buildVendorItem(vendor, ownerKey);
+      if (!(await abortAndWaitAuthFlow(slot))) authRevision.touch();
       return buildVendorItem(vendor, ownerKey);
     },
 

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { GIT_MAX_BUFFER_BYTES } from "../src/shared/limits.ts";
+import { collectChangedFiles } from "./changed-files.ts";
 import { matchStampPaths } from "./review-stamp-gate.ts";
 
 export interface ReviewRule {
@@ -144,7 +145,8 @@ export function createDefaultDeps(cwd: string = REPO_ROOT): MatchCliDeps {
     },
     readReviewMd: () => readFileSync(join(cwd, "REVIEW.md"), "utf8"),
     readGitReviewMd: (base) => execGit(["show", `${base}:REVIEW.md`], cwd),
-    gitDiffFiles: (base) => execGit(["diff", "--name-only", "-z", `${base}...HEAD`], cwd).split("\0").filter(Boolean),
+    gitDiffFiles: (base) =>
+      collectChangedFiles((args) => execGit(args, cwd).split("\0").filter(Boolean), base, "git-default", { includeIndex: true }),
     stdout: (text) => console.log(text),
     stderr: (text) => console.error(text),
   };
@@ -195,7 +197,7 @@ export function main(argv: readonly string[], deps: MatchCliDeps = DEFAULT_DEPS)
     let reviewMd: string;
     if (useGit) {
       const base = deps.resolveGitBase(explicitBase);
-      files.push(...deps.gitDiffFiles(base));
+      for (const file of deps.gitDiffFiles(base)) files.push(file);
       // Read rules from the base ref rather than the branch under review so a PR cannot narrow its own triggers.
       reviewMd = deps.readGitReviewMd(base);
     } else if (explicitBase !== null) {
@@ -204,6 +206,10 @@ export function main(argv: readonly string[], deps: MatchCliDeps = DEFAULT_DEPS)
       reviewMd = deps.readReviewMd();
     }
     const rules = parseReviewRules(reviewMd);
+    if (files.length === 0) {
+      deps.stdout("No changed paths. Before editing, pass planned paths with --git <path> ...");
+      return 0;
+    }
     const matches = matchReviewRules(files, rules);
     deps.stdout(formatMatchedRules(matches));
     return 0;

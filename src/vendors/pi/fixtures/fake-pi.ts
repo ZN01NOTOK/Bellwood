@@ -28,7 +28,7 @@ interface FakePiTurnScript {
   thinkingDeltas?: string[];
   tools?: FakePiToolCall[];
   holdFile?: string;
-  waitForAbort?: boolean;
+  waitForAbort?: boolean | "beforeMessageEnd";
   abortOnSigint?: boolean;
   ignoreAbort?: boolean;
   blockingUiMethod?: "select" | "confirm" | "input" | "editor";
@@ -218,7 +218,7 @@ function abortCurrentTurn() {
   if (currentTurn.pollTimer) clearInterval(currentTurn.pollTimer);
   const partialMsg = {
     role: "assistant",
-    content: [],
+    content: currentTurn.contentBlocks,
     stopReason: "aborted",
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
@@ -310,7 +310,7 @@ function sendFailedAttempts(turnScript, userMsg, failedAttempts) {
 }
 
 async function executeTurn(promptText, turnScript) {
-  const state = { turnScript, aborted: false, pollTimer: null };
+  const state = { turnScript, aborted: false, pollTimer: null, contentBlocks: [] };
   currentTurn = state;
 
   send({ type: "agent_start" });
@@ -349,7 +349,7 @@ async function executeTurn(promptText, turnScript) {
   send({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
   const thinkingDeltas = turnScript.thinkingDeltas || [];
   let contentIndex = 0;
-  const contentBlocks = [];
+  const { contentBlocks } = state;
 
   if (thinkingDeltas.length > 0) {
     send({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex } });
@@ -363,6 +363,7 @@ async function executeTurn(promptText, turnScript) {
   }
 
   sendTools(tools, contentBlocks);
+  if (turnScript.waitForAbort === "beforeMessageEnd") return;
   if (tools.length) {
     send({ type: "message_end", message: { role: "assistant", content: contentBlocks, stopReason: "toolUse" } });
     contentBlocks.length = 0;

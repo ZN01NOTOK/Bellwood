@@ -463,6 +463,24 @@ describe("PiDriver：常驻 RPC 驱动协议与生命周期", () => {
     }
   });
 
+  it("主动停止未结束的消息时保留一次文本，跳过已结束但未执行的工具调用", async () => {
+    const h = makePiHarness({
+      script: {
+        turns: [{
+          tools: [{ id: "unused", name: "read", arguments: { path: "a.txt" }, textBefore: "partial before stop" }],
+          waitForAbort: "beforeMessageEnd",
+        }],
+      },
+    });
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [30], source: "user", text: "hi" });
+    await h.waitFor("agent.tool_preview", (e) => e.name === "read");
+    await h.driver.interrupt(row.id);
+    expect(await h.waitFor("turn.ended")).toMatchObject({ ok: false, interrupted: true });
+    expect(h.of("agent.text").map((e) => e.text)).toEqual(["partial before stop"]);
+    expect(h.of("agent.tool")).toEqual([]);
+  });
+
   it("turn_interrupt：先发 clear_queue 再发 abort，报 interrupted: true；进程卡死时超时升级 SIGINT", async () => {
     const h = makePiHarness({
       script: {

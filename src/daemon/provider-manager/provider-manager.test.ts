@@ -1032,10 +1032,19 @@ exec "${process.execPath}" "${jsPath}" "$@"
     const tokyoManager = createProviderManager({
       runtime: tokyoRuntime,
       models: tokyoModels,
+      authStartWaitMs: 0,
       adapters: {
         cursor: {
           ...VENDOR_DAEMONS.cursor.setup!,
+          async inspectAuth() {
+            return {
+              accountSummary: null,
+              canSignOut: false,
+              methods: [{ id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "code" }],
+            };
+          },
           async startAuthFlow(_ctx, _input, hooks, signal) {
+            hooks.onUserInput(() => {});
             hooks.onAuthorizeUrl("https://cursor.com/cli-login?session=secret_tokyo_99");
             await Promise.race([
               authHold,
@@ -1066,7 +1075,7 @@ exec "${process.execPath}" "${jsPath}" "$@"
       const browser2 = testLogin(entryDb, entryPort);
 
       // browser1 经 /d/<tokyoId>/api/providers/cursor/auth/start 发起远端登录（伪造 x-agent-hub-client-scope 也会被代理覆盖）
-      const startRes = await entryApp.inject({
+      const start = () => entryApp.inject({
         method: "POST",
         url: `/d/${tokyoId}${API_PATHS.providerAuthStart("cursor")}`,
         headers: {
@@ -1078,6 +1087,7 @@ exec "${process.execPath}" "${jsPath}" "$@"
         },
         payload: JSON.stringify({ methodId: "browser", remoteHint: true }),
       });
+      const startRes = await start();
       expect(startRes.statusCode).toBe(200);
       const startedItem = startRes.json();
       expect(startedItem.authFlow.ownedByOtherClient).toBe(false);
@@ -1110,14 +1120,28 @@ exec "${process.execPath}" "${jsPath}" "$@"
       });
       expect(cancelBy2.statusCode).toBe(403);
 
-      const cleanup = await entryApp.inject({
+      const headers = { host: entryHost, origin: `http://${entryHost}`, cookie: browser1.cookie(), "content-type": "application/json" };
+      const cleanup = (flowId: string) => entryApp.inject({
         method: "POST",
         url: `/d/${tokyoId}${API_PATHS.providerAuthCancel("cursor")}`,
-        headers: { host: entryHost, origin: `http://${entryHost}`, cookie: browser1.cookie(), "content-type": "application/json" },
-        payload: JSON.stringify({ flowId: startedItem.authFlow.flowId, onlyIfWaiting: true }),
+        headers,
+        payload: JSON.stringify({ flowId, onlyIfWaiting: true }),
       });
-      expect(cleanup.statusCode).toBe(200);
-      expect(cleanup.json().authFlow.phase).toBe("cancelled");
+      const cancelled = await cleanup(startedItem.authFlow.flowId);
+      expect(cancelled.statusCode).toBe(200);
+      expect(cancelled.json().authFlow.phase).toBe("cancelled");
+
+      const flowId = (await start()).json().authFlow.flowId;
+      const submitted = await entryApp.inject({
+        method: "POST",
+        url: `/d/${tokyoId}${API_PATHS.providerAuthSubmit("cursor")}`,
+        headers,
+        payload: JSON.stringify({ flowId, input: "test-code" }),
+      });
+      expect(submitted.json().authFlow.phase).toBe("verifying");
+      const late = await cleanup(flowId);
+      expect(late.statusCode).toBe(200);
+      expect(late.json().authFlow.phase).toBe("verifying");
     } finally {
       releaseAuth();
       await tokyoManager.close();

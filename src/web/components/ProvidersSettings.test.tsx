@@ -249,7 +249,7 @@ function mockSheetResize(initialWidth: number) {
 }
 
 describe("remote sign-in synchronization", () => {
-  async function openFlow(switchAccount = false, deviceCode = false) {
+  async function openFlow({ switchAccount = false, deviceCode = false, starting = false } = {}) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const api = new FakeApi(makeSnapshot({}));
@@ -272,7 +272,7 @@ describe("remote sign-in synchronization", () => {
       return { status: 200, body: item };
     };
     api.providersStatus = () => ({ status: 200, body: { ...mixed, providers: [item] } });
-    api.providerAuthStart = () => update(flow);
+    api.providerAuthStart = () => update(starting ? { ...flow, phase: "starting", authorizeUrl: null } : flow);
     api.providerAuthCancel = () => update(null);
     api.providerAuthSubmit = () => update({ ...flow, phase: "verifying" });
     api.install();
@@ -291,11 +291,11 @@ describe("remote sign-in synchronization", () => {
       await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
       await within(row).findByText("ready@example.test");
     };
-    return { api, user, pane, poll, flow, open, vendor: item.vendor };
+    return { api, user, pane, poll, flow, open, vendor: item.vendor, update };
   }
 
   it.each([false, true])("hides obsolete controls while verifying and waits for success (device code %s)", async (deviceCode) => {
-    const { api, pane, poll, flow } = await openFlow(false, deviceCode);
+    const { api, pane, poll, flow } = await openFlow({ deviceCode });
     await poll({ ...flow, phase: "verifying" });
     expect(within(pane).getByText("Verifying…")).toBeVisible();
     expect(within(pane).queryByRole("textbox")).toBeNull();
@@ -315,6 +315,42 @@ describe("remote sign-in synchronization", () => {
       flowId: flow.flowId, onlyIfWaiting: true,
     });
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["failed", "expired"] as const)("offers retry after %s until a refresh confirms external sign-in", async (phase) => {
+    const { api, user, pane, flow, update, vendor } = await openFlow();
+    const terminal = { ...flow, phase, error: "Sign-in interrupted", authorizeUrl: null };
+    const { body } = update(terminal);
+    await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
+    expect(await within(pane).findByText(terminal.error)).toBeVisible();
+    expect(within(pane).getByRole("button", { name: "Open sign-in page" })).toBeEnabled();
+    api.providersStatus = () => ({
+      status: 200,
+      body: { ...makeMixedProviders(), providers: [{ ...body, availability: "available", accountSummary: "ready@example.test" }] },
+    });
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await within(screen.getByTestId(`provider-row-${vendor}`)).findByText("ready@example.test");
+    expect(pane).not.toBeInTheDocument();
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(0);
+  });
+
+  it("waits for an owned start to become cancellable after external sign-in", async () => {
+    const { api, pane, poll, flow, open } = await openFlow({ starting: true });
+    await poll({ ...flow, phase: "starting", authorizeUrl: null });
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(0);
+    await poll(flow);
+    expect(pane).not.toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    expect(api.callsTo("POST", /auth\/cancel$/).map((call) => call.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
+  });
+
+  it("silently accepts an old daemon rejecting conditional cleanup without retrying unconditionally", async () => {
+    const { api, pane, poll, flow } = await openFlow();
+    api.providerAuthCancel = () => ({ status: 400, body: { error: "Unknown key onlyIfWaiting" } });
+    await poll(flow);
+    expect(pane).not.toBeInTheDocument();
+    expect(api.callsTo("POST", /auth\/cancel$/).map((call) => call.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps explicit cancellation available during verification", async () => {
@@ -373,7 +409,7 @@ describe("remote sign-in synchronization", () => {
   });
 
   it("keeps Switch account open through manual verification and allows retry after failure", async () => {
-    const { user, pane, poll, flow } = await openFlow(true);
+    const { user, pane, poll, flow } = await openFlow({ switchAccount: true });
     await user.type(within(pane).getByRole("textbox"), "callback");
     await user.click(within(pane).getByRole("button", { name: "Submit" }));
     expect(await within(pane).findByText("Verifying…")).toBeVisible();

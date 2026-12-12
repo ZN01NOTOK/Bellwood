@@ -136,8 +136,8 @@ function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingMod
       watchedFlowIdRef.current = null;
       return;
     }
-    if (flow?.phase === "verifying" || flow?.phase === "failed" || flow?.phase === "expired") return;
     const owned = flow !== null && !flow.ownedByOtherClient && watched === flow.flowId;
+    if (flow?.phase === "verifying" || (owned && flow.phase === "starting")) return;
     // A late action from a closed sheet can update the row, but cannot finish a reopened sheet.
     if (!returnToAccount && isProviderAuthenticated(current) && (owned || !current.fromAction)) {
       watchedFlowIdRef.current = null;

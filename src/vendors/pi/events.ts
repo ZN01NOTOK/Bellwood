@@ -28,19 +28,6 @@ function emitThinkingOnce(host: PiDriverHost, st: SessionState, key: string, at:
   host.emit(st.id, { type: "agent.thinking", uuid: scopedUuid(st, `think-${key}`), at });
 }
 
-function emitTextOnce(host: PiDriverHost, st: SessionState, key: string, text: string, at: number): void {
-  if (text.trim() === "" || st.emittedTextKeys.has(key)) return;
-  st.emittedTextKeys.add(key);
-  host.emit(st.id, { type: "agent.text", uuid: scopedUuid(st, `text-${key}`), text, at });
-}
-
-export function flushBufferedTexts(host: PiDriverHost, st: SessionState, at: number): void {
-  for (const [key, buffered] of [...st.textBuffers.entries()]) {
-    st.textBuffers.delete(key);
-    emitTextOnce(host, st, key, buffered, at);
-  }
-}
-
 function scopedToolId(st: SessionState, id: string): string {
   return `pi:${st.toolScope}:t${st.turnSeq}:${id}`;
 }
@@ -128,8 +115,8 @@ export function onMessageUpdate(host: PiDriverHost, st: SessionState, obj: Recor
     case "text_delta": {
       const delta = typeof ev.delta === "string" ? ev.delta : "";
       if (delta !== "") {
-        const isNewBlock = !st.textBuffers.has(blockKey);
-        st.textBuffers.set(blockKey, (st.textBuffers.get(blockKey) ?? "") + delta);
+        const isNewBlock = st.lastTextBlockKey !== blockKey;
+        st.lastTextBlockKey = blockKey;
         host.emit(st.id, {
           type: "agent.text_delta",
           delta,
@@ -139,13 +126,6 @@ export function onMessageUpdate(host: PiDriverHost, st: SessionState, obj: Recor
       }
       return;
     }
-    case "text_end": {
-      const fullText =
-        typeof ev.content === "string" && ev.content !== "" ? ev.content : (st.textBuffers.get(blockKey) ?? "");
-      st.textBuffers.delete(blockKey);
-      emitTextOnce(host, st, blockKey, fullText, at);
-      return;
-    }
     case "toolcall_start":
       onToolcallStart(host, st, ev, blockKey, contentIdx, at);
       return;
@@ -153,7 +133,7 @@ export function onMessageUpdate(host: PiDriverHost, st: SessionState, obj: Recor
       onToolcallDelta(host, st, ev, blockKey, contentIdx, at);
       return;
     case "toolcall_end":
-      onToolcallEnd(host, st, ev, blockKey, at);
+      st.toolPreviews.end(blockKey);
       return;
   }
 }
@@ -170,7 +150,6 @@ function onToolcallStart(
   contentIdx: number,
   at: number,
 ): void {
-  flushBufferedTexts(host, st, at);
   const block = extractPiPartialToolBlock(ev, contentIdx);
   const rawId = nonEmptyString(ev.id) ?? nonEmptyString(block?.id);
   const toolUseId = rawId ? scopedToolId(st, rawId) : undefined;
@@ -212,16 +191,6 @@ function onToolcallDelta(
   }
 }
 
-function onToolcallEnd(host: PiDriverHost, st: SessionState, ev: Record<string, unknown>, blockKey: string, at: number): void {
-  st.toolPreviews.end(blockKey);
-  flushBufferedTexts(host, st, at);
-  const tc = asObject(ev.toolCall);
-  const toolId = typeof tc?.id === "string" && tc.id !== "" ? tc.id : null;
-  if (toolId) {
-    emitToolOnce(host, st, toolId, typeof tc?.name === "string" ? tc.name : "", tc?.arguments ?? {}, at);
-  }
-}
-
 export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<string, unknown>, at: number): void {
   const message = asObject(obj.message);
   if (!message || message.role !== "assistant") return;
@@ -236,10 +205,8 @@ export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<s
     observeLiveUsage(host, st, message.usage, msgSeq);
   }
 
+  // Pi can retry the entire message even after individual text and tool blocks have ended.
   if (message.stopReason === "error") {
-    for (const key of st.textBuffers.keys()) {
-      if (key.startsWith(`${msgSeq}:`)) st.textBuffers.delete(key);
-    }
     st.turnErrorMessage =
       typeof message.errorMessage === "string" && message.errorMessage.trim() !== ""
         ? message.errorMessage.trim()
@@ -252,13 +219,13 @@ export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<s
     const hasAnyForMsg = [...st.emittedThinkingKeys].some((k) => k.startsWith(`${msgSeq}:`));
     if (!hasAnyForMsg) emitThinkingOnce(host, st, `${msgSeq}:0`, at);
   }
-  for (const t of blocks.texts) {
-    const key = `${msgSeq}:${t.index}`;
-    st.textBuffers.delete(key);
-    emitTextOnce(host, st, key, t.text, at);
-  }
-  for (const tc of blocks.toolCalls) {
-    emitToolOnce(host, st, tc.id, tc.name, tc.arguments, at);
+  for (const block of blocks.output) {
+    if (block.type === "text") {
+      const uuid = scopedUuid(st, `text-${msgSeq}:${block.index}`);
+      host.emit(st.id, { type: "agent.text", uuid, text: block.text, at });
+    } else if (message.stopReason !== "aborted") {
+      emitToolOnce(host, st, block.id, block.name, block.arguments, at);
+    }
   }
 
   if (message.stopReason === "aborted") {
@@ -269,7 +236,6 @@ export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<s
 }
 
 export function onToolExecutionStart(host: PiDriverHost, st: SessionState, obj: Record<string, unknown>, at: number): void {
-  flushBufferedTexts(host, st, at);
   const toolId = typeof obj.toolCallId === "string" && obj.toolCallId !== "" ? obj.toolCallId : null;
   if (!toolId) return;
   const name = typeof obj.toolName === "string" ? obj.toolName : "";

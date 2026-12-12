@@ -4,6 +4,7 @@ import { readJsonLog } from "../../../../test/append-log.ts";
 import { writeExecutableNodeScript } from "../../../../test/fake-cli-shim.ts";
 
 interface FakePiToolCall {
+  textBefore?: string;
   id: string;
   name: string;
   arguments?: Record<string, unknown>;
@@ -229,121 +230,16 @@ function abortCurrentTurn() {
   send({ type: "agent_settled", aborted: true });
 }
 
-async function executeTurn(promptText, turnScript) {
-  const state = { turnScript, aborted: false, pollTimer: null };
-  currentTurn = state;
-
-  send({ type: "agent_start" });
-  send({ type: "turn_start" });
-  const userMsg = { role: "user", content: promptText, timestamp: Date.now() };
-  send({ type: "message_start", message: userMsg });
-  send({ type: "message_end", message: userMsg });
-
-  if (turnScript.autoRetry) {
-    send({
-      type: "auto_retry_start",
-      attempt: turnScript.autoRetry.attempt,
-      maxAttempts: turnScript.autoRetry.maxAttempts,
-      delayMs: turnScript.autoRetry.delayMs,
-      errorMessage: turnScript.autoRetry.errorMessage,
-    });
-  }
-
-  const failedAttempts = Array.isArray(turnScript.failedAttempts) ? turnScript.failedAttempts : [];
-  const maxAttempts = turnScript.autoRetry?.maxAttempts ?? failedAttempts.length;
-  for (let attemptIdx = 0; attemptIdx < failedAttempts.length; attemptIdx += 1) {
-    const failed = failedAttempts[attemptIdx];
-    send({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
-    const partialBlocks = [];
-    let partialContentIdx = 0;
-    for (const t of failed.tools || []) {
-      const args = t.arguments || {};
-      if (t.partialShape) {
-        send({
-          type: "message_update",
-          assistantMessageEvent: {
-            type: "toolcall_start",
-            contentIndex: partialContentIdx,
-            partial: { role: "assistant", content: [...partialBlocks, { type: "toolCall", id: t.id, name: t.name, arguments: {} }] },
-          },
-        });
-      } else {
-        send({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: partialContentIdx, id: t.id, toolName: t.name } });
-      }
-      for (const d of t.argDeltas || []) {
-        send({ type: "message_update", assistantMessageEvent: { type: "toolcall_delta", contentIndex: partialContentIdx, delta: d } });
-      }
-      if (!t.incomplete) {
-        send({
-          type: "message_update",
-          assistantMessageEvent: { type: "toolcall_end", contentIndex: partialContentIdx, toolCall: { type: "toolCall", id: t.id, name: t.name, arguments: args } },
-        });
-      }
-      partialBlocks.push({ type: "toolCall", id: t.id, name: t.name, arguments: args });
-      partialContentIdx += 1;
-    }
-    const failedTextDeltas = failed.textDeltas || [];
-    if (failedTextDeltas.length > 0) {
-      send({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: partialContentIdx } });
-      for (const d of failedTextDeltas) {
-        send({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: partialContentIdx, delta: d } });
-      }
-      partialBlocks.push({ type: "text", text: failedTextDeltas.join("") });
-    }
-    const failedMsg = {
-      role: "assistant",
-      content: partialBlocks,
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      stopReason: "error",
-      errorMessage: failed.errorMessage,
-    };
-    send({ type: "message_end", message: failedMsg });
-    send({ type: "turn_end", message: failedMsg, toolResults: [] });
-    send({ type: "agent_end", messages: [userMsg, failedMsg], willRetry: true });
-    send({
-      type: "auto_retry_start",
-      attempt: attemptIdx + 1,
-      maxAttempts,
-      delayMs: failed.delayMs ?? 10,
-      errorMessage: failed.errorMessage,
-    });
-    send({ type: "agent_start" });
-    send({ type: "turn_start" });
-  }
-
-  if (turnScript.blockingUiMethod) {
-    const uiId = "ui-req-1";
-    await new Promise((resolve) => {
-      waitingUiResolver = { id: uiId, resolve };
-      send({
-        type: "extension_ui_request",
-        id: uiId,
-        method: turnScript.blockingUiMethod,
-        title: "Untrusted confirmation",
-      });
-    });
-    if (state.aborted) return;
-  }
-
-  send({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
-
-  const thinkingDeltas = turnScript.thinkingDeltas || [];
-  let contentIndex = 0;
-  const contentBlocks = [];
-
-  if (thinkingDeltas.length > 0) {
-    send({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex } });
-    for (const d of thinkingDeltas) {
-      send({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex, delta: d } });
-    }
-    const fullThinking = thinkingDeltas.join("");
-    send({ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex, content: fullThinking } });
-    contentBlocks.push({ type: "thinking", thinking: fullThinking });
-    contentIndex += 1;
-  }
-
-  const tools = turnScript.tools || [];
+function sendTools(tools, contentBlocks) {
   for (const t of tools) {
+    if (t.textBefore) {
+      const contentIndex = contentBlocks.length;
+      send({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex } });
+      send({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex, delta: t.textBefore } });
+      send({ type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex, content: t.textBefore } });
+      contentBlocks.push({ type: "text", text: t.textBefore });
+    }
+    const contentIndex = contentBlocks.length;
     const args = t.arguments || {};
     if (t.partialShape) {
       const partialBlocks = [...contentBlocks, { type: "toolCall", id: t.id, name: t.name, arguments: {} }];
@@ -364,7 +260,7 @@ async function executeTurn(promptText, turnScript) {
         assistantMessageEvent: { type: "toolcall_delta", contentIndex, delta: d },
       });
     }
-    send({
+    if (!t.incomplete) send({
       type: "message_update",
       assistantMessageEvent: {
         type: "toolcall_end",
@@ -373,7 +269,107 @@ async function executeTurn(promptText, turnScript) {
       },
     });
     contentBlocks.push({ type: "toolCall", id: t.id, name: t.name, arguments: args });
+  }
+}
+
+function sendFailedAttempts(turnScript, userMsg, failedAttempts) {
+  const maxAttempts = turnScript.autoRetry?.maxAttempts ?? failedAttempts.length;
+  for (let attemptIdx = 0; attemptIdx < failedAttempts.length; attemptIdx += 1) {
+    const failed = failedAttempts[attemptIdx];
+    send({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
+    const partialBlocks = [];
+    const failedTextDeltas = failed.textDeltas || [];
+    if (failedTextDeltas.length > 0) {
+      send({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
+      for (const d of failedTextDeltas) {
+        send({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: d } });
+      }
+      partialBlocks.push({ type: "text", text: failedTextDeltas.join("") });
+    }
+    sendTools(failed.tools || [], partialBlocks);
+    const failedMsg = {
+      role: "assistant",
+      content: partialBlocks,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      stopReason: "error",
+      errorMessage: failed.errorMessage,
+    };
+    send({ type: "message_end", message: failedMsg });
+    send({ type: "turn_end", message: failedMsg, toolResults: [] });
+    send({ type: "agent_end", messages: [userMsg, failedMsg], willRetry: true });
+    send({
+      type: "auto_retry_start",
+      attempt: attemptIdx + 1,
+      maxAttempts,
+      delayMs: failed.delayMs ?? 10,
+      errorMessage: failed.errorMessage,
+    });
+    send({ type: "agent_start" });
+    send({ type: "turn_start" });
+  }
+}
+
+async function executeTurn(promptText, turnScript) {
+  const state = { turnScript, aborted: false, pollTimer: null };
+  currentTurn = state;
+
+  send({ type: "agent_start" });
+  send({ type: "turn_start" });
+  const userMsg = { role: "user", content: promptText, timestamp: Date.now() };
+  send({ type: "message_start", message: userMsg });
+  send({ type: "message_end", message: userMsg });
+
+  if (turnScript.autoRetry) {
+    send({
+      type: "auto_retry_start",
+      attempt: turnScript.autoRetry.attempt,
+      maxAttempts: turnScript.autoRetry.maxAttempts,
+      delayMs: turnScript.autoRetry.delayMs,
+      errorMessage: turnScript.autoRetry.errorMessage,
+    });
+  }
+
+  if (turnScript.blockingUiMethod) {
+    const uiId = "ui-req-1";
+    await new Promise((resolve) => {
+      waitingUiResolver = { id: uiId, resolve };
+      send({
+        type: "extension_ui_request",
+        id: uiId,
+        method: turnScript.blockingUiMethod,
+        title: "Untrusted confirmation",
+      });
+    });
+    if (state.aborted) return;
+  }
+
+  const tools = turnScript.tools || [];
+  const failedAttempts = turnScript.failedAttempts || [];
+  if (!tools.length) sendFailedAttempts(turnScript, userMsg, failedAttempts);
+  send({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
+  const thinkingDeltas = turnScript.thinkingDeltas || [];
+  let contentIndex = 0;
+  const contentBlocks = [];
+
+  if (thinkingDeltas.length > 0) {
+    send({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex } });
+    for (const d of thinkingDeltas) {
+      send({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex, delta: d } });
+    }
+    const fullThinking = thinkingDeltas.join("");
+    send({ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex, content: fullThinking } });
+    contentBlocks.push({ type: "thinking", thinking: fullThinking });
     contentIndex += 1;
+  }
+
+  sendTools(tools, contentBlocks);
+  if (tools.length) {
+    send({ type: "message_end", message: { role: "assistant", content: contentBlocks, stopReason: "toolUse" } });
+    contentBlocks.length = 0;
+    contentIndex = 0;
+  }
+  for (const t of tools) {
+    const args = t.arguments || {};
     send({ type: "tool_execution_start", toolCallId: t.id, toolName: t.name, args });
     if (!turnScript.holdFile && !turnScript.waitForAbort) {
       send({
@@ -431,6 +427,10 @@ async function executeTurn(promptText, turnScript) {
     }
   }
 
+  if (tools.length) {
+    sendFailedAttempts(turnScript, userMsg, failedAttempts);
+    send({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
+  }
   const textDeltas = turnScript.textDeltas || [];
   const finalText = typeof turnScript.finalText === "string" ? turnScript.finalText : textDeltas.join("");
   const usageRaw = {

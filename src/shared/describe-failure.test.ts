@@ -42,7 +42,6 @@ describe("describeFailure：错误分类", () => {
       "UND_ERR_HEADERS_TIMEOUT",
       "UND_ERR_BODY_TIMEOUT",
       "UND_ERR_CLOSED",
-      "UND_ERR_ABRT",
       "other side closed",
       "read ECONNABORTED",
     ]) {
@@ -52,11 +51,9 @@ describe("describeFailure：错误分类", () => {
         raw,
       });
     }
-    expect(describeFailure("write EPIPE", { vendor: "pi" })).toEqual({
-      kind: "unknown",
-      text: "出错了",
-      raw: "write EPIPE",
-    });
+    for (const raw of ["write EPIPE", "UND_ERR_ABORT", "UND_ERR_ABORTED"]) {
+      expect(describeFailure(raw, { vendor: "pi" }), raw).toEqual({ kind: "unknown", text: "出错了", raw });
+    }
   });
 
   it("没能启动：驱动层的启动错误码", () => {

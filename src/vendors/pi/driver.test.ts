@@ -800,16 +800,49 @@ describe("PiDriver：守护进程重启后的事件 uuid", () => {
 });
 
 describe("PiDriver：单轮内错误自动重试恢复与耗尽", () => {
-  it("自动重试恢复后判定 ok:true，重置后续 text_delta 并零残缺 agent.text / agent.tool 写入", async () => {
+  it("只提交成功消息，保留同轮同文多块、工具顺序与已执行结果", async () => {
+    const h = makePiHarness({
+      script: {
+        turns: [{
+          tools: [
+            { id: "a", name: "read", textBefore: "same" },
+            { id: "b", name: "edit", textBefore: "same" },
+          ],
+          failedAttempts: [{
+            tools: [
+              { id: "unused", name: "write", textBefore: "same" },
+              { id: "cut", name: "bash", incomplete: true },
+            ],
+            errorMessage: "UND_ERR_SOCKET",
+          }],
+          textDeltas: ["same"],
+        }],
+      },
+    });
+    await h.driver.send(h.addSession().id, { messageIds: [203], source: "user", text: "hi" });
+    expect(await h.waitFor("turn.ended")).toMatchObject({ ok: true });
+    expect(h.of("agent.text_delta")).toHaveLength(4);
+    expect(h.of("agent.tool_preview").map((e) => e.name)).toEqual(["read", "edit", "write", "bash"]);
+    expect(h.events.flatMap(({ event }) => {
+      if (event.type === "agent.text") return [event.text];
+      if (event.type === "agent.tool") return [event.name];
+      if (event.type === "agent.tool_result") return ["result"];
+      return [];
+    })).toEqual(["same", "read", "same", "edit", "result", "result", "same"]);
+    expect(new Set(h.of("agent.text").map((e) => e.uuid)).size).toBe(3);
+  });
+
+  it.each([true, false])("文本后工具断流再恢复，重置增量且不写入失败内容 (text_end=%s)", async (endedText) => {
     const h = makePiHarness({
       script: {
         turns: [
           {
             failedAttempts: [
               {
-                textDeltas: ["partial-broken-1"],
+                textDeltas: endedText ? [] : ["partial-broken-1"],
                 tools: [
                   {
+                    textBefore: endedText ? "partial-broken-1" : undefined,
                     id: "call-broken-1",
                     name: "edit",
                     partialShape: true,
@@ -846,14 +879,14 @@ describe("PiDriver：单轮内错误自动重试恢复与耗尽", () => {
     expect(h.store.get(row.id)!.hasCompletedTurn).toBe(true);
   });
 
-  it("自动重试耗尽后仍判定 ok:false 且 flushBufferedTexts 不刷出残缺错误文本", async () => {
+  it("自动重试耗尽后仍判定 ok:false，不写入已结束的文本块和未执行的工具", async () => {
     const h = makePiHarness({
       script: {
         turns: [
           {
             failedAttempts: [
               {
-                textDeltas: ["partial-broken-1"],
+                tools: [{ id: "unused", name: "read", textBefore: "partial-broken-1" }],
                 errorMessage: "terminated: other side closed (UND_ERR_SOCKET)",
                 delayMs: 20,
               },

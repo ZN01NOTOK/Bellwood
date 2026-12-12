@@ -4,7 +4,6 @@ import { untakenReleaseCause } from "../../daemon/driver/stop-untaken.ts";
 import { preservePositiveContext } from "../../daemon/driver/usage.ts";
 import { EMPTY_TOKEN_USAGE, type AgentSessionPatch, type DriverEvent, type TokenUsage } from "../../shared/index.ts";
 import { clearTurnBuffers, type PiDriverHost, type Proc, type SessionState } from "./driver-state.ts";
-import { flushBufferedTexts } from "./events.ts";
 import { PI_SESSION_STATS_TIMEOUT_MS } from "./limits.ts";
 import {
   buildGetSessionStatsLine,
@@ -49,8 +48,6 @@ export function finalizeTurn(
   }
   st.awaitingStats = false;
   st.runningCompact = false;
-
-  flushBufferedTexts(host, st, at);
 
   const settled = st.inFlight.filter((b) => !b.midTurn || b.echoed);
   const missed = st.inFlight.filter((b) => b.midTurn && !b.echoed && b.delivered);

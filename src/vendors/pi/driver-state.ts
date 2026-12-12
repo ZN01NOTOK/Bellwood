@@ -64,8 +64,7 @@ export interface SessionState extends BaseSessionState<Proc, Batch> {
   toolScope: string;
   assistantMsgSeq: number;
   eventSeq: number;
-  textBuffers: Map<string, string>;
-  emittedTextKeys: Set<string>;
+  lastTextBlockKey: string | null;
   emittedThinkingKeys: Set<string>;
   emittedToolIds: Set<string>;
   toolPreviews: StreamingToolPreviewTracker;
@@ -90,8 +89,7 @@ export function clearTurnBuffers(st: SessionState): void {
   }
   st.awaitingStats = false;
   st.assistantMsgSeq = 0;
-  st.textBuffers.clear();
-  st.emittedTextKeys.clear();
+  st.lastTextBlockKey = null;
   st.emittedThinkingKeys.clear();
   st.emittedToolIds.clear();
   st.toolPreviews.clear();

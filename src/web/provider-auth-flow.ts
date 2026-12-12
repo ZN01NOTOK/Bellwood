@@ -10,7 +10,7 @@ import type {
 } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
 import { PROVIDER_AUTH_FLOW_TRACK_MAX } from "./limits.ts";
-import { onResetQueryClient, queryClient } from "./query-client.ts";
+import { guardedQueryFn, onResetQueryClient, queryClient } from "./query-client.ts";
 
 export function isProviderAuthFlowActive(phase: ProviderAuthFlowPhase): boolean {
   return (
@@ -20,6 +20,9 @@ export function isProviderAuthFlowActive(phase: ProviderAuthFlowPhase): boolean 
     phase === "verifying"
   );
 }
+
+export const PROVIDERS_QUERY_KEY = (deviceKey: string) => ["providers", deviceKey] as const;
+export const providerGenerationId = (deviceKey: DeviceKey) => `providers:${deviceKey}`;
 
 export function hasActiveProviderWork(status: ProvidersStatusResponse | null | undefined): boolean {
   if (!status) return false;
@@ -75,7 +78,8 @@ export function defaultProviderAuthMethodId(
 interface ProviderAuthFlowTracker {
   cancelled: LRUCache<string, true>;
   autoOpened: LRUCache<string, true>;
-  cleaning: LRUCache<string, true>;
+  cleaning: LRUCache<string, Promise<void>>;
+  starts: LRUCache<string, Promise<void>>;
 }
 
 const trackers = new WeakMap<QueryClient, ProviderAuthFlowTracker>();
@@ -92,11 +96,48 @@ function trackerOf(qc: QueryClient): ProviderAuthFlowTracker {
     tracker = {
       cancelled: new LRUCache<string, true>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
       autoOpened: new LRUCache<string, true>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
-      cleaning: new LRUCache<string, true>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
+      cleaning: new LRUCache<string, Promise<void>>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
+      starts: new LRUCache<string, Promise<void>>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
     };
     trackers.set(qc, tracker);
   }
   return tracker;
+}
+
+export interface AuthStartOwner {
+  active: () => boolean;
+  claim: (flowId: string, current?: ProviderStatusItem) => void;
+}
+
+// Concurrent starts can finish inspection in reverse order and abort the newer choice.
+export async function queueAuthStart(
+  qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor,
+  owner: AuthStartOwner,
+  start: (source?: ProviderStatusItem) => Promise<ProviderStatusItem>,
+  cleanup: (vendor: AgentVendor, id: string, source?: ProviderStatusItem) => Promise<void>,
+) {
+  const { starts, cleaning } = trackerOf(qc);
+  const key = `${deviceKey}\0${vendor}`;
+  const current = () => qc.getQueryData<ProvidersStatusResponse>(PROVIDERS_QUERY_KEY(deviceKey))?.providers.find((p) => p.vendor === vendor);
+  const previous = starts.get(key);
+  let release!: () => void;
+  const settled = new Promise<void>((resolve) => { release = resolve; });
+  starts.set(key, settled);
+  try {
+    if (previous) await previous;
+    const prior = current()?.authFlow;
+    const pendingCleanup = prior && cleaning.get(flowKeyOf(deviceKey, vendor, prior.flowId));
+    if (pendingCleanup) await pendingCleanup;
+    const source = current();
+    if (starts.get(key) !== settled || !owner.active() || source?.authFlow?.phase === "verifying") return;
+    const flow = (await start(source)).authFlow;
+    if (!flow || flow.ownedByOtherClient || isProviderAuthFlowCancelled(qc, deviceKey, vendor, flow.flowId)) return;
+    if (owner.active()) owner.claim(flow.flowId, current());
+    else if (flow.phase !== "verifying" && isProviderAuthFlowActive(flow.phase)) await cleanup(vendor, flow.flowId, source);
+  } finally {
+    release();
+    if (starts.get(key) === settled) starts.delete(key);
+  }
 }
 
 export async function cleanupAuthFlow(
@@ -105,14 +146,17 @@ export async function cleanupAuthFlow(
 ) {
   const tracker = trackerOf(qc);
   const key = flowKeyOf(deviceKey, vendor, flowId);
-  if (tracker.cleaning.has(key)) return;
-  tracker.cleaning.set(key, true);
+  const pending = tracker.cleaning.get(key);
+  if (pending) return pending;
   tracker.autoOpened.set(key, true);
-  try {
-    const result = await request();
+  const cleanup = request().then((result) => {
     if (result?.authFlow === null || (result?.authFlow?.flowId === flowId && result.authFlow.phase === "cancelled")) {
       tracker.cancelled.set(key, true);
     }
+  }).catch(() => {});
+  tracker.cleaning.set(key, cleanup);
+  try {
+    await cleanup;
   } finally {
     tracker.cleaning.delete(key);
   }
@@ -145,18 +189,21 @@ export function stripCancelledAuthFlowItem(qc: QueryClient, deviceKey: DeviceKey
   return item;
 }
 
-export function stripCancelledAuthFlows(
+export function providerStatusQuery(
   qc: QueryClient,
   deviceKey: DeviceKey,
-  status: ProvidersStatusResponse,
-): ProvidersStatusResponse {
-  let changed = false;
-  const providers = status.providers.map((item) => {
-    const next = stripCancelledAuthFlowItem(qc, deviceKey, item);
-    if (next !== item) changed = true;
-    return next;
+  fetch: () => Promise<ProvidersStatusResponse>,
+) {
+  const key = PROVIDERS_QUERY_KEY(deviceKey);
+  return guardedQueryFn(qc, providerGenerationId(deviceKey), key, async () => {
+    const status = await fetch();
+    const cached = qc.getQueryData<ProvidersStatusResponse>(key);
+    const providers = status.providers.map((item) => {
+      const existing = cached?.providers.find((p) => p.vendor === item.vendor);
+      return existing && staleAuthRevision(existing, item) ? existing : stripCancelledAuthFlowItem(qc, deviceKey, item);
+    });
+    return { ...status, providers };
   });
-  return changed ? { ...status, providers } : status;
 }
 
 export function clearCancelledAuthFlow(
@@ -174,25 +221,28 @@ export function clearCancelledAuthFlow(
   return changed ? { ...prev, providers } : prev;
 }
 
-export function mergeAuthFlowResult(
-  existing: ProviderStatusItem,
-  incoming: ProviderStatusItem,
-  source: ProviderStatusItem | { flowId: string },
-): ProviderStatusItem | null {
-  const current = existing.authFlow;
+export function staleAuthRevision(existing: ProviderStatusItem, incoming: ProviderStatusItem) {
   const prev = existing.authRevision;
   const next = incoming.authRevision;
-  const stale = prev && next && (next.epoch < prev.epoch ||
+  return prev && next && (next.epoch < prev.epoch ||
     (next.epoch === prev.epoch && (next.instance !== prev.instance || next.seq < prev.seq)));
-  if ("flowId" in source) {
-    if (incoming.authFlow && incoming.authFlow.flowId !== source.flowId) return null;
-    return !stale && current?.flowId === source.flowId && isProviderAuthFlowActive(current.phase) ? incoming : null;
-  }
-  // Polling can observe the new flow before the start response arrives.
-  if (current && current.flowId === incoming.authFlow?.flowId && current.flowId !== source.authFlow?.flowId) {
-    return stale || current.phase === "verifying" || !isProviderAuthFlowActive(current.phase) ? existing : incoming;
-  }
-  if (stale || !incoming.authFlow || current?.flowId !== source.authFlow?.flowId) return null;
-  if (existing.availability !== source.availability || existing.accountSummary !== source.accountSummary) return null;
-  return incoming;
+}
+
+export function mergeAuthStart(
+  qc: QueryClient, deviceKey: DeviceKey, source: ProviderStatusItem | undefined,
+  existing: ProviderStatusItem, incoming: ProviderStatusItem, active: boolean,
+) {
+  const flow = incoming.authFlow;
+  if (!flow || isProviderAuthFlowCancelled(qc, deviceKey, incoming.vendor, flow.flowId)) return null;
+  if (!active && flow.phase !== "verifying" && isProviderAuthFlowActive(flow.phase)) return null;
+  if (source === existing || (existing.authRevision && incoming.authRevision)) return incoming;
+  if (existing.authFlow?.flowId === flow.flowId) return existing;
+  void qc.invalidateQueries({ queryKey: PROVIDERS_QUERY_KEY(deviceKey) });
+  return null;
+}
+
+export function mergeAuthFlowResult(existing: ProviderStatusItem, incoming: ProviderStatusItem, flowId: string) {
+  if (incoming.authFlow && incoming.authFlow.flowId !== flowId) return null;
+  const current = existing.authFlow;
+  return current?.flowId === flowId && isProviderAuthFlowActive(current.phase) ? incoming : null;
 }

@@ -558,24 +558,20 @@ export function ProviderSignInBody({
     const startedMethodId = selectedMethod.id;
     const startedTargetId = targetId;
     await runSubmit(async () => {
-      const { updated, startedFlow } = await model.startAuth(item, {
+      const active = () => activeSelectionRef.current.methodId === startedMethodId &&
+        activeSelectionRef.current.targetId === startedTargetId && (isActive?.() ?? true);
+      await model.startAuth(item.vendor, {
         methodId: startedMethodId,
         ...(selectedMethod.kind === "browser_oauth" && variantId !== undefined ? { variantId } : {}),
         ...(startedTargetId !== undefined ? { targetId: startedTargetId } : {}),
         remoteHint: model.isRemoteTarget,
+      }, {
+        active,
+        claim: (id, current) => {
+          watchedFlowIdRef.current = id;
+          if (current?.authFlow?.flowId === id) observe(current);
+        },
       });
-      const selectionChanged =
-        activeSelectionRef.current.methodId !== startedMethodId ||
-        activeSelectionRef.current.targetId !== startedTargetId;
-      if (selectionChanged || (isActive !== undefined && !isActive())) {
-        if (startedFlow && startedFlow.phase !== "verifying" && isProviderAuthFlowActive(startedFlow.phase) && !startedFlow.ownedByOtherClient) {
-          void model.cleanupAuth(item.vendor, startedFlow.flowId);
-        }
-        return;
-      }
-      if (!updated?.authFlow) return;
-      watchedFlowIdRef.current = updated.authFlow.flowId;
-      observe(updated);
     });
   };
 

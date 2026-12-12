@@ -660,10 +660,10 @@ describe("layout switch acceptance", () => {
     });
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/).map((call) => call.body)).toContainEqual({
+      expect(api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/).map((call) => call.body)).toEqual([{
         flowId: "flow-resize-reopen-stale",
         onlyIfWaiting: true,
-      }),
+      }]),
     );
   });
 

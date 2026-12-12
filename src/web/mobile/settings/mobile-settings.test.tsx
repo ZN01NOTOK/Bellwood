@@ -874,10 +874,10 @@ describe("子页", () => {
 
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`)).map((c) => c.body)).toContainEqual({
+      expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`)).map((c) => c.body)).toEqual([{
         flowId: "flow-mobile-leave",
         onlyIfWaiting: true,
-      }),
+      }]),
     );
   });
 });

@@ -55,6 +55,7 @@ import {
   hasActiveProviderWork,
   isProviderAuthFlowActive,
   type AuthStartOwner,
+  mergeAuthCancel,
   mergeAuthStart,
   providerGenerationId,
   PROVIDERS_QUERY_KEY,
@@ -965,8 +966,7 @@ function useVendorActions(
     const cancel = (vendor: AgentVendor, flowId: string, onlyIfWaiting?: true, abandonedSource?: ProviderStatusItem) =>
       run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, { flowId, onlyIfWaiting }), {
         rethrow: onlyIfWaiting,
-        mergeItem: (existing, incoming) => existing === abandonedSource && incoming.authFlow?.flowId === flowId
-          ? incoming : mergeAuthFlowResult(existing, incoming, flowId),
+        mergeItem: (existing, incoming) => mergeAuthCancel(qc, deviceKey, existing, incoming, flowId, abandonedSource),
       });
     const cleanupAuth = (vendor: AgentVendor, id: string, source?: ProviderStatusItem) =>
       cleanupAuthFlow(qc, deviceKey, vendor, id, () => cancel(vendor, id, true, source));

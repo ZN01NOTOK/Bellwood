@@ -10,7 +10,7 @@ import type {
 } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
 import { PROVIDER_AUTH_FLOW_TRACK_MAX } from "./limits.ts";
-import { guardedQueryFn, onResetQueryClient, queryClient } from "./query-client.ts";
+import { advanceQueryGeneration, guardedQueryFn, onResetQueryClient, queryClient } from "./query-client.ts";
 
 export function isProviderAuthFlowActive(phase: ProviderAuthFlowPhase): boolean {
   return (
@@ -88,7 +88,8 @@ onResetQueryClient(() => {
   trackers.delete(queryClient);
 });
 
-const flowKeyOf = (deviceKey: DeviceKey, vendor: AgentVendor, flowId: string) => `${deviceKey}\0${vendor}\0${flowId}`;
+const startKeyOf = (deviceKey: DeviceKey, vendor: AgentVendor) => `${deviceKey}\0${vendor}`;
+const flowKeyOf = (deviceKey: DeviceKey, vendor: AgentVendor, flowId: string) => `${startKeyOf(deviceKey, vendor)}\0${flowId}`;
 
 function trackerOf(qc: QueryClient): ProviderAuthFlowTracker {
   let tracker = trackers.get(qc);
@@ -117,7 +118,7 @@ export async function queueAuthStart(
   cleanup: (vendor: AgentVendor, id: string, source?: ProviderStatusItem) => Promise<void>,
 ) {
   const { starts, cleaning } = trackerOf(qc);
-  const key = `${deviceKey}\0${vendor}`;
+  const key = startKeyOf(deviceKey, vendor);
   const current = () => qc.getQueryData<ProvidersStatusResponse>(PROVIDERS_QUERY_KEY(deviceKey))?.providers.find((p) => p.vendor === vendor);
   const previous = starts.get(key);
   let release!: () => void;
@@ -245,4 +246,20 @@ export function mergeAuthFlowResult(existing: ProviderStatusItem, incoming: Prov
   if (incoming.authFlow && incoming.authFlow.flowId !== flowId) return null;
   const current = existing.authFlow;
   return current?.flowId === flowId && isProviderAuthFlowActive(current.phase) ? incoming : null;
+}
+
+export function mergeAuthCancel(
+  qc: QueryClient, deviceKey: DeviceKey, existing: ProviderStatusItem, incoming: ProviderStatusItem,
+  flowId: string, abandonedSource?: ProviderStatusItem,
+) {
+  if (abandonedSource && incoming.authFlow?.flowId === flowId) {
+    if (existing === abandonedSource) return incoming;
+    if (!existing.authFlow && incoming.authFlow.phase === "verifying") {
+      // The daemon confirmed verification, but only a fresh read can safely repopulate the empty row.
+      trackerOf(qc).starts.delete(startKeyOf(deviceKey, incoming.vendor));
+      advanceQueryGeneration(qc, providerGenerationId(deviceKey));
+      void qc.invalidateQueries({ queryKey: PROVIDERS_QUERY_KEY(deviceKey) });
+    }
+  }
+  return mergeAuthFlowResult(existing, incoming, flowId);
 }

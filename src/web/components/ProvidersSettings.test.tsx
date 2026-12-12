@@ -300,7 +300,10 @@ describe("remote sign-in synchronization", () => {
     return setup;
   }
 
-  it.each(["device", "account", "verifying"])("serializes reopened starts through cleanup (%s)", async (scenario) => {
+  it.each([
+    ["device", "cancelled"], ["account", "cancelled"], ["device", "verifying"],
+    ["refreshed", "verifying"], ["refreshed", "cancelled"], ["expired", "verifying"], ["cleared", "verifying"],
+  ] as const)("serializes reopened starts through cleanup (%s, %s)", async (scenario, phase) => {
     const switchAccount = scenario === "account";
     const { api, user, row, flow, open, update, poll } = await prepareFlow({ switchAccount });
     const first = deferred<void>();
@@ -315,8 +318,9 @@ describe("remote sign-in synchronization", () => {
       return created ?? update(flow, 2);
     };
     api.providerAuthCancel = async () => {
+      const response = update({ ...flow, phase }, 3);
       await cleanup.promise;
-      return update({ ...flow, phase: scenario === "verifying" ? "verifying" : "cancelled" }, 3);
+      return response;
     };
     await user.click(screen.getByRole("button", { name: "Open sign-in page" }));
     if (!switchAccount) await user.click(screen.getByRole("button", { name: "Done" }));
@@ -324,15 +328,34 @@ describe("remote sign-in synchronization", () => {
     if (switchAccount) await user.click(await screen.findByRole("button", { name: "Switch account" }));
     await user.click(await screen.findByRole("button", { name: switchAccount ? "Open sign-in page" : "Get device code" }));
     expect(starts).toBe(1);
+    if (scenario === "refreshed") {
+      update(null, 1);
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+    }
     await act(async () => first.resolve());
     expect(api.callsTo("POST", /auth\/cancel$/).map((call) => call.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
     expect(starts).toBe(1);
+    if (scenario === "expired" || scenario === "cleared") {
+      update(scenario === "expired" ? { ...flow, phase: "expired" } : null, 4);
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+    }
+    const read = deferred<void>();
+    const status = api.providersStatus;
+    api.providersStatus = async (options) => {
+      await read.promise;
+      return status(options);
+    };
     await act(async () => cleanup.resolve());
-    if (scenario === "verifying") {
+    if (phase === "verifying" && (scenario === "device" || scenario === "refreshed")) {
+      expect(starts).toBe(1);
+      await act(async () => read.resolve());
       expect(await screen.findByText("Verifying…")).toBeVisible();
+      await poll({ ...flow, phase: "succeeded" });
+      expect(screen.queryByRole("region", { name: /Sign in to/ })).toBeNull();
       expect(starts).toBe(1);
       return;
     }
+    read.resolve();
     expect(starts).toBe(2);
     if (switchAccount) expect(open).toHaveBeenCalledExactlyOnceWith(next.authorizeUrl, "_blank", "noopener,noreferrer");
     else expect(await screen.findByText("NEXT")).toBeVisible();

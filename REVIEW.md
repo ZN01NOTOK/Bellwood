@@ -56,7 +56,7 @@ Before a PR that changes any path below can merge into `main`, branch protection
 
 Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/memory/snapshot.ts`, `src/daemon/memory/fs-helpers.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/kimi/driver.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 
-Check: Normal Workers cannot read `state/` or `~/.npmrc` or connect to `run/admin.sock` on macOS, Linux `bwrap`, or Windows; read-only Workers read what the PM reads but write only to their temp dir and vendor runtime paths, never `dataDir`, worktrees, or the memory snapshot root. Resolve symlinks, missing tails, and dangling links before `scopeAllowsWrite` or `extraReadable` checks so links to `state/` cannot enter writable prompts or carve exceptions out of `state/`. Expand `~/` and match Windows env var names case-insensitively on overridden config paths; when snapshotting read-only files outside `state/`, stage into a fresh `mkdtempSync` directory (`O_CREAT|O_EXCL`, never a fixed path with `rmSync`) and reject symlinks, hardlinks (`nlink > 1`), and `secretGlobs`. Fail closed (`osSandboxed: false`) when the deny list cannot be built; keep `hub watch` and `mcp-probe` strictly MXC-only on Windows, and when read-only Workers or `side_chat` use `win32_fusa_fallback`, enforce `--worker readonly` (never `allowWin32WorkerWorktreeAcl`) with vendor-level write-tool/MCP denial. Forward `baseEnv` to sandbox preparation, align sandbox prompt boundary text with actual OS vs `vendor_native` enforcement and effective writable `addDirs`, and keep read-only package caches and logs inside the session temp dir while resolving the same npm installation as native `npx` on PATH. Run `src/shared/write-scope.test.ts` and keep Linux `bwrap` and Windows CI green.
+Check: Verify effective access against the [write scope](docs/write-scope.md) on macOS, Linux and Windows. Normal Workers cannot read `state/` or `~/.npmrc` or reach `run/admin.sock`. Check [read-only isolation](docs/write-scope.md#read-only-worker-isolation), including the narrower Windows fallback read scope. Restrict read-only writes to session temp and vendor runtime paths, excluding `dataDir`, worktrees and snapshot roots. Keep `hub watch` and stdio MCP probes MXC-only on Windows. For read-only Workers and `side_chat` under `win32_fusa_fallback`, require `--worker readonly`, no `allowWin32WorkerWorktreeAcl`, and vendor write-tool and MCP restrictions. Resolve symlinks, missing tails and dangling links before `scopeAllowsWrite` and `extraReadable`. Reject symlinks, hardlinks and `secretGlobs` when staging read-only snapshots outside `state/` with `mkdtempSync` and exclusive file creation (`O_CREAT|O_EXCL`). Fail closed if deny-list construction fails. Verify `baseEnv` propagation, `~/` expansion, case-insensitive Windows environment overrides, native `npx` resolution and package caches and logs in the read-only session temp directory. Compare prompt claims with actual OS or `vendor_native` enforcement and writable `addDirs`. Follow [mandatory checks](docs/review-and-merge.md#local-verification) and verify Linux `bwrap` and Windows CI.
 
 Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #576, #588, #602, #626, #657
 
@@ -92,11 +92,11 @@ Check: Persist or derive from the data directory everything the next run needs t
 
 Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549, #600
 
-### Database transactions stay synchronous
+### Callers handle inner transaction rollbacks
 
 Trigger: `src/daemon/store/**`, `src/daemon/ledger/**`
 
-Check: Trace code that catches an inner transaction error with the inner writes rolled back (`src/daemon/resources/registry.test.ts` guards async transaction callbacks, direct sync file/process I/O outside `p.after.push`, and network or child-process imports in `store/` and `ledger/`).
+Check: When a caller catches a nested `db.transaction` failure, verify its subsequent actions and notifications remain valid after the inner writes roll back. [Transaction tests](src/daemon/store/db.test.ts) cover savepoints and the [resource guard](src/daemon/resources/registry.test.ts) checks synchronous callbacks and I/O restrictions.
 
 Seen in: #34, #369
 
@@ -128,9 +128,9 @@ Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648,
 
 Trigger: `src/web/**`, `src/daemon/actions/**`, `src/daemon/feishu/**`, `src/daemon/handlers.ts`, `src/daemon/mesh/**`, `src/daemon/peers/**`, `src/daemon/worktree-cleanup.ts`
 
-Check: Verify that every web query refresh, invalidation, retry, and `save`, `.setQueryData`, or `.setQueriesData` path advances or validates the matching `queryGenerationOf` key for the exact query it updates, including multi-cache writes and conditional branches. `src/web/query-write-guard.test.ts` enforces only that each non-legacy cache-writing scope advances a generation, not key matching or branch coverage. In async UI callbacks and continuations (mutation `onSuccess`/`onError`, scroll jumps, `onClose`/`onDone`, `window.open`, focus restore), recheck component liveness, active target (`device`, `projectId`, `roleId`, `owner`), and a monotonic sheet/open instance id rather than just entity keys after close-and-reopen, and cancel orphaned flows or pending navigations on leave, unmount, or `<Activity mode="hidden">` effect cleanup. On daemons and peer proxies, claim generation or invalidation tokens before awaiting upstream calls, advance cutoff watermarks even when no bridge is currently bound, check terminal phase before retiring from response fallbacks, recheck session/peer/flow liveness before committing or tearing down state, and serialize handlers sharing a target.
+Check: Trace each web refresh, invalidation, retry, save and cache write through every branch and affected cache. Verify `queryGenerationOf` advances or is checked for the exact key. The [write guard](src/web/query-write-guard.test.ts) checks scopes with legacy allowances. Before committing async results or acting on them (navigation, auto-open, focus, close), recheck liveness, active target and the monotonic instance id across reopen. Cancel orphaned flows and pending navigation on leave, unmount or `<Activity mode="hidden">` cleanup. On daemons and peer proxies, serialize handlers per target, claim tokens before awaiting upstream calls, advance cutoffs even without a bridge, check terminal phase before fallback retirement and revalidate session, peer and flow before commit or teardown.
 
-Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648
+Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648, #705
 
 ### Interface changes come with a real-browser render
 
@@ -146,7 +146,7 @@ Trigger: `src/web/**`
 
 Check: When replacing, moving, or restyling a component, hook, CSS rule, or layout path, keep every guarantee of the old version or name it as intentionally dropped in the PR body: every sibling or secondary host sharing a restyled component or CSS class (such as expanded dialogs and non-settings drawers), unknown-value fallbacks (such as an unknown vendor), read-only and archived states, unsaved-draft guards on every navigation surface (including persistent top bars), cached local target revalidation on reopen or retry, breakpoint DOM and state preservation, return-target and preview navigation, existing actions, scroll-follow contracts, and guarded performance limits. Sync `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, sibling tests, and deleted guards for any changed contract. Restoring a banned technique requires before-and-after measurements proving no regression.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705
 
 ### Feishu replay and transient-error paths settle cleanly
 
@@ -210,7 +210,7 @@ Trigger: `src/web/**`, `src/daemon/**`
 
 Check: Match request, retry, restart-epoch, and round outcomes by an id or monotonic causal sequence carried by the request or writer and echoed by every HTTP reply, event, and snapshot. Never infer recency or ownership from timestamps (`updatedAt`, especially when inflated by a receiver's wall clock or allowed to move backward), change `seq`, display/error text equality, unordered random IDs across restarts, client-local counters, or arrival order. Repeatable requests carry a client-generated id rejected on repeat across retries, close, and restarts while active. Test arrival before reply, after reply, and unchanged resync. Ordering of cache writes and UI continuations follows "Stale in-flight requests never overwrite newer state or navigation".
 
-Seen in: #449, #453, #514, #549, #581, #583, #592, #640, #643
+Seen in: #449, #453, #514, #549, #581, #583, #592, #640, #643, #705
 
 ### PM-owned queues and background jobs handle archive, unarchive, and owner teardown
 
@@ -242,7 +242,7 @@ Trigger: `src/vendors/**`, `test/eval/**`, `test/blind-walkthrough/**`, `test/fi
 
 Check: Verify that launch arguments, capability and effort values, split or effort-baked stored model IDs (such as `${model}-${effort}` when `configOptions` is empty), wire payloads (including tool and background signals), session or transcript directory layouts, resume error-fallback whitelists, error shapes, and test doubles match each targeted vendor's real CLI implementation (using shared vendor-parameterized helpers such as `checklistLaunchArgs` and `checkEffort`). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
 
-Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626
+Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626, #704
 
 ### Task-graph branch, commit, and worktree provenance stay paired
 
@@ -258,7 +258,7 @@ Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`, `REVIEW.md`
 
 Check: When adding or changing a guard or regression test, run an isolated negative control reproducing a real historical bug on a fixture or temporary copy so each guarded branch fails on its own rather than being masked by a sibling branch or fallback. Use decreasing per-file count caps for legacy waivers rather than file-level allowlists that hide new violations. Do not add speculative AST/CSS variant coverage or extra guards beyond real failure modes.
 
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665, #693, #694
+Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665, #693, #694, #699, #704
 
 ### A passing verification result identifies the check that ran
 

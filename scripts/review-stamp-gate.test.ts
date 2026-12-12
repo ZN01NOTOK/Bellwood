@@ -308,7 +308,7 @@ describe("matchStampPaths", () => {
     expect(matchStampPaths(["src/daemon/handlers.ts"], globsOf("### Async work stops touching the ledger after shutdown starts"))).toEqual([
       "src/daemon/handlers.ts",
     ]);
-    expect(matchStampPaths(["src/daemon/sent-files.ts"], globsOf("### Database transactions stay synchronous"))).toEqual([]);
+    expect(matchStampPaths(["src/daemon/sent-files.ts"], globsOf("### Callers handle inner transaction rollbacks"))).toEqual([]);
     for (const file of [
       "src/daemon/ledger/task-graphs/workspace.ts",
       "src/daemon/ledger/task-graphs/upstream.ts",

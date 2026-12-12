@@ -374,11 +374,17 @@ describe("remote sign-in synchronization", () => {
     expect(within(pane).getByText("Waiting for browser…")).toBeVisible();
     await user.click(within(screen.getByTestId(`provider-row-${vendor}`)).getByRole("button"));
     await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    expect(screen.getByText("Waiting for browser…")).toBeVisible();
+    expect(open).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Open sign-in page" }));
+    expect(api.callsTo("POST", /auth\/start$/)).toHaveLength(1);
+    expect(open).toHaveBeenLastCalledWith(flow.authorizeUrl, "_blank", "noopener,noreferrer");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     await poll(verifying);
     expect(screen.getByText("Verifying…")).toBeVisible();
     expect(api.callsTo("POST", /auth\/cancel$/).map((c) => c.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
     await act(async () => { submit.resolve(); });
-    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(2);
     await poll({ ...flow, phase: "failed", error: "Verification failed" });
     expect(screen.getByText("Verification failed")).toBeVisible();
     await act(async () => { cleanup.resolve(); });
@@ -389,10 +395,61 @@ describe("remote sign-in synchronization", () => {
     expect(await screen.findByRole("button", { name: "Switch account" })).toBeVisible();
   });
 
+  it("ignores a delayed verification cleanup after the account refresh clears the flow", async () => {
+    const { api, user, pane, poll, flow, update, vendor } = await openFlow();
+    const cleanup = deferred<void>();
+    api.providerAuthCancel = async () => {
+      const response = update({ ...flow, phase: "verifying" });
+      await cleanup.promise;
+      return response;
+    };
+    await user.click(within(pane).getByRole("button", { name: "Done" }));
+    await poll(null);
+    await act(async () => { cleanup.resolve(); });
+    const row = screen.getByTestId(`provider-row-${vendor}`);
+    await user.click(within(row).getByRole("button"));
+    expect(row).toHaveTextContent("ready@example.test");
+    expect(screen.queryByText("Verifying…")).toBeNull();
+  });
+
+  it.each(["account", "revision", "cancel", "cancel before success"])("discards a stale start after %s", async (change) => {
+    const { api, user, pane, flow, update, open } = await openFlow({ switchAccount: true });
+    await user.click(within(pane).getByRole("button", { name: "Cancel" }));
+    const start = deferred<void>();
+    const revision = { instance: "daemon", epoch: 1, seq: 1 };
+    const { body } = update(null);
+    const waiting = { ...flow, flowId: "late" };
+    api.providerAuthStart = async () => {
+      await start.promise;
+      if (change === "cancel before success") {
+        return { status: 200, body: { ...body, accountSummary: "stale@example.test", authFlow: { ...waiting, phase: "succeeded" } } };
+      }
+      return { status: 200, body: { ...body, authFlow: waiting, authRevision: change === "revision" ? revision : undefined } };
+    };
+    await user.click(await within(pane).findByRole("button", { name: "Open sign-in page" }));
+    const newer = {
+      ...body,
+      accountSummary: change === "account" ? "new@example.test" : body.accountSummary,
+      authRevision: change === "revision" ? { ...revision, seq: 2 } : undefined,
+      authFlow: change.startsWith("cancel") ? waiting : null,
+    };
+    api.providersStatus = () => ({ status: 200, body: { ...makeMixedProviders(), providers: [newer] } });
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    if (newer.authFlow) await user.click(await within(pane).findByRole("button", { name: "Cancel" }));
+    await act(async () => { start.resolve(); });
+    expect(screen.queryByText("stale@example.test")).toBeNull();
+    expect(await within(pane).findByRole("button", { name: "Open sign-in page" })).toBeEnabled();
+    expect(within(pane).queryByText("Waiting for browser…")).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1);
+    if (change === "account") expect(screen.getByText("new@example.test")).toBeVisible();
+  });
+
   it("conditionally cleans up a starting flow and never retries an old daemon rejection", async () => {
     const { api, user, pane, flow } = await openFlow({ starting: true });
     api.providerAuthCancel = () => ({ status: 400, body: { error: "Unknown key onlyIfWaiting" } });
     await user.click(within(pane).getByRole("tab", { name: "Device code" }));
+    await user.click(within(pane).getByRole("tab", { name: "Browser" }));
+    expect(within(pane).getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(api.callsTo("POST", /auth\/cancel$/).map((c) => c.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -1526,6 +1583,10 @@ describe("桌面端 Settings → Providers", () => {
       return apiKeyCount === 1 ? apiKeyGate.promise : switchApiKeyGate.promise;
     };
     api.providerAuthSubmit = () => submitGate.promise;
+    api.providerAuthCancel = (vendor) => {
+      const active = statusByDevice[""]!.providers.find((p) => p.vendor === vendor)!;
+      return { status: 200, body: { ...active, authFlow: { ...active.authFlow!, phase: "verifying" } } };
+    };
     let startCount = 0;
     api.providerAuthStart = (vendor, body) => {
       startCount += 1;
@@ -2601,7 +2662,7 @@ describe("桌面端 Settings → Providers", () => {
     const panelBack = await screen.findByRole("tabpanel", { name: "Providers" });
     const detailBack = await within(panelBack).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(await within(detailBack).findByRole("button", { name: "Continue in browser" })).toBeVisible();
+    expect(await within(detailBack).findByRole("button", { name: "Cancel" })).toBeEnabled();
 
     const clearedItem: ProviderStatusItem = {
       ...mixed.providers.find((p) => p.vendor === v1)!,
@@ -2612,6 +2673,7 @@ describe("桌面端 Settings → Providers", () => {
       gateCancel.resolve({ status: 200, body: clearedItem });
       await gateCancel.promise;
     });
+    expect(await within(detailBack).findByRole("button", { name: "Continue in browser" })).toBeEnabled();
     expect(openSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -2662,6 +2724,10 @@ describe("桌面端 Settings → Providers", () => {
     await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
     const reopened = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(within(reopened).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    const staleCleared: ProviderStatusItem = { ...mixed.providers.find((p) => p.vendor === v1)!, authFlow: null };
+    mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === v1 ? staleCleared : p)) };
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await within(reopened).findByRole("button", { name: "Continue in browser" })).toBeVisible();
 
     await user.click(within(reopened).getByRole("button", { name: "Continue in browser" }));
@@ -2669,10 +2735,6 @@ describe("桌面端 Settings → Providers", () => {
     expect(openSpy).toHaveBeenCalledTimes(2);
     expect(openSpy).toHaveBeenLastCalledWith("https://example.test/oauth-2", "_blank", "noopener,noreferrer");
 
-    const staleCleared: ProviderStatusItem = {
-      ...mixed.providers.find((p) => p.vendor === v1)!,
-      authFlow: null,
-    };
     await act(async () => {
       gateCancel.resolve({ status: 200, body: staleCleared });
       await gateCancel.promise;

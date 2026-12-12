@@ -52,9 +52,7 @@ import {
   claimProviderAuthFlowAutoOpen,
   cleanupAuthFlow,
   clearCancelledAuthFlow,
-  clearProviderAuthFlowTracking,
   hasActiveProviderWork,
-  isCleaningAuthFlow,
   isProviderAuthFlowActive,
   isProviderAuthFlowCancelled,
   markProviderAuthFlowCancelled,
@@ -880,7 +878,7 @@ export type CachedProviderItem = ProviderStatusItem & { fromAction?: boolean };
 type VendorActionOptions = {
   syncModelsImmediately?: boolean;
   rethrow?: boolean;
-  mergeItem?: (existing: ProviderStatusItem, incoming: ProviderStatusItem) => ProviderStatusItem;
+  mergeItem?: (existing: ProviderStatusItem, incoming: ProviderStatusItem) => ProviderStatusItem | null;
 };
 type RunVendorAction = (
   vendor: AgentVendor,
@@ -903,18 +901,17 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], de
   const upsertItem = useCallback(
     (item: ProviderStatusItem, mergeItem?: VendorActionOptions["mergeItem"]) => {
       const sanitized = stripCancelledAuthFlowItem(qc, deviceKey, item);
-      qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) =>
-        prev === undefined
-          ? undefined
-          : {
-              ...prev,
-              providers: prev.providers.map((existing): CachedProviderItem => {
-                if (existing.vendor !== sanitized.vendor) return existing;
-                return { ...(mergeItem ? mergeItem(existing, sanitized) : sanitized), fromAction: true };
-              }),
-            },
-      );
-      return sanitized;
+      const prev = qc.getQueryData<ProvidersStatusResponse>(queryKey);
+      const existing = prev?.providers.find((p) => p.vendor === item.vendor);
+      if (!prev || !existing) return mergeItem ? null : sanitized;
+      const merged = mergeItem ? mergeItem(existing, sanitized) : sanitized;
+      if (!merged || merged === existing) return merged;
+      const cached: CachedProviderItem = { ...merged, fromAction: true };
+      qc.setQueryData<ProvidersStatusResponse>(queryKey, {
+        ...prev,
+        providers: prev.providers.map((p) => p === existing ? cached : p),
+      });
+      return merged;
     },
     [deviceKey, qc, queryKey],
   );
@@ -927,7 +924,7 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], de
       clearVendorError(start, vendor);
       try {
         const item = upsertItem(await fn(), options.mergeItem);
-        if (options.syncModelsImmediately || item.authFlow?.phase === "succeeded") refreshProviderData(qc, targetClient);
+        if (item && (options.syncModelsImmediately || item.authFlow?.phase === "succeeded")) refreshProviderData(qc, targetClient);
         return item;
       } catch (err) {
         if (options.rethrow) throw err;
@@ -960,27 +957,29 @@ function useVendorActions(
     const cancel = (vendor: AgentVendor, flowId: string, onlyIfWaiting?: true) =>
       run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, { flowId, onlyIfWaiting }), {
         rethrow: onlyIfWaiting,
-        mergeItem: (existing, incoming) => mergeAuthFlowResult(existing, incoming, "cancel", flowId),
+        mergeItem: (existing, incoming) => mergeAuthFlowResult(existing, incoming, { flowId }),
       });
     return {
       install: (vendor: AgentVendor) => run(vendor, "install", () => client.postProviderInstall(vendor)),
       update: (vendor: AgentVendor) => run(vendor, "update", () => client.postProviderUpdate(vendor)),
       cancelJob: (vendor: AgentVendor, body: ProviderCancelJobRequest) =>
         run(vendor, "cancel-job", () => client.postProviderJobCancel(vendor, body)),
-      startAuth: (vendor: AgentVendor, body: ProviderStartAuthRequest, previousFlowId?: string) =>
-        run(
-          vendor,
-          "auth-start",
-          async () => {
-            const item = await client.postProviderAuthStart(vendor, body);
-            if (item.authFlow !== null) clearProviderAuthFlowTracking(qc, deviceKey, vendor, item.authFlow.flowId);
-            return item;
+      startAuth: async (source: ProviderStatusItem, body: ProviderStartAuthRequest) => {
+        const request = client.postProviderAuthStart(source.vendor, body);
+        const updated = await run(source.vendor, "auth-start", () => request, {
+          rethrow: true,
+          mergeItem: (existing, incoming) => {
+            if (incoming.authFlow && isProviderAuthFlowCancelled(qc, deviceKey, source.vendor, incoming.authFlow.flowId)) return null;
+            return mergeAuthFlowResult(existing, incoming, source);
           },
-          { rethrow: true, mergeItem: (existing, incoming) => mergeAuthFlowResult(existing, incoming, "start", previousFlowId) },
-        ),
+        });
+        return { updated, startedFlow: (await request).authFlow };
+      },
       submitAuth: (vendor: AgentVendor, body: ProviderSubmitAuthRequest) =>
-        run(vendor, "auth-submit", () => client.postProviderAuthSubmit(vendor, body), synced),
-      isCleaningAuth: (vendor: AgentVendor, id: string) => isCleaningAuthFlow(qc, deviceKey, vendor, id),
+        run(vendor, "auth-submit", () => client.postProviderAuthSubmit(vendor, body), {
+          ...synced,
+          mergeItem: (existing, incoming) => mergeAuthFlowResult(existing, incoming, { flowId: body.flowId }),
+        }),
       cleanupAuth: (vendor: AgentVendor, id: string) =>
         cleanupAuthFlow(qc, deviceKey, vendor, id, () => cancel(vendor, id, true)).catch(() => null),
       cancelAuth: (vendor: AgentVendor, flowId: string) => {

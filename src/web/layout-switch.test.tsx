@@ -662,6 +662,7 @@ describe("layout switch acceptance", () => {
     await waitFor(() =>
       expect(api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/).map((call) => call.body)).toContainEqual({
         flowId: "flow-resize-reopen-stale",
+        onlyIfWaiting: true,
       }),
     );
   });

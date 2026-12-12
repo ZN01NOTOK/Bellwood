@@ -99,10 +99,6 @@ function trackerOf(qc: QueryClient): ProviderAuthFlowTracker {
   return tracker;
 }
 
-export function isCleaningAuthFlow(qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string): boolean {
-  return trackerOf(qc).cleaning.has(flowKeyOf(deviceKey, vendor, flowId));
-}
-
 export async function cleanupAuthFlow(
   qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string,
   request: () => Promise<ProviderStatusItem | null>,
@@ -124,13 +120,6 @@ export async function cleanupAuthFlow(
 
 export function markProviderAuthFlowCancelled(qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string): void {
   trackerOf(qc).cancelled.set(flowKeyOf(deviceKey, vendor, flowId), true);
-}
-
-export function clearProviderAuthFlowTracking(qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string): void {
-  const tracker = trackerOf(qc);
-  const key = flowKeyOf(deviceKey, vendor, flowId);
-  tracker.cancelled.delete(key);
-  tracker.autoOpened.delete(key);
 }
 
 export function isProviderAuthFlowCancelled(qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string): boolean {
@@ -188,14 +177,22 @@ export function clearCancelledAuthFlow(
 export function mergeAuthFlowResult(
   existing: ProviderStatusItem,
   incoming: ProviderStatusItem,
-  action: "start" | "cancel",
-  expectedFlowId: string | undefined,
-): ProviderStatusItem {
+  source: ProviderStatusItem | { flowId: string },
+): ProviderStatusItem | null {
   const current = existing.authFlow;
-  if (!current) return incoming;
-  if (action === "cancel") return current.flowId === expectedFlowId && isProviderAuthFlowActive(current.phase) ? incoming : existing;
-  if (current.flowId === expectedFlowId) return incoming;
-  // Polling may already have seen verification or a replacement before start returns.
-  return current.flowId === incoming.authFlow?.flowId && current.phase !== "verifying" && isProviderAuthFlowActive(current.phase)
-    ? incoming : existing;
+  const prev = existing.authRevision;
+  const next = incoming.authRevision;
+  const stale = prev && next && (next.epoch < prev.epoch ||
+    (next.epoch === prev.epoch && (next.instance !== prev.instance || next.seq < prev.seq)));
+  if ("flowId" in source) {
+    if (incoming.authFlow && incoming.authFlow.flowId !== source.flowId) return null;
+    return !stale && current?.flowId === source.flowId && isProviderAuthFlowActive(current.phase) ? incoming : null;
+  }
+  // Polling can observe the new flow before the start response arrives.
+  if (current && current.flowId === incoming.authFlow?.flowId && current.flowId !== source.authFlow?.flowId) {
+    return stale || current.phase === "verifying" || !isProviderAuthFlowActive(current.phase) ? existing : incoming;
+  }
+  if (stale || !incoming.authFlow || current?.flowId !== source.authFlow?.flowId) return null;
+  if (existing.availability !== source.availability || existing.accountSummary !== source.accountSummary) return null;
+  return incoming;
 }

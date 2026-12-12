@@ -163,9 +163,9 @@ function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingMod
 type SignInMethod = NonNullable<ReturnType<typeof useAuthMethodSelection>["selectedMethod"]>;
 type SignInFlow = NonNullable<ProviderStatusItem["authFlow"]>;
 
-function flowStateFor(item: ProviderStatusItem, method: SignInMethod | null, model: ProvidersSettingModel) {
+function flowStateFor(item: ProviderStatusItem, method: SignInMethod | null) {
   const flow = method !== null && item.authFlow?.methodId === method.id ? item.authFlow : null;
-  const activeFlow = flow && isProviderAuthFlowActive(flow.phase) && !model.isCleaningAuth(item.vendor, flow.flowId) ? flow : null;
+  const activeFlow = flow && isProviderAuthFlowActive(flow.phase) ? flow : null;
   const terminalFlowError = flow !== null && (flow.phase === "failed" || flow.phase === "expired") && flow.error ? flow.error : null;
   return { activeFlow, terminalFlowError };
 }
@@ -501,7 +501,7 @@ export function ProviderSignInBody({
   const [localError, setLocalError] = useState<ErrorLike | null>(null);
   const linkCopy = useCopyFeedback();
   const codeCopy = useCopyFeedback();
-  const { activeFlow, terminalFlowError } = flowStateFor(item, selectedMethod, model);
+  const { activeFlow, terminalFlowError } = flowStateFor(item, selectedMethod);
   const displayedError = localError ?? terminalFlowError;
 
   const handleCancelFlow = async () => {
@@ -558,24 +558,23 @@ export function ProviderSignInBody({
     const startedMethodId = selectedMethod.id;
     const startedTargetId = targetId;
     await runSubmit(async () => {
-      const updated = await model.startAuth(item.vendor, {
+      const { updated, startedFlow } = await model.startAuth(item, {
         methodId: startedMethodId,
         ...(selectedMethod.kind === "browser_oauth" && variantId !== undefined ? { variantId } : {}),
         ...(startedTargetId !== undefined ? { targetId: startedTargetId } : {}),
         remoteHint: model.isRemoteTarget,
-      }, item.authFlow?.flowId);
-      if (!updated?.authFlow) return;
-      const nextFlow = updated.authFlow;
+      });
       const selectionChanged =
         activeSelectionRef.current.methodId !== startedMethodId ||
         activeSelectionRef.current.targetId !== startedTargetId;
       if (selectionChanged || (isActive !== undefined && !isActive())) {
-        if (nextFlow.phase !== "verifying" && isProviderAuthFlowActive(nextFlow.phase) && !nextFlow.ownedByOtherClient) {
-          void model.cleanupAuth(item.vendor, nextFlow.flowId);
+        if (startedFlow && startedFlow.phase !== "verifying" && isProviderAuthFlowActive(startedFlow.phase) && !startedFlow.ownedByOtherClient) {
+          void model.cleanupAuth(item.vendor, startedFlow.flowId);
         }
         return;
       }
-      watchedFlowIdRef.current = nextFlow.flowId;
+      if (!updated?.authFlow) return;
+      watchedFlowIdRef.current = updated.authFlow.flowId;
       observe(updated);
     });
   };

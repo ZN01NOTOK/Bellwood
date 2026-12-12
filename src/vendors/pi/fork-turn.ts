@@ -212,7 +212,9 @@ class PiForkTurn {
     }
     this.#turnError = null;
     const blocks = extractPiAssistantBlocks(message);
-    for (const t of blocks.texts) this.#texts.push(t.text);
+    for (const block of blocks.output) {
+      if (block.type === "text") this.#texts.push(block.text);
+    }
   }
 
   #onClose(code: number | null, sig: NodeJS.Signals | null): void {

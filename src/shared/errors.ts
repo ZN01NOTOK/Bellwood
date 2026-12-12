@@ -119,7 +119,7 @@ export interface Failure {
   raw: string;
 }
 
-const NETWORK = /ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|UND_ERR_CLOSED|UND_ERR_ABRT|other side closed|socket hang up|fetch failed|network error|connection error|unable to connect/i;
+const NETWORK = /ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|UND_ERR_CLOSED|other side closed|socket hang up|fetch failed|network error|connection error|unable to connect/i;
 
 const TEXT: Readonly<Record<FailureKind, (serviceName: string) => string>> = {
   busy: (name) => `${name} 服务繁忙，稍后重试`,

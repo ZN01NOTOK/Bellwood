@@ -230,37 +230,32 @@ export function extractPiUserMessageText(message: unknown): string {
     .join("\n\n");
 }
 
-export function extractPiAssistantBlocks(message: unknown): {
-  hasThinking: boolean;
-  texts: Array<{ index: number; text: string }>;
-  toolCalls: Array<{ id: string; name: string; arguments: unknown }>;
-} {
-  if (typeof message !== "object" || message === null) {
-    return { hasThinking: false, texts: [], toolCalls: [] };
-  }
-  const content = (message as { content?: unknown }).content;
-  if (!Array.isArray(content)) {
-    return { hasThinking: false, texts: [], toolCalls: [] };
-  }
+type PiOutputBlock =
+  | { type: "text"; index: number; text: string }
+  | { type: "toolCall"; id: string; name: string; arguments: unknown };
+
+export function extractPiAssistantBlocks(message: Record<string, unknown>) {
   let hasThinking = false;
-  const texts: Array<{ index: number; text: string }> = [];
-  const toolCalls: Array<{ id: string; name: string; arguments: unknown }> = [];
+  const output: PiOutputBlock[] = [];
+  const content = message.content;
+  if (!Array.isArray(content)) return { hasThinking, output };
   content.forEach((block, index) => {
     if (typeof block !== "object" || block === null) return;
     const b = block as Record<string, unknown>;
     if (b.type === "thinking") {
       hasThinking = true;
     } else if (b.type === "text" && typeof b.text === "string" && b.text.trim() !== "") {
-      texts.push({ index, text: b.text });
+      output.push({ type: "text", index, text: b.text });
     } else if (b.type === "toolCall" && typeof b.id === "string" && b.id !== "") {
-      toolCalls.push({
+      output.push({
+        type: "toolCall",
         id: b.id,
         name: typeof b.name === "string" ? b.name : "",
         arguments: b.arguments ?? {},
       });
     }
   });
-  return { hasThinking, texts, toolCalls };
+  return { hasThinking, output };
 }
 
 export function parsePiAutoRetry(obj: Record<string, unknown>, at: number): ApiRetryInfo | null {

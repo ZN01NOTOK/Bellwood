@@ -311,6 +311,7 @@ export function ProvidersDetailPane({
           ) : activeDetail.kind === "signin" ? (
             <ProviderSignInBody
               key={activeDetail.id}
+              returnToAccount={activeDetail.returnToAccount}
               item={activeDetail.item}
               model={model}
               mobile={mobile}

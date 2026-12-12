@@ -17,6 +17,7 @@ import {
   isProviderAuthFlowActive,
   useCopyFeedback,
   visibleAuthMethodsForTarget,
+  type CachedProviderItem,
   type ProvidersSettingModel,
 } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
@@ -119,7 +120,7 @@ function useAuthMethodSelection(item: ProviderStatusItem, isRemoteTarget: boolea
   return { targets, targetId, setTargetId, visibleMethods, methodId, setMethodId, selectedMethod, variantId, setVariantId };
 }
 
-function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingModel, onDone: () => void) {
+function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingModel, returnToAccount: boolean, onDone: () => void) {
   const watchedFlowIdRef = useRef<string | null>(
     item.authFlow &&
       isProviderAuthFlowActive(item.authFlow.phase) &&
@@ -128,22 +129,35 @@ function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingMod
       ? item.authFlow.flowId
       : null,
   );
-  useEffect(() => {
-    const flow = item.authFlow;
-    if (!flow || watchedFlowIdRef.current !== flow.flowId) return;
-    if (model.isAuthFlowCancelled(item.vendor, flow.flowId)) {
+  const observe = useCallback((current: CachedProviderItem) => {
+    const { vendor, authFlow: flow } = current;
+    const watched = watchedFlowIdRef.current;
+    if (watched && model.isAuthFlowCancelled(vendor, watched)) {
       watchedFlowIdRef.current = null;
       return;
     }
+    if (flow?.phase === "verifying" || flow?.phase === "failed" || flow?.phase === "expired") return;
+    const owned = flow !== null && !flow.ownedByOtherClient && watched === flow.flowId;
+    // A late action from a closed sheet can update the row, but cannot finish a reopened sheet.
+    if (!returnToAccount && isProviderAuthenticated(current) && (owned || !current.fromAction)) {
+      watchedFlowIdRef.current = null;
+      if (owned && (flow.phase === "waiting_browser" || flow.phase === "waiting_device_code")) {
+        void model.cancelAuth(vendor, { flowId: flow.flowId, onlyIfWaiting: true }).catch(() => null);
+      }
+      onDone();
+      return;
+    }
+    if (!owned) return;
     if (flow.phase === "succeeded") {
       onDone();
       return;
     }
-    if (flow.phase === "waiting_browser" && flow.authorizeUrl && model.claimAuthFlowAutoOpen(item.vendor, flow.flowId)) {
+    if (flow.phase === "waiting_browser" && flow.authorizeUrl && model.claimAuthFlowAutoOpen(vendor, flow.flowId)) {
       openExternalBrowserPage(flow.authorizeUrl);
     }
-  }, [item.authFlow, item.vendor, model, onDone]);
-  return { watchedFlowIdRef };
+  }, [model, onDone, returnToAccount]);
+  useEffect(() => observe(item), [item, observe]);
+  return { watchedFlowIdRef, observe };
 }
 
 type SignInMethod = NonNullable<ReturnType<typeof useAuthMethodSelection>["selectedMethod"]>;
@@ -461,12 +475,14 @@ function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
 export function ProviderSignInBody({
   item,
   model,
+  returnToAccount,
   mobile = false,
   isActive,
   onDone,
 }: {
   item: ProviderStatusItem;
   model: ProvidersSettingModel;
+  returnToAccount: boolean;
   mobile?: boolean;
   isActive?: () => boolean;
   onDone: () => void;
@@ -478,7 +494,7 @@ export function ProviderSignInBody({
     targetId,
   });
   activeSelectionRef.current = { methodId: selectedMethod?.id ?? null, targetId };
-  const { watchedFlowIdRef } = useAuthFlowWatcher(item, model, onDone);
+  const { watchedFlowIdRef, observe } = useAuthFlowWatcher(item, model, returnToAccount, onDone);
   const [apiKey, setApiKey] = useState("");
   const [manualInput, setManualInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -550,25 +566,19 @@ export function ProviderSignInBody({
         ...(startedTargetId !== undefined ? { targetId: startedTargetId } : {}),
         remoteHint: model.isRemoteTarget,
       });
-      const nextFlow = updated?.authFlow ?? null;
-      if (!nextFlow) return;
+      if (!updated?.authFlow) return;
+      const nextFlow = updated.authFlow;
       const selectionChanged =
         activeSelectionRef.current.methodId !== startedMethodId ||
         activeSelectionRef.current.targetId !== startedTargetId;
       if (selectionChanged || (isActive !== undefined && !isActive())) {
-        if (isProviderAuthFlowActive(nextFlow.phase) && !nextFlow.ownedByOtherClient) {
+        if (nextFlow.phase !== "verifying" && isProviderAuthFlowActive(nextFlow.phase) && !nextFlow.ownedByOtherClient) {
           void model.cancelAuth(item.vendor, { flowId: nextFlow.flowId }).catch(() => null);
         }
         return;
       }
       watchedFlowIdRef.current = nextFlow.flowId;
-      if (nextFlow.phase === "succeeded") {
-        onDone();
-        return;
-      }
-      if (nextFlow.phase === "waiting_browser" && nextFlow.authorizeUrl && model.claimAuthFlowAutoOpen(item.vendor, nextFlow.flowId)) {
-        openExternalBrowserPage(nextFlow.authorizeUrl);
-      }
+      observe(updated);
     });
   };
 
@@ -578,12 +588,7 @@ export function ProviderSignInBody({
     await runSubmit(async () => {
       const updated = await model.submitAuth(item.vendor, { flowId: activeFlow.flowId, input: manualInput.trim() });
       setManualInput("");
-      if (
-        updated?.authFlow?.phase === "succeeded" ||
-        (updated && updated.authFlow?.phase !== "failed" && updated.authFlow?.phase !== "expired" && updated.availability === "available")
-      ) {
-        onDone();
-      }
+      if (updated && !updated.authFlow && watchedFlowIdRef.current === activeFlow.flowId) observe(updated);
     });
   };
 
@@ -622,6 +627,14 @@ export function ProviderSignInBody({
       onSubmitManual={(e) => void handleSubmitManual(e)}
     />
   );
+
+  if (item.authFlow?.phase === "verifying" && !item.authFlow.ownedByOtherClient) {
+    return (
+      <FlowCard>
+        <WaitingRow label="Verifying…" onCancelFlow={panel.onCancelFlow} />
+      </FlowCard>
+    );
+  }
 
   const methodBody =
     selectedMethod?.kind === "api_key" ? (

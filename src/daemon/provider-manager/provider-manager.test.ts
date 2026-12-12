@@ -1109,6 +1109,15 @@ exec "${process.execPath}" "${jsPath}" "$@"
         payload: JSON.stringify({ flowId: startedItem.authFlow.flowId }),
       });
       expect(cancelBy2.statusCode).toBe(403);
+
+      const cleanup = await entryApp.inject({
+        method: "POST",
+        url: `/d/${tokyoId}${API_PATHS.providerAuthCancel("cursor")}`,
+        headers: { host: entryHost, origin: `http://${entryHost}`, cookie: browser1.cookie(), "content-type": "application/json" },
+        payload: JSON.stringify({ flowId: startedItem.authFlow.flowId, onlyIfWaiting: true }),
+      });
+      expect(cleanup.statusCode).toBe(200);
+      expect(cleanup.json().authFlow.phase).toBe("cancelled");
     } finally {
       releaseAuth();
       await tokyoManager.close();
@@ -1600,6 +1609,8 @@ process.exit(1);
         if (shouldRejectForward) {
           const mid = (await manager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
           expect(mid.authFlow?.phase).toBe("verifying");
+          const lateCancel = await manager.cancelAuth("agy", { flowId: mid.authFlow!.flowId, onlyIfWaiting: true }, "sess:1");
+          expect(lateCancel.authFlow?.phase).toBe("verifying");
           verifyingSeqDuringFailedForward = mid.authRevision!.seq;
           throw new Error("temporary loopback failure");
         }

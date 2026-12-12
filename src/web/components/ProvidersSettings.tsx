@@ -330,7 +330,9 @@ function useOwnedAuthCancellation(
   }, []);
 
   const flow = sheetItem?.authFlow;
-  const flowId = inSignIn && flow && isProviderAuthFlowActive(flow.phase) && !flow.ownedByOtherClient ? flow.flowId : null;
+  const flowId = inSignIn && flow && !flow.ownedByOtherClient && flow.phase !== "verifying" && isProviderAuthFlowActive(flow.phase)
+    ? flow.flowId
+    : null;
   const vendor = flowId !== null && sheetItem !== undefined ? sheetItem.vendor : null;
 
   useEffect(() => {

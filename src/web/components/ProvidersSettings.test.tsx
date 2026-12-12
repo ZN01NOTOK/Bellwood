@@ -248,6 +248,142 @@ function mockSheetResize(initialWidth: number) {
   };
 }
 
+describe("remote sign-in synchronization", () => {
+  async function openFlow(switchAccount = false, deviceCode = false) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const api = new FakeApi(makeSnapshot({}));
+    const mixed = makeMixedProviders();
+    let item = mixed.providers[switchAccount ? 0 : 2]!;
+    const flow: NonNullable<ProviderStatusItem["authFlow"]> = {
+      flowId: "remote-flow",
+      methodId: deviceCode ? "device_code" : "browser",
+      phase: deviceCode ? "waiting_device_code" : "waiting_browser",
+      authorizeUrl: deviceCode ? null : "https://example.test/login",
+      verificationUrl: deviceCode ? "https://example.test/device" : null,
+      userCode: deviceCode ? "ABCD" : null,
+      manualInput: deviceCode ? "none" : "callback_url",
+      ownedByOtherClient: false,
+      error: null,
+      expiresAt: Date.now() + 300_000,
+    };
+    const update = (authFlow: ProviderStatusItem["authFlow"]) => {
+      item = { ...item, authFlow };
+      return { status: 200, body: item };
+    };
+    api.providersStatus = () => ({ status: 200, body: { ...mixed, providers: [item] } });
+    api.providerAuthStart = () => update(flow);
+    api.providerAuthCancel = () => update(null);
+    api.providerAuthSubmit = () => update({ ...flow, phase: "verifying" });
+    api.install();
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const devices = { devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)], onChanged: vi.fn() };
+    render(<SettingsDialogFixture open section="providers" device={TOKYO_ID} onOpenChange={() => {}} notify={notify} devices={devices} />);
+    const row = await screen.findByTestId(`provider-row-${item.vendor}`);
+    await user.click(within(row).getByRole("button"));
+    if (switchAccount) await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    const pane = await screen.findByRole("region", { name: `Sign in to ${item.label}` });
+    if (!switchAccount && !deviceCode) await user.click(within(pane).getByRole("tab", { name: "Browser" }));
+    await user.click(within(pane).getByRole("button", { name: deviceCode ? "Get device code" : "Open sign-in page" }));
+    await within(pane).findByText(deviceCode ? "ABCD" : "Waiting for browser…");
+    const poll = async (next: ProviderStatusItem["authFlow"]) => {
+      item = { ...item, availability: "available", accountSummary: "ready@example.test", authFlow: next };
+      await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
+      await within(row).findByText("ready@example.test");
+    };
+    return { api, user, pane, poll, flow, open, vendor: item.vendor };
+  }
+
+  it.each([false, true])("hides obsolete controls while verifying and waits for success (device code %s)", async (deviceCode) => {
+    const { api, pane, poll, flow } = await openFlow(false, deviceCode);
+    await poll({ ...flow, phase: "verifying" });
+    expect(within(pane).getByText("Verifying…")).toBeVisible();
+    expect(within(pane).queryByRole("textbox")).toBeNull();
+    expect(within(pane).queryByText(/Copy|Open|ABCD|Waiting/)).toBeNull();
+    expect(within(pane).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await poll({ ...flow, phase: "succeeded" });
+    expect(pane).not.toBeInTheDocument();
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(0);
+  });
+
+  it("closes on external readiness and cancels only the watched remote wait", async () => {
+    const { api, pane, poll, flow, vendor, open } = await openFlow();
+    await poll(flow);
+    expect(pane).not.toBeInTheDocument();
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(1);
+    expect(api.callsTo("POST", new RegExp(`^/d/${TOKYO_ID}/api/providers/${vendor}/auth/cancel$`))[0]?.body).toEqual({
+      flowId: flow.flowId, onlyIfWaiting: true,
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps explicit cancellation available during verification", async () => {
+    const { api, pane, poll, flow, user } = await openFlow();
+    await poll({ ...flow, phase: "verifying" });
+    await user.click(within(pane).getByRole("button", { name: "Cancel" }));
+    expect(api.callsTo("POST", /auth\/cancel$/).map((call) => call.body)).toEqual([{ flowId: flow.flowId }]);
+  });
+
+  it("leaves verification running when switching computers", async () => {
+    const { api, pane, poll, flow, user } = await openFlow();
+    await poll({ ...flow, phase: "verifying" });
+    expect(within(pane).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await user.click(screen.getByRole("combobox", { name: "Computer" }));
+    await user.click(await screen.findByRole("option", { name: "This computer" }));
+    expect(pane).not.toBeInTheDocument();
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(0);
+  });
+
+  it("closes an idle sign-in sheet on a fresh external login without an auth flow", async () => {
+    const { api, user, pane } = await openFlow();
+    await user.click(within(pane).getByRole("button", { name: "Cancel" }));
+    await within(pane).findByRole("button", { name: "Open sign-in page" });
+    const mixed = makeMixedProviders();
+    api.providersStatus = () => ({
+      status: 200,
+      body: { ...mixed, providers: [{ ...mixed.providers[2]!, availability: "available", accountSummary: "ready@example.test" }] },
+    });
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("ready@example.test");
+    expect(pane).not.toBeInTheDocument();
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(1);
+  });
+
+  it("keeps polling when cleanup loses the race to verification and the flow returns to waiting", async () => {
+    const { api, user, pane, poll, flow, vendor } = await openFlow();
+    const mixed = makeMixedProviders();
+    const ready: ProviderStatusItem = { ...mixed.providers[2]!, availability: "available", accountSummary: "ready@example.test" };
+    api.providerAuthCancel = () => ({ status: 200, body: { ...ready, authFlow: { ...flow, phase: "verifying" } } });
+    await poll(flow);
+    expect(pane).not.toBeInTheDocument();
+    const row = screen.getByTestId(`provider-row-${vendor}`);
+    await user.click(within(row).getByRole("button", { name: /Account/ }));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    expect(await screen.findByText("Verifying…")).toBeVisible();
+    api.providersStatus = () => ({ status: 200, body: { ...mixed, providers: [{ ...ready, authFlow: flow }] } });
+    await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
+    expect(await screen.findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+  });
+
+  it("closes without cancelling another client", async () => {
+    const { api, pane, poll, flow } = await openFlow();
+    await poll({ ...flow, flowId: "other", ownedByOtherClient: true, authorizeUrl: null });
+    expect(pane).not.toBeInTheDocument();
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(0);
+  });
+
+  it("keeps Switch account open through manual verification and allows retry after failure", async () => {
+    const { user, pane, poll, flow } = await openFlow(true);
+    await user.type(within(pane).getByRole("textbox"), "callback");
+    await user.click(within(pane).getByRole("button", { name: "Submit" }));
+    expect(await within(pane).findByText("Verifying…")).toBeVisible();
+    await poll({ ...flow, phase: "failed", error: "Login failed" });
+    expect(within(pane).getByText("Login failed")).toBeVisible();
+    await user.click(within(pane).getByRole("button", { name: "Open sign-in page" }));
+    expect(await within(pane).findByText("Waiting for browser…")).toBeVisible();
+  });
+});
+
 describe("桌面端 Settings → Providers", () => {
   it("6 家统一渲染 3 种状态（绿点 Account… / 琥珀点 Sign in… / 灰点 Install），底部无重名 Capabilities/Vendor sync，零 · 拼接", async () => {
     const api = new FakeApi(makeSnapshot({}));
@@ -1313,6 +1449,9 @@ describe("桌面端 Settings → Providers", () => {
       if (startCount === 1) {
         const active: ProviderStatusItem = {
           ...statusByDevice[""]!.providers.find((p) => p.vendor === vendor)!,
+          availability: "signed_out",
+          accountSummary: null,
+          canSignOut: false,
           authFlow: {
             flowId: "flow-submit-race",
             methodId: body.methodId,
@@ -1451,6 +1590,9 @@ describe("桌面端 Settings → Providers", () => {
         status: 200,
         body: {
           ...statusByDevice[""]!.providers.find((p) => p.vendor === v0)!,
+          availability: "available",
+          accountSummary: "ok@example.com",
+          canSignOut: true,
           authFlow: {
             flowId: "flow-instant-ok",
             methodId: "browser",

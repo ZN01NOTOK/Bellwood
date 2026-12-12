@@ -123,6 +123,7 @@ export interface ProviderSubmitAuthRequest {
 
 export interface ProviderCancelAuthRequest {
   readonly flowId: string;
+  readonly onlyIfWaiting?: boolean;
 }
 
 export interface ProviderSaveApiKeyRequest {

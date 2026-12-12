@@ -75,6 +75,7 @@ export function defaultProviderAuthMethodId(
 interface ProviderAuthFlowTracker {
   cancelled: LRUCache<string, true>;
   autoOpened: LRUCache<string, true>;
+  cleaning: LRUCache<string, true>;
 }
 
 const trackers = new WeakMap<QueryClient, ProviderAuthFlowTracker>();
@@ -91,10 +92,34 @@ function trackerOf(qc: QueryClient): ProviderAuthFlowTracker {
     tracker = {
       cancelled: new LRUCache<string, true>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
       autoOpened: new LRUCache<string, true>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
+      cleaning: new LRUCache<string, true>({ max: PROVIDER_AUTH_FLOW_TRACK_MAX }),
     };
     trackers.set(qc, tracker);
   }
   return tracker;
+}
+
+export function isCleaningAuthFlow(qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string): boolean {
+  return trackerOf(qc).cleaning.has(flowKeyOf(deviceKey, vendor, flowId));
+}
+
+export async function cleanupAuthFlow(
+  qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string,
+  request: () => Promise<ProviderStatusItem | null>,
+) {
+  const tracker = trackerOf(qc);
+  const key = flowKeyOf(deviceKey, vendor, flowId);
+  if (tracker.cleaning.has(key)) return;
+  tracker.cleaning.set(key, true);
+  tracker.autoOpened.set(key, true);
+  try {
+    const result = await request();
+    if (result?.authFlow === null || (result?.authFlow?.flowId === flowId && result.authFlow.phase === "cancelled")) {
+      tracker.cancelled.set(key, true);
+    }
+  } finally {
+    tracker.cleaning.delete(key);
+  }
 }
 
 export function markProviderAuthFlowCancelled(qc: QueryClient, deviceKey: DeviceKey, vendor: AgentVendor, flowId: string): void {
@@ -160,17 +185,17 @@ export function clearCancelledAuthFlow(
   return changed ? { ...prev, providers } : prev;
 }
 
-export function preserveNewerActiveAuthFlow(
+export function mergeAuthFlowResult(
   existing: ProviderStatusItem,
   incoming: ProviderStatusItem,
-  cancelledFlowId: string,
+  action: "start" | "cancel",
+  expectedFlowId: string | undefined,
 ): ProviderStatusItem {
-  if (
-    existing.authFlow !== null &&
-    existing.authFlow.flowId !== cancelledFlowId &&
-    isProviderAuthFlowActive(existing.authFlow.phase)
-  ) {
-    return { ...incoming, authFlow: existing.authFlow };
-  }
-  return incoming;
+  const current = existing.authFlow;
+  if (!current) return incoming;
+  if (action === "cancel") return current.flowId === expectedFlowId && isProviderAuthFlowActive(current.phase) ? incoming : existing;
+  if (current.flowId === expectedFlowId) return incoming;
+  // Polling may already have seen verification or a replacement before start returns.
+  return current.flowId === incoming.authFlow?.flowId && current.phase !== "verifying" && isProviderAuthFlowActive(current.phase)
+    ? incoming : existing;
 }

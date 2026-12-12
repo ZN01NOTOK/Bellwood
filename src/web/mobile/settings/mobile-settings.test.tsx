@@ -876,6 +876,7 @@ describe("子页", () => {
     await waitFor(() =>
       expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`)).map((c) => c.body)).toContainEqual({
         flowId: "flow-mobile-leave",
+        onlyIfWaiting: true,
       }),
     );
   });

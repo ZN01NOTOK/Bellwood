@@ -9,7 +9,6 @@ import {
   type DeviceId,
   type LoginLinkResponse,
   type ModelCatalog,
-  type ProviderCancelAuthRequest,
   type ProviderCancelJobRequest,
   type ProviderLogoutRequest,
   type ProviderSaveApiKeyRequest,
@@ -51,13 +50,15 @@ import { invalidateDeviceCapabilities } from "./capabilities-model.ts";
 import { ACCOUNT_QUERY_KEY, accountQueryFn, advanceQueryGenerationsWithPrefix, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
 import {
   claimProviderAuthFlowAutoOpen,
+  cleanupAuthFlow,
   clearCancelledAuthFlow,
   clearProviderAuthFlowTracking,
   hasActiveProviderWork,
+  isCleaningAuthFlow,
   isProviderAuthFlowActive,
   isProviderAuthFlowCancelled,
   markProviderAuthFlowCancelled,
-  preserveNewerActiveAuthFlow,
+  mergeAuthFlowResult,
   stripCancelledAuthFlowItem,
   stripCancelledAuthFlows,
 } from "./provider-auth-flow.ts";
@@ -956,12 +957,17 @@ function useVendorActions(
 ) {
   return useMemo(() => {
     const synced: VendorActionOptions = { syncModelsImmediately: true, rethrow: true };
+    const cancel = (vendor: AgentVendor, flowId: string, onlyIfWaiting?: true) =>
+      run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, { flowId, onlyIfWaiting }), {
+        rethrow: onlyIfWaiting,
+        mergeItem: (existing, incoming) => mergeAuthFlowResult(existing, incoming, "cancel", flowId),
+      });
     return {
       install: (vendor: AgentVendor) => run(vendor, "install", () => client.postProviderInstall(vendor)),
       update: (vendor: AgentVendor) => run(vendor, "update", () => client.postProviderUpdate(vendor)),
       cancelJob: (vendor: AgentVendor, body: ProviderCancelJobRequest) =>
         run(vendor, "cancel-job", () => client.postProviderJobCancel(vendor, body)),
-      startAuth: (vendor: AgentVendor, body: ProviderStartAuthRequest) =>
+      startAuth: (vendor: AgentVendor, body: ProviderStartAuthRequest, previousFlowId?: string) =>
         run(
           vendor,
           "auth-start",
@@ -970,19 +976,17 @@ function useVendorActions(
             if (item.authFlow !== null) clearProviderAuthFlowTracking(qc, deviceKey, vendor, item.authFlow.flowId);
             return item;
           },
-          { rethrow: true },
+          { rethrow: true, mergeItem: (existing, incoming) => mergeAuthFlowResult(existing, incoming, "start", previousFlowId) },
         ),
       submitAuth: (vendor: AgentVendor, body: ProviderSubmitAuthRequest) =>
         run(vendor, "auth-submit", () => client.postProviderAuthSubmit(vendor, body), synced),
-      cancelAuth: (vendor: AgentVendor, body: ProviderCancelAuthRequest) => {
-        if (!body.onlyIfWaiting) {
-          markProviderAuthFlowCancelled(qc, deviceKey, vendor, body.flowId);
-          qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) => clearCancelledAuthFlow(prev, vendor, body.flowId));
-        }
-        return run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, body), {
-          rethrow: body.onlyIfWaiting,
-          mergeItem: (existing, incoming) => preserveNewerActiveAuthFlow(existing, incoming, body.flowId),
-        });
+      isCleaningAuth: (vendor: AgentVendor, id: string) => isCleaningAuthFlow(qc, deviceKey, vendor, id),
+      cleanupAuth: (vendor: AgentVendor, id: string) =>
+        cleanupAuthFlow(qc, deviceKey, vendor, id, () => cancel(vendor, id, true)).catch(() => null),
+      cancelAuth: (vendor: AgentVendor, flowId: string) => {
+        markProviderAuthFlowCancelled(qc, deviceKey, vendor, flowId);
+        qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) => clearCancelledAuthFlow(prev, vendor, flowId));
+        return cancel(vendor, flowId);
       },
       saveApiKey: (vendor: AgentVendor, body: ProviderSaveApiKeyRequest) =>
         run(vendor, "auth-api-key", () => client.postProviderAuthApiKey(vendor, body), synced),
@@ -1047,11 +1051,7 @@ export function useProvidersSetting({
   const [busyKey, actionGuard] = useProviderActionGuard(effectiveDeviceKey);
   const queryKey = useMemo(() => PROVIDERS_QUERY_KEY(effectiveDeviceKey), [effectiveDeviceKey]);
 
-  const {
-    data: status,
-    error: queryError,
-    isFetching,
-  } = useQuery(
+  const { data: status, error: queryError, isFetching } = useQuery(
     {
       queryKey,
       queryFn: async () => stripCancelledAuthFlows(qc, effectiveDeviceKey, await targetClient.fetchProviders()),

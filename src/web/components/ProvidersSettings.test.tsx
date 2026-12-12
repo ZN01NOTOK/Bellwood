@@ -353,6 +353,50 @@ describe("remote sign-in synchronization", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps a remote verification visible when leaving during submit and reopening before cleanup returns", async () => {
+    const { api, user, pane, poll, flow, vendor, update, open } = await openFlow({ switchAccount: true });
+    const submit = deferred<void>();
+    const cleanup = deferred<void>();
+    const verifying = { ...flow, phase: "verifying" as const };
+    api.providerAuthSubmit = async () => {
+      const response = update(verifying);
+      await submit.promise;
+      return response;
+    };
+    api.providerAuthCancel = async () => {
+      const response = update(verifying);
+      await cleanup.promise;
+      return response;
+    };
+    await user.type(within(pane).getByRole("textbox"), "callback");
+    await user.click(within(pane).getByRole("button", { name: "Submit" }));
+    expect(api.callsTo("POST", /auth\/submit$/)).toHaveLength(1);
+    expect(within(pane).getByText("Waiting for browser…")).toBeVisible();
+    await user.click(within(screen.getByTestId(`provider-row-${vendor}`)).getByRole("button"));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    await poll(verifying);
+    expect(screen.getByText("Verifying…")).toBeVisible();
+    expect(api.callsTo("POST", /auth\/cancel$/).map((c) => c.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
+    await act(async () => { submit.resolve(); });
+    expect(open).toHaveBeenCalledTimes(1);
+    await poll({ ...flow, phase: "failed", error: "Verification failed" });
+    expect(screen.getByText("Verification failed")).toBeVisible();
+    await act(async () => { cleanup.resolve(); });
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.getByText("Verification failed")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open sign-in page" }));
+    await poll({ ...flow, phase: "succeeded" });
+    expect(await screen.findByRole("button", { name: "Switch account" })).toBeVisible();
+  });
+
+  it("conditionally cleans up a starting flow and never retries an old daemon rejection", async () => {
+    const { api, user, pane, flow } = await openFlow({ starting: true });
+    api.providerAuthCancel = () => ({ status: 400, body: { error: "Unknown key onlyIfWaiting" } });
+    await user.click(within(pane).getByRole("tab", { name: "Device code" }));
+    expect(api.callsTo("POST", /auth\/cancel$/).map((c) => c.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps explicit cancellation available during verification", async () => {
     const { api, pane, poll, flow, user } = await openFlow();
     await poll({ ...flow, phase: "verifying" });
@@ -1240,7 +1284,10 @@ describe("桌面端 Settings → Providers", () => {
 
     await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
     await user.click(await screen.findByRole("option", { name: "Tokyo" }));
-    await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`))).toHaveLength(2));
+    expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`)).map((c) => c.body)).toEqual([
+      { flowId: "flow-cancel-1", onlyIfWaiting: true },
+      { flowId: "flow-cancel-2", onlyIfWaiting: true },
+    ]);
   });
 
   it("degrades to full-sheet drill-down below 48rem sheet width, keeps update progress inline, and restores trigger focus on close", async () => {
@@ -1782,7 +1829,7 @@ describe("桌面端 Settings → Providers", () => {
       await gates[0]!.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-leave-tab" }));
+    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-leave-tab", onlyIfWaiting: true }));
 
     await user.click(screen.getByRole("tab", { name: "Providers" }));
     const { panel: panel2 } = await startBrowserSignIn();
@@ -1793,7 +1840,7 @@ describe("桌面端 Settings → Providers", () => {
       await gates[1]!.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-close-x" }));
+    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-close-x", onlyIfWaiting: true }));
 
     act(() => {
       setDialogOpen(true);
@@ -1807,7 +1854,7 @@ describe("桌面端 Settings → Providers", () => {
       await gates[2]!.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-close-ext" }));
+    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-close-ext", onlyIfWaiting: true }));
 
     act(() => {
       setDialogOpen(true);
@@ -1822,7 +1869,7 @@ describe("桌面端 Settings → Providers", () => {
       await gates[3]!.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-reopen" }));
+    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-reopen", onlyIfWaiting: true }));
 
     const { detail: detail5 } = await startBrowserSignIn();
     await user.click(within(detail5).getByRole("tab", { name: "API key" }));
@@ -1831,14 +1878,14 @@ describe("桌面端 Settings → Providers", () => {
       await gates[4]!.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-method-switch" }));
+    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-method-switch", onlyIfWaiting: true }));
 
     await user.click(within(detail5).getByRole("tab", { name: "Google Account" }));
     await user.click(within(detail5).getByRole("button", { name: "Continue in browser" }));
     await within(detail5).findByPlaceholderText("Paste code or redirect URL…");
     expect(openSpy).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("tab", { name: "General" }));
-    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-active-leave" }));
+    await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-active-leave", onlyIfWaiting: true }));
   });
 
   it("cancels abandoned in-flight OAuth starts after closing or stepping back and reopening the same provider", async () => {
@@ -1920,7 +1967,7 @@ describe("桌面端 Settings → Providers", () => {
       await gateDirectApiKey.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodiesFor(v1)).toContainEqual({ flowId: "flow-direct-reopen-apikey" }));
+    await waitFor(() => expect(cancelBodiesFor(v1)).toContainEqual({ flowId: "flow-direct-reopen-apikey", onlyIfWaiting: true }));
     expect(within(reopenedApiKey).getByRole("tab", { name: "API key" })).toHaveAttribute("aria-selected", "true");
 
     await user.click(within(reopenedApiKey).getByRole("button", { name: "Done" }));
@@ -1936,7 +1983,7 @@ describe("桌面端 Settings → Providers", () => {
       await gateDirectBrowser.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodiesFor(v1)).toContainEqual({ flowId: "flow-direct-reopen-browser" }));
+    await waitFor(() => expect(cancelBodiesFor(v1)).toContainEqual({ flowId: "flow-direct-reopen-browser", onlyIfWaiting: true }));
 
     await user.click(await within(reopenedBrowser).findByRole("button", { name: "Continue in browser" }));
     expect(openSpy).toHaveBeenCalledExactlyOnceWith("https://example.test/fresh-browser", "_blank", "noopener,noreferrer");
@@ -1966,8 +2013,25 @@ describe("桌面端 Settings → Providers", () => {
       await gateSwitchAccount.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(cancelBodiesFor(v0)).toContainEqual({ flowId: "flow-switch-back-reopen" }));
+    await waitFor(() => expect(cancelBodiesFor(v0)).toContainEqual({ flowId: "flow-switch-back-reopen", onlyIfWaiting: true }));
     expect(within(switchPane2).getByRole("tab", { name: "API key" })).toHaveAttribute("aria-selected", "true");
+
+    const stale = deferred<{ status: number; body: ProviderStatusItem }>();
+    api.providerAuthStart = () => stale.promise;
+    await user.click(within(switchPane2).getByRole("tab", { name: "Browser" }));
+    await user.click(within(switchPane2).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(switchPane2).getByRole("button", { name: vendorLabel(v0) }));
+    await user.click(await within(panel).findByRole("button", { name: "Switch account" }));
+    const fresh = makeFlowItem(v0, "replacement", "waiting_browser", null);
+    status = { ...status, providers: status.providers.map((p) => p.vendor === v0 ? { ...fresh, authFlow: { ...fresh.authFlow!, phase: "verifying" } } : p) };
+    await user.click(within(panel).getByRole("button", { name: "Refresh" }));
+    expect(await within(panel).findByText("Verifying…")).toBeVisible();
+    api.providerAuthCancel = () => ({ status: 404, body: { error: "Active sign-in session not found" } });
+    await act(async () => {
+      stale.resolve({ status: 200, body: makeFlowItem(v0, "replaced", "waiting_browser", null) });
+    });
+    await waitFor(() => expect(cancelBodiesFor(v0)).toContainEqual({ flowId: "replaced", onlyIfWaiting: true }));
+    expect(within(panel).getByText("Verifying…")).toBeVisible();
   });
 
   it("cancels abandoned in-flight OAuth starts across vendor or computer round-trips and ignores stale completions on reopened sheets", async () => {
@@ -2058,7 +2122,7 @@ describe("桌面端 Settings → Providers", () => {
       await gateVendorRoundTrip.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-roundtrip" }));
+    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-roundtrip", onlyIfWaiting: true }));
 
     await user.click(within(v1Reopened).getByRole("tab", { name: "Google Account" }));
     await user.click(within(v1Reopened).getByRole("button", { name: "Continue in browser" }));
@@ -2079,7 +2143,7 @@ describe("桌面端 Settings → Providers", () => {
       await gateComputerRoundTrip.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-computer-roundtrip" }));
+    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-computer-roundtrip", onlyIfWaiting: true }));
     expect(api.callsTo("POST", new RegExp(`^/d/${TOKYO_ID}/api/providers/${v1}/auth/cancel$`))).toHaveLength(0);
 
     await user.type(within(v1AfterComputer).getByPlaceholderText("AIza..."), "AIza-stale");
@@ -2126,7 +2190,7 @@ describe("桌面端 Settings → Providers", () => {
       await gateVendorSyncInterrupt.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-sync-interrupt" }));
+    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-sync-interrupt", onlyIfWaiting: true }));
   });
 
   it("P1-1: Device code tab primary button says Get device code initially and after cancelling", async () => {

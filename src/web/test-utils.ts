@@ -982,7 +982,7 @@ export class FakeApi {
       authFlow:
         body.methodId === "device_code"
           ? {
-              flowId: `flow-${vendor}`,
+              flowId: `device-flow-${vendor}`,
               methodId: body.methodId,
               phase: "waiting_device_code",
               authorizeUrl: null,

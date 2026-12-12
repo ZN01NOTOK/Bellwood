@@ -1025,6 +1025,10 @@ exec "${process.execPath}" "${jsPath}" "$@"
       secrets: tokyoSecrets,
     });
     const tokyoModels = createModelCatalogs({ sources: {} });
+    let releaseInput!: () => void;
+    const input = new Promise<void>((resolve) => { releaseInput = resolve; });
+    let onInput!: (signal: AbortSignal) => void;
+    const entered = new Promise<AbortSignal>((resolve) => { onInput = resolve; });
     let releaseAuth!: () => void;
     const authHold = new Promise<void>((r) => {
       releaseAuth = r;
@@ -1044,7 +1048,10 @@ exec "${process.execPath}" "${jsPath}" "$@"
             };
           },
           async startAuthFlow(_ctx, _input, hooks, signal) {
-            hooks.onUserInput(() => {});
+            hooks.onUserInput(() => {
+              onInput(signal);
+              return input;
+            });
             hooks.onAuthorizeUrl("https://cursor.com/cli-login?session=secret_tokyo_99");
             await Promise.race([
               authHold,
@@ -1132,17 +1139,27 @@ exec "${process.execPath}" "${jsPath}" "$@"
       expect(cancelled.json().authFlow.phase).toBe("cancelled");
 
       const flowId = (await start()).json().authFlow.flowId;
-      const submitted = await entryApp.inject({
+      expect((await cleanup(startedItem.authFlow.flowId)).statusCode).toBe(404);
+      const submitting = entryApp.inject({
         method: "POST",
         url: `/d/${tokyoId}${API_PATHS.providerAuthSubmit("cursor")}`,
         headers,
         payload: JSON.stringify({ flowId, input: "test-code" }),
-      });
-      expect(submitted.json().authFlow.phase).toBe("verifying");
+      }).then((response) => response.json());
+      const signal = await entered;
       const late = await cleanup(flowId);
       expect(late.statusCode).toBe(200);
       expect(late.json().authFlow.phase).toBe("verifying");
+      expect(signal.aborted).toBe(false);
+      releaseInput();
+      expect((await submitting).authFlow.phase).toBe("verifying");
+      const explicit = await entryApp.inject({
+        method: "POST", url: `/d/${tokyoId}${API_PATHS.providerAuthCancel("cursor")}`, headers, payload: JSON.stringify({ flowId }),
+      });
+      expect(explicit.json().authFlow.phase).toBe("cancelled");
+      expect(signal.aborted).toBe(true);
     } finally {
+      releaseInput();
       releaseAuth();
       await tokyoManager.close();
       await tokyoModels.close();
@@ -1556,7 +1573,7 @@ process.exit(1);
     const runtime = createVendorRuntimeResolver({ paths, userHome: tempHome, baseEnv: env, platform: "linux", secrets });
     const models = createModelCatalogs({ sources: {} });
 
-    let mode: "browser_delayed" | "browser_fail" | "device" | "browser_hang" = "browser_delayed";
+    let mode: "browser_delayed" | "browser_fail" | "device" | "browser_hang" | "superseded" = "browser_delayed";
     let emitUrl: ((url: string) => void) | null = null;
     let finishFlow: (() => void) | null = null;
     let failFlow: ((err: Error) => void) | null = null;
@@ -1613,6 +1630,7 @@ process.exit(1);
           });
           return;
         }
+        if (mode === "superseded") holdNextInspect = true;
         emitUrl = (url: string) => hooks.onAuthorizeUrl(url);
         await new Promise<void>((resolve, reject) => {
           finishFlow = resolve;
@@ -1662,6 +1680,12 @@ process.exit(1);
       const otherInitial = (await secondManager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
       expect(otherInitial.authRevision!.instance).not.toBe(instance);
       expect(otherInitial.authRevision!.epoch).toBeGreaterThan(epoch);
+
+      const abandoned = await manager.startAuth("agy", { methodId: "browser" }, "sess:1");
+      expect(abandoned.authFlow?.phase).toBe("starting");
+      const cleanup = { flowId: abandoned.authFlow!.flowId, onlyIfWaiting: true };
+      await expect(manager.cancelAuth("agy", cleanup, "sess:2")).rejects.toThrow(/another client/);
+      expect((await manager.cancelAuth("agy", cleanup, "sess:1")).authFlow?.phase).toBe("cancelled");
 
       const started = await manager.startAuth("agy", { methodId: "browser" }, "sess:1");
       expect(started.authFlow?.phase).toBe("starting");
@@ -1737,9 +1761,17 @@ process.exit(1);
       }, 3_000);
       const expired = (await secondManager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
       expect(expired.authRevision!.seq).toBeGreaterThan(expStart.authRevision!.seq);
+      const expiredCleanup = await secondManager.cancelAuth("agy", { flowId: expStart.authFlow!.flowId, onlyIfWaiting: true }, "sess:1");
+      expect(expiredCleanup.authFlow?.phase).toBe("expired");
+      expect(expiredCleanup.authRevision).toEqual(expired.authRevision);
 
+      mode = "superseded";
+      const staleStart = manager.startAuth("agy", { methodId: "browser" }, "sess:1");
+      await inspectEnteredPromise;
       mode = "browser_hang";
       const flow1 = await manager.startAuth("agy", { methodId: "browser" }, "sess:1");
+      releaseInspect();
+      await expect(staleStart).rejects.toThrow(/replaced/);
       holdNextInspect = true;
       inspectEnteredPromise = new Promise<void>((r) => {
         inspectEntered = r;

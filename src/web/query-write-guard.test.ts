@@ -21,7 +21,7 @@ const WEB_DIR = resolve(import.meta.dirname);
 const LEGACY_UNGUARDED_WRITERS: Readonly<Record<string, number>> = {
   "composer-suggest.ts": 3,
   "models.tsx": 1,
-  "settings-model.ts": 5,
+  "settings-model.ts": 1,
 };
 
 const CACHE_WRITE_METHODS = new Set(["setQueryData", "setQueriesData"]);
@@ -786,7 +786,7 @@ describe("query cache writes share one generation per query", () => {
       { "settings-model.ts": LEGACY_UNGUARDED_WRITERS["settings-model.ts"]! },
     );
     expect(grown).toHaveLength(1);
-    expect(grown[0]).toMatch(/^settings-model\.ts has 6 unguarded query cache write\(s\), 5 allowed/u);
+    expect(grown[0]).toMatch(/^settings-model\.ts has 2 unguarded query cache write\(s\), 1 allowed/u);
 
     const hit = ["a.ts:1 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"];
     expect(checkUnguardedCacheWriters(new Map([["a.ts", hit]]), { "a.ts": 1 })).toEqual([]);

@@ -744,10 +744,10 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         }
       })();
 
-      if (authStartWaitMs > 0) {
-        await Promise.race([readySignalPromise, delay(authStartWaitMs)]);
-      }
-      return buildVendorItem(vendor, ownerKey);
+      if (authStartWaitMs > 0) await Promise.race([readySignalPromise, delay(authStartWaitMs)]);
+      const item = await buildVendorItem(vendor, ownerKey);
+      if (item.authFlow?.flowId !== flow.flowId) throw new ProviderRequestError(409, "Sign-in session was replaced");
+      return item;
     },
 
     async submitAuth(vendor, req, ownerKey) {
@@ -822,7 +822,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (flow.ownerKey !== ownerKey) {
         throw new ProviderRequestError(403, "Sign-in session belongs to another client");
       }
-      if (req.onlyIfWaiting && flow.phase !== "waiting_browser" && flow.phase !== "waiting_device_code") return buildVendorItem(vendor, ownerKey);
+      if (req.onlyIfWaiting && (flow.phase === "verifying" || !isFlowInProgress(flow.phase) || flow.expiredByTimer)) return buildVendorItem(vendor, ownerKey);
       if (!(await abortAndWaitAuthFlow(slot))) authRevision.touch();
       return buildVendorItem(vendor, ownerKey);
     },

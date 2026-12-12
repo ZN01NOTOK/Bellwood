@@ -316,17 +316,17 @@ function useOwnedAuthCancellation(
   inSignIn: boolean,
   sheetItem: ProviderStatusItem | undefined,
   deviceKey: string,
-  cancelAuth: ProvidersSettingModel["cancelAuth"],
+  cleanupAuth: ProvidersSettingModel["cleanupAuth"],
   session?: ProvidersHostSession,
 ): () => void {
-  const activeRef = useRef<{ vendor: AgentVendor; flowId: string; cancel: ProvidersSettingModel["cancelAuth"] } | null>(null);
+  const activeRef = useRef<(() => void) | null>(null);
   const prevDeviceKeyRef = useRef(deviceKey);
 
   const cancel = useCallback(() => {
     const active = activeRef.current;
     if (active === null) return;
     activeRef.current = null;
-    void active.cancel(active.vendor, { flowId: active.flowId }).catch(() => null);
+    active();
   }, []);
 
   const flow = sheetItem?.authFlow;
@@ -344,8 +344,8 @@ function useOwnedAuthCancellation(
       prevDeviceKeyRef.current = deviceKey;
       cancel();
     }
-    activeRef.current = vendor !== null && flowId !== null ? { vendor, flowId, cancel: cancelAuth } : null;
-  }, [cancel, cancelAuth, deviceKey, flowId, vendor]);
+    activeRef.current = vendor !== null && flowId !== null ? () => void cleanupAuth(vendor, flowId) : null;
+  }, [cancel, cleanupAuth, deviceKey, flowId, vendor]);
 
   return cancel;
 }
@@ -478,7 +478,7 @@ export function ProvidersSettings({
     sheet?.mode === "signin",
     sheetItem,
     model.deviceKey,
-    model.cancelAuth,
+    model.cleanupAuth,
     session,
   );
 

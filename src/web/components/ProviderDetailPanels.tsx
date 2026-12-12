@@ -131,18 +131,22 @@ function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingMod
   );
   const observe = useCallback((current: CachedProviderItem) => {
     const { vendor, authFlow: flow } = current;
+    if (flow?.phase === "verifying") {
+      watchedFlowIdRef.current = flow.ownedByOtherClient ? null : flow.flowId;
+      return;
+    }
     const watched = watchedFlowIdRef.current;
     if (watched && model.isAuthFlowCancelled(vendor, watched)) {
       watchedFlowIdRef.current = null;
       return;
     }
     const owned = flow !== null && !flow.ownedByOtherClient && watched === flow.flowId;
-    if (flow?.phase === "verifying" || (owned && flow.phase === "starting")) return;
+    if (owned && flow.phase === "starting") return;
     // A late action from a closed sheet can update the row, but cannot finish a reopened sheet.
     if (!returnToAccount && isProviderAuthenticated(current) && (owned || !current.fromAction)) {
       watchedFlowIdRef.current = null;
       if (owned && (flow.phase === "waiting_browser" || flow.phase === "waiting_device_code")) {
-        void model.cancelAuth(vendor, { flowId: flow.flowId, onlyIfWaiting: true }).catch(() => null);
+        void model.cleanupAuth(vendor, flow.flowId);
       }
       onDone();
       return;
@@ -165,7 +169,7 @@ type SignInFlow = NonNullable<ProviderStatusItem["authFlow"]>;
 
 function flowStateFor(item: ProviderStatusItem, method: SignInMethod | null) {
   const flow = method !== null && item.authFlow?.methodId === method.id ? item.authFlow : null;
-  const activeFlow = flow !== null && isProviderAuthFlowActive(flow.phase) ? flow : null;
+  const activeFlow = flow && isProviderAuthFlowActive(flow.phase) ? flow : null;
   const terminalFlowError = flow !== null && (flow.phase === "failed" || flow.phase === "expired") && flow.error ? flow.error : null;
   return { activeFlow, terminalFlowError };
 }
@@ -504,18 +508,14 @@ export function ProviderSignInBody({
   const { activeFlow, terminalFlowError } = flowStateFor(item, selectedMethod);
   const displayedError = localError ?? terminalFlowError;
 
-  const cancelCurrentFlowIfOwned = useCallback(async () => {
-    const flow = item.authFlow;
-    if (flow && isProviderAuthFlowActive(flow.phase) && !flow.ownedByOtherClient) {
-      await model.cancelAuth(item.vendor, { flowId: flow.flowId }).catch(() => null);
-    }
-  }, [item.authFlow, item.vendor, model]);
-
   const handleCancelFlow = async () => {
     watchedFlowIdRef.current = null;
     setLocalError(null);
     setManualInput("");
-    await cancelCurrentFlowIfOwned();
+    const flow = item.authFlow;
+    if (flow && isProviderAuthFlowActive(flow.phase) && !flow.ownedByOtherClient) {
+      await model.cancelAuth(item.vendor, flow.flowId);
+    }
   };
 
   const handleTargetChange = (nextTargetId: string) => {
@@ -540,7 +540,9 @@ export function ProviderSignInBody({
     setLocalError(null);
     setManualInput("");
     selection.setMethodId(nextMethodId);
-    void cancelCurrentFlowIfOwned();
+    if (activeFlow && !activeFlow.ownedByOtherClient) {
+      void model.cleanupAuth(item.vendor, activeFlow.flowId);
+    }
   };
 
   const runSubmit = async (task: () => Promise<void>) => {
@@ -560,25 +562,20 @@ export function ProviderSignInBody({
     const startedMethodId = selectedMethod.id;
     const startedTargetId = targetId;
     await runSubmit(async () => {
-      const updated = await model.startAuth(item.vendor, {
+      const active = () => activeSelectionRef.current.methodId === startedMethodId &&
+        activeSelectionRef.current.targetId === startedTargetId && (isActive?.() ?? true);
+      await model.startAuth(item.vendor, {
         methodId: startedMethodId,
         ...(selectedMethod.kind === "browser_oauth" && variantId !== undefined ? { variantId } : {}),
         ...(startedTargetId !== undefined ? { targetId: startedTargetId } : {}),
         remoteHint: model.isRemoteTarget,
+      }, {
+        active,
+        claim: (id, current) => {
+          watchedFlowIdRef.current = id;
+          if (current?.authFlow?.flowId === id) observe(current);
+        },
       });
-      if (!updated?.authFlow) return;
-      const nextFlow = updated.authFlow;
-      const selectionChanged =
-        activeSelectionRef.current.methodId !== startedMethodId ||
-        activeSelectionRef.current.targetId !== startedTargetId;
-      if (selectionChanged || (isActive !== undefined && !isActive())) {
-        if (nextFlow.phase !== "verifying" && isProviderAuthFlowActive(nextFlow.phase) && !nextFlow.ownedByOtherClient) {
-          void model.cancelAuth(item.vendor, { flowId: nextFlow.flowId }).catch(() => null);
-        }
-        return;
-      }
-      watchedFlowIdRef.current = nextFlow.flowId;
-      observe(updated);
     });
   };
 

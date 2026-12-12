@@ -24,6 +24,13 @@ function scansRepoSourceTree(text: string): boolean {
 }
 
 describe("scripts/test-related.ts", () => {
+  let trackedFiles: readonly string[] | undefined;
+  function trackedTestFiles() {
+    return (trackedFiles ??= execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean));
+  }
+
   const dirs: string[] = [];
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -267,9 +274,7 @@ process.exit(code);
 
   it("always selects scripts/review-stamp-gate.test.ts when tracked source files or REVIEW.md change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     for (const source of ["src/daemon/git/relay-carry.ts", "src/daemon/ledger/loaded-skills.ts", "REVIEW.md"]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("scripts/review-stamp-gate.test.ts");
@@ -278,9 +283,7 @@ process.exit(code);
 
   it("selects test/eval/fixtures.test.ts only when test/eval files change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     const select = (changedFiles: string[]) => selectFastLocalTests({ changedFiles, allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS }).testFiles;
     expect(ALWAYS_RUN_TESTS).not.toContain("test/eval/fixtures.test.ts");
     expect(select(["test/eval/replay/install/prelude.md"])).toContain("test/eval/fixtures.test.ts");
@@ -289,18 +292,14 @@ process.exit(code);
 
   it("selects src/web/ui-contract.test.ts when only test/ui-hig-guard.ts changes", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     const plan = selectFastLocalTests({ changedFiles: ["test/ui-hig-guard.ts"], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
     expect(plan.testFiles).toContain("src/web/ui-contract.test.ts");
   });
 
   it("selects all scroll-follow and virtual-list suites when scroll modules change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     for (const source of ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("src/web/stick-to-bottom.test.tsx");
@@ -320,9 +319,7 @@ process.exit(code);
 
   it("selects user-blocker, ask, and task-graph-app suites when GraphCanvas, ActiveTab, or task-card components change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     for (const source of ["src/web/components/GraphCanvas.tsx", "src/web/components/ActiveTab.tsx"]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("src/web/user-blocker.test.tsx");
@@ -339,9 +336,7 @@ process.exit(code);
 
   it("selects task-graph and user-blocker suites when graph or blocker components change without triggering on unrelated components", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     for (const source of [
       "src/web/components/ActiveTab.tsx",
       "src/web/components/GraphCanvas.tsx",
@@ -389,9 +384,7 @@ process.exit(code);
 
   it("selects layout-switch.test.tsx when RouterWorkbench.tsx or RouterStream.tsx changes, and task-graph suites when usePendingWorkerNavigation.ts changes", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     for (const source of ["src/web/components/RouterWorkbench.tsx", "src/web/components/RouterStream.tsx"]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("src/web/layout-switch.test.tsx");
@@ -420,9 +413,7 @@ process.exit(code);
 
   it("selects prompt-fingerprint, migration-snapshot, and shared contract tests when hub, prompt, or vendor-spec sources change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     for (const source of ["src/shared/hub.ts", "src/shared/hub-manual.ts"]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("src/daemon/launch-fingerprint.test.ts");
@@ -487,9 +478,7 @@ process.exit(code);
 
   it("selects src/web/settings-model.test.ts when src/web/ui/button.tsx changes without widening to unrelated primitives", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
     const buttonPlan = selectFastLocalTests({
       changedFiles: ["src/web/ui/button.tsx"],
       allTestFiles,
@@ -508,9 +497,7 @@ process.exit(code);
 
   it("selects dialog mobile, m2 memory placeholder, and memory-audit consumer tests when dialog, MemoryEditor, or memory-index-audit sources change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
 
     const dialogPlan = selectFastLocalTests({
       changedFiles: ["src/web/ui/dialog.tsx"],
@@ -547,9 +534,7 @@ process.exit(code);
 
   it("scopes ledger-access and codex-schema-drift to their source globs instead of running them on unrelated edits", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
-    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
-      .split("\0")
-      .filter(Boolean);
+    const allTestFiles = trackedTestFiles();
 
     expect(ALWAYS_RUN_TESTS).not.toContain("test/smoke/ledger-access.test.ts");
     expect(ALWAYS_RUN_TESTS).not.toContain("test/mock-llm/codex-schema-drift.acceptance.test.ts");

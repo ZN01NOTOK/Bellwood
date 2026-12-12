@@ -153,6 +153,41 @@ describe("main", () => {
     expect(noMatch.out[0]).toBe("No REVIEW.md rules matched.");
   });
 
+  it("suggests planned paths only when --git has no input", () => {
+    const { deps, out } = fakeDeps({ gitDiffFiles: () => [] });
+    expect(main(["--git"], deps)).toBe(0);
+    expect(out[0]).toContain("No changed paths");
+    expect(out[0]).toContain("--git <path>");
+    expect(main(["--git", "docs/unrelated.md"], deps)).toBe(0);
+    expect(out[1]).toBe("No REVIEW.md rules matched.");
+  });
+
+  it("matches unstaged, staged and untracked paths against base rules before the first branch commit", () => {
+    const repo = mkdtempSync(join(tmpdir(), "match-review-rules-"));
+    dirs.push(repo);
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "REVIEW.md"), SAMPLE_REVIEW_MD);
+    writeFileSync(join(repo, ".gitignore"), ".github/ignored.yml\n");
+    mkdirSync(join(repo, ".github"));
+    writeFileSync(join(repo, ".github/old.yml"), "old\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    git(repo, "checkout", "-qb", "feature");
+
+    writeFileSync(join(repo, "REVIEW.md"), "# no rules\n");
+    git(repo, "mv", ".github/old.yml", ".github/staged.yml");
+    writeFileSync(join(repo, ".github/new file.yml"), "new\n");
+    writeFileSync(join(repo, ".github/ignored.yml"), "ignored\n");
+    const out: string[] = [];
+    const deps = { ...createDefaultDeps(repo), stdout: (text: string) => out.push(text) };
+    expect(main(["--git"], deps)).toBe(0);
+    expect.soft(out[0]).toContain("Matched: REVIEW.md");
+    expect.soft(out[0]).toContain(".github/old.yml");
+    expect.soft(out[0]).toContain(".github/staged.yml");
+    expect.soft(out[0]).toContain(".github/new file.yml");
+    expect(out[0]).not.toContain(".github/ignored.yml");
+  });
+
   it("loads REVIEW.md from base ref in --git mode even when the branch narrows Trigger globs", () => {
     const repo = mkdtempSync(join(tmpdir(), "match-review-rules-"));
     dirs.push(repo);

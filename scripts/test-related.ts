@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { GIT_MAX_BUFFER_BYTES, KILL_WAIT_MS, TEST_RELATED_LOCAL_MAX_WORKERS } from "../src/shared/limits.ts";
 import { SANDBOX_SKIP_LOG_ENV } from "../test/sandbox-probes.ts";
+import { collectChangedFiles } from "./changed-files.ts";
 import {
   formatFastExplainLines,
   loadVitestProjectSpecs,
@@ -46,12 +47,7 @@ function gitLines(cwd: string, args: string[]): string[] {
 
 /** Files changed since the merge base with `base`, plus staged, unstaged, and untracked files, as repo-relative POSIX paths. */
 export function listChangedFiles(cwd: string, base: string): string[] {
-  const files = [
-    ...gitLines(cwd, ["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`]),
-    ...gitLines(cwd, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]),
-    ...gitLines(cwd, ["ls-files", "-z", "--others", "--exclude-standard"]),
-  ];
-  return [...new Set(files)].sort();
+  return collectChangedFiles((args) => gitLines(cwd, args), base, "both-paths").sort();
 }
 
 /** The closing note when the sandbox made tests skip: CI still runs them, so this run cannot vouch for them. */

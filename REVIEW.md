@@ -22,7 +22,7 @@ Run both checks before grading any diff or issuing a verdict:
 
 ## Match rules by path
 
-1. Run `node scripts/match-review-rules.ts --git` (or pass planned file paths before editing) to match `git diff --name-only origin/main...HEAD` against each rule's `Trigger:` patterns.
+1. Run `node scripts/match-review-rules.ts --git` to match the branch diff (`origin/main...HEAD`), staged and unstaged changes, and non-ignored untracked files against the base rules' `Trigger:` patterns. The base defaults to `origin/main`, falls back to `main`, and can be set with `--base <ref>`. Before editing, append planned paths after `--git`.
 2. A rule applies when at least one changed file matches one of its `Trigger:` patterns. `*` matches inside one path segment, including dotfiles. `**` matches any number of directories, including hidden directories at any nesting depth.
 3. For each rule that applies, do what its `Check:` line says. Skip the rest. If no rule applies, skip this layer.
 4. In the hand-off, list the rules that applied.

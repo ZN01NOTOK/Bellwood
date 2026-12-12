@@ -145,7 +145,8 @@ export function createDefaultDeps(cwd: string = REPO_ROOT): MatchCliDeps {
     },
     readReviewMd: () => readFileSync(join(cwd, "REVIEW.md"), "utf8"),
     readGitReviewMd: (base) => execGit(["show", `${base}:REVIEW.md`], cwd),
-    gitDiffFiles: (base) => collectChangedFiles((args) => execGit(args, cwd).split("\0").filter(Boolean), base, "git-default"),
+    gitDiffFiles: (base) =>
+      collectChangedFiles((args) => execGit(args, cwd).split("\0").filter(Boolean), base, "git-default", { includeIndex: true }),
     stdout: (text) => console.log(text),
     stderr: (text) => console.error(text),
   };

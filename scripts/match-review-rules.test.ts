@@ -64,10 +64,10 @@ function fakeDeps(overrides: Partial<MatchCliDeps> = {}) {
   return { deps, out, err, gitBases, gitRuleBases };
 }
 
-function git(cwd: string, ...args: string[]): void {
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
     cwd,
-    stdio: "ignore",
+    encoding: "utf8",
   });
 }
 
@@ -186,6 +186,28 @@ describe("main", () => {
     expect.soft(out[0]).toContain(".github/staged.yml");
     expect.soft(out[0]).toContain(".github/new file.yml");
     expect(out[0]).not.toContain(".github/ignored.yml");
+  });
+
+  it("matches an index-only change after restoring the working tree to HEAD", () => {
+    const repo = mkdtempSync(join(tmpdir(), "match-review-rules-"));
+    dirs.push(repo);
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "REVIEW.md"), SAMPLE_REVIEW_MD);
+    mkdirSync(join(repo, ".github"));
+    const path = ".github/测试 file.yml";
+    writeFileSync(join(repo, path), "base\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    writeFileSync(join(repo, path), "staged\n");
+    git(repo, "add", path);
+    git(repo, "restore", "--worktree", "--source=HEAD", "--", path);
+    expect(git(repo, "diff", "--name-only", "-z", "HEAD")).toBe("");
+    expect(git(repo, "diff", "--cached", "--name-only", "-z")).toBe(path + "\0");
+
+    const out: string[] = [];
+    const deps = { ...createDefaultDeps(repo), stdout: (text: string) => out.push(text) };
+    expect(main(["--git"], deps)).toBe(0);
+    expect(out[0]).toContain(`Matched: ${path}`);
   });
 
   it("loads REVIEW.md from base ref in --git mode even when the branch narrows Trigger globs", () => {

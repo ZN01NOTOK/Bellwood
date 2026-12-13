@@ -22,19 +22,34 @@ Verification, CI, review, and merge mechanics for this repository. Every task fo
 - **Red checks.** A red check is yours to fix, including Linux `bwrap` and Windows jobs this machine cannot run. If the same failure is red on `main` or the test is flaky, report it as a problem instead of reporting done.
 - **Layered cloud workflows.** `check` (4 Ubuntu shards) runs on every pull request with no path filter so branch protection can require `check (ubuntu 1/4)` through `check (ubuntu 4/4)`. Touching platform code, drivers, process, pipe, git, or sync layers, `apps/windows/**`, or `test/windows/**` also triggers `.github/workflows/windows.yml`. Touching `apps/**`, packaging scripts, or `pnpm-lock.yaml` triggers the desktop installer workflows. Runs on `main` are never cancelled by a later merge. `.github/workflows/nightly.yml` runs the full suite on Ubuntu, Windows, and macOS against `main` at 14:17 UTC (22:17 Beijing time, off the top of the hour) every night to surface flaky tests. Release candidate tags run the same three suites (`check.yml`, `windows.yml`, `macos.yml`) plus `pnpm verify` on the tagged commit before `.github/workflows/release.yml` publishes anything ([Releasing](releasing.md#releasing)). `scripts/ci-workflows.test.ts` guards these rules and the desktop path filters.
 
+## Small change exception
+
+This repository requires an [independent verdict](#independent-verdict) by default. The Project Manager (PM) may skip dispatching a separate reviewer only after reading the full PR diff and confirming **all** of the following:
+
+- The change stays within one module.
+- The root cause is clear.
+- The fix involves no design choice.
+- No changed path matches [Paths that require a review stamp](../REVIEW.md#paths-that-require-a-review-stamp) on `main`.
+
+If any condition fails or is uncertain, use independent review. File count, a tests-only or docs-only diff, and an automatic review stamp never establish eligibility on their own.
+
+The PM applies the review checklist and matched rules and checks the evidence, including passing guard tests for documentation and rule-only changes. Before queueing, the PM must confirm all CI checks are green for that head and [record the verification](#merging-and-post-merge). Repeat the PM verification on every new head, even for an identical patch. This also applies to PRs already open.
+
+Both routes retain the local and cloud gates, required real-surface checks, prompt-cache requirements, merge queue, and this project's post-merge blind review of each batch.
+
 ## Independent verdict
 
 Steps 1 and 3 of `.agents/skills/poteto-mode/playbooks/shipping.md` apply. Bellwood adds:
 
 - **Who.** The Project Manager dispatches a Worker or Task Graph review step that wrote no part of the change. Prefer a different vendor from the implementation when one is available, and never hold a PR for want of one. The verifier does not fix; fixes go to a fresh Worker.
 - **What it does.** After "Before you review" in `REVIEW.md` on `main`, run the change on the real surface below, parent against head, and read the diff against `src/shared/review.ts`, the `REVIEW.md` rules matched by `node scripts/match-review-rules.ts --git`, and the written rules in `AGENTS.md` and `docs/` it touches. Run the related test files (and `pnpm verify` only when verifying UI or smoke behavior locally, as cloud CI runs `verify-smoke (ubuntu)`); with a PR, check cloud CI with `node scripts/wait-checks.ts <PR>` instead of the full `pnpm test:related`. Grade findings per "Grade every finding" in `REVIEW.md`: report poteto-mode's `PASS+NOTES` as `PASS` with notes in "问题", and record red CI, merge conflicts, or unavailable-vendor prompt-cache waivers in "问题" for the Project Manager at the merge gate rather than issuing a product `FAIL`.
-- **Documentation and rule-only PRs.** The verdict is the guard tests passing (`pnpm test:related` selects them) plus one read of the diff by a Worker that did not write it.
+- **Documentation and rule-only PRs.** Under independent review, the verdict is the guard tests passing (`pnpm test:related` selects them) plus one read of the diff by a Worker that did not write it.
 - **A verdict covers a patch.** After `main` moves, compare `git diff $(git merge-base origin/main <sha>) <sha> | git patch-id --stable` at the verdict SHA and the current head. An equal patch id keeps the verdict without a new run; otherwise follow Shipping step 3.
 - **After a `FAIL` (2-round cap).** After a first `FAIL`, a fresh Worker fixes it, and a fresh verdict on the new head checks the fix and same-root-cause variants within diff-touched functions and their direct callers (note variants elsewhere as `[Nit]` or follow-up). Review rounds cap at 2: after a second `FAIL`, stop dispatching fixes and have the Project Manager hand the branch to a read-only premise review to challenge the assumptions behind the failed fixes (`principle-attack-the-premise`) before deciding next steps.
 
 ### Verify on the real surface
 
-Real-surface verification belongs to independent review: the verifier runs these checks for the verdict rather than duplicating full real-device runs during implementation. Verification proves the behavior on the real artifact, never a proxy (`principle-prove-it-works`). An inconclusive or wrong-surface run is not a pass: say so in the report.
+In independent review, the verifier runs these checks for the verdict without duplicating full real-device runs during implementation. Under the small change exception, the PM verifies that the required runs compared parent against head and checks the results. Verification proves the behavior on the real artifact, never a proxy (`principle-prove-it-works`). An inconclusive or wrong-surface run is not a pass: say so in the report.
 
 - **Web changes.** Drive the changed screen in a real browser against an isolated Bellwood instance with a separate temporary data directory. For interface or interaction changes, pursue the user's goal from the rendered screen like a first-time user, and check wide and narrow widths.
 - **Native desktop changes.** Changes to the native shell, window sizing, native shortcuts, or OS-level interactions need a Computer Use run on a real machine against a temporary build and an isolated data directory. Use an authorized session and obtain the required human confirmations first, and respect the block on a Worker controlling its own workbench. If no authorized session can run, say which scenario stayed unverified and why.
@@ -56,10 +71,20 @@ Keep per-PR regression fixes, new guards and rules, and the nightly review pass 
 
 ## Merging and post-merge
 
-- **Branch protection and the merge queue.** `main` is protected and merges only through the merge queue. Add a pull request whose checks have all finished green, including path-filtered Windows and desktop jobs that ran, and whose head has a `PASS` verdict, with `gh pr merge <PR>`. The queue builds a temporary commit on a `gh-readonly-queue/main/...` branch from the latest `main` and any PRs queued ahead, runs the `check` workflow and the review-stamp gate on it, and squash-merges the PR when they pass; a failure removes the PR from the queue. Do not merge `main` into a PR just because it is behind; update the branch only for conflicts or a failure the queue reported. GitHub deletes the head branch after merge. Never push directly to `main`, and never queue a draft.
+- **Branch protection and the merge queue.** `main` is protected and merges only through the merge queue. Wait for all checks to finish green, including path-filtered Windows and desktop jobs that ran. Use `gh pr merge <PR>` only with an independent `PASS` covering the current patch. The queue builds a temporary commit on a `gh-readonly-queue/main/...` branch from the latest `main` and any PRs queued ahead, runs the `check` workflow and the review-stamp gate on it, and squash-merges the PR when they pass; a failure removes the PR from the queue. Do not merge `main` into a PR just because it is behind; update the branch only for conflicts or a failure the queue reported. GitHub deletes the head branch after merge. Never push directly to `main`, and never queue a draft.
+- **Queueing a [small change](#small-change-exception).** Pin `PR_ID` and `VERIFIED_SHA` from `gh pr view <PR> --json id,headRefOid` before verification. Confirm the full diff, green CI and published PR evidence for that exact PR and SHA. Never substitute a freshly fetched head. Use only this request for the exception:
+
+  ```sh
+  gh api graphql -f id="$PR_ID" -f sha="$VERIFIED_SHA" -f query='mutation($id: ID!, $sha: GitObjectID!) {
+    enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) {
+      mergeQueueEntry { id pullRequest { id headRefOid } }
+    }}'
+  ```
+
+  Report success only if the response has no errors and includes a queue entry ID with the verified PR ID and head SHA. Stop and recheck on a head change, unmet prerequisite, error or ambiguous result. Never fall back to `gh pr merge`, auto-merge or a gate bypass.
 - **Hard gates.** A PR whose prompt-cache comparison cannot run for an affected vendor merges only after the Project Manager asks the user with a decision card for that vendor, receives explicit approval, and records the decision card ID and the user's exact quote in the PR body. A measured `TokenUsage.cacheRead` regression always blocks merge regardless of any approval.
 - **Review stamp for high-risk paths.** For a PR that changes a path listed under "Paths that require a review stamp" in `REVIEW.md`, once the verdict on its head commit is `PASS` and cloud checks are green, the Project Manager posts the required `bellwood/review` `success` commit status with `node scripts/post-review-stamp.ts <PR> --sha <HEAD_SHA> [--account <login>]` (for example `--account maodesikeng-boop` when `gh`'s active account lacks write access) and then adds the PR to the merge queue without waiting for user approval to merge. On each queued commit the gate posts `bellwood/review` `success` only when every PR the commit contains has a `success` on its head, and `failure` otherwise. If the gate carries a prior stamp under the clean merge rule in `REVIEW.md`, or the patch id still matches the verdict SHA, post the stamp on the new head without a new verdict.
-- **Evidence in the PR.** The PR body's `## Verification` lists the verdict, its SHA, and the Worker that produced it, plus the real runs and their outcomes, and attaches screenshots or a video when they prove a claim. Anything that stayed unverified is named there with the reason.
+- **Evidence in the PR.** In `## Verification`, record the independent verdict, its SHA, and the Worker who issued it. For the exception, record PM verification instead, explaining how the full diff meets each condition and giving the verified head SHA. For either route, list checks and real runs with their outcomes, attach screenshots or a video when they prove a claim, and name anything unverified with the reason.
 - **Task Graph and daemon reload.** A Task Graph line shares one PR, and the Project Manager runs `hub graph finish` only after that PR merges. When a merged PR changes the daemon or the web UI, the Project Manager runs `hub self-reload` (with `--build` when `src/web/` changed) so the running daemon serves the new code.
 
 ## Updating a PR description

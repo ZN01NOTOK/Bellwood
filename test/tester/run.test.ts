@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_PATHS, VENDOR_LIST } from "../../src/shared/index.ts";
 import { ProductionGuardError, type BenchConfig } from "./bench.ts";
+import { main } from "./cli.ts";
 import { fakeBench, fakeComputer, providersAll } from "./fake-bench.ts";
 import { HISTORY_FILE, LATEST_DIR, readRuns } from "./history.ts";
-import { runTester } from "./run.ts";
+import * as tester from "./run.ts";
 import type { FlowObservation, FlowRunner, FlowSpec } from "./types.ts";
 
+const { runTester } = tester;
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -59,6 +61,58 @@ function flow(id: string, model: "fake" | "real", over: Partial<FlowSpec> = {}):
 
 const okRunner: FlowRunner = async (): Promise<FlowObservation> => ({ checks: [{ check: "ok", ok: true, detail: "fine" }], externalErrors: [], metrics: {}, evidence: [] });
 
+async function openReadyBench(config: BenchConfig) {
+  const binDir = join(config.root, "local", "user-home", ".local", "bin");
+  mkdirSync(binDir, { recursive: true });
+  for (const { cli } of VENDOR_LIST) writeFileSync(join(binDir, cli.command), "");
+  return fakeBench(config, { local: fakeComputer({ providers: providersAll("available", "linux") }) }).bench;
+}
+
+describe("tester run arguments", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const pr = ["--cadence", "pr", "--changed"];
+  it.each([
+    { args: [...pr, "a.ts", "b.ts"], unexpected: "b.ts", flag: "--changed" },
+    { args: ["--flow", "first", "second"], unexpected: "second", flag: "--flow" },
+  ])("rejects a bare $unexpected before loading the bench", async ({ args, unexpected, flag }) => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const load = vi.spyOn(tester, "loadBenchConfig");
+    expect(await main(["run", ...args, "--config", join(scratch(), "missing.json")])).toBe(2);
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/^tester usage:/));
+    expect(err.mock.calls[0]![0]).toContain(unexpected);
+    expect(err.mock.calls[0]![0]).toContain(flag);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { args: [...pr, "a.ts", "--changed", "b.ts"], ids: ["first", "second"] },
+    { args: [...pr, "README.md", "--changed", "b.ts"], ids: ["second"] },
+    { args: [...pr, "README.md"], ids: [] },
+    { args: [...pr, "a.ts"], ids: ["first"] },
+    { args: ["--flow", "first", "--flow", "second"], ids: ["first", "second"] },
+    { args: ["--cadence", "nightly"], ids: ["first", "second"] },
+  ])("runs the selected flows for $args", async ({ args, ids }) => {
+    const root = scratch();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(tester, "runTester").mockImplementation((options) => runTester({
+      ...options,
+      catalog: [
+        flow("first", "fake", { triggers: ["a.ts"] }),
+        flow("second", "fake", { triggers: ["b.ts"] }),
+        flow("manual", "fake", { triggers: ["b.ts"], manual: true }),
+      ],
+      runners: { first: okRunner, second: okRunner },
+      open: openReadyBench,
+    }));
+    expect(await main(["run", ...args, "--config", writeConfig(root)])).toBe(0);
+    const [record] = readRuns(join(root, "runs", HISTORY_FILE), 1).runs;
+    expect(record!.results).toMatchObject(ids.map((id) => ({ id, verdict: "pass" })));
+  });
+});
+
 describe("runTester", () => {
   it("throws on a config that fails the production guards before touching any instance", async () => {
     const root = scratch();
@@ -84,9 +138,6 @@ describe("runTester", () => {
   it("appends one record to history and writes summary.md and summary.json under runs/latest", async () => {
     const root = scratch();
     const configPath = writeConfig(root);
-    const binDir = join(root, "local", "user-home", ".local", "bin");
-    mkdirSync(binDir, { recursive: true });
-    for (const { cli } of VENDOR_LIST) writeFileSync(join(binDir, cli.command), "");
     const catalog = [flow("mesh.one", "fake")];
     const { record, summary } = await runTester({
       cadence: "nightly",
@@ -94,7 +145,7 @@ describe("runTester", () => {
       codeDir: root,
       catalog,
       runners: { "mesh.one": okRunner },
-      open: async (cfg) => fakeBench(cfg, { local: fakeComputer({ providers: providersAll("available", "linux") }) }).bench,
+      open: openReadyBench,
       now: () => new Date("2026-11-23T23:30:00Z"),
     });
     expect(summary.status).toBe("clean");

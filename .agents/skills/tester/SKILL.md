@@ -32,8 +32,8 @@ Commands (run from a checkout of this repository):
 node test/tester/cli.ts list                        # the flow catalog with pass rules and evidence
 node test/tester/cli.ts preflight                   # every boundary, plus the vendor coverage matrix
 node test/tester/cli.ts status                      # the latest summary
-node test/tester/cli.ts run --flow <id>...          # named flows
-node test/tester/cli.ts run --cadence pr --changed <file>...
+node test/tester/cli.ts run --flow mesh.cold-dial --flow lifecycle.restart-keeps-data
+node test/tester/cli.ts run --cadence pr --changed src/daemon/daemon.ts --changed src/shared/paths.ts
 node test/tester/cli.ts run --cadence rc
 node test/tester/cli.ts vendors install             # install missing vendor CLIs into the bench HOMEs
 ```
@@ -52,14 +52,15 @@ Exit codes: 0 clean, 1 product alert, 2 bench or coverage alert, or a usage erro
 
 ### Release candidate pass
 
-1. Deploy the candidate's commit: `run --cadence rc` deploys it to both computers and runs every non-manual flow.
+1. Run `run --cadence rc` from the candidate checkout. It attempts to deploy the local commit to the remote test computer when available and runs the automatic RC flows.
 2. Run the exploratory checklist below for every area.
-3. Hand the owner the manual items from the summary (tap a card on the phone, Stop on the phone, a glance at long cards and files on the phone) as a short checklist, and wait for the answers before you report.
+3. Give the owner the full manual checklist from the RC summary and wait for the answers before you report.
 4. Report one verdict per flow, the coverage matrix, the exploratory findings, and the manual answers.
 
 ### PR check
 
-1. Run `run --cadence pr --changed <every changed file>`. It deploys the PR head to both computers and runs the flows whose triggers match.
+1. From the PR checkout, run `run --cadence pr --changed <file>` with one `--changed` per repository-relative path, as in the two-file example above. The tester attempts to deploy the local commit to the remote test computer when available. It runs automatic PR flows whose triggers match any supplied path. Some changes match no flows.
+   Check matching manual flows separately using `list` and the triggers in `test/tester/flows.ts`. To run specific automatic flows, repeat `--flow` for each ID. Explicit IDs override path matching within the selected cadence (default RC for named flows).
 2. Explore the changed area with the checklist below, as a user would hit it.
 3. Report PASS only when every selected flow passed and exploration found nothing; otherwise FAIL with evidence. The Project Manager posts your report on the PR.
 

@@ -58,6 +58,7 @@ const SANDBOX_POLICY_SUITES = [
 
 export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   ...SANDBOX_POLICY_SUITES.map((testFile) => ({ testFile, include: SANDBOX_POLICY_SOURCES, exclude: ["**/*.test.ts"] })),
+  { testFile: "src/daemon/driver/write-scope.test.ts", include: ["src/daemon/driver/data-dir-deny.ts"] },
   {
     testFile: "src/daemon/platform/win32.test.ts",
     include: ["src/**/*.ts", "src/**/*.tsx"],

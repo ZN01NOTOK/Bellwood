@@ -270,7 +270,12 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
     ]);
   });
 
-  it("strips SSH_* and injects placeholder DISPLAY=:0 on headless Linux during agy acp authenticate", async () => {
+  it.each([
+    { name: "missing list", authMethods: undefined },
+    { name: "empty list", authMethods: [] },
+    { name: "malformed list", authMethods: [{ id: "oauth-personal" }, { id: " " }] },
+    { name: "enterprise advertised", authMethods: [{ id: "oauth-personal" }, { id: "oauth-business" }] },
+  ])("keeps enterprise ACP and prepares the headless environment ($name)", async ({ authMethods }) => {
     const envLogFile = join(dir, "env.json");
     const fakeAgy = writeExecutableNodeScript(
       join(dir, "agy"),
@@ -283,7 +288,7 @@ const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method === "initialize") {
-    out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+    out({ jsonrpc: "2.0", id: msg.id, result: ${JSON.stringify({ protocolVersion: 1, authMethods })} });
   } else if (msg.method === "authenticate") {
     fs.writeFileSync(${JSON.stringify(envLogFile)}, JSON.stringify({
       methodId: msg.params.methodId,

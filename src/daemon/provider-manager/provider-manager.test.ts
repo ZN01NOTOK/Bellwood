@@ -16,6 +16,7 @@ import {
 } from "../../shared/index.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
+import type { AuthFlowHooks } from "../../vendors/daemon-types.ts";
 import {
   forwardValidatedLoopbackCallback,
   parseLoopbackCallbackContract,
@@ -1423,6 +1424,93 @@ process.exit(1);
     }
   });
 
+  it.each(["enterprise", "desktop", "callback", "remote"])("reports live agy login capabilities for %s", async (mode) => {
+    const userHome = makeTempDir("hub-agy-auth-");
+    tempDirs.push(userHome);
+    const onboarding = "http://127.0.0.1:46879/onboarding?login=true&acpOnboarding=1";
+    const callback = "http://localhost:51234/cb";
+    const url = mode === "callback" ? `https://example.test/auth?redirect_uri=${encodeURIComponent(callback)}&state=ok`
+      : mode === "remote" ? "https://example.test/auth" : onboarding;
+    const log = join(userHome, "auth.log");
+    const fakeAgy = writeExecutableNodeScript(join(userHome, "agy"), `
+const fs = require("node:fs");
+if (process.argv[2] !== "acp") process.exit(0);
+const record = value => fs.appendFileSync(${JSON.stringify(log)}, value + "\\n");
+record(process.argv.slice(2).join(" "));
+const input = require("node:readline").createInterface({ input: process.stdin });
+if (process.argv[3] === "--login") {
+  console.log("${url}");
+  input.once("line", line => process.exit(line === "test-code" ? 0 : 1));
+} else input.on("line", line => {
+  const { id, method, params } = JSON.parse(line);
+  record(method);
+  if (method === "initialize") {
+    const authMethods = ["oauth-personal", "gemini-api-key", "agent-platform"].map(id => ({ id, name: id, description: id }));
+    console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { protocolVersion: 1, authMethods } }));
+  } else if (params.methodId !== "oauth-personal") {
+    console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "Unsupported auth method" } }));
+  } else {
+    require("node:child_process").execFileSync(process.execPath, [process.env.FUSA_CAPTURE_SCRIPT, "${url}"]);
+  }
+});
+`);
+    const baseEnv = {
+      ...isolatedVendorPaths(userHome),
+      [vendorSpec("agy").cli.envVar]: fakeAgy,
+      HOME: userHome, USERPROFILE: userHome, DISPLAY: ":1", PATH: dirname(process.execPath),
+    };
+    const paths = resolveHubPaths(baseEnv, userHome);
+    const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
+    secrets.set("agy", { GEMINI_API_KEY: "old-key" });
+    const settingsDir = join(userHome, ".gemini", "antigravity-cli");
+    mkdirSync(settingsDir, { recursive: true });
+    const settings = join(settingsDir, "settings.json");
+    writeFileSync(settings, '{"modelProvider":"gemini"}');
+    const token = join(settingsDir, "antigravity-oauth-token");
+    writeFileSync(token, "existing-token");
+    const runtime = createVendorRuntimeResolver({ paths, userHome, baseEnv, platform: "linux", secrets });
+    const models = createModelCatalogs({ sources: {} });
+    const forwardLoopback = vi.fn(async () => { throw new Error("Test callback unavailable"); });
+    const manager = createProviderManager({ runtime, models, forwardLoopback, authStartWaitMs: 5_000 });
+    const owner = "session:1";
+    try {
+      const { authFlow } = await manager.startAuth("agy", {
+        methodId: "browser",
+        variantId: mode === "enterprise" ? "oauth-business" : "oauth-personal",
+        remoteHint: mode === "remote" || mode === "enterprise",
+      }, owner);
+      if (mode === "enterprise") {
+        expect(readFileSync(log, "utf8")).toBe("acp\ninitialize\n");
+        expect(authFlow?.phase).toBe("failed");
+        expect(authFlow?.error).toMatch(/version.*does not support.*Gemini Enterprise/i);
+      } else {
+        expect(authFlow).toMatchObject({ phase: "waiting_browser", authorizeUrl: url });
+        const flowId = authFlow!.flowId;
+        if (mode === "remote") {
+          expect(readFileSync(log, "utf8")).toBe("acp --login\n");
+          expect(authFlow?.manualInput).toBe("code");
+          const done = await manager.submitAuth("agy", { flowId, input: "test-code" }, owner);
+          expect(done.authFlow?.phase).toBe("succeeded");
+          return;
+        }
+        expect(authFlow?.manualInput).toBe(mode === "callback" ? "callback_url" : "none");
+        await expect(manager.submitAuth("agy", { flowId, input: "raw-code" }, owner)).rejects.toThrow(/not ready/i);
+        if (mode === "callback") {
+          await expect(manager.submitAuth("agy", { flowId, input: callback + "?code=c&state=bad" }, owner)).rejects.toThrow(/state/i);
+          await expect(manager.submitAuth("agy", { flowId, input: callback + "?code=c&state=ok" }, owner)).rejects.toThrow(/Test callback unavailable/);
+        }
+        expect(forwardLoopback).toHaveBeenCalledTimes(mode === "callback" ? 1 : 0);
+        expect((await manager.cancelAuth("agy", { flowId }, owner)).authFlow?.phase).toBe("cancelled");
+      }
+      expect(secrets.getEnv("agy")).toEqual({ GEMINI_API_KEY: "old-key" });
+      expect(readFileSync(settings, "utf8")).toBe('{"modelProvider":"gemini"}');
+      expect(readFileSync(token, "utf8")).toBe("existing-token");
+    } finally {
+      await manager.close();
+      await models.close();
+    }
+  });
+
   it("routes hosted landing URLs to inputHandler on code_or_callback flows while preserving loopback SSRF boundaries", async () => {
     const root = makeTempDir("fusa-hosted-submit-");
     tempDirs.push(root);
@@ -1487,6 +1575,7 @@ process.exit(1);
               finishCodex = resolve;
               signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
             });
+            hooks.onUserInput(() => { throw new Error("Callback-only flow received raw code"); });
             hooks.onAuthorizeUrl(
               "https://auth.openai.com/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=st_codex",
             );
@@ -1521,6 +1610,7 @@ process.exit(1);
       agyMode = "loopback";
       receivedInputs.length = 0;
       const looped = await manager.startAuth("agy", { methodId: "browser", variantId: "oauth-business" }, "session:1");
+      expect(looped.authFlow?.manualInput).toBe("code_or_callback");
       const loopedFlowId = looped.authFlow!.flowId;
 
       await expect(
@@ -1542,6 +1632,7 @@ process.exit(1);
       expect(forwardedUrls).toEqual([validLoopUrl]);
 
       const codexFlow = await manager.startAuth("codex", { methodId: "browser" }, "session:1");
+      expect(codexFlow.authFlow?.manualInput).toBe("callback_url");
       await expect(
         manager.submitAuth(
           "codex",
@@ -1574,7 +1665,7 @@ process.exit(1);
     const models = createModelCatalogs({ sources: {} });
 
     let mode: "browser_delayed" | "browser_fail" | "device" | "browser_hang" | "superseded" = "browser_delayed";
-    let emitUrl: ((url: string) => void) | null = null;
+    let activeHooks!: AuthFlowHooks;
     let finishFlow: (() => void) | null = null;
     let failFlow: ((err: Error) => void) | null = null;
     let shouldRejectForward = false;
@@ -1607,7 +1698,8 @@ process.exit(1);
           ],
         };
       },
-      async startAuthFlow(_ctx: unknown, _req: unknown, hooks: { onAuthorizeUrl: (u: string) => void; onDeviceCode: (d: { verificationUrl: string; userCode: string }) => void }, signal: AbortSignal) {
+      async startAuthFlow(_ctx: unknown, _req: unknown, hooks: AuthFlowHooks, signal: AbortSignal) {
+        activeHooks = hooks;
         if (mode === "device") {
           hooks.onDeviceCode({ verificationUrl: "https://example.test/device", userCode: "ABCD-1234" });
           await new Promise<void>((_res, rej) => {
@@ -1631,7 +1723,6 @@ process.exit(1);
           return;
         }
         if (mode === "superseded") holdNextInspect = true;
-        emitUrl = (url: string) => hooks.onAuthorizeUrl(url);
         await new Promise<void>((resolve, reject) => {
           finishFlow = resolve;
           signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
@@ -1682,6 +1773,7 @@ process.exit(1);
       expect(otherInitial.authRevision!.epoch).toBeGreaterThan(epoch);
 
       const abandoned = await manager.startAuth("agy", { methodId: "browser" }, "sess:1");
+      const abandonedHooks = activeHooks;
       expect(abandoned.authFlow?.phase).toBe("starting");
       const cleanup = { flowId: abandoned.authFlow!.flowId, onlyIfWaiting: true };
       await expect(manager.cancelAuth("agy", cleanup, "sess:2")).rejects.toThrow(/another client/);
@@ -1693,10 +1785,18 @@ process.exit(1);
       expect(started.authRevision!.instance).toBe(instance);
       expect(started.authRevision!.seq).toBeGreaterThan(initial.authRevision!.seq);
 
-      emitUrl!("https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A51200%2Fcb&state=st_rev");
+      abandonedHooks.onUserInput(() => {});
+      const unchanged = (await manager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
+      expect(unchanged.authRevision).toEqual(started.authRevision);
+      activeHooks.onAuthorizeUrl("https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A51200%2Fcb&state=st_rev");
       const waiting = (await manager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
       expect(waiting.authFlow?.phase).toBe("waiting_browser");
       expect(waiting.authRevision!.seq).toBeGreaterThan(started.authRevision!.seq);
+      activeHooks.onUserInput(() => {});
+      const ready = (await manager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
+      expect(ready.authRevision!.seq).toBeGreaterThan(waiting.authRevision!.seq);
+      expect(waiting.authFlow?.manualInput).toBe("callback_url");
+      expect(ready.authFlow?.manualInput).toBe("code_or_callback");
 
       shouldRejectForward = true;
       verifyingSeqDuringFailedForward = null;
@@ -1730,6 +1830,7 @@ process.exit(1);
       mode = "device";
       const deviceStart = await manager.startAuth("agy", { methodId: "device" }, "sess:1");
       expect(deviceStart.authFlow?.phase).toBe("waiting_device_code");
+      expect(deviceStart.authFlow?.manualInput).toBe("none");
       expect(deviceStart.authRevision!.seq).toBeGreaterThan(succeeded.authRevision!.seq);
 
       const cancelled = await manager.cancelAuth("agy", { flowId: deviceStart.authFlow!.flowId }, "sess:1");

@@ -367,10 +367,10 @@ export const agySetupAdapter: VendorSetupAdapter = {
         captureBrowserUrl: false,
       });
 
+    // ACP may open a host-local onboarding page that a callback bridge cannot relay.
     const preferHeadlessLogin =
       acpMethodId === "oauth-personal" &&
-      input.loopbackBridge !== true &&
-      (input.remoteHint === true || isHeadlessLinuxEnv(ctx.platform, baseEnv));
+      (input.remoteHint === true || input.loopbackBridge === true || isHeadlessLinuxEnv(ctx.platform, baseEnv));
 
     if (preferHeadlessLogin) {
       await runHeadlessLogin();

@@ -21,6 +21,7 @@ import {
 } from "./worker.ts";
 import { agentTextOf } from "./attachments.ts";
 import { HUB_COMPOSER_COMMANDS } from "./api.ts";
+import { reviewReportProblem } from "./review.ts";
 import { workerPickSchema } from "./worker-pick-schema.ts";
 import { AGENT_VENDORS, vendorSpec } from "./vendors.ts";
 import {
@@ -499,6 +500,112 @@ describe("projectDeliveredWorkerReport", () => {
     expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
     expect(projected.endsWith(`\n\n${tail}`)).toBe(true);
     expect(projected).toContain("摘要: 改完了");
+  });
+
+  it("keeps complete file lines and review fields when another field overflows", () => {
+    const files = "- [方案](/tmp/plan.md)\n- [录屏](</tmp/a b.mp4>)";
+    const full = report(`状态: 做完了
+摘要: ${"详".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS)}
+结论: FAIL
+验证提交: 0123456789ab
+PR: https://example.org/pull/1
+偏离: 需调整
+文件: ${files}
+问题: 是否继续？`);
+    const projected = projectDeliveredWorkerReport(full, { id: 8, title: "审查" });
+    expect(parseWorkerReport(projected)).toMatchObject({
+      kind: "ok",
+      report: { files, verdict: "FAIL", verifiedCommit: "0123456789ab", pr: "https://example.org/pull/1", deviation: "需调整", questions: "是否继续？" },
+    });
+    expect(projected).not.toContain("文件已省略");
+  });
+
+  it.each(["短结论", ""])("does not claim truncation of an intact body %j", (body) => {
+    const tail = report(`状态: 做完了\n摘要: 好了\n问题: ${"问".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS)}`);
+    const projected = projectDeliveredWorkerReport(`${body}\n\n${tail}`, { id: 8, title: "测试" });
+    expect(projected.startsWith(body)).toBe(true);
+    expect(projected).not.toContain("正文共");
+    expect(projected).toContain("汇报已精简");
+    expect(projected).toContain("hub worker show 8 --report");
+  });
+
+  it("shows only whole file lines and marks omissions alongside a truncated body", () => {
+    const files = Array.from({ length: 100 }, (_, i) => `- [📄${i}](</tmp/a ${i}.md>)`);
+    const tail = report(`状态: 做完了\n摘要: 好了\n文件: ${files.join("\n")}\n问题: 是否继续？`);
+    const full = `${"文".repeat(3000)}\n\n${tail}\n\n${offGraphDoneTail(8)}`;
+    const projected = projectDeliveredWorkerReport(full, { id: 8, title: "测试" });
+    expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projected).toContain(`文件: ${files[0]}`);
+    const shown = projected.split("\n").filter((line) => line.includes("📄"));
+    expect(shown.map((line) => line.replace(/^文件: /, ""))).toEqual(files.slice(0, shown.length));
+    expect(projected).toContain("部分文件已省略");
+    expect(projected).toContain("正文共 3000 字已截断");
+    expect(projected).toContain("hub worker show 8 --report");
+    expect(projected.endsWith(offGraphDoneTail(8))).toBe(true);
+  });
+
+  it("points to the full report when even one file link cannot fit", () => {
+    const link = `[大文件](/tmp/${"a".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS)}.md)`;
+    const full = report(`状态: 做完了\n摘要: 好了\n文件: ${link}`);
+    const projected = projectDeliveredWorkerReport(full, { id: 8, title: "测试" });
+    expect(projected).toContain("文件: （文件列表已省略）");
+    expect(projected).not.toContain("[大文件]");
+    expect(projected).toContain("hub worker show 8 --report");
+  });
+
+  it.each(["", "短结论"])("bounds a long commit field without losing body %j or files", (body) => {
+    const commit = "a".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    const tail = report(`状态: 做完了\n摘要: 完成\n结论: PASS\n验证提交: ${commit}\n文件: [报告](/tmp/r.md)`);
+    const projected = projectDeliveredWorkerReport(`${body}\n\n${tail}`, { id: 8, title: "测试" });
+    expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projected.startsWith(body)).toBe(true);
+    expect(projected).not.toContain("正文共");
+    expect(projected).not.toContain("验证提交: a");
+    expect(projected).toContain("文件: [报告](/tmp/r.md)");
+    expect(projected).toContain("hub worker show 8 --report");
+  });
+
+  it.each(["附注", "\n说明\n\n"])("bounds the commit echoed in the review stop reason with %j", (separator) => {
+    const sha = "b".repeat(40);
+    const verifiedCommit = sha + separator + "长".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    const reason = reviewReportProblem({ verdict: "PASS", verifiedCommit }, { branch: "topic", snapshot: { sha, remote: null, pr: null } });
+    const head = `【任务图 #8「${"图".repeat(120)}」第 1/1 步「${"审".repeat(80)}」等你处理】Worker #8：${reason}`;
+    const tail = report(`状态: 做完了\n摘要: 完成\n结论: PASS\n验证提交: ${verifiedCommit}\n文件: [报告](/tmp/r.md)`);
+    const actions = "回答或打回：hub worker send 8 --stdin；换人：hub worker start --node review；改图：hub graph patch。";
+    const projected = projectDeliveredWorkerReport(`${head}\n\n短结论\n\n${tail}\n\n${actions}`, { id: 8, title: "审查" });
+    expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projected).toContain(`被审的是分支 topic 的提交 ${sha}\n\n短结论`);
+    expect(projected).not.toContain("正文共");
+    expect(projected).toContain("结论: PASS");
+    expect(projected).toContain("文件: [报告](/tmp/r.md)");
+    expect(projected.endsWith(actions)).toBe(true);
+  });
+
+  it("keeps a short body and the first file when the PR barely fits on its own", () => {
+    const pr = `https://example.org/${"a".repeat(1869)}`;
+    const tail = report(`状态: 做完了\n摘要: 好了\nPR: ${pr}\n文件: [报告](/tmp/report.md)\n${"[更多](/tmp/more.md)\n".repeat(20)}`);
+    const projected = projectDeliveredWorkerReport(`短结论\n\n${tail}`, { id: 8, title: "测试" });
+    expect(projected).toContain("文件: [报告](/tmp/report.md)");
+    expect(projected).toContain("短结论");
+    expect(projected).not.toContain("正文共");
+    expect(projected).not.toContain("https://example.org/");
+  });
+
+  it("does not count blank lines as omitted files", () => {
+    const files = `[图](/tmp/p.png)\n${"  \n".repeat(700)}[报告](/tmp/r.md)`;
+    const projected = projectDeliveredWorkerReport(report(`状态: 做完了\n摘要: 好了\n文件: ${files}`), { id: 8, title: "测试" });
+    expect(projected).toContain("[图](/tmp/p.png)\n[报告](/tmp/r.md)");
+    expect(projected).not.toContain("已省略");
+  });
+
+  it("never turns an oversized PR URL into a partial link", () => {
+    const pr = `https://example.org/${"a".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS)}`;
+    const full = report(`状态: 做完了\n摘要: 好了\nPR: ${pr}\n文件: [方案](/tmp/plan.md)`);
+    const projected = projectDeliveredWorkerReport(full, { id: 8, title: "测试" });
+    expect(projected).not.toContain("https://example.org/");
+    expect(projected).toContain("PR: （见完整汇报）");
+    expect(projected).toContain("文件: [方案](/tmp/plan.md)");
+    expect(projected).toContain("hub worker show 8 --report");
   });
 
   it("bounds oversized unformatted reports and appends the --report hint", () => {

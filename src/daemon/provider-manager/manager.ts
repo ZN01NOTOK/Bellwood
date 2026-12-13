@@ -162,14 +162,23 @@ function isFlowInProgress(phase: ProviderAuthFlowPhase): boolean {
   );
 }
 
+function availableManualInput(flow: ActiveAuthFlowSlot): ProviderAuthManualInput {
+  const code = flow.inputHandler && (flow.manualInput === "code" || flow.manualInput === "code_or_callback");
+  const callback = flow.loopbackContract && (flow.manualInput === "callback_url" || flow.manualInput === "code_or_callback");
+  if (code && callback) return "code_or_callback";
+  if (code) return "code";
+  return callback ? "callback_url" : "none";
+}
+
 function createAuthFlowHooks(
   flow: ActiveAuthFlowSlot,
   onMutate: () => void,
   onReady: () => void,
 ): AuthFlowHooks {
+  const isActive = () => isFlowInProgress(flow.phase) && !flow.cancelledByUser && !flow.expiredByTimer;
   return {
     onAuthorizeUrl(url) {
-      if (!isFlowInProgress(flow.phase) || flow.cancelledByUser || flow.expiredByTimer) return;
+      if (!isActive()) return;
       flow.authorizeUrl = url;
       flow.loopbackContract = parseLoopbackCallbackContract(url);
       if (flow.phase === "starting") {
@@ -179,7 +188,7 @@ function createAuthFlowHooks(
       onReady();
     },
     onDeviceCode({ verificationUrl, userCode }) {
-      if (!isFlowInProgress(flow.phase) || flow.cancelledByUser || flow.expiredByTimer) return;
+      if (!isActive()) return;
       flow.verificationUrl = verificationUrl;
       flow.userCode = userCode;
       if (flow.phase === "starting") {
@@ -189,7 +198,10 @@ function createAuthFlowHooks(
       onReady();
     },
     onUserInput(handler) {
+      if (!isActive()) return;
+      const previous = availableManualInput(flow);
       flow.inputHandler = handler;
+      if (availableManualInput(flow) !== previous) onMutate();
     },
   };
 }
@@ -247,7 +259,7 @@ function snapshotOfAuthFlow(
     authorizeUrl: ownedByOther ? null : flow.authorizeUrl,
     verificationUrl: ownedByOther ? null : flow.verificationUrl,
     userCode: ownedByOther ? null : flow.userCode,
-    manualInput: flow.manualInput,
+    manualInput: availableManualInput(flow),
     ownedByOtherClient: ownedByOther,
     error: flow.error,
     expiresAt: flow.expiresAt,

@@ -135,6 +135,15 @@ interface AgyAcpRpcOptions {
   signal: AbortSignal;
 }
 
+function excludesBusinessLogin(result: unknown): boolean {
+  const methods = (result as { authMethods?: unknown } | null)?.authMethods;
+  if (!Array.isArray(methods) || methods.length === 0) return false;
+  return methods.every((method) => {
+    const id = typeof method?.id === "string" ? method.id.trim() : "";
+    return id !== "" && id !== "oauth-business";
+  });
+}
+
 function onAgyAcpMessage(
   msg: Record<string, unknown>,
   child: ChildProcessWithoutNullStreams,
@@ -146,6 +155,10 @@ function onAgyAcpMessage(
     if (msg.error) {
       const errObj = msg.error as { message?: unknown };
       finish(new Error(typeof errObj.message === "string" ? errObj.message : "ACP initialize failed"));
+      return;
+    }
+    if (method === "authenticate" && params.methodId === "oauth-business" && excludesBusinessLogin(msg.result)) {
+      finish(new Error("This version of Antigravity CLI does not support Gemini Enterprise sign-in."));
       return;
     }
     child.stdin.write(

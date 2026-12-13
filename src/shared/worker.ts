@@ -3,6 +3,7 @@ import { truncateChars } from "./domain.ts";
 import { feishuDeliveryOriginOf, feishuDeliveryPrefixes } from "./feishu.ts";
 import type { Message, WorkerId, WorkerEvent, WorkerLineStatus } from "./domain.ts";
 import {
+  MAX_NODE_ARTIFACT_COMMIT_CHARS,
   PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS,
   PM_DELIVERED_WORKER_REPORT_MAX_CHARS,
   WORKER_BRANCH_SLUG_CHARS,
@@ -247,6 +248,14 @@ export function unwrapWorkerReportText(worker: { id: WorkerId; title: string }, 
   return stripOffGraphDoneTail(worker.id, body).body;
 }
 
+const SEE_FULL_REPORT = "（见完整汇报）";
+
+function previewCommit(commit: string | null): string | null {
+  return commit !== null && (commit.includes("\n") || [...commit].length > MAX_NODE_ARTIFACT_COMMIT_CHARS)
+    ? SEE_FULL_REPORT
+    : commit;
+}
+
 function splitWorkerReportEnvelope(
   worker: { id: WorkerId; title: string },
   text: string,
@@ -255,6 +264,15 @@ function splitWorkerReportEnvelope(
   let rest = matchedHeader === null ? text : text.slice(matchedHeader.length + 2);
   let waitHead: string | null = null;
   let waitTail: string | null = null;
+  // A review mismatch echoes the entire field, including newlines, before the report.
+  const mismatch = /^【任务图 #\d+[^\n]*等你处理】Worker #\d+：审查的“验证提交”写的是 /u.exec(rest);
+  if (mismatch !== null) {
+    const parsed = parseWorkerReport(rest);
+    const commit = parsed.kind === "ok" ? parsed.report.verifiedCommit : null;
+    if (commit !== null && rest.startsWith(commit, mismatch[0].length)) {
+      rest = mismatch[0] + previewCommit(commit) + rest.slice(mismatch[0].length + commit.length);
+    }
+  }
   const headMatch = GRAPH_WAIT_ENVELOPE_HEAD.exec(rest);
   if (headMatch !== null) {
     waitHead = headMatch[0].trimEnd();
@@ -287,35 +305,49 @@ function formatReportTail(report: WorkerReport): string {
   ].join("\n");
 }
 
-function compactReportTail(report: WorkerReport, budget: number, bodyReserve: number): string {
-  const full = formatReportTail(report);
-  if ([...full].length <= budget) return full;
+function compactReportTail(report: WorkerReport, budget: number, bodyChars: number): string {
+  const intactBody = bodyChars <= PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS ? bodyChars : 0;
+  const verifiedCommit = previewCommit(report.verifiedCommit);
+  const full = formatReportTail({ ...report, verifiedCommit });
+  if ([...full].length + intactBody <= budget) return full;
 
+  const files = report.files.split("\n").filter((line) => line.trim() !== "");
+  const marker = "（部分文件已省略）";
   const core = {
     ...report,
+    verifiedCommit,
     summary: truncateChars(report.summary, 200),
     deviation: report.deviation === null ? null : truncateChars(report.deviation, 200),
     questions: truncateChars(report.questions, 240),
     files: report.files === "" ? "" : "（文件列表已省略）",
   };
   let tail = formatReportTail(core);
-  if (core.pr !== null && [...tail].length > budget) {
-    core.pr = "（见完整汇报）";
-    tail = formatReportTail(core);
+  if (core.pr !== null) {
+    const first = files.length > 1 ? `${files[0]}\n${marker}` : files[0] ?? "";
+    const fileReserve = Math.max(0, [...first].length - [...core.files].length);
+    const spare = budget - [...tail].length;
+    const withoutPr = spare + [...core.pr].length - SEE_FULL_REPORT.length;
+    const reserve = fileReserve <= withoutPr ? fileReserve : 0;
+    if (spare < reserve || (spare < reserve + intactBody && withoutPr >= reserve + intactBody)) {
+      core.pr = SEE_FULL_REPORT;
+      tail = formatReportTail(core);
+    }
   }
-  if (report.files === "") return tail;
+  if (files.length === 0) return tail;
 
   const available = budget - [...tail].length + [...core.files].length;
-  if ([...report.files].length <= available) return formatReportTail({ ...core, files: report.files });
+  const allFiles = files.join("\n");
+  if ([...allFiles].length + (files.length > 1 ? intactBody : 0) <= available) {
+    return formatReportTail({ ...core, files: allFiles });
+  }
 
-  const marker = "（部分文件已省略）";
   let remaining = available - [...marker].length;
   const lines: string[] = [];
-  for (const line of report.files.split("\n")) {
+  for (const line of files) {
     const cost = [...line].length + 1;
-    if (line.trim() === "" || cost > remaining) continue;
+    if (cost > remaining) continue;
     // Give the first complete file line priority over the body preview.
-    if (lines.length === 0) remaining -= bodyReserve;
+    if (lines.length === 0) remaining -= Math.min(bodyChars, PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS);
     lines.push(line);
     remaining -= cost;
     if (remaining <= 0) break;
@@ -357,8 +389,8 @@ export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerI
   const hint = `…（正文共 ${bodyChars} 字已截断，${readFull}）`;
   const budget = PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - [...hint].length - 4;
   const bodyReserve = Math.min(bodyChars, PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS);
-  const tailBlock = compactReportTail(r, budget, bodyReserve);
-  const bodyLimit = Math.min(bodyReserve, budget - [...tailBlock].length);
+  const tailBlock = compactReportTail(r, budget, bodyChars);
+  const bodyLimit = Math.max(0, Math.min(bodyReserve, budget - [...tailBlock].length));
   if (bodyChars > bodyLimit) {
     const preview = sliceChars(r.body, bodyLimit);
     const bodyBlock = preview === "" ? hint : `${preview}\n${hint}`;

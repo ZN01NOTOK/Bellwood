@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { DESKTOP_WINDOW_MIN_PX } from "../src/web/limits.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
+import { clickWorkspaceSettings } from "./verify-steps.ts";
 
 // Copy of UI_SCALE_KEY: src/web/ui-scale.ts needs the DOM lib, which scripts/ compile without.
 const SCALE_KEY = "agent-hub.uiScale";
@@ -286,7 +287,7 @@ async function verifySettingsWidths(page: Page, origin: string): Promise<void> {
       const label = `${scale} at ${width}px`;
       await page.setViewportSize({ width, height: HEIGHT_PX });
       await page.goto(`${origin}/`);
-      await openSettings(page);
+      await clickWorkspaceSettings(page);
       const layout = await settingsLayout(page);
       assert.equal(layout, width >= TOP_TABS_BELOW_PX ? "side" : "top", label);
       for (const category of SETTINGS_CATEGORIES) {
@@ -297,10 +298,6 @@ async function verifySettingsWidths(page: Page, origin: string): Promise<void> {
       }
     }
   }
-}
-
-async function openSettings(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 }
 
 /**
@@ -338,7 +335,7 @@ export async function verifySettingsKeyboard(browser: Browser, loginUrl: string,
     await page.evaluate((key) => (globalThis as unknown as BrowserGlobal).localStorage.setItem(key, "md"), SCALE_KEY);
     await page.setViewportSize({ width: WIDE_PX, height: HEIGHT_PX });
     await page.goto(`${origin}/`);
-    await openSettings(page);
+    await clickWorkspaceSettings(page);
     await page.getByRole("tab", { name: "General" }).focus({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     assertRings(await walkFocus(page, "settings-general", shotDir), "Settings General");
     await page.keyboard.press("Escape");

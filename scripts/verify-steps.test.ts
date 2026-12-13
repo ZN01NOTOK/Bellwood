@@ -1,7 +1,23 @@
 import type { Page } from "playwright";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Message, StateSnapshot } from "../src/shared/index.ts";
-import { digestOf, lostAfterRestart, sendAndAwaitReply, type PersistedDigest } from "./verify-steps.ts";
+import { clickWorkspaceSettings, digestOf, lostAfterRestart, sendAndAwaitReply, type PersistedDigest } from "./verify-steps.ts";
+
+it.each(["Settings", "Settings (1 to review)", "Settings (12 to review)"])("clicks only the Workspace button named %s", async (label) => {
+  const clicked: string[] = [];
+  const buttons = ["More Settings", "Settings help", "Settings (attention needed)", "Settings (0 to review)", label];
+  const workspace = {
+    getByRole(role: string, { name }: { name: string | RegExp }) {
+      expect(role).toBe("button");
+      const matches = buttons.filter((text) => typeof name === "string" ? text === name : name.test(text));
+      return { click: async () => clicked.push(...matches) };
+    },
+  };
+  const page = { getByRole: vi.fn(() => workspace) };
+  await clickWorkspaceSettings(page as unknown as Page);
+  expect(page.getByRole).toHaveBeenCalledWith("navigation", { name: "Workspace", exact: true });
+  expect(clicked).toEqual([label]);
+});
 
 function makeMessage(over: Partial<Message> & Pick<Message, "id">): Message {
   return { conversationId: 1, sessionId: 1, workerId: null, sender: "agent", kind: "text", text: `message ${over.id}`, meta: null, collapsed: false, dedupeKey: `d${over.id}`, status: null, failureReason: null, createdAt: over.id, updatedAt: over.id, ...over };

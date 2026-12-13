@@ -5,7 +5,8 @@ import { REQUIRED_MAIN_CHECKS, evaluatePullRequest, type CheckRunRollup, type Pu
 const SHA = "a".repeat(40);
 
 function green(name: string): CheckRunRollup {
-  return { __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS", workflowName: "check", startedAt: "2026-11-26T02:00:00Z" };
+  const workflowName = name === "review-stamp gate" ? "review-stamp" : "check";
+  return { __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS", workflowName, startedAt: "2026-11-26T02:00:00Z" };
 }
 
 function rollup(): RollupItem[] {

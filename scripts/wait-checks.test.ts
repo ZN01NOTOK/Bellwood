@@ -19,7 +19,6 @@ import {
   waitForChecks,
   type CheckRunRollup,
   type PullRequestSnapshot,
-  type RollupItem,
   type StatusContextRollup,
   type WaitChecksDeps,
   type WaitChecksOptions,
@@ -27,6 +26,7 @@ import {
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
+const SMOKE = "verify-smoke (ubuntu)";
 
 function checkRun(name: string, status: string, conclusion: string | null, extra: Partial<CheckRunRollup> = {}): CheckRunRollup {
   return {
@@ -34,7 +34,7 @@ function checkRun(name: string, status: string, conclusion: string | null, extra
     name,
     status,
     conclusion,
-    workflowName: name.startsWith("check ") ? "check" : name === "review-stamp gate" ? "review-stamp" : "other",
+    workflowName: name === "review-stamp gate" ? "review-stamp" : "check",
     detailsUrl: `https://github.com/acme/repo/runs/${encodeURIComponent(name)}`,
     startedAt: "2026-11-23T02:00:00Z",
     ...extra,
@@ -52,15 +52,20 @@ function statusCtx(context: string, state: string, extra: Partial<StatusContextR
   };
 }
 
-function mainRequiredGreen(): RollupItem[] {
+function mainRequiredGreen(): CheckRunRollup[] {
   return [
     checkRun("check (ubuntu 1/4)", "COMPLETED", "SUCCESS"),
     checkRun("check (ubuntu 2/4)", "COMPLETED", "SUCCESS"),
     checkRun("check (ubuntu 3/4)", "COMPLETED", "SUCCESS"),
     checkRun("check (ubuntu 4/4)", "COMPLETED", "SUCCESS"),
+    checkRun(SMOKE, "COMPLETED", "SUCCESS"),
     checkRun("review-stamp gate", "COMPLETED", "SUCCESS"),
     checkRun("migration-claims", "COMPLETED", "SUCCESS"),
   ];
+}
+
+function withoutSmoke(): CheckRunRollup[] {
+  return mainRequiredGreen().filter((run) => run.name !== SMOKE);
 }
 
 function makePr(overrides: Partial<PullRequestSnapshot> = {}): PullRequestSnapshot {
@@ -148,19 +153,29 @@ describe("parseWaitChecksArgs", () => {
 });
 
 describe("workflow consistency", () => {
-  it("keeps REQUIRED_MAIN_CHECKS aligned with the shards, review stamp, and migration claim jobs", () => {
+  it("keeps REQUIRED_MAIN_CHECKS aligned with the shards, smoke, review stamp, and migration claim jobs", () => {
     const checkWf = parseYaml(readFileSync(join(REPO_ROOT, ".github/workflows/check.yml"), "utf8")) as {
-      jobs: { check: { name: string; strategy: { matrix: { shard: string[] } } }; "migration-claims": { name: string } };
+      name: string;
+      jobs: {
+        check: { name: string; strategy: { matrix: { shard: string[] } } };
+        "verify-smoke": { name: string };
+        "migration-claims": { name: string };
+      };
     };
     const stampWf = parseYaml(readFileSync(join(REPO_ROOT, ".github/workflows/review-stamp.yml"), "utf8")) as {
+      name: string;
       jobs: { gate: { name: string } };
     };
     const expected = [
       ...checkWf.jobs.check.strategy.matrix.shard.map((s) => checkWf.jobs.check.name.replace("${{ matrix.shard }}", s)),
+      checkWf.jobs["verify-smoke"].name,
       stampWf.jobs.gate.name,
       checkWf.jobs["migration-claims"].name,
     ];
-    expect([...REQUIRED_MAIN_CHECKS]).toEqual(expected);
+    expect(REQUIRED_MAIN_CHECKS).toEqual(expected);
+    expect(mainRequiredGreen().map((run) => run.workflowName)).toEqual(
+      expected.map((name) => name === stampWf.jobs.gate.name ? stampWf.name : checkWf.name),
+    );
   });
 });
 
@@ -198,10 +213,66 @@ describe("evaluatePullRequest", () => {
     const verdict = evaluatePullRequest(pr, baseCtx);
     expect(verdict.kind).toBe("pass");
     if (verdict.kind === "pass") {
-      expect(verdict.passed).toHaveLength(6);
+      expect(verdict.passed.map((check) => check.name)).toEqual(REQUIRED_MAIN_CHECKS);
       expect(verdict.exempt.map((e) => e.name)).toEqual([REVIEW_STATUS_CONTEXT]);
       expect(verdict.message).toContain("bellwood/review");
     }
+  });
+
+  describe.each(mainRequiredGreen().map((run) => run.name))("required job %s", (name) => {
+    it.each(["SKIPPED", "NEUTRAL", "FAILURE"])("rejects %s on open main PRs", (conclusion) => {
+      const runs = mainRequiredGreen().map((run) => run.name === name ? { ...run, conclusion } : run);
+      const verdict = evaluatePullRequest(makePr({ statusCheckRollup: runs }), baseCtx);
+      expect(verdict, conclusion).toMatchObject({
+        kind: "fail", reason: "checks-failed", failed: [{ name, detail: conclusion }], missingRequired: [],
+      });
+    });
+  });
+
+  it("waits only through startup grace when smoke alone is missing", () => {
+    const pr = makePr({ statusCheckRollup: withoutSmoke() });
+    expect(evaluatePullRequest(pr, baseCtx)).toMatchObject({ kind: "wait", reason: "startup-grace", missingRequired: [SMOKE] });
+    expect(evaluatePullRequest(pr, { ...baseCtx, elapsedMs: baseCtx.startupGraceMs })).toMatchObject({
+      kind: "fail", reason: "missing-required-checks", missingRequired: [SMOKE],
+    });
+  });
+
+  it.each([statusCtx(SMOKE, "SUCCESS"), checkRun(SMOKE, "COMPLETED", "SUCCESS", { workflowName: "other" })])(
+    "does not substitute a same-name $__typename for missing smoke",
+    (item) => {
+      const pr = makePr({ statusCheckRollup: [...withoutSmoke(), item] });
+      expect(evaluatePullRequest(pr, baseCtx)).toMatchObject({ kind: "wait", reason: "startup-grace", missingRequired: [SMOKE] });
+    },
+  );
+
+  it("keeps optional skipped and neutral jobs non-blocking even when names overlap", () => {
+    const pr = makePr({
+      statusCheckRollup: [
+        ...mainRequiredGreen(),
+        checkRun(SMOKE, "COMPLETED", "SKIPPED", { workflowName: "other" }),
+        checkRun("optional", "COMPLETED", "NEUTRAL"),
+      ],
+    });
+    expect(evaluatePullRequest(pr, baseCtx)).toMatchObject({ kind: "pass", skipped: [{ name: SMOKE }] });
+  });
+
+  it.each([
+    ["SKIPPED", "SUCCESS", "pass"],
+    ["SUCCESS", "SKIPPED", "fail"],
+  ])("ignores an older %s when the latest smoke result is %s", (old, current, kind) => {
+    const pr = makePr({
+      statusCheckRollup: [
+        ...withoutSmoke(),
+        checkRun(SMOKE, "COMPLETED", current),
+        checkRun(SMOKE, "COMPLETED", old, { startedAt: "2026-11-23T01:00:00Z" }),
+      ],
+    });
+    expect(evaluatePullRequest(pr, baseCtx).kind).toBe(kind);
+  });
+
+  it.each([{ state: "MERGED" }, { baseRefName: "feature/stack-base" }])("keeps main requirements out of %o", (overrides) => {
+    const pr = makePr({ ...overrides, statusCheckRollup: [checkRun(SMOKE, "COMPLETED", "SKIPPED")] });
+    expect(evaluatePullRequest(pr, baseCtx).kind).toBe("pass");
   });
 
   it("treats SKIPPED check runs as non-blocking and passes on merged green PRs", () => {
@@ -264,14 +335,14 @@ describe("evaluatePullRequest", () => {
     expect(early.kind).toBe("wait");
     if (early.kind === "wait") {
       expect(early.reason).toBe("startup-grace");
-      expect(early.missingRequired).toHaveLength(5);
+      expect(early.missingRequired).toHaveLength(6);
     }
 
     const late = evaluatePullRequest(pr, { ...baseCtx, elapsedMs: 90_000, startupGraceMs: 90_000 });
     expect(late.kind).toBe("fail");
     if (late.kind === "fail") {
       expect(late.reason).toBe("missing-required-checks");
-      expect(late.missingRequired).toHaveLength(5);
+      expect(late.missingRequired).toHaveLength(6);
     }
   });
 
@@ -296,16 +367,18 @@ describe("evaluatePullRequest", () => {
 });
 
 describe("waitForChecks", () => {
+  it("reports missing smoke when the global timeout is shorter than startup grace", async () => {
+    const h = fakeHarness([{ kind: "ok", pr: makePr({ statusCheckRollup: withoutSmoke() }) }]);
+    expect(await waitForChecks(defaultOpts({ timeoutSeconds: 10 }), h.deps)).toBe(1);
+    expect(h.errors).toContain(`Missing required checks: ${SMOKE}`);
+  });
+
   it("polls while checks are in progress and exits 0 when only bellwood/review remains pending", async () => {
     const pendingPr = makePr({
       mergeStateStatus: "BLOCKED",
       statusCheckRollup: [
-        checkRun("check (ubuntu 1/4)", "IN_PROGRESS", null),
-        checkRun("check (ubuntu 2/4)", "COMPLETED", "SUCCESS"),
-        checkRun("check (ubuntu 3/4)", "COMPLETED", "SUCCESS"),
-        checkRun("check (ubuntu 4/4)", "COMPLETED", "SUCCESS"),
-        checkRun("review-stamp gate", "COMPLETED", "SUCCESS"),
-        checkRun("migration-claims", "COMPLETED", "SUCCESS"),
+        ...withoutSmoke(),
+        checkRun(SMOKE, "IN_PROGRESS", null),
         statusCtx(REVIEW_STATUS_CONTEXT, "PENDING"),
       ],
     });
@@ -319,11 +392,20 @@ describe("waitForChecks", () => {
       { kind: "ok", pr: donePr },
     ]);
 
-    const code = await waitForChecks(defaultOpts({ intervalSeconds: 10 }), h.deps);
+    const claimPolls: number[] = [];
+    const code = await waitForChecks(defaultOpts({ intervalSeconds: 10 }), {
+      ...h.deps,
+      checkMigrationClaims: async () => {
+        claimPolls.push(h.calls());
+        return { kind: "ok", claims: [] };
+      },
+    });
     expect(code).toBe(0);
+    expect(claimPolls).toEqual([3]);
     expect(h.calls()).toBe(3);
     expect(h.sleeps).toEqual([10_000, 10_000]);
     expect(h.logs.filter((l) => l.startsWith("[wait-checks]"))).toHaveLength(1);
+    expect(h.logs[0]).toContain(`${SMOKE} (IN_PROGRESS)`);
     expect(h.logs.some((l) => l.startsWith("PASS:"))).toBe(true);
     expect(h.errors).toEqual([]);
   });
@@ -347,12 +429,8 @@ describe("waitForChecks", () => {
   it("exits 2 on --once when checks are still pending", async () => {
     const pendingPr = makePr({
       statusCheckRollup: [
-        checkRun("check (ubuntu 1/4)", "IN_PROGRESS", null),
-        checkRun("check (ubuntu 2/4)", "COMPLETED", "SUCCESS"),
-        checkRun("check (ubuntu 3/4)", "COMPLETED", "SUCCESS"),
-        checkRun("check (ubuntu 4/4)", "COMPLETED", "SUCCESS"),
-        checkRun("review-stamp gate", "COMPLETED", "SUCCESS"),
-        checkRun("migration-claims", "COMPLETED", "SUCCESS"),
+        ...withoutSmoke(),
+        checkRun(SMOKE, "IN_PROGRESS", null),
       ],
     });
     const h = fakeHarness([{ kind: "ok", pr: pendingPr }]);
@@ -380,12 +458,8 @@ describe("waitForChecks", () => {
   it("exits 1 on timeout when waited checks stay pending", async () => {
     const pendingPr = makePr({
       statusCheckRollup: [
-        checkRun("check (ubuntu 1/4)", "IN_PROGRESS", null),
-        checkRun("check (ubuntu 2/4)", "COMPLETED", "SUCCESS"),
-        checkRun("check (ubuntu 3/4)", "COMPLETED", "SUCCESS"),
-        checkRun("check (ubuntu 4/4)", "COMPLETED", "SUCCESS"),
-        checkRun("review-stamp gate", "COMPLETED", "SUCCESS"),
-        checkRun("migration-claims", "COMPLETED", "SUCCESS"),
+        ...withoutSmoke(),
+        checkRun(SMOKE, "IN_PROGRESS", null),
       ],
     });
     const h = fakeHarness([{ kind: "ok", pr: pendingPr }]);

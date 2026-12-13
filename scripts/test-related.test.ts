@@ -430,16 +430,11 @@ process.exit(code);
   it("selects prompt-fingerprint, migration-snapshot, and shared contract tests when hub, prompt, or vendor-spec sources change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = trackedTestFiles();
-    for (const source of ["src/shared/hub.ts", "src/shared/hub-manual.ts"]) {
+    for (const source of ["src/shared/hub.ts", "src/shared/hub-manual.ts", "src/daemon/prompt.ts", "src/shared/side-chat.ts", "src/shared/agent-seat.ts"]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("src/daemon/launch-fingerprint.test.ts");
       expect(plan.testFiles, source).toContain("src/vendors/migration-snapshot.test.ts");
-      expect(plan.testFiles, source).toContain("src/shared/shared.test.ts");
-    }
-    for (const source of ["src/daemon/prompt.ts", "src/shared/side-chat.ts", "src/shared/agent-seat.ts"]) {
-      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
-      expect(plan.testFiles, source).toContain("src/daemon/launch-fingerprint.test.ts");
-      expect(plan.testFiles, source).toContain("src/vendors/migration-snapshot.test.ts");
+      if (source === "src/shared/hub.ts") expect(plan.testFiles, source).toContain("src/shared/shared.test.ts");
     }
     for (const source of ["src/shared/task-graph-skill.ts", "src/shared/launch.ts"]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
@@ -460,7 +455,7 @@ process.exit(code);
     expect(unrelated.testFiles).not.toContain("src/shared/shared.test.ts");
   });
 
-  it("selects src/web/ui-contract.test.ts for UI contract, web, ui-polish, and macOS topbar changes without triggering on unrelated backend files", async () => {
+  it("selects src/web/ui-contract.test.ts for UI contract, web, and macOS topbar changes without triggering on unrelated backend files", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.test.ts", "*.test.tsx"], {
       cwd: REPO_ROOT,
@@ -475,7 +470,6 @@ process.exit(code);
       "src/shared/ui-tokens.ts",
       "src/shared/ui-rules.ts",
       "test/css-guard.ts",
-      "test/ui-polish/rubric.ts",
       "apps/macos/MainWindowController.swift",
     ]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });

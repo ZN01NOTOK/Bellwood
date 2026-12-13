@@ -41,7 +41,9 @@ Follow [updating tests and `REVIEW.md`](docs/review-and-merge.md#updating-tests-
 
 ## Paths that require a review stamp
 
-Before a PR that changes any path below can merge into `main`, branch protection requires a `bellwood/review` status of `success` on its head commit. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `success` itself when a PR touches none of these paths. A new head needs a new stamp. The gate carries a prior stamp when the head is the clean merge of the previous stamped head and `main` with the same PR patch. On a merge queue commit, the gate posts `success` only when every PR the commit contains has a `success` on its head. Otherwise, follow [the review stamp policy](docs/review-and-merge.md#merging-and-post-merge) and [a verdict covers a patch](docs/review-and-merge.md#independent-verdict). Patterns match like `Trigger:` patterns.
+The gate reads these patterns from `main` using `Trigger:` semantics. A match rules out the [small change exception](docs/review-and-merge.md#small-change-exception). Automatic success on a complete path list with no matches does not establish eligibility.
+
+Each head needs its own `bellwood/review` success. The gate carries an independent stamp only for a verified clean merge of the previously stamped head and `main` with the same complete patch. See [verdict reuse](docs/review-and-merge.md#independent-verdict) and [stamp and queue requirements](docs/review-and-merge.md#merging-and-post-merge).
 
 - Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/memory/snapshot.ts`, `src/daemon/memory/fs-helpers.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 - Vendor launch arguments: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
@@ -112,7 +114,7 @@ Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`
 
 Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/memory/snapshot.ts`, `src/daemon/peers/**`, `src/daemon/proxy.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/terminal/**`, `src/daemon/ui-server/**`, `src/daemon/*checker*.ts`, `src/shared/snapshot.ts`, `src/shared/limits.ts`, `src/web/limits.ts`, `test/mock-llm/server.ts`, `src/daemon/store/migrate.ts`, `src/daemon/store/maintenance.ts`
 
-Check: Trace each growing queue, collection, snapshot, response, and command output to its limit and one-month workload in [AGENTS.md](AGENTS.md#caches-and-state-bounds). Bound entry counts alongside byte caps so zero-byte files or empty records cannot bypass a byte limit, and enforce compression and streaming byte-cap cancellation even when `Content-Length` is absent. Remove listeners on long-lived objects (such as session exit promises) when repeatable waits settle early, and use an unsubscribable listener set instead of `.then()` on a long-lived pending promise (`src/daemon/resources/registry.test.ts` guards paired `AbortSignal` `abort` listener removal).
+Check: Verify the limit for each growing queue, collection, snapshot, response and command output against the [one-month workload](AGENTS.md#caches-and-state-bounds). Pair byte and entry caps so empty records or files still count. Check compression and streaming byte-cap cancellation even without `Content-Length`. When repeatable waits settle early, remove listeners from long-lived objects. Use unsubscribable listeners instead of attaching `.then()` to long-lived pending promises such as session exit.
 
 Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #409, #508, #523, #573, #615, #651
 
@@ -152,7 +154,7 @@ Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594,
 
 Trigger: `src/daemon/feishu/**`
 
-Check: For inbound replay, trace cursor advancement through successful handling, including retries and handoff. Verify that every transient-error path (including stream-card opening, finalization, and inbound drain) settles or clears its error state once delivery recovers without swallowing a newer error (`src/daemon/resources/registry.test.ts` confines `@larksuiteoapi/node-sdk` to `sdk.ts` and `./sdk.ts` imports to `context.ts`).
+Check: Trace inbound replay through retries and handoff. Verify that cursor advancement preserves pending retries and reflects successful handling. When delivery recovers after a transient failure (including stream-card opening, finalization and inbound drain), settle or clear the error without clearing a newer one.
 
 Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
@@ -160,7 +162,7 @@ Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
 Trigger: `src/daemon/driver/**`, `src/daemon/git/gh.ts`, `src/daemon/git/git.ts`, `src/daemon/handover/**`, `src/daemon/open-file.ts`, `src/daemon/pick-folder.ts`, `src/daemon/platform/**`, `src/daemon/setup/**`, `src/daemon/provider-manager/**`, `src/daemon/terminal/**`, `src/vendors/_common/setup/**`, `src/daemon/process-ledger.ts`, `test/e2e/harness.ts`, `test/spawn-guard.ts`, `test/smoke/**`, `src/daemon/self-reload.ts`, `scripts/test-related.ts`
 
-Check: Inside allowlisted raw-spawn modules or PTY drivers, verify new long-lived child processes go through `trackChild` or `processLedger.track` (or exit with the daemon). A `close()` that aborts child processes (such as version or credential probes) passes an `AbortSignal` and waits for each child to emit `close` before resolving. Tests stop the daemon and wait for it and its children to exit before deleting temporary `AGENT_HUB_HOME` (`src/wall-clock-guard.test.ts` forbids `maxRetries` on `rm`/`rmSync`). Check cancellation and immediate retry while a child is still running.
+Check: In allowlisted raw-spawn modules and PTY drivers, trace each long-lived child to `trackChild`, `processLedger.track` or guaranteed exit with the daemon. When `close()` aborts children, including version and credential probes, verify it passes an `AbortSignal` and awaits each child's `close` event. Exercise cancellation and immediate retry while a child is running. Tests must stop the daemon and wait for it and its children to exit before deleting temporary `AGENT_HUB_HOME`.
 
 Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584
 

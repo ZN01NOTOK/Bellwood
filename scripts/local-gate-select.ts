@@ -102,7 +102,6 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "src/shared/ui-rules.ts",
       "test/css-guard.ts",
       "test/ui-hig-guard.ts",
-      "test/ui-polish/**",
       "apps/macos/MainWindowController.swift",
     ],
     exclude: ["**/*.test.ts", "**/*.test.tsx"],
@@ -231,7 +230,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/shared/shared.test.ts",
-    include: ["src/shared/hub.ts", "src/shared/hub-manual.ts"],
+    include: ["src/shared/hub.ts"],
   },
   {
     testFile: "src/daemon/launch-fingerprint.test.ts",

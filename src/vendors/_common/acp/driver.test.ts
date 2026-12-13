@@ -79,6 +79,8 @@ interface AcpTestHarness {
 
 async function waitForLog(h: AcpTestHarness, event: string, timeoutMs = 10_000): Promise<void> {
   const controller = new AbortController();
+  // Keep the log deadline on wall time when the interrupt timers are paused.
+  const deadline = vi.isFakeTimers() ? AbortSignal.timeout(timeoutMs) : undefined;
   const unsub = h.driver.onEvent((_id, ev) => {
     if (ev.type === "session.exited") {
       controller.abort(new Error(`ACP process exited (${ev.reason}, code=${ev.exitCode}) before log event: ${event}`));
@@ -89,10 +91,14 @@ async function waitForLog(h: AcpTestHarness, event: string, timeoutMs = 10_000):
       file: h.logFile,
       match: (e) => e.event === event,
       timeoutMs,
-      // Keep the log deadline on wall time when the interrupt timers are paused.
-      signal: vi.isFakeTimers() ? AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]) : controller.signal,
+      signal: deadline ? AbortSignal.any([controller.signal, deadline]) : controller.signal,
       label: event,
     });
+  } catch (error) {
+    if (deadline?.aborted && error === deadline.reason) {
+      throw new Error(`Timed out after ${timeoutMs}ms waiting for log event: ${event}`, { cause: error });
+    }
+    throw error;
   } finally {
     unsub();
   }
@@ -265,6 +271,28 @@ afterEach(async () => {
   activeHarnesses = [];
   for (const h of list) {
     await h.cleanup();
+  }
+});
+
+it.each([
+  { exit: false, expected: "Timed out after 1ms waiting for log event: session/cancel" },
+  { exit: true, expected: "ACP process exited (crash, code=17) before log event: session/cancel" },
+])("waitForLog with paused timers reports $expected", async ({ exit, expected }) => {
+  const h = track(makeAcpHarness());
+  const onEvent = vi.spyOn(h.driver, "onEvent");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const pending = waitForLog(h, "session/cancel", 1);
+    if (exit) {
+      onEvent.mock.calls[0]![0](h.addSession().id, {
+        type: "session.exited", reason: "crash", exitCode: 17, signal: null, hadResult: false, messageIds: [], at: Date.now(),
+      });
+    }
+    await expect(pending).rejects.toThrow(expected);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    onEvent.mockRestore();
   }
 });
 

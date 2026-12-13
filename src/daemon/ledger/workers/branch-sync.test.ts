@@ -319,18 +319,21 @@ describe("linked worktree branch reconciliation", () => {
     await checkout(impl.id);
     git(impl.worktreePath!, "commit", "--allow-empty", "-qm", "feat: step 1");
     const sha1 = git(impl.worktreePath!, "rev-parse", "HEAD");
-    // Report omits `提交:`; daemon auto-captures HEAD via reconcileWorkerGraph.
+    const missedHead = vi.spyOn(probe, "readHead").mockResolvedValue(null);
     await complete(impl);
+    missedHead.mockRestore();
     f.db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", impl.id);
-    await f.ledger.reconcileWorkerGraph?.(impl.id);
-    expect(f.hub("graph.show", { graphId }).data.graph.nodes.find((n) => n.key === "impl")?.artifact?.commit).toBe(sha1);
-
     const polishId = f.hub("graph.show", { graphId }).data.graph.nodes.find((n) => n.key === "polish")?.activeWorkerId;
     expect(polishId).toBeTypeOf("number");
+    expect(f.ledger.getWorktreeSyncTask(polishId!)).toMatchObject({ kind: "sync", expected: null });
+    await f.ledger.reconcileWorkerGraph?.(impl.id);
+    expect(f.hub("graph.show", { graphId }).data.graph.nodes.find((n) => n.key === "impl")?.artifact?.commit).toBe(sha1);
     expect(f.ledger.getWorktreeSyncTask(polishId!)).toMatchObject({ kind: "sync", expected: sha1 });
-    f.ledger.onWorktreeSynced(polishId!, null);
     git(impl.worktreePath!, "commit", "--allow-empty", "-qm", "feat: step 2");
     const sha2 = git(impl.worktreePath!, "rev-parse", "HEAD");
+    await f.ledger.reconcileWorkerGraph?.(polishId!);
+    expect(f.ledger.getWorktreeSyncTask(polishId!)).toMatchObject({ kind: "sync", expected: sha1 });
+    f.ledger.onWorktreeSynced(polishId!, null);
     const polish = f.hub("worker.show", { workerId: polishId! }).data.worker;
     await complete(polish);
     await f.ledger.reconcileWorkerGraph?.(polish.id);

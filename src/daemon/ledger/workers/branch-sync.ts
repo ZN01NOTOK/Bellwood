@@ -91,21 +91,24 @@ export function syncWorktreeBranchIn(
   return { updatedWorkerIds: rows.map(({ id }) => id), updatedGraphIds };
 }
 
-// Match only the latest tracked Worker on this worktree so an inherited downstream step never overwrites an upstream step's commit.
+// While a successor is preparing the worktree, fill a missed HEAD but preserve an existing delivery.
 const COMMIT_SYNC_WHERE = `EXISTS (
-  SELECT 1 FROM workers w WHERE ${TRACKED}
-    AND w.worktree_path = ?
-    AND w.base_commit <> ?
-    AND w.id = (SELECT max(w2.id) FROM workers w2 WHERE ${TRACKED} AND w2.worktree_path = ?)
+  SELECT 1 FROM (
+    SELECT w.id, w.base_commit, w.worktree_path FROM workers w
+    WHERE ${TRACKED} AND w.worktree_path = ? ORDER BY w.id DESC LIMIT 1
+  ) w WHERE w.base_commit <> ?
     AND ${MEMBERSHIP}
     AND w.id = json_extract(s.worker_ids_json, '$[#-1]')
     AND COALESCE(json_extract(s.artifact_json, '$.commit'), '') <> ?
+    AND (COALESCE(json_extract(s.artifact_json, '$.commit'), '') = '' OR NOT EXISTS (
+      SELECT 1 FROM workers newer WHERE newer.worktree_path = w.worktree_path AND newer.id > w.id
+    ))
 )`;
 
 function needsWorktreeCommitSync(db: Db, worktreePath: string, headCommit: string): boolean {
   return db.get(
     `SELECT 1 FROM task_graph_steps AS s WHERE ${COMMIT_SYNC_WHERE} LIMIT 1`,
-    worktreePath, headCommit, worktreePath, headCommit,
+    worktreePath, headCommit, headCommit,
   ) !== undefined;
 }
 
@@ -119,7 +122,7 @@ export function syncWorktreeCommitIn(
     `UPDATE task_graph_steps AS s
         SET artifact_json = json_set(COALESCE(s.artifact_json, '{}'), '$.commit', ?), updated_at = ?
       WHERE ${COMMIT_SYNC_WHERE} RETURNING graph_id`,
-    commit, t, worktreePath, commit, worktreePath, commit,
+    commit, t, worktreePath, commit, commit,
   );
   const updatedGraphIds = [...new Set(steps.map(({ graph_id }) => graph_id))];
   for (const graphId of updatedGraphIds) {

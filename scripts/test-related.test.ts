@@ -383,38 +383,19 @@ process.exit(code);
   });
 
   it.each([
-    ["src/daemon/driver/write-scope.ts", true],
-    ["src/daemon/driver/win32-sandbox.ts", true],
-    ["src/daemon/driver/kernel-readonly.ts", true],
-    ["src/daemon/driver/npx-cache.ts", true],
-    ["src/daemon/driver/npx-launch.ts", true],
-    ["src/daemon/driver/sandbox-runtime.ts", true],
-    ["src/daemon/driver/secret-scan.ts", true],
-    ["src/daemon/ledger/task-graphs/sandbox.ts", true],
-    ["src/daemon/ledger/workers/sandbox.ts", true],
-    ["src/daemon/side-chat-memory.ts", true],
-    ["src/daemon/watches/launch.ts", true],
-    ["src/daemon/platform/win32/mxc-readonly.ts", true],
-    ["src/shared/sandbox-approval.ts", true],
-    ["src/shared/secret-paths.ts", true],
-    ["src/vendors/agy/acp-config.ts", true],
-    ["src/vendors/agy/gemini-dir.ts", true],
-    ["src/vendors/claude/settings.ts", true],
-    ["src/vendors/codex/protocol.ts", true],
-    ["src/vendors/pi/spec.ts", true],
-    ["apps/windows/crates/fusa-win-helper/src/win/acl.rs", true],
-    ["scripts/linux-sandbox-setup.sh", true],
-    ["src/daemon/driver/model-catalog.ts", false],
-    ["src/daemon/driver/sandbox-runtime.test.ts", false],
-    ["src/vendors/_common/acp/driver.test.ts", false],
-  ] as const)("shared write-scope test selection for %s is %s", async (source, selected) => {
+    "src/daemon/driver/write-scope.ts",
+    "src/daemon/router/sandbox.ts",
+    "apps/windows/crates/fusa-win-helper/src/win/job.rs",
+    "src/new-platform/sandbox.ts",
+    "README.md",
+  ])("selects the shared write-scope test when only %s changes", async (source) => {
     const plan = selectFastLocalTests({
       changedFiles: [source],
       allTestFiles: trackedTestFiles(),
       projects: await loadVitestProjectSpecs(REPO_ROOT),
       alwaysRunTests: ALWAYS_RUN_TESTS,
     });
-    expect(plan.testFiles.includes("src/shared/write-scope.test.ts")).toBe(selected);
+    expect(plan.testFiles).toContain("src/shared/write-scope.test.ts");
   });
 
   it("selects layout-switch.test.tsx when RouterWorkbench.tsx or RouterStream.tsx changes, and task-graph suites when usePendingWorkerNavigation.ts changes", async () => {

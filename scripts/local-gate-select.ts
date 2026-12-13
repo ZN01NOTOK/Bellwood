@@ -59,28 +59,6 @@ const SANDBOX_POLICY_SUITES = [
 export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   ...SANDBOX_POLICY_SUITES.map((testFile) => ({ testFile, include: SANDBOX_POLICY_SOURCES, exclude: ["**/*.test.ts"] })),
   {
-    testFile: "src/shared/write-scope.test.ts",
-    include: [
-      ...SANDBOX_POLICY_SOURCES,
-      "src/shared/{sandbox-approval,secret-paths}.ts",
-      "src/daemon/driver/{kernel-readonly,npx-cache,npx-launch,sandbox-runtime,secret-scan}.ts",
-      "src/daemon/ledger/context.ts",
-      "src/daemon/ledger/task-graphs/sandbox.ts",
-      "src/daemon/ledger/workers/{dispatch,sandbox,side-chat,start}.ts",
-      "src/daemon/side-chat-memory.ts",
-      "src/daemon/watches/launch.ts",
-      "src/vendors/*/spec.ts",
-      "src/vendors/agy/{acp-config,gemini-dir}.ts",
-      "src/vendors/claude/settings.ts",
-      "src/vendors/codex/protocol.ts",
-      "src/daemon/platform/win32/{acl,mxc-readonly,mxc-runner,path-key,worktree-roots}.ts",
-      "apps/windows/crates/fusa-win-helper/src/{bin/fusa-run,cli,sids}.rs",
-      "apps/windows/crates/fusa-win-helper/src/win/{acl,probe,runner,token}.rs",
-      "scripts/linux-sandbox-setup.sh",
-    ],
-    exclude: ["**/*.test.ts"],
-  },
-  {
     testFile: "src/daemon/platform/win32.test.ts",
     include: ["src/**/*.ts", "src/**/*.tsx"],
     exclude: ["**/*.test.ts", "**/*.test.tsx"],

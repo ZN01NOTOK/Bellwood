@@ -145,7 +145,6 @@ export interface FakeAcpScript {
   hangOnResume?: boolean;
   hangOnLoad?: boolean;
   resumeUnsupported?: boolean;
-  cancelDelayMs?: number;
   ignoreSigint?: boolean;
   turns?: FakeAcpTurnScript[];
 }
@@ -934,11 +933,7 @@ const app = agent({ name: "fake-acp-agent" })
   })
   .onNotification(methods.agent.session.cancel, async (ctx) => {
     writeLog({ event: "session/cancel", sessionId: ctx.params.sessionId });
-    const ctrl = activeTurnAbort.get(ctx.params.sessionId);
-    if (ctrl) {
-      if (script.cancelDelayMs) await new Promise((resolve) => setTimeout(resolve, script.cancelDelayMs));
-      ctrl.abort();
-    }
+    activeTurnAbort.get(ctx.params.sessionId)?.abort();
   })
   .onRequest(methods.agent.session.prompt, async (ctx) => {
     const { sessionId, prompt } = ctx.params;

@@ -49,6 +49,7 @@ const SANDBOX_POLICY_SOURCES = [
 ];
 
 const SANDBOX_POLICY_SUITES = [
+  "src/shared/write-scope.test.ts",
   "src/daemon/driver/mcp-probe-sandbox.test.ts",
   "src/daemon/driver/win32-readonly-boundary.test.ts",
   "src/daemon/memory/role-snapshot.test.ts",

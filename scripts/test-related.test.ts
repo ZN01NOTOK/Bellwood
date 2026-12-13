@@ -382,6 +382,16 @@ process.exit(code);
     expect(unrelatedPlan.testFiles).not.toContain("src/web/work-panel.test.tsx");
   });
 
+  it("selects the driver write-scope suite for data-dir-deny without adding it to every sandbox change", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = trackedTestFiles();
+    const select = (source: string) =>
+      selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS }).testFiles;
+    const suite = "src/daemon/driver/write-scope.test.ts";
+    expect(select("src/daemon/driver/data-dir-deny.ts")).toContain(suite);
+    expect(select("src/daemon/driver/mcp-probe.ts")).not.toContain(suite);
+  });
+
   it.each([
     "src/daemon/driver/write-scope.ts",
     "src/daemon/router/sandbox.ts",

@@ -272,7 +272,7 @@ function splitWorkerReportEnvelope(
   return { header: matchedHeader, waitHead, payload: rest, waitTail };
 }
 
-function compactReportTail(report: WorkerReport): string {
+function formatReportTail(report: WorkerReport): string {
   return [
     REPORT_START,
     `状态: ${WORKER_REPORT_STATUS_LABELS[report.status]}`,
@@ -285,6 +285,42 @@ function compactReportTail(report: WorkerReport): string {
     ...(report.questions !== "" ? [`问题: ${report.questions}`] : []),
     REPORT_END,
   ].join("\n");
+}
+
+function compactReportTail(report: WorkerReport, budget: number, bodyReserve: number): string {
+  const full = formatReportTail(report);
+  if ([...full].length <= budget) return full;
+
+  const core = {
+    ...report,
+    summary: truncateChars(report.summary, 200),
+    deviation: report.deviation === null ? null : truncateChars(report.deviation, 200),
+    questions: truncateChars(report.questions, 240),
+    files: report.files === "" ? "" : "（文件列表已省略）",
+  };
+  let tail = formatReportTail(core);
+  if (core.pr !== null && [...tail].length > budget) {
+    core.pr = "（见完整汇报）";
+    tail = formatReportTail(core);
+  }
+  if (report.files === "") return tail;
+
+  const available = budget - [...tail].length + [...core.files].length;
+  if ([...report.files].length <= available) return formatReportTail({ ...core, files: report.files });
+
+  const marker = "（部分文件已省略）";
+  let remaining = available - [...marker].length;
+  const lines: string[] = [];
+  for (const line of report.files.split("\n")) {
+    const cost = [...line].length + 1;
+    if (line.trim() === "" || cost > remaining) continue;
+    // Give the first complete file line priority over the body preview.
+    if (lines.length === 0) remaining -= bodyReserve;
+    lines.push(line);
+    remaining -= cost;
+    if (remaining <= 0) break;
+  }
+  return lines.length === 0 ? tail : formatReportTail({ ...core, files: [...lines, marker].join("\n") });
 }
 
 function sliceChars(text: string, maxChars: number): string {
@@ -317,38 +353,19 @@ export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerI
 
   const r = parsed.report;
   const bodyChars = [...r.body].length;
-  const totalCount = bodyChars > 0 ? bodyChars : [...payload.trim()].length;
-  const hint = `…（正文共 ${totalCount} 字已截断，需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report）`;
-  let tailBlock = compactReportTail(r);
-  const hintChars = [...hint].length;
-  const maxTailBudget = Math.max(200, PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - hintChars - 4);
-  if ([...tailBlock].length > maxTailBudget) {
-    const core = [
-      REPORT_START,
-      `状态: ${WORKER_REPORT_STATUS_LABELS[r.status]}`,
-      `摘要: ${truncateChars(r.summary, Math.min(200, maxTailBudget))}`,
-      ...(r.verdict !== null ? [`${REVIEW_VERDICT_FIELD}: ${r.verdict}`] : []),
-      ...(r.verifiedCommit !== null ? [`${REVIEW_SHA_FIELD}: ${r.verifiedCommit}`] : []),
-      ...(r.pr !== null ? [`PR: ${truncateChars(r.pr, 160)}`] : []),
-      ...(r.deviation !== null ? [`偏离: ${truncateChars(r.deviation, 200)}`] : []),
-      ...(r.questions !== "" ? [`问题: ${truncateChars(r.questions, 240)}`] : []),
-      REPORT_END,
-    ].join("\n");
-    tailBlock = [...core].length <= maxTailBudget ? core : truncateChars(core, maxTailBudget);
+  const readFull = `需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report`;
+  const hint = `…（正文共 ${bodyChars} 字已截断，${readFull}）`;
+  const budget = PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - [...hint].length - 4;
+  const bodyReserve = Math.min(bodyChars, PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS);
+  const tailBlock = compactReportTail(r, budget, bodyReserve);
+  const bodyLimit = Math.min(bodyReserve, budget - [...tailBlock].length);
+  if (bodyChars > bodyLimit) {
+    const preview = sliceChars(r.body, bodyLimit);
+    const bodyBlock = preview === "" ? hint : `${preview}\n${hint}`;
+    return [...headParts, bodyBlock, tailBlock, ...tailParts].join("\n\n");
   }
-
-  const remainingForBody = Math.max(0, PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - [...tailBlock].length - hintChars - 4);
-  const bodyLimit = Math.min(PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS, remainingForBody);
-  const middleParts: string[] = [];
-  if (r.body !== "" && bodyLimit > 0) {
-    const truncatedBody = bodyChars > bodyLimit ? `${sliceChars(r.body, bodyLimit)}\n${hint}` : r.body;
-    middleParts.push(truncatedBody);
-    middleParts.push(tailBlock);
-    if (bodyChars <= bodyLimit) middleParts.push(hint);
-  } else {
-    middleParts.push(tailBlock, hint);
-  }
-  return [...headParts, ...middleParts, ...tailParts].join("\n\n");
+  const middle = [r.body, tailBlock, `（汇报已精简，${readFull}）`].filter(Boolean);
+  return [...headParts, ...middle, ...tailParts].join("\n\n");
 }
 
 export const USER_TO_WORKER_TAG = "【用户直接对你说】";

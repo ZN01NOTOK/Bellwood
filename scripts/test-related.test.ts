@@ -382,6 +382,22 @@ process.exit(code);
     expect(unrelatedPlan.testFiles).not.toContain("src/web/work-panel.test.tsx");
   });
 
+  it.each([
+    "src/daemon/driver/write-scope.ts",
+    "src/daemon/router/sandbox.ts",
+    "apps/windows/crates/fusa-win-helper/src/win/job.rs",
+    "src/new-platform/sandbox.ts",
+    "README.md",
+  ])("selects the shared write-scope test when only %s changes", async (source) => {
+    const plan = selectFastLocalTests({
+      changedFiles: [source],
+      allTestFiles: trackedTestFiles(),
+      projects: await loadVitestProjectSpecs(REPO_ROOT),
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(plan.testFiles).toContain("src/shared/write-scope.test.ts");
+  });
+
   it("selects layout-switch.test.tsx when RouterWorkbench.tsx or RouterStream.tsx changes, and task-graph suites when usePendingWorkerNavigation.ts changes", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = trackedTestFiles();

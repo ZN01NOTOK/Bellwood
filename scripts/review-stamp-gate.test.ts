@@ -372,7 +372,12 @@ describe("matchStampPaths", () => {
     expect(verdict).toMatch(/Prefer a different vendor from the implementation when one is available, and never hold a PR for want of one/u);
     expect(verdict).toMatch(/run the change on the real surface below, parent against head/u);
     expect(verdict).toMatch(/Documentation and rule-only PRs.*guard tests passing.*one read of the diff by a Worker that did not write it/u);
-    expect(verdict).toMatch(/git patch-id --stable.*An equal patch id keeps the verdict without a new run/u);
+    expect(verdict).toContain("git merge-tree --write-tree R B");
+    expect(verdict).toContain("git diff-tree -r --raw --no-abbrev --no-renames --ignore-submodules=none");
+    expect(verdict).not.toContain("An equal patch id keeps the verdict");
+    const merge = sectionText(policy, "## Merging and post-merge");
+    expect(merge).toContain("[independent verdict](#independent-verdict) covering that head");
+    expect(merge).not.toMatch(/patch[- ]id/iu);
     expect(verdict).toMatch(/Review rounds cap at 2.*after a second `FAIL`.*read-only premise review/u);
     expect(verdict).toMatch(/same-root-cause variants within diff-touched functions and their direct callers/u);
     const grade = sectionText(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"), "## Grade every finding");

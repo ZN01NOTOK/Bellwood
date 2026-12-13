@@ -286,6 +286,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
   } else if (msg.method === "authenticate") {
     fs.writeFileSync(${JSON.stringify(envLogFile)}, JSON.stringify({
+      methodId: msg.params.methodId,
       SSH_CONNECTION: process.env.SSH_CONNECTION ?? null,
       SSH_CLIENT: process.env.SSH_CLIENT ?? null,
       SSH_TTY: process.env.SSH_TTY ?? null,
@@ -316,7 +317,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     let capturedUrl: string | null = null;
     await agySetupAdapter.startAuthFlow!(
       ctx,
-      { methodId: "browser", variantId: "oauth-business", remoteHint: true },
+      { methodId: "browser", variantId: "oauth-business", remoteHint: true, loopbackBridge: true },
       {
         onAuthorizeUrl: (url) => {
           capturedUrl = url;
@@ -329,6 +330,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 
     const seenEnv = JSON.parse(readFileSync(envLogFile, "utf8")) as Record<string, unknown>;
     expect(seenEnv).toEqual({
+      methodId: "oauth-business",
       SSH_CONNECTION: null,
       SSH_CLIENT: null,
       SSH_TTY: null,
@@ -404,9 +406,14 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
     );
   });
 
-  it("uses agy acp authenticate (loopback) for oauth-personal on headless Linux when loopbackBridge is true", async () => {
+  it.each([
+    { name: "local desktop", remoteHint: false, loopbackBridge: false, display: ":1", paste: null },
+    { name: "remote headless", remoteHint: true, loopbackBridge: true, display: "", paste: "ok_code" },
+    { name: "remote desktop", remoteHint: undefined, loopbackBridge: true, display: ":1", paste: "bad_code" },
+  ])("keeps personal onboarding on the CLI host ($name)", async ({ remoteHint, loopbackBridge, display, paste }) => {
     const argvLogFile = join(dir, "agy-bridge-argv.jsonl");
-    const envLogFile = join(dir, "agy-bridge-env.json");
+    const onboarding = "http://127.0.0.1:46879/onboarding?login=true&acpOnboarding=1";
+    const google = "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_bridge";
     const fakeAgy = writeExecutableNodeScript(
       join(dir, "agy"),
       `#!/usr/bin/env node
@@ -415,17 +422,17 @@ const readline = require("node:readline");
 const { spawnSync } = require("node:child_process");
 const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
 fs.appendFileSync(${JSON.stringify(argvLogFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");
-fs.writeFileSync(${JSON.stringify(envLogFile)}, JSON.stringify({
-  DISPLAY: process.env.DISPLAY ?? null,
-  SSH_CONNECTION: process.env.SSH_CONNECTION ?? null,
-}));
-readline.createInterface({ input: process.stdin }).on("line", (line) => {
+const input = readline.createInterface({ input: process.stdin });
+if (process.argv[3] === "--login") {
+  process.stdout.write("Open this link in a browser to log in with Google:\\n  ${google}\\n");
+  input.once("line", (line) => process.exit(line === "ok_code" ? 0 : 1));
+} else input.on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method === "initialize") {
     out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
   } else if (msg.method === "authenticate") {
     if (process.env.BROWSER) {
-      spawnSync(process.env.BROWSER, ["https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A51999%2Foauth-callback&state=st_bridge_personal"], { stdio: "ignore" });
+      spawnSync(process.env.BROWSER, ["${onboarding}"], { stdio: "ignore" });
     }
     out({ jsonrpc: "2.0", id: msg.id, result: { authenticated: true } });
   }
@@ -433,33 +440,42 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 `,
     );
 
-    const { ctx } = makeCtx({
+    const { ctx, store } = makeCtx({
       platform: "linux",
-      env: () => ({ HOME: dir, PATH: process.env.PATH, SSH_CONNECTION: "1.2.3.4 22 5.6.7.8 22" }),
+      env: () => ({ HOME: dir, PATH: process.env.PATH, DISPLAY: display }),
       executablePath: () => fakeAgy,
     });
+    ctx.secrets.set("agy", { GEMINI_API_KEY: "old-key" });
+    const settings = join(dir, ".gemini", "antigravity-cli", "settings.json");
+    writeFile(settings, '{"modelProvider":"gemini"}');
 
-    let capturedUrl: string | null = null;
-    await agySetupAdapter.startAuthFlow!(
+    const urls: string[] = [];
+    let sendInput: ((input: string) => void | Promise<void>) | undefined;
+    const flow = agySetupAdapter.startAuthFlow!(
       ctx,
-      { methodId: "browser", variantId: "oauth-personal", remoteHint: true, loopbackBridge: true },
+      { methodId: "browser", variantId: "oauth-personal", remoteHint, loopbackBridge },
       {
         onAuthorizeUrl: (url) => {
-          capturedUrl = url;
+          urls.push(url);
+          if (paste) void sendInput?.(paste);
         },
         onDeviceCode: () => {},
-        onUserInput: () => {},
+        onUserInput: (handler) => {
+          sendInput = handler;
+        },
       },
       AbortSignal.timeout(15_000),
     );
 
-    expect(readJsonLog<string[]>(argvLogFile)).toEqual([["acp"]]);
-    expect(JSON.parse(readFileSync(envLogFile, "utf8"))).toEqual({
-      DISPLAY: ":0",
-      SSH_CONNECTION: null,
-    });
-    expect(capturedUrl).toBe(
-      "https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A51999%2Foauth-callback&state=st_bridge_personal",
-    );
+    if (paste === "bad_code") {
+      await expect(flow).rejects.toThrow(/Sign-in failed/);
+      expect(store).toEqual({ GEMINI_API_KEY: "old-key" });
+      expect(readFileSync(settings, "utf8")).toBe('{"modelProvider":"gemini"}');
+    } else {
+      await flow;
+      expect(store).toEqual({});
+    }
+    expect(urls).toEqual([paste ? google : onboarding]);
+    expect(readJsonLog<string[]>(argvLogFile)).toEqual([paste ? ["acp", "--login"] : ["acp"]]);
   });
 });

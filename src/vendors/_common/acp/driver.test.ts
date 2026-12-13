@@ -89,7 +89,8 @@ async function waitForLog(h: AcpTestHarness, event: string, timeoutMs = 10_000):
       file: h.logFile,
       match: (e) => e.event === event,
       timeoutMs,
-      signal: controller.signal,
+      // Keep the log deadline on wall time when the interrupt timers are paused.
+      signal: vi.isFakeTimers() ? AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]) : controller.signal,
       label: event,
     });
   } finally {
@@ -744,17 +745,15 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
     expect(prompts[1]!.blocks).toEqual(["【用户连发了 2 条】\n\n1. 补充条件 1\n\n2. 补充条件 2"]);
   });
 
-  it("turn_interrupt：正规发送 session/cancel 打断当前轮、取消排队用户消息并保留常驻进程继续下一轮；不响应时升级强杀", async () => {
+  it("turn_interrupt：正规发送 session/cancel 打断当前轮、取消排队用户消息并保留常驻进程继续下一轮", async () => {
     const h = track(
       makeAcpHarness({
         script: {
           turns: [
             { waitForCancel: true, textChunks: ["被打断前的一半"] },
             { textChunks: ["打断后同进程恢复正常"] },
-            { waitForCancel: true, ignoreCancel: true },
           ],
         },
-        driverOptions: { interruptGraceMs: 120 },
       }),
     );
 
@@ -781,14 +780,6 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
     expect(secondTurnEnded.ok).toBe(true);
     expect(secondTurnEnded.messageIds).toEqual([33]);
     expect(h.of("session.exited")).toHaveLength(0);
-
-    // 第三轮模拟 ignoreCancel：超时升级 SIGINT/SIGKILL 退出
-    await h.driver.send(row.id, { messageIds: [34 as never], source: "user", text: "卡死不响应 cancel 的任务" });
-    await h.waitFor("message.delivered", (e) => e.messageIds.includes(34 as never));
-    await h.driver.interrupt(row.id);
-
-    const exited = await h.waitFor("session.exited");
-    expect(exited.reason).toBe("interrupt");
   });
 
   it.each(["initialize", "authenticate", "new"] as const)("%s 挂起时停止会收尾所有 Promise，且不谎报送达", async (phase) => {
@@ -830,19 +821,47 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
     expect(ending.store.get(pending.id)!.status).toBe("ended");
   }, 15_000);
 
-  it("取消响应晚于 SIGINT 时仍强杀忽略信号的进程，送达早于轮末", async () => {
-    const h = track(makeAcpHarness({
-      script: { ignoreSigint: true, cancelDelayMs: 150, turns: [{ waitForCancel: true }] },
-      driverOptions: { interruptGraceMs: 100 },
-    }));
+  it.each([
+    { responds: true, outcome: "the late cancel response settles the turn before SIGKILL" },
+    { responds: false, outcome: "SIGKILL settles the unanswered turn on exit" },
+  ])("when the agent ignores SIGINT, $outcome", async ({ responds }) => {
+    const interruptGraceMs = 100;
+    const h = track(makeAcpHarness({ driverOptions: { interruptGraceMs } }));
+    const cancelGateFile = join(h.dir, "allow-cancel-response");
+    h.updateScript({ ignoreSigint: true, turns: [{ waitForCancel: true, cancelGateFile }] });
     const row = h.addSession();
-    await h.driver.send(row.id, { messageIds: [302 as never], source: "user", text: "pending" });
-    expect(h.of("message.delivered")).toHaveLength(1);
-    expect(h.of("turn.ended")).toHaveLength(0);
-    await h.driver.interrupt(row.id);
-    await h.waitFor("turn.ended");
-    const exited = await h.waitFor("session.exited");
-    expect(exited.signal).toBe("SIGKILL");
+    const messageIds = [302 as never];
+    await h.driver.send(row.id, { messageIds, source: "user", text: "pending" });
+    expect(h.of("message.delivered")).toMatchObject([{ messageIds }]);
+
+    let stopping: Promise<void>;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      stopping = h.driver.interrupt(row.id);
+      await waitForLog(h, "session/cancel");
+      expect(h.logs().some((e) => e.event === "signal")).toBe(false);
+      vi.advanceTimersByTime(interruptGraceMs);
+      await waitForLog(h, "signal");
+      expect(h.logs().filter((e) => e.event === "signal")).toMatchObject([{ signal: "SIGINT" }]);
+      expect(h.of("turn.ended")).toEqual([]);
+      if (responds) {
+        writeFileSync(cancelGateFile, "");
+        await h.waitFor("turn.ended");
+      }
+      expect(h.of("session.exited")).toEqual([]);
+      vi.advanceTimersByTime(interruptGraceMs);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await Promise.all([stopping, h.waitFor("session.exited")]);
+    expect(h.of("turn.ended")).toMatchObject(responds ? [{ messageIds, interrupted: true, ok: false }] : []);
+    expect(h.of("session.exited")).toMatchObject([{
+      reason: "interrupt",
+      signal: "SIGKILL",
+      hadResult: responds,
+      messageIds: responds ? [] : messageIds,
+    }]);
   });
 
   it("恢复 RPC 不支持时先 load；同一会话跨进程的消息 UUID 不重复", async () => {

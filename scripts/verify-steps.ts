@@ -1,9 +1,13 @@
-// The two verify checks that go past "the workbench rendered": one message round trip through the real UI with the
-// fake claude, and a restart on the same data directory. Both stay local and cost well under a second each.
 import type { Page } from "playwright";
 import { API_PATHS, type Message, type StateSnapshot } from "../src/shared/index.ts";
+import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 
 const POLL_MS = 50;
+
+export async function clickWorkspaceSettings(page: Page): Promise<void> {
+  const workspace = page.getByRole("navigation", { name: "Workspace", exact: true });
+  await workspace.getByRole("button", { name: /^Settings(?: \([1-9]\d* to review\))?$/ }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+}
 
 export interface RoundTrip {
   conversationId: number;

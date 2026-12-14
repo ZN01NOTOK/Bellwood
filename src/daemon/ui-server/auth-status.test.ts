@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -354,6 +354,47 @@ describe("桌面壳共用监管契约与 /api/auth/status 轻量身份响应", (
         binPath,
       );
       expect(execFileSync(binPath, { encoding: "utf8", timeout: 60_000 })).toContain("ALL PASS");
+    },
+    120_000,
+  );
+
+  it.skipIf(process.platform !== "darwin")(
+    "tracks desktop ProjectList hover in a private WKWebView",
+    async ({ skip }) => {
+      const { build } = await import("vite");
+      const { default: tailwind } = await import("@tailwindcss/vite");
+      const outDir = join(root, "hover");
+      await build({
+        configFile: false,
+        root: join(repoRoot, "src/web"),
+        base: "./",
+        publicDir: false,
+        define: { "process.env.NODE_ENV": '"production"' },
+        oxc: { jsx: { development: false } },
+        plugins: [tailwind()],
+        logLevel: "error",
+        build: {
+          outDir,
+          cssCodeSplit: false,
+          rolldownOptions: {
+            input: fileURLToPath(new URL("../../../apps/macos/Tests/project-hover.jsx", import.meta.url)),
+            output: { format: "iife", entryFileNames: "probe.js", assetFileNames: "[name][extname]" },
+          },
+        },
+      });
+      const html = join(outDir, "index.html");
+      writeFileSync(html, '<!doctype html><html data-macos-app="true"><meta charset="utf-8"><link rel="stylesheet" href="style.css"><body><div id="root"></div><script src="probe.js"></script>');
+      const bin = join(root, "project-hover");
+      compileSwift(["apps/macos/Tests/ProjectHover.swift"], bin);
+      const log = execFileSync(bin, [html], {
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { HOME: root, CFFIXED_USER_HOME: root, PATH: "/usr/bin:/bin" },
+      });
+      console.log(log);
+      expect(log).toContain("hover complete");
+      expect(log).not.toContain("hover restarted");
+      if (log.includes("inconclusive")) skip("Incomplete native hover or snapshot samples. See per-trial counts.");
     },
     120_000,
   );

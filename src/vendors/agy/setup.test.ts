@@ -200,7 +200,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     expect(existsSync(join(dir, ".gemini", "antigravity-cli", "cache", "acp-auth-state.json"))).toBe(false);
   });
 
-  it("uses agy acp --login directly for remote or headless Linux oauth-personal and completes via pasted landing URL", async () => {
+  it("accepts pasted landing URLs for remote, headless and SSH personal login", async () => {
     const argvLogFile = join(dir, "argv.jsonl");
     const fakeAgy = writeExecutableNodeScript(
       join(dir, "agy"),
@@ -229,7 +229,8 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
 
     for (const scenario of [
       { platform: "darwin", remoteHint: true, env: { HOME: dir, PATH: process.env.PATH } },
-      { platform: "linux", remoteHint: false, env: { HOME: dir, PATH: process.env.PATH } },
+      { platform: "linux", remoteHint: undefined, env: { HOME: dir, PATH: process.env.PATH } },
+      { platform: "darwin", remoteHint: false, env: { HOME: dir, SSH_TTY: "/dev/ttys001" } },
     ]) {
       const { ctx, store } = makeCtx({
         platform: scenario.platform,
@@ -265,6 +266,7 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
 
     const invocations = readJsonLog<string[]>(argvLogFile);
     expect(invocations).toEqual([
+      ["acp", "--login"],
       ["acp", "--login"],
       ["acp", "--login"],
     ]);
@@ -347,7 +349,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     );
   });
 
-  it("delivers the local Mac login URL once even when agy also prints it", async () => {
+  it.each([
+    { platform: "darwin", opener: "open", env: {} },
+    { platform: "linux", opener: "xdg-open", env: { WAYLAND_DISPLAY: "wayland-0" } },
+  ])("delivers the local $platform login URL once even when agy also prints it", async ({ platform, opener, env }) => {
     const log = join(dir, "argv.jsonl");
     const url = "https://accounts.google.com/o/oauth2/auth?state=test";
     const fakeAgy = writeExecutableNodeScript(join(dir, "agy"), `
@@ -356,14 +361,14 @@ if (process.argv[2] === "--version") console.log("1.5.30");
 else if (process.argv[2] === "login") {
   const run = require("node:child_process").execFileSync;
   if (process.platform === "win32") run(process.execPath, [process.env.FUSA_CAPTURE_SCRIPT, "${url}"]);
-  else run("open", ["${url}"]);
+  else run("${opener}", ["${url}"]);
   console.log("${url}");
 } else process.exit(1);
 `);
     const { ctx, store } = makeCtx({
-      platform: "darwin",
+      platform,
       executablePath: () => fakeAgy,
-      env: () => ({ HOME: dir, PATH: dir }),
+      env: () => ({ HOME: dir, PATH: dir, ...env }),
     });
     ctx.secrets.set("agy", { GEMINI_API_KEY: "old-key" });
     const urls: string[] = [];
@@ -377,14 +382,13 @@ else if (process.argv[2] === "login") {
     expect(store).toEqual({});
   });
 
-  it("falls back automatically from agy acp authenticate to agy acp --login when oauth-personal reports No browser", async () => {
+  it.each([false, true])("only falls back on no browser before URL delivery (delivered=%s)", async (delivered) => {
     const argvLogFile = join(dir, "fallback-argv.jsonl");
     const fakeAgy = writeExecutableNodeScript(
       join(dir, "agy"),
       `#!/usr/bin/env node
 const fs = require("node:fs");
 const readline = require("node:readline");
-const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
 fs.appendFileSync(${JSON.stringify(argvLogFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");
 
 if (process.argv[2] === "acp" && process.argv[3] === "--login") {
@@ -392,32 +396,23 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
   readline.createInterface({ input: process.stdin }).once("line", (line) => {
     process.exit(line.trim() === "fb-code-123" ? 0 : 1);
   });
-} else {
-  readline.createInterface({ input: process.stdin }).on("line", (line) => {
-    const msg = JSON.parse(line);
-    if (msg.method === "initialize") {
-      out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
-    } else if (msg.method === "authenticate") {
-      out({
-        jsonrpc: "2.0",
-        id: msg.id,
-        error: { code: -32603, message: "No browser is available here. Run agy acp --login." },
-      });
-    }
-  });
+} else if (process.argv[2] === "--version") console.log("1.5.28");
+else {
+  if (${delivered}) console.error("https://example.test/auth");
+  console.error("No browser is available here. Run agy acp --login.");
+  process.exit(1);
 }
 `,
     );
 
     const { ctx } = makeCtx({
-      platform: "darwin",
-      env: () => ({ HOME: dir, PATH: process.env.PATH, SSH_TTY: "/dev/ttys001" }),
+      platform: "linux",
       executablePath: () => fakeAgy,
     });
 
     let authUrl: string | null = null;
     let sendInput: ((input: string) => void | Promise<void>) | null = null;
-    await agySetupAdapter.startAuthFlow!(
+    const flow = agySetupAdapter.startAuthFlow!(
       ctx,
       { methodId: "browser", variantId: "oauth-personal", remoteHint: false },
       {
@@ -433,8 +428,16 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
       AbortSignal.timeout(5_000),
     );
 
+    if (delivered) {
+      await expect(flow).rejects.toThrow(/No browser/);
+      expect(authUrl).toBe("https://example.test/auth");
+      expect(readJsonLog<string[]>(argvLogFile)).toEqual([["--version"], ["login"]]);
+      return;
+    }
+    await flow;
     expect(readJsonLog<string[]>(argvLogFile)).toEqual([
-      ["acp"],
+      ["--version"],
+      ["login"],
       ["acp", "--login"],
     ]);
     expect(authUrl).toBe(
@@ -443,41 +446,27 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
   });
 
   it.each([
-    { name: "local desktop", remoteHint: false, loopbackBridge: false, display: ":1", paste: null },
     { name: "remote headless", remoteHint: true, loopbackBridge: true, display: "", paste: "ok_code" },
     { name: "remote desktop", remoteHint: undefined, loopbackBridge: true, display: ":1", paste: "bad_code" },
-  ])("keeps personal onboarding on the CLI host ($name)", async ({ remoteHint, loopbackBridge, display, paste }) => {
+  ])("uses pasted codes for bridged personal sign-in ($name)", async ({ remoteHint, loopbackBridge, display, paste }) => {
     const argvLogFile = join(dir, "agy-bridge-argv.jsonl");
-    const onboarding = "http://127.0.0.1:46879/onboarding?login=true&acpOnboarding=1";
     const google = "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_bridge";
     const fakeAgy = writeExecutableNodeScript(
       join(dir, "agy"),
       `#!/usr/bin/env node
 const fs = require("node:fs");
 const readline = require("node:readline");
-const { spawnSync } = require("node:child_process");
-const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
 fs.appendFileSync(${JSON.stringify(argvLogFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");
 const input = readline.createInterface({ input: process.stdin });
 if (process.argv[3] === "--login") {
   process.stdout.write("Open this link in a browser to log in with Google:\\n  ${google}\\n");
   input.once("line", (line) => process.exit(line === "ok_code" ? 0 : 1));
-} else input.on("line", (line) => {
-  const msg = JSON.parse(line);
-  if (msg.method === "initialize") {
-    out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
-  } else if (msg.method === "authenticate") {
-    if (process.env.BROWSER) {
-      spawnSync(process.env.BROWSER, ["${onboarding}"], { stdio: "ignore" });
-    }
-    out({ jsonrpc: "2.0", id: msg.id, result: { authenticated: true } });
-  }
-});
+} else process.exit(1);
 `,
     );
 
     const { ctx, store } = makeCtx({
-      platform: loopbackBridge ? "darwin" : "linux",
+      platform: "darwin",
       env: () => ({ HOME: dir, PATH: process.env.PATH, DISPLAY: display }),
       executablePath: () => fakeAgy,
     });
@@ -493,7 +482,7 @@ if (process.argv[3] === "--login") {
       {
         onAuthorizeUrl: (url) => {
           urls.push(url);
-          if (paste) void sendInput?.(paste);
+          void sendInput?.(paste);
         },
         onDeviceCode: () => {},
         onUserInput: (handler) => {
@@ -511,7 +500,7 @@ if (process.argv[3] === "--login") {
       await flow;
       expect(store).toEqual({});
     }
-    expect(urls).toEqual([paste ? google : onboarding]);
-    expect(readJsonLog<string[]>(argvLogFile)).toEqual([paste ? ["acp", "--login"] : ["acp"]]);
+    expect(urls).toEqual([google]);
+    expect(readJsonLog<string[]>(argvLogFile)).toEqual([["acp", "--login"]]);
   });
 });

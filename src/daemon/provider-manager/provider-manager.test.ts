@@ -1425,16 +1425,14 @@ process.exit(1);
   });
 
   it.each([
-    "enterprise", "desktop", "callback", "remote", "mac", "mac enterprise", "old", "failed",
+    "enterprise", "desktop", "callback", "remote", "mac", "mac enterprise", "old", "failed", "windows", "service",
   ])("reports live agy login capabilities for %s", async (mode) => {
     const enterprise = mode === "enterprise" || mode === "mac enterprise";
     const userHome = makeTempDir("hub-agy-auth-");
     tempDirs.push(userHome);
-    const onboarding = "http://127.0.0.1:46879/onboarding?login=true&acpOnboarding=1";
     const callback = "http://localhost:51234/cb";
     const url = mode === "callback" ? `https://example.test/auth?redirect_uri=${encodeURIComponent(callback)}&state=ok`
-      : mode === "remote" ? "https://example.test/auth" : onboarding;
-    const loginUrl = "https://accounts.google.com/o/oauth2/auth?state=mac";
+      : mode === "remote" ? "https://example.test/auth" : "https://accounts.google.com/o/oauth2/auth?state=local";
     const log = join(userHome, "auth.log");
     const fakeAgy = writeExecutableNodeScript(join(userHome, "agy"), `
 const fs = require("node:fs");
@@ -1446,6 +1444,7 @@ if (process.argv[2] === "--version") {
 }
 const input = require("node:readline").createInterface({ input: process.stdin });
 if (process.argv[2] === "login") {
+  if (${mode === "service"} && !process.env.DISPLAY) process.exit(1);
   if (${mode === "failed"}) {
     console.error("Authorization denied");
     process.exit(1);
@@ -1455,28 +1454,29 @@ if (process.argv[2] === "login") {
     process.exit(0);
   }
   const run = require("node:child_process").execFileSync;
-  if (process.platform === "win32") run(process.execPath, [process.env.FUSA_CAPTURE_SCRIPT, "${loginUrl}"]);
-  else run(process.env.BROWSER, ["${loginUrl}"]);
+  if (${mode === "windows"}) {
+    if (!process.env.BROWSER.endsWith(".cmd")) process.exit(1);
+    if (process.platform === "win32") run("cmd.exe", ["/d", "/s", "/c", '""%BROWSER%" "${url}""'], { windowsVerbatimArguments: true });
+    else console.log("${url}");
+  } else if (process.platform === "win32") run(process.execPath, [process.env.FUSA_CAPTURE_SCRIPT, "${url}"]);
+  else run(process.env.BROWSER, ["${url}"]);
 } else if (process.argv[3] === "--login") {
   console.log("${url}");
   input.once("line", line => process.exit(line === "test-code" ? 0 : 1));
 } else input.on("line", line => {
-  const { id, method, params } = JSON.parse(line);
+  const { id, method } = JSON.parse(line);
   record(method);
   if (method === "initialize") {
     const authMethods = ["oauth-personal", "gemini-api-key", "agent-platform"].map(id => ({ id, name: id, description: id }));
     console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { protocolVersion: 1, authMethods } }));
-  } else if (params.methodId !== "oauth-personal") {
-    console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "Unsupported auth method" } }));
-  } else {
-    require("node:child_process").execFileSync(process.execPath, [process.env.FUSA_CAPTURE_SCRIPT, "${url}"]);
-  }
+  } else process.exit(1);
 });
 `);
     const baseEnv = {
       ...isolatedVendorPaths(userHome),
       [vendorSpec("agy").cli.envVar]: fakeAgy,
-      HOME: userHome, USERPROFILE: userHome, DISPLAY: ":1", PATH: dirname(process.execPath),
+      HOME: userHome, USERPROFILE: userHome, PATH: dirname(process.execPath),
+      DISPLAY: mode === "service" || mode === "windows" ? undefined : ":1",
     };
     const paths = resolveHubPaths(baseEnv, userHome);
     const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
@@ -1487,7 +1487,7 @@ if (process.argv[2] === "login") {
     writeFileSync(settings, '{"modelProvider":"gemini"}');
     const token = join(settingsDir, "antigravity-oauth-token");
     writeFileSync(token, "existing-token");
-    const platform = ["mac", "mac enterprise", "old", "failed"].includes(mode) ? "darwin" : "linux";
+    const platform = mode === "windows" ? "win32" : mode.startsWith("mac") ? "darwin" : "linux";
     const runtime = createVendorRuntimeResolver({ paths, userHome, baseEnv, platform, secrets });
     const models = createModelCatalogs({ sources: {} });
     const forwardLoopback = vi.fn(async () => { throw new Error("Test callback unavailable"); });
@@ -1508,7 +1508,7 @@ if (process.argv[2] === "login") {
         expect(authFlow?.phase).toBe("failed");
         expect(authFlow?.error).toMatch(/version.*does not support.*Gemini Enterprise/i);
       } else {
-        expect(authFlow).toMatchObject({ phase: "waiting_browser", authorizeUrl: mode === "mac" ? loginUrl : url });
+        expect(authFlow).toMatchObject({ phase: "waiting_browser", authorizeUrl: url });
         const flowId = authFlow!.flowId;
         if (mode === "remote") {
           expect(readFileSync(log, "utf8")).toBe("acp --login\n");
@@ -1517,7 +1517,7 @@ if (process.argv[2] === "login") {
           expect(done.authFlow?.phase).toBe("succeeded");
           return;
         }
-        if (mode === "mac") expect(readFileSync(log, "utf8")).toBe("--version\nlogin\n");
+        expect(readFileSync(log, "utf8")).toBe("--version\nlogin\n");
         expect(authFlow?.manualInput).toBe(mode === "callback" ? "callback_url" : "none");
         await expect(manager.submitAuth("agy", { flowId, input: "raw-code" }, owner)).rejects.toThrow(/not ready/i);
         if (mode === "callback") {
@@ -1530,9 +1530,9 @@ if (process.argv[2] === "login") {
       expect(secrets.getEnv("agy")).toEqual({ GEMINI_API_KEY: "old-key" });
       expect(readFileSync(settings, "utf8")).toBe('{"modelProvider":"gemini"}');
       expect(readFileSync(token, "utf8")).toBe("existing-token");
-      if (mode === "mac") {
+      if (["mac", "desktop", "windows", "service"].includes(mode)) {
         writeFileSync(join(userHome, "retry"), "");
-        const retried = await manager.startAuth("agy", { methodId: "browser" }, owner);
+        const retried = await manager.startAuth("agy", { methodId: "browser", remoteHint: false }, owner);
         expect(retried.authFlow?.flowId).not.toBe(authFlow?.flowId);
         expect(retried.authFlow?.phase).toBe("succeeded");
         expect(retried.accountSummary).toBe("test@example.test");

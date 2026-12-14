@@ -317,10 +317,10 @@ export const FLOWS: readonly FlowSpec[] = [
   },
   ...vendorTurnFlows(),
   {
-    id: "model.agy-mac-login",
+    id: "model.agy-local-login",
     area: "model",
-    title: "Personal Google sign-in opens directly from Antigravity settings on Mac",
-    story: "This requires the bench account owner to approve Google access in person on the isolated local Mac bench. Record only pass or fail per check in login-checks.txt and never capture credentials, email addresses, tokens or callback URLs.",
+    title: "Personal Google sign-in opens directly from Antigravity settings on macOS, Windows and Linux",
+    story: "Run on isolated local desktops with the bench account owner approving Google access in person. A real Mac run is required. Report Windows and Linux separately and mark untested platforms unverified. Record only platform and check outcomes in login-checks.txt and never capture credentials, email addresses, tokens or callback URLs.",
     boundaries: { feishu: "none", network: "loopback", model: "real", devices: 1 },
     needs: ["local_instance", "vendor:agy"],
     cadences: ["pr", "rc"],

@@ -12,14 +12,16 @@ export const DEFAULT_STARTUP_GRACE_SECONDS = 90;
 export const MAX_TRANSIENT_QUERY_ERRORS = 5;
 const GH_QUERY_TIMEOUT_MS = 30_000;
 
-export const REQUIRED_MAIN_CHECKS = [
-  "check (ubuntu 1/4)",
-  "check (ubuntu 2/4)",
-  "check (ubuntu 3/4)",
-  "check (ubuntu 4/4)",
-  "review-stamp gate",
-  "migration-claims",
-] as const;
+const REQUIRED_WORKFLOW_BY_JOB = new Map([
+  ["check (ubuntu 1/4)", "check"],
+  ["check (ubuntu 2/4)", "check"],
+  ["check (ubuntu 3/4)", "check"],
+  ["check (ubuntu 4/4)", "check"],
+  ["verify-smoke (ubuntu)", "check"],
+  ["review-stamp gate", "review-stamp"],
+  ["migration-claims", "check"],
+]);
+export const REQUIRED_MAIN_CHECKS: readonly string[] = [...REQUIRED_WORKFLOW_BY_JOB.keys()];
 
 const PR_VIEW_FIELDS = [
   "number",
@@ -34,7 +36,6 @@ const PR_VIEW_FIELDS = [
   "statusCheckRollup",
 ].join(",");
 
-const PASS_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL"]);
 const EXEMPT_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
 const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
 
@@ -239,7 +240,7 @@ export function deduplicateRollup(items: readonly RollupItem[]): RollupItem[] {
   return [...latest.values()];
 }
 
-export function classifyRollupItem(item: RollupItem): ClassifiedCheck {
+export function classifyRollupItem(item: RollupItem, required = false): ClassifiedCheck {
   if (item.__typename === "StatusContext") {
     const state = item.state.toUpperCase();
     const url = item.targetUrl ?? null;
@@ -262,10 +263,10 @@ export function classifyRollupItem(item: RollupItem): ClassifiedCheck {
   if (status !== "COMPLETED") {
     return { bucket: "wait", kind: "check", name: item.name, workflow, detail: status, url };
   }
-  if (PASS_CONCLUSIONS.has(conclusion)) {
+  if (conclusion === "SUCCESS" || (!required && conclusion === "NEUTRAL")) {
     return { bucket: "pass", kind: "check", name: item.name, workflow, detail: conclusion, url };
   }
-  if (conclusion === "SKIPPED") {
+  if (!required && conclusion === "SKIPPED") {
     return { bucket: "skip", kind: "check", name: item.name, workflow, detail: conclusion, url };
   }
   return { bucket: "fail", kind: "check", name: item.name, workflow, detail: conclusion || "UNKNOWN", url };
@@ -315,17 +316,18 @@ export function evaluatePullRequest(
 ): WaitVerdict {
   const pr = summarizePr(snapshot);
   const state = snapshot.state.toUpperCase();
-  const classified = deduplicateRollup(snapshot.statusCheckRollup).map(classifyRollupItem);
+  const missing = new Set(state === "OPEN" && snapshot.baseRefName === "main" ? REQUIRED_MAIN_CHECKS : []);
+  const classified = deduplicateRollup(snapshot.statusCheckRollup).map((item) => {
+    const required = item.__typename === "CheckRun" && missing.has(item.name) && REQUIRED_WORKFLOW_BY_JOB.get(item.name) === item.workflowName;
+    if (required) missing.delete(item.name);
+    return classifyRollupItem(item, required);
+  });
+  const missingRequired = [...missing];
   const passed = classified.filter((c) => c.bucket === "pass");
   const skipped = classified.filter((c) => c.bucket === "skip");
   const exempt = classified.filter((c) => c.bucket === "exempt");
   const waiting = classified.filter((c) => c.bucket === "wait");
   const failed = classified.filter((c) => c.bucket === "fail");
-  const presentNames = new Set(classified.map((c) => c.name));
-  const missingRequired =
-    state === "OPEN" && snapshot.baseRefName === "main"
-      ? REQUIRED_MAIN_CHECKS.filter((name) => !presentNames.has(name))
-      : [];
 
   if (state === "CLOSED") {
     return {

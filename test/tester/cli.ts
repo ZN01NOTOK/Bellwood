@@ -2,8 +2,8 @@
 //   node test/tester/cli.ts list                         print the flow catalog
 //   node test/tester/cli.ts preflight                    check every bench boundary and print the vendor coverage matrix
 //   node test/tester/cli.ts run --cadence nightly        run the nightly flows
-//   node test/tester/cli.ts run --cadence pr --changed <file>...   run flows a PR's changed paths select
-//   node test/tester/cli.ts run --flow <id>...           run named flows
+//   node test/tester/cli.ts run --cadence pr --changed <file> [--changed <file> ...]   run matching automatic PR flows
+//   node test/tester/cli.ts run --flow <id> [--flow <id> ...]   run named automatic flows
 //   node test/tester/cli.ts status                       print runs/latest/summary.md
 //   node test/tester/cli.ts vendors status               print the coverage matrix: every vendor on every bench computer
 //   node test/tester/cli.ts vendors install              install missing vendor CLIs into the local bench HOME with the product's install commands
@@ -137,6 +137,9 @@ async function command(argv: readonly string[], out: Out): Promise<number> {
     },
   });
   const [verb, sub] = positionals;
+  if (verb === "run" && sub !== undefined) {
+    throw new UsageError(`unexpected argument to run: ${JSON.stringify(sub)}. Repeat --changed for each file or --flow for each flow ID.`);
+  }
   if (verb === "list") return listFlows(out);
   if (verb === "fake-script") return out(JSON.stringify(benchFakeScript(), null, 2)), 0;
   const root = benchRoot(process.env, homedir());

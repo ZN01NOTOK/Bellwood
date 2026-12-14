@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
+import { clickWorkspaceSettings } from "./verify-steps.ts";
 
 interface DragProbe {
   document: { elementFromPoint(x: number, y: number): { closest(selector: string): unknown } | null };
@@ -11,7 +12,7 @@ interface DragProbe {
 const ROUTER_INPUT = 'input[aria-label="Message Router"]';
 
 async function openSettings(page: Page) {
-  await page.getByRole("button", { name: "Settings", exact: true }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+  await clickWorkspaceSettings(page);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   // Radix starts listening for outside presses one task after the page mounts; a press before that is not an outside press.

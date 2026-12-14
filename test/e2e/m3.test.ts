@@ -7,10 +7,11 @@ import { execFileSync } from "node:child_process";
 import { request } from "node:http";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   API_PATHS,
   HUB_COMMAND,
+  MESSAGE_STATUSES,
   REPORT_END,
   REPORT_START,
   RESEND_NOTE,
@@ -110,16 +111,65 @@ function workerLines(state: StateSnapshot, pmConversationId: number): Array<Work
 }
 
 /** 等那几行里出现 n 行某个事件。 */
-function waitLines(client: Client, pmConversationId: number, event: WorkerMessageMeta["event"], n = 1, timeoutMs = 15_000) {
+function waitLines(
+  client: Client, pmConversationId: number, event: WorkerMessageMeta["event"], n = 1, timeoutMs = 15_000,
+  progress?: (state: StateSnapshot | undefined, pmConversationId: number, expected: number) => string,
+) {
+  let last: StateSnapshot | undefined;
   return waitUntil(
     `${n} 行 ${event}`,
     async () => {
-      const lines = workerLines(await client.state(), pmConversationId).filter((l) => l.event === event);
+      last = undefined;
+      const state = await client.state();
+      const lines = workerLines(state, pmConversationId).filter((l) => l.event === event);
+      last = state;
       return lines.length >= n ? lines : undefined;
     },
     timeoutMs,
-  );
+  ).catch((error: unknown) => {
+    if (!progress) throw error;
+    throw new Error(`timed out waiting for ${n} 行 ${event} (${progress(last, pmConversationId, n)})`);
+  });
 }
+
+function dispatchProgress(state: StateSnapshot | undefined, pmConversationId: number, expected: number) {
+  let dispatch = "log unavailable";
+  try {
+    const [run] = env.bashRuns();
+    dispatch = run && Number.isInteger(run.exitCode) ? `exit=${run.exitCode}` : "no exit recorded";
+  } catch {
+    // A broken fixture log must not mask the report timeout.
+  }
+  if (!state) return `dispatch ${dispatch}, snapshot unavailable`;
+  const lines = workerLines(state, pmConversationId);
+  const reports = lines.filter((l) => l.event === "report");
+  const workers = state.conversations.filter((c) => c.workerId !== undefined);
+  const pending = workers
+    .filter((c) => !reports.some((r) => r.workerId === c.workerId))
+    .slice(0, expected)
+    .map((c) => {
+      const event = lines.findLast((l) => l.workerId === c.workerId)?.event ?? "no event";
+      const task = c.messages.find((m) => m.sender === "pm");
+      const status = task?.status && MESSAGE_STATUSES.includes(task.status) ? task.status : "unknown";
+      return `#${Number(c.workerId)}=${event}/${status}`;
+    });
+  return `dispatch ${dispatch}, workers=${workers.length}, reports=${reports.length}/${expected}, pending=[${pending.join(", ")}]`;
+}
+
+it("连派超时前读取快照失败时不沿用旧进度", async () => {
+  env = makeEnv();
+  const client = new Client(0, "");
+  const get = vi.spyOn(client, "get").mockResolvedValueOnce(Response.json({ conversations: [] })).mockRejectedValue(new Error("private"));
+  vi.useFakeTimers();
+  try {
+    const result = waitLines(client, 1, "report", 10, 100, dispatchProgress).catch((error: Error) => error.message);
+    await vi.runAllTimersAsync();
+    expect(get.mock.calls.length).toBeGreaterThan(1);
+    expect(await result).toBe("timed out waiting for 10 行 report (dispatch no exit recorded, snapshot unavailable)");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 const clockOf = (at: number) => {
   const d = new Date(at);
@@ -320,9 +370,9 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     const { daemon, client } = await boot();
     const pm = await pmWithProject(client, dir);
     await client.post(pm.conversationId, "派十个 Worker");
-    await waitLines(client, pm.conversationId, "report", 10, 45_000);
+    await waitLines(client, pm.conversationId, "report", 10, 45_000, dispatchProgress);
     const [run] = env.bashRuns();
-    expect(run).toMatchObject({ exitCode: 0 });
+    expect(run?.exitCode).toBe(0);
     const rows = workerRows();
     expect(rows.map((r) => [r.id, r.workspace, r.status])).toEqual(Array.from({ length: 10 }, (_, i) => [i + 1, "worktree", "open"]));
     const s = await client.state();

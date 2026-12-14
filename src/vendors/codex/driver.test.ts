@@ -778,6 +778,12 @@ const user = (id: number, text: string, extra: Partial<{ prefixes: string[]; res
   ...extra,
 });
 
+const expectedContextConfig = {
+  model_context_window: 500_000,
+  model_auto_compact_token_limit_scope: "body_after_prefix",
+  model_auto_compact_token_limit: 500_000,
+};
+
 describe("CodexDriver 首次启动握手与完整一轮事件流", () => {
   it("完成 initialize → initialized → thread/start 握手、更新 vendorSessionId、发送 turn/start 并处理完整事件流", async () => {
     const t = makeCodexHarness({
@@ -842,6 +848,7 @@ describe("CodexDriver 首次启动握手与完整一轮事件流", () => {
         sandbox: "danger-full-access",
         approvalPolicy: "on-request",
         config: {
+          ...expectedContextConfig,
           "shell_environment_policy.inherit": "all",
           "shell_environment_policy.set": expect.objectContaining({
             HUB_TOKEN: `tok-${s.id}`,
@@ -1025,7 +1032,7 @@ describe("CodexDriver read-only Worker with a disabled plugin MCP server", () =>
     expect(rpcs.map((r) => r.method)).toEqual(["initialize", "initialized", "config/read", "thread/start", "turn/start"]);
     expect(rpcs[2]).toMatchObject({ params: { cwd: s.cwd } });
     const config = (rpcs[3]!.params as { config: Record<string, unknown> }).config;
-    expect(config).toMatchObject({ default_permissions: "hub_readonly" });
+    expect(config).toMatchObject({ ...expectedContextConfig, default_permissions: "hub_readonly" });
     expect(Object.keys(config).filter((key) => key.includes("codex_app"))).toEqual([]);
   });
 
@@ -1034,7 +1041,7 @@ describe("CodexDriver read-only Worker with a disabled plugin MCP server", () =>
     await t.driver.send(s.id, user(10, "你好"));
     await t.waitFor("turn.ended");
     const start = t.rpcIn().find((r) => r.method === "thread/start");
-    expect((start!.params as { config: Record<string, unknown> }).config["mcp_servers.codex_app.enabled"]).toBe(false);
+    expect(start!.params).toMatchObject({ config: { ...expectedContextConfig, "mcp_servers.codex_app.enabled": false } });
   });
 
   it.each([
@@ -1051,7 +1058,9 @@ describe("CodexDriver read-only Worker with a disabled plugin MCP server", () =>
     const s = t.addSession({ role: "worker", pmId: null, workerId: 3 });
     await t.driver.send(s.id, user(10, "你好"));
     await t.waitFor("turn.ended");
-    expect(t.rpcIn().map((r) => r.method)).not.toContain("config/read");
+    const rpcs = t.rpcIn();
+    expect(rpcs.map((r) => r.method)).not.toContain("config/read");
+    expect(rpcs.find((r) => r.method === "thread/start")?.params).toMatchObject({ config: expectedContextConfig });
   });
 });
 
@@ -1077,6 +1086,7 @@ describe("CodexDriver 会话恢复与失败回退", () => {
       params: expect.objectContaining({
         threadId: "thr_existing_99",
         cwd: s.cwd,
+        config: expect.objectContaining(expectedContextConfig),
       }),
     });
     expect(t.of("session.started")[0]).toMatchObject({ resumed: true });
@@ -1141,6 +1151,7 @@ describe("CodexDriver 会话恢复与失败回退", () => {
       "thread/start",
       "turn/start",
     ]);
+    expect(rpcs[3]).toMatchObject({ params: { config: expectedContextConfig } });
     expect(rpcs[4]).toMatchObject({
       method: "turn/start",
       params: expect.objectContaining({

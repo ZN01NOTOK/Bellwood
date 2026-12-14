@@ -1,6 +1,7 @@
 import { codexItemStartedAt } from "./checklist.ts";
 import { existsSync, readFileSync } from "node:fs";
 import {
+  CODEX_CONTEXT_WINDOW_TOKENS,
   ENV_HUB_SOCK,
   connectorToolAllowed,
   compileReadonlyMcpHookPlan,
@@ -133,6 +134,10 @@ export function readCodexLaunchConfig(
   const fusaFallbackReadonly = outerReadonlySandbox && options?.readonlyMode === "fusa_fallback";
   const mxcBridged = outerReadonlySandbox && !fusaFallbackReadonly;
   const config: Record<string, unknown> = {
+    model_context_window: CODEX_CONTEXT_WINDOW_TOKENS,
+    // Total scope clamps the threshold to 90% even when the model's effective window is larger.
+    model_auto_compact_token_limit_scope: "body_after_prefix",
+    model_auto_compact_token_limit: CODEX_CONTEXT_WINDOW_TOKENS,
     "shell_environment_policy.inherit": "all",
   };
   if (files.env && Object.keys(files.env).length > 0) {

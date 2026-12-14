@@ -58,12 +58,7 @@ export const AvatarTile = memo(function AvatarTile({ look, muted = false, classN
       className={cn("avatar-tile grid shrink-0 place-items-center rounded-sm", className)}
       style={{ backgroundColor: muted ? "var(--list-tile-muted)" : avatarTileFillOf(look.color) }}
     >
-      <svg
-        viewBox={`0 ${lift} ${SLIME_GRID} ${SLIME_GRID}`}
-        shapeRendering="crispEdges"
-        style={lift === 0 ? undefined : { transformOrigin: `50% ${((SLIME_GRID - lift) / SLIME_GRID) * 100}%` }}
-        className="slime-pet select-none"
-      >
+      <svg viewBox={`0 ${lift} ${SLIME_GRID} ${SLIME_GRID}`} shapeRendering="crispEdges" className="select-none">
         <PixelPaths paths={slimePaths(look, "main")} />
       </svg>
     </span>

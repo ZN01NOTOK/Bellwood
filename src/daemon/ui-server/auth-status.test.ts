@@ -1,5 +1,5 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,6 @@ function compileSwift(files: string[], out: string): void {
     "/usr/bin/swiftc",
     [
       "-warnings-as-errors",
-      ...(files.length === 1 ? ["-parse-as-library"] : []),
       "-target",
       `${targetArch}-apple-macos13.0`,
       "-framework",
@@ -355,49 +354,6 @@ describe("桌面壳共用监管契约与 /api/auth/status 轻量身份响应", (
         binPath,
       );
       expect(execFileSync(binPath, { encoding: "utf8", timeout: 60_000 })).toContain("ALL PASS");
-    },
-    120_000,
-  );
-
-  it.skipIf(process.platform !== "darwin")(
-    "collects independent paint and synthetic ProjectList hover samples in a private WKWebView",
-    async () => {
-      const { build } = await import("vite");
-      const { default: tailwind } = await import("@tailwindcss/vite");
-      const outDir = join(root, "hover");
-      await build({
-        configFile: false,
-        root: join(repoRoot, "src/web"),
-        base: "./",
-        publicDir: false,
-        define: { "process.env.NODE_ENV": '"production"' },
-        oxc: { jsx: { development: false } },
-        plugins: [tailwind()],
-        logLevel: "error",
-        build: {
-          outDir,
-          cssCodeSplit: false,
-          rolldownOptions: {
-            input: fileURLToPath(new URL("../../../apps/macos/Tests/project-hover.jsx", import.meta.url)),
-            output: { format: "iife", entryFileNames: "probe.js", assetFileNames: "[name][extname]" },
-          },
-        },
-      });
-      const html = join(outDir, "index.html");
-      writeFileSync(html, '<!doctype html><html data-macos-app="true"><meta charset="utf-8"><link rel="stylesheet" href="style.css"><body><div id="root"></div><script src="probe.js"></script>');
-      const bin = join(root, "project-hover");
-      compileSwift(["apps/macos/Tests/ProjectHover.swift"], bin);
-      const { stdout: log, status, error } = spawnSync(bin, [html], {
-        encoding: "utf8",
-        timeout: 60_000,
-        env: { HOME: root, CFFIXED_USER_HOME: root, PATH: "/usr/bin:/bin" },
-      });
-      console.log(log);
-      if (error) throw error;
-      expect(status).toBe(0);
-      expect(log).toContain("hover complete");
-      expect.soft(log.match(/^paint .* observed /gm) ?? [], "valid paint trials").toHaveLength(6);
-      expect.soft(log.match(/^synthetic .* observed /gm) ?? [], "valid synthetic trials").toHaveLength(8);
     },
     120_000,
   );

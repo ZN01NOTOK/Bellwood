@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, before, it } from "node:test";
 import { chromium, type Browser } from "playwright";
+import { API_PATHS } from "../../src/shared/api.ts";
+import { startWorkbench } from "../e2e/workbench-browser.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
 import {
@@ -26,6 +28,35 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
+});
+
+void it("keeps project list avatars and group icons still when hovering the center or bottom edge of an avatar", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const { pmId } = await workbench.client.createPm({ name: "Pinned example", persona: "" });
+  assert.ok((await workbench.client.putJson(API_PATHS.pmPin(pmId), { pinned: true })).ok);
+  const page = await workbench.openPage();
+  await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click();
+  const list = page.locator(".shell-list .sidebar-list");
+  const pet = list.locator('[aria-label="Pinned"] .avatar-tile svg');
+  const box = await pet.boundingBox();
+  assert.ok(box);
+  const landmarks = list.locator('[aria-label="Pinned"] h2 svg, [aria-label="Project managers"] h2 svg, .avatar-tile svg');
+  const sample = () => landmarks.evaluateAll(elements => elements.map(el => {
+    const icon = el as unknown as { getBoundingClientRect(): { x: number; y: number }; getAnimations(): unknown[] };
+    const { x, y } = icon.getBoundingClientRect();
+    return { x, y, animations: icon.getAnimations().length };
+  }));
+  const before = await sample();
+  assert.equal(before.length, 4);
+  assert.ok(before.every(icon => icon.animations === 0));
+  for (const y of [box.y + box.height / 2, box.y + box.height - 0.9]) {
+    await page.mouse.move(box.x + box.width + 60, y);
+    await page.mouse.move(box.x + box.width / 2, y);
+    assert.ok(await list.locator('[aria-label="Pinned"] .avatar-tile svg:hover').isVisible());
+    assert.ok(await list.getByRole("button", { name: "Unpin Pinned example" }).isVisible());
+    assert.deepEqual(await sample(), before);
+  }
 });
 
 void it("reports zero HIG findings on compliant real DOM and catches all 5 violations on broken real DOM", async (t) => {

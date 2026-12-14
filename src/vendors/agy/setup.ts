@@ -8,7 +8,10 @@ import { buildChildEnv } from "../../daemon/driver/protocol.ts";
 import { spawnOwnedProcess } from "../../daemon/platform/index.ts";
 import { trackChild } from "../../daemon/process-ledger.ts";
 import {
+  compareVersions,
+  parseVersion,
   PROVIDER_LOGOUT_TIMEOUT_MS,
+  PROVIDER_VERSION_PROBE_TIMEOUT_MS,
   type ProviderAuthMethodDescriptor,
 } from "../../shared/index.ts";
 import type { AuthFlowHooks, VendorSetupAdapter, VendorSetupContext } from "../daemon-types.ts";
@@ -19,9 +22,10 @@ import {
   stripAnsi,
   type BrowserCaptureSession,
 } from "../_common/setup/browser-capture.ts";
-import { readBoundedJsonObject, writePrivateFileAtomic } from "../_common/setup/file-helpers.ts";
+import { readBoundedJsonObject, runShortSubcommand, writePrivateFileAtomic } from "../_common/setup/file-helpers.ts";
 import { formatLogoutFailure, isAlreadySignedOutMessage, isEnoentError } from "../_common/setup/logout.ts";
 import { runCliAuthFlowProcess } from "../_common/setup/spawn-auth-process.ts";
+import { parseCliVersionOutput } from "../_common/setup/version-probe.ts";
 import { agyCliDataDir } from "./paths.ts";
 import { AGY_LOGOUT_CLEANUP_RELS, AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
 
@@ -102,6 +106,22 @@ function hasAgyOauthCredentialFile(userHome: string): boolean {
 
 const HEADLESS_SSH_ENV_KEYS = new Set(["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]);
 
+// Older CLIs can treat an unknown subcommand as a prompt.
+async function requireAgyLogin(
+  program: string,
+  cwd: string,
+  env: Record<string, string | undefined>,
+  signal: AbortSignal,
+): Promise<void> {
+  const { code, stdout, stderr } = await runShortSubcommand(program, ["--version"], {
+    cwd, env, signal, timeoutMs: PROVIDER_VERSION_PROBE_TIMEOUT_MS, purpose: "probe:version:agy",
+  });
+  const version = code === 0 ? parseVersion(parseCliVersionOutput(`${stdout}\n${stderr}`) ?? "") : null;
+  if (!version || compareVersions(version, { major: 1, minor: 5, patch: 28 }) < 0) {
+    throw new Error("Update Antigravity CLI to 1.5.28 or later to sign in with agy login.");
+  }
+}
+
 function isHeadlessLinuxEnv(platform: string, env: Readonly<Record<string, string | undefined>>): boolean {
   return platform === "linux" && !env.DISPLAY?.trim() && !env.WAYLAND_DISPLAY?.trim();
 }
@@ -118,7 +138,7 @@ function prepareAgyAuthenticateEnv(env: Record<string, string>, platform: string
     if (HEADLESS_SSH_ENV_KEYS.has(key.toUpperCase())) continue;
     out[key] = value;
   }
-  if (platform === "linux" && !out.DISPLAY?.trim() && !out.WAYLAND_DISPLAY?.trim()) {
+  if (isHeadlessLinuxEnv(platform, out)) {
     out.DISPLAY = ":0";
   }
   return out;
@@ -365,54 +385,55 @@ export const agySetupAdapter: VendorSetupAdapter = {
     if (input.methodId !== "browser") {
       throw new Error(`Unsupported Antigravity sign-in method: ${input.methodId}`);
     }
-    const acpMethodId = input.variantId === "oauth-business" ? "oauth-business" : "oauth-personal";
     const baseEnv = ctx.env();
+    const login = {
+      program: ctx.executablePath(),
+      cwd: ctx.userHome,
+      baseEnv,
+      platform: ctx.platform,
+      purpose: "provider:auth:agy:login",
+      hooks,
+      signal,
+    };
     const runHeadlessLogin = () =>
-      runCliAuthFlowProcess({
-        program: ctx.executablePath(),
-        args: ["acp", "--login"],
-        cwd: ctx.userHome,
+      runCliAuthFlowProcess({ ...login, args: ["acp", "--login"], captureBrowserUrl: false });
+
+    // Local Settings can open captured URLs even if the daemon inherited no display.
+    const missingDisplay = isHeadlessLinuxEnv(ctx.platform, baseEnv);
+    const ssh = Object.entries(baseEnv).some(([key, value]) => HEADLESS_SSH_ENV_KEYS.has(key.toUpperCase()) && value?.trim());
+    if (input.variantId === "oauth-business") {
+      await runAgyAcpRpc({
+        agyPath: login.program,
+        cwd: login.cwd,
         baseEnv,
         platform: ctx.platform,
-        purpose: "provider:auth:agy:login",
+        method: "authenticate",
+        params: { methodId: "oauth-business" },
         hooks,
         signal,
-        captureBrowserUrl: false,
       });
-
-    // ACP may open a host-local onboarding page that a callback bridge cannot relay.
-    const preferHeadlessLogin =
-      acpMethodId === "oauth-personal" &&
-      (input.remoteHint === true || input.loopbackBridge === true || isHeadlessLinuxEnv(ctx.platform, baseEnv));
-
-    if (preferHeadlessLogin) {
+    } else if (input.remoteHint || input.loopbackBridge || ssh || (missingDisplay && input.remoteHint !== false)) {
       await runHeadlessLogin();
     } else {
+      await requireAgyLogin(login.program, login.cwd, baseEnv, signal);
       let emittedUrl = false;
-      const trackedHooks: AuthFlowHooks = {
-        ...hooks,
-        onAuthorizeUrl(url) {
-          emittedUrl = true;
-          hooks.onAuthorizeUrl(url);
-        },
-      };
       try {
-        await runAgyAcpRpc({
-          agyPath: ctx.executablePath(),
-          cwd: ctx.userHome,
-          baseEnv,
-          platform: ctx.platform,
-          method: "authenticate",
-          params: { methodId: acpMethodId },
-          hooks: trackedHooks,
-          signal,
+        await runCliAuthFlowProcess({
+          ...login,
+          args: ["login"],
+          extraEnv: missingDisplay ? { DISPLAY: ":0" } : undefined,
+          hooks: {
+            ...hooks,
+            onUserInput: () => {},
+            onAuthorizeUrl(url) {
+              emittedUrl = true;
+              hooks.onAuthorizeUrl(url);
+            },
+          },
         });
       } catch (err) {
-        if (acpMethodId === "oauth-personal" && !emittedUrl && !signal.aborted && isAgyNoBrowserError(err)) {
-          await runHeadlessLogin();
-        } else {
-          throw err;
-        }
+        if (emittedUrl || signal.aborted || !isAgyNoBrowserError(err)) throw err;
+        await runHeadlessLogin();
       }
     }
     ctx.secrets.remove("agy", ["GEMINI_API_KEY"]);

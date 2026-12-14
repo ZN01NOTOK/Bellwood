@@ -180,6 +180,11 @@ describe("fork：app-server thread/fork", () => {
       sandbox: "read-only",
       approvalPolicy: "never",
       ephemeral: true,
+      config: {
+        model_context_window: 500_000,
+        model_auto_compact_token_limit_scope: "body_after_prefix",
+        model_auto_compact_token_limit: 500_000,
+      },
     });
     expect(JSON.stringify(params)).not.toContain("secret-token");
     expect(JSON.stringify(params)).not.toContain("hub.sock");

@@ -360,8 +360,8 @@ describe("桌面壳共用监管契约与 /api/auth/status 轻量身份响应", (
   );
 
   it.skipIf(process.platform !== "darwin")(
-    "tracks desktop ProjectList hover in a private WKWebView",
-    async ({ skip }) => {
+    "collects independent paint and synthetic ProjectList hover samples in a private WKWebView",
+    async () => {
       const { build } = await import("vite");
       const { default: tailwind } = await import("@tailwindcss/vite");
       const outDir = join(root, "hover");
@@ -396,8 +396,8 @@ describe("桌面壳共用监管契约与 /api/auth/status 轻量身份响应", (
       if (error) throw error;
       expect(status).toBe(0);
       expect(log).toContain("hover complete");
-      expect(log).not.toContain("hover restarted");
-      if (log.includes("inconclusive")) skip("Incomplete native hover or snapshot samples. See per-trial counts.");
+      expect.soft(log.match(/^paint .* observed /gm) ?? [], "valid paint trials").toHaveLength(6);
+      expect.soft(log.match(/^synthetic .* observed /gm) ?? [], "valid synthetic trials").toHaveLength(8);
     },
     120_000,
   );

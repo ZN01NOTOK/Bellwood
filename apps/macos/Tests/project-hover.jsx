@@ -13,8 +13,10 @@ const entries = Array.from({ length: 15 }, (_, i) => ({
 }));
 
 window.prepare = async (fraction, mode, edge) => {
+  const input = mode === "original" || mode === "tile";
+  const animation = "slime-hop var(--motion-hop) ease-out";
   control.textContent = {
-    tile: ".shell-list .avatar-tile:hover > .slime-pet {animation:slime-hop var(--motion-hop) ease-out}",
+    tile: `.shell-list .avatar-tile:hover > .slime-pet {animation:${animation}}`,
     layer: ".shell-list .sidebar-list {transform:translateZ(0)}",
   }[mode] ?? "";
   document.documentElement.style.zoom = fraction ? "1.1" : "";
@@ -32,6 +34,8 @@ window.prepare = async (fraction, mode, edge) => {
   const pets = [...list.querySelectorAll(".avatar-tile svg")];
   const target = pets[2];
   const row = target.closest(".project-row");
+  if (!input) row.querySelector(".row-shortcuts").style.display = "flex";
+  await frame();
   // Older WebKit reports pre-zoom client rectangles.
   const group = document.querySelector(".shell-group");
   const factor = (fraction ? 1.1 : 1) * group.offsetWidth / group.getBoundingClientRect().width;
@@ -43,7 +47,9 @@ window.prepare = async (fraction, mode, edge) => {
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   const point = [x, edge ? box.bottom - 0.9 : y];
-  const stats = { dpr: devicePixelRatio, factor, scroll: list.scrollTop, base: 0, hit: 0, enter: 0, start: 0, cancel: 0, end: 0,
+  const stats = { dpr: devicePixelRatio, factor, scroll: list.scrollTop, hoverMedia: matchMedia("(hover:hover)").matches,
+    from: [x + 65, y], to: point, rowHover: false, svgHover: 0, tileHover: 0,
+    base: 0, hit: 0, enter: 0, start: 0, cancel: 0, end: 0,
     frames: 0, motion: 0, lost: 0, drift: 0, shots: 0, movingShots: 0, px: {} };
   const abort = new AbortController();
   const listen = (node, type, fn) => node.addEventListener(type, fn, { signal: abort.signal });
@@ -68,14 +74,17 @@ window.prepare = async (fraction, mode, edge) => {
   const duration = parseFloat(hop) * (hop.endsWith("ms") ? 1 : 1000);
   let boxes, baseline, raf, start;
   window.settle = async () => {
-    for (let n = 0; !stats.base && n < 12; n++) await frame();
+    for (let n = 0; input && !stats.base && n < 12; n++) await frame();
     await Promise.allSettled(row.getAnimations({ subtree: true }).map((a) => a.finished));
     boxes = Object.fromEntries(Object.entries(regions).map(([name, node]) => [name, rect(node)]));
     stats.inline = boxes.inline.width;
+    stats.rowHover = row.matches(":hover");
     return point;
   };
   function sample() {
     stats.frames++;
+    if (target.matches(":hover")) stats.svgHover++;
+    if (target.parentNode.matches(":hover")) stats.tileHover++;
     if (Math.abs(rect(target).y - boxes.target.y) > 0.1) stats.motion++;
     if (!target.contains(document.elementFromPoint(...point))) stats.lost++;
     stats.drift = Math.max(stats.drift, Math.abs(list.scrollTop - stats.scroll));
@@ -89,6 +98,7 @@ window.prepare = async (fraction, mode, edge) => {
   window.begin = () => {
     start = performance.now();
     sample();
+    if (!input && mode !== "still") target.style.animation = animation;
   };
   window.capture = async (png) => {
     if (png) {
@@ -113,17 +123,24 @@ window.prepare = async (fraction, mode, edge) => {
       }
     }
     await frame();
-    return performance.now() - start >= 2 * duration;
+    return performance.now() - start >= (input ? 2 : 1.5) * duration;
   };
   window.finish = () => {
     cancelAnimationFrame(raf);
     abort.abort();
+    if (!input) {
+      target.style.removeProperty("animation");
+      row.querySelector(".row-shortcuts").style.removeProperty("display");
+    }
     const still = mode === "still";
-    const valid = stats.base && stats.inline && (still ? !stats.start : stats.hit && stats.start && stats.motion);
-    const result = !valid ? "inconclusive" : stats.start > 1 ? "hover restarted" : "observed";
-    return [result, stats.shots && (still || stats.movingShots) ? "pixels" : "pixels inconclusive", JSON.stringify(stats)].join(" ");
+    const source = input
+      ? stats.hoverMedia && stats.base && stats.rowHover && stats.hit && stats.svgHover && stats.tileHover
+      : !stats.hit && !stats.tileHover && !stats.rowHover;
+    const motion = still ? !stats.start && !stats.motion && !stats.movingShots : stats.start && stats.motion && stats.movingShots;
+    const valid = source && stats.inline && stats.shots && motion;
+    return [valid ? "observed" : "inconclusive", JSON.stringify(stats)].join(" ");
   };
-  return [x + 65, y];
+  return stats.from;
 };
 
 function peakDelta(box, exclude, pixels, base, width, scale) {

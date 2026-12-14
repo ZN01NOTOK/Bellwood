@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { request } from "node:http";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   API_PATHS,
   HUB_COMMAND,
@@ -119,8 +119,10 @@ function waitLines(
   return waitUntil(
     `${n} 行 ${event}`,
     async () => {
-      last = await client.state();
-      const lines = workerLines(last, pmConversationId).filter((l) => l.event === event);
+      last = undefined;
+      const state = await client.state();
+      const lines = workerLines(state, pmConversationId).filter((l) => l.event === event);
+      last = state;
       return lines.length >= n ? lines : undefined;
     },
     timeoutMs,
@@ -153,6 +155,21 @@ function dispatchProgress(state: StateSnapshot | undefined, pmConversationId: nu
     });
   return `dispatch ${dispatch}, workers=${workers.length}, reports=${reports.length}/${expected}, pending=[${pending.join(", ")}]`;
 }
+
+it("连派超时前读取快照失败时不沿用旧进度", async () => {
+  env = makeEnv();
+  const client = new Client(0, "");
+  const get = vi.spyOn(client, "get").mockResolvedValueOnce(Response.json({ conversations: [] })).mockRejectedValue(new Error("private"));
+  vi.useFakeTimers();
+  try {
+    const result = waitLines(client, 1, "report", 10, 100, dispatchProgress).catch((error: Error) => error.message);
+    await vi.runAllTimersAsync();
+    expect(get.mock.calls.length).toBeGreaterThan(1);
+    expect(await result).toBe("timed out waiting for 10 行 report (dispatch no exit recorded, snapshot unavailable)");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 const clockOf = (at: number) => {
   const d = new Date(at);

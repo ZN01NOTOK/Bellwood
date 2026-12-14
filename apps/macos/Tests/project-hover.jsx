@@ -5,7 +5,6 @@ import { ProjectList } from "../../../src/web/components/ProjectList.tsx";
 import "../../../src/web/styles.css";
 
 const frame = () => new Promise(requestAnimationFrame);
-const rect = (node) => node.getBoundingClientRect();
 const control = document.head.appendChild(document.createElement("style"));
 const root = createRoot(document.getElementById("root"));
 const entries = Array.from({ length: 15 }, (_, i) => ({
@@ -33,11 +32,18 @@ window.prepare = async (fraction, mode, edge) => {
   const pets = [...list.querySelectorAll(".avatar-tile svg")];
   const target = pets[2];
   const row = target.closest(".project-row");
+  // Older WebKit reports pre-zoom client rectangles.
+  const group = document.querySelector(".shell-group");
+  const factor = (fraction ? 1.1 : 1) * group.offsetWidth / group.getBoundingClientRect().width;
+  const rect = (node) => {
+    const b = node.getBoundingClientRect();
+    return new DOMRect(b.x * factor, b.y * factor, b.width * factor, b.height * factor);
+  };
   const box = rect(target);
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   const point = [x, edge ? box.bottom - 0.9 : y];
-  const stats = { dpr: devicePixelRatio, scroll: list.scrollTop, base: 0, hit: 0, enter: 0, start: 0, cancel: 0, end: 0,
+  const stats = { dpr: devicePixelRatio, factor, scroll: list.scrollTop, base: 0, hit: 0, enter: 0, start: 0, cancel: 0, end: 0,
     frames: 0, motion: 0, lost: 0, drift: 0, shots: 0, movingShots: 0, px: {} };
   const abort = new AbortController();
   const listen = (node, type, fn) => node.addEventListener(type, fn, { signal: abort.signal });

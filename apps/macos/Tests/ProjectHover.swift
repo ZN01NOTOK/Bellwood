@@ -56,7 +56,14 @@ final class HoverProbe: NSObject, WKNavigationDelegate {
             guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window!.windowNumber,
                 context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return }
-            view.hitTest(view.convert(point, to: view.superview))?.mouseMoved(with: event)
+            // WebKit registers a tracking area observer to receive mouse moves.
+            let selector = #selector(NSResponder.mouseMoved(with:))
+            for area in view.trackingAreas where area.options.contains(.mouseMoved) {
+                guard let owner = area.owner as? NSObject, owner.responds(to: selector) else { continue }
+                _ = owner.perform(selector, with: event)
+                return
+            }
+            view.mouseMoved(with: event)
         }
         let config = WKSnapshotConfiguration()
         config.rect = CGRect(x: 0, y: 0, width: 320, height: 300)

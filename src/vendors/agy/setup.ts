@@ -8,7 +8,10 @@ import { buildChildEnv } from "../../daemon/driver/protocol.ts";
 import { spawnOwnedProcess } from "../../daemon/platform/index.ts";
 import { trackChild } from "../../daemon/process-ledger.ts";
 import {
+  compareVersions,
+  parseVersion,
   PROVIDER_LOGOUT_TIMEOUT_MS,
+  PROVIDER_VERSION_PROBE_TIMEOUT_MS,
   type ProviderAuthMethodDescriptor,
 } from "../../shared/index.ts";
 import type { AuthFlowHooks, VendorSetupAdapter, VendorSetupContext } from "../daemon-types.ts";
@@ -19,9 +22,10 @@ import {
   stripAnsi,
   type BrowserCaptureSession,
 } from "../_common/setup/browser-capture.ts";
-import { readBoundedJsonObject, writePrivateFileAtomic } from "../_common/setup/file-helpers.ts";
+import { readBoundedJsonObject, runShortSubcommand, writePrivateFileAtomic } from "../_common/setup/file-helpers.ts";
 import { formatLogoutFailure, isAlreadySignedOutMessage, isEnoentError } from "../_common/setup/logout.ts";
 import { runCliAuthFlowProcess } from "../_common/setup/spawn-auth-process.ts";
+import { parseCliVersionOutput } from "../_common/setup/version-probe.ts";
 import { agyCliDataDir } from "./paths.ts";
 import { AGY_LOGOUT_CLEANUP_RELS, AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
 
@@ -101,6 +105,22 @@ function hasAgyOauthCredentialFile(userHome: string): boolean {
 }
 
 const HEADLESS_SSH_ENV_KEYS = new Set(["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]);
+
+// Older CLIs can treat an unknown subcommand as a prompt.
+async function requireAgyLogin(
+  program: string,
+  cwd: string,
+  env: Record<string, string | undefined>,
+  signal: AbortSignal,
+): Promise<void> {
+  const { code, stdout, stderr } = await runShortSubcommand(program, ["--version"], {
+    cwd, env, signal, timeoutMs: PROVIDER_VERSION_PROBE_TIMEOUT_MS, purpose: "probe:version:agy",
+  });
+  const version = code === 0 ? parseVersion(parseCliVersionOutput(`${stdout}\n${stderr}`) ?? "") : null;
+  if (!version || compareVersions(version, { major: 1, minor: 5, patch: 28 }) < 0) {
+    throw new Error("Update Antigravity CLI to 1.5.28 or later to sign in with agy login.");
+  }
+}
 
 function isHeadlessLinuxEnv(platform: string, env: Readonly<Record<string, string | undefined>>): boolean {
   return platform === "linux" && !env.DISPLAY?.trim() && !env.WAYLAND_DISPLAY?.trim();
@@ -367,18 +387,17 @@ export const agySetupAdapter: VendorSetupAdapter = {
     }
     const acpMethodId = input.variantId === "oauth-business" ? "oauth-business" : "oauth-personal";
     const baseEnv = ctx.env();
+    const login = {
+      program: ctx.executablePath(),
+      cwd: ctx.userHome,
+      baseEnv,
+      platform: ctx.platform,
+      purpose: "provider:auth:agy:login",
+      hooks,
+      signal,
+    };
     const runHeadlessLogin = () =>
-      runCliAuthFlowProcess({
-        program: ctx.executablePath(),
-        args: ["acp", "--login"],
-        cwd: ctx.userHome,
-        baseEnv,
-        platform: ctx.platform,
-        purpose: "provider:auth:agy:login",
-        hooks,
-        signal,
-        captureBrowserUrl: false,
-      });
+      runCliAuthFlowProcess({ ...login, args: ["acp", "--login"], captureBrowserUrl: false });
 
     // ACP may open a host-local onboarding page that a callback bridge cannot relay.
     const preferHeadlessLogin =
@@ -387,6 +406,13 @@ export const agySetupAdapter: VendorSetupAdapter = {
 
     if (preferHeadlessLogin) {
       await runHeadlessLogin();
+    } else if (
+      acpMethodId === "oauth-personal" &&
+      ctx.platform === "darwin" &&
+      ![...HEADLESS_SSH_ENV_KEYS].some((key) => baseEnv[key]?.trim())
+    ) {
+      await requireAgyLogin(login.program, login.cwd, baseEnv, signal);
+      await runCliAuthFlowProcess({ ...login, args: ["login"], hooks: { ...hooks, onUserInput: () => {} } });
     } else {
       let emittedUrl = false;
       const trackedHooks: AuthFlowHooks = {
@@ -398,7 +424,7 @@ export const agySetupAdapter: VendorSetupAdapter = {
       };
       try {
         await runAgyAcpRpc({
-          agyPath: ctx.executablePath(),
+          agyPath: login.program,
           cwd: ctx.userHome,
           baseEnv,
           platform: ctx.platform,

@@ -347,6 +347,36 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     );
   });
 
+  it("delivers the local Mac login URL once even when agy also prints it", async () => {
+    const log = join(dir, "argv.jsonl");
+    const url = "https://accounts.google.com/o/oauth2/auth?state=test";
+    const fakeAgy = writeExecutableNodeScript(join(dir, "agy"), `
+require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.argv[2] === "--version") console.log("1.5.30");
+else if (process.argv[2] === "login") {
+  const run = require("node:child_process").execFileSync;
+  if (process.platform === "win32") run(process.execPath, [process.env.FUSA_CAPTURE_SCRIPT, "${url}"]);
+  else run("open", ["${url}"]);
+  console.log("${url}");
+} else process.exit(1);
+`);
+    const { ctx, store } = makeCtx({
+      platform: "darwin",
+      executablePath: () => fakeAgy,
+      env: () => ({ HOME: dir, PATH: dir }),
+    });
+    ctx.secrets.set("agy", { GEMINI_API_KEY: "old-key" });
+    const urls: string[] = [];
+    await agySetupAdapter.startAuthFlow!(ctx, { methodId: "browser" }, {
+      onAuthorizeUrl: (value) => urls.push(value),
+      onDeviceCode: () => {},
+      onUserInput: () => { throw new Error("Unexpected paste prompt"); },
+    }, AbortSignal.timeout(5_000));
+    expect(readJsonLog<string[]>(log)).toEqual([["--version"], ["login"]]);
+    expect(urls).toEqual([url]);
+    expect(store).toEqual({});
+  });
+
   it("falls back automatically from agy acp authenticate to agy acp --login when oauth-personal reports No browser", async () => {
     const argvLogFile = join(dir, "fallback-argv.jsonl");
     const fakeAgy = writeExecutableNodeScript(
@@ -381,6 +411,7 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
 
     const { ctx } = makeCtx({
       platform: "darwin",
+      env: () => ({ HOME: dir, PATH: process.env.PATH, SSH_TTY: "/dev/ttys001" }),
       executablePath: () => fakeAgy,
     });
 
@@ -446,7 +477,7 @@ if (process.argv[3] === "--login") {
     );
 
     const { ctx, store } = makeCtx({
-      platform: "linux",
+      platform: loopbackBridge ? "darwin" : "linux",
       env: () => ({ HOME: dir, PATH: process.env.PATH, DISPLAY: display }),
       executablePath: () => fakeAgy,
     });

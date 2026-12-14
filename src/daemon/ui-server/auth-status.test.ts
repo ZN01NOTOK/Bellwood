@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,7 @@ function compileSwift(files: string[], out: string): void {
     "/usr/bin/swiftc",
     [
       "-warnings-as-errors",
+      ...(files.length === 1 ? ["-parse-as-library"] : []),
       "-target",
       `${targetArch}-apple-macos13.0`,
       "-framework",
@@ -386,12 +387,14 @@ describe("桌面壳共用监管契约与 /api/auth/status 轻量身份响应", (
       writeFileSync(html, '<!doctype html><html data-macos-app="true"><meta charset="utf-8"><link rel="stylesheet" href="style.css"><body><div id="root"></div><script src="probe.js"></script>');
       const bin = join(root, "project-hover");
       compileSwift(["apps/macos/Tests/ProjectHover.swift"], bin);
-      const log = execFileSync(bin, [html], {
+      const { stdout: log, status, error } = spawnSync(bin, [html], {
         encoding: "utf8",
         timeout: 60_000,
         env: { HOME: root, CFFIXED_USER_HOME: root, PATH: "/usr/bin:/bin" },
       });
       console.log(log);
+      if (error) throw error;
+      expect(status).toBe(0);
       expect(log).toContain("hover complete");
       expect(log).not.toContain("hover restarted");
       if (log.includes("inconclusive")) skip("Incomplete native hover or snapshot samples. See per-trial counts.");

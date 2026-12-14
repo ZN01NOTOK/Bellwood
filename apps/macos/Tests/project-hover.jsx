@@ -41,8 +41,10 @@ window.prepare = async (fraction, mode, edge) => {
     frames: 0, motion: 0, lost: 0, drift: 0, shots: 0, movingShots: 0, px: {} };
   const abort = new AbortController();
   const listen = (node, type, fn) => node.addEventListener(type, fn, { signal: abort.signal });
-  listen(row, "pointermove", (event) => {
+  listen(document, "pointermove", (event) => {
     if (!event.isTrusted) return;
+    stats[stats.frames ? "moveTo" : "moveFrom"] = [event.clientX, event.clientY];
+    if (!row.contains(event.target)) return;
     if (target.contains(event.target)) {
       stats.hit++;
       stats.pointer = [event.clientX, event.clientY];

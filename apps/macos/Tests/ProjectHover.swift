@@ -1,16 +1,39 @@
 import AppKit
 import WebKit
 
+@main
 @MainActor
 final class HoverProbe: NSObject, WKNavigationDelegate {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let frame = NSRect(x: 0, y: 0, width: 960, height: 560)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: frame, configuration: configuration)
+        let probe = HoverProbe()
+        webView.navigationDelegate = probe
+        window.contentView = webView
+        window.acceptsMouseMovedEvents = true
+        window.orderFrontRegardless()
+        let page = URL(fileURLWithPath: CommandLine.arguments[1])
+        _ = webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        // WKWebView holds its navigation delegate weakly.
+        withExtendedLifetime((window, probe)) { app.run() }
+    }
+
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        Task {
+        print("hover loaded", view.window?.isVisible == true, view.window?.acceptsMouseMovedEvents == true)
+        fflush(stdout)
+        Task { @MainActor in
             do {
                 for fraction in [false, true] {
                     for mode in ["still", "original", "tile", "layer"] {
                         for edge in [false, true] where !edge || mode != "still" {
                             print(fraction ? "110%" : "100%", mode, edge ? "edge" : "center",
                                   try await trial(view, fraction, mode, edge))
+                            fflush(stdout)
                         }
                     }
                 }
@@ -58,19 +81,3 @@ final class HoverProbe: NSObject, WKNavigationDelegate {
         return try await js("return finish()") as! String
     }
 }
-
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let frame = NSRect(x: 0, y: 0, width: 960, height: 560)
-let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-let configuration = WKWebViewConfiguration()
-configuration.websiteDataStore = .nonPersistent()
-let webView = WKWebView(frame: frame, configuration: configuration)
-let probe = HoverProbe()
-webView.navigationDelegate = probe
-window.contentView = webView
-window.ignoresMouseEvents = true
-window.orderFrontRegardless()
-let page = URL(fileURLWithPath: CommandLine.arguments[1])
-_ = webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
-app.run()

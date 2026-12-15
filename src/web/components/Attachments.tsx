@@ -1,5 +1,6 @@
+import { ManagedImage } from "./ManagedImage.tsx";
 import { useConversationFilePreview } from "../file-preview-host.tsx";
-import { FileText, Play } from "../ui/icons.ts";
+import { FileText, Play, RefreshCw } from "../ui/icons.ts";
 import { useEffect, useState, type ReactNode } from "react";
 import { FILE_EXPIRED_TEXT, isImageMime, previewKindOf, sentFileMime, uploadUrl, type Attachment } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
@@ -41,14 +42,14 @@ export function FileCard({
   className?: string;
 }) {
   const { openFile, dialog } = useConversationFilePreview();
-  const [expired, markExpired] = useFileExpired(preview?.url, preview !== undefined && !isImageMime(mime));
+  const [expired] = useFileExpired(preview?.url, preview !== undefined && !isImageMime(mime));
   if (expired) preview = undefined;
   const imageUrl = preview !== undefined && isImageMime(mime) ? preview.url : undefined;
   const videoUrl = preview !== undefined && previewKindOf(name, mime) === "video" ? `${inlineUrl(preview.url)}#t=0.1` : undefined;
-  const body = (
+  const body = (image?: ReactNode, retry = false) => (
     <>
       {imageUrl !== undefined ? (
-        <img src={imageUrl} alt={name} loading="lazy" onError={markExpired} className="size-10 shrink-0 rounded-sm bg-background object-cover" />
+        image
       ) : videoUrl !== undefined ? (
         <span className="relative size-10 shrink-0 overflow-hidden rounded-sm bg-black">
           <video src={videoUrl} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} className="size-full object-cover" />
@@ -63,7 +64,7 @@ export function FileCard({
       )}
       <span className="min-w-0 text-left">
         <span className="block max-w-50 truncate text-minor font-medium">{name}</span>
-        <span className="block text-xs text-muted-foreground">{expired ? FILE_EXPIRED_TEXT : detail}</span>
+        <span className="block text-xs text-muted-foreground">{retry ? "Retry image" : expired ? FILE_EXPIRED_TEXT : detail}</span>
       </span>
     </>
   );
@@ -71,21 +72,30 @@ export function FileCard({
   if (preview === undefined) {
     return (
       <span data-file-card data-muted={muted ? "true" : undefined} className={cardClass}>
-        {body}
+        {body()}
       </span>
     );
   }
+  const button = (image?: ReactNode) => (
+    <button
+      type="button"
+      data-file-card
+      data-muted={muted ? "true" : undefined}
+      onClick={() => openFile(preview)}
+      className={cn(cardClass, "cursor-pointer transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus")}
+    >
+      {body(image)}
+    </button>
+  );
   return (
     <>
-      <button
-        type="button"
-        data-file-card
-        data-muted={muted ? "true" : undefined}
-        onClick={() => openFile(preview)}
-        className={cn(cardClass, "cursor-pointer transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus")}
-      >
-        {body}
-      </button>
+      {imageUrl ? (
+        <ManagedImage frame="card" src={imageUrl} alt={name} loading="lazy"
+          className="size-10 shrink-0 rounded-sm bg-background object-cover"
+          expiredCard={<FileCard name={name} mime={mime} detail={FILE_EXPIRED_TEXT} className={cardClass} />}
+          retryCard={body(<span className="grid size-10 shrink-0 place-items-center"><RefreshCw className="size-4" /></span>, true)}
+          render={button} />
+      ) : button()}
       {dialog}
     </>
   );

@@ -160,7 +160,7 @@ export const RouterTurnRow = memo(function RouterTurnRow({
 
               {isRunning && (
                 <div className="text-minor text-muted-foreground">
-                  <StatusShimmer text="Working…" />
+                  <StatusShimmer activity text="Working…" />
                 </div>
               )}
 

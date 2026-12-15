@@ -244,7 +244,7 @@ describe("PM send-pastel chat waiting tokens and Task Graph mineral palette (24 
   const css = readFileSync("src/web/styles.css", "utf8");
   const rootMatch = /\n:root \{([\s\S]*?)\n\}/.exec(css);
   const scopedMatch = /\n\[style\*="--send"\] \{([\s\S]*?)\n\}/.exec(css);
-  const rootVars = parseCssCustomProps(rootMatch?.[1] ?? "");
+  const rootVars = parseCssCustomProps(rootMatch?.[1]?.replace(/&\[data-ui-theme="[^"]+"\]\s*\{[^}]*\}/g, "") ?? "");
   const scopedVars = parseCssCustomProps(scopedMatch?.[1] ?? "");
 
   const DERIVED_CHAT_SEND_TOKENS = [

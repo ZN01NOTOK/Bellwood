@@ -2,6 +2,7 @@ import { planCodeHighlightRefresh } from "../streaming-markdown.ts";
 import { STREAM_CODE_HIGHLIGHT_THROTTLE_MS } from "../limits.ts";
 import { Check, Copy } from "../ui/icons.ts";
 import { memo, Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { useUiTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
 import { cn } from "../lib/utils.ts";
 
@@ -23,7 +24,8 @@ function plainTextOf(node: ReactNode): string {
 export const codeSource = (node: ReactNode) => plainTextOf(node).replace(/\n$/, "");
 
 function useHighlightedHtml(code: string, language: string) {
-  const [done, setDone] = useState<{ code: string; language: string; html: string } | null>(null);
+  const dark = useUiTheme() === "carbon";
+  const [done, setDone] = useState<{ code: string; language: string; dark: boolean; html: string } | null>(null);
   const latest = useRef(code);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const last = useRef(-Infinity);
@@ -33,7 +35,7 @@ function useHighlightedHtml(code: string, language: string) {
     clearTimeout(timer.current);
     timer.current = undefined;
     last.current = -Infinity;
-  }, [language]);
+  }, [language, dark]);
   useEffect(() => {
     latest.current = code;
     if (!language || PLAIN_LANGUAGES.has(language.toLowerCase())) return;
@@ -44,14 +46,14 @@ function useHighlightedHtml(code: string, language: string) {
       last.current = performance.now();
       const source = latest.current;
       const id = ++generation.current;
-      void highlightHtml(source, language).then(html => {
-        if (generation.current === id) setDone({ code: source, language, html: /<code[^>]*>([\s\S]*)<\/code>/.exec(html)?.[1] ?? "" });
+      void highlightHtml(source, language, dark).then(html => {
+        if (generation.current === id) setDone({ code: source, language, dark, html: /<code[^>]*>([\s\S]*)<\/code>/.exec(html)?.[1] ?? "" });
       }, () => {});
     }
     if (plan.action === "run_now") run();
     else timer.current = setTimeout(run, plan.delayMs);
-  }, [code, language]);
-  return done && done.language === language && code.startsWith(done.code) ? done : null;
+  }, [code, language, dark]);
+  return done && done.dark === dark && done.language === language && code.startsWith(done.code) ? done : null;
 }
 
 export async function copyText(text: string): Promise<void> {

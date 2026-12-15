@@ -115,7 +115,7 @@ describe("界面标准：共用组件", () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.composer-send-bounce\s*\{\s*animation: none/);
     expect(css).not.toContain("--motion-focus");
 
-    const rest = /\.composer-frame \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    const rest = /\n\.composer-frame \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(rest).toMatch(/border: 1px solid var\(--composer-line\);/);
     expect(rest).toMatch(/border-radius: var\(--radius-sm\);/);
     expect(rest).toMatch(/box-shadow: var\(--shadow-composer\);/);
@@ -468,9 +468,9 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
 
   it("在忙的状态词流光：用合成层双反向位移扫过文字本身，无矩形底框，减少动态效果时停用并隐藏", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    const trackRule = css.match(/\.status-shimmer-track \{[^}]*\}/)?.[0] ?? "";
-    const maskRule = css.match(/\.status-shimmer-mask \{[^}]*\}/)?.[0] ?? "";
-    const beamRule = css.match(/\.status-shimmer-beam \{[^}]*\}/)?.[0] ?? "";
+    const trackRule = css.match(/\n\.status-shimmer-track \{[^}]*\}/)?.[0] ?? "";
+    const maskRule = css.match(/\n\.status-shimmer-mask \{[^}]*\}/)?.[0] ?? "";
+    const beamRule = css.match(/\n\.status-shimmer-beam \{[^}]*\}/)?.[0] ?? "";
     expect(trackRule).toMatch(/text-overflow:\s*inherit/);
     expect(maskRule).toMatch(/text-overflow:\s*inherit/);
     expect(maskRule).toMatch(/mask-image:\s*linear-gradient\(/);

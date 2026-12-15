@@ -1,3 +1,4 @@
+import { ManagedImage } from "./ManagedImage.tsx";
 import { useConversationFilePreview } from "../file-preview-host.tsx";
 import { createContext, memo, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
@@ -20,7 +21,7 @@ import {
 } from "../../shared/index.ts";
 import { isChartLanguage } from "../charts/registry.ts";
 import { CHART_CLOSED_ATTR, remarkChartBlocks } from "../charts/remark-chart-blocks.ts";
-import { FileCard, useFileExpired } from "./Attachments.tsx";
+import { FileCard } from "./Attachments.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { codeElementOf, codeSource, CodeBlock, languageOf } from "./CodeBlock.tsx";
 import type { PreviewFile } from "./FilePreview.tsx";
@@ -93,13 +94,17 @@ function previewOf(file: SentFile, url: string, index: number, messageId: number
 
 function InlineSentImage({ alt, file, preview }: { alt: string; file: SentFile; preview: PreviewFile }) {
   const { openFile, dialog } = useConversationFilePreview();
-  const [expired, markExpired] = useFileExpired(preview.url, false);
-  if (expired) return <FileCard name={file.name} mime={file.mime} detail={FILE_EXPIRED_TEXT} className="my-1.5 w-fit max-w-full" />;
   return (
     <>
-      <button type="button" onClick={() => openFile(preview)} data-sent-image className="my-2 block w-fit max-w-full cursor-zoom-in">
-        <img src={preview.url} alt={alt} loading="lazy" onError={markExpired} className="block h-60 w-auto max-w-xs rounded-sm border border-border object-contain object-left" />
-      </button>
+      <ManagedImage frame="inline" src={preview.url} alt={alt} loading="lazy"
+        className="block h-60 w-auto max-w-xs rounded-sm border border-border object-contain object-left"
+        expiredCard={<FileCard name={file.name} mime={file.mime} detail={FILE_EXPIRED_TEXT} className="my-1.5 w-fit max-w-full" />}
+        render={image => (
+          <button type="button" onClick={() => openFile(preview)} data-sent-image className="my-2 block w-fit max-w-full cursor-zoom-in">
+            {image}
+          </button>
+        )}
+      />
       {dialog}
     </>
   );

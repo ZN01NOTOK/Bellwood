@@ -57,9 +57,9 @@ const SAMPLE_TERMINAL: TerminalSessionSummary = {
 };
 
 describe("terminal theme contrast", () => {
-  it.each(["original", "bay"] as const)("keeps foreground, cursor and ANSI colors at or above 4.5:1 on %s", (name) => {
+  it.each(["original", "bay", "carbon"] as const)("keeps foreground, cursor and ANSI colors at or above 4.5:1 on %s", (name) => {
     const theme = terminalThemeOf(name);
-    expect(theme.background).toBe(name === "bay" ? "#edf4fa" : "#f7f4ed");
+    expect(theme.background).toBe(name === "carbon" ? "#111114" : name === "bay" ? "#edf4fa" : "#f7f4ed");
     const colorKeys = [
       "foreground",
       "cursor",

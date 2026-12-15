@@ -32,6 +32,9 @@ it("applies the General choice immediately, restores it before rendering and fol
   const original = group.getByRole("radio", { name: "Original" });
   const bay = group.getByRole("radio", { name: "Bay Blue" });
   expect(original).toBeChecked();
+  await user.click(group.getByRole("radio", { name: "Carbon" }));
+  expect(root.dataset.uiTheme).toBe("carbon");
+  expect(localStorage.getItem(UI_THEME_KEY)).toBe("carbon");
   await user.click(bay);
   expect(root.dataset.uiTheme).toBe("bay");
   expect(localStorage.getItem(UI_THEME_KEY)).toBe("bay");

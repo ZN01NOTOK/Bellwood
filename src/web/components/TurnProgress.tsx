@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useRef, useEffect, useState } from "react";
 import { systemNoticeText, workerEventOf, type ChecklistStatus, type Message, type WorkerMessageMeta } from "../../shared/index.ts";
 import { workerLineParts } from "../format.ts";
 import type { WorkStatus } from "../work-status.ts";
@@ -82,7 +82,13 @@ const CHECKLIST_WORK_STATUS = {
 } satisfies Record<ChecklistStatus, WorkStatus>;
 
 export function ChecklistStatusIcon({ status }: { status: ChecklistStatus }) {
-  return <WorkStatusIcon status={CHECKLIST_WORK_STATUS[status]} className="turn-progress-icon rounded-full" />;
+  const previous = useRef(status);
+  const [draw, setDraw] = useState(false);
+  useEffect(() => {
+    setDraw(previous.current !== "completed" && status === "completed");
+    previous.current = status;
+  }, [status]);
+  return <WorkStatusIcon status={CHECKLIST_WORK_STATUS[status]} className={cn("turn-progress-icon rounded-full", draw && "draw-check")} />;
 }
 
 export function ActionElapsed({ startedAt }: { startedAt: number }): React.ReactNode {
@@ -131,7 +137,7 @@ function ChecklistRow({ step, running, onOpenWorker }: { step: ChecklistStepView
             aria-hidden="true"
           />
         </CollapsibleTrigger>
-        <CollapsibleContent>
+        <CollapsibleContent className="action-details">
           <ProcessList work={process} onOpenWorker={onOpenWorker} className="turn-progress-step-process pt-0.5 pb-1.5" />
         </CollapsibleContent>
       </Collapsible>
@@ -177,7 +183,7 @@ export const TurnProgress = memo(function TurnProgress({
               {stepStartedAt !== null && <ActionElapsed startedAt={stepStartedAt} />}
               <ChevronRight className={CHEVRON_CLS} aria-hidden="true" />
             </CollapsibleTrigger>
-            <CollapsibleContent>
+            <CollapsibleContent className="action-details">
               <ProcessList work={view.activeProcess} onOpenWorker={onOpenWorker} className="mt-1.5 mb-1 border-l border-border pl-3" />
             </CollapsibleContent>
           </Collapsible>
@@ -202,7 +208,7 @@ export const TurnProgress = memo(function TurnProgress({
           <span>{workedFor(view.workedForMs)}</span>
           <ChevronRight className={CHEVRON_CLS} aria-hidden="true" />
         </CollapsibleTrigger>
-        <CollapsibleContent>
+        <CollapsibleContent className="action-details">
           {view.steps ? (
             <Checklist steps={view.steps} running={false} onOpenWorker={onOpenWorker} className="mt-1" />
           ) : (

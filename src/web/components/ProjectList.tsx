@@ -9,6 +9,8 @@ import { filterProjectList, isPinned, type ProjectListComputerSwitcher, projectL
 import type { ConversationEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown, ChevronRight, MessageSquare, Pin, PinFilled, Plus, X } from "../ui/icons.ts";
+import { useUiTheme } from "../ui-theme.ts";
+import { ShimmerOverlay } from "./StatusShimmer.tsx";
 import { AvatarTile } from "./Avatar.tsx";
 import { ComputerSwitcher } from "./ComputerSwitcher.tsx";
 import { SearchField } from "./SearchField.tsx";
@@ -23,6 +25,7 @@ export interface ProjectListComputer {
 interface ProjectListBaseProps {
   computer: ProjectListComputer;
   entries: readonly ConversationEntry[];
+  activeWorking?: boolean;
   active: ConversationRef | null;
   waiting: ReadonlySet<string>;
   asking: ReadonlySet<string>;
@@ -59,6 +62,7 @@ const ProjectRow = memo(function ProjectRow({
   entry,
   pageLayout,
   active,
+  working,
   waiting,
   asking,
   readOnly,
@@ -69,6 +73,7 @@ const ProjectRow = memo(function ProjectRow({
   entry: ConversationEntry;
   pageLayout: boolean;
   active: boolean;
+  working?: boolean;
   waiting: boolean;
   asking: boolean;
   readOnly: boolean;
@@ -94,12 +99,15 @@ const ProjectRow = memo(function ProjectRow({
         onClick={() => onSelect({ device: deviceKey, id: entry.id })}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch text-left focus-visible:outline-2 focus-visible:outline-border-focus"
       >
-        <AvatarTile look={entry.look} muted={readOnly} />
-        <span
-          title={entry.name}
-          className={cn("min-w-0 flex-1 truncate text-list-ink", pageLayout ? "text-body" : "text-minor")}
-        >
-          {entry.name}
+        <span className="project-identity contents">
+          <AvatarTile look={entry.look} muted={readOnly} />
+          <span
+            title={entry.name}
+            className={cn("min-w-0 flex-1 truncate text-list-ink", working && "status-shimmer", pageLayout ? "text-body" : "text-minor")}
+          >
+            {entry.name}
+            {working && <ShimmerOverlay text={entry.name} />}
+          </span>
         </span>{" "}
         {waitsOnYou !== null && (
           <>
@@ -149,6 +157,7 @@ export const ProjectList = memo(function ProjectList({
   switcher,
   entries,
   active,
+  activeWorking,
   waiting,
   asking,
   readOnly,
@@ -157,6 +166,7 @@ export const ProjectList = memo(function ProjectList({
   onClose,
   onTogglePin,
 }: ProjectListProps): React.ReactElement {
+  const carbon = useUiTheme() === "carbon";
   const [query, setQuery] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -245,6 +255,7 @@ export const ProjectList = memo(function ProjectList({
                         entry={entry}
                         pageLayout={isPage}
                         active={isSelected(entry)}
+                        working={carbon && !!activeWorking && isSelected(entry) && !readOnly}
                         waiting={waiting.has(key)}
                         asking={asking.has(key)}
                         readOnly={readOnly}
@@ -274,6 +285,7 @@ export const ProjectList = memo(function ProjectList({
                         entry={entry}
                         pageLayout={isPage}
                         active={isSelected(entry)}
+                        working={carbon && !!activeWorking && isSelected(entry) && !readOnly}
                         waiting={waiting.has(key)}
                         asking={asking.has(key)}
                         readOnly={readOnly}

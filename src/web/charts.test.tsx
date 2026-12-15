@@ -322,7 +322,7 @@ describe("图表块：源码切换、放大、复制", () => {
     await user.click(within(chart).getByRole("button", { name: "View source" }));
     expect(within(chart).getByRole("button", { name: "View source" })).toHaveAttribute("aria-pressed", "true");
     await waitFor(() => expect(chart.querySelector(".tok")).not.toBeNull());
-    expect(highlight).toHaveBeenCalledWith("graph TD\n  A --> B", "mermaid");
+    expect(highlight).toHaveBeenCalledWith("graph TD\n  A --> B", "mermaid", false);
     expect(chart.querySelector("[data-chart-body]")).toHaveAttribute("hidden");
     expect(chart.querySelector("[data-chart-source]")).toHaveTextContent("graph TD");
     expect(within(chart).queryByRole("button", { name: "Zoom" })).toBeNull();
@@ -340,7 +340,7 @@ describe("图表块：源码切换、放大、复制", () => {
     const { container } = render(<Markdown text={fence("vega-lite", '{"mark": "bar"}')} />);
     await rendered(container);
     await user.click(screen.getByRole("button", { name: "View source" }));
-    await waitFor(() => expect(highlight).toHaveBeenCalledWith('{"mark": "bar"}', "json"));
+    await waitFor(() => expect(highlight).toHaveBeenCalledWith('{"mark": "bar"}', "json", false));
     expect(container.querySelector("[data-chart-lang]")).toHaveTextContent("vega-lite");
   });
 

@@ -218,10 +218,30 @@ describe("引用式链接（[a][r] + [r]: 地址）", () => {
 });
 
 describe("文件已过期（副本被定期清理）", () => {
-  it("内联图片加载失败：换成“文件已过期”卡片，没有破图", () => {
+  it.each([502, 404])("retries transient image errors without opening a preview (%i)", async (status) => {
+    const probe = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ code: "device_not_found" }, { status }));
+    try {
+      agentSays("![截图](/tmp/shot.png)", [sent({ href: "/tmp/shot.png", name: "shot.png" })]);
+      fireEvent.error(screen.getByRole("img", { name: "截图" }));
+      const retry = await screen.findByRole("button", { name: "Retry image" });
+      expect(probe).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ headers: { Range: "bytes=0-0" } }));
+      fireEvent.click(retry);
+      const img = screen.getByRole("img", { name: "截图" });
+      expect(img.getAttribute("src")).toContain("retry=");
+      fireEvent.load(img);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("marks only confirmed missing copies expired", async () => {
+    using probe = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ code: "not_found" }, { status: 404 }));
     const file = sent({ href: "/tmp/shot.png", name: "shot.png" });
     const { container } = agentSays("![截图](/tmp/shot.png)", [file]);
     fireEvent.error(screen.getByRole("img", { name: "截图" }));
+    await screen.findByText("File expired");
+    expect(probe).toHaveBeenCalledOnce();
     expect(bodyImgs(container)).toHaveLength(0);
     expect(FILE_EXPIRED_TEXT).toBe("File expired");
     expect(within(container.querySelector("[data-file-card]") as HTMLElement).getByText("File expired")).toBeInTheDocument();

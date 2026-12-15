@@ -146,7 +146,7 @@ export const PmModelSwitcher = memo(function PmModelSwitcher({
           title={title}
           className="min-w-0 max-w-52 gap-1 px-2 font-normal"
         >
-          <AgentPickLabel labels={labels} pick={pick} title={null} />
+          <span key={fullLabel} className="model-feedback flex min-w-0"><AgentPickLabel labels={labels} pick={pick} title={null} /></span>
           {switchingToVendor !== null ? (
             <Loader2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           ) : (

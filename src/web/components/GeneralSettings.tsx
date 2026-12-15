@@ -40,7 +40,7 @@ function ThemeTiles() {
   const theme = useUiTheme();
   return (
     <SettingsGroup title="Theme" bare>
-      <RadioGroup.Root aria-label="Theme" value={theme} onValueChange={(next) => saveUiTheme(next as UiTheme)} className="settings-grid" data-cols="2">
+      <RadioGroup.Root aria-label="Theme" value={theme} onValueChange={(next) => saveUiTheme(next as UiTheme)} className="settings-grid" data-cols="3">
         {UI_THEMES.map((value) => (
           <RadioGroup.Item key={value} value={value} className="settings-tile">
             <span className="flex items-center justify-between gap-3 px-4 py-3">

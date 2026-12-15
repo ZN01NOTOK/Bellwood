@@ -35,5 +35,5 @@ function unknownVendorMarkUrl(vendor: string): string {
 
 export function VendorMark({ vendor, className }: { vendor: AgentVendor | string; className?: string }) {
   const src = isAgentVendor(vendor) ? VENDOR_MARK_URLS[vendor] : unknownVendorMarkUrl(vendor);
-  return <img src={src} alt="" aria-hidden="true" draggable={false} className={cn("size-4 shrink-0", className)} />;
+  return <img data-vendor-mark={vendor} src={src} alt="" aria-hidden="true" draggable={false} className={cn("size-4 shrink-0", className)} />;
 }

@@ -176,7 +176,7 @@ export function AppRail({
           className={ITEM}
         >
           <span className={cn(TILE, "size-12", router.active ? ROUTER_ON : ROUTER_REST)}>
-            <RouterAvatar size={36} working={router.working} />
+            <RouterAvatar rail size={36} working={router.working} />
             {router.pendingCount > 0 && <CountBadge count={router.pendingCount} testId="rail-router-badge" />}
           </span>
           <span className={cn(LABEL, "text-rail-ink")}>Router</span>

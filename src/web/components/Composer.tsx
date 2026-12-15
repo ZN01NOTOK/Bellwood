@@ -1,7 +1,7 @@
 import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
 import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
 import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
-import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
+import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Loader2, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
@@ -183,10 +183,10 @@ function ComposerStatus({ notice, onDismiss }: { notice: ComposerNotice; onDismi
     <div
       role="alert"
       title={title}
-      className={cn("col-start-2 row-start-2 flex min-w-0 items-center gap-1.5 px-2 text-minor", failed ? "text-danger" : "text-muted-foreground")}
+      className={cn("flex min-w-0 items-center gap-1.5 px-2 text-minor", failed ? "col-span-3 row-start-3 text-danger" : "col-start-2 row-start-2 text-muted-foreground")}
     >
       <Icon className="size-pixel-sm shrink-0" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate" title={title}>{line}</span>
+      <span className="min-w-0 flex-1 line-clamp-3 [overflow-wrap:anywhere]" title={title}>{line}</span>
       {onDismiss && <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
         <X className="size-pixel-sm" aria-hidden="true" />
       </button>}
@@ -576,6 +576,7 @@ export const Composer = memo(function Composer({
             }}
           />
           <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
+          {busy && files.length > 0 && !status && <span role="status" className="col-start-2 row-start-2 text-minor text-muted-foreground"><Loader2 /> Uploading…</span>}
           {status && <ComposerStatus notice={status} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
             trailingAction={trailingAction}

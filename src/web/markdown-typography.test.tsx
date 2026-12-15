@@ -50,7 +50,7 @@ describe("代码块", () => {
     const { container } = render(<Markdown text={"```ts\nconst a = 1;\n```"} />);
     expect(screen.getByText("ts")).toBeInTheDocument();
     await waitFor(() => expect(container.querySelector(".tok")).not.toBeNull());
-    expect(highlight).toHaveBeenCalledWith("const a = 1;", "ts");
+    expect(highlight).toHaveBeenCalledWith("const a = 1;", "ts", false);
     expect(container.querySelector("[data-md-code]")).toHaveTextContent("const a = 1;");
   });
 
@@ -101,7 +101,7 @@ describe("代码块", () => {
     expect(block).toHaveTextContent("const b = 2;");
     expect(container.querySelector(".tok")).not.toBeNull();
     // 停一会儿后整段重新上色
-    await waitFor(() => expect(highlight).toHaveBeenLastCalledWith("const a = 1;\nconst b = 2;", "ts"));
+    await waitFor(() => expect(highlight).toHaveBeenLastCalledWith("const a = 1;\nconst b = 2;", "ts", false));
     await waitFor(() => expect(container.querySelectorAll(".tok")).toHaveLength(2));
 
     rerender(<Markdown text={"先看：\n\n```ts\nconst a = 1;\nconst b = 2;\n```\n\n完了"} />);
@@ -112,7 +112,7 @@ describe("代码块", () => {
   it("流式输出：连续来很多段只在停下来后上一次色", async () => {
     const { rerender } = render(<Markdown text={"```ts\nl0"} />);
     for (let i = 1; i < 6; i++) rerender(<Markdown text={`\`\`\`ts\n${Array.from({ length: i + 1 }, (_, n) => `l${n}`).join("\n")}`} />);
-    await waitFor(() => expect(highlight).toHaveBeenLastCalledWith("l0\nl1\nl2\nl3\nl4\nl5", "ts"));
+    await waitFor(() => expect(highlight).toHaveBeenLastCalledWith("l0\nl1\nl2\nl3\nl4\nl5", "ts", false));
     expect(highlight.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });

@@ -359,9 +359,12 @@ describe("ActiveTab", () => {
 
     const liveCards = [...container.querySelectorAll<HTMLElement>("[data-live-step]")];
     expect(liveCards.map((el) => el.dataset.liveStep)).toEqual(["d", "c", "b"]);
-    expect(liveCards[0]).toHaveTextContent("Failed");
-    expect(liveCards[1]).toHaveTextContent("Flagged");
-    expect(liveCards[2]).toHaveTextContent("Working");
+    for (const [index, label] of ["Failed", "Flagged", "Working"].entries()) {
+      const card = liveCards[index]!;
+      expect(card).not.toHaveTextContent(label);
+      expect(within(card).getByRole("button", { name: new RegExp(label) })).toHaveAttribute("title", expect.stringContaining(label));
+      expect(card.querySelector(".work-status-icon")).not.toBeNull();
+    }
     expect(container.querySelector('[data-live-step="a"]')).toBeNull();
     expect(container.querySelector('[data-live-step="e"]')).toBeNull();
   });

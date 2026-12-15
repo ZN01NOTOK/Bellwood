@@ -229,24 +229,18 @@ function EarlierWorkersPopover({
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
             const statusText = status !== null ? WORK_STATUS_META[status].detailLabel : null;
             const showTitle = title.length > 0 && title !== "Worker";
-            const showPill = status !== null && WORK_STATUS_META[status].pillLabel !== null;
-            const labelParts = [`Open Worker #${wid}`, showTitle ? title : statusText].filter(Boolean);
+            const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
             const content = (
               <>
                 {status !== null && <WorkStatusIcon status={status} workerId={wid} statusSource="popover" />}
                 <span className="shrink-0 font-medium text-foreground tabular-nums">#{wid}</span>
                 {showTitle ? (
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground" title={title}>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground" title={labelParts.join(" ")}>
                     {title}
                   </span>
                 ) : statusText !== null ? (
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">{statusText}</span>
                 ) : null}
-                {showTitle && showPill && (
-                  <span className="work-status-pill shrink-0" data-status={status}>
-                    {WORK_STATUS_META[status].pillLabel}
-                  </span>
-                )}
               </>
             );
             return onOpenWorkerById !== undefined ? (
@@ -309,7 +303,7 @@ function LiveStepCard({
   const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
   const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
   const canSkip = node !== null && onSkipStep !== undefined && isStepSkippable(node, graphStatus);
-  const hasActions = earlierWorkerIds.length > 0 || pill !== null || canSkip;
+  const hasActions = earlierWorkerIds.length > 0 || canSkip;
   const watchLabel = watchWait !== null ? `Waiting for #${watchWait.watchId}: ${watchWait.body}` : null;
 
   const [confirmingSkip, setConfirmingSkip] = useState(false);
@@ -364,6 +358,7 @@ function LiveStepCard({
       <button
         type="button"
         aria-label={cardAria}
+        title={cardAria}
         aria-pressed={selected || undefined}
         className="work-live-card-main"
         onClick={() => {
@@ -373,7 +368,7 @@ function LiveStepCard({
       >
         <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource="card" />
         <span className="work-live-card-body">
-          <span className="work-live-card-title" title={step.title}>
+          <span className="work-live-card-title" title={cardAria}>
             {step.title}
           </span>
           {watchLabel !== null && watchWait !== null && (
@@ -392,11 +387,6 @@ function LiveStepCard({
               onOpenWorkerById={onOpenWorkerById}
               onOpened={() => setConfirmingSkip(false)}
             />
-          )}
-          {pill !== null && (
-            <span className="work-status-pill" data-status={step.status}>
-              {pill}
-            </span>
           )}
           {canSkip && (
             <button

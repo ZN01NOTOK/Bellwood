@@ -262,6 +262,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           computer={listComputer}
           entries={c.listEntries}
           active={c.sidebarActiveRef}
+          activeWorking={c.sidebarActiveRef !== null && c.sidebarActiveRef.device === current.key && (visibleSessionOf(state, c.sidebarActiveRef.id)?.activity ?? "idle") !== "idle"}
           waiting={c.reminders.waiting}
           asking={c.reminders.asking}
           readOnly={isReadOnly(current.status)}

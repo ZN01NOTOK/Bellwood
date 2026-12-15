@@ -165,7 +165,7 @@ export async function verifyProjectListHeader(browser: Browser, loginUrl: string
     await page.goto(loginUrl);
     await page.waitForURL(`${origin}/`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await page.locator("#root textarea").first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     const heading = page.getByRole("heading", { name: LONG_COMPUTER_NAME, exact: true });
     await heading.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 

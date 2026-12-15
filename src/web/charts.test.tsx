@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "./components/Markdown.tsx";
+import { useUiTheme } from "./ui-theme.ts";
 import { chartCache, chartCacheKey, ChartLruCache } from "./charts/cache.ts";
 import { CHART_MAX_SOURCE_CHARS, CHART_MIN_HEIGHT, CHART_RENDERERS, resetChartRegistry, type ChartEngine, type ChartRenderer } from "./charts/registry.ts";
 import { remarkChartBlocks, CHART_CLOSED_ATTR } from "./charts/remark-chart-blocks.ts";
@@ -259,6 +260,29 @@ describe("图表块：加载、视口、缓存", () => {
     expect(second.container.querySelector("[data-chart] svg[data-fake]")).not.toBeNull();
     expect(renderFake).toHaveBeenCalledTimes(1);
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates a pending chart render from the restored cached theme", async () => {
+    const { container } = render(<Markdown text={fence("mermaid")} />);
+    await rendered(container);
+    const root = document.documentElement;
+    let finish!: () => void;
+    const release = vi.fn();
+    renderFake.mockImplementationOnce(async (_, theme, host) => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      const svg = `<svg data-color="${theme.background}"></svg>`;
+      host.innerHTML = svg;
+      return { svg, dispose: release };
+    });
+    root.style.setProperty("--background", "#fcfdff");
+    act(() => useUiTheme.setState("bay"));
+    await waitFor(() => expect(renderFake).toHaveBeenCalledTimes(2));
+    root.style.removeProperty("--background");
+    act(() => useUiTheme.setState("original"));
+    finish();
+    await waitFor(() => expect(release).toHaveBeenCalledOnce());
+    expect(container.querySelector("svg[data-fake]")).not.toBeNull();
+    expect(renderFake).toHaveBeenCalledTimes(2);
   });
 
   it("卸载时释放渲染器给的 dispose", async () => {

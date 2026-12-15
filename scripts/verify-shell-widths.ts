@@ -351,7 +351,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       }, { key: SCALE_KEY, value: scale });
       await page.reload();
       await page.locator("#root textarea").first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-      await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
       await page.locator('[data-panel][id="list"]').waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 
       for (const width of [MIN_WIDTH[scale], 839, 700, 480, 375]) {

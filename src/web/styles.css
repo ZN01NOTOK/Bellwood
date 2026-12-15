@@ -292,9 +292,8 @@ html[data-ui-scale="xl"] {
   --rail-hover: rgb(255 244 228 / 0.1);
   --rail-selected: rgb(255 244 228 / 0.17);
   --rail-selected-strong: rgb(255 244 228 / 0.24);
-  /* Opaque versions of the fills above, for the halos that part a dot or badge from its tile. */
+  /* The Router badge halo matches its tile. */
   --rail-hover-solid: color-mix(in srgb, rgb(255 244 228) 10%, var(--rail));
-  --rail-selected-solid: color-mix(in srgb, rgb(255 244 228) 17%, var(--rail));
   --rail-selected-strong-solid: color-mix(in srgb, rgb(255 244 228) 24%, var(--rail));
   --rail-shade: rgb(255 244 228 / 0.45);
   --rail-drag: rgb(255 244 228 / 0.75);
@@ -443,6 +442,112 @@ html[data-ui-scale="xl"] {
   --bottom-inset: max(var(--safe-bottom), var(--kb-inset));
 
   color-scheme: light;
+
+  &[data-ui-theme="bay"] {
+    --wood-top: #102e50;
+    --wood-bottom: #102e50;
+    --rings-top: #155c90;
+    --rings-bottom: #155c90;
+    --inlay-shadow: none;
+    --groove-dark: #397199;
+    --groove-light: var(--groove-dark);
+    --topbar-field: #294966;
+    --topbar-field-hover: #345777;
+    --topbar-field-line: #486987;
+    --topbar-field-line-hover: #719aba;
+    --topbar-focus-ring: #85c6ff;
+    --rail-ink: #f5fbff;
+    --rail-ink-soft: #b7d0e5;
+    --rail-hover: #234666;
+    --rail-selected: #305a80;
+    --rail-selected-strong: #3e7098;
+    --rail-hover-solid: var(--rail-hover);
+    --rail-selected-strong-solid: var(--rail-selected-strong);
+    --rail-shade: #7595b4;
+    --rail-drag: #b6d9fa;
+    --sand: #a4d6fa;
+    --list-ink: #ffffff;
+    --list-ink-soft: #d1e9fc;
+    --list-ink-disabled: #acc9df;
+    --list-tile-muted: #bdd5e8;
+    --list-reply: #9be4ff;
+    --list-hover: #276e9f;
+    --list-field: #345e80;
+    --list-field-line: #6294b8;
+    --row-selected: #d9efff;
+    --row-selected-ink: #0d3051;
+    --row-selected-ink-soft: #375c79;
+    --brand-ink: #174778;
+    --select-line: #69a9da;
+    --background: #fcfdff;
+    --panel: #edf4fa;
+    --hover: #ecf4fb;
+    --hover-strong: #deeaf5;
+    --open: #e1f1ff;
+    --foreground: #08192b;
+    --foreground-soft: #3f5368;
+    --muted-foreground: #556a80;
+    --border: #dce6ef;
+    --border-strong: #c2d2e2;
+    --border-hover: #a6bdd3;
+    --border-focus: #276590;
+    --composer-line: #cedcea;
+    --composer-line-focus: #86b3da;
+    --disabled: #edf2f7;
+    --disabled-foreground: #687d90;
+    --disabled-border: #d9e3ec;
+    --send-disabled: #edf2f7;
+    --send-disabled-ink: #687d90;
+    --slot-bg: #d8edff;
+    --slot-hover: #c7e6ff;
+    --slot-press: #afdbff;
+    --slot-ink: #123f67;
+    --slot-ink-soft: #376081;
+    --slot-line: #a1c9eb;
+    --checklist-rail: #d1dfeb;
+    --checklist-done-text: #3f5368;
+    --checklist-muted-text: #556a80;
+    --shadow-tile: 0 1px 2px rgb(8 35 60 / 12%);
+    --shadow-composer: 0 2px 10px rgb(13 47 82 / 8%);
+    --shadow-composer-focus: 0 0 0 1px #c5e2f6, 0 3px 12px rgb(13 47 82 / 8%);
+    --list-border: #396f98;
+    --list-border-strong: #5687aa;
+    --list-slot-bg: #2c668f;
+    --list-slot-hover: #3978a3;
+    --list-slot-press: #225a82;
+    --list-slot-line: #5484a6;
+    --row-selected-hover: #c6e6ff;
+    --frame-line: #315272;
+  }
+}
+
+html[data-ui-theme="bay"] {
+  .wood {
+    background: var(--wood-top);
+  }
+  .wood-rings {
+    background: var(--rings-top);
+    --border: var(--list-border);
+    --border-strong: var(--list-border-strong);
+    --slot-bg: var(--list-slot-bg);
+    --slot-hover: var(--list-slot-hover);
+    --slot-press: var(--list-slot-press);
+    --slot-line: var(--list-slot-line);
+  }
+  .on-frame {
+    --groove-dark: var(--frame-line);
+    --groove-light: var(--groove-dark);
+  }
+  .shell-list::after {
+    content: none;
+  }
+  .groove {
+    background: var(--groove-dark);
+    clip-path: inset(0 0 50%);
+  }
+  .groove-bottom {
+    box-shadow: none;
+  }
 }
 
 /* Custom properties inherit computed values, so re-evaluate --send chat mixes on AccentScope. */
@@ -837,7 +942,7 @@ input[type="search"]::-webkit-search-cancel-button {
   --list-ink-disabled: var(--disabled-foreground);
   --list-ask: var(--row-selected-ask);
   --list-reply: var(--control-selected);
-  --list-hover: rgb(36 20 10 / 0.06);
+  --list-hover: var(--row-selected-hover, rgb(36 20 10 / 0.06));
   --border-focus: var(--row-selected-ink);
   background-color: var(--row-selected);
   color: var(--row-selected-ink);
@@ -3255,6 +3360,9 @@ input[type="search"]::-webkit-search-cancel-button {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
   gap: 0.75rem;
+}
+.settings-grid[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .settings-grid[data-cols="4"] {
   grid-template-columns: repeat(4, minmax(0, 1fr));

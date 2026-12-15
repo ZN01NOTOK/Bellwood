@@ -1,7 +1,9 @@
 import * as RadioGroup from "@radix-ui/react-radio-group";
+import { UI_THEME_LABELS, UI_THEMES, type UiTheme } from "../../shared/ui-tokens.ts";
 import type { NotifySettings } from "../notify.ts";
 import { NOTIFY_BLOCKED, isNotifyBlocked, useUiScaleSetting } from "../settings-model.ts";
 import { UI_SCALE_ROOT_PX, type UiScale } from "../ui-scale.ts";
+import { saveUiTheme, useUiTheme } from "../ui-theme.ts";
 import { Switch } from "../ui/switch.tsx";
 import { RadioMark } from "./ChoiceRows.tsx";
 import { SettingsGroup, SettingsRow } from "./SettingsList.tsx";
@@ -34,10 +36,29 @@ function ScaleTiles() {
   );
 }
 
+function ThemeTiles() {
+  const theme = useUiTheme();
+  return (
+    <SettingsGroup title="Theme" bare>
+      <RadioGroup.Root aria-label="Theme" value={theme} onValueChange={(next) => saveUiTheme(next as UiTheme)} className="settings-grid" data-cols="2">
+        {UI_THEMES.map((value) => (
+          <RadioGroup.Item key={value} value={value} className="settings-tile">
+            <span className="flex items-center justify-between gap-3 px-4 py-3">
+              <span className="settings-name truncate" title={UI_THEME_LABELS[value]}>{UI_THEME_LABELS[value]}</span>
+              <RadioMark checked={value === theme} />
+            </span>
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
+    </SettingsGroup>
+  );
+}
+
 export function GeneralSettings({ notify }: { notify: NotifySettings }) {
   return (
     <>
       <ScaleTiles />
+      <ThemeTiles />
       <SettingsGroup title="Notifications">
         <SettingsRow label="Notify me when it's my turn" detail={NOTIFY_BLOCKED[notify.permission]}>
           {(id) => (

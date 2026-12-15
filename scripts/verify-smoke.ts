@@ -184,7 +184,7 @@ async function stopDaemon(daemon: LaunchedDaemon, home: string): Promise<void> {
 
 async function verifySavedProjectListWidth(page: Page): Promise<void> {
   const openLocalList = async () => {
-    await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   };
   await openLocalList();
   const handle = page.getByRole("separator", { name: "Resize project list" });

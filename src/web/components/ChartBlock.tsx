@@ -13,6 +13,7 @@ import {
 } from "../charts/registry.ts";
 import { chartTheme } from "../charts/theme.ts";
 import { cn } from "../lib/utils.ts";
+import { useUiTheme } from "../ui-theme.ts";
 import { Dialog, DialogBody, DialogContent, ZOOM_DIALOG } from "../ui/dialog.tsx";
 import { BarButton, CodeBody, CodeView, CopyCodeButton } from "./CodeBlock.tsx";
 
@@ -69,7 +70,8 @@ function FailedChart({ language, source, message }: { language: string; source: 
 export const ChartBlock = memo(function ChartBlock({ language, source }: { language: string; source: string }) {
   const renderer = chartRendererOf(language);
   const tooLong = source.length > CHART_MAX_SOURCE_CHARS;
-  const theme = useMemo(chartTheme, []);
+  const uiTheme = useUiTheme();
+  const theme = useMemo(chartTheme, [uiTheme]);
   const key = chartCacheKey(language, source, theme.version);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -80,7 +82,6 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const painted = useRef<string | null>(null);
-  const disposeLive = useRef<ChartRendered["dispose"]>(undefined);
 
   const near = useNearViewport(shell, entry === undefined && !loadFailed);
   const loading = near && entry === undefined && !loadFailed;
@@ -99,6 +100,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
   useEffect(() => {
     if (renderer === undefined || tooLong || !near || entry !== undefined || host.current === null) return;
     let cancelled = false;
+    let dispose: ChartRendered["dispose"];
     renderChart(renderer, source, theme, host.current).then(
       (result) => {
         chartCache.set(key, { ok: true, svg: result.svg });
@@ -106,8 +108,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
           result.dispose?.();
           return;
         }
-        disposeLive.current?.();
-        disposeLive.current = result.dispose;
+        dispose = result.dispose;
         painted.current = key;
         refresh();
       },
@@ -122,6 +123,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
     );
     return () => {
       cancelled = true;
+      dispose?.();
     };
   }, [near, key]);
 
@@ -130,8 +132,6 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
     const width = svg?.viewBox?.baseVal?.width ?? 0;
     if (svg && width > 0) svg.style.minWidth = `${Math.floor((width * CHART_MIN_INLINE_FONT_PX) / theme.fontSize)}px`;
   });
-
-  useEffect(() => () => disposeLive.current?.(), []);
 
   if (renderer === undefined) return <CodeView code={source} language={language} />;
   if (loadFailed) return <FailedChart language={language} source={source} message={new ChartLoadError(undefined).message} />;
@@ -168,7 +168,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
           style={ok ? undefined : { minHeight: CHART_MIN_HEIGHT }}
           className={cn("md-chart-body", ok && renderer.zoomOnClick && "cursor-zoom-in")}
         >
-          <div ref={host} data-chart-host />
+          <div key={key} ref={host} data-chart-host />
           {loading && (
             <div data-chart-loading className="absolute inset-0 flex items-center justify-center text-muted-foreground">
               <Loader2 className="size-pixel" aria-hidden="true" />

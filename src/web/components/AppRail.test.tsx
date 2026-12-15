@@ -86,7 +86,7 @@ describe("AppRail", () => {
 
   it("shows one cell per computer including single-computer setups and none when empty", () => {
     const { rerender } = renderRail({ computers: [] });
-    expect(screen.queryByTestId(/rail-device-dot-/)).toBeNull();
+    expect(screen.queryByTestId(/^rail-device-/)).toBeNull();
 
     const single: RailComputer[] = [
       { key: LOCAL_DEVICE, name: "MacBook Pro", platform: "darwin", status: "online", badge: 0 },
@@ -133,7 +133,7 @@ describe("AppRail", () => {
     expect(screen.getByRole("button", { name: "Office Mini, offline, 2 waiting" })).toBeInTheDocument();
   });
 
-  it("marks the selected computer current with a solid icon and its status dot, and flags waiting work with an amber tile dot", async () => {
+  it("keeps selection, offline styling and waiting counts in the accessible labels", async () => {
     const user = userEvent.setup();
     const onSelectComputer = vi.fn();
     const computers: RailComputer[] = [
@@ -144,10 +144,6 @@ describe("AppRail", () => {
 
     expect(screen.getByRole("button", { name: "Office Mini, offline, 4 waiting" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("button", { name: "MacBook Pro, 1 waiting" })).not.toHaveAttribute("aria-current");
-    expect(screen.getByTestId("rail-device-dot-local")).toHaveClass("bg-success");
-    expect(screen.getByTestId("rail-device-dot-tokyo")).toHaveClass("bg-rail-ink-soft");
-    expect(screen.getByTestId("rail-device-pending-tokyo")).toHaveClass("bg-rail-warn", "top-1", "right-1");
-    expect(screen.getByTestId("rail-device-pending-local")).toHaveClass("bg-rail-warn");
     expect(screen.getByRole("button", { name: "Office Mini, offline, 4 waiting" })).toHaveAttribute("title", "Office Mini, offline, 4 waiting");
     const selectedTile = screen.getByRole("button", { name: "Office Mini, offline, 4 waiting" }).firstElementChild!;
     expect(selectedTile).toHaveClass("bg-rail-selected", "rounded-panel");
@@ -160,22 +156,12 @@ describe("AppRail", () => {
     expect(onSelectComputer).toHaveBeenCalledWith(LOCAL_DEVICE);
   });
 
-  it("anchors each status dot in its tile corner clear of the device icon, the same place whether or not the cell is selected", () => {
-    const computers: RailComputer[] = [
-      { key: LOCAL_DEVICE, name: "MacBook Pro", platform: "darwin", status: "online", badge: 0 },
-      { key: "tokyo", name: "Tokyo", platform: "linux", status: "online", badge: 0 },
-    ];
-    renderRail({ computers, selectedComputer: LOCAL_DEVICE });
-    expect(screen.queryByTestId(/rail-device-pending-/)).toBeNull();
-    for (const key of ["local", "tokyo"]) {
-      const dot = screen.getByTestId(`rail-device-dot-${key}`);
-      const tile = dot.parentElement!;
-      expect(tile).toHaveClass("relative", "size-12");
-      expect(tile.querySelector(":scope > svg")).not.toBeNull();
-      expect(dot).toHaveClass("absolute", "rounded-full", "right-1", "bottom-1");
-      // The halo follows the tile, so the dot reads as cut out of whatever surface sits behind it.
-      expect(dot.className).toContain("shadow-[0_0_0_2px_var(--dot-ring)]");
-    }
+  it.each(["online", "connecting", "reconnecting", "offline", "unreachable"] as const)("shows just the device icon for %s even with waiting work", (status) => {
+    renderRail({ computers: [{ key: LOCAL_DEVICE, name: "Studio", platform: "darwin", status, badge: 3 }] });
+    const device = screen.getByRole("button", { name: /^Studio.*3 waiting$/ });
+    const tile = device.firstElementChild!;
+    expect(tile.querySelector(":scope > svg:only-child")).not.toBeNull();
+    expect(tile).toHaveClass(status === "offline" || status === "unreachable" ? "text-rail-ink-soft" : "text-rail-ink");
   });
 
   it("opens the usage popover from the meter and hides the meter when no usage is reported", async () => {
@@ -251,11 +237,7 @@ describe("AppRail", () => {
     expect(onOpenAccount).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the resources attention dot on the gear", () => {
-    renderRail();
-    expect(screen.queryByTestId("settings-resources-attention")).toBeNull();
-    cleanup();
-
+  it("keeps resource attention in the Settings accessible name without a dot", () => {
     const resources: ResourcesSnapshot = {
       scannedAt: 100,
       database: { fileBytes: 100, walBytes: 0, freelistBytes: 0, dbstatAvailable: true, tables: [] },
@@ -286,9 +268,8 @@ describe("AppRail", () => {
     };
     queryClient.setQueryData(RESOURCES_QUERY_KEY(LOCAL_DEVICE), resources);
     renderRail();
-    expect(screen.getByRole("button", { name: "Settings (1 to review)" })).toBeInTheDocument();
-    expect(screen.getByTestId("settings-resources-attention")).toHaveClass("bg-rail-danger", "rounded-full");
-    expect(screen.getByTestId("settings-resources-attention")).not.toHaveClass("bg-danger");
+    const settings = screen.getByRole("button", { name: "Settings (1 to review)" });
+    expect(settings.querySelector("svg:only-child")).not.toBeNull();
   });
 
   it("aligns the top Router cell directly below .shell-topbar with no duplicate top frame inset while keeping the bottom inset on the footer", () => {

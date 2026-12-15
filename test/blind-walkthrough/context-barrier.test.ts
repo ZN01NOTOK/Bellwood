@@ -54,6 +54,7 @@ describe("context-barrier (S8, S9, S12, S15)", () => {
     const cleanText = "You just opened a desktop workbench app for the first time. Try creating a workspace for /tmp/demo-notes and send a message.";
     expect(scanBlindPromptLeaks(cleanText, options)).toEqual([]);
     expect(() => assertBlindPromptClean(cleanText, options)).not.toThrow();
+    expect(() => assertBlindPromptClean("Click rail-device-local", options)).toThrow(/leak|forbidden/i);
 
     const leakyPrompt = [
       "Open /workspace/bellwood-repo/src/web/App.tsx",

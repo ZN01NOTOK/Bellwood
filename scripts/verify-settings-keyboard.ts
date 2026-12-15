@@ -340,7 +340,7 @@ export async function verifySettingsKeyboard(browser: Browser, loginUrl: string,
     assertRings(await walkFocus(page, "settings-general", shotDir), "Settings General");
     await page.keyboard.press("Escape");
     await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "detached", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await page.locator('nav[aria-label="Workspace"] button:has([data-testid="rail-device-dot-local"])').click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.locator('nav[aria-label="Workspace"] button[data-testid="rail-device-local"]').click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await page.getByRole("button", { name: "New project manager" }).first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     const dialog = page.getByRole("dialog", { name: "New project manager" });
     await dialog.getByRole("textbox", { name: "Name" }).fill("Keyboard check", { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });

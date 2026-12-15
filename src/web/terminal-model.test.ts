@@ -21,7 +21,7 @@ import {
   terminalHeaderModel,
   terminalOpenErrorMessage,
   terminalTriggerStateOf,
-  terminalWarmTheme,
+  terminalThemeOf,
 } from "./terminal-model.ts";
 import { UI_SCALE_ROOT_PX, UI_SCALES } from "./ui-scale.ts";
 
@@ -56,10 +56,10 @@ const SAMPLE_TERMINAL: TerminalSessionSummary = {
   exitedAt: null,
 };
 
-describe("terminal warm-paper theme contrast (Section 27)", () => {
-  it("keeps foreground, cursor, and all 16 ANSI colors at or above 4.5:1 against #f7f4ed", () => {
-    const theme = terminalWarmTheme();
-    expect(theme.background).toBe("#f7f4ed");
+describe("terminal theme contrast", () => {
+  it.each(["original", "bay"] as const)("keeps foreground, cursor and ANSI colors at or above 4.5:1 on %s", (name) => {
+    const theme = terminalThemeOf(name);
+    expect(theme.background).toBe(name === "bay" ? "#edf4fa" : "#f7f4ed");
     const colorKeys = [
       "foreground",
       "cursor",

@@ -6,6 +6,7 @@ import {
   ALLOWED_LINE_HEIGHTS,
   ALLOWED_TAILWIND_RADII,
   AVATAR_SIZE_REM,
+  BAY_BLUE_COLORS,
   CONCENTRIC_RADIUS_TOLERANCE_PX,
   CONTRAST_PAIRS,
   CONTROL_HEIGHT_REM,
@@ -1129,6 +1130,19 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
   it("Check 2: every CONTRAST_PAIRS combination in SOLID_COLOR_TOKENS meets its WCAG contrast ratio", () => {
     expect(checkContrastPairs(SOLID_COLOR_TOKENS, CONTRAST_PAIRS)).toEqual([]);
+    expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, ...BAY_BLUE_COLORS }, CONTRAST_PAIRS)).toEqual([]);
+  });
+
+  it("keeps the Bay Blue root palette in sync with its solid color tokens", () => {
+    const root = splitCssBlocksAndDeclarations(stripCssComments(stylesCss));
+    const colors = new Map<string, string>();
+    walkCssBlocks(root.blocks, [], (block, ancestors) => {
+      if (ancestors[0] !== ":root" || block.header.trim() !== '&[data-ui-theme="bay"]') return;
+      for (const { prop, value } of block.declarations) {
+        if (prop in BAY_BLUE_COLORS || value.startsWith("#")) colors.set(prop, value);
+      }
+    });
+    expect(Object.fromEntries(colors)).toEqual(BAY_BLUE_COLORS);
   });
 
   it("Checks 3-8: enforces zero tolerance for bare hex, off-scale radius, off-scale font, raw bezier, and non-allowlisted alpha/opacity", () => {

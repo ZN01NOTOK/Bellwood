@@ -5,10 +5,12 @@ import { installPreloadRecovery } from "./preload-recovery.ts";
 import { registerServiceWorker } from "./pwa.ts";
 import { queryClient } from "./query-client.ts";
 import { applyUiScale, readUiScale } from "./ui-scale.ts";
+import { installUiTheme } from "./ui-theme.ts";
 import "./styles.css";
 
-// Apply the UI scale before the first render to avoid a flash.
+// Apply local preferences before the first render to avoid a flash.
 applyUiScale(readUiScale());
+installUiTheme();
 installPreloadRecovery();
 
 const root = document.getElementById("root");

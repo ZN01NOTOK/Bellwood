@@ -11,6 +11,7 @@ import {
   type TerminalSessionSummary,
   type TerminalTarget,
 } from "../shared/index.ts";
+import { BAY_BLUE_COLORS, SOLID_COLOR_TOKENS, type UiTheme } from "../shared/ui-tokens.ts";
 
 import { TERMINAL_CHAT_MIN_REM, TERMINAL_PANE_HEIGHT_REM, TERMINAL_PANE_DEFAULT_MAX_RATIO, TERMINAL_PANE_DRAG_MAX_RATIO } from "./limits.ts";
 import { queryGenerationOf } from "./query-client.ts";
@@ -56,12 +57,11 @@ export interface TerminalThemePalette {
   readonly brightWhite: string;
 }
 
-/**
- * Postcondition: returns the warm-paper terminal ANSI palette where foreground, cursor, and all 16 ANSI colors meet WCAG AA (>= 4.5:1) contrast against --panel (#f7f4ed).
- */
-export function terminalWarmTheme(): TerminalThemePalette {
+export function terminalThemeOf(theme: UiTheme): TerminalThemePalette {
+  const colors = theme === "bay" ? BAY_BLUE_COLORS : SOLID_COLOR_TOKENS;
   return {
-    background: "#f7f4ed", foreground: "#1c1917", cursor: "#4a2e00", selectionBackground: "#d9cbb4",
+    background: colors["--panel"], foreground: colors["--foreground"], cursor: colors["--brand-ink"],
+    selectionBackground: theme === "bay" ? colors["--border-strong"] : "#d9cbb4",
     black: "#1c1917", brightBlack: "#6b635b", red: "#9c3b2e", brightRed: "#a84434",
     green: "#15733a", brightGreen: "#15803d", yellow: "#8a5200", brightYellow: "#945700",
     blue: "#1d5bbf", brightBlue: "#2563eb", magenta: "#7e22ce", brightMagenta: "#8b2fc9",

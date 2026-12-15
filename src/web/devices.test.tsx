@@ -208,7 +208,7 @@ describe("两台", () => {
 });
 
 describe("Offline", () => {
-  it("断了不到 30 秒是重连中：能打字，发送等连上；更久是离线：状态点变灰、提示几分钟前的内容、输入框禁用", async () => {
+  it("断了不到 30 秒是重连中：能打字，发送等连上；更久是离线：设备名变灰、提示几分钟前的内容、输入框禁用", async () => {
     window.history.replaceState(null, "", `/#/d/${TOKYO}/c/1`);
     const fleet = new Fleet(onePm("小林"), onePm("阿青"));
     await boot(fleet);
@@ -218,7 +218,7 @@ describe("Offline", () => {
     act(() => lastSocket("tokyo").drop());
 
     expect(railDevice("东京")).toHaveAccessibleName(/reconnecting/i);
-    expect(within(rail()).getByTestId(`rail-device-dot-${TOKYO}`)).toHaveAttribute("data-status", "reconnecting");
+    expect(railDevice("东京")).toHaveAttribute("title", expect.stringContaining("reconnecting"));
     expect(composer()).toBeEnabled();
     act(() => {
       composer().focus();
@@ -227,14 +227,14 @@ describe("Offline", () => {
 
     act(() => void vi.advanceTimersByTime(OFFLINE_AFTER_MS + 3 * 60_000));
     expect(railDevice("东京")).toHaveAccessibleName(/offline/i);
-    expect(within(rail()).getByTestId(`rail-device-dot-${TOKYO}`)).toHaveAttribute("data-status", "offline");
+    expect(railDevice("东京").lastElementChild).toHaveClass("text-rail-ink-soft");
     expect(screen.getByRole("status")).toHaveTextContent("东京 is offline. Showing content from 3m ago");
     expect(composer()).toBeDisabled();
     expect(composer()).toHaveAttribute("placeholder", "东京 is offline. Can\'t send messages right now");
     // 消息照常显示
     expect(within(screen.getByRole("main")).getByText("阿青你好")).toBeInTheDocument();
     // 别的设备不受影响
-    expect(within(rail()).getByTestId("rail-device-dot-local")).toHaveAttribute("data-status", "online");
+    expect(railDevice("Mac").lastElementChild).toHaveClass("text-rail-ink");
   });
 
   it("离线设备在 Router 工作台 Needs You 托盘里变灰标 Offline（展开的卡和收起的单行都是），在线的不变", async () => {
@@ -293,7 +293,7 @@ describe("Offline", () => {
     fleet.offline = true;
     await boot(fleet);
     await waitFor(() => expect(railDevice("东京")).toHaveAccessibleName(/offline/i));
-    expect(["offline", "unreachable"]).toContain(within(rail()).getByTestId(`rail-device-dot-${TOKYO}`).getAttribute("data-status"));
+    expect(railDevice("东京").lastElementChild).toHaveClass("text-rail-ink-soft");
     act(() => {
       window.location.hash = `#/d/${TOKYO}/c/1`;
     });

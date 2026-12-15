@@ -1,3 +1,8 @@
+export const UI_THEMES = ["original", "bay"] as const;
+export type UiTheme = (typeof UI_THEMES)[number];
+export const DEFAULT_UI_THEME: UiTheme = "original";
+export const UI_THEME_LABELS: Readonly<Record<UiTheme, string>> = { original: "Original", bay: "Bay Blue" };
+
 export const UI_SCALES = ["sm", "md", "lg", "xl"] as const;
 export type UiScale = (typeof UI_SCALES)[number];
 export const DEFAULT_UI_SCALE: UiScale = "md";
@@ -424,6 +429,76 @@ export const SOLID_COLOR_TOKENS = {
 } as const;
 export type SolidColorToken = keyof typeof SOLID_COLOR_TOKENS;
 
+export const BAY_BLUE_COLORS = {
+  "--wood-top": "#102e50",
+  "--wood-bottom": "#102e50",
+  "--rings-top": "#155c90",
+  "--rings-bottom": "#155c90",
+  "--groove-dark": "#397199",
+  "--topbar-field": "#294966",
+  "--topbar-field-hover": "#345777",
+  "--topbar-field-line": "#486987",
+  "--topbar-field-line-hover": "#719aba",
+  "--topbar-focus-ring": "#85c6ff",
+  "--rail-ink": "#f5fbff",
+  "--rail-ink-soft": "#b7d0e5",
+  "--rail-hover": "#234666",
+  "--rail-selected": "#305a80",
+  "--rail-selected-strong": "#3e7098",
+  "--rail-shade": "#7595b4",
+  "--rail-drag": "#b6d9fa",
+  "--sand": "#a4d6fa",
+  "--list-ink": "#ffffff",
+  "--list-ink-soft": "#d1e9fc",
+  "--list-ink-disabled": "#acc9df",
+  "--list-tile-muted": "#bdd5e8",
+  "--list-reply": "#9be4ff",
+  "--list-hover": "#276e9f",
+  "--list-field": "#345e80",
+  "--list-field-line": "#6294b8",
+  "--row-selected": "#d9efff",
+  "--row-selected-ink": "#0d3051",
+  "--row-selected-ink-soft": "#375c79",
+  "--brand-ink": "#174778",
+  "--select-line": "#69a9da",
+  "--background": "#fcfdff",
+  "--panel": "#edf4fa",
+  "--hover": "#ecf4fb",
+  "--hover-strong": "#deeaf5",
+  "--open": "#e1f1ff",
+  "--foreground": "#08192b",
+  "--foreground-soft": "#3f5368",
+  "--muted-foreground": "#556a80",
+  "--border": "#dce6ef",
+  "--border-strong": "#c2d2e2",
+  "--border-hover": "#a6bdd3",
+  "--border-focus": "#276590",
+  "--composer-line": "#cedcea",
+  "--composer-line-focus": "#86b3da",
+  "--disabled": "#edf2f7",
+  "--disabled-foreground": "#687d90",
+  "--disabled-border": "#d9e3ec",
+  "--send-disabled": "#edf2f7",
+  "--send-disabled-ink": "#687d90",
+  "--slot-bg": "#d8edff",
+  "--slot-hover": "#c7e6ff",
+  "--slot-press": "#afdbff",
+  "--slot-ink": "#123f67",
+  "--slot-ink-soft": "#376081",
+  "--slot-line": "#a1c9eb",
+  "--checklist-rail": "#d1dfeb",
+  "--checklist-done-text": "#3f5368",
+  "--checklist-muted-text": "#556a80",
+  "--list-border": "#396f98",
+  "--list-border-strong": "#5687aa",
+  "--list-slot-bg": "#2c668f",
+  "--list-slot-hover": "#3978a3",
+  "--list-slot-press": "#225a82",
+  "--list-slot-line": "#5484a6",
+  "--row-selected-hover": "#c6e6ff",
+  "--frame-line": "#315272",
+} as const;
+
 export interface ContrastPair {
   readonly fg: SolidColorToken;
   readonly bg: SolidColorToken;
@@ -656,6 +731,10 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
           "--shadow-composer-focus",
           "--shadow-lightbox",
         ],
+      },
+      {
+        selector: '&[data-ui-theme="bay"]',
+        properties: ["--shadow-tile", "--shadow-composer", "--shadow-composer-focus"],
       },
       {
         selector: ".shell-list::after",

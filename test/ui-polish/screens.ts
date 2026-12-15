@@ -351,8 +351,8 @@ const MENU = 'div:has(> ul[role="listbox"]), div:has(> p:text-matches("^No match
 /** 按名字认按钮：名字是整段里的一个词就算（左栏的行名前后还跟着状态和预览，窄栏里状态在前）。 */
 const btn = (name: string, within?: string) => `${within === undefined ? "" : `${within} >> `}role=button[name=/(?:^| )${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?: |$)/]`;
 const ensureList: ScreenStep[] = [
-  { waitFor: 'nav[aria-label="Workspace"] button:has([data-testid="rail-device-dot-local"]), section[aria-label="Studio Mac"]' },
-  { clickIfPresent: 'nav[aria-label="Workspace"] button:has([data-testid="rail-device-dot-local"])' },
+  { waitFor: 'nav[aria-label="Workspace"] button[data-testid="rail-device-local"], section[aria-label="Studio Mac"]' },
+  { clickIfPresent: 'nav[aria-label="Workspace"] button[data-testid="rail-device-local"]' },
   { waitFor: LIST },
 ];
 const pmRow = (name: string) => `section[aria-label="Studio Mac"] :is(button:has([title="${name}"]), button[title="${name}"])`;

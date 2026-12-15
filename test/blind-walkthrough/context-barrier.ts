@@ -61,7 +61,7 @@ const FORBIDDEN_ENV_KEYS = new Set(["HUB_TOKEN", "HUB_SOCK", "GH_TOKEN", "GITHUB
 const STATIC_LEAK_RULES: readonly { readonly rule: string; readonly pattern: RegExp }[] = [
   { rule: "source_path", pattern: /\bsrc\/[\w./-]+/gi },
   { rule: "repo_instruction_file", pattern: /\b(?:AGENTS\.md|REVIEW\.md|CLAUDE\.md)\b/g },
-  { rule: "test_selector", pattern: /\bdata-testid\b|data-internal-[\w-]+|rail-device-dot-[\w-]*/gi },
+  { rule: "test_selector", pattern: /\bdata-testid\b|data-internal-[\w-]+|rail-device-[\w-]*/gi },
   { rule: "internal_env_var", pattern: /\b(?:AGENT_HUB_[A-Z0-9_]+|HUB_TOKEN|HUB_SOCK)\b/g },
   { rule: "internal_auth_token", pattern: /\bui-token\b|\/auth\?token=/gi },
   { rule: "internal_data_dir", pattern: /\.agent-hub(?:[\\/]|$)/gi },

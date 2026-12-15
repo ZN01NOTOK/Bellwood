@@ -46,16 +46,15 @@ export interface AppRailProps {
 // selected computer also turns its icon solid; the Router bell, the gear, and the hourglass have no solid form, so their
 // selected fill is stronger to stay apart from hover.
 const TILE =
-  "relative grid shrink-0 place-items-center rounded-panel [--dot-ring:var(--rail)] transition-[background-color] duration-[var(--motion-press)] motion-reduce:transition-none group-focus-visible:outline-2 group-focus-visible:outline-border-focus group-focus-visible:outline-offset-[-2px]";
-const TILE_REST =
-  "group-hover:bg-rail-hover group-hover:[--dot-ring:var(--rail-hover-solid)] group-data-[state=open]:bg-rail-selected-strong group-data-[state=open]:[--dot-ring:var(--rail-selected-strong-solid)]";
-const TILE_ON = "bg-rail-selected [--dot-ring:var(--rail-selected-solid)]";
-const TILE_ON_STRONG = "bg-rail-selected-strong [--dot-ring:var(--rail-selected-strong-solid)]";
+  "relative grid shrink-0 place-items-center rounded-panel transition-[background-color] duration-[var(--motion-press)] motion-reduce:transition-none group-focus-visible:outline-2 group-focus-visible:outline-border-focus group-focus-visible:outline-offset-[-2px]";
+const TILE_REST = "group-hover:bg-rail-hover group-data-[state=open]:bg-rail-selected-strong";
+const TILE_ON = "bg-rail-selected";
+const ROUTER_REST = cn(TILE_REST, "[--dot-ring:var(--rail)] group-hover:[--dot-ring:var(--rail-hover-solid)]");
+const ROUTER_ON = "bg-rail-selected-strong [--dot-ring:var(--rail-selected-strong-solid)]";
 const ITEM = "group flex cursor-pointer flex-col items-center gap-1 outline-none";
 const LABEL = "max-w-16 truncate text-xs leading-4 font-medium";
 const BADGE =
   "badge-pop absolute top-1 -right-2 z-10 grid h-5 min-w-5 place-items-center rounded-xs bg-rail-ink px-1 text-xs leading-none font-semibold text-rail tabular-nums shadow-[0_0_0_2px_var(--dot-ring)]";
-const DOT = "absolute size-2.5 rounded-full shadow-[0_0_0_2px_var(--dot-ring)] transition-shadow duration-[var(--motion-press)] motion-reduce:transition-none";
 
 function badgeText(count: number): string {
   return count > 99 ? "99+" : String(count);
@@ -69,25 +68,17 @@ function CountBadge({ count, testId }: { count: number; testId: string }) {
   );
 }
 
-const STATUS_DOT: Record<RailComputer["status"], string> = {
-  online: "bg-success",
-  connecting: "bg-rail-ink-soft",
-  reconnecting: "bg-rail-warn",
-  offline: "bg-rail-ink-soft",
-  unreachable: "bg-rail-ink-soft",
-};
-
 function ComputerCell({ computer, selected, onSelect }: { computer: RailComputer; selected: boolean; onSelect: () => void }) {
   const offline = computer.status === "offline" || computer.status === "unreachable";
   const ariaParts = [computer.name];
   if (offline) ariaParts.push("offline");
   else if (computer.status === "reconnecting") ariaParts.push("reconnecting");
   if (computer.badge > 0) ariaParts.push(`${computer.badge} waiting`);
-  const testKey = computer.key || "local";
   const label = ariaParts.join(", ");
   return (
     <button
       type="button"
+      data-testid={`rail-device-${computer.key || "local"}`}
       title={label}
       aria-label={label}
       aria-current={selected ? "true" : undefined}
@@ -96,10 +87,6 @@ function ComputerCell({ computer, selected, onSelect }: { computer: RailComputer
     >
       <span className={cn(TILE, "size-12", selected ? TILE_ON : TILE_REST, offline ? "text-rail-ink-soft" : "text-rail-ink")}>
         <PlatformIcon platform={computer.platform} size="inherit" solid={selected} className="size-pixel" />
-        <span data-testid={`rail-device-dot-${testKey}`} data-status={computer.status} aria-hidden="true" className={cn(DOT, "right-1 bottom-1", STATUS_DOT[computer.status])} />
-        {computer.badge > 0 && (
-          <span data-testid={`rail-device-pending-${testKey}`} aria-hidden="true" className={cn(DOT, "top-1 right-1 bg-rail-warn")} />
-        )}
       </span>
       <span className={cn(LABEL, "max-w-full", offline ? "text-rail-ink-soft" : "text-rail-ink")}>{computer.name}</span>
     </button>
@@ -155,10 +142,7 @@ function RailUsage({ meter, quota, quotaFetchable, quotaReady }: Pick<AppRailPro
 }
 
 /**
- * Postcondition: renders the 4.5rem rail on the frame wood with the Router cell and its waiting count, computer cells with
- * no count, the Update cell while an update waits, the sand hourglass that opens the usage popover, the Settings gear with
- * the resources dot, and the account cell; every item shares one tile recipe, and grooves part the Router, the computers,
- * and the footer.
+ * Postcondition: the Router alone displays a waiting count. Computer and Settings labels retain their status for assistive technology.
  */
 export function AppRail({
   router,
@@ -191,7 +175,7 @@ export function AppRail({
           onClick={router.onSelect}
           className={ITEM}
         >
-          <span className={cn(TILE, "size-12", router.active ? TILE_ON_STRONG : TILE_REST)}>
+          <span className={cn(TILE, "size-12", router.active ? ROUTER_ON : ROUTER_REST)}>
             <RouterAvatar size={36} working={router.working} />
             {router.pendingCount > 0 && <CountBadge count={router.pendingCount} testId="rail-router-badge" />}
           </span>
@@ -230,12 +214,7 @@ export function AppRail({
           data-state={settingsOpen ? "open" : "closed"}
           onClick={onOpenSettings}
         >
-          <span className="relative grid">
-            <Settings className="size-pixel" aria-hidden="true" />
-            {resources.attention && (
-              <span data-testid="settings-resources-attention" aria-hidden="true" className={cn(DOT, "-top-0.5 -right-1 bg-rail-danger")} />
-            )}
-          </span>
+          <Settings className="size-pixel" aria-hidden="true" />
         </FooterButton>
 
         <FooterButton label="Account" title="Account" onClick={onOpenAccount}>

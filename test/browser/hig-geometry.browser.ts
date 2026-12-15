@@ -36,7 +36,7 @@ void it("keeps project list avatars and group icons still when hovering the cent
   const { pmId } = await workbench.client.createPm({ name: "Pinned example", persona: "" });
   assert.ok((await workbench.client.putJson(API_PATHS.pmPin(pmId), { pinned: true })).ok);
   const page = await workbench.openPage();
-  await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click();
+  await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click();
   const list = page.locator(".shell-list .sidebar-list");
   const pet = list.locator('[aria-label="Pinned"] .avatar-tile svg');
   const box = await pet.boundingBox();

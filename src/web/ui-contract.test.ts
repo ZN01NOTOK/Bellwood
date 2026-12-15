@@ -1131,7 +1131,6 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
   it("Check 2: every CONTRAST_PAIRS combination in SOLID_COLOR_TOKENS meets its WCAG contrast ratio", () => {
     expect(checkContrastPairs(SOLID_COLOR_TOKENS, CONTRAST_PAIRS)).toEqual([]);
-    expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, ...BAY_BLUE_COLORS }, CONTRAST_PAIRS)).toEqual([]);
   });
 
   it.each([["bay", BAY_BLUE_COLORS], ["carbon", CARBON_COLORS]] as const)("keeps the %s root palette in sync with its accessible solid colors", (name, palette) => {

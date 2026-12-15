@@ -341,6 +341,8 @@ describe("发送被拦", () => {
     expect(reason).toHaveTextContent("/clear 会打乱对话，请用「开新会话」按钮");
     expect(box().value).toBe("/clear ");
     expect(box().closest(".composer-frame")).toContainElement(reason);
-    expect(reason).toHaveClass("row-start-2");
+    expect(reason).toHaveClass("row-start-2", "col-start-2", "text-danger");
+    expect(reason).toHaveClass("@max-[32rem]:col-span-3", "@max-[32rem]:row-start-3");
+    expect(onSend).toHaveBeenCalledTimes(1);
   });
 });

@@ -327,9 +327,9 @@ describe("Composer 提示条", () => {
     vi.useFakeTimers();
     try {
       const dismissNotice = vi.fn();
-      setup({ notice: { message: "上传失败", kind: "failed" }, dismissNotice });
+      setup({ files: [{ key: "a", file: new File(["x"], "a.txt") }], notice: { message: "上传失败", kind: "failed" }, dismissNotice });
       const alert = screen.getByRole("alert");
-      expect(alert).toHaveClass("text-danger");
+      expect(alert).toHaveClass("text-danger", "col-span-3", "row-start-3");
       expect(alert).toHaveTextContent("上传失败");
 
       act(() => vi.advanceTimersByTime(NOTICE_AUTO_HIDE_MS * 2));

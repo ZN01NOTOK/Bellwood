@@ -82,7 +82,7 @@
   --color-disabled-border: var(--disabled-border);
   --color-ring: var(--ring);
   --color-link: var(--link);
-  --color-bubble-me: var(--message-surface, color-mix(in srgb, var(--primary) var(--mix-bubble-me), #ffffff));
+  --color-bubble-me: color-mix(in srgb, var(--primary) var(--mix-bubble-me), #ffffff);
   --color-bubble-me-foreground: var(--foreground);
   --color-bubble-agent: var(--bubble-agent);
   --color-warn: var(--warn);
@@ -709,7 +709,7 @@ html:is([data-ui-theme="bay"], [data-ui-theme="carbon"]) {
 }
 
 html[data-ui-theme="carbon"] {
-  --message-surface: var(--open);
+  .bg-bubble-me { background-color: var(--open); }
   --chat-wait-bg: var(--decision-surface);
   --chat-wait-border: var(--slot-line);
   --chat-wait-reply-bg: var(--decision-surface);

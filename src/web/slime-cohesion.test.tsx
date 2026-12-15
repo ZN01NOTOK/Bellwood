@@ -7,6 +7,7 @@ import { App } from "./App.tsx";
 import { createClient } from "./client.ts";
 import { Avatar } from "./components/Avatar.tsx";
 import { MessageList } from "./components/MessageList.tsx";
+import { useUiTheme } from "./ui-theme.ts";
 import { RouterAvatar } from "./components/RouterAvatar.tsx";
 import { SlimePicker } from "./components/SlimePicker.tsx";
 import { AppRail } from "./components/AppRail.tsx";
@@ -26,6 +27,20 @@ function deferredReply() {
   const promise = new Promise<Reply>((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+it("uses a fixed sprite only for the Carbon rail bell", () => {
+  const theme = useUiTheme.getState();
+  try {
+    useUiTheme.setState("carbon");
+    const { container, rerender } = render(<RouterAvatar rail working />);
+    expect(container.querySelector(".rail-bell")).toBeEmptyDOMElement();
+    rerender(<RouterAvatar working />);
+    expect(container.querySelector(".rail-bell")).toBeNull();
+    expect(container.querySelector("svg")).not.toBeNull();
+  } finally {
+    act(() => useUiTheme.setState(theme));
+  }
+});
 
 describe("史莱姆与总助", () => {
   it("嫩芽铃用共享像素稿、透明头像与 rem 尺寸，只有工作时摇摆", () => {

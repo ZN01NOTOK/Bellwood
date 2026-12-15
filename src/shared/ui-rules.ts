@@ -286,9 +286,9 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. Every WorkStatusIcon draws the same 16px ring (r 6.2, 1.35px stroke) and every Overview fill and status pill comes from the Settings palette: emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
+    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. WorkStatusIcon uses a 16px canvas with a ring on light themes and distinct fine-line symbols on Carbon. Overview and status pills use the theme palette, with emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
     whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
-    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status icons with a different ring size, a dashed ring, or a glyph that breaks out of the ring"],
+    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/work-status.test.ts" },
       { kind: "machine-check", checkId: "status-icon-sync" },

@@ -1,3 +1,4 @@
+import thinking from "../assets/thinking.png";
 import {
   AlertCircle as LucideAlertCircle,
   Archive as LucideArchive,
@@ -120,22 +121,9 @@ export const FeishuLogo = customStroke("FeishuLogo", () => [
   createElement("path", { key: "head", stroke: "none", fill: "#133c9a", d: "M9.1 13.4c2.8-1.4 4.7-4.7 7.8-5.7 2.3-.8 4.6-.7 6.7.4-1.8 2-2.3 4.7-4 6.4-1.5 1.6-3.3 2.1-5.4 1.5a30 30 0 0 1-5.1-2.6Z" }),
 ]);
 
-const phaseGrid = ["02413", "31042", "14230", "40321", "23104"];
-const dots = Array.from({ length: 5 }, (_, frame) => {
-  const paths = ["", ""];
-  for (let y = 0; y < 5; y++) {
-    for (let x = 0; x < 5; x++) {
-      const distance = (frame - Number(phaseGrid[y]![x]) + 5) % 5;
-      if (distance > 2) continue;
-      paths[distance === 0 ? 1 : 0] += `M${(frame * 5 + x) * 4} ${y * 4}h3v3h-3Z`;
-    }
-  }
-  return paths.map((d, i) => createElement("path", { key: i, d, fill: i ? "var(--link)" : "currentColor" }));
-});
-
 export const Loader2: Icon = ({ className, ...props }) =>
-  createElement("svg", { ...a11y(props), viewBox: "0 0 20 20", className: ["pixel-loader", className].filter(Boolean).join(" ") },
-    createElement("g", null, dots));
+  createElement("svg", { ...a11y(props), viewBox: "0 0 15 15", className: ["pixel-loader", className].filter(Boolean).join(" ") },
+    createElement("image", { href: thinking, width: 540, height: 15 }));
 
 const PIN_HEAD_PATH =
   "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z";

@@ -71,6 +71,30 @@ function list(messages: Message[], focus: { id: MessageId; n: number } | null = 
 const mountedRows = () => document.querySelectorAll("[data-index]").length;
 
 describe("MessageList virtual rows", () => {
+  it("defers chart row growth until after resize delivery", async () => {
+    const callbacks = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal("ResizeObserver", class {
+      callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+      observe(target: Element) { callbacks.set(target, this.callback); }
+      unobserve(target: Element) { callbacks.delete(target); }
+      disconnect() {}
+    });
+    try {
+      render(list(conversation(4)));
+      const log = screen.getByRole("log");
+      const row = log.querySelector("[data-index]")!;
+      const height = listHeight(log);
+      const entry = { target: row, borderBoxSize: [{ blockSize: ROW_PX + 150 }] } as unknown as ResizeObserverEntry;
+      act(() => callbacks.get(row)!([entry], {} as ResizeObserver));
+      expect(listHeight(log)).toBe(height);
+      await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      expect(listHeight(log)).toBeGreaterThan(height);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("mounts only the rows around the bottom of a long conversation", () => {
     render(list(conversation(300)));
     expect(mountedRows()).toBeGreaterThan(0);

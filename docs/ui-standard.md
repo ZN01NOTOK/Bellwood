@@ -20,7 +20,7 @@ Bellwood's UI standard is a typed, machine-checked contract in TypeScript coveri
 
 **Settings → General → Theme** stores Original, Bay Blue or Carbon locally. Missing or unrecognized preferences fall back to Original. Retain the stored value across upgrades. Check theme changes with portaled controls, file previews, code, charts and terminals already open.
 
-Keep the Carbon project list compact. At Default the row measures 31px, with an 18px avatar and an 8px gap before the 14px name. A working selection shimmers on its text alone. The rail bell uses a fixed canvas. Keep graph Overview nodes static and expose step status through the leading icon, tooltip and accessible name. Verify that reduced motion leaves all feedback legible.
+Keep the Carbon project list compact. At Default the row measures 31px, with an 18px avatar and an 8px gap before the 14px name. A working selection shimmers on its text alone. The 48px rail bell cycles through 40 frames at 80ms per frame. The 5 by 5 loading indicator uses 36 frames at 90ms per frame. Both use fixed viewports and show the first frame with reduced motion. Keep graph Overview nodes static and expose step status through the leading icon, tooltip and accessible name. Verify that reduced motion leaves all feedback legible.
 
 For managed images, check fast and slow loads, retry after a network failure, and a confirmed missing stored copy. A failed retry must stay in the current view. Project files and external URLs never receive a stored-copy probe.
 

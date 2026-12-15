@@ -29,6 +29,7 @@ import { subscribeUiScale } from "../ui-scale.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { boundWorkerIdsOfNode, isStepSkippable } from "../work-panel-model.ts";
 import { WORK_STATUS_LABEL, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
+import { useUiTheme } from "../ui-theme.ts";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
@@ -426,6 +427,7 @@ export const GraphCanvas = memo(function GraphCanvas({
   onSkipStep,
   skipDisabled = false,
 }: GraphCanvasProps): React.ReactElement {
+  const carbon = useUiTheme() === "carbon";
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
@@ -604,7 +606,8 @@ export const GraphCanvas = memo(function GraphCanvas({
               top: `${(node.y / mm.height) * 100}%`,
               width: `${(node.w / mm.width) * 100}%`,
               height: `${(node.h / mm.height) * 100}%`,
-              backgroundColor: node.fill,
+              backgroundColor: carbon && (node.status === "done" || node.status === "pending" || node.status === "waiting")
+                ? `var(--overview-${node.status})` : node.fill,
             };
             if (interactive) {
               return (

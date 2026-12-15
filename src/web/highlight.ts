@@ -10,6 +10,12 @@ export const CODE_COLOR_REPLACEMENTS: Readonly<Record<string, string>> = {
 
 export async function highlightHtml(code: string, language: string, dark = false): Promise<string> {
   const { codeToHtml } = await import("shiki");
-  if (dark) return codeToHtml(code, { lang: language, theme: "github-dark", colorReplacements: { "#6a737d": "#a2adbf" } });
+  if (dark) return codeToHtml(code, {
+    lang: language, theme: "github-dark",
+    colorReplacements: {
+      "#6a737d": "#a2b0bf", "#79b8ff": "#88caff", "#9ecbff": "#9de4da",
+      "#b392f0": "#cdb4ff", "#f97583": "#ff9f9f", "#85e89d": "#90dfac", "#ffab70": "#ffc48c",
+    },
+  });
   return codeToHtml(code, { lang: language, theme: THEME, colorReplacements: { ...CODE_COLOR_REPLACEMENTS } });
 }

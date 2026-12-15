@@ -1,5 +1,7 @@
 import { SHELL_GEOMETRY_PX } from "../shared/ui-tokens.ts";
 
+export const IMAGE_LOADING_DELAY_MS = 180;
+export const IMAGE_PROBE_TIMEOUT_MS = 4500;
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;

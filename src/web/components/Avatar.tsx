@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { lookKey, opticalLiftOf, silhouetteLiftOf, SLIME_GRID, slimePaths, type SlimeLook, type SlimePath } from "../../shared/slimes.ts";
+import { useUiTheme } from "../ui-theme.ts";
 import { avatarTileFillOf } from "../lib/palette.ts";
 import { cn } from "../lib/utils.ts";
 import { Avatar as AvatarRoot } from "../ui/avatar.tsx";
@@ -49,6 +50,7 @@ export const Avatar = memo(function Avatar({
 });
 
 export const AvatarTile = memo(function AvatarTile({ look, muted = false, className }: { look: SlimeLook; muted?: boolean; className?: string }) {
+  const carbon = useUiTheme() === "carbon";
   const lift = silhouetteLiftOf(look.fruit);
   return (
     <span
@@ -56,7 +58,7 @@ export const AvatarTile = memo(function AvatarTile({ look, muted = false, classN
       data-look={lookKey(look)}
       data-muted={muted ? "true" : undefined}
       className={cn("avatar-tile grid shrink-0 place-items-center rounded-sm", className)}
-      style={{ backgroundColor: muted ? "var(--list-tile-muted)" : avatarTileFillOf(look.color) }}
+      style={carbon ? undefined : { backgroundColor: muted ? "var(--list-tile-muted)" : avatarTileFillOf(look.color) }}
     >
       <svg viewBox={`0 ${lift} ${SLIME_GRID} ${SLIME_GRID}`} shapeRendering="crispEdges" className="select-none">
         <PixelPaths paths={slimePaths(look, "main")} />

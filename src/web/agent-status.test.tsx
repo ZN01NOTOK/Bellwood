@@ -32,7 +32,9 @@ describe("AgentStatus：消息流里的状态", () => {
     const { container } = render(<AgentStatus session={working({ step: { type: "thinking" } })} />);
     const status = screen.getByRole("status", { name: "Status" });
     expect(status).toHaveTextContent("Thinking…");
-    const dots = container.querySelector("[aria-hidden='true']") as HTMLElement;
+    expect(status.firstElementChild).toHaveClass("pixel-loader");
+    expect(status.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    const dots = container.querySelector("span[aria-hidden='true']") as HTMLElement;
     expect(dots).toHaveTextContent("…");
     expect(status).toHaveClass("status-shimmer");
   });

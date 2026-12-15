@@ -22,6 +22,7 @@ import { InfoTab, type InfoTabProps } from "./components/InfoTab.tsx";
 import { WorkerDetailHeader, readonlyFallbackNoticeOf } from "./components/WorkerDetail.tsx";
 import { SideChatDraftPane } from "./components/SideChatDraftPane.tsx";
 import { WorkerReportText } from "./components/WorkerReportText.tsx";
+import { useUiTheme } from "./ui-theme.ts";
 import { WorkStatusIcon } from "./components/WorkStatusIcon.tsx";
 import { WorkPanel, WorkPanelHeader } from "./components/WorkPanel.tsx";
 import { DeviceScope } from "./device-scope.tsx";
@@ -359,9 +360,12 @@ describe("ActiveTab", () => {
 
     const liveCards = [...container.querySelectorAll<HTMLElement>("[data-live-step]")];
     expect(liveCards.map((el) => el.dataset.liveStep)).toEqual(["d", "c", "b"]);
-    expect(liveCards[0]).toHaveTextContent("Failed");
-    expect(liveCards[1]).toHaveTextContent("Flagged");
-    expect(liveCards[2]).toHaveTextContent("Working");
+    for (const [index, label] of ["Failed", "Flagged", "Working"].entries()) {
+      const card = liveCards[index]!;
+      expect(card).not.toHaveTextContent(label);
+      expect(within(card).getByRole("button", { name: new RegExp(label) })).toHaveAttribute("title", expect.stringContaining(label));
+      expect(card.querySelector(".work-status-icon")).not.toBeNull();
+    }
     expect(container.querySelector('[data-live-step="a"]')).toBeNull();
     expect(container.querySelector('[data-live-step="e"]')).toBeNull();
   });
@@ -408,6 +412,23 @@ describe("ActiveTab", () => {
     expect(container.querySelector("[data-decision-key]")).toBeNull();
     expect(onOpenWorker).not.toHaveBeenCalled();
     expect(onOpenAsk).not.toHaveBeenCalled();
+  });
+
+  it("switches all nine status marks with Carbon and restores the light rings", () => {
+    const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
+    const { container } = render(<>{statuses.map(status => <WorkStatusIcon key={status} status={status} />)}</>);
+    try {
+      act(() => useUiTheme.setState("carbon"));
+      const marks = [...container.querySelectorAll("svg > g")];
+      expect(marks).toHaveLength(statuses.length);
+      expect(new Set(marks.map(mark => mark.innerHTML)).size).toBe(statuses.length);
+      expect(container.querySelector('[data-status="pending"] circle')).toHaveAttribute("stroke-dasharray");
+      expect(container.querySelector('[data-status="running"] path')).toHaveAttribute("fill", "none");
+      expect(container.querySelector('[data-status="flagged"] circle')).toBeNull();
+    } finally {
+      act(() => useUiTheme.setState("original"));
+    }
+    expect(container.querySelector("svg > g")).toBeNull();
   });
 
   it("draws all nine status icons on one 16px ring with the Settings palette, a dotted PM wait, an in-ring flag, and a single-chevron skip", () => {

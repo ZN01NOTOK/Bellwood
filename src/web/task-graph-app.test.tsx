@@ -27,7 +27,7 @@ import {
   sessionChange,
 } from "./test-utils.ts";
 import { showStepUserCard } from "./work-panel-model.ts";
-import { graphSlotQueueOf } from "./work-status.ts";
+import { graphSlotQueueOf, WORK_STATUS_META } from "./work-status.ts";
 
 const GRAPH_ID = 7;
 const DECIDE_PATH = new RegExp(`^/api/task-graphs/${GRAPH_ID}/nodes/gate/decide$`);
@@ -626,7 +626,13 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
     expect(within(graphs).getByText("发布流水线")).toBeInTheDocument();
     expect(within(panel).queryByText(/门禁提问/)).toBeNull();
     expect(within(panel).queryByRole("button", { name: /绑图的活/ })).toBeNull();
-    fireEvent.click(within(graphs).getByRole("button", { name: /^构建产物\s*Working$/ }));
+    const running = within(graphs).getByRole("button", { name: /^构建产物\s*Working$/ });
+    expect(running).toHaveAttribute("title", "构建产物 Working");
+    expect(running.closest("[data-live-step]")?.querySelector(".work-status-pill, .pixel-loader")).toBeNull();
+    const overview = graphs.querySelector('[data-overview-step][data-status="running"]');
+    expect(overview).toBeEmptyDOMElement();
+    expect(overview).toHaveStyle({ backgroundColor: WORK_STATUS_META.running.minimapFill });
+    fireEvent.click(running);
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
   });

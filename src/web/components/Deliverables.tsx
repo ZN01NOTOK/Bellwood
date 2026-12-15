@@ -1,3 +1,4 @@
+import { ManagedImage } from "./ManagedImage.tsx";
 import { useConversationFilePreview } from "../file-preview-host.tsx";
 import { ArrowUp, Check, Copy, FileText, Loader2, PencilLine, Play } from "../ui/icons.ts";
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -44,30 +45,35 @@ function MediaThumb({ item }: { item: Deliverable }) {
   const { openFile, dialog } = useConversationFilePreview();
   const preview = usePreview(item);
   const [expired, markExpired] = useFileExpired(preview.url, false);
+  if (!expired && previewKindOf(item.name, item.mime) === "image") return (
+    <>
+      <ManagedImage frame="thumb" src={preview.url} alt={item.label} loading="lazy"
+        className="block h-(--deliverable-media-height) w-auto max-w-40 object-cover"
+        expiredCard={<FileCard name={item.label} mime={item.mime} detail={FILE_EXPIRED_TEXT} className="h-(--deliverable-media-height) shrink-0" />}
+        render={image => (
+          <button type="button" aria-label={item.label} onClick={() => openFile(preview)}
+            className="relative box-content h-(--deliverable-media-height) shrink-0 cursor-zoom-in overflow-hidden rounded-sm border border-border bg-panel focus-visible:outline-2 focus-visible:outline-border-focus">
+            {image}
+          </button>
+        )}
+      />
+      {dialog}
+    </>
+  );
   if (expired) return <FileCard name={item.label} mime={item.mime} detail={FILE_EXPIRED_TEXT} className="h-(--deliverable-media-height) shrink-0" />;
-  const video = previewKindOf(item.name, item.mime) === "video";
   return (
     <>
       <button
         type="button"
         aria-label={item.label}
         onClick={() => openFile(preview)}
-        className={cn(
-          "relative box-content h-(--deliverable-media-height) shrink-0 overflow-hidden rounded-sm border border-border bg-panel focus-visible:outline-2 focus-visible:outline-border-focus",
-          video ? "cursor-pointer" : "cursor-zoom-in",
-        )}
+        className="relative box-content h-(--deliverable-media-height) shrink-0 cursor-pointer overflow-hidden rounded-sm border border-border bg-panel focus-visible:outline-2 focus-visible:outline-border-focus"
       >
-        {video ? (
-          // iOS Safari paints no frame for preload="metadata" unless a start time is given.
-          <video src={`${preview.url}#t=0.1`} preload="metadata" muted playsInline onError={markExpired} className="block aspect-video h-(--deliverable-media-height) w-auto max-w-40 object-cover" />
-        ) : (
-          <img src={preview.url} alt={item.label} loading="lazy" onError={markExpired} className="block h-(--deliverable-media-height) w-auto max-w-40 object-cover" />
-        )}
-        {video && (
-          <span data-play-badge className="absolute inset-0 m-auto flex size-9 items-center justify-center rounded-full bg-foreground text-primary-foreground ring-1 ring-primary-foreground">
-            <Play className="size-4 translate-x-px fill-current" aria-hidden="true" />
-          </span>
-        )}
+        {/* Safari requires a start time to paint a metadata-only video. */}
+        <video src={`${preview.url}#t=0.1`} preload="metadata" muted playsInline onError={markExpired} className="block aspect-video h-(--deliverable-media-height) w-auto max-w-40 object-cover" />
+        <span data-play-badge className="absolute inset-0 m-auto flex size-9 items-center justify-center rounded-full bg-foreground text-primary-foreground ring-1 ring-primary-foreground">
+          <Play className="size-4 translate-x-px fill-current" aria-hidden="true" />
+        </span>
       </button>
       {dialog}
     </>

@@ -79,6 +79,8 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     scrollEndThreshold: following ? undefined : -1,
     initialOffset: Number.MAX_SAFE_INTEGER,
     initialRect: { width: 0, height: typeof window === "undefined" ? 0 : window.innerHeight },
+    // A synchronous row resize can change its observed scroll container during the same delivery.
+    useAnimationFrameWithResizeObserver: true,
     observeElementRect: observeRect,
     rangeExtractor,
   });

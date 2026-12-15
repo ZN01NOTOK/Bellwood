@@ -51,7 +51,7 @@ const TILE_REST = "group-hover:bg-rail-hover group-data-[state=open]:bg-rail-sel
 const TILE_ON = "bg-rail-selected";
 const ROUTER_REST = cn(TILE_REST, "[--dot-ring:var(--rail)] group-hover:[--dot-ring:var(--rail-hover-solid)]");
 const ROUTER_ON = "bg-rail-selected-strong [--dot-ring:var(--rail-selected-strong-solid)]";
-const ITEM = "group flex cursor-pointer flex-col items-center gap-1 outline-none";
+const ITEM = "group flex rounded-panel cursor-pointer flex-col items-center gap-1 outline-none";
 const LABEL = "max-w-16 truncate text-xs leading-4 font-medium";
 const BADGE =
   "badge-pop absolute top-1 -right-2 z-10 grid h-5 min-w-5 place-items-center rounded-xs bg-rail-ink px-1 text-xs leading-none font-semibold text-rail tabular-nums shadow-[0_0_0_2px_var(--dot-ring)]";
@@ -176,7 +176,7 @@ export function AppRail({
           className={ITEM}
         >
           <span className={cn(TILE, "size-12", router.active ? ROUTER_ON : ROUTER_REST)}>
-            <RouterAvatar size={36} working={router.working} />
+            <RouterAvatar rail size={36} working={router.working} />
             {router.pendingCount > 0 && <CountBadge count={router.pendingCount} testId="rail-router-badge" />}
           </span>
           <span className={cn(LABEL, "text-rail-ink")}>Router</span>

@@ -1,6 +1,7 @@
 import type * as React from "react";
 import type { WorkerId } from "../../shared/index.ts";
 import { WORK_STATUS_ICON_COLORS as C } from "../../shared/ui-tokens.ts";
+import { useUiTheme } from "../ui-theme.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkStatus } from "../work-status.ts";
 
@@ -51,6 +52,37 @@ function StatusMark({ status, waitingInk }: { status: WorkStatus; waitingInk: st
   }
 }
 
+function CarbonMark({ status }: { status: WorkStatus }) {
+  const tone = status === "waiting_pm" ? "pm" : status;
+  const mark = (() => {
+    switch (status) {
+      case "done":
+        return <><circle cx="8" cy="8" r="6.25" /><path d="m4.9 8.1 2.05 2.1 4.25-4.4" fill="none" strokeWidth="1.55" /></>;
+      case "running":
+        return <><path d="M8 1.7A6.3 6.3 0 1 1 2.55 4.84" fill="none" strokeWidth="1.5" /><circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none" /></>;
+      case "waiting_pm":
+        return <><path d="M6.2 12.6 3 14v-3a3 3 0 0 1-1.3-2.5V5.8A3.3 3.3 0 0 1 5 2.5h6a3.3 3.3 0 0 1 3.3 3.3v3.5a3.3 3.3 0 0 1-3.3 3.3Z" /><path strokeWidth="2.2" d="M6.3 7.5h.01m3.39 0h.01" /></>;
+      case "waiting":
+        return <><circle cx="8" cy="8" r="6.25" /><path fill="none" d="M8 4.65v3.6l2.4 1.4" /></>;
+      case "flagged":
+        return <path d="M3.7 14V2.4c3.4-2.4 5.2 2.4 9 .2v6.3c-3.8 2.2-5.8-2.6-9-.2" strokeWidth="1.45" />;
+      case "failed":
+        return <><path d="M6.9 2.7Q8 .85 9.1 2.7l5.1 9.1q.9 1.7-1.1 1.7H2.9q-2 0-1.1-1.7Z" /><path d="M8 6v2.65m0 2.3h.01" strokeWidth="1.55" /></>;
+      case "skipped":
+        return <path d="m3.6 3.6 6 4.4-6 4.4zm8.4 0v8.8" strokeWidth="1.5" />;
+      case "pending":
+        return <circle cx="8" cy="8" r="6" strokeDasharray="2.32 2.39" />;
+      case "cancelled":
+        return <><circle cx="8" cy="8" r="6" /><path d="M3.8 12.2 12.2 3.8" /></>;
+    }
+  })();
+  return (
+    <g color={`var(--graph-${tone}-ink)`} fill={`var(--graph-${tone}-bg)`} stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+      {mark}
+    </g>
+  );
+}
+
 export function WorkStatusIcon({
   status,
   tone = "mineral",
@@ -64,6 +96,7 @@ export function WorkStatusIcon({
   statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement {
+  const carbon = useUiTheme() === "carbon";
   const accent = tone === "accent" && status === "waiting";
   const ring = accent ? { fill: "var(--send)", stroke: "var(--send-ink)" } : C[status];
   return (
@@ -77,8 +110,12 @@ export function WorkStatusIcon({
       data-worker-status-source={workerId != null ? statusSource : undefined}
       className={cn("work-status-icon", className)}
     >
-      <Ring fill={ring.fill} stroke={ring.stroke} />
-      <StatusMark status={status} waitingInk={accent ? "var(--send-ink)" : C.waiting.mark} />
+      {carbon ? <CarbonMark status={status} /> : (
+        <>
+          <Ring fill={ring.fill} stroke={ring.stroke} />
+          <StatusMark status={status} waitingInk={accent ? "var(--send-ink)" : C.waiting.mark} />
+        </>
+      )}
     </svg>
   );
 }

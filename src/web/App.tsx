@@ -386,7 +386,7 @@ function Workbench({
       <ArrowLeft aria-hidden="true" />
     </Button>
   ) : canOpenList ? (
-    <Button ref={listButton} variant="slot" size="icon" className="shrink-0" aria-label="Show project list" aria-haspopup="dialog" onClick={() => setListOpen(true)}>
+    <Button ref={listButton} variant="slot" size="icon" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} aria-label="Show project list" aria-haspopup="dialog" onClick={() => setListOpen(true)}>
       <PanelLeftOpen />
     </Button>
   ) : null, [mobile, back, canOpenList]);

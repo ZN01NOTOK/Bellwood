@@ -157,7 +157,7 @@ describe("按类型选渲染方式", () => {
     expect(screen.getByRole("heading", { level: 1 }).closest("[data-preview-markdown]")).toHaveClass("mx-auto", "max-w-[46rem]");
     await user.click(screen.getByRole("button", { name: "Show source" }));
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-    await waitFor(() => expect(highlight).toHaveBeenCalledWith(textBody, "markdown"));
+    await waitFor(() => expect(highlight).toHaveBeenCalledWith(textBody, "markdown", false));
     expect(document.querySelector("[data-preview-code]")).toHaveTextContent("# 标题");
     await user.click(screen.getByRole("button", { name: "Show preview" }));
     expect(await screen.findByRole("heading", { level: 1, name: "标题" })).toBeInTheDocument();
@@ -174,7 +174,7 @@ describe("按类型选渲染方式", () => {
       return el!;
     });
     expect(code.querySelectorAll(".line")).toHaveLength(2);
-    await waitFor(() => expect(highlight).toHaveBeenCalledWith(textBody, "typescript"));
+    await waitFor(() => expect(highlight).toHaveBeenCalledWith(textBody, "typescript", false));
     release('<pre class="shiki"><code><span class="line">HL1</span>\n<span class="line">HL2</span></code></pre>');
     await waitFor(() => expect(document.querySelector("[data-preview-code]")).toHaveTextContent("HL1"));
   });

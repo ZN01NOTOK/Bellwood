@@ -57,9 +57,9 @@ export const UI_RULES = [
   {
     id: "ui:warm-wood-pixel-boundary",
     category: "invariants",
-    rule: "Warm dark wood frame, lighter year-ring wood lists, white/warm-paper workbench sheets, and neutral gray-white settings sheets (--settings-sheet) with crisp white cards and cobalt/emerald control accents; pixel art stays strictly on character avatars and brand illustrations while every UI control and icon uses smooth line art (lucide-react).",
+    rule: "Warm dark wood frame, lighter year-ring wood lists, white/warm-paper workbench sheets, and neutral gray-white settings sheets (--settings-sheet) with crisp white cards and cobalt/emerald control accents; Bay Blue and Carbon replace the frame and sheet palettes. Use pixel art for character avatars, brand illustrations and loading indicators. Action icons use smooth line art.",
     whenToUse: ["All shell chrome, navigation rails, content sheets, settings cards, and icon choices."],
-    neverUse: ["Pixel-art icons inside buttons, menus, or badges", "Cool gray chrome replacing warm wood rails or workbench sheets"],
+    neverUse: ["Pixel-art action icons", "Replacing the Original wood palette for existing users"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui/icons.test.ts" },
       { kind: "visual-rubric", principleId: "S1" },
@@ -286,9 +286,9 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. Every WorkStatusIcon draws the same 16px ring (r 6.2, 1.35px stroke) and every Overview fill and status pill comes from the Settings palette: emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled.",
+    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. WorkStatusIcon uses a 16px canvas with a ring on light themes and distinct fine-line symbols on Carbon. Overview and status pills use the theme palette, with emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
     whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
-    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status icons with a different ring size, a dashed ring, or a glyph that breaks out of the ring"],
+    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/work-status.test.ts" },
       { kind: "machine-check", checkId: "status-icon-sync" },

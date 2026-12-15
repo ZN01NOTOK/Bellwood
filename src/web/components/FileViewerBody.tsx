@@ -1,9 +1,11 @@
+import { ManagedImage } from "./ManagedImage.tsx";
 import { Check, Code, Copy, Eye, FileText, MoreHorizontal } from "../ui/icons.ts";
 import { useEffect, useMemo, useState } from "react";
 import { MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, codeLanguageOf, type PreviewKind } from "../../shared/index.ts";
 import { fetchFileBytes } from "../client.ts";
 import { HEADER_ICON } from "../limits.ts";
 import { parseCsv } from "../csv.ts";
+import { useUiTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
 import { formatBytes } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
@@ -42,19 +44,20 @@ function useFileText(url: string, enabled: boolean, maxBytes: number | null): Te
 }
 
 function CodeView({ text, language }: { text: string; language: string }) {
+  const dark = useUiTheme() === "carbon";
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
     setHtml(null);
     if (language === "text") return;
     let alive = true;
-    highlightHtml(text.endsWith("\n") ? text.slice(0, -1) : text, language).then(
+    highlightHtml(text.endsWith("\n") ? text.slice(0, -1) : text, language, dark).then(
       (result) => alive && setHtml(result),
       () => {},
     );
     return () => {
       alive = false;
     };
-  }, [text, language]);
+  }, [text, language, dark]);
   const lines = useMemo(() => {
     const all = text.split("\n");
     return all.length > 1 && all.at(-1) === "" ? all.slice(0, -1) : all;
@@ -218,7 +221,6 @@ export function FileViewerBody({ file, toolbar }: FileViewerBodyProps) {
 
 function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => void }) {
   const kind = previewKindOfFile(file);
-  const [imageFailed, setImageFailed] = useState(false);
   const [viewing, setViewing] = useState(false);
   const { pending, failed, controls, note, body, reading } = usePreviewBody(file, kind);
   const { render, resultLine } = useFileActions(file);
@@ -245,11 +247,13 @@ function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => v
   } else if (kind === "image") {
     content = (
       <div className="flex size-full items-center justify-center bg-background p-[var(--panel-pad-x)]">
-        {imageFailed ? <span className="type-row text-muted-foreground">Can't preview this image</span> : (
-          <button type="button" aria-label={`View ${file.name}`} onClick={() => setViewing(true)} className="flex max-h-full max-w-full cursor-zoom-in">
-            <img src={src} alt={file.name} className="max-h-full max-w-full object-contain" onError={() => setImageFailed(true)} />
-          </button>
-        )}
+        <ManagedImage frame="preview" src={src} alt={file.name} className="max-h-full max-w-full object-contain"
+          render={image => (
+            <button type="button" aria-label={`View ${file.name}`} onClick={() => setViewing(true)} className="flex max-h-full max-w-full cursor-zoom-in">
+              {image}
+            </button>
+          )}
+        />
         {viewing && <ImageLightbox file={file} open onOpenChange={setViewing} />}
       </div>
     );

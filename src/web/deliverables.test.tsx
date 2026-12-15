@@ -114,13 +114,14 @@ describe("DeliverableFiles", () => {
     expect(player).toHaveAttribute("controls");
   });
 
-  it("副本取不到（404）时显示“文件已过期”，不留破图", () => {
+  it("副本取不到（404）时显示“文件已过期”，不留破图", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ code: "not_found" }, { status: 404 }));
     const { container } = render(<DeliverableFiles deliverables={[shot, rec]} />);
     fireEvent.error(container.querySelector("img")!);
     fireEvent.error(container.querySelector("video")!);
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("video")).toBeNull();
-    expect(screen.getAllByText(FILE_EXPIRED_TEXT)).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByText(FILE_EXPIRED_TEXT)).toHaveLength(2));
   });
 
   it("列表为空时不渲染任何东西", () => {

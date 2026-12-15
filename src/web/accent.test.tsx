@@ -5,6 +5,7 @@ import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { useUiTheme } from "./ui-theme.ts";
 import { jellyColorOf } from "../shared/slimes.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, openFirstConversation } from "./test-utils.ts";
 
@@ -50,12 +51,26 @@ describe("强调色跟着项目经理", () => {
     await waitFor(() => expect(scopeOf(screen.getByRole("main"))!.style.getPropertyValue("--primary")).toBe(jellyColorOf(defaultLookOf(2).color).accent));
   });
 
-  it(":root sets --primary to the brand's dark brown (white text), not pink; user bubbles mix the accent into white with dark text", () => {
+  it("restores the project accent after leaving Carbon", async () => {
+    await boot(two());
+    const scope = scopeOf(await screen.findByRole("main"))!;
+    try {
+      for (const theme of ["carbon", "bay", "carbon", "original"] as const) {
+        act(() => useUiTheme.setState(theme));
+        expect(scope.style.getPropertyValue("--primary")).toBe(theme === "carbon" ? "" : jellyColorOf(defaultLookOf(1).color).accent);
+      }
+    } finally {
+      act(() => useUiTheme.setState("original"));
+    }
+  });
+
+  it("mixes the project accent into white for light themes and uses the open surface for Carbon", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).not.toMatch(/d6336c/i);
     expect(css).toMatch(/--primary: var\(--brand-ink\);/);
     expect(css).toMatch(/--color-bubble-me: color-mix\(in srgb, var\(--primary\) var\(--mix-bubble-me\), #ffffff\);/);
     expect(css).toMatch(/--color-bubble-me-foreground: var\(--foreground\);/);
+    expect(css).toMatch(/html\[data-ui-theme="carbon"\]\s*\{\s*\.bg-bubble-me\s*\{\s*background-color: var\(--open\);/);
   });
 
   it("已清理 FruitTint 与旧果冻混色变量：styles.css 不含混色表面或 tint-fade，不写 * { transition }", async () => {

@@ -32,7 +32,7 @@ export const ForwardReply = memo(function ForwardReply({
       <AgentHead identity={identity} working={state.kind === "waiting"} onClick={() => onOpenConversation(dest.deviceKey, dest.conversationId)} />
       {state.kind === "waiting" && (
         <div className={SECONDARY}>
-          <StatusShimmer text="Working…" />
+          <StatusShimmer activity text="Working…" />
         </div>
       )}
       {state.kind === "replied" && (

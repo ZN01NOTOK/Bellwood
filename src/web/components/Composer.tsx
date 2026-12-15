@@ -1,7 +1,7 @@
 import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
 import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
 import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
-import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
+import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Loader2, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
@@ -51,7 +51,8 @@ const FRAME_CLASS = "composer-frame bg-background";
 
 // The draft always spans the top row; + sits under its first letter and Send or Stop at the end of the row below. Only the
 // sizing differs once the draft wraps: one fixed line, then the browser's own content sizing up to the height cap.
-const ROW_CLASS = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
+const ROW_CLASS = "@container relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
+const STATUS_CLASS = "col-start-2 row-start-2 @max-[32rem]:col-span-3 @max-[32rem]:row-start-3";
 const TEXT_TYPE = "px-2 leading-6";
 // The stable gutter keeps the textarea and its overflow-hidden mirrors at one wrap width once the textarea starts scrolling.
 const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 [scrollbar-gutter:stable] ${TEXT_TYPE}`;
@@ -174,7 +175,7 @@ function WorkerPickChip({ pick, disabled, onEdit, onRemove }: { pick: WorkerPick
   );
 }
 
-function ComposerStatus({ notice, onDismiss }: { notice: ComposerNotice; onDismiss: (() => void) | undefined }) {
+function ComposerStatus({ notice, hasFiles, onDismiss }: { notice: ComposerNotice; hasFiles: boolean; onDismiss: (() => void) | undefined }) {
   const line = errorLine(notice.message);
   const title = errorTitle(notice.message) ?? line;
   const failed = notice.kind === "failed";
@@ -183,10 +184,12 @@ function ComposerStatus({ notice, onDismiss }: { notice: ComposerNotice; onDismi
     <div
       role="alert"
       title={title}
-      className={cn("col-start-2 row-start-2 flex min-w-0 items-center gap-1.5 px-2 text-minor", failed ? "text-danger" : "text-muted-foreground")}
+      className={cn("flex min-w-0 items-center gap-1.5 px-2 text-minor",
+        failed && hasFiles ? "col-span-3 row-start-3" : STATUS_CLASS,
+        failed ? "text-danger" : "text-muted-foreground")}
     >
       <Icon className="size-pixel-sm shrink-0" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate" title={title}>{line}</span>
+      <span className="min-w-0 flex-1 line-clamp-3 [overflow-wrap:anywhere]" title={title}>{line}</span>
       {onDismiss && <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
         <X className="size-pixel-sm" aria-hidden="true" />
       </button>}
@@ -576,7 +579,8 @@ export const Composer = memo(function Composer({
             }}
           />
           <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
-          {status && <ComposerStatus notice={status} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
+          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><Loader2 /> Uploading…</span>}
+          {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
             trailingAction={trailingAction}
             sideChat={sideChat}

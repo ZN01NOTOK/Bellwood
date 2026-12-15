@@ -1,3 +1,4 @@
+import { ManagedImage } from "./ManagedImage.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { clampView, fitScaleOf, isPannable, steppedScale, wheelFactorOf, zoomAt, zoomPercentOf, type Size, type ZoomView } from "../image-zoom.ts";
@@ -133,7 +134,6 @@ function LightboxControls({
 export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile; open: boolean; onOpenChange: (open: boolean) => void }): React.ReactElement {
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const [image, setImage] = useState<Size | null>(null);
-  const [failed, setFailed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const press = useRef<Press | null>(null);
   const zoom = useLightboxZoom(image, useStage(stage));
@@ -219,25 +219,20 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
           onPointerCancel={endPress}
           onClick={onClick}
         >
-          {failed ? (
-            <span className="image-lightbox-note type-row">Can't preview this image</span>
-          ) : (
-            <img
-              src={resolveInlinePreviewUrl(file.url)}
-              alt={file.name}
-              draggable={false}
-              className="image-lightbox-img"
-              data-loaded={image !== null || undefined}
-              style={image === null ? undefined : {
-                width: image.w * view.scale,
-                height: image.h * view.scale,
-                transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y}px))`,
-              }}
-              onLoad={(event) => setImage({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })}
-              onError={() => setFailed(true)}
-              onDoubleClick={(event) => toggle(pointOf(event))}
-            />
-          )}
+          <ManagedImage frame="lightbox"
+            src={resolveInlinePreviewUrl(file.url)}
+            alt={file.name}
+            draggable={false}
+            className="image-lightbox-img"
+            data-loaded={image !== null || undefined}
+            style={image === null ? undefined : {
+              width: image.w * view.scale,
+              height: image.h * view.scale,
+              transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y}px))`,
+            }}
+            onLoad={(event) => setImage({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })}
+            onDoubleClick={(event) => toggle(pointOf(event))}
+          />
         </div>
         <LightboxControls
           file={file}

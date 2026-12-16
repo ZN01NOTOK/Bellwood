@@ -1,8 +1,8 @@
 // Real daemon with an isolated data directory and fake Claude: a login that changes no file Bellwood watches (the macOS
 // keychain case) must still reach the Usage popover the next time the user opens it.
 import { afterEach, expect, it } from "vitest";
-import { API_PATHS, QUOTA_REFRESH_MIN_INTERVAL_MS, QUOTA_REFRESH_PARAM, type QuotaResponse } from "../../src/shared/index.ts";
-import { Client, makeEnv, sleep, waitUntil, type E2eEnv } from "./harness.ts";
+import { API_PATHS, QUOTA_REFRESH_PARAM, type QuotaResponse } from "../../src/shared/index.ts";
+import { Client, makeEnv, waitUntil, type E2eEnv } from "./harness.ts";
 
 let env: E2eEnv;
 afterEach(async () => {
@@ -27,13 +27,12 @@ it("shows the re-logged-in Claude usage when Usage opens after a logged-out star
 
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
   env.setScript({ subscriptionQuota: { five_hour: { utilization: 2, resets_at: new Date(resetsAt * 1000).toISOString() } } });
-  const opened = `${API_PATHS.quota}?${QUOTA_REFRESH_PARAM}=1`;
+  const opened = await read(`${API_PATHS.quota}?${QUOTA_REFRESH_PARAM}=1`);
+  expect(opened.vendors?.find((v) => v.vendor === "claude")?.refreshing).toBe(true);
   const recovered = await waitUntil("Claude usage after re-login", async () => {
-    const groups = claudeGroups(await read(opened));
-    if (groups.length > 0) return groups;
-    await sleep(1_000);
-    return undefined;
-  }, QUOTA_REFRESH_MIN_INTERVAL_MS + 15_000);
+    const quota = await read(API_PATHS.quota);
+    return quota.vendors?.find((v) => v.vendor === "claude")?.refreshing === true ? undefined : claudeGroups(quota);
+  });
   expect(recovered).toEqual([{ vendor: "claude", id: "claude", windows: { five_hour: { utilization: 0.02, resetsAt, status: "allowed" } } }]);
   expect(await daemon.terminate()).toEqual({ code: 0, signal: null });
-}, QUOTA_REFRESH_MIN_INTERVAL_MS + 45_000);
+}, 45_000);

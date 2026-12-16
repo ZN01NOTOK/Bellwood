@@ -31,7 +31,8 @@ export interface QueryFetchedQuotaOptions {
 
 export async function queryFetchedQuota(options: QueryFetchedQuotaOptions): Promise<QuotaResponse | null> {
   const { vendor, path, spec, cwd, env, signal, timeoutMs = FETCHED_QUOTA_TIMEOUT_MS } = options;
-  const { code, stdout } = await runShortSubcommand(path, spec.args, { cwd, env, timeoutMs, signal, purpose: `probe:${vendor}-quota` });
+  const { code, stdout, stderr } = await runShortSubcommand(path, spec.args, { cwd, env, timeoutMs, signal, stopOnStderr: spec.signedOut, purpose: `probe:${vendor}-quota` });
+  if (spec.signedOut.test(stderr)) return null;
   if (code !== 0) throw new Error(`Could not read ${vendor} quota`);
   return stdout.trim() === "" ? null : parseFetchedQuota(stdout, spec, vendor);
 }

@@ -743,9 +743,10 @@ describe("最左栏的额度", () => {
     expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
     expect(screen.queryByRole("progressbar", { name: "7d usage" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeVisible();
     refresh.resolve(quotaReply(0.5));
     await waitFor(() => expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "50"));
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
   });
 
   it("shows Loading on reopen while replacing the only window after it resets", async () => {
@@ -804,7 +805,7 @@ describe("最左栏的额度", () => {
     await waitFor(() => expect(screen.getByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "50"));
   });
 
-  it("keeps the last reading when the refresh read fails", async () => {
+  it("drops the last reading of a daemon without vendor status when the refresh read fails", async () => {
     currentQuotaTimers();
     const user = userEvent.setup();
     const reading = { status: 200, body: { groups: [{ vendor: "codex", id: "codex", windows: { five_hour: win(0.25) } }] } };
@@ -814,8 +815,8 @@ describe("最左栏的额度", () => {
     await user.click(badge());
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     await act(() => vi.advanceTimersByTimeAsync(1_000));
-    expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: "5h usage" })).not.toBeInTheDocument();
+    expect(screen.getByText("No usage reported yet")).toBeVisible();
   });
 
   describe("Fetched Antigravity quota on legacy daemons", () => {

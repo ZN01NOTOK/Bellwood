@@ -2268,6 +2268,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 1`] = `
             "name": "Claude and GPT",
           },
         ],
+        "signedOut": /\\^\\(\\?:Error: \\)\\?Authentication required\\\\b/im,
         "windows": {
           "Five Hour Limit Remaining": "five_hour",
           "Weekly Limit Remaining": "seven_day",

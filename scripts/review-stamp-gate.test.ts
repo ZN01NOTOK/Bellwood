@@ -280,7 +280,9 @@ describe("matchStampPaths", () => {
       const trigger = sectionText(review, heading).split("\n").find((line) => line.startsWith("Trigger: ")) ?? "";
       return [...trigger.matchAll(/`([^`]+)`/gu)].map((m) => m[1]!);
     };
-    expect(matchStampPaths(["REVIEW.md"], globsOf("### A guard detects changes to the behavior it protects"))).toEqual(["REVIEW.md"]);
+    const everyChange = sectionText(review, "## Reminders for every change");
+    for (const reminder of ["A guard detects changes to the behavior it protects", "Tests wait for events, not for time"]) expect(everyChange).toContain(reminder);
+    expect(matchStampPaths(["src/daemon/store/db.ts"], globsOf("### Ledger state invariants hold across every transition and reader path"))).toEqual(["src/daemon/store/db.ts"]);
     expect(matchStampPaths(["test/fixtures/progress/replay-cli.ts"], globsOf("### Vendor drivers and test doubles match the real CLI contract"))).toEqual([
       "test/fixtures/progress/replay-cli.ts",
     ]);
@@ -308,7 +310,6 @@ describe("matchStampPaths", () => {
     expect(matchStampPaths(["src/daemon/handlers.ts"], globsOf("### Async work stops touching the ledger after shutdown starts"))).toEqual([
       "src/daemon/handlers.ts",
     ]);
-    expect(matchStampPaths(["src/daemon/sent-files.ts"], globsOf("### Callers handle inner transaction rollbacks"))).toEqual([]);
     for (const file of [
       "src/daemon/ledger/task-graphs/workspace.ts",
       "src/daemon/ledger/task-graphs/upstream.ts",
@@ -319,9 +320,9 @@ describe("matchStampPaths", () => {
     }
     expect(matchStampPaths(["src/daemon/proxy.ts"], parseStampPaths(review))).toEqual(["src/daemon/proxy.ts"]);
     expect(matchStampPaths(["src/daemon/proxy.ts"], globsOf("### Growing data has a cap in limits.ts"))).toEqual(["src/daemon/proxy.ts"]);
-    expect(matchStampPaths(["src/daemon/feishu/setup-service.ts"], globsOf("### Stale in-flight requests never overwrite newer state or navigation"))).toEqual([
-      "src/daemon/feishu/setup-service.ts",
-    ]);
+    for (const file of ["src/daemon/feishu/setup-service.ts", "src/web/query-client.ts", "src/web/settings-model.ts"]) {
+      expect(matchStampPaths([file], globsOf("### Stale in-flight requests never overwrite newer state or navigation"))).toEqual([file]);
+    }
     expect(matchStampPaths(["src/daemon/router/single-turn.ts"], globsOf("### Ledger state invariants hold across every transition and reader path"))).toEqual([
       "src/daemon/router/single-turn.ts",
     ]);
@@ -370,7 +371,8 @@ describe("matchStampPaths", () => {
     const verdict = sectionText(policy, "## Independent verdict");
     expect(verdict).toMatch(/review step that wrote no part of the change/u);
     expect(verdict).toMatch(/Prefer a different vendor from the implementation when one is available, and never hold a PR for want of one/u);
-    expect(verdict).toMatch(/run the change on the real surface below, parent against head/u);
+    expect(verdict).toMatch(/run the change on the real surface below, parent against head, covering every capability it touches at least once/u);
+    expect(verdict).toMatch(/Do not rerun lint, typecheck, or the existing tests: cloud CI runs them in parallel/u);
     expect(verdict).toMatch(/Documentation and rule-only PRs.*guard tests passing.*one read of the diff by a Worker that did not write it/u);
     expect(verdict).toContain("git merge-tree --write-tree R B");
     expect(verdict).toContain("git diff-tree -r --raw --no-abbrev --no-renames --ignore-submodules=none");
@@ -381,10 +383,10 @@ describe("matchStampPaths", () => {
     expect(verdict).toMatch(/Review rounds cap at 2.*after a second `FAIL`.*read-only premise review/u);
     expect(verdict).toMatch(/same-root-cause variants within diff-touched functions and their direct callers/u);
     const grade = sectionText(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"), "## Grade every finding");
-    expect(grade).toMatch(/`\[Important\]`:.*shown by a run \(a failing test, a reproduction script, or command output\).*naming the rule and the changed line/u);
+    expect(grade).toMatch(/`\[Important\]`:.*proven by a run or by reading the code.*state the sequence that triggers the defect and its consequence.*naming the rule and the changed line/u);
     expect(grade).toMatch(/newly added guards, defensive code, or tests beyond what the PR needs/u);
     expect(grade).toMatch(/Do not issue a product `FAIL` for red CI, merge conflicts, or unavailable-vendor prompt-cache waivers/u);
-    expect(grade).toMatch(/`\[Nit\]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown/u);
+    expect(grade).toMatch(/`\[Nit\]`: anything else, such as naming, style, structure, or a risk that is still unproven/u);
   });
 
   it("distinguishes per-fix, third-occurrence net-zero, and nightly maintenance in the review policy", () => {
@@ -413,6 +415,7 @@ describe("matchStampPaths", () => {
       expect(doc).not.toMatch(/start-to-finish screenshot sequence|`not verified` record|Aggregation and rounds|real-environment review/iu);
       expect(doc).not.toMatch(/on a different vendor from the implementation|Findings and follow-up rounds|required reviews pass|review judges `PASS`/iu);
       expect(doc).not.toMatch(/record(?:ed|ing)? (?:real[- ]CLI )?samples?|replay recorded/iu);
+      expect(doc).not.toMatch(/list the rules that applied|Run the related test files|a risk no run has shown/iu);
     }
   });
 });

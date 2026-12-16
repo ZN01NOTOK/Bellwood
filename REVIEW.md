@@ -15,10 +15,10 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 
 ## Before you review
 
-Run both checks before grading any diff or issuing a verdict:
+Before reading any diff, verify the checkout.
 
 1. **Match the PR head and confirm a clean working tree.** Compare `git rev-parse HEAD` against the PR head commit and check `git status`. If `HEAD` does not match the PR head, or the working tree has unrelated edits or untracked artifacts, stop right away. Report a problem (status "有问题") and state that the branch is `not reviewable` or `unable to review`, naming the commit mismatch or dirty paths so the Project Manager can fix the checkout. Never issue `PASS` or `FAIL` on a mismatched or dirty checkout.
-2. **Check cloud CI.** If the branch has a PR, run `node scripts/wait-checks.ts <PR>` as [waiting for CI](docs/review-and-merge.md#cloud-checks-and-handoff) describes; if no PR exists yet, run `pnpm test:related` locally instead. Record red checks and merge conflicts as "Grade every finding" says.
+2. **Review while cloud CI runs.** Start reading the diff and run local and real-surface checks without waiting for CI. Before issuing a verdict, run `node scripts/wait-checks.ts <PR>` to [collect the CI results](docs/review-and-merge.md#cloud-checks-and-handoff). If no PR exists yet, run `pnpm test:related` locally instead. Record red checks and merge conflicts as "Grade every finding" says.
 
 ## Match rules by path
 

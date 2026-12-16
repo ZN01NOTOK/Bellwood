@@ -191,13 +191,27 @@ export function validateDocsStaticAssets(input: {
   return problems;
 }
 
+function requiresEarlyCiWait(content: string, deadline: RegExp): boolean {
+  return content.split(/[.!?]\s+|\r?\n\s*\r?\n/u).some((sentence) =>
+    deadline.test(sentence) && /wait-checks\.ts|wait\b.*\bCI\b|run both checks/isu.test(sentence),
+  );
+}
+
 export function validateAgentsRuleScopes(input: {
   agentsMd: string;
+  reviewMd?: string;
   reviewAndMergeMd?: string;
   verifySkillMd?: string;
 }): string[] {
   const problems: string[] = [];
-  const { agentsMd, reviewAndMergeMd, verifySkillMd } = input;
+  const { agentsMd, reviewMd, reviewAndMergeMd, verifySkillMd } = input;
+  if (
+    reviewMd !== undefined &&
+    (!reviewMd.includes("Before issuing a verdict, run `node scripts/wait-checks.ts <PR>`") ||
+      requiresEarlyCiWait(reviewMd, /before\s+(?:you\s+)?(?:grad(?:e|ing)|read(?:ing)?|review(?:ing)?)\b/iu))
+  ) {
+    problems.push("REVIEW.md must require CI results before the verdict without delaying diff review.");
+  }
   const ciWaitScope = [
     "After pushing and opening the PR, Implementation Workers hand off immediately so independent review and cloud CI run in parallel.",
     "The reviewer reports the verdict and CI results together.",
@@ -207,7 +221,11 @@ export function validateAgentsRuleScopes(input: {
     ["docs/review-and-merge.md", reviewAndMergeMd],
     [".agents/skills/verify/SKILL.md", verifySkillMd],
   ] as const) {
-    if (content !== undefined && !content.split(/\r?\n/u).some((line) => line.endsWith(ciWaitScope))) {
+    if (content === undefined) continue;
+    if (
+      !content.split(/\r?\n/u).some((line) => line.endsWith(ciWaitScope)) ||
+      requiresEarlyCiWait(content.replace(ciWaitScope, ""), /before\s+(?:you\s+)?(?:report(?:ing)?\s+done|hand(?:ing)?\s+off|handoff)\b/iu)
+    ) {
       problems.push(`${path} must require immediate handoff for parallel review and CI unless there is no downstream review step.`);
     }
   }
@@ -413,30 +431,52 @@ describe("docs/ living manual and hygiene guards", () => {
 });
 
 describe("AGENTS.md rule scope guards", () => {
-  it("preserves rule scopes across AGENTS.md, docs/review-and-merge.md, and .agents/skills/verify/SKILL.md", () => {
-    const problems = validateAgentsRuleScopes({
-      agentsMd: readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8"),
-      reviewAndMergeMd: readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8"),
-      verifySkillMd: readFileSync(join(REPO_ROOT, ".agents/skills/verify/SKILL.md"), "utf8"),
-    });
-    expect(problems).toEqual([]);
+  const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
+  const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+  const reviewAndMergeMd = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
+  const verifySkillMd = readFileSync(join(REPO_ROOT, ".agents/skills/verify/SKILL.md"), "utf8");
+
+  it("preserves rule scopes across agent, review, merge, and verification instructions", () => {
+    expect(validateAgentsRuleScopes({ agentsMd, reviewMd, reviewAndMergeMd, verifySkillMd })).toEqual([]);
   });
 
   it.each([
-    ["hand off immediately", "wait for CI before handing off"],
-    ["in parallel", "in sequence"],
-    ["Only when there is no downstream review step", "When the PR touches platform code that this machine cannot test"],
-    ["Only when there is no downstream review step", "When `pnpm test:related` lists test files that the sandbox made skip"],
-  ])("rejects a handoff rule changed from %s to %s", (current, regression) => {
-    const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
-    const reviewAndMergeMd = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8").replace(current, regression);
-    const verifySkillMd = readFileSync(join(REPO_ROOT, ".agents/skills/verify/SKILL.md"), "utf8").replace(current, regression);
-    expect(validateAgentsRuleScopes({ agentsMd, reviewAndMergeMd })).toEqual([
-      "docs/review-and-merge.md must require immediate handoff for parallel review and CI unless there is no downstream review step.",
+    "Run both checks before grading any diff or issuing a verdict:",
+    "Run `node scripts/wait-checks.ts <PR>` before reading the diff.",
+    "Before you review the diff, wait for cloud CI.",
+  ])("rejects an appended review prerequisite: %s", (rule) => {
+    expect(validateAgentsRuleScopes({ agentsMd, reviewMd: `${reviewMd}\n${rule}` })).toEqual([
+      "REVIEW.md must require CI results before the verdict without delaying diff review.",
     ]);
-    expect(validateAgentsRuleScopes({ agentsMd, verifySkillMd })).toEqual([
-      ".agents/skills/verify/SKILL.md must require immediate handoff for parallel review and CI unless there is no downstream review step.",
+  });
+
+  it("rejects removing the pre-verdict CI check", () => {
+    expect(validateAgentsRuleScopes({ agentsMd, reviewMd: reviewMd.replace("Before issuing a verdict", "After issuing a verdict") })).toEqual([
+      "REVIEW.md must require CI results before the verdict without delaying diff review.",
     ]);
+  });
+
+  describe.each([
+    ["docs/review-and-merge.md", "reviewAndMergeMd", reviewAndMergeMd],
+    [".agents/skills/verify/SKILL.md", "verifySkillMd", verifySkillMd],
+  ])("%s", (path, field, content) => {
+    const problem = `${path} must require immediate handoff for parallel review and CI unless there is no downstream review step.`;
+    it.each([
+      "Wait for the PR's CI checks before reporting done.",
+      "Run `node scripts/wait-checks.ts <PR>` before you hand off.",
+      "Before handing off, wait for CI.",
+    ])("rejects an appended handoff prerequisite: %s", (rule) => {
+      expect(validateAgentsRuleScopes({ agentsMd, [field]: `${content}\n${rule}` })).toEqual([problem]);
+    });
+
+    it.each([
+      ["hand off immediately", "wait for CI before handing off"],
+      ["in parallel", "in sequence"],
+      ["Only when there is no downstream review step", "When the PR touches platform code that this machine cannot test"],
+      ["Only when there is no downstream review step", "When `pnpm test:related` lists test files that the sandbox made skip"],
+    ])("rejects a handoff rule changed from %s to %s", (current, regression) => {
+      expect(validateAgentsRuleScopes({ agentsMd, [field]: content.replace(current, regression) })).toEqual([problem]);
+    });
   });
 
   it("rejects narrowed dependency, comment, one-off docs, reference-product, and PR-body sync scopes", () => {
@@ -446,7 +486,7 @@ describe("AGENTS.md rule scope guards", () => {
       "A committed `docs/*-design.md` records a snapshot line and appears in `docs/README.md`.",
       "Design documents (`docs/*-design.md`) may name reference products; PR descriptions, commit messages, UI copy, and code comments must not.",
     ].join("\n");
-    const regressedReviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8")
+    const regressedReviewAndMerge = reviewAndMergeMd
       + "\nTo update a PR description from a Worker branch, write the Markdown body to `<file>` and push `pr-body/<PR>`.";
 
     expect(

@@ -404,7 +404,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const dynamicExecutablePaths = Object.fromEntries(
       AGENT_VENDORS.map((vendor) => [vendor, () => vendorRuntime.resolveExecutablePath(vendor)]),
     ) as Record<AgentVendor, () => string>;
-    const observedQuota = createObservedQuotaStore({ db });
+    const observedQuota = createObservedQuotaStore({ db, provider: () => closing ? undefined : parts.quota });
     observedQuota.hydrateFromRateLimits(loadPersistedSessionRateLimits(db));
     const credentialRevisions = createCredentialRevisionReader({ runtime: vendorRuntime });
     const credentials = parts.credentials = createVendorCredentialsCoordinator({

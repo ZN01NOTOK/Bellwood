@@ -35,6 +35,7 @@ import {
   type PersistedSessionRateLimit,
 } from "./persisted-rate-limits.ts";
 import { futureSeconds, parseQuotaResetAt } from "./reset-time.ts";
+import type { ProviderQuota } from "./provider-quota.ts";
 
 export { loadPersistedSessionRateLimits, parseQuotaResetAt, type PersistedSessionRateLimit };
 
@@ -56,6 +57,7 @@ export interface BucketQuotaObservation {
 export type QuotaReconcileOutcome = "recorded" | "cleared" | "unchanged";
 
 export interface ObservedQuotaStoreOptions {
+  provider?: () => Pick<ProviderQuota, "observe" | "clearVendor"> | undefined;
   now?: () => number;
   fallbackTtlMs?: number;
   authFallbackTtlMs?: number;
@@ -582,6 +584,7 @@ function classifyTurnFailureKind(vendor: AgentVendor, errorMessage: string, subt
 }
 
 export function createObservedQuotaStore({
+  provider,
   now = Date.now,
   fallbackTtlMs = OBSERVED_QUOTA_FALLBACK_TTL_MS,
   authFallbackTtlMs = OBSERVED_AUTH_FALLBACK_TTL_MS,
@@ -629,6 +632,7 @@ export function createObservedQuotaStore({
       if (state.auth !== null && at >= state.auth.observedAt) state.auth = null;
       const { clearedWindows, clearedUnscoped } = applyRateLimitToBucket(state, info, at, fallbackTtlMs);
       commitState(state);
+      provider?.()?.observe(vendor, bucket, info, at);
       if (db !== undefined && (clearedWindows.size > 0 || clearedUnscoped)) {
         clearPersistedVendorRateLimits(db, vendor, { bucket, clearedWindows, clearUnscoped: clearedUnscoped });
       }
@@ -662,6 +666,7 @@ export function createObservedQuotaStore({
           observedAt: at,
           expiresAt: reset === null ? at + fallbackTtlMs : reset * 1000,
         };
+        provider?.()?.observe(vendor, bucket, { status: "rejected", resetsAt: reset, windows: {} }, at);
         if (db !== undefined && options.sessionId !== undefined) {
           persistObservedSessionRateLimit(db, options.sessionId, vendor, bucket, reset, at);
         }
@@ -723,6 +728,7 @@ export function createObservedQuotaStore({
       return hydrateRateLimitEntries(entries, at, fallbackTtlMs, ensureState, commitState);
     },
     clearVendor(vendor) {
+      provider?.()?.clearVendor(vendor);
       const prefix = `${vendor}\0`;
       for (const key of [...cache.keys()]) {
         if (key.startsWith(prefix)) cache.delete(key);

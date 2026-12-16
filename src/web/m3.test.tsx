@@ -716,7 +716,7 @@ describe("最左栏的额度", () => {
     expect(readQuota).toHaveBeenCalledTimes(2);
   });
 
-  it("reopens Usage after two minutes with the last reading while the next reading is pending", async () => {
+  it("keeps unexpired windows from a groups-only daemon while the next reading is pending", async () => {
     currentQuotaTimers();
     const user = userEvent.setup();
     const quotaReply = (utilization: number) => ({ status: 200, body: {
@@ -740,7 +740,7 @@ describe("最左栏的额度", () => {
     hold = true;
     await user.click(badge());
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(3));
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Usage unavailable")).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
     expect(screen.queryByRole("progressbar", { name: "7d usage" })).not.toBeInTheDocument();
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
@@ -768,7 +768,7 @@ describe("最左栏的额度", () => {
     hold = true;
     await user.click(badge());
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(3));
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Usage unavailable")).not.toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Codex" })).getByText("Loading…")).toBeVisible();
     refresh.resolve(quotaReply(win(0.5), Date.now()));
     expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "50");
@@ -804,7 +804,7 @@ describe("最左栏的额度", () => {
     await waitFor(() => expect(screen.getByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "50"));
   });
 
-  it("keeps the last reading when the refresh read fails", async () => {
+  it("drops the last reading when the refresh read fails", async () => {
     currentQuotaTimers();
     const user = userEvent.setup();
     const reading = { status: 200, body: { groups: [{ vendor: "codex", id: "codex", windows: { five_hour: win(0.25) } }] } };
@@ -814,8 +814,8 @@ describe("最左栏的额度", () => {
     await user.click(badge());
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     await act(() => vi.advanceTimersByTimeAsync(1_000));
-    expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: "5h usage" })).not.toBeInTheDocument();
+    expect(screen.getByText("Usage unavailable")).toBeVisible();
   });
 
   describe("Fetched Antigravity quota on legacy daemons", () => {
@@ -844,7 +844,7 @@ describe("最左栏的额度", () => {
       expect(readQuota).toHaveBeenCalledTimes(1);
 
       await user.click(badge());
-      expect.soft(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("Usage unavailable")).not.toBeInTheDocument();
       const geminiBar = () => within(screen.getByRole("group", { name: "Gemini" })).getByRole("progressbar", { name: "5h usage" });
       expect(geminiBar()).toHaveAttribute("aria-valuenow", "25");
       expect(readQuota).toHaveBeenCalledTimes(2);

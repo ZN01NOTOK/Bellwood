@@ -1,11 +1,9 @@
-// Usage popover: every open asks the daemon for a real refresh, shows the last reading at once, and tells the user
-// whether that reading is updating, could not be updated, or has never arrived.
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuotaRefreshOutcome, QuotaResponse, RateLimitWindow, StateSnapshot, VendorQuotaStatus } from "../shared/index.ts";
+import { QUOTA_FRESH_TTL_MS } from "../shared/limits.ts";
 import { App } from "./App.tsx";
-import { formatQuotaReset } from "./format.ts";
 import { QUOTA_REFRESHING_POLL_MS } from "./limits.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makePm, makeSnapshot, openFirstConversation } from "./test-utils.ts";
 
@@ -83,26 +81,41 @@ afterEach(() => {
 });
 
 describe("opening Usage refreshes every quota vendor through one path", () => {
-  it("shows the last reading marked Updating at once, then swaps in the new reading and stops polling", async () => {
+  it("hides expired readings while loading and stops polling on success", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await boot();
-    await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
+    await waitFor(() => expect(quotaCalls()).toHaveLength(1));
+    expect(within(railNav()).queryByRole("button", { name: /5h usage 10%/ })).toBeNull();
     expect(refreshCalls()).toHaveLength(0);
 
     await openUsage(user);
     expect(refreshCalls()).toHaveLength(1);
     const claude = await screen.findByRole("region", { name: "Claude" });
-    expect(within(claude).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "10");
-    expect(within(claude).getByText("Updating…")).toBeVisible();
+    expect(within(claude).queryByRole("progressbar")).toBeNull();
+    expect(within(claude).getByText("Loading…")).toBeVisible();
 
     settle({ used: 2, fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
     await waitFor(() => expect(within(claude).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "2"));
-    expect(within(claude).queryByText("Updating…")).not.toBeInTheDocument();
+    expect(within(claude).queryByText("Loading…")).not.toBeInTheDocument();
 
     const settledCalls = quotaCalls().length;
-    await tick(20 * QUOTA_REFRESHING_POLL_MS);
+    await tick(3 * QUOTA_REFRESHING_POLL_MS);
     expect(quotaCalls()).toHaveLength(settledCalls);
+    await tick(QUOTA_FRESH_TTL_MS);
+    expect(refreshCalls()).toHaveLength(2);
+    expect(within(claude).getByText("Loading…")).toBeVisible();
+  });
+
+  it("preloads a fresh reading and hides it when a replacement probe starts", async () => {
+    settle({ fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await boot();
+    await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
+    await openUsage(user);
+    const claude = screen.getByRole("region", { name: "Claude" });
+    expect(await within(claude).findByText("Loading…")).toBeVisible();
+    expect(within(claude).queryByRole("progressbar")).toBeNull();
   });
 
   it("asks for a fresh refresh on every open and none while Usage stays closed", async () => {
@@ -118,15 +131,14 @@ describe("opening Usage refreshes every quota vendor through one path", () => {
     expect(refreshCalls()).toHaveLength(2);
   });
 
-  it("keeps the last reading and shows when it was last updated after a failed refresh", async () => {
+  it("drops the old bar after a failed refresh even if returned by an older daemon", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await boot();
     await openUsage(user);
     settle({ lastAttempt: { at: NOW, outcome: "failed" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
-    const claude = screen.getByRole("region", { name: "Claude" });
-    await waitFor(() => expect(within(claude).getByText(`Not updated since ${formatQuotaReset((NOW - 60_000) / 1000)}`)).toBeVisible());
-    expect(within(claude).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "10");
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    expect(screen.queryByText("Loading…")).toBeNull();
   });
 
   it("shows the vendor as Loading until its first reading arrives", async () => {
@@ -144,15 +156,17 @@ describe("opening Usage refreshes every quota vendor through one path", () => {
     expect(within(claude).queryByText("Loading…")).not.toBeInTheDocument();
   });
 
-  it("names a vendor that answered without usage instead of dropping it", async () => {
+  it("hides unavailable vendors even on reopen during a new probe", async () => {
     daemon = { used: null, fetchedAt: null, refreshing: false, lastAttempt: null };
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await boot();
     await openUsage(user);
     settle({ lastAttempt: { at: NOW, outcome: "unavailable" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
-    const claude = await screen.findByRole("region", { name: "Claude" });
-    await waitFor(() => expect(within(claude).getByText("No usage reported")).toBeVisible());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Claude" })).toBeNull());
+    await user.keyboard("{Escape}");
+    await openUsage(user);
+    expect(screen.queryByRole("region", { name: "Claude" })).toBeNull();
   });
 
   it("renders a daemon without vendor status the same as before", async () => {
@@ -162,7 +176,6 @@ describe("opening Usage refreshes every quota vendor through one path", () => {
     await openUsage(user);
     const claude = await screen.findByRole("region", { name: "Claude" });
     expect(within(claude).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "10");
-    for (const text of ["Updating…", "Loading…", "No usage reported"]) expect(within(claude).queryByText(text)).not.toBeInTheDocument();
-    expect(within(claude).queryByText(/Not updated since/)).not.toBeInTheDocument();
+    expect(within(claude).queryByText("Loading…")).not.toBeInTheDocument();
   });
 });

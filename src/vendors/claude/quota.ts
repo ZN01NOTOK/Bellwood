@@ -10,10 +10,11 @@ function parseClaudeQuota(usage: Record<string, unknown>): QuotaResponse {
   for (const key of spec.quota!.windows) {
     const entry = (limits as Record<string, unknown>)[key];
     if (typeof entry !== "object" || entry === null) continue;
-    const { utilization, resets_at } = entry as Record<string, unknown>;
+    const { utilization, resets_at, status } = entry as Record<string, unknown>;
     if (typeof utilization !== "number" || !Number.isFinite(utilization)) continue;
     const resets = typeof resets_at === "string" ? Date.parse(resets_at) : NaN;
-    windows[key] = { utilization: utilization / 100, resetsAt: Number.isFinite(resets) ? resets / 1000 : 0, status: "allowed" };
+    const state = utilization >= 100 ? "rejected" : typeof status === "string" ? status : "allowed";
+    windows[key] = { utilization: state === "rejected" ? 1 : utilization / 100, resetsAt: Number.isFinite(resets) ? resets / 1000 : 0, status: state };
   }
   return { groups: Object.keys(windows).length > 0 ? [{ vendor: spec.id, id: spec.id, windows }] : [] };
 }

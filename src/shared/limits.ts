@@ -321,7 +321,8 @@ export const PROCESS_LEDGER_PURPOSE_MAX_CHARS = 64;
 export const PICK_FOLDER_TIMEOUT_MS = 5 * 60 * 1000;
 
 export const FETCHED_QUOTA_TIMEOUT_MS = 20_000;
-// Opening Usage repeatedly starts at most one vendor CLI probe per vendor in this window.
+export const QUOTA_FRESH_TTL_MS = 15_000;
+// Back off repeated empty or failed probes for unchanged credentials.
 export const QUOTA_REFRESH_MIN_INTERVAL_MS = 15_000;
 export const OBSERVED_QUOTA_FALLBACK_TTL_MS = 15 * 60_000;
 export const OBSERVED_AUTH_FALLBACK_TTL_MS = 30 * 60_000;

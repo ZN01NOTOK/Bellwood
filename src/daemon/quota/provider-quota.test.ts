@@ -71,7 +71,9 @@ console.log("Gemini Models\\tWeekly Limit Remaining\\t75%\\t${iso}");
     },
   });
   try {
-    await service.requestRefresh();
+    const pending = service.requestRefresh();
+    expect.soft(service.snapshot().vendors?.map((v) => v.refreshing)).toEqual([true, true, true]);
+    await pending;
     expect(beforeRefreshes).toEqual([undefined]);
     const { groups } = service.snapshot();
     expect(groups).toEqual(expect.arrayContaining([

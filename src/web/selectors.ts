@@ -340,6 +340,11 @@ export function fetchedQuotaUsage(res: QuotaResponse, now: number = Date.now(), 
       exhausted ||= usage.percent >= 100 || (current && window.status === "rejected");
       return [usage];
     });
+    const limit = group.windows.unscoped;
+    if (current && limit?.status === "rejected" && !isReset(limit.resetsAt, now)) {
+      exhausted = true;
+      windows.push({ key: "unscoped", short: "Limit", percent: 100, resetsAt: limit.resetsAt || null, warning: false });
+    }
     if (windows.length > 0) blocks.push({ id: group.id, name: quota.name, group: name, windows, exhausted });
   }
   return blocks;

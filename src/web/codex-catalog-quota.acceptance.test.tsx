@@ -189,7 +189,7 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
     hold = true;
     await user.click(usageButton());
     await waitFor(() => expect(refreshCalls()).toBe(2));
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Usage unavailable")).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "100");
 
     heldQuota.resolve({ status: 200, body: codexQuotaBody(0, "allowed") });

@@ -1,19 +1,22 @@
-// Invariants: every quota-capable vendor in VENDOR_LIST goes through one collector with the same rules; a probe that
-// answers nothing or fails never replaces the last good reading and never blocks the next refresh past
-// QUOTA_REFRESH_MIN_INTERVAL_MS; a superseded probe's answer is dropped.
 import {
   FETCHED_QUOTA_TIMEOUT_MS,
   PROBE_SHUTDOWN_DRAIN_MS,
+  QUOTA_FRESH_TTL_MS,
   QUOTA_REFRESH_MIN_INTERVAL_MS,
   VENDOR_LIST,
+  WILDCARD_QUOTA_BUCKET,
+  isQuotaExhausted,
+  vendorSpec,
   type AgentVendor,
   type QuotaRefreshOutcome,
   type QuotaResponse,
+  type RateLimitInfo,
   type VendorQuotaStatus,
 } from "../../shared/index.ts";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import type { VendorRuntimeResolver } from "../provider-manager/runtime-resolver.ts";
 import { queryFetchedQuota } from "./fetched-quota.ts";
+import { isValidRateLimitWindow } from "./persisted-rate-limits.ts";
 
 export interface ProviderQuotaSnapshot {
   readonly response: QuotaResponse;
@@ -27,16 +30,9 @@ export interface ProviderQuotaOptions {
 }
 
 export interface ProviderQuota {
-  /**
-   * Postcondition: starts no probe; groups holds each vendor's last good unexpired reading, and vendors holds one entry per
-   * quota-capable vendor whose CLI is installed, with refreshing true while its probe is in flight.
-   */
+  observe(vendor: AgentVendor, bucket: string, info: RateLimitInfo, at: number): void;
+  clearVendor(vendor: AgentVendor): void;
   snapshot(): QuotaResponse;
-  /**
-   * Postcondition: starts one probe per selected vendor (options.vendor, otherwise all) unless one is in flight or the
-   * last attempt started less than QUOTA_REFRESH_MIN_INTERVAL_MS ago; force skips that interval and supersedes an
-   * in-flight probe. Resolves after every probe this call started or joined has settled.
-   */
   requestRefresh(options?: { readonly vendor?: AgentVendor; readonly force?: boolean }): Promise<void>;
   /**
    * Postcondition: requests a refresh of options.vendor (otherwise every quota vendor), forced when options.refresh is true, waits for it at most options.timeoutMs, and returns the readings and probe start times current at that moment.
@@ -58,10 +54,46 @@ interface Probe {
 interface VendorCollector {
   readonly vendor: AgentVendor;
   readonly query: QuotaQuery;
-  reading: { readonly response: QuotaResponse; readonly fetchedAt: number } | null;
+  reading: { readonly response: QuotaResponse; readonly fetchedAt: number; readonly live: boolean } | null;
   lastAttempt: { readonly at: number; readonly outcome: QuotaRefreshOutcome } | null;
-  lastStartedAt: number | null;
+  checking: number;
   current: Probe | null;
+}
+
+function freshGroups(c: VendorCollector, at: number): QuotaResponse["groups"] {
+  if (!c.reading || at - c.reading.fetchedAt >= QUOTA_FRESH_TTL_MS) return [];
+  return currentReading(c.reading.response, at);
+}
+
+function invalidate(c: VendorCollector) {
+  c.current?.abort.abort();
+  c.current = null;
+  c.reading = null;
+  c.lastAttempt = null;
+}
+
+function liveGroups(c: VendorCollector, bucket: string, info: RateLimitInfo, at: number): QuotaResponse["groups"] {
+  const vendor = c.vendor;
+  const spec = vendorSpec(vendor).quota!;
+  const id = bucket === WILDCARD_QUOTA_BUCKET ? vendor : bucket;
+  if (spec.fetched && !spec.fetched.groups.some((group) => group.key === id)) return [];
+  const previous = c.reading && currentReading(c.reading.response, at).find((group) => group.id === id);
+  const windows: QuotaResponse["groups"][number]["windows"] = {};
+  for (const key of spec.windows) {
+    const w = info.windows?.[key];
+    if (!isValidRateLimitWindow(w) || (w.resetsAt > 0 && w.resetsAt * 1000 <= at)) continue;
+    windows[key] = w.status === "rejected" ? { ...w, utilization: 1 } : w;
+  }
+  if (isQuotaExhausted(info, at) && !Object.values(windows).some((w) => w.status === "rejected")) {
+    const candidates = { ...previous?.windows, ...windows };
+    const keys = spec.windows.filter((key) => candidates[key]);
+    const key = keys.find((key) => candidates[key]?.resetsAt === info.resetsAt || candidates[key]?.status === "rejected")
+      ?? (keys.length === 1 ? keys[0] : undefined);
+    if (!key) return [{ vendor, id, windows: { unscoped: { utilization: 1, status: "rejected", resetsAt: info.resetsAt ?? 0 } } }];
+    windows[key] = { utilization: 1, status: "rejected", resetsAt: info.resetsAt ?? candidates[key]?.resetsAt ?? 0 };
+  }
+  if (!Object.keys(windows).length) return [];
+  return [{ vendor, id, windows }];
 }
 
 function currentReading(response: QuotaResponse, at: number): QuotaResponse["groups"] {
@@ -106,7 +138,7 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
   const now = options?.now ?? Date.now;
   const collectors = new Map<AgentVendor, VendorCollector>(VENDOR_LIST.flatMap(({ id, quota }) => {
     const query = quota === undefined ? null : vendorQuery(runtime, id);
-    return query === null ? [] : [[id, { vendor: id, query, reading: null, lastAttempt: null, lastStartedAt: null, current: null }] as const];
+    return query === null ? [] : [[id, { vendor: id, query, reading: null, lastAttempt: null, checking: 0, current: null }] as const];
   }));
   const running = new Set<Probe>();
   const beforeRefreshTasks = new Set<Promise<void>>();
@@ -130,9 +162,8 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     if (closed || c.current !== probe) return;
     c.current = null;
     c.lastAttempt = { at: startedAt, outcome };
-    if (response === undefined) return;
-    c.reading = { response, fetchedAt: startedAt };
-    options?.onFetched?.(c.vendor, response, startedAt);
+    c.reading = response ? { response, fetchedAt: startedAt, live: false } : null;
+    if (response) options?.onFetched?.(c.vendor, response, startedAt);
   };
 
   const start = (c: VendorCollector): Promise<void> => {
@@ -142,12 +173,13 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     let resolveDone!: () => void;
     const probe: Probe = { abort, done: new Promise<void>((resolve) => { resolveDone = resolve; }) };
     c.current = probe;
-    c.lastStartedAt = startedAt;
+    c.reading = null;
     running.add(probe);
     void c.query(abort.signal).then(
       (value) => {
         const groups = value === null ? [] : currentReading(value, now());
-        if (groups.length === 0) settle(c, probe, startedAt, "unavailable");
+        if (now() - startedAt >= QUOTA_FRESH_TTL_MS) settle(c, probe, startedAt, "failed");
+        else if (groups.length === 0) settle(c, probe, startedAt, "unavailable");
         else settle(c, probe, startedAt, "ok", { groups });
       },
       () => settle(c, probe, startedAt, "failed"),
@@ -161,7 +193,8 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
   const refreshOne = (c: VendorCollector, force: boolean): Promise<void> => {
     if (closed || runtime.locateBinary(c.vendor) === null) return Promise.resolve();
     if (!force && c.current !== null) return c.current.done;
-    if (!force && c.lastStartedAt !== null && now() - c.lastStartedAt < QUOTA_REFRESH_MIN_INTERVAL_MS) return Promise.resolve();
+    if (!force && freshGroups(c, now()).length) return Promise.resolve();
+    if (!force && c.lastAttempt && c.lastAttempt.outcome !== "ok" && now() - c.lastAttempt.at < QUOTA_REFRESH_MIN_INTERVAL_MS) return Promise.resolve();
     return start(c);
   };
 
@@ -177,12 +210,13 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     const vendors: VendorQuotaStatus[] = [];
     for (const c of list) {
       if (runtime.locateBinary(c.vendor) === null) continue;
-      const current = c.reading === null ? [] : currentReading(c.reading.response, at);
+      const current = freshGroups(c, at);
       groups.push(...current);
       vendors.push({
         vendor: c.vendor,
         fetchedAt: current.length > 0 ? c.reading!.fetchedAt : null,
-        refreshing: c.current !== null,
+        refreshing: c.current !== null || c.checking > 0,
+        ...(c.checking && current.length ? { checkingCredentials: true } : {}),
         lastAttempt: c.lastAttempt,
       });
     }
@@ -190,14 +224,30 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
   };
 
   return {
+    clearVendor(vendor) {
+      const c = collectors.get(vendor);
+      if (c) invalidate(c);
+    },
+    observe(vendor, bucket, info, at) {
+      const c = collectors.get(vendor);
+      if (!c || closed || (c.reading && c.reading.fetchedAt > at)) return;
+      const groups = liveGroups(c, bucket, info, at);
+      if (!groups.length) return;
+      invalidate(c);
+      c.reading = { response: { groups }, fetchedAt: at, live: true };
+      c.lastAttempt = { at, outcome: "ok" };
+    },
     snapshot: () => snapshotOf(closed ? [] : [...collectors.values()]),
     async requestRefresh(opts) {
       if (closed) return;
+      const list = selected(opts?.vendor);
       if (options?.onBeforeRefresh !== undefined) {
+        for (const c of list) c.checking++;
         await runBeforeRefresh(opts?.vendor);
+        for (const c of list) c.checking--;
         if (closed) return;
       }
-      await Promise.all(selected(opts?.vendor).map((c) => refreshOne(c, opts?.force === true)));
+      await Promise.all(list.map((c) => refreshOne(c, opts?.force === true)));
     },
     async getSnapshot(opts) {
       if (closed) return { response: { groups: [] }, probedAt: {} };
@@ -234,7 +284,8 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
       const response = snapshotOf(closed ? [] : list);
       const probedAt: Partial<Record<AgentVendor, number>> = {};
       for (const status of response.vendors ?? []) {
-        if (status.fetchedAt !== null) probedAt[status.vendor] = status.fetchedAt;
+        // Never reconcile a live event back into the observed store as an independent probe.
+        if (status.fetchedAt !== null && !collectors.get(status.vendor)?.reading?.live) probedAt[status.vendor] = status.fetchedAt;
       }
       return { response: { groups: response.groups }, probedAt };
     },

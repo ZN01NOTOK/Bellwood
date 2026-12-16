@@ -417,17 +417,18 @@ export interface ModelsResponse {
 
 export type QuotaRefreshOutcome = "ok" | "unavailable" | "failed";
 
-/** One quota-capable vendor whose CLI is installed. fetchedAt is the probe start time of the readings in groups. */
+/** fetchedAt is the probe start time or the time of a live session observation. */
 export interface VendorQuotaStatus {
   vendor: AgentVendor;
   fetchedAt: number | null;
   refreshing: boolean;
+  checkingCredentials?: boolean;
   lastAttempt: { at: number; outcome: QuotaRefreshOutcome } | null;
 }
 
-/** groups holds the last good reading per vendor; daemons older than vendors status omit it. */
+/** Older daemons omit per-vendor status. */
 export interface QuotaResponse {
-  groups: Array<{ vendor?: AgentVendor; id: string; windows: Partial<Record<QuotaWindowKey, RateLimitWindow>> }>;
+  groups: Array<{ vendor?: AgentVendor; id: string; windows: Partial<Record<QuotaWindowKey | "unscoped", RateLimitWindow>> }>;
   vendors?: VendorQuotaStatus[];
 }
 

@@ -3,15 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
-import { QUOTA_REFRESH_MIN_INTERVAL_MS, VENDOR_LIST, type AgentVendor, type QuotaResponse } from "../../shared/index.ts";
+import { QUOTA_FRESH_TTL_MS, QUOTA_REFRESH_MIN_INTERVAL_MS, VENDOR_LIST, type AgentVendor, type QuotaResponse } from "../../shared/index.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { createManagedProviderSecrets, createVendorRuntimeResolver } from "../provider-manager/index.ts";
 import { createProviderQuota, type ProviderQuota } from "./provider-quota.ts";
+import { createObservedQuotaStore } from "./observed-quota.ts";
 
 // The login marker sits outside every vendor config directory, like the macOS keychain item that a Claude Code re-login
 // rewrites: the daemon cannot see the login change through any file it watches.
 interface Login {
+  readonly status?: string;
+  readonly fail?: boolean;
   readonly used: number;
   readonly slowMs?: number;
 }
@@ -25,6 +28,7 @@ const fs = require("node:fs");
 fs.appendFileSync(${JSON.stringify(calls)}, ${JSON.stringify(`${vendor}\n`)});
 const login = fs.existsSync(${JSON.stringify(marker)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(marker)}, "utf8")) : null;
 const later = (fn) => login && login.slowMs ? setTimeout(fn, login.slowMs) : fn();
+if (login?.fail) process.exit(1);
 `;
 
 const FIXTURES: Readonly<Record<string, Fixture>> = {
@@ -36,7 +40,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (request.subtype !== "get_usage") return reply({});
   later(() => reply(login === null
     ? { subscription_type: null, rate_limits_available: false, rate_limits: null }
-    : { rate_limits_available: true, rate_limits: { five_hour: { utilization: login.used, resets_at: ${JSON.stringify(resetIso)} }, seven_day: null } }));
+    : { rate_limits_available: true, rate_limits: { five_hour: { utilization: login.used, status: login.status, resets_at: ${JSON.stringify(resetIso)} }, seven_day: null } }));
 });
 `,
   },
@@ -141,6 +145,65 @@ describe("every quota-capable vendor recovers its usage after a login change wit
     expect(Object.keys(FIXTURES).sort()).toEqual([...QUOTA_VENDORS].sort());
   });
 
+  it("publishes live usage, exhaustion and credential invalidation before the next probe", async () => {
+    const t = rig("claude", { used: 40 });
+    const observed = createObservedQuotaStore({ provider: () => t.service });
+    await t.service.requestRefresh();
+    observed.observeRateLimit("claude", { status: "allowed", resetsAt: null, windows: {
+      five_hour: { utilization: 0.88, resetsAt: 0, status: "allowed" },
+    } });
+    expect.soft(usedOf(t.service.snapshot(), "claude")).toEqual([88]);
+    observed.observeTurnError("claude", "You've reached your limit");
+    expect.soft(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
+    observed.clearVendor("claude");
+    expect.soft(t.service.snapshot().groups).toEqual([]);
+    t.login({ used: 3 });
+    await t.service.requestRefresh();
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([3]);
+  });
+
+  it("discards an in-flight probe after a live limit and never invents a window for an unscoped error", async () => {
+    const t = rig("claude", { used: 88, slowMs: 30_000 });
+    const observed = createObservedQuotaStore({ provider: () => t.service });
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls("claude")).toBe(1);
+    observed.observeTurnError("claude", "You've reached your limit");
+    await pending;
+    expect(t.service.snapshot().groups[0]?.windows).toEqual({ unscoped: { utilization: 1, status: "rejected", resetsAt: 0 } });
+    expect((await t.service.getSnapshot()).probedAt).toEqual({});
+  });
+
+  it("expires a live reading and bypasses the cooldown when a window resets early", async () => {
+    const t = rig("claude", { used: 5 });
+    const at = Date.now();
+    t.service.observe("claude", "*", { status: "allowed", resetsAt: null, windows: {
+      five_hour: { status: "allowed", utilization: 0.8, resetsAt: (at + 1000) / 1000 },
+    } }, at);
+    t.advance(2000);
+    await t.service.requestRefresh();
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([5]);
+    t.advance(QUOTA_FRESH_TTL_MS);
+    expect(t.service.snapshot().groups).toEqual([]);
+  });
+
+  it("drops a reading after a failed probe", async () => {
+    const t = rig("claude", { used: 55 });
+    await t.service.requestRefresh();
+    t.login({ used: 0, fail: true });
+    await t.service.requestRefresh({ force: true });
+    expect(statusOf(t.service.snapshot(), "claude")?.lastAttempt?.outcome).toBe("failed");
+    expect(t.service.snapshot().groups).toEqual([]);
+  });
+
+  it("preserves Claude's rejected status and infers rejection at 100%", async () => {
+    const t = rig("claude", { used: 88, status: "rejected" });
+    await t.service.requestRefresh();
+    expect.soft(t.service.snapshot().groups[0]?.windows.five_hour?.status).toBe("rejected");
+    t.login({ used: 100 });
+    await t.service.requestRefresh({ force: true });
+    expect(t.service.snapshot().groups[0]?.windows.five_hour?.status).toBe("rejected");
+  });
+
   describe.each(QUOTA_VENDORS)("%s", (vendor) => {
     it("shows the new login's usage on the next refresh after a logged-out answer", async () => {
       const t = rig(vendor, null);
@@ -158,7 +221,7 @@ describe("every quota-capable vendor recovers its usage after a login change wit
       expect(statusOf(after, vendor)?.fetchedAt).toEqual(expect.any(Number));
     });
 
-    it("keeps the last reading, marked by its probe time, when a later refresh answers logged out", async () => {
+    it("drops the last reading when a later refresh answers logged out", async () => {
       const t = rig(vendor, { used: 40 });
       await t.service.requestRefresh();
       const fetchedAt = statusOf(t.service.snapshot(), vendor)?.fetchedAt;
@@ -168,8 +231,8 @@ describe("every quota-capable vendor recovers its usage after a login change wit
       t.advance(QUOTA_REFRESH_MIN_INTERVAL_MS);
       await t.service.requestRefresh();
       const after = t.service.snapshot();
-      expect(usedOf(after, vendor)).toEqual([40]);
-      expect(statusOf(after, vendor)).toMatchObject({ fetchedAt, lastAttempt: { outcome: "unavailable" } });
+      expect(usedOf(after, vendor)).toEqual([]);
+      expect(statusOf(after, vendor)).toMatchObject({ fetchedAt: null, lastAttempt: { outcome: "unavailable" } });
     });
 
     it("replaces the reading when the user signs in to another account", async () => {

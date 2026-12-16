@@ -56,8 +56,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     script: (marker, calls, resetIso) => `${preamble("agy", marker, calls)}
 if (process.argv.slice(2).join(" ") !== "-p /usage") process.exit(1);
 if (login === null) {
-  console.error("Authentication required. Please visit the URL to log in:\\nWaiting for authentication (timeout 60s)...");
-  setTimeout(() => {}, 60_000);
+  console.error("Error: authentication required. Run 'agy' to log in, then retry.");
+  process.exitCode = 1;
 } else later(() => { console.log("Gemini Models\\tWeekly Limit Remaining\\t" + (100 - login.used) + "%\\t${resetIso}"); });
 `,
   },

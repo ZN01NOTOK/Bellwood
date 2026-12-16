@@ -212,6 +212,11 @@ describe("opening Usage probes again and shows only what the probes answered", (
     settle({ lastAttempt: { at: NOW, outcome: "unavailable" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
     await waitFor(() => expect(claudeSection()).not.toBeInTheDocument());
+    await user.keyboard("{Escape}");
+    await openUsage(user);
+    expect(refreshCalls()).toHaveLength(2);
+    expect(claudeSection()).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
   });
 
   it("marks a daemon without vendor status as Loading only until its one reply arrives", async () => {

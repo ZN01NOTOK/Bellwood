@@ -121,4 +121,17 @@ describe("provider responses without quota", () => {
       await expect(queryCodexQuota(options)).rejects.toThrow("usage endpoint timed out");
     });
   });
+
+  it("recognizes the interactive Antigravity login prompt while it waits for authentication", async () => {
+    const script = 'console.error("Authentication required. Please visit the URL to log in:"); setTimeout(() => {}, 60_000);';
+    await usingFixture(script, async (options) => {
+      await expect(queryFetchedQuota({ ...options, vendor: "agy", spec })).resolves.toBeNull();
+    });
+  });
+
+  it("keeps an ordinary Antigravity error retryable", async () => {
+    await usingFixture('console.error("Error: usage endpoint timed out"); process.exitCode = 1;', async (options) => {
+      await expect(queryFetchedQuota({ ...options, vendor: "agy", spec })).rejects.toThrow("Could not read agy quota");
+    });
+  });
 });

@@ -141,6 +141,19 @@ describe("ProjectList", () => {
     expect(screen.getByRole("button", { name: /^Old Work(?:\s+Deletes|\s*$)/ })).toBeInTheDocument();
   });
 
+  it("turns the Archived chevron instantly, without a transform transition", async () => {
+    const user = userEvent.setup();
+    renderList({ entries: [entry(1, { name: "Live" }), entry(2, { name: "Old Work", archived: true })] });
+    const toggle = screen.getByRole("button", { name: /Archived/ });
+    const chevron = toggle.querySelector("svg");
+    expect(chevron).not.toBeNull();
+    expect(chevron).not.toHaveClass("rotate-90");
+
+    await user.click(toggle);
+    expect(chevron).toHaveClass("rotate-90");
+    expect(chevron?.getAttribute("class") ?? "").not.toMatch(/transition|animate/);
+  });
+
   it("marks the active row, keeps every name at one weight, and shows an amber ask dot and a cobalt reply dot", () => {
     renderList({
       entries: [entry(1, { name: "Ask PM" }), entry(2, { name: "Wait PM" }), entry(3, { name: "Read PM", text: "Done." })],

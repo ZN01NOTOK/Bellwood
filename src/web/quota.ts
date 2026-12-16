@@ -16,7 +16,11 @@ const NO_QUOTA: QuotaVendor[] = [];
 const NO_STATUSES: QuotaVendorStatusView[] = [];
 const quotaKey = (client: HubClient) => ["quota", client.device ?? ""] as const;
 
-function quotaView(data: QuotaResponse | undefined, asOf: number, current: boolean) {
+function freshUntil(data: QuotaResponse, fetchedAt: number, receivedAt: number) {
+  return (data.snapshotAt === undefined ? receivedAt : fetchedAt) + QUOTA_FRESH_TTL_MS;
+}
+
+function quotaView(data: QuotaResponse | undefined, asOf: number, current: boolean, receivedAt: number, fetching: boolean) {
   if (!data) return { rows: NO_QUOTA, statuses: NO_STATUSES };
   const blocks = fetchedQuotaUsage(data, asOf, current);
   if (!current || !data.vendors) return { rows: blocks, statuses: NO_STATUSES };
@@ -27,8 +31,9 @@ function quotaView(data: QuotaResponse | undefined, asOf: number, current: boole
     if (lastAttempt?.outcome === "failed" && !refreshing) continue;
     const name = vendorSpec(vendor).quota?.name;
     if (!name) continue;
-    const fresh = (!refreshing || checkingCredentials) && fetchedAt != null && fetchedAt + QUOTA_FRESH_TTL_MS > asOf && lastAttempt?.outcome !== "failed";
+    const fresh = (!refreshing || checkingCredentials) && fetchedAt != null && freshUntil(data, fetchedAt, receivedAt) > asOf && lastAttempt?.outcome !== "failed";
     const visible = fresh ? blocks.filter((block) => block.name === name) : [];
+    if (!visible.length && !refreshing && !fetching) continue;
     statuses.push({ name, loading: !visible.length });
     rows.push(...visible);
   }
@@ -67,7 +72,7 @@ export function useFetchedQuota(
   const options = useMemo(() => fetchedQuotaOptions(client, current), [client, current]);
   // With nothing cached, the refresh on open is the first read, so the query itself only polls.
   const cached = qc.getQueryData(options.queryKey) !== undefined;
-  const { data, isFetching, isError } = useQuery({
+  const { data, dataUpdatedAt, isFetching, isError } = useQuery({
     ...options,
     enabled: preload || (enabled && cached),
     refetchOnMount: false,
@@ -75,24 +80,27 @@ export function useFetchedQuota(
     refetchOnReconnect: false,
     refetchInterval: ({ state }) => state.status !== "error" && isRefreshing(state.data) ? QUOTA_REFRESHING_POLL_MS : false,
   }, qc);
+  const offset = (data?.snapshotAt ?? dataUpdatedAt) - dataUpdatedAt;
   const deadlines = useMemo(() => [
     ...data?.groups.flatMap((g) => Object.values(g.windows).map((w) => w.resetsAt * 1000)) ?? [],
-    ...data?.vendors?.flatMap((v) => v.fetchedAt == null ? [] : [v.fetchedAt + QUOTA_FRESH_TTL_MS]) ?? [],
-  ], [data]);
+    ...data?.vendors?.flatMap((v) => v.fetchedAt == null ? [] : [freshUntil(data, v.fetchedAt, dataUpdatedAt)]) ?? [],
+  ].filter((t) => t > 0).map((t) => t - offset), [data, dataUpdatedAt, offset]);
   const now = useRerenderAt(deadlines);
   const asOf = deadlines.reduce((last, t) => t <= now ? Math.max(last, t) : last, 0);
-  const expired = current && data?.vendors && asOf > 0 ? asOf : 0;
-  const previous = useRef({ expired, data, enabled });
+  const expired = current && data?.vendors && asOf > dataUpdatedAt ? asOf : 0;
+  const previous = useRef({ expired, enabled });
   useEffect(() => {
-    const due = previous.current.enabled && previous.current.data === data && expired > previous.current.expired;
-    previous.current = { expired, data, enabled };
+    const due = previous.current.enabled && expired > previous.current.expired;
+    previous.current = { expired, enabled };
     if (enabled && due) refreshOnOpen(qc, client, options);
-  }, [enabled, data, expired, qc, client, options]);
+  }, [enabled, expired, qc, client, options]);
   useEffect(() => {
     if (enabled) refreshOnOpen(qc, client, options);
   }, [enabled, qc, client, options]);
   const answer = current && isError ? undefined : data;
-  const { rows, statuses } = useMemo(() => quotaView(answer, asOf, current), [answer, asOf, current]);
+  const pending = enabled && (isFetching || expired > 0);
+  const { rows, statuses } = useMemo(() => quotaView(answer, asOf + offset, current, dataUpdatedAt, pending),
+    [answer, asOf, offset, current, dataUpdatedAt, pending]);
   const loading = answer === undefined && isFetching;
   return useMemo(() => ({ rows, statuses, loading }), [rows, statuses, loading]);
 }

@@ -23,12 +23,13 @@ interface FakeClaudeQuota {
 let api: FakeApi;
 let daemon: FakeClaudeQuota;
 let legacy = false;
+let clockOffset = 0;
 
 function reply(): QuotaResponse {
   const groups = daemon.used === null ? [] : [{ vendor: "claude" as const, id: "claude", windows: { five_hour: win(daemon.used) } }];
   if (legacy) return { groups };
   const status: VendorQuotaStatus = { vendor: "claude", fetchedAt: daemon.fetchedAt, refreshing: daemon.refreshing, lastAttempt: daemon.lastAttempt };
-  return { groups, vendors: [status] };
+  return { groups, vendors: [status], snapshotAt: Date.now() + clockOffset };
 }
 
 function snapshot(): StateSnapshot {
@@ -72,6 +73,7 @@ const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"], shouldAdvanceTime: true, now: NOW });
   legacy = false;
+  clockOffset = 0;
   daemon = { used: 10, fetchedAt: NOW - 60_000, refreshing: false, lastAttempt: { at: NOW - 60_000, outcome: "ok" } };
 });
 
@@ -81,6 +83,28 @@ afterEach(() => {
 });
 
 describe("opening Usage refreshes every quota vendor through one path", () => {
+  it.each([-60_000, 60_000])("uses remaining freshness with %ims daemon clock skew", async (offset) => {
+    clockOffset = offset;
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await boot();
+    await openUsage(user);
+    settle({ used: 42, fetchedAt: Date.now() + offset - QUOTA_FRESH_TTL_MS + 5000 });
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "42");
+    await tick(5000);
+    expect(refreshCalls()).toHaveLength(2);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("never leaves an idle vendor loading when the successful reading expired before polling", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await boot();
+    await openUsage(user);
+    settle({ used: null, fetchedAt: null });
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
   it("hides expired readings while loading and stops polling on success", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await boot();

@@ -57,7 +57,7 @@ export interface BucketQuotaObservation {
 export type QuotaReconcileOutcome = "recorded" | "cleared" | "unchanged";
 
 export interface ObservedQuotaStoreOptions {
-  provider?: () => Pick<ProviderQuota, "observe" | "clearVendor"> | undefined;
+  provider?: () => Pick<ProviderQuota, "observe" | "clearVendor" | "clearLiveRejection"> | undefined;
   now?: () => number;
   fallbackTtlMs?: number;
   authFallbackTtlMs?: number;
@@ -679,6 +679,7 @@ export function createObservedQuotaStore({
       const key = bucketKey(vendor, bucket);
       const hadActive = cache.has(key);
       cache.delete(key);
+      provider?.()?.clearLiveRejection(vendor, bucket);
       if (db !== undefined && hadActive) clearPersistedVendorRateLimits(db, vendor, { bucket, clearAll: true });
     },
     reconcileFetched(vendor, fetched, probedAt, at = now()) {

@@ -417,7 +417,7 @@ export interface ModelsResponse {
 
 export type QuotaRefreshOutcome = "ok" | "unavailable" | "failed";
 
-/** fetchedAt is the probe start time or the time of a live session observation. */
+/** fetchedAt is the probe completion time or the time of a live session observation. */
 export interface VendorQuotaStatus {
   vendor: AgentVendor;
   fetchedAt: number | null;
@@ -428,6 +428,8 @@ export interface VendorQuotaStatus {
 
 /** Older daemons omit per-vendor status. */
 export interface QuotaResponse {
+  /** Daemon clock at serialization, so clients can translate deadlines to their own clock. */
+  snapshotAt?: number;
   groups: Array<{ vendor?: AgentVendor; id: string; windows: Partial<Record<QuotaWindowKey | "unscoped", RateLimitWindow>> }>;
   vendors?: VendorQuotaStatus[];
 }

@@ -141,6 +141,72 @@ function statusOf(response: QuotaResponse, vendor: AgentVendor) {
 }
 
 describe("every quota-capable vendor recovers its usage after a login change without a daemon restart", () => {
+  it.each([14_600, 15_600])("keeps a successful %ims probe fresh from settlement through the next poll", async (duration) => {
+    const t = rig("agy", { used: 40 });
+    const pending = t.service.requestRefresh();
+    t.advance(duration);
+    await pending;
+    t.advance(1000);
+    const response = t.service.snapshot();
+    expect(usedOf(response, "agy")).toEqual([40]);
+    expect(response.snapshotAt).toBe(statusOf(response, "agy")!.fetchedAt! + 1000);
+    t.advance(QUOTA_FRESH_TTL_MS - 1000);
+    expect(t.service.snapshot().groups).toEqual([]);
+  });
+
+  it("keeps a rejected week across a short-window recovery until its reset", () => {
+    const t = rig("codex", null);
+    const observed = createObservedQuotaStore({ provider: () => t.service });
+    const at = Date.now();
+    const week = { status: "rejected", utilization: 1, resetsAt: at / 1000 + 8 } as const;
+    observed.observeRateLimit("codex", { status: "rejected", resetsAt: null, windows: {
+      five_hour: { ...week, resetsAt: at / 1000 + 3 }, seven_day: week,
+    } }, { at });
+    t.advance(4000);
+    observed.observeRateLimit("codex", { status: "allowed", resetsAt: null, windows: {
+      five_hour: { status: "allowed", utilization: 0, resetsAt: 0 },
+    } }, { at: at + 4000 });
+    expect(t.service.snapshot().groups[0]?.windows).toMatchObject({ five_hour: { utilization: 0 }, seven_day: week });
+    t.advance(5000);
+    expect(usedOf(t.service.snapshot(), "codex")).toEqual([0]);
+  });
+
+  it("requires a strictly later reading to recover from rejection", () => {
+    const t = rig("claude", null);
+    const observed = createObservedQuotaStore({ provider: () => t.service });
+    const at = Date.now();
+    const allowed = { status: "allowed", resetsAt: null, windows: {
+      five_hour: { status: "allowed", utilization: 0.88, resetsAt: 0 },
+    } } as const;
+    observed.observeRateLimit("claude", allowed, { at });
+    observed.observeTurnError("claude", "You've reached your limit", { at });
+    observed.observeRateLimit("claude", allowed, { at });
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
+    observed.observeRateLimit("claude", allowed, { at: at + 1 });
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([88]);
+  });
+
+  it("keeps the fresh secondary window when a turn error confirms the primary limit", () => {
+    const t = rig("claude", null);
+    const observed = createObservedQuotaStore({ provider: () => t.service });
+    const at = Date.now();
+    observed.observeRateLimit("claude", { status: "rejected", resetsAt: null, windows: {
+      five_hour: { status: "rejected", utilization: 1, resetsAt: at / 1000 + 300 },
+      seven_day: { status: "allowed", utilization: 0.18, resetsAt: at / 1000 + 600 },
+    } }, { at });
+    observed.observeTurnError("claude", "You've reached your limit", { at: at + 1 });
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100, 18]);
+  });
+
+  it("clears the unscoped live rejection on turn success", () => {
+    const t = rig("claude", null);
+    const observed = createObservedQuotaStore({ provider: () => t.service });
+    observed.observeTurnError("claude", "You've reached your limit");
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
+    observed.observeTurnSuccess("claude");
+    expect(t.service.snapshot().groups).toEqual([]);
+  });
+
   it("has a login fixture for every vendor that declares quota", () => {
     expect(Object.keys(FIXTURES).sort()).toEqual([...QUOTA_VENDORS].sort());
   });

@@ -135,7 +135,8 @@ rl.on("line", (line) => {
     const pending = service.requestRefresh();
     now += 2_500;
     await pending;
-    expect(service.snapshot().vendors).toEqual([{ vendor: "codex", fetchedAt: NOW, refreshing: false, lastAttempt: { at: NOW, outcome: "ok" } }]);
+    expect(service.snapshot().vendors).toEqual([{ vendor: "codex", fetchedAt: now, refreshing: false, lastAttempt: { at: NOW, outcome: "ok" } }]);
+    expect((await service.getSnapshot()).probedAt.codex).toBe(NOW);
     expect(fetchedEvents).toEqual([{ vendor: "codex", probedAt: NOW, used: 1 }]);
     expect(observed.getActive("codex", { at: now })).toMatchObject({ vendor: "codex", source: "fetched" });
 

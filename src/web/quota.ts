@@ -38,7 +38,7 @@ function quotaView(data: QuotaResponse | undefined, blocks: QuotaVendor[], pendi
     const name = isAgentVendor(vendor) ? vendorSpec(vendor).quota?.name : undefined;
     const outcome = lastAttempt?.outcome;
     if (name === undefined || outcome === "unavailable") continue;
-    const loading = pending || refreshing;
+    const loading = pending || (refreshing && !readFailed);
     view.loading ||= loading;
     const failed = outcome === "failed" || readFailed;
     if (failed && fetchedAt === null) continue;

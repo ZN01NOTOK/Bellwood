@@ -77,6 +77,7 @@ function assertCommandRunnable(ctx: LedgerContext, clock: TriggerClock | null): 
 function toActiveRule(row: TriggerDbRow): ActiveTrigger {
   return {
     id: row.id, revision: row.revision, pmId: row.pm_id, name: row.name, command: row.command, body: row.body, once: row.once === 1,
+    graphId: row.graph_id, workerId: row.worker_id,
     expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at, maxPerHour: row.max_per_hour,
   };
 }

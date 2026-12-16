@@ -1,12 +1,13 @@
 import type { Change } from "../../shared/api.ts";
 import { systemEventOf, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { LedgerContext } from "./context.ts";
-import type { ActiveTrigger } from "../triggers/runner.ts";
+import type { EndedTriggerOwner, TriggerNotification } from "../triggers/runner.ts";
 import { toTrigger, type TriggerDbRow } from "./trigger-store.ts";
 
 const IN_FLIGHT: ReadonlySet<string | null> = new Set(["queued", "delivered", "processing"]);
 
-type Changed = (ruleOrInactiveId: ActiveTrigger | number) => void;
+type Changed = (change: TriggerNotification) => void;
+const OWNER_COLUMNS = { pmId: "pm_id", graphId: "graph_id", workerId: "worker_id" } as const;
 
 export interface TriggerSignals {
   /** The rule set changed outside the runner. */
@@ -25,7 +26,7 @@ export function createTriggerSignals(ctx: LedgerContext): TriggerSignals {
   const { db, emitChange, subscribe } = ctx;
   const changedListeners = new Set<Changed>();
   const idleListeners = new Set<(pmId: PmId) => void>();
-  const ended: Array<{ column: "graph_id" | "worker_id" | "pm_id"; id: number }> = [];
+  const ended: EndedTriggerOwner[] = [];
 
   const changed: Changed = (change) => {
     for (const listener of changedListeners) listener(change);
@@ -35,16 +36,22 @@ export function createTriggerSignals(ctx: LedgerContext): TriggerSignals {
     for (const listener of idleListeners) listener(pmId);
   };
 
+  function ownerEnded(owner: EndedTriggerOwner["owner"], id: number) {
+    const event = { owner, id };
+    ended.push(event);
+    changed(event);
+  }
+
   subscribe(ctx.changeListeners, (change: Change) => {
     switch (change.type) {
       case "task_graph.updated":
-        if (change.data.graph.status !== "active") ended.push({ column: "graph_id", id: change.data.graph.id });
+        if (change.data.graph.status !== "active") ownerEnded("graphId", change.data.graph.id);
         return;
       case "worker.ended":
-        ended.push({ column: "worker_id", id: change.data.workerId });
+        ownerEnded("workerId", change.data.workerId);
         return;
       case "pm.updated":
-        if (change.data.pm.archivedAt != null) ended.push({ column: "pm_id", id: change.data.pm.id });
+        if (change.data.pm.archivedAt != null) ownerEnded("pmId", change.data.pm.id);
         return;
       case "session.status":
         if (change.data.session.activity === "idle") idle(change.data.session.pmId);
@@ -59,10 +66,13 @@ export function createTriggerSignals(ctx: LedgerContext): TriggerSignals {
 
   subscribe(ctx.commitListeners, () => {
     if (ended.length === 0) return;
-    for (const { column, id } of ended.splice(0)) {
-      for (const row of db.all<TriggerDbRow>(`SELECT * FROM triggers WHERE ${column} = ? AND enabled = 0 ORDER BY id`, id)) {
-        changed(row.id);
-        emitChange({ type: "trigger.updated", data: { trigger: toTrigger(row) } });
+    for (const { owner, id } of ended.splice(0)) {
+      try {
+        for (const row of db.all<TriggerDbRow>(`SELECT * FROM triggers WHERE ${OWNER_COLUMNS[owner]} = ? AND enabled = 0 ORDER BY id`, id)) {
+          emitChange({ type: "trigger.updated", data: { trigger: toTrigger(row) } });
+        }
+      } catch (error) {
+        console.error("Failed to publish disabled triggers", owner, id, error);
       }
     }
   });

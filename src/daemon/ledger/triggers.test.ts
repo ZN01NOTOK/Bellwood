@@ -360,6 +360,8 @@ describe("pause, archive and removal", () => {
     await wait(0);
     changes = [];
     ledger.archivePm(lin.pmId);
+    const sequence = changes.map(change => change.seq);
+    expect(sequence).toEqual([...sequence].sort((a, b) => a - b));
     await wait(2 * DAY);
     expect(jobs[0]!.job.signal.aborted).toBe(true);
     expect(fires()).toEqual([]);

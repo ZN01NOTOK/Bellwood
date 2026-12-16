@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { systemEventOf } from "../../shared/domain.ts";
 import type { HubArgs } from "../../shared/hub.ts";
-import { TRIGGER_LINK_EXPIRES_DEFAULT_MS } from "../../shared/limits.ts";
+import { TRIGGER_CRASH_BACKOFF_MAX_MS, TRIGGER_LINK_EXPIRES_DEFAULT_MS } from "../../shared/limits.ts";
 import { isGraphReadyNotice } from "../../shared/pm-notice.ts";
-import type { TriggerChange } from "../triggers/runner.ts";
+import { createTriggerRunner, type TriggerChange } from "../triggers/runner.ts";
+import type { TriggerJob } from "../triggers/launch.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
 
@@ -62,24 +63,56 @@ describe("triggers linked to a graph or a Worker", () => {
     const worker = f.ledger.hubCall(f.lin.sessionId, "worker.start", { title: "等发布", task: "等发布", noWorktree: true }).data.worker;
     const onWorker = add({ workerId: worker.id }).data.trigger;
     const other = add({}).data.trigger;
+    const secondPm = f.createPm("另一项目经理");
+    const independent = f.ledger.hubCall(secondPm.sessionId, "trigger.add", { name: "外部检查", on: "listen", body: "检查" }).data.trigger;
 
-    const active = new Set([command.id, clock.id, onCancelled.id, onWorker.id, other.id]);
-    f.ledger.triggers.onChanged(change => {
-      if (typeof change === "number") active.delete(change);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const jobs: TriggerJob[] = [];
+    const runner = createTriggerRunner({
+      ...f.ledger.triggers, now: () => f.clock.now,
+      run: job => new Promise(resolve => {
+        jobs.push(job);
+        job.signal.addEventListener("abort", () => resolve({ code: null, stderr: "", runtimeMs: 0 }), { once: true });
+      }),
     });
-    f.ledger.hubCall(f.lin.sessionId, "graph.finish", { graphId: finished, summary: "交付了", unmergedOk: true });
-    expect([...active]).toEqual([onCancelled.id, onWorker.id, other.id]);
-    f.ledger.hubCall(f.lin.sessionId, "graph.cancel", { graphId: cancelled, reason: "不做了" });
-    expect([...active]).toEqual([onWorker.id, other.id]);
-    f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: worker.id });
-    expect([...active]).toEqual([other.id]);
+    f.ledger.triggers.onChanged(runner.notifyChanged);
+    runner.start();
+    const active = () => jobs.filter(job => !job.signal.aborted).map(job => job.id);
+    const all = f.db.all.bind(f.db);
+    vi.spyOn(f.db, "all").mockImplementation((sql, ...args) => {
+      if (sql.includes("AND enabled = 0 ORDER BY id")) throw Error("broadcast read failed");
+      return all(sql, ...args);
+    });
+    try {
+      const transaction = f.db.transaction.bind(f.db);
+      vi.spyOn(f.db, "transaction").mockImplementationOnce(fn => transaction(() => {
+        fn();
+        throw Error("rollback worker end");
+      }));
+      expect(() => f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: worker.id })).toThrow("rollback worker end");
+      expect(active()).toEqual([command.id, onCancelled.id, onWorker.id, other.id, independent.id]);
+      f.ledger.hubCall(f.lin.sessionId, "graph.finish", { graphId: finished, summary: "交付了", unmergedOk: true });
+      expect(active()).toEqual([onCancelled.id, onWorker.id, other.id, independent.id]);
+      f.ledger.hubCall(f.lin.sessionId, "graph.cancel", { graphId: cancelled, reason: "不做了" });
+      expect(active()).toEqual([onWorker.id, other.id, independent.id]);
+      f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: worker.id });
+      expect(active()).toEqual([other.id, independent.id]);
 
-    for (const { id } of [command, clock, onCancelled, onWorker]) {
-      expect(shown(id)).toMatchObject({ status: "closed", enabled: false, nextFireAt: null });
-      expect(() => f.ledger.hubCall(f.lin.sessionId, "trigger.resume", { triggerId: id })).toThrow(/已经结束/u);
-      expect(() => f.ledger.hubCall(f.lin.sessionId, "trigger.edit", { triggerId: id, name: "x" })).toThrow(/已经结束/u);
+      for (const { id } of [command, clock, onCancelled, onWorker]) {
+        expect(shown(id)).toMatchObject({ status: "closed", enabled: false, nextFireAt: null });
+        expect(() => f.ledger.hubCall(f.lin.sessionId, "trigger.resume", { triggerId: id })).toThrow(/已经结束/u);
+        expect(() => f.ledger.hubCall(f.lin.sessionId, "trigger.edit", { triggerId: id, name: "x" })).toThrow(/已经结束/u);
+      }
+      expect(fires()).toEqual([]);
+      f.ledger.archivePm(f.lin.pmId);
+      expect(active()).toEqual([independent.id]);
+      f.clock.now += TRIGGER_CRASH_BACKOFF_MAX_MS + 1;
+      await vi.advanceTimersByTimeAsync(TRIGGER_CRASH_BACKOFF_MAX_MS + 1);
+      expect(jobs).toHaveLength(5);
+    } finally {
+      await runner.close();
+      vi.useRealTimers();
     }
-    expect(fires()).toEqual([]);
   });
 
   it("drops a result still in the queue once the graph ends", async () => {

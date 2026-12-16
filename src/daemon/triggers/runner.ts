@@ -13,6 +13,8 @@ export interface ActiveTrigger {
   // Changes on edit or reactivation, never on delivery.
   revision: number;
   pmId: number;
+  graphId: number | null;
+  workerId: number | null;
   name: string;
   command: string;
   body: string;
@@ -22,6 +24,13 @@ export interface ActiveTrigger {
   lastFireAt: number | null;
   maxPerHour: number;
 }
+
+export interface EndedTriggerOwner {
+  owner: "pmId" | "graphId" | "workerId";
+  id: number;
+}
+
+export type TriggerNotification = ActiveTrigger | number | EndedTriggerOwner;
 
 export interface TriggerChange {
   status?: "completed" | "expired" | "failed";
@@ -155,14 +164,26 @@ export function createTriggerRunner(options: RunnerOptions) {
     }
   }
 
-  function notifyChanged(change: ActiveTrigger | number) {
+  function stop(id: number) {
+    entries.delete(id);
+    running.get(id)?.controller.abort();
+  }
+
+  function notifyChanged(change: TriggerNotification) {
     if (!loaded || closed) return;
-    const id = typeof change === "number" ? change : change.id;
+    if (typeof change === "number") {
+      stop(change);
+      return schedule();
+    }
+    if ("owner" in change) {
+      for (const [id, { rule }] of entries) if (rule[change.owner] === change.id) stop(id);
+      return schedule();
+    }
+    const { id } = change;
     const entry = entries.get(id);
-    if (typeof change === "number" || entry?.rule.revision !== change.revision) {
-      running.get(id)?.controller.abort();
-      if (typeof change === "number") entries.delete(id);
-      else entries.set(id, newEntry(change));
+    if (entry?.rule.revision !== change.revision) {
+      stop(id);
+      entries.set(id, newEntry(change));
     } else {
       if (entry.terminal?.status === "expired" && !expired(change, now())) {
         delete entry.terminal;

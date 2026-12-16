@@ -15,7 +15,7 @@ afterEach(() => vi.useRealTimers());
 
 function rule(id: number, overrides: Partial<ActiveTrigger> = {}): ActiveTrigger {
   return {
-    id, revision: 1, pmId: 42, name: `规则${id}`, command: "listen", body: "检查", once: false,
+    id, revision: 1, pmId: 42, graphId: null, workerId: null, name: `规则${id}`, command: "listen", body: "检查", once: false,
     expiresAt: null, nextFireAt: null, lastFireAt: null, maxPerHour: 12, ...overrides,
   };
 }

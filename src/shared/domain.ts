@@ -14,7 +14,7 @@ import type { ReviewTarget, StoredReviewVerdict } from "./review.ts";
 import type { PmNoticeSubject } from "./pm-notice.ts";
 import type { SandboxApprovalId, SandboxApprovalRef } from "./sandbox-approval.ts";
 import { APP_APPROVAL_RISK_LEVELS, type AppApprovalRef } from "./app-approval.ts";
-import type { ScheduleId } from "./schedule.ts";
+import type { TriggerId } from "./trigger.ts";
 import { HUB_LIMITS, checkHubLimit, formatHubLimitViolations } from "./hub-limits.ts";
 import type { TurnId } from "./turn.ts";
 import type { UserBlocker, UserBlockerId } from "./user-blockers.ts";
@@ -229,12 +229,12 @@ export function systemMessageDedupeKey(conversationId: ConversationId, meta: Sys
         return meta.sessionId;
       case "handover.failed":
         return meta.handoverId !== undefined ? `h${meta.handoverId}` : `${meta.messageId}.${meta.attempt}`;
-      case "schedule.created":
-      case "schedule.removed":
-        return meta.scheduleId;
-      case "schedule.run":
-        return `${meta.scheduleId}:${meta.scheduledAt}`;
-      case "schedule.failed":
+      case "trigger.created":
+      case "trigger.removed":
+        return meta.triggerId;
+      case "trigger.fire":
+        return `${meta.triggerId}:${meta.firedAt}`;
+      case "trigger.failed":
         return meta.messageId;
       case "driver.warning":
       case "context.compacted":
@@ -262,10 +262,10 @@ export const SYSTEM_EVENTS = [
   "folder.detached",
   "persona.changed",
   "worker_role.changed",
-  "schedule.created",
-  "schedule.removed",
-  "schedule.run",
-  "schedule.failed",
+  "trigger.created",
+  "trigger.removed",
+  "trigger.fire",
+  "trigger.failed",
   "handover.requested",
   "session.renewed",
   "handover.failed",
@@ -293,10 +293,11 @@ export type SystemMessageMeta =
   | { event: "handover.requested"; sessionId: SessionId; auto?: boolean }
   | { event: "session.renewed"; sessionId: SessionId; fromSessionId: SessionId; turnStartId?: MessageId; auto?: boolean; handoverId?: number }
   | { event: "handover.failed"; messageId?: MessageId; handoverId?: number; attempt: number; rawReason?: string; vendor?: AgentVendor }
-  | { event: "schedule.created"; scheduleId: ScheduleId; name: string }
-  | { event: "schedule.removed"; scheduleId: ScheduleId; name: string }
-  | { event: "schedule.run"; scheduleId: ScheduleId; name: string; scheduledAt: number; catchUp: boolean }
-  | { event: "schedule.failed"; scheduleId: ScheduleId; name: string; messageId: MessageId; rawReason?: string; vendor?: AgentVendor }
+  | { event: "trigger.created"; triggerId: TriggerId; name: string }
+  | { event: "trigger.removed"; triggerId: TriggerId; name: string }
+  /** `firedAt` is the planned slot for a clock and the delivery time for a command; `catchUp` is set only for clocks. */
+  | { event: "trigger.fire"; triggerId: TriggerId; name: string; firedAt: number; catchUp?: boolean }
+  | { event: "trigger.failed"; triggerId: TriggerId; name: string; messageId: MessageId; rawReason?: string; vendor?: AgentVendor }
   | { event: "context.compacted"; sessionId: SessionId; uuid: string; trigger: string | null }
   | { event: "worker.max_time_exceeded"; workerId: WorkerId; workerConversationId: ConversationId; maxTimeMs: number; deadlineAt?: number }
   | { event: "worker.background_wait"; workerId: WorkerId; workerConversationId: ConversationId; turnId: TurnId; reminder: number }
@@ -988,8 +989,8 @@ export interface TaskGraph {
   completedAt: number | null;
   /** When the last step became done while every step is done; null otherwise. Later writes to a done step do not move it. */
   readySince: number | null;
-  /** The watch the PM handed this graph's wait to; delivery waits on it instead of on the PM. */
-  deliveryWatch?: { watchId: number; body: string };
+  /** The trigger the PM handed this graph's wait to; delivery waits on it instead of on the PM. */
+  deliveryTrigger?: { triggerId: TriggerId; name: string };
 }
 
 export function isTaskGraphReadyToFinish(graph: Pick<TaskGraph, "status" | "nodes">): boolean {

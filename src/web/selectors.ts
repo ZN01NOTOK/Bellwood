@@ -770,7 +770,7 @@ type FlowRole =
   | "work"
   | "notice";
 
-const WORK_SYSTEM_EVENTS: ReadonlySet<string> = new Set(["schedule.created", "schedule.removed"]);
+const WORK_SYSTEM_EVENTS: ReadonlySet<string> = new Set(["trigger.created", "trigger.removed"]);
 
 function flowRole(message: Message, input?: TurnInputSummary): FlowRole {
   if (isSilentTriggerMessage(message) || (isRewoundMessage(message) && attachmentsOf(message).length === 0)) return "silent_input";

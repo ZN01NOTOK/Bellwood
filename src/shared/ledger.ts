@@ -67,7 +67,7 @@ import type {
 } from "./sandbox-approval.ts";
 import type { AppApprovalId, DecideAppApprovalRequest, DecideAppApprovalResponse } from "./app-approval.ts";
 import type { SelfReloadStatus } from "./api.ts";
-import type { ScheduleId, ScheduleRecord } from "./schedule.ts";
+import type { TriggerId, TriggerRecord } from "./trigger.ts";
 import { API_ERRORS } from "./errors.ts";
 import type { AgentVendor, ModelCatalog } from "./vendors.ts";
 import type { UserBlockerId } from "./user-blockers.ts";
@@ -489,10 +489,9 @@ export interface Ledger extends LedgerHandoverWork {
   archivePm(pmId: PmId): Pm;
   unarchivePm(pmId: PmId): Pm;
   purgeExpiredArchivedPms(nowMs?: number): PmId[];
-  runDueSchedules(nowMs: number): void;
-  addSchedule(pmId: PmId, args: HubArgs<"schedule.add">): ScheduleRecord;
-  setScheduleEnabled(scheduleId: ScheduleId, enabled: boolean): ScheduleRecord;
-  removeSchedule(scheduleId: ScheduleId): void;
+  addTrigger(pmId: PmId, args: HubArgs<"trigger.add">): TriggerRecord;
+  setTriggerEnabled(triggerId: TriggerId, enabled: boolean): TriggerRecord;
+  removeTrigger(triggerId: TriggerId): void;
   getMessage(id: MessageId): Message | null;
   turnReplyOf(messageId: MessageId): TurnReplyView | null;
   sentFileAllows(sessionId: SessionId, realPath: string): boolean;

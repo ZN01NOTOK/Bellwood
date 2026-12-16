@@ -56,6 +56,7 @@ export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     conversations: [makeConvSnapshot([])],
     sessions: [],
     health: [],
+    triggers: [],
     schedules: [],
     router: emptyRouterSlice(),
     activeTaskGraphs: [],

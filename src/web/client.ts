@@ -37,11 +37,11 @@ import {
   type SetCenterPriorityRequest,
   type StartLoginRequest,
   type RenameDeviceRequest,
-  type AddScheduleRequest,
+  type AddTriggerRequest,
   type EditPersonaRequest,
-  type ScheduleId,
-  type ScheduleRecord,
-  type SetScheduleEnabledRequest,
+  type TriggerId,
+  type TriggerRecord,
+  type SetTriggerEnabledRequest,
   type EditPersonaResponse,
   type PmLookRequest,
   type PmLookResponse,
@@ -378,10 +378,10 @@ export function createClient(device: DeviceId | null) {
       ),
     postRestoreWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, body?: { reason?: string }) =>
       postJson<WorkerRoleResponse>(at(API_PATHS.projectRoleRestore(projectId, roleId)), body),
-    postAddSchedule: (pmId: PmId, body: AddScheduleRequest) => postJson<ScheduleRecord>(at(API_PATHS.pmSchedules(pmId)), body),
-    putScheduleEnabled: (scheduleId: ScheduleId, enabled: boolean) =>
-      putJson<ScheduleRecord>(at(API_PATHS.schedule(scheduleId)), { enabled } satisfies SetScheduleEnabledRequest),
-    deleteSchedule: (scheduleId: ScheduleId) => request<void>(at(API_PATHS.schedule(scheduleId)), { method: "DELETE" }),
+    postAddTrigger: (pmId: PmId, body: AddTriggerRequest) => postJson<TriggerRecord>(at(API_PATHS.pmTriggers(pmId)), body),
+    putTriggerEnabled: (triggerId: TriggerId, enabled: boolean) =>
+      putJson<TriggerRecord>(at(API_PATHS.trigger(triggerId)), { enabled } satisfies SetTriggerEnabledRequest),
+    deleteTrigger: (triggerId: TriggerId) => request<void>(at(API_PATHS.trigger(triggerId)), { method: "DELETE" }),
     fetchModels: (options: { refresh?: typeof REFRESH_UNUSABLE } = {}) =>
       request<ModelsResponse>(at(options.refresh ? `${API_PATHS.models}?refresh=${options.refresh}` : API_PATHS.models), undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     fetchQuota: (signal?: AbortSignal, options: { refresh?: boolean } = {}) =>

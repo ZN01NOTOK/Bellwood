@@ -200,7 +200,7 @@ describe("热重启等全库空闲有上限", () => {
     const never = join(env.dir, "never");
     env.setScript({
       turns: [
-        { steps: [{ bash: `${hub} schedule add --name "日报" --every 15m --stdin <<'EOF'\n汇报进展\nEOF` }, { text: "建好了" }] },
+        { steps: [{ bash: `${hub} trigger add --name "日报" --on "${hub} clock --every 15m" --stdin <<'EOF'\n汇报进展\nEOF` }, { text: "建好了" }] },
         { steps: [{ text: "开始写日报" }, { waitFile: never }, { text: "不该出现" }] },
       ],
       defaultTurn: say("接着写完了日报"),
@@ -209,16 +209,16 @@ describe("热重启等全库空闲有上限", () => {
     const client = await Client.login(setup);
     const { pmId, conversationId } = await client.createPm({ name: "小林", persona: "小林的习惯" });
     const created = await client.post(conversationId, "每 15 分钟汇报一次");
-    await waitUntil("schedule created", () => (query<{ status: string }>("SELECT status FROM messages WHERE id = ?", created)[0]?.status === "replied" ? true : undefined));
+    await waitUntil("trigger created", () => (query<{ status: string }>("SELECT status FROM messages WHERE id = ?", created)[0]?.status === "replied" ? true : undefined));
     expect(await setup.terminate()).toEqual({ code: 0, signal: null });
     // 停着的时候错过了一次：下次启动补跑，项目经理处理它时卡住
-    query("UPDATE schedules SET next_run_at = ? WHERE id = 1", Date.now() - 60 * 60_000);
+    query("UPDATE triggers SET next_fire_at = ? WHERE id = 1", Date.now() - 60 * 60_000);
 
     const first = await env.start({ main: RELOAD_MAIN, env: SUPERVISED_ENV });
     const client1 = client.withPort(first.port);
     const run = await waitUntil(
-      "schedule run processing",
-      async () => messagesOf(await client1.state(), conversationId).find((m) => systemEventOf(m)?.event === "schedule.run" && m.status === "processing"),
+      "trigger fire processing",
+      async () => messagesOf(await client1.state(), conversationId).find((m) => systemEventOf(m)?.event === "trigger.fire" && m.status === "processing"),
       20_000,
     );
     const pmSessionId = query<{ id: number }>("SELECT id FROM agent_sessions WHERE pm_id = ? AND role = 'pm'", pmId)[0]!.id;
@@ -235,7 +235,7 @@ describe("热重启等全库空闲有上限", () => {
 
     const second = await env.start();
     const client2 = client.withPort(second.port);
-    await waitUntil("schedule run replied", () => (query<{ status: string }>("SELECT status FROM messages WHERE id = ?", run.id)[0]?.status === "replied" ? true : undefined), 20_000);
+    await waitUntil("trigger fire replied", () => (query<{ status: string }>("SELECT status FROM messages WHERE id = ?", run.id)[0]?.status === "replied" ? true : undefined), 20_000);
     const procs = env.procsOf(pmSessionId);
     const last = procs.at(-1)!;
     expect(argValue(last.argv, "--resume")).toBe(argValue(procs[0]!.argv, "--session-id"));

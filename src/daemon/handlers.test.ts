@@ -257,7 +257,7 @@ describe("session.send 处理函数", () => {
     const resetsAt = NOW / 1000 + 60;
     const rateLimit = { status: "rejected", resetsAt, windows: {} };
     for (const [m, act] of [
-      [message({ sender: "system", meta: { event: "schedule.run", scheduleId: 1, name: "早报" } }), action("session.send", { sessionId: 1, messageId: 7, source: "system" })],
+      [message({ sender: "system", meta: { event: "trigger.fire", triggerId: 1, name: "早报", firedAt: 1 } }), action("session.send", { sessionId: 1, messageId: 7, source: "system" })],
       [message({ sender: "system", meta: { event: "pm.wakeup", source: "task_graph", ref: "test" } }), sendAction()],
       [message({ status: "processing" }), sendAction({ resend: true })],
       [message({ status: "processing" }), action("session.send", { sessionId: 1, messageId: 7, source: "user", resend: true, recovery: true })],

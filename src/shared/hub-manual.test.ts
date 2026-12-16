@@ -118,16 +118,16 @@ describe("HUB_MANUAL completeness", () => {
       );
 
     expect(auditHubManual(dropCommand("memory.set", "pm"), HELP_ONLY_SET)).toContain("missing:pm:memory.set");
-    expect(auditHubManual(dropCommand("schedule.list", "side_chat"), HELP_ONLY_SET)).toContain("missing:side_chat:schedule.list");
+    expect(auditHubManual(dropCommand("trigger.list", "side_chat"), HELP_ONLY_SET)).toContain("missing:side_chat:trigger.list");
     expect(auditHubManual(dropCommand("checklist", "worker"), HELP_ONLY_SET)).toContain("missing:worker:checklist");
     expect(auditHubManual(dropCommand("status", "worker_readonly"), HELP_ONLY_SET)).toContain("missing:worker_readonly:status");
 
-    const scheduleCommands = HUB_COMMANDS.filter((c) => commandGroup(c) === "schedule");
-    const hideScheduleGroup = HUB_MANUAL.filter((cap) => cap.id !== "schedule").map((cap) =>
-      cap.id === "progress" ? { ...cap, commands: cap.commands.filter((c) => commandGroup(c) !== "schedule") } : cap,
+    const triggerCommands = HUB_COMMANDS.filter((c) => commandGroup(c) === "trigger");
+    const hideTriggerGroup = HUB_MANUAL.filter((cap) => cap.id !== "trigger").map((cap) =>
+      cap.id === "progress" ? { ...cap, commands: cap.commands.filter((c) => commandGroup(c) !== "trigger") } : cap,
     );
-    const hiddenHelpOnly = new Set<HubCommand>([...HELP_ONLY_SET, ...scheduleCommands]);
-    expect(auditHubManual(hideScheduleGroup, hiddenHelpOnly)).toContain("hidden-group:pm:schedule");
+    const hiddenHelpOnly = new Set<HubCommand>([...HELP_ONLY_SET, ...triggerCommands]);
+    expect(auditHubManual(hideTriggerGroup, hiddenHelpOnly)).toContain("hidden-group:pm:trigger");
 
     const duplicateStatus = HUB_MANUAL.map((cap) =>
       cap.id === "models" ? { ...cap, commands: [...cap.commands, "status" as const] } : cap,
@@ -140,11 +140,11 @@ describe("HUB_MANUAL completeness", () => {
     expect(auditHubManual(leakHelpOnly, HELP_ONLY_SET)).toContain("help-only:ask:ask.list");
 
     const omitActionInUsage = HUB_MANUAL.map((cap) =>
-      cap.id === "schedule"
-        ? { ...cap, usage: (vendor: (typeof AGENT_VENDORS)[number]) => (vendor === "codex" ? `\`${HUB_COMMAND} schedule add|list|pause|resume\`` : cap.usage(vendor)) }
+      cap.id === "trigger"
+        ? { ...cap, usage: (vendor: (typeof AGENT_VENDORS)[number]) => (vendor === "codex" ? `\`${HUB_COMMAND} trigger add|list|pause|resume\`` : cap.usage(vendor)) }
         : cap,
     );
-    expect(auditHubManual(omitActionInUsage, HELP_ONLY_SET)).toContain("missing-action-usage:schedule:codex:schedule.remove");
+    expect(auditHubManual(omitActionInUsage, HELP_ONLY_SET)).toContain("missing-action-usage:trigger:codex:trigger.remove");
   });
 
   it("the rendered manual is byte-stable and only the graph entry depends on the vendor's skill support", () => {

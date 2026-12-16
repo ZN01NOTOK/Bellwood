@@ -40,7 +40,7 @@ import { createLocalTargetPort, createRouterTargetRegistry } from "../router/tar
 import { createSideChatMemoryStore } from "../side-chat-memory.ts";
 import { createSessionStore, migrate, openDatabase, type Db } from "../store/index.ts";
 import { workerContext } from "../test-helpers.ts";
-import { watchSandboxLaunch } from "../watches/launch.ts";
+import { triggerSandboxLaunch } from "../triggers/sandbox.ts";
 import {
   checkReadonlyWorkerSandbox,
   kernelReadonlySandboxAvailable,
@@ -568,10 +568,10 @@ describe("Windows strict read-only sandbox boundary (unchanged-rule regressions)
     expect(kernelReadonlySandboxAvailable("win32", { available: true, disableWin32Mxc: true })).toBe(false);
   });
 
-  it("S7 regression: watchSandboxLaunch refuses Windows launches when MXC is unavailable", async () => {
-    const root = mkdtempSync(join(tmpdir(), "fusa-watch-win32-"));
+  it("S7 regression: triggerSandboxLaunch refuses Windows launches when MXC is unavailable", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fusa-trigger-win32-"));
     tempDirs.push(root);
-    const launch = await watchSandboxLaunch(
+    const launch = await triggerSandboxLaunch(
       {
         dataDir: join(root, "data"),
         stateDir: join(root, "data", "state"),

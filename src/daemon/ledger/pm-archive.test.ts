@@ -22,6 +22,7 @@ import type { StopEvent } from "./context.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
+import { fireDueTriggers } from "./trigger-fixture.ts";
 
 let db: Db;
 let root: string;
@@ -152,7 +153,7 @@ describe("archivePm 与 unarchivePm", () => {
     expect(changes).toEqual([]);
   });
 
-  it("归档时自动停止正在跑的 PM 会话、结束 open 的 Worker、暂停 enabled 定时任务、放弃进行中的切换", () => {
+  it("归档时自动停止正在跑的 PM 会话、结束 open 的 Worker、暂停 enabled 触发器、放弃进行中的切换", () => {
     const main = folder("foo");
     ledger.hubCall(lin.sessionId, "project.create", { folder: main });
 
@@ -168,10 +169,10 @@ describe("archivePm 与 unarchivePm", () => {
     const workerSessionId = workerSessionOf(workerId);
     const workerQueuedMsg = ledger.postUserMessage({ conversationId: workerConvId, clientId: "w-c1", text: "给 Worker 的话" });
 
-    // 2. 创建一个 enabled 定时任务和一个已暂停定时任务
-    const schedEnabled = ledger.addSchedule(lin.pmId, { name: "早报", everyMinutes: 30, prompt: "汇报" });
-    const schedPaused = ledger.addSchedule(lin.pmId, { name: "周报", everyMinutes: 60, prompt: "周报" });
-    ledger.setScheduleEnabled(schedPaused.id, false);
+    // 2. 创建一个 enabled 触发器和一个已暂停触发器
+    const enabledTrigger = ledger.addTrigger(lin.pmId, { name: "早报", on: "hub clock --every 30m", body: "汇报" });
+    const pausedTrigger = ledger.addTrigger(lin.pmId, { name: "周报", on: "hub clock --every 60m", body: "周报" });
+    ledger.setTriggerEnabled(pausedTrigger.id, false);
 
     // 3. 触发 PM 会话的后台切换（handover 处于 queued）
     const firstTurnMsg = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "pm-c0", text: "第一轮" }).messageId;
@@ -222,13 +223,12 @@ describe("archivePm 与 unarchivePm", () => {
     expect(enqueued.some((a) => a.type === "session.end" && a.params.sessionId === workerSessionId)).toBe(true);
     expect(ledger.getMessage(workerQueuedMsg.messageId)?.status).toBe("stopped");
 
-    // enabled 定时任务变为暂停，并推 schedule.updated
-    const schedulesAfter = ledger.snapshot().schedules.filter((s) => s.pmId === lin.pmId);
-    expect(schedulesAfter.every((s) => !s.enabled)).toBe(true);
-    const schedUpdates = changes.filter((c) => c.type === "schedule.updated");
-    expect(schedUpdates).toHaveLength(1);
-    expect(schedUpdates[0]?.data.schedule.id).toBe(schedEnabled.id);
-    expect(schedUpdates[0]?.data.schedule.enabled).toBe(false);
+    // enabled 触发器变为暂停，并推 trigger.updated
+    const triggersAfter = ledger.snapshot().triggers!.filter((t) => t.pmId === lin.pmId);
+    expect(triggersAfter.every((t) => !t.enabled)).toBe(true);
+    const triggerUpdates = changes.filter((c) => c.type === "trigger.updated");
+    expect(triggerUpdates.map((c) => c.data.trigger.id)).toContain(enabledTrigger.id);
+    expect(triggerUpdates.every((c) => !c.data.trigger.enabled)).toBe(true);
   });
 
   it("归档期间拦截所有写操作，且到期巡检跳过已归档 PM，新建同名 PM 提示已归档", () => {
@@ -241,7 +241,7 @@ describe("archivePm 与 unarchivePm", () => {
       { title: "任务1", task: "干活" },
       { workspace: probeOf(main) },
     ).data;
-    const sched = ledger.addSchedule(lin.pmId, { name: "巡检", everyMinutes: 15, prompt: "看状态" });
+    const trigger = ledger.addTrigger(lin.pmId, { name: "巡检", on: "hub clock --every 15m", body: "看状态" });
     const changeId = ledger.editPersona(lin.pmId, { text: "新性格" }, { kind: "user" }).change!.id;
 
     // 制造一条 failed 消息供测试 retryMessage
@@ -284,24 +284,24 @@ describe("archivePm 与 unarchivePm", () => {
       archivedErr,
     );
 
-    // 5. 添加或开启定时任务
+    // 5. 添加或开启触发器
     expectLedgerError(
-      () => ledger.addSchedule(lin.pmId, { name: "新任务", everyMinutes: 15, prompt: "跑" }),
+      () => ledger.addTrigger(lin.pmId, { name: "新任务", on: "hub clock --every 15m", body: "跑" }),
       "conflict",
       archivedErr,
     );
-    expectLedgerError(() => ledger.setScheduleEnabled(sched.id, true), "conflict", archivedErr);
+    expectLedgerError(() => ledger.setTriggerEnabled(trigger.id, true), "conflict", archivedErr);
     expectLedgerError(
-      () => ledger.hubCall(lin.sessionId, "schedule.add", { name: "新任务", everyMinutes: 15, prompt: "跑" }),
+      () => ledger.hubCall(lin.sessionId, "trigger.add", { name: "新任务", on: "hub clock --every 15m", body: "跑" }),
       "conflict",
       archivedErr,
     );
-    expectLedgerError(() => ledger.hubCall(lin.sessionId, "schedule.resume", { scheduleId: sched.id }), "conflict", archivedErr);
+    expectLedgerError(() => ledger.hubCall(lin.sessionId, "trigger.resume", { triggerId: trigger.id }), "conflict", archivedErr);
 
-    // 6. 即使数据库里某条定时任务 enabled = 1，runDueSchedules 也跳过已归档 PM
-    db.run("UPDATE schedules SET enabled = 1, next_run_at = ? WHERE id = ?", now - 1_000, sched.id);
+    // 6. 即使数据库里某条触发器 enabled = 1，后台也跳过已归档 PM
+    db.run("UPDATE triggers SET enabled = 1, next_fire_at = ? WHERE id = ?", now - 1_000, trigger.id);
     const countBefore = count("messages", "conversation_id = ?", lin.conversationId);
-    ledger.runDueSchedules(now);
+    fireDueTriggers(ledger, now);
     expect(count("messages", "conversation_id = ?", lin.conversationId)).toBe(countBefore);
 
     // 7. 新建同名 PM 提示已归档
@@ -316,7 +316,7 @@ describe("archivePm 与 unarchivePm", () => {
     expectLedgerError(() => ledger.unarchivePm(999_999), "not_found");
     const main = folder("foo");
     ledger.hubCall(lin.sessionId, "project.create", { folder: main });
-    const sched = ledger.addSchedule(lin.pmId, { name: "巡检", everyMinutes: 15, prompt: "看状态" });
+    const trigger = ledger.addTrigger(lin.pmId, { name: "巡检", on: "hub clock --every 15m", body: "看状态" });
 
     ledger.archivePm(lin.pmId);
     expect(ledger.snapshot().pms.find((p) => p.id === lin.pmId)?.archivedAt).toBe(now);
@@ -334,7 +334,7 @@ describe("archivePm 与 unarchivePm", () => {
     expect(ledger.unarchivePm(lin.pmId).archivedAt).toBeNull();
     expect(changes).toEqual([]);
 
-    // 恢复后可以正常发消息、改性格设定、派 Worker、开启定时任务
+    // 恢复后可以正常发消息、改性格设定、派 Worker、开启触发器
     const msg = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "after-restore", text: "我回来了" });
     expect(ledger.getMessage(msg.messageId)?.text).toBe("我回来了");
 
@@ -349,8 +349,8 @@ describe("archivePm 与 unarchivePm", () => {
     );
     expect(workerStarted.data.worker.status).toBe("open");
 
-    const enabledSched = ledger.setScheduleEnabled(sched.id, true);
-    expect(enabledSched.enabled).toBe(true);
+    const resumedTrigger = ledger.setTriggerEnabled(trigger.id, true);
+    expect(resumedTrigger.enabled).toBe(true);
   });
 });
 
@@ -362,11 +362,11 @@ describe("purgeExpiredArchivedPms（7 天到期彻底清理）", () => {
     writeFileSync(join(mainLin, "README.md"), "用户主仓库代码");
     writeFileSync(join(extraLin, "notes.txt"), "用户附加文件夹内容");
 
-    // 为小林创建项目、附加文件夹、Worker、消息、定时任务、性格变更、切换、交接、步骤、等待、动作及内部磁盘文件
+    // 为小林创建项目、附加文件夹、Worker、消息、触发器、性格变更、切换、交接、步骤、等待、动作及内部磁盘文件
     const projLin = ledger.hubCall(lin.sessionId, "project.create", { folder: mainLin }).data.project;
     ledger.hubCall(lin.sessionId, "project.attach", { folder: extraLin });
     ledger.editPersona(lin.pmId, { text: "改过一次性格" }, { kind: "user" });
-    const schedLin = ledger.addSchedule(lin.pmId, { name: "小林定时", everyMinutes: 30, prompt: "检查" });
+    const linTrigger = ledger.addTrigger(lin.pmId, { name: "小林定时", on: "hub clock --every 30m", body: "检查" });
     const workerStarted = ledger.hubCall(
       lin.sessionId,
       "worker.start",
@@ -473,7 +473,7 @@ describe("purgeExpiredArchivedPms（7 天到期彻底清理）", () => {
     expect(count("conversations", "id IN (?, ?)", lin.conversationId, workerStarted.worker.workerConversationId)).toBe(0);
     expect(count("agent_sessions", "id IN (?, ?)", lin.sessionId, workerSessionId)).toBe(0);
     expect(count("messages", "conversation_id IN (?, ?)", lin.conversationId, workerStarted.worker.workerConversationId)).toBe(0);
-    expect(count("schedules", "pm_id = ?", lin.pmId)).toBe(0);
+    expect(count("triggers", "pm_id = ?", lin.pmId)).toBe(0);
     expect(count("persona_changes", "pm_id = ?", lin.pmId)).toBe(0);
     expect(count("handovers", "conversation_id = ?", lin.conversationId)).toBe(0);
     expect(count("handoffs", "project_id = ?", projLin.id)).toBe(0);
@@ -491,11 +491,11 @@ describe("purgeExpiredArchivedPms（7 天到期彻底清理）", () => {
       ),
     ).toBe(false);
 
-    // 推送了 schedule.removed 与 pm.removed
+    // 推送了 trigger.removed 与 pm.removed
     expect(changes).toContainEqual({
       seq: expect.any(Number),
-      type: "schedule.removed",
-      data: { scheduleId: schedLin.id },
+      type: "trigger.removed",
+      data: { triggerId: linTrigger.id },
     });
     expect(changes).toContainEqual({
       seq: expect.any(Number),

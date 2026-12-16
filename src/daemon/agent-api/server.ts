@@ -115,7 +115,7 @@ const fileArgsField = {
   },
 };
 
-const scheduleIdOnly = { type: "object", additionalProperties: false, required: ["scheduleId"], properties: { scheduleId: workerIdField } };
+const triggerIdOnly = { type: "object", additionalProperties: false, required: ["triggerId"], properties: { triggerId: workerIdField } };
 
 const BODY_SCHEMAS: Record<HubCommand, object> = {
   status: noArgs,
@@ -256,51 +256,40 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
     properties: { itemId: workerIdField, messageId: workerIdField },
     oneOf: [{ required: ["itemId"] }, { required: ["messageId"] }],
   },
-  "schedule.add": {
+  "trigger.add": {
     type: "object",
     additionalProperties: false,
-    required: ["name", "prompt"],
+    required: ["name", "on", "body"],
     properties: {
       name: nameField,
-      prompt: taskField,
-      daily: { type: "string", maxLength: 5 },
-      everyMinutes: { type: "integer" },
-    },
-  },
-  "schedule.list": noArgs,
-  "schedule.show": scheduleIdOnly,
-  "schedule.edit": {
-    type: "object",
-    additionalProperties: false,
-    required: ["scheduleId"],
-    anyOf: [{ required: ["name"] }, { required: ["prompt"] }, { required: ["daily"] }, { required: ["everyMinutes"] }],
-    properties: {
-      scheduleId: workerIdField,
-      name: nameField,
-      prompt: taskField,
-      daily: { type: "string", maxLength: 5 },
-      everyMinutes: { type: "integer" },
-    },
-  },
-  "schedule.pause": scheduleIdOnly,
-  "schedule.resume": scheduleIdOnly,
-  "schedule.remove": scheduleIdOnly,
-  "watch.add": {
-    type: "object",
-    additionalProperties: false,
-    required: ["body"],
-    properties: {
-      until: { type: "string", minLength: 1 },
-      everyMs: { type: "integer" },
-      afterMs: { type: "integer" },
-      maxMs: { type: "integer" },
+      on: { type: "string", minLength: 1 },
+      body: taskField,
+      once: { type: "boolean" },
+      maxPerHour: { type: "integer" },
+      expiresMs: { type: "integer" },
       graphId: workerIdField,
       workerId: workerIdField,
-      body: taskField,
     },
   },
-  "watch.list": noArgs,
-  "watch.close": { type: "object", additionalProperties: false, required: ["watchId"], properties: { watchId: workerIdField } },
+  "trigger.list": noArgs,
+  "trigger.show": triggerIdOnly,
+  "trigger.edit": {
+    type: "object",
+    additionalProperties: false,
+    required: ["triggerId"],
+    anyOf: [{ required: ["name"] }, { required: ["on"] }, { required: ["body"] }, { required: ["maxPerHour"] }, { required: ["expiresMs"] }],
+    properties: {
+      triggerId: workerIdField,
+      name: nameField,
+      on: { type: "string", minLength: 1 },
+      body: taskField,
+      maxPerHour: { type: "integer" },
+      expiresMs: { type: "integer" },
+    },
+  },
+  "trigger.pause": triggerIdOnly,
+  "trigger.resume": triggerIdOnly,
+  "trigger.remove": triggerIdOnly,
   "router.report": {
     type: "object",
     additionalProperties: false,
@@ -414,8 +403,8 @@ const FIELD_KINDS: Partial<Record<HubCommand, Record<string, "path" | "name">>> 
   "project.attach": { folder: "path" },
   "project.detach": { folder: "path" },
   "worker.start": { title: "name" },
-  "schedule.add": { name: "name" },
-  "schedule.edit": { name: "name" },
+  "trigger.add": { name: "name" },
+  "trigger.edit": { name: "name" },
   "terminal.run": { folder: "path" },
 };
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u;
@@ -433,9 +422,8 @@ const STRING_LIMITS: Partial<Record<HubCommand, Readonly<Record<string, HubLimit
   "worker.list": { role: "role.name" },
   "worker.send": { text: "worker.task" },
   ask: { node: "step.key" },
-  "schedule.add": { name: "schedule.name", prompt: "schedule.prompt" },
-  "schedule.edit": { name: "schedule.name", prompt: "schedule.prompt" },
-  "watch.add": { until: "watch.command", body: "watch.body" },
+  "trigger.add": { name: "trigger.name", on: "trigger.command", body: "trigger.body" },
+  "trigger.edit": { name: "trigger.name", on: "trigger.command", body: "trigger.body" },
   "router.report": { summary: "router.reportSummary" },
   "graph.create": { title: "graph.title", specJson: "graph.spec" },
   "graph.patch": { specJson: "graph.spec" },

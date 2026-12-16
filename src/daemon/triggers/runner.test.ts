@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_TASK_BYTES, TRIGGER_CRASH_STABLE_MS, TRIGGERS_RUNNING_PROCS_MAX } from "../../shared/limits.ts";
+import {
+  MAX_TASK_BYTES, TRIGGER_CRASH_STABLE_MS, TRIGGER_RETRY_MS, TRIGGER_WAKE_MAX_MS, TRIGGERS_RUNNING_PROCS_MAX,
+} from "../../shared/limits.ts";
 import type { TriggerExit, TriggerJob } from "./launch.ts";
-import { createTriggerRunner, type ActiveTrigger } from "./runner.ts";
+import { createTriggerRunner, type ActiveTrigger, type TriggerChange } from "./runner.ts";
 
 const start = new Date(2026, 0, 2, 12).getTime();
+const HOUR = 3_600_000;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(start);
@@ -12,103 +15,156 @@ afterEach(() => vi.useRealTimers());
 
 function rule(id: number, overrides: Partial<ActiveTrigger> = {}): ActiveTrigger {
   return {
-    id, revision: 1, pmId: 42, command: "listen", body: "检查", cwd: "/project", once: false,
-    expiresAt: null, nextFireAt: null, lastFireAt: null, ...overrides,
+    id, revision: 1, pmId: 42, name: `规则${id}`, command: "listen", body: "检查", once: false,
+    expiresAt: null, nextFireAt: null, lastFireAt: null, maxPerHour: 12, ...overrides,
   };
 }
 
 type Options = Parameters<typeof createTriggerRunner>[0];
-type Change = Parameters<Options["commit"]>[1];
 
 function fixture(...rules: ActiveTrigger[]) {
   const active = new Map(rules.map((item) => [item.id, item]));
-  const commits: Change[] = [];
+  const commits: TriggerChange[] = [];
   const jobs: TriggerJob[] = [];
   const exits: Array<(result: TriggerExit) => void> = [];
   const log = vi.fn();
-  const options: Options = {
-    active: vi.fn(() => [...active.values()]),
+  const options = {
+    load: vi.fn<Options["load"]>(() => [...active.values()]),
     log,
-    isTargetBusy: vi.fn(() => false),
-    hasPendingMessage: vi.fn(() => false),
-    commit: vi.fn((item: ActiveTrigger, change: Change) => {
+    isTargetBusy: vi.fn<Options["isTargetBusy"]>(() => false),
+    hasPendingMessage: vi.fn<Options["hasPendingMessage"]>(() => false),
+    cwdOf: vi.fn<Options["cwdOf"]>(() => "/project"),
+    commit: vi.fn<Options["commit"]>((item, change) => {
       if (active.get(item.id)?.revision !== item.revision) return;
       commits.push(change);
       if (change.status) active.delete(item.id);
-      else active.set(item.id, { ...item, ...change });
+      else {
+        active.set(item.id, {
+          ...item,
+          ...(change.nextFireAt === undefined ? {} : { nextFireAt: change.nextFireAt }),
+          ...(change.lastFireAt === undefined ? {} : { lastFireAt: change.lastFireAt }),
+        });
+      }
     }),
-    run: (job) => new Promise((resolve) => {
+    run: vi.fn<Options["run"]>((job) => new Promise((resolve) => {
       jobs.push(job);
       exits.push(resolve);
-    }),
+    })),
   };
   const runner = createTriggerRunner(options);
-  const tick = (ms = 0) => {
-    vi.setSystemTime(Date.now() + ms);
-    runner.tick();
-  };
   const exit = async (result: Partial<TriggerExit> = {}, index = exits.length - 1) => {
     exits[index]!({ code: 1, stderr: "error", runtimeMs: 0, ...result });
     await vi.advanceTimersByTimeAsync(0);
   };
-  return { runner, active, commits, jobs, log, options, tick, exit };
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  return { runner, active, commits, jobs, log, options, exit, wait };
 }
 
+describe("wakes", () => {
+  it("holds no timer without rules or with only a quiet resident command, and reads the rules once", async () => {
+    const empty = fixture();
+    empty.runner.start();
+    expect(vi.getTimerCount()).toBe(0);
+    const f = fixture(rule(1));
+    f.runner.start();
+    expect(f.jobs).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await f.wait(24 * HOUR);
+    expect(f.options.load).toHaveBeenCalledOnce();
+    expect(f.options.commit).not.toHaveBeenCalled();
+    expect(f.options.hasPendingMessage).not.toHaveBeenCalled();
+  });
+
+  it("recalibrates a far wake in memory only, then fires exactly on time", async () => {
+    const f = fixture(rule(1, { command: "hub clock --every 2h", nextFireAt: start + 2 * HOUR }));
+    f.runner.start();
+    expect(vi.getTimerCount()).toBe(1);
+    await f.wait(2 * HOUR - 1);
+    expect(f.options.load).toHaveBeenCalledOnce();
+    expect(f.options.commit).not.toHaveBeenCalled();
+    await f.wait(1);
+    expect(f.commits).toEqual([expect.objectContaining({ lastFireAt: start + 2 * HOUR, scheduledAt: start + 2 * HOUR, catchUp: false })]);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("catches up within one recalibration after the computer slept past the slot", async () => {
+    const f = fixture(rule(1, { command: "hub clock --every 2h", nextFireAt: start + 2 * HOUR }));
+    f.runner.start();
+    vi.setSystemTime(start + 5 * HOUR);
+    await f.wait(TRIGGER_WAKE_MAX_MS);
+    expect(f.commits).toHaveLength(1);
+    expect(f.commits[0]).toMatchObject({ scheduledAt: start + 2 * HOUR, catchUp: true });
+  });
+
+  it("reloads once per burst of changes and never after close", async () => {
+    const f = fixture();
+    f.runner.start();
+    f.active.set(1, rule(1, { command: "hub clock --after 1s", nextFireAt: start + 1000 }));
+    f.runner.notifyChanged();
+    f.runner.notifyChanged();
+    f.runner.notifyChanged();
+    expect(f.options.load).toHaveBeenCalledTimes(1);
+    await f.wait(0);
+    expect(f.options.load).toHaveBeenCalledTimes(2);
+    await f.wait(1000);
+    expect(f.commits[0]).toMatchObject({ status: "completed", nextFireAt: null });
+    expect(vi.getTimerCount()).toBe(0);
+    f.runner.notifyChanged();
+    await f.runner.close();
+    f.runner.start();
+    f.runner.notifyChanged();
+    await f.wait(HOUR);
+    expect(f.options.load).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("internal clock", () => {
-  it("coalesces a missed interval, preserves the next slot across restart and accepts full-size prompts", async () => {
+  it("merges missed slots into one catch-up, keeps the next slot across restart and accepts full-size bodies", async () => {
     const body = "x".repeat(MAX_TASK_BYTES);
-    const f = fixture(rule(1, { command: "hub clock --every 15m", nextFireAt: start - 3600000, cwd: null, body }));
-    f.tick();
-    f.tick();
+    const f = fixture(rule(1, { command: "hub clock --every 15m", nextFireAt: start - HOUR, body }));
+    f.runner.start();
     expect(f.jobs).toHaveLength(0);
-    expect(f.commits).toEqual([{ lastFireAt: start, nextFireAt: start + 900000, message: expect.stringContaining("补跑") }]);
+    expect(f.commits).toEqual([{
+      lastFireAt: start, nextFireAt: start + 900000, scheduledAt: start - HOUR, catchUp: true, message: expect.stringContaining("补跑"),
+    }]);
     expect(f.commits[0]!.message).toContain(body);
     await f.runner.close();
     const restarted = createTriggerRunner(f.options);
-    restarted.tick();
+    restarted.start();
     expect(f.commits).toHaveLength(1);
-    vi.setSystemTime(start + 900000);
-    restarted.tick();
+    await f.wait(900000);
     expect(f.commits[1]!.message).not.toContain("补跑");
     await restarted.close();
   });
 
-  it("schedules once, starts only one timer and stops it permanently on close", async () => {
-    const f = fixture(rule(1, { command: "hub clock --after 1s" }));
-    f.runner.start();
-    f.runner.start();
-    expect(f.commits).toEqual([{ nextFireAt: start + 1000 }]);
-    vi.advanceTimersByTime(2000);
-    expect(f.commits[1]).toMatchObject({ status: "completed", nextFireAt: null });
-    expect(f.options.active).toHaveBeenCalledTimes(3);
-    await f.runner.close();
-    f.runner.start();
-    vi.advanceTimersByTime(2000);
-    expect(f.options.active).toHaveBeenCalledTimes(3);
-  });
-
-  it("reanchors daily before firing and skips expired clocks", () => {
+  it("reanchors daily before firing and skips expired clocks without a message", async () => {
     const f = fixture(
       rule(1, { command: "hub clock --daily 13:00", nextFireAt: start }),
       rule(2, { command: "hub clock --after 1s", nextFireAt: start - 1, expiresAt: start }),
     );
-    f.tick();
-    expect(f.commits).toEqual([{ nextFireAt: start + 3600000 }, { status: "expired" }]);
-    f.tick(3600000);
+    f.runner.start();
+    expect(f.commits).toEqual([{ nextFireAt: start + HOUR }, { status: "expired" }]);
+    await f.wait(HOUR);
     expect(f.commits[2]!.nextFireAt).toBe(new Date(2026, 0, 3, 13).getTime());
+  });
+
+  it("stops a rule whose stored clock is malformed and says so", () => {
+    const f = fixture(rule(1, { command: "hub clock --every 1m" }), rule(2, { command: "hub clock --after 1s", nextFireAt: start }));
+    f.runner.start();
+    expect(f.commits[0]).toMatchObject({ status: "failed", message: expect.stringContaining("hub clock 需要") });
+    expect(f.commits[1]).toMatchObject({ status: "completed" });
   });
 });
 
 describe("once", () => {
   it("commits the first line immediately and ignores later output and exit", async () => {
     const f = fixture(rule(1, { once: true }));
-    f.tick();
+    f.runner.start();
     const job = f.jobs[0]!;
     job.onLine("first");
     expect(job.signal.aborted).toBe(true);
     job.onLine("later");
     await f.exit();
-    f.tick();
     expect(f.commits).toEqual([expect.objectContaining({ status: "completed", message: expect.stringContaining("first") })]);
     expect(f.commits[0]!.message).not.toContain("later");
     expect(f.jobs).toHaveLength(1);
@@ -116,90 +172,137 @@ describe("once", () => {
 
   it.each([0, 7, null])("reports empty stdout exit %s with stderr only for failure", async (code) => {
     const f = fixture(rule(1, { once: true }));
-    f.tick();
+    f.runner.start();
     await f.exit({ code });
     expect(f.commits[0]).toMatchObject({ status: "completed", message: expect.stringContaining(`退出码：${code ?? "未知"}`) });
     expect(f.commits[0]!.message!.includes("error")).toBe(code !== 0);
   });
 
-  it("retries a failed commit without executing the command twice", async () => {
+  it("retries a failed commit later without executing the command twice", async () => {
     const f = fixture(rule(1, { once: true }));
-    vi.mocked(f.options.commit).mockImplementationOnce(() => { throw Error("storage"); });
-    f.tick();
+    f.options.commit.mockImplementationOnce(() => { throw Error("storage"); });
+    f.runner.start();
     f.jobs[0]!.onLine("event");
     await f.exit();
     expect(f.log).toHaveBeenCalledOnce();
-    f.tick();
+    expect(f.commits).toHaveLength(0);
+    await f.wait(TRIGGER_RETRY_MS);
     expect(f.commits[0]!.message).toContain("event");
     expect(f.jobs).toHaveLength(1);
   });
 
   it("encloses launch errors and never claims a successful exit", async () => {
     const f = fixture(rule(1, { once: true }));
-    f.options.run = async () => { throw Error("sandbox unavailable"); };
-    f.tick();
-    await vi.advanceTimersByTimeAsync(0);
+    f.options.run.mockRejectedValue(Error("sandbox unavailable"));
+    f.runner.start();
+    await f.wait(0);
     expect(f.commits[0]).toMatchObject({ status: "failed", message: expect.stringMatching(/<<<EXTERNAL_EVENT_.*\n.*\n.*sandbox unavailable\nEXTERNAL_EVENT_/) });
+  });
+
+  it("retries a transient launch failure with backoff before giving up", async () => {
+    const f = fixture(rule(1, { once: true }));
+    f.options.run.mockRejectedValue(Object.assign(Error("spawn EAGAIN"), { code: "EAGAIN" }));
+    f.runner.start();
+    await f.wait(4999);
+    expect(f.options.run).toHaveBeenCalledTimes(1);
+    await f.wait(1);
+    expect(f.options.run).toHaveBeenCalledTimes(2);
+    await f.wait(70_000);
+    expect(f.options.run).toHaveBeenCalledTimes(5);
+    expect(f.commits).toEqual([expect.objectContaining({ status: "failed" })]);
+  });
+
+  it("tells the PM when the deadline passes without a result", async () => {
+    const f = fixture(rule(1, { once: true, expiresAt: start + 1 }), rule(2, { expiresAt: start + 1 }));
+    f.runner.start();
+    vi.setSystemTime(start + 1);
+    f.jobs[0]!.onLine("late");
+    await f.exit({}, 0);
+    await f.exit({}, 1);
+    expect(f.commits).toEqual([
+      { status: "expired", lastFireAt: start + 1, message: expect.stringContaining("没等到结果") }, { status: "expired" },
+    ]);
+    expect(f.commits[0]!.message).not.toContain("late");
+    expect(f.jobs[0]!.signal.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
 describe("resident commands", () => {
-  it("batches across a restart, waits for idle and consumption, then silently throttles", async () => {
-    const f = fixture(rule(1, { maxPerHour: 1 }));
-    f.tick();
+  it("flushes when the PM goes idle, across a restart of the command, without polling while it is busy", async () => {
+    const f = fixture(rule(1));
+    f.runner.start();
+    f.options.isTargetBusy.mockReturnValue(true);
     f.jobs[0]!.onLine("one");
     await f.exit();
-    vi.mocked(f.options.isTargetBusy).mockReturnValueOnce(true);
-    f.tick(5000);
+    await f.wait(5000);
+    expect(f.options.isTargetBusy).toHaveBeenCalledTimes(1);
     f.jobs[1]!.onLine("two");
-    vi.mocked(f.options.hasPendingMessage).mockReturnValueOnce(true);
-    f.tick();
+    await f.wait(HOUR);
+    expect(f.options.isTargetBusy).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    f.options.isTargetBusy.mockReturnValue(false);
+    f.options.hasPendingMessage.mockReturnValueOnce(true);
+    f.runner.notifyTargetIdle(7);
+    await f.wait(0);
+    expect(f.options.hasPendingMessage).not.toHaveBeenCalled();
+    f.runner.notifyTargetIdle(42);
+    await f.wait(0);
     expect(f.commits).toHaveLength(0);
-    f.tick();
-    expect(f.commits[0]!.message).toContain("one\ntwo");
-    f.jobs[1]!.onLine("limited");
-    f.tick(3600000);
+    f.runner.notifyTargetIdle(42);
+    await f.wait(0);
     expect(f.commits).toHaveLength(1);
-    f.jobs[1]!.onLine("new");
-    f.tick(3000);
+    expect(f.commits[0]!.message).toContain("one\ntwo");
+  });
+
+  it("throttles silently and reports the skipped lines with the next event", async () => {
+    const f = fixture(rule(1, { maxPerHour: 1 }));
+    f.runner.start();
+    f.jobs[0]!.onLine("one");
+    await f.wait(3000);
+    f.jobs[0]!.onLine("limited");
+    await f.wait(HOUR);
+    expect(f.commits).toHaveLength(1);
+    f.jobs[0]!.onLine("new");
+    await f.wait(3000);
     expect(f.commits[1]!.message).toContain("此前因限流略过 1 行");
-    await f.exit();
+    expect(f.options.load).toHaveBeenCalledOnce();
   });
 
   it("backs off silently until the fifth consecutive rapid exit, resetting after stable runtime", async () => {
     const f = fixture(rule(1));
-    f.tick();
+    f.runner.start();
     await f.exit();
-    f.tick(5000);
+    await f.wait(5000);
     await f.exit({ runtimeMs: TRIGGER_CRASH_STABLE_MS });
-    f.tick(5000);
+    await f.wait(5000);
     for (const delay of [5000, 10000, 20000, 40000]) {
       const count = f.jobs.length;
       await f.exit({ code: 0, runtimeMs: TRIGGER_CRASH_STABLE_MS - 1 });
-      f.tick(delay - 1);
+      await f.wait(delay - 1);
       expect(f.jobs).toHaveLength(count);
       expect(f.commits).toHaveLength(0);
-      f.tick(1);
+      await f.wait(1);
       expect(f.jobs).toHaveLength(count + 1);
     }
     await f.exit({ code: 9, stderr: "boom" });
-    f.tick(600000);
+    await f.wait(600000);
     expect(f.commits).toEqual([expect.objectContaining({ status: "failed", message: expect.stringContaining("退出码：9\n错误输出：boom") })]);
     expect(f.jobs).toHaveLength(7);
   });
 
-  it("holds slots through expiry cleanup while clocks remain independent", async () => {
+  it("holds slots through expiry cleanup, starts the next command on exit and keeps clocks independent", async () => {
     const rules = Array.from({ length: TRIGGERS_RUNNING_PROCS_MAX + 1 }, (_, i) => rule(i + 1, { expiresAt: i ? null : start + 100 }));
     const f = fixture(...rules, rule(100, { command: "hub clock --after 1s", nextFireAt: start }));
-    f.tick();
+    f.runner.start();
     expect(f.jobs).toHaveLength(8);
     expect(f.commits[0]!.status).toBe("completed");
-    f.tick(100);
+    await f.wait(100);
     expect(f.jobs[0]!.signal.aborted).toBe(true);
     expect(f.commits[1]).toEqual({ status: "expired" });
     expect(f.runner.runningIds().size).toBe(8);
+    expect(vi.getTimerCount()).toBe(0);
     await f.exit({}, 0);
-    f.tick();
     expect(f.jobs[8]!.id).toBe(9);
     const closed = f.runner.close();
     for (let i = 1; i < 9; i++) await f.exit({}, i);
@@ -207,36 +310,36 @@ describe("resident commands", () => {
     expect(f.runner.runningIds().size).toBe(0);
   });
 
-  it("does not accept a late first line or late exit at the deadline", async () => {
-    const f = fixture(rule(1, { once: true, expiresAt: start + 1 }), rule(2, { expiresAt: start + 1 }));
-    f.tick();
-    vi.setSystemTime(start + 1);
-    f.jobs[0]!.onLine("late");
-    await f.exit({}, 0);
-    await f.exit({}, 1);
-    f.tick();
-    expect(f.commits).toEqual([{ status: "expired" }, { status: "expired" }]);
+  it("gives two fires in one millisecond different times", async () => {
+    const f = fixture(rule(1, { lastFireAt: start + 3000 }));
+    f.runner.start();
+    f.jobs[0]!.onLine("x");
+    await f.wait(3000);
+    expect(f.commits[0]!.lastFireAt).toBe(start + 3001);
   });
 
   it("survives read failure, discards replaced jobs and awaits cleanup without touching storage after close", async () => {
     const f = fixture(rule(1));
-    f.tick();
-    vi.mocked(f.options.active).mockImplementationOnce(() => { throw Error("read"); });
-    f.tick();
-    expect(f.jobs[0]!.signal.aborted).toBe(false);
+    f.runner.start();
+    f.options.load.mockImplementationOnce(() => { throw Error("read"); });
     f.active.set(1, rule(1, { revision: 2, once: true }));
-    f.tick();
+    f.runner.notifyChanged();
+    await f.wait(0);
+    expect(f.jobs[0]!.signal.aborted).toBe(false);
+    await f.wait(TRIGGER_RETRY_MS);
     expect(f.jobs[0]!.signal.aborted).toBe(true);
+    expect(f.jobs).toHaveLength(1);
     await f.exit();
-    f.tick();
+    expect(f.jobs).toHaveLength(2);
     let settled = false;
     const closed = f.runner.close().then(() => { settled = true; });
-    await vi.advanceTimersByTimeAsync(0);
+    await f.wait(0);
     expect(settled).toBe(false);
     expect(f.jobs[1]!.signal.aborted).toBe(true);
     f.jobs[1]!.onLine("stale");
     await f.exit();
     await closed;
     expect(f.commits).toEqual([]);
+    expect(f.options.load).toHaveBeenCalledTimes(3);
   });
 });

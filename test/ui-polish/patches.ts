@@ -25,6 +25,7 @@ import {
   type RateLimitInfo,
   type ResourcesSnapshot,
   type StateSnapshot,
+  type TriggerRecord,
   type VendorAvailability,
 } from "../../src/shared/index.ts";
 import type { ProviderStatusItem, ProvidersStatusResponse } from "../../src/shared/providers.ts";
@@ -51,6 +52,7 @@ export const PATCH_NAMES = [
   "vendors-mixed",
   "models-long-names",
   "memory-files",
+  "triggers-mixed",
   "router-working",
   "router-failed",
   "router-vendor-agy",
@@ -589,6 +591,25 @@ const PATCHES: Record<PatchName, (page: Page) => Promise<unknown>> = {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(file satisfies MemoryFileDetail) });
     }),
   ]),
+  "triggers-mixed": (page) =>
+    editState(page, (state) => {
+      const first = state.triggers![0]!;
+      const make = (id: number, over: Partial<TriggerRecord>): TriggerRecord => ({ ...first, id, nextFireAt: null, lastFireAt: null, lastStatus: null, lastError: null, ...over });
+      const ended = { once: true, enabled: false } as const;
+      return {
+        ...state,
+        triggers: [
+          { ...first, enabled: true, status: "active", lastStatus: "sent", lastError: null },
+          make(902, { name: "盯限流告警", command: "tail -n 0 -F logs/crawler.log | grep --line-buffered 'HTTP 429'" }),
+          make(903, { name: "等数据源恢复", once: true, command: "until curl -fsS https://example.com/health >&2; do sleep 60; done" }),
+          make(904, { name: "每周清理过期快照并把保留下来的抓取样本整理成一份清单发给数据组核对后归档", command: "hub clock --every 168h", nextFireAt: NOW + 90 * HOUR, lastStatus: "failed", lastError: "项目经理没有可用的会话" }),
+          make(905, { name: "周五汇总", command: "hub clock --daily 17:30", enabled: false }),
+          make(906, { ...ended, name: "等规则库发版", command: "scripts/wait-release.sh crawler-rules", status: "completed", updatedAt: NOW }),
+          make(907, { ...ended, name: "同步镜像日志", command: "scripts/sync-mirror.sh --follow", status: "failed", lastStatus: "failed", lastError: "退出码 127", updatedAt: NOW - HOUR }),
+          make(908, { ...ended, name: "等灰度结果", command: "scripts/wait-canary.sh", status: "expired", updatedAt: NOW - 2 * HOUR }),
+        ],
+      };
+    }),
   "router-working": (page) =>
     editState(page, (state) => ({
       ...state,

@@ -55,7 +55,7 @@ const GraphCard = memo(function GraphCard({
   skipDisabled?: boolean;
 }) {
   const flow = useMemo(() => graphFlowOf(graph), [graph]);
-  const delivery = graphDeliveryOf(graph, graph.deliveryWatch ?? null);
+  const delivery = graphDeliveryOf(graph, graph.deliveryTrigger ?? null);
   const slotQueue = graphSlotQueueOf(graph);
   const handleSelectStep = useCallback((key: TaskNodeKey) => onActivateStep(graph, key), [onActivateStep, graph]);
   const handleSkip = useCallback(

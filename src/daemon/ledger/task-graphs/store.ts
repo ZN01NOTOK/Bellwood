@@ -8,7 +8,7 @@ import { writeWorkerCapabilities } from "../capability-rows.ts";
 import { fail, type Pending } from "../context.ts";
 import type { MessageDbRow } from "../rows.ts";
 import { parseJsonOr, toTaskNode } from "./rows.ts";
-import { graphWatchesOf } from "../pm-watches.ts";
+import { graphTriggersOf } from "../trigger-store.ts";
 import { slotViewsOf, writeStepSlot } from "./slots.ts";
 import type { NewStep } from "./spec.ts";
 import type { GraphMaps, TaskEdgeDbRow, TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
@@ -207,8 +207,8 @@ export function loadGraph(g: TaskGraphCtx, id: TaskGraphId, includeDetails = tru
     readySinceOf(nodeRows, stepStatesSince(g.db, nodeRows)),
     includeDetails ? { goal: row.goal } : undefined,
   );
-  const watch = graphWatchesOf(g.db, [id]).get(id);
-  return watch === undefined ? graph : { ...graph, deliveryWatch: watch };
+  const trigger = graphTriggersOf(g.db, [id]).get(id);
+  return trigger === undefined ? graph : { ...graph, deliveryTrigger: trigger };
 }
 
 export function hydrateGraphs(g: TaskGraphCtx, rows: readonly TaskGraphDbRow[], includeAgentSettings = false): TaskGraph[] {
@@ -236,13 +236,13 @@ export function hydrateGraphs(g: TaskGraphCtx, rows: readonly TaskGraphDbRow[], 
     idsJson,
   );
   for (const e of edgeRows) byId.get(e.graph_id)?.edges.push({ fromKey: e.from_key, toKey: e.to_key });
-  const watches = graphWatchesOf(g.db, rows.map((row) => row.id));
+  const triggers = graphTriggersOf(g.db, rows.map((row) => row.id));
   const statesSince = stepStatesSince(g.db, nodeRows);
   return rows.map((row) => {
     const children = byId.get(row.id)!;
     const graph = graphOfRow(row, children.nodes, children.edges, readySinceOf(children.rows, statesSince));
-    const watch = watches.get(row.id);
-    return watch === undefined ? graph : { ...graph, deliveryWatch: watch };
+    const trigger = triggers.get(row.id);
+    return trigger === undefined ? graph : { ...graph, deliveryTrigger: trigger };
   });
 }
 

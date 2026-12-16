@@ -90,19 +90,19 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(f.ledger.getMessage(notice!.id)?.status).toBe("stopped");
   });
 
-  it("a reminder dropped when a watch is added does not burn a slot or collide once the watch closes", async () => {
+  it("a reminder dropped when a trigger is added does not burn a slot or collide once it is paused", async () => {
     const graphId = await readyGraph();
     const t15 = f.clock.now + 15 * MINUTE;
     expect(f.ledger.runDueAgendaReminders(t15)).toBe(1);
     const [dropped] = overdueNotices();
     f.clock.now = t15 + MINUTE;
-    const watch = f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, graphId, body: "等检查" }).data.watch;
+    const trigger = f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "等检查", on: "hub clock --after 30m", graphId, body: "等检查" }).data.trigger;
     expect(canDeliverSystemMessage(f.ledger, f.lin.sessionId, dropped!.id)).toBe(false);
     expect(f.ledger.getMessage(dropped!.id)?.status).toBe("stopped");
 
     const closedAt = f.clock.now + 5 * MINUTE;
     f.clock.now = closedAt;
-    f.ledger.hubCall(f.lin.sessionId, "watch.close", { watchId: watch.id });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.pause", { triggerId: trigger.id });
     expect(f.ledger.runDueAgendaReminders(closedAt + 14 * MINUTE)).toBe(0);
     expect(f.ledger.runDueAgendaReminders(closedAt + 15 * MINUTE)).toBe(1);
     const active = overdueNotices().filter((m) => m.status !== "stopped");
@@ -204,20 +204,20 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(dueAgendaRemindersOf(f.db, morning + 15 * MINUTE)).toHaveLength(1);
   });
 
-  it("S6.6: suppresses items covered by a watching watch and excludes archived PMs", async () => {
+  it("S6.6: suppresses items covered by a waiting trigger and excludes archived PMs", async () => {
     const ready = await readyGraph();
     const solo = f.ledger.hubCall(f.lin.sessionId, "worker.start", { title: "等发布", task: "等发布", noWorktree: true }).data.worker;
     f.workerTurn(solo.id, reportBlock({ status: "做完了", summary: "好了" }));
     for (const msg of f.pmMessages().filter((m) => m.status === "queued")) f.pmReplyTo(msg.id, "好的");
 
-    const wGraph = f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, graphId: ready, body: "到点交付" }).data.watch;
-    f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, workerId: solo.id, body: "等发版" });
+    const graphTrigger = f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "到点交付", on: "hub clock --after 30m", graphId: ready, body: "到点交付" }).data.trigger;
+    f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "等发版", on: "hub clock --after 30m", workerId: solo.id, body: "等发版" });
     expect(dueAgendaRemindersOf(f.db, f.clock.now + 20 * MINUTE)).toEqual([]);
 
-    // Closing the watch starts a fresh 15-minute wait before reminding.
+    // Pausing the trigger starts a fresh 15-minute wait before reminding.
     const closedAt = f.clock.now + 20 * MINUTE;
     f.clock.now = closedAt;
-    f.ledger.hubCall(f.lin.sessionId, "watch.close", { watchId: wGraph.id });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.pause", { triggerId: graphTrigger.id });
     expect(dueAgendaRemindersOf(f.db, closedAt + 14 * MINUTE)).toEqual([]);
     expect(dueAgendaRemindersOf(f.db, closedAt + 15 * MINUTE)).toHaveLength(1);
 
@@ -276,7 +276,7 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(f.ledger.runDueAgendaReminders(f.clock.now + 30 * MINUTE)).toBe(0);
   });
 
-  it("regression (B4 contract): a watched graph's waiting_pm step stays open across agenda, handover notice, and overdue reminders", async () => {
+  it("regression (B4 contract): a waiting graph's waiting_pm step stays open across agenda, handover notice, and overdue reminders", async () => {
     const ready = await readyGraph();
     const braked = f.createGraph({ title: "带盯条件的停下步骤", steps: [{ key: "merge", title: "合并" }] }).data.graph;
     for (const msg of f.pmMessages().filter((m) => m.status === "queued")) f.pmReplyTo(msg.id, "先盯着");
@@ -284,9 +284,9 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     f.workerTurn(solo.id, reportBlock({ status: "做完了", summary: "好了" }));
     for (const msg of f.pmMessages().filter((m) => m.status === "queued")) f.pmReplyTo(msg.id, "好的");
 
-    f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, graphId: ready, body: "到点交付" });
-    f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, graphId: braked.id, body: "等检查" });
-    f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, workerId: solo.id, body: "等发版" });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "到点交付", on: "hub clock --after 30m", graphId: ready, body: "到点交付" });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "等检查", on: "hub clock --after 30m", graphId: braked.id, body: "等检查" });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "等发版", on: "hub clock --after 30m", workerId: solo.id, body: "等发版" });
 
     const agenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
     const lines = agendaLinesOf(agenda);
@@ -309,7 +309,7 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(canDeliverSystemMessage(f.ledger, nextSessionId, handover!.id)).toBe(true);
     expect(f.ledger.getMessage(handover!.id)?.status).toBe("queued");
 
-    // Once the handover notice is handled, the waiting_pm step is due at 15 minutes while watched ready/worker stay suppressed.
+    // Once the handover notice is handled, the waiting_pm step is due at 15 minutes while the waiting graph and Worker stay suppressed.
     f.ledger.applyDriverEvent(nextSessionId, { type: "message.delivered", messageIds: [handover!.id], at: ++f.clock.now });
     f.ledger.applyDriverEvent(nextSessionId, { type: "message.processing", messageIds: [handover!.id], at: ++f.clock.now });
     f.ledger.applyDriverEvent(nextSessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [handover!.id], durationMs: 10, at: ++f.clock.now });

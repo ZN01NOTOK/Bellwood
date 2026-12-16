@@ -230,8 +230,8 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
     expect(observer.out).not.toMatch(/外层沙箱|shell/iu);
   });
 
-  it("S3 & S7: FEISHU_GUEST_BLOCKED_HUB_COMMANDS blocks sibling schedule and watch mutations for chat_only and observer guests", () => {
-    const requiredBlocks = ["schedule.pause", "schedule.resume", "schedule.remove", "watch.add", "watch.close"] as const;
+  it("S3 & S7: FEISHU_GUEST_BLOCKED_HUB_COMMANDS blocks trigger mutations for chat_only and observer guests", () => {
+    const requiredBlocks = ["trigger.add", "trigger.edit", "trigger.pause", "trigger.resume", "trigger.remove"] as const;
     for (const tier of ["chat_only", "observer"] as const) {
       for (const cmd of requiredBlocks) {
         expect(FEISHU_GUEST_BLOCKED_HUB_COMMANDS[tier]).toContain(cmd);
@@ -304,7 +304,7 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
       }
     });
     expect(store.chats().every((c) => c.guestTier === "observer")).toBe(true);
-    expect(feishuGuestTurnBlockReason("watch.add", makeOrigin({ guestTier: "chat_only" }))).toMatch(/访客/u);
+    expect(feishuGuestTurnBlockReason("trigger.add", makeOrigin({ guestTier: "chat_only" }))).toMatch(/访客/u);
   });
 
   it("S4 & S10 regression: upgrading from schema 60 tightens malformed guest_tier rows to observer without failing CHECK", () => {
@@ -407,8 +407,8 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
     for (const msg of [legacyMissingTier, legacyCorruptTier]) {
       const authOrigin = feishuOriginOf(msg);
       expect(authOrigin?.guestTier).toBe("observer");
-      expect(feishuGuestTurnBlockReason("watch.add", authOrigin)).toMatch(/访客/u);
-      expect(feishuGuestTurnBlockReason("schedule.pause", authOrigin)).toMatch(/访客/u);
+      expect(feishuGuestTurnBlockReason("trigger.add", authOrigin)).toMatch(/访客/u);
+      expect(feishuGuestTurnBlockReason("trigger.pause", authOrigin)).toMatch(/访客/u);
     }
   });
 
@@ -515,7 +515,7 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
       db.run(
         `INSERT INTO messages (
            conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at
-         ) VALUES (?, ?, 'user', 'text', 'create watch', ?, 'vol:inflight:guest', 'processing', 30000, 30000)`,
+         ) VALUES (?, ?, 'user', 'text', 'create trigger', ?, 'vol:inflight:guest', 'processing', 30000, 30000)`,
         firstConvId,
         firstSessionId,
         inFlightGuestMeta,
@@ -549,10 +549,7 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
     });
     const queries = vi.spyOn(db, "all");
     expect(() =>
-      ledger.hubCall(firstSessionId, "watch.add", {
-        everyMs: 60_000,
-        body: "check status",
-      }),
+      ledger.hubCall(firstSessionId, "trigger.add", { name: "check", on: "check-status", body: "check status" }),
     ).toThrow(/访客/u);
     const messageQueries = queries.mock.calls.filter(([sql]) => /\bFROM\s+messages\b/iu.test(sql));
     queries.mockRestore();

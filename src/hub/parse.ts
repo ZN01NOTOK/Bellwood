@@ -18,21 +18,20 @@ import {
   renamedCommandHint,
   suggestSubcommands,
 } from "./registry.ts";
-import { parseCoreCommand, parseScheduleCommand } from "./parse-core.ts";
+import { parseCoreCommand } from "./parse-core.ts";
 import { parseWorkerCommand, parseAskCommand } from "./parse-worker.ts";
 import { parseRouterCommand } from "./parse-router.ts";
 import { parseGraphAuthorCommand, parseGraphStepCommand } from "./parse-graph.ts";
 import { parseDispatchPmCommand, parseDispatchWorkerCommand } from "./parse-dispatch.ts";
 import { parseTerminalCommand } from "./terminal.ts";
-import { parseWatchCommand } from "./watch.ts";
+import { parseTriggerCommand } from "./trigger.ts";
 
 const GROUP_PARSERS: readonly ((args: GroupArgs) => Parsed | undefined)[] = [
   parseCoreCommand,
   parseTerminalCommand,
   parseWorkerCommand,
   parseAskCommand,
-  parseScheduleCommand,
-  parseWatchCommand,
+  parseTriggerCommand,
   parseRouterCommand,
   parseGraphAuthorCommand,
   parseGraphStepCommand,

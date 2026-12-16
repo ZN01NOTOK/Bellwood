@@ -9,7 +9,7 @@ export interface TakenInput {
 export function isVisibleSystemInput(message: Pick<Message, "sender" | "kind" | "meta" | "status">): boolean {
   if (message.sender !== "system") return false;
   const event = systemEventOf(message)?.event;
-  if (event === "pm.wakeup" || event === "schedule.run") return true;
+  if (event === "pm.wakeup" || event === "trigger.fire") return true;
   if (message.status === null) return false;
   const worker = workerEventOf(message)?.event;
   return worker === "side_chat_returned" || worker === "report" || worker === "turn_failed" || worker === "worktree_failed";

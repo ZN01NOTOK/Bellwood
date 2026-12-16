@@ -107,7 +107,7 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     expect(agenda.graphs[1]!.steps).toEqual([expect.objectContaining({ key: "fix", state: expect.objectContaining({ kind: "waiting_pm" }) })]);
   });
 
-  it("S2.1: a graph or Worker waiting on a watch is neither sorted with nor kept open as an item that needs the PM", async () => {
+  it("S2.1: a graph or Worker waiting on a trigger is neither sorted with nor kept open as an item that needs the PM", async () => {
     const ready = await readyGraph(f, "检查后交付");
     f.clock.now += 5 * MINUTE;
     const braked = await brakedGraph(f, "后停下的图");
@@ -121,8 +121,8 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     expect(isPmAgendaItemOpen(f.db, f.lin.pmId, readyRef)).toBe(true);
     expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `worker:${solo.id}@${workerSince}`)).toBe(true);
 
-    f.ledger.hubCall(f.lin.sessionId, "watch.add", { until: "check-ready", everyMs: 15_000, graphId: ready, body: "检查通过后交付" });
-    f.ledger.hubCall(f.lin.sessionId, "watch.add", { until: "check-release", everyMs: 15_000, workerId: solo.id, body: "发布完再验收" });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "检查通过后交付", on: "check-ready", once: true, graphId: ready, body: "检查通过后交付" });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "发布完再验收", on: "check-release", once: true, workerId: solo.id, body: "发布完再验收" });
 
     const after = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
     expect(after.graphs.map((g) => g.graphId)).toEqual([braked, ready]);
@@ -138,7 +138,7 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     const note = f.pmSystemMessages().find(isGraphReadyNotice)!;
     expect(note.text).toContain("图里画的步骤都做完了，等你验收交付");
     expect(note.text).toContain("hub graph patch");
-    expect(note.text).toContain("hub watch add");
+    expect(note.text).toContain("hub trigger add");
   });
 
   it("S1.3 (regression): a brief-less step after a finished step waits for the PM and wakes it once", async () => {
@@ -238,7 +238,7 @@ const agendaWith = (lines: { ref: string; text: string; needsPm: boolean }[], at
     pendingCount: 0,
     readyToFinish: l.needsPm,
     steps: [],
-    watchId: null,
+    triggerId: null,
     needsPm: l.needsPm,
     oldestNeedsPmSince: l.needsPm ? at - 10 * MINUTE : null,
   })),
@@ -388,7 +388,7 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
       expect.objectContaining({ kind: "worker_running", workerId: wt.id, title: "查分支：异常" }),
       expect.objectContaining({ kind: "worker_running", workerId: ro.id, title: "只读排查日志" }),
     ]);
-    expect(agendaCountsOf(initialAgenda)).toMatchObject({ needsPm: 0, running: 2, queued: 0, watching: 0 });
+    expect(agendaCountsOf(initialAgenda)).toMatchObject({ needsPm: 0, running: 2, queued: 0, triggers: 0 });
     for (const line of agendaLinesOf(initialAgenda)) {
       expect(line.needsPm).toBe(false);
       expect(line.text).not.toContain("\u00b7");
@@ -530,7 +530,7 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
       noWorktree: true,
     }).data.worker;
     f.workerTurn(watchedReport.id, reportBlock({ status: "做完了", summary: "已提交" }));
-    f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, workerId: watchedReport.id, body: "等发布" });
+    f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "等发布", on: "hub clock --after 30m", workerId: watchedReport.id, body: "等发布" });
 
     f.clock.now += 10_000;
     const urgentReport = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
@@ -541,13 +541,13 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
     f.workerTurn(urgentReport.id, reportBlock({ status: "有问题", summary: "需要确认", questions: "确认吗？" }));
 
     const agenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
-    const workerItems = agenda.outside.filter((item) => item.kind !== "watch");
+    const workerItems = agenda.outside.filter((item) => item.kind !== "trigger");
     expect(workerItems).toHaveLength(PM_AGENDA_OUTSIDE_WORKERS_MAX);
     expect(workerItems[0]).toMatchObject({ kind: "worker_report", workerId: urgentReport.id, outcome: "problem" });
-    expect(workerItems[1]).toMatchObject({ kind: "worker_report", workerId: watchedReport.id, outcome: "done", watchId: expect.any(Number) });
+    expect(workerItems[1]).toMatchObject({ kind: "worker_report", workerId: watchedReport.id, outcome: "done", triggerId: expect.any(Number) });
     expect(workerItems.slice(2).every((item) => item.kind === "worker_running")).toBe(true);
     expect(workerItems[2]).toMatchObject({ kind: "worker_running", workerId: runningIds[0] });
-    expect(agendaCountsOf(agenda)).toMatchObject({ needsPm: 1, running: PM_AGENDA_OUTSIDE_WORKERS_MAX - 2, watching: 1 });
+    expect(agendaCountsOf(agenda)).toMatchObject({ needsPm: 1, running: PM_AGENDA_OUTSIDE_WORKERS_MAX - 2, triggers: 1 });
   });
 
   it("drops open off-graph Workers that became idle after a user-stopped direct chat or a /compact-only turn", () => {

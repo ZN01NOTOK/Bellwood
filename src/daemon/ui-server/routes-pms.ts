@@ -20,12 +20,14 @@ import {
   type RenewSessionResponse,
   type RetryMessageResponse,
   type TurnReplyView,
+  type TriggerRecord,
   parseMemoryOwnerKey,
+  triggerClockCommand,
 } from "../../shared/index.ts";
 import type { UiCtx } from "./context.ts";
 import { HttpError, fail, idParam, parseWithSchema } from "./http.ts";
 import {
-  addScheduleBodySchema,
+  addTriggerBodySchema,
   parseCreatePmBody,
   parseEditPersonaBody,
   parsePmLookBody,
@@ -36,7 +38,7 @@ import {
   parseTurnResumeBody,
   pickFolderBodySchema,
   putMemoryFileBodySchema,
-  setScheduleEnabledBodySchema,
+  setTriggerEnabledBodySchema,
 } from "./schemas.ts";
 
 type MemoryFileParams = { ownerKey?: unknown; "*"?: unknown };
@@ -92,7 +94,7 @@ function registerPersonaRoutes(routes: FastifyInstance, c: UiCtx): void {
   });
 }
 
-function registerMemoryAndScheduleRoutes(routes: FastifyInstance, c: UiCtx): void {
+function registerMemoryAndTriggerRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { ledger } = c;
   routes.get("/api/memory/:ownerKey/files", async (req): Promise<MemoryTreeResponse> => {
     const owner = parseOwnerKeyParam((req.params as MemoryFileParams).ownerKey);
@@ -134,25 +136,21 @@ function registerMemoryAndScheduleRoutes(routes: FastifyInstance, c: UiCtx): voi
     return { entries: ledger.setMemoryEnv(owner, raw.entries) };
   });
 
-  routes.post("/api/pms/:id/schedules", async (req, reply) => {
+  routes.post("/api/pms/:id/triggers", async (req, reply) => {
     const pmId = idParam(req.params, "pm id");
-    const raw = parseWithSchema(addScheduleBodySchema, req.body);
-    const schedule = ledger.addSchedule(pmId, {
-      name: raw.name as string,
-      prompt: raw.prompt as string,
-      ...(raw.daily !== undefined ? { daily: raw.daily as string } : {}),
-      ...(raw.everyMinutes !== undefined ? { everyMinutes: raw.everyMinutes as number } : {}),
-    });
-    return reply.code(201).send(schedule);
+    const { name, body, daily, everyMinutes } = parseWithSchema(addTriggerBodySchema, req.body);
+    if ((daily === undefined) === (everyMinutes === undefined)) throw new HttpError(400, "每天几点和每隔多久要选一个");
+    const on = triggerClockCommand(daily === undefined ? { everyMinutes: everyMinutes! } : { daily });
+    return reply.code(201).send(ledger.addTrigger(pmId, { name, on, body }) satisfies TriggerRecord);
   });
 
-  routes.put("/api/schedules/:id", async (req) => {
-    const raw = parseWithSchema(setScheduleEnabledBodySchema, req.body);
-    return ledger.setScheduleEnabled(idParam(req.params, "schedule id"), raw.enabled);
+  routes.put("/api/triggers/:id", async (req): Promise<TriggerRecord> => {
+    const raw = parseWithSchema(setTriggerEnabledBodySchema, req.body);
+    return ledger.setTriggerEnabled(idParam(req.params, "trigger id"), raw.enabled);
   });
 
-  routes.delete("/api/schedules/:id", async (req, reply) => {
-    ledger.removeSchedule(idParam(req.params, "schedule id"));
+  routes.delete("/api/triggers/:id", async (req, reply) => {
+    ledger.removeTrigger(idParam(req.params, "trigger id"));
     return reply.code(204).send();
   });
 }
@@ -160,7 +158,7 @@ function registerMemoryAndScheduleRoutes(routes: FastifyInstance, c: UiCtx): voi
 export function registerPmRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { ledger } = c;
   registerPersonaRoutes(routes, c);
-  registerMemoryAndScheduleRoutes(routes, c);
+  registerMemoryAndTriggerRoutes(routes, c);
 
   routes.post(API_PATHS.pickFolder, async (req): Promise<PickFolderResponse> => {
     const raw = parseWithSchema(pickFolderBodySchema, req.body ?? {});

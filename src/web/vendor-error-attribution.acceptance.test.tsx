@@ -238,14 +238,14 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
     // Session 5 was evicted from snapshot -> must return undefined instead of attributing to newer claude session.
     expect(messageVendorOf(state, 1, 5)).toBeUndefined();
 
-    // schedule.failed meta.vendor overrides current conversation vendor.
+    // trigger.failed meta.vendor overrides current conversation vendor.
     const schedFailed = describeSystemEvent(
       makeSystemMessage({
         id: 1,
-        text: "定时任务没跑成：巡检",
+        text: "触发器没跑成：巡检",
         event: {
-          event: "schedule.failed",
-          scheduleId: 1,
+          event: "trigger.failed",
+          triggerId: 1,
           name: "巡检",
           messageId: 9,
           rawReason: "API Error: 529 Overloaded",
@@ -254,23 +254,23 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
       }),
       "claude",
     );
-    expect(schedFailed.text).toBe('Scheduled task "巡检" failed: Antigravity 服务繁忙，稍后重试');
+    expect(schedFailed.text).toBe('Trigger "巡检" failed: Antigravity 服务繁忙，稍后重试');
 
     // Without meta.vendor or caller vendor, never blames Claude.
     const unknownSched = describeSystemEvent(
       makeSystemMessage({
         id: 2,
-        text: "定时任务没跑成：巡检",
+        text: "触发器没跑成：巡检",
         event: {
-          event: "schedule.failed",
-          scheduleId: 1,
+          event: "trigger.failed",
+          triggerId: 1,
           name: "巡检",
           messageId: 10,
           rawReason: "API Error: 529 Overloaded",
         },
       }),
     );
-    expect(unknownSched.text).toBe('Scheduled task "巡检" failed: 服务繁忙，稍后重试');
+    expect(unknownSched.text).toBe('Trigger "巡检" failed: 服务繁忙，稍后重试');
   });
 
   it("attributes ForwardReply failures to the target PM session vendor (and vendor-neutral when legacy peer omits vendor)", () => {
@@ -608,15 +608,15 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
     expect(handoverEv.text).toContain(win32MxcMessage);
     expect(handoverEv.text).not.toContain("没能启动");
 
-    const scheduleEv = describeSystemEvent(
+    const triggerEv = describeSystemEvent(
       makeSystemMessage({
         id: 101,
-        text: "schedule failed",
-        meta: { event: "schedule.failed", scheduleId: 1, name: "巡检", rawReason: mxcRaw, vendor: "agy" },
+        text: "trigger failed",
+        meta: { event: "trigger.failed", triggerId: 1, name: "巡检", rawReason: mxcRaw, vendor: "agy" },
       }),
       "agy",
     );
-    expect(scheduleEv.text).toContain(win32MxcMessage);
-    expect(scheduleEv.text).not.toContain("没能启动");
+    expect(triggerEv.text).toContain(win32MxcMessage);
+    expect(triggerEv.text).not.toContain("没能启动");
   });
 });

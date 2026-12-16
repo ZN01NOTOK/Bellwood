@@ -23,7 +23,6 @@ import type {
   WorkerWorkspace,
 } from "../../shared/domain.ts";
 import { parseReviewTarget } from "../../shared/review.ts";
-import type { ScheduleKind, ScheduleRecord, ScheduleStatus } from "../../shared/schedule.ts";
 import type { WorkerRoleActor, WorkerRoleChange } from "../../shared/worker-roles.ts";
 
 export const PM_SELECT =
@@ -160,24 +159,6 @@ export interface WorkerRoleChangeDbRow {
   summary_after: string;
   reason: string | null;
   created_at: number;
-}
-
-export interface ScheduleDbRow {
-  id: number;
-  pm_id: number;
-  name: string;
-  kind: string;
-  at_time: string | null;
-  every_minutes: number | null;
-  prompt: string;
-  enabled: number;
-  next_run_at: number;
-  last_run_at: number | null;
-  last_status: string | null;
-  last_error: string | null;
-  last_message_id: number | null;
-  created_at: number;
-  updated_at: number;
 }
 
 export interface HealthDbRow {
@@ -365,22 +346,3 @@ export function toWorkerRoleChange(row: WorkerRoleChangeDbRow): WorkerRoleChange
   };
 }
 
-export function toSchedule(row: ScheduleDbRow): ScheduleRecord {
-  return {
-    id: row.id,
-    pmId: row.pm_id,
-    name: row.name,
-    kind: row.kind as ScheduleKind,
-    atTime: row.at_time,
-    everyMinutes: row.every_minutes,
-    prompt: row.prompt,
-    enabled: row.enabled === 1,
-    nextRunAt: row.next_run_at,
-    lastRunAt: row.last_run_at,
-    lastStatus: row.last_status as ScheduleStatus | null,
-    lastError: row.last_error,
-    lastMessageId: row.last_message_id,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}

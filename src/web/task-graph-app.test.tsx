@@ -879,18 +879,18 @@ describe("Task Graph delivery row", () => {
     expect(within(rail).queryByText("Waiting for the PM")).not.toBeInTheDocument();
   });
 
-  it("names the watch the delivery waits for in the work panel", async () => {
+  it("names the trigger the delivery waits for in the work panel", async () => {
     const { ws } = await bootSingle(graphSnapshot());
     const rail = await waitFor(sidePanel);
     act(() => ws.push({
       seq: 30,
       type: "task_graph.updated",
-      data: { graph: { ...graph(), readySince: 2_000, deliveryWatch: { watchId: 3, body: "检查通过后交付" }, nodes: [
+      data: { graph: { ...graph(), readySince: 2_000, deliveryTrigger: { triggerId: 3, name: "检查通过后交付" }, nodes: [
         makeNode({ key: "build", title: "构建产物", status: "done", sortOrder: 0 }),
         makeNode({ key: "gate", title: "确认上线", status: "done", sortOrder: 1 }),
       ] } },
     }));
-    expect(await within(rail).findByText("Waiting for #3: 检查通过后交付")).toHaveAttribute("title", "Waiting for #3: 检查通过后交付");
+    expect(await within(rail).findByText("Waiting for trigger #3: 检查通过后交付")).toHaveAttribute("title", "Waiting for trigger #3: 检查通过后交付");
   });
 
   it("任务图卡片里的门禁卡草稿：收起再展开仍在", async () => {

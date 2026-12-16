@@ -85,20 +85,6 @@ export function makeSessionOwnerTag(sessionId: SessionId, nonce: string, parentT
   return appendOwnerTag(`s${sessionId}:${nonce}`, parentTag);
 }
 
-/**
- * Precondition: watchId is a positive integer and nonce is a non-empty alphanumeric token.
- * Postcondition: returns a tag string carrying this watch's token, appending to parentTag up to SESSION_TAG_MAX_DEPTH ancestors when present.
- */
-export function makeWatchOwnerTag(watchId: number, nonce: string, parentTag?: string): string {
-  if (!Number.isInteger(watchId) || watchId <= 0) {
-    throw new Error(`Invalid watchId for owner tag: ${watchId}`);
-  }
-  if (!VALID_NONCE.test(nonce)) {
-    throw new Error(`Invalid nonce for owner tag: ${nonce}`);
-  }
-  return appendOwnerTag(`watch${watchId}:${nonce}`, parentTag);
-}
-
 export function makeTriggerOwnerTag(triggerId: number, nonce: string, parentTag?: string): string {
   if (!Number.isSafeInteger(triggerId) || triggerId <= 0 || !VALID_NONCE.test(nonce)) throw new Error("Invalid trigger owner tag");
   return appendOwnerTag(`trigger${triggerId}:${nonce}`, parentTag);

@@ -1,5 +1,5 @@
 // pnpm smoke：用真 claude 跑冒烟场景（m1-plan 第 4 节的 S1～S4、m2-plan 第 4 节的 S5、S6、S8、S9（S7 交接 11-03 拿掉了），外加强制结束 S10、
-// m3-plan 第 3 节的 S11～S13、PR #35 审查后加的 S14（Worker）、S17（worktree 准备命令）、S18（资料页改模型和思考程度）、S19（用户直接对 Worker 说）、S20（hub ask 向用户提问）、S21、S21b（Worker 有后台命令时不汇报、跑完汇报一次；等的时候收工后台命令一起停）、m6.ts 的 S23（定时任务）、renew-session.ts 的 S22（开新会话）、composer.ts 的 S24、S25（输入框的 / 命令和 @ 文件）、background-idle.ts 的 S26（后台任务不算闲着，直接用驱动层）、worker-background.ts 的 S33、S33b（同 S21、S21b，真账本 + 驱动层，不起守护进程，Worker 里也能跑）、mid-turn.ts 的 S27、S28（一轮中途把消息交给 claude、codex，直接用驱动层）、persona-cache.ts 的 S29（改性格设定后的缓存命中）、codex-resume.ts 的 S30（codex 恢复线程时换了说明用不用新的）、write-scope.ts 的 S31（每家的 Worker 写不了数据目录，直接用驱动层，要在自己的 worktree 里跑）、S32（codex 的绕法和正常干活、claude 自带沙箱关掉）。上传文件的 S15、S16 在 uploads.ts。
+// m3-plan 第 3 节的 S11～S13、PR #35 审查后加的 S14（Worker）、S17（worktree 准备命令）、S18（资料页改模型和思考程度）、S19（用户直接对 Worker 说）、S20（hub ask 向用户提问）、S21、S21b（Worker 有后台命令时不汇报、跑完汇报一次；等的时候收工后台命令一起停）、m6.ts 的 S23（触发器）、renew-session.ts 的 S22（开新会话）、composer.ts 的 S24、S25（输入框的 / 命令和 @ 文件）、background-idle.ts 的 S26（后台任务不算闲着，直接用驱动层）、worker-background.ts 的 S33、S33b（同 S21、S21b，真账本 + 驱动层，不起守护进程，Worker 里也能跑）、mid-turn.ts 的 S27、S28（一轮中途把消息交给 claude、codex，直接用驱动层）、persona-cache.ts 的 S29（改性格设定后的缓存命中）、codex-resume.ts 的 S30（codex 恢复线程时换了说明用不用新的）、write-scope.ts 的 S31（每家的 Worker 写不了数据目录，直接用驱动层，要在自己的 worktree 里跑）、S32（codex 的绕法和正常干活、claude 自带沙箱关掉）。上传文件的 S15、S16 在 uploads.ts。
 // 不进 pnpm check 和 CI；验收时和每次升级 claude 后手动跑。真 claude 用的是订阅额度，每个场景跑通一次就够，失败了先看日志。
 // 只跑一部分：pnpm smoke S5 S6，或 pnpm smoke S10（匹配 S10a、S10b）。S1～S4 是一串（S2 靠 S1 记下的暗号），选其中一个就整串都跑。
 // 场景失败时数据目录留着（路径会打印），claude 的原始输出在 <目录>/streams/。
@@ -14,7 +14,7 @@ import { runSetup } from "./setup.ts";
 import { runAgentSettings } from "./agent-settings.ts";
 import { runRenewSession } from "./renew-session.ts";
 import { runAsk } from "./ask.ts";
-import { runSchedules } from "./m6.ts";
+import { runTriggers } from "./m6.ts";
 import { runComposer } from "./composer.ts";
 import { runBackgroundIdle } from "./background-idle.ts";
 import { runWorkerBackground } from "./worker-background.ts";
@@ -53,7 +53,7 @@ try {
   await runAgentSettings(outcomes, only);
   await runRenewSession(outcomes, only);
   await runAsk(outcomes, only);
-  await runSchedules(outcomes, only);
+  await runTriggers(outcomes, only);
   await runComposer(outcomes, only);
   await runBackgroundIdle(outcomes, only);
   await runWorkerBackground(outcomes, only);

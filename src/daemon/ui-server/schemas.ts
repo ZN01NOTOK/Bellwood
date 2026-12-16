@@ -194,15 +194,10 @@ export const dismissHealthBodySchema = z
   })
   .strict()
   .refine((v) => v.module === "driver" || v.vendor == null, "vendor is only allowed for driver health");
-export const addScheduleBodySchema = z
-  .object({
-    name: z.unknown().optional(),
-    prompt: z.unknown().optional(),
-    daily: z.unknown().optional(),
-    everyMinutes: z.unknown().optional(),
-  })
+export const addTriggerBodySchema = z
+  .object({ name: z.string(), body: z.string(), daily: z.string().optional(), everyMinutes: z.number().optional() })
   .strict();
-export const setScheduleEnabledBodySchema = z.object({ enabled: z.boolean() }).strict();
+export const setTriggerEnabledBodySchema = z.object({ enabled: z.boolean() }).strict();
 export const putMemoryFileBodySchema = z.object({ content: z.string(), createOnly: z.boolean().optional() }).strict();
 
 const memoryEnvEntrySchema = z.object({ key: z.string(), value: z.string() }).strict();

@@ -1,9 +1,8 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENV_SESSION_OWNER_TAG, PROBE_EXIT_GRACE_MS, STDIO_DRAIN_MS, TRIGGER_STDERR_TAIL_BYTES } from "../../shared/limits.ts";
-import { triggerLines } from "../../shared/trigger.ts";
 import { formatWin32MxcUnavailableMessage } from "../../shared/win32-mxc.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
 import { forceKillTree, killFreshGroup, signalChild, termGroupAfterExit } from "../driver/process.ts";
@@ -11,12 +10,14 @@ import { getWin32MxcSupportStatus } from "../driver/write-scope.ts";
 import { makeTriggerOwnerTag, removeTreeWithRetry, sendWin32Interrupt, spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { cleanTerminalText, credentialFreeEnv } from "../setup/setup.ts";
-import { watchSandboxLaunch, type WatchLaunchOptions } from "../watches/launch.ts";
+import { triggerLines } from "./events.ts";
+import { triggerSandboxLaunch, type TriggerLaunchOptions } from "./sandbox.ts";
 
 export interface TriggerJob {
   id: number;
   command: string;
-  cwd: string;
+  /** The project's main folder at launch time, so moving it takes effect without editing the trigger. */
+  cwd: string | null;
   signal: AbortSignal;
   onLine: (line: string) => void;
 }
@@ -27,7 +28,13 @@ export interface TriggerExit {
   runtimeMs: number;
 }
 
-export function createTriggerLauncher(options: WatchLaunchOptions) {
+function checkedCwd(cwd: string | null): string {
+  if (cwd === null) throw new Error("项目没有主文件夹，触发命令未执行");
+  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`项目主文件夹不存在，触发命令未执行：${cwd}`);
+  return cwd;
+}
+
+export function createTriggerLauncher(options: TriggerLaunchOptions) {
   const platform = options.platform ?? process.platform;
   const baseEnv = options.baseEnv ?? process.env;
   const wrap = { ...options.wrap, env: baseEnv };
@@ -40,10 +47,11 @@ export function createTriggerLauncher(options: WatchLaunchOptions) {
 
   return async (job: TriggerJob): Promise<TriggerExit> => {
     job.signal.throwIfAborted();
+    const cwd = checkedCwd(job.cwd);
     if (!(options.sandboxAvailable?.() ?? kernelReadonlySandboxAvailable(platform, wrap))) throw unavailable();
     const tmpDir = mkdtempSync(join(realpathSync(tmpdir()), `bellwood-trigger-${job.id}-`));
     try {
-      const launch = await watchSandboxLaunch(options, job, tmpDir);
+      const launch = await triggerSandboxLaunch(options, { command: job.command, cwd }, tmpDir);
       job.signal.throwIfAborted();
       if (launch === null) throw unavailable();
       const env = credentialFreeEnv(baseEnv);
@@ -54,7 +62,7 @@ export function createTriggerLauncher(options: WatchLaunchOptions) {
         ...env, TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir,
         [ENV_SESSION_OWNER_TAG]: makeTriggerOwnerTag(job.id, options.tagNonce, baseEnv[ENV_SESSION_OWNER_TAG]),
       };
-      const { child, detached } = spawnOwnedProcess(launch.command, launch.args, { cwd: job.cwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
+      const { child, detached } = spawnOwnedProcess(launch.command, launch.args, { cwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
       trackChild(child, `trigger:${job.id}`, { detached });
       return await monitor(child, detached, job, platform);
     } finally {

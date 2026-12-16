@@ -5,13 +5,13 @@ import { HUB_CLI_STDIN_IDLE_MS, HUB_CLI_TIMEOUT_MS } from "../shared/limits.ts";
 import { formatMemoryFindings, type MemoryFinding } from "../shared/memory-audit.ts";
 import { ROUTER_DISPATCH_AGENT_PATH } from "../shared/router.ts";
 import { HUB_COMMAND, PRODUCT_ID } from "../shared/names.ts";
-import { validateSchedulePrompt } from "../shared/schedule.ts";
 import { taskGraphSkillBody } from "../shared/task-graph-skill.ts";
 import { UsageError, type Parsed } from "./args.ts";
 import { renderHelpIndex, renderScopedHelp, resolveHelpTarget } from "./registry.ts";
 import { HUB_USAGE, commandUsageFor } from "./usage.ts";
 import { TIMEOUT_REASON, readAllStdin, parseHubEndpoint, post } from "./transport.ts";
 import { parseCommand } from "./parse.ts";
+import { commandNotice } from "./parse-core.ts";
 
 export { HUB_COMMAND_SPECS, HUB_USAGE, commandUsageFor, type HubCommandSpec } from "./usage.ts";
 export { parseHubEndpoint, parseLoopbackTcpEndpoint, type HubEndpointTarget } from "./transport.ts";
@@ -53,6 +53,9 @@ export async function runHub(io: HubIo): Promise<number> {
     if (includeHelp) io.stderr.write(commandUsageFor(io.argv));
     return HUB_EXIT.usage;
   };
+
+  const notice = commandNotice(io.argv);
+  if (notice !== null) return usage(notice, false);
 
   const helpTarget = resolveHelpTarget(io.argv);
   if (helpTarget !== null) {
@@ -111,11 +114,6 @@ export async function runHub(io: HubIo): Promise<number> {
       return usage(parsed.textSource.kind === "stdin" ? "标准输入读到的正文是空的" : `--${parsed.textField} 的正文是空的`);
     }
     if (text.trim() !== "") body[parsed.textField] = parsed.textPrefix !== undefined ? `${parsed.textPrefix}\n${text}` : text;
-  }
-
-  if (parsed.command === "schedule.edit" && typeof body.prompt === "string") {
-    const checkedPrompt = validateSchedulePrompt(body.prompt);
-    if (!checkedPrompt.ok) return usage(checkedPrompt.error);
   }
 
   const routePath =

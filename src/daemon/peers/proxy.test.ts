@@ -262,8 +262,8 @@ describe("转发到真的设备", () => {
     const posted = await a.browser(`/d/${b.id}${API_PATHS.messages(1)}`, { method: "POST", body: { clientId: "c1", text: "你好" } });
     expect(posted.status).toBe(200);
     expect(b.ledger.posted.map((p) => p.text)).toEqual(["你好"]);
-    expect((await a.browser(`/d/${b.id}/api/schedules/9`, { method: "DELETE" })).status).toBe(204);
-    expect(b.ledger.scheduleCalls).toEqual([{ call: "remove", args: [9] }]);
+    expect((await a.browser(`/d/${b.id}/api/triggers/9`, { method: "DELETE" })).status).toBe(204);
+    expect(b.ledger.triggerCalls).toEqual([{ call: "remove", args: [9] }]);
   });
 });
 

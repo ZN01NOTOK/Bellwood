@@ -1,5 +1,5 @@
 // 截图用的守护进程用 `node --import` 先加载它：把 Date 钉在 UI_POLISH_NOW_MS（和浏览器的固定时间同一刻），定时器照常走。
-// 守护进程用 Date 判断归档到期、定时任务到点并记录浏览器登录时间；不钉死的话，跨天或截图快慢变化会让界面不一致。
+// 守护进程用 Date 判断归档到期、触发器到点并记录浏览器登录时间；不钉死的话，跨天或截图快慢变化会让界面不一致。
 import { mock } from "node:test";
 
 const now = Number(process.env.UI_POLISH_NOW_MS);

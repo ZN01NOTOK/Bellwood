@@ -48,7 +48,7 @@ const TABLE_LABELS: Readonly<Record<string, string>> = {
   conversations: "Conversations",
   pms: "Project managers",
   projects: "Projects",
-  schedules: "Schedules",
+  triggers: "Triggers",
   persona_changes: "Edit history",
   user_blockers: "User blockers",
 };

@@ -70,11 +70,10 @@ export type Options = {
   choice?: string;
   note?: string;
   clear?: boolean;
-  daily?: string;
-  every?: string;
-  until?: string;
-  after?: string;
-  max?: string;
+  on?: string;
+  once?: boolean;
+  "max-per-hour"?: string;
+  expires?: string;
   last?: string;
   stats?: boolean;
   limit?: string;
@@ -102,7 +101,7 @@ export interface Parsed {
   command: HubCommand | "router.dispatch" | "self.reload";
   body: Record<string, unknown>;
   textSource: { kind: "stdin" } | { kind: "inline"; value: string } | null;
-  textField?: "text" | "task" | "command" | "prompt" | "context" | "summary" | "note" | "specJson" | "summaryMd" | "question" | "body";
+  textField?: "text" | "task" | "command" | "context" | "summary" | "note" | "specJson" | "summaryMd" | "question" | "body";
   textOptional?: boolean;
   textPrefix?: string;
 }
@@ -147,11 +146,10 @@ export const HUB_ARG_OPTIONS = {
   choice: { type: "string" },
   note: { type: "string" },
   clear: { type: "boolean" },
-  daily: { type: "string" },
-  every: { type: "string" },
-  until: { type: "string" },
-  after: { type: "string" },
-  max: { type: "string" },
+  on: { type: "string" },
+  once: { type: "boolean" },
+  "max-per-hour": { type: "string" },
+  expires: { type: "string" },
   last: { type: "string" },
   stats: { type: "boolean" },
   limit: { type: "string" },

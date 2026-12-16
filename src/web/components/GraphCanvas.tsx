@@ -28,7 +28,7 @@ import { readRootRemPx } from "../shell-layout.ts";
 import { subscribeUiScale } from "../ui-scale.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { boundWorkerIdsOfNode, isStepSkippable } from "../work-panel-model.ts";
-import { WORK_STATUS_LABEL, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
+import { triggerWaitLabel, WORK_STATUS_LABEL, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
 import { useUiTheme } from "../ui-theme.ts";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
@@ -77,7 +77,7 @@ export interface GraphCanvasProps {
   graph?: TaskGraph;
   workerByKey?: ReadonlyMap<WorkerId, WorkerEntry>;
   selectedKey?: TaskNodeKey | null;
-  /** Suppresses the watch wait line when GraphDeliveryRow already renders below an all-done graph. */
+  /** Suppresses the trigger wait line when GraphDeliveryRow already renders below an all-done graph. */
   hasDeliveryRow?: boolean;
   onSelectStep?: (key: TaskNodeKey) => void;
   onOpenWorkerById?: (workerId: WorkerId) => void;
@@ -275,7 +275,7 @@ function LiveStepCard({
   node,
   graphStatus,
   workerByKey,
-  watchWait,
+  triggerWait,
   selected,
   hovered,
   causalRole,
@@ -289,7 +289,7 @@ function LiveStepCard({
   node: TaskNode | null;
   graphStatus: TaskGraph["status"];
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
-  watchWait: { watchId: number; body: string } | null;
+  triggerWait: TaskGraph["deliveryTrigger"] | null;
   selected: boolean;
   hovered: boolean;
   causalRole?: CausalRole | undefined;
@@ -305,7 +305,7 @@ function LiveStepCard({
   const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
   const canSkip = node !== null && onSkipStep !== undefined && isStepSkippable(node, graphStatus);
   const hasActions = earlierWorkerIds.length > 0 || canSkip;
-  const watchLabel = watchWait !== null ? `Waiting for #${watchWait.watchId}: ${watchWait.body}` : null;
+  const triggerLabel = triggerWait ? triggerWaitLabel(triggerWait) : null;
 
   const [confirmingSkip, setConfirmingSkip] = useState(false);
   const skipBtnRef = useRef<HTMLButtonElement>(null);
@@ -372,9 +372,9 @@ function LiveStepCard({
           <span className="work-live-card-title" title={cardAria}>
             {step.title}
           </span>
-          {watchLabel !== null && watchWait !== null && (
-            <span className="work-live-card-watch" data-frontier-watch={watchWait.watchId} title={watchLabel}>
-              {watchLabel}
+          {triggerLabel !== null && (
+            <span className="work-live-card-wait" data-frontier-trigger={triggerWait?.triggerId} title={triggerLabel}>
+              {triggerLabel}
             </span>
           )}
         </span>
@@ -472,8 +472,8 @@ export const GraphCanvas = memo(function GraphCanvas({
   const activeGraph = graph !== undefined && graph.status === "active";
   const liveSteps = useMemo(() => (activeGraph ? activeFrontierStepsOf(flow) : []), [activeGraph, flow]);
   const waitingPmStep = activeGraph ? (liveSteps.find((s) => s.status === "waiting_pm") ?? null) : null;
-  const watchWait =
-    activeGraph && !hasDeliveryRow && graph.deliveryWatch !== undefined && waitingPmStep !== null ? graph.deliveryWatch : null;
+  const triggerWait =
+    activeGraph && !hasDeliveryRow && graph.deliveryTrigger !== undefined && waitingPmStep !== null ? graph.deliveryTrigger : null;
 
   const clearHover = useCallback(() => {
     setTooltip(null);
@@ -662,7 +662,7 @@ export const GraphCanvas = memo(function GraphCanvas({
               node={nodeByKey?.get(step.key) ?? null}
               graphStatus={graph?.status ?? "completed"}
               workerByKey={workerByKey}
-              watchWait={watchWait !== null && waitingPmStep?.key === step.key ? watchWait : null}
+              triggerWait={triggerWait !== null && waitingPmStep?.key === step.key ? triggerWait : null}
               selected={selectedKey === step.key}
               hovered={hoverKey === step.key}
               causalRole={causalRoleOf(step.key, causal)}

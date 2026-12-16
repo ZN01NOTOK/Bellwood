@@ -10,7 +10,7 @@ import * as processOps from "../driver/process.ts";
 import { osSandboxAvailable } from "../driver/write-scope.ts";
 import * as platform from "../platform/index.ts";
 import * as ledger from "../process-ledger.ts";
-import * as sandbox from "../watches/launch.ts";
+import * as sandbox from "./sandbox.ts";
 import { createTriggerLauncher, type TriggerExit, type TriggerJob } from "./launch.ts";
 
 afterEach(() => {
@@ -33,7 +33,7 @@ async function fixture(os: NodeJS.Platform) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const child = Object.assign(new ChildProcess(), { pid: 7777, stdout, stderr });
-  const wrap = vi.spyOn(sandbox, "watchSandboxLaunch").mockResolvedValue({ command: "wrapped", args: ["sandbox"] });
+  const wrap = vi.spyOn(sandbox, "triggerSandboxLaunch").mockResolvedValue({ command: "wrapped", args: ["sandbox"] });
   const spawn = vi.spyOn(platform, "spawnOwnedProcess").mockReturnValue({ child, detached: os !== "win32" });
   const track = vi.spyOn(ledger, "trackChild").mockImplementation(() => {});
   const interrupt = vi.spyOn(platform, "sendWin32Interrupt").mockReturnValue(true);
@@ -109,7 +109,7 @@ it("cleans up after async spawn failure", async () => {
 
 it("does not spawn after cancellation during sandbox preparation", async () => {
   const controller = new AbortController();
-  const wrap = vi.spyOn(sandbox, "watchSandboxLaunch").mockResolvedValue({ command: "wrapped", args: [] });
+  const wrap = vi.spyOn(sandbox, "triggerSandboxLaunch").mockResolvedValue({ command: "wrapped", args: [] });
   const spawn = vi.spyOn(platform, "spawnOwnedProcess");
   const done = createTriggerLauncher(options)(job(controller.signal));
   controller.abort();

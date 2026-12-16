@@ -51,6 +51,7 @@ export * from "./orchestration-skill.ts";
 export * from "./task-graph-skill.ts";
 export * from "./taken-input.ts";
 export * from "./terminal.ts";
+export * from "./trigger.ts";
 export * from "./turn-reply.ts";
 export * from "./update.ts";
 export * from "./user-blockers.ts";

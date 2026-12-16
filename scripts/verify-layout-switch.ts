@@ -365,7 +365,7 @@ async function pmSettings({ page, open, rounds }: CaseContext, section: string) 
       await page.getByRole("button", { name: "Edit conventions.md" }).click();
       input = page.getByRole("textbox", { name: "conventions.md content" });
       break;
-    case "schedules":
+    case "triggers":
       await page.getByRole("button", { name: "New", exact: true }).click();
       input = page.getByRole("textbox", { name: "Task" });
       break;
@@ -532,7 +532,7 @@ const cases: Record<string, (context: CaseContext) => Promise<void>> = {
   "router-closed-reply": (ctx) => routerTray(ctx, true),
   "list-search": listSearch,
   "pm-model": pmModel,
-  "pm-schedules": (ctx) => pmSettings(ctx, "schedules"),
+  "pm-triggers": (ctx) => pmSettings(ctx, "triggers"),
   "pm-memory": (ctx) => pmSettings(ctx, "memory"),
   "pm-worktree": (ctx) => pmSettings(ctx, "worktree"),
   "pm-capabilities": (ctx) => pmSettings(ctx, "capabilities"),

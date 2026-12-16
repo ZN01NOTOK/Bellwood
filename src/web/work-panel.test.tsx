@@ -370,11 +370,11 @@ describe("ActiveTab", () => {
     expect(container.querySelector('[data-live-step="e"]')).toBeNull();
   });
 
-  it("shows graph-level deliveryWatch inside the waiting_pm white card and opens no user card for a PM-side wait", () => {
+  it("shows graph-level deliveryTrigger inside the waiting_pm white card and opens no user card for a PM-side wait", () => {
     const g: TaskGraph = {
       ...makeGraph(
         3,
-        "Watch wait graph",
+        "Trigger wait graph",
         [
           makeNode({ key: "s1", title: "Done step", status: "done", sortOrder: 0 }),
           makeNode({
@@ -392,16 +392,16 @@ describe("ActiveTab", () => {
           { fromKey: "s2", toKey: "s3" },
         ],
       ),
-      deliveryWatch: { watchId: 19, body: "PR #592 cloud checks" },
+      deliveryTrigger: { triggerId: 19, name: "PR #592 cloud checks" },
     };
     const onOpenWorker = vi.fn();
     const onOpenAsk = vi.fn();
     const { container } = render(
       <ActiveTab work={activeWorkOf([g], [])} workers={[]} onOpenWorker={onOpenWorker} onOpenAsk={onOpenAsk} />,
     );
-    const watchEl = container.querySelector<HTMLElement>('[data-frontier-watch="19"]')!;
-    expect(watchEl).not.toBeNull();
-    expect(watchEl).toHaveTextContent("Waiting for #19: PR #592 cloud checks");
+    const triggerEl = container.querySelector<HTMLElement>('[data-frontier-trigger="19"]')!;
+    expect(triggerEl).not.toBeNull();
+    expect(triggerEl).toHaveTextContent("Waiting for trigger #19: PR #592 cloud checks");
     expect(container.querySelector('[data-live-step="s1"]')).toBeNull();
     expect(container.querySelector('[data-live-step="s3"]')).toBeNull();
 
@@ -538,7 +538,7 @@ describe("ActiveTab", () => {
           makeNode({ key: "pm2", title: "Await merge", status: "waiting", waitingFor: "pm", sortOrder: 3 }),
         ],
       ),
-      deliveryWatch: { watchId: 7, body: "CI checks" },
+      deliveryTrigger: { triggerId: 7, name: "CI checks" },
     };
     const { container } = render(
       <ActiveTab
@@ -550,9 +550,9 @@ describe("ActiveTab", () => {
     );
     const keys = [...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep);
     expect(keys).toEqual(["w", "r", "pm1", "pm2"]);
-    expect(container.querySelectorAll('[data-frontier-watch="7"]')).toHaveLength(1);
-    expect(container.querySelector('[data-live-step="pm1"] [data-frontier-watch="7"]')).toHaveTextContent(
-      "Waiting for #7: CI checks",
+    expect(container.querySelectorAll('[data-frontier-trigger="7"]')).toHaveLength(1);
+    expect(container.querySelector('[data-live-step="pm1"] [data-frontier-trigger="7"]')).toHaveTextContent(
+      "Waiting for trigger #7: CI checks",
     );
   });
 
@@ -1482,7 +1482,7 @@ describe("InfoTab", () => {
       pm: PM,
       project: PROJECT,
       folders: FOLDERS,
-      schedules: [],
+      triggers: [],
       rev: 0,
       renewing: false,
       page: null,
@@ -1522,7 +1522,7 @@ describe("InfoTab", () => {
     expect(modelBtn).toHaveTextContent("Sonnet High");
     expect(screen.queryByRole("button", { name: /^Mode\b/ })).toBeNull();
     expect(screen.getByRole("button", { name: /^Folders\b/ })).toHaveTextContent("payments-api");
-    expect(screen.getByRole("button", { name: /^Schedules\b/ })).toHaveTextContent("0");
+    expect(screen.getByRole("button", { name: /^Triggers\b/ })).toHaveTextContent("0");
     expect(screen.getByRole("button", { name: /^Memory\b/ })).toHaveTextContent("21 B, 1 file");
     expect(screen.queryByRole("button", { name: /^Memory files\b/ })).toBeNull();
     expect(client.fetchMemoryTree).not.toHaveBeenCalled();
@@ -1551,7 +1551,7 @@ describe("InfoTab", () => {
     for (const [pattern, expected] of [
       [/^Model\b/, "model"],
       [/^Folders\b/, "folders"],
-      [/^Schedules\b/, "schedules"],
+      [/^Triggers\b/, "triggers"],
       [/^Capabilities\b/, "capabilities"],
       [/^Memory\b/, "memory"],
       [/^Worker roles\b/, "roles"],
@@ -1604,8 +1604,8 @@ describe("InfoTab", () => {
   });
 
   it("keeps Info subpages and wide panel scroll/virtual bodies on the header keyline instead of a centered column", async () => {
-    const { container } = renderInfo({ page: "schedules" });
-    await screen.findByRole("region", { name: "Schedules" });
+    const { container } = renderInfo({ page: "triggers" });
+    await screen.findByRole("region", { name: "Triggers" });
     const list = container.querySelector<HTMLElement>(".info-list");
     expect(list).not.toBeNull();
     expect(list).toHaveClass("w-full");

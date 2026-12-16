@@ -77,14 +77,14 @@ describe("help-only hub commands (prompt cache safety + discoverability)", () =>
     expect(unreferenced).toEqual([]);
 
     const fakeSource = `
-      // HUB_HELP_ONLY_COMMANDS["watch.list"]
+      // HUB_HELP_ONLY_COMMANDS["trigger.list"]
       const note = 'HUB_HELP_ONLY_COMMANDS.caps';
       const real = HUB_HELP_ONLY_COMMANDS["ask.show"];
     `;
     expect([...helpOnlyReferencesIn("fixture.ts", fakeSource)]).toEqual(["ask.show"]);
   });
 
-  it("CLI parses ask list, ask show, and schedule show", () => {
+  it("CLI parses ask list, ask show, and trigger show", () => {
     expect(parseCommand(["ask", "list"], {}, "/tmp")).toEqual({
       command: "ask.list",
       body: {},
@@ -100,9 +100,9 @@ describe("help-only hub commands (prompt cache safety + discoverability)", () =>
       body: { messageId: 99 },
       textSource: null,
     });
-    expect(parseCommand(["schedule", "show", "6"], {}, "/tmp")).toEqual({
-      command: "schedule.show",
-      body: { scheduleId: 6 },
+    expect(parseCommand(["trigger", "show", "6"], {}, "/tmp")).toEqual({
+      command: "trigger.show",
+      body: { triggerId: 6 },
       textSource: null,
     });
   });

@@ -7,7 +7,7 @@ import type { createChecklistReminders } from "./checklist-reminders.ts";
 import type { createLedgerHandover } from "./handover.ts";
 import type { LedgerMessages } from "./messages.ts";
 import type { LedgerProjectCatalog } from "./project-catalog.ts";
-import type { createLedgerSchedules } from "./schedules.ts";
+import type { LedgerTriggers } from "./triggers.ts";
 import type { TurnCompletionEffects } from "./turn-completions.ts";
 import type { LedgerTurns } from "./turns.ts";
 import type { LedgerWorkers } from "./workers.ts";
@@ -19,13 +19,13 @@ interface SettlementDeps {
   reminders: ReturnType<typeof createChecklistReminders>;
   workers: LedgerWorkers;
   handover: ReturnType<typeof createLedgerHandover>;
-  schedules: ReturnType<typeof createLedgerSchedules>;
+  triggers: Pick<LedgerTriggers, "afterDriverEvent">;
   projectCatalog: LedgerProjectCatalog;
   maybeFallbackIn?: (p: Pending, sessionId: SessionId, failedMessageIds: readonly MessageId[]) => boolean;
 }
 
 export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnCompletionEffects["apply"] {
-  const { turns, messages, reminders, workers, handover, schedules, projectCatalog } = deps;
+  const { turns, messages, reminders, workers, handover, triggers, projectCatalog } = deps;
   return (p, receipt, facts, previousRun) => {
     const session = getAgentSession(db, receipt.sessionId);
     if (session === null || session.role === "assistant" || session.conversationId === null) return;
@@ -52,7 +52,7 @@ export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnC
       const failedIds = settled.inputs.filter((input) => input.outcome === "failed").map((input) => input.messageId);
       if (failedIds.length > 0) deps.maybeFallbackIn?.(p, session.id, failedIds);
     }
-    schedules.afterDriverEvent(p, session, event);
+    triggers.afterDriverEvent(p, session, event);
     projectCatalog.afterDriverEvent(p, session, event);
   };
 }

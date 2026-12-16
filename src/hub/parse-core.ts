@@ -2,7 +2,6 @@ import { SEARCH_SCOPES } from "../shared/hub.ts";
 import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { CAPABILITY_KINDS, type CapabilityKind } from "../shared/pm-capabilities.ts";
-import { checkEveryMinutes, parseDailyTime, parseEvery, validateScheduleName } from "../shared/schedule.ts";
 import { AGENT_VENDORS, isAgentVendor } from "../shared/vendors.ts";
 import { checkWorkerRoleName, checkWorkerRoleSummary, normalizeWorkerRoleName, normalizeWorkerRoleSummary } from "../shared/worker-role-name.ts";
 import {
@@ -13,7 +12,6 @@ import {
   allowOnly,
   expectPositionals,
   idOf,
-  requireStdin,
   textSourceOf,
 } from "./args.ts";
 
@@ -169,70 +167,21 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
   return undefined;
 }
 
-function parseScheduleFrequencyFlags(
-  values: GroupArgs["values"],
-  body: Record<string, unknown>,
-  what: string,
-  required: boolean,
-): void {
-  const hasDaily = values.daily !== undefined;
-  const hasEvery = values.every !== undefined;
-  if (hasDaily && hasEvery) {
-    throw new UsageError(`${hub} ${what} 的频率要写 --daily HH:MM 或 --every 30m|2h，二选一`);
-  }
-  if (!hasDaily && !hasEvery) {
-    if (required) throw new UsageError(`${hub} ${what} 的频率要写 --daily HH:MM 或 --every 30m|2h，二选一`);
-    return;
-  }
-  if (hasDaily) {
-    if (parseDailyTime(values.daily!) === null) throw new UsageError("--daily 要写成 HH:MM（24 小时制，如 09:00）");
-    body.daily = values.daily;
-    return;
-  }
-  const minutes = parseEvery(values.every!);
-  if (minutes === null) throw new UsageError("--every 要写成 30m（分钟）或 2h（小时）");
-  const bad = checkEveryMinutes(minutes);
-  if (bad !== null) throw new UsageError(`--every：${bad}`);
-  body.everyMinutes = minutes;
-}
+const TRIGGER_HELP = `查看、暂停、删除用 ${hub} trigger list|pause|remove，完整用法运行 ${hub} help trigger`;
 
-export function parseScheduleCommand({ group, action, rest, values }: GroupArgs): Parsed | undefined {
-  if (group === "schedule" && action === "add") {
-    allowOnly(values, ["name", "daily", "every", "stdin"], "schedule add");
-    expectPositionals(rest, 0, "schedule add");
-    if (values.name === undefined) throw new UsageError(`${hub} schedule add 要 --name <名>`);
-    const body: Record<string, unknown> = { name: values.name };
-    parseScheduleFrequencyFlags(values, body, "schedule add", true);
-    return { command: "schedule.add", body, textSource: requireStdin(values, "schedule add"), textField: "prompt" };
-  }
-  if (group === "schedule" && action === "edit") {
-    allowOnly(values, ["name", "daily", "every", "stdin"], "schedule edit");
-    expectPositionals(rest, 1, "schedule edit");
-    const scheduleId = idOf(rest[0], "schedule edit", "定时任务");
-    const body: Record<string, unknown> = { scheduleId };
-    if (values.name !== undefined) {
-      const checkedName = validateScheduleName(values.name, { rejectRawControlChars: true });
-      if (!checkedName.ok) throw new UsageError(checkedName.error);
-      body.name = checkedName.name;
-    }
-    parseScheduleFrequencyFlags(values, body, "schedule edit", false);
-    const hasStdin = values.stdin === true;
-    if (values.name === undefined && values.daily === undefined && values.every === undefined && !hasStdin) {
-      throw new UsageError(`${hub} schedule edit 至少要给一项要改的字段：--name、--daily、--every 或 --stdin`);
-    }
-    return hasStdin
-      ? { command: "schedule.edit", body, textSource: { kind: "stdin" }, textField: "prompt" }
-      : { command: "schedule.edit", body, textSource: null };
-  }
-  if (group === "schedule" && action === "list") {
-    allowOnly(values, [], "schedule list");
-    expectPositionals(rest, 0, "schedule list");
-    return { command: "schedule.list", body: {}, textSource: null };
-  }
-  if (group === "schedule" && (action === "show" || action === "pause" || action === "resume" || action === "remove")) {
-    allowOnly(values, [], `schedule ${action}`);
-    expectPositionals(rest, 1, `schedule ${action}`);
-    return { command: `schedule.${action}`, body: { scheduleId: idOf(rest[0], `schedule ${action}`, "定时任务") }, textSource: null };
-  }
-  return undefined;
+const COMMAND_NOTICES: ReadonlyMap<string, string> = new Map([
+  ["schedule", `${hub} schedule 已并入 ${hub} trigger，原来的定时任务都还在，编号不变。
+新建定时：${hub} trigger add --name <名> --on "${hub} clock --daily 09:00" --stdin（每隔一段时间写 --every 2h）。
+${TRIGGER_HELP}`],
+  ["watch", `${hub} watch 已并入 ${hub} trigger，还在盯的条件已自动转成触发器。
+等一次结果：${hub} trigger add --name <名> --once --on "<命令>" --stdin；过一会儿叫醒：--on "${hub} clock --after 30m"。
+${TRIGGER_HELP}`],
+  ["clock", `${hub} clock 是 ${hub} trigger 的内置时钟，单独运行不起作用。
+把它写进 --on：${hub} trigger add --name <名> --on "${hub} clock --daily 09:00" --stdin（也可以写 --every 2h 或 --after 30m）。
+${TRIGGER_HELP}`],
+]);
+
+/** Postcondition: for a retired command or the built-in clock, run directly or looked up in help, returns what to use instead. */
+export function commandNotice(argv: readonly string[]): string | null {
+  return COMMAND_NOTICES.get((argv[0] === "help" ? argv[1] : argv[0]) ?? "") ?? null;
 }

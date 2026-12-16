@@ -158,7 +158,7 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(res.stdout).toBe(taskGraphSkillBody());
   });
 
-  it("keeps memory, role, watch, dispatch, and full-help heredoc guidance consistent with validators", async () => {
+  it("keeps memory, role, trigger, dispatch, and full-help heredoc guidance consistent with validators", async () => {
     const memHelp = await invokeHub(["help", "memory"]);
     expect(memHelp.code).toBe(HUB_EXIT.ok);
     expect(memHelp.stdout).toContain("- [rule]");
@@ -181,9 +181,9 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(roleHelp.stdout).toContain("活跃角色 12 个");
     expect(roleHelp.stdout).not.toContain("32 KB");
 
-    const watchHelp = await invokeHub(["help", "watch"]);
-    expect(watchHelp.code).toBe(HUB_EXIT.ok);
-    expect(watchHelp.stdout).toMatch(/--after[^\n]*24h/);
+    const triggerHelp = await invokeHub(["help", "trigger"]);
+    expect(triggerHelp.code).toBe(HUB_EXIT.ok);
+    expect(triggerHelp.stdout).toMatch(/--after[^\n]*24h/);
 
     const dispatchHelp = await invokeHub(["help", "dispatch"]);
     expect(dispatchHelp.code).toBe(HUB_EXIT.ok);

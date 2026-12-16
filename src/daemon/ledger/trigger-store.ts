@@ -1,0 +1,140 @@
+import type { PmId, TaskGraphId, WorkerId } from "../../shared/domain.ts";
+import { TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM } from "../../shared/limits.ts";
+import type { TriggerId, TriggerLastStatus, TriggerRecord, TriggerStatus } from "../../shared/trigger.ts";
+import { CODE_TRIGGER_PREFIX, type Db } from "../store/index.ts";
+import type { Pending } from "./context.ts";
+
+// Invariant: a trigger is enabled only while its status is `active`. `revision` changes whenever a running command or an
+// armed clock must not outlive the write, so a late result of an older revision changes nothing.
+
+export interface TriggerDbRow {
+  id: number;
+  pm_id: number;
+  revision: number;
+  name: string;
+  command: string;
+  body: string;
+  enabled: number;
+  status: string;
+  once: number;
+  max_per_hour: number;
+  expires_at: number | null;
+  next_fire_at: number | null;
+  last_fire_at: number | null;
+  last_status: string | null;
+  last_error: string | null;
+  last_message_id: number | null;
+  graph_id: number | null;
+  worker_id: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export function toTrigger(row: TriggerDbRow): TriggerRecord {
+  return {
+    id: row.id, pmId: row.pm_id, name: row.name, command: row.command, body: row.body,
+    enabled: row.enabled === 1, status: row.status as TriggerStatus, once: row.once === 1, maxPerHour: row.max_per_hour,
+    expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at,
+    lastStatus: row.last_status as TriggerLastStatus | null, lastError: row.last_error, lastMessageId: row.last_message_id,
+    graphId: row.graph_id, workerId: row.worker_id, createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+export function triggerRow(db: Db, id: TriggerId): TriggerDbRow | null {
+  return db.get<TriggerDbRow>("SELECT * FROM triggers WHERE id = ?", id) ?? null;
+}
+
+const STOP = "revision = revision + 1, enabled = 0";
+const CLOSE_LINKED = `UPDATE triggers SET ${STOP}, status = 'closed', next_fire_at = NULL, updated_at = NEW.updated_at`;
+
+/**
+ * Postcondition: a graph leaving active or a Worker ending closes its unfinished triggers, and archiving a PM pauses its
+ * enabled ones, in the same write whichever writer made the change.
+ */
+export function installTriggerLinkClose(db: Db): void {
+  db.exec(`DROP TRIGGER IF EXISTS ${CODE_TRIGGER_PREFIX}triggers_close_with_graph;
+CREATE TRIGGER ${CODE_TRIGGER_PREFIX}triggers_close_with_graph
+AFTER UPDATE OF status ON task_graphs WHEN OLD.status = 'active' AND NEW.status <> 'active'
+BEGIN
+  ${CLOSE_LINKED} WHERE graph_id = NEW.id AND status = 'active';
+END;
+DROP TRIGGER IF EXISTS ${CODE_TRIGGER_PREFIX}triggers_close_with_worker;
+CREATE TRIGGER ${CODE_TRIGGER_PREFIX}triggers_close_with_worker
+AFTER UPDATE OF status ON workers WHEN OLD.status <> 'ended' AND NEW.status = 'ended'
+BEGIN
+  ${CLOSE_LINKED} WHERE worker_id = NEW.id AND status = 'active';
+END;
+DROP TRIGGER IF EXISTS ${CODE_TRIGGER_PREFIX}triggers_pause_with_pm;
+CREATE TRIGGER ${CODE_TRIGGER_PREFIX}triggers_pause_with_pm
+AFTER INSERT ON pm_archives
+BEGIN
+  UPDATE triggers SET ${STOP}, updated_at = NEW.archived_at WHERE pm_id = NEW.pm_id AND enabled = 1;
+END;`);
+}
+
+/** True when an enabled trigger is linked to task graph `g`: its delivery waits on the trigger instead of on the PM. */
+export const GRAPH_TRIGGER_SQL = "EXISTS (SELECT 1 FROM triggers tr WHERE tr.graph_id = g.id AND tr.enabled = 1)";
+
+/** True when an enabled trigger is linked to Worker `w`: its report waits on the trigger instead of on the PM. */
+export const WORKER_TRIGGER_SQL = "EXISTS (SELECT 1 FROM triggers tr WHERE tr.worker_id = w.id AND tr.enabled = 1)";
+
+/** The newest enabled trigger linked to each graph. */
+export function graphTriggersOf(db: Db, graphIds: readonly TaskGraphId[]): Map<TaskGraphId, { triggerId: TriggerId; name: string }> {
+  if (graphIds.length === 0) return new Map();
+  const rows = db.all<{ graph_id: number; id: number; name: string }>(
+    "SELECT graph_id, id, name FROM triggers WHERE enabled = 1 AND graph_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+    JSON.stringify(graphIds),
+  );
+  return new Map(rows.map((row) => [row.graph_id, { triggerId: row.id, name: row.name }]));
+}
+
+/** The newest enabled trigger linked to each of this PM's Workers. */
+export function workerTriggersOf(db: Db, pmId: PmId): Map<WorkerId, TriggerId> {
+  const rows = db.all<{ worker_id: number; id: number }>(
+    "SELECT worker_id, id FROM triggers WHERE pm_id = ? AND enabled = 1 AND worker_id IS NOT NULL ORDER BY id", pmId,
+  );
+  return new Map(rows.map((row) => [row.worker_id, row.id]));
+}
+
+export function waitingTriggersOf(db: Db, pmId: PmId): TriggerRecord[] {
+  return db.all<TriggerDbRow>("SELECT * FROM triggers WHERE pm_id = ? AND enabled = 1 AND once = 1 ORDER BY id", pmId).map(toTrigger);
+}
+
+const IN_FLIGHT_SQL = "EXISTS (SELECT 1 FROM messages m WHERE m.id = t.last_message_id AND m.status IN ('queued', 'delivered', 'processing'))";
+
+export function hasPendingTriggerMessage(db: Db, id: TriggerId): boolean {
+  return db.get(`SELECT 1 FROM triggers t WHERE t.id = ? AND ${IN_FLIGHT_SQL}`, id) !== undefined;
+}
+
+/** A queued fire is stale once its trigger is gone or closed, or the graph or Worker it was linked to has ended. */
+export function isTriggerFireCurrent(db: Db, triggerId: TriggerId): boolean {
+  return db.get(
+    `SELECT 1 FROM triggers t
+       LEFT JOIN task_graphs g ON g.id = t.graph_id
+       LEFT JOIN workers k ON k.id = t.worker_id
+      WHERE t.id = ? AND t.status <> 'closed'
+        AND (t.graph_id IS NULL OR g.status = 'active') AND (t.worker_id IS NULL OR k.status = 'open')`,
+    triggerId,
+  ) !== undefined;
+}
+
+/**
+ * Postcondition: deletes at most maxRows finished triggers older than `TRIGGERS_RETAIN_MS` or beyond the newest
+ * `TRIGGERS_RETAIN_PER_PM` of their PM. Paused and failed standing rules stay, as does one whose message is still unread.
+ */
+export function pruneTriggersIn(db: Db, p: Pending, now: number, maxRows: number): number {
+  const rows = db.all<{ id: number }>(
+    `SELECT t.id FROM (
+       SELECT id, last_message_id, updated_at, row_number() OVER (PARTITION BY pm_id ORDER BY updated_at DESC, id DESC) AS recency
+         FROM triggers WHERE status IN ('completed', 'expired', 'closed') OR (status = 'failed' AND once = 1)
+     ) t
+      WHERE (t.updated_at < ? OR t.recency > ?) AND NOT ${IN_FLIGHT_SQL}
+      ORDER BY t.updated_at, t.id LIMIT ?`,
+    now - TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM, maxRows,
+  );
+  for (const { id } of rows) {
+    db.run("DELETE FROM triggers WHERE id = ?", id);
+    p.changes.push({ type: "trigger.removed", data: { triggerId: id } });
+  }
+  return rows.length;
+}

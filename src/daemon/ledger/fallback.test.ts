@@ -14,6 +14,7 @@ import { createSessionStore } from "../store/session-store.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import type { Db } from "../store/index.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { fireDueTriggers } from "./trigger-fixture.ts";
 
 let db: Db;
 let home: string;
@@ -180,8 +181,8 @@ describe("Automatic fallback triggers 1-4 and guards G1-G6", () => {
   it("Trigger 4 (handlers.ts fallbackOnHold): returns handover deferral and completes switchIn on executor quiescence", async () => {
     ledger.setDefaultFallback("codex");
     // Seed a queued system message (schedule run) and an active observed quota block on claude.
-    ledger.addSchedule(pmId, { name: "巡检", prompt: "看看状态", everyMinutes: 30 });
-    ledger.runDueSchedules(now + 31 * 60_000);
+    ledger.addTrigger(pmId, { name: "巡检", on: "hub clock --every 30m", body: "看看状态" });
+    fireDueTriggers(ledger, now + 31 * 60_000);
     const sysAction = pendingSendsOf(sessionId)[0]!;
     expect(sysAction.params.source).toBe("system");
 

@@ -123,7 +123,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
     expect(existsSync(join(root, "tmp-ok"))).toBe(true);
   });
 
-  it("普通 Worker 与 hub watch：数据目录读边界——令牌、密钥、库、记忆、日志、备份、别的会话启动目录、遗留顶层项读不到，admin.sock 连不上；只读 Worker 读权限与项目经理一致但哪儿都写不了", async () => {
+  it("普通 Worker 与触发器命令：数据目录读边界——令牌、密钥、库、记忆、日志、备份、别的会话启动目录、遗留顶层项读不到，admin.sock 连不上；只读 Worker 读权限与项目经理一致但哪儿都写不了", async () => {
     const rbRoot = join(root, "rb");
     mkdirSync(rbRoot, { recursive: true });
     const fixture = await makeSandboxDataDir(rbRoot);
@@ -140,12 +140,12 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
       expect(await run(normal)).toEqual(EXPECTED_PROBE_OUTPUT);
       const roTmp = join(rbRoot, "ro-tmp");
       mkdirSync(roTmp, { recursive: true });
-      const watch = wrapInReadonlyOsSandbox(
+      const trigger = wrapInReadonlyOsSandbox(
         { command: "/bin/sh", args: ["-c", readProbeScript()] },
         { tmpDir: roTmp, writableDirs: [], writableFileRegexes: [], dataDirScope: scope.readScope },
         "linux",
       );
-      expect(await run(watch)).toEqual(EXPECTED_PROBE_OUTPUT.filter((mark) => !mark.endsWith("_WRITTEN")));
+      expect(await run(trigger)).toEqual(EXPECTED_PROBE_OUTPUT.filter((mark) => !mark.endsWith("_WRITTEN")));
       const readonly = wrapInReadonlyOsSandbox(
         { command: "/bin/sh", args: ["-c", readProbeScript()] },
         { tmpDir: roTmp, writableDirs: [], writableFileRegexes: [], protectedRoots: [fixture.dataDir] },

@@ -74,6 +74,13 @@ function assertCommandRunnable(ctx: LedgerContext, clock: TriggerClock | null): 
     : `这台电脑建不起由系统完整把关的只读沙箱，--on 的命令没法安全地跑；${clockOnly}`);
 }
 
+function toActiveRule(row: TriggerDbRow): ActiveTrigger {
+  return {
+    id: row.id, revision: row.revision, pmId: row.pm_id, name: row.name, command: row.command, body: row.body, once: row.once === 1,
+    expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at, maxPerHour: row.max_per_hour,
+  };
+}
+
 function createTriggerRunnerLedger(
   ctx: LedgerContext, sessions: LedgerSessions, persona: LedgerPersona, signals: TriggerSignals,
   commit: TriggerRunnerLedger["commit"], isSessionBusy: ((sessionId: number) => boolean) | undefined,
@@ -83,10 +90,7 @@ function createTriggerRunnerLedger(
     commit, onChanged: signals.onChanged, onTargetIdle: signals.onTargetIdle,
     load: () => db.all<TriggerDbRow>(
       "SELECT * FROM triggers t WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = t.pm_id) ORDER BY id",
-    ).map((row) => ({
-      id: row.id, revision: row.revision, pmId: row.pm_id, name: row.name, command: row.command, body: row.body, once: row.once === 1,
-      expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at, maxPerHour: row.max_per_hour,
-    })),
+    ).map(toActiveRule),
     hasPendingMessage: (id) => hasPendingTriggerMessage(db, id),
     isTargetBusy(pmId) {
       const conversation = persona.privateConversation(pmId);
@@ -122,9 +126,9 @@ export function createLedgerTriggers(
   /** Publishes a user-made change; `row` is the trigger as it was, since a removed one cannot be read back. */
   const changedIn = (p: Pending, row: TriggerDbRow, removed = false) => {
     if (removed) p.changes.push({ type: "trigger.removed", data: { triggerId: row.id } });
-    else fire.pushUpdated(p, row.id);
+    const updated = removed ? null : fire.pushUpdated(p, row.id);
     if (row.graph_id !== null) hooks.publishGraph(p, row.graph_id);
-    p.after.push(signals.changed);
+    p.after.push(() => signals.changed(updated?.enabled === 1 ? toActiveRule(updated) : row.id));
   };
 
   const noteStanding = (p: Pending, row: Pick<TriggerDbRow, "pm_id" | "once">, meta: SystemMessageMeta, text: string) => {

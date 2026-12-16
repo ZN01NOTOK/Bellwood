@@ -1,16 +1,19 @@
 import type { Change } from "../../shared/api.ts";
 import { systemEventOf, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { LedgerContext } from "./context.ts";
+import type { ActiveTrigger } from "../triggers/runner.ts";
 import { toTrigger, type TriggerDbRow } from "./trigger-store.ts";
 
 const IN_FLIGHT: ReadonlySet<string | null> = new Set(["queued", "delivered", "processing"]);
 
+type Changed = (ruleOrInactiveId: ActiveTrigger | number) => void;
+
 export interface TriggerSignals {
   /** The rule set changed outside the runner. */
-  onChanged(listener: () => void): () => void;
+  onChanged(listener: Changed): () => void;
   /** A PM may have become free to read the next event; the runner checks again before it sends. */
   onTargetIdle(listener: (pmId: PmId) => void): () => void;
-  changed(): void;
+  changed: Changed;
   sessionIdle(sessionId: SessionId): void;
 }
 
@@ -20,12 +23,12 @@ export interface TriggerSignals {
  */
 export function createTriggerSignals(ctx: LedgerContext): TriggerSignals {
   const { db, emitChange, subscribe } = ctx;
-  const changedListeners = new Set<() => void>();
+  const changedListeners = new Set<Changed>();
   const idleListeners = new Set<(pmId: PmId) => void>();
   const ended: Array<{ column: "graph_id" | "worker_id" | "pm_id"; id: number }> = [];
 
-  const changed = () => {
-    for (const listener of changedListeners) listener();
+  const changed: Changed = (change) => {
+    for (const listener of changedListeners) listener(change);
   };
   const idle = (pmId: PmId | null | undefined) => {
     if (pmId === null || pmId === undefined) return;
@@ -56,14 +59,12 @@ export function createTriggerSignals(ctx: LedgerContext): TriggerSignals {
 
   subscribe(ctx.commitListeners, () => {
     if (ended.length === 0) return;
-    let closed = false;
     for (const { column, id } of ended.splice(0)) {
       for (const row of db.all<TriggerDbRow>(`SELECT * FROM triggers WHERE ${column} = ? AND enabled = 0 ORDER BY id`, id)) {
-        closed = true;
+        changed(row.id);
         emitChange({ type: "trigger.updated", data: { trigger: toTrigger(row) } });
       }
     }
-    if (closed) changed();
   });
 
   return {

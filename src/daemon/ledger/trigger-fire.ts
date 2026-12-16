@@ -28,7 +28,9 @@ export function createTriggerFire(
   const { db, now, write, enqueue } = ctx;
 
   const pushUpdated = (p: Pending, id: number) => {
-    p.changes.push({ type: "trigger.updated", data: { trigger: toTrigger(triggerRow(db, id)!) } });
+    const row = triggerRow(db, id)!;
+    p.changes.push({ type: "trigger.updated", data: { trigger: toTrigger(row) } });
+    return row;
   };
 
   const deliverIn = (p: Pending, row: TriggerDbRow, change: TriggerChange, firedAt: number): Delivery => {

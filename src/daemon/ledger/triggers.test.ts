@@ -225,6 +225,53 @@ describe("clock triggers", () => {
 });
 
 describe("command triggers", () => {
+  it("keeps only pre-deadline output across a rolled-back expiry delivery", async () => {
+    const { id } = add({ on: "listen", expiresMs: MINUTE });
+    await wait(0);
+    const job = jobs[0]!.job;
+    hub(lin.sessionId, "trigger.edit", { triggerId: id, expiresMs: 1000 });
+    job.onLine("GOOD");
+    db.exec("CREATE TEMP TRIGGER reject_fire BEFORE UPDATE OF last_fire_at ON triggers BEGIN SELECT RAISE(ABORT, 'busy'); END");
+    vi.setSystemTime(Date.now() + 1000);
+    job.onLine("LATE");
+    await wait(0);
+    expect(fires()).toHaveLength(0);
+    db.exec("DROP TRIGGER reject_fire");
+    await wait(6000);
+    expect(fires()).toHaveLength(1);
+    expect(fires()[0]!.text).toContain("GOOD");
+    expect(fires()[0]!.text).not.toContain("LATE");
+    expect(show(id).trigger.status).toBe("expired");
+  });
+
+  it("rejects a once result at the committed deadline before the scheduled wake", async () => {
+    const { id } = add({ on: "listen", once: true, expiresMs: MINUTE });
+    await wait(0);
+    hub(lin.sessionId, "trigger.edit", { triggerId: id, expiresMs: 1000 });
+    vi.setSystemTime(Date.now() + 1000);
+    jobs[0]!.job.onLine("LATE");
+    expect(show(id).trigger.status).toBe("expired");
+    expect(fires()[0]!.text).toContain("到期了，没等到结果");
+  });
+
+  it("keeps collecting on the original deadline when the edit transaction rolls back", async () => {
+    const { id } = add({ on: "listen", expiresMs: MINUTE });
+    await wait(0);
+    const changed = vi.fn();
+    ledger.triggers.onChanged(changed);
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce(fn => transaction(() => {
+      fn();
+      throw Error("rollback edit");
+    }));
+    expect(() => hub(lin.sessionId, "trigger.edit", { triggerId: id, expiresMs: 1000 })).toThrow("rollback edit");
+    expect(changed).not.toHaveBeenCalled();
+    await wait(1500);
+    jobs[0]!.job.onLine("still active");
+    await wait(3000);
+    expect(fires()[0]!.text).toContain("still active");
+  });
+
   it("batches output while the PM works and delivers it when the session goes quiet", async () => {
     const { id } = add({ name: "新 PR", on: "watch-prs", body: "看看新 PR" });
     await wait(0);

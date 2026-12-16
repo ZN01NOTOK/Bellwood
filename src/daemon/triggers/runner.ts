@@ -34,7 +34,7 @@ export interface TriggerChange {
 }
 
 interface RunnerOptions {
-  /** Reads the enabled rules; called only at start and after notifyChanged, never from a timer. */
+  /** Loads the startup snapshot, retrying on read failure. */
   load(): readonly ActiveTrigger[];
   /** Atomically enqueues to rule.pmId and updates only the still-active revision, throwing on storage failure. */
   commit(rule: ActiveTrigger, change: TriggerChange): void;
@@ -54,7 +54,7 @@ interface Entry {
   retryAt: number;
   /** Non-zero after a storage failure: the entry rests until then, keeping its result so the command never reruns for it. */
   holdUntil: number;
-  /** A due batch waits for the PM; only notifyTargetIdle or a reload looks again. */
+  /** A due batch waits for an idle notification or an edit to this rule. */
   blocked: boolean;
   terminal?: TriggerChange;
 }
@@ -123,7 +123,7 @@ export function createTriggerRunner(options: RunnerOptions) {
   let timer: NodeJS.Timeout | undefined;
   let started = false;
   let closed = false;
-  let dirty = true;
+  let loaded = false;
   let reloadAt = 0;
   let queued = false;
   let pumping = false;
@@ -144,33 +144,34 @@ export function createTriggerRunner(options: RunnerOptions) {
     };
   }
 
-  function reload(at: number) {
-    if (!dirty || at < reloadAt) return;
-    let rules: readonly ActiveTrigger[];
+  function load(at: number) {
+    if (loaded || at < reloadAt) return;
     try {
-      rules = options.load();
+      for (const rule of options.load()) entries.set(rule.id, newEntry(rule));
+      loaded = true;
     } catch (error) {
       reloadAt = at + TRIGGER_RETRY_MS;
       log(error);
-      return;
     }
-    dirty = false;
-    reloadAt = 0;
-    const fresh = new Map(rules.map((rule) => [rule.id, rule]));
-    for (const [id, entry] of entries) {
-      if (fresh.get(id)?.revision === entry.rule.revision) continue;
+  }
+
+  function notifyChanged(change: ActiveTrigger | number) {
+    if (!loaded || closed) return;
+    const id = typeof change === "number" ? change : change.id;
+    const entry = entries.get(id);
+    if (typeof change === "number" || entry?.rule.revision !== change.revision) {
       running.get(id)?.controller.abort();
-      entries.delete(id);
-    }
-    for (const rule of rules) {
-      const entry = entries.get(rule.id);
-      if (entry === undefined) entries.set(rule.id, newEntry(rule));
-      else {
-        if (entry.terminal?.status === "expired" && !expired(rule, at)) delete entry.terminal;
-        entry.rule = rule;
-        entry.blocked = false;
+      if (typeof change === "number") entries.delete(id);
+      else entries.set(id, newEntry(change));
+    } else {
+      if (entry.terminal?.status === "expired" && !expired(change, now())) {
+        delete entry.terminal;
+        entry.holdUntil = 0;
       }
+      entry.rule = change;
+      entry.blocked = false;
     }
+    schedule();
   }
 
   const stateOf = (entry: Entry) => (entries.get(entry.rule.id) === entry ? entry : null);
@@ -247,7 +248,6 @@ export function createTriggerRunner(options: RunnerOptions) {
       running.get(rule.id)?.controller.abort();
       entry.terminal = expiryChange(entry, at);
     }
-    if (entry.terminal?.status === "expired") entry.holdUntil = Math.max(entry.holdUntil, reloadAt);
     if (at < entry.holdUntil) return;
     entry.holdUntil = 0;
     if (entry.terminal) return commit(entry, entry.terminal);
@@ -270,7 +270,7 @@ export function createTriggerRunner(options: RunnerOptions) {
     timer = undefined;
     if (closed || pumping) return;
     const at = now();
-    let wake = dirty ? Math.max(at, reloadAt) : Infinity;
+    let wake = loaded ? Infinity : Math.max(at, reloadAt);
     // With every process slot taken, the exit of a running command starts the next one, so no timer waits for it.
     const free = running.size < TRIGGERS_RUNNING_PROCS_MAX;
     for (const [id, entry] of entries) wake = Math.min(wake, nextWakeOf(entry, free && !running.has(id)));
@@ -287,7 +287,7 @@ export function createTriggerRunner(options: RunnerOptions) {
     while (again && !closed) {
       again = false;
       const at = now();
-      reload(at);
+      load(at);
       for (const entry of [...entries.values()]) {
         if (closed || stateOf(entry) === null) continue;
         try {
@@ -318,10 +318,7 @@ export function createTriggerRunner(options: RunnerOptions) {
       started = true;
       pump();
     },
-    notifyChanged() {
-      dirty = true;
-      schedule();
-    },
+    notifyChanged,
     notifyTargetIdle(pmId: number) {
       let waiting = false;
       for (const entry of entries.values()) {

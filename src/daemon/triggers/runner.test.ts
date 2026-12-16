@@ -96,25 +96,25 @@ describe("wakes", () => {
     expect(f.commits[0]).toMatchObject({ scheduledAt: start + 2 * HOUR, catchUp: true });
   });
 
-  it("reloads once per burst of changes and never after close", async () => {
+  it("applies bursts of changes without reading the rules again", async () => {
     const f = fixture();
     f.runner.start();
     f.active.set(1, rule(1, { command: "hub clock --after 1s", nextFireAt: start + 1000 }));
-    f.runner.notifyChanged();
-    f.runner.notifyChanged();
-    f.runner.notifyChanged();
+    f.runner.notifyChanged(f.active.get(1)!);
+    f.runner.notifyChanged(f.active.get(1)!);
+    f.runner.notifyChanged(f.active.get(1)!);
     expect(f.options.load).toHaveBeenCalledTimes(1);
     await f.wait(0);
-    expect(f.options.load).toHaveBeenCalledTimes(2);
+    expect(f.options.load).toHaveBeenCalledOnce();
     await f.wait(1000);
     expect(f.commits[0]).toMatchObject({ status: "completed", nextFireAt: null });
     expect(vi.getTimerCount()).toBe(0);
-    f.runner.notifyChanged();
+    f.runner.notifyChanged(1);
     await f.runner.close();
     f.runner.start();
-    f.runner.notifyChanged();
+    f.runner.notifyChanged(rule(1));
     await f.wait(HOUR);
-    expect(f.options.load).toHaveBeenCalledTimes(2);
+    expect(f.options.load).toHaveBeenCalledOnce();
   });
 });
 
@@ -294,13 +294,27 @@ describe("resident commands", () => {
     await f.wait(3500);
     expect(f.jobs[0]!.signal.aborted).toBe(true);
     await f.exit();
-    f.active.set(1, rule(1, { expiresAt: start + 60_000 }));
-    f.options.load.mockImplementationOnce(() => { throw Error("busy"); });
-    f.runner.notifyChanged();
-    await f.wait(2 * TRIGGER_RETRY_MS);
+    f.active.set(1, rule(1, { expiresAt: start + 4500 }));
+    f.runner.notifyChanged(f.active.get(1)!);
+    await f.wait(500);
     expect(f.commits).toEqual([expect.objectContaining({ message: expect.stringContaining("accepted") })]);
     expect(f.active.has(1)).toBe(true);
     expect(f.jobs).toHaveLength(2);
+    f.jobs[1]!.onLine("extended");
+    await f.wait(500);
+    expect(f.commits[1]).toMatchObject({ status: "expired", message: expect.stringContaining("extended") });
+  });
+
+  it("collects through an extended deadline on the same process", async () => {
+    const f = fixture(rule(1, { expiresAt: start + 1000 }));
+    f.runner.start();
+    f.runner.notifyChanged(rule(1, { expiresAt: start + 5000 }));
+    vi.setSystemTime(start + 1200);
+    f.jobs[0]!.onLine("extended");
+    await f.wait(3000);
+    expect(f.jobs).toHaveLength(1);
+    expect(f.jobs[0]!.signal.aborted).toBe(false);
+    expect(f.commits).toEqual([expect.objectContaining({ message: expect.stringContaining("extended") })]);
   });
 
   it("bounds shutdown even when the launcher never settles", async () => {
@@ -406,13 +420,12 @@ describe("resident commands", () => {
 
   it("survives read failure, discards replaced jobs and awaits cleanup without touching storage after close", async () => {
     const f = fixture(rule(1));
-    f.runner.start();
     f.options.load.mockImplementationOnce(() => { throw Error("read"); });
-    f.active.set(1, rule(1, { revision: 2, once: true }));
-    f.runner.notifyChanged();
-    await f.wait(0);
-    expect(f.jobs[0]!.signal.aborted).toBe(false);
+    f.runner.start();
     await f.wait(TRIGGER_RETRY_MS);
+    f.active.set(1, rule(1, { revision: 2, once: true }));
+    f.runner.notifyChanged(f.active.get(1)!);
+    f.jobs[0]!.onLine("replaced");
     expect(f.jobs[0]!.signal.aborted).toBe(true);
     expect(f.jobs).toHaveLength(1);
     await f.exit();
@@ -426,6 +439,6 @@ describe("resident commands", () => {
     await f.exit();
     await closed;
     expect(f.commits).toEqual([]);
-    expect(f.options.load).toHaveBeenCalledTimes(3);
+    expect(f.options.load).toHaveBeenCalledTimes(2);
   });
 });

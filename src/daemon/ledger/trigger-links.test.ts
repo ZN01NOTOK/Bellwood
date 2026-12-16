@@ -63,14 +63,16 @@ describe("triggers linked to a graph or a Worker", () => {
     const onWorker = add({ workerId: worker.id }).data.trigger;
     const other = add({}).data.trigger;
 
-    const active: number[][] = [];
-    f.ledger.triggers.onChanged(() => active.push(f.ledger.triggers.load().map((rule) => rule.id)));
+    const active = new Set([command.id, clock.id, onCancelled.id, onWorker.id, other.id]);
+    f.ledger.triggers.onChanged(change => {
+      if (typeof change === "number") active.delete(change);
+    });
     f.ledger.hubCall(f.lin.sessionId, "graph.finish", { graphId: finished, summary: "交付了", unmergedOk: true });
-    expect(active.at(-1)).toEqual([onCancelled.id, onWorker.id, other.id]);
+    expect([...active]).toEqual([onCancelled.id, onWorker.id, other.id]);
     f.ledger.hubCall(f.lin.sessionId, "graph.cancel", { graphId: cancelled, reason: "不做了" });
-    expect(active.at(-1)).toEqual([onWorker.id, other.id]);
+    expect([...active]).toEqual([onWorker.id, other.id]);
     f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: worker.id });
-    expect(active.at(-1)).toEqual([other.id]);
+    expect([...active]).toEqual([other.id]);
 
     for (const { id } of [command, clock, onCancelled, onWorker]) {
       expect(shown(id)).toMatchObject({ status: "closed", enabled: false, nextFireAt: null });

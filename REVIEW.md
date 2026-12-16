@@ -121,9 +121,9 @@ Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648,
 
 ### Stale in-flight requests never overwrite newer state or navigation
 
-Trigger: `src/web/provider-auth-flow.ts`, `src/web/update-model.ts`, `src/web/channels-model.ts`, `src/web/capabilities-model.ts`, `src/web/workbench-nav.ts`, `src/web/usePendingWorkerNavigation.ts`, `src/web/use-side-chat.ts`, `src/web/components/ProvidersSettings.tsx`, `src/web/components/ProviderDetailPanels.tsx`, `src/web/components/AccountSettings.tsx`, `src/daemon/peers/oauth-loopback-*.ts`, `src/daemon/provider-manager/manager.ts`, `src/daemon/feishu/setup-service.ts`, `src/daemon/feishu/mesh.ts`, `src/daemon/mesh/trust.ts`
+Trigger: `src/web/query-client.ts`, `src/web/settings-model.ts`, `src/web/provider-auth-flow.ts`, `src/web/update-model.ts`, `src/web/channels-model.ts`, `src/web/capabilities-model.ts`, `src/web/workbench-nav.ts`, `src/web/usePendingWorkerNavigation.ts`, `src/web/use-side-chat.ts`, `src/web/components/ProvidersSettings.tsx`, `src/web/components/ProviderDetailPanels.tsx`, `src/web/components/AccountSettings.tsx`, `src/daemon/peers/oauth-loopback-*.ts`, `src/daemon/provider-manager/manager.ts`, `src/daemon/feishu/setup-service.ts`, `src/daemon/feishu/mesh.ts`, `src/daemon/mesh/trust.ts`
 
-Check: After each `await`, the code must recheck that its sheet, flow, or target is still the live one before it writes, navigates, closes, or tears down. A late reply closed a reopened sign-in sheet, a slow OAuth status read destroyed the active bridge, and two starts for one target ran at once instead of in order.
+Check: After each `await`, the code must recheck that its sheet, flow, or target is still the live one before it writes, navigates, closes, or tears down. A late reply closed a reopened sign-in sheet, a slow OAuth status read destroyed the active bridge, and two starts for one target ran at once instead of in order. A query cache write must advance the generation of the exact key it writes, on every branch: `src/web/query-write-guard.test.ts` catches only a write with no advance at all.
 
 Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648, #705
 
@@ -155,7 +155,7 @@ Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
 Trigger: `src/daemon/driver/process.ts`, `src/daemon/driver/proc-lifecycle.ts`, `src/daemon/platform/pty.ts`, `src/daemon/terminal/manager.ts`, `src/daemon/terminal/session.ts`, `src/daemon/process-ledger.ts`, `src/daemon/provider-manager/manager.ts`, `src/daemon/provider-manager/credential-revision.ts`, `src/vendors/_common/setup/version-probe.ts`, `src/vendors/_common/setup/spawn-auth-process.ts`, `src/daemon/self-reload.ts`, `test/e2e/harness.ts`
 
-Check: `close()` must pass an abort signal to every child, including version and credential probes, and await its `close` event; try cancel followed by an immediate retry. Probes outlived the daemon, and test harnesses deleted `AGENT_HUB_HOME` while the daemon was still running.
+Check: `close()` must pass an abort signal to every child, including version and credential probes, and await its `close` event; try cancel followed by an immediate retry. The registry test does not check that PTY drivers and the modules allowed to spawn directly track their children. Probes outlived the daemon, and test harnesses deleted `AGENT_HUB_HOME` while the daemon was still running.
 
 Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584
 
@@ -179,7 +179,7 @@ Seen in: `01ec18ad`, `9c3254de`, #541
 
 Trigger: `src/daemon/session-tmp.ts`, `src/daemon/session-tmp-paths.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/platform/win32/fs-safe.ts`, `src/daemon/resources/session-processes.ts`, `src/daemon/resources/branch-cleanup.ts`, `src/daemon/resources/worktree-hold.ts`, `src/daemon/worktree-cleanup.ts`, `src/daemon/git/branches.ts`, `src/daemon/git/relay-carry.ts`, `src/daemon/watches/runner.ts`, `src/daemon/setup/setup.ts`
 
-Check: Cleanup may delete or kill only what it has just proved this session owns: a trailing `/` made `lstatSync` follow a symlink, another data directory's processes looked like leftovers, and a failed scan was read as "repository gone". Before a branch is deleted, its merge evidence must survive reverts and later edits on `main`.
+Check: Cleanup may delete or kill only what it has just proved this session owns: a trailing `/` made `lstatSync` follow a symlink, another data directory's processes looked like leftovers, and a failed scan was read as "repository gone". An `existsSync` pre-check skips dangling symlinks, and the registry test misses one made in another function than the `lstatSync`. Before a branch is deleted, its merge evidence must survive reverts and later edits on `main`.
 
 Seen in: `600067d6`, `60e0ab75`, `ac55c10f`, `ba599181`/`ea9ff72f`, `ba599181`/`12815bc8`, `e3da4c13`, #497, #523, #536, #549, #598, #600
 

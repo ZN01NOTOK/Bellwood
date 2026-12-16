@@ -99,6 +99,11 @@ export function makeWatchOwnerTag(watchId: number, nonce: string, parentTag?: st
   return appendOwnerTag(`watch${watchId}:${nonce}`, parentTag);
 }
 
+export function makeTriggerOwnerTag(triggerId: number, nonce: string, parentTag?: string): string {
+  if (!Number.isSafeInteger(triggerId) || triggerId <= 0 || !VALID_NONCE.test(nonce)) throw new Error("Invalid trigger owner tag");
+  return appendOwnerTag(`trigger${triggerId}:${nonce}`, parentTag);
+}
+
 export type TerminalOwnerScope =
   | { readonly kind: "folder"; readonly folderId: number }
   | { readonly kind: "home" };

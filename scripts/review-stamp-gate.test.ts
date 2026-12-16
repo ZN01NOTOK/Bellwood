@@ -280,12 +280,43 @@ describe("matchStampPaths", () => {
       const trigger = sectionText(review, heading).split("\n").find((line) => line.startsWith("Trigger: ")) ?? "";
       return [...trigger.matchAll(/`([^`]+)`/gu)].map((m) => m[1]!);
     };
+    // Modules that share a rule's mechanism without having had an incident themselves.
+    const siblings: Readonly<Record<string, readonly string[]>> = {
+      "Worker sandboxes keep writes and normal Worker reads out of the data directory": ["src/daemon/triggers/launch.ts", "src/vendors/_common/acp/transport.ts"],
+      "Vendor launch arguments never widen the permission tier": ["src/vendors/_common/acp/transport.ts", "src/vendors/codex/handover.ts"],
+      "Read-only Workers never reach a write-capable MCP tool": ["src/vendors/_common/acp/turn.ts", "src/vendors/pi/launch.ts"],
+      "Async work stops touching the ledger after shutdown starts": ["src/daemon/feishu/account-bot.ts", "src/daemon/router/dispatcher.ts"],
+      "Restart recovery finishes what the last run left": ["src/daemon/daemon.ts", "src/daemon/ledger/ledger.ts", "src/daemon/ledger/workers/timers.ts"],
+      "Caches key on identity, have a limit, and retry failures soon": ["src/daemon/memory/env-store.ts", "src/shared/paths.ts"],
+      "Growing data has a cap in limits.ts": ["src/daemon/ui-server/stored-files.ts", "test/mock-llm/server.ts"],
+      "Front-end selectors return stable references": ["src/web/settings-model.ts", "src/web/components/RouterWorkbench.tsx"],
+      "Stale in-flight requests never overwrite newer state or navigation": ["src/web/composer-suggest.ts", "src/web/models.tsx", "src/daemon/handlers.ts"],
+      "Interface changes come with a real-browser render": ["src/web/App.tsx", "src/web/components/ActiveTab.tsx"],
+      "A rewrite keeps what the old code guaranteed": ["src/web/components/ImageLightbox.tsx", "src/web/shell-surfaces.tsx"],
+      "Feishu replay and transient-error paths settle cleanly": ["src/daemon/feishu/store.ts", "src/daemon/feishu/transport.ts"],
+      "Child processes are tracked and gone before cleanup": ["src/daemon/git/git.ts", "src/daemon/open-file.ts", "src/vendors/agy/setup.ts", "test/smoke/kit.ts"],
+      "Tests wait for events, not for time": ["test/e2e/daemon.test.ts", "test/smoke/kit.ts"],
+      "Persisted fields have a reader and dual retention bounds": ["src/daemon/ledger/turn-tools.ts", "src/daemon/feishu/store.ts"],
+      "Detached child processes and temp dirs stay inside the session boundary": ["src/daemon/triggers/launch.ts", "src/daemon/file-cleanup.ts"],
+      "Text shipped to agents holds in any project": ["src/daemon/project-catalog/prompt.ts", "src/hub/parse-worker.ts"],
+      "A result is matched to its request by an id both carry": ["src/web/state.ts", "src/daemon/ledger/turn-tools.ts"],
+      "PM-owned queues and background jobs handle archive, unarchive, and owner teardown": ["src/daemon/watches/runner.ts", "src/daemon/ledger/workers/lifecycle.ts"],
+      "Ledger state invariants hold across every transition and reader path": ["src/daemon/ledger/persona.ts", "src/daemon/handlers.ts"],
+      "Later events never overwrite an earlier stop, failure, or source classification": ["src/vendors/claude/driver.ts", "src/vendors/codex/notifications.ts"],
+      "Vendor drivers and test doubles match the real CLI contract": ["src/vendors/claude/driver.ts", "src/vendors/pi/fixtures/fake-pi.ts"],
+      "Task-graph branch, commit, and worktree provenance stay paired": ["src/daemon/ledger/workers/create.ts", "src/daemon/git/worktree-branch.ts"],
+      "A guard detects changes to the behavior it protects": ["src/docs-guard.test.ts", "src/daemon/git/review-guard.test.ts", "scripts/lint.ts"],
+      "A passing verification result identifies the check that ran": ["scripts/verification-matrix.ts", "test/tester/run.ts"],
+    };
+    for (const [rule, files] of Object.entries(siblings)) expect(matchStampPaths(files, globsOf(`### ${rule}`)), rule).toEqual(files);
+    // A trigger stays on its own modules: ordinary files in the same layers match nothing.
+    const triggers = [...review.matchAll(/^Trigger: .*$/gmu)].flatMap(([line]) => [...line.matchAll(/`([^`]+)`/gu)].map((m) => m[1]!));
     expect(
       matchStampPaths(
-        ["src/docs-guard.test.ts", "src/vendors/agy/setup.test.ts", "scripts/lint.ts", "REVIEW.md"],
-        globsOf("### A guard detects changes to the behavior it protects"),
+        ["src/web/lib/palette.ts", "src/daemon/ledger/pm-pins.ts", "src/vendors/agy/paths.ts", "src/vendors/agy/setup.test.ts", "scripts/release-assets.ts", "REVIEW.md"],
+        triggers,
       ),
-    ).toEqual(["src/docs-guard.test.ts"]);
+    ).toEqual([]);
     expect(matchStampPaths(["test/fixtures/progress/replay-cli.ts"], globsOf("### Vendor drivers and test doubles match the real CLI contract"))).toEqual([
       "test/fixtures/progress/replay-cli.ts",
     ]);

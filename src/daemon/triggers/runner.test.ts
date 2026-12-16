@@ -271,8 +271,36 @@ describe("resident commands", () => {
     await f.wait(TRIGGER_RETRY_MS - 501);
     expect(f.options.commit).toHaveBeenCalledTimes(1);
     await f.wait(1);
-    expect(f.commits[0]?.status).toBe("expired");
+    expect(f.commits).toEqual([expect.objectContaining({ status: "expired", message: expect.stringContaining("event") })]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("delivers accepted lines once when expiry cuts the batch window short", async () => {
+    const f = fixture(rule(1, { expiresAt: start + 1000 }));
+    f.runner.start();
+    f.jobs[0]!.onLine("accepted");
+    await f.wait(1000);
+    f.jobs[0]!.onLine("late");
+    await f.exit();
+    expect(f.commits).toEqual([expect.objectContaining({ status: "expired", message: expect.stringContaining("accepted") })]);
+    expect(f.commits[0]!.message).not.toContain("late");
+  });
+
+  it("keeps the batch and resumes collection after expiry is extended during storage backoff", async () => {
+    const f = fixture(rule(1, { expiresAt: start + 3500 }));
+    f.options.commit.mockImplementationOnce(() => { throw Error("busy"); });
+    f.runner.start();
+    f.jobs[0]!.onLine("accepted");
+    await f.wait(3500);
+    expect(f.jobs[0]!.signal.aborted).toBe(true);
+    await f.exit();
+    f.active.set(1, rule(1, { expiresAt: start + 60_000 }));
+    f.options.load.mockImplementationOnce(() => { throw Error("busy"); });
+    f.runner.notifyChanged();
+    await f.wait(2 * TRIGGER_RETRY_MS);
+    expect(f.commits).toEqual([expect.objectContaining({ message: expect.stringContaining("accepted") })]);
+    expect(f.active.has(1)).toBe(true);
+    expect(f.jobs).toHaveLength(2);
   });
 
   it("bounds shutdown even when the launcher never settles", async () => {

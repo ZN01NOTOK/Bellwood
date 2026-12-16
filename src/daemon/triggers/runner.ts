@@ -100,6 +100,14 @@ const expired = (rule: ActiveTrigger, at: number): boolean => rule.expiresAt !==
 // Command fires are identified by their time, so two in one millisecond must still differ.
 const fireTime = (rule: ActiveTrigger, at: number): number => Math.max(at, (rule.lastFireAt ?? 0) + 1);
 
+function expiryChange(entry: Entry, at: number): TriggerChange {
+  const { rule, batch } = entry;
+  const event: TriggerEvent | null = batch.dueAt() !== Infinity ? { kind: "output", batch: batch.snapshot() }
+    : rule.once && entry.clock === null ? { kind: "expired" } : null;
+  if (!event) return { status: "expired" };
+  return { status: "expired", lastFireAt: fireTime(rule, at), message: formatTriggerWakeMessage(rule, event) };
+}
+
 function nextWakeOf(entry: Entry, canStart: boolean): number {
   const { rule } = entry;
   const expires = rule.expiresAt ?? Infinity;
@@ -158,6 +166,7 @@ export function createTriggerRunner(options: RunnerOptions) {
       const entry = entries.get(rule.id);
       if (entry === undefined) entries.set(rule.id, newEntry(rule));
       else {
+        if (entry.terminal?.status === "expired" && !expired(rule, at)) delete entry.terminal;
         entry.rule = rule;
         entry.blocked = false;
       }
@@ -236,12 +245,9 @@ export function createTriggerRunner(options: RunnerOptions) {
     const { rule } = entry;
     if (!entry.terminal && expired(rule, at)) {
       running.get(rule.id)?.controller.abort();
-      const unanswered = rule.once && entry.clock === null;
-      entry.terminal = {
-        status: "expired",
-        ...(unanswered ? { lastFireAt: fireTime(rule, at), message: formatTriggerWakeMessage(rule, { kind: "expired" }) } : {}),
-      };
+      entry.terminal = expiryChange(entry, at);
     }
+    if (entry.terminal?.status === "expired") entry.holdUntil = Math.max(entry.holdUntil, reloadAt);
     if (at < entry.holdUntil) return;
     entry.holdUntil = 0;
     if (entry.terminal) return commit(entry, entry.terminal);

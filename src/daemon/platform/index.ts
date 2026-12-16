@@ -2,6 +2,7 @@
 export {
   makeSessionOwnerTag,
   makeTerminalOwnerTag,
+  makeTriggerOwnerTag,
   makeWatchOwnerTag,
   parseTerminalOwnerTag,
   reapTaggedProcesses,

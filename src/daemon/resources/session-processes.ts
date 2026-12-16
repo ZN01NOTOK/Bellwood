@@ -28,11 +28,9 @@ export interface SessionProcessReaper {
    */
   reapSession(sessionId: SessionId): Promise<number[]>;
 
-  /**
-   * Precondition: activeSessionIds holds every live session and runningWatchIds every watch whose command the runner is running.
-   * Postcondition: lists processes tagged by this daemon whose session or watch run is over, or null when the process table could not be read.
-   */
-  listEnded(activeSessionIds: ReadonlySet<number>, runningWatchIds: ReadonlySet<number>): Promise<SessionProcess[] | null>;
+  listEnded(
+    activeSessionIds: ReadonlySet<number>, runningWatchIds: ReadonlySet<number>, runningTriggerIds?: ReadonlySet<number>,
+  ): Promise<SessionProcess[] | null>;
 
   /**
    * Precondition: the user chose to stop pid.
@@ -79,7 +77,7 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
       return [...result.reapedPids];
     },
 
-    async listEnded(activeSessionIds, runningWatchIds) {
+    async listEnded(activeSessionIds, runningWatchIds, runningTriggerIds) {
       const found = await scanTaggedProcesses(`:${tagNonce}`, options.platform);
       if (found === null) return null;
       const rootsBySession = new Map<SessionId, string[]>();
@@ -98,6 +96,8 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
         if (terminalId !== null && options.activeTerminalTags?.().has(terminalId)) return [];
         const watchId = parseWatchIdFromTag(proc.tag);
         if (watchId !== null && runningWatchIds.has(watchId)) return [];
+        const triggerId = parseIdFromTag(proc.tag, /^trigger([1-9]\d*):/);
+        if (triggerId !== null && runningTriggerIds?.has(triggerId)) return [];
         const sessionPrivate = terminalId === null && isSessionPrivate(proc, sessionId === null ? [] : rootsOf(sessionId));
         return [{ pid: proc.pid, sessionId, tag: proc.tag, command: proc.command, cwd: proc.cwd, sessionPrivate }];
       });

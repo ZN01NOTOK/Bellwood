@@ -52,7 +52,8 @@ The check writes `composer-layout.txt` and interaction screenshots under the sam
 
 ## When to use it
 
-- Local vs cloud: run `pnpm lint`, `pnpm typecheck`, and `pnpm test:related` locally before pushing; cloud CI runs `verify-smoke (ubuntu)` on every PR, so run `pnpm verify` locally only when verifying UI or smoke behavior. After you push, Implementation Workers hand off right away so verification and cloud CI run together; wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>` (or `node scripts/wait-checks.ts` on the PR branch) instead of `gh pr checks --watch` only when the PR touches platform code that this machine cannot test (Linux `bwrap`, Windows native, or desktop packaging), when `pnpm test:related` lists test files that the sandbox made skip, or when the PR has no immediately following review step, so pending `bellwood/review` does not hang and merge conflicts fail immediately (`docs/review-and-merge.md`, "Cloud checks and handoff").
+- Run `pnpm lint`, `pnpm typecheck`, and `pnpm test:related` locally before pushing. Cloud CI runs `verify-smoke (ubuntu)` on every PR, so run `pnpm verify` locally only when verifying UI or smoke behavior.
+- **Handoff division.** After pushing and opening the PR, Implementation Workers hand off immediately so independent review and cloud CI run in parallel. The reviewer reports the verdict and CI results together. Only when there is no downstream review step should Implementation Workers run `node scripts/wait-checks.ts <PR>` before reporting done.
 - In an independent review: run it on the commit under review when verifying UI or smoke behavior locally.
 - Changes to the Linux `bwrap` sandbox, Windows native code, or packaging cannot be tested here. The matching cloud job on the PR is their only test.
 

@@ -92,6 +92,7 @@ export default defineVendor({
     windows: ["five_hour", "seven_day"],
     fetched: {
       args: ["-p", "/usage"],
+      signedOut: /^(?:Error: )?Authentication required\b/im,
       groups: [
         { key: "gemini", name: "Gemini", match: "Gemini Models", modelPattern: /^gemini(?:\b|-)/i },
         {

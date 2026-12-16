@@ -54,23 +54,15 @@ function vendorSections(blocks: readonly QuotaVendor[], statuses: readonly Quota
   return sections;
 }
 
-function statusPhrase(status: QuotaVendorStatusView | undefined): string | null {
-  switch (status?.phase) {
-    case "refreshing": return "Updating…";
-    case "loading": return "Loading…";
-    case "none": return "No usage reported";
-    case "stale": return status.asOf === null ? null : `Not updated since ${formatQuotaReset(status.asOf / 1000)}`;
-    default: return null;
-  }
-}
+const PHASE_PHRASES = { fresh: null, loading: "Loading…", failed: "Couldn't update" } as const;
 
 function VendorSectionView({ section }: { section: VendorSection }) {
-  const phrase = statusPhrase(section.status);
+  const phrase = section.status ? PHASE_PHRASES[section.status.phase] : null;
   return (
     <section className="info-sec grid gap-2.5 px-3 py-2.5" aria-label={section.name}>
       <div className="flex items-baseline gap-2">
         <h3 className="text-minor font-semibold text-foreground">{section.name}</h3>
-        {phrase && <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground tabular-nums">{phrase}</span>}
+        {phrase && <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">{phrase}</span>}
       </div>
       {section.blocks.length > 0 && (
         <div className="grid gap-3">
@@ -102,7 +94,7 @@ export const QuotaPopover = memo(function QuotaPopover({
   quota: readonly QuotaVendor[];
   /** Per-vendor refresh state; a vendor with a status and no rows still gets its section. */
   statuses?: readonly QuotaVendorStatusView[];
-  /** No answer has arrived yet. */
+  /** Nothing to show yet, but an answer is on its way. */
   loading?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -139,7 +131,7 @@ export const QuotaPopover = memo(function QuotaPopover({
         </div>
         <div className="info-list">
           {vendorSections(quota, statuses).map((section) => <VendorSectionView key={section.name} section={section} />)}
-          {loading && quota.length === 0 && <p className="px-3 py-2.5 text-minor text-muted-foreground">Loading…</p>}
+          {loading && quota.length === 0 && statuses.length === 0 && <p className="px-3 py-2.5 text-minor text-muted-foreground">Loading…</p>}
           {!loading && quota.length === 0 && statuses.length === 0 && <p className="px-3 py-2.5 text-minor text-muted-foreground">No usage reported yet</p>}
         </div>
       </PopoverContent>

@@ -482,7 +482,8 @@ describe("fast local gate unchanged-rule regressions (expected to pass before an
 
     const report = sandboxSkipReport("test/e2e/m3.test.ts\ntest/e2e/m3.test.ts\n");
     expect(report).toContain("1 test file(s)");
-    expect(report).toContain("node scripts/wait-checks.ts");
+    expect(report).toContain("CI still runs");
+    expect(report).not.toContain("wait-checks.ts");
 
     const canon = canonicalizeVitestInvocation(["run", "--passWithNoTests", "src/a.test.ts"], REPO_ROOT);
     expect(canon.args).toEqual(["run", "--passWithNoTests", "src/a.test.ts"]);

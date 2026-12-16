@@ -198,16 +198,18 @@ export function validateAgentsRuleScopes(input: {
 }): string[] {
   const problems: string[] = [];
   const { agentsMd, reviewAndMergeMd, verifySkillMd } = input;
-  const ciWaitScope = /platform code that this machine cannot test[\s\S]{0,160}`pnpm test:related` lists test files that the sandbox made skip[\s\S]{0,80}no immediately following review step/iu;
-
-  if (reviewAndMergeMd !== undefined && !ciWaitScope.test(reviewAndMergeMd)) {
-    problems.push("docs/review-and-merge.md must scope CI wait exceptions to platform code this machine cannot test, sandbox-skipped tests, or PRs with no immediately following review step.");
-  }
-  if (
-    verifySkillMd !== undefined &&
-    (!ciWaitScope.test(verifySkillMd) || /After you push,\s*wait for the PR's CI checks/iu.test(verifySkillMd))
-  ) {
-    problems.push(".agents/skills/verify/SKILL.md must align CI wait exceptions with docs/review-and-merge.md instead of waiting unconditionally after push.");
+  const ciWaitScope = [
+    "After pushing and opening the PR, Implementation Workers hand off immediately so independent review and cloud CI run in parallel.",
+    "The reviewer reports the verdict and CI results together.",
+    "Only when there is no downstream review step should Implementation Workers run `node scripts/wait-checks.ts <PR>` before reporting done.",
+  ].join(" ");
+  for (const [path, content] of [
+    ["docs/review-and-merge.md", reviewAndMergeMd],
+    [".agents/skills/verify/SKILL.md", verifySkillMd],
+  ] as const) {
+    if (content !== undefined && !content.split(/\r?\n/u).some((line) => line.endsWith(ciWaitScope))) {
+      problems.push(`${path} must require immediate handoff for parallel review and CI unless there is no downstream review step.`);
+    }
   }
 
   if (
@@ -420,28 +422,39 @@ describe("AGENTS.md rule scope guards", () => {
     expect(problems).toEqual([]);
   });
 
-  it("rejects narrowed CI wait, dependency, comment, one-off docs, reference-product, and PR-body sync scopes", () => {
+  it.each([
+    ["hand off immediately", "wait for CI before handing off"],
+    ["in parallel", "in sequence"],
+    ["Only when there is no downstream review step", "When the PR touches platform code that this machine cannot test"],
+    ["Only when there is no downstream review step", "When `pnpm test:related` lists test files that the sandbox made skip"],
+  ])("rejects a handoff rule changed from %s to %s", (current, regression) => {
+    const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
+    const reviewAndMergeMd = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8").replace(current, regression);
+    const verifySkillMd = readFileSync(join(REPO_ROOT, ".agents/skills/verify/SKILL.md"), "utf8").replace(current, regression);
+    expect(validateAgentsRuleScopes({ agentsMd, reviewAndMergeMd })).toEqual([
+      "docs/review-and-merge.md must require immediate handoff for parallel review and CI unless there is no downstream review step.",
+    ]);
+    expect(validateAgentsRuleScopes({ agentsMd, verifySkillMd })).toEqual([
+      ".agents/skills/verify/SKILL.md must require immediate handoff for parallel review and CI unless there is no downstream review step.",
+    ]);
+  });
+
+  it("rejects narrowed dependency, comment, one-off docs, reference-product, and PR-body sync scopes", () => {
     const regressedAgents = [
       "Check `docs/dependencies.md` before adding a package and update it in the same PR when `package.json` or `apps/windows/Cargo.toml` changes.",
       "Never write comments that restate code, echo type signatures, add section banners (`// ----`), or cite doc sections. Write a concise one-line English comment only for a non-obvious *why*.",
       "A committed `docs/*-design.md` records a snapshot line and appears in `docs/README.md`.",
       "Design documents (`docs/*-design.md`) may name reference products; PR descriptions, commit messages, UI copy, and code comments must not.",
     ].join("\n");
-    const regressedReviewAndMerge = [
-      "Exception: wait when touching Linux `bwrap`.",
-      "To update a PR description from a Worker branch, write the Markdown body to `<file>` and push `pr-body/<PR>`.",
-    ].join("\n");
-    const regressedVerifySkill = "After you push, wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>`.";
+    const regressedReviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8")
+      + "\nTo update a PR description from a Worker branch, write the Markdown body to `<file>` and push `pr-body/<PR>`.";
 
     expect(
       validateAgentsRuleScopes({
         agentsMd: regressedAgents,
         reviewAndMergeMd: regressedReviewAndMerge,
-        verifySkillMd: regressedVerifySkill,
       }),
     ).toEqual([
-      "docs/review-and-merge.md must scope CI wait exceptions to platform code this machine cannot test, sandbox-skipped tests, or PRs with no immediately following review step.",
-      ".agents/skills/verify/SKILL.md must align CI wait exceptions with docs/review-and-merge.md instead of waiting unconditionally after push.",
       "AGENTS.md must require updating docs/dependencies.md whenever dependencies change, not only when manifest files change.",
       "AGENTS.md must forbid citing doc section numbers in comments.",
       "AGENTS.md must keep the comment boundary `that types and names cannot express`.",

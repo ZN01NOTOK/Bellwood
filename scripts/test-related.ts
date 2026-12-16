@@ -58,7 +58,6 @@ export function sandboxSkipReport(logText: string): string | undefined {
   return [
     `test:related: the sandbox refused ps or a nested sandbox, so ${files.length} test file(s) skipped tests that CI still runs:`,
     ...files.map((file) => `  ${file}`),
-    "test:related: after you push, wait for the cloud checks with `node scripts/wait-checks.ts` before you hand off.",
   ].join("\n");
 }
 

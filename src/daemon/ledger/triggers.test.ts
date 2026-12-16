@@ -443,8 +443,10 @@ describe("hub trigger commands", () => {
 
   it("caps unfinished triggers per PM, freeing a place on removal", () => {
     for (let i = 0; i < TRIGGERS_PER_PM_MAX; i++) add({ name: `任务${i}` });
+    db.run("UPDATE triggers SET status = 'failed', enabled = 0 WHERE id = 1");
     expectRejected(() => add({ name: "多的" }), "conflict", new RegExp(`上限 ${TRIGGERS_PER_PM_MAX} 个.*trigger remove`, "u"));
     expect(add({}, zhou.sessionId).pmId).toBe(zhou.pmId);
+    expect(hub(lin.sessionId, "trigger.resume", { triggerId: 1 }).data.trigger.enabled).toBe(true);
     expect(hub(lin.sessionId, "trigger.edit", { triggerId: 1, name: "满额也能改" }).data.trigger.name).toBe("满额也能改");
     hub(lin.sessionId, "trigger.remove", { triggerId: 1 });
     expect(add({ name: "补上" }).name).toBe("补上");

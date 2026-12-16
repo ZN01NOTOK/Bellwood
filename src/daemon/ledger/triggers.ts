@@ -135,7 +135,9 @@ export function createLedgerTriggers(
   };
 
   const assertRoom = (pmId: PmId) => {
-    const open = db.get<{ n: number }>("SELECT count(*) AS n FROM triggers WHERE pm_id = ? AND status = 'active'", pmId)!.n;
+    const open = db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM triggers WHERE pm_id = ? AND (status = 'active' OR (status = 'failed' AND once = 0))", pmId,
+    )!.n;
     assertHubLimitAmount("trigger.count", open + 1, "conflict");
   };
 
@@ -244,7 +246,7 @@ export function createLedgerTriggers(
       if (row.expires_at !== null && row.expires_at <= t) {
         throw fail("conflict", `触发器 #${row.id} 已经过期，先用 ${HUB_COMMAND} trigger edit ${row.id} --expires <时长> 给它新的有效期`);
       }
-      if (row.status !== "active") assertRoom(row.pm_id);
+      if (row.status !== "active" && !(row.status === "failed" && row.once === 0)) assertRoom(row.pm_id);
       const clock = parseTriggerClock(row.command);
       assertCommandRunnable(ctx, clock);
       db.run(

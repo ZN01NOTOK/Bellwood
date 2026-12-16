@@ -98,6 +98,20 @@ it("cancels escalation on graceful exit", async () => {
   expect(child.listenerCount("exit")).toBe(0);
 });
 
+it("releases the temp directory and ignores a late exit when close never arrives", async () => {
+  vi.useFakeTimers();
+  const { child, controller, input, done, kill, dir } = await fixture("linux");
+  controller.abort();
+  await vi.runAllTimersAsync();
+  expect(kill).toHaveBeenCalledOnce();
+  expect(child.listenerCount("close")).toBe(0);
+  await done;
+  expect(existsSync(dir)).toBe(false);
+  child.emit("exit", 1, null);
+  expect(processOps.termGroupAfterExit).not.toHaveBeenCalled();
+  expect(input.onLine).not.toHaveBeenCalled();
+});
+
 it("cleans up after async spawn failure", async () => {
   const { child, done, dir } = await fixture("linux");
   Object.assign(child, { pid: undefined });

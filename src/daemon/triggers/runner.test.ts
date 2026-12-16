@@ -229,6 +229,64 @@ describe("once", () => {
 });
 
 describe("resident commands", () => {
+  it("includes buffered output exactly once in a retried breaker notice", async () => {
+    const f = fixture(rule(1));
+    f.runner.start();
+    f.options.isTargetBusy.mockReturnValue(true);
+    f.jobs[0]!.onLine("first held line");
+    for (const delay of [5000, 10000, 20000, 40000]) {
+      await f.exit();
+      await f.wait(delay);
+    }
+    f.jobs[4]!.onLine("last held line");
+    f.options.commit.mockImplementationOnce(() => { throw Error("busy"); });
+    await f.exit();
+    await f.wait(TRIGGER_RETRY_MS);
+    expect(f.commits).toEqual([expect.objectContaining({ status: "failed" })]);
+    expect(f.commits[0]!.message?.match(/first held line\nlast held line/g)).toHaveLength(1);
+  });
+
+  it("reports rate-limited lines on fatal relaunch without replaying the delivered batch", async () => {
+    const f = fixture(rule(1, { maxPerHour: 1 }));
+    f.runner.start();
+    f.jobs[0]!.onLine("delivered");
+    await f.wait(3000);
+    f.jobs[0]!.onLine("limited");
+    await f.exit();
+    f.options.run.mockRejectedValueOnce(Error("sandbox unavailable"));
+    await f.wait(5000);
+    expect(f.commits).toHaveLength(2);
+    expect(f.commits[1]).toMatchObject({ status: "failed", message: expect.stringContaining("此前因限流略过 1 行") });
+    expect(f.commits[1]!.message).not.toContain("delivered");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("aborts at expiry during storage backoff and defers the terminal write", async () => {
+    const f = fixture(rule(1, { expiresAt: start + 3500 }));
+    f.options.commit.mockImplementationOnce(() => { throw Error("busy"); });
+    f.runner.start();
+    f.jobs[0]!.onLine("event");
+    await f.wait(3500);
+    expect(f.jobs[0]!.signal.aborted).toBe(true);
+    await f.wait(TRIGGER_RETRY_MS - 501);
+    expect(f.options.commit).toHaveBeenCalledTimes(1);
+    await f.wait(1);
+    expect(f.commits[0]?.status).toBe("expired");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds shutdown even when the launcher never settles", async () => {
+    const f = fixture(rule(1));
+    f.runner.start();
+    const closed = f.runner.close();
+    await vi.runAllTimersAsync();
+    expect(f.runner.runningIds().size).toBe(0);
+    await closed;
+    f.jobs[0]!.onLine("late");
+    await f.exit();
+    expect(f.commits).toEqual([]);
+  });
+
   it("flushes when the PM goes idle, across a restart of the command, without polling while it is busy", async () => {
     const f = fixture(rule(1));
     f.runner.start();

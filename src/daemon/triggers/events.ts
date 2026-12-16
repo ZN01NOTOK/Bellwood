@@ -79,13 +79,13 @@ export function triggerBatch(maxPerHour = TRIGGER_MAX_PER_HOUR_DEFAULT) {
     bytes = omitted = limited = 0;
     due = Infinity;
   }
-  return { push, flush, dueAt: () => due };
+  return { push, flush, snapshot: (): Batch => ({ lines, omitted, limited }), dueAt: () => due };
 }
 
 export type TriggerEvent =
   | { kind: "clock"; scheduledAt: number; now: number }
   | { kind: "output"; batch: Batch }
-  | { kind: "exit" | "failed"; code: number | null; stderr: string }
+  | { kind: "exit" | "failed"; code: number | null; stderr: string; batch?: Batch }
   | { kind: "expired" };
 
 const EVENT_TITLES = { output: "命令事件", exit: "命令事件", failed: "命令运行失败，已停用", expired: "到期了，没等到结果" } as const;
@@ -102,16 +102,18 @@ export function formatTriggerWakeMessage(rule: { id: number; name: string; body:
   const header = [title + EVENT_TITLES[event.kind], rule.body];
   if (event.kind === "expired") return header.join("\n");
 
-  let data: string;
-  if (event.kind === "output") {
+  const parts: string[] = [];
+  if (event.batch) {
     const { lines, omitted, limited } = event.batch;
     if (omitted) header.push(`本批省略 ${omitted} 行`);
     if (limited) header.push(`此前因限流略过 ${limited} 行`);
-    data = lines.join("\n");
-  } else {
-    data = `退出码：${event.code ?? "未知"}`;
-    if (event.stderr && (event.kind === "failed" || event.code !== 0)) data += `\n错误输出：${event.stderr}`;
+    parts.push(...lines);
   }
+  if (event.kind !== "output") {
+    parts.push(`退出码：${event.code ?? "未知"}`);
+    if (event.stderr && (event.kind === "failed" || event.code !== 0)) parts.push(`错误输出：${event.stderr}`);
+  }
+  const data = parts.join("\n");
   let boundary: string;
   do {
     boundary = `EXTERNAL_EVENT_${randomBytes(16).toString("hex")}`;

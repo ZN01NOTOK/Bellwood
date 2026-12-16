@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ENV_SESSION_OWNER_TAG, PROBE_EXIT_GRACE_MS, STDIO_DRAIN_MS, TRIGGER_STDERR_TAIL_BYTES } from "../../shared/limits.ts";
+import { ENV_SESSION_OWNER_TAG, PROBE_EXIT_GRACE_MS, PROBE_SHUTDOWN_DRAIN_MS, STDIO_DRAIN_MS, TRIGGER_STDERR_TAIL_BYTES } from "../../shared/limits.ts";
 import { formatWin32MxcUnavailableMessage } from "../../shared/win32-mxc.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
 import { forceKillTree, killFreshGroup, signalChild, termGroupAfterExit } from "../driver/process.ts";
@@ -78,6 +78,10 @@ async function monitor(child: ChildProcess, detached: boolean, job: TriggerJob, 
   let grace: NodeJS.Timeout | undefined;
   let drain: NodeJS.Timeout | undefined;
   let killing: Promise<void> | undefined;
+  let deadline: NodeJS.Timeout | undefined;
+  let settled = false;
+  let finish!: (code: number | null) => void;
+  const completion = new Promise<number | null>((resolve) => { finish = resolve; });
   const lines = triggerLines((line) => {
     if (!job.signal.aborted) job.onLine(line);
   });
@@ -85,18 +89,20 @@ async function monitor(child: ChildProcess, detached: boolean, job: TriggerJob, 
   let size = 0;
   child.stdout!.on("data", lines.write);
   child.stdout!.once("end", lines.end);
-  child.stderr!.on("data", (chunk: Buffer) => {
+  const onStderr = (chunk: Buffer) => {
     const kept = Math.min(size, Math.max(0, tail.length - chunk.length));
     tail.copyWithin(0, size - kept, size);
     size = kept + chunk.copy(tail, kept, Math.max(0, chunk.length - tail.length));
-  });
+  };
+  child.stderr!.on("data", onStderr);
 
   const stop = () => {
+    deadline ??= setTimeout(() => finish(null), PROBE_EXIT_GRACE_MS + PROBE_SHUTDOWN_DRAIN_MS);
     const pid = child.pid;
     if (pid === undefined || child.exitCode !== null || child.signalCode !== null || grace !== undefined) return;
     grace = setTimeout(() => {
       if (child.exitCode !== null || child.signalCode !== null) return;
-      killing = forceKillTree(pid, detached).catch(() => killFreshGroup(child));
+      killing = forceKillTree(pid, detached).catch(() => { if (!settled) killFreshGroup(child); });
     }, PROBE_EXIT_GRACE_MS);
     try {
       if (platform === "win32") sendWin32Interrupt(child);
@@ -106,30 +112,36 @@ async function monitor(child: ChildProcess, detached: boolean, job: TriggerJob, 
     }
   };
   const onError = (err: Error) => {
+    if (settled) return;
     error = err;
     stop();
   };
-  const code = await new Promise<number | null>((resolve) => {
-    child.on("error", onError);
-    child.stdout!.on("error", onError);
-    child.stderr!.on("error", onError);
-    child.once("exit", () => {
-      runtimeMs = performance.now() - start;
-      clearTimeout(grace);
-      termGroupAfterExit(child);
-      drain = setTimeout(() => {
-        child.stdout!.destroy();
-        child.stderr!.destroy();
-      }, STDIO_DRAIN_MS);
-    });
-    child.once("close", resolve);
-    job.signal.addEventListener("abort", stop, { once: true });
-    if (job.signal.aborted) stop();
-  });
+  const onExit = () => {
+    runtimeMs = performance.now() - start;
+    clearTimeout(grace);
+    termGroupAfterExit(child);
+    drain = setTimeout(() => onClose(child.exitCode), STDIO_DRAIN_MS);
+  };
+  const onClose = (code: number | null) => {
+    if (killing) void killing.then(() => finish(code));
+    else finish(code);
+  };
+  child.on("error", onError);
+  child.stdout!.on("error", onError);
+  child.stderr!.on("error", onError);
+  child.once("exit", onExit);
+  child.once("close", onClose);
+  job.signal.addEventListener("abort", stop, { once: true });
+  if (job.signal.aborted) stop();
+  const code = await completion;
+  settled = true;
+  clearTimeout(deadline);
   clearTimeout(grace);
   clearTimeout(drain);
   job.signal.removeEventListener("abort", stop);
-  await killing;
+  child.off("exit", onExit).off("close", onClose);
+  child.stdout!.off("data", lines.write).off("end", lines.end).destroy();
+  child.stderr!.off("data", onStderr).destroy();
   lines.end();
   if (error) throw error;
   let offset = 0;

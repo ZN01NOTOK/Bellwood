@@ -124,7 +124,7 @@ export const HUB_LIMITS = {
   "trigger.name": { label: "触发器名称", unit: "chars", max: TRIGGER_NAME_MAX_CHARS, commands: ["trigger.add", "trigger.edit"] },
   "trigger.command": { label: "--on 命令", unit: "chars", max: TRIGGER_COMMAND_MAX_CHARS, commands: ["trigger.add", "trigger.edit"], tip: "长命令写成项目里的脚本，这里只调脚本" },
   "trigger.body": { label: "任务说明", unit: "bytes", max: MAX_TASK_BYTES, commands: ["trigger.add", "trigger.edit"], tip: LONG_TEXT_TIP },
-  "trigger.count": { label: "未结束的触发器", unit: "items", max: TRIGGERS_PER_PM_MAX, commands: ["trigger.add"], tip: `用 ${HUB_COMMAND} trigger remove <编号> 删掉不要的触发器` },
+  "trigger.count": { label: "未结束的触发器与失败的常驻触发器", unit: "items", max: TRIGGERS_PER_PM_MAX, commands: ["trigger.add"], tip: `用 ${HUB_COMMAND} trigger remove <编号> 删掉不要的触发器` },
   "router.reportSummary": { label: "汇报摘要", unit: "chars", max: ROUTER_REPORT_SUMMARY_MAX_CHARS, commands: ["router.report"], tip: "细节放进 --file 或 --link" },
   "router.links": { label: "--link", unit: "items", max: ROUTER_REPORT_LINKS_MAX, commands: ["router.report"] },
   "router.linkLabel": { label: "链接标题", unit: "chars", max: ROUTER_REPORT_LINK_LABEL_MAX_CHARS, commands: ["router.report"] },

@@ -1,4 +1,5 @@
 import {
+  PROBE_EXIT_GRACE_MS, PROBE_SHUTDOWN_DRAIN_MS,
   TRIGGER_CRASH_BACKOFF_MAX_MS, TRIGGER_CRASH_BACKOFF_MIN_MS, TRIGGER_CRASH_MAX_STREAK, TRIGGER_CRASH_STABLE_MS,
   TRIGGER_RETRY_MS, TRIGGER_STDERR_TAIL_BYTES, TRIGGER_WAKE_MAX_MS, TRIGGERS_RUNNING_PROCS_MAX,
 } from "../../shared/limits.ts";
@@ -100,9 +101,9 @@ const expired = (rule: ActiveTrigger, at: number): boolean => rule.expiresAt !==
 const fireTime = (rule: ActiveTrigger, at: number): number => Math.max(at, (rule.lastFireAt ?? 0) + 1);
 
 function nextWakeOf(entry: Entry, canStart: boolean): number {
-  if (entry.holdUntil > 0) return entry.holdUntil;
   const { rule } = entry;
   const expires = rule.expiresAt ?? Infinity;
+  if (entry.holdUntil > 0) return entry.terminal ? entry.holdUntil : Math.min(expires, entry.holdUntil);
   if (entry.clock !== null) return Math.min(expires, rule.nextFireAt ?? Infinity);
   return Math.min(expires, canStart ? entry.retryAt : Infinity, entry.blocked ? Infinity : entry.batch.dueAt());
 }
@@ -166,7 +167,7 @@ export function createTriggerRunner(options: RunnerOptions) {
   const stateOf = (entry: Entry) => (entries.get(entry.rule.id) === entry ? entry : null);
 
   function receive(entry: Entry, controller: AbortController, line: string) {
-    if (closed || controller.signal.aborted || entry.terminal || stateOf(entry) === null) return;
+    if (closed || controller.signal.aborted || entry.terminal || running.get(entry.rule.id)?.controller !== controller) return;
     const at = now();
     if (expired(entry.rule, at)) return pump();
     if (!entry.rule.once) {
@@ -189,7 +190,7 @@ export function createTriggerRunner(options: RunnerOptions) {
     const { rule } = entry;
     // Expiry is settled by the next visit, which also decides whether the PM hears about it.
     if (entry.terminal || expired(rule, at)) return;
-    if (!rule.once || launchError === "transient") {
+    if ((!rule.once && launchError !== "fatal") || launchError === "transient") {
       entry.crashes = result.runtimeMs >= TRIGGER_CRASH_STABLE_MS ? 0 : entry.crashes + 1;
       if (entry.crashes < TRIGGER_CRASH_MAX_STREAK) {
         const delay = TRIGGER_CRASH_BACKOFF_MIN_MS * 2 ** Math.max(0, entry.crashes - 1);
@@ -198,7 +199,7 @@ export function createTriggerRunner(options: RunnerOptions) {
       }
     }
     const failed = !rule.once || launchError !== "none";
-    const event: TriggerEvent = { kind: failed ? "failed" : "exit", code: result.code, stderr: result.stderr };
+    const event: TriggerEvent = { kind: failed ? "failed" : "exit", code: result.code, stderr: result.stderr, batch: entry.batch.snapshot() };
     entry.terminal = {
       status: failed ? "failed" : "completed", lastFireAt: fireTime(rule, at), message: formatTriggerWakeMessage(rule, event),
     };
@@ -241,6 +242,8 @@ export function createTriggerRunner(options: RunnerOptions) {
         ...(unanswered ? { lastFireAt: fireTime(rule, at), message: formatTriggerWakeMessage(rule, { kind: "expired" }) } : {}),
       };
     }
+    if (at < entry.holdUntil) return;
+    entry.holdUntil = 0;
     if (entry.terminal) return commit(entry, entry.terminal);
     if (entry.clock !== null) {
       const change = clockChange(rule, entry.clock, at);
@@ -280,9 +283,8 @@ export function createTriggerRunner(options: RunnerOptions) {
       const at = now();
       reload(at);
       for (const entry of [...entries.values()]) {
-        if (closed || stateOf(entry) === null || at < entry.holdUntil) continue;
+        if (closed || stateOf(entry) === null) continue;
         try {
-          entry.holdUntil = 0;
           visit(entry, at);
         } catch (error) {
           entry.holdUntil = at + TRIGGER_RETRY_MS;
@@ -329,7 +331,16 @@ export function createTriggerRunner(options: RunnerOptions) {
       clearTimeout(timer);
       entries.clear();
       for (const slot of running.values()) slot.controller.abort();
-      await Promise.all([...running.values()].map((slot) => slot.done));
+      let deadline: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          Promise.all([...running.values()].map((slot) => slot.done)),
+          new Promise((resolve) => { deadline = setTimeout(resolve, PROBE_EXIT_GRACE_MS + PROBE_SHUTDOWN_DRAIN_MS); }),
+        ]);
+      } finally {
+        clearTimeout(deadline);
+        running.clear();
+      }
     },
   };
 }

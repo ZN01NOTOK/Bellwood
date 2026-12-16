@@ -21,11 +21,13 @@ export interface UsageEvidence {
 /** One bucket's evidence plus the limits that its dispatch gate still enforces. */
 export interface BucketUsage extends UsageEvidence {
   readonly bucket: string;
-  readonly limits: ReadonlyArray<{ readonly window: string | null; readonly resetsAt: number | null }>;
+  readonly limits: ReadonlyArray<{ readonly window: string | null; readonly resetsAt: number | null; readonly observedAt: number }>;
 }
 
 export interface UsageEvidenceStore {
   recordReadings(vendor: AgentVendor, bucket: string, info: RateLimitInfo, at: number): void;
+  /** Postcondition: a live reading that the probe superseded cannot return once the probe's own reading is gone. */
+  recordProbe(vendor: AgentVendor, bucket: string, windows: Iterable<readonly [string, RateLimitWindow]>, startedAt: number): void;
   recordUnscopedLimit(vendor: AgentVendor, bucket: string, at: number): void;
   recordSuccess(vendor: AgentVendor, bucket: string, startedAt: number): void;
   get(vendor: AgentVendor, bucket: string): UsageEvidence;
@@ -33,7 +35,7 @@ export interface UsageEvidenceStore {
   clearVendor(vendor: AgentVendor): void;
 }
 
-const NO_EVIDENCE: UsageEvidence = { readings: new Map(), unscopedLimitAt: null, succeededFrom: null };
+export const NO_EVIDENCE: UsageEvidence = { readings: new Map(), unscopedLimitAt: null, succeededFrom: null };
 
 const later = (a: number | null, b: number): number => a === null ? b : Math.max(a, b);
 
@@ -45,6 +47,15 @@ export const isResetWindow = (window: RateLimitWindow, at: number): boolean => w
 export function supersedes(next: LiveReading, previous: LiveReading | undefined): boolean {
   if (previous === undefined || next.observedAt !== previous.observedAt) return previous === undefined || next.observedAt > previous.observedAt;
   return isFullWindow(next.window) || !isFullWindow(previous.window);
+}
+
+/** Whether later evidence contradicts the reading, which voids it for good: that evidence going stale never restores it. */
+export function isContradicted(key: string, reading: LiveReading, { readings, unscopedLimitAt, succeededFrom }: UsageEvidence): boolean {
+  const live = readings.get(key);
+  const outranked = live !== undefined && supersedes(live, reading) && !supersedes(reading, live);
+  // Only a success or a lower reading refutes a full window; a later limit or full reading agrees with it.
+  if (isFullWindow(reading.window)) return (succeededFrom !== null && reading.observedAt < succeededFrom) || (outranked && !isFullWindow(live.window));
+  return (unscopedLimitAt !== null && reading.observedAt <= unscopedLimitAt) || outranked;
 }
 
 export function createUsageEvidenceStore(): UsageEvidenceStore {
@@ -70,6 +81,14 @@ export function createUsageEvidenceStore(): UsageEvidenceStore {
         if (shown.includes(key) && !isResetWindow(window, at) && supersedes(reading, readings.get(key))) readings.set(key, reading);
       }
       if (readings.size > 0) patch(vendor, bucket, { readings });
+    },
+    recordProbe(vendor, bucket, windows, startedAt) {
+      const readings = new Map(get(vendor, bucket).readings);
+      for (const [key, window] of windows) {
+        const live = readings.get(key);
+        if (live !== undefined && !supersedes(live, { window, observedAt: startedAt })) readings.delete(key);
+      }
+      if (readings.size < get(vendor, bucket).readings.size) patch(vendor, bucket, { readings });
     },
     recordUnscopedLimit(vendor, bucket, at) {
       patch(vendor, bucket, { unscopedLimitAt: later(get(vendor, bucket).unscopedLimitAt, at) });

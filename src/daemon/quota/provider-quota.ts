@@ -131,15 +131,16 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     }
   };
 
-  const settle = (c: VendorCollector, probe: Probe, startedAt: number, outcome: QuotaRefreshOutcome, groups?: QuotaResponse["groups"]) => {
-    if (closed || c.current !== probe) return;
+  const settle = (c: VendorCollector, probe: Probe, startedAt: number, outcome: QuotaRefreshOutcome, groups?: QuotaResponse["groups"]): boolean => {
+    if (closed || c.current !== probe) return false;
     c.current = null;
     c.lastAttempt = { at: startedAt, outcome };
     c.reading = groups ? { groups, startedAt, settledAt: now() } : null;
     if (groups) options?.onFetched?.(c.vendor, { groups }, startedAt);
+    return true;
   };
 
-  const start = (c: VendorCollector): Promise<void> => {
+  const start = (c: VendorCollector, followUp = true): Promise<void> => {
     c.current?.abort.abort();
     const startedAt = now();
     const abort = new AbortController();
@@ -148,12 +149,13 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     c.current = probe;
     running.add(probe);
     void c.query(abort.signal).then(
-      (value) => {
+      async (value) => {
         const groups = value === null ? [] : unresetGroups(value.groups, now());
         if (groups.length === 0) settle(c, probe, startedAt, "unavailable");
-        else settle(c, probe, startedAt, "ok", groups);
+        // Session evidence that arrived during the probe can void all of it, so one later probe replaces it.
+        else if (settle(c, probe, startedAt, "ok", groups) && followUp && project(c, now()).groups.length === 0) await start(c, false);
       },
-      () => settle(c, probe, startedAt, "failed"),
+      () => void settle(c, probe, startedAt, "failed"),
     ).finally(() => {
       running.delete(probe);
       resolveDone();

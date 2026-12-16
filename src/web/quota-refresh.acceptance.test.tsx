@@ -15,6 +15,7 @@ const win = (used: number): RateLimitWindow => ({ utilization: used / 100, reset
 
 interface FakeClaudeQuota {
   used: number | null;
+  week?: number;
   fetchedAt: number | null;
   refreshing: boolean;
   lastAttempt: { at: number; outcome: QuotaRefreshOutcome } | null;
@@ -28,7 +29,7 @@ let limited = false;
 let clockOffset = 0;
 
 function reply(): QuotaResponse {
-  const windows = { ...(daemon.used === null ? {} : { five_hour: win(daemon.used) }), ...(limited ? { unscoped: { utilization: 1, resetsAt: 0, status: "rejected" } } : {}) };
+  const windows = { ...(daemon.used === null ? {} : { five_hour: win(daemon.used) }), ...(daemon.week === undefined ? {} : { seven_day: win(daemon.week) }), ...(limited ? { unscoped: { utilization: 1, resetsAt: 0, status: "rejected" } } : {}) };
   const groups = Object.keys(windows).length === 0 ? [] : [{ vendor: "claude" as const, id: "claude", windows }];
   if (legacy) return { groups };
   const status: VendorQuotaStatus = { vendor: "claude", fetchedAt: daemon.fetchedAt, refreshing: daemon.refreshing, lastAttempt: daemon.lastAttempt };
@@ -227,6 +228,41 @@ describe("opening Usage refreshes every quota vendor through one path", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Claude" })).toBeNull());
     await user.keyboard("{Escape}");
     await openUsage(user);
+    expect(screen.queryByRole("region", { name: "Claude" })).toBeNull();
+  });
+
+  it("shows live usage even though the vendor's own probe answers unavailable", async () => {
+    daemon = { used: null, fetchedAt: null, refreshing: false, lastAttempt: { at: NOW, outcome: "unavailable" } };
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await boot();
+    await openUsage(user);
+    expect(screen.queryByRole("region", { name: "Claude" })).toBeNull();
+    const expectLive = () => {
+      const claude = screen.getByRole("region", { name: "Claude" });
+      expect(within(claude).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "100");
+      expect(within(claude).getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "18");
+      expect(screen.queryByText("Loading…")).toBeNull();
+    };
+    settle({ used: 100, week: 18, fetchedAt: Date.now() });
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    expectLive();
+    await user.keyboard("{Escape}");
+    await openUsage(user);
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    expect(daemon.refreshing).toBe(true);
+    expectLive();
+    daemon = { used: null, fetchedAt: null, refreshing: false, lastAttempt: { at: Date.now(), outcome: "unavailable" } };
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    expect(screen.queryByRole("region", { name: "Claude" })).toBeNull();
+  });
+
+  it("hides the reading that an older daemon keeps after the vendor signs out", async () => {
+    timestamped = false;
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await boot();
+    await openUsage(user);
+    settle({ fetchedAt: Date.now(), lastAttempt: { at: Date.now(), outcome: "unavailable" } });
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
     expect(screen.queryByRole("region", { name: "Claude" })).toBeNull();
   });
 

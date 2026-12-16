@@ -200,6 +200,10 @@ function windowsOf(response: QuotaResponse): Record<string, Record<string, numbe
   return Object.fromEntries(response.groups.map((g) => [g.id, Object.fromEntries(Object.entries(g.windows).map(([key, w]) => [key, Math.round(w.utilization * 100)]))]));
 }
 
+/** What `hub models` reports without forcing a probe. */
+const hubQuota = async (t: Rig, vendor: AgentVendor) =>
+  (await prepareModelQuotas({ observed: t.observed, getSnapshot: t.service.getSnapshot, now: t.now }, vendor, false, new AbortController().signal))?.[vendor];
+
 function statusOf(response: QuotaResponse, vendor: AgentVendor) {
   return response.vendors?.find((v) => v.vendor === vendor);
 }
@@ -416,7 +420,7 @@ describe("Usage projects probe readings, live readings and the limit gate at rea
     t.login({ used: 3, hold: true });
     expect(await t.service.getSnapshot({ vendor: "claude", timeoutMs: 0 })).toEqual({ response: { groups: [] }, probedAt: {} });
     t.login({ used: 3 });
-    await prepareModelQuotas({ observed: t.observed, getSnapshot: t.service.getSnapshot, now: t.now }, "claude", false, new AbortController().signal);
+    await hubQuota(t, "claude");
     expect(t.observed.getActive("claude")).toBeNull();
     expect(usedOf(t.service.snapshot(), "claude")).toEqual([3]);
     expect(t.calls("claude")).toBe(2);
@@ -463,6 +467,7 @@ describe("Usage projects probe readings, live readings and the limit gate at rea
     t.emit(1, { type: "rate_limit", info: limitInfo({}, "rejected") });
     t.emit(1, TURN_OK);
     expect(t.service.snapshot().groups).toEqual([]);
+    t.advance(1);
     await t.service.requestRefresh();
     expect(t.calls("claude")).toBe(2);
   });
@@ -502,6 +507,90 @@ describe("Usage projects probe readings, live readings and the limit gate at rea
     const at = t.now();
     t.observed.hydrateFromRateLimits([{ vendor: "claude", updatedAt: at - 60_000, rateLimit: limitInfo({ five_hour: t.window(1), seven_day: t.window(0.18) }) }], at);
     expect(windowsOf(t.service.snapshot())).toEqual({ claude: { five_hour: 100 } });
+  });
+
+  it.each(["claude", "codex"] as const)("voids %s's slow full probe once a later reading and turn contradict it", async (vendor) => {
+    const t = rig(vendor, { used: 100, week: 18, hold: true });
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls(vendor)).toBe(1);
+    t.advance(1000);
+    t.emit(1, { type: "message.processing", messageIds: [1] });
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(0.08), seven_day: t.window(0.18) }) });
+    t.emit(1, TURN_OK);
+    t.login({ used: 9, week: 18 });
+    await pending;
+    expect.soft(usedOf(t.service.snapshot(), vendor)).toEqual([8, 18]);
+    expect.soft(t.observed.getActive(vendor)).toBeNull();
+    const models = await hubQuota(t, vendor);
+    expect(models).toMatchObject({ status: "ok", windows: [{ utilization: 0.08 }, { utilization: 0.18 }] });
+    expect(t.observed.getActive(vendor)).toBeNull();
+  });
+
+  it("keeps a slow full probe out of the dispatch gate on a later reading alone", async () => {
+    const t = rig("claude", { used: 100, hold: true });
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls("claude")).toBe(1);
+    t.advance(1000);
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(0.08) }) });
+    t.login({ used: 9 });
+    await pending;
+    expect(t.observed.getActive("claude")).toBeNull();
+  });
+
+  it("still gates dispatch on a slow full probe that a later reading confirms", async () => {
+    const t = rig("claude", { used: 100, hold: true });
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls("claude")).toBe(1);
+    t.emit(1, { type: "message.processing", messageIds: [1] });
+    t.advance(1000);
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(1) }) });
+    t.emit(1, TURN_OK);
+    t.login({ used: 100 });
+    await pending;
+    expect(t.observed.getActive("claude")).toMatchObject({ kind: "limited", rejectedWindows: ["five_hour"] });
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
+  });
+
+  it("probes once more when a turn that succeeded during a full probe leaves nothing to show", async () => {
+    const t = rig("agy", { used: 100, hold: true });
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls("agy")).toBe(1);
+    t.advance(1000);
+    t.emit(1, { type: "turn.started" }, "gemini-3-pro");
+    t.emit(1, TURN_OK, "gemini-3-pro");
+    t.login({ used: 3 });
+    await pending;
+    expect(t.observed.getActiveBuckets("agy")).toEqual([]);
+    expect(usedOf(t.service.snapshot(), "agy")).toEqual([3]);
+    expect(t.calls("agy")).toBe(2);
+  });
+
+  it("never returns to a slow probe's older percentage after the later live reading expires", async () => {
+    const t = rig("claude", { used: 40, hold: true });
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls("claude")).toBe(1);
+    t.advance(2000);
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(0.88) }) });
+    t.advance(2000);
+    t.login({ used: 90 });
+    await pending;
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([88]);
+    t.advance(QUOTA_FRESH_TTL_MS - 1900);
+    expect(t.service.snapshot().groups).toEqual([]);
+    await t.service.requestRefresh();
+    expect(t.calls("claude")).toBe(2);
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([90]);
+  });
+
+  it("never returns to the live reading that a probe replaced after the next probe fails", async () => {
+    const t = rig("claude", { used: 5 });
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(0.88) }) });
+    t.advance(1000);
+    await t.service.requestRefresh({ force: true });
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([5]);
+    t.login({ used: 5, fail: true });
+    await t.service.requestRefresh({ force: true });
+    expect(t.service.snapshot().groups).toEqual([]);
   });
 
   it("forgets a failed turn's start so the next success cannot date from it", () => {

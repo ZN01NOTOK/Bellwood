@@ -2,7 +2,7 @@ import type { QuotaResponse } from "../../shared/api.ts";
 import type { RateLimitWindow } from "../../shared/domain.ts";
 import { QUOTA_FRESH_TTL_MS } from "../../shared/limits.ts";
 import { WILDCARD_QUOTA_BUCKET, fetchedGroupBucket, vendorSpec, type AgentVendor } from "../../shared/vendors.ts";
-import { isFullWindow, isResetWindow, supersedes, type BucketUsage, type LiveReading } from "./usage-evidence.ts";
+import { NO_EVIDENCE, isContradicted, isFullWindow, isResetWindow, supersedes, type BucketUsage, type LiveReading, type UsageEvidence } from "./usage-evidence.ts";
 
 type QuotaGroup = QuotaResponse["groups"][number];
 
@@ -28,11 +28,9 @@ const isFresh = (receivedAt: number, at: number) => at - receivedAt < QUOTA_FRES
 
 const limitWindow = (resetsAt: number | null): RateLimitWindow => ({ utilization: 1, status: "rejected", resetsAt: resetsAt ?? 0 });
 
-function latestReading(probe: Candidate | undefined, live: LiveReading | undefined, at: number): Candidate | undefined {
-  const current = live && { ...live, receivedAt: live.observedAt };
-  if (!current || (!isFullWindow(current.window) && !isFresh(current.receivedAt, at))) return probe;
-  // An expired full reading still contradicts a probe that started before it.
-  return probe === undefined || supersedes(current, probe) ? current : probe;
+// Picks by observation time alone: an expired live reading still outranks a probe that started before it.
+function latestReading(probe: Candidate | undefined, live: LiveReading | undefined): Candidate | undefined {
+  return live !== undefined && supersedes(live, probe) ? { ...live, receivedAt: live.observedAt } : probe;
 }
 
 function projectGroup(
@@ -46,10 +44,12 @@ function projectGroup(
   const windows: QuotaGroup["windows"] = {};
   const receivedAt: number[] = [];
   const keys = vendorSpec(vendor).quota?.windows ?? [];
-  const limits = [...own?.limits ?? [], ...wildcard?.limits ?? []];
+  const limitedAt = [own, wildcard].flatMap((usage) => usage?.unscopedLimitAt ?? []);
+  const evidence: UsageEvidence = { ...(own ?? NO_EVIDENCE), unscopedLimitAt: limitedAt.length > 0 ? Math.max(...limitedAt) : null };
+  const limits = [...own?.limits ?? [], ...wildcard?.limits ?? []].filter(({ window, resetsAt, observedAt }) =>
+    !isContradicted(window ?? "unscoped", { window: limitWindow(resetsAt), observedAt }, evidence));
   const shownLimits = keys.filter((key) => limits.some((limit) => limit.window === key));
   const unscoped = shownLimits.length > 0 ? [] : limits.filter((limit) => !keys.some((key) => key === limit.window));
-  const limitedSince = Math.max(own?.unscopedLimitAt ?? -Infinity, wildcard?.unscopedLimitAt ?? -Infinity);
   const probed = probe?.groups.find((group) => group.id === id)?.windows;
   for (const key of keys) {
     if (shownLimits.includes(key)) {
@@ -59,11 +59,9 @@ function projectGroup(
     }
     if (unscoped.some((limit) => limit.window === null)) continue;
     const window = probed?.[key];
-    const reading = latestReading(window && { window, observedAt: probe!.startedAt, receivedAt: probe!.settledAt }, own?.readings.get(key), at);
-    if (!reading || isResetWindow(reading.window, at) || !isFresh(reading.receivedAt, at) || reading.observedAt <= limitedSince) continue;
-    const full = isFullWindow(reading.window);
-    if (full && own?.succeededFrom != null && reading.observedAt < own.succeededFrom) continue;
-    windows[key] = full ? limitWindow(reading.window.resetsAt) : reading.window;
+    const reading = latestReading(window && { window, observedAt: probe!.startedAt, receivedAt: probe!.settledAt }, evidence.readings.get(key));
+    if (!reading || isResetWindow(reading.window, at) || !isFresh(reading.receivedAt, at) || isContradicted(key, reading, evidence)) continue;
+    windows[key] = isFullWindow(reading.window) ? limitWindow(reading.window.resetsAt) : reading.window;
     receivedAt.push(reading.receivedAt);
   }
   if (unscoped.length > 0) windows.unscoped = limitWindow(unscoped.reduce<number | null>((max, { resetsAt }) => resetsAt === null ? max : Math.max(max ?? 0, resetsAt), null));

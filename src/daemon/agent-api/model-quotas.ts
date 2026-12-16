@@ -37,7 +37,9 @@ export async function prepareModelQuotas(
   }
   const observed = quota.observed.snapshot(at);
   return Object.fromEntries(vendors.flatMap((v) => {
-    const entry = mergeVendorQuota(v, observed[v] ?? null, fetched, at, probedAt[v]);
+    const startedAt = probedAt[v];
+    const current = fetched !== null && startedAt !== undefined ? quota.observed.currentFetched(v, fetched, startedAt, at) : null;
+    const entry = mergeVendorQuota(v, observed[v] ?? null, current, at, startedAt);
     return entry === undefined ? [] : [[v, entry]];
   }));
 }

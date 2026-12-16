@@ -2,7 +2,7 @@ import { LRUCache } from "lru-cache";
 import { redactSecrets } from "../ledger/redact.ts";
 import type { Db } from "../store/db.ts";
 import type { QuotaResponse } from "../../shared/api.ts";
-import { isQuotaExhausted, truncateChars, type RateLimitInfo, type SessionId } from "../../shared/domain.ts";
+import { isQuotaExhausted, truncateChars, type RateLimitInfo, type RateLimitWindow, type SessionId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import type { HubBucketQuota, HubModelQuota, HubVendorQuota } from "../../shared/hub.ts";
 import {
@@ -35,7 +35,7 @@ import {
   type PersistedSessionRateLimit,
 } from "./persisted-rate-limits.ts";
 import { futureSeconds, parseQuotaResetAt } from "./reset-time.ts";
-import { createUsageEvidenceStore, type BucketUsage } from "./usage-evidence.ts";
+import { createUsageEvidenceStore, isContradicted, isFullWindow, isResetWindow, type BucketUsage, type UsageEvidence } from "./usage-evidence.ts";
 
 export { loadPersistedSessionRateLimits, parseQuotaResetAt, type PersistedSessionRateLimit };
 
@@ -92,6 +92,8 @@ export interface ObservedQuotaStore {
   observeTurnError(vendor: AgentVendor, errorMessage: string, options?: ObserveTurnErrorOptions): BucketQuotaObservation | null;
   observeTurnSuccess(vendor: AgentVendor, options?: ObserveTurnSuccessOptions): void;
   reconcileFetched(vendor: AgentVendor, fetched: QuotaResponse | null, probedAt: number, at?: number): QuotaReconcileOutcome;
+  /** The vendor's probe windows, each one that later evidence contradicts replaced by its live reading or dropped. */
+  currentFetched(vendor: AgentVendor, fetched: QuotaResponse, probedAt: number, at?: number): QuotaResponse;
   hydrateFromRateLimits(entries: readonly PersistedSessionRateLimit[], at?: number): number;
   clearVendor(vendor: AgentVendor): void;
   clearVendorAuth(vendor: AgentVendor): void;
@@ -108,6 +110,7 @@ interface ActiveFetchedWindow {
   readonly id: string;
   readonly bucket: string;
   readonly windowKey: string;
+  readonly window: RateLimitWindow;
   readonly label: string;
   readonly utilization: number;
   readonly resetsAt: number | null;
@@ -125,10 +128,11 @@ function activeFetchedWindows(vendor: AgentVendor, fetched: QuotaResponse | null
         id: `${id}:${key}`,
         bucket,
         windowKey: key,
+        window,
         label,
         utilization: window.utilization,
         resetsAt: window.resetsAt > 0 ? window.resetsAt : null,
-        exhausted: window.utilization >= 1 || window.status === "rejected",
+        exhausted: isFullWindow(window),
       }];
     });
   });
@@ -447,6 +451,7 @@ function applyRateLimitToBucket(
 function reconcileBucketWindows(
   state: BucketLimitState,
   bucketWindows: readonly ActiveFetchedWindow[],
+  evidence: UsageEvidence,
   probedAt: number,
   at: number,
   fallbackTtlMs: number,
@@ -454,6 +459,7 @@ function reconcileBucketWindows(
   const exhausted = bucketWindows.filter((window) => window.exhausted);
   let recordedAny = false;
   for (const w of exhausted) {
+    if (isContradicted(w.windowKey, { window: w.window, observedAt: probedAt }, evidence)) continue;
     const existingWin = state.windows.get(w.windowKey);
     if (existingWin !== undefined && probedAt < existingWin.observedAt) continue;
     if (existingWin === undefined && state.unscoped !== null && probedAt < state.unscoped.observedAt) continue;
@@ -702,8 +708,9 @@ export function createObservedQuotaStore({
       let recordedAny = false;
       for (const [bucket, bucketWindows] of windowsByBucket) {
         const state = ensureState(vendor, bucket, at);
-        const res = reconcileBucketWindows(state, bucketWindows, probedAt, at, fallbackTtlMs);
+        const res = reconcileBucketWindows(state, bucketWindows, evidence.get(vendor, bucket), probedAt, at, fallbackTtlMs);
         commitState(state);
+        evidence.recordProbe(vendor, bucket, bucketWindows.map((w) => [w.windowKey, w.window] as const), probedAt);
         if (res.recordedAny) recordedAny = true;
         if (db !== undefined && (res.clearedInMemory || res.confirmedAllowed.size > 0 || res.allQuotaClear)) {
           clearPersistedVendorRateLimits(db, vendor, {
@@ -731,6 +738,16 @@ export function createObservedQuotaStore({
       }
       if (vendorBucketsAt(vendor, at).length === 0) return hadActive ? "cleared" : "unchanged";
       return recordedAny ? "recorded" : "unchanged";
+    },
+    currentFetched(vendor, fetched, probedAt, at = now()) {
+      return { groups: fetched.groups.filter((group) => group.vendor === vendor).map((group) => {
+        const known = evidence.get(vendor, fetchedGroupBucket(vendor, group.id));
+        return { ...group, windows: Object.fromEntries(Object.entries(group.windows).flatMap(([key, window]) => {
+          if (!isContradicted(key, { window, observedAt: probedAt }, known)) return [[key, window]];
+          const live = known.readings.get(key);
+          return live === undefined || isFullWindow(live.window) || isResetWindow(live.window, at) || isContradicted(key, live, known) ? [] : [[key, live.window]];
+        })) };
+      }) };
     },
     hydrateFromRateLimits(entries, at = now()) {
       return hydrateRateLimitEntries(entries, at, fallbackTtlMs, ensureState, commitState);
@@ -763,8 +780,8 @@ export function createObservedQuotaStore({
           ...evidence.get(vendor, bucket),
           bucket,
           limits: [
-            ...[...gate?.windows ?? []].map(([window, { resetsAt }]) => ({ window, resetsAt })),
-            ...(gate?.unscoped ? [{ window: null, resetsAt: gate.unscoped.resetsAt }] : []),
+            ...[...gate?.windows ?? []].map(([window, { resetsAt, observedAt }]) => ({ window, resetsAt, observedAt })),
+            ...(gate?.unscoped ? [{ window: null, resetsAt: gate.unscoped.resetsAt, observedAt: gate.unscoped.observedAt }] : []),
           ],
         };
       });

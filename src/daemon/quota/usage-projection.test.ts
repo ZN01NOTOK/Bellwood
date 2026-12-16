@@ -12,17 +12,18 @@ const probe = (startedAt: number, settledAt: number, five: number, seven?: numbe
 });
 const usage = (patch: Partial<BucketUsage>): BucketUsage[] => [{ bucket: "*", readings: new Map(), unscopedLimitAt: null, succeededFrom: null, limits: [], ...patch }];
 const live = (utilization: number, observedAt: number) => new Map([["five_hour", { window: window(utilization), observedAt }]]);
+const limit = (window: string | null, observedAt: number, resetsAt: number | null = null) => ({ window, observedAt, resetsAt });
 const percents = (...args: Parameters<typeof projectUsage>) =>
   projectUsage(...args).groups.map((g) => Object.fromEntries(Object.entries(g.windows).map(([key, w]) => [key, Math.round(w.utilization * 100)])));
 
 describe("projectUsage", () => {
   it("shows only the limit while a limit naming no window is enforced, whatever was read since", () => {
-    const evidence = usage({ readings: live(0.5, AT - 1), limits: [{ window: "seven_day_opus", resetsAt: RESET }, { window: null, resetsAt: null }] });
+    const evidence = usage({ readings: live(0.5, AT - 1), limits: [limit("seven_day_opus", AT - 2, RESET), limit(null, AT - 2)] });
     expect(percents("claude", null, evidence, AT)).toEqual([{ unscoped: 100 }]);
   });
 
   it("adds a limit on a window Usage does not list without hiding the listed percentages", () => {
-    expect(percents("claude", probe(AT - 2, AT - 1, 0.4), usage({ limits: [{ window: "seven_day_opus", resetsAt: RESET }] }), AT)).toEqual([{ five_hour: 40, unscoped: 100 }]);
+    expect(percents("claude", probe(AT - 2, AT - 1, 0.4), usage({ limits: [limit("seven_day_opus", AT - 2, RESET)] }), AT)).toEqual([{ five_hour: 40, unscoped: 100 }]);
   });
 
   it("prefers the full window when a probe and a session observe the same millisecond", () => {
@@ -33,11 +34,21 @@ describe("projectUsage", () => {
     expect(store.get("claude", "*").readings.get("five_hour")?.window.utilization).toBe(1);
   });
 
-  it("falls back to a fresh slow probe after an ordinary live reading expires, but not after a full one", () => {
+  it.each([0.6, 1])("never falls back to a slow probe that started before an expired live reading of %d", (used) => {
     const slow = probe(AT - QUOTA_FRESH_TTL_MS - 5000, AT - 1000, 0.4);
-    const expired = AT - QUOTA_FRESH_TTL_MS;
-    expect(percents("claude", slow, usage({ readings: live(0.6, expired) }), AT)).toEqual([{ five_hour: 40 }]);
-    expect(projectUsage("claude", slow, usage({ readings: live(1, expired) }), AT)).toEqual({ groups: [], fetchedAt: null, probeCurrent: false });
+    expect(projectUsage("claude", slow, usage({ readings: live(used, AT - QUOTA_FRESH_TTL_MS) }), AT)).toEqual({ groups: [], fetchedAt: null, probeCurrent: false });
+  });
+
+  it("drops an enforced limit that a later reading of its window contradicts", () => {
+    const limits = [limit("five_hour", AT - 2, RESET)];
+    expect(percents("claude", null, usage({ readings: live(0.08, AT - 1), limits }), AT)).toEqual([{ five_hour: 8 }]);
+    expect(percents("claude", null, usage({ readings: live(0.08, AT - 3), limits }), AT)).toEqual([{ five_hour: 100 }]);
+  });
+
+  it("drops a vendor-wide limit only for the group whose later turn succeeded", () => {
+    const wildcard = usage({ limits: [limit(null, AT - 2)] });
+    const gemini = usage({ succeededFrom: AT - 1 }).map((entry) => ({ ...entry, bucket: "gemini" }));
+    expect(projectUsage("agy", null, [...wildcard, ...gemini], AT).groups.map((group) => group.id)).toEqual(["claude_gpt"]);
   });
 
   it("dates the display from its oldest reading", () => {

@@ -23,7 +23,7 @@ function freshUntil(data: QuotaResponse, fetchedAt: number, receivedAt: number) 
 function unexpiredRows(data: QuotaResponse, { fetchedAt, refreshing, lastAttempt }: VendorQuotaStatus, rows: QuotaVendor[], asOf: number, receivedAt: number, awaiting: boolean) {
   const fresh = fetchedAt != null && freshUntil(data, fetchedAt, receivedAt) > asOf;
   // Daemons without snapshotAt also return readings that a probe is replacing or that the last one failed to renew.
-  if (data.snapshotAt === undefined) return fresh && !refreshing && lastAttempt?.outcome !== "failed" ? rows : [];
+  if (data.snapshotAt === undefined) return fresh && !refreshing && (lastAttempt === null || lastAttempt.outcome === "ok") ? rows : [];
   if (fresh) return rows;
   // A limit outlives its reading, so it stays until the pending answer confirms or drops it.
   return awaiting ? rows.map((row) => ({ ...row, windows: row.windows.filter((w) => w.percent >= 100) })).filter((row) => row.windows.length > 0) : [];
@@ -37,11 +37,11 @@ function quotaView(data: QuotaResponse | undefined, asOf: number, current: boole
   const rows: QuotaVendor[] = [];
   for (const status of data.vendors) {
     const { vendor, refreshing, lastAttempt } = status;
-    if (!isAgentVendor(vendor) || lastAttempt?.outcome === "unavailable") continue;
+    if (!isAgentVendor(vendor)) continue;
     const name = vendorSpec(vendor).quota?.name;
     if (!name) continue;
     const visible = unexpiredRows(data, status, blocks.filter((block) => block.name === name), asOf, receivedAt, fetching);
-    if (!visible.length && !refreshing && (!fetching || lastAttempt?.outcome === "failed")) continue;
+    if (!visible.length && (lastAttempt?.outcome === "unavailable" || (!refreshing && (!fetching || lastAttempt?.outcome === "failed")))) continue;
     statuses.push({ name, loading: !visible.length });
     rows.push(...visible);
   }

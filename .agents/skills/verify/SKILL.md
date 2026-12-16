@@ -54,7 +54,6 @@ The check writes `composer-layout.txt` and interaction screenshots under the sam
 
 - Run `pnpm lint`, `pnpm typecheck`, and `pnpm test:related` locally before pushing. Cloud CI runs `verify-smoke (ubuntu)` on every PR, so run `pnpm verify` locally only when verifying UI or smoke behavior.
 - **Handoff division.** After pushing and opening the PR, Implementation Workers hand off immediately so independent review and cloud CI run in parallel. The reviewer reports the verdict and CI results together. Only when there is no downstream review step should Implementation Workers run `node scripts/wait-checks.ts <PR>` before reporting done.
-- In an independent review: run it on the commit under review when verifying UI or smoke behavior locally.
 - Changes to the Linux `bwrap` sandbox, Windows native code, or packaging cannot be tested here. The matching cloud job on the PR is their only test.
 
 If a run fails, read the error line in `smoke-runs.txt` first. It names the step and includes the daemon's stderr when the daemon exits early. Never rerun a failed cloud job with `gh run rerun` to hide a flaky test. Report the flake as a finding.

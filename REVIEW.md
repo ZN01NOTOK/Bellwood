@@ -1,6 +1,13 @@
 # Review rules
 
-These rules tell the Worker giving an [independent verdict](docs/review-and-merge.md#independent-verdict) where to look and what to run, after the general checklist in `src/shared/review.ts` that applies to every PR. A rule here applies only when the PR changes a path that its `Trigger:` names.
+The job of an [independent verdict](docs/review-and-merge.md#independent-verdict) is to read the change closely and find its defects. The rules here are reference for that reading: each one tells the reviewer what went wrong before in the kind of code its `Trigger:` points to. The general checklist in `src/shared/review.ts` applies to every PR.
+
+## Reminders for every change
+
+These two have no `Trigger:`, so the match script does not print them.
+
+- **A guard detects changes to the behavior it protects.** Reintroduce the historical bug in a fixture and see each guarded branch fail on its own: guards passed because a sibling branch or a fallback caught the sample. Legacy waivers need shrinking per-file counts, since file-level allowlists hid new violations. Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665, #693, #694, #699, #704
+- **Tests wait for events, not for time.** Wait for the event or drive fake timers, and keep each timeout at twice the slowest CI run seen. The mesh lease test ran on the real clock and failed on slow CI, and a Feishu retry test slept, which `src/wall-clock-guard.test.ts` does not catch. Seen in: `12633961`, `d82bae28`, #397, `d5b74cfd`, `0164074a`, #536
 
 ## Read this file from main
 
@@ -18,28 +25,27 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 Before reading any diff, verify the checkout.
 
 1. **Match the PR head and confirm a clean working tree.** Compare `git rev-parse HEAD` against the PR head commit and check `git status`. If `HEAD` does not match the PR head, or the working tree has unrelated edits or untracked artifacts, stop right away. Report a problem (status "有问题") and state that the branch is `not reviewable` or `unable to review`, naming the commit mismatch or dirty paths so the Project Manager can fix the checkout. Never issue `PASS` or `FAIL` on a mismatched or dirty checkout.
-2. **Review while cloud CI runs.** Start reading the diff and run local and real-surface checks without waiting for CI. Before issuing a verdict, run `node scripts/wait-checks.ts <PR>` to [collect the CI results](docs/review-and-merge.md#cloud-checks-and-handoff). If no PR exists yet, run `pnpm test:related` locally instead. Record red checks and merge conflicts as "Grade every finding" says.
+2. **Review while cloud CI runs.** Read the diff and [run the changed capabilities for real](docs/review-and-merge.md#verify-on-the-real-surface) without waiting for CI. Leave lint, typecheck, and the existing tests to CI. Before issuing a verdict, run `node scripts/wait-checks.ts <PR>` to [collect the CI results](docs/review-and-merge.md#cloud-checks-and-handoff) once. Only a branch without a PR, which has no cloud CI, needs a local `pnpm test:related`. Record red checks and merge conflicts as "Grade every finding" says.
 
 ## Match rules by path
 
 1. Run `node scripts/match-review-rules.ts --git` to match the branch diff (`origin/main...HEAD`), staged and unstaged changes, and non-ignored untracked files against the base rules' `Trigger:` patterns. The base defaults to `origin/main`, falls back to `main`, and can be set with `--base <ref>`. Before editing, append planned paths after `--git`.
 2. A rule applies when at least one changed file matches one of its `Trigger:` patterns. `*` matches inside one path segment, including dotfiles. `**` matches any number of directories, including hidden directories at any nesting depth.
-3. For each rule that applies, do what its `Check:` line says. Skip the rest. If no rule applies, skip this layer.
-4. In the hand-off, list the rules that applied.
+3. Read the matched `Check:` lines before the diff and ask whether the change could repeat those failures. Some triggers cover a whole layer, so a matched rule may have nothing to do with the change. The rules are reference, not steps to complete or report on, and defects they do not mention count just as much. If no rule applies, only the [reminders for every change](#reminders-for-every-change) remain.
 
 ## Grade every finding
 
-Start each finding in "问题" with one tag. Only an `[Important]` finding can make the verdict `FAIL`. Report `[Nit]` and `[Pre-existing]` findings as notes on an otherwise passing verdict.
+Report findings only, plus the real runs behind the verdict and anything left unverified. Do not list matched rules or checks that found nothing. Start each finding in "问题" with one tag. Only an `[Important]` finding can make the verdict `FAIL`. Report `[Nit]` and `[Pre-existing]` findings as notes on an otherwise passing verdict.
 
-- `[Important]`: a defect the diff adds or an unfixed same-root-cause variant in a diff-touched function or its direct callers, shown by a run (a failing test, a reproduction script, or command output). Also flag newly added guards, defensive code, or tests beyond what the PR needs, and any new violation of `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line.
-- `[Nit]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown. Include same-root-cause variants beyond the changed functions and their direct callers here or track them as follow-up. For ledger writes or values accepted from a peer, run against a temporary ledger first and grade by the result.
+- `[Important]`: a defect the diff adds or an unfixed same-root-cause variant in a diff-touched function or its direct callers, proven by a run or by reading the code. A proof by reading must state the sequence that triggers the defect and its consequence. When you are unsure, run the smallest check that settles that one point and grade by the result. Also flag newly added guards, defensive code, or tests beyond what the PR needs, and any new violation of `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line.
+- `[Nit]`: anything else, such as naming, style, structure, or a risk that is still unproven. Include same-root-cause variants beyond the changed functions and their direct callers here or track them as follow-up.
 - `[Pre-existing]`: the faulty line was already on `origin/main` and the fix falls outside the PR's goal. Exclude failures that depend on a line this diff adds.
 
 Do not issue a product `FAIL` for red CI, merge conflicts, or unavailable-vendor prompt-cache waivers. Record them in "问题" for the PM at the merge gate. A measured `TokenUsage.cacheRead` regression [still fails the verdict](docs/review-and-merge.md#prompt-cache-preservation).
 
 ## Add or remove a rule
 
-Follow [updating tests and `REVIEW.md`](docs/review-and-merge.md#updating-tests-and-reviewmd). Each rule lists its changed paths under `Trigger:`, the decision a reviewer must make under `Check:`, and the incidents under `Seen in:`.
+Follow [updating tests and `REVIEW.md`](docs/review-and-merge.md#updating-tests-and-reviewmd). `Trigger:` lists the changed paths that bring the rule up, and may cover a whole layer when the mechanism is spread across it. A reminder that would match almost every PR belongs in [reminders for every change](#reminders-for-every-change) instead. `Check:` says in one or two sentences what to look at and what went wrong, without repeating what a test or lint rule already enforces. `Seen in:` lists the incidents.
 
 ## Paths that require a review stamp
 
@@ -60,7 +66,7 @@ Each head needs its own `bellwood/review` success. The gate carries an independe
 
 Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/memory/snapshot.ts`, `src/daemon/memory/fs-helpers.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/kimi/driver.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 
-Check: Verify effective access against the [write scope](docs/write-scope.md) on macOS, Linux and Windows. Normal Workers cannot read `state/` or `~/.npmrc` or reach `run/admin.sock`. Check [read-only isolation](docs/write-scope.md#read-only-worker-isolation), including the narrower Windows fallback read scope. Restrict read-only writes to session temp and vendor runtime paths, excluding `dataDir`, worktrees and snapshot roots. Keep `hub watch` and stdio MCP probes MXC-only on Windows. For read-only Workers and `side_chat` under `win32_fusa_fallback`, require `--worker readonly`, no `allowWin32WorkerWorktreeAcl`, and vendor write-tool and MCP restrictions. Resolve symlinks, missing tails and dangling links before `scopeAllowsWrite` and `extraReadable`. Reject symlinks, hardlinks and `secretGlobs` when staging read-only snapshots outside `state/` with `mkdtempSync` and exclusive file creation (`O_CREAT|O_EXCL`). Fail closed if deny-list construction fails. Verify `baseEnv` propagation, `~/` expansion, case-insensitive Windows environment overrides, native `npx` resolution and package caches and logs in the read-only session temp directory. Compare prompt claims with actual OS or `vendor_native` enforcement and writable `addDirs`. Follow [mandatory checks](docs/review-and-merge.md#local-verification) and verify Linux `bwrap` and Windows CI.
+Check: On every platform a normal Worker must not read `state/` or `~/.npmrc` or reach `run/admin.sock`, and a [read-only Worker](docs/write-scope.md#read-only-worker-isolation) must write only to session temp and vendor runtime paths; on Windows without MXC, `hub watch` and stdio MCP probes must refuse to run, and an outer-sandboxed read-only Worker or side chat may run only under `fusa-run --worker readonly`, without `allowWin32WorkerWorktreeAcl`; memory snapshots outside `state/` must be created exclusively and copy no link or secret. Earlier holes: a deny list that failed to build still let the launch through, symlinks and missing path tails slipped past the scope checks, and sensitive files created after launch were not denied.
 
 Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #576, #588, #602, #626, #657
 
@@ -68,7 +74,7 @@ Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #
 
 Trigger: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
 
-Check: No per-call or RPC argument (for example codex `sandbox` or `sandboxPolicy`, an approval mode, an extra writable directory) overrides the permission profile chosen for a read-only or normal Worker. Derive `launchArgs` and `launchEnv` from the finalized sandbox/readonly mode rather than a pre-wrap probe that can flip before spawn.
+Check: No per-call or RPC argument (codex `sandbox` or `sandboxPolicy`, an approval mode, an extra writable directory) may override the permission profile chosen for the Worker. Arguments must come from the final sandbox mode, because a probe taken before wrapping could flip before spawn.
 
 Seen in: #108, #369, #626
 
@@ -76,7 +82,7 @@ Seen in: #108, #369, #626
 
 Trigger: `src/vendors/*/driver.ts`, `src/vendors/*/spec.ts`, `src/vendors/_common/acp/**`, `src/shared/readonly-policy.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/protocol.ts`, `src/daemon/driver/mcp-*.ts`
 
-Check: Trace each changed MCP entry point to the decision for the original server and tool in `evaluateReadonlyMcpTool`, its compiled hook plan, or a launch configuration that disables MCP. Check that user and project overrides, plugin sources, OAuth credentials and subagent delegation cannot bypass the Worker policy. Require a test or a real CLI run showing that a write-capable tool never executes through each changed entry point.
+Check: Every route to an MCP tool must end in `evaluateReadonlyMcpTool`, its compiled hook plan, or a launch configuration that disables MCP, with a test or a real CLI run showing that a write-capable tool never executes through each changed entry point. Look at the side routes first: user and project overrides, plugin sources, OAuth credentials, and subagents.
 
 Seen in: `bdb85632`, `c067de52`/`2a421897`, `717eeb06`, #501, #539, #626
 
@@ -84,7 +90,7 @@ Seen in: `bdb85632`, `c067de52`/`2a421897`, `717eeb06`, #501, #539, #626
 
 Trigger: `src/daemon/agent-api/**`, `src/daemon/handlers.ts`, `src/daemon/sent-files.ts`, `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/provider-manager/**`, `src/daemon/quota/**`, `src/daemon/resources/**`, `src/daemon/worktree-cleanup.ts`, `src/daemon/terminal/**`, `src/daemon/daemon.ts`
 
-Check: After each `await` in a handler, refresh hook, or background job, the code checks `signal.aborted` (or the closing flag) before calling the ledger or database. `close()` or `stop()` cancels in-flight work (including `onBeforeRefresh` / `onRefresh` hooks) and returns a promise that `daemon.ts` awaits before the database closes; a `void` background run has a `.catch` that logs. Retry or backoff waits listen to the same abort signal (such as `setTimeout` from `node:timers/promises` with `{ signal }`). A slot for an open file or upload counts from open until the handle closes.
+Check: After each `await`, the code must check the abort signal before it touches the ledger, and `close()` must cancel and then await in-flight work before the database closes. Agent API preparation, attachment copies, and retry waits kept running after `close()` and wrote late, and a cancelled file read gave up its slot while its handle was still open.
 
 Seen in: `c69b3b94`, `d23209c2`/`796273fe`, `e5b55fa6`, `2bdf6ff9`/`3ecff0d4`, `ba599181`/`12815bc8`, `3d3bac89`, `d4e3c6b2`, #584, #640, #643
 
@@ -92,23 +98,15 @@ Seen in: `c69b3b94`, `d23209c2`/`796273fe`, `e5b55fa6`, `2bdf6ff9`/`3ecff0d4`, `
 
 Trigger: `src/daemon/daemon.ts`, `src/daemon/ledger/ledger.ts`, `src/daemon/ledger/sessions.ts`, `src/daemon/ledger/turn-completions.ts`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/schedules.ts`, `src/daemon/session-tmp.ts`, `src/daemon/session-tmp-paths.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/process-ledger.ts`, `src/daemon/quota/**`, `src/daemon/store/session-store.ts`, `src/daemon/terminal/**`
 
-Check: Persist or derive from the data directory everything the next run needs to finish, deduplicate, or reap this run's work (receipts, waits, active client-id dedupe windows, tag nonces, temp-dir prefixes), never minting it fresh on startup. Settle every pending record (including stranded queued/in-flight messages on ended Workers), not a single batch, before starting timers, schedules, or sessions. Do not re-enqueue dependent work (such as `session.send`) while prep actions (`worktree.create`, `worktree.sync`) remain unfinished, and keep prep replay idempotent. Test restarting mid-operation, and for partial quota updates compare active windows and deadlines across a database reopen.
+Check: Ask what happens when the daemon dies in the middle of this operation: the next run needs its receipts, waits, dedupe ids, and tag nonces from disk, and must settle every pending record before timers and sessions start. Replayed receipts waited for a background process that was gone, messages stayed queued on ended Workers, and only one batch was settled.
 
 Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549, #600
-
-### Callers handle inner transaction rollbacks
-
-Trigger: `src/daemon/store/**`, `src/daemon/ledger/**`
-
-Check: When a caller catches a nested `db.transaction` failure, verify its subsequent actions and notifications remain valid after the inner writes roll back. [Transaction tests](src/daemon/store/db.test.ts) cover savepoints and the [resource guard](src/daemon/resources/registry.test.ts) checks synchronous callbacks and I/O restrictions.
-
-Seen in: #34, #369
 
 ### Caches key on identity, have a limit, and retry failures soon
 
 Trigger: `src/daemon/commands-catalog.ts`, `src/daemon/driver/model-catalog.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/skill-files.ts`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/platform/win32/**`, `src/daemon/quota/**`, `src/shared/paths.ts`, `src/web/*-model.ts`
 
-Check: Trace each cache key to the identity of its source, including replacement during an in-flight read. Check the size limit and whether a failed or empty lookup uses the short retry backoff. Apply the [cache bounds](AGENTS.md#caches-and-state-bounds) to new entries.
+Check: The key must follow the identity of the source, not just its path: a directory replaced during an in-flight ACL call was reported as done. A failed or empty lookup must use the short retry backoff, because degraded model catalogs and failed update checks stayed cached for hours ([cache bounds](AGENTS.md#caches-and-state-bounds)).
 
 Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`
 
@@ -116,7 +114,7 @@ Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`
 
 Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/memory/snapshot.ts`, `src/daemon/peers/**`, `src/daemon/proxy.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/terminal/**`, `src/daemon/ui-server/**`, `src/daemon/*checker*.ts`, `src/shared/snapshot.ts`, `src/shared/limits.ts`, `src/web/limits.ts`, `test/mock-llm/server.ts`, `src/daemon/store/migrate.ts`, `src/daemon/store/maintenance.ts`
 
-Check: Verify the limit for each growing queue, collection, snapshot, response and command output against the [one-month workload](AGENTS.md#caches-and-state-bounds). Pair byte and entry caps so empty records or files still count. Check compression and streaming byte-cap cancellation even without `Content-Length`. When repeatable waits settle early, remove listeners from long-lived objects. Use unsubscribable listeners instead of attaching `.then()` to long-lived pending promises such as session exit.
+Check: In-memory queues, snapshots, and peer or download bodies need both a byte cap and an entry cap sized for the [one-month workload](AGENTS.md#caches-and-state-bounds). Response readers ran past the cap when `Content-Length` was missing, empty records escaped byte-only caps, and `.then()` on a promise that lives as long as the session leaked listeners.
 
 Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #409, #508, #523, #573, #615, #651
 
@@ -124,7 +122,7 @@ Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #409, #508, #523, #573,
 
 Trigger: `src/web/App.tsx`, `src/web/selectors.ts`, `src/web/device-hub.ts`, `src/web/*-model.ts`, `src/web/**/use*.ts`, `src/web/**/use*.tsx`
 
-Check: With unchanged inputs, follow references from selectors, memoized pane props (never raw fleet lists that churn on background pulses), and JSX slots through pane wrappers to memoized children. Check that a background Worker pulse leaves unrelated components idle and that changed inputs invalidate the cached result.
+Check: Follow the props of memoized panes back to their source: a background Worker pulse must not re-render an unrelated pane. Raw fleet lists, live `HubState` objects, and inline JSX slots passed through pane wrappers broke `memo` even though each selector was stable.
 
 Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648, #688
 
@@ -132,7 +130,7 @@ Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648,
 
 Trigger: `src/web/**`, `src/daemon/actions/**`, `src/daemon/feishu/**`, `src/daemon/handlers.ts`, `src/daemon/mesh/**`, `src/daemon/peers/**`, `src/daemon/worktree-cleanup.ts`
 
-Check: Trace each web refresh, invalidation, retry, save and cache write through every branch and affected cache. Verify `queryGenerationOf` advances or is checked for the exact key. The [write guard](src/web/query-write-guard.test.ts) checks scopes with legacy allowances. Before committing async results or acting on them (navigation, auto-open, focus, close), recheck liveness, active target and the monotonic instance id across reopen. Cancel orphaned flows and pending navigation on leave, unmount or `<Activity mode="hidden">` cleanup. On daemons and peer proxies, serialize handlers per target, claim tokens before awaiting upstream calls, advance cutoffs even without a bridge, check terminal phase before fallback retirement and revalidate session, peer and flow before commit or teardown.
+Check: After each `await`, the code must recheck that its sheet, flow, or target is still the live one before it writes, navigates, closes, or tears down, and a query cache write must advance the generation of the exact key it writes on every branch. A late reply closed a reopened sign-in sheet, a slow OAuth status read destroyed the active bridge, and two starts for one target ran at once instead of in order.
 
 Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648, #705
 
@@ -140,10 +138,7 @@ Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, 
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`, `src/web/stick-scroll.ts`, `src/web/useStickToBottom.ts`, `src/web/useVirtualRows.ts`, `src/web/useMediaQuery.ts`
 
-Check: [Render the changed screen on an isolated instance](docs/review-and-merge.md#verify-on-the-real-surface) at wide and narrow widths and both `Default` and `XL` scales. Use the [UI standard](docs/ui-standard.md#visual-review) for desktop sizes and compare against the shared tokens and rules.
-Stress narrow header grids (`minmax(0, 1fr)`), dialog toolbars and `XL` split thresholds with dynamic labels, multi-digit IDs and unbreakable names or versions. Check for clipping, overlap and missing `title` on truncated labels or headings.
-Inspect computed radii and `:hover`/`:active` styles after utility-layer and source-order overrides. Check shell edges for clipped badges, concentric embedded controls, focus rings and overlays. Use `elementFromPoint` to detect split or intercepted targets after scrolling under sticky or floating controls. Keep submit and destructive actions off the primary click center of cards and toggles.
-Verify focus stays visible through async mounts and drawer closes without being stolen. Check disclosure resets against `src/shared/ui-rules.ts`. For scroll-follow, virtual-list or single-scroll changes, test initial send, small upward scrolls, key navigation, input focus without scroll reset, jumps and resize in Chromium and WebKit.
+Check: [Render the changed screen](docs/review-and-merge.md#verify-on-the-real-surface) narrow and wide at `Default` and `XL` with long unbreakable names: headers, toolbars, and right panels clipped or overlapped there, and sticky or floating controls covered click targets after scrolling. For scrolling and focus, try a small upward scroll while a reply streams, and close a drawer, because both lost the user's position.
 
 Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689
 
@@ -151,9 +146,7 @@ Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552,
 
 Trigger: `src/web/**`
 
-Check: Trace changed components, hooks, styles and layouts to every host, including expanded dialogs and non-settings drawers. Preserve each guarantee or document its intentional removal in the PR body.
-Check unknown-value fallbacks, read-only and archived states, actions, DOM and state across breakpoints, scroll-follow and performance limits. Exercise draft protection on every navigation surface (including persistent top bars), return targets, previews and cached local target revalidation on reopen or retry.
-Apply the [UI update rule](docs/ui-standard.md#update-rule) to changed contracts. Reconcile sibling tests and removed guards. Require before-and-after measurements showing no regression before restoring a banned technique.
+Check: Several screens host these components, so check the ones the author did not mention (expanded dialogs, drawers, mobile). Rewrites dropped the unsaved-draft guard on one navigation route, return targets, read-only and archived states, and the fallback for unknown values; an intended removal belongs in the PR body.
 
 Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705
 
@@ -161,7 +154,7 @@ Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594,
 
 Trigger: `src/daemon/feishu/**`
 
-Check: Trace inbound replay through retries and handoff. Verify that cursor advancement preserves pending retries and reflects successful handling. When delivery recovers after a transient failure (including stream-card opening, finalization and inbound drain), settle or clear the error without clearing a newer one.
+Check: The catch-up cursor may advance only after a message is handled, because advancing it early lost messages on reconnect. Recovery must clear its own `lastError` without clearing a newer one, and a failed turn must leave its reason on the card.
 
 Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
@@ -169,23 +162,15 @@ Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
 Trigger: `src/daemon/driver/**`, `src/daemon/git/gh.ts`, `src/daemon/git/git.ts`, `src/daemon/handover/**`, `src/daemon/open-file.ts`, `src/daemon/pick-folder.ts`, `src/daemon/platform/**`, `src/daemon/setup/**`, `src/daemon/provider-manager/**`, `src/daemon/terminal/**`, `src/vendors/_common/setup/**`, `src/daemon/process-ledger.ts`, `test/e2e/harness.ts`, `test/spawn-guard.ts`, `test/smoke/**`, `src/daemon/self-reload.ts`, `scripts/test-related.ts`
 
-Check: In allowlisted raw-spawn modules and PTY drivers, trace each long-lived child to `trackChild`, `processLedger.track` or guaranteed exit with the daemon. When `close()` aborts children, including version and credential probes, verify it passes an `AbortSignal` and awaits each child's `close` event. Exercise cancellation and immediate retry while a child is running. Tests must stop the daemon and wait for it and its children to exit before deleting temporary `AGENT_HUB_HOME`.
+Check: Every child, including PTYs, direct spawns, and version or credential probes, must be tracked or exit with the daemon, and `close()` must abort it and await its `close` event, even when a retry follows a cancel at once. Probes outlived the daemon, and test harnesses deleted `AGENT_HUB_HOME` while the daemon was still running.
 
 Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584
-
-### Tests wait for events, not for time
-
-Trigger: `**/*.test.ts`, `**/*.test.tsx`, `test/**`
-
-Check: Wait for an observable event or advance fake timers instead of sleeping on real time. Pin dates used in formatting or comparisons. Trace timing helpers to what they measure and check that each timeout leaves twice the slowest observed CI runtime, use the observable cause of a slowdown for performance assertions, and verify platform skips distinguish a permission refusal from a missing prerequisite.
-
-Seen in: `12633961`, `d82bae28`, #397, `d5b74cfd`, `0164074a`, #536
 
 ### Persisted fields have a reader and dual retention bounds
 
 Trigger: `migrations/**`, `src/daemon/ledger/**`, `src/daemon/feishu/store.ts`, `src/daemon/file-cleanup.ts`, `src/shared/resource-registry.ts`
 
-Check: Every newly persisted column, JSON field, or artifact directory has a live production reader (no write-only blobs such as raw tool inputs or consumed handover preambles). Every growing table or directory has both age and count or byte caps in `src/shared/limits.ts`, and retention tests seed realistic production volumes and message distributions.
+Check: Find the production reader of each new column, JSON field, or directory: raw tool inputs and used handover preambles were stored and never read. A growing table needs an age cap and a count or byte cap, while the registry test accepts just one.
 
 Seen in: `01ec18ad`, `9c3254de`, #541
 
@@ -193,7 +178,7 @@ Seen in: `01ec18ad`, `9c3254de`, #541
 
 Trigger: `src/daemon/launch.ts`, `src/daemon/handlers.ts`, `src/daemon/setup/**`, `src/daemon/driver/**`, `src/daemon/terminal/**`, `src/daemon/git/branches.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/platform/win32/fs-safe.ts`, `src/daemon/session-tmp.ts`, `src/daemon/session-tmp-paths.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/daemon/worktree-cleanup.ts`, `src/daemon/resources/**`, `scripts/**`, `src/daemon/git/relay-carry.ts`
 
-Check: Trace each detached descendant to its session tag, private temp dir, and Windows kill-on-close job. Recovery must distinguish data directories across restarts. Reap only verified session-owned targets: strip POSIX trailing slashes before `lstatSync` (trailing `/` follows symlinks), avoid cross-function `existsSync` pre-checks that skip dangling symlinks past symlink guards (`src/daemon/resources/registry.test.ts` guards same-scope `existsSync`-gated `lstatSync`), recheck identity at deletion, and distinguish an absent repo from a failed scan. For git cleanup, verify merge evidence survives reverts and custom merge drivers without running repo code, and surface failures or dirty worktrees to the user.
+Check: Cleanup may delete or kill only what it has just proved this session owns, and may delete a branch only when its merge evidence survives reverts and later edits on `main`. A trailing `/` made `lstatSync` follow a symlink, an `existsSync` pre-check skipped dangling symlinks, another data directory's processes looked like leftovers, and a failed scan was read as "repository gone".
 
 Seen in: `600067d6`, `60e0ab75`, `ac55c10f`, `ba599181`/`ea9ff72f`, `ba599181`/`12815bc8`, `e3da4c13`, #497, #523, #536, #549, #598, #600
 
@@ -201,7 +186,7 @@ Seen in: `600067d6`, `60e0ab75`, `ac55c10f`, `ba599181`/`ea9ff72f`, `ba599181`/`
 
 Trigger: `src/daemon/launch.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/side-chat-memory.ts`, `src/shared/launch.ts`, `src/shared/readonly-policy.ts`
 
-Check: Verify that every input hashed into `launchFingerprint` (prompt prefix, settings, skills, `readonlyPolicy` including its `workerReadBoundary`) depends only on this session's own configuration, never on sibling sessions, directory listings under `state/`, or routine background edits (such as memory or external plugin updates) that would kill and relaunch live sessions on the next `deliverNext`.
+Check: Every input hashed into `launchFingerprint` must depend only on this session's own configuration. Sibling sessions, `state/` directory listings, and memory or plugin edits made live sessions restart on their next message.
 
 Seen in: #434, #573, #602
 
@@ -209,7 +194,7 @@ Seen in: #434, #573, #602
 
 Trigger: `src/daemon/prompt.ts`, `src/daemon/router/prompt.ts`, `src/daemon/project-catalog/prompt.ts`, `src/daemon/handover/**`, `src/daemon/ledger/**`, `src/shared/hub-manual.ts`, `src/shared/review.ts`, `src/shared/orchestration-skill.ts`, `src/shared/task-graph-skill.ts`, `src/shared/worker.ts`, `src/hub/**`, `src/vendors/*/spec.ts`, `src/vendors/*/handover.ts`, `src/vendors/*/driver.ts`
 
-Check: Read changed agent-facing instructions as a user of another toolchain, shell, or project with no git or CI. Check that each prerequisite is explicit and examples leave other supported workflows possible. Keep unconditional Bellwood development rules in the repository instructions.
+Check: Bellwood's own workflow steps and review rules leaked into the shipped prompts and skills, so read changed instructions as a user of another toolchain or of a project without git or CI. `src/prompt-portability.test.ts` catches known names and commands, not an unstated prerequisite.
 
 Seen in: `2ede7cc6`, `7eaeea84`, #402
 
@@ -217,7 +202,7 @@ Seen in: `2ede7cc6`, `7eaeea84`, #402
 
 Trigger: `src/web/**`, `src/daemon/**`
 
-Check: Match request, retry, restart-epoch, and round outcomes by an id or monotonic causal sequence carried by the request or writer and echoed by every HTTP reply, event, and snapshot. Never infer recency or ownership from timestamps (`updatedAt`, especially when inflated by a receiver's wall clock or allowed to move backward), change `seq`, display/error text equality, unordered random IDs across restarts, client-local counters, or arrival order. Repeatable requests carry a client-generated id rejected on repeat across retries, close, and restarts while active. Test arrival before reply, after reply, and unchanged resync. Ordering of cache writes and UI continuations follows "Stale in-flight requests never overwrite newer state or navigation".
+Check: The request must carry an id or a monotonic sequence that every reply, event, and snapshot echoes; timestamps, equal text, and arrival order paired results with the wrong request. Try the result arriving before the reply, and the same id repeated after a restart.
 
 Seen in: #449, #453, #514, #549, #581, #583, #592, #640, #643, #705
 
@@ -225,24 +210,23 @@ Seen in: #449, #453, #514, #549, #581, #583, #592, #640, #643, #705
 
 Trigger: `src/daemon/ledger/persona.ts`, `src/daemon/ledger/schedules.ts`, `src/daemon/ledger/memory-audit-loop.ts`, `src/daemon/ledger/task-graphs/**`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/pm-*.ts`
 
-Check: Every ledger-backed queue, schedule, or background runner owned by a PM, task graph, or Worker excludes archived PMs from selection, ordering, and wakeups. When `archivePm` aborts in-flight background work, leave a resumable state (such as restoring `next_run_at`) so `unarchivePm` does not stall. When a parent task graph finishes or cancels or a Worker ends, close bound background work in the same transaction. Test archiving while active or queued, unarchiving afterward, and owner teardown.
+Check: Selection, ordering, and wakeups must skip archived PMs, and archiving in the middle of a run must leave state that unarchive can resume (such as a restored `next_run_at`). When a task graph or Worker ends, its slots and watches must close in the same transaction.
 
 Seen in: `59358e6e`, #497
 
 ### Ledger state invariants hold across every transition and reader path
 
-Trigger: `src/daemon/ledger/**`, `src/daemon/handlers.ts`, `src/daemon/router/single-turn.ts`, `src/shared/pm-agenda.ts`, `src/daemon/first-run-pm.ts`, `src/daemon/agent-api/server.ts`, `test/eval/facts.ts`
+Trigger: `src/daemon/ledger/**`, `src/daemon/handlers.ts`, `src/daemon/router/single-turn.ts`, `src/shared/pm-agenda.ts`, `src/daemon/first-run-pm.ts`, `src/daemon/agent-api/server.ts`, `test/eval/facts.ts`, `src/daemon/store/**`
 
-Check: When adding or tightening a ledger state rule (slot admission, pre-start message queueing, watch suppression, steer cancellation/failure handoff, cleanup readiness, or `side_chat` vs task `worker` gating), list every sibling transition, error/early-return exit, and reader path over that state (including eval idle-check SQL) and verify none bypasses it. Share one helper, predicate, or SQLite trigger instead of duplicating conditions across callers.
+Check: When a state rule changes, find the sibling path that skips it: an early return, an error exit, a side chat counted as a task Worker, the Router single-turn runner, and the eval idle query each did. A caller that catches a nested `db.transaction` failure must also still be right after the inner writes roll back.
 
-Seen in: `59358e6e`, #491, #497, #494, #502, #509, #541, #573, #600, #601, #607, #652, #689
+Seen in: #34, #369, `59358e6e`, #491, #497, #494, #502, #509, #541, #573, #600, #601, #607, #652, #689
 
 ### Later events never overwrite an earlier stop, failure, or source classification
 
 Trigger: `src/daemon/ledger/ledger.ts`, `src/daemon/ledger/turns.ts`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/driver/stop-coordination.ts`, `src/daemon/quota/**`, `src/vendors/_common/acp/**`, `src/vendors/*/driver.ts`, `src/vendors/*/protocol.ts`
 
-Check: Trace the original stop or failure and steer-cancel notes through settlement. Check tool completions between text chunks, `max_tokens`, trailing events on ended Workers and crashes, shutdown or manual Stop after a steer or user stop. None may erase the cause or revive superseded state.
-Verify that `st.ended`, shutdown or Stop during handshake retry backoff prevents readiness and `session.started`. Later reads must preserve persisted user provenance. Within each quota bucket, fresh quota or rate-limit errors clear older `auth_failed`, while short-window recovery preserves active long-window rejections.
+Check: Follow the first stop or failure reason to settlement past trailing events, a process exit, and a steer. A system interrupt was reported as a user stop, a Stop during handshake retry still produced `session.started`, and a short-window quota recovery cleared a 7-day rejection.
 
 Seen in: #480, #505, #519, #561, #579, #600, #607, #616, #658
 
@@ -250,7 +234,7 @@ Seen in: #480, #505, #519, #561, #579, #600, #607, #616, #658
 
 Trigger: `src/vendors/**`, `test/eval/**`, `test/blind-walkthrough/**`, `test/fixtures/**`
 
-Check: Verify that launch arguments, capability and effort values, split or effort-baked stored model IDs (such as `${model}-${effort}` when `configOptions` is empty), wire payloads (including tool and background signals), session or transcript directory layouts, resume error-fallback whitelists, error shapes, and test doubles match each targeted vendor's real CLI implementation (using shared vendor-parameterized helpers such as `checklistLaunchArgs` and `checkEffort`). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
+Check: Compare the changed wire shape with the [real CLI](docs/review-and-merge.md#verify-on-the-real-surface), since a fake that shares the driver's mistake passes. Earlier mismatches: model ids with the effort baked in, resume errors missing from the fallback list, transcript directory layout, and background-task signals.
 
 Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626, #704
 
@@ -258,23 +242,15 @@ Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626, #704
 
 Trigger: `src/daemon/ledger/task-graphs/workspace.ts`, `src/daemon/ledger/task-graphs/upstream.ts`, `src/daemon/ledger/task-graphs/worker-hooks.ts`, `src/daemon/ledger/workers/worktree.ts`, `src/daemon/ledger/workers/branch-sync.ts`, `src/daemon/git/branch-tip.ts`, `src/daemon/git/handoff-nav.ts`
 
-Check: Whenever a step overrides `step.base`, carries a cross-branch `artifact.branch`, or fans in multiple upstream steps (including `fix -> review(base) -> fix` and serial reviews), verify that `branch`, `worktreePath`, `baseCommit`, and delivered or verified `commit` all belong to the same branch. Clear upstream `worktreePath`, `baseCommit`, and `recordedHead` on branch override or mismatch instead of mixing fields across branches, and test remote force-rewind and multi-upstream overrides rather than assuming local ancestry wins.
+Check: `branch`, `worktreePath`, `baseCommit`, and the delivered `commit` must all describe one branch when a step overrides `step.base`, carries `artifact.branch`, or fans in several upstreams. Reviewers got an old local commit and fixes landed on stale code because fields from two branches were mixed, or the local ref was trusted over the remote.
 
 Seen in: #491, #520, #640
-
-### A guard detects changes to the behavior it protects
-
-Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`, `REVIEW.md`
-
-Check: When adding or changing a guard or regression test, run an isolated negative control reproducing a real historical bug on a fixture or temporary copy so each guarded branch fails on its own rather than being masked by a sibling branch or fallback. Use decreasing per-file count caps for legacy waivers rather than file-level allowlists that hide new violations. Do not add speculative AST/CSS variant coverage or extra guards beyond real failure modes.
-
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665, #693, #694, #699, #704
 
 ### A passing verification result identifies the check that ran
 
 Trigger: `scripts/verification-matrix*.ts`, `test/eval/**`, `test/blind-walkthrough/**`, `test/mock-llm/**`, `test/windows/**`, `.github/workflows/**`
 
-Check: When a PR changes how verification results are scored or published, trace a passing result back to the completed scenario or job step on the claimed platform and commit. Exercise a missing or skipped check with the surrounding job still green. When a gate publishes a verdict or returns an exit status, verify that the missing evidence reaches that final output.
+Check: Make one check missing or skipped while its job stays green, and see the final verdict or exit status turn red. Skipped scenarios and runs from another commit or platform counted as passes.
 
 Seen in: #504, #506, #508, #521, #560
 
@@ -282,6 +258,6 @@ Seen in: #504, #506, #508, #521, #560
 
 Trigger: `SECURITY.md`, `README*.md`, `docs/write-scope.md`, `docs/ui-standard.md`, `docs/ledger-database.md`
 
-Check: When changing a permission boundary, sandbox mode, or documented behavior, audit every matching English and Chinese paragraph in the changed file and sibling manuals (`SECURITY.md`, `README*.md`, `docs/`) so superseded restrictions or behaviors are deleted rather than left contradicting the updated section.
+Check: When a permission boundary or documented behavior changes, look for the old statement in the other language and the sibling manuals. Superseded sandbox restrictions stayed in one file after another was updated.
 
 Seen in: #515, #593, #657

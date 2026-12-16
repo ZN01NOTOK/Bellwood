@@ -417,12 +417,11 @@ export interface ModelsResponse {
 
 export type QuotaRefreshOutcome = "ok" | "unavailable" | "failed";
 
-/** fetchedAt is the probe completion time or the time of a live session observation. */
+/** fetchedAt is the receipt time of the oldest displayed reading, or the response time when only active limits remain. */
 export interface VendorQuotaStatus {
   vendor: AgentVendor;
   fetchedAt: number | null;
   refreshing: boolean;
-  checkingCredentials?: boolean;
   lastAttempt: { at: number; outcome: QuotaRefreshOutcome } | null;
 }
 

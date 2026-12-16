@@ -116,11 +116,16 @@ export interface DriverQuotaObserver {
 
 export function createDriverQuotaObserver(deps: DriverQuotaObserverDeps): DriverQuotaObserver {
   const activeModels = new LRUCache<SessionId, string>({ max: deps.maxTrackedSessions ?? OBSERVED_SESSION_MODELS_MAX });
+  const turnStarts = new LRUCache<SessionId, number>({ max: deps.maxTrackedSessions ?? OBSERVED_SESSION_MODELS_MAX });
   const onEvent = (sessionId: SessionId, event: DriverEvent): void => {
     if (event.type === "session.exited") {
       activeModels.delete(sessionId);
+      turnStarts.delete(sessionId);
       return;
     }
+    if ((event.type === "message.processing" || event.type === "turn.started") && !turnStarts.has(sessionId)) turnStarts.set(sessionId, event.at);
+    const turnStartedAt = turnStarts.get(sessionId);
+    if (event.type === "turn.ended") turnStarts.delete(sessionId);
     const session = deps.sessions.get(sessionId);
     const vendor = session?.vendor;
     if (!isAgentVendor(vendor)) return;
@@ -141,7 +146,7 @@ export function createDriverQuotaObserver(deps: DriverQuotaObserverDeps): Driver
       });
       return;
     }
-    observeDriverQuota(deps.observedQuota, vendor, event, { model, sessionId });
+    observeDriverQuota(deps.observedQuota, vendor, event, { model, sessionId, ...(turnStartedAt !== undefined ? { turnStartedAt } : {}) });
   };
   onEvent.observeCallError = (sessionId: SessionId, error: unknown, at?: number): void => {
     observeCallError(deps, sessionId, error, {

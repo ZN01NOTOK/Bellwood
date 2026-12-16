@@ -3,12 +3,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
-import { QUOTA_FRESH_TTL_MS, QUOTA_REFRESH_MIN_INTERVAL_MS, VENDOR_LIST, type AgentVendor, type QuotaResponse } from "../../shared/index.ts";
+import {
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
+  QUOTA_FRESH_TTL_MS,
+  QUOTA_REFRESH_MIN_INTERVAL_MS,
+  VENDOR_LIST,
+  type AgentVendor,
+  type DriverEvent,
+  type QuotaResponse,
+  type RateLimitInfo,
+  type RateLimitWindow,
+  type SessionId,
+} from "../../shared/index.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
+import { prepareModelQuotas } from "../agent-api/model-quotas.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { createManagedProviderSecrets, createVendorRuntimeResolver } from "../provider-manager/index.ts";
+import { createDriverQuotaObserver } from "./driver-observer.ts";
+import { createObservedQuotaStore, type ObservedQuotaStore } from "./observed-quota.ts";
 import { createProviderQuota, type ProviderQuota } from "./provider-quota.ts";
-import { createObservedQuotaStore } from "./observed-quota.ts";
 
 // The login marker sits outside every vendor config directory, like the macOS keychain item that a Claude Code re-login
 // rewrites: the daemon cannot see the login change through any file it watches.
@@ -16,7 +29,11 @@ interface Login {
   readonly status?: string;
   readonly fail?: boolean;
   readonly used: number;
+  /** Claude and Codex report it as the seven-day window, Antigravity as its other group. */
+  readonly week?: number;
   readonly slowMs?: number;
+  /** The fake CLI answers only after a later login drops this flag. */
+  readonly hold?: boolean;
 }
 
 interface Fixture {
@@ -26,9 +43,15 @@ interface Fixture {
 const preamble = (vendor: string, marker: string, calls: string) => `
 const fs = require("node:fs");
 fs.appendFileSync(${JSON.stringify(calls)}, ${JSON.stringify(`${vendor}\n`)});
-const login = fs.existsSync(${JSON.stringify(marker)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(marker)}, "utf8")) : null;
-const later = (fn) => login && login.slowMs ? setTimeout(fn, login.slowMs) : fn();
-if (login?.fail) process.exit(1);
+const readLogin = () => fs.existsSync(${JSON.stringify(marker)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(marker)}, "utf8")) : null;
+const login = readLogin();
+const answer = (fn) => {
+  const current = readLogin();
+  if (current?.hold) setTimeout(answer, 20, fn);
+  else if (current?.fail) process.exit(1);
+  else fn();
+};
+const later = (fn) => login && login.slowMs ? setTimeout(fn, login.slowMs) : answer(fn);
 `;
 
 const FIXTURES: Readonly<Record<string, Fixture>> = {
@@ -40,7 +63,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (request.subtype !== "get_usage") return reply({});
   later(() => reply(login === null
     ? { subscription_type: null, rate_limits_available: false, rate_limits: null }
-    : { rate_limits_available: true, rate_limits: { five_hour: { utilization: login.used, status: login.status, resets_at: ${JSON.stringify(resetIso)} }, seven_day: null } }));
+    : { rate_limits_available: true, rate_limits: { five_hour: { utilization: login.used, status: login.status, resets_at: ${JSON.stringify(resetIso)} }, seven_day: login.week === undefined ? null : { utilization: login.week, resets_at: ${JSON.stringify(resetIso)} } } }));
 });
 `,
   },
@@ -52,22 +75,41 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (method !== "account/rateLimits/read") return;
   later(() => console.log(JSON.stringify(login === null
     ? { id, error: { code: -32600, message: "chatgpt authentication required to read rate limits" } }
-    : { id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: login.used, windowDurationMins: 300, resetsAt: ${Math.floor(Date.parse(resetIso) / 1000)} }, secondary: null } } })));
+    : { id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: login.used, windowDurationMins: 300, resetsAt: ${Math.floor(Date.parse(resetIso) / 1000)} }, secondary: login.week === undefined ? null : { usedPercent: login.week, windowDurationMins: 10080, resetsAt: ${Math.floor(Date.parse(resetIso) / 1000)} } } } })));
 });
 `,
   },
   agy: {
     script: (marker, calls, resetIso) => `${preamble("agy", marker, calls)}
 if (process.argv.slice(2).join(" ") !== "-p /usage") process.exit(1);
-later(() => { if (login !== null) console.log("Gemini Models\\tWeekly Limit Remaining\\t" + (100 - login.used) + "%\\t${resetIso}"); });
+later(() => {
+  if (login === null) return;
+  console.log("Gemini Models\\tWeekly Limit Remaining\\t" + (100 - login.used) + "%\\t${resetIso}");
+  if (login.week !== undefined) console.log("Claude and GPT models\\tWeekly Limit Remaining\\t" + (100 - login.week) + "%\\t${resetIso}");
+});
 `,
   },
 };
 
 const QUOTA_VENDORS: readonly AgentVendor[] = VENDOR_LIST.filter((v) => v.quota !== undefined).map((v) => v.id);
 
+type EventBody = DriverEvent extends infer E ? E extends DriverEvent ? Omit<E, "at"> : never : never;
+
+const TURN_OK: EventBody = { type: "turn.ended", ok: true, interrupted: false, messageIds: [], durationMs: 1 };
+const LIMIT_ERROR = "You've reached your limit";
+
+const turnFailed = (message: string): EventBody => ({ type: "turn.ended", ok: false, interrupted: false, messageIds: [], durationMs: 1, error: { subtype: "error", message } });
+
+const limitInfo = (windows: RateLimitInfo["windows"], status = Object.values(windows).some((w) => w.status === "rejected") ? "rejected" : "allowed"): RateLimitInfo =>
+  ({ status, resetsAt: null, windows });
+
 interface Rig {
   readonly service: ProviderQuota;
+  readonly observed: ObservedQuotaStore;
+  now(): number;
+  window(utilization: number): RateLimitWindow;
+  /** Delivers one driver event at the current clock through the daemon's quota observer. */
+  emit(sessionId: SessionId, event: EventBody, model?: string): void;
   login(next: Login | null): void;
   calls(vendor: AgentVendor): number;
   advance(ms: number): void;
@@ -115,8 +157,19 @@ function rig(vendor: AgentVendor, initial: Login | null): Rig {
   const paths = resolveHubPaths(env, home, { platform: process.platform });
   const runtime = createVendorRuntimeResolver({ paths, userHome: home, baseEnv: env, secrets: createManagedProviderSecrets(paths.providerSecretsFile) });
   let now = Date.now();
-  const service = createProviderQuota(runtime, { now: () => now });
+  const observed: ObservedQuotaStore = createObservedQuotaStore({ now: () => now });
+  const service: ProviderQuota = createProviderQuota(runtime, {
+    now: () => now,
+    evidence: observed.usageEvidence,
+    onFetched: (v, response, probedAt) => void observed.reconcileFetched(v, response, probedAt, now),
+  });
   services.push(service);
+  const models = new Map<SessionId, string | null>();
+  const observe = createDriverQuotaObserver({
+    sessions: { get: (id) => ({ vendor, model: models.get(id) ?? null }) },
+    models: { current: () => null, report: () => undefined },
+    observedQuota: observed,
+  });
   const login = (next: Login | null) => {
     if (next === null) rmSync(marker, { force: true });
     else writeFileSync(marker, JSON.stringify(next));
@@ -124,6 +177,13 @@ function rig(vendor: AgentVendor, initial: Login | null): Rig {
   login(initial);
   return {
     service,
+    observed,
+    now: () => now,
+    window: (utilization) => ({ utilization, resetsAt: Date.parse(resetIso) / 1000, status: utilization >= 1 ? "rejected" : "allowed" }),
+    emit(sessionId, event, model) {
+      models.set(sessionId, model ?? null);
+      observe(sessionId, { ...event, at: now } as DriverEvent);
+    },
     login,
     calls: (v) => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter((line) => line === v).length : 0),
     advance: (ms) => void (now += ms),
@@ -134,6 +194,10 @@ function usedOf(response: QuotaResponse, vendor: AgentVendor): number[] {
   return response.groups
     .filter((g) => g.vendor === vendor)
     .flatMap((g) => Object.values(g.windows).map((w) => Math.round((w?.utilization ?? NaN) * 100)));
+}
+
+function windowsOf(response: QuotaResponse): Record<string, Record<string, number>> {
+  return Object.fromEntries(response.groups.map((g) => [g.id, Object.fromEntries(Object.entries(g.windows).map(([key, w]) => [key, Math.round(w.utilization * 100)]))]));
 }
 
 function statusOf(response: QuotaResponse, vendor: AgentVendor) {
@@ -156,96 +220,56 @@ describe("every quota-capable vendor recovers its usage after a login change wit
 
   it("keeps a rejected week across a short-window recovery until its reset", () => {
     const t = rig("codex", null);
-    const observed = createObservedQuotaStore({ provider: () => t.service });
-    const at = Date.now();
-    const week = { status: "rejected", utilization: 1, resetsAt: at / 1000 + 8 } as const;
-    observed.observeRateLimit("codex", { status: "rejected", resetsAt: null, windows: {
-      five_hour: { ...week, resetsAt: at / 1000 + 3 }, seven_day: week,
-    } }, { at });
+    const week = { status: "rejected", utilization: 1, resetsAt: t.now() / 1000 + 8 };
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: { ...week, resetsAt: t.now() / 1000 + 3 }, seven_day: week }) });
     t.advance(4000);
-    observed.observeRateLimit("codex", { status: "allowed", resetsAt: null, windows: {
-      five_hour: { status: "allowed", utilization: 0, resetsAt: 0 },
-    } }, { at: at + 4000 });
-    expect(t.service.snapshot().groups[0]?.windows).toMatchObject({ five_hour: { utilization: 0 }, seven_day: week });
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(0) }) });
+    expect(windowsOf(t.service.snapshot())).toEqual({ codex: { five_hour: 0, seven_day: 100 } });
     t.advance(5000);
-    expect(usedOf(t.service.snapshot(), "codex")).toEqual([0]);
+    expect(windowsOf(t.service.snapshot())).toEqual({ codex: { five_hour: 0 } });
   });
 
-  it("requires a strictly later reading to recover from rejection", () => {
+  it("requires a strictly later reading to recover from a limit", () => {
     const t = rig("claude", null);
-    const observed = createObservedQuotaStore({ provider: () => t.service });
-    const at = Date.now();
-    const allowed = { status: "allowed", resetsAt: null, windows: {
-      five_hour: { status: "allowed", utilization: 0.88, resetsAt: 0 },
-    } } as const;
-    observed.observeRateLimit("claude", allowed, { at });
-    observed.observeTurnError("claude", "You've reached your limit", { at });
-    observed.observeRateLimit("claude", allowed, { at });
-    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
-    observed.observeRateLimit("claude", allowed, { at: at + 1 });
-    expect(usedOf(t.service.snapshot(), "claude")).toEqual([88]);
+    const allowed: EventBody = { type: "rate_limit", info: limitInfo({ five_hour: t.window(0.88) }) };
+    t.emit(1, allowed);
+    t.emit(1, turnFailed(LIMIT_ERROR));
+    t.emit(1, allowed);
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { unscoped: 100 } });
+    t.advance(1);
+    t.emit(1, allowed);
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { five_hour: 88 } });
   });
 
   it("keeps the fresh secondary window when a turn error confirms the primary limit", () => {
     const t = rig("claude", null);
-    const observed = createObservedQuotaStore({ provider: () => t.service });
-    const at = Date.now();
-    observed.observeRateLimit("claude", { status: "rejected", resetsAt: null, windows: {
-      five_hour: { status: "rejected", utilization: 1, resetsAt: at / 1000 + 300 },
-      seven_day: { status: "allowed", utilization: 0.18, resetsAt: at / 1000 + 600 },
-    } }, { at });
-    observed.observeTurnError("claude", "You've reached your limit", { at: at + 1 });
-    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100, 18]);
-  });
-
-  it("clears the unscoped live rejection on turn success", () => {
-    const t = rig("claude", null);
-    const observed = createObservedQuotaStore({ provider: () => t.service });
-    observed.observeTurnError("claude", "You've reached your limit");
-    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
-    observed.observeTurnSuccess("claude");
-    expect(t.service.snapshot().groups).toEqual([]);
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(1), seven_day: t.window(0.18) }) });
+    t.emit(1, turnFailed(LIMIT_ERROR));
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { five_hour: 100, seven_day: 18 } });
   });
 
   it("has a login fixture for every vendor that declares quota", () => {
     expect(Object.keys(FIXTURES).sort()).toEqual([...QUOTA_VENDORS].sort());
   });
 
-  it("publishes live usage, exhaustion and credential invalidation before the next probe", async () => {
-    const t = rig("claude", { used: 40 });
-    const observed = createObservedQuotaStore({ provider: () => t.service });
+  it("publishes live usage before the next probe and forgets it with the probe when the account changes", async () => {
+    const t = rig("claude", { used: 40, week: 10 });
     await t.service.requestRefresh();
-    observed.observeRateLimit("claude", { status: "allowed", resetsAt: null, windows: {
-      five_hour: { utilization: 0.88, resetsAt: 0, status: "allowed" },
-    } });
-    expect.soft(usedOf(t.service.snapshot(), "claude")).toEqual([88]);
-    observed.observeTurnError("claude", "You've reached your limit");
-    expect.soft(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
-    observed.clearVendor("claude");
-    expect.soft(t.service.snapshot().groups).toEqual([]);
-    t.login({ used: 3 });
-    await t.service.requestRefresh();
-    expect(usedOf(t.service.snapshot(), "claude")).toEqual([3]);
+    t.advance(1000);
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(0.88) }) });
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { five_hour: 88, seven_day: 10 } });
+    expect((await t.service.getSnapshot()).response.groups[0]?.windows.five_hour?.utilization).toBe(0.4);
+    t.observed.clearVendor("claude");
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { five_hour: 40, seven_day: 10 } });
+    t.service.clearVendor("claude");
+    expect(t.service.snapshot().groups).toEqual([]);
   });
 
-  it("discards an in-flight probe after a live limit and never invents a window for an unscoped error", async () => {
-    const t = rig("claude", { used: 88, slowMs: 30_000 });
-    const observed = createObservedQuotaStore({ provider: () => t.service });
-    const pending = t.service.requestRefresh();
-    await expect.poll(() => t.calls("claude")).toBe(1);
-    observed.observeTurnError("claude", "You've reached your limit");
-    await pending;
-    expect(t.service.snapshot().groups[0]?.windows).toEqual({ unscoped: { utilization: 1, status: "rejected", resetsAt: 0 } });
-    expect((await t.service.getSnapshot()).probedAt).toEqual({});
-  });
-
-  it("expires a live reading and bypasses the cooldown when a window resets early", async () => {
+  it("expires a live reading and probes again when a window resets early", async () => {
     const t = rig("claude", { used: 5 });
-    const at = Date.now();
-    t.service.observe("claude", "*", { status: "allowed", resetsAt: null, windows: {
-      five_hour: { status: "allowed", utilization: 0.8, resetsAt: (at + 1000) / 1000 },
-    } }, at);
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: { ...t.window(0.8), resetsAt: t.now() / 1000 + 1 } }) });
     t.advance(2000);
+    expect(t.service.snapshot().groups).toEqual([]);
     await t.service.requestRefresh();
     expect(usedOf(t.service.snapshot(), "claude")).toEqual([5]);
     t.advance(QUOTA_FRESH_TTL_MS);
@@ -353,5 +377,141 @@ describe("every quota-capable vendor recovers its usage after a login change wit
     const t = rig(vendor!, { used: 1 });
     await t.service.requestRefresh();
     expect(t.service.snapshot().vendors?.map((v) => v.vendor)).toEqual([vendor]);
+  });
+});
+
+describe("Usage projects probe readings, live readings and the limit gate at read time", () => {
+  it.each(["claude", "codex"] as const)("keeps %s's full window when the turn that filled it succeeds", async (vendor) => {
+    const t = rig(vendor, { used: 88, week: 18 });
+    await t.service.requestRefresh();
+    t.emit(1, { type: "message.processing", messageIds: [1] });
+    t.advance(1000);
+    t.emit(1, { type: "rate_limit", info: limitInfo({ five_hour: t.window(1), seven_day: t.window(0.18) }) });
+    t.advance(1000);
+    t.emit(1, TURN_OK);
+    expect(usedOf(t.service.snapshot(), vendor)).toEqual([100, 18]);
+    expect(t.observed.getActive(vendor)).toBeNull();
+  });
+
+  it("keeps another session's newer limit when an older turn succeeds", async () => {
+    const t = rig("claude", null);
+    t.emit(1, { type: "message.processing", messageIds: [1] });
+    t.advance(1000);
+    t.emit(2, { type: "message.processing", messageIds: [2] });
+    t.emit(2, { type: "rate_limit", info: limitInfo({ five_hour: t.window(1) }) });
+    t.advance(1000);
+    t.emit(1, TURN_OK);
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
+  });
+
+  it("drops a full probe once a later turn succeeds, probes again, and never revives the cleared gate", async () => {
+    const t = rig("claude", { used: 100 });
+    await t.service.requestRefresh();
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
+    t.advance(1000);
+    t.emit(1, { type: "turn.started" });
+    t.advance(1000);
+    t.emit(1, TURN_OK);
+    expect(t.service.snapshot().groups).toEqual([]);
+    t.login({ used: 3, hold: true });
+    expect(await t.service.getSnapshot({ vendor: "claude", timeoutMs: 0 })).toEqual({ response: { groups: [] }, probedAt: {} });
+    t.login({ used: 3 });
+    await prepareModelQuotas({ observed: t.observed, getSnapshot: t.service.getSnapshot, now: t.now }, "claude", false, new AbortController().signal);
+    expect(t.observed.getActive("claude")).toBeNull();
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([3]);
+    expect(t.calls("claude")).toBe(2);
+  });
+
+  it("limits only the failing Antigravity group and clears only the recovered one", async () => {
+    const t = rig("agy", { used: 40, week: 30 });
+    await t.service.requestRefresh();
+    t.advance(1000);
+    t.emit(1, turnFailed("Third-party quota reached"), "claude-opus-5-5");
+    expect(windowsOf(t.service.snapshot())).toEqual({ gemini: { seven_day: 40 }, claude_gpt: { unscoped: 100 } });
+    t.emit(2, turnFailed("Individual quota reached"), "gemini-3-pro");
+    expect(windowsOf(t.service.snapshot())).toEqual({ gemini: { unscoped: 100 }, claude_gpt: { unscoped: 100 } });
+    t.advance(1000);
+    t.emit(2, { type: "turn.started" }, "gemini-3-pro");
+    t.emit(2, TURN_OK, "gemini-3-pro");
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude_gpt: { unscoped: 100 } });
+  });
+
+  it("applies a vendor-wide Antigravity limit to every group", () => {
+    const t = rig("agy", null);
+    t.emit(1, turnFailed("Individual quota reached"));
+    expect(windowsOf(t.service.snapshot())).toEqual({ gemini: { unscoped: 100 }, claude_gpt: { unscoped: 100 } });
+  });
+
+  it("replaces every percentage with one limit after an error that names no window, then probes on open", async () => {
+    const t = rig("claude", { used: 88, week: 18 });
+    await t.service.requestRefresh();
+    t.advance(1000);
+    t.emit(1, turnFailed(LIMIT_ERROR));
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { unscoped: 100 } });
+    t.login({ used: 7, week: 8 });
+    t.advance(1000);
+    await t.service.requestRefresh();
+    expect(t.calls("claude")).toBe(2);
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { five_hour: 7, seven_day: 8 } });
+  });
+
+  it("never falls back to the percentage read before a windowless limit that the same turn survived", async () => {
+    const t = rig("claude", { used: 88 });
+    await t.service.requestRefresh();
+    t.emit(1, { type: "message.processing", messageIds: [1] });
+    t.advance(1000);
+    t.emit(1, { type: "rate_limit", info: limitInfo({}, "rejected") });
+    t.emit(1, TURN_OK);
+    expect(t.service.snapshot().groups).toEqual([]);
+    await t.service.requestRefresh();
+    expect(t.calls("claude")).toBe(2);
+  });
+
+  it("ignores a lower percentage from a probe that started before the limit", async () => {
+    const t = rig("claude", { used: 88, hold: true });
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls("claude")).toBe(1);
+    t.advance(1000);
+    t.emit(1, turnFailed(LIMIT_ERROR));
+    t.login({ used: 88 });
+    await pending;
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { unscoped: 100 } });
+    expect(t.observed.getActive("claude")).not.toBeNull();
+  });
+
+  it("shows an active limit while a probe runs and after it fails, for at most the gate's own lifetime", async () => {
+    const t = rig("claude", { used: 88, hold: true });
+    t.emit(1, turnFailed(LIMIT_ERROR));
+    t.advance(QUOTA_FRESH_TTL_MS + 1000);
+    const pending = t.service.requestRefresh();
+    await expect.poll(() => t.calls("claude")).toBe(1);
+    const running = t.service.snapshot();
+    expect(windowsOf(running)).toEqual({ claude: { unscoped: 100 } });
+    expect(statusOf(running, "claude")).toMatchObject({ refreshing: true, fetchedAt: t.now() });
+    t.login({ used: 88, fail: true });
+    await pending;
+    const failed = t.service.snapshot();
+    expect(statusOf(failed, "claude")).toMatchObject({ refreshing: false, lastAttempt: { outcome: "failed" } });
+    expect(windowsOf(failed)).toEqual({ claude: { unscoped: 100 } });
+    t.advance(OBSERVED_QUOTA_FALLBACK_TTL_MS);
+    expect(t.service.snapshot().groups).toEqual([]);
+  });
+
+  it("shows an unexpired persisted limit right after a restart, without its old percentages", () => {
+    const t = rig("claude", null);
+    const at = t.now();
+    t.observed.hydrateFromRateLimits([{ vendor: "claude", updatedAt: at - 60_000, rateLimit: limitInfo({ five_hour: t.window(1), seven_day: t.window(0.18) }) }], at);
+    expect(windowsOf(t.service.snapshot())).toEqual({ claude: { five_hour: 100 } });
+  });
+
+  it("forgets a failed turn's start so the next success cannot date from it", () => {
+    const t = rig("claude", null);
+    t.emit(2, { type: "rate_limit", info: limitInfo({ five_hour: t.window(1) }) });
+    t.advance(1000);
+    t.emit(1, { type: "turn.started" });
+    t.emit(1, turnFailed("boom"));
+    t.advance(1000);
+    t.emit(1, TURN_OK);
+    expect(usedOf(t.service.snapshot(), "claude")).toEqual([100]);
   });
 });

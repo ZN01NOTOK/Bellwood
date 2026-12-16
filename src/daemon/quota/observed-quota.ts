@@ -35,7 +35,7 @@ import {
   type PersistedSessionRateLimit,
 } from "./persisted-rate-limits.ts";
 import { futureSeconds, parseQuotaResetAt } from "./reset-time.ts";
-import type { ProviderQuota } from "./provider-quota.ts";
+import { createUsageEvidenceStore, type BucketUsage } from "./usage-evidence.ts";
 
 export { loadPersistedSessionRateLimits, parseQuotaResetAt, type PersistedSessionRateLimit };
 
@@ -57,7 +57,6 @@ export interface BucketQuotaObservation {
 export type QuotaReconcileOutcome = "recorded" | "cleared" | "unchanged";
 
 export interface ObservedQuotaStoreOptions {
-  provider?: () => Pick<ProviderQuota, "observe" | "clearVendor" | "clearLiveRejection"> | undefined;
   now?: () => number;
   fallbackTtlMs?: number;
   authFallbackTtlMs?: number;
@@ -79,6 +78,8 @@ export interface ObserveTurnErrorOptions {
 
 export interface ObserveTurnSuccessOptions {
   readonly model?: string | null;
+  /** Unknown starts leave earlier full readings on display. */
+  readonly startedAt?: number;
 }
 
 export interface ActiveBucketOptions {
@@ -96,6 +97,8 @@ export interface ObservedQuotaStore {
   clearVendorAuth(vendor: AgentVendor): void;
   getActiveBuckets(vendor: AgentVendor, at?: number): BucketQuotaObservation[];
   getActive(vendor: AgentVendor, options?: ActiveBucketOptions): BucketQuotaObservation | null;
+  /** What sessions reported per bucket, for display only; dispatch reads getActive. */
+  usageEvidence(vendor: AgentVendor, at?: number): BucketUsage[];
   snapshot(at?: number): Partial<Record<AgentVendor, BucketQuotaObservation[]>>;
 }
 
@@ -584,7 +587,6 @@ function classifyTurnFailureKind(vendor: AgentVendor, errorMessage: string, subt
 }
 
 export function createObservedQuotaStore({
-  provider,
   now = Date.now,
   fallbackTtlMs = OBSERVED_QUOTA_FALLBACK_TTL_MS,
   authFallbackTtlMs = OBSERVED_AUTH_FALLBACK_TTL_MS,
@@ -592,6 +594,7 @@ export function createObservedQuotaStore({
   db,
 }: ObservedQuotaStoreOptions = {}): ObservedQuotaStore {
   const cache = new LRUCache<string, BucketLimitState>({ max: maxEntries });
+  const evidence = createUsageEvidenceStore();
   const activeStateOf = (vendor: AgentVendor, bucket: string, at: number): BucketLimitState | null => {
     const key = bucketKey(vendor, bucket);
     const state = cache.get(key);
@@ -606,6 +609,9 @@ export function createObservedQuotaStore({
     const key = bucketKey(state.vendor, state.bucket);
     if (state.windows.size === 0 && state.unscoped === null && state.auth === null) cache.delete(key);
     else cache.set(key, state);
+  };
+  const recordUnscopedLimit = (state: BucketLimitState, at: number): void => {
+    if (state.windows.size === 0 && state.unscoped?.observedAt === at) evidence.recordUnscopedLimit(state.vendor, state.bucket, at);
   };
   const vendorBucketsAt = (vendor: AgentVendor, at: number): BucketLimitState[] => {
     const prefix = `${vendor}\0`;
@@ -632,7 +638,8 @@ export function createObservedQuotaStore({
       if (state.auth !== null && at >= state.auth.observedAt) state.auth = null;
       const { clearedWindows, clearedUnscoped } = applyRateLimitToBucket(state, info, at, fallbackTtlMs);
       commitState(state);
-      provider?.()?.observe(vendor, bucket, info, at);
+      evidence.recordReadings(vendor, bucket, info, at);
+      recordUnscopedLimit(state, at);
       if (db !== undefined && (clearedWindows.size > 0 || clearedUnscoped)) {
         clearPersistedVendorRateLimits(db, vendor, { bucket, clearedWindows, clearUnscoped: clearedUnscoped });
       }
@@ -666,7 +673,7 @@ export function createObservedQuotaStore({
           observedAt: at,
           expiresAt: reset === null ? at + fallbackTtlMs : reset * 1000,
         };
-        provider?.()?.observe(vendor, bucket, { status: "rejected", resetsAt: reset, windows: {} }, at);
+        recordUnscopedLimit(state, at);
         if (db !== undefined && options.sessionId !== undefined) {
           persistObservedSessionRateLimit(db, options.sessionId, vendor, bucket, reset, at);
         }
@@ -679,7 +686,7 @@ export function createObservedQuotaStore({
       const key = bucketKey(vendor, bucket);
       const hadActive = cache.has(key);
       cache.delete(key);
-      provider?.()?.clearLiveRejection(vendor, bucket);
+      if (options.startedAt !== undefined) evidence.recordSuccess(vendor, bucket, options.startedAt);
       if (db !== undefined && hadActive) clearPersistedVendorRateLimits(db, vendor, { bucket, clearAll: true });
     },
     reconcileFetched(vendor, fetched, probedAt, at = now()) {
@@ -729,7 +736,7 @@ export function createObservedQuotaStore({
       return hydrateRateLimitEntries(entries, at, fallbackTtlMs, ensureState, commitState);
     },
     clearVendor(vendor) {
-      provider?.()?.clearVendor(vendor);
+      evidence.clearVendor(vendor);
       const prefix = `${vendor}\0`;
       for (const key of [...cache.keys()]) {
         if (key.startsWith(prefix)) cache.delete(key);
@@ -748,6 +755,20 @@ export function createObservedQuotaStore({
     },
     getActiveBuckets,
     getActive,
+    usageEvidence(vendor, at = now()) {
+      const gates = new Map(vendorBucketsAt(vendor, at).map((state) => [state.bucket, state]));
+      return [...new Set([...evidence.buckets(vendor), ...gates.keys()])].map((bucket) => {
+        const gate = gates.get(bucket);
+        return {
+          ...evidence.get(vendor, bucket),
+          bucket,
+          limits: [
+            ...[...gate?.windows ?? []].map(([window, { resetsAt }]) => ({ window, resetsAt })),
+            ...(gate?.unscoped ? [{ window: null, resetsAt: gate.unscoped.resetsAt }] : []),
+          ],
+        };
+      });
+    },
     snapshot(at = now()) {
       const out: Partial<Record<AgentVendor, BucketQuotaObservation[]>> = {};
       for (const key of [...cache.keys()]) {
@@ -770,13 +791,13 @@ export function observeDriverQuota(
   store: ObservedQuotaStore,
   vendor: AgentVendor,
   event: DriverEvent,
-  options?: { readonly model?: string | null; readonly sessionId?: SessionId },
+  options?: { readonly model?: string | null; readonly sessionId?: SessionId; readonly turnStartedAt?: number },
 ): void {
   const model = options?.model;
   const sessionId = options?.sessionId;
   if (event.type === "rate_limit") store.observeRateLimit(vendor, event.info, { model, at: event.at });
   if (event.type !== "turn.ended") return;
-  if (event.ok && !event.interrupted) store.observeTurnSuccess(vendor, { model });
+  if (event.ok && !event.interrupted) store.observeTurnSuccess(vendor, { model, ...(options?.turnStartedAt !== undefined ? { startedAt: options.turnStartedAt } : {}) });
   else if (event.error) {
     store.observeTurnError(vendor, event.error.message, {
       subtype: event.error.subtype,

@@ -404,14 +404,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const dynamicExecutablePaths = Object.fromEntries(
       AGENT_VENDORS.map((vendor) => [vendor, () => vendorRuntime.resolveExecutablePath(vendor)]),
     ) as Record<AgentVendor, () => string>;
-    const observedQuota = createObservedQuotaStore({ db, provider: () => closing ? undefined : parts.quota });
+    const observedQuota = createObservedQuotaStore({ db });
     observedQuota.hydrateFromRateLimits(loadPersistedSessionRateLimits(db));
     const credentialRevisions = createCredentialRevisionReader({ runtime: vendorRuntime });
     const credentials = parts.credentials = createVendorCredentialsCoordinator({
       revisions: credentialRevisions, installed: (v) => !closing && vendorRuntime.installed(v),
       invalidateDriverAuth: (v) => { if (!closing) parts.driver?.invalidateVendorAuth?.(v); },
       clearVendorRateLimits: (v) => { if (!closing) parts.ledger?.clearVendorRateLimitRejections?.(v); },
-      clearObservedQuota: (v) => { if (!closing) observedQuota.clearVendor(v); },
+      clearObservedQuota: (v) => { if (!closing) { parts.quota?.clearVendor(v); observedQuota.clearVendor(v); } },
       refreshQuota: (v) => { if (!closing) void parts.quota?.requestRefresh({ vendor: v, force: true }).catch((err: unknown) => log(`${LOG_PREFIX} 刷新 ${v} 额度出错：${err instanceof Error ? err.message : String(err)}`)); },
       refreshModels: (v) => { if (!closing) void parts.models?.list({ vendor: v, refresh: true }).catch((err: unknown) => log(`${LOG_PREFIX} 刷新 ${v} 模型名单出错：${err instanceof Error ? err.message : String(err)}`)); },
     });
@@ -436,7 +436,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log,
     });
     parts.models = models;
-    const quota = createProviderQuota(vendorRuntime, { onFetched: (v, res, probedAt) => { if (!closing) observedQuota.reconcileFetched(v, res, probedAt); }, onBeforeRefresh: async (v, signal) => { if (!closing && !signal.aborted) await credentials.syncExternalChanges(v, { signal }); } });
+    const quota = createProviderQuota(vendorRuntime, { evidence: observedQuota.usageEvidence, onFetched: (v, res, probedAt) => { if (!closing) observedQuota.reconcileFetched(v, res, probedAt); }, onBeforeRefresh: async (v, signal) => { if (!closing && !signal.aborted) await credentials.syncExternalChanges(v, { signal }); } });
     parts.quota = quota;
     const providerManager = createProviderManager({
       runtime: vendorRuntime, models,

@@ -23,13 +23,16 @@ interface FakeClaudeQuota {
 let api: FakeApi;
 let daemon: FakeClaudeQuota;
 let legacy = false;
+let timestamped = true;
+let limited = false;
 let clockOffset = 0;
 
 function reply(): QuotaResponse {
-  const groups = daemon.used === null ? [] : [{ vendor: "claude" as const, id: "claude", windows: { five_hour: win(daemon.used) } }];
+  const windows = { ...(daemon.used === null ? {} : { five_hour: win(daemon.used) }), ...(limited ? { unscoped: { utilization: 1, resetsAt: 0, status: "rejected" } } : {}) };
+  const groups = Object.keys(windows).length === 0 ? [] : [{ vendor: "claude" as const, id: "claude", windows }];
   if (legacy) return { groups };
   const status: VendorQuotaStatus = { vendor: "claude", fetchedAt: daemon.fetchedAt, refreshing: daemon.refreshing, lastAttempt: daemon.lastAttempt };
-  return { groups, vendors: [status], snapshotAt: Date.now() + clockOffset };
+  return { groups, vendors: [status], ...(timestamped ? { snapshotAt: Date.now() + clockOffset } : {}) };
 }
 
 function snapshot(): StateSnapshot {
@@ -73,6 +76,8 @@ const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"], shouldAdvanceTime: true, now: NOW });
   legacy = false;
+  timestamped = true;
+  limited = false;
   clockOffset = 0;
   daemon = { used: 10, fetchedAt: NOW - 60_000, refreshing: false, lastAttempt: { at: NOW - 60_000, outcome: "ok" } };
 });
@@ -131,15 +136,46 @@ describe("opening Usage refreshes every quota vendor through one path", () => {
     expect(within(claude).getByText("Loading…")).toBeVisible();
   });
 
-  it("preloads a fresh reading and hides it when a replacement probe starts", async () => {
+  it.each([true, false])("keeps a fresh reading during a replacement probe only when the daemon projects it (%s)", async (projected) => {
+    timestamped = projected;
     settle({ fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await boot();
     await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
     await openUsage(user);
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
     const claude = screen.getByRole("region", { name: "Claude" });
-    expect(await within(claude).findByText("Loading…")).toBeVisible();
-    expect(within(claude).queryByRole("progressbar")).toBeNull();
+    expect(within(claude).queryAllByRole("progressbar")).toHaveLength(projected ? 1 : 0);
+    expect(within(claude).queryAllByText("Loading…")).toHaveLength(projected ? 0 : 1);
+  });
+
+  it("keeps an active limit while a probe runs, after it fails, and past the freshness deadline", async () => {
+    daemon = { used: null, fetchedAt: NOW, refreshing: false, lastAttempt: null };
+    limited = true;
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await boot();
+    await openUsage(user);
+    const expectLimit = () => {
+      expect(screen.getByRole("progressbar", { name: "Limit usage" })).toHaveAttribute("aria-valuenow", "100");
+      expect(screen.queryByText("Loading…")).toBeNull();
+    };
+    await waitFor(() => expect(refreshCalls()).toHaveLength(1));
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    expect(daemon.refreshing).toBe(true);
+    expectLimit();
+    settle({ fetchedAt: Date.now(), lastAttempt: { at: Date.now(), outcome: "failed" } });
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    expectLimit();
+    const quota = api.quota;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    api.quota = () => held.then(() => quota());
+    await tick(QUOTA_FRESH_TTL_MS + 1000);
+    expect(refreshCalls()).toHaveLength(2);
+    expectLimit();
+    limited = false;
+    release();
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
   });
 
   it("asks for a fresh refresh on every open and none while Usage stays closed", async () => {
@@ -156,6 +192,7 @@ describe("opening Usage refreshes every quota vendor through one path", () => {
   });
 
   it("drops the old bar after a failed refresh even if returned by an older daemon", async () => {
+    timestamped = false;
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await boot();
     await openUsage(user);

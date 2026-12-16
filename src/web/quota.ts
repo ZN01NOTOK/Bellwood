@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { isAgentVendor, QUOTA_FRESH_TTL_MS, vendorSpec, type QuotaResponse } from "../shared/index.ts";
+import { isAgentVendor, QUOTA_FRESH_TTL_MS, vendorSpec, type QuotaResponse, type VendorQuotaStatus } from "../shared/index.ts";
 import type { HubClient } from "./client.ts";
 import { QUOTA_REFRESHING_POLL_MS } from "./limits.ts";
 import { refreshDeviceModels } from "./models.tsx";
@@ -20,20 +20,28 @@ function freshUntil(data: QuotaResponse, fetchedAt: number, receivedAt: number) 
   return (data.snapshotAt === undefined ? receivedAt : fetchedAt) + QUOTA_FRESH_TTL_MS;
 }
 
+function unexpiredRows(data: QuotaResponse, { fetchedAt, refreshing, lastAttempt }: VendorQuotaStatus, rows: QuotaVendor[], asOf: number, receivedAt: number, awaiting: boolean) {
+  const fresh = fetchedAt != null && freshUntil(data, fetchedAt, receivedAt) > asOf;
+  // Daemons without snapshotAt also return readings that a probe is replacing or that the last one failed to renew.
+  if (data.snapshotAt === undefined) return fresh && !refreshing && lastAttempt?.outcome !== "failed" ? rows : [];
+  if (fresh) return rows;
+  // A limit outlives its reading, so it stays until the pending answer confirms or drops it.
+  return awaiting ? rows.map((row) => ({ ...row, windows: row.windows.filter((w) => w.percent >= 100) })).filter((row) => row.windows.length > 0) : [];
+}
+
 function quotaView(data: QuotaResponse | undefined, asOf: number, current: boolean, receivedAt: number, fetching: boolean) {
   if (!data) return { rows: NO_QUOTA, statuses: NO_STATUSES };
   const blocks = fetchedQuotaUsage(data, asOf, current);
   if (!current || !data.vendors) return { rows: blocks, statuses: NO_STATUSES };
   const statuses: QuotaVendorStatusView[] = [];
   const rows: QuotaVendor[] = [];
-  for (const { vendor, fetchedAt, refreshing, checkingCredentials, lastAttempt } of data.vendors) {
+  for (const status of data.vendors) {
+    const { vendor, refreshing, lastAttempt } = status;
     if (!isAgentVendor(vendor) || lastAttempt?.outcome === "unavailable") continue;
-    if (lastAttempt?.outcome === "failed" && !refreshing) continue;
     const name = vendorSpec(vendor).quota?.name;
     if (!name) continue;
-    const fresh = (!refreshing || checkingCredentials) && fetchedAt != null && freshUntil(data, fetchedAt, receivedAt) > asOf && lastAttempt?.outcome !== "failed";
-    const visible = fresh ? blocks.filter((block) => block.name === name) : [];
-    if (!visible.length && !refreshing && !fetching) continue;
+    const visible = unexpiredRows(data, status, blocks.filter((block) => block.name === name), asOf, receivedAt, fetching);
+    if (!visible.length && !refreshing && (!fetching || lastAttempt?.outcome === "failed")) continue;
     statuses.push({ name, loading: !visible.length });
     rows.push(...visible);
   }

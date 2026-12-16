@@ -108,7 +108,7 @@ Trigger: `src/daemon/commands-catalog.ts`, `src/daemon/driver/model-catalog.ts`,
 
 Check: The key must follow the identity of the source, not just its path: a directory replaced during an in-flight ACL call was reported as done. A failed or empty lookup must use the short retry backoff, because degraded model catalogs and failed update checks stayed cached for hours ([cache bounds](AGENTS.md#caches-and-state-bounds)).
 
-Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`
+Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`, #738
 
 ### Growing data has a cap in limits.ts
 
@@ -116,7 +116,7 @@ Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/memory/snap
 
 Check: In-memory queues, snapshots, and peer or download bodies need both a byte cap and an entry cap sized for the [one-month workload](AGENTS.md#caches-and-state-bounds). Response readers ran past the cap when `Content-Length` was missing, empty records escaped byte-only caps, and `.then()` on a promise that lives as long as the session leaked listeners.
 
-Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #409, #508, #523, #573, #615, #651
+Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #409, #508, #523, #573, #615, #651, #737
 
 ### Front-end selectors return stable references
 
@@ -148,7 +148,7 @@ Trigger: `src/web/**`
 
 Check: Several screens host these components, so check the ones the author did not mention (expanded dialogs, drawers, mobile). Rewrites dropped the unsaved-draft guard on one navigation route, return targets, read-only and archived states, and the fallback for unknown values; an intended removal belongs in the PR body.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738
 
 ### Feishu replay and transient-error paths settle cleanly
 
@@ -162,9 +162,9 @@ Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
 Trigger: `src/daemon/driver/**`, `src/daemon/git/gh.ts`, `src/daemon/git/git.ts`, `src/daemon/handover/**`, `src/daemon/open-file.ts`, `src/daemon/pick-folder.ts`, `src/daemon/platform/**`, `src/daemon/setup/**`, `src/daemon/provider-manager/**`, `src/daemon/terminal/**`, `src/vendors/_common/setup/**`, `src/daemon/process-ledger.ts`, `test/e2e/harness.ts`, `test/spawn-guard.ts`, `test/smoke/**`, `src/daemon/self-reload.ts`, `scripts/test-related.ts`
 
-Check: Every child, including PTYs, direct spawns, and version or credential probes, must be tracked or exit with the daemon, and `close()` must abort it and await its `close` event, even when a retry follows a cancel at once. Probes outlived the daemon, and test harnesses deleted `AGENT_HUB_HOME` while the daemon was still running.
+Check: Track PTYs, direct spawns, and probes or ensure they exit with the daemon, including when a retry immediately follows cancellation. During shutdown, abort and wait for `close` before deleting the child's resources: a child can exit with pipes still open, and a missing `close` needs a bounded wait that preserves ownership for later cleanup.
 
-Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584
+Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584, #733, #737, #739
 
 ### Persisted fields have a reader and dual retention bounds
 
@@ -172,7 +172,7 @@ Trigger: `migrations/**`, `src/daemon/ledger/**`, `src/daemon/feishu/store.ts`, 
 
 Check: Find the production reader of each new column, JSON field, or directory: raw tool inputs and used handover preambles were stored and never read. A growing table needs an age cap and a count or byte cap, while the registry test accepts just one.
 
-Seen in: `01ec18ad`, `9c3254de`, #541
+Seen in: `01ec18ad`, `9c3254de`, #541, #737
 
 ### Detached child processes and temp dirs stay inside the session boundary
 
@@ -212,7 +212,7 @@ Trigger: `src/daemon/ledger/persona.ts`, `src/daemon/ledger/trigger*.ts`, `src/d
 
 Check: Selection, ordering, and wakeups must skip archived PMs, and archiving in the middle of a run must leave state that unarchive can resume (such as a restored `next_fire_at`). When a task graph or Worker ends, its slots and triggers must close in the same transaction.
 
-Seen in: `59358e6e`, #497
+Seen in: `59358e6e`, #497, #737
 
 ### Ledger state invariants hold across every transition and reader path
 
@@ -228,7 +228,7 @@ Trigger: `src/daemon/ledger/ledger.ts`, `src/daemon/ledger/turns.ts`, `src/daemo
 
 Check: Follow the first stop or failure reason to settlement past trailing events, a process exit, and a steer. A system interrupt was reported as a user stop, a Stop during handshake retry still produced `session.started`, and a short-window quota recovery cleared a 7-day rejection.
 
-Seen in: #480, #505, #519, #561, #579, #600, #607, #616, #658
+Seen in: #480, #505, #519, #561, #579, #600, #607, #616, #658, #732, #738
 
 ### Vendor drivers and test doubles match the real CLI contract
 
@@ -236,7 +236,7 @@ Trigger: `src/vendors/**`, `test/eval/**`, `test/blind-walkthrough/**`, `test/fi
 
 Check: Compare the changed wire shape with the [real CLI](docs/review-and-merge.md#verify-on-the-real-surface), since a fake that shares the driver's mistake passes. Earlier mismatches: model ids with the effort baked in, resume errors missing from the fallback list, transcript directory layout, and background-task signals.
 
-Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626, #704
+Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626, #704, #738
 
 ### Task-graph branch, commit, and worktree provenance stay paired
 
@@ -252,7 +252,7 @@ Trigger: `scripts/verification-matrix*.ts`, `test/eval/**`, `test/blind-walkthro
 
 Check: Make one check missing or skipped while its job stays green, and see the final verdict or exit status turn red. Skipped scenarios and runs from another commit or platform counted as passes.
 
-Seen in: #504, #506, #508, #521, #560
+Seen in: #504, #506, #508, #521, #560, #736
 
 ### Security and policy docs stay consistent across English, Chinese, and sibling manuals
 

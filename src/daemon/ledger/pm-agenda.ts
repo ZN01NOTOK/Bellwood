@@ -15,8 +15,8 @@ import { enqueuePmNoticeIn } from "./pm-notices.ts";
 import { WORKER_REPORT_STATUS_LABELS, parseWorkerReport } from "../../shared/worker.ts";
 import { lastWorkerIdOf, parseJsonOr, readStoredArtifact } from "./task-graphs/rows.ts";
 import { slotViewsOf, type StepSlotView } from "./task-graphs/slots.ts";
-import { GRAPH_WATCHED_SQL, WORKER_WATCHED_SQL, graphWatchesOf, watchingPmWatchesOf, workerWatchesOf } from "./pm-watches.ts";
-import type { PmWatchId } from "../../shared/pm-watch.ts";
+import { GRAPH_TRIGGER_SQL, WORKER_TRIGGER_SQL, graphTriggersOf, waitingTriggersOf, workerTriggersOf } from "./trigger-store.ts";
+import type { TriggerId } from "../../shared/trigger.ts";
 
 const graphSteps = `SELECT s.id, s.node_key, s.title, s.status, s.waiting_for, s.active_worker_id, s.worker_ids_json, s.artifact_json, s.gate_question,
          sl.slot, coalesce(st.state_since, s.updated_at) AS since,
@@ -106,7 +106,7 @@ function stepLineOf(db: Db, row: AgendaStepRow, slots: ReadonlyMap<number, StepS
   return { ...base, state: { kind: "waiting_user", reason } };
 }
 
-function graphBlockOf(db: Db, row: GraphSummaryRow, watchId: PmWatchId | null): AgendaGraphBlock {
+function graphBlockOf(db: Db, row: GraphSummaryRow, triggerId: TriggerId | null): AgendaGraphBlock {
   const ready = graphReady(row);
   const oldestNeedsPmSince = ready ? row.latest_step : row.oldest_wait;
   const rows = ready ? [] : db.all<AgendaStepRow>(
@@ -118,8 +118,8 @@ function graphBlockOf(db: Db, row: GraphSummaryRow, watchId: PmWatchId | null): 
   const steps = rows.flatMap((step) => stepLineOf(db, step, slots) ?? []);
   return {
     graphId: row.id, title: row.title, stepCount: row.steps, doneCount: row.done, pendingCount: row.pending,
-    readyToFinish: ready, steps, doneKeys: parseJsonOr<string[]>(row.done_keys, []), watchId,
-    needsPm: isGraphBlockNeedsPm({ readyToFinish: ready, watchId, oldestNeedsPmSince, steps }), oldestNeedsPmSince,
+    readyToFinish: ready, steps, doneKeys: parseJsonOr<string[]>(row.done_keys, []), triggerId,
+    needsPm: isGraphBlockNeedsPm({ readyToFinish: ready, triggerId, oldestNeedsPmSince, steps }), oldestNeedsPmSince,
   };
 }
 
@@ -159,7 +159,7 @@ interface OpenWorkerRow {
 }
 
 function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): AgendaOutsideItem[] {
-  const watched = workerWatchesOf(db, pmId);
+  const awaited = workerTriggersOf(db, pmId);
   return db.all<OpenWorkerRow>(
     `SELECT id, title, since, running, event, status
        FROM (
@@ -167,7 +167,7 @@ function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): Ag
                 (${OUTSIDE_WORKER_RUNNING_SQL}) AS running,
                 latest.sender AS latest_sender,
                 latest.meta ->> '$.event' AS event, latest.meta ->> '$.status' AS status,
-                (${WORKER_WATCHED_SQL}) AS watched
+                (${WORKER_TRIGGER_SQL}) AS awaited
            FROM workers w
            LEFT JOIN messages latest ON latest.id = (
              SELECT m.id FROM messages m
@@ -183,7 +183,7 @@ function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): Ag
        )
       WHERE running = 1 OR latest_sender = 'system'
       ORDER BY CASE
-                 WHEN running = 0 AND watched = 0 THEN 0
+                 WHEN running = 0 AND awaited = 0 THEN 0
                  WHEN running = 0 THEN 1
                  ELSE 2
                END,
@@ -194,17 +194,17 @@ function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): Ag
     if (row.running === 1) {
       return { kind: "worker_running", workerId: row.id, title: row.title, since: row.since };
     }
-    const watchId = watched.get(row.id);
+    const triggerId = awaited.get(row.id);
     return {
       kind: "worker_report", workerId: row.id, title: row.title, outcome: workerOutcome(row.event, row.status), since: row.since,
-      ...(watchId === undefined ? {} : { watchId }),
+      ...(triggerId === undefined ? {} : { triggerId }),
     };
   });
 }
 
-function watchItems(db: Db, pmId: PmId): AgendaOutsideItem[] {
-  return watchingPmWatchesOf(db, pmId).map((watch) => ({
-    kind: "watch", watchId: watch.id, body: watch.body, status: watch.status, since: watch.createdAt, graphId: watch.graphId, workerId: watch.workerId,
+function triggerItems(db: Db, pmId: PmId): AgendaOutsideItem[] {
+  return waitingTriggersOf(db, pmId).map(({ id, name, createdAt, graphId, workerId }) => ({
+    kind: "trigger", triggerId: id, name, since: createdAt, graphId, workerId,
   }));
 }
 
@@ -214,16 +214,16 @@ export function pmAgendaOf(db: Db, pmId: PmId, now: number): PmAgenda {
             json_group_array(s.node_key) FILTER (WHERE s.status = 'done') AS done_keys
        ${activeGraphSummaries}
       GROUP BY g.id
-      ORDER BY coalesce(oldest_wait, CASE WHEN steps > 0 AND steps = done AND NOT ${GRAPH_WATCHED_SQL} THEN latest_step END) IS NULL,
-               coalesce(oldest_wait, CASE WHEN steps > 0 AND steps = done AND NOT ${GRAPH_WATCHED_SQL} THEN latest_step END),
+      ORDER BY coalesce(oldest_wait, CASE WHEN steps > 0 AND steps = done AND NOT ${GRAPH_TRIGGER_SQL} THEN latest_step END) IS NULL,
+               coalesce(oldest_wait, CASE WHEN steps > 0 AND steps = done AND NOT ${GRAPH_TRIGGER_SQL} THEN latest_step END),
                g.updated_at DESC, g.id DESC
       LIMIT ?`,
     pmId, PM_AGENDA_GRAPHS_MAX,
   );
-  const watches = graphWatchesOf(db, rows.map((row) => row.id));
+  const triggers = graphTriggersOf(db, rows.map((row) => row.id));
   return {
-    pmId, at: now, graphs: rows.map((row) => graphBlockOf(db, row, watches.get(row.id)?.watchId ?? null)),
-    omittedGraphs: (rows[0]?.graph_count ?? 0) - rows.length, outside: [...openWorkerItems(db, pmId), ...watchItems(db, pmId)],
+    pmId, at: now, graphs: rows.map((row) => graphBlockOf(db, row, triggers.get(row.id)?.triggerId ?? null)),
+    omittedGraphs: (rows[0]?.graph_count ?? 0) - rows.length, outside: [...openWorkerItems(db, pmId), ...triggerItems(db, pmId)],
     userCards: pendingAsksOfPm(db, pmId).length,
   };
 }
@@ -238,8 +238,8 @@ export function isPmAgendaItemOpen(db: Db, pmId: PmId, ref: string): boolean {
   if (ready !== null) {
     const graphId = Number(ready[1]);
     const since = graphReadySince(db, pmId, graphId);
-    const watchId = graphWatchesOf(db, [graphId]).get(graphId)?.watchId ?? null;
-    return since === Number(ready[2]) && isGraphReadyNeedsPm({ readyToFinish: since !== null, watchId, oldestNeedsPmSince: since });
+    const triggerId = graphTriggersOf(db, [graphId]).get(graphId)?.triggerId ?? null;
+    return since === Number(ready[2]) && isGraphReadyNeedsPm({ readyToFinish: since !== null, triggerId, oldestNeedsPmSince: since });
   }
   const step = /^graph:(\d+):step:(.+):waiting_pm@(\d+)$/u.exec(ref);
   if (step !== null) {

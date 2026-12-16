@@ -158,7 +158,7 @@ function renderInfoTab(
       pm={pm}
       project={entry?.project ?? null}
       folders={entry?.folders ?? []}
-      schedules={state.schedules.filter((x) => x.pmId === pm.id)}
+      triggers={state.triggers.filter((x) => x.pmId === pm.id)}
       rev={state.personaRev[pm.id] ?? 0}
       renewing={entry !== undefined && isRenewing(state, entry.id)}
       page={c.profilePage}

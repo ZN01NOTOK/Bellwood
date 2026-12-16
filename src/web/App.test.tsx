@@ -439,7 +439,7 @@ describe("消息状态", () => {
     expect(bubbles()).toHaveLength(3);
   });
 
-  it("系统消息是靠左结构化活动条，不是气泡；schedule.failed 和 handover.failed 的 meta.rawReason 在 [data-notice] 的 title 上", async () => {
+  it("系统消息是靠左结构化活动条，不是气泡；trigger.failed 和 handover.failed 的 meta.rawReason 在 [data-notice] 的 title 上", async () => {
     const ws = await boot();
     push(ws, messageChange(11, "message.created", makeMessage({ id: 3, sender: "system", text: "已建工单" })));
     const notice = within(log()).getByText("已建工单").closest("[data-notice]");
@@ -456,8 +456,8 @@ describe("消息状态", () => {
         makeMessage({
           id: 4,
           sender: "system",
-          text: "定时任务没跑成：日报：Claude 服务繁忙，稍后重试",
-          meta: { event: "schedule.failed", scheduleId: 1, name: "日报", messageId: 9, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
+          text: "触发器没跑成：日报：Claude 服务繁忙，稍后重试",
+          meta: { event: "trigger.failed", triggerId: 1, name: "日报", messageId: 9, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
         }),
       ),
     );
@@ -474,7 +474,7 @@ describe("消息状态", () => {
         }),
       ),
     );
-    expect(within(log()).getByText('Scheduled task "日报" failed: 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
+    expect(within(log()).getByText('Trigger "日报" failed: 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
       "title",
       'API Error: 529 {"type":"overloaded_error"}',
     );

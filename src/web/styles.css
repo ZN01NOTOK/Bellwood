@@ -2752,7 +2752,7 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: 0 1 auto;
   max-width: 100%;
 }
-.work-live-card-watch {
+.work-live-card-wait {
   flex: 1 1 8rem;
   font-size: var(--text-xs);
   line-height: 1rem;

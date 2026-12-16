@@ -1,4 +1,4 @@
-import { formatMemoryBytes, utf8Bytes, type PersonaView, type Pm, type ProjectFolder, type ScheduleRecord } from "../shared/index.ts";
+import { formatMemoryBytes, utf8Bytes, type PersonaView, type Pm, type ProjectFolder, type TriggerRecord } from "../shared/index.ts";
 
 // Invariant: the Info tab is a list of rows that each open one existing editor; values here are display text only.
 
@@ -6,7 +6,7 @@ import { formatMemoryBytes, utf8Bytes, type PersonaView, type Pm, type ProjectFo
 export const INFO_PAGES = [
   "model",
   "folders",
-  "schedules",
+  "triggers",
   "capabilities",
   "persona",
   "memory",
@@ -33,7 +33,7 @@ export interface InfoRowsInput {
   persona: Pick<PersonaView, "text" | "changes" | "findings" | "envKeyCount" | "workerRoleCount">;
   modelText: string;
   folders: readonly Pick<ProjectFolder, "path" | "isMain">[];
-  schedules: readonly Pick<ScheduleRecord, "id">[];
+  triggers: readonly Pick<TriggerRecord, "status">[];
   /** Enabled and total capabilities, or null while loading. */
   capabilities: { enabled: number; total: number } | null;
   /** Memory file count, or null while loading. */
@@ -45,7 +45,7 @@ export interface InfoRowsInput {
 const INFO_PAGE_TITLES: Readonly<Record<InfoPage, string>> = {
   model: "Model",
   folders: "Folders",
-  schedules: "Schedules",
+  triggers: "Triggers",
   capabilities: "Capabilities",
   persona: "Memory",
   memory: "Memory",
@@ -82,7 +82,7 @@ function foldersSummary(folders: readonly Pick<ProjectFolder, "path" | "isMain">
 
 /**
  * Postcondition: returns two groups. The first holds Model (model and effort, such as `Opus 5.5 Max`) and
- * Folders (the main folder's name, or the count when there are several). The second holds Schedules (count),
+ * Folders (the main folder's name, or the count when there are several). The second holds Triggers (count of those not ended),
  * Capabilities (`enabled/total`, omitted for an archived PM), Memory (bytes and file or issue count, or `Empty`),
  * Worktree setup (`Configured` or `None`, only with a project), and History (change count). A value still loading is null.
  */
@@ -91,7 +91,7 @@ export function infoRowsOf(input: InfoRowsInput): readonly (readonly InfoRow[])[
     { page: "model", label: "Model", value: input.modelText },
     { page: "folders", label: "Folders", value: foldersSummary(input.folders) },
   ];
-  const second: InfoRow[] = [{ page: "schedules", label: "Schedules", value: String(input.schedules.length) }];
+  const second: InfoRow[] = [{ page: "triggers", label: "Triggers", value: String(input.triggers.filter((t) => t.status === "active").length) }];
   if (input.pm.archivedAt == null) {
     second.push({
       page: "capabilities",

@@ -147,7 +147,7 @@ function overdueHistoryOf(db: Db, conversationId: ConversationId): ReminderHisto
   return { lastPmReminderAt, previousNoticeId, byRef };
 }
 
-function watchEndedAtOf(
+function triggerEndedAtOf(
   db: Db,
   pmId: PmId,
   candidates: readonly ReminderCandidate[],
@@ -158,9 +158,9 @@ function watchEndedAtOf(
   const workerIds = [...new Set(candidates.map((c) => c.workerId).filter((id): id is WorkerId => id !== null))];
   if (graphIds.length === 0 && workerIds.length === 0) return { byGraph, byWorker };
   const rows = db.all<{ graph_id: number | null; worker_id: number | null; ended_at: number | null }>(
-    `SELECT graph_id, worker_id, max(coalesce(settled_at, closed_at)) AS ended_at
-       FROM pm_watches
-      WHERE pm_id = ? AND status <> 'watching'
+    `SELECT graph_id, worker_id, max(updated_at) AS ended_at
+       FROM triggers
+      WHERE pm_id = ? AND enabled = 0
         AND ((graph_id IS NOT NULL AND graph_id IN (SELECT value FROM json_each(?)))
           OR (worker_id IS NOT NULL AND worker_id IN (SELECT value FROM json_each(?))))
       GROUP BY graph_id, worker_id`,
@@ -192,7 +192,7 @@ function collectDueAgendaReminders(db: Db, now: number): DueReminderPlan[] {
     if (candidates.length === 0) continue;
     const history = overdueHistoryOf(db, pm.conversationId);
     if (history.lastPmReminderAt !== null && now - history.lastPmReminderAt < PM_AGENDA_REMIND_AFTER_MS) continue;
-    const watchEnded = watchEndedAtOf(db, pm.pmId, candidates);
+    const triggerEnded = triggerEndedAtOf(db, pm.pmId, candidates);
     const refs: string[] = [];
     let round = 1;
     for (const item of candidates) {
@@ -200,9 +200,9 @@ function collectDueAgendaReminders(db: Db, now: number): DueReminderPlan[] {
       const count = prev?.count ?? 0;
       if (count >= PM_AGENDA_REMINDERS_MAX) continue;
       const endedAt = item.graphId !== null
-        ? watchEnded.byGraph.get(item.graphId)
+        ? triggerEnded.byGraph.get(item.graphId)
         : item.workerId !== null
-          ? watchEnded.byWorker.get(item.workerId)
+          ? triggerEnded.byWorker.get(item.workerId)
           : undefined;
       const baseAt = Math.max(item.since, endedAt ?? 0);
       if (now < nextDueAt(baseAt, count, prev?.lastAt ?? null)) continue;
@@ -226,7 +226,7 @@ function collectDueAgendaReminders(db: Db, now: number): DueReminderPlan[] {
 
 /**
  * Postcondition: one reminder per PM whose session is idle with no queued input, outside quiet hours, with agenda
- * lines that need it, have no linked watch, and whose unchanged ref is due at 15, 30, 60, or 120 minutes after it was
+ * lines that need it, have no linked trigger, and whose unchanged ref is due at 15, 30, 60, or 120 minutes after it was
  * first delivered; a ref already reminded `PM_AGENDA_REMINDERS_MAX` times is never due again.
  */
 export function dueAgendaRemindersOf(db: Db, now: number): PmAgendaReminder[] {

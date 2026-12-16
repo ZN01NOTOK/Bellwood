@@ -368,7 +368,7 @@ function standard(s: Story): void {
   s.turn(old, "博客迁移完了吗？", ["迁完了，旧站可以归档。"]);
   s.ledger.archivePm(old.pmId);
 
-  // 阿青：两张提问卡（一张选了选项加备注、一张关掉）、定时任务、性格设定改过一次、换过一次会话
+  // 阿青：两张提问卡（一张选了选项加备注、一张关掉）、定时触发器、性格设定改过一次、换过一次会话
   const qing = pms.qing!;
   s.turn(qing, "抓取失败率最近怎么样？", ["上周平均 0.8%，周三那天因为对方限流到了 6%。"]);
   const ask1 = s.ledger.hubCall(qing.sessionId, "ask", { text: "限流时要不要自动退避到每 3 小时一次？", options: ["要", "不要"], recommended: "要" });
@@ -376,7 +376,7 @@ function standard(s: Story): void {
   s.ledger.resolveRouterItem(ask1.data.item!.id, { clientId: "seed-ask-1", optionIndex: 0, note: "退避后记得在周报里写一句" });
   const ask2 = s.ledger.hubCall(qing.sessionId, "ask", { text: "要不要把抓取日志同步到对象存储？" });
   s.ledger.hubCall(qing.sessionId, "ask.close", { itemId: ask2.data.item!.id });
-  s.ledger.hubCall(qing.sessionId, "schedule.add", { name: "每日抓取报告", prompt: "汇总昨天的抓取量和失败率，发我一段话。", daily: "09:00" });
+  s.ledger.hubCall(qing.sessionId, "trigger.add", { name: "每日抓取报告", on: "hub clock --daily 09:00", body: "汇总昨天的抓取量和失败率，发我一段话。", once: false });
   s.ledger.hubCall(qing.sessionId, "project.attach", { folder: s.repo("crawler-rules") });
   s.ledger.hubCall(qing.sessionId, "memory.set", { text: "- [rule] 说话简短，数字给到小数点后一位。", reason: "用户说报告太长" });
   s.jump(5);

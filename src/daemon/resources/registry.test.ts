@@ -1947,8 +1947,8 @@ describe("RESOURCE_REGISTRY structural guard", () => {
         'import { makeSessionOwnerTag } from "./platform/index.ts"; export function f(id: number, tagNonce: string) { const ownerEnv = makeSessionOwnerTag(id, tagNonce); return { [ENV_SESSION_OWNER_TAG]: ownerEnv }; }',
       ],
       [
-        "src/daemon/watches/valid.ts",
-        'import { makeWatchOwnerTag as buildTag } from "../platform/process-tag.ts"; export function f(id: number, nonce: string, parent?: string) { return { [ENV_SESSION_OWNER_TAG]: buildTag(id, nonce, parent) }; }',
+        "src/daemon/triggers/valid.ts",
+        'import { makeTriggerOwnerTag as buildTag } from "../platform/process-tag.ts"; export function f(id: number, nonce: string, parent?: string) { return { [ENV_SESSION_OWNER_TAG]: buildTag(id, nonce, parent) }; }',
       ],
       [
         "src/daemon/setup/setup.ts",
@@ -1959,16 +1959,16 @@ describe("RESOURCE_REGISTRY structural guard", () => {
         "export function f(options: { ownerEnv?: string }) { return { [ENV_SESSION_OWNER_TAG]: options.ownerEnv }; }",
       ],
       [
-        "src/daemon/watches/raw-session-nonce.ts",
-        "export function f(job: { watchId: number }, options: { sessionTagNonce: string }) { const ownTag = `watch${job.watchId}:${options.sessionTagNonce}`; return { [ENV_SESSION_OWNER_TAG]: ownTag }; }",
+        "src/daemon/triggers/raw-session-nonce.ts",
+        "export function f(job: { triggerId: number }, options: { sessionTagNonce: string }) { const ownTag = `trigger${job.triggerId}:${options.sessionTagNonce}`; return { [ENV_SESSION_OWNER_TAG]: ownTag }; }",
       ],
       [
-        "src/daemon/watches/raw-plain-nonce.ts",
+        "src/daemon/triggers/raw-plain-nonce.ts",
         "export function f(id: number, nonce: string) { const ownTag = `job${id}:${nonce}`; return { [ENV_SESSION_OWNER_TAG]: ownTag }; }",
       ],
       [
         "src/daemon/resources/raw-upstream.ts",
-        "export const watchOwnerToken = (watchId: number, nonce: string): string => `watch${watchId}:${nonce}`;",
+        "export const triggerOwnerToken = (triggerId: number, nonce: string): string => `trigger${triggerId}:${nonce}`;",
       ],
       [
         "src/daemon/resources/raw-helper.ts",
@@ -1980,11 +1980,11 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ],
       [
         "src/daemon/wrong-import.ts",
-        'import { makeWatchOwnerTag } from "./fake-builder-def.ts"; export function f(id: number, nonce: string) { return { [ENV_SESSION_OWNER_TAG]: makeWatchOwnerTag(id, nonce) }; }',
+        'import { makeTriggerOwnerTag } from "./fake-builder-def.ts"; export function f(id: number, nonce: string) { return { [ENV_SESSION_OWNER_TAG]: makeTriggerOwnerTag(id, nonce) }; }',
       ],
       [
-        "src/daemon/watches/hand-chain.ts",
-        'import { makeWatchOwnerTag } from "../platform/index.ts"; export function f(id: number, nonce: string, parentTag?: string) { const ownTag = makeWatchOwnerTag(id, nonce); return { [ENV_SESSION_OWNER_TAG]: parentTag ? `${parentTag},${ownTag}` : ownTag }; }',
+        "src/daemon/triggers/hand-chain.ts",
+        'import { makeTriggerOwnerTag } from "../platform/index.ts"; export function f(id: number, nonce: string, parentTag?: string) { const ownTag = makeTriggerOwnerTag(id, nonce); return { [ENV_SESSION_OWNER_TAG]: parentTag ? `${parentTag},${ownTag}` : ownTag }; }',
       ],
       ["src/daemon/inline-tag.ts", "const env = { [ENV_SESSION_OWNER_TAG]: `job${id}:${nonce}` };"],
     ]);
@@ -1993,9 +1993,9 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       "src/daemon/inline-tag.ts",
       "src/daemon/resources/raw-helper.ts",
       "src/daemon/resources/raw-upstream.ts",
-      "src/daemon/watches/hand-chain.ts",
-      "src/daemon/watches/raw-plain-nonce.ts",
-      "src/daemon/watches/raw-session-nonce.ts",
+      "src/daemon/triggers/hand-chain.ts",
+      "src/daemon/triggers/raw-plain-nonce.ts",
+      "src/daemon/triggers/raw-session-nonce.ts",
       "src/daemon/wrong-import.ts",
     ]);
   });
@@ -2199,7 +2199,7 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ["src/daemon/quota/raw-alias.ts", 'import { spawn as s } from "child_process"; export const run = s;'],
       ["src/vendors/codex/raw-ns.ts", 'import * as cp from "node:child_process"; export const run = cp.spawn;'],
       ["src/daemon/setup/raw-req.ts", 'const cp = require("node:child_process"); export const run = cp;'],
-      ["src/daemon/watches/raw-dyn.ts", 'export const load = () => import("node:child_process");'],
+      ["src/daemon/triggers/raw-dyn.ts", 'export const load = () => import("node:child_process");'],
       ["src/daemon/provider-manager/raw-reexport-named.ts", 'export { execFile as rawExecFile } from "node:child_process";'],
       ["src/daemon/provider-manager/raw-reexport-default.ts", 'export { default as cp } from "node:child_process";'],
       ["src/daemon/provider-manager/raw-reexport-all.ts", 'export * from "node:child_process";'],
@@ -2224,7 +2224,7 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       "src/daemon/provider-manager/raw-split-require.ts",
       "src/daemon/quota/raw-alias.ts",
       "src/daemon/setup/raw-req.ts",
-      "src/daemon/watches/raw-dyn.ts",
+      "src/daemon/triggers/raw-dyn.ts",
       "src/vendors/codex/raw-ns.ts",
     ]);
   });
@@ -2235,10 +2235,10 @@ describe("RESOURCE_REGISTRY structural guard", () => {
 
   it("flags untracked spawnOwnedProcess calls, missing detached flags, conditional tracking, await gaps, fake trackChild, and re-exports", () => {
     const sample = new Map<string, string>([
-      ["src/daemon/watches/ok-direct.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "watch:1", { detached }); return child; }'],
-      ["src/daemon/watches/ok-try.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { let spawned; try { spawned = spawnOwnedProcess("echo", ["hi"]); } catch { return; } const { child, detached } = spawned; trackChild(child, "watch:2", { detached }); }'],
-      ["src/daemon/watches/ok-ns-unrelated.ts", 'import * as plat from "../platform/index.ts"; export function f(p: string) { return plat.normalizePathForComparison(p); }'],
-      ["src/daemon/watches/ok-ns-computed-tracked.ts", 'import * as plat from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child, detached } = plat["spawnOwnedProcess"]("echo", ["hi"]); trackChild(child, "watch:3", { detached }); return child; }'],
+      ["src/daemon/triggers/ok-direct.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "trigger:1", { detached }); return child; }'],
+      ["src/daemon/triggers/ok-try.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { let spawned; try { spawned = spawnOwnedProcess("echo", ["hi"]); } catch { return; } const { child, detached } = spawned; trackChild(child, "trigger:2", { detached }); }'],
+      ["src/daemon/triggers/ok-ns-unrelated.ts", 'import * as plat from "../platform/index.ts"; export function f(p: string) { return plat.normalizePathForComparison(p); }'],
+      ["src/daemon/triggers/ok-ns-computed-tracked.ts", 'import * as plat from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child, detached } = plat["spawnOwnedProcess"]("echo", ["hi"]); trackChild(child, "trigger:3", { detached }); return child; }'],
       ["src/daemon/provider-manager/untracked-probe.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; export function f() { return spawnOwnedProcess("echo", ["hi"]); }'],
       ["src/daemon/provider-manager/missing-detached.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "probe:x"); }'],
       ["src/daemon/provider-manager/wrong-detached.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "probe:x", { detached: false }); }'],

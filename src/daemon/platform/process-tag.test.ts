@@ -11,7 +11,7 @@ import {
   listTaggedProcesses,
   makeSessionOwnerTag,
   makeTerminalOwnerTag,
-  makeWatchOwnerTag,
+  makeTriggerOwnerTag,
   parseLsofCwd,
   parseTerminalOwnerTag,
   reapTaggedProcesses,
@@ -69,19 +69,19 @@ describe("session owner process tagging and reaping", () => {
     expect(tokens.at(-1)).toBe("s99:zzz999");
   });
 
-  it("builds a watch owner tag with validation, deduplication, and SESSION_TAG_MAX_DEPTH cap", () => {
-    expect(makeWatchOwnerTag(7, "abc_1-2")).toBe("watch7:abc_1-2");
-    expect(makeWatchOwnerTag(7, "abc", "s1:root")).toBe("s1:root,watch7:abc");
-    expect(makeWatchOwnerTag(7, "abc", "s1:root,watch7:abc")).toBe("s1:root,watch7:abc");
-    const deep = makeWatchOwnerTag(9, "zzz", "s1:a,s2:b,s3:c,s4:d,s5:e");
+  it("builds a trigger owner tag with validation, deduplication, and SESSION_TAG_MAX_DEPTH cap", () => {
+    expect(makeTriggerOwnerTag(7, "abc_1-2")).toBe("trigger7:abc_1-2");
+    expect(makeTriggerOwnerTag(7, "abc", "s1:root")).toBe("s1:root,trigger7:abc");
+    expect(makeTriggerOwnerTag(7, "abc", "s1:root,trigger7:abc")).toBe("s1:root,trigger7:abc");
+    const deep = makeTriggerOwnerTag(9, "zzz", "s1:a,s2:b,s3:c,s4:d,s5:e");
     const tokens = deep.split(",");
     expect(tokens).toHaveLength(SESSION_TAG_MAX_DEPTH);
     expect(tokens[0]).toBe("s1:a");
-    expect(tokens.at(-1)).toBe("watch9:zzz");
-    expect(() => makeWatchOwnerTag(0, "abc")).toThrow(/Invalid watchId/u);
-    expect(() => makeWatchOwnerTag(1.5, "abc")).toThrow(/Invalid watchId/u);
-    expect(() => makeWatchOwnerTag(7, "")).toThrow(/Invalid nonce/u);
-    expect(() => makeWatchOwnerTag(7, "bad,nonce")).toThrow(/Invalid nonce/u);
+    expect(tokens.at(-1)).toBe("trigger9:zzz");
+    expect(() => makeTriggerOwnerTag(0, "abc")).toThrow(/Invalid trigger/u);
+    expect(() => makeTriggerOwnerTag(1.5, "abc")).toThrow(/Invalid trigger/u);
+    expect(() => makeTriggerOwnerTag(7, "")).toThrow(/Invalid trigger/u);
+    expect(() => makeTriggerOwnerTag(7, "bad,nonce")).toThrow(/Invalid trigger/u);
   });
 
   it("matches only exact comma-delimited tokens in envContainsSessionTag", () => {

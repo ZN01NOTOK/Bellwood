@@ -54,7 +54,7 @@ const REAL_WEB_UPPER_PAIRS: readonly (readonly [string, readonly string[]])[] = 
 const CURATED_MESSAGE_TURN_GUARDS = [
   "src/web/message-flow.test.tsx",
   "src/web/m2.test.tsx",
-  "src/web/schedules.test.tsx",
+  "src/web/triggers.test.tsx",
   "src/web/messages-layout.test.tsx",
   "src/web/message-list-virtual.test.tsx",
   "src/web/turn-duration.test.tsx",
@@ -82,7 +82,7 @@ function validateReviewAndMergeSelectionDoc(reviewAndMergeMd: string): string[] 
 }
 
 describe("web component local-gate mapping acceptance scenarios (expected to fail before implementation)", () => {
-  it("W1: editing src/web/components/Messages.tsx selects m2, schedules, message-flow, and fast message layout/duration suites without unrelated fan-out", async () => {
+  it("W1: editing src/web/components/Messages.tsx selects m2, triggers, message-flow, and fast message layout/duration suites without unrelated fan-out", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = listTrackedTestFiles();
 
@@ -198,8 +198,8 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
       { testFile: "src/daemon/router/prompt.test.ts", kind: "colocated-test" },
     ]);
     expect(matchStemTestFiles("src/daemon/ui-server/entry.ts", allTestFiles)).toEqual([]);
-    expect(matchStemTestFiles("src/daemon/watches/launch.ts", allTestFiles)).toEqual([
-      { testFile: "src/daemon/watches/launch.test.ts", kind: "colocated-test" },
+    expect(matchStemTestFiles("src/daemon/triggers/launch.ts", allTestFiles)).toEqual([
+      { testFile: "src/daemon/triggers/launch.test.ts", kind: "colocated-test" },
     ]);
 
     expect(matchStemTestFiles("src\\web\\components\\RouterTopBar.tsx", allTestFiles)).toContainEqual({
@@ -215,7 +215,7 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
         "src/daemon/project-catalog/prompt.ts",
         "src/daemon/router/prompt.ts",
         "src/daemon/ui-server/entry.ts",
-        "src/daemon/watches/launch.ts",
+        "src/daemon/triggers/launch.ts",
       ],
       allTestFiles,
       projects,
@@ -255,7 +255,7 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
       alwaysRunTests: ALWAYS_RUN_TESTS,
     });
     expect(pr546ProdPlan.testFiles).toContain("src/web/m2.test.tsx");
-    expect(pr546ProdPlan.testFiles).toContain("src/web/schedules.test.tsx");
+    expect(pr546ProdPlan.testFiles).toContain("src/web/triggers.test.tsx");
     expect(pr546ProdPlan.testFiles).toContain("src/web/message-flow.test.tsx");
     expect(pr546ProdPlan.testFiles.length).toBeLessThanOrEqual(45);
 

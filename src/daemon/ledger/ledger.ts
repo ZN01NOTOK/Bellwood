@@ -51,9 +51,8 @@ import { PM_SELECT, toHealth, toPm, toProject, toProjectFolder } from "./rows.ts
 import type { HealthDbRow, PmDbRow, ProjectDbRow, ProjectFolderDbRow } from "./rows.ts";
 import { createLedgerRouter } from "./router.ts";
 import type { LedgerRouter } from "./router.ts";
-import { createLedgerSchedules } from "./schedules.ts";
-import { createLedgerPmWatches, type PmWatchRunnerLedger } from "./pm-watch-commands.ts";
-import { installWatchLinkClose } from "./pm-watches.ts";
+import { createLedgerTriggers, type TriggerRunnerLedger } from "./triggers.ts";
+import { installTriggerLinkClose } from "./trigger-store.ts";
 import { createLedgerSentFiles } from "./sent-files.ts";
 import { createLedgerSessions, idle } from "./sessions.ts";
 import { createStopSettlement, settleStoppedSession } from "./stop-settlement.ts";
@@ -109,7 +108,7 @@ export interface SqliteLedger extends Ledger {
   listRouterLocalWorkers: LedgerRouter["listLocalWorkers"];
   /**
    * Sends each due background-wait reminder to the owning PM and delivers held reports whose wake grace passed; the daemon
-   * calls it on its scheduler tick. Returns how many reminders were enqueued.
+   * calls it on its own tick. Returns how many reminders were enqueued.
    */
   runDueBackgroundWaits(nowMs?: number): number;
   busySessionSnapshots(): BusySessionSnapshot[];
@@ -117,8 +116,8 @@ export interface SqliteLedger extends Ledger {
   runDueAgendaReminders(nowMs?: number): number;
   /** Audits every active PM's memory and updates memory_audit_state; returns how many owners have findings. */
   runMemoryAudit(nowMs?: number): number;
-  /** What the watch runner reads and settles; watches belong to the PM, not to a session. */
-  readonly watches: PmWatchRunnerLedger;
+  /** What the trigger runner reads and settles; triggers belong to the PM, not to a session. */
+  readonly triggers: TriggerRunnerLedger;
   /** Call before closing the database. Pending driver events are flushed in order without attachments, and later events are dropped. */
   close(): void;
 }
@@ -475,7 +474,7 @@ function failedExitMessageIds(
 }
 
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
-  installSlotAdmission(db); installWatchLinkClose(db); installWorkerKindGuards(db);
+  installSlotAdmission(db); installTriggerLinkClose(db); installWorkerKindGuards(db);
   const ctx = createLedgerContext(db, options);
   const { log, write, subscribe, reportHealthIn, changeListeners, actionListeners, stopListeners } = ctx;
   const userHome = options.userHome ?? homedir();
@@ -538,7 +537,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     clearVendorSwitchIn: (conversationId) => handover.clearVendorSwitchIn(conversationId),
     cancelHandoverIn: (p, conversationId) => handover.cancelHandoverIn(p, conversationId),
     endOpenWorkersIn: (p, pmId) => workers.endOpenWorkersIn(p, pmId),
-    pauseSchedulesIn: (p, pmId) => schedules.pauseAllForPmIn(p, pmId),
     onMemoryChanged,
     assertRoleMemoryAccess: (roleId, mode) => workerRoles.assertRoleMemoryAccess(roleId, mode),
     onPurgeOwners: (pmId, roleIds) => { memoryEnv.deleteOwner({ kind: "pm", pmId }); for (const roleId of roleIds) memoryEnv.deleteOwner({ kind: "role", roleId }); },
@@ -588,7 +586,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (project !== undefined) projectCatalog.markForcedIn(p, project.id, "handover_switched");
     },
   });
-  const schedules = createLedgerSchedules(ctx, sessions, messages, persona);
+  const triggers = createLedgerTriggers(ctx, sessions, messages, persona, { publishGraph: taskGraphs.publishBranchChange, isSessionBusy: options.isSessionBusy });
   const turnResume = createLedgerTurnResume(ctx, { sessions, messages, persona, turns, turnTools: tools, assertUserCanPost, afterUserRetry: (p, id) => handover.userPostedIn(p, id) });
   const fallback = createLedgerFallback(ctx, { sessions, messages, persona, turns, turnTools: tools, hasActiveHandoverIn: handover.hasActiveIn });
   const workerRetention = createLedgerWorkerRetention(ctx, files);
@@ -602,8 +600,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     turnMaxTimeOf: workers.turnMaxTimeOf,
     isWorktreeCleaned: workers.isWorktreeCleaned,
   });
-  const watches = createLedgerPmWatches(ctx, sessions, persona, taskGraphs.publishBranchChange);
-  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, schedules, workerView, router, taskGraphs, watches, workerRoles, taskGraphManual, options.workerPlatform ?? process.platform);
+  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, triggers, workerView, router, taskGraphs, workerRoles, taskGraphManual, options.workerPlatform ?? process.platform);
   const launch = createLedgerLaunchContext(db, persona, projects, workers, workerRoles);
   const { assertStart, init, ...capabilities } = createLedgerPmCapabilities(ctx);
 
@@ -653,13 +650,13 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       workers.afterDriverEvent(p, session, scoped, exited?.turn.stopSource ?? null);
       handover.afterDriverEvent(p, session, scoped);
       if (scoped.type === "session.exited" || scoped.type === "driver.error") fallback.maybeFallbackIn(p, session.id, failedExitMessageIds(exited, scoped));
-      schedules.afterDriverEvent(p, session, scoped);
+      triggers.afterDriverEvent(p, session, scoped);
       projectCatalog.afterDriverEvent(p, session, scoped);
     });
   };
 
   const completions = createTurnCompletionLedger(ctx, {
-    apply: createTurnReceiptSettlement(db, { reportHealthIn, turns, messages, reminders, workers, handover, schedules, projectCatalog, maybeFallbackIn: fallback.maybeFallbackIn }),
+    apply: createTurnReceiptSettlement(db, { reportHealthIn, turns, messages, reminders, workers, handover, triggers, projectCatalog, maybeFallbackIn: fallback.maybeFallbackIn }),
     onSettled: (receipt) => { driverEvents.onSettled(receipt); if (!closing.signal.aborted) stopSettlement.onSessionDrained(receipt.sessionId); },
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
   });
@@ -702,7 +699,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
            WHERE f.removed_at IS NULL AND p.status = 'active' ORDER BY f.id`,
         ).map(toProjectFolder),
         conversations, sessions, health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
-        schedules: schedules.all(), router: router.snapshotSlice(), fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.approvalSnapshot(),
+        triggers: triggers.all(), schedules: [], router: router.snapshotSlice(), fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.approvalSnapshot(),
       };
     },
 
@@ -773,11 +770,13 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       write((p) => {
         failSessionSendIn(db, p, action, error, { turns, messages }); workers.actionFailedIn(p, action, error); handover.actionFailedIn(p, action);
         if (action.type === "session.send") fallback.maybeFallbackIn(p, action.params.sessionId, [action.params.messageId]);
-        schedules.actionFailedIn(p, action);
+        triggers.actionFailedIn(p, action);
       });
     },
     onSessionQuiescent(sessionId) {
-      if (!closing.signal.aborted) handover.onSessionQuiescent(sessionId);
+      if (closing.signal.aborted) return;
+      handover.onSessionQuiescent(sessionId);
+      triggers.sessionIdle(sessionId);
     },
     stopMessage: messages.stopMessage,
     turnsLostOnShutdown: messages.turnsLostOnShutdown,
@@ -823,17 +822,13 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     graphDeliveryProbeTarget: taskGraphs.graphDeliveryProbeTarget, enrichDeliveryNoteMessage: taskGraphs.enrichDeliveryNoteMessage,
     workerHandoffNavTarget: taskGraphs.workerHandoffNavTarget, enrichWorkerHandoffNav: taskGraphs.enrichWorkerHandoffNav,
 
-    runDueSchedules: schedules.runDueSchedules,
     runDueBackgroundWaits: (nowMs = ctx.now()) => workers.backgroundWaits.runDue(nowMs),
     busySessionSnapshots: () => busySessionSnapshotsOf(db, sessions, workers),
     runDueAgendaReminders: (nowMs = ctx.now()) =>
       closing.signal.aborted ? 0 : enqueueDueAgendaReminders(ctx, nowMs, (id) => sessions.liveOf(id).activity !== "idle" || (options.isSessionBusy?.(id) ?? false)),
     runMemoryAudit: (nowMs = ctx.now()) =>
       closing.signal.aborted ? 0 : runMemoryAuditTick({ db, memoryStore, reconcilePmMemoryIndex: persona.reconcilePmMemoryIndex, reconcileRoleMemoryIndex: workerRoles.reconcileRoleMemoryIndex }, nowMs),
-    watches: watches.runner,
-    addSchedule: schedules.addForUser,
-    setScheduleEnabled: schedules.setEnabledForUser,
-    removeSchedule: schedules.removeForUser,
+    triggers: triggers.runner, ...triggers.userApi,
 
     getLaunchContext: launch.getLaunchContext,
     personaUpdate: persona.personaUpdate,

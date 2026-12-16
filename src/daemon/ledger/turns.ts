@@ -323,8 +323,8 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
       end.outcome, stopSource, reason, endedAt, endedAt - turn.startedAt, reply, endedAt, turn.id,
     );
     deps.closeTurnActivity(session, turn.id, endedAt);
-    const rows = db.all<TurnInputRecord & { ownerId: SessionId | null; sender: Message["sender"]; scheduleRun: number }>(
-      `SELECT ${INPUT_COLUMNS}, m.session_id AS ownerId, m.sender, (CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.event') IS 'schedule.run' ELSE 0 END) AS scheduleRun
+    const rows = db.all<TurnInputRecord & { ownerId: SessionId | null; sender: Message["sender"]; triggerRun: number }>(
+      `SELECT ${INPUT_COLUMNS}, m.session_id AS ownerId, m.sender, (CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.event') IS 'trigger.fire' ELSE 0 END) AS triggerRun
        FROM turn_inputs i JOIN messages m ON m.id = i.message_id WHERE i.turn_id = ? ORDER BY i.message_id`, turn.id,
     );
     const inputs: TurnInputRecord[] = [];
@@ -341,7 +341,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
       if (row.ownerId !== session.id) continue;
       inputs.push({ ...row, outcome, stopSource: source });
       if (outcome === "interrupted") continue;
-      const replyId = outcome === "replied" && row.takenAt !== null && session.role === "pm" && (row.sender === "user" || row.scheduleRun === 1)
+      const replyId = outcome === "replied" && row.takenAt !== null && session.role === "pm" && (row.sender === "user" || row.triggerRun === 1)
         && reply !== null && (legacy === undefined ? reply > after : legacy.reply?.requestIds.includes(row.messageId) === true) ? reply : undefined;
       deps.projectInputStatus(p, row.messageId, outcome, reason, replyId);
     }

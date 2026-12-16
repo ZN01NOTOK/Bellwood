@@ -23,9 +23,8 @@ export const SIDE_CHAT_HUB_COMMANDS: readonly HubCommand[] = [
   "graph.show",
   "ask.list",
   "ask.show",
-  "schedule.list",
-  "schedule.show",
-  "watch.list",
+  "trigger.list",
+  "trigger.show",
   "models",
   "caps",
 ];

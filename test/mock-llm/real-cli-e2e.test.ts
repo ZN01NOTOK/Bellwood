@@ -3,7 +3,7 @@ import { basename, delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { win32MxcReadonlyAvailable } from "../../src/daemon/driver/write-scope.ts";
-import { createWatchCommandRunner } from "../../src/daemon/watches/launch.ts";
+import { createTriggerLauncher } from "../../src/daemon/triggers/launch.ts";
 import { openDatabase } from "../../src/daemon/store/index.ts";
 import {
   API_PATHS,
@@ -848,24 +848,19 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
         MOCK_LLM_CLI_TURN_TIMEOUT_MS,
       );
 
-      // 3) hub watch remains strictly MXC-only and returns precise Chinese MXC diagnosis.
-      const watchRunner = createWatchCommandRunner({
+      // 3) Trigger commands remain strictly MXC-only and return the precise Chinese MXC diagnosis.
+      const launchTrigger = createTriggerLauncher({
         dataDir: handle.isolated.dataDir,
         stateDir: join(handle.isolated.dataDir, "state"),
         tagNonce: `e2e-win-fb-${vendor}`,
       });
-      const watchRes = await watchRunner({
-        watchId: 1,
-        run: 1,
+      await expect(launchTrigger({
+        id: 1,
         command: "echo should-not-run",
         cwd: handle.isolated.workDir,
-        timeoutMs: 5_000,
         signal: new AbortController().signal,
-      });
-      expect(watchRes).toMatchObject({ kind: "error" });
-      if (watchRes.kind === "error") {
-        expect(watchRes.reason).toContain(WIN32_MXC_UNAVAILABLE_PREFIX);
-      }
+        onLine: () => {},
+      })).rejects.toThrow(WIN32_MXC_UNAVAILABLE_PREFIX);
 
       // 4) Router Track B still completes a dispatch turn on Windows without MXC.
       const routerDispatchId = `tool_win_router_dispatch_${vendor}`;

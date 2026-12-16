@@ -246,7 +246,7 @@ const ledgerCalls = () =>
   ledger.personaEdits.length +
   ledger.reverted.length +
   ledger.retried.length +
-  ledger.scheduleCalls.length +
+  ledger.triggerCalls.length +
   ledger.renewed.length +
   ledger.archived.length +
   ledger.unarchived.length +
@@ -273,9 +273,9 @@ describe("没登录", () => {
     ["PATCH", "/api/defaults/capabilities", { set: { "skill:aws-auth": false } }],
     ["GET", "/api/capabilities/customized"],
     ["POST", "/api/persona-changes/1/revert"],
-    ["POST", "/api/pms/1/schedules", { name: "晨报", prompt: "x", daily: "09:00" }],
-    ["PUT", "/api/schedules/1", { enabled: false }],
-    ["DELETE", "/api/schedules/1"],
+    ["POST", "/api/pms/1/triggers", { name: "晨报", body: "x", daily: "09:00" }],
+    ["PUT", "/api/triggers/1", { enabled: false }],
+    ["DELETE", "/api/triggers/1"],
     ["POST", "/api/messages/1/retry"],
     ["GET", "/api/messages/1/turn-reply"],
     ["POST", "/api/pms/1/renew-session"],
@@ -474,6 +474,7 @@ describe("GET /api/state 和 /messages?before=", () => {
       conversations: [],
       sessions: [],
       health: [],
+      triggers: [],
       schedules: [],
     };
     const res = await call("GET", "/api/state");
@@ -833,9 +834,9 @@ const NEW_ENDPOINTS: Array<[string, Method, string, unknown?]> = [
   ["DELETE capabilities", "DELETE", "/api/pms/1/capabilities"],
   ["PATCH default capabilities", "PATCH", "/api/defaults/capabilities", { set: { "skill:aws-auth": false } }],
   ["POST revert", "POST", "/api/persona-changes/1/revert"],
-  ["POST schedule", "POST", "/api/pms/1/schedules", { name: "晨报", prompt: "x", daily: "09:00" }],
-  ["PUT schedule", "PUT", "/api/schedules/1", { enabled: false }],
-  ["DELETE schedule", "DELETE", "/api/schedules/1"],
+  ["POST trigger", "POST", "/api/pms/1/triggers", { name: "晨报", body: "x", daily: "09:00" }],
+  ["PUT trigger", "PUT", "/api/triggers/1", { enabled: false }],
+  ["DELETE trigger", "DELETE", "/api/triggers/1"],
   ["POST retry", "POST", "/api/messages/1/retry"],
   ["POST renew-session", "POST", "/api/pms/1/renew-session"],
   ["POST archive", "POST", "/api/pms/1/archive"],
@@ -2347,33 +2348,40 @@ describe("POST /api/pick-folder（选主文件夹）", () => {
   });
 });
 
-describe("定时任务 POST /api/pms/:id/schedules、PUT、DELETE /api/schedules/:id", () => {
-  it("POST：参数原样交给账本，201 回任务", async () => {
-    const res = await call("POST", "/api/pms/3/schedules", { origin: ORIGIN, body: { name: "晨报", prompt: "整理", daily: "09:00" } });
+describe("触发器 POST /api/pms/:id/triggers、PUT、DELETE /api/triggers/:id", () => {
+  it("POST：时间规则写成 hub clock 交给账本，201 回触发器", async () => {
+    const res = await call("POST", "/api/pms/3/triggers", { origin: ORIGIN, body: { name: "晨报", body: "整理", daily: "09:00" } });
     expect(res.statusCode).toBe(201);
     expect(res.json()).toMatchObject({ id: 5, pmId: 3, name: "晨报" });
-    expect(ledger.scheduleCalls).toEqual([{ call: "add", args: [3, { name: "晨报", prompt: "整理", daily: "09:00" }] }]);
+    expect(ledger.triggerCalls).toEqual([{ call: "add", args: [3, { name: "晨报", on: "hub clock --daily 09:00", body: "整理" }] }]);
   });
 
-  it("POST：多余的字段 400；账本拒绝时把中文原因原样回去", async () => {
-    expect((await call("POST", "/api/pms/3/schedules", { origin: ORIGIN, body: { name: "a", prompt: "b", daily: "09:00", x: 1 } })).statusCode).toBe(400);
+  it("POST：多余的字段、自带命令、没选或两种时间都选，一律 400", async () => {
+    const post = (body: object) => call("POST", "/api/pms/3/triggers", { origin: ORIGIN, body: { name: "a", body: "b", ...body } });
+    for (const extra of [{ daily: "09:00", x: 1 }, { daily: "09:00", on: "echo hi" }, { on: "echo hi" }, {}, { daily: "09:00", everyMinutes: 60 }]) {
+      expect((await post(extra)).statusCode).toBe(400);
+    }
+    expect(ledger.triggerCalls).toEqual([]);
+  });
+
+  it("POST：账本拒绝时把中文原因原样回去", async () => {
     ledger.failWith = new LedgerRequestError("invalid", "间隔最短 15 分钟");
-    const res = await call("POST", "/api/pms/3/schedules", { origin: ORIGIN, body: { name: "a", prompt: "b", everyMinutes: 5 } });
+    const res = await call("POST", "/api/pms/3/triggers", { origin: ORIGIN, body: { name: "a", body: "b", everyMinutes: 5 } });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: "间隔最短 15 分钟", code: "invalid" });
   });
 
   it("PUT：enabled 交给账本；不是布尔 400", async () => {
-    const res = await call("PUT", "/api/schedules/4", { origin: ORIGIN, body: { enabled: false } });
+    const res = await call("PUT", "/api/triggers/4", { origin: ORIGIN, body: { enabled: false } });
     expect(res.json()).toMatchObject({ id: 4, enabled: false });
-    expect((await call("PUT", "/api/schedules/4", { origin: ORIGIN, body: { enabled: "no" } })).statusCode).toBe(400);
-    expect(ledger.scheduleCalls).toEqual([{ call: "enable", args: [4, false] }]);
+    expect((await call("PUT", "/api/triggers/4", { origin: ORIGIN, body: { enabled: "no" } })).statusCode).toBe(400);
+    expect(ledger.triggerCalls).toEqual([{ call: "enable", args: [4, false] }]);
   });
 
   it("DELETE：204", async () => {
-    const res = await call("DELETE", "/api/schedules/4", { origin: ORIGIN });
+    const res = await call("DELETE", "/api/triggers/4", { origin: ORIGIN });
     expect(res.statusCode).toBe(204);
-    expect(ledger.scheduleCalls).toEqual([{ call: "remove", args: [4] }]);
+    expect(ledger.triggerCalls).toEqual([{ call: "remove", args: [4] }]);
   });
 });
 

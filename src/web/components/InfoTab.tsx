@@ -14,7 +14,7 @@ import {
   type Pm,
   type Project,
   type ProjectFolder,
-  type ScheduleRecord,
+  type TriggerRecord,
 } from "../../shared/index.ts";
 import { resolvePmLook, type SlimeLook } from "../../shared/slimes.ts";
 import { capabilitySections, capabilityTotals, useCapabilitiesView } from "../capabilities-model.ts";
@@ -45,7 +45,7 @@ import { PmFallbackRow } from "./FallbackSettings.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
 import { MemoryEnvEditor } from "./MemoryEnvEditor.tsx";
 import { WorktreeSetupGroup } from "./ProjectGroups.tsx";
-import { ScheduleGroup } from "./ScheduleGroup.tsx";
+import { TriggerGroup } from "./TriggerGroup.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { SlimePicker } from "./SlimePicker.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
@@ -59,7 +59,7 @@ export interface InfoTabProps {
   pm: Pm;
   project: Project | null;
   folders: ProjectFolder[];
-  schedules: ScheduleRecord[];
+  triggers: TriggerRecord[];
   rev: number;
   renewing: boolean;
   /** null shows the summary rows. */
@@ -260,7 +260,7 @@ function InfoFooterActions({
 
       <Dialog open={confirmArchive} onOpenChange={setConfirmArchive}>
         <DialogContent title="Archive project manager?" className="max-w-110">
-          <p className="type-prose">Archiving stops the current session, ends unfinished Workers and pauses schedules. You can restore it within 7 days. After that, its chat and internal data are deleted for good. Your project folder stays untouched.</p>
+          <p className="type-prose">Archiving stops the current session, ends unfinished Workers and pauses triggers. You can restore it within 7 days. After that, its chat and internal data are deleted for good. Your project folder stays untouched.</p>
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="ghost" size="sm">Cancel</Button>
@@ -279,14 +279,14 @@ function InfoSummaryRows({
   pm,
   project,
   folders,
-  schedules,
+  triggers,
   persona,
   onNavigate,
 }: {
   pm: Pm;
   project: Project | null;
   folders: ProjectFolder[];
-  schedules: ScheduleRecord[];
+  triggers: TriggerRecord[];
   persona: PersonaView;
   onNavigate: (page: InfoPage) => void;
 }) {
@@ -300,7 +300,7 @@ function InfoSummaryRows({
     persona,
     modelText,
     folders,
-    schedules,
+    triggers,
     capabilities,
     memoryFiles: persona.memoryFileCount ?? null,
     hasProject: project !== null,
@@ -426,7 +426,7 @@ function InfoDetailPage({
   pm,
   project,
   folders,
-  schedules,
+  triggers,
   persona,
   rev,
   readOnly,
@@ -441,7 +441,7 @@ function InfoDetailPage({
   pm: Pm;
   project: Project | null;
   folders: ProjectFolder[];
-  schedules: ScheduleRecord[];
+  triggers: TriggerRecord[];
   persona: PersonaView;
   rev: number;
   readOnly: boolean;
@@ -498,7 +498,7 @@ function InfoDetailPage({
     );
   }
   if (page === "folders") return <FoldersPage onBrowseFolder={pm.archivedAt === null ? onBrowseFolder : undefined} folders={folders} />;
-  if (page === "schedules") return <ScheduleGroup pmId={pm.id} schedules={schedules} disabled={locked} />;
+  if (page === "triggers") return <TriggerGroup pmId={pm.id} triggers={triggers} disabled={locked} />;
   if (page === "capabilities") {
     return (
       <CapabilitiesPanel
@@ -583,7 +583,7 @@ function InfoDetailPage({
  * Postcondition: the summary shows the 44px avatar with no frame (hover shows a pencil badge; clicking opens the look
  * picker), the 16px name and the muted project name, the two row groups from infoRowsOf, and the `New session` and red
  * `Archive` text actions; an archived PM shows the existing archive status group instead of Archive. A page renders the
- * existing editor for that page (AgentRows, folders list, ScheduleGroup, CapabilitiesPanel, MemoryEditor,
+ * existing editor for that page (AgentRows, folders list, TriggerGroup, CapabilitiesPanel, MemoryEditor,
  * WorktreeSetupGroup, history list).
  */
 export function InfoTab({
@@ -591,7 +591,7 @@ export function InfoTab({
   pm,
   project,
   folders,
-  schedules,
+  triggers,
   rev,
   renewing,
   page,
@@ -625,7 +625,7 @@ export function InfoTab({
               pm={pm}
               project={project}
               folders={folders}
-              schedules={schedules}
+              triggers={triggers}
               persona={load.persona}
               rev={rev}
               readOnly={readOnly}
@@ -682,7 +682,7 @@ export function InfoTab({
           pm={pm}
           project={project}
           folders={folders}
-          schedules={schedules}
+          triggers={triggers}
           persona={load.persona}
           onNavigate={(next) => onNavigate(next)}
         />

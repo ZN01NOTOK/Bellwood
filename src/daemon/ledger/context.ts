@@ -60,8 +60,8 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
   "turn.updated": 4,
   "session.status": 7,
   "health.updated": 8,
-  "schedule.updated": 9,
-  "schedule.removed": 9,
+  "trigger.updated": 9,
+  "trigger.removed": 9,
 };
 
 export const fail = (code: LedgerErrorCode, message: string) => new LedgerRequestError(code, message);

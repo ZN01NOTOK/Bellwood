@@ -10,7 +10,7 @@ import * as processOps from "../driver/process.ts";
 import { osSandboxAvailable } from "../driver/write-scope.ts";
 import * as platform from "../platform/index.ts";
 import * as ledger from "../process-ledger.ts";
-import * as sandbox from "../watches/launch.ts";
+import * as sandbox from "./sandbox.ts";
 import { createTriggerLauncher, type TriggerExit, type TriggerJob } from "./launch.ts";
 
 afterEach(() => {
@@ -33,7 +33,7 @@ async function fixture(os: NodeJS.Platform) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const child = Object.assign(new ChildProcess(), { pid: 7777, stdout, stderr });
-  const wrap = vi.spyOn(sandbox, "watchSandboxLaunch").mockResolvedValue({ command: "wrapped", args: ["sandbox"] });
+  const wrap = vi.spyOn(sandbox, "triggerSandboxLaunch").mockResolvedValue({ command: "wrapped", args: ["sandbox"] });
   const spawn = vi.spyOn(platform, "spawnOwnedProcess").mockReturnValue({ child, detached: os !== "win32" });
   const track = vi.spyOn(ledger, "trackChild").mockImplementation(() => {});
   const interrupt = vi.spyOn(platform, "sendWin32Interrupt").mockReturnValue(true);
@@ -98,6 +98,20 @@ it("cancels escalation on graceful exit", async () => {
   expect(child.listenerCount("exit")).toBe(0);
 });
 
+it("releases the temp directory and ignores a late exit when close never arrives", async () => {
+  vi.useFakeTimers();
+  const { child, controller, input, done, kill, dir } = await fixture("linux");
+  controller.abort();
+  await vi.runAllTimersAsync();
+  expect(kill).toHaveBeenCalledOnce();
+  expect(child.listenerCount("close")).toBe(0);
+  await done;
+  expect(existsSync(dir)).toBe(false);
+  child.emit("exit", 1, null);
+  expect(processOps.termGroupAfterExit).not.toHaveBeenCalled();
+  expect(input.onLine).not.toHaveBeenCalled();
+});
+
 it("cleans up after async spawn failure", async () => {
   const { child, done, dir } = await fixture("linux");
   Object.assign(child, { pid: undefined });
@@ -109,7 +123,7 @@ it("cleans up after async spawn failure", async () => {
 
 it("does not spawn after cancellation during sandbox preparation", async () => {
   const controller = new AbortController();
-  const wrap = vi.spyOn(sandbox, "watchSandboxLaunch").mockResolvedValue({ command: "wrapped", args: [] });
+  const wrap = vi.spyOn(sandbox, "triggerSandboxLaunch").mockResolvedValue({ command: "wrapped", args: [] });
   const spawn = vi.spyOn(platform, "spawnOwnedProcess");
   const done = createTriggerLauncher(options)(job(controller.signal));
   controller.abort();

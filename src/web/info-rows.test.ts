@@ -14,7 +14,7 @@ function baseInput(overrides: Partial<InfoRowsInput> = {}): InfoRowsInput {
     },
     modelText: "Opus 5.5 Max",
     folders: [{ path: "/Users/me/code/payments-api", isMain: true }],
-    schedules: [{ id: 1 }, { id: 2 }],
+    triggers: [{ status: "active" }, { status: "active" }, { status: "completed" }],
     capabilities: { enabled: 12, total: 14 },
     memoryFiles: 3,
     hasProject: true,
@@ -32,10 +32,10 @@ describe("infoRowsOf", () => {
     ]);
   });
 
-  it("returns Schedules, Capabilities, Memory, Worker roles, Environment, Worktree setup, and History in the second group", () => {
+  it("returns Triggers, Capabilities, Memory, Worker roles, Environment, Worktree setup, and History in the second group", () => {
     const [, second] = infoRowsOf(baseInput());
     expect(second).toEqual([
-      { page: "schedules", label: "Schedules", value: "2" },
+      { page: "triggers", label: "Triggers", value: "2" },
       { page: "capabilities", label: "Capabilities", value: "12/14" },
       { page: "memory", label: "Memory", value: "19 B, 3 files" },
       { page: "roles", label: "Worker roles", value: "2" },
@@ -47,7 +47,7 @@ describe("infoRowsOf", () => {
 
   it("omits Worker roles and Worktree setup when the PM has no project", () => {
     const [, second] = infoRowsOf(baseInput({ hasProject: false, setupCommand: null }));
-    expect(second!.map((r) => r.page)).toEqual(["schedules", "capabilities", "memory", "environment", "history"]);
+    expect(second!.map((r) => r.page)).toEqual(["triggers", "capabilities", "memory", "environment", "history"]);
     const [, withNone] = infoRowsOf(
       baseInput({
         hasProject: true,
@@ -81,7 +81,7 @@ describe("infoRowsOf", () => {
 
   it("omits Capabilities for an archived PM", () => {
     const [, second] = infoRowsOf(baseInput({ pm: { archivedAt: 1_700_000_000_000 } }));
-    expect(second!.map((r) => r.page)).toEqual(["schedules", "memory", "roles", "environment", "worktree", "history"]);
+    expect(second!.map((r) => r.page)).toEqual(["triggers", "memory", "roles", "environment", "worktree", "history"]);
   });
 
   it("summarizes memory bytes, files, issues, or Empty", () => {
@@ -115,7 +115,7 @@ describe("INFO_PAGES", () => {
       expect(routeHash(route)).toBe(`#/pm/4/${page}`);
       expect(parseRoute(`#/pm/4/${page}`)).toEqual(route);
     }
-    for (const bad of ["#/pm/4/unknown", "#/pm/4/model/extra", "#/pm/4/__proto__", "#/c/4/model", "#/w/4/schedules"]) {
+    for (const bad of ["#/pm/4/unknown", "#/pm/4/model/extra", "#/pm/4/__proto__", "#/c/4/model", "#/w/4/triggers"]) {
       expect(parseRoute(bad)).toBeNull();
     }
   });

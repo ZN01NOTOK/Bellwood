@@ -292,7 +292,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     const model = {
       state: {
         phase: "ready",
-        schedules: [],
+        triggers: [],
         personaRev: {},
         sessions: [],
         conversations: {},

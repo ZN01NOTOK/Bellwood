@@ -92,13 +92,11 @@ describe("side chat new behavior acceptance contracts", () => {
       "project.attach",
       "project.detach",
       "project.setup",
-      "schedule.add",
-      "schedule.edit",
-      "schedule.pause",
-      "schedule.resume",
-      "schedule.remove",
-      "watch.add",
-      "watch.close",
+      "trigger.add",
+      "trigger.edit",
+      "trigger.pause",
+      "trigger.resume",
+      "trigger.remove",
       "router.report",
     ];
     for (const cmd of forbiddenWrites) {

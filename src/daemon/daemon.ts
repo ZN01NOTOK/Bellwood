@@ -7,13 +7,13 @@ import { dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
-  AGENT_API_CLOSE_MS, AGENT_VENDORS, AUTO_RENEW_TICK_MS, DEFAULT_UI_PORT,
+  AGENT_API_CLOSE_MS, AGENT_VENDORS, AUTO_RENEW_TICK_MS, BACKGROUND_WAIT_TICK_MS, DEFAULT_UI_PORT,
   ENV_DB_SHARED_ACCESS, ENV_DEFAULT_MODEL, ENV_GITHUB_CLIENT_ID, ENV_PORT, ENV_RELAY_URL,
   EXECUTOR_STOP_GRACE_MS, HANDOVER_STOP_GRACE_MS,
   LEDGER_SETTLE_ON_SHUTDOWN_MS, LedgerRequestError, MAX_VENDOR_SYNC_PROJECT_FOLDERS,
   MEMORY_AUDIT_TICK_MS, MESH_DEFAULT_RELAY_URL, MESH_GITHUB_CLIENT_ID, PM_AGENDA_REMINDER_TICK_MS,
   PM_ARCHIVE_CLEANUP_INTERVAL_MS, PROBE_SHUTDOWN_DRAIN_MS, PROCESS_LEDGER_SHUTDOWN_WAIT_MS,
-  SCHEDULER_TICK_MS, vendorSpec,
+  vendorSpec,
   type ActionExecutor, type AgentVendor, type Driver, type Unsubscribe,
 } from "../shared/index.ts";
 import type { HubPaths } from "../shared/paths.ts";
@@ -77,8 +77,8 @@ import { startAgendaReminderLoop, type AgendaReminderLoop } from "./ledger/pm-ag
 import { startMemoryAuditLoop, type MemoryAuditLoop } from "./ledger/memory-audit-loop.ts";
 import { prepareSentFilesDir } from "./sent-files.ts";
 import { resolveUpload } from "./uploads.ts";
-import { createWatchCommandRunner } from "./watches/launch.ts";
-import { createWatchRunner, type WatchRunner } from "./watches/runner.ts";
+import { createTriggerLauncher } from "./triggers/launch.ts";
+import { createTriggerRunner } from "./triggers/runner.ts";
 import { startProjectTerminals } from "./terminal/service.ts";
 import { createSetupRunner, type SetupRunner } from "./setup/index.ts";
 import { wireSessionStopHandler } from "./stop-handler.ts";
@@ -204,7 +204,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
 
   // Setup commands stop first because they never call back into the ledger; the agent API closes after all agents exit because a last turn may still call hub.
   const parts: {
-    scheduler?: NodeJS.Timeout;
+    backgroundWaits?: NodeJS.Timeout;
     agendaReminders?: AgendaReminderLoop; memoryAudit?: MemoryAuditLoop;
     autoRenew?: NodeJS.Timeout;
     archiveCleanup?: NodeJS.Timeout;
@@ -214,7 +214,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     catalogRunner?: ProjectCatalogRunner;
     setup?: SetupRunner;
     terminals?: Awaited<ReturnType<typeof startProjectTerminals>>;
-    watches?: WatchRunner;
+    triggers?: ReturnType<typeof createTriggerRunner>;
     executor?: ActionExecutor;
     driver?: Driver;
     providerManager?: ProviderManager;
@@ -260,12 +260,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const shutdown = async () => {
     closing = true;
     closingController.abort();
-    const { scheduler, autoRenew, archiveCleanup, worktreeCleanup, handoverRunner, setup, executor, driver, models, commands, ui, peers, mesh, admin, agentApi, db, lock } = parts;
+    const { backgroundWaits, autoRenew, archiveCleanup, worktreeCleanup, handoverRunner, setup, executor, driver, models, commands, ui, peers, mesh, admin, agentApi, db, lock } = parts;
     const closingReload = parts.selfReload ? step("热重启", () => within(parts.selfReload!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     const closingQuota = parts.quota ? step("额度探测", () => within(parts.quota!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     const closingCredentials = parts.credentials ? step("凭据版本检测", () => within(parts.credentials!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     await step("只读 MCP 探测", () => readonlyMcpCatalog.close());
-    if (scheduler) clearInterval(scheduler);
+    if (backgroundWaits) clearInterval(backgroundWaits);
     parts.agendaReminders?.stop(); parts.memoryAudit?.stop();
     if (autoRenew) clearInterval(autoRenew);
     if (archiveCleanup) clearInterval(archiveCleanup);
@@ -289,7 +289,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.stopWorkerRetention?.();
     if (parts.terminals) await step("项目终端", () => parts.terminals!.shutdown());
     if (setup) await step("准备命令", () => setup.shutdown());
-    if (parts.watches) await step("后台盯的条件", () => parts.watches!.close());
+    if (parts.triggers) {
+      const triggers = parts.triggers;
+      await step("触发器", async () => {
+        if (!(await within(triggers.close(), PROBE_SHUTDOWN_DRAIN_MS))) throw new Error(`${PROBE_SHUTDOWN_DRAIN_MS / 1000} 秒没收完，不再等`);
+      });
+    }
     parts.feishuAccountBot?.close();
     if (parts.feishuPeerSync) await step("飞书跨机同步", () => parts.feishuPeerSync!.close());
     if (parts.routerConfigSync) await step("总助配置跨机同步", () => parts.routerConfigSync!.close());
@@ -521,7 +526,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.agentApi = agentApi;
     installHubShim({ binDir: paths.hubBinDir, env });
     let loggedWin32MxcFallback = false;
-    let loggedWin32MxcWatchRejected = false;
+    let loggedWin32MxcTriggerRejected = false;
     const prepareLaunch = createLaunchPreparer({
       readonlyMcpCatalog, env, homeDir: options.userHome,
       launchDir: paths.launchDir,
@@ -646,39 +651,33 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       }),
       wireSessionStopHandler({ ledger, driver, setup, isClosing: () => closing, log }),
     );
-    // Watches belong to PMs, not sessions, so they resume before any session starts and keep their deadlines.
-    const watchRunner = createWatchRunner({
-      ledger,
-      run: createWatchCommandRunner({
+    // Triggers belong to PMs, not sessions, so they resume before any session starts and keep their deadlines.
+    const triggerRunner = createTriggerRunner({
+      ...ledger.triggers,
+      run: createTriggerLauncher({
         dataDir, stateDir, protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), tagNonce: sessionScope.tagNonce, homeDir: options.userHome, baseEnv: env,
         onWin32MxcRejected: (status) => {
-          if (loggedWin32MxcWatchRejected) return;
-          loggedWin32MxcWatchRejected = true;
-          log(`${LOG_PREFIX} ${formatWin32MxcLogLine(status, "watch_rejected")}`);
+          if (loggedWin32MxcTriggerRejected) return;
+          loggedWin32MxcTriggerRejected = true;
+          log(`${LOG_PREFIX} ${formatWin32MxcLogLine(status, "trigger_rejected")}`);
         },
       }),
-      log,
+      log: (line) => log(`${LOG_PREFIX} ${line}`),
     });
-    parts.watches = watchRunner;
-    watchRunner.start();
+    parts.triggers = triggerRunner;
+    parts.unsubscribe.push(ledger.triggers.onChanged(triggerRunner.notifyChanged), ledger.triggers.onTargetIdle(triggerRunner.notifyTargetIdle));
+    triggerRunner.start();
     parts.executor = executor;
     executor.start();
-    // Missed schedules (daemon stopped or machine asleep) run once at startup, not once per missed slot.
-    const runSchedulerTick = () => {
-      const now = Date.now();
+    const runBackgroundWaits = () => {
       try {
-        ledger.runDueSchedules(now);
-      } catch (error) {
-        log(`${LOG_PREFIX} 定时任务调度出错：${error instanceof Error ? error.message : String(error)}`);
-      }
-      try {
-        ledger.runDueBackgroundWaits(now);
+        ledger.runDueBackgroundWaits(Date.now());
       } catch (error) {
         log(`${LOG_PREFIX} Background wait check failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     };
-    runSchedulerTick();
-    parts.scheduler = setInterval(runSchedulerTick, SCHEDULER_TICK_MS);
+    runBackgroundWaits();
+    parts.backgroundWaits = setInterval(runBackgroundWaits, BACKGROUND_WAIT_TICK_MS);
     parts.agendaReminders = startAgendaReminderLoop({ run: (now) => ledger.runDueAgendaReminders(now), tickMs: PM_AGENDA_REMINDER_TICK_MS, log });
     parts.memoryAudit = startMemoryAuditLoop({ run: (now) => ledger.runMemoryAudit(now), tickMs: MEMORY_AUDIT_TICK_MS, log });
     const purgeArchivedPms = () => {
@@ -696,7 +695,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.stopWorkerRetention = startWorkerRetention({ ledger, db, feishuPosts: feishuPostsStore, feishuOfflineInbox, log });
     const gitCleanup = { repoLock: createRepoLock(), mergeVerdicts: createMergeVerdictCache() };
     parts.worktreeCleanup = startWorktreeCleanup({ ...gitCleanup, ledger, worktreesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
-    parts.resources = startDaemonResources({ ...gitCleanup, db, paths, ledger, worktrees: parts.worktreeCleanup, sessionScope, sessionProcesses, runningWatchIds: () => watchRunner.runningIds(), processLedger, feishuPosts: feishuPostsStore, feishuOfflineInbox, uploadsDir, sentFilesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
+    parts.resources = startDaemonResources({ ...gitCleanup, db, paths, ledger, worktrees: parts.worktreeCleanup, sessionScope, sessionProcesses, runningTriggerIds: () => triggerRunner.runningIds(), processLedger, feishuPosts: feishuPostsStore, feishuOfflineInbox, uploadsDir, sentFilesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
     const runAutoRenew = () => {
       try {
         ledger.runAutoRenew();

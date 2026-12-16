@@ -65,7 +65,7 @@ export function defaultAgyScheduleHooks(
             {
               type: "command",
               command: denyHookCommand(
-                "Built-in timers are disabled in Bellwood. Use hub schedule for scheduled work.",
+                "Built-in timers are disabled in Bellwood. Use hub trigger for scheduled work.",
                 platform,
                 hooksDir ? { hooksDir, fileName: "deny-schedule.mjs" } : undefined,
               ),

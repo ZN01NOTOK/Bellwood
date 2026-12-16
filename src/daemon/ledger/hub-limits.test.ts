@@ -6,12 +6,12 @@ import {
   MAX_GATE_SUMMARY_CHARS,
   MAX_NODE_ARTIFACT_SUMMARY_CHARS,
   MAX_REASON_CHARS,
-  MAX_SCHEDULE_NAME_CHARS,
   MAX_STEP_BRIEF_CHARS,
   MAX_WORKER_TITLE_CHARS,
   ROUTER_PENDING_DECISIONS_PER_PM_MAX,
   ROUTER_QUESTION_MAX_CHARS,
   ROUTER_REPORT_SUMMARY_MAX_CHARS,
+  TRIGGER_NAME_MAX_CHARS,
 } from "../../shared/limits.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
@@ -151,13 +151,13 @@ describe("every hub limit rejects with the shared message", () => {
     expect(f.db.get<{ n: number }>("SELECT count(*) AS n FROM workers")!.n).toBe(0);
   });
 
-  it("rejects an over-limit report summary and schedule name with the shared message", () => {
+  it("rejects an over-limit report summary and trigger name with the shared message", () => {
     f = workerOpsFixture();
     expect(() => f.hub("router.report", { summary: "报".repeat(ROUTER_REPORT_SUMMARY_MAX_CHARS + 1) })).toThrow(
       `汇报摘要有 ${ROUTER_REPORT_SUMMARY_MAX_CHARS + 1} 字，上限 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字；细节放进 --file 或 --link`,
     );
-    expect(() => f.hub("schedule.add", { name: "名".repeat(MAX_SCHEDULE_NAME_CHARS + 1), prompt: "每天汇报", daily: "09:00" })).toThrow(
-      `定时任务名称有 ${MAX_SCHEDULE_NAME_CHARS + 1} 字，上限 ${MAX_SCHEDULE_NAME_CHARS} 字`,
+    expect(() => f.hub("trigger.add", { name: "名".repeat(TRIGGER_NAME_MAX_CHARS + 1), on: "hub clock --daily 09:00", body: "每天汇报" })).toThrow(
+      `触发器名称有 ${TRIGGER_NAME_MAX_CHARS + 1} 字，上限 ${TRIGGER_NAME_MAX_CHARS} 字`,
     );
   });
 });

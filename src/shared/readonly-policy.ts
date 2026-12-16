@@ -91,10 +91,10 @@ export const READONLY_SECRET_HOME_PATHS: readonly string[] = [
   ...VENDOR_LIST.flatMap((spec) => spec.home.readonlySecrets),
 ];
 
-/** Code host CLI logins (and the keychain `gh` keeps its token in) that a watch command may read to ask about checks. */
-export const WATCH_READABLE_HOME_PATHS: readonly string[] = [".config/gh", ".config/hub", ".git-credentials", "Library/Keychains"];
+/** Code host CLI logins (and the keychain `gh` keeps its token in) that a trigger command may read to ask about checks. */
+export const TRIGGER_READABLE_HOME_PATHS: readonly string[] = [".config/gh", ".config/hub", ".git-credentials", "Library/Keychains"];
 
-export const WATCH_SECRET_HOME_PATHS: readonly string[] = READONLY_SECRET_HOME_PATHS.filter((p) => !WATCH_READABLE_HOME_PATHS.includes(p));
+export const TRIGGER_SECRET_HOME_PATHS: readonly string[] = READONLY_SECRET_HOME_PATHS.filter((p) => !TRIGGER_READABLE_HOME_PATHS.includes(p));
 
 export const READONLY_SECRET_GLOBS: readonly string[] = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/id_rsa*", "**/id_ed25519*"];
 

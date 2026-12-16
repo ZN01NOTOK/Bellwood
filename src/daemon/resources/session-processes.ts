@@ -28,9 +28,7 @@ export interface SessionProcessReaper {
    */
   reapSession(sessionId: SessionId): Promise<number[]>;
 
-  listEnded(
-    activeSessionIds: ReadonlySet<number>, runningWatchIds: ReadonlySet<number>, runningTriggerIds?: ReadonlySet<number>,
-  ): Promise<SessionProcess[] | null>;
+  listEnded(activeSessionIds: ReadonlySet<number>, runningTriggerIds: ReadonlySet<number>): Promise<SessionProcess[] | null>;
 
   /**
    * Precondition: the user chose to stop pid.
@@ -56,7 +54,7 @@ function parseIdFromTag(tag: string, pattern: RegExp): number | null {
 }
 
 const parseSessionIdFromTag = (tag: string): SessionId | null => parseIdFromTag(tag, /^s([1-9]\d*):/);
-const parseWatchIdFromTag = (tag: string): number | null => parseIdFromTag(tag, /^watch([1-9]\d*):/);
+const parseTriggerIdFromTag = (tag: string): number | null => parseIdFromTag(tag, /^trigger([1-9]\d*):/);
 
 export function createSessionProcessReaper(options: SessionProcessReaperOptions): SessionProcessReaper {
   const { db, tagNonce, ownerTag, sessionTmp } = options;
@@ -77,7 +75,7 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
       return [...result.reapedPids];
     },
 
-    async listEnded(activeSessionIds, runningWatchIds, runningTriggerIds) {
+    async listEnded(activeSessionIds, runningTriggerIds) {
       const found = await scanTaggedProcesses(`:${tagNonce}`, options.platform);
       if (found === null) return null;
       const rootsBySession = new Map<SessionId, string[]>();
@@ -94,10 +92,8 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
         if (sessionId !== null && activeSessionIds.has(sessionId)) return [];
         const terminalId = parseTerminalOwnerTag(proc.tag)?.terminalId ?? null;
         if (terminalId !== null && options.activeTerminalTags?.().has(terminalId)) return [];
-        const watchId = parseWatchIdFromTag(proc.tag);
-        if (watchId !== null && runningWatchIds.has(watchId)) return [];
-        const triggerId = parseIdFromTag(proc.tag, /^trigger([1-9]\d*):/);
-        if (triggerId !== null && runningTriggerIds?.has(triggerId)) return [];
+        const triggerId = parseTriggerIdFromTag(proc.tag);
+        if (triggerId !== null && runningTriggerIds.has(triggerId)) return [];
         const sessionPrivate = terminalId === null && isSessionPrivate(proc, sessionId === null ? [] : rootsOf(sessionId));
         return [{ pid: proc.pid, sessionId, tag: proc.tag, command: proc.command, cwd: proc.cwd, sessionPrivate }];
       });

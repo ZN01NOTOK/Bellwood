@@ -18,14 +18,13 @@ import {
   type ConversationId,
   type Deliverable,
   type Message,
-  type PmWakeupSource,
   type MessageId,
   type PersonaChangeId,
+  type SystemMessageMeta,
   type WorkerMessageMeta,
 } from "../../shared/index.ts";
 import { ApiError } from "../client.ts";
 import { describeFailure } from "../../shared/errors.ts";
-import type { PmNoticeSubject } from "../../shared/pm-notice.ts";
 import { errorLine, errorTitle, formatTime, workerLineParts } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { workedForMsOf, type TurnItem } from "../selectors.ts";
@@ -485,20 +484,23 @@ function CollapsibleEvent({
   );
 }
 
-function ScheduleRun({ text }: { text: string }) {
-  const match = /^【([^】]*)】\s*([\s\S]*)$/.exec(text);
-  const title = match?.[1] ?? "Scheduled task";
-  const body = (match?.[2] ?? text).trim();
+function TriggerFire({ text, name }: { text: string; name: string }) {
+  const match = /^【([^】]*)】([^\n]*)([\s\S]*)$/.exec(text);
+  const headline = match?.[2]?.trim() ?? "";
+  // Runs stored before triggers existed keep their whole title, with the planned time, inside the brackets.
+  const title = match === null ? name : headline === "" ? match[1]! : `${name} ${headline}`;
+  const body = (match?.[3] ?? text).trim();
   return (
-    <CollapsibleEvent icon={Clock} tag="Scheduled" text={title} event="schedule.run" className="mt-2">
+    <CollapsibleEvent icon={Clock} tag="Trigger" text={title} event="trigger.fire" className="mt-2">
       {body === "" ? null : <p className="whitespace-pre-wrap">{body}</p>}
     </CollapsibleEvent>
   );
 }
 
-function wakeupTag(source: PmWakeupSource, subject: PmNoticeSubject | undefined): string {
+function wakeupTag({ source, subject, ref }: Extract<SystemMessageMeta, { event: "pm.wakeup" }>): string {
   if (source === "router") return "Router";
-  if (subject?.kind === "watch.settled") return "Watch";
+  // Notices written before watches became triggers stay in the chat history.
+  if (ref.startsWith("watch-settled:")) return "Watch";
   if (subject?.kind === "pm.agenda" && subject.trigger === "overdue") return "Reminder";
   return "Task graph";
 }
@@ -584,8 +586,8 @@ function SystemNotice({
 }) {
   const event = systemEventOf(message);
   const text = systemNoticeText(message);
-  if (event?.event === "schedule.run") return <ScheduleRun text={text} />;
-  if (event?.event === "pm.wakeup") return <WakeupNotice text={text} tag={wakeupTag(event.source, event.subject)} inTurn={inTurn} />;
+  if (event?.event === "trigger.fire") return <TriggerFire text={text} name={event.name} />;
+  if (event?.event === "pm.wakeup") return <WakeupNotice text={text} tag={wakeupTag(event)} inTurn={inTurn} />;
   if (event?.event === "session.renewed") return <SessionRenewed text={text} handover={message.text} />;
   return (
     <EventStripShell inTurn={inTurn}>

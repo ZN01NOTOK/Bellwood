@@ -71,7 +71,7 @@ import {
   type RouterItemId,
   type RouterItemsPage,
   type RouterSettings,
-  type ScheduleRecord,
+  type TriggerRecord,
   type SessionId,
   type SkipTaskNodeRequest,
   type SkipTaskNodeResponse,
@@ -85,21 +85,25 @@ import {
   type UserBlockerId,
 } from "../../shared/index.ts";
 
-function makeSchedule(over: Partial<ScheduleRecord>): ScheduleRecord {
+function makeTrigger(over: Partial<TriggerRecord>): TriggerRecord {
   return {
     id: 1,
     pmId: 1,
     name: "晨报",
-    kind: "daily",
-    atTime: "09:00",
-    everyMinutes: null,
-    prompt: "x",
+    command: "hub clock --daily 09:00",
+    body: "x",
     enabled: true,
-    nextRunAt: 1,
-    lastRunAt: null,
+    status: "active",
+    once: false,
+    maxPerHour: 12,
+    expiresAt: null,
+    nextFireAt: 1,
+    lastFireAt: null,
     lastStatus: null,
     lastError: null,
     lastMessageId: null,
+    graphId: null,
+    workerId: null,
     createdAt: 1,
     updatedAt: 1,
     ...over,
@@ -185,7 +189,7 @@ export class FakeLedger {
   readonly continuedCalls: Array<{ turnId: TurnId; vendor?: AgentVendor }> = [];
   readonly fallbackCalls: FallbackChoice[] = [];
   readonly pmFallbackCalls: Array<{ pmId: PmId; vendor: PmFallbackChoice }> = [];
-  readonly scheduleCalls: Array<{ call: "add" | "enable" | "remove"; args: unknown[] }> = [];
+  readonly triggerCalls: Array<{ call: "add" | "enable" | "remove"; args: unknown[] }> = [];
   readonly routerCalls: Array<{ call: string; args: unknown[] }> = [];
   readonly taskGraphCalls: Array<{ call: string; args: unknown[] }> = [];
   readonly renewed: PmId[] = [];
@@ -212,6 +216,7 @@ export class FakeLedger {
     conversations: [],
     sessions: [],
     health: [],
+    triggers: [],
     schedules: [],
     router: emptyRouterSlice(),
     activeTaskGraphs: [],
@@ -833,20 +838,19 @@ export class FakeLedger {
       handoverFailed: unused("handoverFailed"),
       handoverCleaned: unused("handoverCleaned"),
       uncleanedHandovers: unused("uncleanedHandovers"),
-      runDueSchedules: unused("runDueSchedules"),
-      addSchedule: (pmId, args) => {
+      addTrigger: (pmId, args) => {
         this.check();
-        this.scheduleCalls.push({ call: "add", args: [pmId, args] });
-        return makeSchedule({ id: 5, pmId, name: args.name, prompt: args.prompt });
+        this.triggerCalls.push({ call: "add", args: [pmId, args] });
+        return makeTrigger({ id: 5, pmId, name: args.name, command: args.on, body: args.body });
       },
-      setScheduleEnabled: (id, enabled) => {
+      setTriggerEnabled: (id, enabled) => {
         this.check();
-        this.scheduleCalls.push({ call: "enable", args: [id, enabled] });
-        return makeSchedule({ id, enabled });
+        this.triggerCalls.push({ call: "enable", args: [id, enabled] });
+        return makeTrigger({ id, enabled });
       },
-      removeSchedule: (id) => {
+      removeTrigger: (id) => {
         this.check();
-        this.scheduleCalls.push({ call: "remove", args: [id] });
+        this.triggerCalls.push({ call: "remove", args: [id] });
       },
       getRouterDigest: () => this.getRouterDigest(),
       listRouterItems: (c, l, k) => this.listRouterItems(c, l, k),

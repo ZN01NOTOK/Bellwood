@@ -80,6 +80,7 @@ function snapshot(platform: string, pms: Pm[], conversations: ConversationSnapsh
       lastEventAt: null,
     })),
     health: [],
+    triggers: [],
     schedules: [],
     router: emptyRouterSlice(),
     activeTaskGraphs: [],

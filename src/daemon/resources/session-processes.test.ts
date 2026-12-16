@@ -73,26 +73,18 @@ function reaperFor(scope: DaemonSessionScope, platform: ListTaggedProcessesOptio
 }
 
 describe("session process reaper", () => {
-  it.skipIf(process.platform === "win32")("distinguishes running triggers from watches with the same id", async () => {
-    mkdirSync(join(root, "state"));
-    const scope = createDaemonSessionScope({ ledgerFile: join(root, "state", "session-tmp.json"), env: {} });
-    const tag = `trigger7:${scope.tagNonce}`;
-    const pid = spawnTagged(tag);
-    const reaper = reaperFor(scope, fakeProcessTable([{ pid, envTag: tag, cwd: worktree }]));
-    expect(await reaper.listEnded(new Set(), new Set(), new Set([7]))).toEqual([]);
-    expect(await reaper.listEnded(new Set(), new Set([7]))).toMatchObject([{ pid, tag }]);
-  });
-
-  it.skipIf(process.platform === "win32")("lists a watch command as left behind only once the runner no longer runs that watch", async () => {
+  it.skipIf(process.platform === "win32")("lists a trigger command as left behind only once the runner no longer runs it, and always one from an older version", async () => {
     const ledgerFile = join(root, "state", "session-tmp.json");
     mkdirSync(join(root, "state"));
     const scope = createDaemonSessionScope({ ledgerFile, env: {} });
-    const tag = `watch7:${scope.tagNonce}`;
+    const tag = `trigger7:${scope.tagNonce}`;
+    const oldTag = `watch7:${scope.tagNonce}`;
     const probe = spawnTagged(tag);
-    const reaper = reaperFor(scope, fakeProcessTable([{ pid: probe, envTag: tag, cwd: worktree }]));
+    const old = spawnTagged(oldTag);
+    const reaper = reaperFor(scope, fakeProcessTable([{ pid: probe, envTag: tag, cwd: worktree }, { pid: old, envTag: oldTag, cwd: worktree }]));
 
-    expect(await reaper.listEnded(new Set(), new Set([7]))).toEqual([]);
-    expect((await reaper.listEnded(new Set(), new Set([8])))?.map((p) => [p.pid, p.tag])).toEqual([[probe, tag]]);
+    expect((await reaper.listEnded(new Set(), new Set([7])))?.map((p) => [p.pid, p.tag])).toEqual([[old, oldTag]]);
+    expect((await reaper.listEnded(new Set(), new Set([8])))?.map((p) => [p.pid, p.tag])).toEqual([[probe, tag], [old, oldTag]]);
   });
   it.skipIf(process.platform === "win32")("reaps a descendant tagged before a daemon restart when its session ends afterwards", async () => {
     const ledgerFile = join(root, "state", "session-tmp.json");

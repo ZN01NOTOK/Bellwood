@@ -5,12 +5,14 @@ import { isPmNoticeCurrent } from "./pm-notices.ts";
 import { graphReadySince } from "./pm-agenda.ts";
 import { latestDeliveryNoteId } from "./task-graphs/delivery.ts";
 import { parseJsonOr } from "./task-graphs/rows.ts";
+import { isTriggerFireCurrent } from "./trigger-store.ts";
 
 interface NoticeRow {
   conversation_id: number;
   worker_id: number | null;
   event: string | null;
   graph_id: number | null;
+  trigger_id: number | null;
   deadline_at: number | null;
   created_at: number;
   source: string | null;
@@ -24,7 +26,7 @@ export function isSystemMessageCurrent(
 ): boolean {
   const notice = db.get<NoticeRow>(
     `SELECT conversation_id, worker_id, created_at, json_extract(meta, '$.event') AS event,
-            json_extract(meta, '$.graphId') AS graph_id, json_extract(meta, '$.deadlineAt') AS deadline_at,
+            json_extract(meta, '$.graphId') AS graph_id, json_extract(meta, '$.triggerId') AS trigger_id, json_extract(meta, '$.deadlineAt') AS deadline_at,
             json_extract(meta, '$.source') AS source, json_extract(meta, '$.ref') AS ref,
             meta -> '$.subject' AS subject_json
        FROM messages WHERE id = ? AND sender = 'system'`,
@@ -37,6 +39,7 @@ export function isSystemMessageCurrent(
       (latestDeliveryNoteId(db, notice.conversation_id, subject.graphId) ?? messageId) <= messageId) &&
       isPmNoticeCurrent(db, subject, notice.conversation_id);
   }
+  if (notice.event === "trigger.fire") return notice.trigger_id !== null && isTriggerFireCurrent(db, notice.trigger_id);
   if (notice.event === "task_graph.ready_to_finish") return false;
   if (notice.event === "pm.wakeup" && notice.source === "app_approval") {
     return db.get(`SELECT 1 FROM worker_app_approvals a JOIN workers w ON w.id = a.worker_id

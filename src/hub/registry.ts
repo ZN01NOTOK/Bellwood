@@ -24,12 +24,16 @@ import {
   ENV_SETUP_WORKTREE_PATH,
   HUB_ERROR_SUGGESTIONS_MAX,
   MEMORY_UNTIL_MAX_DAYS,
-  MIN_SCHEDULE_EVERY_MINUTES,
   SELF_RELOAD_DRAIN_MAX_MS,
   SETUP_TIMEOUT_MS,
-  WATCH_EVERY_MIN_MS,
-  WATCH_MAX_CAP_MS,
-  WATCH_MAX_DEFAULT_MS,
+  TRIGGER_AFTER_MAX_MS,
+  TRIGGER_CRASH_MAX_STREAK,
+  TRIGGER_EVERY_MAX_MINUTES,
+  TRIGGER_EVERY_MIN_MINUTES,
+  TRIGGER_EXPIRES_MAX_MS,
+  TRIGGER_LINK_EXPIRES_DEFAULT_MS,
+  TRIGGER_MAX_PER_HOUR_CAP,
+  TRIGGER_MAX_PER_HOUR_DEFAULT,
   HUB_SEARCH_DEFAULT_AROUND,
   HUB_SEARCH_DEFAULT_LIMIT,
   WORKER_LOG_DEFAULT_STEPS,
@@ -45,7 +49,7 @@ import { TERMINAL_CLI_ENTRIES } from "./terminal.ts";
 const hub = HUB_COMMAND;
 const FILE_ARG_PATH_HINT = "标签含斜杠时，用绝对路径或以 ./ 开头的相对路径；不带标签的相对路径若含 =，可在路径前加 ./";
 
-export type HubCommandCategory = "core" | "project" | "memory" | "worker" | "ask" | "schedule" | "watch" | "graph" | "router" | "dispatch";
+export type HubCommandCategory = "core" | "project" | "memory" | "worker" | "ask" | "trigger" | "graph" | "router" | "dispatch";
 
 export type HubCliCommandId = HubCommand | "caps" | "self.reload" | `dispatch.${string}`;
 
@@ -449,135 +453,101 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     positionalHint: "<卡编号>",
   }),
   cmdEntry({
-    id: "schedule.add",
-    category: "schedule",
-    group: "schedule",
+    id: "trigger.add",
+    category: "trigger",
+    group: "trigger",
     action: "add",
-    cli: "schedule add",
-    summary: "新建定时任务（--daily 或 --every）",
-    usage: `  ${hub} schedule add --name <名> (--daily HH:MM | --every 30m|2h) --stdin
-                                                          建定时任务：到点把任务说明（从标准输入读）发到我自己的对话里。
-                                                          --daily 是每天几点（本机时间），--every 是每隔多久（最短 ${MIN_SCHEDULE_EVERY_MINUTES} 分钟）。
-                                                          用户要定期做某件事时才建（如日报、周期巡检），任务说明写清每次做什么；日报可按“昨天做完什么 / 什么在等你 / 什么在进行 / 风险”四段写`,
-    allowedFlags: ["name", "daily", "every", "stdin"],
+    cli: "trigger add",
+    summary: "新建触发器：到点或外部命令有动静时叫醒我",
+    usage: `  ${hub} trigger add --name <名> --on <命令> [--once] [--max-per-hour <次数>] [--expires <时长>] [--graph <图编号> | --worker <编号>] --stdin
+                                                          后台运行 --on 的命令，它一有动静就把正文（从标准输入读，写清每次要做什么）和动静一起发给我。
+                                                          到点叫醒用内置时钟，不启动进程；错过的多次合并成一次补跑：
+                                                            --on "${hub} clock --daily 09:00"   每天几点（这台电脑的本地时间）
+                                                            --on "${hub} clock --every 2h"      每隔多久，${TRIGGER_EVERY_MIN_MINUTES}m 到 ${TRIGGER_EVERY_MAX_MINUTES / 60}h
+                                                            --on "${hub} clock --after 30m"     过多久叫醒一次，1s 到 ${formatDurationShort(TRIGGER_AFTER_MAX_MS)}，到点就结束
+                                                          其他命令在项目主文件夹里、只读沙箱中跑（能联网，不能改文件），按这台电脑的 shell 写，要反复检查就把循环写在命令里。
+                                                          不带 --once 时命令要常驻：标准输出每来一批新行叫醒我一次，命令退出就自动重启，连续失败 ${TRIGGER_CRASH_MAX_STREAK} 次停下并告诉我。
+                                                          带 --once 时只等一次结果：命令在标准输出写出第一行，或者退出（附退出码和报错末尾），就叫醒我并结束；过程日志写到标准错误。
+                                                          --max-per-hour 限制外部命令每小时最多叫醒几次（默认 ${TRIGGER_MAX_PER_HOUR_DEFAULT}，可设 1 到 ${TRIGGER_MAX_PER_HOUR_CAP}），超出的不补发，下次叫醒时告诉我略过了几行。
+                                                          --expires 是最多等多久，最长 ${formatDurationShort(TRIGGER_EXPIRES_MAX_MS)}；外部命令带 --once 或挂了图、Worker 时默认 ${formatDurationShort(TRIGGER_LINK_EXPIRES_DEFAULT_MS)}，其余不过期。
+                                                          --graph / --worker 把它挂到图或 Worker 上：等待期间那一项不算等我处理；图结束或 Worker 收工后它自动结束`,
+    allowedFlags: ["name", "on", "once", "max-per-hour", "expires", "graph", "worker", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),
   cmdEntry({
-    id: "schedule.list",
-    category: "schedule",
-    group: "schedule",
+    id: "trigger.list",
+    category: "trigger",
+    group: "trigger",
     action: "list",
-    cli: "schedule list",
-    summary: "列出我的定时任务",
-    usage: `  ${hub} schedule list                                       我的定时任务：频率、下次运行、上次结果`,
+    cli: "trigger list",
+    summary: "列出我的触发器和最近结果",
+    usage: `  ${hub} trigger list                                        我的触发器：来源、状态、下次触发和上次结果`,
     allowedFlags: [],
     minPositionals: 0,
     maxPositionals: 0,
   }),
   cmdEntry({
-    id: "schedule.show",
-    category: "schedule",
-    group: "schedule",
+    id: "trigger.show",
+    category: "trigger",
+    group: "trigger",
     action: "show",
-    cli: "schedule show",
-    summary: "查看定时任务全文和最近几次结果",
-    usage: `  ${hub} schedule show <编号>                                 查看定时任务全文、上次结果和最近几次运行的回复摘要`,
+    cli: "trigger show",
+    summary: "查看触发器全文和最近几次触发",
+    usage: `  ${hub} trigger show <编号>                                  查看命令和正文全文、上次结果和最近几次触发的回复摘要`,
     allowedFlags: [],
     minPositionals: 1,
     maxPositionals: 1,
     positionalHint: "<编号>",
   }),
   cmdEntry({
-    id: "schedule.edit",
-    category: "schedule",
-    group: "schedule",
+    id: "trigger.edit",
+    category: "trigger",
+    group: "trigger",
     action: "edit",
-    cli: "schedule edit",
-    summary: "原地修改定时任务名称、频率或说明",
-    usage: `  ${hub} schedule edit <编号> [--name <名>] [--daily HH:MM | --every 30m|2h] [--stdin]
-                                                          原地修改已有定时任务（保持原编号、历史记录和暂停状态不变）；至少给一项要改的字段`,
-    allowedFlags: ["name", "daily", "every", "stdin"],
+    cli: "trigger edit",
+    summary: "原地修改触发器名称、命令、限制或正文",
+    usage: `  ${hub} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--stdin]
+                                                          原地修改（编号、历史记录和暂停状态不变）；至少给一项要改的，改了命令会马上按新命令重来`,
+    allowedFlags: ["name", "on", "max-per-hour", "expires", "stdin"],
     minPositionals: 1,
     maxPositionals: 1,
     positionalHint: "<编号>",
   }),
   cmdEntry({
-    id: "schedule.pause",
-    category: "schedule",
-    group: "schedule",
+    id: "trigger.pause",
+    category: "trigger",
+    group: "trigger",
     action: "pause",
-    cli: "schedule pause",
-    summary: "暂停定时任务",
-    usage: `  ${hub} schedule pause <编号>                                 暂停`,
+    cli: "trigger pause",
+    summary: "暂停触发器",
+    usage: `  ${hub} trigger pause <编号>                                 暂停；正在跑的命令会停下`,
     allowedFlags: [],
     minPositionals: 1,
     maxPositionals: 1,
     positionalHint: "<编号>",
   }),
   cmdEntry({
-    id: "schedule.resume",
-    category: "schedule",
-    group: "schedule",
+    id: "trigger.resume",
+    category: "trigger",
+    group: "trigger",
     action: "resume",
-    cli: "schedule resume",
-    summary: "恢复定时任务",
-    usage: `  ${hub} schedule resume <编号>                                恢复（从现在算下一次）`,
+    cli: "trigger resume",
+    summary: "恢复触发器",
+    usage: `  ${hub} trigger resume <编号>                                恢复（时钟从现在算下一次，命令重新启动）`,
     allowedFlags: [],
     minPositionals: 1,
     maxPositionals: 1,
     positionalHint: "<编号>",
   }),
   cmdEntry({
-    id: "schedule.remove",
-    category: "schedule",
-    group: "schedule",
+    id: "trigger.remove",
+    category: "trigger",
+    group: "trigger",
     action: "remove",
-    cli: "schedule remove",
-    summary: "删除定时任务",
-    usage: `  ${hub} schedule remove <编号>                                删除`,
-    allowedFlags: [],
-    minPositionals: 1,
-    maxPositionals: 1,
-    positionalHint: "<编号>",
-  }),
-  cmdEntry({
-    id: "watch.add",
-    category: "watch",
-    group: "watch",
-    action: "add",
-    cli: "watch add",
-    summary: "让后台盯外部条件或到点叫醒",
-    usage: `  ${hub} watch add (--until <命令> [--every <间隔>] | --after <时长>) [--max <时长>] [--graph <图编号> | --worker <编号>] --stdin
-                                                          让后台替你等外部条件（检查通过、部署完成等），满足、失败或超时都叫醒你；正文是结果出来后你要做的事。
-                                                          --until 的命令在项目主文件夹里、只读沙箱中跑（能联网，不能改文件），按这台电脑的 shell 写：
-                                                          不带 --every 只跑一次，退出码 0 算满足、其他算失败；带 --every（最短 ${formatDurationShort(WATCH_EVERY_MIN_MS)}）就每隔一段跑一次，直到退出码为 0。
-                                                          --after 不跑命令，到点叫醒你（同样最长 ${formatDurationShort(WATCH_MAX_CAP_MS)}）。--max 是最多等多久（默认 ${formatDurationShort(WATCH_MAX_DEFAULT_MS)}，最长 ${formatDurationShort(WATCH_MAX_CAP_MS)}）。
-                                                          --graph / --worker 把它挂到图或 Worker 上：在盯期间那一项不算等你处理；图结束或 Worker 收工后，结果不再叫醒你`,
-    allowedFlags: ["until", "every", "after", "max", "graph", "worker", "stdin"],
-    minPositionals: 0,
-    maxPositionals: 0,
-  }),
-  cmdEntry({
-    id: "watch.list",
-    category: "watch",
-    group: "watch",
-    action: "list",
-    cli: "watch list",
-    summary: "列出在盯条件与最近结果",
-    usage: `  ${hub} watch list                                          在盯的条件和最近的结果`,
-    allowedFlags: [],
-    minPositionals: 0,
-    maxPositionals: 0,
-  }),
-  cmdEntry({
-    id: "watch.close",
-    category: "watch",
-    group: "watch",
-    action: "close",
-    cli: "watch close",
-    summary: "停止一个在盯条件",
-    usage: `  ${hub} watch close <编号>                                  不用再盯了；正在跑的命令会停下，不再叫醒你`,
+    cli: "trigger remove",
+    summary: "删除触发器",
+    usage: `  ${hub} trigger remove <编号>                                删除；正在跑的命令会停下，还没读的叫醒一并撤掉`,
     allowedFlags: [],
     minPositionals: 1,
     maxPositionals: 1,
@@ -745,8 +715,7 @@ const CATEGORY_ORDER: readonly { key: Exclude<HubCommandCategory, "dispatch">; l
   { key: "memory", label: "记忆" },
   { key: "worker", label: "Worker" },
   { key: "ask", label: "提问卡" },
-  { key: "schedule", label: "定时任务" },
-  { key: "watch", label: "在盯条件" },
+  { key: "trigger", label: "触发器" },
   { key: "router", label: "总助汇报" },
   { key: "graph", label: "任务图（完整手册：hub help graph）" },
 ];
@@ -912,7 +881,7 @@ EOF
 ${hub} worker start --title "修 X" --stdin <<'EOF'
 任务说明：目标、验收标准
 EOF
-${hub} schedule add --name "每日汇报" --daily 09:00 --stdin <<'EOF'
+${hub} trigger add --name "每日汇报" --on "${hub} clock --daily 09:00" --stdin <<'EOF'
 每次要做的事
 EOF
 PowerShell 用单引号 here-string 管道传入，先把 $OutputEncoding 设成 UTF-8（不设的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），例如：

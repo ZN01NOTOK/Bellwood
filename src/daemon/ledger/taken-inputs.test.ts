@@ -3,6 +3,7 @@ import { workerOpsFixture } from "./test-helpers.ts";
 import { listActions } from "../actions/index.ts";
 import { type Change } from "../../shared/api.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
+import { fireDueTriggers } from "./trigger-fixture.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
 beforeEach(() => { f = workerOpsFixture(); });
@@ -69,10 +70,10 @@ describe("system wakeup delivery", () => {
     f.emit(workerId, { type: "agent.text", uuid: "reply", text: "Checked.", at: f.now() });
     f.end(workerId);
     const worker = history().find((message) => message.meta?.event === "report");
-    const schedule = f.hub("schedule.add", { name: "Daily check", prompt: "Check the report.", daily: "09:00" }).data.schedule;
-    f.advance(schedule.nextRunAt - f.now());
-    f.ledger.runDueSchedules(f.now());
-    const run = history().find((message) => message.meta?.event === "schedule.run");
+    const schedule = f.hub("trigger.add", { name: "Daily check", on: "hub clock --daily 09:00", body: "Check the report." }).data.trigger;
+    f.advance(schedule.nextFireAt! - f.now());
+    fireDueTriggers(f.ledger, f.now());
+    const run = history().find((message) => message.meta?.event === "trigger.fire");
     expect(worker?.status).toBe("queued");
     expect(run?.status).toBe("queued");
     const messageIds = [worker!.id, run!.id];

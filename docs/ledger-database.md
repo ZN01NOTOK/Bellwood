@@ -35,6 +35,8 @@ If two open PRs claim the same version, the `migration-claims` check fails on th
 
 A trigger whose condition is defined in TypeScript, such as the step slot admission built from `HOLDS_SLOT_SQL`, is installed by the ledger each time it opens and is named with the `code_` prefix (`CODE_TRIGGER_PREFIX`). Before `migrate()` applies any migration it drops every `code_*` trigger, because SQLite refuses to rebuild a table that a trigger body reads, and older migrations rebuild `messages`, `workers`, and the task graph tables. Migration files may create triggers only when the trigger body reads tables that no earlier migration rebuilds.
 
+The `triggers` table holds the Project Managers' `hub trigger` rules, not SQLite triggers. The trigger runner (`src/daemon/triggers/runner.ts`) keeps them in memory and reads the table only at start and after the ledger reports a change, so an edit made with another SQLite client takes effect after the daemon restarts.
+
 ### Cross-device Router config metadata (`router_sync_meta`)
 
 `router_sync_meta` (`0073_router_sync_meta.sql`, bounded to at most 2 rows: `settings` and `capabilities`) stores monotonic Lamport `(rev, writer)` causal stamps for cross-device Router configuration sync (`src/daemon/ledger/router-sync-meta.ts`). On first read/write after upgrade, domains with existing non-default data initialize to `(1, selfDeviceId)` while default/empty domains initialize to `(0, "")` so unconfigured computers never overwrite configured peers; subsequent local edits increment `rev` atomically inside the SQLite write transaction.

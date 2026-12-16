@@ -25,7 +25,7 @@ export function findRewindableMessage(messages: readonly Message[], options?: { 
     if (isHandoverTraffic(m) || isSilentTriggerMessage(m)) continue;
     if (m.sender === "pm") return null;
     const sys = systemEventOf(m)?.event;
-    if (sys === "session.renewed" || sys === "schedule.run") return null;
+    if (sys === "session.renewed" || sys === "trigger.fire") return null;
     const wk = workerEventOf(m);
     if (wk !== null && TURN_BOUNDARY_WORKER_EVENTS.has(wk.event)) return null;
     if (m.sender === "user") {

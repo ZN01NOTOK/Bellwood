@@ -50,8 +50,8 @@ export function eventGroupFamily(message: Message): EventFamily | null {
   }
   if (message.sender !== "system") return null;
   const event = systemEventOf(message);
-  if (event?.event === "schedule.run" || event?.event === "session.renewed" || event?.event === "turn.steer_interrupted" || event?.event === "turn.continued") return null;
-  if (event?.event === "schedule.failed" || event?.event === "handover.failed") return "danger";
+  if (event?.event === "trigger.fire" || event?.event === "session.renewed" || event?.event === "turn.steer_interrupted" || event?.event === "turn.continued") return null;
+  if (event?.event === "trigger.failed" || event?.event === "handover.failed") return "danger";
   return "system";
 }
 
@@ -69,11 +69,11 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
       return { family: "system", icon: "user-pen", tag: "Memory", text, tone: "neutral" };
     case "worker_role.changed":
       return { family: "system", icon: "user-pen", tag: "Worker role", text, tone: "neutral" };
-    case "schedule.created":
-    case "schedule.removed":
-      return { family: "system", icon: "calendar", tag: "Schedule", text, tone: "neutral" };
-    case "schedule.run":
-      return { family: "system", icon: "clock", tag: "Scheduled", text, tone: "neutral" };
+    case "trigger.created":
+    case "trigger.removed":
+      return { family: "system", icon: "calendar", tag: "Trigger", text, tone: "neutral" };
+    case "trigger.fire":
+      return { family: "system", icon: "clock", tag: "Trigger", text, tone: "neutral" };
     case "session.renewed":
       return { family: "system", icon: "refresh", tag: "Session", text, tone: "neutral" };
     case "turn.steer_interrupted":
@@ -96,14 +96,14 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
         ...(raw !== null ? { rawTitle: raw } : {}),
       };
     }
-    case "schedule.failed": {
+    case "trigger.failed": {
       const reason =
         event.rawReason === undefined ? null : describeFailure(event.rawReason, { unknown: "raw", vendor: event.vendor ?? vendor }).text;
       return {
         family: "danger",
         icon: "error",
-        tag: "Schedule failed",
-        text: reason === null ? text : `Scheduled task "${event.name}" failed: ${reason}`,
+        tag: "Trigger failed",
+        text: reason === null ? text : `Trigger "${event.name}" failed: ${reason}`,
         tone: "danger",
         rawTitle: event.rawReason ?? text,
       };

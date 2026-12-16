@@ -11,7 +11,7 @@ import {
 } from "./limits.ts";
 import { HUB_COMMAND } from "./names.ts";
 import type { PmId, TaskGraphId, TaskNodeKey, WorkerId } from "./domain.ts";
-import type { PmWatchId, PmWatchStatus } from "./pm-watch.ts";
+import type { TriggerId } from "./trigger.ts";
 
 export type AgendaStepState =
   | { kind: "running"; workerId: WorkerId | null; slot: string | null }
@@ -37,7 +37,7 @@ export interface AgendaGraphBlock {
   readyToFinish: boolean;
   /** Running, waiting, and queued steps only; done and not-started steps are counted, not listed. */
   steps: AgendaStepLine[];
-  watchId: PmWatchId | null;
+  triggerId: TriggerId | null;
   needsPm: boolean;
   oldestNeedsPmSince: number | null;
 }
@@ -45,11 +45,12 @@ export interface AgendaGraphBlock {
 export type AgendaOutsideItem =
   | {
     kind: "worker_report"; workerId: WorkerId; title: string; outcome: "done" | "problem" | "gave_up" | "unparsed" | "turn_failed"; since: number;
-    /** A watch linked to this Worker: the report waits on it, not on the PM. */
-    watchId?: PmWatchId;
+    /** A trigger linked to this Worker: the report waits on it, not on the PM. */
+    triggerId?: TriggerId;
   }
   | { kind: "worker_running"; workerId: WorkerId; title: string; since: number }
-  | { kind: "watch"; watchId: PmWatchId; body: string; status: PmWatchStatus; since: number; graphId: TaskGraphId | null; workerId: WorkerId | null };
+  /** A one-time trigger still waiting for its event; repeating ones are standing rules, not work in progress. */
+  | { kind: "trigger"; triggerId: TriggerId; name: string; since: number; graphId: TaskGraphId | null; workerId: WorkerId | null };
 
 export interface PmAgenda {
   pmId: PmId;
@@ -72,7 +73,7 @@ export interface AgendaCounts {
   needsPm: number;
   running: number;
   queued: number;
-  watching: number;
+  triggers: number;
   userCards: number;
   oldestNeedsPmSince: number | null;
 }
@@ -110,16 +111,16 @@ export const agendaLabel = (text: string): string =>
 
 export const readyAgendaRef = (id: TaskGraphId, since: number): string => `graph:${id}:ready@${since}`;
 
-export const isGraphReadyNeedsPm = (graph: Pick<AgendaGraphBlock, "readyToFinish" | "watchId" | "oldestNeedsPmSince">): boolean =>
-  graph.readyToFinish && graph.watchId === null && graph.oldestNeedsPmSince !== null;
+export const isGraphReadyNeedsPm = (graph: Pick<AgendaGraphBlock, "readyToFinish" | "triggerId" | "oldestNeedsPmSince">): boolean =>
+  graph.readyToFinish && graph.triggerId === null && graph.oldestNeedsPmSince !== null;
 
 export const isStepNeedsPm = (step: Pick<AgendaStepLine, "state">): boolean =>
   step.state.kind === "waiting_pm";
 
 export const isOutsideWorkerNeedsPm = (item: Extract<AgendaOutsideItem, { kind: "worker_report" }>): boolean =>
-  item.watchId === undefined;
+  item.triggerId === undefined;
 
-export const isGraphBlockNeedsPm = (graph: Pick<AgendaGraphBlock, "readyToFinish" | "watchId" | "oldestNeedsPmSince" | "steps">): boolean =>
+export const isGraphBlockNeedsPm = (graph: Pick<AgendaGraphBlock, "readyToFinish" | "triggerId" | "oldestNeedsPmSince" | "steps">): boolean =>
   isGraphReadyNeedsPm(graph) || graph.steps.some(isStepNeedsPm);
 
 const atSince = (since: number | null): string => since === null ? "" : `（${timeOf(since)} 起）`;
@@ -141,7 +142,7 @@ function stepText(step: AgendaStepLine): string {
 function graphHeading(graph: AgendaGraphBlock): string {
   const label = `图 #${graph.graphId}「${agendaLabel(graph.title)}」`;
   if (graph.readyToFinish) {
-    const state = graph.watchId === null ? "全部做完，等你验收交付" : `在盯 #${graph.watchId}`;
+    const state = graph.triggerId === null ? "全部做完，等你验收交付" : `在等触发器 #${graph.triggerId}`;
     return `${label}${graph.stepCount} 个步骤，${state}${atSince(graph.oldestNeedsPmSince)}`;
   }
   const tags: string[] = [];
@@ -155,9 +156,9 @@ function graphHeading(graph: AgendaGraphBlock): string {
 }
 
 function outsideLine(item: AgendaOutsideItem): AgendaLine {
-  if (item.kind === "watch") {
+  if (item.kind === "trigger") {
     const link = item.graphId !== null ? `（图 #${item.graphId}）` : item.workerId !== null ? `（Worker #${item.workerId}）` : "";
-    return { ref: `watch:${item.watchId}@${item.since}`, needsPm: false, text: `在盯 #${item.watchId}「${agendaLabel(item.body)}」${link}${atSince(item.since)}` };
+    return { ref: `trigger:${item.triggerId}@${item.since}`, needsPm: false, text: `在等触发器 #${item.triggerId}「${agendaLabel(item.name)}」${link}${atSince(item.since)}` };
   }
   if (item.kind === "worker_running") {
     return {
@@ -169,10 +170,10 @@ function outsideLine(item: AgendaOutsideItem): AgendaLine {
     done: "汇报做完了，等你验收", problem: "汇报有问题，等你处理", gave_up: "汇报放弃了，等你处理",
     unparsed: "汇报没按格式，等你处理", turn_failed: "本轮失败，等你处理",
   }[item.outcome];
-  const watched = item.watchId === undefined ? "" : `，在盯 #${item.watchId}`;
+  const waiting = item.triggerId === undefined ? "" : `，在等触发器 #${item.triggerId}`;
   return {
     ref: `worker:${item.workerId}@${item.since}`, needsPm: isOutsideWorkerNeedsPm(item),
-    text: `Worker #${item.workerId}「${agendaLabel(item.title)}」${outcome}${watched}${atSince(item.since)}`,
+    text: `Worker #${item.workerId}「${agendaLabel(item.title)}」${outcome}${waiting}${atSince(item.since)}`,
   };
 }
 
@@ -206,7 +207,7 @@ export const needsPmAgendaLinesOf = (agenda: PmAgenda): AgendaLine[] =>
   agendaLinesOf(agenda).filter((line) => line.needsPm);
 
 export function agendaCountsOf(agenda: PmAgenda): AgendaCounts {
-  const counts: AgendaCounts = { needsPm: 0, running: 0, queued: 0, watching: 0, userCards: agenda.userCards, oldestNeedsPmSince: null };
+  const counts: AgendaCounts = { needsPm: 0, running: 0, queued: 0, triggers: 0, userCards: agenda.userCards, oldestNeedsPmSince: null };
   const wait = (since: number | null) => {
     counts.needsPm++;
     if (since !== null) counts.oldestNeedsPmSince = Math.min(counts.oldestNeedsPmSince ?? since, since);
@@ -220,7 +221,7 @@ export function agendaCountsOf(agenda: PmAgenda): AgendaCounts {
     }
   }
   for (const item of agenda.outside) {
-    if (item.kind === "watch") counts.watching++;
+    if (item.kind === "trigger") counts.triggers++;
     else if (item.kind === "worker_running") counts.running++;
     else if (isOutsideWorkerNeedsPm(item)) wait(item.since);
   }
@@ -245,7 +246,7 @@ function countsText(counts: AgendaCounts, compact: boolean): string {
   return [
     main, `在跑 ${counts.running}`,
     ...(!compact || counts.queued > 0 ? [`排队 ${counts.queued}`] : []),
-    ...(!compact || counts.watching > 0 ? [`在盯 ${counts.watching}`] : []),
+    ...(!compact || counts.triggers > 0 ? [`等触发 ${counts.triggers}`] : []),
     `等用户 ${counts.userCards} 张卡`,
   ].join("，");
 }

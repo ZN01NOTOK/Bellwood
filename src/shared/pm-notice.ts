@@ -40,7 +40,6 @@ const pmNoticeSubject = z.union([
     z.object({ kind: z.literal("graph.leaf_settled"), graphId, nodeKey, by: leafDecisionKind, decidedAt: z.int(), clientId: clientId.optional() }),
     z.object({ kind: z.literal("graph.cancelled"), graphId, cancelledAt: z.int() }),
     z.object({ kind: z.literal("graph.ready_to_finish"), graphId, since: z.int().nonnegative(), previousNoticeId: z.int().positive().optional() }),
-    z.object({ kind: z.literal("watch.settled"), watchId: z.int().positive(), run: z.int().nonnegative() }),
   ]),
   pmAgendaNoticeSubject,
 ]);
@@ -87,7 +86,6 @@ export function pmNoticeDedupeRef(subject: PmNoticeSubject): string {
     const prev = subject.previousNoticeId === undefined ? "" : `:${subject.previousNoticeId}`;
     return `${OVERDUE_AGENDA_REF_PREFIX}${subject.round ?? 1}${prev}:${agendaRefsDigest(subject.refs)}`;
   }
-  if (subject.kind === "watch.settled") return `watch-settled:${subject.watchId}:${subject.run}`;
   const { graphId } = subject;
   switch (subject.kind) {
     case "graph.steps_waiting_pm":

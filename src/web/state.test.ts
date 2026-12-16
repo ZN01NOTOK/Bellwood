@@ -16,7 +16,7 @@ import {
   type RouterCommandRecord,
   type RouterDecisionItem,
   type RouterReportItem,
-  type ScheduleRecord,
+  type TriggerRecord,
 } from "../shared/index.ts";
 import { groupMessages, isWaitingForQuota, listConversations, sessionOf, workersOf } from "./selectors.ts";
 import { MAX_LIVE_MESSAGES, applyChange, initialState, reducer, referencesUnknownConversation, upsertMessage, type HubState } from "./state.ts";
@@ -26,6 +26,7 @@ import {
   makeFolder,
   makeMessage,
   makePm,
+  makeTrigger,
   makeProject,
   makeSession,
   makeSnapshot,
@@ -266,12 +267,12 @@ describe("groupMessages：一轮一轮", () => {
     expect(turn.endedAt - turn.startedAt).toBe(5_000);
   });
 
-  it("Worker 的汇报、到点的定时任务把轮切开；新一轮从上一轮最后一条和这句话里晚的那个算起", () => {
+  it("Worker 的汇报、到点的触发器把轮切开；新一轮从上一轮最后一条和这句话里晚的那个算起", () => {
     const items = groupMessages([
       makeMessage({ id: 1 }),
       makeWorkerLine({ id: 2, status: "replied", line: { event: "report", status: "done", summary: "好了" } }),
       makeMessage({ id: 3 }),
-      makeSystemMessage({ id: 4, status: "replied", event: { event: "schedule.run", scheduleId: 1, name: "日报", scheduledAt: 0, catchUp: false } }),
+      makeSystemMessage({ id: 4, status: "replied", event: { event: "trigger.fire", triggerId: 1, name: "日报", firedAt: 0 } }),
       makeToolMessage({ id: 5 }),
     ]).items;
     expect(items.map((i) => i.kind)).toEqual(["turn", "message", "turn", "message", "turn"]);
@@ -734,40 +735,27 @@ describe("selectors", () => {
   });
 });
 
-describe("定时任务（M6）：快照带上，变化实时更新", () => {
-  const schedule = (id: number, over: Partial<ScheduleRecord> = {}): ScheduleRecord => ({
-    id,
-    pmId: 1,
-    name: "日报",
-    kind: "daily",
-    atTime: "09:00",
-    everyMinutes: null,
-    prompt: "写日报",
-    enabled: true,
-    nextRunAt: 5_000,
-    lastRunAt: null,
-    lastStatus: null,
-    lastError: null,
-    lastMessageId: null,
-    createdAt: 1_000,
-    updatedAt: 1_000,
-    ...over,
-  });
+describe("触发器：快照带上，变化实时更新", () => {
+  const trigger = (id: number, over: Partial<TriggerRecord> = {}): TriggerRecord => makeTrigger({ id, name: "日报", ...over });
 
-  it("快照里的定时任务进状态；schedule.updated 按编号新增或替换；schedule.removed 删掉", () => {
-    let s = loaded({ schedules: [schedule(1)] });
-    expect(s.schedules.map((x) => x.id)).toEqual([1]);
-    s = applyChange(s, changeOf(11, "schedule.updated", { schedule: schedule(2, { name: "巡检" }) }));
-    expect(s.schedules.map((x) => x.name)).toEqual(["日报", "巡检"]);
-    s = applyChange(s, changeOf(12, "schedule.updated", { schedule: schedule(1, { enabled: false }) }));
-    expect(s.schedules.map((x) => [x.id, x.enabled])).toEqual([
+  it("快照里的触发器进状态；trigger.updated 按编号新增或替换；trigger.removed 删掉", () => {
+    let s = loaded({ triggers: [trigger(1)] });
+    expect(s.triggers.map((x) => x.id)).toEqual([1]);
+    s = applyChange(s, changeOf(11, "trigger.updated", { trigger: trigger(2, { name: "巡检" }) }));
+    expect(s.triggers.map((x) => x.name)).toEqual(["日报", "巡检"]);
+    s = applyChange(s, changeOf(12, "trigger.updated", { trigger: trigger(1, { enabled: false }) }));
+    expect(s.triggers.map((x) => [x.id, x.enabled])).toEqual([
       [1, false],
       [2, true],
     ]);
-    s = applyChange(s, changeOf(13, "schedule.removed", { scheduleId: 1 }));
-    expect(s.schedules.map((x) => x.id)).toEqual([2]);
+    s = applyChange(s, changeOf(13, "trigger.removed", { triggerId: 1 }));
+    expect(s.triggers.map((x) => x.id)).toEqual([2]);
     // 重新拉快照以快照为准
-    expect(reducer(s, { type: "loaded", snapshot: makeSnapshot({ schedules: [] }) }).schedules).toEqual([]);
+    expect(reducer(s, { type: "loaded", snapshot: makeSnapshot({ triggers: [] }) }).triggers).toEqual([]);
+  });
+
+  it("连着还没升级的电脑：快照里没有 triggers，当作没有触发器", () => {
+    expect(loaded({ triggers: undefined }).triggers).toEqual([]);
   });
 });
 
@@ -780,7 +768,7 @@ describe("归档项目经理状态与提醒（pm.removed、formatArchiveRemainin
     expect(formatArchiveRemaining(t0, t0 + PM_ARCHIVE_RETENTION_MS + 10_000)).toBe("Deletes in 1d");
   });
 
-  it("applyChange 处理 pm.removed：移除该 PM 及其项目、文件夹、对话、定时任务，不影响其他 PM", () => {
+  it("applyChange 处理 pm.removed：移除该 PM 及其项目、文件夹、对话、触发器，不影响其他 PM", () => {
     const s0 = loaded({
       pms: [makePm({ id: 1, name: "小林", archivedAt: 1000 }), makePm({ id: 2, name: "阿周" })],
       projects: [makeProject({ id: 10, pmId: 1, conversationId: 1 }), makeProject({ id: 20, pmId: 2, conversationId: 2 })],
@@ -790,17 +778,14 @@ describe("归档项目经理状态与提醒（pm.removed、formatArchiveRemainin
         makeConvSnapshot([], { conversation: { id: 30, kind: "worker", pmId: 1 } }),
         makeConvSnapshot([makeMessage({ id: 2, conversationId: 2 })], { conversation: { id: 2, pmId: 2 } }),
       ],
-      schedules: [
-        { id: 1, pmId: 1, name: "s1", kind: "daily", atTime: "09:00", everyMinutes: null, prompt: "p", enabled: false, nextRunAt: 1, lastRunAt: null, lastStatus: null, lastError: null, lastMessageId: null, createdAt: 1, updatedAt: 1 },
-        { id: 2, pmId: 2, name: "s2", kind: "daily", atTime: "09:00", everyMinutes: null, prompt: "p", enabled: true, nextRunAt: 1, lastRunAt: null, lastStatus: null, lastError: null, lastMessageId: null, createdAt: 1, updatedAt: 1 },
-      ],
+      triggers: [makeTrigger({ id: 1, pmId: 1 }), makeTrigger({ id: 2, pmId: 2 })],
     });
     const s1 = applyChange(s0, changeOf(11, "pm.removed", { pmId: 1 }));
     expect(s1.pms.map((p) => p.id)).toEqual([2]);
     expect(s1.projects.map((p) => p.id)).toEqual([20]);
     expect(s1.folders.map((f) => f.id)).toEqual([200]);
     expect(Object.keys(s1.conversations).map(Number)).toEqual([2]);
-    expect(s1.schedules.map((s) => s.id)).toEqual([2]);
+    expect(s1.triggers.map((s) => s.id)).toEqual([2]);
   });
 
   it("已归档 PM 的对话不计入 waitingConversations 和 pendingAsks；applyReminderChange 处理 pm.removed", () => {

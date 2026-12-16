@@ -156,7 +156,11 @@ export function graphProgressOf(graph: Pick<TaskGraph, "nodes">): GraphProgress 
   return { done, total: graph.nodes.length };
 }
 
-export type GraphDeliveryWait = { kind: "pm" } | { kind: "watch"; watchId: number; body: string };
+export type GraphDeliveryWait = { kind: "pm" } | { kind: "trigger"; triggerId: number; name: string };
+
+export function triggerWaitLabel(trigger: DeliveryTrigger): string {
+  return `Waiting for trigger #${trigger.triggerId}: ${trigger.name}`;
+}
 
 export interface GraphDelivery {
   progress: string;
@@ -166,23 +170,23 @@ export interface GraphDelivery {
 }
 
 type DeliveryGraph = Pick<TaskGraph, "status" | "nodes" | "readySince">;
-type DeliveryWatch = { watchId: number; body: string };
-const deliveryByGraph = new WeakMap<DeliveryGraph, { watch: DeliveryWatch | null; delivery: GraphDelivery }>();
+type DeliveryTrigger = NonNullable<TaskGraph["deliveryTrigger"]>;
+const deliveryByGraph = new WeakMap<DeliveryGraph, { trigger: DeliveryTrigger | null; delivery: GraphDelivery }>();
 
-export function graphDeliveryOf(graph: DeliveryGraph, watch: DeliveryWatch | null = null): GraphDelivery {
+export function graphDeliveryOf(graph: DeliveryGraph, trigger: DeliveryTrigger | null = null): GraphDelivery {
   const cached = deliveryByGraph.get(graph);
-  if (cached !== undefined && cached.watch?.watchId === watch?.watchId && cached.watch?.body === watch?.body) return cached.delivery;
+  if (cached !== undefined && cached.trigger?.triggerId === trigger?.triggerId && cached.trigger?.name === trigger?.name) return cached.delivery;
   const { done, total } = graphProgressOf(graph);
   const ready = graph.status === "active" && total > 0 && done === total;
   const delivery: GraphDelivery = {
     progress: `${done}/${total} steps`,
     status: ready ? "Awaiting delivery" : null,
     row: ready && graph.readySince !== null ? {
-      wait: watch === null ? { kind: "pm" } : { kind: "watch", watchId: watch.watchId, body: watch.body },
+      wait: trigger === null ? { kind: "pm" } : { kind: "trigger", triggerId: trigger.triggerId, name: trigger.name },
       since: graph.readySince,
     } : null,
   };
-  deliveryByGraph.set(graph, { watch, delivery });
+  deliveryByGraph.set(graph, { trigger, delivery });
   return delivery;
 }
 

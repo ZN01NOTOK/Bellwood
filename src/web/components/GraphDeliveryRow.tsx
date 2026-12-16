@@ -3,7 +3,7 @@ import { formatDurationShort } from "../../shared/schedule.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import { useNow } from "../useNow.ts";
-import type { GraphDelivery } from "../work-status.ts";
+import { triggerWaitLabel, type GraphDelivery } from "../work-status.ts";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export const GraphDeliveryRow = memo(function GraphDeliveryRow({
@@ -15,7 +15,7 @@ export const GraphDeliveryRow = memo(function GraphDeliveryRow({
 }) {
   const now = useNow(MINUTE_TICK_MS);
   const elapsed = Math.max(0, now - row.since);
-  const wait = row.wait.kind === "pm" ? "Waiting for the PM" : `Waiting for #${row.wait.watchId}: ${row.wait.body}`;
+  const wait = row.wait.kind === "pm" ? "Waiting for the PM" : triggerWaitLabel(row.wait);
   return (
     <div
       data-graph-delivery

@@ -53,19 +53,19 @@ const list = (...args: Parameters<typeof listView>) => render(listView(...args))
 const heads = (c: HTMLElement) => Array.from(c.querySelectorAll("[data-slot='agent-head']")) as HTMLElement[];
 const workLines = (c: HTMLElement) => Array.from(c.querySelectorAll("[data-work-line]")) as HTMLElement[];
 
-/** 一轮：工具、派出 Worker、文字、工具、建定时任务、文字。消息时间 = 10s + 编号 × 1s。 */
+/** 一轮：工具、派出 Worker、文字、工具、建触发器、文字。消息时间 = 10s + 编号 × 1s。 */
 const turn = (): Message[] => [
   makeUserMessage({ id: 1, text: "派两个 Worker" }),
   makeToolMessage({ id: 2, text: "Bash: hub worker start" }),
   makeWorkerLine({ id: 3, line: { event: "started", title: "修登录页" } }),
   makeMessage({ id: 4, text: "先派了一个。" }),
-  makeToolMessage({ id: 5, text: "Bash: hub schedule add" }),
-  makeSystemMessage({ id: 6, text: "已建定时任务：每天 09:00，日报", event: { event: "schedule.created", scheduleId: 1, name: "日报" } }),
+  makeToolMessage({ id: 5, text: "Bash: hub trigger add" }),
+  makeSystemMessage({ id: 6, text: "已建触发器：每天 09:00，日报", event: { event: "trigger.created", triggerId: 1, name: "日报" } }),
   makeMessage({ id: 7, text: "**派好了**\n\n- 修登录页" }),
 ];
 
 describe("一轮回复只出一次头像", () => {
-  it("夹着工具调用、Worker 行、建定时任务、文字：一个头像，操作合成一行 Worked for，文字照常显示", () => {
+  it("夹着工具调用、Worker 行、建触发器、文字：一个头像，操作合成一行 Worked for，文字照常显示", () => {
     const { container } = list(turn());
     expect(heads(container)).toHaveLength(1);
     expect(container.querySelectorAll("[data-slot='avatar']")).toHaveLength(1);
@@ -75,10 +75,10 @@ describe("一轮回复只出一次头像", () => {
     expect(lines[0]).toHaveTextContent("Worked for 6s");
     expect(container).toHaveTextContent("先派了一个。");
     expect(container).toHaveTextContent("派好了");
-    // 操作、派出 Worker、建定时任务默认看不见，也没有“执行了 N 个操作”
+    // 操作、派出 Worker、建触发器默认看不见，也没有“执行了 N 个操作”
     expect(container).not.toHaveTextContent("hub worker start");
     expect(container).not.toHaveTextContent("已派出");
-    expect(container).not.toHaveTextContent("已建定时任务");
+    expect(container).not.toHaveTextContent("已建触发器");
     expect(container).not.toHaveTextContent("执行了");
     const firstText = screen.getByText("先派了一个。");
     const lastText = screen.getByText("派好了");
@@ -87,13 +87,13 @@ describe("一轮回复只出一次头像", () => {
     expect(lastText.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("点开 Worked for 看明细：工具原样、派出的 Worker 可点开它的对话、建的定时任务", async () => {
+  it("点开 Worked for 看明细：工具原样、派出的 Worker 可点开它的对话、建的触发器", async () => {
     const onOpenWorker = vi.fn();
     const { container } = list(turn(), { actions: actions({ onOpenWorker }) });
     await userEvent.click(within(workLines(container)[0]!).getByRole("button", { name: /Worked for/ }));
     expect(container).toHaveTextContent("Bash: hub worker start");
-    expect(container).toHaveTextContent("Bash: hub schedule add");
-    expect(container).toHaveTextContent("已建定时任务：每天 09:00，日报");
+    expect(container).toHaveTextContent("Bash: hub trigger add");
+    expect(container).toHaveTextContent("已建触发器：每天 09:00，日报");
     await userEvent.click(screen.getByRole("button", { name: "修登录页 Started" }));
     expect(onOpenWorker).toHaveBeenCalledWith(30);
   });
@@ -353,36 +353,39 @@ describe("系统行", () => {
     expect(heads(container)).toHaveLength(0);
   });
 
-  it("定时任务到点：一行系统样子的标题（没有头像），点开看任务说明；项目经理的回复另起一轮", async () => {
+  it.each([
+    ["触发器", "【触发器 #1「日报」】定时提醒\n汇总昨天合并的 PR", "日报 定时提醒"],
+    ["升级前留下的定时任务", "【定时任务：日报（原定 09:00）】\n汇总昨天合并的 PR", "定时任务：日报（原定 09:00）"],
+  ])("%s到点：一行系统样子的标题（没有头像），点开看任务说明；项目经理的回复另起一轮", async (_label, text, title) => {
     const { container } = list([
       makeSystemMessage({
         id: 1,
-        text: "【定时任务：日报（原定 09:00）】\n汇总昨天合并的 PR",
+        text,
         status: "replied",
-        event: { event: "schedule.run", scheduleId: 1, name: "日报", scheduledAt: 0, catchUp: false },
+        event: { event: "trigger.fire", triggerId: 1, name: "日报", firedAt: 0 },
       }),
       makeMessage({ id: 2, text: "昨日汇报" }),
     ]);
-    const run = container.querySelector("[data-event='schedule.run']") as HTMLElement;
+    const run = container.querySelector("[data-event='trigger.fire']") as HTMLElement;
     expect(run.querySelector("[data-slot='avatar']")).toBeNull();
     expect(screen.queryByText("汇总昨天合并的 PR")).not.toBeInTheDocument();
-    await userEvent.click(within(run).getByRole("button", { name: /定时任务：日报（原定 09:00）/ }));
+    await userEvent.click(within(run).getByRole("button", { name: title }));
     expect(screen.getByText("汇总昨天合并的 PR")).toBeInTheDocument();
     expect(heads(container)).toHaveLength(1);
     expect(run.compareDocumentPosition(heads(container)[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("定时任务没跑成、换会话失败：很淡的一行，原因写成人话，meta.rawReason 在 [data-notice] 的 title（老数据回退到 text）", () => {
+  it("触发器没跑成、换会话失败：很淡的一行，原因写成人话，meta.rawReason 在 [data-notice] 的 title（老数据回退到 text）", () => {
     list([
       makeSystemMessage({
         id: 1,
-        text: "定时任务没跑成：日报：claude_not_found: spawn claude ENOENT",
-        event: { event: "schedule.failed", scheduleId: 1, name: "日报", messageId: 9 },
+        text: "触发器没跑成：日报：claude_not_found: spawn claude ENOENT",
+        event: { event: "trigger.failed", triggerId: 1, name: "日报", messageId: 9 },
       }),
       makeSystemMessage({
         id: 2,
-        text: "定时任务没跑成：巡检：Claude 服务繁忙，稍后重试",
-        event: { event: "schedule.failed", scheduleId: 2, name: "巡检", messageId: 10, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
+        text: "触发器没跑成：巡检：Claude 服务繁忙，稍后重试",
+        event: { event: "trigger.failed", triggerId: 2, name: "巡检", messageId: 10, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
       }),
       makeSystemMessage({
         id: 3,
@@ -390,11 +393,11 @@ describe("系统行", () => {
         event: { event: "handover.failed", handoverId: 5, attempt: 1, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
       }),
     ]);
-    expect(screen.getByText("定时任务没跑成：日报：claude_not_found: spawn claude ENOENT").closest("[data-notice]")).toHaveAttribute(
+    expect(screen.getByText("触发器没跑成：日报：claude_not_found: spawn claude ENOENT").closest("[data-notice]")).toHaveAttribute(
       "title",
-      "定时任务没跑成：日报：claude_not_found: spawn claude ENOENT",
+      "触发器没跑成：日报：claude_not_found: spawn claude ENOENT",
     );
-    expect(screen.getByText('Scheduled task "巡检" failed: 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
+    expect(screen.getByText('Trigger "巡检" failed: 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
       "title",
       'API Error: 529 {"type":"overloaded_error"}',
     );
@@ -573,13 +576,13 @@ describe("system inputs and progress across turns", () => {
     expect(secondTurn!.textContent?.includes("Third check")).toBe(unfinished);
   });
 
-  it.each(["Task graph", "Worker report", "Scheduled task"])("S3/S6: %s waits below the running turn without resetting its timer", async (event) => {
+  it.each(["Task graph", "Worker report", "Trigger fire"])("S3/S6: %s waits below the running turn without resetting its timer", async (event) => {
     vi.useFakeTimers();
     vi.setSystemTime(37_000);
     try {
       const notice = event === "Task graph" ? wake(3, "queued") : event === "Worker report"
         ? makeWorkerLine({ id: 3, status: "queued", line: { event: "report", summary: "Done" } })
-        : makeSystemMessage({ id: 3, status: "queued", text: "Scheduled task", event: { event: "schedule.run", scheduleId: 1, name: "Scheduled task", scheduledAt: 0, catchUp: false } });
+        : makeSystemMessage({ id: 3, status: "queued", text: "Trigger fire", event: { event: "trigger.fire", triggerId: 1, name: "Trigger fire", firedAt: 0 } });
       const { container, rerender } = list(initial(), { status: running(), stepStartedAt: 10_000 });
       const turn = container.querySelector("[data-turn][data-running='true']")!;
       expect(turn).toHaveTextContent("27s");
@@ -639,10 +642,10 @@ describe("system inputs and progress across turns", () => {
     expect(screen.getByText("Dispatch the next step.")).toBeInTheDocument();
   });
 
-  it("S5: a settled watch notice is labelled as a watch, not as a task graph", () => {
+  it("S5: a settled watch notice from before the upgrade is labelled as a watch, not as a task graph", () => {
     const notice = makeSystemMessage({
       id: 1, status: "replied", text: "【在盯的 #1 满足了】\n明早再看",
-      meta: { event: "pm.wakeup", source: "task_graph", ref: "watch-settled:1:0", subject: { kind: "watch.settled", watchId: 1, run: 0 } },
+      meta: { event: "pm.wakeup", source: "task_graph", ref: "watch-settled:1:0" },
     });
     list([notice, makeMessage({ id: 2, text: "Started" })]);
     const trigger = screen.getByRole("button", { name: "在盯的 #1 满足了" });

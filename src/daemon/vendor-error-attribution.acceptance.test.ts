@@ -17,6 +17,7 @@ import { createRouterSandboxGuard } from "./router/sandbox.ts";
 import type { RouterTargetPort } from "./router/target-port.ts";
 import { DEFAULT_MIGRATIONS_DIR, createSessionStore, loadMigrations, migrate, openDatabase, type Db } from "./store/index.ts";
 import { openTestDb } from "./store/test-helpers.ts";
+import { fireDueTriggers } from "./ledger/trigger-fixture.ts";
 
 const tempDirs: string[] = [];
 
@@ -291,11 +292,11 @@ describe("vendor error attribution and per-vendor health (daemon acceptance)", (
       expect(handoverMsg?.meta).toMatchObject({ event: "handover.failed", vendor: "agy" });
 
       // Scheduled task failure on agy with generic spawn_failed must say Antigravity, never Claude.
-      const sched = fx.ledger.addSchedule(fx.created.pm.id, { name: "巡检", prompt: "检查状态", everyMinutes: 60 });
-      fx.ledger.runDueSchedules(sched.nextRunAt);
+      const sched = fx.ledger.addTrigger(fx.created.pm.id, { name: "巡检", on: "hub clock --every 60m", body: "检查状态" });
+      fireDueTriggers(fx.ledger, sched.nextFireAt!);
       const runMsg = fx.ledger
         .messagesAfter(fx.created.conversation.id, 0, 50)
-        .find((m) => m.sender === "system" && m.meta?.event === "schedule.run")!;
+        .find((m) => m.sender === "system" && m.meta?.event === "trigger.fire")!;
       fx.ledger.applyDriverEvent(fx.created.sessionId, {
         type: "driver.error",
         code: "spawn_failed",
@@ -305,10 +306,10 @@ describe("vendor error attribution and per-vendor health (daemon acceptance)", (
       });
       const schedFailMsg = fx.ledger
         .messagesAfter(fx.created.conversation.id, 0, 50)
-        .find((m) => m.sender === "system" && m.meta?.event === "schedule.failed");
+        .find((m) => m.sender === "system" && m.meta?.event === "trigger.failed");
       expect(schedFailMsg?.text).toContain("Antigravity 没能启动");
       expect(schedFailMsg?.text).not.toContain("Claude");
-      expect(schedFailMsg?.meta).toMatchObject({ event: "schedule.failed", vendor: "agy" });
+      expect(schedFailMsg?.meta).toMatchObject({ event: "trigger.failed", vendor: "agy" });
     } finally {
       fx.cleanup();
     }

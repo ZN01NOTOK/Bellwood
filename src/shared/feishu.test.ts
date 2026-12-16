@@ -109,10 +109,10 @@ describe("feishuGuestTurnBlockReason", () => {
     }
   });
 
-  it("collaborator 档访客的话触发的轮次里 graph.decide、schedule.add 放行", () => {
+  it("collaborator 档访客的话触发的轮次里 graph.decide、trigger.add 放行", () => {
     const guest = origin({ role: "guest", guestTier: "collaborator", mode: "shared" });
     expect(feishuGuestTurnBlockReason("graph.decide", guest)).toBeNull();
-    expect(feishuGuestTurnBlockReason("schedule.add", guest)).toBeNull();
+    expect(feishuGuestTurnBlockReason("trigger.add", guest)).toBeNull();
     expect(feishuGuestTurnBlockReason("project.attach", guest)).not.toBeNull();
   });
 

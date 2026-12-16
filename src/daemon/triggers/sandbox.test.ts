@@ -9,21 +9,22 @@ import {
   registerWin32MxcReadonlyProvider,
   resetOsSandboxCacheForTest,
   win32MxcReadonlyAvailable,
+  type SecretScanLimits,
 } from "../driver/write-scope.ts";
 import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
-import { createWatchCommandRunner, watchSandboxLaunch } from "./launch.ts";
-import type { WatchRunJob } from "./runner.ts";
+import { createTriggerLauncher, type TriggerJob } from "./launch.ts";
+import { isTransientLaunchError, triggerSandboxLaunch } from "./sandbox.ts";
 
 const posixSandbox = (process.platform === "darwin" && sandboxAllowsNestedSandbox()) || (process.platform === "linux" && osSandboxAvailable("linux"));
 const win32 = process.platform === "win32";
 
-describe("S5.8: watch commands run read-only with the data directory out of reach", () => {
+describe("trigger commands run read-only with the data directory out of reach", () => {
   let root: string;
   let dataDir: string;
   let project: string;
 
   beforeEach(() => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), "agent-hub-watch-")));
+    root = realpathSync(mkdtempSync(join(tmpdir(), "agent-hub-trigger-")));
     dataDir = join(root, "data");
     project = join(root, "project");
     mkdirSync(join(dataDir, "state"), { recursive: true });
@@ -36,21 +37,25 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
     rmSync(root, { recursive: true, force: true });
   });
 
-  const job = (command: string, extra: Partial<WatchRunJob> = {}): WatchRunJob => ({
-    watchId: 3, run: 1, command, cwd: project, timeoutMs: 20_000, signal: new AbortController().signal, ...extra,
+  const job = (command: string, extra: Partial<TriggerJob> = {}): TriggerJob => ({
+    id: 3, command, cwd: project, signal: new AbortController().signal, onLine: () => {}, ...extra,
   });
 
   it("refuses to run a command when the sandbox cannot be built", async () => {
-    const run = createWatchCommandRunner({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", sandboxAvailable: () => false });
-    const result = await run(job("echo ok"));
-    expect(result).toMatchObject({ kind: "error" });
-    expect(result.kind === "error" ? result.reason : "").toMatch(/沙箱/u);
+    const run = createTriggerLauncher({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", sandboxAvailable: () => false });
+    await expect(run(job("echo ok"))).rejects.toThrow(/沙箱/u);
+  });
+
+  it("refuses to run without a main folder or when it is gone", async () => {
+    const run = createTriggerLauncher({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", sandboxAvailable: () => true });
+    await expect(run(job("echo ok", { cwd: null }))).rejects.toThrow(/没有主文件夹/u);
+    await expect(run(job("echo ok", { cwd: join(root, "moved") }))).rejects.toThrow(/主文件夹不存在/u);
   });
 
   it.skipIf(win32)("macOS profile: everything is read-only except the private temp folder, and the data directory is unreadable", async () => {
     const tmp = join(root, "tmp");
     mkdirSync(tmp);
-    const launch = await watchSandboxLaunch({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "darwin", baseEnv: { SHELL: "/bin/sh" } }, { command: "gh pr checks 7", cwd: project }, tmp);
+    const launch = await triggerSandboxLaunch({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "darwin", baseEnv: { SHELL: "/bin/sh" } }, { command: "gh pr checks 7", cwd: project }, tmp);
     expect(launch?.command).toBe("/usr/bin/sandbox-exec");
     const [flag, profile, ...rest] = launch!.args;
     expect(flag).toBe("-p");
@@ -67,7 +72,7 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
     mkdirSync(tmp);
     const envFile = join(project, ".env");
     writeFileSync(envFile, "TOP_SECRET_ENV=1");
-    const launch = await watchSandboxLaunch(
+    const launch = await triggerSandboxLaunch(
       {
         dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "darwin", baseEnv: { SHELL: "/bin/sh" },
         scanLimits: { maxEntries: 0, maxMs: -1 },
@@ -85,7 +90,7 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
     mkdirSync(tmp);
     const envFile = join(project, ".env");
     writeFileSync(envFile, "TOP_SECRET_ENV=1");
-    const launch = await watchSandboxLaunch(
+    const launch = await triggerSandboxLaunch(
       { dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", baseEnv: { SHELL: "/bin/sh" } },
       { command: "true", cwd: project },
       tmp,
@@ -97,29 +102,25 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
   it.skipIf(win32)("classifies Linux scan timeouts as retryable while structural entry caps and missing sandboxes fail immediately", async () => {
     writeFileSync(join(project, ".env"), "SECRET=1");
     let clock = 1_000;
-    const timeoutRun = createWatchCommandRunner({
-      dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", sandboxAvailable: () => true,
-      baseEnv: { SHELL: "/bin/sh" },
-      scanLimits: { maxMs: 100, now: () => (clock += 200) },
-    });
-    const timeoutResult = await timeoutRun(job("true"));
-    expect(timeoutResult).toMatchObject({ kind: "error", retryable: true });
-    expect(timeoutResult.kind === "error" ? timeoutResult.reason : "").toMatch(/耗时超限/u);
+    const launchWith = (scanLimits: SecretScanLimits) =>
+      createTriggerLauncher({
+        dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", sandboxAvailable: () => true,
+        baseEnv: { SHELL: "/bin/sh" }, scanLimits,
+      })(job("true")).then(() => null, (error: unknown) => error);
 
-    const entriesRun = createWatchCommandRunner({
-      dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", sandboxAvailable: () => true,
-      baseEnv: { SHELL: "/bin/sh" },
-      scanLimits: { maxEntries: 0 },
-    });
-    const entriesResult = await entriesRun(job("true"));
-    expect(entriesResult).toMatchObject({ kind: "error" });
-    expect(entriesResult.kind === "error" ? entriesResult.retryable : true).toBeFalsy();
+    const timeout = await launchWith({ maxMs: 100, now: () => (clock += 200) });
+    expect(String(timeout)).toMatch(/耗时超限/u);
+    expect(isTransientLaunchError(timeout)).toBe(true);
+    const entries = await launchWith({ maxEntries: 0 });
+    expect(entries).toBeInstanceOf(Error);
+    expect(isTransientLaunchError(entries)).toBe(false);
+    expect(isTransientLaunchError(Object.assign(new Error("x"), { code: "EMFILE" }))).toBe(true);
   });
 
   it.skipIf(win32)("Linux arguments: the root is bound read-only, only the temp folder is writable, and the data directory is masked", async () => {
     const tmp = join(root, "tmp");
     mkdirSync(tmp);
-    const launch = await watchSandboxLaunch({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", baseEnv: { SHELL: "/bin/sh" } }, { command: "true", cwd: project }, tmp);
+    const launch = await triggerSandboxLaunch({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", baseEnv: { SHELL: "/bin/sh" } }, { command: "true", cwd: project }, tmp);
     const args = launch!.args;
     expect(args.slice(args.indexOf("--ro-bind"), args.indexOf("--ro-bind") + 3)).toEqual(["--ro-bind", "/", "/"]);
     const binds = args.flatMap((arg, i) => (arg === "--bind" ? [args[i + 1]] : []));
@@ -136,7 +137,7 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
     mkdirSync(tmp);
     mkdirSync(codexHome, { recursive: true });
     for (const dir of [".aws", ".ssh", ".claude", ".config/gh", "Library/Keychains"]) mkdirSync(join(home, dir), { recursive: true });
-    const launch = await watchSandboxLaunch(
+    const launch = await triggerSandboxLaunch(
       { dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "darwin", homeDir: home, baseEnv: { SHELL: "/bin/sh", CODEX_HOME: codexHome } },
       { command: "gh pr checks 7", cwd: project }, tmp,
     );
@@ -177,10 +178,8 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
       baseEnv: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
       onWin32MxcRejected,
     };
-    expect(await watchSandboxLaunch(options, { command: "echo hi", cwd: project }, tmp)).toBeNull();
-    const result = await createWatchCommandRunner(options)(job("echo hi"));
-    expect(result).toMatchObject({ kind: "error" });
-    const reason = result.kind === "error" ? result.reason : "";
+    expect(await triggerSandboxLaunch(options, { command: "echo hi", cwd: project }, tmp)).toBeNull();
+    const reason = await createTriggerLauncher(options)(job("echo hi")).then(() => "", String);
     expect(reason).toContain(WIN32_MXC_UNAVAILABLE_PREFIX);
     expect(reason).toContain("Build 19045 lacks ProcessContainer");
     expect(reason).not.toContain("probe_failed");
@@ -190,62 +189,62 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
 
   describe.runIf(win32)("on Windows", () => {
     it("a command runs only inside the MXC container and cannot write in the project folder", async () => {
-      const run = createWatchCommandRunner({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test" });
-      const result = await run(job("echo x> written.txt"));
+      const run = createTriggerLauncher({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test" });
+      const error = await run(job("echo x> written.txt")).then(() => null, String);
       expect(existsSync(join(project, "written.txt"))).toBe(false);
       if (!win32MxcReadonlyAvailable()) {
-        expect(result).toMatchObject({ kind: "error" });
-        expect(result.kind === "error" ? result.reason : "").toMatch(/沙箱/u);
+        expect(error).toMatch(/沙箱/u);
       }
     });
   });
 
   describe.skipIf(!posixSandbox)("inside the OS sandbox", () => {
-    const runner = () => createWatchCommandRunner({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test" });
+    const run = async (command: string, extra: Partial<TriggerJob> = {}) => {
+      const lines: string[] = [];
+      const launch = createTriggerLauncher({ dataDir, stateDir: join(dataDir, "state"), tagNonce: "test" });
+      const { code } = await launch(job(command, { onLine: (line) => lines.push(line), ...extra }));
+      return { code, lines };
+    };
 
-    it("runs in the project folder and returns the exit code and the output tail", async () => {
-      expect(await runner()(job("pwd; echo checks-green"))).toEqual({ kind: "exited", exitCode: 0, outputTail: `${project}\nchecks-green` });
-      expect(await runner()(job("echo not-yet; exit 3"))).toMatchObject({ kind: "exited", exitCode: 3, outputTail: "not-yet" });
+    it("runs in the project folder and returns the exit code and the output lines", async () => {
+      expect(await run("pwd; echo checks-green")).toEqual({ code: 0, lines: [project, "checks-green"] });
+      expect(await run("echo not-yet; exit 3")).toEqual({ code: 3, lines: ["not-yet"] });
     });
 
     it("cannot write in the project folder", async () => {
-      const result = await runner()(job("echo x > written.txt"));
-      expect(result).toMatchObject({ kind: "exited" });
-      expect(result.kind === "exited" ? result.exitCode : 0).not.toBe(0);
+      expect((await run("echo x > written.txt")).code).not.toBe(0);
       expect(existsSync(join(project, "written.txt"))).toBe(false);
     });
 
     it("cannot read the data directory", async () => {
-      const result = await runner()(job(`cat ${join(dataDir, "state", "secret.txt")}`));
-      expect(result.kind === "exited" ? result.exitCode : 0).not.toBe(0);
-      expect(result.outputTail).not.toContain("top-secret-token");
+      const result = await run(`cat ${join(dataDir, "state", "secret.txt")}`);
+      expect(result.code).not.toBe(0);
+      expect(result.lines.join("\n")).not.toContain("top-secret-token");
     });
 
     it("cannot read project .env files", async () => {
-      writeFileSync(join(project, ".env"), "WATCH_PROJECT_SECRET_VALUE");
-      const result = await runner()(job("cat .env"));
-      expect(result.kind === "exited" ? result.exitCode : 0).not.toBe(0);
-      expect(result.outputTail).not.toContain("WATCH_PROJECT_SECRET_VALUE");
+      writeFileSync(join(project, ".env"), "PROJECT_SECRET_VALUE");
+      const result = await run("cat .env");
+      expect(result.code).not.toBe(0);
+      expect(result.lines.join("\n")).not.toContain("PROJECT_SECRET_VALUE");
     });
 
-    it("stops a command past its timeout and when aborted", async () => {
-      expect(await runner()(job("sleep 30", { timeoutMs: 300 }))).toMatchObject({ kind: "timed_out" });
+    it("stops a command when aborted", async () => {
       const controller = new AbortController();
-      const pending = runner()(job("sleep 30", { signal: controller.signal }));
+      const pending = run("sleep 30", { signal: controller.signal });
       setTimeout(() => controller.abort(), 100);
-      expect(await pending).toMatchObject({ kind: "stopped" });
+      expect((await pending).code).not.toBe(0);
     });
 
     it.skipIf(process.getuid?.() === 0)(
       "cleans up its private temp dir when the command leaves 0o100 and 0o500 subdirectories inside TMPDIR",
       async () => {
-        const cmd =
-          'mkdir -p "$TMPDIR/ro-100/leaf" "$TMPDIR/ro-500" && echo a > "$TMPDIR/ro-100/leaf/a" && echo b > "$TMPDIR/ro-500/b" && chmod 500 "$TMPDIR/ro-500" && chmod 100 "$TMPDIR/ro-100" && printf "%s" "$TMPDIR"';
-        const result = await runner()(job(cmd));
-        expect(result).toMatchObject({ kind: "exited", exitCode: 0 });
-        const createdTmp = result.kind === "exited" ? result.outputTail.trim() : "";
-        expect(createdTmp).toContain("bellwood-watch-");
-        expect(existsSync(createdTmp)).toBe(false);
+        const result = await run(
+          'mkdir -p "$TMPDIR/ro-100/leaf" "$TMPDIR/ro-500" && echo a > "$TMPDIR/ro-100/leaf/a" && echo b > "$TMPDIR/ro-500/b" && chmod 500 "$TMPDIR/ro-500" && chmod 100 "$TMPDIR/ro-100" && printf "%s" "$TMPDIR"',
+        );
+        expect(result.code).toBe(0);
+        expect(result.lines[0]).toContain("bellwood-trigger-");
+        expect(existsSync(result.lines[0]!)).toBe(false);
       },
     );
   });

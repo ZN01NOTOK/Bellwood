@@ -1063,8 +1063,7 @@ describe("0008_schedules：从 0007 的库升级", () => {
     const tables = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
     const dump = Object.fromEntries(tables.map(({ name }) => [name, db.all<Record<string, unknown>>(`SELECT * FROM ${name} ORDER BY rowid`)]));
     expect(userVersion(db)).toBe(7);
-    expect(migrate(db, migrationsDir)).toMatchObject({ from: 7, to: LATEST_VERSION });
-    expect(LATEST_VERSION).toBeGreaterThanOrEqual(8);
+    expect(migrate(db, migrationsUpTo(8))).toMatchObject({ from: 7, to: 8 });
     for (const { name } of tables) {
       const expected = withoutDroppedColumns(name, dump[name]!);
       expect(rowsInOldShape(db, name, expected)).toEqual(expected);
@@ -1075,7 +1074,7 @@ describe("0008_schedules：从 0007 的库升级", () => {
 
   it("频率和字段对不上、状态不是三种之一、不是真的项目经理都被拒", () => {
     const db = m3Db();
-    migrate(db, migrationsDir);
+    migrate(db, migrationsUpTo(8));
     const insert = (cols: string, values: string) => () =>
       db.exec(`INSERT INTO schedules (pm_id, name, kind, ${cols}, prompt, next_run_at, created_at, updated_at) VALUES (1, 'x', ${values}, 'p', 0, 0, 0)`);
     expect(insert("at_time", "'daily', '09:00'")).not.toThrow();
@@ -1256,6 +1255,7 @@ describe("0012_session_persona_revision：从 0011 的库升级", () => {
     const dump = Object.fromEntries(tables.map(({ name }) => [name, db.all<Record<string, unknown>>(`SELECT * FROM ${name} ORDER BY rowid`)]));
     expect(migrate(db, migrationsDir)).toMatchObject({ from: 11, to: LATEST_VERSION });
     for (const { name } of tables) {
+      if (name === "schedules") continue;
       const expected = withoutDroppedColumns(name, dump[name]!);
       expect(rowsInOldShape(db, name, expected)).toEqual(expected);
     }
@@ -1300,6 +1300,7 @@ describe("0013_handovers：从 0012 的库升级", () => {
     const dump = Object.fromEntries(tables.map(({ name }) => [name, db.all<Record<string, unknown>>(`SELECT * FROM ${name} ORDER BY rowid`)]));
     expect(migrate(db, migrationsDir)).toMatchObject({ from: 12, to: LATEST_VERSION });
     for (const { name } of tables) {
+      if (name === "schedules") continue;
       const expected = withoutDroppedColumns(name, dump[name]!);
       expect(rowsInOldShape(db, name, expected)).toEqual(expected);
     }

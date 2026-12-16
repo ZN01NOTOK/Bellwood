@@ -27,8 +27,7 @@ import type { RouterItem, RouterReportLink } from "./router.ts";
 import { hubLimitMaximum } from "./hub-limits.ts";
 import type { SelfReloadStatus } from "./api.ts";
 import type { AskDetail, PendingAsk } from "./pending-asks.ts";
-import type { PmWatchId, PmWatchRecord } from "./pm-watch.ts";
-import type { ScheduleId, ScheduleRecord, ScheduleRunSummary } from "./schedule.ts";
+import type { TriggerId, TriggerRecord, TriggerRunSummary } from "./trigger.ts";
 import type { AgentVendor, VendorAvailability } from "./vendors.ts";
 import { API_ERRORS } from "./errors.ts";
 import { LEDGER_ERROR_HTTP_STATUS } from "./ledger.ts";
@@ -71,16 +70,13 @@ export const HUB_COMMANDS = [
   "ask.close",
   "ask.list",
   "ask.show",
-  "schedule.add",
-  "schedule.list",
-  "schedule.show",
-  "schedule.edit",
-  "schedule.pause",
-  "schedule.resume",
-  "schedule.remove",
-  "watch.add",
-  "watch.list",
-  "watch.close",
+  "trigger.add",
+  "trigger.list",
+  "trigger.show",
+  "trigger.edit",
+  "trigger.pause",
+  "trigger.resume",
+  "trigger.remove",
   "router.report",
   "graph.create",
   "graph.show",
@@ -128,16 +124,13 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
   "ask.close": ["pm"],
   "ask.list": ["pm"],
   "ask.show": ["pm"],
-  "schedule.add": ["pm"],
-  "schedule.list": ["pm"],
-  "schedule.show": ["pm"],
-  "schedule.edit": ["pm"],
-  "schedule.pause": ["pm"],
-  "schedule.resume": ["pm"],
-  "schedule.remove": ["pm"],
-  "watch.add": ["pm"],
-  "watch.list": ["pm"],
-  "watch.close": ["pm"],
+  "trigger.add": ["pm"],
+  "trigger.list": ["pm"],
+  "trigger.show": ["pm"],
+  "trigger.edit": ["pm"],
+  "trigger.pause": ["pm"],
+  "trigger.resume": ["pm"],
+  "trigger.remove": ["pm"],
   "router.report": ["pm"],
   "graph.create": ["pm"],
   "graph.show": ["pm"],
@@ -162,8 +155,8 @@ export const HUB_HELP_ONLY_COMMANDS = {
   caps: `查看可用外接能力：${HUB_COMMAND} caps`,
   "ask.list": `看全部在等用户的卡：${HUB_COMMAND} ask list`,
   "ask.show": `看全文：${HUB_COMMAND} ask show <编号>`,
-  "schedule.show": `看全文和最近几次结果：${HUB_COMMAND} schedule show <编号>`,
-  "schedule.edit": `原地修改：${HUB_COMMAND} schedule edit <编号> [--name <名>] [--daily HH:MM | --every 30m|2h] [--stdin]`,
+  "trigger.show": `看全文和最近几次触发：${HUB_COMMAND} trigger show <编号>`,
+  "trigger.edit": `原地修改：${HUB_COMMAND} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--stdin]`,
 } as const satisfies Partial<Record<HubCommand, string>>;
 
 export type HubHelpOnlyCommand = keyof typeof HUB_HELP_ONLY_COMMANDS;
@@ -235,24 +228,22 @@ export interface HubArgsMap {
   "ask.close": { itemId: RouterItemId } | { messageId: MessageId };
   "ask.list": Record<string, never>;
   "ask.show": { itemId: RouterItemId } | { messageId: MessageId };
-  "schedule.add": { name: string; prompt: string; daily?: string; everyMinutes?: number };
-  "schedule.list": Record<string, never>;
-  "schedule.show": { scheduleId: ScheduleId };
-  "schedule.edit": { scheduleId: ScheduleId; name?: string; prompt?: string; daily?: string; everyMinutes?: number };
-  "schedule.pause": { scheduleId: ScheduleId };
-  "schedule.resume": { scheduleId: ScheduleId };
-  "schedule.remove": { scheduleId: ScheduleId };
-  "watch.add": {
-    until?: string;
-    everyMs?: number;
-    afterMs?: number;
-    maxMs?: number;
+  "trigger.add": {
+    name: string;
+    on: string;
+    body: string;
+    once?: boolean;
+    maxPerHour?: number;
+    expiresMs?: number;
     graphId?: TaskGraphId;
     workerId?: WorkerId;
-    body: string;
   };
-  "watch.list": Record<string, never>;
-  "watch.close": { watchId: PmWatchId };
+  "trigger.list": Record<string, never>;
+  "trigger.show": { triggerId: TriggerId };
+  "trigger.edit": { triggerId: TriggerId; name?: string; on?: string; body?: string; maxPerHour?: number; expiresMs?: number };
+  "trigger.pause": { triggerId: TriggerId };
+  "trigger.resume": { triggerId: TriggerId };
+  "trigger.remove": { triggerId: TriggerId };
   "router.report": {
     summary: string;
     links?: RouterReportLink[];
@@ -594,16 +585,13 @@ interface HubDataMap {
   "ask.close": { item: RouterItem } | { messageId: MessageId };
   "ask.list": { asks: PendingAsk[] };
   "ask.show": { ask: AskDetail };
-  "schedule.add": { schedule: ScheduleRecord };
-  "schedule.list": { schedules: ScheduleRecord[] };
-  "schedule.show": { schedule: ScheduleRecord; runs: ScheduleRunSummary[] };
-  "schedule.edit": { schedule: ScheduleRecord };
-  "schedule.pause": { schedule: ScheduleRecord };
-  "schedule.resume": { schedule: ScheduleRecord };
-  "schedule.remove": { schedule: ScheduleRecord };
-  "watch.add": { watch: PmWatchRecord };
-  "watch.list": { watches: PmWatchRecord[] };
-  "watch.close": { watch: PmWatchRecord };
+  "trigger.add": { trigger: TriggerRecord };
+  "trigger.list": { triggers: TriggerRecord[] };
+  "trigger.show": { trigger: TriggerRecord; runs: TriggerRunSummary[] };
+  "trigger.edit": { trigger: TriggerRecord };
+  "trigger.pause": { trigger: TriggerRecord };
+  "trigger.resume": { trigger: TriggerRecord };
+  "trigger.remove": { trigger: TriggerRecord };
   "router.report": { item: RouterItem };
   "graph.create": { graph: TaskGraph };
   "graph.show": { graph: TaskGraph };

@@ -295,9 +295,9 @@ describe("graphDeliveryOf (D-A2 option 1)", () => {
     expect(delivery).toEqual({ progress: "2/2 steps", status: "Awaiting delivery", row: { wait: { kind: "pm" }, since: 250 } });
   });
 
-  it("S1.1: a linked watch replaces the PM in the delivery row", () => {
-    const delivery = graphDeliveryOf(graphOf("active", [node("impl", "done", 100)], 100), { watchId: 3, body: "checks to pass" });
-    expect(delivery.row).toEqual({ wait: { kind: "watch", watchId: 3, body: "checks to pass" }, since: 100 });
+  it("S1.1: a linked trigger replaces the PM in the delivery row", () => {
+    const delivery = graphDeliveryOf(graphOf("active", [node("impl", "done", 100)], 100), { triggerId: 3, name: "checks to pass" });
+    expect(delivery.row).toEqual({ wait: { kind: "trigger", triggerId: 3, name: "checks to pass" }, since: 100 });
   });
 
   it("dates the wait from when the last step finished, not from later writes to a finished step", () => {

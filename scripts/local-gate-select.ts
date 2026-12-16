@@ -129,8 +129,8 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     ],
   },
   {
-    testFile: "src/web/schedules.test.tsx",
-    include: ["src/web/components/Messages.tsx", "src/web/components/ScheduleGroup.tsx"],
+    testFile: "src/web/triggers.test.tsx",
+    include: ["src/web/components/Messages.tsx", "src/web/components/TriggerGroup.tsx"],
   },
   {
     testFile: "src/web/messages-layout.test.tsx",

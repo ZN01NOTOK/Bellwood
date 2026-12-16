@@ -141,7 +141,7 @@ describe("new behavior: README and user documentation rewrite (expected to fail 
       expect(text, `${file} must document Settings Capabilities`).toContain("Capabilities");
       expect(text, `${file} must document Settings Resources`).toContain("Resources");
       expect(text, `${file} must document gh attestation verify`).toContain("gh attestation verify");
-      expect(text, `${file} must document hub watch or daemon-managed waits`).toMatch(/hub watch|watch/i);
+      expect(text, `${file} must document hub trigger`).toContain("hub trigger");
       expect(text, `${file} must document Computer Use --no-outer-sandbox`).toContain("--no-outer-sandbox");
     }
 

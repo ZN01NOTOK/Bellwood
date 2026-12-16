@@ -5,7 +5,6 @@ import {
   truncateChars,
   WORKER_LINE_SUMMARY_CHARS,
   type PersonaChange,
-  type ScheduleRecord,
   type TokenUsage,
   type WorkerEvent,
   type WorkerLineStatus,
@@ -14,6 +13,8 @@ import type { ModelCatalog } from "../shared/vendors.ts";
 import { API_ERRORS, GENERIC_ERROR_TEXT, LOCAL_ERRORS, type ErrorCode } from "../shared/errors.ts";
 import { ApiError } from "./client.ts";
 import { formatCount } from "../shared/count-format.ts";
+import { formatDurationShort } from "../shared/schedule.ts";
+import type { TriggerClock } from "../shared/trigger.ts";
 
 export { formatCount };
 
@@ -80,10 +81,9 @@ export function nameError(raw: string, maxChars: number = MAX_NAME_CHARS): strin
   return null;
 }
 
-export function formatSchedule(schedule: Pick<ScheduleRecord, "kind" | "atTime" | "everyMinutes">): string {
-  if (schedule.kind === "daily") return `Daily ${schedule.atTime}`;
-  const minutes = schedule.everyMinutes ?? 0;
-  return minutes % 60 === 0 ? `Every ${minutes / 60}h` : `Every ${minutes} min`;
+export function formatTriggerClock(clock: TriggerClock): string {
+  if (clock.kind === "daily") return `Daily ${clock.time}`;
+  return `${clock.kind === "every" ? "Every" : "After"} ${formatDurationShort(clock.ms)}`;
 }
 
 export function shortPath(path: string): string {

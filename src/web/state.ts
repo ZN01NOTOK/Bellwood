@@ -37,7 +37,7 @@ import {
   type ProjectFolder,
   type RouterItem,
   type RouterSlice,
-  type ScheduleRecord,
+  type TriggerRecord,
   type ServerInfo,
   type SessionState,
   type StateSnapshot,
@@ -103,7 +103,7 @@ export interface HubState {
   conversations: Record<ConversationId, ConversationView>;
   sessions: SessionState[];
   health: HealthEntry[];
-  schedules: ScheduleRecord[];
+  triggers: TriggerRecord[];
   router: RouterSlice;
   fallback?: FallbackChoice;
   pendingAppCards?: readonly PendingAppCard[];
@@ -132,7 +132,7 @@ export const initialState: HubState = {
   conversations: {},
   sessions: [],
   health: [],
-  schedules: [],
+  triggers: [],
   router: emptyRouterSlice(),
   activeTaskGraphs: [],
   lookups: {},
@@ -444,10 +444,10 @@ export function applyChange(state: HubState, change: Change): HubState {
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "health.updated":
       return { ...next, health: upsertBy(state.health, change.data.health, (a, b) => healthEntryKey(a) === healthEntryKey(b)) };
-    case "schedule.updated":
-      return { ...next, schedules: upsertBy(state.schedules, change.data.schedule, (a, b) => a.id === b.id) };
-    case "schedule.removed":
-      return { ...next, schedules: state.schedules.filter((x) => x.id !== change.data.scheduleId) };
+    case "trigger.updated":
+      return { ...next, triggers: upsertBy(state.triggers, change.data.trigger, (a, b) => a.id === b.id) };
+    case "trigger.removed":
+      return { ...next, triggers: state.triggers.filter((x) => x.id !== change.data.triggerId) };
     case "pm.created":
       return { ...next, pms: upsertBy(state.pms, change.data.pm, (a, b) => a.id === b.id) };
     case "pm.updated": {
@@ -473,7 +473,7 @@ export function applyChange(state: HubState, change: Change): HubState {
         projects: state.projects.filter((p) => p.pmId !== pmId),
         folders: state.folders.filter((f) => !removedProjectIds.has(f.projectId)),
         conversations,
-        schedules: state.schedules.filter((s) => s.pmId !== pmId),
+        triggers: state.triggers.filter((s) => s.pmId !== pmId),
         router,
         activeTaskGraphs: activeTaskGraphs.length === state.activeTaskGraphs.length ? state.activeTaskGraphs : activeTaskGraphs,
       };
@@ -773,7 +773,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     conversations,
     sessions: snapshot.sessions,
     health: snapshot.health,
-    schedules: snapshot.schedules,
+    triggers: snapshot.triggers ?? [],
     router: normalizeRouterSlice(snapshot.router),
     fallback: snapshot.fallback ?? "off",
     pendingAppCards: snapshot.pendingAppApprovals?.map((approval) => ({

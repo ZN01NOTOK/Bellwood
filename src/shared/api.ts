@@ -40,7 +40,7 @@ import type { LedgerErrorCode, PersonaView } from "./ledger.ts";
 import type { PmCapabilitiesStart } from "./pm-capabilities.ts";
 import type { SandboxApprovalId, SandboxApprovalSummary } from "./sandbox-approval.ts";
 import type { AppApprovalId, AppApprovalSummary } from "./app-approval.ts";
-import type { ScheduleId, ScheduleRecord } from "./schedule.ts";
+import type { TriggerId, TriggerRecord } from "./trigger.ts";
 import type { PmLookSetting } from "./slimes.ts";
 import type { WorkerLineSummary } from "./snapshot.ts";
 import type { UserBlocker, UserBlockerId } from "./user-blockers.ts";
@@ -114,8 +114,8 @@ export const API_PATHS = {
   desktopWindowMinSize: "/api/desktop/window-min-size",
   sentFileAction: (messageId: MessageId, index: number, action: FileAction) => `/api/messages/${messageId}/files/${index}/${action}`,
   attachmentAction: (id: string, action: FileAction) => `/api/attachments/${id}/${action}`,
-  pmSchedules: (pmId: PmId) => `/api/pms/${pmId}/schedules`,
-  schedule: (scheduleId: ScheduleId) => `/api/schedules/${scheduleId}`,
+  pmTriggers: (pmId: PmId) => `/api/pms/${pmId}/triggers`,
+  trigger: (triggerId: TriggerId) => `/api/triggers/${triggerId}`,
   commands: (conversationId: ConversationId) => `/api/conversations/${conversationId}/commands`,
   files: (conversationId: ConversationId, q: string) => `/api/conversations/${conversationId}/files?q=${encodeURIComponent(q)}`,
   pmTerminals: (pmId: PmId) => `/api/pms/${pmId}/terminals`,
@@ -239,7 +239,10 @@ export interface StateSnapshot {
   conversations: ConversationSnapshot[];
   sessions: SessionState[];
   health: HealthEntry[];
-  schedules: ScheduleRecord[];
+  /** Absent on a computer that runs a version from before triggers. */
+  triggers?: TriggerRecord[];
+  /** Always empty: released web builds connected to this computer read it unconditionally. */
+  schedules: never[];
   router: RouterSlice;
   fallback?: FallbackChoice;
   activeTaskGraphs: TaskGraph[];
@@ -398,14 +401,15 @@ export type WorkerRoleResponse = WorkerRoleDetail;
 
 export type RemoveWorkerRoleResponse = RemoveWorkerRoleResult;
 
-export interface AddScheduleRequest {
+/** The web form offers clocks only; command triggers come from the PM, which knows the read-only sandbox they run in. */
+export interface AddTriggerRequest {
   name: string;
-  prompt: string;
+  body: string;
   daily?: string;
   everyMinutes?: number;
 }
 
-export interface SetScheduleEnabledRequest {
+export interface SetTriggerEnabledRequest {
   enabled: boolean;
 }
 
@@ -544,8 +548,8 @@ export const CHANGE_TYPES = [
   "conversation.created",
   "conversation.purged",
   "session.created",
-  "schedule.updated",
-  "schedule.removed",
+  "trigger.updated",
+  "trigger.removed",
   "router.settings.updated",
   "router.capabilities.updated",
   "fallback.updated",
@@ -575,8 +579,8 @@ export interface ChangeDataMap {
   "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerWorkspace?: WorkerWorkspace };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };
   "session.created": { session: SessionState };
-  "schedule.updated": { schedule: ScheduleRecord };
-  "schedule.removed": { scheduleId: ScheduleId };
+  "trigger.updated": { trigger: TriggerRecord };
+  "trigger.removed": { triggerId: TriggerId };
   "router.settings.updated": { settings: RouterSettings };
   "router.capabilities.updated": { rev: number; writer: string; updatedAt: number };
   "fallback.updated": { vendor: FallbackChoice };

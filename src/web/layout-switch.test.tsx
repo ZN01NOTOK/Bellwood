@@ -301,8 +301,8 @@ describe("layout switch acceptance", () => {
     }
   });
 
-  it.each(["Every day", "Every"])("keeps the open Schedules form with Repeat set to %s", async (repeat) => {
-    const { resize } = boot("#/pm/1/schedules");
+  it.each(["Every day", "Every"])("keeps the open Triggers form with Repeat set to %s", async (repeat) => {
+    const { resize } = boot("#/pm/1/triggers");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "New" }));
     const name = screen.getByRole("textbox", { name: "Name" });

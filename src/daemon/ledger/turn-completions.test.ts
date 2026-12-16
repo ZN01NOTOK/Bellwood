@@ -20,6 +20,7 @@ import { createDriverEventDrain } from "./driver-events.ts";
 import { createLedger } from "./index.ts";
 import type { SqliteLedger } from "./index.ts";
 import { NO_TURN_FACTS, createTurnCompletionLedger } from "./turn-completions.ts";
+import { fireDueTriggers } from "./trigger-fixture.ts";
 
 type TurnEnded = Extract<DriverEvent, { type: "turn.ended" }>;
 
@@ -512,14 +513,14 @@ describe("turn completion receipts", () => {
   });
 
   it("sends the next scheduled occurrence once the previous occurrence settles", () => {
-    const schedule = ledger.hubCall(sessionId, "schedule.add", { name: "日报", prompt: "写日报", daily: "09:00" }).data.schedule;
+    const schedule = ledger.hubCall(sessionId, "trigger.add", { name: "日报", on: "hub clock --daily 09:00", body: "写日报" }).data.trigger;
     const runs = () =>
       db.all<{ id: MessageId }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id", conversationId)
         .map((r) => ledger.getMessage(r.id)!)
-        .filter((m) => systemEventOf(m)?.event === "schedule.run");
-    const nextRun = () => db.get<{ next_run_at: number }>("SELECT next_run_at FROM schedules WHERE id = ?", schedule.id)!.next_run_at;
+        .filter((m) => systemEventOf(m)?.event === "trigger.fire");
+    const nextRun = () => db.get<{ next_fire_at: number }>("SELECT next_fire_at FROM triggers WHERE id = ?", schedule.id)!.next_fire_at;
     now = nextRun();
-    ledger.runDueSchedules(now);
+    fireDueTriggers(ledger, now);
     const first = runs()[0]!;
     startTurn(first.id);
     say("r1", "日报写好了");
@@ -531,17 +532,17 @@ describe("turn completion receipts", () => {
     tick();
     expect(statusOf(first.id)).toBe("replied");
     now = nextRun();
-    ledger.runDueSchedules(now);
+    fireDueTriggers(ledger, now);
     expect(runs()).toHaveLength(2);
     expect(sendsFor(runs()[1]!.id)).toHaveLength(1);
-    expect(db.get("SELECT last_status FROM schedules WHERE id = ?", schedule.id)).toEqual({ last_status: "sent" });
+    expect(db.get("SELECT last_status FROM triggers WHERE id = ?", schedule.id)).toEqual({ last_status: "sent" });
   });
 
   it("settles every receipt of a session at startup before the scheduler checks the previous occurrence", () => {
-    const schedule = ledger.hubCall(sessionId, "schedule.add", { name: "日报", prompt: "写日报", daily: "09:00" }).data.schedule;
-    const nextRun = () => db.get<{ next_run_at: number }>("SELECT next_run_at FROM schedules WHERE id = ?", schedule.id)!.next_run_at;
+    const schedule = ledger.hubCall(sessionId, "trigger.add", { name: "日报", on: "hub clock --daily 09:00", body: "写日报" }).data.trigger;
+    const nextRun = () => db.get<{ next_fire_at: number }>("SELECT next_fire_at FROM triggers WHERE id = ?", schedule.id)!.next_fire_at;
     now = nextRun();
-    ledger.runDueSchedules(now);
+    fireDueTriggers(ledger, now);
     const run = db.get<{ id: MessageId }>("SELECT id FROM messages WHERE conversation_id = ? AND sender = 'system' ORDER BY id DESC LIMIT 1", conversationId)!.id;
     const asked = post("问题");
     startTurn(asked);
@@ -556,7 +557,7 @@ describe("turn completion receipts", () => {
     expect([statusOf(asked), statusOf(run)]).toEqual(["replied", "replied"]);
 
     now = nextRun();
-    ledger.runDueSchedules(now);
-    expect(db.get("SELECT last_status FROM schedules WHERE id = ?", schedule.id)).toEqual({ last_status: "sent" });
+    fireDueTriggers(ledger, now);
+    expect(db.get("SELECT last_status FROM triggers WHERE id = ?", schedule.id)).toEqual({ last_status: "sent" });
   });
 });

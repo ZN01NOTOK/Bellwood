@@ -416,10 +416,10 @@ describe("M2：系统消息", () => {
       "folder.detached",
       "persona.changed",
       "worker_role.changed",
-      "schedule.created",
-      "schedule.removed",
-      "schedule.run",
-      "schedule.failed",
+      "trigger.created",
+      "trigger.removed",
+      "trigger.fire",
+      "trigger.failed",
       "handover.requested",
       "session.renewed",
       "handover.failed",
@@ -522,8 +522,8 @@ describe("M2：界面接口", () => {
       "conversation.created",
       "conversation.purged",
       "session.created",
-      "schedule.updated",
-      "schedule.removed",
+      "trigger.updated",
+      "trigger.removed",
       "router.settings.updated",
       "router.capabilities.updated",
       "fallback.updated",
@@ -574,16 +574,13 @@ describe("M2：agent 接口", () => {
       "ask.close",
       "ask.list",
       "ask.show",
-      "schedule.add",
-      "schedule.list",
-      "schedule.show",
-      "schedule.edit",
-      "schedule.pause",
-      "schedule.resume",
-      "schedule.remove",
-      "watch.add",
-      "watch.list",
-      "watch.close",
+      "trigger.add",
+      "trigger.list",
+      "trigger.show",
+      "trigger.edit",
+      "trigger.pause",
+      "trigger.resume",
+      "trigger.remove",
       "router.report",
       "graph.create",
       "graph.show",
@@ -670,10 +667,10 @@ describe("M2：系统消息的去重键", () => {
     expect(systemMessageDedupeKey(2, { event: "project.created", projectId: 1 })).toBe("system:2:project.created:1");
     expect(systemMessageDedupeKey(2, { event: "folder.attached", projectId: 1, folderId: 5, path: "/x" })).toBe("system:2:folder.attached:5");
     expect(systemMessageDedupeKey(2, { event: "folder.detached", projectId: 1, folderId: 5, path: "/x" })).toBe("system:2:folder.detached:5");
-    expect(systemMessageDedupeKey(2, { event: "schedule.created", scheduleId: 3, name: "日报" })).toBe("system:2:schedule.created:3");
-    expect(systemMessageDedupeKey(2, { event: "schedule.removed", scheduleId: 3, name: "日报" })).toBe("system:2:schedule.removed:3");
-    expect(systemMessageDedupeKey(2, { event: "schedule.run", scheduleId: 3, name: "日报", scheduledAt: 1000, catchUp: false })).toBe("system:2:schedule.run:3:1000");
-    expect(systemMessageDedupeKey(2, { event: "schedule.failed", scheduleId: 3, name: "日报", messageId: 41 })).toBe("system:2:schedule.failed:41");
+    expect(systemMessageDedupeKey(2, { event: "trigger.created", triggerId: 3, name: "日报" })).toBe("system:2:trigger.created:3");
+    expect(systemMessageDedupeKey(2, { event: "trigger.removed", triggerId: 3, name: "日报" })).toBe("system:2:trigger.removed:3");
+    expect(systemMessageDedupeKey(2, { event: "trigger.fire", triggerId: 3, name: "日报", firedAt: 1000, catchUp: false })).toBe("system:2:trigger.fire:3:1000");
+    expect(systemMessageDedupeKey(2, { event: "trigger.failed", triggerId: 3, name: "日报", messageId: 41 })).toBe("system:2:trigger.failed:41");
     expect(systemMessageDedupeKey(7, { event: "project.created", projectId: 1 })).not.toBe(systemMessageDedupeKey(2, { event: "project.created", projectId: 1 }));
     expect(systemMessageDedupeKey(1, { event: "persona.changed", pmId: 1, personaChangeId: 9, revertOf: null })).toBe(
       "system:1:persona.changed:9",
@@ -895,16 +892,13 @@ describe("M3：hub 命令按角色放行", () => {
       "ask.close": ["pm"],
       "ask.list": ["pm"],
       "ask.show": ["pm"],
-      "schedule.add": ["pm"],
-      "schedule.list": ["pm"],
-      "schedule.show": ["pm"],
-      "schedule.edit": ["pm"],
-      "schedule.pause": ["pm"],
-      "schedule.resume": ["pm"],
-      "schedule.remove": ["pm"],
-      "watch.add": ["pm"],
-      "watch.list": ["pm"],
-      "watch.close": ["pm"],
+      "trigger.add": ["pm"],
+      "trigger.list": ["pm"],
+      "trigger.show": ["pm"],
+      "trigger.edit": ["pm"],
+      "trigger.pause": ["pm"],
+      "trigger.resume": ["pm"],
+      "trigger.remove": ["pm"],
       "router.report": ["pm"],
       "graph.create": ["pm"],
       "graph.show": ["pm"],
@@ -923,10 +917,10 @@ describe("M3：hub 命令按角色放行", () => {
     expect(hubCommandAllowed("worker", "status")).toBe(true);
     expect(hubCommandAllowed("worker", "memory.set")).toBe(false);
     expect(hubCommandAllowed("worker", "worker.start")).toBe(false);
-    expect(hubCommandAllowed("worker", "schedule.add")).toBe(false);
+    expect(hubCommandAllowed("worker", "trigger.add")).toBe(false);
     expect(hubCommandAllowed("worker", "terminal.run")).toBe(false);
     expect(hubCommandAllowed("worker", "terminal.read", "side_chat")).toBe(false);
-    expect(hubCommandAllowed("pm", "schedule.add")).toBe(true);
+    expect(hubCommandAllowed("pm", "trigger.add")).toBe(true);
     expect(hubCommandAllowed("pm", "worker.start")).toBe(true);
     expect(hubCommandAllowed("pm", "terminal.run")).toBe(true);
     expect(hubCommandAllowed("assistant", "status")).toBe(false);

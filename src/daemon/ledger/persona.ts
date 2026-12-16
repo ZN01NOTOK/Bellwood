@@ -148,7 +148,6 @@ export interface PersonaHandoverHooks {
   clearVendorSwitchIn?: (conversationId: ConversationId) => void;
   cancelHandoverIn?: (p: Pending, conversationId: ConversationId) => void;
   endOpenWorkersIn?: (p: Pending, pmId: PmId) => void;
-  pauseSchedulesIn?: (p: Pending, pmId: PmId) => void;
   onMemoryChanged?: (owner: MemoryOwner) => void;
   assertRoleMemoryAccess?: (roleId: WorkerRoleId, mode: "read" | "write") => void;
   onPurgeOwners?: (pmId: PmId, roleIds: readonly WorkerRoleId[]) => void;
@@ -732,7 +731,6 @@ export function createLedgerPersona(
         hooks.cancelHandoverIn?.(p, conv.id);
       }
       hooks.endOpenWorkersIn?.(p, pmId);
-      hooks.pauseSchedulesIn?.(p, pmId);
       const pm = toPm(pmRow(pmId)!);
       p.changes.push({ type: "pm.updated", data: { pm } });
       return pm;
@@ -812,7 +810,7 @@ export function createLedgerPersona(
         }
         const messageIds = [...messageSet];
 
-        const scheduleIds = db.all<{ id: number }>("SELECT id FROM schedules WHERE pm_id = ? ORDER BY id", pmId).map((r) => r.id);
+        const triggerIds = db.all<{ id: number }>("SELECT id FROM triggers WHERE pm_id = ? ORDER BY id", pmId).map((r) => r.id);
 
         for (const convId of conversationIds) {
           hooks.cancelHandoverIn?.(p, convId);
@@ -842,10 +840,9 @@ export function createLedgerPersona(
         );
         db.run(`DELETE FROM persona_changes WHERE pm_id = ? OR session_id IN ${inList(sessionIds)}`, pmId);
 
-        db.run("DELETE FROM schedules WHERE pm_id = ?", pmId);
-        db.run("DELETE FROM pm_watches WHERE pm_id = ?", pmId);
-        for (const scheduleId of scheduleIds) {
-          p.changes.push({ type: "schedule.removed", data: { scheduleId } });
+        db.run("DELETE FROM triggers WHERE pm_id = ?", pmId);
+        for (const triggerId of triggerIds) {
+          p.changes.push({ type: "trigger.removed", data: { triggerId } });
         }
 
         if (sessionIds.length > 0 || workerIds.length > 0 || messageIds.length > 0) {

@@ -292,9 +292,9 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
         makeSystemMessage({
           id: 2,
           conversationId: 1,
-          text: "【Nightly check】Run smoke verification",
+          text: "【Nightly check】\nRun smoke verification",
           createdAt: 10_002,
-          event: { event: "schedule.run", scheduleId: 1, name: "Nightly check", scheduledAt: 10_000, catchUp: false },
+          event: { event: "trigger.fire", triggerId: 1, name: "Nightly check", firedAt: 10_000 },
         }),
         makeSystemMessage({
           id: 3,
@@ -305,24 +305,24 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
         }),
       ]),
     );
-    const scheduleTrigger = screen.getByRole("button", { name: "Nightly check" });
-    expect(scheduleTrigger).toHaveClass("event-strip-trigger");
-    expect(scheduleTrigger).toHaveClass("text-xs", "focus-visible:outline-2", "pointer-coarse:min-h-11");
-    expect(scheduleTrigger).not.toHaveClass("rounded-none");
-    expect(scheduleTrigger.parentElement).not.toHaveClass("bg-panel");
-    expect(scheduleTrigger.querySelectorAll("svg")).toHaveLength(1);
-    expect(scheduleTrigger.querySelector("span")).toHaveClass("truncate");
-    expect(scheduleTrigger).toHaveAttribute("data-state", "closed");
+    const fireTrigger = screen.getByRole("button", { name: "Nightly check" });
+    expect(fireTrigger).toHaveClass("event-strip-trigger");
+    expect(fireTrigger).toHaveClass("text-xs", "focus-visible:outline-2", "pointer-coarse:min-h-11");
+    expect(fireTrigger).not.toHaveClass("rounded-none");
+    expect(fireTrigger.parentElement).not.toHaveClass("bg-panel");
+    expect(fireTrigger.querySelectorAll("svg")).toHaveLength(1);
+    expect(fireTrigger.querySelector("span")).toHaveClass("truncate");
+    expect(fireTrigger).toHaveAttribute("data-state", "closed");
 
-    scheduleTrigger.focus();
+    fireTrigger.focus();
     await userEvent.keyboard("{Enter}");
-    expect(scheduleTrigger).toHaveAttribute("data-state", "open");
-    expect(scheduleTrigger).toHaveClass("items-start");
+    expect(fireTrigger).toHaveAttribute("data-state", "open");
+    expect(fireTrigger).toHaveClass("items-start");
     expect(screen.getByText("Run smoke verification").parentElement).toHaveClass("text-xs");
-    expect(scheduleTrigger.querySelector("span")).not.toHaveClass("truncate");
+    expect(fireTrigger.querySelector("span")).not.toHaveClass("truncate");
     await userEvent.keyboard(" ");
-    expect(scheduleTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(scheduleTrigger).toHaveFocus();
+    expect(fireTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(fireTrigger).toHaveFocus();
   });
 
   it("applies .event-strip-shell and .event-strip-trigger without rounded-none on EventStripShell and WorkerNoticeRow", async () => {
@@ -546,7 +546,7 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
           conversationId: 1,
           text: "【Empty run】",
           createdAt: 10_032,
-          event: { event: "schedule.run", scheduleId: 2, name: "Empty run", scheduledAt: 10_030, catchUp: false },
+          event: { event: "trigger.fire", triggerId: 2, name: "Empty run", firedAt: 10_000 },
         }),
       ]),
     );

@@ -400,7 +400,7 @@ describe.runIf(canRunSandboxExec)("真 sandbox-exec：数据目录读边界", ()
     expect(probe(run).trim().split("\n")).toEqual(EXPECTED_PROBE_OUTPUT);
   });
 
-  it("hub watch 命令（带数据目录读边界的只读沙箱）：同样的读边界，而且哪儿都写不了", () => {
+  it("触发器命令（带数据目录读边界的只读沙箱）：同样的读边界，而且哪儿都写不了", () => {
     const scope = workerWriteScope({ role: "worker", dataDir: fixture.dataDir, cwd: fixture.own, launchDir: fixture.launchDir })!;
     const run = wrapInReadonlyOsSandbox(
       { command: "/bin/sh", args: ["-c", readProbeScript()] },
@@ -497,7 +497,7 @@ describe.runIf(canRunSandboxExec)("claude 驱动起进程", () => {
   }
 });
 
-// 外层只读沙箱：哪里都不能写，会话私有临时目录、运行时目录、缓存目录除外；secretPaths/secretGlobs 只有 hub watch 和厂商隐藏的 MCP 配置会传
+// 外层只读沙箱：哪里都不能写，会话私有临时目录、运行时目录、缓存目录除外；secretPaths/secretGlobs 只有触发器命令和厂商隐藏的 MCP 配置会传
 const roInput: ReadonlySandboxInput = {
   tmpDir: "/private/tmp/ro-1",
   writableDirs: ["/Users/u/.gemini/antigravity-cli/bin", "/Users/u/.cache"],
@@ -1106,7 +1106,7 @@ describe("dataDirDenyList：列目录失败拒绝启动，已知敏感项不管�
     }
   });
 
-  it("没有启动目录的读边界（hub watch）里 state/ 始终整体静默禁读；isolatedReadDir 在 Seatbelt、bwrap 与 MXC 扁平清单中仅放行本会话副本并隔离兄弟目录", () => {
+  it("没有启动目录的读边界（触发器命令）里 state/ 始终整体静默禁读；isolatedReadDir 在 Seatbelt、bwrap 与 MXC 扁平清单中仅放行本会话副本并隔离兄弟目录", () => {
     const dataDir = fresh("side-chat");
     const launch = join(dataDir, "state", "launch", "10");
     const otherLaunch = join(dataDir, "state", "launch", "2");

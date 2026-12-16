@@ -695,9 +695,9 @@ describe("资料页", () => {
     const rowGroups = Array.from(nav.querySelectorAll<HTMLElement>("[data-info-group]"));
     expect(rowGroups.map((group) => within(group).getAllByRole("button").map((button) => button.getAttribute("aria-label")?.split(",")[0]))).toEqual([
       ["Model", "Folders"],
-      ["Schedules", "Capabilities", "Memory", "Worker roles", "Environment", "Worktree setup", "History"],
+      ["Triggers", "Capabilities", "Memory", "Worker roles", "Environment", "Worktree setup", "History"],
     ]);
-    for (const title of ["Model", "Folders", "Schedules"]) {
+    for (const title of ["Model", "Folders", "Triggers"]) {
       await openSettingsPage(user, page, new RegExp(`^${title}(?:,|$)`));
       expect(within(page).getByRole("heading", { name: title })).toBeInTheDocument();
       expect(groupIn(page, title)).toBeInTheDocument();

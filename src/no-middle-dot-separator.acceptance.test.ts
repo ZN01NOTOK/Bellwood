@@ -37,7 +37,8 @@ import {
   type AgendaCursor,
   type PmAgenda,
 } from "./shared/pm-agenda.ts";
-import { pmWatchListText, type PmWatchRecord } from "./shared/pm-watch.ts";
+import type { TriggerRecord } from "./shared/trigger.ts";
+import { triggerListText, triggerShowText } from "./daemon/ledger/trigger-text.ts";
 import { reminderPayload, type ReminderState } from "./shared/reminders.ts";
 import type { RouterItem } from "./shared/router.ts";
 import { formatSandboxApprovalCardText } from "./shared/sandbox-approval.ts";
@@ -84,7 +85,7 @@ function makeAgenda(overrides: Partial<PmAgenda> = {}): PmAgenda {
         pendingCount: 0,
         readyToFinish: true,
         steps: [],
-        watchId: null,
+        triggerId: null,
         needsPm: true,
         oldestNeedsPmSince: 1_699_999_000_000,
       },
@@ -99,14 +100,14 @@ function makeAgenda(overrides: Partial<PmAgenda> = {}): PmAgenda {
           { key: "impl", title: "实现", state: { kind: "waiting_pm", reason: "汇报有问题" }, since: 1_699_999_500_000 },
           { key: "review", title: "审查", state: { kind: "running", workerId: 9, slot: "real-env" }, since: 1_699_999_600_000 },
         ],
-        watchId: null,
+        triggerId: null,
         needsPm: true,
         oldestNeedsPmSince: 1_699_999_500_000,
       },
     ],
     omittedGraphs: 0,
     outside: [
-      { kind: "watch", watchId: 3, body: "等待检查通过", status: "watching", since: 1_699_999_200_000, graphId: 141, workerId: null },
+      { kind: "trigger", triggerId: 3, name: "等待检查通过", since: 1_699_999_200_000, graphId: 141, workerId: null },
     ],
     userCards: 1,
     ...overrides,
@@ -306,7 +307,7 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
         state: { kind: "running" as const, workerId: i * 10 + s + 1, slot: null },
         since: 1_700_000_000_000 + s * 1000,
       })),
-      watchId: null,
+      triggerId: null,
       needsPm: false,
       oldestNeedsPmSince: null,
     }));
@@ -318,7 +319,7 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
     expect(formatMiddleDotViolations(violations)).toEqual([]);
   });
 
-  it("A7: Feishu cards, presets, shared approvals, pending asks, watches, push titles, and background task summaries emit zero U+00B7", () => {
+  it("A7: Feishu cards, presets, shared approvals, pending asks, triggers, push titles, and background task summaries emit zero U+00B7", () => {
     const now = 1_700_000_000_000;
     const asks = [{ source: { kind: "ask" as const, itemId: 1 }, messageId: 10, question: "发版吗？", askedAt: now - 120_000 }];
     expect(formatPendingAskList(asks, now)).not.toContain(MIDDLE_DOT);
@@ -330,25 +331,29 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
       ),
     ).not.toContain(MIDDLE_DOT);
 
-    const watch: PmWatchRecord = {
+    const trigger: TriggerRecord = {
       id: 2,
       pmId: 1 as PmId,
-      conversationId: 1 as ConversationId,
+      name: "等检查",
+      command: "watch-checks",
+      body: "检查过了就交付",
+      enabled: true,
+      status: "active",
+      once: true,
+      maxPerHour: 12,
+      expiresAt: now + 600_000,
+      nextFireAt: null,
+      lastFireAt: now - 60_000,
+      lastStatus: "sent",
+      lastError: null,
+      lastMessageId: 9,
       graphId: 12,
       workerId: null,
-      body: "等 CI 绿",
-      condition: { kind: "poll", command: "true", everyMs: 60_000 },
-      status: "watching",
-      runs: 1,
-      exitCode: null,
-      outputTail: null,
       createdAt: now - 60_000,
-      deadlineAt: now + 600_000,
-      nextRunAt: now + 60_000,
-      settledAt: null,
-      closedAt: null,
+      updatedAt: now - 60_000,
     };
-    expect(pmWatchListText([watch], now)).not.toContain(MIDDLE_DOT);
+    expect(triggerListText([trigger], now)).not.toContain(MIDDLE_DOT);
+    expect(triggerShowText(trigger, [{ messageId: 9, firedAt: now - 60_000, state: "read", replyPreview: "好了" }], now)).not.toContain(MIDDLE_DOT);
 
     expect(
       feishuDeliveryPrefixes({

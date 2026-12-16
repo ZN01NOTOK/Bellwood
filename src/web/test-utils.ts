@@ -21,7 +21,7 @@ import {
   workerReportHeader,
 } from "../shared/index.ts";
 import type {
-  AddScheduleRequest,
+  AddTriggerRequest,
   AgentVendor,
   Attachment,
   CapabilitiesPatch,
@@ -30,7 +30,7 @@ import type {
   CapabilityLayer,
   CapabilityPolicy,
   CapabilityScope,
-  ScheduleRecord,
+  TriggerRecord,
   Change,
   CompletedWorkPage,
   Conversation,
@@ -296,21 +296,25 @@ export function makePersonaView(over: Partial<PersonaView> = {}): PersonaView {
   };
 }
 
-export function makeSchedule(over: Partial<ScheduleRecord> = {}): ScheduleRecord {
+export function makeTrigger(over: Partial<TriggerRecord> = {}): TriggerRecord {
   return {
     id: 1,
     pmId: 1,
     name: "晨报",
-    kind: "daily",
-    atTime: "09:00",
-    everyMinutes: null,
-    prompt: "整理昨天的进展",
+    command: "hub clock --daily 09:00",
+    body: "整理昨天的进展",
     enabled: true,
-    nextRunAt: new Date(2030, 0, 2, 9, 0).getTime(),
-    lastRunAt: null,
+    status: "active",
+    once: false,
+    maxPerHour: 12,
+    expiresAt: null,
+    nextFireAt: new Date(2030, 0, 2, 9, 0).getTime(),
+    lastFireAt: null,
     lastStatus: null,
     lastError: null,
     lastMessageId: null,
+    graphId: null,
+    workerId: null,
     createdAt: 1_000,
     updatedAt: 1_000,
     ...over,
@@ -365,6 +369,7 @@ export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     sessions: [],
     health: [],
     schedules: [],
+    triggers: [],
     router: emptyRouterSlice(),
     activeTaskGraphs: [],
     server: serverInfoFor("darwin"),
@@ -560,12 +565,12 @@ export class FakeApi {
     status: 200,
     body: makeWorkerRoleDetail({ id: roleId, projectId, archivedAt: null }),
   });
-  addSchedule: (pmId: number, body: AddScheduleRequest) => Reply | Promise<Reply> = (pmId, body) => ({
+  addTrigger: (pmId: number, body: AddTriggerRequest) => Reply | Promise<Reply> = (pmId, body) => ({
     status: 201,
-    body: makeSchedule({ id: 50, pmId, name: body.name, prompt: body.prompt }),
+    body: makeTrigger({ id: 50, pmId, name: body.name, body: body.body }),
   });
-  setScheduleEnabled: (id: number, enabled: boolean) => Reply | Promise<Reply> = (id, enabled) => ({ status: 200, body: makeSchedule({ id, enabled }) });
-  removeSchedule: (id: number) => Reply | Promise<Reply> = () => ({ status: 204 });
+  setTriggerEnabled: (id: number, enabled: boolean) => Reply | Promise<Reply> = (id, enabled) => ({ status: 200, body: makeTrigger({ id, enabled }) });
+  removeTrigger: (id: number) => Reply | Promise<Reply> = () => ({ status: 204 });
   uploads: RecordedUpload[] = [];
   /** 默认：200，编号按收到的顺序 0000000000000001、0000000000000002…，名字原样，类型按扩展名（图片 image/*）。 */
   upload: (name: string | null, file: Blob) => Reply | Promise<Reply> = (name, file) => {
@@ -1294,11 +1299,11 @@ export class FakeApi {
       if (method === "PUT") return jsonResponse(await this.putMemoryFile(owner, path, body));
       if (method === "DELETE") return jsonResponse(await this.deleteMemoryFile(owner, path));
     }
-    const addSched = /^\/api\/pms\/(\d+)\/schedules$/.exec(url.pathname);
-    if (addSched && method === "POST") return jsonResponse(await this.addSchedule(Number(addSched[1]), body));
-    const sched = /^\/api\/schedules\/(\d+)$/.exec(url.pathname);
-    if (sched && method === "PUT") return jsonResponse(await this.setScheduleEnabled(Number(sched[1]), body.enabled));
-    if (sched && method === "DELETE") return jsonResponse(await this.removeSchedule(Number(sched[1])));
+    const addTrigger = /^\/api\/pms\/(\d+)\/triggers$/.exec(url.pathname);
+    if (addTrigger && method === "POST") return jsonResponse(await this.addTrigger(Number(addTrigger[1]), body));
+    const trigger = /^\/api\/triggers\/(\d+)$/.exec(url.pathname);
+    if (trigger && method === "PUT") return jsonResponse(await this.setTriggerEnabled(Number(trigger[1]), body.enabled));
+    if (trigger && method === "DELETE") return jsonResponse(await this.removeTrigger(Number(trigger[1])));
     const renew = /^\/api\/pms\/(\d+)\/renew-session$/.exec(url.pathname);
     if (renew && method === "POST") return jsonResponse(await this.renewSession(Number(renew[1])));
     const archive = /^\/api\/pms\/(\d+)\/archive$/.exec(url.pathname);

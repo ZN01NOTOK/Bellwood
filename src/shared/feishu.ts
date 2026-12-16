@@ -224,13 +224,11 @@ const OWNER_ONLY_HUB_COMMANDS: readonly HubCommand[] = [
 const NON_COLLABORATOR_BLOCKED_HUB_COMMANDS: readonly HubCommand[] = [
   ...OWNER_ONLY_HUB_COMMANDS,
   "graph.decide",
-  "schedule.add",
-  "schedule.edit",
-  "schedule.pause",
-  "schedule.resume",
-  "schedule.remove",
-  "watch.add",
-  "watch.close",
+  "trigger.add",
+  "trigger.edit",
+  "trigger.pause",
+  "trigger.resume",
+  "trigger.remove",
 ];
 
 export const FEISHU_GUEST_BLOCKED_HUB_COMMANDS: Readonly<Record<FeishuGuestTier, readonly HubCommand[]>> = {

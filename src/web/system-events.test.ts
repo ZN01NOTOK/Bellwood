@@ -34,20 +34,20 @@ describe("system-events", () => {
     const failed = describeSystemEvent(
       makeSystemMessage({
         id: 3,
-        text: "定时任务没跑成：巡检",
+        text: "触发器没跑成：巡检",
         event: {
-          event: "schedule.failed",
-          scheduleId: 1,
+          event: "trigger.failed",
+          triggerId: 1,
           name: "巡检",
           messageId: 9,
           rawReason: 'API Error: 529 {"type":"overloaded_error"}',
         },
       }),
     );
-    expect(failed.tag).toBe("Schedule failed");
+    expect(failed.tag).toBe("Trigger failed");
     expect(failed.tone).toBe("danger");
     expect(failed.rawTitle).toBe('API Error: 529 {"type":"overloaded_error"}');
-    expect(failed.text).toBe('Scheduled task "巡检" failed: 服务繁忙，稍后重试');
+    expect(failed.text).toBe('Trigger "巡检" failed: 服务繁忙，稍后重试');
   });
 
   it("groups consecutive standalone events of the same family and caches by input reference", () => {
@@ -71,7 +71,7 @@ describe("system-events", () => {
   it("keeps worker report cards, steer interruption notices, and collapsible system notices ungrouped", () => {
     expect(eventGroupFamily(makeWorkerLine({ id: 1, line: { event: "report", status: "done", summary: "ok" } }))).toBeNull();
     expect(eventGroupFamily(makeSystemMessage({ id: 2, text: "handover", event: { event: "session.renewed", sessionId: 2, fromSessionId: 1 } }))).toBeNull();
-    expect(eventGroupFamily(makeSystemMessage({ id: 3, text: "【定时任务】跑一下", event: { event: "schedule.run", scheduleId: 1, name: "a", scheduledAt: 0, catchUp: false } }))).toBeNull();
+    expect(eventGroupFamily(makeSystemMessage({ id: 3, text: "【触发器 #1「a」】跑一下", event: { event: "trigger.fire", triggerId: 1, name: "a", firedAt: 0 } }))).toBeNull();
     expect(
       eventGroupFamily(
         makeSystemMessage({

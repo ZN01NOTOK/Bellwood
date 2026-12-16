@@ -29,6 +29,7 @@ import {
 } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 import type { LedgerContext } from "./context.ts";
+import { pruneTriggersIn } from "./trigger-store.ts";
 
 export interface TableRetentionBatch {
   readonly rows: number;
@@ -512,6 +513,10 @@ export function createDbTableRetention(ctx: LedgerContext): DbTableRetention {
       }),
       (rem) => write(() => {
         const rows = pruneAppApprovalsIn(db, nowMs, rem);
+        return { rows, more: rows >= rem };
+      }),
+      (rem) => write((p) => {
+        const rows = pruneTriggersIn(db, p, nowMs, rem);
         return { rows, more: rows >= rem };
       }),
       (rem) => prunePersonaChangesBatch(rem),

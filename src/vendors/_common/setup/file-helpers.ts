@@ -77,6 +77,8 @@ export interface ShortSubcommandOptions {
   timeoutMs: number;
   signal?: AbortSignal;
   stdinText?: string;
+  /** Ends the process as soon as its stderr matches, then resolves with the output so far. */
+  stopOnStderr?: RegExp;
   purpose?: string;
 }
 
@@ -148,6 +150,7 @@ export function runShortSubcommand(
     child.stderr.on("data", (chunk: string) => {
       if (stderr.length < SHORT_OUTPUT_MAX_CHARS) {
         stderr += chunk.slice(0, SHORT_OUTPUT_MAX_CHARS - stderr.length);
+        if (options.stopOnStderr?.test(stderr)) void killChildAndWait(child);
       }
     });
     child.once("close", (code) => finish(null, code));

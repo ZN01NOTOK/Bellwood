@@ -4,6 +4,8 @@ import type { QuotaWindowKey } from "../shared/vendors.ts";
 
 export interface FetchedQuotaSpec {
   args: readonly string[];
+  /** stderr that means the CLI is waiting for a login and will never answer. */
+  signedOut: RegExp;
   groups: readonly { key: string; name: string; match: string; modelPattern?: RegExp; errorPattern?: RegExp }[];
   windows: Readonly<Record<string, QuotaWindowKey>>;
 }

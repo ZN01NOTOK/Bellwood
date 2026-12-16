@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
-import { QUOTA_REFRESH_MIN_INTERVAL_MS, VENDOR_LIST, type AgentVendor, type QuotaResponse } from "../../shared/index.ts";
+import { FETCHED_QUOTA_TIMEOUT_MS, QUOTA_REFRESH_MIN_INTERVAL_MS, VENDOR_LIST, type AgentVendor, type QuotaResponse } from "../../shared/index.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { createManagedProviderSecrets, createVendorRuntimeResolver } from "../provider-manager/index.ts";
-import { createProviderQuota, type ProviderQuota } from "./provider-quota.ts";
+import { createProviderQuota, type ProviderQuota, type ProviderQuotaOptions } from "./provider-quota.ts";
 
 // The login marker sits outside every vendor config directory, like the macOS keychain item that a Claude Code re-login
 // rewrites: the daemon cannot see the login change through any file it watches.
@@ -55,7 +55,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   agy: {
     script: (marker, calls, resetIso) => `${preamble("agy", marker, calls)}
 if (process.argv.slice(2).join(" ") !== "-p /usage") process.exit(1);
-later(() => { if (login !== null) console.log("Gemini Models\\tWeekly Limit Remaining\\t" + (100 - login.used) + "%\\t${resetIso}"); });
+if (login === null) {
+  console.error("Authentication required. Please visit the URL to log in:\\nWaiting for authentication (timeout 60s)...");
+  setTimeout(() => {}, 60_000);
+} else later(() => { console.log("Gemini Models\\tWeekly Limit Remaining\\t" + (100 - login.used) + "%\\t${resetIso}"); });
 `,
   },
 };
@@ -82,7 +85,7 @@ afterEach(async () => {
   for (const root of roots) await removeTreeWithRetry(root);
 });
 
-function rig(vendor: AgentVendor, initial: Login | null): Rig {
+function rig(vendor: AgentVendor, initial: Login | null, options: ProviderQuotaOptions = {}): Rig {
   const fixture = FIXTURES[vendor];
   if (fixture === undefined) throw new Error(`No quota fixture for ${vendor}`);
   const root = mkdtempSync(join(tmpdir(), "quota-refresh-"));
@@ -111,7 +114,7 @@ function rig(vendor: AgentVendor, initial: Login | null): Rig {
   const paths = resolveHubPaths(env, home, { platform: process.platform });
   const runtime = createVendorRuntimeResolver({ paths, userHome: home, baseEnv: env, secrets: createManagedProviderSecrets(paths.providerSecretsFile) });
   let now = Date.now();
-  const service = createProviderQuota(runtime, { now: () => now });
+  const service = createProviderQuota(runtime, { ...options, now: () => now });
   services.push(service);
   const login = (next: Login | null) => {
     if (next === null) rmSync(marker, { force: true });
@@ -181,19 +184,40 @@ describe("every quota-capable vendor recovers its usage after a login change wit
       expect(usedOf(t.service.snapshot(), vendor)).toEqual([70]);
     });
 
-    it("starts at most one probe per minimum interval unless forced", async () => {
+    it("probes on every refresh request, while a plain snapshot read probes at most once per minimum interval", async () => {
       const t = rig(vendor, { used: 5 });
       await t.service.requestRefresh();
       await t.service.requestRefresh();
-      t.advance(QUOTA_REFRESH_MIN_INTERVAL_MS - 1);
-      await t.service.requestRefresh();
-      expect(t.calls(vendor)).toBe(1);
-
-      await t.service.requestRefresh({ vendor, force: true });
       expect(t.calls(vendor)).toBe(2);
-      t.advance(QUOTA_REFRESH_MIN_INTERVAL_MS);
-      await t.service.requestRefresh();
+
+      t.advance(QUOTA_REFRESH_MIN_INTERVAL_MS - 1);
+      await t.service.getSnapshot();
+      expect(t.calls(vendor)).toBe(2);
+      t.advance(1);
+      await t.service.getSnapshot();
       expect(t.calls(vendor)).toBe(3);
+    });
+
+    it("lands a probe that answers just before the timeout, and a second open meanwhile joins it", async () => {
+      const t = rig(vendor, { used: 33, slowMs: 1_000 });
+      const first = t.service.requestRefresh();
+      await expect.poll(() => t.calls(vendor), { timeout: 15_000 }).toBe(1);
+      t.advance(FETCHED_QUOTA_TIMEOUT_MS - 1);
+      const second = t.service.requestRefresh();
+      expect(statusOf(t.service.snapshot(), vendor)).toMatchObject({ refreshing: true });
+      await Promise.all([first, second]);
+      expect(t.calls(vendor)).toBe(1);
+      expect(usedOf(t.service.snapshot(), vendor)).toEqual([33]);
+      expect(statusOf(t.service.snapshot(), vendor)).toMatchObject({ refreshing: false, lastAttempt: { outcome: "ok" } });
+    });
+
+    it("counts an answer whose windows all reset while it was on its way as failed, not as a vendor without usage", async () => {
+      const t = rig(vendor, { used: 33, slowMs: 1_000 });
+      const probe = t.service.requestRefresh();
+      await expect.poll(() => t.calls(vendor), { timeout: 15_000 }).toBe(1);
+      t.advance(4 * 3600_000);
+      await probe;
+      expect(statusOf(t.service.snapshot(), vendor)).toMatchObject({ refreshing: false, fetchedAt: null, lastAttempt: { outcome: "failed" } });
     });
 
     it("reports refreshing while a probe runs and never lets a superseded probe overwrite a newer login", async () => {
@@ -217,6 +241,19 @@ describe("every quota-capable vendor recovers its usage after a login change wit
       expect(statusOf(first, vendor)).toEqual({ vendor, fetchedAt: null, refreshing: false, lastAttempt: null });
       expect(t.calls(vendor)).toBe(0);
     });
+  });
+
+  it("reports refreshing in the very next snapshot, while credentials are still being checked", async () => {
+    const [vendor] = QUOTA_VENDORS;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const t = rig(vendor!, { used: 8 }, { onBeforeRefresh: () => gate });
+    const refresh = t.service.requestRefresh();
+    expect(statusOf(t.service.snapshot(), vendor!)).toMatchObject({ refreshing: true, lastAttempt: null });
+    release();
+    await refresh;
+    expect(usedOf(t.service.snapshot(), vendor!)).toEqual([8]);
+    expect(statusOf(t.service.snapshot(), vendor!)).toMatchObject({ refreshing: false, lastAttempt: { outcome: "ok" } });
   });
 
   it("lists only vendors whose CLI is installed", async () => {

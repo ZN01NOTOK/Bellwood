@@ -178,6 +178,25 @@ describe("opening Usage probes again and shows only what the probes answered", (
     expect(shownPercent()).toBeNull();
   });
 
+  it("shows a failed poll after refresh acknowledgement and recovers on the next poll", async () => {
+    const user = startUser();
+    await boot();
+    await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
+    await openUsage(user);
+    expect(refreshCalls()).toHaveLength(1);
+    expect(within(claudeSection()!).getByText("Loading…")).toBeVisible();
+
+    hold = { status: 503, body: { error: "unavailable" } };
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    await waitFor(() => expect(within(claudeSection()!).getByText("Couldn't update")).toBeVisible());
+    expect(shownPercent()).toBeNull();
+    hold = null;
+    settle({ used: 7, fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
+    await tick(QUOTA_REFRESHING_POLL_MS + 50);
+    await waitFor(() => expect(shownPercent()).toBe("7"));
+    expect(refreshCalls()).toHaveLength(1);
+  });
+
   it("shows Loading until the first reading arrives", async () => {
     daemon = { used: null, fetchedAt: null, refreshing: false, lastAttempt: null };
     const user = startUser();

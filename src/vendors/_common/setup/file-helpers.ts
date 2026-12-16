@@ -112,27 +112,27 @@ export function runShortSubcommand(
     let stderr = "";
     let settled = false;
 
-    const finish = (err: Error | null, code: number | null = null) => {
+    const finish = async (err: Error | null, code: number | null = null, stop = err !== null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      if (err) {
-        if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-          void killChildAndWait(child).finally(() => reject(err));
-        } else {
-          reject(err);
-        }
+      const result = { code, stdout, stderr };
+      try {
+        if (stop && child.pid !== undefined && child.exitCode === null && child.signalCode === null) await killChildAndWait(child);
+      } catch (cleanupError) {
+        reject(err ?? cleanupError);
         return;
       }
-      resolve({ code, stdout, stderr });
+      if (err) reject(err);
+      else resolve(result);
     };
 
-    const onAbort = () => finish(new Error("cancelled"));
+    const onAbort = () => void finish(new Error("cancelled"));
     signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => finish(new Error(`Command timed out after ${timeoutMs}ms`)), timeoutMs);
+    const timer = setTimeout(() => void finish(new Error(`Command timed out after ${timeoutMs}ms`)), timeoutMs);
 
-    child.once("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
+    child.once("error", (err) => void finish(err instanceof Error ? err : new Error(String(err))));
     child.stdin.on("error", () => {});
     if (stdinText !== undefined) {
       child.stdin.end(stdinText);
@@ -150,9 +150,9 @@ export function runShortSubcommand(
     child.stderr.on("data", (chunk: string) => {
       if (stderr.length < SHORT_OUTPUT_MAX_CHARS) {
         stderr += chunk.slice(0, SHORT_OUTPUT_MAX_CHARS - stderr.length);
-        if (options.stopOnStderr?.test(stderr)) void killChildAndWait(child);
+        if (options.stopOnStderr?.test(stderr)) void finish(null, null, true);
       }
     });
-    child.once("close", (code) => finish(null, code));
+    child.once("close", (code) => void finish(null, code));
   });
 }

@@ -114,7 +114,7 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
       f.ledger.applyDriverEvent(next, { type: "message.processing", messageIds: [later], at: ++f.clock.now });
       f.ledger.applyDriverEvent(next, { type: "turn.ended", ok: true, interrupted: false, messageIds: [later], durationMs: 10, at: ++f.clock.now });
 
-      // Switch again while an off-graph Worker is running, then let its report arrive as the new session's first message.
+
       const solo = f.ledger.hubCall(next, "worker.start", { title: "后台验证", task: "验证", noWorktree: true }).data.worker;
       f.ledger.editPersona(f.lin.pmId, { vendor: "claude", model: "claude-opus-4-6" }, { kind: "user" });
       const third = pmSessions()[2]!;

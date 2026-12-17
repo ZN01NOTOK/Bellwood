@@ -299,7 +299,7 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
       expect(isPmAgendaItemOpen(f.db, f.lin.pmId, line.ref)).toBe(line.needsPm);
     }
 
-    // Switch vendor 5 minutes in and renew session 10 minutes in: neither wakes the idle PM nor resets waitSince.
+
     f.clock.now = waitSince + 5 * MINUTE;
     f.ledger.editPersona(f.lin.pmId, { vendor: "codex", model: "gpt-6-luna" }, { kind: "user" });
     const switchedSessionId = f.db
@@ -366,11 +366,11 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
       )!.id;
     };
 
-    // Replied legacy handover rows stay valid in ledger history without consuming overdue reminder rounds.
+
     insertLegacy(41, "replied");
     expect(dueAgendaRemindersOf(f.db, f.clock.now + 15 * MINUTE)).toHaveLength(1);
 
-    // A pre-upgrade queued legacy handover notice remains deliverable while its ref is open, and retires cleanly once resolved.
+
     const queuedLegacyId = insertLegacy(42, "queued");
     expect(f.ledger.isSystemMessageCurrent!(queuedLegacyId)).toBe(true);
     expect(canDeliverSystemMessage(f.ledger, f.lin.sessionId, queuedLegacyId)).toBe(true);

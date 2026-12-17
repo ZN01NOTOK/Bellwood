@@ -376,9 +376,9 @@ export function graphStillUsesStepWorktree(db: Db, projectId: number, maps: Step
 
 function resolveReviewPlan(db: Db, input: PlanInput): Extract<StepWorkspacePlan, { kind: "review" }> {
   const { graphRow, step } = input;
-  if (step.base !== null) return { kind: "review", branch: step.base, implWorktreePath: null };
+  if (step.base !== null) return { kind: "review", branch: step.base };
   const target = resolveImplicitReviewTarget(step.node_key, input);
-  if (target.kind === "branch") return { kind: "review", branch: target.branch, implWorktreePath: null };
+  if (target.kind === "branch") return { kind: "review", branch: target.branch };
   const upStep = target.kind === "step" ? input.byKey.get(target.stepKey) : undefined;
   const worker = upStep === undefined ? null : latestWorktreeWorker(db, graphRow.project_id, upStep);
   if (worker === null) {
@@ -387,36 +387,7 @@ function resolveReviewPlan(db: Db, input: PlanInput): Extract<StepWorkspacePlan,
       `审查步骤「${step.node_key}」找不到被审分支：上一步没有在 worktree 分支上干活的 Worker（比如在主文件夹里干的）。用 ${HUB_COMMAND} graph patch 给它写 "base": "<被审分支>"`,
     );
   }
-  return { kind: "review", branch: worker.branch, implWorktreePath: worker.worktree_path };
-}
-
-// Fork instead of inheriting when an open Worker on the directory is still active on another step (endOpenUpstreamIn preserves it).
-function canInheritWorktree(db: Db, worktreePath: string, input: PlanInput): boolean {
-  const { step } = input;
-  const ancestorIds = collectAncestorWorkerIds(step.node_key, input);
-  if (step.active_worker_id !== null) ancestorIds.add(step.active_worker_id);
-  const otherActiveIds = new Set<number>();
-  for (const n of input.byKey.values()) {
-    if (n.node_key !== step.node_key && n.active_worker_id !== null) {
-      otherActiveIds.add(n.active_worker_id);
-    }
-  }
-  const users = db.all<{ id: number; status: string; active_elsewhere: number }>(
-    `SELECT w.id,
-            w.status,
-            EXISTS (
-              SELECT 1 FROM task_graph_steps s
-               WHERE s.active_worker_id = w.id
-                 AND s.id != ?
-            ) AS active_elsewhere
-       FROM workers w
-      WHERE w.worktree_path = ?`,
-    step.id,
-    worktreePath,
-  );
-  return !users.some(
-    (o) => !ancestorIds.has(o.id) || (o.status === "open" && (o.active_elsewhere === 1 || otherActiveIds.has(o.id))),
-  );
+  return { kind: "review", branch: worker.branch };
 }
 
 export function resolveWorkspacePlan(db: Db, input: PlanInput): StepWorkspacePlan {
@@ -431,8 +402,12 @@ export function resolveWorkspacePlan(db: Db, input: PlanInput): StepWorkspacePla
   }
   const { step: upStep, worker: w } = continued;
   const contested = isStepWorktreeContestedMemo(db, graphRow.project_id, upStep.node_key, input, memo);
-  if (!contested && w.worktree_path && existsSync(w.worktree_path) && canInheritWorktree(db, w.worktree_path, input)) {
-    return { kind: "inherit", fromWorkerId: w.id, worktreePath: w.worktree_path, branch: w.branch, baseCommit: w.base_commit };
+  if (!contested && w.worktree_path && existsSync(w.worktree_path)) {
+    const ancestorIds = collectAncestorWorkerIds(step.node_key, input);
+    const otherUsers = db.all<{ id: number }>("SELECT id FROM workers WHERE worktree_path = ?", w.worktree_path);
+    if (!otherUsers.some((o) => !ancestorIds.has(o.id))) {
+      return { kind: "inherit", fromWorkerId: w.id, worktreePath: w.worktree_path, branch: w.branch, baseCommit: w.base_commit };
+    }
   }
   return { kind: "fork", baseBranch: w.branch };
 }

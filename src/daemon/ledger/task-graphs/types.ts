@@ -115,7 +115,7 @@ export type StepWorkspacePlan =
   | { kind: "inherit"; fromWorkerId: WorkerId; worktreePath: string; branch: string; baseCommit: string }
   | { kind: "fork"; baseBranch: string }
   | { kind: "fresh" }
-  | { kind: "review"; branch: string; implWorktreePath: string | null };
+  | { kind: "review"; branch: string };
 
 export interface WorkerBindTarget {
   stepId?: number;
@@ -140,7 +140,6 @@ export interface WorkerBindTarget {
   total: number;
   activeWorkerId: WorkerId | null;
   workerIds: WorkerId[];
-  ancestorWorkerIds: ReadonlySet<WorkerId>;
   workspacePlan: StepWorkspacePlan;
   buildFirstMessage: (
     sessionId: SessionId,
@@ -171,7 +170,6 @@ export interface TaskGraphWorkersBridge {
       effort: string | null;
       readonly: boolean;
       capabilities: WorkerCapabilities;
-      ancestorWorkerIds: ReadonlySet<WorkerId>;
       sandboxStepId?: number;
       maxTimeMs: number | null;
       workspacePlan: StepWorkspacePlan;

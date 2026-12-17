@@ -36,7 +36,7 @@ import {
 } from "./store.ts";
 import type { StepWorkspacePlan, TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow, WorkerBindTarget } from "./types.ts";
 import { collectDirectUpstreams, upstreamStatusEntries } from "./upstream.ts";
-import { collectAncestorWorkerIds, findActiveDownstream, resolveWorkspacePlan, upstreamDeliveredCommit, type PlanInput } from "./workspace.ts";
+import { findActiveDownstream, resolveWorkspacePlan, upstreamDeliveredCommit, type PlanInput } from "./workspace.ts";
 
 function activeStepOfWorker(g: TaskGraphCtx, workerId: WorkerId): { node: TaskNodeDbRow; graphRow: TaskGraphDbRow } | null {
   const node = stepOfActiveWorker(g.db, workerId);
@@ -107,7 +107,6 @@ export function prepareWorkerBind(g: TaskGraphCtx, pmId: PmId, rawNodeKey: TaskN
     total: pos.total,
     activeWorkerId: node.active_worker_id,
     workerIds: workerIdsOf(node),
-    ancestorWorkerIds: collectAncestorWorkerIds(node.node_key, maps),
     workspacePlan,
     buildFirstMessage: (sessionId, opts) =>
       buildStepFirstMessage({

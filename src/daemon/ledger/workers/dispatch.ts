@@ -26,7 +26,7 @@ import {
   kickOffWorkerIn,
   probeWorkspaceForStep,
 } from "./create.ts";
-import { endOpenUpstreamIn } from "./lifecycle.ts";
+import { assertWorktreeFree } from "./lifecycle.ts";
 import { requireSandboxRequest } from "./sandbox.ts";
 import { newReviewJson, validMaxTimeMs, validTask } from "./text.ts";
 import type { WorkersCtx } from "./types.ts";
@@ -146,7 +146,7 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
   const plan = input.workspacePlan;
   const forceDetached = plan.kind !== "review" && useDetachedReadonly;
   const inheritedPlan = !forceDetached && plan.kind === "inherit" ? plan : null;
-  if (!forceDetached || plan.kind !== "inherit") endOpenUpstreamIn(w, p, plan, input.ancestorWorkerIds);
+  if (inheritedPlan !== null) assertWorktreeFree(w, inheritedPlan.worktreePath);
   const probe =
     plan.kind === "inherit" || plan.kind === "review"
       ? { isRepoWithCommit: true, hasUncommittedChanges: false }

@@ -30,7 +30,6 @@ interface SpecStep {
   skipped?: boolean;
   base?: string | null;
   status?: "pending" | "running" | "waiting" | "done" | "cancelled";
-  activeWorkerId?: number | null;
   workerIds?: number[];
   artifactJson?: string | null;
   deps?: TaskNodeKey[];
@@ -84,7 +83,7 @@ function makeStepMaps(steps: readonly SpecStep[]): StepMaps {
       waiting_for: null,
       skipped: s.skipped ? 1 : 0,
       sort_order: i,
-      active_worker_id: s.activeWorkerId ?? null,
+      active_worker_id: null,
       worker_ids_json: JSON.stringify(s.workerIds ?? []),
       artifact_json: s.artifactJson ?? null,
       gate_question: null,
@@ -658,7 +657,6 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(resolveWorkspacePlan(db, planFor(serial, "rev2"))).toEqual({
       kind: "review",
       branch: "feature/a",
-      implWorktreePath: wt,
     });
     expect(resolveStepLineage("fix", serial)).toEqual<StepUpstreamLineage>({ kind: "step", stepKey: "impl" });
     expect(resolveWorkspacePlan(db, planFor(serial, "fix"))).toEqual({
@@ -731,7 +729,7 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
       { key: "rev2", review: true, base: "feature/c", status: "done", deps: ["rev1"] },
       { key: "fix", status: "pending", deps: ["rev2"] },
     ]);
-    expect(resolveWorkspacePlan(db, planFor(explicitOverrideFork, "rev2"))).toEqual({ kind: "review", branch: "feature/c", implWorktreePath: null });
+    expect(resolveWorkspacePlan(db, planFor(explicitOverrideFork, "rev2"))).toEqual({ kind: "review", branch: "feature/c" });
     expect(resolveWorkspacePlan(db, planFor(explicitOverrideFork, "fix"))).toEqual({ kind: "fork", baseBranch: "feature/c" });
     expect(graphStillUsesStepWorktree(db, 1, explicitOverrideFork, "impl")).toBe(false);
 
@@ -771,7 +769,6 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(resolveWorkspacePlan(db, planFor(parallelExplicitToImplicit, "rev3"))).toEqual({
       kind: "review",
       branch: "feature/a",
-      implWorktreePath: wtA,
     });
     expect(resolveWorkspacePlan(db, planFor(parallelExplicitToImplicit, "fix"))).toMatchObject({ kind: "inherit", branch: "feature/a", worktreePath: wtA });
     expect(graphStillUsesStepWorktree(db, 1, parallelExplicitToImplicit, "impl")).toBe(true);
@@ -803,7 +800,7 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
       { key: "rev2", review: true, status: "done", deps: ["impl"] },
       { key: "fix", status: "pending", deps: ["rev1b", "rev2"] },
     ]);
-    expect(resolveWorkspacePlan(db, planFor(asymmetricReset, "rev1b"))).toEqual({ kind: "review", branch: "feature/a", implWorktreePath: wtA });
+    expect(resolveWorkspacePlan(db, planFor(asymmetricReset, "rev1b"))).toEqual({ kind: "review", branch: "feature/a" });
     expect(resolveWorkspacePlan(db, planFor(asymmetricReset, "fix"))).toMatchObject({ kind: "inherit", branch: "feature/a", worktreePath: wtA });
     expect(graphStillUsesStepWorktree(db, 1, asymmetricReset, "impl")).toBe(true);
 
@@ -827,12 +824,10 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(resolveWorkspacePlan(db, planFor(standaloneChain, "rev3"))).toEqual({
       kind: "review",
       branch: "feature/b",
-      implWorktreePath: null,
     });
     expect(resolveWorkspacePlan(db, planFor(standaloneChain, "rev4"))).toEqual({
       kind: "review",
       branch: "feature/b",
-      implWorktreePath: null,
     });
     expect(resolveWorkspacePlan(db, planFor(standaloneChain, "fix"))).toEqual({
       kind: "fork",
@@ -980,43 +975,5 @@ describe("Unchanged workspace boundaries (regression baseline, passes before and
         ],
       ),
     ).toThrow(/被审分支/);
-  });
-
-  it("forks writable continuer when an open ancestor Worker is still active on another step, while keeping detached review and same-step replacement", () => {
-    const wt = makeDir("wt-reopened-ancestor");
-    seedWorker(db, { id: 1, branch: "hub/1-build", worktreePath: wt, baseCommit: "11111111", status: "ended" });
-    seedWorker(db, { id: 2, branch: "hub/1-build", worktreePath: wt, baseCommit: null, status: "open" });
-
-    const reopenedAncestor = makeStepMaps([
-      { key: "build", status: "running", activeWorkerId: 2, workerIds: [1, 2] },
-      { key: "accept", status: "waiting", workerIds: [], deps: ["build"] },
-      { key: "review", review: true, status: "waiting", deps: ["build"] },
-    ]);
-    expect(resolveWorkspacePlan(db, planFor(reopenedAncestor, "accept"))).toEqual({ kind: "fork", baseBranch: "hub/1-build" });
-    expect(resolveWorkspacePlan(db, planFor(reopenedAncestor, "review"))).toEqual({
-      kind: "review",
-      branch: "hub/1-build",
-      implWorktreePath: wt,
-    });
-
-    const sameStepReplace = makeStepMaps([
-      { key: "build", status: "done", workerIds: [1] },
-      { key: "accept", status: "running", activeWorkerId: 2, workerIds: [2], deps: ["build"] },
-    ]);
-    expect(resolveWorkspacePlan(db, planFor(sameStepReplace, "accept"))).toMatchObject({
-      kind: "inherit",
-      worktreePath: wt,
-      branch: "hub/1-build",
-    });
-
-    const leftoverOpenAncestor = makeStepMaps([
-      { key: "build", status: "done", workerIds: [1, 2] },
-      { key: "accept", status: "pending", deps: ["build"] },
-    ]);
-    expect(resolveWorkspacePlan(db, planFor(leftoverOpenAncestor, "accept"))).toMatchObject({
-      kind: "inherit",
-      worktreePath: wt,
-      branch: "hub/1-build",
-    });
   });
 });

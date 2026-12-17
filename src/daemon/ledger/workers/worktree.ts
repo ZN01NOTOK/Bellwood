@@ -78,15 +78,7 @@ export function getWorktreeTask(w: WorkersCtx, workerId: WorkerId): WorktreeTask
                 ? { base: plan.branch, ...expectedField }
                 : {}),
           }
-        : {
-            kind: "branch",
-            branch: worker.branch,
-            ...(plan?.kind === "fork"
-              ? { base: plan.baseBranch, ...expectedField }
-              : plan?.kind === "inherit" && plan.worktreePath !== worktreePath
-                ? { base: plan.branch, ...expectedField }
-                : {}),
-          };
+        : { kind: "branch", branch: worker.branch, ...(plan?.kind === "fork" ? { base: plan.baseBranch, ...expectedField } : {}) };
   return {
     workerId,
     sessionId: workerSession(w, workerId).id,

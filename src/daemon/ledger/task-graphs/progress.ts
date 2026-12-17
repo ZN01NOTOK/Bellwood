@@ -21,7 +21,7 @@ import { admitStep, queueStep, unqueueSteps } from "./slots.ts";
 import { validateDagAndOrder } from "./spec.ts";
 import { buildGraphMaps, hasPendingStepAsk, touchGraph } from "./store.ts";
 import { collectDirectUpstreams } from "./upstream.ts";
-import { resolveWorkspacePlan } from "./workspace.ts";
+import { collectAncestorWorkerIds, resolveWorkspacePlan } from "./workspace.ts";
 import {
   emptyProgress,
   type GraphMaps,
@@ -115,6 +115,7 @@ function dispatchWorkerIn(
     effort: node.effort,
     readonly: node.readonly === 1,
     capabilities: readWorkerCapabilities(g.db, { table: "task_graph_step_capabilities", stepId: node.id }),
+    ancestorWorkerIds: collectAncestorWorkerIds(node.node_key, maps),
     maxTimeMs: node.max_time_ms,
     sandboxStepId: readStepNoOuterSandbox(g.db, node.id) ? node.id : undefined,
     workspacePlan,

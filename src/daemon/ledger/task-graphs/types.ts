@@ -140,6 +140,7 @@ export interface WorkerBindTarget {
   total: number;
   activeWorkerId: WorkerId | null;
   workerIds: WorkerId[];
+  ancestorWorkerIds: ReadonlySet<WorkerId>;
   workspacePlan: StepWorkspacePlan;
   buildFirstMessage: (
     sessionId: SessionId,
@@ -170,6 +171,7 @@ export interface TaskGraphWorkersBridge {
       effort: string | null;
       readonly: boolean;
       capabilities: WorkerCapabilities;
+      ancestorWorkerIds: ReadonlySet<WorkerId>;
       sandboxStepId?: number;
       maxTimeMs: number | null;
       workspacePlan: StepWorkspacePlan;

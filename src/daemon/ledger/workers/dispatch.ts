@@ -146,7 +146,7 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
   const plan = input.workspacePlan;
   const forceDetached = plan.kind !== "review" && useDetachedReadonly;
   const inheritedPlan = !forceDetached && plan.kind === "inherit" ? plan : null;
-  if (!forceDetached || plan.kind !== "inherit") endOpenUpstreamIn(w, p, plan);
+  if (!forceDetached || plan.kind !== "inherit") endOpenUpstreamIn(w, p, plan, input.ancestorWorkerIds);
   const probe =
     plan.kind === "inherit" || plan.kind === "review"
       ? { isRepoWithCommit: true, hasUncommittedChanges: false }

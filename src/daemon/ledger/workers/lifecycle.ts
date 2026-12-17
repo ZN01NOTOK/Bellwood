@@ -49,13 +49,26 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   return { ended, interrupted, nodeNote };
 }
 
-export function endOpenUpstreamIn(w: WorkersCtx, p: Pending, plan: StepWorkspacePlan): void {
+// End only leftover open ancestor Workers of this step; never touch an active Worker bound to a step.
+export function endOpenUpstreamIn(
+  w: WorkersCtx,
+  p: Pending,
+  plan: StepWorkspacePlan,
+  ancestorWorkerIds: ReadonlySet<WorkerId>,
+): void {
   const path = plan.kind === "inherit" ? plan.worktreePath : plan.kind === "review" ? plan.implWorktreePath : null;
-  if (path === null) return;
+  if (path === null || ancestorWorkerIds.size === 0) return;
   for (const prevWorker of w.db.all<WorkerDbRow>(
-    "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.worktree_path = ? AND w.status = 'open' ORDER BY w.id",
+    `SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision
+       FROM workers w
+       LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id
+      WHERE w.worktree_path = ?
+        AND w.status = 'open'
+        AND NOT EXISTS (SELECT 1 FROM task_graph_steps s WHERE s.active_worker_id = w.id)
+      ORDER BY w.id`,
     path,
   )) {
+    if (!ancestorWorkerIds.has(prevWorker.id)) continue;
     endWorkerIn(w, p, prevWorker, { notifyGraph: false });
   }
 }

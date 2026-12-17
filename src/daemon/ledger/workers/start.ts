@@ -418,11 +418,13 @@ export function startIn(
   const card = w.projects.projectCard(project);
   const space = resolveStartWorkspace(w, project, card, args, context, bindTarget, takeover, useDetachedReadonly);
   const { predecessors, endedOld } = endPredecessorsIn(w, p, takeover, bindTarget);
-  if (space.effectiveInherit !== null) {
-    // Close leftover open Workers on the taken-over directory first, otherwise waitsForFirstTurn deadlocks.
-    endOpenUpstreamIn(w, p, { kind: "inherit", ...space.effectiveInherit });
-  } else if (space.reviewPlan !== null) {
-    endOpenUpstreamIn(w, p, space.reviewPlan);
+  if (bindTarget !== undefined) {
+    if (space.effectiveInherit !== null) {
+      // Close leftover open Workers on the taken-over directory first, otherwise waitsForFirstTurn deadlocks.
+      endOpenUpstreamIn(w, p, { kind: "inherit", ...space.effectiveInherit }, bindTarget.ancestorWorkerIds);
+    } else if (space.reviewPlan !== null) {
+      endOpenUpstreamIn(w, p, space.reviewPlan, bindTarget.ancestorWorkerIds);
+    }
   }
   const worker = insertWorkerRowsIn(w, p, {
     kind: "task",

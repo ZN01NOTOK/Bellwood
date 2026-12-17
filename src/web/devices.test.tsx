@@ -699,3 +699,58 @@ it("routes pins and creation to the row computer and never falls back after remo
   expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
   expect(fleet.local.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
 });
+
+it("opens navigation from an unreachable deep link on a 560px desktop", async () => {
+  vi.stubGlobal("innerWidth", 560);
+  history.replaceState(null, "", `/#/d/${TOKYO}/c/1`);
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  fleet.offline = true;
+  await boot(fleet);
+  await screen.findByText("Not connected to this computer yet");
+  await userEvent.click(screen.getByRole("button", { name: "Show project list" }));
+  const drawer = within(await screen.findByRole("dialog", { name: "Project list" }));
+  expect(drawer.getByRole("button", { name: "Router" })).toBeVisible();
+  expect(drawer.getByRole("button", { name: "Settings" })).toBeVisible();
+  await userEvent.click(drawer.getByRole("button", { name: "Local PM" }));
+  await waitFor(() => expect(location.hash).toBe("#/c/1"));
+});
+
+it("preserves the remote creation draft until its computer reconnects", async () => {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  await boot(fleet);
+  await userEvent.click(within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "New project manager" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Remote draft");
+  await userEvent.type(screen.getByRole("textbox", { name: "Main folder" }), "/remote");
+  act(() => lastSocket("tokyo").drop());
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Remote draft");
+  expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+  act(() => screen.getByRole("textbox", { name: "Name" }).closest("form")!.requestSubmit());
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
+  await waitFor(() => expect(sockets("tokyo")).toHaveLength(2), { timeout: 3000 });
+  act(() => lastSocket("tokyo").open());
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)[0]?.body).toMatchObject({ name: "Remote draft", folder: "/remote" });
+  expect(fleet.local.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
+});
+
+it.each(["reopen remote", "open local", "switch selection"])("ignores a late creation after %s", async (action) => {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  let finish!: () => void;
+  fleet.remote.createPm = () => new Promise(resolve => { finish = () => resolve({ status: 201, body: { pmId: 50, conversationId: 50 } }); });
+  await boot(fleet);
+  const openOn = (name: string) => userEvent.click(within(screen.getByRole("region", { name })).getByRole("button", { name: "New project manager" }));
+  await openOn("东京");
+  await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Old");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  if (action === "switch selection") {
+    await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
+    await userEvent.click(screen.getByRole("option", { name: "Mac" }));
+  } else {
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await openOn(action === "open local" ? "Mac" : "东京");
+  }
+  await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "New draft");
+  await act(async () => finish());
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("New draft");
+  expect(location.hash).toBe("");
+});

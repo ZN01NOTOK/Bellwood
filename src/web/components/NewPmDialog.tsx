@@ -1,6 +1,6 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { Loader2, TriangleAlert } from "../ui/icons.ts";
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   MAX_PERSONA_BYTES,
   isSelectable,
@@ -12,7 +12,7 @@ import {
 } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import { DeviceScope, useClient } from "../device-scope.tsx";
-import { isReadOnly, type DeviceKey, type DeviceStatus } from "../devices.ts";
+import type { DeviceKey, DeviceStatus } from "../devices.ts";
 import { errorText, nameError, errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useModelCatalog, useModelCatalogs } from "../models.tsx";
@@ -46,11 +46,16 @@ function NewPmForm({
 }: {
   mobile: boolean;
   deviceRow: ReactNode;
-  canWrite: (() => boolean) | undefined;
+  canWrite: () => boolean;
   onCreated: (conversationId: ConversationId) => void;
   onManageProviders?: () => void;
 }) {
   const client = useClient();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const allCatalogs = useModelCatalogs();
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
@@ -71,10 +76,12 @@ function NewPmForm({
   const agentCatalog = useModelCatalog(agent.vendor);
   const agentResult = settingOf(agent, agentCatalog);
   const vendorUsable = isSelectable(agentCatalog.availability);
-  const canSubmit = cleanName !== null && !personaTooLong && agentResult.ok && vendorUsable && !busy;
+  const writable = canWrite();
+  const canSubmit = writable && cleanName !== null && !personaTooLong && agentResult.ok && vendorUsable && !busy;
   const providerNotice = newPmProviderNotice(agentCatalog, allCatalogs);
 
   const pickFolder = async () => {
+    if (!canWrite()) return;
     setPicking(true);
     setPickError(null);
     try {
@@ -90,7 +97,7 @@ function NewPmForm({
 
   const submit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (cleanName === null || !canSubmit || !agentResult.ok || canWrite?.() === false) return;
+    if (cleanName === null || !canSubmit || !agentResult.ok || !canWrite()) return;
     setBusy(true);
     setError(null);
     try {
@@ -104,9 +111,10 @@ function NewPmForm({
         persona,
         ...(mainFolder ? { folder: mainFolder } : {}),
       });
-      onCreated(res.conversationId);
+      if (active.current) onCreated(res.conversationId);
     } catch (err) {
       setError(errorText(err));
+    } finally {
       setBusy(false);
     }
   };
@@ -147,7 +155,7 @@ function NewPmForm({
                     onChange={(e) => setFolder(e.target.value)}
                   />
                   {canPick && (
-                    <InfoAction className="shrink-0" disabled={picking || busy} onClick={() => void pickFolder()}>
+                    <InfoAction className="shrink-0" disabled={!writable || picking || busy} onClick={() => void pickFolder()}>
                       {picking && <Loader2 className="size-3.5" aria-hidden="true" />}
                       Choose…
                     </InfoAction>
@@ -227,13 +235,16 @@ export function NewPmDialog({
         fullScreen={mobile}
         onOpenAutoFocus={mobile ? (e) => e.preventDefault() : undefined}
       >
-        <DevicePicker
-          mobile={mobile}
-          devices={devices}
-          defaultDevice={defaultDevice}
-          onCreated={onCreated}
-          {...(onManageProviders !== undefined ? { onManageProviders } : {})}
-        />
+        {open && (
+          <DevicePicker
+            key={defaultDevice}
+            mobile={mobile}
+            devices={devices}
+            defaultDevice={defaultDevice}
+            onCreated={onCreated}
+            {...(onManageProviders !== undefined ? { onManageProviders } : {})}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -254,7 +265,7 @@ function DevicePicker({
 }) {
   const [key, setKey] = useState(defaultDevice);
   const device = devices.find((d) => d.key === key);
-  if (!device || device.status !== "online") return <p role="status">Computer unavailable</p>;
+  if (!device) return <p role="status">Computer unavailable</p>;
   const deviceRow =
     devices.length > 1 ? (
       <SettingsRow label="Device">
@@ -265,7 +276,7 @@ function DevicePicker({
             </SelectTrigger>
             <SelectContent>
               {devices.map((d) => (
-                <SelectItem key={d.key} value={d.key} disabled={isReadOnly(d.status)}>
+                <SelectItem key={d.key} value={d.key} disabled={d.status !== "online"}>
                   {d.name}
                 </SelectItem>
               ))}
@@ -280,7 +291,7 @@ function DevicePicker({
         key={device.key}
         mobile={mobile}
         deviceRow={deviceRow}
-        canWrite={device.canWrite}
+        canWrite={() => device.status === "online" && device.canWrite?.() !== false}
         onCreated={(conversationId) => { if (device.canWrite?.() !== false) onCreated(device.key, conversationId); }}
         {...(onManageProviders !== undefined ? { onManageProviders: () => onManageProviders(device.key) } : {})}
       />

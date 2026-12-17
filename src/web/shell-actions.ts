@@ -115,11 +115,12 @@ export function useDeviceSettings(
 
 export function newPmDevicesOf(
   devices: readonly DeviceView[],
-  clientForDevice: (key: DeviceKey) => HubClient | null,
+  hubFor: (key: DeviceKey) => { key: DeviceKey; client: HubClient },
+  writableClient: (key: DeviceKey) => HubClient | null,
 ): NewPmDevice[] {
   return devices.flatMap((d) => {
-    const client = clientForDevice(d.key);
-    return client ? [{ key: d.key, name: d.info.name, status: d.status, client, canWrite: () => clientForDevice(d.key) === client, server: d.state.server }] : [];
+    const { key, client } = hubFor(d.key);
+    return key === d.key ? [{ key, name: d.info.name, status: d.status, client, canWrite: () => writableClient(key) === client, server: d.state.server }] : [];
   });
 }
 

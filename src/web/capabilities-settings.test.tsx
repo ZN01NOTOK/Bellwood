@@ -445,17 +445,18 @@ describe("多设备 Router 提级与顶栏入口", () => {
         for (const ws of FakeWebSocket.instances) ws.open();
       });
 
-      // Top bar stays clean without Hosted on subtitle; Capabilities popover is compact (no Hosted on header, no vendor list, .info-sheet hides .capability-desc).
       const routerHeader = (await screen.findByRole("heading", { level: 1, name: "Router" })).closest("header")!;
       expect(within(routerHeader).queryByText(/Hosted on/)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Router capabilities" }));
       const popover = await screen.findByRole("dialog", { name: "Router capabilities" });
+      await user.click(await within(popover).findByRole("button", { name: /^Shared/, expanded: false }));
       expect(await within(popover).findByRole("switch", { name: "tokyo-tool" })).toBeInTheDocument();
       expect(within(popover).queryByText(/Hosted on/)).toBeNull();
       expect(within(popover).queryByText(/Claude Code/)).toBeNull();
-      const popoverDesc = within(popover).getByText("Run remote diagnostics");
-      expect(popoverDesc).toHaveClass("capability-desc");
-      expect(popoverDesc.closest(".info-sheet")).not.toBeNull();
+      const popoverLabel = within(popover).getByText("tokyo-tool");
+      expect(popoverLabel).toHaveAttribute("title", "Run remote diagnostics");
+      expect(popoverLabel.closest(".info-sheet")).not.toBeNull();
+      expect(within(popover).queryByText("Run remote diagnostics")).toBeNull();
 
       // Open in Settings closes popover and opens Settings -> Capabilities directly on the Router tab (showing host card, descriptions, and vendor audience).
       await user.click(within(popover).getByRole("button", { name: "Open in Settings" }));

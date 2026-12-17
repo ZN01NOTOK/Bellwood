@@ -478,7 +478,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const look = active?.look ?? NO_LOOK;
   const listEntries = reuseEntryList(prevEntriesRef.current, state.phase === "ready" ? entries : EMPTY_ENTRIES);
   prevEntriesRef.current = listEntries;
-  const newPmDevices = !creating ? EMPTY_NEW_PM_DEVICES : newPmDevicesOf(fleet.devices, writableClient);
+  const newPmDevices = !creating ? EMPTY_NEW_PM_DEVICES : newPmDevicesOf(fleet.devices, fleetHub, writableClient);
   return {
     ...shared,
     content: {

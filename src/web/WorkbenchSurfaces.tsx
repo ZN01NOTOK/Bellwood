@@ -78,10 +78,10 @@ export function FullPage({
   );
 }
 
-function DeviceWaiting({ connecting, name }: { connecting: boolean; name: string }) {
+function DeviceWaiting({ connecting, name, leading }: { connecting: boolean; name: string; leading: React.ReactNode }) {
   return (
     <>
-      <header data-window-drag className="flex h-11 shrink-0 items-center px-3" />
+      <header data-window-drag className="flex h-11 shrink-0 items-center px-3">{leading}</header>
       {connecting ? (
         <FullPage busy title="Loading…" />
       ) : (
@@ -125,7 +125,7 @@ function ConversationPane({
     (pmId: number, page?: Parameters<typeof openPmProfile>[1]) => guard(() => openPmProfile(pmId, page)),
     [guard, openPmProfile],
   );
-  if (state.phase !== "ready") return <DeviceWaiting connecting={current.status === "connecting"} name={current.info.name} />;
+  if (state.phase !== "ready") return <DeviceWaiting connecting={current.status === "connecting"} name={current.info.name} leading={leading} />;
   if (c.active && c.view) {
     return (
       <Conversation

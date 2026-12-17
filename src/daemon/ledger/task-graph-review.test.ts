@@ -691,6 +691,56 @@ describe("审查步骤只查不修", () => {
     ledger.hubCall(lin.sessionId, "worker.end", { workerId });
     createSessionStore(db).update(sessionOf(workerId).id, { status: "ended", pid: null });
   };
+  it.each(["replace", "reject", "interrupt"])("invalidates review evidence after %s", async (path) => {
+    const { graph, wReview, sha } = await startReview({ confirm: true });
+    const patch = (spec: object) => ledger.hubCall(lin.sessionId, "graph.patch", { graphId: graph.id, specJson: JSON.stringify(spec) });
+    const done = (nodeKey: string) => ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey });
+    await reportTurn(wReview, report({ summary: "Reviewed A", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release A?" }).data.messageId;
+    endWorker(wReview);
+    if (path === "replace") {
+      patch({ addSteps: [{ key: "b", title: "B", deps: [] }] });
+      ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "b", branch: "main", commit: git(repoDir, "rev-parse", "main") });
+      patch({ updateSteps: [{ key: "review", deps: ["impl"] }] });
+      expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBeFalsy();
+      patch({ updateSteps: [{ key: "review", deps: ["b"] }] });
+      expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBe(true);
+      expect(() => ledger.decideTaskNode(graph.id, "review", { askMessageId, choice: "通过", clientId: "obsolete" })).toThrow(/已经被处理/);
+      expect(stepState(graph.id, "docs")).toBe("pending");
+    } else {
+      ledger.decideTaskNode(graph.id, "review", { askMessageId, choice: "打回", clientId: "reject" });
+      if (path === "interrupt") endWorker(startStep(graph.id, "review"));
+      endWorker(startStep(graph.id, "impl"));
+      done("impl");
+      done("review");
+    }
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(node.artifact?.reviewVerdict).toBeUndefined();
+    expect(node.artifact?.verifiedCommit).toBeUndefined();
+  });
+
+  it.each([false, true])("preserves an ordinary review question when answered=%s", async (answered) => {
+    const { graph, wReview } = await startReview({ confirm: true });
+    endWorker(wReview);
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Which locale?" }).data.messageId;
+    if (answered) ledger.decideTaskNode(graph.id, "review", { askMessageId, note: "English", clientId: "locale" });
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review" });
+    endWorker(activeWorkerOf(graph.id, "docs"));
+    endWorker(startStep(graph.id, "impl"));
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "impl" });
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(node.gateQuestion).toBe("Which locale?");
+    if (answered) {
+      expect(node.decision?.note).toBe("English");
+      const session = sessionOf(node.activeWorkerId!);
+      expect(db.get<{ text: string }>("SELECT text FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", session.conversation_id)?.text).toContain("English");
+    } else {
+      expect(stateOf(node)).toBe("waiting:user");
+      expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBeFalsy();
+    }
+  });
+
   const waitsForFirstTurn = (workerId: WorkerId) => {
     const s = sessionOf(workerId);
     const first = db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", s.conversation_id)!;

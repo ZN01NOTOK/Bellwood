@@ -39,7 +39,6 @@ import { collectDirectUpstreams, upstreamStatusEntries } from "./upstream.ts";
 import {
   assertUpstreamsDone,
   findActiveDownstream,
-  findIncompleteUpstream,
   resolveWorkspacePlan,
   upstreamDeliveredCommit,
   type PlanInput,
@@ -53,17 +52,12 @@ function activeStepOfWorker(g: TaskGraphCtx, workerId: WorkerId): { node: TaskNo
   return { node, graphRow };
 }
 
-function isReadyForSlot(g: TaskGraphCtx, node: TaskNodeDbRow, maps: ReturnType<typeof buildGraphMaps>): boolean {
-  if (node.status !== "pending" || stepSlotOf(g.db, node.id) === null) return false;
-  return findIncompleteUpstream(node.node_key, maps.byKey, maps.incoming) === null;
-}
-
 function assertDispatchable(g: TaskGraphCtx, node: TaskNodeDbRow, nodeKey: TaskNodeKey, maps: ReturnType<typeof buildGraphMaps>): void {
   assertUpstreamsDone(nodeKey, maps.byKey, maps.incoming, "提前派发或重派下游步骤");
   const replacing = node.active_worker_id !== null;
   const dispatchable =
     node.status === "done" ? node.skipped === 0
-      : node.status === "pending" ? isReadyForSlot(g, node, maps)
+      : node.status === "pending" ? stepSlotOf(g.db, node.id) !== null
         : node.status === "waiting" && (node.waiting_for === "pm" || isUserBlocked(g.db, node.id));
   if (!replacing && !dispatchable) {
     throw fail(

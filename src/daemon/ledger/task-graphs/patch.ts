@@ -1,5 +1,3 @@
-// Invariant: updateSteps mutates step configuration only and never transitions a waiting step to pending or dispatches a Worker.
-
 import { readStepNoOuterSandbox, writeStepNoOuterSandbox } from "../sandbox-approvals.ts";
 import { assertStepSandboxRequest } from "./sandbox.ts";
 import { taskNodeStatusText } from "../../../shared/domain.ts";
@@ -20,7 +18,7 @@ import { readWorkerCapabilities, writeWorkerCapabilities } from "../capability-r
 import { fail, type Pending } from "../context.ts";
 import { syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
 import { markStepDoneIn } from "./lifecycle.ts";
-import { recomputeGraphProgressIn } from "./progress.ts";
+import { invalidateStaleReviewIn, recomputeGraphProgressIn } from "./progress.ts";
 import { artifactWithoutWaitReason, toTaskNode } from "./rows.ts";
 import {
   assertReviewStepsHaveTarget,
@@ -288,6 +286,7 @@ interface PatchPlan {
   updates: PreparedUpdate[];
   doneSteps: TaskNodeDbRow[];
   finalEdges: TaskEdge[];
+  changedTargets: Set<TaskNodeKey>;
   rankOf: Map<TaskNodeKey, number>;
   nextGoal: string | null | undefined;
 }
@@ -328,12 +327,27 @@ function planPatch(g: TaskGraphCtx, caller: PmCaller, args: HubArgs<"graph.patch
     ],
     finalEdges,
   );
-  return { graphRow, patch, lists, existingNodes, nodesByKey, removeKeySet, added, updates, doneSteps, finalEdges, rankOf, nextGoal };
+  const changedTargets = changedDependencyTargets(existingEdges, finalEdges);
+  for (const u of updates) if (u.cur.base !== u.nextBase) changedTargets.add(u.cur.node_key);
+  return { graphRow, patch, lists, existingNodes, nodesByKey, removeKeySet, added, updates, doneSteps, finalEdges, rankOf, nextGoal, changedTargets };
+}
+
+function changedDependencyTargets(before: TaskEdgeDbRow[], after: TaskEdge[]): Set<TaskNodeKey> {
+  const removed = new Map(before.map((e) => [edgeSig(e.from_key, e.to_key), e.to_key]));
+  const changed = new Set<TaskNodeKey>();
+  for (const edge of after) {
+    if (!removed.delete(edgeSig(edge.fromKey, edge.toKey))) changed.add(edge.toKey);
+  }
+  return new Set([...changed, ...removed.values()]);
 }
 
 function applyPatchIn(g: TaskGraphCtx, p: Pending, plan: PatchPlan): void {
   const { graphRow, patch } = plan;
   const t = g.now();
+  for (const key of plan.changedTargets) {
+    const node = plan.nodesByKey.get(key);
+    if (node) invalidateStaleReviewIn(g, p, node, t);
+  }
   if (patch.title !== undefined) {
     g.db.run("UPDATE task_graphs SET title = ?, updated_at = ? WHERE id = ?", validateGraphTitle(patch.title), t, graphRow.id);
   }

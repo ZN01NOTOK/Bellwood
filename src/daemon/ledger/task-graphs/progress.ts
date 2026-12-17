@@ -16,10 +16,10 @@ import {
   renderGraphStepTask,
 } from "../task-graph-handoff.ts";
 import { userBlockedPmNote } from "../user-blockers.ts";
-import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, isStoredCheckpoint, readyOutcomeOf, workerIdsOf } from "./rows.ts";
+import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, readStoredArtifact, readyOutcomeOf, serializeArtifact, workerIdsOf } from "./rows.ts";
 import { admitStep, queueStep, unqueueSteps } from "./slots.ts";
 import { validateDagAndOrder } from "./spec.ts";
-import { buildGraphMaps, hasPendingStepAsk, touchGraph } from "./store.ts";
+import { buildGraphMaps, hasPendingStepAsk, pendingAsk, stepAskOf, touchGraph } from "./store.ts";
 import { collectDirectUpstreams } from "./upstream.ts";
 import { resolveWorkspacePlan } from "./workspace.ts";
 import {
@@ -57,18 +57,22 @@ function setStepState(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, st
   g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, artifact_json = ?, updated_at = ? WHERE id = ?", status, waitingFor, artifactJson, run.t, node.id);
 }
 
-function invalidateStaleReviewIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, node: TaskNodeDbRow): boolean {
+export function invalidateStaleReviewIn(g: TaskGraphCtx, p: Pending, node: TaskNodeDbRow, t: number): boolean {
   if (node.review !== 1 || node.skipped !== 0 || node.active_worker_id !== null) return false;
-  const stalePass = node.status === "done" || (node.status === "waiting" && isStoredCheckpoint(node));
-  if (!stalePass) return false;
-  const clearGate = node.confirm === 1 || isStoredCheckpoint(node);
-  if (clearGate && node.gate_ask_message_id !== null && hasPendingStepAsk(g, node)) {
+  const { artifact, checkpointPending, waitReason } = readStoredArtifact(node.artifact_json);
+  const ask = stepAskOf(g, node);
+  const clearGate = ask?.gateRef?.checkpoint === true;
+  if (node.status !== "done" && !checkpointPending && !clearGate && !artifact?.reviewVerdict && !artifact?.verifiedCommit) return false;
+  const unanswered = pendingAsk(ask);
+  if (clearGate && node.gate_ask_message_id !== null && unanswered) {
     g.messages.settleAskIn(p, node.gate_ask_message_id, { by: "close" });
   }
-  node.status = "pending";
-  node.waiting_for = null;
-  node.artifact_json = null;
-  node.pm_note = null;
+  if (node.status === "done" || checkpointPending || clearGate) {
+    const waitingForAnswer = !clearGate && unanswered;
+    node.status = waitingForAnswer ? "waiting" : "pending";
+    node.waiting_for = waitingForAnswer ? "user" : null;
+  }
+  node.artifact_json = serializeArtifact(null, false, undefined, node.status === "waiting" ? waitReason : undefined);
   if (clearGate) {
     node.gate_question = null;
     node.gate_options_json = null;
@@ -77,28 +81,14 @@ function invalidateStaleReviewIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, 
     node.gate_ask_message_id = null;
     node.decision_json = null;
   }
-  const flag = clearGate ? 1 : 0;
   g.db.run(
     `UPDATE task_graph_steps
-        SET status = 'pending',
-            waiting_for = NULL,
-            artifact_json = NULL,
-            pm_note = NULL,
-            gate_question = CASE WHEN ? = 1 THEN NULL ELSE gate_question END,
-            gate_options_json = CASE WHEN ? = 1 THEN NULL ELSE gate_options_json END,
-            gate_summary_md = CASE WHEN ? = 1 THEN NULL ELSE gate_summary_md END,
-            gate_recommended = CASE WHEN ? = 1 THEN NULL ELSE gate_recommended END,
-            gate_ask_message_id = CASE WHEN ? = 1 THEN NULL ELSE gate_ask_message_id END,
-            decision_json = CASE WHEN ? = 1 THEN NULL ELSE decision_json END,
+        SET status = ?, waiting_for = ?, artifact_json = ?, gate_question = ?, gate_options_json = ?,
+            gate_summary_md = ?, gate_recommended = ?, gate_ask_message_id = ?, decision_json = ?,
             updated_at = ?
       WHERE id = ?`,
-    flag,
-    flag,
-    flag,
-    flag,
-    flag,
-    flag,
-    run.t,
+    node.status, node.waiting_for, node.artifact_json, node.gate_question, node.gate_options_json,
+    node.gate_summary_md, node.gate_recommended, node.gate_ask_message_id, node.decision_json, t,
     node.id,
   );
   return true;
@@ -349,7 +339,7 @@ export function recomputeGraphProgressIn(
     const upsDone = incoming.every((u) => settled.has(u));
     const newlyUnblocked = upsDone && incoming.some((u) => touched.has(u));
     if (retractBlockedWaiting && !upsDone) {
-      if (!invalidateStaleReviewIn(g, p, run, node)) {
+      if (!invalidateStaleReviewIn(g, p, node, t)) {
         retractIfUpstreamReopened(g, run, node);
       }
     }

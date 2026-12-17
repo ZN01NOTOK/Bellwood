@@ -2842,4 +2842,130 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(putCalls()[0]!.body).toEqual({ vendor: null, model: null, effort: null });
     expect(screen.getByRole("button", { name: "Router model: Auto" })).toBeInTheDocument();
   });
+
+  function settledUnknownCatalogs(): {
+    catalogs: ModelCatalog[];
+    signedOutSpec: (typeof VENDOR_LIST)[number];
+    unknownSpec: (typeof VENDOR_LIST)[number];
+    unknownPresetShort: string;
+  } {
+    const signedOutSpec = VENDOR_LIST[0]!;
+    const unknownSpec = VENDOR_LIST.find((s) => s.id === "agy") ?? VENDOR_LIST[1]!;
+    const catalogs: ModelCatalog[] = VENDOR_LIST.map((spec) => ({
+      ...bundledModelCatalog(spec.id),
+      source: "vendor",
+      availability: spec.id === signedOutSpec.id ? "signed_out" : spec.id === unknownSpec.id ? "unknown" : "not_installed",
+    }));
+    const unknownCat = catalogs.find((c) => c.vendor === unknownSpec.id)!;
+    return {
+      catalogs,
+      signedOutSpec,
+      unknownSpec,
+      unknownPresetShort: modelShortLabel(unknownSpec.id, unknownSpec.models.routerDefault.model, unknownCat),
+    };
+  }
+
+  it("saved provider signed out with only a settled-unknown provider left: trigger and radios keep Not signed in instead of a fake Auto takeover, and the unknown provider stays selectable", async () => {
+    const { catalogs, signedOutSpec, unknownSpec, unknownPresetShort } = settledUnknownCatalogs();
+    const { localApi } = installFleet({
+      local: makeSnapshot({
+        pms: [makePm({ id: 1, name: "小林" })],
+        projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
+        conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
+        router: {
+          ...emptyRouterSlice(),
+          settings: {
+            vendor: signedOutSpec.id,
+            model: signedOutSpec.models.routerDefault.model,
+            effort: signedOutSpec.models.routerDefault.effort,
+            updatedAt: 1_000,
+          },
+        },
+      }),
+    });
+    localApi.models = () => ({ status: 200, body: { catalogs } });
+
+    const user = userEvent.setup();
+    await openRouter();
+    const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
+
+    const trigger = await screen.findByRole("button", { name: `Router model: ${signedOutSpec.label} Not signed in` });
+    expect(trigger).toHaveAttribute("title", `${signedOutSpec.label}: Not signed in`);
+    expect(trigger).not.toHaveTextContent("Auto");
+
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog", { name: "Router model" });
+    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
+    expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "false");
+    expect(within(group).getByRole("radio", { name: new RegExp(`${signedOutSpec.label}.*Not signed in`) })).toBeDisabled();
+    const unknownRadio = within(group).getByRole("radio", { name: new RegExp(`${unknownSpec.label}.*${unknownPresetShort}`) });
+    expect(unknownRadio).toBeEnabled();
+    expect(unknownRadio).toHaveAttribute("aria-checked", "false");
+    expect(within(popover).queryByRole("button", { name: /Model/ })).toBeNull();
+    expect(putCalls()).toHaveLength(0);
+
+    await user.click(unknownRadio);
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({
+      vendor: unknownSpec.id,
+      model: unknownSpec.models.routerDefault.model,
+      effort: unknownSpec.models.routerDefault.effort,
+    });
+    expect(
+      screen.getByRole("button", { name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`) }),
+    ).toBeInTheDocument();
+    expect(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) })).toHaveAttribute("aria-checked", "true");
+    expect(within(popover).getByRole("button", { name: /Model/ })).toBeInTheDocument();
+  });
+
+  it("Auto with only a settled-unknown provider left: trigger and Auto row name no model the runtime would not pick", async () => {
+    const { catalogs, unknownSpec, unknownPresetShort } = settledUnknownCatalogs();
+    const { localApi } = installFleet({});
+    localApi.models = () => ({ status: 200, body: { catalogs } });
+
+    const user = userEvent.setup();
+    await openRouter();
+
+    const unknownRow = new RegExp(`${unknownSpec.label}.*${unknownPresetShort}`);
+    const trigger = await screen.findByRole("button", { name: "Router model: Auto" });
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog", { name: "Router model" });
+    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
+    await within(group).findByRole("radio", { name: unknownRow });
+    expect(screen.getByRole("button", { name: "Router model: Auto" })).toHaveAttribute("title", "Auto");
+    expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByRole("radio", { name: unknownRow })).toBeEnabled();
+  });
+
+  it("Auto during a cached vendor catalog refresh with unknown availability: trigger and Auto row stay plain Auto while the provider stays selectable", async () => {
+    const { catalogs: base, unknownSpec, unknownPresetShort } = settledUnknownCatalogs();
+    const catalogs = base.map((c) => (c.vendor === unknownSpec.id ? { ...c, probing: true } : c));
+    const { localApi } = installFleet({});
+    localApi.models = () => ({ status: 200, body: { catalogs } });
+
+    const user = userEvent.setup();
+    await openRouter();
+    const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
+
+    const unknownRow = new RegExp(`${unknownSpec.label}.*${unknownPresetShort}`);
+    const trigger = await screen.findByRole("button", { name: "Router model: Auto" });
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog", { name: "Router model" });
+    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
+    const unknownRadio = await within(group).findByRole("radio", { name: unknownRow });
+    expect(screen.getByRole("button", { name: "Router model: Auto" })).toHaveAttribute("title", "Auto");
+    expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(unknownRadio).toBeEnabled();
+
+    await user.click(unknownRadio);
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({
+      vendor: unknownSpec.id,
+      model: unknownSpec.models.routerDefault.model,
+      effort: unknownSpec.models.routerDefault.effort,
+    });
+    expect(
+      screen.getByRole("button", { name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`) }),
+    ).toBeInTheDocument();
+  });
 });

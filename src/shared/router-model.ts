@@ -306,12 +306,5 @@ export function resolveRouterModelPreview(
   preference: RouterModelPreference | null | undefined,
   catalogs: readonly ModelCatalog[],
 ): RouterModelResolution {
-  const hasUnknown = catalogs.some((c) => c.availability === "unknown");
-  if (hasUnknown && !catalogs.some((c) => c.availability === "available")) {
-    return resolveRouterModel(
-      preference,
-      catalogs.map((c) => (c.availability === "unknown" ? { ...c, availability: "available" as const } : c)),
-    );
-  }
   return resolveRouterModel(preference, catalogs);
 }

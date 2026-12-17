@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "../shared/domain.ts";
 import { defaultLookOf } from "../shared/slimes.ts";
 import type { TurnSummary } from "../shared/turn.ts";
+import { MessageList } from "./components/MessageList.tsx";
 import { TurnView } from "./components/Messages.tsx";
 import { groupMessages, liveTurnKeyOf, workedForMsOf, type TurnItem } from "./selectors.ts";
 import { applyTurnUpdate, initialState, type HubState } from "./state.ts";
@@ -110,4 +111,52 @@ it("never lets a stale running summary replace the ended one", () => {
   };
   const stale = { ...first, status: "running" as const, outcome: null, endedAt: null, durationMs: null };
   expect(applyTurnUpdate(state, stale)).toBe(state);
+});
+
+describe("a user message sent while a turn runs", () => {
+  const running = (over: Partial<TurnSummary> = {}) => summary({
+    id: 10, status: "running", outcome: null, endedAt: null, durationMs: null, firstOutputId: 2, lastOutputId: 4,
+    inputs: [{ messageId: 1, role: "opening", afterMessageId: null }, { messageId: 3, role: "mid_turn", afterMessageId: 2 }],
+    ...over,
+  });
+  const shape = (items: ReturnType<typeof groupMessages>["items"]) =>
+    items.map((item) => (item.kind === "turn" ? { work: item.work.map((m) => m.id), parts: item.parts.map((m) => m.id) } : item.kind === "message" ? item.message.id : "group"));
+  const start = makeUserMessage({ id: 1, text: "Start", ...at(0) });
+  const tool = makeToolMessage({ id: 2, text: "Bash: run tests", ...at(5) });
+  const interject = makeUserMessage({ id: 3, text: "Drop the avatars", ...at(10) });
+  const answer = makeMessage({ id: 4, text: "Rendered the new style", ...at(20) });
+
+  it("sits above the turn card when the turn has written no text yet", () => {
+    expect(shape(groupMessages([start, tool, interject, answer], [running()]).items)).toEqual([1, 3, { work: [2], parts: [4] }]);
+  });
+
+  it("does not open an empty card when the turn has no output yet", () => {
+    const turns = [running({ firstOutputId: null, lastOutputId: null, inputs: [{ messageId: 1, role: "opening", afterMessageId: null }, { messageId: 3, role: "mid_turn", afterMessageId: 1 }] })];
+    expect(shape(groupMessages([start, interject], turns).items)).toEqual([1, 3]);
+    const later = [running({ firstOutputId: 4, lastOutputId: 4, inputs: turns[0]!.inputs })];
+    expect(shape(groupMessages([start, interject, answer], later).items)).toEqual([1, 3, { work: [], parts: [4] }]);
+  });
+
+  it("stays between the agent's texts when the turn already wrote some", () => {
+    const early = makeMessage({ id: 2, text: "Looking into it", ...at(5) });
+    expect(shape(groupMessages([start, early, interject, answer], [running()]).items)).toEqual([1, { work: [], parts: [2, 3, 4] }]);
+  });
+
+  it("leaves a mid-turn system notice inside the card", () => {
+    const notice = makeSystemMessage({ id: 3, sessionId: 1, text: "Task Graph cancelled", event: { event: "pm.wakeup", source: "task_graph", ref: "1" }, ...at(10) });
+    expect(shape(groupMessages([start, tool, notice, answer], [running()]).items)).toEqual([1, { work: [2], parts: [3, 4] }]);
+  });
+
+  it("renders the agent head directly above the agent's own text", () => {
+    const pm = { name: "PM", look: defaultLookOf(1) };
+    const { container } = render(
+      <MessageList messages={[start, tool, interject, answer]} turns={[running()]} activeTurnId={10} pending={[]} agentOf={() => pm} hasMore={false}
+        older={undefined} onLoadOlder={() => {}} onRetry={() => {}} status={null} stepStartedAt={null} statusAgent={pm}
+        actions={{ retry: {}, onOpenWorker: () => {}, onRetryMessage: () => {}, onRevertPersona: () => Promise.resolve() }} />,
+    );
+    const order = [...container.querySelectorAll("[data-slot='agent-head'], [data-side='right']")].map((el) => (el.matches("[data-side='right']") ? el.textContent : "head"));
+    expect(order).toEqual(["Start", "Drop the avatars", "head"]);
+    const head = container.querySelector("[data-slot='agent-head']")!;
+    expect(head.compareDocumentPosition(screen.getByText("Rendered the new style")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

@@ -887,6 +887,17 @@ export function groupMessages(all: Message[], turns: readonly TurnSummary[] = NO
       lastInputAt = message.createdAt;
       continue;
     }
+    if (input?.role === "mid_turn" && message.sender === "user") {
+      const card = tracked.get(owners.get(message.id)!.id);
+      if (card === undefined || !card.parts.some((part) => part.sender === "agent")) {
+        // A card always opens with the agent's head, so a message sent before the turn's first text goes above the card.
+        if (card === undefined) {
+          close();
+          items.push({ kind: "message", message });
+        } else items.splice(items.lastIndexOf(card), 0, { kind: "message", message });
+        continue;
+      }
+    }
     const summary = input?.role === "mid_turn" ? owners.get(message.id)
       : role === "agent" && message.sessionId !== null ? outputTurn(ranges.get(message.sessionId), message.id) : undefined;
     if (summary !== undefined) {

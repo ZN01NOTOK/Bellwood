@@ -276,7 +276,7 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(f.ledger.runDueAgendaReminders(f.clock.now + 30 * MINUTE)).toBe(0);
   });
 
-  it("regression (B4 contract): a waiting graph's waiting_pm step stays open across agenda, handover notice, and overdue reminders", async () => {
+  it("regression (B4 contract): a waiting graph's waiting_pm step keeps its original wait baseline across vendor switch and handover renewal and delivers the 15-minute reminder to the new session", async () => {
     const ready = await readyGraph();
     const braked = f.createGraph({ title: "带盯条件的停下步骤", steps: [{ key: "merge", title: "合并" }] }).data.graph;
     for (const msg of f.pmMessages().filter((m) => m.status === "queued")) f.pmReplyTo(msg.id, "先盯着");
@@ -292,30 +292,93 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     const lines = agendaLinesOf(agenda);
     const counts = agendaCountsOf(agenda);
     expect(counts.needsPm).toBe(1);
-    expect(lines.filter((line) => line.needsPm).map((line) => line.ref)).toEqual([
-      expect.stringMatching(new RegExp(`^graph:${braked.id}:step:merge:waiting_pm@`, "u")),
-    ]);
+    const waitSince = counts.oldestNeedsPmSince!;
+    const expectedRef = `graph:${braked.id}:step:merge:waiting_pm@${waitSince}`;
+    expect(lines.filter((line) => line.needsPm).map((line) => line.ref)).toEqual([expectedRef]);
     for (const line of lines) {
       expect(isPmAgendaItemOpen(f.db, f.lin.pmId, line.ref)).toBe(line.needsPm);
     }
 
-    // Vendor switch enqueues a handover notice that remains deliverable instead of being retired immediately.
+
+    f.clock.now = waitSince + 5 * MINUTE;
     f.ledger.editPersona(f.lin.pmId, { vendor: "codex", model: "gpt-6-luna" }, { kind: "user" });
+    const switchedSessionId = f.db
+      .all<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ? ORDER BY generation", f.lin.conversationId)
+      .at(-1)!.id;
+    expect(f.pmMessages().filter((m) => m.sessionId === switchedSessionId && m.status === "queued")).toEqual([]);
+
+    f.clock.now = waitSince + 10 * MINUTE;
+    const { handoverId } = f.ledger.renewSession(f.lin.pmId);
+    expect(f.ledger.claimHandover()?.handoverId).toBe(handoverId);
+    f.ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "codex", handle: { forkId: "f-rem" } } });
+    f.ledger.handoverWritten(handoverId, {
+      text: "交接：等条件触发",
+      usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, context: 0 },
+    });
     const nextSessionId = f.db
       .all<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ? ORDER BY generation", f.lin.conversationId)
       .at(-1)!.id;
-    const handover = f.pmMessages().find((m) => m.sessionId === nextSessionId && m.text.includes("【交接后还有事等你】"));
-    expect(handover).toBeDefined();
-    expect(canDeliverSystemMessage(f.ledger, nextSessionId, handover!.id)).toBe(true);
-    expect(f.ledger.getMessage(handover!.id)?.status).toBe("queued");
+    expect(nextSessionId).not.toBe(switchedSessionId);
+    expect(f.pmMessages().filter((m) => m.sessionId === nextSessionId && m.status === "queued")).toEqual([]);
+    expect(agendaCountsOf(pmAgendaOf(f.db, f.lin.pmId, f.clock.now)).oldestNeedsPmSince).toBe(waitSince);
 
-    // Once the handover notice is handled, the waiting_pm step is due at 15 minutes while the waiting graph and Worker stay suppressed.
-    f.ledger.applyDriverEvent(nextSessionId, { type: "message.delivered", messageIds: [handover!.id], at: ++f.clock.now });
-    f.ledger.applyDriverEvent(nextSessionId, { type: "message.processing", messageIds: [handover!.id], at: ++f.clock.now });
-    f.ledger.applyDriverEvent(nextSessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [handover!.id], durationMs: 10, at: ++f.clock.now });
-    const due = dueAgendaRemindersOf(f.db, f.clock.now + 15 * MINUTE);
+    expect(dueAgendaRemindersOf(f.db, waitSince + 14 * MINUTE)).toEqual([]);
+    const dueAt = waitSince + 15 * MINUTE;
+    f.clock.now = dueAt;
+    const due = dueAgendaRemindersOf(f.db, dueAt);
     expect(due).toHaveLength(1);
-    expect(due[0]!.refs).toEqual([expect.stringMatching(new RegExp(`^graph:${braked.id}:step:merge:waiting_pm@`, "u"))]);
+    expect(due[0]!.refs).toEqual([expectedRef]);
+    expect(f.ledger.runDueAgendaReminders(dueAt)).toBe(1);
+    const [reminder] = overdueNotices();
+    expect(reminder).toMatchObject({ sessionId: nextSessionId, status: "queued" });
+    expect(canDeliverSystemMessage(f.ledger, nextSessionId, reminder!.id)).toBe(true);
+  });
+
+  it("preserves read, currency, and reminder-history compatibility for legacy persisted trigger: 'handover' notices", async () => {
+    const graphId = await readyGraph();
+    const readyRef = agendaLinesOf(pmAgendaOf(f.db, f.lin.pmId, f.clock.now)).find((line) => line.needsPm)!.ref;
+    const legacySubject = { kind: "pm.agenda" as const, trigger: "handover" as const, handoverId: 42, refs: [readyRef] };
+    expect(isPmNoticeSubject(legacySubject)).toBe(true);
+    expect(pmNoticeDedupeRef(legacySubject)).toBe("agenda:handover:42");
+    expect(isPmNoticeSubject({ kind: "pm.agenda", trigger: "handover", handoverId: 0, refs: [readyRef] })).toBe(false);
+
+    const insertLegacy = (handoverId: number, status: "queued" | "replied") => {
+      const ref = `agenda:handover:${handoverId}`;
+      const subject = { kind: "pm.agenda", trigger: "handover", handoverId, refs: [readyRef] };
+      const meta = JSON.stringify({
+        event: "pm.wakeup",
+        source: "task_graph",
+        ref,
+        subject,
+        ...(status === "replied" ? { deliveryConfirmed: true } : {}),
+      });
+      const key = systemWakeupKey(f.lin.conversationId, "task_graph", ref);
+      return f.db.get<{ id: number }>(
+        `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, collapsed, dedupe_key, status, created_at, updated_at)
+         VALUES (?, ?, 'system', 'text', 'legacy handover notice', ?, 1, ?, ?, ?, ?) RETURNING id`,
+        f.lin.conversationId,
+        f.lin.sessionId,
+        meta,
+        key,
+        status,
+        f.clock.now,
+        f.clock.now,
+      )!.id;
+    };
+
+
+    insertLegacy(41, "replied");
+    expect(dueAgendaRemindersOf(f.db, f.clock.now + 15 * MINUTE)).toHaveLength(1);
+
+
+    const queuedLegacyId = insertLegacy(42, "queued");
+    expect(f.ledger.isSystemMessageCurrent!(queuedLegacyId)).toBe(true);
+    expect(canDeliverSystemMessage(f.ledger, f.lin.sessionId, queuedLegacyId)).toBe(true);
+
+    f.ledger.hubCall(f.lin.sessionId, "graph.finish", { graphId, summary: "已交付" });
+    expect(f.ledger.isSystemMessageCurrent!(queuedLegacyId)).toBe(false);
+    expect(canDeliverSystemMessage(f.ledger, f.lin.sessionId, queuedLegacyId)).toBe(false);
+    expect(f.ledger.getMessage(queuedLegacyId)?.status).toBe("stopped");
   });
 
   it("regression (Stop interruption): a delivered reminder stopped by the user still counts toward backoff and the 4-round cap", async () => {

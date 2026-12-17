@@ -1,17 +1,14 @@
 import { z } from "zod";
-import { systemMessageDedupeKey, type ConversationId, type Message, type MessageId, type PmId, type SessionId, type TaskGraphId } from "../../shared/domain.ts";
-import type { HandoverId } from "../../shared/handover.ts";
+import { systemMessageDedupeKey, type ConversationId, type MessageId, type PmId, type SessionId, type TaskGraphId } from "../../shared/domain.ts";
 import { PM_AGENDA_GRAPHS_MAX, PM_AGENDA_OUTSIDE_WORKERS_MAX } from "../../shared/limits.ts";
 import {
-  handoverAgendaNoticeText, isGraphBlockNeedsPm, isGraphReadyNeedsPm, isOutsideWorkerNeedsPm,
-  needsPmAgendaLinesOf, nextAgendaFooter, preambleAgendaSection, readyAgendaRef,
+  isGraphBlockNeedsPm, isGraphReadyNeedsPm, isOutsideWorkerNeedsPm,
+  nextAgendaFooter, preambleAgendaSection, readyAgendaRef,
   type AgendaFooter, type AgendaGraphBlock, type AgendaOutsideItem, type AgendaStepLine, type PmAgenda,
 } from "../../shared/pm-agenda.ts";
 import type { Db } from "../store/index.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
-import type { LedgerContext, Pending } from "./context.ts";
 import { pendingAsksOfPm } from "./pending-asks.ts";
-import { enqueuePmNoticeIn } from "./pm-notices.ts";
 import { WORKER_REPORT_STATUS_LABELS, parseWorkerReport } from "../../shared/worker.ts";
 import { lastWorkerIdOf, parseJsonOr, readStoredArtifact } from "./task-graphs/rows.ts";
 import { slotViewsOf, type StepSlotView } from "./task-graphs/slots.ts";
@@ -318,27 +315,6 @@ export function recordAgendaDeliveredIn(db: Db, sessionId: SessionId, messageId:
 
 export function dropAgendaCursorIn(db: Db, sessionId: SessionId): void {
   db.run("DELETE FROM pm_agenda_cursors WHERE session_id = ?", sessionId);
-}
-
-export interface HandoverAgendaNoticeInput {
-  handoverId: HandoverId;
-  pmId: PmId;
-  conversationId: ConversationId;
-  sessionId: SessionId;
-}
-
-export function enqueueHandoverAgendaNoticeIn(
-  ctx: Pick<LedgerContext, "db" | "now" | "enqueue">, p: Pending, input: HandoverAgendaNoticeInput,
-): Message | null {
-  if (ctx.db.get("SELECT 1 FROM messages WHERE session_id = ? AND status = 'queued' LIMIT 1", input.sessionId) !== undefined) return null;
-  const agenda = pmAgendaOf(ctx.db, input.pmId, ctx.now());
-  const refs = needsPmAgendaLinesOf(agenda).map((line) => line.ref);
-  if (refs.length === 0) return null;
-  return enqueuePmNoticeIn(ctx, p, { id: input.sessionId }, {
-    conversationId: input.conversationId,
-    text: handoverAgendaNoticeText(agenda),
-    subject: { kind: "pm.agenda", trigger: "handover", handoverId: input.handoverId, refs },
-  });
 }
 
 export function isReadyAgendaNoticeCurrent(db: Db, pmId: PmId, graphId: TaskGraphId, since: number): boolean {

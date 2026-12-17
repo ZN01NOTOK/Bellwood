@@ -489,7 +489,7 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
     expect(status).not.toContain("侧聊");
   });
 
-  it("never triggers 15-minute overdue reminders or handover pending wakeups for running off-graph Workers", () => {
+  it("never triggers 15-minute overdue reminders for running off-graph Workers and lists them live in the post-switch preamble", () => {
     const solo = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
       title: "长跑排查",
       task: "排查",
@@ -505,8 +505,7 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
       .all<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ? ORDER BY generation", f.lin.conversationId)
       .map((r) => r.id);
     const nextSessionId = sessions.at(-1)!;
-    const handoverNotices = f.pmMessages().filter((m) => m.sessionId === nextSessionId && m.text.includes("【交接后还有事等你】"));
-    expect(handoverNotices).toEqual([]);
+    expect(f.pmMessages().filter((m) => m.sessionId === nextSessionId && m.status === "queued")).toEqual([]);
     expect(f.ledger.sessionPreamble(nextSessionId)).toContain(`Worker #${solo.id}「长跑排查」在跑`);
   });
 

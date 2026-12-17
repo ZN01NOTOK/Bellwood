@@ -1,6 +1,6 @@
 # Review rules
 
-The job of an [independent verdict](docs/review-and-merge.md#independent-verdict) is to read the change closely and find its defects. The rules here are reference for that reading: each one tells the reviewer what went wrong before in the kind of code its `Trigger:` points to. The general checklist in `src/shared/review.ts` applies to every PR.
+Use these past failures as reference when reading the diff. The general checklist in `src/shared/review.ts` applies to every PR.
 
 ## Reminders for every change
 
@@ -22,10 +22,8 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 
 ## Before you review
 
-Before reading any diff, verify the checkout.
-
-1. **Match the PR head and confirm a clean working tree.** Compare `git rev-parse HEAD` against the PR head commit and check `git status`. If `HEAD` does not match the PR head, or the working tree has unrelated edits or untracked artifacts, stop right away. Report a problem (status "有问题") and state that the branch is `not reviewable` or `unable to review`, naming the commit mismatch or dirty paths so the Project Manager can fix the checkout. Never issue `PASS` or `FAIL` on a mismatched or dirty checkout.
-2. **Review while cloud CI runs.** Read the diff and [run the changed capabilities for real](docs/review-and-merge.md#verify-on-the-real-surface) without waiting for CI. Leave lint, typecheck, and the existing tests to CI. Before issuing a verdict, run `node scripts/wait-checks.ts <PR>` to [collect the CI results](docs/review-and-merge.md#cloud-checks-and-handoff) once. Only a branch without a PR, which has no cloud CI, needs a local `pnpm test:related`. Record red checks and merge conflicts as "Grade every finding" says.
+1. Before reading the diff, compare `git rev-parse HEAD` with the PR head and check `git status`. On a mismatch or dirty checkout, stop without a verdict. Report "有问题" and `not reviewable` with the mismatched commits or dirty paths, including untracked files.
+2. Follow the [independent verdict procedure](docs/review-and-merge.md#independent-verdict) while CI runs. Before issuing a verdict, run `node scripts/wait-checks.ts <PR>` once to [collect results](docs/review-and-merge.md#cloud-checks-and-handoff). Only branches without a PR need a local `pnpm test:related`.
 
 ## Match rules by path
 
@@ -51,7 +49,7 @@ Follow [updating tests and `REVIEW.md`](docs/review-and-merge.md#updating-tests-
 
 The gate reads these patterns from `main` using `Trigger:` semantics. A match rules out the [small change exception](docs/review-and-merge.md#small-change-exception). Automatic success on a complete path list with no matches does not establish eligibility.
 
-Each head needs its own `bellwood/review` success. The gate carries an independent stamp only for a verified clean merge of the previously stamped head and `main` with the same complete patch. See [verdict reuse](docs/review-and-merge.md#independent-verdict) and [stamp and queue requirements](docs/review-and-merge.md#merging-and-post-merge).
+See [verdict reuse](docs/review-and-merge.md#independent-verdict) and [per-head stamp requirements](docs/review-and-merge.md#merging-and-post-merge).
 
 - Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/memory/snapshot.ts`, `src/daemon/memory/fs-helpers.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/triggers/**`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 - Vendor launch arguments: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
@@ -66,7 +64,7 @@ Each head needs its own `bellwood/review` success. The gate carries an independe
 
 Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/memory/snapshot.ts`, `src/daemon/memory/fs-helpers.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/triggers/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/kimi/driver.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 
-Check: On every platform a normal Worker must not read `state/` or `~/.npmrc` or reach `run/admin.sock`, and a [read-only Worker](docs/write-scope.md#read-only-worker-isolation) must write only to session temp and vendor runtime paths; on Windows without MXC, `hub trigger` and stdio MCP probes must refuse to run, and an outer-sandboxed read-only Worker or side chat may run only under `fusa-run --worker readonly`, without `allowWin32WorkerWorktreeAcl`; memory snapshots outside `state/` must be created exclusively and copy no link or secret. Earlier holes: a deny list that failed to build still let the launch through, symlinks and missing path tails slipped past the scope checks, and sensitive files created after launch were not denied.
+Check: Trace access to `state/`, `~/.npmrc` and `run/admin.sock` through failed deny lists, symlinks and paths created after launch, and check snapshots for exclusive creation and exclusion of links and secrets. Compare fallback writes with [read-only isolation](docs/write-scope.md#read-only-worker-isolation), especially on Windows without MXC where command triggers and stdio probes must fail closed and read-only Workers must never receive worktree write ACLs.
 
 Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #576, #588, #602, #626, #657
 
@@ -130,9 +128,9 @@ Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648,
 
 Trigger: `src/web/**`, `src/daemon/actions/**`, `src/daemon/feishu/**`, `src/daemon/handlers.ts`, `src/daemon/mesh/**`, `src/daemon/peers/**`, `src/daemon/worktree-cleanup.ts`
 
-Check: After each `await`, the code must recheck that its sheet, flow, or target is still the live one before it writes, navigates, closes, or tears down, and a query cache write must advance the generation of the exact key it writes on every branch. A late reply closed a reopened sign-in sheet, a slow OAuth status read destroyed the active bridge, and two starts for one target ran at once instead of in order.
+Check: After each `await`, verify the current operation and target before writing, navigating or closing, including the exact cache key whose generation advances. A reply from a previous dialog instance closed its replacement, a slow status read destroyed the active bridge, and concurrent starts raced for one target.
 
-Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648, #705
+Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648, #705, #747
 
 ### Interface changes come with a real-browser render
 
@@ -140,15 +138,15 @@ Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/s
 
 Check: [Render the changed screen](docs/review-and-merge.md#verify-on-the-real-surface) narrow and wide at `Default` and `XL` with long unbreakable names: headers, toolbars, and right panels clipped or overlapped there, and sticky or floating controls covered click targets after scrolling. For scrolling and focus, try a small upward scroll while a reply streams, and close a drawer, because both lost the user's position.
 
-Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689
+Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689, #747
 
 ### A rewrite keeps what the old code guaranteed
 
 Trigger: `src/web/**`
 
-Check: Several screens host these components, so check the ones the author did not mention (expanded dialogs, drawers, mobile). Rewrites dropped the unsaved-draft guard on one navigation route, return targets, read-only and archived states, and the fallback for unknown values; an intended removal belongs in the PR body.
+Check: Compare each host of a shared component, including drawers, expanded dialogs and mobile, through loading, disconnect and recovery. Rewrites lost drafts, return paths, sender identity, read-only and archived states, and fallbacks for unknown values, so confirm any intended removal in the PR body.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747
 
 ### Feishu replay and transient-error paths settle cleanly
 
@@ -206,21 +204,13 @@ Check: The request must carry an id or a monotonic sequence that every reply, ev
 
 Seen in: #449, #453, #514, #549, #581, #583, #592, #640, #643, #705
 
-### PM-owned queues and background jobs handle archive, unarchive, and owner teardown
-
-Trigger: `src/daemon/ledger/persona.ts`, `src/daemon/ledger/trigger*.ts`, `src/daemon/ledger/memory-audit-loop.ts`, `src/daemon/ledger/task-graphs/**`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/pm-*.ts`
-
-Check: Selection, ordering, and wakeups must skip archived PMs, and archiving in the middle of a run must leave state that unarchive can resume (such as a restored `next_fire_at`). When a task graph or Worker ends, its slots and triggers must close in the same transaction.
-
-Seen in: `59358e6e`, #497, #737
-
 ### Ledger state invariants hold across every transition and reader path
 
 Trigger: `src/daemon/ledger/**`, `src/daemon/handlers.ts`, `src/daemon/router/single-turn.ts`, `src/shared/pm-agenda.ts`, `src/daemon/first-run-pm.ts`, `src/daemon/agent-api/server.ts`, `test/eval/facts.ts`, `src/daemon/store/**`
 
-Check: When a state rule changes, find the sibling path that skips it: an early return, an error exit, a side chat counted as a task Worker, the Router single-turn runner, and the eval idle query each did. A caller that catches a nested `db.transaction` failure must also still be right after the inner writes roll back.
+Check: Trace transitions through sibling writers, readers and wakeups, including manual releases, early returns and nested transaction rollbacks. Look for stale verdicts after reopening steps, work sent to archived PMs, slots still held after teardown and runners missing shutdown after commit even though the ledger already disabled their triggers.
 
-Seen in: #34, #369, `59358e6e`, #491, #497, #494, #502, #509, #541, #573, #600, #601, #607, #652, #689
+Seen in: #34, #369, `59358e6e`, #491, #494, #497, #502, #509, #541, #573, #600, #601, #607, #652, #689, #737, #743, #746
 
 ### Later events never overwrite an earlier stop, failure, or source classification
 
@@ -240,11 +230,11 @@ Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626, #704, #738
 
 ### Task-graph branch, commit, and worktree provenance stay paired
 
-Trigger: `src/daemon/ledger/task-graphs/workspace.ts`, `src/daemon/ledger/task-graphs/upstream.ts`, `src/daemon/ledger/task-graphs/worker-hooks.ts`, `src/daemon/ledger/workers/worktree.ts`, `src/daemon/ledger/workers/branch-sync.ts`, `src/daemon/git/branch-tip.ts`, `src/daemon/git/handoff-nav.ts`
+Trigger: `src/daemon/ledger/task-graphs/workspace.ts`, `src/daemon/ledger/task-graphs/upstream.ts`, `src/daemon/ledger/task-graphs/worker-hooks.ts`, `src/daemon/ledger/workers/start.ts`, `src/daemon/ledger/workers/worktree.ts`, `src/daemon/ledger/workers/branch-sync.ts`, `src/daemon/git/branch-tip.ts`, `src/daemon/git/handoff-nav.ts`
 
-Check: `branch`, `worktreePath`, `baseCommit`, and the delivered `commit` must all describe one branch when a step overrides `step.base`, carries `artifact.branch`, or fans in several upstreams. Reviewers got an old local commit and fixes landed on stale code because fields from two branches were mixed, or the local ref was trusted over the remote.
+Check: Trace `branch`, `worktreePath`, `baseCommit` and the delivered `commit` together through base overrides, fan-in and takeover in either order. Mixing branches, trusting a stale local ref or falling back to a fresh checkout when the inherited directory was busy lost the implementation under review.
 
-Seen in: #491, #520, #640
+Seen in: #491, #520, #640, #743
 
 ### A passing verification result identifies the check that ran
 

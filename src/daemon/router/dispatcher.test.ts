@@ -1576,4 +1576,80 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       await fallbackDispatcher.close();
     }
   });
+
+  it("Track B: 显式选定 unknown 厂商时优先按该厂商分派；运行期撞 auth/quota 失败且零副作用时自动回退到 available 厂商", async () => {
+    const observedQuota = createObservedQuotaStore();
+    const agyUnknownCatalog: ModelCatalog = { ...bundledModelCatalog("agy"), source: "vendor", availability: "unknown" };
+    const agyPreset = bundledModelCatalog("agy").models[0]!;
+    ledger.updateRouterSettings({ vendor: "agy", model: agyPreset.id, effort: "medium" });
+
+    const unknownDispatcher = createRouterDispatcher({
+      ledger,
+      observedQuota,
+      runTurn: createRouterTurnRunner({ ledger, driver, tokens, purposes: createRouterTurnPurposes(), stateDir, launchDir, cleanupGraceMs: 50 }),
+      sandboxGuard,
+      targetRegistry: {
+        selfDeviceId: () => "dev-local",
+        getPort: (id: string) => (id === "self" || id === "dev-local" ? localPort : null),
+        listPorts: () => [localPort],
+        listAllDigests: async () => [{ port: localPort, result: await localPort.getDigest() }],
+      },
+      models: {
+        list: async () => [AVAILABLE_CLAUDE_CATALOG, agyUnknownCatalog],
+      },
+      resolveAttachment: (id) => attachmentMetaOf(uploadsDir, id),
+      agentTimeoutMs: 500,
+    });
+    try {
+      // 1) Normal turn runs on the explicitly chosen unknown vendor (agy), not auto fallback (claude).
+      const seenVendors: string[] = [];
+      driver.onTurn = async ({ sessionId, input, emit }) => {
+        const row = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", sessionId)!;
+        seenVendors.push(row.vendor);
+        emit({ type: "agent.text", uuid: "agy-ok", text: "命中显式选定的 unknown 厂商", at: Date.now() });
+        emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 4, at: Date.now() });
+      };
+      const cmdDirect = await unknownDispatcher.submitCommand({ clientId: "unk-direct-1", text: "直接走选定厂商" });
+      expect(seenVendors).toEqual(["agy"]);
+      expect(cmdDirect.status).toBe("answered");
+      expect(cmdDirect.vendor).toBe("agy");
+
+      // 2) Cold turn on unknown vendor hits auth failure with zero side effects -> retries on available claude via isRetryableVendorSwitchFailure.
+      seenVendors.length = 0;
+      driver.onTurn = async ({ sessionId, input, emit }) => {
+        const row = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", sessionId)!;
+        seenVendors.push(row.vendor);
+        if (row.vendor === "agy") {
+          emit({
+            type: "turn.ended",
+            ok: false,
+            interrupted: false,
+            messageIds: input.messageIds,
+            durationMs: 3,
+            error: { subtype: "auth_failed", message: "401 authentication required" },
+            at: Date.now(),
+          });
+          return;
+        }
+        emit({ type: "agent.text", uuid: "unk-fb-ok", text: "鉴权失败后回退到可用厂商", at: Date.now() });
+        emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 4, at: Date.now() });
+      };
+      const cmdRetry = await unknownDispatcher.submitCommand({ clientId: "unk-retry-1", text: "运行期鉴权失败回退" });
+      expect(seenVendors).toEqual(["agy", "claude"]);
+      expect(cmdRetry.status).toBe("answered");
+      expect(cmdRetry.vendor).toBe("claude");
+      expect(cmdRetry.plan?.reply).toContain("鉴权失败后回退到可用厂商");
+
+      // 3) Warm observedQuota skips quota-limited unknown vendor immediately.
+      observedQuota.observeTurnError("agy", "429 rate_limit_error", { model: agyPreset.id });
+      seenVendors.length = 0;
+      const cmdWarm = await unknownDispatcher.submitCommand({ clientId: "unk-warm-1", text: "热缓存跳过限额 unknown 厂商" });
+      expect(seenVendors).toEqual(["claude"]);
+      expect(cmdWarm.status).toBe("answered");
+      expect(cmdWarm.vendor).toBe("claude");
+    } finally {
+      ledger.updateRouterSettings({ vendor: null, model: null, effort: null });
+      await unknownDispatcher.close();
+    }
+  });
 });

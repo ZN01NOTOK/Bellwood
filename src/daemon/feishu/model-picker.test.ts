@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FEISHU_SELECT_OPTIONS_MAX } from "../../shared/limits.ts";
 import { defaultRouterSettings } from "../../shared/router.ts";
-import { AGENT_VENDORS, bundledModelCatalog, type ModelCatalog } from "../../shared/vendors.ts";
+import { AGENT_VENDORS, bundledModelCatalog, vendorSpec, type ModelCatalog } from "../../shared/vendors.ts";
 import {
   buildPmModelSection,
   buildRouterModelSection,
@@ -190,5 +190,29 @@ describe("buildRouterModelSection 与 resolveRouterModelEdit（总助模型与�
       ok: true,
       next: { vendor: "codex", model: "gpt-6.1-sol", effort: "high" },
     });
+  });
+
+  it("显式选中 unknown 厂商且另有 available 厂商时飞书摘要不误报回退；当该厂商变为 signed_out 时明确提示回退", () => {
+    const unknownAgyCats = catalogs({
+      claude: { availability: "available" },
+      agy: { availability: "unknown" },
+    });
+    const agyPreset = vendorSpec("agy").models.routerDefault;
+    const selectedUnknown = buildRouterModelSection(
+      { vendor: "agy", model: agyPreset.model, effort: agyPreset.effort, updatedAt: 1 },
+      unknownAgyCats,
+    );
+    expect(selectedUnknown.summary).toContain("Antigravity");
+    expect(selectedUnknown.summary).not.toContain("自动回退");
+
+    const signedOutAgyCats = catalogs({
+      claude: { availability: "available" },
+      agy: { availability: "signed_out" },
+    });
+    const fallbackSection = buildRouterModelSection(
+      { vendor: "agy", model: agyPreset.model, effort: agyPreset.effort, updatedAt: 1 },
+      signedOutAgyCats,
+    );
+    expect(fallbackSection.summary).toContain("自动回退到 **Claude Code**");
   });
 });

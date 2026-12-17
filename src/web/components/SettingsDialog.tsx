@@ -111,7 +111,7 @@ export function SettingsDialog({
           orientation="vertical"
           className="shell-group flex min-h-0 flex-1 flex-col min-[720px]:flex-row"
         >
-          <div className="wood-rings shell-list flex shrink-0 flex-col max-[719px]:after:hidden min-[720px]:w-58">
+          <div className="side-surface shell-list flex shrink-0 flex-col max-[719px]:after:hidden min-[720px]:w-58">
             <div aria-hidden="true" data-window-drag className="groove-bottom flex h-11 shrink-0 items-center pl-4 text-title font-semibold text-list-ink max-[719px]:hidden">
               Settings
             </div>

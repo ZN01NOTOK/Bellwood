@@ -160,8 +160,8 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
       }
     }
 
-    expect(matchStemTestFiles("src/web/components/Avatar.tsx", allTestFiles)).toContainEqual({
-      testFile: "src/web/components/avatar.test.tsx",
+    expect(matchStemTestFiles("src/web/components/ThreadCard.tsx", allTestFiles)).toContainEqual({
+      testFile: "src/web/components/ThreadCard.test.tsx",
       kind: "colocated-test",
     });
     expect(matchStemTestFiles("src/web/mobile/settings/MobileSettings.tsx", allTestFiles)).toContainEqual({

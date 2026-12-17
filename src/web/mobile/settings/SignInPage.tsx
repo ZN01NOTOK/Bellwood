@@ -20,7 +20,7 @@ export function SignInPage() {
     <SettingsGroup label="Sign in on another device">
       {link === null ? (
         <div className="flex flex-col items-center gap-5 pt-8 pb-4">
-          <QrCodeIcon className="size-pixel-lg stroke-[1.5] text-muted-foreground" aria-hidden="true" />
+          <QrCodeIcon className="size-11 stroke-[1.5] text-muted-foreground" aria-hidden="true" />
           <div className="grid w-full grid-cols-1 gap-2">
             <Button className={DRAWER_BUTTON} disabled={signIn.busy} onClick={signIn.generate}>
               {signIn.busy && <Loader2 aria-hidden="true" />}

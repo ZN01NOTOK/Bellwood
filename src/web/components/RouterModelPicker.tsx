@@ -1,5 +1,6 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
-import { ChevronDown, ChevronRight, Loader2 } from "../ui/icons.ts";
+import { Check, ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -31,13 +32,12 @@ import { Drawer, DrawerContent, DrawerTitle } from "../ui/drawer.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { VendorMark } from "../ui/vendor-marks.tsx";
-import { RadioMark } from "./ChoiceRows.tsx";
-import { INFO_ROW, RowError } from "./SettingsList.tsx";
+import { RowError } from "./SettingsList.tsx";
 
 const AUTO_VALUE = "auto";
 
-const ROW_INTERACTIVE_CLASS = cn(INFO_ROW, "h-7.5 gap-3 text-minor");
-const FIELD_ROW_CLASS = "flex h-7.5 items-center justify-between gap-3 pointer-coarse:min-h-11";
+const ROW_INTERACTIVE_CLASS = "flex h-8 w-full cursor-pointer items-center gap-3 rounded-pill px-3 text-left text-minor hover:enabled:bg-hover-strong focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11";
+const FIELD_ROW_CLASS = "flex h-8 items-center justify-between gap-3 pointer-coarse:min-h-11";
 
 interface RouterModelEffortFieldsProps {
   modelSelectId: string;
@@ -87,8 +87,7 @@ function RouterModelEffortFields({
           >
             {loadingModels && explicitModel === null ? (
               <span className="inline-flex min-w-0 items-center gap-2">
-                <Loader2 className="size-3 shrink-0" aria-hidden="true" />
-                <span className="truncate">Loading models…</span>
+                <StatusShimmer className="truncate" text="Loading models…" />
               </span>
             ) : (
               <SelectValue />
@@ -103,8 +102,7 @@ function RouterModelEffortFields({
                   </SelectItem>
                 )}
                 <div role="status" className="flex items-center gap-2 px-2 py-2 text-minor text-muted-foreground">
-                  <Loader2 className="size-3 shrink-0" aria-hidden="true" />
-                  <span>Loading models…</span>
+                  <StatusShimmer className="truncate" text="Loading models…" />
                 </div>
               </>
             ) : (
@@ -477,8 +475,8 @@ export const RouterModelPicker = memo(function RouterModelPicker({
               {autoModelShort}
             </span>
           )}
-          <span className={cn("shrink-0", autoModelShort === null && "ml-auto")}>
-            <RadioMark checked={selectedRadioValue === AUTO_VALUE} />
+          <span className={cn("size-4 shrink-0", autoModelShort === null && "ml-auto")}>
+            {selectedRadioValue === AUTO_VALUE && <Check className="size-4" aria-hidden="true" />}
           </span>
         </RadioGroupPrimitive.Item>
 
@@ -516,8 +514,8 @@ export const RouterModelPicker = memo(function RouterModelPicker({
                 </span>
               )}
               {selectable && (
-                <span className={cn("shrink-0", secondary === null && "ml-auto")}>
-                  <RadioMark checked={checked} />
+                <span className={cn("size-4 shrink-0", secondary === null && "ml-auto")}>
+                  {checked && <Check className="size-4" aria-hidden="true" />}
                 </span>
               )}
             </RadioGroupPrimitive.Item>
@@ -601,7 +599,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
         </span>
       )}
       <span className="min-w-0 truncate text-foreground">{triggerDisplay.primary}</span>
-      <ChevronDown className={cn("size-pixel-sm shrink-0", !open && "text-muted-foreground")} aria-hidden="true" />
+      <ChevronDown className={cn("size-3 shrink-0", !open && "text-muted-foreground")} aria-hidden="true" />
     </Button>
   );
 

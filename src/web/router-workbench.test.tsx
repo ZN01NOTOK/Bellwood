@@ -313,13 +313,12 @@ describe("Router 第 2 波：路由与默认落地页", () => {
     expect(screen.queryByRole("region", { name: "Needs You" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Load earlier" })).toBeNull();
 
-    // 空态：实色嫩芽铃 + All clear
+    // 空态：All clear
     const main = container.querySelector("main")!;
     const allClear = within(main).getByText("All clear");
     expect(allClear).toBeInTheDocument();
     const emptyAvatar = allClear.parentElement?.querySelector("[data-slot='router-avatar']");
-    expect(emptyAvatar).not.toBeNull();
-    expect(emptyAvatar!.className).not.toContain("opacity-");
+    expect(emptyAvatar).toBeNull();
   });
 
   it("手机外壳空 hash 保持列表页首页（底栏 TabBar 挂 Router 入口且不带激活态），点击进入 #/router，点 Projects 退回列表页", async () => {
@@ -349,7 +348,7 @@ describe("Router 第 2 波：路由与默认落地页", () => {
 });
 
 describe("最左栏嫩芽铃入口与项目列表去重", () => {
-  it("AppRail 渲染 4.5rem 置顶 RouterAvatar 与跨机等待徽标，列表不再重复渲染 Needs You 分组", async () => {
+  it("AppRail 渲染 置顶铃铛 与跨机等待徽标，列表不再重复渲染 Needs You 分组", async () => {
     const localSnap = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
@@ -409,7 +408,7 @@ describe("最左栏嫩芽铃入口与项目列表去重", () => {
     const rail = await screen.findByRole("navigation", { name: "Workspace" });
     const routerBtn = await within(rail).findByRole("button", { name: /Router/ });
     expect(routerBtn).toHaveAttribute("aria-current", "page");
-    expect(routerBtn.querySelector("[data-slot='router-avatar']")).not.toBeNull();
+    expect(routerBtn.querySelector("[data-slot='router-avatar']")).toBeNull();
     expect(routerBtn.className).not.toContain("jelly");
     await waitFor(() => expect(screen.getByTestId("rail-router-badge")).toHaveTextContent("2"));
 
@@ -1183,7 +1182,7 @@ describe("时间流：指令回合", () => {
     expect(bubble.closest("[data-side='right']")).not.toBeNull();
     // 总助的结果：嫩芽铃头像 + Router，Markdown 全文
     expect(within(turn).getByText("Router")).toBeInTheDocument();
-    expect(turn.querySelector("[data-slot='router-avatar']")).not.toBeNull();
+    expect(turn.querySelector("[data-slot='router-avatar']")).toBeNull();
     const reply = turn.querySelector(".markdown")!;
     expect(reply.querySelector("strong")).toHaveTextContent("本机（MacBook）");
     expect(reply.textContent).not.toContain("**");
@@ -1268,7 +1267,7 @@ describe("时间流：指令回合", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveTextContent("排查 vitest 慢测");
     expect(rows[0]).toHaveTextContent("Started");
-    expect(rows[0]!.querySelector("[data-neutral='true']")).not.toBeNull();
+    expect(rows[0]!.querySelector("[data-neutral='true']")).toBeNull();
     expect(within(pieceTurn).getByText("先查 CI 缓存，再看并发数。")).toBeInTheDocument();
     await user.click(rows[0]!);
     expect(window.location.hash).toBe("#/w/30");

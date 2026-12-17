@@ -61,7 +61,7 @@ export function SettingsPage({
 function BackToSettings({ onClick }: { onClick: () => void }) {
   return (
     <Button variant="ghost" className="shrink-0 gap-0.5 px-1.5 text-body font-normal" onClick={onClick}>
-      <ChevronLeft className="size-pixel-sm" aria-hidden="true" />
+      <ChevronLeft className="size-3" aria-hidden="true" />
       Settings
     </Button>
   );

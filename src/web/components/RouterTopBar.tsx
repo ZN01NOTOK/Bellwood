@@ -23,7 +23,6 @@ import { ArrowUp } from "../ui/icons.ts";
 import { Popover, PopoverAnchor } from "../ui/popover.tsx";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import type { DraftSlot } from "../upload.ts";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { RouterTopBarPopover } from "./RouterTopBarPopover.tsx";
 
 const BAR_STYLE = { "--topbar-input-max": `${TOPBAR_ROUTER_INPUT_MAX_REM}rem` } as CSSProperties;
@@ -36,7 +35,7 @@ export interface RouterTopBarProps {
   selfId: string | null;
   lookOf: FleetLookOf;
   working: boolean;
-  /** True on #/router where the full Router composer is already active; keeps the 40px wood drag bar empty. */
+  /** True on #/router where the full Router composer is already active; keeps the 40px drag bar empty. */
   hidden: boolean;
   routerDraft: DraftSlot;
   clientForDevice: (deviceKey: string) => HubClient;
@@ -51,7 +50,7 @@ type Field = "top" | "reply";
 
 /**
  * Precondition: rendered once as the "topbar" workbench surface inside QueryClientProvider; DesktopWorkbench places it above the rail and columns.
- * Postcondition: renders the 40px wood .shell-topbar[data-window-drag]; when hidden is false, centers the translucent-to-solid Message Router input and manages its non-modal reply popover without triggering sibling pane re-renders.
+ * Postcondition: renders the 40px .shell-topbar[data-window-drag]; when hidden is false, centers the translucent-to-solid Message Router input and manages its non-modal reply popover without triggering sibling pane re-renders.
  */
 export const RouterTopBar = memo(function RouterTopBar({ hidden, ...quick }: RouterTopBarProps) {
   return (
@@ -180,7 +179,6 @@ function QuickRouter({
     <Popover open={session.open} onOpenChange={(open) => !open && close()} modal={false}>
       <PopoverAnchor asChild>
         <label ref={anchorRef} data-no-drag className="topbar-router" onKeyDown={onFieldKeyDown}>
-          <RouterAvatar size={18} working={working} />
           <input
             type="text"
             aria-label="Message Router"

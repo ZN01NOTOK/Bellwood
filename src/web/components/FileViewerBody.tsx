@@ -5,7 +5,7 @@ import { MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, codeLanguageOf, type Prev
 import { fetchFileBytes } from "../client.ts";
 import { HEADER_ICON } from "../limits.ts";
 import { parseCsv } from "../csv.ts";
-import { useUiTheme } from "../ui-theme.ts";
+import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
 import { formatBytes } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
@@ -44,7 +44,7 @@ function useFileText(url: string, enabled: boolean, maxBytes: number | null): Te
 }
 
 function CodeView({ text, language }: { text: string; language: string }) {
-  const dark = useUiTheme() === "carbon";
+  const dark = useResolvedTheme() === "dark";
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
     setHtml(null);
@@ -164,14 +164,14 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
     controls = (
       <>
         {kind === "markdown" && (
-          <Button size="icon" variant="ghost" embedded aria-label={sourceLabel} title={sourceLabel} onClick={() => setSource((v) => !v)}>
+          <Button size="icon" variant="ghost" aria-label={sourceLabel} title={sourceLabel} onClick={() => setSource((v) => !v)}>
             {source ? <Eye {...HEADER_ICON} /> : <Code {...HEADER_ICON} />}
           </Button>
         )}
         <Button
           size="icon"
           variant="ghost"
-          embedded
+
           aria-label={copyLabel}
           title={copyLabel}
           onClick={() => {
@@ -261,7 +261,7 @@ function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => v
     content = <OtherInfo file={file} />;
   }
 
-  const actions = render({ variant: "ghost", size: "sm", className: "justify-start rounded-xs px-2" });
+  const actions = render({ variant: "ghost", size: "sm", className: "justify-start rounded-pill px-3" });
   const status = resultLine ?? note;
 
   return (
@@ -270,7 +270,7 @@ function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => v
         <>
           {controls}
           <Popover>
-            <PopoverTrigger asChild><Button size="icon" variant="ghost" embedded aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
+            <PopoverTrigger asChild><Button size="icon" variant="ghost" aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
             <PopoverContent variant="menu" align="end" className="flex min-w-0 flex-col items-stretch p-1">{actions}</PopoverContent>
           </Popover>
         </>, toolbar)}

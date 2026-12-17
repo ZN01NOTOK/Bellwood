@@ -30,7 +30,44 @@ after(async () => {
   await browser?.close();
 });
 
-void it("keeps project list avatars and group icons still when hovering the center or bottom edge of an avatar", async (t) => {
+void it("resolves the canvas before any stylesheets or application modules load", async (t) => {
+  const html = readFileSync(resolve(import.meta.dirname, "../../dist/web/index.html"), "utf8");
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route("**/*", route => route.request().resourceType() === "document"
+    ? route.fulfill({ contentType: "text/html", body: html })
+    : route.abort());
+  await page.addInitScript(() => {
+    const { location, localStorage } = globalThis as unknown as {
+      location: { search: string };
+      localStorage: { setItem(key: string, value: string): void; clear(): void };
+    };
+    localStorage.clear();
+    if (location.search) localStorage.setItem("agent-hub.uiTheme", location.search.slice(1));
+  });
+  for (const [choice, system, resolved, stored] of [
+    ["carbon", "light", "dark", "dark"],
+    ["original", "dark", "light", "light"],
+    ["bay", "dark", "light", "light"],
+    ["bay-blue", "dark", "light", "light"],
+    ["system", "dark", "dark", "system"],
+    ["unknown", "light", "light", "unknown"],
+    ["", "dark", "dark", null],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: system });
+    await page.goto(`http://localhost/?${choice}`);
+    const root = page.locator("html");
+    assert.equal(await root.getAttribute("data-ui-theme"), resolved);
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), resolved === "dark" ? "#212121" : "#ffffff");
+    const style = await root.getAttribute("style");
+    assert.ok(style?.includes(`color-scheme: ${resolved}`));
+    assert.ok(style?.includes(resolved === "dark" ? "background-color: rgb(33, 33, 33)" : "background-color: rgb(255, 255, 255)"));
+    const state = await page.context().storageState();
+    assert.equal(state.origins[0]?.localStorage.find(item => item.name === "agent-hub.uiTheme")?.value ?? null, stored);
+  }
+});
+
+void it("keeps project list labels and group icons still while hovering a pinned row", async (t) => {
   const workbench = await startWorkbench();
   t.after(() => workbench.close());
   const { pmId } = await workbench.client.createPm({ name: "Pinned example", persona: "" });
@@ -38,10 +75,10 @@ void it("keeps project list avatars and group icons still when hovering the cent
   const page = await workbench.openPage();
   await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click();
   const list = page.locator(".shell-list .sidebar-list");
-  const pet = list.locator('[aria-label="Pinned"] .avatar-tile svg');
-  const box = await pet.boundingBox();
+  const label = list.locator('[aria-label="Pinned"] .project-identity > span');
+  const box = await label.boundingBox();
   assert.ok(box);
-  const landmarks = list.locator('[aria-label="Pinned"] h2 svg, [aria-label="Project managers"] h2 svg, .avatar-tile svg');
+  const landmarks = list.locator('[aria-label="Pinned"] h2 svg, [aria-label="Project managers"] h2 svg, .project-identity > span');
   const sample = () => landmarks.evaluateAll(elements => elements.map(el => {
     const icon = el as unknown as { getBoundingClientRect(): { x: number; y: number }; getAnimations(): unknown[] };
     const { x, y } = icon.getBoundingClientRect();
@@ -53,7 +90,7 @@ void it("keeps project list avatars and group icons still when hovering the cent
   for (const y of [box.y + box.height / 2, box.y + box.height - 0.9]) {
     await page.mouse.move(box.x + box.width + 60, y);
     await page.mouse.move(box.x + box.width / 2, y);
-    assert.ok(await list.locator('[aria-label="Pinned"] .avatar-tile svg:hover').isVisible());
+    assert.ok(await list.locator('[aria-label="Pinned"] .project-identity > span:hover').isVisible());
     assert.ok(await list.getByRole("button", { name: "Unpin Pinned example" }).isVisible());
     assert.deepEqual(await sample(), before);
   }
@@ -258,10 +295,10 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
   );
 
   for (const [scale, rootPx, radiusCss, shouldFail] of [
-    ["md", 17.5, "var(--radius-xs)", false],
-    ["xl", 20.5, "var(--radius-xs)", false],
-    ["md", 17.5, "var(--radius-sm)", true],
-    ["xl", 20.5, "var(--radius-sm)", true],
+    ["md", 16, "var(--radius-xs)", false],
+    ["xl", 19, "var(--radius-xs)", false],
+    ["md", 16, "var(--radius-panel)", true],
+    ["xl", 19, "var(--radius-panel)", true],
   ] as const) {
     const headerHtml = `<!doctype html><html data-ui-scale="${scale}"><head><style>
       ${STYLES_CSS}

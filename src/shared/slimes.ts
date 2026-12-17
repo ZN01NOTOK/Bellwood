@@ -89,28 +89,6 @@ const JELLY_COLORS: ReadonlyMap<JellyColorId, JellyColor> = new Map(
   }),
 );
 
-export const SLIME_SHAPE_LABELS: Readonly<Record<PmFruit, string>> = {
-  grapefruit: "Grapefruit pig",
-  orange: "Orange cat",
-  kiwi: "Kiwi bear",
-  strawberry: "Strawberry bunny",
-  lime: "Lime frog",
-  lemon: "Lemon chick",
-  pomelo: "Pomelo puppy",
-  bell_pepper: "Pepper dino",
-  blueberry: "Blueberry penguin",
-  peach: "Peach monkey",
-  watermelon: "Watermelon tiger",
-  grape: "Grape mouse",
-  pineapple: "Pineapple hedgehog",
-  cherry: "Cherry ladybug",
-  melon: "Melon whale",
-  dragon_fruit: "Dragon fruit axolotl",
-  pear: "Pear giraffe",
-  mangosteen: "Mangosteen owl",
-  persimmon: "Persimmon fox",
-  coconut: "Coconut cow",
-};
 
 interface Sprite {
   colors: Readonly<Record<string, string>>;
@@ -526,8 +504,6 @@ const ROUTER_BELL_COLORS = {
   k: "#c98800",
   c: "#ff7a1a",
 } as const;
-/** The Router bell's honey body, the hue of its pastel send button. */
-export const ROUTER_BELL_BODY = ROUTER_BELL_COLORS.b;
 const ROUTER_BELL_ROWS = [
   "...gg..GG...",
   "....gggG....",
@@ -543,9 +519,6 @@ const ROUTER_BELL_ROWS = [
   ".ooooccoooo.",
 ] as const;
 
-const ROUTER_BELL_BODY_TOP = 2;
-export const ROUTER_BELL_LIFT = (ROUTER_BELL_BODY_TOP + SLIME_GRID) / 2 - SLIME_GRID / 2;
-export const ROUTER_BELL_PIVOT_ROW = 3;
 
 const GATE_BELL_ROWS = ["..oo..", ".obbo.", ".obbo.", "obbbbo", "oooooo", "..cc.."] as const;
 

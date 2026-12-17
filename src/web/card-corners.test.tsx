@@ -523,7 +523,7 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
     await user.type(topInput, "first turn{Enter}");
 
     const dialog = await screen.findByRole("dialog", { name: "Router" });
-    expect(dialog).toHaveClass("overflow-hidden", "rounded-sm", "border");
+    expect(dialog).toHaveClass("overflow-hidden", "rounded-menu");
     const reply = within(dialog).getByRole("textbox", { name: "Reply to Router" });
     const sendBtn = within(dialog).getByRole("button", { name: "Send" });
 

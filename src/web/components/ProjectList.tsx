@@ -9,9 +9,7 @@ import { filterProjectList, isPinned, type ProjectListComputerSwitcher, projectL
 import type { ConversationEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown, ChevronRight, MessageSquare, Pin, PinFilled, Plus, X } from "../ui/icons.ts";
-import { useUiTheme } from "../ui-theme.ts";
 import { ShimmerOverlay } from "./StatusShimmer.tsx";
-import { AvatarTile } from "./Avatar.tsx";
 import { ComputerSwitcher } from "./ComputerSwitcher.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
@@ -29,7 +27,7 @@ interface ProjectListBaseProps {
   active: ConversationRef | null;
   waiting: ReadonlySet<string>;
   asking: ReadonlySet<string>;
-  /** The computer is offline: avatars dim and pin toggles are disabled. */
+  /** The computer is offline: pin toggles are disabled. */
   readOnly: boolean;
   onSelect: (ref: ConversationRef) => void;
   onClose?: (() => void) | undefined;
@@ -100,7 +98,6 @@ const ProjectRow = memo(function ProjectRow({
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch text-left focus-visible:outline-2 focus-visible:outline-border-focus"
       >
         <span className="project-identity contents">
-          <AvatarTile look={entry.look} muted={readOnly} />
           <span
             title={entry.name}
             className={cn("min-w-0 flex-1 truncate text-list-ink", working && "status-shimmer", pageLayout ? "text-body" : "text-minor")}
@@ -139,7 +136,7 @@ const ProjectRow = memo(function ProjectRow({
               pageLayout ? "size-11 rounded-sm" : "size-6 rounded-sm",
             )}
           >
-            {pinned ? <PinFilled className="size-pixel-sm" /> : <Pin className="size-pixel-sm" />}
+            {pinned ? <PinFilled className="size-3" /> : <Pin className="size-3" />}
           </button>
         </div>
       )}
@@ -166,7 +163,7 @@ export const ProjectList = memo(function ProjectList({
   onClose,
   onTogglePin,
 }: ProjectListProps): React.ReactElement {
-  const carbon = useUiTheme() === "carbon";
+
   const [query, setQuery] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -187,7 +184,7 @@ export const ProjectList = memo(function ProjectList({
   return (
     <section
       aria-label={computer.name}
-      className={cn("wood-rings flex min-h-0 min-w-0 flex-col text-list-ink", isPage ? "flex-1 pt-[var(--safe-top)]" : "shell-list h-full")}
+      className={cn("side-surface flex min-h-0 min-w-0 flex-col text-list-ink", isPage ? "flex-1 pt-[var(--safe-top)]" : "shell-list h-full")}
     >
       <header data-window-drag className="groove-bottom flex h-11 min-w-0 shrink-0 items-center justify-between gap-3 pr-3 pl-4">
         <div className={cn("flex min-w-0 flex-1 items-center", drawer && "-ml-1.5")}>
@@ -205,7 +202,7 @@ export const ProjectList = memo(function ProjectList({
                   <span title={computer.name} className="min-w-0 truncate">
                     {computer.name}
                   </span>
-                  <ChevronDown className="size-pixel-sm shrink-0 text-list-ink-soft" aria-hidden="true" />
+                  <ChevronDown className="size-3 shrink-0 text-list-ink-soft" aria-hidden="true" />
                 </button>
               }
               onOpenChange={setSwitcherOpen}
@@ -255,7 +252,7 @@ export const ProjectList = memo(function ProjectList({
                         entry={entry}
                         pageLayout={isPage}
                         active={isSelected(entry)}
-                        working={carbon && !!activeWorking && isSelected(entry) && !readOnly}
+                        working={!!activeWorking && isSelected(entry) && !readOnly}
                         waiting={waiting.has(key)}
                         asking={asking.has(key)}
                         readOnly={readOnly}
@@ -285,7 +282,7 @@ export const ProjectList = memo(function ProjectList({
                         entry={entry}
                         pageLayout={isPage}
                         active={isSelected(entry)}
-                        working={carbon && !!activeWorking && isSelected(entry) && !readOnly}
+                        working={!!activeWorking && isSelected(entry) && !readOnly}
                         waiting={waiting.has(key)}
                         asking={asking.has(key)}
                         readOnly={readOnly}

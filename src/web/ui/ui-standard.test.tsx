@@ -12,13 +12,11 @@ import { Drawer, DrawerContent, DrawerTitle } from "./drawer.tsx";
 import { Input, Textarea } from "./input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select.tsx";
 import { Switch } from "./switch.tsx";
-import { Avatar } from "../components/Avatar.tsx";
 
-import { defaultLookOf, slimePaths } from "../../shared/slimes.ts";
 const classOf = (el: HTMLElement) => el.className.split(/\s+/);
 
 describe("界面标准：共用组件", () => {
-  it("输入框、多行输入、自建下拉：控件高 32px（h-8）、type-row、1px border-border-strong，聚焦只加深到 --border-focus，单行 8px、多行 12px 圆角", () => {
+  it("keeps field focus outlines, a pill selector and coarse-pointer target sizes", () => {
     render(
       <>
         <Input aria-label="输入框" />
@@ -33,7 +31,7 @@ describe("界面标准：共用组件", () => {
         </Select>
       </>,
     );
-    for (const el of [screen.getByRole("textbox", { name: "输入框" }), screen.getByRole("textbox", { name: "多行" }), screen.getByRole("combobox", { name: "下拉" })]) {
+    for (const el of [screen.getByRole("textbox", { name: "输入框" }), screen.getByRole("textbox", { name: "多行" })]) {
       const cls = classOf(el);
       expect(cls).toEqual(expect.arrayContaining(["border", "border-border-strong", "type-row"]));
       expect(cls.some((c) => /^focus(-visible)?:field-focus$/.test(c))).toBe(true);
@@ -41,10 +39,10 @@ describe("界面标准：共用组件", () => {
     }
     expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toEqual(expect.arrayContaining(["rounded-sm", "h-8", "pointer-coarse:h-11"]));
     expect(classOf(screen.getByRole("textbox", { name: "多行" }))).toContain("rounded-panel");
-    expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-sm", "h-8", "pointer-coarse:h-11"]));
+    expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
   });
 
-  it("自建 Radix 下拉（SelectContent / SelectItem）：展开 8px（rounded-sm）圆角、1px 结构线加浮层阴影的面板，支持空值往返并禁用原始 <select>", async () => {
+  it("uses a 20px menu and supports empty values", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     function Harness() {
@@ -74,7 +72,7 @@ describe("界面标准：共用组件", () => {
     await user.click(trigger);
     const listbox = await screen.findByRole("listbox");
     const panel = classOf(listbox.closest<HTMLElement>("[data-slot='select-content']")!);
-    expect(panel).toEqual(expect.arrayContaining(["rounded-sm", "border", "border-border", "shadow-[var(--shadow-overlay)]"]));
+    expect(panel).toEqual(expect.arrayContaining(["rounded-menu", "shadow-[var(--shadow-overlay)]"]));
     expect(panel).not.toContain("border-2");
     await user.click(screen.getByRole("option", { name: "Codex" }));
     expect(onChange).toHaveBeenCalledWith("codex");
@@ -101,7 +99,7 @@ describe("界面标准：共用组件", () => {
     expect(readFileSync("src/web/ui/drawer.tsx", "utf8")).not.toMatch(/animate-in|animate-out|fade-in|fade-out/);
   });
 
-  it("聊天输入框（Composer）：.composer-frame 是 1px 控件线、8px（--radius-sm）圆角、聚焦加深到 --border-focus 且不起模糊光晕、空输入发送键不可点、回弹动画在 styles.css", () => {
+  it("uses a solid rounded composer with no focus glow", () => {
     const composerSrc = readFileSync("src/web/components/Composer.tsx", "utf8");
     expect(composerSrc).toContain("composer-frame");
     expect(composerSrc).not.toContain("focus-within:");
@@ -116,15 +114,9 @@ describe("界面标准：共用组件", () => {
     expect(css).not.toContain("--motion-focus");
 
     const rest = /\n\.composer-frame \{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(rest).toMatch(/border: 1px solid var\(--composer-line\);/);
-    expect(rest).toMatch(/border-radius: var\(--radius-sm\);/);
-    expect(rest).toMatch(/box-shadow: var\(--shadow-composer\);/);
-    const focus = /\.composer-frame:focus-within \{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(focus).toMatch(/border-color: var\(--composer-line-focus\);/);
-    // Focus deepens the light line and adds a faint 1px ring; the edge itself never blurs.
-    expect(focus).toMatch(/box-shadow: var\(--shadow-composer-focus\);/);
-    expect(css).toMatch(/--shadow-composer-focus: 0 0 0 1px rgb\(60 40 20 \/ 0\.1\)/);
-    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.composer-frame\s*\{\s*transition: none/);
+    expect(rest).toContain("border-radius: var(--radius-shell)");
+    expect(rest).toContain("background: var(--composer-surface)");
+    expect(rest).not.toContain("box-shadow");
   });
 
   it("plain Select (saves on change inside a group row): row value style, no fill or border, the info-select tint on hover and open, 32px tall (h-8), no primary color", () => {
@@ -140,44 +132,44 @@ describe("界面标准：共用组件", () => {
     );
     const cls = classOf(screen.getByRole("combobox", { name: "行里的下拉" }));
     expect(cls).toEqual(expect.arrayContaining(["info-select", "h-8", "bg-transparent", "border-0", "type-row"]));
-    expect(cls.join(" ")).not.toMatch(/rounded-|primary/);
+    expect(cls.join(" ")).not.toMatch(/primary/);
   });
 
-  it("Button: 36px default, 32px sm and icon, 24px icon-xs, embedded 4px radius, and clean size-4/size-3 SVG defaults without size-pixel", () => {
+  it("Button: 36px default, 32px sm and icon, 24px icon-xs, pill corners, and clean size-4/size-3 SVG defaults without size-pixel", () => {
     render(
       <>
         <Button>默认</Button>
         <Button size="sm">小</Button>
         <Button size="icon" aria-label="图标" />
         <Button size="icon-xs" aria-label="微图标" />
-        <Button size="icon" embedded aria-label="内嵌图标" />
+        <Button size="icon" aria-label="内嵌图标" />
       </>,
     );
     const def = screen.getByRole("button", { name: "默认" });
     expect(classOf(def)).toEqual(
-      expect.arrayContaining(["h-9", "rounded-sm", "btn-pastel", "type-control", "focus-visible:outline-2", "focus-visible:outline-border-focus", "[&_svg:not([class*='size-'])]:size-4"]),
+      expect.arrayContaining(["h-9", "rounded-pill", "btn-primary", "type-control", "focus-visible:outline-2", "focus-visible:outline-border-focus", "[&_svg:not([class*='size-'])]:size-4"]),
     );
     expect(def.className).not.toMatch(/size-pixel/);
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.btn-pastel \{[^}]*background-color: var\(--send\);[^}]*color: var\(--send-ink\);/);
-    expect(css).toMatch(/\.btn-pastel:disabled \{\s*background-color: var\(--send-disabled\);/);
+    expect(css).toMatch(/\.btn-primary \{[^}]*background-color: var\(--send\);[^}]*color: var\(--send-ink\);/);
+    expect(css).toMatch(/\.btn-primary:disabled \{\s*background-color: var\(--send-disabled\);/);
     expect(classOf(def)).not.toContain("outline-none");
     expect(def.className).not.toContain("border-2");
     expect(classOf(screen.getByRole("button", { name: "小" }))).toContain("h-8");
     expect(classOf(screen.getByRole("button", { name: "图标" }))).toContain("size-8");
     expect(classOf(screen.getByRole("button", { name: "微图标" }))).toEqual(
-      expect.arrayContaining(["size-6", "rounded-xs", "[&_svg:not([class*='size-'])]:size-3"]),
+      expect.arrayContaining(["size-6", "rounded-pill", "[&_svg:not([class*='size-'])]:size-3"]),
     );
-    expect(classOf(screen.getByRole("button", { name: "内嵌图标" }))).toEqual(expect.arrayContaining(["size-8", "rounded-xs"]));
+    expect(classOf(screen.getByRole("button", { name: "内嵌图标" }))).toEqual(expect.arrayContaining(["size-8", "rounded-pill"]));
   });
 
-  it("开关：8px 外圆角 1px 内描边（h-6 w-10 p-1），4px 同心圆角滑块 size-4，带 touch-target 与 focus-visible:outline-border-focus", () => {
+  it("uses a 36 by 20 pill switch with a circular thumb", () => {
     render(<Switch aria-label="Notifications" checked={false} onCheckedChange={() => {}} />);
     const sw = screen.getByRole("switch", { name: "Notifications" });
-    expect(classOf(sw)).toEqual(expect.arrayContaining(["h-6", "w-10", "p-1", "rounded-sm", "switch-track-off", "touch-target", "focus-visible:outline-2", "focus-visible:outline-border-focus"]));
+    expect(classOf(sw)).toEqual(expect.arrayContaining(["h-5", "w-9", "rounded-pill", "switch-track-off", "touch-target", "focus-visible:outline-2", "focus-visible:outline-border-focus"]));
     expect(classOf(sw)).not.toContain("outline-none");
     expect(sw.className).not.toContain("border-2");
-    expect(sw.firstElementChild).toHaveClass("size-4", "rounded-xs", "translate-x-0");
+    expect(sw.firstElementChild).toHaveClass("switch-thumb", "rounded-pill", "translate-x-0");
   });
 
   it("shared primitives render disabled states with solid opaque tokens and zero opacity dimming", () => {
@@ -247,7 +239,7 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("combobox", { name: "Disabled select" }))).toEqual(
-      expect.arrayContaining(["hover:border-border-hover", "disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+      expect.arrayContaining(["hover:bg-hover-strong", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("switch", { name: "Disabled switch off" }))).toEqual(
       expect.arrayContaining(["switch-track-off", "motion-reduce:transition-none"]),
@@ -270,59 +262,19 @@ describe("界面标准：共用组件", () => {
     expect(css).toMatch(/\.switch-track-on:disabled\s*\{[^}]*background-color:\s*var\(--disabled-foreground\);/);
   });
 
-  it("头像（第 17 条）：项目经理渲染史莱姆小动物（main），Worker（neutral）渲染同色的便签小灵（piece）", () => {
-    const { container } = render(
-      <>
-        <Avatar look={defaultLookOf(0)} size={44} />
-        <Avatar look={defaultLookOf(0)} size={24} neutral />
-      </>,
-    );
-    const avatars = container.querySelectorAll("[data-slot='avatar']");
-    expect(avatars).toHaveLength(2);
-    expect(avatars[0]).not.toHaveAttribute("data-neutral");
-    expect(avatars[1]).toHaveAttribute("data-neutral", "true");
-    const fills = (el: Element) => [...el.querySelectorAll("path")].map((p) => p.getAttribute("fill"));
-    expect(fills(avatars[0]!)).toEqual(slimePaths(defaultLookOf(0), "main").map((p) => p.fill));
-    expect(fills(avatars[1]!)).toEqual(slimePaths(defaultLookOf(0), "piece").map((p) => p.fill));
-  });
 
-  it("--ring 是暖深棕焦点色，不是主色", () => {
+  it("--ring 使用中性焦点色", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/--color-ring: var\(--ring\);/);
     expect(css).toMatch(/--ring: var\(--border-focus\);/);
-    expect(css).toMatch(/--border-focus: #4a4038;/);
+    expect(css).toMatch(/--border-focus: #171717;/);
   });
 
-  it("界面字体（第 13 条）：英文和数字是打包进来、未改动的 Lato 2.015 五个字重，系统英文字体兜底，中文字体在后；构建出的首页预载这五个文件", () => {
+  it("uses native fonts without font preloads", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    const stack = /--font-ui:\s*([^;]+);/.exec(css)![1]!;
-    expect(stack).not.toMatch(/Inter|Pixel|Tiny5|Silkscreen|Geist/);
-    const order = ['"Lato"', "-apple-system", "BlinkMacSystemFont", '"SF Pro Text"', '"PingFang SC"', '"Microsoft YaHei"', "sans-serif"].map((f) => stack.indexOf(f));
-    expect(order.every((i) => i >= 0)).toBe(true);
-    expect(order).toEqual(order.toSorted((a, b) => a - b));
-    const faces = [...css.matchAll(/@font-face \{([^}]*)\}/g)].map(([, body]) => ({
-      family: /font-family: ([^;]+);/.exec(body!)?.[1],
-      weight: /font-weight: (\d+);/.exec(body!)?.[1],
-      display: /font-display: (\w+);/.exec(body!)?.[1],
-      src: /src: url\("([^"]+)"\) format\("woff2"\);/.exec(body!)?.[1],
-    }));
-    expect(faces).toEqual([
-      { family: '"Lato"', weight: "400", display: "swap", src: "lato-font/fonts/lato-normal/lato-normal.woff2" },
-      { family: '"Lato"', weight: "500", display: "swap", src: "lato-font/fonts/lato-medium/lato-medium.woff2" },
-      { family: '"Lato"', weight: "600", display: "swap", src: "lato-font/fonts/lato-semibold/lato-semibold.woff2" },
-      { family: '"Lato"', weight: "700", display: "swap", src: "lato-font/fonts/lato-bold/lato-bold.woff2" },
-      { family: '"Lato"', weight: "900", display: "swap", src: "lato-font/fonts/lato-black/lato-black.woff2" },
-    ]);
-    expect(css).not.toMatch(/fontsource/);
-    expect(readFileSync("src/web/main.tsx", "utf8")).not.toMatch(/fontsource|lato-font/);
-    const deps = JSON.parse(readFileSync("package.json", "utf8")).dependencies;
-    expect(deps).toHaveProperty("lato-font");
-    expect(deps).not.toHaveProperty("@fontsource-variable/geist");
-    const vite = readFileSync("vite.config.ts", "utf8");
-    expect(vite).toMatch(/rel: "preload", href: `\/\$\{file\.fileName\}`, as: "font", type: "font\/woff2", crossorigin: true/);
-    expect(vite).toMatch(/plugins: \[[^\]]*\bpreloadFonts\b[^\]]*\]/);
-    const latoFile = new RegExp(/const LATO_FILE = \/(.+)\/;/.exec(vite)![1]!);
-    for (const face of faces) expect(latoFile.test(`/repo/node_modules/${face.src}`), face.src).toBe(true);
+    expect(css).toContain("--font-ui: -apple-system, BlinkMacSystemFont");
+    expect(css).not.toContain("@font-face");
+    expect(readFileSync("vite.config.ts", "utf8")).not.toContain("font/woff2");
   });
 });
 
@@ -364,7 +316,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     }
   });
 
-  it("Mac app (section 16): one 40px wood top bar holds the traffic lights for every platform, and the native shell centers them on it", () => {
+  it("Mac app (section 16): one 40px top bar holds the traffic lights for every platform, and the native shell centers them on it", () => {
     expect(css).not.toMatch(/--macos-traffic-lights/);
     expect(css).toMatch(/--topbar-height: 40px;/);
     expect(css).toMatch(/\.shell-topbar \{\s*height: var\(--topbar-height\);/);
@@ -381,7 +333,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).toMatch(/\.shell-frame \{\s*padding: 0 var\(--frame-inset\) var\(--frame-inset\) 0;\s*\}/);
   });
 
-  it("DialogOverlay (section 10): modal dialogs dim the full viewport, workspace pages stay transparent, and workspace drawers scope the scrim to the inlaid workspace without cutting the rail wood at 40px", () => {
+  it("DialogOverlay (section 10): modal dialogs dim the full viewport, workspace pages stay transparent, and workspace drawers scope the scrim to the inlaid workspace without cutting the rail at 40px", () => {
     const { unmount: unmountModal } = render(
       <Dialog open>
         <DialogContent title="Modal">Body</DialogContent>
@@ -510,8 +462,6 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
       expect(src, file).toContain("<PanelBody");
       expect(src, file).not.toContain("[contain:strict]");
     }
-    expect(readFileSync("src/web/components/Avatar.tsx", "utf8")).toContain("[contain:size_layout]");
-    expect(readFileSync("src/web/components/RouterAvatar.tsx", "utf8")).toContain("[contain:size_layout]");
   });
 
   it("自动隐藏滚动条委托：捕获滚动事件标 data-scrolling，停滚后按 SCROLLBAR_IDLE_HIDE_MS 自动摘掉，卸载清定时器", () => {

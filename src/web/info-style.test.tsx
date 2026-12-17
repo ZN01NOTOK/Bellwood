@@ -153,17 +153,14 @@ describe("T5 New PM dialog", () => {
     render(
       <NewPmDialog
         open
-        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: { ...serverInfoFor("darwin"), folderPicker: true }, takenLooks: [] }]}
+        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: { ...serverInfoFor("darwin"), folderPicker: true } }]}
         defaultDevice={LOCAL_DEVICE}
         onOpenChange={() => {}}
         onCreated={() => {}}
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "New project manager" });
-    const look = within(dialog).getByRole("button", { name: "Change look" });
-    const name = within(dialog).getByRole("textbox", { name: "Name" });
-    expect(look).toHaveClass("info-avatar");
-    expect(look.parentElement).toContainElement(name);
+    expect(within(dialog).getByRole("textbox", { name: "Name" })).toBeVisible();
     expect(within(dialog).queryByText("Look")).toBeNull();
     const body = dialog.querySelector<HTMLElement>("[data-slot='dialog-body']")!;
     for (const group of within(body).getAllByRole("region")) expectNoBoxInside(group);
@@ -244,14 +241,14 @@ describe("T7 Resources expand rows", () => {
   });
 });
 
-describe("T8 full-page states sit on the wood frame", () => {
-  it("renders the signed-out page inside .wood on a .shell-sheet", async () => {
+describe("T8 full-page states sit on the window frame", () => {
+  it("renders the signed-out page inside .shell-surface on a .shell-sheet", async () => {
     api.state = () => ({ status: 401, body: { error: "unauthorized" } });
     installFakeWebSocket();
     render(<App />);
     const heading = await screen.findByRole("heading", { name: "Not signed in" });
     expect(heading.closest(".shell-sheet")).not.toBeNull();
-    expect(heading.closest(".wood")).not.toBeNull();
+    expect(heading.closest(".shell-surface")).not.toBeNull();
   });
 });
 
@@ -340,7 +337,7 @@ describe("keyboard focus on row controls", () => {
     render(
       <NewPmDialog
         open
-        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: serverInfoFor("darwin"), takenLooks: [] }]}
+        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: serverInfoFor("darwin") }]}
         defaultDevice={LOCAL_DEVICE}
         onOpenChange={() => {}}
         onCreated={() => {}}

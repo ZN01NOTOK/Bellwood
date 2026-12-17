@@ -114,7 +114,7 @@ describe("贴底", () => {
     resize();
     expect(log.scrollTop).toBe(100);
     const back = screen.getByRole("button", { name: "Scroll to bottom" });
-    expect(back).toHaveClass("btn-raised", "size-8", "rounded-sm");
+    expect(back).toHaveClass("btn-raised", "size-8", "rounded-pill");
     expect(back).toHaveTextContent("");
     // 浮在输入框上方一点、消息列正中；外层不挡鼠标，只有按钮自己能点；消息区的高度不跟着变（不让出一条、不加蒙版）
     expect(log).not.toContainElement(back);

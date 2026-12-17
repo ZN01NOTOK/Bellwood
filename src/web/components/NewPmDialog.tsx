@@ -1,4 +1,5 @@
-import { Loader2, Pencil, TriangleAlert } from "../ui/icons.ts";
+import { StatusShimmer } from "./StatusShimmer.tsx";
+import { Loader2, TriangleAlert } from "../ui/icons.ts";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   MAX_PERSONA_BYTES,
@@ -10,7 +11,6 @@ import {
   type ServerInfo,
 } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
-import { pickNewPmLook, type SlimeLook } from "../../shared/slimes.ts";
 import { DeviceScope, useClient } from "../device-scope.tsx";
 import { isReadOnly, type DeviceKey, type DeviceStatus } from "../devices.ts";
 import { errorText, nameError, errorLine, errorTitle, type ErrorLike } from "../format.ts";
@@ -23,8 +23,6 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogForm } from "../
 import { Input, Textarea } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { AgentRows, draftOf, settingOf, type AgentDraft } from "./AgentRows.tsx";
-import { Avatar } from "./Avatar.tsx";
-import { SlimePicker } from "./SlimePicker.tsx";
 import { CollapsibleGroup, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { newPmDefaultVendor, newPmProviderNotice } from "./new-pm-provider.ts";
 
@@ -36,25 +34,20 @@ export interface NewPmDevice {
   status: DeviceStatus;
   client: HubClient;
   server: ServerInfo;
-  takenLooks: readonly SlimeLook[];
 }
 
 function NewPmForm({
   mobile,
   deviceRow,
-  takenLooks,
   onCreated,
   onManageProviders,
 }: {
   mobile: boolean;
   deviceRow: ReactNode;
-  takenLooks: readonly SlimeLook[];
   onCreated: (conversationId: ConversationId) => void;
   onManageProviders?: () => void;
 }) {
   const client = useClient();
-  const [pickedLook, setPickedLook] = useState<SlimeLook | null>(null);
-  const look = pickedLook ?? pickNewPmLook(takenLooks, 0);
   const allCatalogs = useModelCatalogs();
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
@@ -107,7 +100,6 @@ function NewPmForm({
         ...(effort !== null ? { effort } : {}),
         persona,
         ...(mainFolder ? { folder: mainFolder } : {}),
-        ...(pickedLook !== null ? { look: pickedLook } : {}),
       });
       onCreated(res.conversationId);
     } catch (err) {
@@ -121,14 +113,6 @@ function NewPmForm({
       <DialogBody className={mobile ? "mx-0 my-0 px-4 py-4" : undefined}>
         <div className="info-list grid grid-cols-1">
           <div className="flex items-center gap-3 pb-3">
-            <SlimePicker look={look} onChange={setPickedLook}>
-              <button type="button" aria-label="Change look" title="Change look" className="info-avatar touch-target shrink-0">
-                <Avatar look={look} size={44} />
-                <span aria-hidden="true" className="info-avatar-pen">
-                  <Pencil className="size-2.5" aria-hidden="true" />
-                </span>
-              </button>
-            </SlimePicker>
             <div className="min-w-0 flex-1">
               <Input
                 aria-label="Name"
@@ -210,8 +194,7 @@ function NewPmForm({
       )}
       <DialogFooter className={mobile ? "border-t border-border bg-panel px-4 py-3" : undefined}>
         <Button type="submit" size={mobile ? "default" : "sm"} disabled={!canSubmit} className={mobile ? "h-11 w-full" : undefined}>
-          {busy && <Loader2 aria-hidden="true" />}
-          {busy ? "Creating…" : "Create"}
+          {busy ? <StatusShimmer text="Creating…" /> : "Create"}
         </Button>
       </DialogFooter>
     </DialogForm>
@@ -295,7 +278,6 @@ function DevicePicker({
         key={device.key}
         mobile={mobile}
         deviceRow={deviceRow}
-        takenLooks={device.takenLooks}
         onCreated={(conversationId) => onCreated(device.key, conversationId)}
         {...(onManageProviders !== undefined ? { onManageProviders: () => onManageProviders(device.key) } : {})}
       />

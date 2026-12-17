@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
@@ -571,8 +572,7 @@ function MemoryFilesSection({
         )}
         {treePending ? (
           <div className="type-row flex items-center gap-2 py-4 text-muted-foreground">
-            <Loader2 className="size-4" aria-hidden="true" />
-            Loading…
+            <StatusShimmer text="Loading…" />
           </div>
         ) : treeError && !hasTreeData ? (
           <div className="flex flex-wrap items-center justify-between gap-2 py-2">

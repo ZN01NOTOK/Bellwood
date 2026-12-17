@@ -1,7 +1,7 @@
 import type * as React from "react";
 import type { WorkerId } from "../../shared/index.ts";
 import { WORK_STATUS_ICON_COLORS as C } from "../../shared/ui-tokens.ts";
-import { useUiTheme } from "../ui-theme.ts";
+import { useResolvedTheme } from "../ui-theme.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkStatus } from "../work-status.ts";
 
@@ -52,7 +52,7 @@ function StatusMark({ status, waitingInk }: { status: WorkStatus; waitingInk: st
   }
 }
 
-function CarbonMark({ status }: { status: WorkStatus }) {
+function DarkMark({ status }: { status: WorkStatus }) {
   const tone = status === "waiting_pm" ? "pm" : status;
   const mark = (() => {
     switch (status) {
@@ -96,7 +96,7 @@ export function WorkStatusIcon({
   statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement {
-  const carbon = useUiTheme() === "carbon";
+  const dark = useResolvedTheme() === "dark";
   const accent = tone === "accent" && status === "waiting";
   const ring = accent ? { fill: "var(--send)", stroke: "var(--send-ink)" } : C[status];
   return (
@@ -110,7 +110,7 @@ export function WorkStatusIcon({
       data-worker-status-source={workerId != null ? statusSource : undefined}
       className={cn("work-status-icon", className)}
     >
-      {carbon ? <CarbonMark status={status} /> : (
+      {dark ? <DarkMark status={status} /> : (
         <>
           <Ring fill={ring.fill} stroke={ring.stroke} />
           <StatusMark status={status} waitingInk={accent ? "var(--send-ink)" : C.waiting.mark} />

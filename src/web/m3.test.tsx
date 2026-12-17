@@ -276,10 +276,9 @@ describe("点开 Worker", () => {
     const task = within(section).getByText("任务：修 X").closest("[data-head]") as HTMLElement;
     expect(task).toHaveAttribute("data-side", "left");
     expect(task).toHaveAttribute("data-head", "true");
-    expect(within(task).getByText("小林")).toBeInTheDocument();
-    // Worker 自己的话署 Worker 的标题，两边不会混
+    expect(within(task).queryByText("小林")).toBeNull();
     const reply = within(section).getByText("收到").closest("[data-turn]") as HTMLElement;
-    expect(within(reply).getByText("修 X")).toBeInTheDocument();
+    expect(within(reply).queryByText("修 X")).toBeNull();
     expect(within(section).getByText("再改一下").closest("[data-head]")).toHaveAttribute("data-head", "true");
     expect(within(section).queryByText("已回复")).not.toBeInTheDocument();
     expect(within(section).queryByText("发送失败")).not.toBeInTheDocument();
@@ -1422,7 +1421,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
       const listRegion = screen.getByRole("region", { name: "This computer" });
       expect(listRegion).not.toHaveClass("w-18");
       expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
-      expect(within(listRegion).getByTitle("老马").closest(".project-row")?.querySelector(".avatar-tile")).not.toBeNull();
+      expect(within(listRegion).getByTitle("老马").closest(".project-row")?.querySelector(".avatar-tile")).toBeNull();
       expect(rail()).toHaveAttribute("data-layout", "side");
     }
     resizeShell(1440);

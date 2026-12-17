@@ -6,7 +6,6 @@ import { formatTime, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import type { FleetDecisionEntry } from "../selectors.ts";
 import { DeviceScopeOf } from "../device-scope.tsx";
-import { Avatar } from "./Avatar.tsx";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
 import { OPTION_LIST, OptionRow } from "./OptionRow.tsx";
 import { RowError } from "./SettingsList.tsx";
@@ -54,7 +53,6 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
           className="touch-target inline-flex cursor-pointer items-center gap-2 text-left font-semibold text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
           onClick={() => onOpenConversation(entry.deviceKey, decision.conversationId)}
         >
-          <Avatar look={entry.look} size={24} />
           <span className="truncate">{decision.pmName}</span>
         </button>
         {showProject && <span className="truncate text-muted-foreground">{decision.projectName}</span>}

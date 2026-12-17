@@ -14,7 +14,7 @@ export function Switch({
       aria-checked={checked}
       data-slot="switch"
       className={cn(
-        "switch-track touch-target relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-sm p-1 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-not-allowed",
+        "switch-track touch-target relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-pill transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-not-allowed",
         checked ? "switch-track-on" : "switch-track-off",
         className,
       )}
@@ -23,7 +23,7 @@ export function Switch({
     >
       <span
         aria-hidden="true"
-        className={cn("pointer-events-none block size-4 rounded-xs bg-background shadow-[0_1px_2px_rgb(28_25_23_/_0.24)] transition-transform duration-[var(--motion-press)] ease-out motion-reduce:transition-none", checked ? "translate-x-4" : "translate-x-0")}
+        className={cn("pointer-events-none block switch-thumb rounded-pill transition-transform duration-[var(--motion-press)] ease-out motion-reduce:transition-none", checked ? "translate-x-4" : "translate-x-0")}
       />
     </button>
   );

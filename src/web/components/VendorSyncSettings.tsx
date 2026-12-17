@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { ChevronRight, Loader2 } from "../ui/icons.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils.ts";
@@ -115,8 +116,7 @@ export function VendorSyncRescanAction({ vendor, noDrag = false }: { vendor: Ven
       disabled={scanning || applying}
       onClick={previewVendorSync}
     >
-      {scanning && <Loader2 className="size-3.5" aria-hidden="true" />}
-      {scanning ? "Scanning…" : "Rescan"}
+      {scanning ? <StatusShimmer text="Scanning…" /> : "Rescan"}
     </InfoAction>
   );
 }
@@ -427,8 +427,7 @@ export function VendorSyncDrawer({
           {vendor.preview === null ? (
             vendor.scanning ? (
               <div className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-                <Loader2 className="size-4" aria-hidden="true" />
-                Scanning…
+                <StatusShimmer text="Scanning…" />
               </div>
             ) : vendor.scanError !== null ? (
               <RowError error={vendor.scanError} />

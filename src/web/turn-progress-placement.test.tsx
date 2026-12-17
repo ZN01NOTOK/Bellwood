@@ -204,7 +204,7 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
       />,
     );
 
-    const head = container.querySelector("[data-slot='agent-head']") as HTMLElement;
+    const head = container.querySelector("[data-turn]") as HTMLElement;
     const committed = screen.getByText("我先核对一下现有消息流结构。");
     const streaming = screen.getByText("正在继续核对样式和收起逻辑……");
     const progressEl = container.querySelector("[data-turn-progress='running']") as HTMLElement;
@@ -259,7 +259,7 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
       />,
     );
 
-    expect(container.querySelectorAll("[data-slot='agent-head']")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-slot='agent-head']")).toHaveLength(0);
     const p1 = screen.getByText("第一段：已定位到进度块位置。");
     const p2 = screen.getByText("第二段：接下来跑验证脚本。");
     const p3 = screen.getByText("第三段：类型检查即将完成。");
@@ -667,7 +667,7 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
     expect(isFollowing(streamNode, checklistNode)).toBe(true);
   });
 
-  it("S10: ForwardReply animates AgentHead avatar while waiting to stay consistent with PM, Worker, and Router turns", () => {
+  it("S10: ForwardReply shimmers while waiting to stay consistent with PM, Worker, and Router turns", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const store = createStore<HubState>(() => ({
       ...initialState,
@@ -698,7 +698,7 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
         />
       </QueryClientProvider>,
     );
-    expect(container.querySelector("[data-working='true']")).not.toBeNull();
+    expect(container.querySelector(".status-shimmer")).toHaveTextContent("Working…");
   });
 
   it("S13: every registered vendor (checklist-capable and action-only) and unknown vendor renders TurnProgress below reply text", () => {
@@ -749,7 +749,7 @@ describe("TurnProgress below reply text: unchanged-rule regressions", () => {
         actions={actions()}
       />,
     );
-    const head = container.querySelector("[data-slot='agent-head']") as HTMLElement;
+    const head = container.querySelector("[data-turn]") as HTMLElement;
     const progressEl = container.querySelector("[data-turn-progress='running']") as HTMLElement;
     expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(isFollowing(head, progressEl)).toBe(true);

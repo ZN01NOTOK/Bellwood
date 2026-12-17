@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { Pm, PmId, ServerInfo } from "../shared/index.ts";
-import { resolvePmLook, type SlimeLook } from "../shared/slimes.ts";
 import type { HubClient } from "./client.ts";
 import { LOCAL_DEVICE, conversationKey, type DeviceKey, type DeviceStatus, type DeviceView } from "./devices.ts";
 import type { ConversationRef } from "./notify.ts";
@@ -17,7 +16,6 @@ export interface NewPmDevice {
   status: DeviceStatus;
   client: HubClient;
   server: ServerInfo;
-  takenLooks: SlimeLook[];
 }
 
 export function useWindowDrag(): void {
@@ -125,7 +123,6 @@ export function newPmDevicesOf(
     status: d.status,
     client: clientForDevice(d.key),
     server: d.state.server,
-    takenLooks: d.state.pms.filter((pm: Pm) => pm.archivedAt == null).map(resolvePmLook),
   }));
 }
 

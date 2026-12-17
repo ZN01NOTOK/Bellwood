@@ -9,12 +9,11 @@ import { quotaMeterOf, type QuotaMeter, type RailComputer } from "../rail-model.
 import { useResourcesAttention } from "../resources-model.ts";
 import type { QuotaVendor } from "../selectors.ts";
 import { useServerInfo } from "../server-info.tsx";
-import { Download, Hourglass, Settings, User } from "../ui/icons.ts";
+import { Bell, Download, Hourglass, Settings, User } from "../ui/icons.ts";
 import { useUpdateReminder } from "../update-model.ts";
 import { PlatformIcon } from "./DeviceBadges.tsx";
 import { QuotaHourglass } from "./QuotaHourglass.tsx";
 import { QuotaPopover } from "./QuotaPopover.tsx";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 
 export interface AppRailRouter {
   active: boolean;
@@ -86,7 +85,7 @@ function ComputerCell({ computer, selected, onSelect }: { computer: RailComputer
       className={cn(ITEM, "w-full min-w-0")}
     >
       <span className={cn(TILE, "size-12", selected ? TILE_ON : TILE_REST, offline ? "text-rail-ink-soft" : "text-rail-ink")}>
-        <PlatformIcon platform={computer.platform} size="inherit" solid={selected} className="size-pixel" />
+        <PlatformIcon platform={computer.platform} size="inherit" solid={selected} className="size-5" />
       </span>
       <span className={cn(LABEL, "max-w-full", offline ? "text-rail-ink-soft" : "text-rail-ink")}>{computer.name}</span>
     </button>
@@ -112,7 +111,7 @@ function UsageTrigger({ meter, ...rest }: { meter: QuotaMeter | null } & React.C
     return (
       <button type="button" aria-label="Usage" title="Usage" className={cn(ITEM, "hourglass-trigger touch-target text-rail-ink")} {...rest}>
         <span className={cn(TILE, "size-10", TILE_REST)}>
-          <Hourglass className="size-pixel" aria-hidden="true" />
+          <Hourglass className="size-5" aria-hidden="true" />
         </span>
       </button>
     );
@@ -122,7 +121,7 @@ function UsageTrigger({ meter, ...rest }: { meter: QuotaMeter | null } & React.C
   return (
     <button type="button" aria-label={label} title={label} className={cn(ITEM, "hourglass-trigger touch-target")} {...rest}>
       <span className={cn(TILE, "size-10 text-rail-ink", TILE_REST)}>
-        <QuotaHourglass data-testid="rail-usage-icon" percent={meter.percent} tone={tone} className="size-pixel" />
+        <QuotaHourglass data-testid="rail-usage-icon" percent={meter.percent} tone={tone} className="size-5" />
       </span>
     </button>
   );
@@ -176,7 +175,7 @@ export function AppRail({
           className={ITEM}
         >
           <span className={cn(TILE, "size-12", router.active ? ROUTER_ON : ROUTER_REST)}>
-            <RouterAvatar rail size={36} working={router.working} />
+            <Bell className="size-5" aria-hidden="true" />
             {router.pendingCount > 0 && <CountBadge count={router.pendingCount} testId="rail-router-badge" />}
           </span>
           <span className={cn(LABEL, "text-rail-ink")}>Router</span>
@@ -200,7 +199,7 @@ export function AppRail({
       <div className="flex shrink-0 flex-col items-center gap-1.5 pb-[var(--frame-inset)]">
         {reminder !== null && (
           <FooterButton label={updateLabel} title={updateLabel} onClick={onOpenUpdates}>
-            <Download className="size-pixel" aria-hidden="true" />
+            <Download className="size-5" aria-hidden="true" />
           </FooterButton>
         )}
 
@@ -214,11 +213,11 @@ export function AppRail({
           data-state={settingsOpen ? "open" : "closed"}
           onClick={onOpenSettings}
         >
-          <Settings className="size-pixel" aria-hidden="true" />
+          <Settings className="size-5" aria-hidden="true" />
         </FooterButton>
 
         <FooterButton label="Account" title="Account" onClick={onOpenAccount}>
-          <User className="size-pixel" aria-hidden="true" />
+          <User className="size-5" aria-hidden="true" />
         </FooterButton>
       </div>
     </nav>

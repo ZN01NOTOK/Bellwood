@@ -134,10 +134,10 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
 
   it("computes exact desktopMinWidthPx across all four interface scales and four shell modes, with safe fallback for non-positive remPx", () => {
     const expected: Record<DesktopShellMode, readonly [number, number, number, number]> = {
-      router: [398, 435, 472, 509],
-      "router-panel": [690, 754, 818, 882],
-      chat: [582, 636, 690, 744],
-      "chat-panel": [874, 955, 1036, 1117],
+      router: [362, 398, 435, 472],
+      "router-panel": [627, 690, 754, 818],
+      chat: [528, 582, 636, 690],
+      "chat-panel": [793, 874, 955, 1036],
     };
     for (const mode of ["router", "router-panel", "chat", "chat-panel"] as const) {
       UI_SCALES.forEach((scale, index) => {
@@ -154,22 +154,22 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
       initialProps: { mode: "chat-panel" as DesktopShellMode },
     });
     const initial = result.current;
-    expect(initial).toEqual({ minWidthPx: 955, chatMinRem: 20, remPx: 17.5 });
+    expect(initial).toEqual({ minWidthPx: 874, chatMinRem: 20, remPx: 16 });
 
     rerender({ mode: "chat-panel" });
     expect(result.current).toBe(initial);
 
     rerender({ mode: "chat" });
-    expect(result.current).toEqual({ minWidthPx: 636, chatMinRem: 20, remPx: 17.5 });
+    expect(result.current).toEqual({ minWidthPx: 582, chatMinRem: 20, remPx: 16 });
 
     act(() => saveUiScale("xl"));
-    expect(result.current).toEqual({ minWidthPx: 744, chatMinRem: 20, remPx: 20.5 });
+    expect(result.current).toEqual({ minWidthPx: 690, chatMinRem: 20, remPx: 19 });
 
     rerender({ mode: "chat-panel" });
-    expect(result.current).toEqual({ minWidthPx: 1117, chatMinRem: 20, remPx: 20.5 });
+    expect(result.current).toEqual({ minWidthPx: 1036, chatMinRem: 20, remPx: 19 });
 
     act(() => saveUiScale("sm"));
-    expect(result.current).toEqual({ minWidthPx: 874, chatMinRem: 20, remPx: 16 });
+    expect(result.current).toEqual({ minWidthPx: 793, chatMinRem: 20, remPx: 14.5 });
   });
 
   it("uses the shared contract for both native default window sizes", () => {

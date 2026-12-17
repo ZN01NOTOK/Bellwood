@@ -206,7 +206,7 @@ function assertReaches(stops: readonly FocusStop[], expected: readonly string[],
 }
 
 export function assertNewPmStops(stops: readonly FocusStop[], folderPicker: boolean): void {
-  const expected = ["Change look", "Name", "Main folder", ...(folderPicker ? ["Choose…"] : []), "More settings", "Provider", "Model", "Effort", "Memory", "Create"];
+  const expected = ["Name", "Main folder", ...(folderPicker ? ["Choose…"] : []), "More settings", "Provider", "Model", "Effort", "Memory", "Create"];
   assertReaches(stops, expected, "New PM");
   assertRings(stops, "New PM");
 }

@@ -2,7 +2,6 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "./icons.ts";
 import { useRef } from "react";
 import type * as React from "react";
-import { AccentScope, useAccentColor } from "../lib/accent-scope.tsx";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./button.tsx";
 
@@ -50,7 +49,6 @@ export function DialogContent({
   headerActions?: React.ReactNode;
   workspace?: "page" | "drawer";
 }) {
-  const accent = useAccentColor();
   const pressedChrome = useRef<HTMLElement | null>(null);
   const content = (
     <>
@@ -97,7 +95,7 @@ export function DialogContent({
               : workspace === "drawer"
                 ? "shell-group fixed top-[var(--topbar-height)] bottom-[var(--frame-inset)] left-18 z-50 flex w-[min(20rem,calc(100%-4.5rem-var(--frame-inset)))] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
                 : workspace === "page"
-                  ? "wood shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
+                  ? "shell-surface shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
                   : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
           className,
         )}
@@ -127,7 +125,7 @@ export function DialogContent({
               <div className="flex shrink-0 items-center gap-1">
                 {headerActions}
                 <DialogPrimitive.Close asChild>
-                  <Button type="button" variant="ghost" size="icon" embedded aria-label="Close" title="Close" className="shrink-0">
+                  <Button type="button" variant="ghost" size="icon" aria-label="Close" title="Close" className="shrink-0">
                     <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                   </Button>
                 </DialogPrimitive.Close>
@@ -155,7 +153,7 @@ export function DialogContent({
       </DialogPrimitive.Content>
     </>
   );
-  return <DialogPrimitive.Portal>{accent === null ? content : <AccentScope color={accent}>{content}</AccentScope>}</DialogPrimitive.Portal>;
+  return <DialogPrimitive.Portal>{content}</DialogPrimitive.Portal>;
 }
 
 export function DialogBody({ className, ...props }: React.ComponentProps<"div">) {

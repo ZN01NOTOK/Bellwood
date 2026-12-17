@@ -38,7 +38,7 @@ describe("side chat web unchanged regression rules", () => {
       summary: "All checks green",
     };
     const onOpen = vi.fn();
-    render(<ThreadCard line={line} look={LOOK} open={false} createdAt={1_700_000_000_000} onOpen={onOpen} />);
+    render(<ThreadCard line={line} open={false} createdAt={1_700_000_000_000} onOpen={onOpen} />);
     expect(screen.getByRole("button", { name: /Fix lint/ })).toBeTruthy();
 
     const emptyWork = activeWorkOf([], []);

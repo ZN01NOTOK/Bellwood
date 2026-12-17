@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COMPLETED_WORK_PAGE_SIZE,
   EMPTY_TOKEN_USAGE,
-  defaultLookOf,
   serverInfoFor,
   type AgentVendor,
   type CompletedWorkItem,
@@ -22,7 +21,7 @@ import { InfoTab, type InfoTabProps } from "./components/InfoTab.tsx";
 import { WorkerDetailHeader, readonlyFallbackNoticeOf } from "./components/WorkerDetail.tsx";
 import { SideChatDraftPane } from "./components/SideChatDraftPane.tsx";
 import { WorkerReportText } from "./components/WorkerReportText.tsx";
-import { useUiTheme } from "./ui-theme.ts";
+import { useResolvedTheme } from "./ui-theme.ts";
 import { WorkStatusIcon } from "./components/WorkStatusIcon.tsx";
 import { WorkPanel, WorkPanelHeader } from "./components/WorkPanel.tsx";
 import { DeviceScope } from "./device-scope.tsx";
@@ -414,11 +413,11 @@ describe("ActiveTab", () => {
     expect(onOpenAsk).not.toHaveBeenCalled();
   });
 
-  it("switches all nine status marks with Carbon and restores the light rings", () => {
+  it("switches all nine status marks in dark mode and restores the light rings", () => {
     const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(<>{statuses.map(status => <WorkStatusIcon key={status} status={status} />)}</>);
     try {
-      act(() => useUiTheme.setState("carbon"));
+      act(() => useResolvedTheme.setState("dark"));
       const marks = [...container.querySelectorAll("svg > g")];
       expect(marks).toHaveLength(statuses.length);
       expect(new Set(marks.map(mark => mark.innerHTML)).size).toBe(statuses.length);
@@ -426,7 +425,7 @@ describe("ActiveTab", () => {
       expect(container.querySelector('[data-status="running"] path')).toHaveAttribute("fill", "none");
       expect(container.querySelector('[data-status="flagged"] circle')).toBeNull();
     } finally {
-      act(() => useUiTheme.setState("original"));
+      act(() => useResolvedTheme.setState("light"));
     }
     expect(container.querySelector("svg > g")).toBeNull();
   });
@@ -1510,11 +1509,9 @@ describe("InfoTab", () => {
     };
   }
 
-  it("shows the frameless avatar, name, project, and the two row groups", async () => {
+  it("shows name, project, and the two row groups", async () => {
     const { client } = renderInfo();
-    const lookBtn = screen.getByRole("button", { name: "Change look" });
-    expect(lookBtn).toHaveClass("info-avatar");
-    expect(lookBtn.querySelector(".avatar-tile")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change look" })).toBeNull();
     expect(screen.getByRole("heading", { name: "API Helper" })).toBeInTheDocument();
     expect(screen.getByText("payments-api")).toBeInTheDocument();
 
@@ -1530,17 +1527,6 @@ describe("InfoTab", () => {
     expect(screen.getByRole("button", { name: /^History\b/ })).toBeInTheDocument();
   });
 
-  it("opens the look picker from the avatar and shows the pencil badge on hover", async () => {
-    const user = userEvent.setup();
-    renderInfo();
-    const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toContain(".info-avatar:not(:disabled):hover .info-avatar-pen");
-    const lookBtn = screen.getByRole("button", { name: "Change look" });
-    expect(lookBtn.querySelector(".info-avatar-pen")).not.toBeNull();
-
-    await user.click(lookBtn);
-    expect(await screen.findByRole("dialog", { name: "Change look" })).toBeInTheDocument();
-  });
 
   it("opens each row's existing editor with a back arrow", async () => {
     const user = userEvent.setup();
@@ -1780,7 +1766,6 @@ describe("WorkerDetailHeader", () => {
       return (
         <SideChatDraftPane
           pmName="Alex"
-          look={defaultLookOf(1)}
           draft={drafts.of(key)}
           staging={staging.of(key)}
           layout="side"

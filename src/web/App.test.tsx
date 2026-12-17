@@ -112,7 +112,7 @@ describe("首屏", () => {
     expect(mine).toHaveAttribute("data-side", "right");
     expect(theirs).toHaveTextContent("我在，有什么要做的？");
     expect(theirs).toHaveAttribute("data-side", "left");
-    expect(within(theirs.closest("[data-turn]") as HTMLElement).getByText("小林")).toBeInTheDocument();
+    expect(within(theirs.closest("[data-turn]") as HTMLElement).queryByText("小林")).toBeNull();
   });
 
   it("没有对话：显示空态", async () => {
@@ -592,7 +592,7 @@ describe("消息流里的状态和输入框里的停止", () => {
     }));
     push(ws, sessionChange(11, makeSession({ status: "running", activity: "working", step: { type: "thinking" } })));
     const turn = within(log()).getByRole("status", { name: "Status" }).closest("[data-turn]") as HTMLElement;
-    expect(turn.querySelector("[data-slot='agent-head']")).toHaveTextContent(/^小林$/);
+    expect(turn.querySelector("[data-slot='agent-head']")).toBeNull();
     expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent("Thinking");
     push(ws, sessionChange(12, makeSession({ status: "running", activity: "working", step: { type: "tool_use", name: "Skill", input: { skill: "frontend-rules" } } })));
     expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent("Loading skill frontend-rules");

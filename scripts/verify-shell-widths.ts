@@ -154,7 +154,7 @@ function probeHeader(profileName: string): HeaderProbe {
   const controls = Array.from(header?.querySelectorAll("button") ?? [], (button, i) => {
     const name = button.getAttribute("aria-label") ?? `button ${i}`;
     const targets: Array<[string, HeaderDom | null]> = name === profileName
-      ? [["avatar", button.querySelector('[data-slot="avatar"]')], ["name", button.querySelector("h1")], ["chevron", button.querySelector(":scope > svg")]]
+      ? [["name", button.querySelector("h1")], ["chevron", button.querySelector(":scope > svg")]]
       : [["center", button]];
     const parts = targets.map(([part, el]) => {
       const box: Rect = el ? rect(el) : { x: 0, y: 0, width: 0, height: 0 };
@@ -211,7 +211,7 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
     assert.ok(widths.scrollPx <= width, `${label}: page scrolls sideways (${widths.scrollPx}px)`);
     await assertHeaderHits(page, pmName, label, width);
     if (!CLICK_WIDTHS[scale].includes(width)) continue;
-    for (const [part, selector] of [["avatar", '[data-slot="avatar"]'], ["chevron", ":scope > svg"]] as const) {
+    for (const [part, selector] of [["name", "h1"], ["chevron", ":scope > svg"]] as const) {
       const box = await profile.locator(selector).boundingBox();
       assert.ok(box, `${label}: the profile ${part} is hidden`);
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);

@@ -132,7 +132,6 @@ const WIDTH_DIALOG_CASES = [
 ] as const;
 /** Every stop of the expanded New PM form with two computers and a valid name, in Tab order; Look is one step back from Name. */
 const NEW_PM_KEYBOARD_STOPS = [
-  { id: "look", role: "button", name: "Change look" },
   { id: "name", role: "textbox", name: "Name" },
   { id: "device", role: "combobox", name: "Device" },
   { id: "folder", role: "textbox", name: "Main folder" },
@@ -151,7 +150,7 @@ const WIDTH_SHOTS: readonly ScreenSpec[] = [
     WIDTH_CATEGORIES.map((cat) => s(`settings.${c.key}-${cat.id}`, `Settings: ${cat.tab}, ${c.label}`, [c.viewport], "normal", "standard", `localStorage presets ${c.scale}, open ${cat.tab}`, "弹窗")),
   ),
   ...NEW_PM_KEYBOARD_STOPS.map((stop, i) =>
-    s(`new-pm.kb-${String(i + 1).padStart(2, "0")}-${stop.id}`, `New PM keyboard: ${stop.name} focused`, D, "normal", "two-devices", `Click +, type a name, expand More settings, Shift+Tab from Name to Change look, then Tab to ${stop.name}`, "弹窗"),
+    s(`new-pm.kb-${String(i + 1).padStart(2, "0")}-${stop.id}`, `New PM keyboard: ${stop.name} focused`, D, "normal", "two-devices", `Click +, type a name, expand More settings, focus Name, then Tab to ${stop.name}`, "弹窗"),
   ),
 ];
 
@@ -258,7 +257,6 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("router.quick-follow-up", "顶栏 Router 小窗：在小窗底部接着打字", D, "normal", "standard", "同 router.quick-reply，再在小窗底部的回复行打一句", "回复小窗"),
   s("router.quick-scale-xl", "顶栏 Router 小窗：界面大小 XL", D, "normal", "standard", "#/c/1，localStorage 预置 XL，补丁 router-quick-reply，发一句", "回复小窗"),
   s("profile.normal", "Info 页：无框头像、名称与两段列表", DM, "normal", "standard", "#/pm/1"),
-  s("profile.lower", "Info 页：头像悬停铅笔与底部操作", D, "normal", "standard", "#/pm/1 悬停头像"),
   s("profile.capabilities", "Info 子页：Capabilities 钻取页", DM, "normal", "standard", "#/pm/1 点 Capabilities"),
   s("profile.triggers", "Info 子页：触发器列表，展开一条命令和已结束的", D, "normal", "standard", "补丁 triggers-mixed，点 Triggers，点开一条命令，点开 Ended"),
   s("profile.trigger-form", "Info 子页：新建触发器表单和校验错误", D, "error", "standard", "点 Triggers 再点 New，名字填超长", "触发器子页"),
@@ -277,8 +275,6 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("new-pm.select-open", "新建项目经理：自建下拉菜单展开（电脑与手机）", DM, "normal", "standard", "点 More settings 后点开 Model 下拉", "展开的下拉列表"),
   s("new-pm.invalid", "新建项目经理：名字超长", D, "error", "standard", "名字填 41 个字；一行只报一个原因，重名另算", "弹窗"),
   s("new-pm.devices", "新建项目经理：多台设备时第一行选设备", D, "normal", "two-devices", "点加号", "弹窗"),
-  s("new-pm.row-hover", "New PM: hovered Look control", D, "normal", "standard", "Click +, hover Change look", "弹窗"),
-  s("new-pm.look-open", "New PM: look picker open", D, "normal", "standard", "Click +, click Change look", "浮层"),
   s("new-pm.device-open", "New PM: device dropdown open", D, "normal", "two-devices", "Click +, open the Device dropdown", "展开的下拉列表"),
   s("new-pm.more-hover", "New PM: hovered More settings row", D, "normal", "standard", "Click +, hover More settings", "弹窗"),
   s("settings.general", "设置：通用（界面大小、通知）", D, "normal", "standard", "点最左栏底部齿轮，General", "弹窗"),
@@ -547,7 +543,6 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   ],
   "router.quick-scale-xl": [storage({ "agent-hub.uiScale": "xl" }), { patch: "router-quick-reply" }, ...sendQuick(), { waitFor: QUICK_ANSWERED }, { crop: QUICK_POPOVER }],
   "profile.normal": openProfile("小林"),
-  "profile.lower": [...openProfile("小林"), { hover: `${profileScope("小林")} >> role=button[name="Change look"]` }],
   "profile.capabilities": [...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Capabilities"]` }, { waitFor: 'role=button[name="Back to Info"]' }],
   // 名字要超过 40 个字（TRIGGER_NAME_MAX_CHARS）才会出校验提示
   "profile.trigger-form": [...openProfile("阿青"), { click: `${profileScope("阿青")} >> role=button[name^="Triggers"]` }, { click: btn("New", 'role=region[name="Triggers"]') }, { type: { into: 'role=region[name="Triggers"] >> role=textbox >> nth=0', text: "一个特别特别长的触发器名字用来测试表单校验会不会提示太长了再长一点再长一点再长一点" } }, { crop: 'role=region[name="Triggers"]' }],
@@ -574,8 +569,6 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   ],
   "new-pm.invalid": [...ensureList, { click: btn("New project manager", LIST) }, { type: { into: `${DIALOG} >> role=textbox >> nth=0`, text: "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一" } }, { crop: DIALOG }],
   "new-pm.devices": [...ensureList, { click: btn("New project manager", LIST) }, { crop: DIALOG }],
-  "new-pm.row-hover": [...ensureList, { click: btn("New project manager", LIST) }, { hover: `${DIALOG} >> role=button[name="Change look"]` }, { crop: DIALOG }],
-  "new-pm.look-open": [...ensureList, { click: btn("New project manager", LIST) }, { click: `${DIALOG} >> role=button[name="Change look"]` }, { waitFor: 'role=dialog[name="Change look"]' }, { crop: POPOVER }],
   "new-pm.more-hover": [...ensureList, { click: btn("New project manager", LIST) }, { hover: btn("More settings", DIALOG) }, { crop: DIALOG }],
   "new-pm.device-open": [
     ...ensureList,
@@ -698,12 +691,11 @@ function newPmKeyboardSteps(): Record<string, ScreenStep[]> {
     { click: btn("More settings", NEW_PM) },
     { waitFor: `${NEW_PM} >> role=textbox[name="Memory"]` },
     { focus: `${NEW_PM} >> role=textbox[name="Name"]` },
-    { tabBackTo: `${NEW_PM} >> role=button[name="Change look"]` },
   ];
   return Object.fromEntries(
     NEW_PM_KEYBOARD_STOPS.map((stop, i): [string, ScreenStep[]] => [
       `new-pm.kb-${String(i + 1).padStart(2, "0")}-${stop.id}`,
-      [...open, ...(stop.id === "look" ? [] : [{ tabTo: `${NEW_PM} >> role=${stop.role}[name="${stop.name}"]` }]), { crop: NEW_PM }],
+      [...open, ...(stop.id === "name" ? [] : [{ tabTo: `${NEW_PM} >> role=${stop.role}[name="${stop.name}"]` }]), { crop: NEW_PM }],
     ]),
   );
 }

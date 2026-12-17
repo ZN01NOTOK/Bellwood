@@ -55,11 +55,11 @@ const RADII_SUMMARY = Object.values(RADII_PX).join("/");
 
 export const UI_RULES = [
   {
-    id: "ui:warm-wood-pixel-boundary",
+    id: "ui:neutral-surfaces",
     category: "invariants",
-    rule: "Warm dark wood frame, lighter year-ring wood lists, white/warm-paper workbench sheets, and neutral gray-white settings sheets (--settings-sheet) with crisp white cards and cobalt/emerald control accents; Bay Blue and Carbon replace the frame and sheet palettes. Use pixel art for character avatars, brand illustrations and loading indicators. Action icons use smooth line art.",
+    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, and vendor marks. Use line icons and text shimmer for progress.",
     whenToUse: ["All shell chrome, navigation rails, content sheets, settings cards, and icon choices."],
-    neverUse: ["Pixel-art action icons", "Replacing the Original wood palette for existing users"],
+    neverUse: ["Pixel art", "Colored action labels"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui/icons.test.ts" },
       { kind: "visual-rubric", principleId: "S1" },
@@ -69,7 +69,7 @@ export const UI_RULES = [
   {
     id: "ui:no-scarlet-or-solid-red",
     category: "invariants",
-    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use the warm muted brick soft surface family (--danger, --danger-soft, --danger-line).",
+    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use neutral labels on --danger-soft with --danger-line.",
     whenToUse: ["Destructive buttons, delete rows, error badges, and danger states."],
     neverUse: ["bg-danger with white text", "btn-solid", "Tailwind red-* classes or #d92d20"],
     enforcedBy: [
@@ -103,7 +103,7 @@ export const UI_RULES = [
   {
     id: "ui:solid-opaque-states",
     category: "invariants",
-    rule: "Ban non-allowlisted alpha transparency and opacity dimming across content, icons, status dots, empty avatars, disabled controls, and offline states; use 100% opaque semantic color tokens.",
+    rule: "Ban non-allowlisted alpha transparency and opacity dimming across content, icons, status dots, disabled controls, and offline states; use 100% opaque semantic color tokens.",
     whenToUse: ["Disabled buttons/inputs, offline indicators, empty states, status dots, badges, and drag zones."],
     neverUse: ["disabled:opacity-*", "bg-*/NN or text-*/NN alpha dimming", "color-mix(... transparent) for content colors"],
     enforcedBy: [
@@ -135,13 +135,13 @@ export const UI_RULES = [
     ],
   },
   {
-    id: "ui:pm-pastel-accent-scope",
+    id: "ui:neutral-actions",
     category: "foundations",
-    rule: "Inside a PM scope, primary send actions and waiting cards take the PM pastel accent family (--send, --send-ink, bg-bubble-me); outside a PM scope, chrome stays neutral or Router honey.",
+    rule: "Use the theme primary fill for send buttons and enabled switches. Keep action labels neutral. Use the same raised surface for message bubbles, composers and decisions.",
     whenToUse: ["PM composer send buttons, ask/gate waiting cards, and user message bubbles."],
-    neverUse: ["Hardcoded single-PM fruit hue outside AccentScope", "Multiple competing accent hues in one view"],
+    neverUse: ["Per-conversation action colors", "Multiple competing accent hues in one view"],
     enforcedBy: [
-      { kind: "unit-guard", guard: "src/web/accent.test.tsx" },
+      { kind: "unit-guard", guard: "src/web/ui-theme.test.tsx" },
       { kind: "unit-guard", guard: "src/web/lib/palette.test.ts" },
       { kind: "visual-rubric", principleId: "S1" },
     ],
@@ -149,7 +149,7 @@ export const UI_RULES = [
   {
     id: "ui:token-and-scale-discipline",
     category: "foundations",
-    rule: `Zero bare hex literals outside :root tokens, radii limited to ${RADII_SUMMARY}px, registered rem type tiers (${TYPE_PX_SUMMARY}px at 16px root), Lato font weights 400/500/600/700/900 only, standard easing curves, and ${STROKE_PX.hairline}px borders.`,
+    rule: `Zero bare hex literals outside :root tokens, radii limited to ${RADII_SUMMARY}px, registered rem type tiers (${TYPE_PX_SUMMARY}px at 16px root), System font weights 400/500/600/700 only, standard easing curves, and ${STROKE_PX.hairline}px borders.`,
     whenToUse: ["Every stylesheet declaration and component className in src/web/."],
     neverUse: ["Arbitrary hex colors in components or CSS rules", "Off-scale radii (1px/3px/6px/10px)", "Fixed px font sizes or widths"],
     enforcedBy: [
@@ -218,7 +218,7 @@ export const UI_RULES = [
   {
     id: "ui:rem-4px-spatial-grid",
     category: "foundations",
-    rule: "All layout spacing, padding, gaps, and control dimensions follow the rem 4px spatial grid (SPACE_REM in 0.25rem steps plus semantic spacing tokens); physical px is restricted to the closed 6-category PHYSICAL_PX_ALLOWLIST.",
+    rule: "All layout spacing, padding, gaps, and control dimensions follow the rem 4px spatial grid with registered 2px offsets (SPACE_REM in 0.25rem steps plus semantic spacing tokens); physical px is restricted to the closed 6-category PHYSICAL_PX_ALLOWLIST.",
     whenToUse: ["All shell panels, headers, cards, lists, dialogs, and controls."],
     neverUse: ["Physical px layout padding/margin/width in panels or lists", "Off-grid half-step Tailwind utilities (gap-1.5, p-2.5, h-6.5, size-3.5)"],
     enforcedBy: [
@@ -231,7 +231,7 @@ export const UI_RULES = [
   {
     id: "ui:semantic-type-roles",
     category: "foundations",
-    rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600/700/900), and line height (1rem/1.25rem/1.375rem/1.5rem/1.75rem/2rem/1.625/1.5); the document body carries one reading size (--text-minor on the desktop shell, --text-body on the phone shell) that chat, Router, and portaled Settings inherit, with no --text-body overrides.",
+    rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600/700), and line height (1rem/1.25rem/1.375rem/1.5rem/1.75rem/2rem/1.625/1.5); the document body carries one reading size (--text-minor on the desktop shell, --text-body on the phone shell) that chat, Router, and portaled Settings inherit, with no --text-body overrides.",
     whenToUse: ["Every page title, panel title, prose block, control, list row, section label, meta caption, and code surface."],
     neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Hard-coding text-body on chat or Settings text that should inherit the reading size", "Section actions larger than their sectionLabel", "Vertically centering sibling texts of different type roles in one row instead of aligning their baselines"],
     enforcedBy: [
@@ -245,7 +245,7 @@ export const UI_RULES = [
   {
     id: "ui:concentric-radii",
     category: "foundations",
-    rule: `Corner radii use the 3-tier harmonic ladder (${RADII_SUMMARY}px) plus full circles; every nested rounded element with corner coupling satisfies R_in = max(4px, R_out - inset) (or R_out - 1px for full-bleed bordered rows).`,
+    rule: `Corner radii use the registered ladder (${RADII_SUMMARY}px) plus full circles; every nested rounded element with corner coupling satisfies R_in = max(4px, R_out - inset) (or R_out - 1px for full-bleed bordered rows).`,
     whenToUse: ["Shell sheets, cards, dialogs, popovers, buttons, switches, list rows, and embedded controls."],
     neverUse: ["Odd or off-ladder radii such as 11px tiles", "8px buttons tucked directly inside 12px cards at 8px inset"],
     enforcedBy: [
@@ -286,7 +286,7 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. WorkStatusIcon uses a 16px canvas with a ring on light themes and distinct fine-line symbols on Carbon. Overview and status pills use the theme palette, with emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
+    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. WorkStatusIcon uses a 16px canvas with a ring on light themes and distinct fine-line symbols in dark mode. Overview and status pills use the theme palette, with emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
     whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
     neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas"],
     enforcedBy: [
@@ -343,7 +343,7 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   {
     surface: "Full-Workspace Page",
     scrim: "none",
-    whenToUse: "Settings categories on year-ring wood joined to a neutral --settings-sheet canvas with white cards, or full Router workbench.",
+    whenToUse: "Settings categories beside a neutral settings canvas, or full Router workbench.",
     neverUse: "Framing Settings as a centered floating modal over a dark backdrop.",
   },
   {
@@ -367,12 +367,12 @@ export interface ActionTier {
 }
 
 export const ACTION_HIERARCHY: readonly ActionTier[] = [
-  { variant: "default", role: "Single primary commitment, PM pastel send action, or emerald Settings primary action", surface: "Solid --send outside Settings, solid --control-positive with white ink inside Settings" },
-  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "White --background with 1px --border-strong (--settings-border in Settings)" },
+  { variant: "default", role: "Primary action", surface: "Solid --send with --send-ink" },
+  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "Solid --background with 1px --border-strong (--settings-border in Settings)" },
   { variant: "ghost", role: "Tertiary toolbar trigger or quiet icon action", surface: "Transparent rest, solid --hover on hover" },
-  { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action in Info; crisp bordered white button in Settings cards" },
-  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Warm brick --danger text, --danger-line border in Settings, solid --danger-soft hover" },
-  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill, --danger-line border, --danger text (never scarlet)" },
+  { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action in Info; neutral pill button in Settings cards" },
+  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Neutral foreground, --danger-line border in Settings, solid --danger-soft hover" },
+  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill, --danger-line border, --foreground text" },
 ];
 
 export interface InteractionStateSpec {
@@ -385,10 +385,10 @@ export const INTERACTION_STATES: readonly InteractionStateSpec[] = [
   { state: "Hover", visualRule: "Shift fill one solid step (--hover, --send-hover, --danger-hover); never lift with glow." },
   { state: "Focus-Visible", visualRule: "2px solid --border-focus outline (offset 1px) or field-focus ring; never suppressed by outline-none." },
   { state: "Pressed", visualRule: "Shift fill one solid darker step (--send-press, --danger-press, or subtle solid mix) at 120ms." },
-  { state: "Selected", visualRule: "Flat fill change (--row-selected on wood, tile-open with 1px --select-line on workbench paper, --control-selected cobalt blue for active filter tabs, radio marks, and selected option tiles)." },
+  { state: "Selected", visualRule: "Use neutral selection fills. Menu selection shows only a checkmark until hover." },
   { state: "Disabled", visualRule: "100% opaque muted fill and accessible ink (never opacity-40/50/60)." },
   { state: "Invalid", visualRule: "1px --danger border and concise inline error text in --danger." },
-  { state: "Read-Only / Offline", visualRule: "Solid neutral fill and solid muted indicator token; never faded avatar or translucent dot." },
+  { state: "Read-Only / Offline", visualRule: "Solid neutral fill and solid muted indicator token; never translucent dot." },
 ];
 
 export interface ConfirmationTier {

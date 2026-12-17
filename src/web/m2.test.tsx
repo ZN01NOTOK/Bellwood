@@ -513,11 +513,11 @@ describe("对话顶栏", () => {
     expect(screen.queryByText("/work/bar")).not.toBeInTheDocument();
   });
 
-  it("agent 的消息署项目经理的名字；输入框提示发给它", async () => {
+  it("agent 消息隐藏名称；输入框提示发给它", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(inNav(/小林/));
-    expect(within(log()).getByText("小林")).toBeInTheDocument();
+    expect(within(log()).queryByText("小林")).toBeNull();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Message 小林…");
   });
 });

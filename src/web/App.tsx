@@ -109,7 +109,7 @@ function DesktopWorkbench({
   const settings = navigation.nav.settings;
   const tab = dialogTabOf(settings?.section, c.deviceSettings !== null);
   return (
-    <div data-shell="desktop" className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden">
+    <div data-shell="desktop" className="shell-surface relative flex h-full w-full min-w-0 flex-col overflow-hidden">
       <SurfaceOutlet id="topbar" />
       <div className="flex min-h-0 min-w-0 flex-1">
         <AppRail
@@ -397,8 +397,8 @@ function Workbench({
     <Button variant="ghost" size="icon" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>
   ), [openFiles, hasFolders, c.activeId]);
   const panelToggle = useMemo(() => c.activeId === null ? null : (
-    <WorkPanelToggle open={panelOpen} attention={c.railAttention} look={c.look} onToggle={toggleWorkPanel} />
-  ), [c.activeId, panelOpen, c.railAttention, c.look, toggleWorkPanel]);
+    <WorkPanelToggle open={panelOpen} attention={c.railAttention} onToggle={toggleWorkPanel} />
+  ), [c.activeId, panelOpen, c.railAttention, toggleWorkPanel]);
 
   const { setCreating, created } = c;
   const handleCreatedPm = useCallback((device: string, conversationId: number) => {
@@ -508,7 +508,7 @@ export function App() {
   const gate = gatePage(model, mobile);
   if (gate !== null) {
     return (
-      <div data-window-drag className="wood flex h-full w-full p-[var(--frame-inset)] pt-[var(--topbar-height)]">
+      <div data-window-drag className="shell-surface flex h-full w-full p-[var(--frame-inset)] pt-[var(--topbar-height)]">
         <div role={model.local.state.phase === "loading" ? "status" : "main"} className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col">{gate}</div>
       </div>
     );

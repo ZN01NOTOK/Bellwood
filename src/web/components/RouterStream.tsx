@@ -41,7 +41,6 @@ import { useStickToBottom } from "../useStickToBottom.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
 import { CardBody, INLINE_LINK_CLASS } from "./Deliverables.tsx";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { AgentHead } from "./Messages.tsx";
 import { RouterTurnRow } from "./RouterTurnRow.tsx";
 
@@ -90,7 +89,7 @@ function BriefingLinks({
           return (
             <a key={idx} href={parsed.url} target="_blank" rel="noreferrer" className={INLINE_LINK_CLASS}>
               <span>{label}</span>
-              <ExternalLink className="size-pixel-sm shrink-0" aria-hidden="true" />
+              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
             </a>
           );
         }
@@ -699,7 +698,6 @@ export const RouterStream = memo(function RouterStream({
 
       {empty && (
         <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
-          <RouterAvatar size={36} />
           <p className="text-minor text-muted-foreground">All clear</p>
         </div>
       )}

@@ -166,7 +166,7 @@ afterEach(() => {
 });
 
 describe("RouterTopBar", () => {
-  it("renders the centered translucent Message Router input with RouterAvatar in the 40px top bar on desktop conversation views", async () => {
+  it("renders the centered translucent Message Router input without an avatar in the 40px top bar on desktop conversation views", async () => {
     const input = await boot();
     const shell = document.querySelector<HTMLElement>("[data-shell='desktop']")!;
     const bar = shell.querySelector<HTMLElement>(".shell-topbar")!;
@@ -177,7 +177,7 @@ describe("RouterTopBar", () => {
     const field = input.closest("label")!;
     expect(field).toHaveClass("topbar-router");
     expect(field).toHaveAttribute("data-no-drag");
-    expect(field.querySelector("[data-slot='router-avatar']")).not.toBeNull();
+    expect(field.querySelector("[data-slot='router-avatar']")).toBeNull();
     expect(input).toHaveAttribute("placeholder", "Message Router…");
     expect(within(field).queryByRole("button", { name: "Send to Router" })).toBeNull();
   });

@@ -1,7 +1,8 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
 import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
 import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
-import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Loader2, Plus, Square, Video, X } from "../ui/icons.ts";
+import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
@@ -188,10 +189,10 @@ function ComposerStatus({ notice, hasFiles, onDismiss }: { notice: ComposerNotic
         failed && hasFiles ? "col-span-3 row-start-3" : STATUS_CLASS,
         failed ? "text-danger" : "text-muted-foreground")}
     >
-      <Icon className="size-pixel-sm shrink-0" aria-hidden="true" />
+      <Icon className="size-3 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1 line-clamp-3 [overflow-wrap:anywhere]" title={title}>{line}</span>
       {onDismiss && <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
-        <X className="size-pixel-sm" aria-hidden="true" />
+        <X className="size-3" aria-hidden="true" />
       </button>}
     </div>
   );
@@ -579,7 +580,7 @@ export const Composer = memo(function Composer({
             }}
           />
           <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
-          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><Loader2 /> Uploading…</span>}
+          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><StatusShimmer text="Uploading…" /></span>}
           {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
             trailingAction={trailingAction}

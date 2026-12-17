@@ -2,7 +2,7 @@ import { planCodeHighlightRefresh } from "../streaming-markdown.ts";
 import { STREAM_CODE_HIGHLIGHT_THROTTLE_MS } from "../limits.ts";
 import { Check, Copy } from "../ui/icons.ts";
 import { memo, Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import { useUiTheme } from "../ui-theme.ts";
+import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
 import { cn } from "../lib/utils.ts";
 
@@ -24,7 +24,7 @@ function plainTextOf(node: ReactNode): string {
 export const codeSource = (node: ReactNode) => plainTextOf(node).replace(/\n$/, "");
 
 function useHighlightedHtml(code: string, language: string) {
-  const dark = useUiTheme() === "carbon";
+  const dark = useResolvedTheme() === "dark";
   const [done, setDone] = useState<{ code: string; language: string; dark: boolean; html: string } | null>(null);
   const latest = useRef(code);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -101,7 +101,7 @@ export function CopyCodeButton({ code }: { code: string }) {
         });
       }}
     >
-      <Icon className="size-pixel-sm" />
+      <Icon className="size-3" />
     </BarButton>
   );
 }

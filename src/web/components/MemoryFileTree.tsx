@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
@@ -96,8 +97,7 @@ function EditMemoryFileRow({
   if (isPending) {
     return (
       <div className="type-meta flex items-center gap-2 py-2 pl-4 text-muted-foreground">
-        <Loader2 className="size-4" aria-hidden="true" />
-        Loading…
+        <StatusShimmer text="Loading…" />
       </div>
     );
   }

@@ -1,4 +1,3 @@
-// 消息流：一轮回复一个头像、操作合成一行 Worked for、Worker 的发言、系统行、消息状态、复制、空对话、老数据。
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -10,10 +9,8 @@ import { MessageList } from "./components/MessageList.tsx";
 import { displayText, type AgentIdentity, type MessageActions } from "./components/Messages.tsx";
 import type { PendingMessage } from "./state.ts";
 import { makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
-import { jellyColorOf, slimePaths } from "../shared/slimes.ts";
 
 import { defaultLookOf } from "../shared/slimes.ts";
-const ORANGE = jellyColorOf("orange");
 
 const pm: AgentIdentity = { name: "小林", look: defaultLookOf(1) };
 const actions = (over: Partial<MessageActions> = {}): MessageActions => ({
@@ -50,7 +47,7 @@ function listView(
 
 const list = (...args: Parameters<typeof listView>) => render(listView(...args));
 
-const heads = (c: HTMLElement) => Array.from(c.querySelectorAll("[data-slot='agent-head']")) as HTMLElement[];
+const turns = (c: HTMLElement) => Array.from(c.querySelectorAll("[data-turn]")) as HTMLElement[];
 const workLines = (c: HTMLElement) => Array.from(c.querySelectorAll("[data-work-line]")) as HTMLElement[];
 
 /** 一轮：工具、派出 Worker、文字、工具、建触发器、文字。消息时间 = 10s + 编号 × 1s。 */
@@ -64,11 +61,11 @@ const turn = (): Message[] => [
   makeMessage({ id: 7, text: "**派好了**\n\n- 修登录页" }),
 ];
 
-describe("一轮回复只出一次头像", () => {
-  it("夹着工具调用、Worker 行、建触发器、文字：一个头像，操作合成一行 Worked for，文字照常显示", () => {
+describe("无名称头的消息轮次", () => {
+  it("夹着工具调用、Worker 行、建触发器、文字：操作合成一行 Worked for，文字照常显示", () => {
     const { container } = list(turn());
-    expect(heads(container)).toHaveLength(1);
-    expect(container.querySelectorAll("[data-slot='avatar']")).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
+    expect(container.querySelectorAll("[data-slot='avatar']")).toHaveLength(0);
     const lines = workLines(container);
     expect(lines).toHaveLength(1);
     // 用户消息 11s，最后一条 17s
@@ -82,7 +79,7 @@ describe("一轮回复只出一次头像", () => {
     expect(container).not.toHaveTextContent("执行了");
     const firstText = screen.getByText("先派了一个。");
     const lastText = screen.getByText("派好了");
-    expect(heads(container)[0]!.compareDocumentPosition(firstText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(turns(container)[0]!.compareDocumentPosition(firstText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(firstText.compareDocumentPosition(lastText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(lastText.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -98,32 +95,32 @@ describe("一轮回复只出一次头像", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(30);
   });
 
-  it("头像旁只有名字，不带状态、不用“·”", () => {
+  it("回复隐藏名称头", () => {
     const { container } = list(turn(), { status: running() });
-    expect(heads(container)[0]!.textContent).toBe("小林");
+    expect(container.querySelector("[data-slot='agent-head']")).toBeNull();
     expect(container.textContent).not.toContain("·");
   });
 
   it("没有操作的一轮：不出 Worked for", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "hi" }), makeMessage({ id: 2, text: "你好" })]);
     expect(workLines(container)).toHaveLength(0);
-    expect(heads(container)).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
   });
 
-  it("隔着用户消息的两轮：两个头像", () => {
+  it("用户消息把回复分成两轮", () => {
     const { container } = list([...turn(), makeUserMessage({ id: 8, text: "再来" }), makeToolMessage({ id: 9 }), makeMessage({ id: 10, text: "好" })]);
-    expect(heads(container)).toHaveLength(2);
+    expect(turns(container)).toHaveLength(2);
     expect(workLines(container)).toHaveLength(2);
   });
 
-  it("一轮中间夹着很淡的系统行（改了性格设定）：不另起头像，系统行在原位置", () => {
+  it("一轮中间夹着很淡的系统行（改了性格设定）：不另起一轮，系统行在原位置", () => {
     const { container } = list([
       makeUserMessage({ id: 1, text: "改改性格" }),
       makeToolMessage({ id: 2 }),
       makeSystemMessage({ id: 3, text: "项目经理改了性格设定", event: { event: "persona.changed", pmId: 1, personaChangeId: 1, revertOf: null } }),
       makeMessage({ id: 4, text: "改好了" }),
     ]);
-    expect(heads(container)).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
     const notice = screen.getByText("项目经理改了性格设定").closest("[data-notice]")!;
     expect(notice.compareDocumentPosition(screen.getByText("改好了")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(notice as HTMLElement).getByRole("button", { name: "Undo" })).toBeInTheDocument();
@@ -172,16 +169,16 @@ describe("正在跑和跑完", () => {
     const status = within(lines[0]!).getByRole("status", { name: "Status" });
     expect(status).toHaveTextContent("Running command…");
     const lastText = screen.getByText("派好了");
-    expect(heads(container)[0]!.compareDocumentPosition(lastText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(turns(container)[0]!.compareDocumentPosition(lastText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(lastText.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
     await userEvent.click(within(lines[0]!).getByRole("button"));
     expect(container).toHaveTextContent("Bash: hub worker start");
   });
 
-  it("这一轮还没出东西（最后是用户消息）：底部出头像 + 名字，下面一行状态", () => {
+  it("这一轮还没出东西（最后是用户消息）：底部单独显示状态", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "做点事", status: "processing" })], { status: running({ step: { type: "thinking" } }) });
-    expect(heads(container)).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
     const line = workLines(container)[0]!;
     expect(line).toHaveTextContent("Thinking…");
     // 没有操作可看：不是按钮
@@ -190,7 +187,7 @@ describe("正在跑和跑完", () => {
     expect(user.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("最后是 Worker 的汇报：项目经理的新一轮单独出头像和状态", () => {
+  it("最后是 Worker 的汇报：项目经理的新一轮单独显示状态", () => {
     const { container } = list([
       makeToolMessage({ id: 1 }),
       makeMessage({ id: 2, text: "派好了" }),
@@ -198,9 +195,9 @@ describe("正在跑和跑完", () => {
     ], {
       status: running({ step: { type: "text" } }),
     });
-    const all = heads(container);
+    const all = turns(container);
     expect(all).toHaveLength(2);
-    expect(all.at(-1)).toHaveTextContent("小林");
+    expect(all.at(-1)).not.toHaveTextContent("小林");
     expect(workLines(container)[0]).toHaveTextContent("Worked for");
     expect(workLines(container).at(-1)).toHaveTextContent("Writing…");
   });
@@ -216,14 +213,14 @@ describe("Worker 线程卡（ThreadCard）", () => {
   const report = (over: Parameters<typeof makeWorkerLine>[0]["line"] = {}) =>
     makeWorkerLine({ id: 5, line: { event: "report", status: "done", summary: "按钮统一成 36px，开了 PR #128", ...over } });
 
-  it("汇报是一行：纸片小灵头像、标题、时间和箭头，状态词和第一行摘要只给读屏，没有常驻边框，整行可点开 Worker 对话", async () => {
+  it("汇报是一行：标题、时间和箭头，状态词和第一行摘要只给读屏，没有常驻边框，整行可点开 Worker 对话", async () => {
     const onOpenWorker = vi.fn();
     const { container } = list([report()], { actions: actions({ onOpenWorker }) });
     const row = container.querySelector("[data-worker-report]") as HTMLElement;
     expect(row).toHaveAttribute("data-side", "left");
     const bubble = within(row).getByRole("button", { name: "修 X, Done, 按钮统一成 36px，开了 PR #128" });
     expect(bubble).toHaveAttribute("data-bubble");
-    expect(bubble.querySelector("[data-slot='avatar']")).toHaveAttribute("data-neutral", "true");
+    expect(bubble.querySelector("[data-slot=avatar]")).toBeNull();
     expect(bubble).toHaveTextContent("修 X");
     expect(bubble).not.toHaveTextContent("Done");
     expect(bubble).not.toHaveTextContent("按钮统一成 36px");
@@ -287,33 +284,23 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(container.querySelector("[data-worker-report]")).toHaveTextContent("修 X");
   });
 
-  it("汇报后面项目经理的回复另起一轮（新头像）", () => {
+  it("汇报后面项目经理的回复另起一轮", () => {
     const { container } = list([makeMessage({ id: 1, text: "派好了" }), { ...report(), status: "replied" }, makeMessage({ id: 6, text: "收到" })]);
-    expect(heads(container)).toHaveLength(2);
+    expect(turns(container)).toHaveLength(2);
     expect(container.querySelectorAll("[data-worker-report]")).toHaveLength(1);
   });
 
-  it("Worker 对话里：项目经理的话是项目经理的水果小动物头像 + 名字，Worker 自己是同一只小动物的纸片分身头像", () => {
+  it("shows Worker messages without sender headers", () => {
     const worker: AgentIdentity = { name: "修 X", look: pm.look, neutral: true };
     const { container } = list([makeMessage({ id: 1, sender: "pm", text: "任务：修 X", status: "replied" }), makeMessage({ id: 2, text: "好的" })], {
       agentOf: (m) => (m.sender === "pm" ? pm : worker),
     });
-    const all = heads(container);
-    expect(all.map((h) => h.textContent)).toEqual(["小林", "修 X"]);
-    expect(all[0]!.querySelector("[data-slot='avatar']")).not.toHaveAttribute("data-neutral");
-    expect(all[1]!.querySelector("[data-slot='avatar']")).toHaveAttribute("data-neutral", "true");
-    const fillsOf = (el: Element) => [...el.querySelectorAll("[data-slot='avatar'] path")].map((p) => p.getAttribute("fill"));
-    expect(fillsOf(all[0]!)).toEqual(slimePaths(pm.look, "main").map((p) => p.fill));
-    expect(fillsOf(all[1]!)).toEqual(slimePaths(pm.look, "piece").map((p) => p.fill));
+    expect(container.querySelector("[data-slot='agent-head']")).toBeNull();
+    expect(container).toHaveTextContent("任务：修 X");
+    expect(container).toHaveTextContent("好的");
   });
 
-  it("项目经理对话里 Worker 汇报的头像是所属项目经理颜色的便签小灵（而非按 workerId 取）", () => {
-    const { container } = list([report()]);
-    const row = container.querySelector("[data-worker-report]") as HTMLElement;
-    const avatar = row.querySelector("[data-slot='avatar']")!;
-    expect(avatar).toHaveAttribute("data-neutral", "true");
-    expect([...avatar.querySelectorAll("path")].map((p) => p.getAttribute("fill"))).toContain(ORANGE.roles.light);
-  });
+
 });
 
 describe("系统行", () => {
@@ -347,10 +334,10 @@ describe("系统行", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(30);
   });
 
-  it("你直接对 Worker 说的话：很淡的一行，不另起项目经理的头像", () => {
+  it("你直接对 Worker 说的话：很淡的一行，不另起项目经理的回复", () => {
     const { container } = list([makeWorkerLine({ id: 1, line: { event: "user_message", summary: "顺便改 README" } })]);
     expect(screen.getByRole("button", { name: "修 X You said 顺便改 README" }).closest("[data-notice]")).not.toBeNull();
-    expect(heads(container)).toHaveLength(0);
+    expect(turns(container)).toHaveLength(0);
   });
 
   it.each([
@@ -371,8 +358,8 @@ describe("系统行", () => {
     expect(screen.queryByText("汇总昨天合并的 PR")).not.toBeInTheDocument();
     await userEvent.click(within(run).getByRole("button", { name: title }));
     expect(screen.getByText("汇总昨天合并的 PR")).toBeInTheDocument();
-    expect(heads(container)).toHaveLength(1);
-    expect(run.compareDocumentPosition(heads(container)[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(turns(container)).toHaveLength(1);
+    expect(run.compareDocumentPosition(turns(container)[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("触发器没跑成、换会话失败：很淡的一行，原因写成人话，meta.rawReason 在 [data-notice] 的 title（老数据回退到 text）", () => {
@@ -411,7 +398,7 @@ describe("系统行", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "hi" }), makeMessage({ id: 2, text: "好" }), makeSystemMessage({ id: 3, text: "挂上了文件夹" })]);
     const copy = screen.getByRole("button", { name: "Copy" });
     expect(copy.compareDocumentPosition(screen.getByText("挂上了文件夹")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(heads(container)).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
   });
 });
 
@@ -499,12 +486,12 @@ describe("老数据、空对话、字号", () => {
     expect(workLines(container)[0]).toHaveTextContent("Working…");
   });
 
-  it("空对话：120px 的头像、名字和“还没有消息”", () => {
+  it("空对话：名字和“还没有消息”", () => {
     const { container } = list([]);
     const empty = container.querySelector("[data-empty]") as HTMLElement;
     expect(empty).toHaveTextContent("小林");
     expect(empty).toHaveTextContent("No messages yet");
-    expect((empty.querySelector("[data-slot='avatar']") as HTMLElement).style.width).toBe("7.5rem");
+    expect(empty.querySelector("[data-slot=avatar]")).toBeNull();
   });
 
   it("消息流里不用 13px（右栏那一档）", () => {
@@ -609,7 +596,7 @@ describe("system inputs and progress across turns", () => {
       makeMessage({ id: 4, createdAt: 40_000, text: "First turn reply" }),
       makeToolMessage({ id: 5, createdAt: 64_000 }),
     ]);
-    expect(heads(container)).toHaveLength(2);
+    expect(turns(container)).toHaveLength(2);
     const notice = screen.getByRole("button", { name: "Step ready" });
     const [first, second] = workLines(container);
     expect(first).toHaveTextContent("Worked for 30s");

@@ -191,7 +191,7 @@ async function verifySavedProjectListWidth(page: Page): Promise<void> {
   await handle.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   const remPx = await page.evaluate(() => {
     const g = globalThis as unknown as { document: { documentElement: unknown }; getComputedStyle(el: unknown): { fontSize: string } };
-    return Number.parseFloat(g.getComputedStyle(g.document.documentElement).fontSize) || 17.5;
+    return Number.parseFloat(g.getComputedStyle(g.document.documentElement).fontSize) || 16;
   });
   const listBoxWidth = async () => (await page.locator("#list").boundingBox())?.width ?? null;
   const waitForListWidth = async (wantPx: number, label: string) => {

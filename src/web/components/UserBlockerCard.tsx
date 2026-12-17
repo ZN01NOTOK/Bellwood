@@ -1,5 +1,5 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { useMutation } from "@tanstack/react-query";
-import { Loader2 } from "../ui/icons.ts";
 import { useRef, useState } from "react";
 import type { UserBlockerId } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
@@ -71,8 +71,7 @@ export function UserBlockerCard({
               recheck.mutate();
             }}
           >
-            {recheck.isPending && <Loader2 className="size-4" aria-hidden="true" />}
-            {recheck.isPending ? "Checking…" : "Done"}
+            {recheck.isPending ? <StatusShimmer text="Checking…" /> : "Done"}
           </Button>
         </div>
       )}

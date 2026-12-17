@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { FILE_EXPIRED_TEXT } from "../../shared/index.ts";
 import { IMAGE_LOADING_DELAY_MS, IMAGE_PROBE_TIMEOUT_MS } from "../limits.ts";
@@ -95,7 +96,7 @@ function ImageAttempt({ frame, src, retry, render, expiredCard, retryCard, onLoa
         onError={() => setPhase("error")} />
       {loading && (
         <span role="status" className={note} aria-label="Loading image">
-          <Loader2 aria-hidden="true" />{frame !== "card" && " Loading image…"}
+          {frame === "card" ? <Loader2 aria-hidden="true" /> : <StatusShimmer text="Loading image…" />}
         </span>
       )}
     </>

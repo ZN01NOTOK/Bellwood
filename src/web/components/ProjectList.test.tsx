@@ -205,7 +205,7 @@ describe("ProjectList", () => {
     expect(unpinBtn).toBeDisabled();
     expect(unpinBtn.className).not.toContain("opacity-");
     expect(unpinBtn).toHaveClass("disabled:text-list-ink-disabled");
-    expect(document.querySelector(".avatar-tile")).toHaveAttribute("data-muted", "true");
+    expect(document.querySelector(".avatar-tile")).toBeNull();
   });
 
   it("keeps Pin as the row's only shortcut, leaving the name room; PM settings open from the conversation header", () => {

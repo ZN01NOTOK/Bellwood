@@ -166,7 +166,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
       streamingText: "查清楚了，根因在流式增量没有透出。",
     })));
     expect(screen.getByText("查清楚了，根因在流式增量没有透出。")).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-slot='agent-head']")).toHaveLength(2);
+    expect(container.querySelectorAll("[data-slot='agent-head']")).toHaveLength(0);
   });
 
   it("爆炸半径隔离：连续流式更新期间 DraftComposer 与历史 TurnView 零重画，左栏与右栏 DOM 零变更", async () => {

@@ -330,14 +330,14 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     await user.click(railComputerButton("东京"));
     await screen.findByRole("region", { name: "东京" });
     await user.click(railComputerButton("Settings"));
-    await user.click(await screen.findByRole("radio", { name: "Bay Blue" }));
+    await user.click(await screen.findByRole("radio", { name: "Light" }));
     await user.keyboard("{Escape}");
     await user.click(railComputerButton("Mac"));
     await screen.findByRole("region", { name: "Mac" });
-    expect(document.documentElement.dataset.uiTheme).toBe("bay");
+    expect(document.documentElement.dataset.uiTheme).toBe("light");
     await user.click(railComputerButton("Settings"));
-    expect(await screen.findByRole("radio", { name: "Bay Blue" })).toBeChecked();
-    await user.click(screen.getByRole("radio", { name: "Original" }));
+    expect(await screen.findByRole("radio", { name: "Light" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "System" }));
   });
 
   it("switches computers via left AppRail across two consecutive turns, handles offline peers, and opens Settings Computers from Account", async () => {

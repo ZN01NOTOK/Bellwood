@@ -8,7 +8,6 @@ import type { ConversationView, OlderState, PendingMessage } from "../state.ts";
 import type { SessionState } from "../../shared/index.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown } from "../ui/icons.ts";
-import { Avatar } from "./Avatar.tsx";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
@@ -25,7 +24,7 @@ import { inputSpent, type ResumeContext } from "./RetryMenu.tsx";
 import { RowError } from "./SettingsList.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 import { useStop, type StopRequestResult } from "../useStop.ts";
-import { actionStartedAt, hasAgentStatus, useAgentStatusNode } from "./AgentStatus.tsx";
+import { actionStartedAt, useAgentStatusNode } from "./AgentStatus.tsx";
 
 function ArchivedBanner({ pmId, archivedAt }: { pmId: PmId; archivedAt: number }) {
   const client = useClient();
@@ -191,7 +190,6 @@ export const Conversation = memo(function Conversation({
   const handleLoadOlder = useCallback(() => onLoadOlder(id), [onLoadOlder, id]);
   const handleSend = useCallback((text: string, files: File[]) => onSend(id, text, files), [onSend, id]);
   const statusNode = useAgentStatusNode(session);
-  const avatarSize = mobile ? 34 : 24;
   return (
     <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={readOnly} mobile={mobile}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" aria-label={entry.name} onFiles={staging.add}>
@@ -215,15 +213,13 @@ export const Conversation = memo(function Conversation({
               )}
               onClick={() => entry.pm && onOpenProfile(entry.pm.id)}
             >
-              <Avatar look={entry.look} size={avatarSize} working={hasAgentStatus(session)} className="shrink-0" />
               <h1 title={entry.name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">
                 {entry.name}
               </h1>
-              <ChevronDown className="size-pixel-sm shrink-0 text-muted-foreground" aria-hidden="true" />
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           ) : (
             <div className={cn("flex min-w-0 items-center", mobile ? "gap-2.5" : "gap-2")}>
-              <Avatar look={entry.look} size={avatarSize} working={hasAgentStatus(session)} className="shrink-0" />
               <h1 title={entry.name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">
                 {entry.name}
               </h1>

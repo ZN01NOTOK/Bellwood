@@ -1,4 +1,3 @@
-import thinking from "../assets/thinking.png";
 import {
   AlertCircle as LucideAlertCircle,
   Archive as LucideArchive,
@@ -122,8 +121,10 @@ export const FeishuLogo = customStroke("FeishuLogo", () => [
 ]);
 
 export const Loader2: Icon = ({ className, ...props }) =>
-  createElement("svg", { ...a11y(props), viewBox: "0 0 15 15", className: ["pixel-loader", className].filter(Boolean).join(" ") },
-    createElement("image", { href: thinking, width: 540, height: 15 }));
+  createElement("svg", { ...a11y(props), viewBox: "0 0 24 24", fill: "none", ...LINE_MARK,
+    className: ["loading-ring shrink-0 motion-safe:animate-spin", className].filter(Boolean).join(" ") },
+    createElement("circle", { cx: 12, cy: 12, r: 9, stroke: "var(--border-strong)", strokeWidth: 2 }),
+    createElement("circle", { cx: 12, cy: 12, r: 9, stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeDasharray: "16 41" }));
 
 const PIN_HEAD_PATH =
   "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z";

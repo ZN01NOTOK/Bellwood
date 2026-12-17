@@ -136,7 +136,7 @@ export const AskCard = memo(function AskCard({
           {answerNote !== undefined && (
             <div data-ask-answer className="flex min-h-11 w-full items-start gap-3 bg-chat-chosen px-4 py-2.5 leading-6">
               <span className="flex h-6 w-4 shrink-0 items-center text-foreground">
-                <PencilLine className="size-pixel-sm" aria-hidden="true" />
+                <PencilLine className="size-3" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{answerNote}</span>
             </div>

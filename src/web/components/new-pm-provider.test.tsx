@@ -47,7 +47,6 @@ const device: NewPmDevice = {
   status: "online",
   client,
   server: serverInfoFor("darwin"),
-  takenLooks: [],
 };
 
 let api: FakeApi;

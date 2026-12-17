@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./components/StatusShimmer.tsx";
 import { SideChatDraftPanel } from "./components/SideChatDraftPane.tsx";
 import type { SideChatNavigation } from "./use-side-chat.ts";
 import { useCallback, useMemo, type ReactNode } from "react";
@@ -10,7 +11,6 @@ import { Notices } from "./components/Notices.tsx";
 import { RouterWorkbench } from "./components/RouterWorkbench.tsx";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { isReadOnly } from "./devices.ts";
-import { AccentScope } from "./lib/accent-scope.tsx";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
@@ -18,7 +18,6 @@ import { Surface } from "./shell-surfaces.tsx";
 import { surfaceSetOf } from "./surface-set.ts";
 import { useUnsavedGuard } from "./unsaved-guard.tsx";
 import type { WorkPanelTab } from "./work-panel-model.ts";
-import { Loader2 } from "./ui/icons.ts";
 
 interface SurfaceChrome {
   hidePanel: () => void;
@@ -65,10 +64,7 @@ export function FullPage({
     <div className="flex h-full flex-col items-center justify-center px-6 text-center" data-testid={testId}>
       <div className="flex max-w-88 flex-col items-center gap-2">
         {busy ? (
-          <>
-            <Loader2 className="size-pixel text-muted-foreground" aria-hidden="true" />
-            <p className="text-minor text-muted-foreground">{title}</p>
-          </>
+          <StatusShimmer className="text-minor text-muted-foreground" text={title} />
         ) : (
           <h1 title={titleTip} className="text-title leading-snug font-semibold">
             {title}
@@ -212,7 +208,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
     () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey }),
     [nav, conversationKey, panelKey, workerKey],
   );
-  const color = c.active?.look.color ?? null;
   const { openSettingsSection, openManageProviders, selectComputer, openDeviceConversation, openDeviceWorker } = c;
   const routerHostKey = c.routerHost.key;
   const openRouterProviders = useCallback(
@@ -294,46 +289,40 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
       )}
       {!c.routerActive && set.conversation !== null && (
         <Surface id="conversation" key={set.conversation}>
-          <AccentScope color={color}>
-            <main className={`chat-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${mobile ? "bg-background" : ""}`}>
-              <ConversationPane
-                model={model}
-                content={c}
-                mobile={mobile}
-                sideChat={sideChat}
-                leading={chrome.leading}
-                panelToggle={chrome.panelToggle}
-                toolbar={chrome.toolbar}
-                notices={pmNotices}
-                onManageCurrentProviders={onManageCurrentProviders}
-              />
-            </main>
-          </AccentScope>
+          <main className={`chat-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${mobile ? "bg-background" : ""}`}>
+            <ConversationPane
+              model={model}
+              content={c}
+              mobile={mobile}
+              sideChat={sideChat}
+              leading={chrome.leading}
+              panelToggle={chrome.panelToggle}
+              toolbar={chrome.toolbar}
+              notices={pmNotices}
+              onManageCurrentProviders={onManageCurrentProviders}
+            />
+          </main>
         </Surface>
       )}
       {state.phase === "ready" && set.panel !== null && (
         <Surface id="panel" key={set.panel}>
-          <AccentScope color={color}>
-            {sideChat.draft && sideChat.staging && c.active
-              ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile} layout={chrome.panelLayout}
-                  onBack={() => sideChat.exit()} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
-              : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
-          </AccentScope>
+          {sideChat.draft && sideChat.staging && c.active
+            ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} mobile={mobile} layout={chrome.panelLayout}
+                onBack={() => sideChat.exit()} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
+            : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
         </Surface>
       )}
       {state.phase === "ready" && set.worker !== null && c.openWorker !== null && (
         <Surface id="worker" key={set.worker}>
-          <AccentScope color={color}>
-            <WorkerWorkPanel
-              model={model}
-              content={c}
-              layout={chrome.panelLayout}
-              notices={workerNotices}
-              exitSideChat={sideChat.exit}
-              onBack={chrome.onWorkerBack}
-              workerId={c.openWorker}
-            />
-          </AccentScope>
+          <WorkerWorkPanel
+            model={model}
+            content={c}
+            layout={chrome.panelLayout}
+            notices={workerNotices}
+            exitSideChat={sideChat.exit}
+            onBack={chrome.onWorkerBack}
+            workerId={c.openWorker}
+          />
         </Surface>
       )}
     </>

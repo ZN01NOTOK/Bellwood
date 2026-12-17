@@ -156,7 +156,7 @@ afterEach(() => {
 
 describe("desktop zero-clip floor and dynamic native minSize acceptance (new and changed behavior)", () => {
   it("S1: computes DPI-safe 4px-aligned nativeWindowMinSizePx across all four interface scales with safe fallback for malformed remPx", () => {
-    const expected = [876, 960, 1040, 1120] as const;
+    const expected = [796, 876, 960, 1040] as const;
     UI_SCALES.forEach((scale, index) => {
       const remPx = UI_SCALE_ROOT_PX[scale];
       const size = nativeWindowMinSizePx(remPx);
@@ -173,10 +173,10 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
 
   it("S2: computes desktopChatPanelMinWidthPx and classifies desktopViewportFitOf and desktopPanePresentationOf across all four scales", () => {
     const matrix: readonly [keyof typeof UI_SCALE_ROOT_PX, number, number][] = [
-      ["sm", 690, 874],
-      ["md", 754, 955],
-      ["lg", 818, 1036],
-      ["xl", 882, 1117],
+      ["sm", 627, 793],
+      ["md", 690, 874],
+      ["lg", 754, 955],
+      ["xl", 818, 1036],
     ];
     for (const [scale, chatPanel, fourCol] of matrix) {
       const remPx = UI_SCALE_ROOT_PX[scale];
@@ -186,9 +186,9 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
       expect(desktopViewportFitOf(chatPanel, remPx), `${scale} at chatPanel`).toBe("chat-panel");
       expect(desktopViewportFitOf(chatPanel - 1, remPx), `${scale} below chatPanel`).toBe("compact");
     }
-    expect(desktopChatPanelMinWidthPx(0)).toBe(754);
+    expect(desktopChatPanelMinWidthPx(0)).toBe(690);
     expect(desktopViewportFitOf(839, UI_SCALE_ROOT_PX.md)).toBe("chat-panel");
-    expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.lg)).toBe("chat-panel");
+    expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.lg)).toBe("all-columns");
     expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.xl)).toBe("chat-panel");
     expect(desktopViewportFitOf(640, UI_SCALE_ROOT_PX.md)).toBe("compact");
     expect(desktopViewportFitOf(480, UI_SCALE_ROOT_PX.md)).toBe("compact");
@@ -344,7 +344,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(result.current).toBe("chat-panel");
     expect(hookRenders).toBe(baselineHookRenders + 1);
 
-    for (let w = 940; w >= 760; w -= 20) {
+    for (let w = 860; w >= 700; w -= 20) {
       resizeViewport(w);
     }
     expect(result.current).toBe("chat-panel");

@@ -61,6 +61,23 @@ async function openSlowTerminal(page: Page) {
   return loaded.resolve;
 }
 
+void it("updates an open terminal when the system theme changes", async (t) => {
+  const page = await openPage();
+  t.after(() => page.close());
+  await page.locator("[data-terminal-trigger]").click();
+  const viewport = page.locator("[data-terminal-surface] .xterm-scrollable-element");
+  await viewport.waitFor();
+  const handle = await viewport.elementHandle();
+  assert.ok(handle);
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.locator(`html[data-ui-theme="${colorScheme}"]`).waitFor();
+    const color = colorScheme === "dark" ? "rgb(33, 33, 33)" : "rgb(255, 255, 255)";
+    assert.ok((await handle.getAttribute("style"))?.includes(`background-color: ${color}`));
+    assert.ok(await handle.isVisible());
+  }
+});
+
 void it("keeps chat editing in the composer when the terminal module arrives", async (t) => {
   const page = await openPage();
   t.after(() => page.close());

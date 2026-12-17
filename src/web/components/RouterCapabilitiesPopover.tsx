@@ -1,10 +1,11 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { memo, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AgentVendor } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import type { RouterHost } from "../router-host.ts";
 import { Button } from "../ui/button.tsx";
-import { Loader2, SlidersHorizontal } from "../ui/icons.ts";
+import { SlidersHorizontal } from "../ui/icons.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
 
@@ -65,8 +66,7 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
         <div className="settings-ui settings-sheet info-sheet min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {routerHost.resolving || !routerHost.ready ? (
             <div role="status" className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-              <Loader2 className="size-4" aria-hidden="true" />
-              <span>Loading…</span>
+              <StatusShimmer text="Loading…" />
             </div>
           ) : (
             <CapabilitiesPanel

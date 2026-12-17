@@ -14,7 +14,6 @@ import { Maximize2, X } from "../ui/icons.ts";
 import { PopoverContent } from "../ui/popover.tsx";
 import { useStickToBottom } from "../useStickToBottom.ts";
 import { CardNoteForm } from "./Deliverables.tsx";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { RouterTurnRow } from "./RouterTurnRow.tsx";
 
 const CONTENT_STYLE = { maxHeight: `min(${TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM}rem, var(--radix-popover-content-available-height))` };
@@ -81,7 +80,7 @@ const QuickTimeline = memo(function QuickTimeline({ turns, hostKey = LOCAL_DEVIC
 
 /**
  * Precondition: mounted inside a Radix Popover root whose PopoverAnchor wraps anchorRef.
- * Postcondition: renders the header (RouterAvatar, title, Expand, Close), a stick-to-bottom .router-timeline turn list, and a full-bleed bottom reply row that takes focus when the popover opens; Escape or Close returns focus to the anchor's input, and Shift+Tab from the first control goes back to the anchor.
+ * Postcondition: renders the header (title, Expand, Close), a stick-to-bottom .router-timeline turn list, and a full-bleed bottom reply row that takes focus when the popover opens; Escape or Close returns focus to the anchor's input, and Shift+Tab from the first control goes back to the anchor.
  */
 export function RouterTopBarPopover({
   anchorRef,
@@ -137,13 +136,12 @@ export function RouterTopBarPopover({
       }}
     >
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3">
-        <RouterAvatar size={18} working={working} />
         <h2 className="min-w-0 flex-1 truncate text-minor font-semibold text-foreground">Router</h2>
         <Button variant="ghost" size="icon" className="size-7" aria-label="Expand" title="Open Router" onClick={onExpand}>
-          <Maximize2 className="size-pixel-sm" aria-hidden="true" />
+          <Maximize2 className="size-3" aria-hidden="true" />
         </Button>
         <Button variant="ghost" size="icon" className="size-7" aria-label="Close" title="Close" onClick={closeToAnchor}>
-          <X className="size-pixel-sm" aria-hidden="true" />
+          <X className="size-3" aria-hidden="true" />
         </Button>
       </header>
       <FleetDeviceScopes lookup={deviceScopeLookup}>

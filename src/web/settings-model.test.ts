@@ -1240,7 +1240,7 @@ describe("ChoiceRows 与 Button destructive", () => {
         "border",
         "border-danger-line",
         "bg-danger-soft",
-        "text-danger",
+        "text-foreground",
         "hover:bg-danger-hover",
         "active:bg-danger-press",
         "disabled:border-disabled-border",

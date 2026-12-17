@@ -347,7 +347,6 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
           summary: "API Error: 429 rate_limit_error",
           vendor: "kimi",
         }}
-        look={{ fruit: "peach", color: "peach" }}
         open={false}
         onOpen={() => {}}
       />,
@@ -552,7 +551,6 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
           summary: mxcRaw,
           vendor: "agy",
         }}
-        look={{ fruit: "peach", color: "peach" }}
         open={false}
         onOpen={() => {}}
       />,

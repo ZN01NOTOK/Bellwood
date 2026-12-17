@@ -394,7 +394,7 @@ function NodeGroups({ node, groups, multi, actions }: { node: FeishuNode; groups
         <p className="py-3 text-minor text-muted-foreground">{multi ? "No project groups" : "No project groups yet."}</p>
       )}
       {groups.map((chat) => (
-        <ProjectPolicy key={chat.chatId} deviceKey={node.key} chat={chat} busy={busy} save={(policy) => actions.setPolicy(node.key, policy)} />
+        <ProjectPolicy key={chat.chatId} chat={chat} busy={busy} save={(policy) => actions.setPolicy(node.key, policy)} />
       ))}
     </>
   );

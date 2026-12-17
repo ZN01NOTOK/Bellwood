@@ -376,9 +376,9 @@ export function graphStillUsesStepWorktree(db: Db, projectId: number, maps: Step
 
 function resolveReviewPlan(db: Db, input: PlanInput): Extract<StepWorkspacePlan, { kind: "review" }> {
   const { graphRow, step } = input;
-  if (step.base !== null) return { kind: "review", branch: step.base, implWorktreePath: null };
+  if (step.base !== null) return { kind: "review", branch: step.base };
   const target = resolveImplicitReviewTarget(step.node_key, input);
-  if (target.kind === "branch") return { kind: "review", branch: target.branch, implWorktreePath: null };
+  if (target.kind === "branch") return { kind: "review", branch: target.branch };
   const upStep = target.kind === "step" ? input.byKey.get(target.stepKey) : undefined;
   const worker = upStep === undefined ? null : latestWorktreeWorker(db, graphRow.project_id, upStep);
   if (worker === null) {
@@ -387,7 +387,7 @@ function resolveReviewPlan(db: Db, input: PlanInput): Extract<StepWorkspacePlan,
       `审查步骤「${step.node_key}」找不到被审分支：上一步没有在 worktree 分支上干活的 Worker（比如在主文件夹里干的）。用 ${HUB_COMMAND} graph patch 给它写 "base": "<被审分支>"`,
     );
   }
-  return { kind: "review", branch: worker.branch, implWorktreePath: worker.worktree_path };
+  return { kind: "review", branch: worker.branch };
 }
 
 export function resolveWorkspacePlan(db: Db, input: PlanInput): StepWorkspacePlan {

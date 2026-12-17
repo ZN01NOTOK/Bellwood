@@ -657,7 +657,6 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(resolveWorkspacePlan(db, planFor(serial, "rev2"))).toEqual({
       kind: "review",
       branch: "feature/a",
-      implWorktreePath: wt,
     });
     expect(resolveStepLineage("fix", serial)).toEqual<StepUpstreamLineage>({ kind: "step", stepKey: "impl" });
     expect(resolveWorkspacePlan(db, planFor(serial, "fix"))).toEqual({
@@ -730,7 +729,7 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
       { key: "rev2", review: true, base: "feature/c", status: "done", deps: ["rev1"] },
       { key: "fix", status: "pending", deps: ["rev2"] },
     ]);
-    expect(resolveWorkspacePlan(db, planFor(explicitOverrideFork, "rev2"))).toEqual({ kind: "review", branch: "feature/c", implWorktreePath: null });
+    expect(resolveWorkspacePlan(db, planFor(explicitOverrideFork, "rev2"))).toEqual({ kind: "review", branch: "feature/c" });
     expect(resolveWorkspacePlan(db, planFor(explicitOverrideFork, "fix"))).toEqual({ kind: "fork", baseBranch: "feature/c" });
     expect(graphStillUsesStepWorktree(db, 1, explicitOverrideFork, "impl")).toBe(false);
 
@@ -770,7 +769,6 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(resolveWorkspacePlan(db, planFor(parallelExplicitToImplicit, "rev3"))).toEqual({
       kind: "review",
       branch: "feature/a",
-      implWorktreePath: wtA,
     });
     expect(resolveWorkspacePlan(db, planFor(parallelExplicitToImplicit, "fix"))).toMatchObject({ kind: "inherit", branch: "feature/a", worktreePath: wtA });
     expect(graphStillUsesStepWorktree(db, 1, parallelExplicitToImplicit, "impl")).toBe(true);
@@ -802,7 +800,7 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
       { key: "rev2", review: true, status: "done", deps: ["impl"] },
       { key: "fix", status: "pending", deps: ["rev1b", "rev2"] },
     ]);
-    expect(resolveWorkspacePlan(db, planFor(asymmetricReset, "rev1b"))).toEqual({ kind: "review", branch: "feature/a", implWorktreePath: wtA });
+    expect(resolveWorkspacePlan(db, planFor(asymmetricReset, "rev1b"))).toEqual({ kind: "review", branch: "feature/a" });
     expect(resolveWorkspacePlan(db, planFor(asymmetricReset, "fix"))).toMatchObject({ kind: "inherit", branch: "feature/a", worktreePath: wtA });
     expect(graphStillUsesStepWorktree(db, 1, asymmetricReset, "impl")).toBe(true);
 
@@ -826,12 +824,10 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(resolveWorkspacePlan(db, planFor(standaloneChain, "rev3"))).toEqual({
       kind: "review",
       branch: "feature/b",
-      implWorktreePath: null,
     });
     expect(resolveWorkspacePlan(db, planFor(standaloneChain, "rev4"))).toEqual({
       kind: "review",
       branch: "feature/b",
-      implWorktreePath: null,
     });
     expect(resolveWorkspacePlan(db, planFor(standaloneChain, "fix"))).toEqual({
       kind: "fork",

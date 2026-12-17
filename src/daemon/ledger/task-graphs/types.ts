@@ -115,7 +115,7 @@ export type StepWorkspacePlan =
   | { kind: "inherit"; fromWorkerId: WorkerId; worktreePath: string; branch: string; baseCommit: string }
   | { kind: "fork"; baseBranch: string }
   | { kind: "fresh" }
-  | { kind: "review"; branch: string; implWorktreePath: string | null };
+  | { kind: "review"; branch: string };
 
 export interface WorkerBindTarget {
   stepId?: number;

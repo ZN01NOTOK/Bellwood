@@ -20,8 +20,8 @@ import { pendingDecisionsOf } from "../../shared/decisions.ts";
 import { askOf } from "../../shared/domain.ts";
 import { REVIEW_CHECKLIST, parseReviewTarget } from "../../shared/review.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
-import { addWorktree, remoteBranchHead, resolveBranchTip, resolveCommit } from "../git/index.ts";
-import { createReviewObserver, createReviewVerifyHandler, createWorktreeCreateHandler } from "../handlers.ts";
+import { addWorktree, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "../git/index.ts";
+import { createReviewObserver, createReviewVerifyHandler, createWorktreeCreateHandler, createWorktreeSyncHandler } from "../handlers.ts";
 import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
@@ -126,6 +126,9 @@ describe("审查步骤只查不修", () => {
       setup: { start: () => true },
       setupLogPath: (id) => workerSetupLogPath(join(root, "logs"), id),
     })(actionOf("worktree.create", { workerId }));
+
+  const runWorktreeSync = (workerId: WorkerId) =>
+    createWorktreeSyncHandler({ ledger, syncWorktree: syncWorktreeBranch })(actionOf("worktree.sync", { workerId }));
 
   const runVerify = async () => {
     const verify = enqueued.filter((a): a is ActionRow<"review.verify"> => a.type === "review.verify");
@@ -678,5 +681,172 @@ describe("审查步骤只查不修", () => {
     expect(g.nodes[1]!.waitReason).toBe("flagged");
     expect(pmTexts()[0]).toContain(`Worker #${wReview}：汇报有问题`);
     expect(pmTexts()[0]).not.toContain("审查没写“结论”");
+  });
+
+  const activeWorkerOf = (graphId: number, key: string) => graphNow(graphId).nodes.find((n) => n.key === key)!.activeWorkerId!;
+  const stepState = (graphId: number, key: string) => stateOf(graphNow(graphId).nodes.find((n) => n.key === key)!);
+  const startStep = (graphId: number, node: string): WorkerId =>
+    ledger.hubCall(lin.sessionId, "worker.start", { graphId, node, task: "接着做" }).data.worker.id;
+  const endWorker = (workerId: WorkerId) => {
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId });
+    createSessionStore(db).update(sessionOf(workerId).id, { status: "ended", pid: null });
+  };
+  const waitsForFirstTurn = (workerId: WorkerId) => {
+    const s = sessionOf(workerId);
+    const first = db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", s.conversation_id)!;
+    return ledger.waitsForFirstTurn(s.id, first.id);
+  };
+
+  const deliverBuild = async (graphId: number) => {
+    const wBuild = activeWorkerOf(graphId, "build");
+    await runWorktreeCreate(wBuild);
+    const build = workerRow(wBuild);
+    writeFileSync(join(build.worktree_path, "a.ts"), "export const a = 2;\n");
+    git(build.worktree_path, "commit", "-am", "build");
+    git(build.worktree_path, "push", "origin", build.branch!);
+    const sha = git(build.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wBuild, report({ summary: "实现完成" }));
+    return { build, sha };
+  };
+
+  it.each(["accept", "verify"])(
+    "build 扇出并行 %s + review（两种启动先后）：review 不收工同目录的兄弟 Worker，换人重派 review 也不伤兄弟",
+    async (siblingKey) => {
+      const fanOut = [
+        { key: siblingKey, title: "真实浏览验收", brief: "跑浏览器验收", deps: ["build"] },
+        { key: "review", title: "独立审查", brief: "静态代码审查", review: true, vendor: "codex", deps: ["build"] },
+      ].sort((a, b) => a.key.localeCompare(b.key));
+      const graph = createGraph([{ key: "build", title: "实现", brief: "完成功能开发", deps: [] }, ...fanOut]);
+      const { build, sha } = await deliverBuild(graph.id);
+
+      const wSibling = activeWorkerOf(graph.id, siblingKey);
+      const wReview = activeWorkerOf(graph.id, "review");
+      expect(workerRow(wSibling)).toMatchObject({ status: "open", worktree_path: build.worktree_path, branch: build.branch, review_json: null });
+      expect(workerRow(wReview)).toMatchObject({ status: "open", branch: null });
+      expect(workerRow(wReview).worktree_path).not.toBe(build.worktree_path);
+      expect(stepState(graph.id, siblingKey)).toBe("running");
+
+      await runWorktreeSync(wSibling);
+      await runWorktreeCreate(wReview);
+      expect(waitsForFirstTurn(wSibling)).toBe(false);
+
+      const wReview2 = startStep(graph.id, "review");
+      expect(workerRow(wReview).status).toBe("ended");
+      expect(workerRow(wSibling).status).toBe("open");
+      expect(stepState(graph.id, siblingKey)).toBe("running");
+
+      await runWorktreeCreate(wReview2);
+      await reportTurn(wSibling, report({ summary: "真实浏览验收通过" }));
+      await reportTurn(wReview2, report({ summary: "审查通过", verdict: "PASS", sha }));
+      await runVerify();
+      expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "done"]);
+    },
+  );
+
+  it("accept 在跑时用 graph.patch 补并行 review（自动派活与手动 worker.start）：不收工在跑的 accept Worker", async () => {
+    const graph = createGraph([
+      { key: "build", title: "实现", brief: "完成开发", deps: [] },
+      { key: "accept", title: "真实浏览验收", brief: "正在验收", deps: ["build"] },
+    ]);
+    const { build, sha } = await deliverBuild(graph.id);
+    const wAccept = activeWorkerOf(graph.id, "accept");
+    await runWorktreeSync(wAccept);
+    expect(workerRow(wAccept)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
+
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id,
+      specJson: JSON.stringify({
+        addSteps: [
+          { key: "review-auto", title: "自动补审", brief: "核查代码", review: true, vendor: "codex", deps: ["build"] },
+          { key: "review-manual", title: "手动补审", review: true, vendor: "codex", deps: ["build"] },
+        ],
+      }),
+    });
+    const wRevAuto = activeWorkerOf(graph.id, "review-auto");
+    expect(workerRow(wRevAuto).status).toBe("open");
+    expect(stepState(graph.id, "review-manual")).toBe("waiting:pm");
+
+    const wRevManual = startStep(graph.id, "review-manual");
+    expect(workerRow(wRevManual).status).toBe("open");
+    expect(workerRow(wAccept).status).toBe("open");
+    expect(stepState(graph.id, "accept")).toBe("running");
+
+    await runWorktreeCreate(wRevAuto);
+    await runWorktreeCreate(wRevManual);
+    await reportTurn(wAccept, report({ summary: "验收完成" }));
+    await reportTurn(wRevAuto, report({ summary: "自动补审通过", verdict: "PASS", sha }));
+    await runVerify();
+    await reportTurn(wRevManual, report({ summary: "手动补审通过", verdict: "PASS", sha }));
+    await runVerify();
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "done", "done"]);
+  });
+
+  it("重开的 impl 还在跑时重派 review：审查在独立 detached 目录照常开工，不收工在跑的 impl Worker", async () => {
+    const { graph, wReview, impl } = await startReview();
+    endWorker(wReview);
+    const wImpl2 = startStep(graph.id, "impl");
+    await runWorktreeSync(wImpl2);
+    expect(workerRow(wImpl2)).toMatchObject({ status: "open", worktree_path: impl.worktree_path });
+
+    const wReview2 = startStep(graph.id, "review");
+    expect(workerRow(wReview2)).toMatchObject({ status: "open", branch: null });
+    expect(workerRow(wReview2).worktree_path).not.toBe(impl.worktree_path);
+    expect(workerRow(wImpl2).status).toBe("open");
+    expect(graphNow(graph.id).nodes[0]).toMatchObject({ status: "running", activeWorkerId: wImpl2 });
+  });
+
+  it("build 与 accept 共用目录后重开：先 build 后 accept、先 accept 后 build 都报冲突，收工占用者后重开 build 仍在原分支和实现提交上", async () => {
+    const graph = createGraph([
+      { key: "build", title: "实现", brief: "完成开发", deps: [] },
+      { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
+    ]);
+    const { build, sha } = await deliverBuild(graph.id);
+    const wAccept1 = activeWorkerOf(graph.id, "accept");
+    await runWorktreeSync(wAccept1);
+    expect(workerRow(wAccept1).worktree_path).toBe(build.worktree_path);
+    endWorker(wAccept1);
+
+    const wBuild2 = startStep(graph.id, "build");
+    expect(workerRow(wBuild2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
+    expect(() => startStep(graph.id, "accept")).toThrow(new RegExp(`Worker #${wBuild2} 占用.*worker end ${wBuild2}`));
+    expect(workerRow(wBuild2).status).toBe("open");
+    expect(stepState(graph.id, "build")).toBe("running");
+    expect(stepState(graph.id, "accept")).toBe("waiting:pm");
+    endWorker(wBuild2);
+
+    const wAccept2 = startStep(graph.id, "accept");
+    expect(workerRow(wAccept2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
+    expect(() => startStep(graph.id, "build")).toThrow(new RegExp(`Worker #${wAccept2} 占用.*worker end ${wAccept2}`));
+    expect(workerRow(wAccept2).status).toBe("open");
+    expect(stepState(graph.id, "accept")).toBe("running");
+    expect(stepState(graph.id, "build")).toBe("waiting:pm");
+    endWorker(wAccept2);
+
+    const wBuild3 = startStep(graph.id, "build");
+    expect(workerRow(wBuild3)).toMatchObject({ status: "open", worktree_path: build.worktree_path, branch: build.branch });
+    expect(ledger.getWorktreeSyncTask(wBuild3)).toMatchObject({ kind: "sync", worktreePath: build.worktree_path });
+    await runWorktreeSync(wBuild3);
+    expect(waitsForFirstTurn(wBuild3)).toBe(false);
+    expect(git(build.worktree_path, "rev-parse", "HEAD")).toBe(sha);
+    expect(git(build.worktree_path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(build.branch);
+  });
+
+  it("自动推进要接手的目录被重开的上游 Worker 占着：下游停在 waiting:pm 并说明占用者，不收工在跑的上游", async () => {
+    const graph = createGraph([
+      { key: "build", title: "实现", brief: "完成开发", deps: [] },
+      { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
+      { key: "ship", title: "发布", brief: "发版", deps: ["accept"] },
+    ]);
+    const { build } = await deliverBuild(graph.id);
+    const wAccept = activeWorkerOf(graph.id, "accept");
+    await runWorktreeSync(wAccept);
+    endWorker(wAccept);
+    const wBuild2 = startStep(graph.id, "build");
+
+    const done = ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "accept" });
+    expect(done.text).toContain(`Worker #${wBuild2} 占用`);
+    expect(stepState(graph.id, "ship")).toBe("waiting:pm");
+    expect(workerRow(wBuild2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
+    expect(graphNow(graph.id).nodes[0]).toMatchObject({ status: "running", activeWorkerId: wBuild2 });
   });
 });

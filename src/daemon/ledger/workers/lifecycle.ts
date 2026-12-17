@@ -1,6 +1,7 @@
 import type { ConversationId, MessageId, PmId, WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../../shared/hub.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS, WORKTREE_RETENTION_DAYS } from "../../../shared/limits.ts";
+import { HUB_COMMAND } from "../../../shared/names.ts";
 import { formatDurationShort } from "../../../shared/schedule.ts";
 import { userBlockerResumeText, type UserBlocker } from "../../../shared/user-blockers.ts";
 import { composerBaseOf } from "../../vendors/index.ts";
@@ -10,7 +11,7 @@ import { recordWorkerEnded } from "../completed-work.ts";
 import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { idle } from "../sessions.ts";
-import type { StepWorkspacePlan, TaskGraphWorkersBridge } from "../task-graphs.ts";
+import type { TaskGraphWorkersBridge } from "../task-graphs.ts";
 import { clearEndedSessionIn } from "./driver-events.ts";
 import { isSideChatWorkerRow } from "./kind.ts";
 import { ownWorker, workerRow, workerSession } from "./ctx.ts";
@@ -49,15 +50,13 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   return { ended, interrupted, nodeNote };
 }
 
-export function endOpenUpstreamIn(w: WorkersCtx, p: Pending, plan: StepWorkspacePlan): void {
-  const path = plan.kind === "inherit" ? plan.worktreePath : plan.kind === "review" ? plan.implWorktreePath : null;
-  if (path === null) return;
-  for (const prevWorker of w.db.all<WorkerDbRow>(
-    "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.worktree_path = ? AND w.status = 'open' ORDER BY w.id",
-    path,
-  )) {
-    endWorkerIn(w, p, prevWorker, { notifyGraph: false });
-  }
+export function assertWorktreeFree(w: WorkersCtx, worktreePath: string): void {
+  const holder = w.db.get<{ id: number }>("SELECT id FROM workers WHERE worktree_path = ? AND status = 'open' ORDER BY id LIMIT 1", worktreePath);
+  if (holder === undefined) return;
+  throw fail(
+    "conflict",
+    `工作目录 ${worktreePath} 正被 Worker #${holder.id} 占用，不能再派一个 Worker 进去。等它做完后重派这一步，或先用 ${HUB_COMMAND} worker end ${holder.id} 收工它`,
+  );
 }
 
 export function stopWorkersIn(w: WorkersCtx, p: Pending, workerIds: readonly WorkerId[]): WorkerId[] {

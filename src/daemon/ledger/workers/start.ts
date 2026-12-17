@@ -43,7 +43,7 @@ import {
   type InheritedWorkspace,
   type WorkspaceProbe,
 } from "./create.ts";
-import { endOpenUpstreamIn, endWorkerIn, type EndedWorker } from "./lifecycle.ts";
+import { assertWorktreeFree, endWorkerIn, type EndedWorker } from "./lifecycle.ts";
 import { bareRoleDispatchReminderIn } from "./dispatch.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
@@ -418,12 +418,7 @@ export function startIn(
   const card = w.projects.projectCard(project);
   const space = resolveStartWorkspace(w, project, card, args, context, bindTarget, takeover, useDetachedReadonly);
   const { predecessors, endedOld } = endPredecessorsIn(w, p, takeover, bindTarget);
-  if (space.effectiveInherit !== null) {
-    // Close leftover open Workers on the taken-over directory first, otherwise waitsForFirstTurn deadlocks.
-    endOpenUpstreamIn(w, p, { kind: "inherit", ...space.effectiveInherit });
-  } else if (space.reviewPlan !== null) {
-    endOpenUpstreamIn(w, p, space.reviewPlan);
-  }
+  if (space.effectiveInherit !== null) assertWorktreeFree(w, space.effectiveInherit.worktreePath);
   const worker = insertWorkerRowsIn(w, p, {
     kind: "task",
     pmId: caller.pmId,

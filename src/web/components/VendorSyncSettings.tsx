@@ -415,7 +415,7 @@ export function VendorSyncDrawer({
       <DialogContent
         title="CLI config sync"
         headerActions={<VendorSyncRescanAction vendor={vendor} />}
-        className="settings-ui vendor-sync-drawer top-[var(--topbar-height)] right-[var(--frame-inset)] bottom-[var(--frame-inset)] left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0"
+        className="settings-ui vendor-sync-drawer top-0 right-0 bottom-0 left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0"
         onEscapeKeyDown={(event) => {
           if (vendor.applying || confirmEscapeRef.current?.()) event.preventDefault();
         }}

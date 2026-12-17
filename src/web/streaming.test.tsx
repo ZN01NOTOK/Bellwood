@@ -194,7 +194,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     type MemoTarget = { type: (...args: unknown[]) => unknown };
     const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
     const turnSpy = vi.spyOn(MessagesMod.TurnView as unknown as MemoTarget, "type");
-    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectList as unknown as MemoTarget, "type");
+    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
     const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
 
     const { ws } = await bootApp(snapshot);
@@ -255,7 +255,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     type MemoTarget = { type: (...args: unknown[]) => unknown };
     const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
     const convSpy = vi.spyOn(ConversationMod.Conversation as unknown as MemoTarget, "type");
-    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectList as unknown as MemoTarget, "type");
+    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
     const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
 
     const { ws } = await bootApp(snapshot);

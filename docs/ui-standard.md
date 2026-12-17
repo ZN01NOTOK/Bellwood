@@ -8,6 +8,12 @@ Bellwood's UI standard is a typed, machine-checked contract in TypeScript coveri
 - [`../src/shared/ui-rules.ts`](../src/shared/ui-rules.ts): Structured `ui:*` invariants (`UI_RULES`, `UI_RULE_IDS`) including spatial grid, semantic type roles, concentric radii, unified controls/icons, keyline and rem bleed, and single-source work status, plus `CONTAINMENT_MATRIX`, `ACTION_HIERARCHY`, `INTERACTION_STATES`, and `CONFIRMATION_TIERS`.
 - [`../src/web/ui/panel.tsx`](../src/web/ui/panel.tsx) and [`../src/web/work-status.ts`](../src/web/work-status.ts): Shared panel layout primitives (`PanelHeader`, `PanelBody`, `PanelSection`, `PanelSectionHeader`, `PanelRow`, `PanelState`) and single-source status resolution (`resolveWorkerHeaderStatus`, `findBoundTaskNode`).
 
+## Desktop workbench
+
+The sidebar groups projects by computer on Router and conversation pages. It defaults to 16.25rem, with a 25rem work panel and a 1px divider. Compact windows open the same navigation in a drawer. The macOS shell reserves a 44px drag region above the sidebar and matches the resolved page theme.
+
+Default text uses a 16px system font. The conversation header is 44px tall with 2rem icon controls and 8px corners. Decision options wrap inside 16px corners with 1rem horizontal padding. Each card has its own pill reply field. The terminal shares the conversation background and has one top hairline.
+
 ## Automated enforcement
 
 - [`../src/web/ui-contract.test.ts`](../src/web/ui-contract.test.ts) and [`../test/ui-hig-guard.ts`](../test/ui-hig-guard.ts): Bidirectional `:root` / `@theme` / `@utility type-*` / scale / `limits.ts` / macOS `MainWindowController.swift` sync, WCAG contrast checks, zero-tolerance bare hex / off-scale radius / off-scale font / raw `cubic-bezier` / non-allowlisted alpha / `--text-body` hijack bans (the document `body` carries the single reading size that chat, Router, and portaled Settings inherit), and zero-slack monotonic baselines for layout physical px and raw motion durations.

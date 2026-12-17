@@ -181,7 +181,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
   });
 
   it("reveals the conversation decision card when selected from a full-width work panel", async () => {
-    vi.stubGlobal("innerWidth", 640);
+    vi.stubGlobal("innerWidth", 580);
     const user = userEvent.setup();
     await bootSingle(graphSnapshot());
     const panel = sidePanel();

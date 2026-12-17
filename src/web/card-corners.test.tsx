@@ -5,7 +5,6 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkConcentricCornerGeometry } from "../../scripts/verify-card-corners.ts";
 import {
-  ROUTER_COMMAND_MAX_CHARS,
   type Message,
   type RouterDecisionItem,
   type StateSnapshot,
@@ -162,18 +161,10 @@ afterEach(() => {
 });
 
 describe("concentric inner corners acceptance suite (new and changed behavior)", () => {
-  it("defines --card-inner-radius and .card-reply-row focus, invalid, and reduced-motion recipes in styles.css", () => {
+  it("keeps reply inputs pill shaped and wrapping options at a fixed radius", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/--card-inner-radius:\s*calc\(var\(--radius-panel\)\s*-\s*1px\);/);
-    expect(css).toMatch(/\.rounded-sm\s+\.card-reply-row\s*\{\s*--card-inner-radius:\s*calc\(var\(--radius-sm\)\s*-\s*1px\);/);
-    expect(css).toMatch(/\.card-reply-row\s*\{[^}]*border-end-start-radius:\s*var\(--card-inner-radius\);[^}]*border-end-end-radius:\s*var\(--card-inner-radius\);/s);
-    expect(css).toMatch(/\.card-reply-row:focus-within\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--border-focus\);/s);
-    expect(css).toMatch(/\.card-reply-row\[data-invalid="true"\][^{]*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--danger\);/s);
-    const focusIdx = css.indexOf(".card-reply-row:focus-within");
-    const invalidIdx = css.indexOf('.card-reply-row[data-invalid="true"]');
-    expect(focusIdx).toBeGreaterThan(-1);
-    expect(invalidIdx).toBeGreaterThan(focusIdx);
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*\.card-reply-row[\s\S]*transition:\s*none;/);
+    expect(css).toContain(".card-reply-row {\n    border-radius: var(--radius-pill)");
+    expect(css).toContain('.card-reply-row[data-invalid="true"]');
   });
 
   it("defines .event-strip-shell and .event-strip-trigger concentric corner rules in styles.css", () => {
@@ -209,7 +200,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     expect(invalidRow.className).not.toMatch(/shadow-\[inset_/);
   });
 
-  it("applies .card-reply-row on RouterDecisionCard inside its overflow-hidden rounded-sm frame", () => {
+  it("applies .card-reply-row on RouterDecisionCard inside its rounded shell", () => {
     const decision = makeDecision();
     render(
       <RouterDecisionCard
@@ -240,44 +231,21 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
       />,
     );
     const article = screen.getByRole("article", { name: decision.question });
-    expect(article).toHaveClass("overflow-hidden", "rounded-sm", "border");
+    expect(article).toHaveClass("overflow-hidden", "rounded-shell");
     const row = within(article).getByRole("textbox", { name: "Your reply" }).closest<HTMLElement>("[data-card-reply]")!;
     expect(row).toHaveClass("card-reply-row");
     expect(row.className).not.toMatch(/shadow-\[inset_/);
   });
 
-  it("applies .card-reply-row on GateDecisionCard while preserving compact negative margins", () => {
+  it("applies .card-reply-row on GateDecisionCard inside the padded card", () => {
     render(
       <StepUserActionCard graph={makeGateGraph()} node={makeGateNode()} />,
     );
     const card = screen.getByTestId("peel-gate-card");
-    expect(card).toHaveClass("overflow-hidden", "rounded-panel", "border", "border-chat-wait-line", "bg-chat-wait", "p-4");
+    expect(card).toHaveClass("overflow-hidden", "rounded-shell", "bg-chat-wait", "px-5");
     const row = within(card).getByRole("textbox", { name: "Your reply" }).closest<HTMLElement>("[data-card-reply]")!;
-    expect(row).toHaveClass("card-reply-row", "-mx-4", "-mb-4", "p-2", "pl-4");
+    expect(row).toHaveClass("card-reply-row", "-mx-4", "p-1", "pl-4");
     expect(row.className).not.toMatch(/shadow-\[inset_/);
-  });
-
-  it("applies .card-reply-row and toggles data-invalid on RouterTopBarPopover when reply exceeds ROUTER_COMMAND_MAX_CHARS", async () => {
-    await bootApp(makeChatSnapshot([makeMessage({ id: 1, conversationId: 1, text: "Ready", createdAt: 10_000 })]));
-    const user = userEvent.setup();
-    const topInput = await screen.findByRole("textbox", { name: "Message Router" });
-    await user.click(topInput);
-    await user.type(topInput, "status{Enter}");
-
-    const dialog = await screen.findByRole("dialog", { name: "Router" });
-    const reply = within(dialog).getByRole("textbox", { name: "Reply to Router" });
-    const row = reply.closest<HTMLElement>("[data-card-reply]")!;
-    expect(row).toHaveClass("card-reply-row", "mx-0", "mb-0");
-    expect(row).not.toHaveAttribute("data-invalid");
-
-    fireEvent.change(reply, { target: { value: "x".repeat(ROUTER_COMMAND_MAX_CHARS + 1) } });
-    fireEvent.keyDown(reply, { key: "Enter" });
-    await waitFor(() => expect(row).toHaveAttribute("data-invalid", "true"));
-    expect(reply).toHaveAttribute("aria-invalid", "true");
-
-    fireEvent.change(reply, { target: { value: "short reply" } });
-    await waitFor(() => expect(row).not.toHaveAttribute("data-invalid"));
-    expect(reply).not.toHaveAttribute("aria-invalid");
   });
 
   it("deletes the unused CardNoteForm variant='field' branch from Deliverables.tsx", () => {
@@ -454,7 +422,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
 });
 
 describe("concentric inner corners regression suite (unchanged existing rules)", () => {
-  it("preserves AskCard single-frame shell, square middle OptionRows, and flush settled bottom across two consecutive ask turns", async () => {
+  it("preserves AskCard single-frame shell, rounded OptionRows, and settled spacing across two consecutive ask turns", async () => {
     const { api } = await bootApp(
       makeChatSnapshot([
         askMsg({ id: 11, text: "First decision" }),
@@ -463,9 +431,9 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
     );
     const firstCard = document.querySelector('[data-message-id="11"] [data-ask-card]') as HTMLElement;
     const secondCard = document.querySelector('[data-message-id="12"] [data-ask-card]') as HTMLElement;
-    expect(firstCard).toHaveClass("overflow-hidden", "rounded-sm", "border", "border-chat-wait-line", "bg-chat-wait");
+    expect(firstCard).toHaveClass("overflow-hidden", "rounded-shell", "bg-chat-wait");
     for (const opt of within(firstCard).getAllByRole("button").filter((b) => b.hasAttribute("data-ask-option"))) {
-      expect(opt).toHaveClass("rounded-none");
+      expect(opt).toHaveClass("rounded-card", "px-4");
     }
 
     const firstInput = within(firstCard).getByRole("textbox", { name: "Your reply" });
@@ -473,7 +441,7 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
     fireEvent.keyDown(firstInput, { key: "Enter" });
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/asks\/11\/answer$/)).toHaveLength(1));
     expect(within(firstCard).queryByRole("textbox")).toBeNull();
-    expect(firstCard.querySelector("[role='group']")).toHaveClass("-mb-4");
+    expect(firstCard.querySelector("[role='group']")).not.toHaveClass("-mb-4");
 
     const secondInput = within(secondCard).getByRole("textbox", { name: "Your reply" });
     expect(secondInput).toHaveValue("");
@@ -513,28 +481,6 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
     await waitFor(() => expect(within(card).queryByRole("textbox")).toBeNull());
     expect(within(card).getByText("Unsent reply")).toBeInTheDocument();
     expect(within(card).getByText("Hold until CI passes")).toBeInTheDocument();
-  });
-
-  it("keeps RouterTopBarPopover non-modal frame, appends two consecutive turns, and blocks empty or over-limit replies", async () => {
-    const { api } = await bootApp(makeChatSnapshot([makeMessage({ id: 1, conversationId: 1, text: "Ready", createdAt: 10_000 })]));
-    const user = userEvent.setup();
-    const topInput = await screen.findByRole("textbox", { name: "Message Router" });
-    await user.click(topInput);
-    await user.type(topInput, "first turn{Enter}");
-
-    const dialog = await screen.findByRole("dialog", { name: "Router" });
-    expect(dialog).toHaveClass("overflow-hidden", "rounded-menu");
-    const reply = within(dialog).getByRole("textbox", { name: "Reply to Router" });
-    const sendBtn = within(dialog).getByRole("button", { name: "Send" });
-
-    fireEvent.change(reply, { target: { value: "   " } });
-    expect(sendBtn).toBeDisabled();
-    fireEvent.keyDown(reply, { key: "Enter" });
-    expect(api.callsTo("POST", /^\/api\/router\/commands$/)).toHaveLength(1);
-
-    fireEvent.change(reply, { target: { value: "second turn" } });
-    fireEvent.keyDown(reply, { key: "Enter" });
-    await waitFor(() => expect(api.callsTo("POST", /^\/api\/router\/commands$/)).toHaveLength(2));
   });
 
   it("handles malformed and edge cards cleanly: AskCard with no options, whitespace-only submit, and disabled CollapsibleEvent", async () => {

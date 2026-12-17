@@ -3,7 +3,6 @@ import type { ConversationId } from "../../shared/index.ts";
 import { cleanOptionLabel, recommendedIndexOf } from "../decision-actions.ts";
 import { getDecisionDraft, routerDecisionDraftKey, useDecisionDraft } from "../decision-drafts.ts";
 import { formatTime, type ErrorLike } from "../format.ts";
-import { cn } from "../lib/utils.ts";
 import type { FleetDecisionEntry } from "../selectors.ts";
 import { DeviceScopeOf } from "../device-scope.tsx";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
@@ -45,7 +44,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
       aria-label={decision.question}
       data-router-decision
       data-offline={!online ? "true" : undefined}
-      className={cn("overflow-hidden rounded-sm border border-border p-4", online ? "bg-background" : "bg-panel")}
+      className="overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2"
     >
       <div className="flex flex-wrap items-center gap-2 text-minor">
         <button

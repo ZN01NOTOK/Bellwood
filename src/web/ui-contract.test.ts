@@ -268,17 +268,12 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
   // 5. Shell geometry across styles.css, src/web/limits.ts, and apps/macos/MainWindowController.swift
   const geometryPairs: readonly [string, number][] = [
     ["--topbar-height", SHELL_GEOMETRY_PX.topbarHeight],
-    ["--frame-inset", SHELL_GEOMETRY_PX.frameInset],
     ["--shell-gap", SHELL_GEOMETRY_PX.shellGap],
   ];
   for (const [prop, px] of geometryPairs) {
     if (rootDecls.get(prop) !== `${px}px`) {
       errors.push(`styles.css :root ${prop} is "${rootDecls.get(prop) ?? "<missing>"}", expected "${px}px"`);
     }
-  }
-  const frameMatch = /SHELL_FRAME_PX\s*=\s*SHELL_GEOMETRY_PX\.frameInset\b|SHELL_FRAME_PX\s*=\s*(\d+)/.exec(limitsSource);
-  if (frameMatch === null || (frameMatch[1] !== undefined && Number(frameMatch[1]) !== SHELL_GEOMETRY_PX.frameInset)) {
-    errors.push(`src/web/limits.ts SHELL_FRAME_PX does not match SHELL_GEOMETRY_PX.frameInset (${SHELL_GEOMETRY_PX.frameInset})`);
   }
   const gapMatch = /SHELL_GAP_PX\s*=\s*SHELL_GEOMETRY_PX\.shellGap\b|SHELL_GAP_PX\s*=\s*(\d+)/.exec(limitsSource);
   if (gapMatch === null || (gapMatch[1] !== undefined && Number(gapMatch[1]) !== SHELL_GEOMETRY_PX.shellGap)) {
@@ -1182,8 +1177,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .replace("--motion-press: 120ms;", "--motion-press: 140ms;")
         .replace("--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);", "--ease-standard: cubic-bezier(0.5, 0, 0.5, 1);\n  --ease-extra: cubic-bezier(0.1, 0.2, 0.3, 1);")
         .replace("font-size: 118.75%;", "font-size: 130%;");
-      const mutatedLimits = limitsSource.replace(/SHELL_FRAME_PX = [^;]+;/, "SHELL_FRAME_PX = 9;");
-      const mutatedSwift = swiftSource.replace("webTopBarHeight: CGFloat = 40", "webTopBarHeight: CGFloat = 44");
+      const mutatedLimits = limitsSource.replace(/SHELL_GAP_PX = [^;]+;/, "SHELL_GAP_PX = 9;");
+      const mutatedSwift = swiftSource.replace("webTopBarHeight: CGFloat = 44", "webTopBarHeight: CGFloat = 40");
 
       const errs = checkCssTokenSync(mutatedCss, mutatedLimits, mutatedSwift);
       expect(errs).toEqual(
@@ -1198,7 +1193,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
           expect.stringContaining("--ease-standard"),
           expect.stringContaining("--ease-extra"),
           expect.stringContaining('html[data-ui-scale="xl"]'),
-          expect.stringContaining("SHELL_FRAME_PX"),
+          expect.stringContaining("SHELL_GAP_PX"),
           expect.stringContaining("webTopBarHeight"),
         ]),
       );
@@ -1457,8 +1452,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
     it("HIG CSS guards negative controls: catches --text-body hijack, layout physical px, raw motion durations, and loose/exceeded baselines", () => {
       const okCss = `
-        :root { --topbar-height: 40px; --motion-press: 120ms; }
-        .topbar-router { height: calc(var(--topbar-height) - 12px); }
+        :root { --topbar-height: 44px; --motion-press: 120ms; }
+        .window-controls-space { height: var(--topbar-height); }
         .pane-handle { width: 6px; margin-inline: -3px; }
         .panel { padding: var(--panel-pad-top) var(--panel-pad-x); transition: color var(--motion-press) ease-out; }
         @media (pointer: coarse) { .touch-target::after { min-width: 44px; min-height: 44px; } }
@@ -1470,14 +1465,14 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
       const badCss = `
         [data-shell="desktop"] .chat-text { --text-body: var(--text-minor); }
-        [data-router-quick] { --text-body: var(--text-minor); }
+        [data-router-turn] { --text-body: var(--text-minor); }
         .settings-sheet { --text-body: var(--text-minor); }
-        .settings-sheet { [data-router-quick] { --text-body: var(--text-minor); } }
+        .settings-sheet { [data-router-turn] { --text-body: var(--text-minor); } }
         .panel-box { padding: 12px 20px; width: 28px; }
-        .topbar-router-popover { padding: 12px; }
+        .window-controls-space-popover { padding: 12px; }
         .shell-topbar-custom { height: 48px; }
         .pane-handle-custom { width: 12px; }
-        .topbar-router .popover-card { padding: 12px; }
+        .window-controls-space .popover-card { padding: 12px; }
         .turn-progress-item-custom { width: 1.35px; }
         .fade { transition: opacity 150ms ease; animation: pop 240ms linear; }
       `;

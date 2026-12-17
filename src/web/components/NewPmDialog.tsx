@@ -33,17 +33,20 @@ export interface NewPmDevice {
   name: string;
   status: DeviceStatus;
   client: HubClient;
+  canWrite?: () => boolean;
   server: ServerInfo;
 }
 
 function NewPmForm({
   mobile,
   deviceRow,
+  canWrite,
   onCreated,
   onManageProviders,
 }: {
   mobile: boolean;
   deviceRow: ReactNode;
+  canWrite: (() => boolean) | undefined;
   onCreated: (conversationId: ConversationId) => void;
   onManageProviders?: () => void;
 }) {
@@ -87,7 +90,7 @@ function NewPmForm({
 
   const submit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (cleanName === null || !canSubmit || !agentResult.ok) return;
+    if (cleanName === null || !canSubmit || !agentResult.ok || canWrite?.() === false) return;
     setBusy(true);
     setError(null);
     try {
@@ -224,15 +227,13 @@ export function NewPmDialog({
         fullScreen={mobile}
         onOpenAutoFocus={mobile ? (e) => e.preventDefault() : undefined}
       >
-        {devices.length > 0 ? (
-          <DevicePicker
-            mobile={mobile}
-            devices={devices}
-            defaultDevice={defaultDevice}
-            onCreated={onCreated}
-            {...(onManageProviders !== undefined ? { onManageProviders } : {})}
-          />
-        ) : null}
+        <DevicePicker
+          mobile={mobile}
+          devices={devices}
+          defaultDevice={defaultDevice}
+          onCreated={onCreated}
+          {...(onManageProviders !== undefined ? { onManageProviders } : {})}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -252,7 +253,8 @@ function DevicePicker({
   onManageProviders?: (device: DeviceKey) => void;
 }) {
   const [key, setKey] = useState(defaultDevice);
-  const device = devices.find((d) => d.key === key) ?? devices[0]!;
+  const device = devices.find((d) => d.key === key);
+  if (!device || device.status !== "online") return <p role="status">Computer unavailable</p>;
   const deviceRow =
     devices.length > 1 ? (
       <SettingsRow label="Device">
@@ -278,7 +280,8 @@ function DevicePicker({
         key={device.key}
         mobile={mobile}
         deviceRow={deviceRow}
-        onCreated={(conversationId) => onCreated(device.key, conversationId)}
+        canWrite={device.canWrite}
+        onCreated={(conversationId) => { if (device.canWrite?.() !== false) onCreated(device.key, conversationId); }}
         {...(onManageProviders !== undefined ? { onManageProviders: () => onManageProviders(device.key) } : {})}
       />
     </DeviceScope>

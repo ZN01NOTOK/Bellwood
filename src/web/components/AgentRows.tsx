@@ -139,7 +139,7 @@ export function AgentRows({
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={stacked ? "w-[var(--radix-select-trigger-width)]" : undefined}>
                 {vendors.map((c) => {
                   const label = vendorOptionLabel(c);
                   return (
@@ -196,6 +196,7 @@ export function AgentRows({
               )}
             </SelectTrigger>
             <SelectContent
+              className={stacked ? "w-[var(--radix-select-trigger-width)]" : undefined}
               onCloseAutoFocus={(e) => {
                 if (!focusCustomOnClose.current) return;
                 e.preventDefault();
@@ -251,13 +252,13 @@ export function AgentRows({
         </SettingsRow>
       )}
       {efforts.length > 1 && (
-        <SettingsRow label="Effort" error={errors.effort}>
+        <SettingsRow label="Effort" wide={!!stacked} error={errors.effort}>
           {(id) => (
             <Select value={value.effort} disabled={disabled} onValueChange={(next) => onChange({ ...value, effort: next }, "effort")}>
               <SelectTrigger id={id} aria-label="Effort" variant="plain">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={stacked ? "w-[var(--radix-select-trigger-width)]" : undefined}>
                 <SelectItem value="">{DEFAULT_CHOICE}</SelectItem>
                 {efforts.map((e) => (
                   <SelectItem key={e} value={e}>

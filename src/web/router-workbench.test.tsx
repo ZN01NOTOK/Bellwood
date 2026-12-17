@@ -348,7 +348,7 @@ describe("Router 第 2 波：路由与默认落地页", () => {
 });
 
 describe("最左栏嫩芽铃入口与项目列表去重", () => {
-  it("AppRail 渲染 置顶铃铛 与跨机等待徽标，列表不再重复渲染 Needs You 分组", async () => {
+  it("Sidebar 渲染 置顶铃铛 与跨机等待徽标，列表不再重复渲染 Needs You 分组", async () => {
     const localSnap = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
@@ -552,7 +552,7 @@ describe("Needs You 托盘", () => {
     expect(within(offlineCard).getByText("Offline")).toBeInTheDocument();
     // 离线态使用 100% 实色中性底与 Offline 徽标，绝不用半透明淡化
     expect(offlineCard).toHaveAttribute("data-offline", "true");
-    expect(offlineCard).toHaveClass("bg-panel");
+    expect(offlineCard).toHaveClass("bg-chat-wait");
     expect(offlineCard.className).not.toContain("opacity-");
     expect(within(offlineCard).getByRole("button", { name: /方案甲/ })).toBeDisabled();
   });
@@ -2348,7 +2348,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
 
     const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
     // jsdom 量不了版面：锁住浮层宽度跟内容走（280px 到 360px），装行的两层 grid 都是 minmax(0,1fr)，长模型名撑不宽列、只会自己截断
-    expect(popover).toHaveClass("w-max", "min-w-70", "max-w-[min(22.5rem,var(--radix-popover-content-available-width))]");
+    expect(popover).toHaveClass("w-88", "min-w-70", "max-w-[min(22.5rem,var(--radix-popover-content-available-width))]");
     expect(group).toHaveClass("grid-cols-1");
     expect(group.parentElement).toHaveClass("grid-cols-1");
     expect(within(group).getByRole("radio", { name: new RegExp(`Auto.*${firstPresetShort}`) })).toHaveAttribute("aria-checked", "true");

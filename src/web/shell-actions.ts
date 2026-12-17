@@ -115,15 +115,12 @@ export function useDeviceSettings(
 
 export function newPmDevicesOf(
   devices: readonly DeviceView[],
-  clientForDevice: (key: DeviceKey) => HubClient,
+  clientForDevice: (key: DeviceKey) => HubClient | null,
 ): NewPmDevice[] {
-  return devices.map((d) => ({
-    key: d.key,
-    name: d.info.name,
-    status: d.status,
-    client: clientForDevice(d.key),
-    server: d.state.server,
-  }));
+  return devices.flatMap((d) => {
+    const client = clientForDevice(d.key);
+    return client ? [{ key: d.key, name: d.info.name, status: d.status, client, canWrite: () => clientForDevice(d.key) === client, server: d.state.server }] : [];
+  });
 }
 
 export function useStableRailInputs(devices: readonly DeviceView[]): readonly RailComputerInput[] {

@@ -19,7 +19,7 @@ import { resetQueryClient } from "../query-client.ts";
 import type { DeviceSettings } from "../settings-model.ts";
 import { PROVIDERS_GUIDED_KEY } from "../shell-model.ts";
 import { initialState } from "../state.ts";
-import { FakeApi, installFakeWebSocket, makeSnapshot } from "../test-utils.ts";
+import { FakeApi, FakeWebSocket, installFakeWebSocket, makeSnapshot } from "../test-utils.ts";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 import { SettingsDialogFixture } from "./settings-dialog-fixture.tsx";
 
@@ -984,7 +984,7 @@ describe("桌面端 Settings → Providers", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("tablist", { name: "Settings categories" })).toBeNull());
 
-    await user.click(screen.getByRole("button", { name: /^This computer/ }));
+    act(() => FakeWebSocket.last.open());
     await user.click(screen.getByRole("button", { name: "New project manager" }));
     const newPmDialog = await screen.findByRole("dialog", { name: "New project manager" });
     const providerSelect = await within(newPmDialog).findByRole("combobox", { name: "Provider" });

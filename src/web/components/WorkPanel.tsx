@@ -1,3 +1,4 @@
+import { HEADER_TOOL_CLASS } from "../limits.ts";
 import { PanelLeftOpen } from "../ui/icons.ts";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -40,7 +41,7 @@ export function WorkPanelHeader({
       onBack={onBack}
       backLabel={backLabel}
       leading={
-        <TabsList aria-label="Work panel tabs" className="flex h-full items-stretch gap-5">
+        <TabsList aria-label="Work panel tabs" className="flex h-full items-center gap-1">
           <TabsTrigger value="active" aria-label={`Active ${activeCount}`} className="work-panel-tab touch-target">
             <span className="work-panel-tab-label">
               <span>Active</span>
@@ -140,7 +141,7 @@ export function WorkPanelToggle({
       aria-expanded={open}
       title={label}
       onClick={onToggle}
-      className="relative shrink-0"
+      className={`relative ${HEADER_TOOL_CLASS}`}
     >
       <PanelLeftOpen aria-hidden="true" />
       {attention && !open && (

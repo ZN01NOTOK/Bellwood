@@ -1,3 +1,5 @@
+import { WS_HEARTBEAT_TEXT } from "../shared/api.ts";
+import { WS_HEARTBEAT_MS } from "../shared/limits.ts";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -226,7 +228,9 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
     await waitFor(() => expect(refreshCalls()).toBe(1));
 
     await user.click(screen.getByRole("button", { name: "Projects" }));
+    const heartbeat = setInterval(() => FakeWebSocket.last.push(WS_HEARTBEAT_TEXT), WS_HEARTBEAT_MS);
     await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    clearInterval(heartbeat);
 
     hold = true;
     await user.click(screen.getByRole("button", { name: /^Settings/ }));

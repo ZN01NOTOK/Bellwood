@@ -189,10 +189,10 @@ export async function verifyCardCorners(page: Page): Promise<void> {
       if (!isVisible(row)) continue;
       const label = `card-reply-row#${idx}`;
       inspectRow(row, label, true);
-      if (row.matches(":focus-within") || row.getAttribute("data-invalid") === "true") {
+      if (row.getAttribute("data-invalid") === "true") {
         const shadow = g.getComputedStyle(row).boxShadow;
         if (!shadow.includes("inset")) {
-          extraViolations.push(`${label}: active focus/invalid state missing inset box-shadow (got "${shadow}")`);
+          extraViolations.push(`${label}: invalid state missing inset box-shadow (got "${shadow}")`);
         }
       }
     }

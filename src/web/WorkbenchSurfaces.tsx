@@ -6,10 +6,8 @@ import type { HealthEntry } from "../shared/index.ts";
 import { Conversation } from "./components/Conversation.tsx";
 import { ProjectList } from "./components/ProjectList.tsx";
 import { PmWorkPanel, WorkerWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
-import { RouterTopBar } from "./components/RouterTopBar.tsx";
 import { Notices } from "./components/Notices.tsx";
 import { RouterWorkbench } from "./components/RouterWorkbench.tsx";
-import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { isReadOnly } from "./devices.ts";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
@@ -26,7 +24,6 @@ interface SurfaceChrome {
   panelToggle: ReactNode;
   toolbar: ReactNode;
   onSelectProject: ShellContent["select"];
-  onCloseList: (() => void) | undefined;
   panelLayout: "side" | "sheet" | "page";
   onBack: () => void;
   onWorkerBack: () => void;
@@ -138,8 +135,6 @@ function ConversationPane({
         key={c.keyOf(c.active.id)}
         onSideChatDraft={openSideChatDraft}
         sideChatActive={sideChat.draft !== null}
-        onSideChatSend={sideChat.send}
-        openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
         entry={c.active}
         view={c.view}
         pending={pendingOf(state, c.active.id)}
@@ -218,8 +213,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
     () => openSettingsSection("capabilities", undefined, "router"),
     [openSettingsSection],
   );
-  const routerOnSelect = c.routerSummary.onSelect;
-  const guardedExpand = useCallback(() => guard(routerOnSelect), [guard, routerOnSelect]);
   const guardedOpenDeviceConversation = useCallback<ShellContent["openDeviceConversation"]>(
     (deviceKey, conversationId) => guard(() => openDeviceConversation(deviceKey, conversationId)),
     [guard, openDeviceConversation],
@@ -235,41 +228,23 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   }), [c.railComputers, guard, selectComputer, openSettingsSection]);
   return (
     <>
-      <Surface id="topbar">
-        <RouterTopBar
-          hidden={c.routerActive}
-          devices={fleet.devices}
-          routerHost={c.routerHost}
-          selfId={fleet.selfId}
-          lookOf={c.routerView.lookOf}
-          working={c.routerSummary.working}
-          routerDraft={c.drafts.of(ROUTER_DRAFT_KEY)}
-          clientForDevice={c.clientForDevice}
-          storeForDevice={c.storeForDevice}
-          onExpand={guardedExpand}
-          onOpenConversation={guardedOpenDeviceConversation}
-          onOpenWorker={guardedOpenDeviceWorker}
-        />
-      </Surface>
-      <Surface id="list">
+      {mobile && <Surface id="list">
         <ProjectList
-          {...(mobile ? { layout: "page", switcher: listSwitcher } : { layout: "column" })}
+          switcher={listSwitcher} search={c.projectSearch} onSearch={c.setProjectSearch}
           computer={listComputer}
           entries={c.listEntries}
-          active={c.sidebarActiveRef}
-          activeWorking={c.sidebarActiveRef !== null && c.sidebarActiveRef.device === current.key && (visibleSessionOf(state, c.sidebarActiveRef.id)?.activity ?? "idle") !== "idle"}
           waiting={c.reminders.waiting}
           asking={c.reminders.asking}
           readOnly={isReadOnly(current.status)}
-          onClose={chrome.onCloseList}
           onSelect={chrome.onSelectProject}
-          onNewPm={c.openNewPm}
+          onNewPm={() => c.openNewPm()}
           onTogglePin={c.togglePin}
         />
-      </Surface>
+      </Surface>}
       {set.router && (
         <Surface id="router">
           <RouterWorkbench
+            leading={chrome.leading}
             toolbar={null}
             notices={routerNotices}
             view={c.routerView}

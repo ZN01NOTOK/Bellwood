@@ -310,30 +310,21 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).toMatch(/--safe-top:\s*env\(safe-area-inset-top, 0px\)/);
     expect(css).toMatch(/--safe-bottom:\s*env\(safe-area-inset-bottom, 0px\)/);
     expect(css).toMatch(/\.chat-main\s*\{[^}]*padding-top:\s*var\(--safe-top\)[^}]*padding-bottom:\s*var\(--safe-bottom\)/s);
-    expect(readFileSync("src/web/components/AppRail.tsx", "utf8")).toMatch(/pb-\[var\(--safe-bottom\)\]/);
-    for (const file of ["AppRail", "ProjectList", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "Conversation", "WorkerConversation", "Composer", "RouterWorkbench", "RouterDecisionCard"]) {
+    expect(readFileSync("src/web/components/Sidebar.tsx", "utf8")).toMatch(/pb-\[var\(--safe-bottom\)\]/);
+    for (const file of ["Sidebar", "ProjectList", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "Conversation", "WorkerConversation", "Composer", "RouterWorkbench", "RouterDecisionCard"]) {
       expect(readFileSync(`src/web/components/${file}.tsx`, "utf8"), `${file} 不直接写 env(`).not.toContain("env(");
     }
   });
 
-  it("Mac app (section 16): one 40px top bar holds the traffic lights for every platform, and the native shell centers them on it", () => {
-    expect(css).not.toMatch(/--macos-traffic-lights/);
-    expect(css).toMatch(/--topbar-height: 40px;/);
-    expect(css).toMatch(/\.shell-topbar \{\s*height: var\(--topbar-height\);/);
+  it("reserves the 44px drag strip only in the native Mac shell", () => {
+    expect(css).toContain("--topbar-height: 44px;");
+    expect(css).toContain('html[data-macos-app="true"] .window-controls-space');
     const swift = readFileSync("apps/macos/MainWindowController.swift", "utf8");
-    expect(swift).toMatch(/static let webTopBarHeight: CGFloat = 40\b/);
+    expect(swift).toContain("webTopBarHeight: CGFloat = 44");
+    expect(swift).toContain("webView.underPageBackgroundColor");
   });
 
-  it("Desktop top bar input (section 21.1): .topbar-router leaves --frame-inset above and below inside .shell-topbar at every scale and caps its nested send button", () => {
-    expect(css).toMatch(/\.topbar-router \{[^}]*height: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\)\);/);
-    expect(css).toMatch(/\.topbar-router \[data-topbar-send\] \{[^}]*max-width: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\) - 6px\);[^}]*max-height: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\) - 6px\);/s);
-  });
-
-  it("Desktop shell frame (sections 1, 16): .shell-frame adds zero extra top padding under .shell-topbar", () => {
-    expect(css).toMatch(/\.shell-frame \{\s*padding: 0 var\(--frame-inset\) var\(--frame-inset\) 0;\s*\}/);
-  });
-
-  it("DialogOverlay (section 10): modal dialogs dim the full viewport, workspace pages stay transparent, and workspace drawers scope the scrim to the inlaid workspace without cutting the rail at 40px", () => {
+  it("dims the full workspace behind the project drawer", () => {
     const { unmount: unmountModal } = render(
       <Dialog open>
         <DialogContent title="Modal">Body</DialogContent>
@@ -354,7 +345,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
       </Dialog>,
     );
     const pageOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
-    expect(classOf(pageOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-[var(--topbar-height)]", "bottom-0", "bg-transparent"]));
+    expect(classOf(pageOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "bg-transparent"]));
     expect(classOf(pageOverlay)).not.toContain("drawer-scrim");
     expect(classOf(pageOverlay)).not.toContain("bg-[rgb(28_25_23_/_0.3)]");
     unmountPage();
@@ -365,12 +356,12 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
       </Dialog>,
     );
     const drawerOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
-    expect(classOf(drawerOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-[var(--topbar-height)]", "bottom-0", "bg-transparent", "drawer-scrim"]));
+    expect(classOf(drawerOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "bg-transparent", "drawer-scrim"]));
     expect(classOf(drawerOverlay)).not.toContain("bg-[rgb(28_25_23_/_0.3)]");
     unmountDrawer();
 
     expect(css).toMatch(
-      /\.drawer-scrim::before \{[^}]*inset: 0 var\(--frame-inset\) var\(--frame-inset\) 4\.5rem;[^}]*border-radius: var\(--radius-panel\);[^}]*background-color: rgb\(28 25 23 \/ 0\.3\);[^}]*pointer-events: none;/s,
+      /\.drawer-scrim::before \{[^}]*inset: 0;/s,
     );
   });
 
@@ -413,7 +404,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
   });
 
   it("没有悬停才出现的操作（仅项目列表行的快捷按键按媒体悬停规范显隐）", () => {
-    for (const file of ["Messages", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "AppRail", "ProjectList", "Composer", "Conversation", "RouterWorkbench", "RouterDecisionCard"]) {
+    for (const file of ["Messages", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "Sidebar", "ProjectList", "Composer", "Conversation", "RouterWorkbench", "RouterDecisionCard"]) {
       expect(readFileSync(`src/web/components/${file}.tsx`, "utf8")).not.toMatch(/group-hover:(opacity|visible)|opacity-0/);
     }
   });

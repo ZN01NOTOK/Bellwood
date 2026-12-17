@@ -222,14 +222,11 @@ export function CardNoteForm({
       data-invalid={invalid === undefined ? undefined : "true"}
       data-disabled={disabled ? "true" : undefined}
       className={cn(
-        "card-reply-row -mx-4 -mb-4 flex items-end gap-3 border-t border-border p-2 pl-4",
+        "card-reply-row -mx-4 mt-2 flex items-end gap-3 p-1 pl-4",
         disabled && "bg-disabled",
         className,
       )}
     >
-      <span aria-hidden="true" className={cn("flex h-8 w-4 shrink-0 items-center self-start", disabled ? "text-disabled-foreground" : "text-muted-foreground")}>
-        <PencilLine className="size-4" />
-      </span>
       <label htmlFor={id} className="sr-only">
         {label}
       </label>

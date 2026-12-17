@@ -167,12 +167,12 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("sidebar.search-empty", "左栏：搜索没结果", D, "empty", "standard", "搜索框输入“zzz”"),
   s("sidebar.archived", "左栏：已归档分组展开", D, "normal", "standard", "点开 Archived 组，行右边是 Deletes in 7d"),
   s("sidebar.long", "左栏：超长名字、超长预览、20 多个要滚动", DM, "long", "stress", "#/c/1，列表滚到中间，看上下渐隐"),
-  s("sidebar.narrow", "左栏：窗口最窄时保留头像和名字，右侧面板盖住对话", ["narrow"], "normal", "standard", "#/c/1，narrow 视口（桌面窗口最小宽度）", "左栏整列"),
+  s("sidebar.narrow", "左栏：窄窗口保留项目名称", ["narrow"], "normal", "standard", "#/c/1，narrow 视口（桌面窗口最小宽度）", "左栏整列"),
   s("sidebar.devices", "左栏：多台电脑最左栏与离线状态", D, "normal", "two-devices", "#/c/1；最左栏展示多台电脑及状态"),
   s("sidebar.row-hover", "左栏：行悬停显示置顶快捷键", D, "normal", "standard", "鼠标悬停在老马一行上", "悬停行"),
   s("sidebar.switcher", "Projects: phone computer drawer", M, "normal", "two-devices", "Tap Studio Mac in the Projects header", "抽屉"),
   s("sidebar.list-mobile", "手机列表页", M, "normal", "standard", "首页（网址为空）"),
-  s("chat.normal", "对话：四栏主界面（含最左栏与置顶）", DM, "normal", "standard", "#/c/1；手机从列表点进去"),
+  s("chat.normal", "对话：两栏主界面与置顶项目", DM, "normal", "standard", "#/c/1；手机从列表点进去"),
   s("chat.empty", "对话：空对话", DM, "empty", "fresh", "#/c/1"),
   s("chat.busy", "对话：在忙，状态词流光和停止键", DM, "busy", "standard", "#/c/1，补丁 session-working"),
   s("chat.streaming", "对话：文字流式生成中", D, "busy", "standard", "#/c/1，补丁 session-streaming"),
@@ -248,14 +248,6 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("router.model-picker-hover", "Router: hovered provider row in the model picker", D, "normal", "standard", "Open the model picker, hover Claude Code", "浮层"),
   s("router.model-picker-long", "总助：模型面板，超长模型名", D, "long", "standard", "同上，补丁 models-long-names", "浮层"),
   s("router.model-drawer-mobile", "总助：手机模型抽屉", M, "normal", "standard", "手机上点模型入口", "抽屉"),
-  s("router.quick-rest", "顶栏 Router 输入框：静止时半透明融在木头里", ["desktop", "narrow", "slim"], "normal", "standard", "#/c/1，看顶栏正中的 Message Router 输入框", "顶栏"),
-  s("router.quick-hover", "顶栏 Router 输入框：悬停", D, "normal", "standard", "#/c/1，鼠标悬停在顶栏输入框上", "顶栏"),
-  s("router.quick-typing", "顶栏 Router 输入框：点进去打字变实底加聚焦圈", D, "normal", "standard", "#/c/1，在顶栏输入框里打一句话", "顶栏"),
-  s("router.quick-working", "顶栏 Router 小窗：发出后 Router 回复进行中", D, "busy", "standard", "#/c/1，补丁 router-quick-working，顶栏输入一句按 Enter", "回复小窗"),
-  s("router.quick-reply", "顶栏 Router 小窗：显示 Router 的回复", ["desktop", "narrow", "slim"], "normal", "standard", "#/c/1，补丁 router-quick-reply，顶栏输入一句按 Enter", "回复小窗"),
-  s("router.quick-failed", "顶栏 Router 小窗：没发出去的红色感叹号", D, "error", "standard", "#/c/1，写接口被拦，顶栏输入一句按 Enter", "回复小窗"),
-  s("router.quick-follow-up", "顶栏 Router 小窗：在小窗底部接着打字", D, "normal", "standard", "同 router.quick-reply，再在小窗底部的回复行打一句", "回复小窗"),
-  s("router.quick-scale-xl", "顶栏 Router 小窗：界面大小 XL", D, "normal", "standard", "#/c/1，localStorage 预置 XL，补丁 router-quick-reply，发一句", "回复小窗"),
   s("profile.normal", "Info 页：无框头像、名称与两段列表", DM, "normal", "standard", "#/pm/1"),
   s("profile.capabilities", "Info 子页：Capabilities 钻取页", DM, "normal", "standard", "#/pm/1 点 Capabilities"),
   s("profile.triggers", "Info 子页：触发器列表，展开一条命令和已结束的", D, "normal", "standard", "补丁 triggers-mixed，点 Triggers，点开一条命令，点开 Ended"),
@@ -332,8 +324,8 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   ...WIDTH_SHOTS,
 ];
 
-const APP_RAIL = 'role=navigation[name="Workspace"]';
-const LIST = 'role=region[name="Studio Mac"]';
+const WORKSPACE = 'role=navigation[name="Workspace"]';
+const LIST = 'nav[aria-label="Workspace"], section[aria-label="Studio Mac"]:not(nav *)';
 const PM_LIST = 'role=region[name="Project managers"]';
 const RAIL = 'role=complementary[name="Work panel"]';
 const LOG = 'role=log[name="Messages"]';
@@ -348,33 +340,25 @@ const MENU = 'div:has(> ul[role="listbox"]), div:has(> p:text-matches("^No match
 /** 按名字认按钮：名字是整段里的一个词就算（左栏的行名前后还跟着状态和预览，窄栏里状态在前）。 */
 const btn = (name: string, within?: string) => `${within === undefined ? "" : `${within} >> `}role=button[name=/(?:^| )${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?: |$)/]`;
 const ensureList: ScreenStep[] = [
-  { waitFor: 'nav[aria-label="Workspace"] button[data-testid="rail-device-local"], section[aria-label="Studio Mac"]' },
-  { clickIfPresent: 'nav[aria-label="Workspace"] button[data-testid="rail-device-local"]' },
   { waitFor: LIST },
 ];
-const pmRow = (name: string) => `section[aria-label="Studio Mac"] :is(button:has([title="${name}"]), button[title="${name}"])`;
-/** 从左栏点进一个项目经理的对话（桌面先点最左栏本机进入列表，手机直接从列表点）。 */
+const pmRow = (name: string) => `.project-row :is(button:has([title="${name}"]), button[title="${name}"])`;
+/** 从左栏点进一个项目经理的对话（按项目名称选择）。 */
 const openPm = (name: string): ScreenStep[] => [...ensureList, { click: pmRow(name) }, { waitFor: LOG }];
 const waitCharts: ScreenStep[] = [{ waitFor: ".vega-embed canvas, .vega-embed svg" }, { waitFor: 'svg[id^="chart-mermaid-"]' }];
 const stickBottom: ScreenStep = { scroll: { target: LOG, to: "bottom" } };
 const openRouter: ScreenStep[] = [{ waitFor: 'role=button[name=/^Router/]' }, { click: 'role=button[name=/^Router/]' }, { waitFor: ROUTER_LOG }];
-const QUICK_INPUT = 'role=textbox[name="Message Router"]';
-const QUICK_POPOVER = 'role=dialog[name="Router"]';
-const QUICK_ASK = "今天各项目进度怎么样？";
-const QUICK_ANSWERED = `${QUICK_POPOVER} >> [data-router-turn][data-status="answered"]`;
 const profileScope = (name: string) => `[aria-label="${name}'s settings"]`;
 const openProfile = (name: string): ScreenStep[] => [...openPm(name), { click: `role=button[name="View ${name}'s profile"]` }, { waitFor: profileScope(name) }];
-/** The year-ring column title shows only while the categories sit beside the sheet (720px and wider). */
+/** The Settings column title shows only while the categories sit beside the sheet (720px and wider). */
 const SETTINGS_SIDE_TITLE = `${DIALOG} >> div[data-window-drag]:text-is("Settings")`;
-const openSettings = (tab?: string): ScreenStep[] => [{ waitFor: APP_RAIL }, { click: btn("Settings", APP_RAIL) }, { waitFor: DIALOG }, ...(tab === undefined ? [] : [{ click: `role=tab[name="${tab}"]` }])];
+const openSettings = (tab?: string): ScreenStep[] => [{ waitFor: WORKSPACE }, { click: btn("Settings", WORKSPACE) }, { waitFor: DIALOG }, ...(tab === undefined ? [] : [{ click: `role=tab[name="${tab}"]` }])];
 /** 手机设置：底部 TabBar 点 Settings，再点一行。 */
 const openMobileSettings = (row?: string): ScreenStep[] => [{ click: btn("Settings") }, { waitFor: 'role=heading[name="Settings"]' }, ...(row === undefined ? [] : [{ click: btn(row, "role=main") }])];
-const openQuota = (patch: string): ScreenStep[] => [{ patch }, { waitFor: APP_RAIL }, { click: `role=button[name=/usage/i]` }, { crop: 'role=dialog[name="Usage"]' }];
+const openQuota = (patch: string): ScreenStep[] => [{ patch }, { waitFor: WORKSPACE }, { click: `role=button[name=/usage/i]` }, { crop: 'role=dialog[name="Usage"]' }];
 /** 断线满 30 秒（src/web/devices.ts 的 OFFLINE_AFTER_MS）才从“重连中”变“离线”：截图的时间是钉住的，要拨过去。 */
 const PAST_OFFLINE: ScreenStep = { clock: 31_000 };
 const typeInComposer = (text: string): ScreenStep => ({ type: { into: COMPOSER, text } });
-/** Sends one line from the top-bar Router input on 小林's conversation and waits for the reply popover. */
-const sendQuick = (): ScreenStep[] => [...openPm("小林"), { type: { into: QUICK_INPUT, text: QUICK_ASK } }, { press: "Enter" }, { waitFor: QUICK_POPOVER }];
 const storage = (items: Record<string, string>): ScreenStep => ({ storage: items });
 
 /**
@@ -395,7 +379,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "sidebar.archived": [...ensureList, { click: `${LIST} >> role=button[name=/^Archived/]` }, { waitFor: `${LIST} >> text=旧博客` }],
   "sidebar.long": [...ensureList, { scroll: { target: `${LIST} >> .page-fade`, to: 600 } }],
   "sidebar.narrow": [...openPm("小林"), { crop: LIST }],
-  "sidebar.devices": [...openPm("小林"), { waitFor: `${APP_RAIL} >> role=button[name=/^Tokyo Mini/]` }],
+  "sidebar.devices": [...openPm("小林"), { waitFor: `${WORKSPACE} >> role=button[name=/^Tokyo Mini/]` }],
   "sidebar.row-hover": [...openPm("小林"), { hover: `${LIST} >> .project-row:has([title="老马"])` }, { crop: `${LIST} >> .project-row:has([title="老马"])` }],
   "sidebar.switcher": [
     ...ensureList,
@@ -457,10 +441,11 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "chat.notices": [{ patch: "ws-reconnecting" }, { patch: "health-driver" }, ...openPm("小林"), { waitFor: "text=找不到 Claude" }, { waitFor: "text=Reconnecting…" }],
   "chat.device-offline": [
     { patch: "device-offline" },
-    { waitFor: `${APP_RAIL} >> role=button[name*="reconnecting"]` },
+    { waitFor: `${WORKSPACE} >> role=button[name*="reconnecting"]` },
     PAST_OFFLINE,
-    { waitFor: `${APP_RAIL} >> role=button[name*="Tokyo Mini"][name*="offline"]` },
-    { click: `${APP_RAIL} >> role=button[name*="Tokyo Mini"]` },
+    { waitFor: `${WORKSPACE} >> role=button[name*="Tokyo Mini"][name*="offline"]` },
+    { click: `${WORKSPACE} >> role=button[name*="Tokyo Mini"]` },
+    { click: pmRow("东京小助手") },
     { waitFor: "text=Showing content from" },
   ],
   "chat.archived": [...ensureList, { click: `${LIST} >> role=button[name=/^Archived/]` }, { click: pmRow("旧博客") }, { waitFor: LOG }],
@@ -516,10 +501,10 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "router.failed": [{ patch: "router-failed" }, ...openRouter, { waitFor: btn("Retry", ROUTER_LOG) }],
   "router.offline-card": [
     { patch: "device-offline" },
-    { waitFor: `${APP_RAIL} >> role=button[name*="reconnecting"]` },
+    { waitFor: `${WORKSPACE} >> role=button[name*="reconnecting"]` },
     PAST_OFFLINE,
     ...openRouter,
-    { waitFor: `${APP_RAIL} >> role=button[name*="Tokyo Mini"][name*="offline"]` },
+    { waitFor: `${WORKSPACE} >> role=button[name*="Tokyo Mini"][name*="offline"]` },
     { click: 'role=main >> button:has-text("夜间构建要不要挪到凌晨 3 点")' },
     { waitFor: "role=main >> text=Offline" },
   ],
@@ -528,20 +513,6 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "router.model-picker-vendor": [{ patch: "router-vendor-agy" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { click: `${POPOVER} >> text=Model & effort` }, { crop: POPOVER }],
   "router.model-picker-long": [{ patch: "models-long-names" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { crop: POPOVER }],
   "router.model-drawer-mobile": [{ patch: "vendors-mixed" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { crop: DIALOG }],
-  "router.quick-rest": [...openPm("小林"), { crop: ".shell-topbar" }],
-  "router.quick-hover": [...openPm("小林"), { hover: QUICK_INPUT }, { crop: ".shell-topbar" }],
-  "router.quick-typing": [...openPm("小林"), { type: { into: QUICK_INPUT, text: QUICK_ASK } }, { crop: ".shell-topbar" }],
-  "router.quick-working": [{ patch: "router-quick-working" }, ...sendQuick(), { waitFor: `${QUICK_POPOVER} >> text=Working…` }, { crop: QUICK_POPOVER }],
-  "router.quick-reply": [{ patch: "router-quick-reply" }, ...sendQuick(), { waitFor: QUICK_ANSWERED }, { crop: QUICK_POPOVER }],
-  "router.quick-failed": [...sendQuick(), { waitFor: `${QUICK_POPOVER} >> [data-router-turn][data-status="send_failed"]` }, { crop: QUICK_POPOVER }],
-  "router.quick-follow-up": [
-    { patch: "router-quick-reply" },
-    ...sendQuick(),
-    { waitFor: QUICK_ANSWERED },
-    { type: { into: 'role=textbox[name="Reply to Router"]', text: "小林那边先定 30 分钟缓存" } },
-    { crop: QUICK_POPOVER },
-  ],
-  "router.quick-scale-xl": [storage({ "agent-hub.uiScale": "xl" }), { patch: "router-quick-reply" }, ...sendQuick(), { waitFor: QUICK_ANSWERED }, { crop: QUICK_POPOVER }],
   "profile.normal": openProfile("小林"),
   "profile.capabilities": [...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Capabilities"]` }, { waitFor: 'role=button[name="Back to Info"]' }],
   // 名字要超过 40 个字（TRIGGER_NAME_MAX_CHARS）才会出校验提示

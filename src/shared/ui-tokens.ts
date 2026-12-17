@@ -77,7 +77,7 @@ export interface PhysicalPxAllowlistEntry {
   readonly id:
     | "strokes-and-indicators"
     | "native-topbar-hardware-lock"
-    | "shell-frame-inset"
+    | "shell-divider"
     | "pane-resize-handle"
     | "viewport-and-coarse-floor"
     | "radii-shadows-and-masks";
@@ -93,13 +93,13 @@ export const PHYSICAL_PX_ALLOWLIST: readonly PhysicalPxAllowlistEntry[] = [
   },
   {
     id: "native-topbar-hardware-lock",
-    description: "40px native top bar matching macOS traffic lights (webTopBarHeight = 40), its 28px Router field, and 22px nested send cap.",
-    examples: ["--topbar-height: 40px", ".topbar-router", ".topbar-router [data-topbar-send]"],
+    description: "44px header matching the macOS traffic light region.",
+    examples: ["--topbar-height: 44px"],
   },
   {
-    id: "shell-frame-inset",
-    description: "Optical frame inset (6px) and column seam gap (4px).",
-    examples: ["--frame-inset: 6px", "--shell-gap: 4px"],
+    id: "shell-divider",
+    description: "Hairline separating the work panel from the conversation.",
+    examples: ["--shell-gap: 1px"],
   },
   {
     id: "pane-resize-handle",
@@ -293,9 +293,8 @@ export const STROKE_PX = {
 } as const;
 
 export const SHELL_GEOMETRY_PX = {
-  topbarHeight: 40,
-  frameInset: 6,
-  shellGap: 4,
+  topbarHeight: 44,
+  shellGap: 1,
 } as const;
 
 export const MOTION_MS = {
@@ -374,7 +373,7 @@ export const SOLID_COLOR_TOKENS = {
   "--checklist-rail": "#cccccc",
   "--checklist-done-text": "#505050",
   "--checklist-muted-text": "#626262",
-  "--graph-paper": "#f8f8f8",
+  "--graph-paper": "#f4f4f4",
   "--lightbox-control": "#262626",
   "--lightbox-control-hover": "#383838",
   "--lightbox-control-press": "#454545",
@@ -422,11 +421,6 @@ export const SOLID_COLOR_TOKENS = {
   "--control-positive-border": "#d4d4d4",
   "--tag-plum-surface": "#f1ecf7",
   "--tag-plum-ink": "#5e3d86",
-  "--topbar-field": "#eeeeee",
-  "--topbar-field-hover": "#e3e3e3",
-  "--topbar-field-line": "#eeeeee",
-  "--topbar-field-line-hover": "#e3e3e3",
-  "--topbar-focus-ring": "#171717",
   "--switch-off": "#d8d8d8",
   "--switch-thumb": "#ffffff",
   "--switch-off-hover": "#bbbbbb",
@@ -506,7 +500,7 @@ export const DARK_COLORS = {
   "--checklist-rail": "#3a3a3a",
   "--checklist-done-text": "#b4b4b4",
   "--checklist-muted-text": "#b4b4b4",
-  "--graph-paper": "#121416",
+  "--graph-paper": "#2f2f2f",
   "--lightbox-control": "#262626",
   "--lightbox-control-hover": "#383838",
   "--lightbox-control-press": "#454545",
@@ -554,11 +548,6 @@ export const DARK_COLORS = {
   "--control-positive-border": "#444444",
   "--tag-plum-surface": "#302442",
   "--tag-plum-ink": "#debaff",
-  "--topbar-field": "#262626",
-  "--topbar-field-hover": "#353535",
-  "--topbar-field-line": "#262626",
-  "--topbar-field-line-hover": "#353535",
-  "--topbar-focus-ring": "#ececec",
   "--switch-off": "#3a3a3a",
   "--switch-thumb": "#b4b4b4",
   "--switch-off-hover": "#494949",
@@ -670,8 +659,6 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--control-selected", bg: "--control-selected-surface-hover", minRatio: 4.5, scope: "text" },
   { fg: "--control-positive-hover", bg: "--control-positive-surface", minRatio: 4.5, scope: "status-pill" },
   { fg: "--tag-plum-ink", bg: "--tag-plum-surface", minRatio: 4.5, scope: "status-pill" },
-  { fg: "--list-ink-soft", bg: "--topbar-field", minRatio: 4.5, scope: "text" },
-  { fg: "--rail-ink", bg: "--topbar-field", minRatio: 4.5, scope: "text" },
   { fg: "--control-positive", bg: "--background", minRatio: 4.5, scope: "non-text" },
   { fg: "--lightbox-control-ink", bg: "--lightbox-control", minRatio: 7.0, scope: "text" },
   { fg: "--lightbox-control-ink", bg: "--lightbox-control-hover", minRatio: 7.0, scope: "text" },

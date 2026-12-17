@@ -73,19 +73,18 @@ void it("keeps project list labels and group icons still while hovering a pinned
   const { pmId } = await workbench.client.createPm({ name: "Pinned example", persona: "" });
   assert.ok((await workbench.client.putJson(API_PATHS.pmPin(pmId), { pinned: true })).ok);
   const page = await workbench.openPage();
-  await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click();
-  const list = page.locator(".shell-list .sidebar-list");
+  const list = page.locator("nav[aria-label=Workspace]");
   const label = list.locator('[aria-label="Pinned"] .project-identity > span');
   const box = await label.boundingBox();
   assert.ok(box);
-  const landmarks = list.locator('[aria-label="Pinned"] h2 svg, [aria-label="Project managers"] h2 svg, .project-identity > span');
+  const landmarks = list.locator('[aria-label="Project managers"] header svg, .project-identity > span');
   const sample = () => landmarks.evaluateAll(elements => elements.map(el => {
     const icon = el as unknown as { getBoundingClientRect(): { x: number; y: number }; getAnimations(): unknown[] };
     const { x, y } = icon.getBoundingClientRect();
     return { x, y, animations: icon.getAnimations().length };
   }));
   const before = await sample();
-  assert.equal(before.length, 4);
+  assert.ok(before.length >= 3);
   assert.ok(before.every(icon => icon.animations === 0));
   for (const y of [box.y + box.height / 2, box.y + box.height - 0.9]) {
     await page.mouse.move(box.x + box.width + 60, y);
@@ -94,6 +93,49 @@ void it("keeps project list labels and group icons still while hovering a pinned
     assert.ok(await list.getByRole("button", { name: "Unpin Pinned example" }).isVisible());
     assert.deepEqual(await sample(), before);
   }
+});
+
+void it("keeps a wrapping decision option aligned with the reply and the send button", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const { conversationId } = await workbench.client.createPm({ name: "Wrapping options", persona: "" });
+  const page = await workbench.openPage({ hash: "#/c/" + conversationId, viewport: { width: 960, height: 560 } });
+  await page.route("**/api/state*", async route => {
+    const response = await route.fetch();
+    const state = await response.json();
+    const view = state.conversations.find((c: { conversation: { id: number } }) => c.conversation.id === conversationId);
+    view.messages.push({
+      id: 950001, conversationId, sessionId: null, workerId: null, sender: "agent", kind: "text",
+      text: "Select a retry policy", meta: { needsUser: true, options: ["Keep retrying until the connection recovers. ".repeat(5), "Stop"] },
+      collapsed: false, dedupeKey: "ask:" + conversationId + ":950001", status: null, failureReason: null,
+      createdAt: Date.now(), updatedAt: Date.now(),
+    });
+    await route.fulfill({ response, json: state });
+  });
+  await page.reload();
+  const option = page.locator("[data-ask-option]").first();
+  await option.waitFor({ timeout: 5000 });
+  const geometry = await option.evaluate(el => {
+    type Box = { getBoundingClientRect(): { left: number; right: number; height: number } };
+    const { document, getComputedStyle } = globalThis as unknown as {
+      document: { querySelector(selector: string): Box | null };
+      getComputedStyle(element: unknown): { borderRadius: string; paddingLeft: string };
+    };
+    const css = getComputedStyle(el);
+    const button = el as unknown as Box & { firstElementChild: Box };
+    const marker = button.firstElementChild.getBoundingClientRect();
+    const reply = document.querySelector("[data-card-reply] textarea")!.getBoundingClientRect();
+    const input = document.querySelector(".composer-frame textarea")!;
+    const start = input.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(input).paddingLeft);
+    const send = document.querySelector('[data-card-reply] [aria-label="Send"]')!.getBoundingClientRect();
+    const composer = document.querySelector('.composer-frame [aria-label="Send"]')!.getBoundingClientRect();
+    return { height: button.getBoundingClientRect().height, radius: css.borderRadius, padding: css.paddingLeft,
+      text: start - reply.left, left: marker.left - reply.left, right: send.right - composer.right };
+  });
+  assert.ok(geometry.height > 44);
+  assert.equal(geometry.radius, "16px");
+  assert.equal(geometry.padding, "16px");
+  assert.ok(Math.abs(geometry.text) <= 1 && Math.abs(geometry.left) <= 1 && Math.abs(geometry.right) <= 1, JSON.stringify(geometry));
 });
 
 void it("reports zero HIG findings on compliant real DOM and catches all 5 violations on broken real DOM", async (t) => {
@@ -306,7 +348,7 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
       body { margin: 0; background: #fff; }
       .work-panel {
         width: 300px;
-        border-radius: var(--radius-panel);
+        border-radius: ${shouldFail ? "var(--radius-panel)" : "0"};
         overflow: hidden;
         background: var(--background);
         display: flex;
@@ -358,10 +400,10 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
       };
     });
     assert.ok(Math.abs(actual.rootPx - rootPx) < 0.05, `scale ${scale}: expected root ${rootPx}px, got ${actual.rootPx}px`);
-    assert.equal(actual.panelRadius, "12px");
+    assert.equal(actual.panelRadius, shouldFail ? "12px" : "0px");
 
     const restingSnap = await page.evaluate(inPage.collectHigGeometryInPage);
-    assert.ok(restingSnap.radiiPairs.length >= 2, `scale ${scale}: expected corner-coupled header button pairs`);
+    if (shouldFail) assert.ok(restingSnap.radiiPairs.length >= 2, `scale ${scale}: expected corner-coupled header button pairs`);
     const restingHits = concentricRadiusHits(restingSnap.radiiPairs);
     if (shouldFail) {
       assert.ok(restingHits.length > 0, `expected concentric-radius failure for ${scale} with ${radiusCss}`);

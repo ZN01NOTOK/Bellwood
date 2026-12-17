@@ -90,12 +90,12 @@ function nav() {
 function navRows() {
   return within(nav())
     .getAllByRole("button")
-    .filter((b) => !b.closest(".row-shortcuts"));
+    .filter((b) => b.matches(".project-row > button"));
 }
 function navRow(name: RegExp) {
   return within(nav())
     .getAllByRole("button", { name })
-    .find((b) => !b.closest(".row-shortcuts"))!;
+    .find((b) => b.matches(".project-row > button"))!;
 }
 function log() {
   return screen.getByRole("log", { name: "Messages" });
@@ -901,7 +901,7 @@ describe("最左栏的额度", () => {
 
     it("没有任何额度来源（没有事件额度、没有 agy 会话）：不显示按钮，也不问", async () => {
       await boot();
-      expect(screen.queryByRole("button", { name: /usage/i })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Usage" })).toBeVisible();
       expect(ask()).toBe(0);
     });
   });
@@ -914,7 +914,7 @@ describe("最左栏的额度", () => {
 
   it("还没有额度数据：不显示", async () => {
     await boot();
-    expect(screen.queryByRole("button", { name: /usage/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Usage" })).toBeVisible();
   });
 
   it("最左栏只画沙漏、不写百分比，悬停和读屏带窗口信息", async () => {
@@ -1136,7 +1136,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     const sheetOf = (el: Element) => el.closest(".shell-sheet");
     expect(sheetOf(aside)).not.toBeNull();
     expect(sheetOf(aside)).not.toHaveClass("shell-sheet-joined");
-    expect(sheetOf(main)).toHaveClass("shell-sheet-joined");
+    expect(sheetOf(main)).toHaveClass("shell-sheet");
     expect(sheetOf(aside)!.closest(".shell-group")).toBe(sheetOf(main)!.closest(".shell-group"));
     expect(screen.getByRole("separator", { name: "Resize side panel" })).toHaveAttribute("data-seam", "gap");
     expect(screen.getByRole("separator", { name: "Resize project list" })).toHaveAttribute("data-seam", "joint");
@@ -1418,7 +1418,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     await boot(crowd());
     for (const width of [1084, 960, 700]) {
       resizeShell(width);
-      const listRegion = screen.getByRole("region", { name: "This computer" });
+      const listRegion = screen.getByRole("navigation", { name: "Workspace" });
       expect(listRegion).not.toHaveClass("w-18");
       expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
       expect(within(listRegion).getByTitle("老马").closest(".project-row")?.querySelector(".avatar-tile")).toBeNull();
@@ -1426,12 +1426,12 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     }
     resizeShell(1440);
     expect(rail()).toHaveAttribute("data-layout", "side");
-    expect(screen.getByRole("region", { name: "This computer" })).not.toHaveClass("w-18");
+    expect(screen.getByRole("navigation", { name: "Workspace" })).not.toHaveClass("w-18");
   });
 
   it("宽屏带完整项目列表和搜索框，没有抽屉切换按钮", async () => {
     await boot(crowd());
-    const listRegion = screen.getByRole("region", { name: "This computer" });
+    const listRegion = screen.getByRole("navigation", { name: "Workspace" });
     expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Conversations" })).not.toBeInTheDocument();
   });

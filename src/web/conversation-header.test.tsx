@@ -86,9 +86,7 @@ describe("header line icons", () => {
     const side = await screen.findByRole("button", { name: "Side chat" });
     const files = await screen.findByRole("button", { name: "Browse project files" });
     for (const button of [side, terminal, files]) for (const name of HEADER_TOOL_CLASS.split(" ")) expect(button).toHaveClass(name);
-    expect(side).toHaveClass("side-chat-trigger", "min-w-7", "gap-0");
-    expect(terminal).toHaveClass("w-7");
-    expect(files).toHaveClass("w-7");
+    for (const button of [side, terminal, files]) expect(button).toHaveClass("size-8", "rounded-sm");
   });
 
   it("draws the work panel Close and Worker detail menu at the same level", () => {
@@ -161,47 +159,4 @@ describe("conversation header container query", () => {
     expect(clean).toMatch(/(?:^|[}{;\s])\.chat-head-tools:empty\s*\{\s*display:\s*none/);
   });
 
-  it("reveals the Side chat label on desktop hover and keyboard focus while staying collapsed on touch, ultra-narrow chat, and reduced motion", () => {
-    const css = readFileSync("src/web/styles.css", "utf8");
-    const clean = stripCssComments(css);
-    expect(clean).toMatch(/(?:^|[};]\s*)\.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*0fr;[^}]*opacity:\s*0;/);
-    expect(clean).toMatch(
-      /(?:^|[}{;\s])\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*1fr;/,
-    );
-
-    const hoverBlocks = extractAtRuleBodies(css, "@media (hover: hover) and (pointer: fine)");
-    expect(
-      hoverBlocks.some((body) =>
-        /\.side-chat-trigger:hover:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*1fr;/.test(body),
-      ),
-    ).toBe(true);
-
-    const narrowChatBlocks = extractAtRuleBodies(css, "@container chat (max-width: 14rem)");
-    expect(
-      narrowChatBlocks.some(
-        (body) =>
-          /\.side-chat-trigger:hover:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*0fr;/.test(body) &&
-          /\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*0fr;/.test(body),
-      ),
-    ).toBe(true);
-
-    const coarseBlocks = extractAtRuleBodies(css, "@media (pointer: coarse)");
-    expect(
-      coarseBlocks.some((body) =>
-        /\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*0fr;/.test(body),
-      ),
-    ).toBe(true);
-
-    const reducedMotionBlocks = extractAtRuleBodies(css, "@media (prefers-reduced-motion: reduce)");
-    expect(
-      reducedMotionBlocks.some((body) =>
-        /\.side-chat-trigger(?![-\w])[^{}]*\{[^}]*transition:\s*none;/.test(body),
-      ),
-    ).toBe(true);
-    expect(
-      reducedMotionBlocks.some((body) =>
-        /\.side-chat-trigger-label(?![-\w])[^{}]*\{[^}]*transition:\s*none;/.test(body),
-      ),
-    ).toBe(true);
-  });
 });

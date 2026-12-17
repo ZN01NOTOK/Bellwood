@@ -270,7 +270,7 @@ html[data-ui-scale="xl"] {
   --checklist-rail: #cccccc;
   --checklist-done-text: #505050;
   --checklist-muted-text: #626262;
-  --graph-paper: #f8f8f8;
+  --graph-paper: #f4f4f4;
   --lightbox-control: #262626;
   --lightbox-control-hover: #383838;
   --lightbox-control-press: #454545;
@@ -318,11 +318,6 @@ html[data-ui-scale="xl"] {
   --control-positive-border: #d4d4d4;
   --tag-plum-surface: #f1ecf7;
   --tag-plum-ink: #5e3d86;
-  --topbar-field: #eeeeee;
-  --topbar-field-hover: #e3e3e3;
-  --topbar-field-line: #eeeeee;
-  --topbar-field-line-hover: #e3e3e3;
-  --topbar-focus-ring: #171717;
   --switch-off: #d8d8d8;
   --switch-thumb: #ffffff;
   --switch-off-hover: #bbbbbb;
@@ -338,12 +333,9 @@ html[data-ui-scale="xl"] {
   --overview-pending: #ededed;
   --overview-done: #34785c;
   --overview-waiting: #996000;
-  --topbar-height: 40px;
-  /* Keeps the centered Router input clear of the window edges; native macOS widens it past the traffic lights. */
-  --topbar-safe-inline: clamp(12px, 8vw, 88px);
+  --topbar-height: 44px;
   --macos-window-controls-inset: 88px;
-  --frame-inset: 6px;
-  --shell-gap: 4px;
+  --shell-gap: 1px;
   --panel-pad-x: 1.25rem;
   --panel-pad-top: 1rem;
   --panel-pad-bottom: 1.5rem;
@@ -470,7 +462,7 @@ html[data-ui-scale="xl"] {
     --checklist-rail: #3a3a3a;
     --checklist-done-text: #b4b4b4;
     --checklist-muted-text: #b4b4b4;
-    --graph-paper: #121416;
+    --graph-paper: #2f2f2f;
     --lightbox-control: #262626;
     --lightbox-control-hover: #383838;
     --lightbox-control-press: #454545;
@@ -518,11 +510,6 @@ html[data-ui-scale="xl"] {
     --control-positive-border: #444444;
     --tag-plum-surface: #302442;
     --tag-plum-ink: #debaff;
-    --topbar-field: #262626;
-    --topbar-field-hover: #353535;
-    --topbar-field-line: #262626;
-    --topbar-field-line-hover: #353535;
-    --topbar-focus-ring: #ececec;
     --switch-off: #3a3a3a;
     --switch-thumb: #b4b4b4;
     --switch-off-hover: #494949;
@@ -639,7 +626,7 @@ code {
   grid-template-areas: "lead tools toggle";
   align-items: center;
   column-gap: 0.25rem;
-  min-height: 2.75rem;
+  min-height: var(--topbar-height);
   padding-block: 0.25rem;
 }
 .chat-head-lead {
@@ -670,65 +657,6 @@ code {
   }
   .chat-head-tools {
     margin-left: -0.4375rem;
-  }
-}
-.side-chat-trigger {
-  --side-chat-pad: 0.4375rem;
-  width: auto;
-  min-width: 1.75rem;
-  gap: 0;
-  padding-inline: var(--side-chat-pad);
-  transition:
-    background-color var(--motion-press) ease-out,
-    color var(--motion-press) ease-out,
-    padding-inline var(--motion-surface) var(--ease-decelerate);
-}
-.side-chat-trigger-label {
-  display: grid;
-  grid-template-columns: 0fr;
-  margin-left: 0;
-  opacity: 0;
-  transition:
-    grid-template-columns var(--motion-surface) var(--ease-decelerate),
-    margin-left var(--motion-surface) var(--ease-decelerate),
-    opacity var(--motion-press) ease-out;
-}
-.side-chat-trigger-text {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: var(--text-minor);
-  font-weight: 500;
-  line-height: 1.35;
-}
-@media (hover: hover) and (pointer: fine) {
-  .side-chat-trigger:hover:not(:disabled) {
-    padding-inline: 0.5625rem 0.625rem;
-  }
-  .side-chat-trigger:hover:not(:disabled) .side-chat-trigger-label {
-    grid-template-columns: 1fr;
-    margin-left: 0.375rem;
-    opacity: 1;
-  }
-}
-.side-chat-trigger:focus-visible:not(:disabled) {
-  padding-inline: 0.5625rem 0.625rem;
-}
-.side-chat-trigger:focus-visible:not(:disabled) .side-chat-trigger-label {
-  grid-template-columns: 1fr;
-  margin-left: 0.375rem;
-  opacity: 1;
-}
-@container chat (max-width: 14rem) {
-  .side-chat-trigger:hover:not(:disabled),
-  .side-chat-trigger:focus-visible:not(:disabled) {
-    padding-inline: var(--side-chat-pad);
-  }
-  .side-chat-trigger:hover:not(:disabled) .side-chat-trigger-label,
-  .side-chat-trigger:focus-visible:not(:disabled) .side-chat-trigger-label {
-    grid-template-columns: 0fr;
-    margin-left: 0;
-    opacity: 0;
   }
 }
 .messages {
@@ -1048,8 +976,9 @@ input[type="search"]::-webkit-search-cancel-button {
   [data-ask-card] .tool-badge,
   [data-testid="peel-gate-card"] .tool-badge,
   [data-router-decision] .tool-badge {
-    background-color: var(--send);
-    color: var(--send-ink);
+    border-radius: var(--radius-pill);
+    background-color: var(--hover-strong);
+    color: var(--muted-foreground);
   }
   .switch-track { padding: 0.1875rem; }
   .switch-thumb {
@@ -1085,10 +1014,6 @@ input[type="search"]::-webkit-search-cancel-button {
     background-color: var(--disabled-foreground);
     box-shadow: inset 0 0 0 1px var(--disabled-foreground);
   }
-  [data-ask-card][data-unanswered="true"] .card-reply-row:not([data-disabled="true"]),
-  [data-testid="peel-gate-card"] .card-reply-row:not([data-disabled="true"]) {
-    background-color: var(--chat-wait-reply-bg);
-  }
   .btn-primary {
     border: 1px solid transparent;
     background-color: var(--send);
@@ -1120,7 +1045,7 @@ input[type="search"]::-webkit-search-cancel-button {
     background-color: var(--send-press);
   }
   .send-button:disabled {
-    background-color: var(--send-disabled);
+    background-color: var(--hover-strong);
     color: var(--send-disabled-ink);
   }
 }
@@ -1128,8 +1053,7 @@ input[type="search"]::-webkit-search-cancel-button {
   .btn-raised,
   .btn-slot,
   .send-button,
-  .btn-primary,
-  .topbar-router {
+  .btn-primary {
     transition: none;
   }
 }
@@ -1651,18 +1575,6 @@ input[type="search"]::-webkit-search-cancel-button {
   select {
     font-size: max(16px, var(--text-body));
   }
-  .side-chat-trigger {
-    --side-chat-pad: 0.5625rem;
-    min-width: 2rem;
-  }
-  .side-chat-trigger:focus-visible:not(:disabled) {
-    padding-inline: var(--side-chat-pad);
-  }
-  .side-chat-trigger:focus-visible:not(:disabled) .side-chat-trigger-label {
-    grid-template-columns: 0fr;
-    margin-left: 0;
-    opacity: 0;
-  }
 }
 
 [data-shell="mobile"] .chat-main,
@@ -1676,95 +1588,24 @@ input[type="search"]::-webkit-search-cancel-button {
   .shell-surface, .side-surface { background: var(--sidebar); }
   .side-surface { position: relative; color: var(--list-ink); }
   .on-frame { color: var(--rail-ink); }
-  /* A modal dialog sets pointer-events: none on body; the top bar stays window chrome above the Settings page. */
-  .shell-topbar {
+  html[data-macos-app="true"] .window-controls-space {
     height: var(--topbar-height);
-    pointer-events: auto;
-    display: grid;
-    grid-template-columns: minmax(var(--topbar-safe-inline), 1fr) minmax(0, var(--topbar-input-max)) minmax(var(--topbar-safe-inline), 1fr);
-    align-items: center;
   }
-  html[data-macos-app="true"] .shell-topbar {
-    --topbar-safe-inline: var(--macos-window-controls-inset);
+  html[data-macos-app="true"] .settings-workspace {
+    padding-top: var(--topbar-height);
   }
-  .topbar-router {
-    grid-column: 2;
-    display: flex;
-    min-width: 0;
-    height: calc(var(--topbar-height) - 2 * var(--frame-inset));
-    align-items: center;
-    gap: 0.5rem;
-    padding-inline: 0.5rem 0.1875rem;
-    border: 1px solid var(--topbar-field-line);
-    border-radius: var(--radius-sm);
-    background-color: var(--topbar-field);
-    color: var(--rail-ink);
-    cursor: text;
-    transition:
-      background-color var(--motion-press) ease-out,
-      border-color var(--motion-press) ease-out,
-      box-shadow var(--motion-press) ease-out;
-  }
-  .topbar-router:hover {
-    border-color: var(--topbar-field-line-hover);
-    background-color: var(--topbar-field-hover);
-  }
-  .topbar-router:focus-within {
-    border-color: var(--border-strong);
-    background-color: var(--background);
-    color: var(--foreground);
-    box-shadow: 0 0 0 2px var(--topbar-focus-ring);
-  }
-  .topbar-router input::placeholder {
-    color: var(--list-ink-soft);
-    opacity: 1;
-  }
-  .topbar-router:focus-within input::placeholder {
-    color: var(--muted-foreground);
-  }
-  .topbar-router:has(input[aria-invalid="true"]) {
-    border-color: var(--rail-danger);
-  }
-  .topbar-router:focus-within:has(input[aria-invalid="true"]) {
-    border-color: var(--foreground);
-  }
-  .topbar-router [data-topbar-send] {
-    max-width: calc(var(--topbar-height) - 2 * var(--frame-inset) - 6px);
-    max-height: calc(var(--topbar-height) - 2 * var(--frame-inset) - 6px);
-  }
-  .topbar-router:not(:focus-within) [data-topbar-send] {
-    display: none;
-  }
-  .shell-frame {
-    padding: 0 var(--frame-inset) var(--frame-inset) 0;
+  html[data-macos-app="true"] [data-shell="desktop"]:has([aria-label="Show project list"]) header[data-window-drag] {
+    padding-left: var(--macos-window-controls-inset);
   }
   .drawer-scrim::before {
     content: "";
     position: absolute;
-    inset: 0 var(--frame-inset) var(--frame-inset) 4.5rem;
-    border-radius: var(--radius-panel);
+    inset: 0;
     background-color: rgb(28 25 23 / 0.3);
     pointer-events: none;
   }
-  .shell-group {
-    border-radius: var(--radius-panel);
-    overflow: hidden;
-  }
-  /* A sheet keeps the rim only in its own rounded corners; one joined to the list on its left lets the rim run into the gap
-     on its right, so the gap reads as deep as the outer rim. */
-  .shell-sheet {
-    border-radius: var(--radius-panel);
-    background: var(--background);
-    clip-path: inset(0);
-  }
-  .shell-sheet-joined {
-    border-start-start-radius: 0;
-    border-end-start-radius: 0;
-    clip-path: inset(0 calc(-1 * var(--shell-gap)) 0 0);
-  }
-
-  /* A joint is the boundary of the list and the conversation: a 6px handle that overlaps both by 3px, so it takes no
-     width. A gap is the 4px of frame before the side panel. */
+  .shell-group { overflow: hidden; }
+  .shell-sheet { background: var(--background); }
   .pane-handle {
     position: relative;
     flex: none;
@@ -1777,6 +1618,12 @@ input[type="search"]::-webkit-search-cancel-button {
   }
   .pane-handle[data-seam="gap"] {
     width: var(--shell-gap);
+    background: var(--border);
+  }
+  .pane-handle[data-seam="gap"]::before {
+    content: "";
+    position: absolute;
+    inset: 0 -0.25rem;
   }
   .pane-handle-bar,
   .pane-handle-grip {
@@ -1954,7 +1801,7 @@ input[type="search"]::-webkit-search-cancel-button {
     --header-pad-icon-edge: 0.5rem;
   }
   .work-panel-header [role="tablist"] {
-    gap: 1rem;
+    gap: 0;
   }
 }
 
@@ -1970,7 +1817,7 @@ input[type="search"]::-webkit-search-cancel-button {
     gap: 0 0.5rem;
   }
   .work-panel-header .work-panel-tab {
-    height: 2.5rem;
+    height: 2rem;
   }
 }
 
@@ -1978,9 +1825,7 @@ input[type="search"]::-webkit-search-cancel-button {
   padding-top: var(--safe-top);
   padding-bottom: var(--safe-bottom);
 }
-.work-panel-header {
-  border-bottom: 1px solid var(--border);
-}
+.work-panel-header { border-bottom: none; }
 .work-panel-tab,
 .info-tab {
   position: relative;
@@ -2015,7 +1860,6 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--foreground);
 }
 /* Use ::before for the active tab underline so it never collides with .touch-target::after on coarse pointers. */
-.work-panel-tab[data-state="active"]::before,
 .info-tab[data-state="active"]::before {
   content: "";
   position: absolute;
@@ -2027,6 +1871,16 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--foreground);
 }
 /* The label and its smaller count share a baseline; the tab itself still centers the pair in the bar. */
+.work-panel-tab {
+  height: 2rem;
+  align-self: center;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-pill);
+}
+.work-panel-tab[data-state="active"],
+.work-panel-tab:hover {
+  background: var(--hover-strong);
+}
 .work-panel-tab-label {
   display: inline-flex;
   align-items: baseline;
@@ -2086,8 +1940,6 @@ input[type="search"]::-webkit-search-cancel-button {
   --border: var(--settings-border);
   --border-hover: var(--settings-border-hover);
   background: var(--background);
-  border: 1px solid var(--settings-border);
-  border-radius: var(--radius-panel);
   position: relative;
   overflow: hidden;
   flex-shrink: 0;
@@ -3471,23 +3323,13 @@ html[data-macos-app="true"] .image-lightbox-title {
 }
 @layer components {
   .card-reply-row {
-    border-end-start-radius: var(--card-inner-radius);
-    border-end-end-radius: var(--card-inner-radius);
+    border-radius: var(--radius-pill);
+    background-color: var(--chat-wait-reply-bg);
     transition: box-shadow var(--motion-press) ease-out;
   }
   /* Center single-line type-row (1.25rem) inside the 2rem Send button row: (2 - 1.25) / 2 = 0.375rem. */
   .card-reply-input-sm {
     padding-block: 0.375rem;
-  }
-  /* Transitional until Stage 3 decision cards upgrade from rounded-sm (8px) to rounded-panel (12px). */
-  .rounded-sm .card-reply-row {
-    --card-inner-radius: calc(var(--radius-sm) - 1px);
-  }
-  .rounded-panel .card-reply-row {
-    --card-inner-radius: calc(var(--radius-panel) - 1px);
-  }
-  .card-reply-row:focus-within {
-    box-shadow: inset 0 0 0 1px var(--border-focus);
   }
   .card-reply-row[data-invalid="true"] {
     box-shadow: inset 0 0 0 1px var(--danger);
@@ -3521,8 +3363,6 @@ html[data-macos-app="true"] .image-lightbox-title {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .side-chat-trigger,
-  .side-chat-trigger-label,
   .card-reply-row,
   .work-panel-tab,
   .info-tab,
@@ -3559,4 +3399,33 @@ html[data-macos-app="true"] .image-lightbox-title {
 }
 .messages > [data-stream-follow] > :not([data-stream-anchor]) {
   overflow-anchor: none;
+}
+
+.pm-model [data-slot="select-trigger"] {
+  width: min(12.5rem, 100%);
+  background: var(--hover-strong);
+  padding-inline: 0.75rem;
+}
+.capability-popover {
+  background: var(--popover);
+}
+.capability-popover [data-slot="search-field"],
+.capability-popover .info-toolbar-action {
+  background: var(--panel);
+  border: none;
+  border-radius: var(--radius-pill);
+}
+.capability-popover .collapsible-content {
+  margin-left: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+.capability-popover .info-card {
+  background: var(--panel);
+  border: 0;
+  border-radius: var(--radius-card);
+  margin-bottom: 0.5rem;
+}
+.capability-popover .capability-children {
+  margin-left: 1rem;
+  border-top: 1px solid var(--border);
 }

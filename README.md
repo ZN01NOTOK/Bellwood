@@ -12,7 +12,7 @@ One continuous conversation per project, orchestrating coding agents from any ve
 
 <br>
 
-<img src="docs/screenshots/readme/workspace-en.png" width="900" alt="Bellwood wood workbench: top bar quick Router input, paired computers and active projects on the left, one Project Manager conversation with a live progress checklist and decision card in the center, and the Work panel (Active, Completed, Info) running multiple parallel Task Graphs on the right">
+<img src="docs/screenshots/readme/workspace-en.png" width="900" alt="Bellwood workbench with Router and projects grouped by computer on the left, one Project Manager conversation with a live progress checklist and decision card in the center, and the Work panel (Active, Completed, Info) running multiple parallel Task Graphs on the right">
 
 </div>
 
@@ -37,7 +37,7 @@ You talk to one local **Project Manager (PM)** instead of juggling terminal tabs
 
 ## One entry point across devices and Feishu
 
-When your repositories span a laptop, a desktop, and a Linux server, **Router** gives you one quick input in the top bar and one global inbox for every pending decision and delivery. Mention a project by name to check status or start work without remembering hostnames or folder paths.
+When your repositories span a laptop, a desktop, and a Linux server, **Router** gives you a single inbox in the sidebar for every pending decision and delivery. Mention a project by name to check status or start work without remembering hostnames or folder paths.
 
 - **Connects your computers without touching your code.** Pairing devices is straightforward. Once connected, computers on the same LAN talk directly; across networks, traffic passes through an end-to-end encrypted relay that cannot read the contents. Your code, chat history, and keys stay on your own machines, with no public port or SSH tunnel required.
 - **Direct Feishu integration with no server to host.** Open **Settings → Channels** to scan a QR code and pair your bot. Bellwood connects outward from your computer, so you need no domain, public IP, or cloud box. All of your computers share one bot: when your laptop goes to sleep, another online computer automatically takes over and catches up on missed messages after brief disconnects. Message the bot directly for Router, or work inside each project's dedicated group, where teammates start in read-only observer mode by default and `@`-mentioning the bot launches local work and posts screenshots and decision cards right back to the chat.
@@ -118,7 +118,7 @@ Launch **Bellwood** and open **Settings → Providers** (it opens automatically 
 
 ### 3. Create your first project manager and send a task
 
-Click `+` in the project list header to open **New project manager**, enter a **Name**, pick your repository in **Main folder** (or type an absolute path on Linux), and click **Create** to send your first task.
+Click `+` beside the target computer in the sidebar to open **New project manager**, enter a **Name**, pick your repository in **Main folder** (or type an absolute path on Linux), and click **Create** to send your first task.
 
 <details>
 <summary><b>Connect Feishu, Linux, or other computers (optional)</b></summary>

@@ -33,12 +33,12 @@ import {
 import { runningWorkerCount, totalRunningWorkers, waitingConversations } from "../shared/reminders.ts";
 import { capabilityProjectOptions, capabilitySections, capabilityTotals, filterCapabilitySections, patchedView } from "./capabilities-model.ts";
 import { revertedChangeIds } from "./components/Messages.tsx";
-import { LOCAL_DEVICE } from "./devices.ts";
 import { filterProjectList, projectListOf } from "./project-list.ts";
 import { quotaMeterOf, railComputersOf, type RailComputerInput } from "./rail-model.ts";
 import { buildPendingRouterTurns } from "./router-commands.ts";
 import { fleetRouterStream, mergeRouterStream, routerStreamOf, routerTurnsOf, type RouterStreamDeviceInput } from "./router-stream.ts";
-import { selectQuickRouterTurns } from "./router-topbar-model.ts";
+import { sidebarOf } from "./sidebar.ts";
+import { LOCAL_DEVICE, placeholderSelf, type DeviceView } from "./devices.ts";
 import {
   activeGraphsOf,
   deviceRouterView,
@@ -1359,8 +1359,8 @@ describe("shell list and rail selectors", () => {
   });
 });
 
-describe("top-bar Router quick chat", () => {
-  it("routerTurnsOf, selectQuickRouterTurns, and buildPendingRouterTurns keep their references through streaming and unrelated commands, and follow a session command at once", () => {
+describe("Router turns", () => {
+  it("routerTurnsOf, and buildPendingRouterTurns keep their references through streaming and unrelated commands, and follow a session command at once", () => {
     const command = (id: number, over: Partial<RouterCommandRecord> = {}): RouterCommandRecord => ({
       id,
       clientId: `c-${id}`,
@@ -1379,11 +1379,8 @@ describe("top-bar Router quick chat", () => {
     });
     const base = monthState();
     const local: HubState = { ...base, router: { ...base.router, commands: Array.from({ length: 200 }, (_, i) => command(200 - i)) } };
-    const session = ["c-198", "c-199", "c-200"];
     const turns = routerTurnsOf(local, undefined);
     const pending = buildPendingRouterTurns([], turns, undefined, []);
-    const quick = selectQuickRouterTurns(session, turns, pending);
-    expect(quick.map((t) => t.clientId)).toEqual(session);
 
     const pmSession = makeSession({ sessionId: 88_890, conversationId: PM_CONVERSATION, pmId: 1, status: "running", activity: "working", step: { type: "text" }, streamingText: "片段" });
     let ticking = applyChange(local, sessionChange(local.seq + 1, pmSession));
@@ -1391,21 +1388,17 @@ describe("top-bar Router quick chat", () => {
     for (let i = 0; i < 100; i++) {
       ticking = applyChange(ticking, sessionChange(++seq, { ...pmSession, streamingText: `片段 ${seq}` }));
       const live = routerTurnsOf(ticking, undefined);
-      const got = selectQuickRouterTurns(session, live, buildPendingRouterTurns([], live, undefined, pending));
+      const got = buildPendingRouterTurns([], live, undefined, pending);
       expect(live).toBe(turns);
-      expect(got).toBe(quick);
+      expect(got).toBe(pending);
     }
 
     const other = applyChange(ticking, changeOf(++seq, "router.command.updated", { command: command(10, { status: "failed" }) }));
     const otherLive = routerTurnsOf(other, undefined);
     expect(otherLive).not.toBe(turns);
-    expect(selectQuickRouterTurns(session, otherLive, pending)).toBe(quick);
 
     const mine = applyChange(other, changeOf(++seq, "router.command.updated", { command: command(200, { status: "planning", plan: null, updatedAt: 99_999 }) }));
-    const mineQuick = selectQuickRouterTurns(session, routerTurnsOf(mine, undefined), pending);
-    expect(mineQuick).not.toBe(quick);
-    expect(mineQuick.at(-1)!.status).toBe("planning");
-    expect(mineQuick[0]).toBe(quick[0]);
+    expect(routerTurnsOf(mine, undefined)).not.toBe(otherLive);
   });
 });
 
@@ -1569,4 +1562,19 @@ it("keeps Worker role partition, metadata, and recent-Worker status views refere
     stateText: "Working",
     stateTone: "neutral",
   });
+});
+
+it("shares fleet rows through streaming, separates pending by device and drops removed devices", () => {
+  const state = monthState();
+  const local: DeviceView = { key: "", status: "online", state: { ...state, phase: "ready" }, info: placeholderSelf("linux"), lastOnlineAt: 1 };
+  const remote = { ...local, key: "peer" };
+  const first = sidebarOf([local, remote]);
+  const pending = { clientId: "c1", conversationId: PM_CONVERSATION, text: "hi", attachments: [], phase: "sending", createdAt: 1 } as const;
+  const next = sidebarOf([local, { ...remote, state: { ...local.state, pending: [{ ...pending, attachments: [] }] } }]);
+  expect(next.groups[0]).toBe(first.groups[0]);
+  expect(next.groups[1]?.active.some(r => r.working)).toBe(true);
+  const session = makeSession({ sessionId: 88_890, conversationId: PM_CONVERSATION, pmId: 1, status: "running", activity: "working" });
+  const live = (text: string) => sidebarOf([{ ...local, state: applyChange(local.state, sessionChange(state.seq + 1, { ...session, streamingText: text })) }]);
+  expect(live("a")).toBe(live("ab"));
+  expect(live("abc").groups).toHaveLength(1);
 });

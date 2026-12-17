@@ -4,8 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceInfo, Message, StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
-import { LOCAL_DEVICE, OFFLINE_AFTER_MS } from "./devices.ts";
-import { projectListHeaderModeOf, type ProjectListComputerSwitcher } from "./project-list.ts";
+import { OFFLINE_AFTER_MS } from "./devices.ts";
 import {
   FakeApi,
   FakeWebSocket,
@@ -171,29 +170,7 @@ afterEach(() => {
 });
 
 describe("desktop computer switcher removal acceptance (new and changed behavior)", () => {
-  it("returns switcher only for touch-phone page layout with two or more computers in projectListHeaderModeOf", () => {
-    const sampleSwitcher: ProjectListComputerSwitcher = {
-      computers: [
-        { key: LOCAL_DEVICE, name: "Mac", platform: "darwin", status: "online", badge: 0 },
-        { key: TOKYO_ID, name: "东京", platform: "linux", status: "online", badge: 0 },
-      ],
-      onSelectComputer: vi.fn(),
-      onManageComputers: vi.fn(),
-    };
-    expect(projectListHeaderModeOf("column", 0)).toBe("heading");
-    expect(projectListHeaderModeOf("column", 1)).toBe("heading");
-    expect(projectListHeaderModeOf("column", sampleSwitcher.computers.length)).toBe("heading");
-    expect(projectListHeaderModeOf("column", 5)).toBe("heading");
-    expect(projectListHeaderModeOf("column", -1)).toBe("heading");
-
-    expect(projectListHeaderModeOf("page", 0)).toBe("heading");
-    expect(projectListHeaderModeOf("page", 1)).toBe("heading");
-    expect(projectListHeaderModeOf("page", -2)).toBe("heading");
-    expect(projectListHeaderModeOf("page", sampleSwitcher.computers.length)).toBe("switcher");
-    expect(projectListHeaderModeOf("page", 4)).toBe("switcher");
-  });
-
-  it("renders a static heading with no computer switcher button or popover on desktop with multiple linked computers", async () => {
+  it("renders collapsible groups with no computer switcher button or popover on desktop with multiple linked computers", async () => {
     const user = userEvent.setup();
     const fleet = new MultiDeviceFleet(makeDeviceSnapshot("小林"), makeDeviceSnapshot("阿青"));
     await bootApp(fleet);
@@ -203,10 +180,10 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
 
     const section = listSection("Mac");
     const header = section.querySelector("header")!;
-    const heading = within(header).getByRole("heading", { level: 1, name: "Mac" });
-    expect(heading).toHaveClass("min-w-0", "truncate");
+    const heading = within(header).getByRole("button", { name: "Mac" });
+    expect(heading).toHaveAttribute("aria-expanded", "false");
     expect(within(header).queryByRole("button", { name: /Switch computer/ })).toBeNull();
-    expect(within(header).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["New project manager"]);
+    expect(within(header).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Mac", "New project manager"]);
 
     await user.click(heading);
     expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull();
@@ -229,14 +206,14 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     await user.click(railComputerButton(longName));
 
     const header = listSection(longName).querySelector("header")!;
-    const heading = within(header).getByRole("heading", { level: 1, name: longName });
+    const heading = within(header).getByText(longName);
     expect(heading).toHaveAttribute("title", longName);
     expect(heading).toHaveClass("min-w-0", "truncate");
     expect(heading.parentElement).toHaveClass("flex", "min-w-0", "flex-1", "items-center");
     expect(heading.parentElement).not.toHaveClass("-ml-1.5");
     expect(within(header).queryByRole("button", { name: /Switch computer/ })).toBeNull();
     expect(within(header).getByRole("button", { name: "New project manager" })).toHaveClass("shrink-0");
-    expect(header).toHaveAttribute("data-window-drag");
+    expect(header).not.toHaveAttribute("data-window-drag");
   });
 
   it("closes an open touch-phone computer drawer when switching to desktop and keeps it closed on returning to touch phone", async () => {
@@ -261,7 +238,7 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     await user.click(railComputerButton("Studio Mac"));
 
     const desktopHeader = listSection("Studio Mac").querySelector("header")!;
-    expect(within(desktopHeader).getByRole("heading", { level: 1, name: "Studio Mac" })).toBeInTheDocument();
+    expect(within(desktopHeader).getByRole("button", { name: "Studio Mac" })).toBeInTheDocument();
     expect(within(desktopHeader).queryByRole("button", { name: /Switch computer/ })).toBeNull();
     expect(railComputerButton("Tokyo Mini")).toBeInTheDocument();
 
@@ -274,15 +251,15 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull();
   });
 
-  it("restores a remote computer route after reload with a static desktop heading and highlighted AppRail tile", async () => {
+  it("restores a remote computer route after reload with a static desktop heading and highlighted sidebar tile", async () => {
     window.history.replaceState(null, "", `/#/d/${TOKYO_ID}/c/1`);
     const fleet = new MultiDeviceFleet(makeDeviceSnapshot("小林"), makeDeviceSnapshot("阿青"));
     await bootApp(fleet);
 
     await waitFor(() => expect(screen.getByRole("main").querySelector("h1")?.textContent).toBe("阿青"));
-    expect(railComputerButton("东京")).toHaveAttribute("aria-current", "true");
+    expect(railComputerButton("阿青")).toHaveAttribute("aria-current", "page");
     const header = listSection("东京").querySelector("header")!;
-    expect(within(header).getByRole("heading", { level: 1, name: "东京" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "东京" })).toBeInTheDocument();
     expect(within(header).queryByRole("button", { name: /Switch computer/ })).toBeNull();
   });
 
@@ -293,13 +270,13 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
 
     await user.click(railComputerButton("Mac"));
     const header = listSection("Mac").querySelector("header")!;
-    expect(within(header).getByRole("heading", { level: 1, name: "Mac" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Mac" })).toBeInTheDocument();
 
     fleet.devices = [DEFAULT_MAC, DEFAULT_TOKYO];
     act(() => socketsFor("local").at(-1)!.push({ type: "resync" }));
 
     expect(await within(workspaceRail()).findByRole("button", { name: /^东京/ })).toBeInTheDocument();
-    expect(within(header).getByRole("heading", { level: 1, name: "Mac" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Mac" })).toBeInTheDocument();
     expect(within(header).queryByRole("button", { name: /Switch computer/ })).toBeNull();
   });
 
@@ -310,8 +287,7 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     expect(switcherSrc).toContain("DrawerContent");
 
     const projectListSrc = readFileSync("src/web/components/ProjectList.tsx", "utf8");
-    expect(projectListSrc).toContain("projectListHeaderModeOf");
-    expect(projectListSrc).toMatch(/switcher\?:\s*never/);
+    expect(projectListSrc).toContain("switcher.computers.length >= 2");
     expect(projectListSrc).not.toMatch(/\bvariant=\{/);
 
     const shellModelSrc = readFileSync("src/web/shell-model.ts", "utf8");
@@ -327,12 +303,12 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
   it("keeps the local theme when switching between remote and local computers", async () => {
     const user = userEvent.setup();
     await bootApp(new MultiDeviceFleet(makeDeviceSnapshot("小林"), makeDeviceSnapshot("阿青")));
-    await user.click(railComputerButton("东京"));
+    await user.click(railComputerButton("阿青"));
     await screen.findByRole("region", { name: "东京" });
     await user.click(railComputerButton("Settings"));
     await user.click(await screen.findByRole("radio", { name: "Light" }));
     await user.keyboard("{Escape}");
-    await user.click(railComputerButton("Mac"));
+    await user.click(railComputerButton("小林"));
     await screen.findByRole("region", { name: "Mac" });
     expect(document.documentElement.dataset.uiTheme).toBe("light");
     await user.click(railComputerButton("Settings"));
@@ -340,25 +316,25 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     await user.click(screen.getByRole("radio", { name: "System" }));
   });
 
-  it("switches computers via left AppRail across two consecutive turns, handles offline peers, and opens Settings Computers from Account", async () => {
+  it("switches computers via left sidebar across two consecutive turns, handles offline peers, and opens Settings Computers from Account", async () => {
     const user = userEvent.setup();
     const fleet = new MultiDeviceFleet(makeDeviceSnapshot("小林"), makeDeviceSnapshot("阿青"));
     await bootApp(fleet);
 
     await within(workspaceRail()).findByRole("button", { name: /^东京/ });
-    await user.click(railComputerButton("Mac"));
+    await user.click(railComputerButton("小林"));
     const composer = await screen.findByRole("textbox", { name: "Message" });
     await user.type(composer, "First turn on Mac{Enter}");
     await waitFor(() => expect(fleet.local.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(1));
     await user.type(composer, "Second turn on Mac{Enter}");
     await waitFor(() => expect(fleet.local.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(2));
 
-    await user.click(railComputerButton("东京"));
+    await user.click(railComputerButton("阿青"));
     await waitFor(() => expect(window.location.hash).toBe(`#/d/${TOKYO_ID}/c/1`));
     expect(screen.getByRole("main").querySelector("h1")?.textContent).toBe("阿青");
-    expect(railComputerButton("东京")).toHaveAttribute("aria-current", "true");
+    expect(railComputerButton("阿青")).toHaveAttribute("aria-current", "page");
 
-    await user.click(railComputerButton("Mac"));
+    await user.click(railComputerButton("小林"));
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
     expect(screen.getByRole("main").querySelector("h1")?.textContent).toBe("小林");
 
@@ -424,7 +400,7 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     await bootApp(fleet);
 
     await user.click(railComputerButton("Mac"));
-    const heading = within(listSection("Mac")).getByRole("heading", { level: 1, name: "Mac" });
+    const heading = workspaceRail().querySelector("[data-window-drag]")!;
     act(() => {
       heading.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, detail: 1 }));
     });
@@ -456,6 +432,7 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     vi.useRealTimers();
 
     await user.click(railComputerButton("东京"));
+    await user.click(railComputerButton("Remote PM 9"));
     await waitFor(() => expect(window.location.hash).toBe(`#/d/${TOKYO_ID}/c/9`));
     expect(screen.getByRole("region", { name: "东京" })).toBeInTheDocument();
   });
@@ -466,7 +443,7 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     await bootApp(fleet);
 
     await user.click(railComputerButton("This computer"));
-    expect(await screen.findByRole("heading", { level: 1, name: "This computer" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "This computer" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Switch computer/ })).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-// The traffic lights sit on the middle of the page's 40pt wood top bar, and stay there after AppKit lays the title bar
+// The traffic lights sit on the middle of the page's 44pt drag region, and stay there after AppKit lays the title bar
 // out again. The window never comes on screen, so the test does not take focus.
 // Build and run:
 //   swiftc -framework AppKit -framework WebKit -framework UserNotifications \
@@ -20,8 +20,8 @@ enum TrafficLightTestsMain {
         }
 
         let top = MainWindowController.webTopBarHeight
-        expect(MainWindowController.trafficLightOriginY(barHeight: 28, barIsFlipped: false, buttonHeight: 16) == 0,
-               "a 16pt button in a 28pt bottom-up title bar sits at y 0, centered 20pt from the top")
+        expect(MainWindowController.trafficLightOriginY(barHeight: 28, barIsFlipped: false, buttonHeight: 16) == -2,
+               "a 16pt button in a 28pt bottom-up title bar sits at y -2, centered 22pt from the top")
         expect(MainWindowController.trafficLightOriginY(barHeight: 32, barIsFlipped: true, buttonHeight: 14) == (top - 14) / 2,
                "in a flipped title bar the origin is measured from the top")
 

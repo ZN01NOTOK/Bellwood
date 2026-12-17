@@ -102,11 +102,11 @@ describe("Composer 布局", () => {
     expect(list).toHaveClass("items-center");
   });
 
-  it("starts the pending files on the draft's text edge (files 16px, text 8px inside an 8px row inset)", () => {
+  it("starts the pending files on the draft's text edge (files 20px, text 12px inside an 8px row inset)", () => {
     setup({ files: [{ key: "a", file: new File(["x"], "a.txt") }] });
-    expect(screen.getByRole("list", { name: "Files to send" })).toHaveClass("px-4");
+    expect(screen.getByRole("list", { name: "Files to send" })).toHaveClass("px-5");
     const box = screen.getByRole("textbox", { name: "Message" });
-    expect(box).toHaveClass("px-2");
+    expect(box).toHaveClass("px-3");
     expect(box.parentElement).toHaveClass("px-2");
   });
 

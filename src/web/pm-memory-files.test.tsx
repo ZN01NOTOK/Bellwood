@@ -245,7 +245,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
   });
 
-  it("guards busy-PM move-to-side-chat when Memory has unsaved edits", async () => {
+  it("guards the side chat header action when Memory has unsaved edits", async () => {
     const pm = makePm({ id: 1, name: "小林" });
     const project = makeProject({ id: 10, name: "demo", pmId: 1, conversationId: 1 });
     const snapshot = makeSnapshot({
@@ -265,7 +265,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
 
     const chatInput = screen.getByRole("textbox", { name: "Message" });
     await user.type(chatInput, "先聊一个旁聊问题");
-    const moveBtn = await screen.findByRole("button", { name: "Move draft to side chat" });
+    const moveBtn = await screen.findByRole("button", { name: "Side chat" });
     await user.click(moveBtn);
 
     const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });

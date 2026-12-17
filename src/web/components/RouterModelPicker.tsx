@@ -622,7 +622,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
-      <PopoverContent align="end" aria-label="Router model">
+      <PopoverContent align="end" aria-label="Router model" className="w-88 rounded-menu p-1">
         {panelBody}
       </PopoverContent>
     </Popover>

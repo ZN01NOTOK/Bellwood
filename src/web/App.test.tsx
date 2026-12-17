@@ -103,7 +103,7 @@ describe("首屏", () => {
     const user = userEvent.setup();
     await boot();
     const nav = screen.getByRole("region", { name: "Project managers" });
-    const item = within(nav).getAllByRole("button", { name: /小林/ }).find((b) => !b.closest(".row-shortcuts"))!;
+    const item = within(nav).getAllByRole("button", { name: /小林/ }).find((b) => b.matches(".project-row > button"))!;
     expect(item).toHaveTextContent("小林");
     expect(item).not.toHaveTextContent("我在，有什么要做的？");
     await user.click(item);
@@ -376,9 +376,9 @@ describe("Send", () => {
     );
     await user.type(box(), "写到一半");
     const nav = screen.getByRole("region", { name: "Project managers" });
-    await user.click(within(nav).getAllByRole("button", { name: /阿周/ }).find((b) => !b.closest(".row-shortcuts"))!);
+    await user.click(within(nav).getAllByRole("button", { name: /阿周/ }).find((b) => b.matches(".project-row > button"))!);
     expect(box()).toHaveValue("");
-    await user.click(within(nav).getAllByRole("button", { name: /小林/ }).find((b) => !b.closest(".row-shortcuts"))!);
+    await user.click(within(nav).getAllByRole("button", { name: /小林/ }).find((b) => b.matches(".project-row > button"))!);
     expect(box()).toHaveValue("写到一半");
   });
 });
@@ -499,7 +499,7 @@ describe("消息状态", () => {
       }),
     );
     const nav = screen.getByRole("region", { name: "Project managers" });
-    const names = () => within(nav).getAllByRole("button").filter((b) => !b.closest(".row-shortcuts")).map((b) => b.textContent);
+    const names = () => within(nav).getAllByRole("button").filter((b) => b.matches(".project-row > button")).map((b) => b.textContent);
     expect(names()).toEqual([expect.stringContaining("小林"), expect.stringContaining("阿周")]);
     push(ws, messageChange(11, "message.created", makeMessage({ id: 3, conversationId: 2, text: "阿周的新消息", createdAt: 10_000 })));
     expect(within(log()).queryByText("阿周的新消息")).not.toBeInTheDocument();
@@ -978,7 +978,7 @@ describe("补不齐", () => {
     });
     push(ws, messageChange(11, "message.created", makeMessage({ id: 9, conversationId: 2 })));
     const nav = screen.getByRole("region", { name: "Project managers" });
-    await waitFor(() => expect(within(nav).getAllByRole("button", { name: /阿周/ }).find((b) => !b.closest(".row-shortcuts"))).toBeDefined());
+    await waitFor(() => expect(within(nav).getAllByRole("button", { name: /阿周/ }).find((b) => b.matches(".project-row > button"))).toBeDefined());
   });
 
   it("忽略坏的 WebSocket 消息", async () => {
@@ -1201,7 +1201,7 @@ describe("多个对话", () => {
       }),
     );
     const nav = screen.getByRole("region", { name: "Project managers" });
-    const items = within(nav).getAllByRole("button").filter((b) => !b.closest(".row-shortcuts"));
+    const items = within(nav).getAllByRole("button").filter((b) => b.matches(".project-row > button"));
     expect(items[0]).toHaveTextContent("阿周");
     expect(items[1]).toHaveTextContent("小林");
     expect(within(log()).getByText("阿周的消息")).toBeInTheDocument();
@@ -1218,6 +1218,6 @@ describe("多个对话", () => {
       }),
     );
     const nav = screen.getByRole("region", { name: "Project managers" });
-    expect(within(nav).getAllByRole("button").find((b) => !b.closest(".row-shortcuts"))!).toHaveTextContent("总助");
+    expect(within(nav).getAllByRole("button").find((b) => b.matches(".project-row > button"))!).toHaveTextContent("总助");
   });
 });

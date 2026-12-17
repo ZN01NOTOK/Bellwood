@@ -146,11 +146,11 @@ describe("new behavior: README and user documentation rewrite (expected to fail 
     }
 
     const en = readRepoFile("README.md");
-    expect(en, "README.md must document top-bar quick Router input").toMatch(/top bar|top-bar/i);
+    expect(en, "README.md must document Router in the sidebar").toMatch(/Router.*sidebar/i);
     expect(en, "README.md must document live progress checklists").toMatch(/checklist/i);
 
     const zh = readRepoFile("README.zh-CN.md");
-    expect(zh, "README.zh-CN.md must document top-bar quick Router input").toMatch(/顶部/);
+    expect(zh, "README.zh-CN.md must document Router in the sidebar").toMatch(/Router.*侧栏/);
     expect(zh, "README.zh-CN.md must document live progress checklists").toMatch(/进度清单|清单/);
   });
 

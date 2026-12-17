@@ -225,9 +225,10 @@ describe("WorkPanelHeader", () => {
     expect(container.innerHTML).not.toMatch(/\bPieces?\b/i);
   });
 
-  it("draws the active tab underline with ::before so .touch-target::after cannot cover it on coarse pointers", () => {
+  it("fills the active tab without a separate underline", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toContain('.work-panel-tab[data-state="active"]::before');
+    expect(css).toContain('.work-panel-tab[data-state="active"],');
+    expect(css).not.toContain('.work-panel-tab[data-state="active"]::before');
     expect(css).not.toContain('.work-panel-tab[data-state="active"]::after');
   });
 });

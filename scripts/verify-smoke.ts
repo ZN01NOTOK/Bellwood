@@ -184,7 +184,7 @@ async function stopDaemon(daemon: LaunchedDaemon, home: string): Promise<void> {
 
 async function verifySavedProjectListWidth(page: Page): Promise<void> {
   const openLocalList = async () => {
-    await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.getByRole("navigation", { name: "Workspace" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   };
   await openLocalList();
   const handle = page.getByRole("separator", { name: "Resize project list" });
@@ -216,7 +216,7 @@ async function verifySavedProjectListWidth(page: Page): Promise<void> {
   await waitForListWidth(25 * remPx, "等左栏拖到 25rem 上限");
 
   await handle.dblclick();
-  await waitForListWidth(16.5 * remPx, "等双击把手恢复 16.5rem 默认宽");
+  await waitForListWidth(16.25 * remPx, "等双击把手恢复 16.25rem 默认宽");
 
   const box2 = (await handle.boundingBox())!;
   await page.mouse.move(box2.x + box2.width / 2, box2.y + box2.height / 2);
@@ -224,7 +224,7 @@ async function verifySavedProjectListWidth(page: Page): Promise<void> {
   await page.mouse.move(box2.x + box2.width / 2 + 100, box2.y + box2.height / 2, { steps: 8 });
   await page.mouse.up();
   const draggedPx = (await listBoxWidth()) ?? 0;
-  if (draggedPx <= 16.5 * remPx + 20) throw new Error(`拖动后左栏未变宽：${draggedPx}px`);
+  if (draggedPx <= 16.25 * remPx + 20) throw new Error(`拖动后左栏未变宽：${draggedPx}px`);
 
   await page.reload();
   await openLocalList();

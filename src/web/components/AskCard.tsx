@@ -12,7 +12,6 @@ import {
 import { askDecisionDraftKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorLine, errorText, errorTitle, newClientId, type ErrorLike } from "../format.ts";
-import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { CardBody, CardNoteForm, UnsentDraftBanner } from "./Deliverables.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -87,19 +86,14 @@ export const AskCard = memo(function AskCard({
     draft.trim() !== "" &&
     (answerNote === undefined || answerNote.trim() !== draft.trim());
 
-  // A settled card ends on its last row, so the row's fill meets the card's bottom edge like the reply row does.
-  const listEndsCard = answered && !card.closed && !showUnsentDraft && err === null;
 
   return (
     <div
-      className={cn(
-        "w-full min-w-0 overflow-hidden rounded-sm border p-4",
-        answered ? "border-border bg-background" : "border-chat-wait-line bg-chat-wait",
-      )}
+      className="w-full min-w-0 overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2"
       data-ask-card
       data-unanswered={!answered ? "true" : undefined}
     >
-      <div className="w-full min-w-0 leading-relaxed font-medium text-foreground">
+      <div className="w-full min-w-0 leading-relaxed font-semibold text-foreground">
         <Markdown text={cardTitle} files={files} messageId={messageId} />
       </div>
       <CardBody
@@ -112,7 +106,7 @@ export const AskCard = memo(function AskCard({
         textClassName="leading-relaxed text-foreground"
       />
       {(hasOptions || answerNote !== undefined) && (
-        <div className={cn(OPTION_LIST, listEndsCard && "-mb-4")} role="group" aria-label="Options">
+        <div className={OPTION_LIST} role="group" aria-label="Options">
           {card.options.map((opt, i) => {
             const isChosen = effectiveChosen === opt;
             const isRecommended = card.recommended !== undefined && opt === card.recommended;
@@ -134,7 +128,7 @@ export const AskCard = memo(function AskCard({
             );
           })}
           {answerNote !== undefined && (
-            <div data-ask-answer className="flex min-h-11 w-full items-start gap-3 bg-chat-chosen px-4 py-2.5 leading-6">
+            <div data-ask-answer className="flex min-h-11 w-full rounded-card items-start gap-3 bg-chat-chosen px-4 py-2.5 leading-6">
               <span className="flex h-6 w-4 shrink-0 items-center text-foreground">
                 <PencilLine className="size-3" aria-hidden="true" />
               </span>

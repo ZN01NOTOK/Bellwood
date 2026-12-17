@@ -30,6 +30,7 @@ interface SpecStep {
   skipped?: boolean;
   base?: string | null;
   status?: "pending" | "running" | "waiting" | "done" | "cancelled";
+  activeWorkerId?: number | null;
   workerIds?: number[];
   artifactJson?: string | null;
   deps?: TaskNodeKey[];
@@ -83,7 +84,7 @@ function makeStepMaps(steps: readonly SpecStep[]): StepMaps {
       waiting_for: null,
       skipped: s.skipped ? 1 : 0,
       sort_order: i,
-      active_worker_id: null,
+      active_worker_id: s.activeWorkerId ?? null,
       worker_ids_json: JSON.stringify(s.workerIds ?? []),
       artifact_json: s.artifactJson ?? null,
       gate_question: null,
@@ -979,5 +980,43 @@ describe("Unchanged workspace boundaries (regression baseline, passes before and
         ],
       ),
     ).toThrow(/被审分支/);
+  });
+
+  it("forks writable continuer when an open ancestor Worker is still active on another step, while keeping detached review and same-step replacement", () => {
+    const wt = makeDir("wt-reopened-ancestor");
+    seedWorker(db, { id: 1, branch: "hub/1-build", worktreePath: wt, baseCommit: "11111111", status: "ended" });
+    seedWorker(db, { id: 2, branch: "hub/1-build", worktreePath: wt, baseCommit: null, status: "open" });
+
+    const reopenedAncestor = makeStepMaps([
+      { key: "build", status: "running", activeWorkerId: 2, workerIds: [1, 2] },
+      { key: "accept", status: "waiting", workerIds: [], deps: ["build"] },
+      { key: "review", review: true, status: "waiting", deps: ["build"] },
+    ]);
+    expect(resolveWorkspacePlan(db, planFor(reopenedAncestor, "accept"))).toEqual({ kind: "fork", baseBranch: "hub/1-build" });
+    expect(resolveWorkspacePlan(db, planFor(reopenedAncestor, "review"))).toEqual({
+      kind: "review",
+      branch: "hub/1-build",
+      implWorktreePath: wt,
+    });
+
+    const sameStepReplace = makeStepMaps([
+      { key: "build", status: "done", workerIds: [1] },
+      { key: "accept", status: "running", activeWorkerId: 2, workerIds: [2], deps: ["build"] },
+    ]);
+    expect(resolveWorkspacePlan(db, planFor(sameStepReplace, "accept"))).toMatchObject({
+      kind: "inherit",
+      worktreePath: wt,
+      branch: "hub/1-build",
+    });
+
+    const leftoverOpenAncestor = makeStepMaps([
+      { key: "build", status: "done", workerIds: [1, 2] },
+      { key: "accept", status: "pending", deps: ["build"] },
+    ]);
+    expect(resolveWorkspacePlan(db, planFor(leftoverOpenAncestor, "accept"))).toMatchObject({
+      kind: "inherit",
+      worktreePath: wt,
+      branch: "hub/1-build",
+    });
   });
 });

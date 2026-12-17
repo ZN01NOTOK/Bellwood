@@ -67,12 +67,35 @@ type StartWorkspace = {
   detachedReadonly: boolean;
 };
 
+// Refuse in-place takeover when another step (or non-ancestor) still holds an open Worker on the directory.
+function worktreeHeldByOpenOther(
+  w: WorkersCtx,
+  worktreePath: string,
+  target: WorkerBindTarget,
+  openOldIds: ReadonlySet<WorkerId>,
+): boolean {
+  const openOnPath = w.db.all<{ id: number; active_elsewhere: number }>(
+    `SELECT o.id,
+            EXISTS (
+              SELECT 1 FROM task_graph_steps s
+               WHERE s.active_worker_id = o.id
+                 AND (? IS NULL OR s.id != ?)
+            ) AS active_elsewhere
+       FROM workers o
+      WHERE o.worktree_path = ?
+        AND o.status = 'open'`,
+    target.stepId ?? null,
+    target.stepId ?? null,
+    worktreePath,
+  );
+  return openOnPath.some((o) => !openOldIds.has(o.id) && (o.active_elsewhere === 1 || !target.ancestorWorkerIds.has(o.id)));
+}
+
 function planTakeover(w: WorkersCtx, target: WorkerBindTarget, projectId: number, noWorktree: boolean) {
   const allNewestFirst = newestFirst(target.workerIds, target.workerIds.length)
     .map((id) => workerRow(w, id))
     .filter((x): x is WorkerDbRow => x !== null);
   const predecessors = allNewestFirst.slice(0, TAKEOVER_PREDECESSORS_MAX);
-  const inherit = noWorktree ? null : (allNewestFirst.find((x) => reusableWorktree(x, projectId)) ?? null);
   const first = allNewestFirst.at(-1) ?? null;
   const openById = new Map<WorkerId, WorkerDbRow>();
   if (target.activeWorkerId !== null) {
@@ -82,6 +105,10 @@ function planTakeover(w: WorkersCtx, target: WorkerBindTarget, projectId: number
   for (const x of allNewestFirst) {
     if (x.status === "open") openById.set(x.id, x);
   }
+  const openOldIds = new Set(openById.keys());
+  const inherit = noWorktree
+    ? null
+    : (allNewestFirst.find((x) => reusableWorktree(x, projectId) && !worktreeHeldByOpenOther(w, x.worktree_path!, target, openOldIds)) ?? null);
   return { predecessors, inherit, originalTask: first?.task ?? null, openOld: [...openById.values()] };
 }
 

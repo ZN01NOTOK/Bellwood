@@ -707,7 +707,6 @@ describe("审查步骤只查不修", () => {
     const wAccept = acceptNode.activeWorkerId!;
     const wReview = reviewNode.activeWorkerId!;
 
-    // accept 接手 build 的 worktree 且必须保持 open（绝不能被后启动的 review 静默收工成僵尸步骤）
     expect(workerRow(wAccept)).toMatchObject({
       status: "open",
       worktree_path: buildRow.worktree_path,
@@ -728,7 +727,6 @@ describe("审查步骤只查不修", () => {
     )!;
     expect(ledger.waitsForFirstTurn(sessionOf(wAccept).id, acceptFirstMsg.id)).toBe(false);
 
-    // accept 仍在同 worktree 上运行时，手动换人重派 review 同样不能误杀 accept
     const wReview2 = ledger.hubCall(lin.sessionId, "worker.start", {
       graphId: graph.id,
       node: "review",
@@ -754,7 +752,6 @@ describe("审查步骤只查不修", () => {
     const wBuild1 = graph.nodes.find((n) => n.key === "build")!.activeWorkerId!;
     await runWorktreeCreate(wBuild1);
     const buildRow = workerRow(wBuild1);
-    // 换人产生同 worktree 的第二个祖先 Worker，随后模拟历史遗留 wBuild1 仍处于 open（但不挂在任何步骤 active_worker_id 上）
     const wBuild2 = ledger.hubCall(lin.sessionId, "worker.start", {
       graphId: graph.id,
       node: "build",
@@ -773,7 +770,6 @@ describe("审查步骤只查不修", () => {
     const afterBuild = graphNow(graph.id);
     const wReview = afterBuild.nodes.find((n) => n.key === "review")!.activeWorkerId!;
     const wVerify = afterBuild.nodes.find((n) => n.key === "verify")!.activeWorkerId!;
-    // 上游遗留的祖先 wBuild1 被自动收工，而 review 与 verify 均保持 open 正常运行
     expect(workerRow(wBuild1).status).toBe("ended");
     expect(workerRow(wBuild2).status).toBe("ended");
     expect(workerRow(wReview).status).toBe("open");
@@ -851,7 +847,6 @@ describe("审查步骤只查不修", () => {
   });
 
   it("双重守卫各自独立生效：既不收工无 active_worker_id 绑定的非祖先兄弟 open Worker，也不收工回退重开正在跑的上游祖先 active Worker", async () => {
-    // 1) 非祖先隔离：兄弟步骤上未挂在 active_worker_id 的 open Worker 也不属于 review 的祖先，绝不能被 review 收工
     const gSibling = createGraph([
       { key: "build", title: "实现", brief: "完成开发", deps: [] },
       { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
@@ -866,7 +861,6 @@ describe("审查步骤只查不修", () => {
 
     const wAccept = graphNow(gSibling.id).nodes.find((n) => n.key === "accept")!.activeWorkerId!;
     await runWorktreeSync(wAccept);
-    // 模拟兄弟步骤已解除 active_worker_id 但该非祖先 Worker 会话仍 open 在同一 worktree_path 上
     db.run("UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'pm', active_worker_id = NULL WHERE graph_id = ? AND node_key = 'accept'", gSibling.id);
     ledger.hubCall(lin.sessionId, "graph.patch", {
       graphId: gSibling.id,
@@ -876,7 +870,6 @@ describe("审查步骤只查不修", () => {
     });
     expect(workerRow(wAccept).status).toBe("open");
 
-    // 2) 活跃绑定保护：review 失败收工后 PM 回退重开上游 build（此时 wBuildReopened 属于 review 祖先，但正任 build 的 active_worker_id）
     const { graph: gReopen, wReview, impl, sha } = await startReview();
     await reportTurn(wReview, report({ status: "有问题", summary: "需返工", verdict: "FAIL", sha }));
     ledger.hubCall(lin.sessionId, "worker.end", { workerId: wReview });
@@ -890,7 +883,6 @@ describe("审查步骤只查不修", () => {
     expect(workerRow(wBuildReopened)).toMatchObject({ status: "open", worktree_path: impl.worktree_path });
     expect(stateOf(graphNow(gReopen.id).nodes[0]!)).toBe("running");
 
-    // 此时若再次对 review 调 worker.start，绝不能把正在 impl 上任 active_worker_id 的 wBuildReopened 静默收工成僵尸
     const wReviewRetry = ledger.hubCall(lin.sessionId, "worker.start", {
       graphId: gReopen.id,
       node: "review",
@@ -900,5 +892,102 @@ describe("审查步骤只查不修", () => {
     expect(stateOf(graphNow(gReopen.id).nodes[0]!)).toBe("running");
     expect(graphNow(gReopen.id).nodes[0]!.activeWorkerId).toBe(wBuildReopened);
     expect(workerRow(wReviewRetry).status).toBe("open");
+  });
+
+  it("build 与 accept 共用 worktree 后在同步前依次重开 build 和 accept：accept 分配独立 fork 目录不产生双向等待，detached review 照常工作", async () => {
+    const graph = createGraph([
+      { key: "build", title: "实现", brief: "完成开发", deps: [] },
+      { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
+      { key: "review", title: "独立审查", brief: "静态代码审查", review: true, vendor: "codex", deps: ["build"] },
+    ]);
+    const wBuild1 = graph.nodes.find((n) => n.key === "build")!.activeWorkerId!;
+    await runWorktreeCreate(wBuild1);
+    const buildRow = workerRow(wBuild1);
+    writeFileSync(join(buildRow.worktree_path, "a.ts"), "export const a = 55;\n");
+    git(buildRow.worktree_path, "commit", "-am", "build v1");
+    git(buildRow.worktree_path, "push", "origin", buildRow.branch!);
+    const sha1 = git(buildRow.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wBuild1, report({ summary: "初版完成" }));
+
+    const wAccept1 = graphNow(graph.id).nodes.find((n) => n.key === "accept")!.activeWorkerId!;
+    const wReview1 = graphNow(graph.id).nodes.find((n) => n.key === "review")!.activeWorkerId!;
+    await runWorktreeSync(wAccept1);
+    await runWorktreeCreate(wReview1);
+    expect(workerRow(wAccept1).worktree_path).toBe(buildRow.worktree_path);
+
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId: wAccept1 });
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId: wReview1 });
+    createSessionStore(db).update(sessionOf(wAccept1).id, { status: "ended", pid: null });
+    createSessionStore(db).update(sessionOf(wReview1).id, { status: "ended", pid: null });
+    expect(stateOf(graphNow(graph.id).nodes.find((n) => n.key === "accept")!)).toBe("waiting:pm");
+
+    const wBuild2 = ledger.hubCall(lin.sessionId, "worker.start", {
+      graphId: graph.id,
+      node: "build",
+      task: "重开上游补修",
+    }).data.worker.id;
+    const wAccept2 = ledger.hubCall(lin.sessionId, "worker.start", {
+      graphId: graph.id,
+      node: "accept",
+      task: "重开下游验收",
+    }).data.worker.id;
+    const wReview2 = ledger.hubCall(lin.sessionId, "worker.start", {
+      graphId: graph.id,
+      node: "review",
+      task: "重开独立审查",
+    }).data.worker.id;
+
+    expect(workerRow(wBuild2)).toMatchObject({ status: "open", worktree_path: buildRow.worktree_path, branch: buildRow.branch });
+    expect(workerRow(wAccept2).status).toBe("open");
+    expect(workerRow(wAccept2).worktree_path).not.toBe(buildRow.worktree_path);
+    expect(workerRow(wAccept2).branch).not.toBe(buildRow.branch);
+    expect(workerRow(wReview2)).toMatchObject({ status: "open", branch: null });
+    expect(workerRow(wReview2).worktree_path).not.toBe(buildRow.worktree_path);
+
+    expect(ledger.getWorktreeSyncTask(wBuild2)).toMatchObject({ kind: "sync", worktreePath: buildRow.worktree_path });
+    await runWorktreeSync(wBuild2);
+    await runWorktreeCreate(wAccept2);
+    await runWorktreeCreate(wReview2);
+
+    const firstMsgId = (wid: WorkerId) =>
+      db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", sessionOf(wid).conversation_id)!.id;
+    expect(ledger.waitsForFirstTurn(sessionOf(wBuild2).id, firstMsgId(wBuild2))).toBe(false);
+    expect(ledger.waitsForFirstTurn(sessionOf(wAccept2).id, firstMsgId(wAccept2))).toBe(false);
+    expect(ledger.waitsForFirstTurn(sessionOf(wReview2).id, firstMsgId(wReview2))).toBe(false);
+    expect(git(workerRow(wAccept2).worktree_path, "rev-parse", "HEAD")).toBe(sha1);
+
+    const g2 = createGraph([
+      { key: "build", title: "实现", brief: "完成开发", deps: [] },
+      { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
+    ]);
+    const wB1 = g2.nodes.find((n) => n.key === "build")!.activeWorkerId!;
+    await runWorktreeCreate(wB1);
+    const b1Row = workerRow(wB1);
+    writeFileSync(join(b1Row.worktree_path, "a.ts"), "export const a = 66;\n");
+    git(b1Row.worktree_path, "commit", "-am", "g2 v1");
+    git(b1Row.worktree_path, "push", "origin", b1Row.branch!);
+    await reportTurn(wB1, report({ summary: "初版完成" }));
+
+    const wA1 = graphNow(g2.id).nodes.find((n) => n.key === "accept")!.activeWorkerId!;
+    expect(workerRow(wA1).base_commit).toBeNull();
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId: wA1 });
+    createSessionStore(db).update(sessionOf(wA1).id, { status: "ended", pid: null });
+
+    const wB2 = ledger.hubCall(lin.sessionId, "worker.start", { graphId: g2.id, node: "build", task: "继续修" }).data.worker.id;
+    const wA2 = ledger.hubCall(lin.sessionId, "worker.start", { graphId: g2.id, node: "accept", task: "重派验收" }).data.worker.id;
+    expect(workerRow(wA2).worktree_path).not.toBe(b1Row.worktree_path);
+    expect(ledger.getWorktreeSyncTask(wB2)).toMatchObject({ kind: "sync", worktreePath: b1Row.worktree_path });
+
+    await runWorktreeSync(wB2);
+    writeFileSync(join(b1Row.worktree_path, "a.ts"), "export const a = 77;\n");
+    git(b1Row.worktree_path, "commit", "-am", "g2 v2");
+    git(b1Row.worktree_path, "push", "origin", b1Row.branch!);
+    const sha2 = git(b1Row.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wB2, report({ summary: "补修完成" }));
+    createSessionStore(db).update(sessionOf(wB2).id, { status: "ended", pid: null });
+
+    await runWorktreeCreate(wA2);
+    expect(git(workerRow(wA2).worktree_path, "rev-parse", "HEAD")).toBe(sha2);
+    expect(ledger.waitsForFirstTurn(sessionOf(wA2).id, firstMsgId(wA2))).toBe(false);
   });
 });

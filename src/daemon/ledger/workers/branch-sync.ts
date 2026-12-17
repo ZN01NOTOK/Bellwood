@@ -83,7 +83,11 @@ export function syncWorktreeBranchIn(
     `UPDATE workers AS w SET branch = ? WHERE ${ON_WORKTREE} AND worktree_path = ? AND branch IS NOT ? RETURNING id`,
     actualBranch, worktreePath, actualBranch,
   );
-  const updatedGraphIds = [...new Set(steps.map(({ graph_id }) => graph_id))];
+  const workerGraphs = rows.length === 0 ? [] : db.all<{ graph_id: number }>(
+    "SELECT DISTINCT graph_id FROM task_graph_steps WHERE json_extract(worker_ids_json, '$[#-1]') IN (SELECT value FROM json_each(?))",
+    JSON.stringify(rows.map(({ id }) => id)),
+  );
+  const updatedGraphIds = [...new Set([...steps, ...workerGraphs].map(({ graph_id }) => graph_id))];
   for (const graphId of updatedGraphIds) {
     db.run("UPDATE task_graphs SET updated_at = ? WHERE id = ?", t, graphId);
     publishGraph?.(p, graphId);
@@ -100,6 +104,7 @@ const COMMIT_SYNC_WHERE = `EXISTS (
     AND ${MEMBERSHIP}
     AND w.id = json_extract(s.worker_ids_json, '$[#-1]')
     AND COALESCE(json_extract(s.artifact_json, '$.commit'), '') <> ?
+    AND (s.status <> 'done' OR COALESCE(json_extract(s.artifact_json, '$.commitRecordedByPm'), 0) <> 1)
     AND (COALESCE(json_extract(s.artifact_json, '$.commit'), '') = '' OR NOT EXISTS (
       SELECT 1 FROM workers newer WHERE newer.worktree_path = w.worktree_path AND newer.id > w.id
     ))
@@ -120,7 +125,7 @@ export function syncWorktreeCommitIn(
   const t = now();
   const steps = db.all<{ graph_id: TaskGraphId }>(
     `UPDATE task_graph_steps AS s
-        SET artifact_json = json_set(COALESCE(s.artifact_json, '{}'), '$.commit', ?), updated_at = ?
+        SET artifact_json = json_remove(json_set(COALESCE(s.artifact_json, '{}'), '$.commit', ?), '$.commitRecordedByPm'), updated_at = ?
       WHERE ${COMMIT_SYNC_WHERE} RETURNING graph_id`,
     commit, t, worktreePath, commit, commit,
   );

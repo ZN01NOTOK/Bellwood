@@ -611,6 +611,7 @@ describe("worktree.create 处理函数（m3-plan 第 3 节接口约定）", () =
     expect(t.probePr).toHaveBeenCalledWith("/code/foo", "hub/2-impl");
     expect(t.recordReviewSnapshot).toHaveBeenCalledWith(3, {
       sha: "c0ffee", local: "dead02", remote: { name: "up", sha: "beef01" }, pr: { number: 7, state: "OPEN", url: "https://x/pull/7" },
+      expectedDeliveryCommit: "beef01",
     });
     expect(t.noteWorkspaceCheckout).toHaveBeenCalledWith(3, { branch: "hub/2-impl", commit: "c0ffee", findings: [{ kind: "remote_ahead", remote: "up", local: "dead02" }] });
     expect(t.calls).toEqual(["resolveTip", "addWorktree", "recordReviewSnapshot", "noteWorkspaceCheckout", "onWorktreeCreated"]);

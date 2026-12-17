@@ -15,7 +15,7 @@ import {
 import { userBlockedPmNote } from "../user-blockers.ts";
 import { wakeGraphPmIn } from "../pm-notices.ts";
 import { stopQueuedDeliveryNotesIn } from "./delivery.ts";
-import { recomputeGraphProgressIn } from "./progress.ts";
+import { invalidateStaleReviewIn, recomputeGraphProgressIn } from "./progress.ts";
 import { slotHeldText } from "./text.ts";
 import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, toTaskNode, workerIdsOf } from "./rows.ts";
 import { assertSlotFreeForWorkerIn } from "./slot-queue.ts";
@@ -154,6 +154,7 @@ export function bindWorkerStartedIn(
   const prevIds = workerIdsOf(node);
   const nextIds = prevIds.includes(workerId) ? prevIds : [...prevIds, workerId];
   const t = g.now();
+  if (node.review === 1) invalidateStaleReviewIn(g, p, node, t, "retry");
   const setAgent = agent !== undefined ? 1 : 0;
   const sandboxPending = sandboxApprovalPendingForStep(g.db, node.id);
   g.db.run(
@@ -321,7 +322,9 @@ function reopenDoneStepIn(g: TaskGraphCtx, p: Pending, workerId: WorkerId): void
     );
   }
   assertSlotFreeForWorkerIn(g, reopened, workerId);
-  g.db.run("UPDATE task_graph_steps SET status = 'running', active_worker_id = ?, artifact_json = ?, updated_at = ? WHERE id = ?", workerId, artifactWithoutWaitReason(reopened), g.now(), reopened.id);
+  const t = g.now();
+  if (reopened.review === 1) invalidateStaleReviewIn(g, p, reopened, t, "retry");
+  g.db.run("UPDATE task_graph_steps SET status = 'running', active_worker_id = ?, artifact_json = ?, updated_at = ? WHERE id = ?", workerId, artifactWithoutWaitReason(reopened), t, reopened.id);
   recomputeGraphProgressIn(g, p, graphRow);
   stopQueuedDeliveryNotesIn(g, p, graphRow.conversation_id, graphRow.id);
   pushSlimGraphIn(g, p, graphRow.id);
@@ -339,6 +342,7 @@ export function onWorkerResumedIn(g: TaskGraphCtx, p: Pending, workerId: WorkerI
   assertUpstreamsDone(attnNode.node_key, byKey, incoming, `继续执行下游 Worker #${workerId}`);
   assertSlotFreeForWorkerIn(g, attnNode, workerId);
   const t = g.now();
+  if (attnNode.review === 1) invalidateStaleReviewIn(g, p, attnNode, t, "retry");
   leaveStepIn(g.db, attnNode, {
     status: "running",
     waitingFor: null,

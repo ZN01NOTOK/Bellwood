@@ -1,6 +1,6 @@
 import { readStepNoOuterSandbox, sandboxApprovalPendingForStep } from "../sandbox-approvals.ts";
 import { DEFAULT_AGENT_VENDOR, type AgentVendor } from "../../../shared/vendors.ts";
-import type { AgentSessionRow, MessageId, TaskNodeKey } from "../../../shared/domain.ts";
+import type { AgentSessionRow, MessageId, TaskGraphId, TaskNodeKey } from "../../../shared/domain.ts";
 import type { HubCallContext } from "../../../shared/ledger.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { PmNoticeSubject } from "../../../shared/pm-notice.ts";
@@ -9,6 +9,8 @@ import { readWorkerCapabilities } from "../capability-rows.ts";
 import type { Pending } from "../context.ts";
 import type { LedgerPersona } from "../persona.ts";
 import { wakeGraphPmIn } from "../pm-notices.ts";
+import { stopQueuedDeliveryNotesIn } from "./delivery.ts";
+import { reviewDeliveryProblem, reviewTargetOfStep } from "./review-evidence.ts";
 import {
   buildStepFirstMessage,
   formatStepUserBlockedMessage,
@@ -16,10 +18,10 @@ import {
   renderGraphStepTask,
 } from "../task-graph-handoff.ts";
 import { userBlockedPmNote } from "../user-blockers.ts";
-import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, readStoredArtifact, readyOutcomeOf, serializeArtifact, workerIdsOf } from "./rows.ts";
+import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, readStoredArtifact, readyOutcomeOf, serializeArtifact, withoutReviewEvidence, workerIdsOf } from "./rows.ts";
 import { admitStep, queueStep, unqueueSteps } from "./slots.ts";
 import { validateDagAndOrder } from "./spec.ts";
-import { buildGraphMaps, hasPendingStepAsk, pendingAsk, stepAskOf, touchGraph } from "./store.ts";
+import { buildGraphMaps, getGraphRow, hasPendingStepAsk, pendingAsk, pushSlimGraphIn, stepAskOf, touchGraph } from "./store.ts";
 import { collectDirectUpstreams } from "./upstream.ts";
 import { resolveWorkspacePlan } from "./workspace.ts";
 import {
@@ -57,22 +59,26 @@ function setStepState(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, st
   g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, artifact_json = ?, updated_at = ? WHERE id = ?", status, waitingFor, artifactJson, run.t, node.id);
 }
 
-export function invalidateStaleReviewIn(g: TaskGraphCtx, p: Pending, node: TaskNodeDbRow, t: number): boolean {
-  if (node.review !== 1 || node.skipped !== 0 || node.active_worker_id !== null) return false;
+export function invalidateStaleReviewIn(g: TaskGraphCtx, p: Pending, node: TaskNodeDbRow, t: number, via: "patch" | "delivery" | "retry" | "reconcile"): boolean {
+  if (node.skipped !== 0 || (node.active_worker_id !== null && via !== "retry" && via !== "reconcile")) return false;
   const { artifact, checkpointPending, waitReason } = readStoredArtifact(node.artifact_json);
   const ask = stepAskOf(g, node);
   const clearGate = ask?.gateRef?.checkpoint === true;
-  if (node.status !== "done" && !checkpointPending && !clearGate && !artifact?.reviewVerdict && !artifact?.verifiedCommit) return false;
+  const ordinaryAskId = ask !== null && !clearGate ? node.gate_ask_message_id : null;
+  const hasReportFiles = artifact?.deliverables?.some((file) => file.origin?.messageId !== ordinaryAskId);
+  if (node.status !== "done" && !checkpointPending && !clearGate && !artifact?.reviewVerdict && !artifact?.verifiedCommit && !hasReportFiles) return false;
   const unanswered = pendingAsk(ask);
   if (clearGate && node.gate_ask_message_id !== null && unanswered) {
     g.messages.settleAskIn(p, node.gate_ask_message_id, { by: "close" });
   }
-  if (node.status === "done" || checkpointPending || clearGate) {
+  if (node.status !== "running" && (node.status === "done" || checkpointPending || clearGate)) {
     const waitingForAnswer = !clearGate && unanswered;
-    node.status = waitingForAnswer ? "waiting" : "pending";
-    node.waiting_for = waitingForAnswer ? "user" : null;
+    const waitForPm = via === "reconcile" || (via === "patch" && node.status === "waiting");
+    node.status = waitingForAnswer || waitForPm ? "waiting" : "pending";
+    node.waiting_for = waitingForAnswer ? "user" : waitForPm ? "pm" : null;
   }
-  node.artifact_json = serializeArtifact(null, false, undefined, node.status === "waiting" ? waitReason : undefined);
+  const remainingWait = node.status === "waiting" && waitReason !== "review_failed" ? waitReason : undefined;
+  node.artifact_json = serializeArtifact(withoutReviewEvidence(artifact, ordinaryAskId), false, undefined, remainingWait);
   if (clearGate) {
     node.gate_question = null;
     node.gate_options_json = null;
@@ -92,6 +98,24 @@ export function invalidateStaleReviewIn(g: TaskGraphCtx, p: Pending, node: TaskN
     node.id,
   );
   return true;
+}
+
+export function publishReconciledDeliveryIn(g: TaskGraphCtx, p: Pending, graphId: TaskGraphId): void {
+  const graphRow = getGraphRow(g.db, graphId);
+  if (graphRow?.status === "active") {
+    const maps = buildGraphMaps(g.db, graphId);
+    const t = g.now();
+    let invalidated = false;
+    for (const step of maps.nodeRows) {
+      if (step.review !== 1 || step.skipped !== 0 || step.artifact_json === null) continue;
+      const target = reviewTargetOfStep(g.db, step);
+      if (target?.snapshot != null && reviewDeliveryProblem(g.db, { graphRow, step, ...maps }, target) !== null) {
+        if (invalidateStaleReviewIn(g, p, step, t, "reconcile")) invalidated = true;
+      }
+    }
+    if (invalidated) stopQueuedDeliveryNotesIn(g, p, graphRow.conversation_id, graphId);
+  }
+  pushSlimGraphIn(g, p, graphId);
 }
 
 function retractIfUpstreamReopened(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow): boolean {
@@ -339,7 +363,7 @@ export function recomputeGraphProgressIn(
     const upsDone = incoming.every((u) => settled.has(u));
     const newlyUnblocked = upsDone && incoming.some((u) => touched.has(u));
     if (retractBlockedWaiting && !upsDone) {
-      if (!invalidateStaleReviewIn(g, p, node, t)) {
+      if (node.review !== 1 || !invalidateStaleReviewIn(g, p, node, t, "delivery")) {
         retractIfUpstreamReopened(g, run, node);
       }
     }

@@ -382,10 +382,16 @@ async function startingTip(deps: WorktreeHandlerDeps, repo: string, checkout: Wo
   return { branch, tip: await deps.resolveTip(repo, branch, checkout.expected ?? null) };
 }
 
-async function recordReviewStart(deps: WorktreeHandlerDeps, workerId: WorkerId, repo: string, branch: string, sha: string, tip: BranchTip): Promise<void> {
+async function recordReviewStart(
+  deps: WorktreeHandlerDeps, workerId: WorkerId, repo: string, branch: string, sha: string, tip: BranchTip, expectedDeliveryCommit: string | undefined,
+): Promise<void> {
   const seen = await deps.probePr(repo, branch);
   const pr = seen !== null && !("unavailable" in seen) ? seen : null;
-  deps.ledger.recordReviewSnapshot(workerId, { sha, local: tip.local, remote: tip.remote, pr });
+  const missing = tip.findings.find((finding) => finding.kind === "expected_missing");
+  deps.ledger.recordReviewSnapshot(workerId, {
+    sha, local: tip.local, remote: tip.remote, pr, expectedDeliveryCommit: expectedDeliveryCommit ?? null,
+    ...(missing === undefined ? {} : { missingDeliveredCommit: missing.expected }),
+  });
 }
 
 const isDisposableCheckout = (kind: WorktreeTask["checkout"]["kind"]): boolean =>
@@ -430,7 +436,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
         ...(placement.prepareDir ? { prepareDir: placement.prepareDir } : {}),
       });
       if (start !== null) {
-        if (checkout.kind === "review") await recordReviewStart(deps, workerId, task.repo, start.branch, baseCommit, start.tip);
+        if (checkout.kind === "review") await recordReviewStart(deps, workerId, task.repo, start.branch, baseCommit, start.tip, checkout.expected);
         deps.ledger.noteWorkspaceCheckout(workerId, { branch: start.branch, commit: baseCommit, findings: start.tip.findings });
       }
       if (task.setupCommand === null) {

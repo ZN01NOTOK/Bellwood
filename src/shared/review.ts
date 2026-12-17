@@ -14,6 +14,8 @@ export interface ReviewSnapshot {
   local?: string | null;
   remote: { name?: string; sha: string | null } | null;
   pr: WorkerPr | null;
+  expectedDeliveryCommit?: string | null;
+  missingDeliveredCommit?: string;
 }
 
 export interface ReviewTarget {
@@ -51,7 +53,7 @@ export function parseReviewCommit(raw: string): string | null {
 
 const SHORT_SHA_MIN = 7;
 
-function sameCommit(written: string | null, sha: string): boolean {
+export function reviewShaMatches(written: string | null, sha: string): boolean {
   if (written === null) return false;
   return /^[0-9a-f]+$/u.test(written) && written.length >= SHORT_SHA_MIN && sha.toLowerCase().startsWith(written);
 }
@@ -62,7 +64,10 @@ export function reviewReportProblem(
 ): string | null {
   if (report.verdict === null) return `审查没写“${REVIEW_VERDICT_FIELD}”或写错了（只能是 ${REVIEW_VERDICTS.join("、")}）`;
   if (target.snapshot === null) return `审查目录没记下被审分支 ${target.branch} 开审时的提交，没法核对`;
-  if (!sameCommit(report.verifiedCommit, target.snapshot.sha)) {
+  if (report.verdict === "PASS" && target.snapshot.missingDeliveredCommit !== undefined) {
+    return `被审分支 ${target.branch} 缺少已交付提交 ${target.snapshot.missingDeliveredCommit}，当前检出的版本仅供排查，不能通过审查。请确认交付提交在被审分支上再重新审查。`;
+  }
+  if (!reviewShaMatches(report.verifiedCommit, target.snapshot.sha)) {
     return `审查的“${REVIEW_SHA_FIELD}”写的是 ${report.verifiedCommit ?? "（没写）"}，被审的是分支 ${target.branch} 的提交 ${target.snapshot.sha}`;
   }
   return null;

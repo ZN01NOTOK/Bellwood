@@ -13,8 +13,9 @@ import { formatStepWaitingPmMessage } from "../task-graph-handoff.ts";
 import type { ReportMessage } from "../workers.ts";
 import { syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
 import { recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
-import { isStoredCheckpoint, readStoredArtifact, serializeArtifact } from "./rows.ts";
-import { getGraphRow, hasPendingStepAsk, isGraphAllSettled, leaveStepIn, pushSlimGraphIn, stepOfActiveWorker, stepPosition, touchGraph } from "./store.ts";
+import { reviewDeliveryProblem } from "./review-evidence.ts";
+import { isStoredCheckpoint, readStoredArtifact, serializeArtifact, withoutReviewEvidence } from "./rows.ts";
+import { buildGraphMaps, getGraphRow, hasPendingStepAsk, isGraphAllSettled, leaveStepIn, pendingAsk, pushSlimGraphIn, stepAskOf, stepOfActiveWorker, stepPosition, touchGraph } from "./store.ts";
 import type { TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
 type OkReport = Extract<ParsedWorkerReport, { kind: "ok" }>["report"];
@@ -36,8 +37,10 @@ interface TurnRun {
   artifactJson: string | null;
 }
 
-function mergeReportArtifact(node: TaskNodeDbRow, worker: ReportWorker, parsed: ParsedWorkerReport, opts: TurnReportOpts | undefined, prUrl: string | null): TaskArtifact {
-  const prevArtifact = readStoredArtifact(node.artifact_json).artifact ?? {};
+function mergeReportArtifact(
+  node: TaskNodeDbRow, worker: ReportWorker, parsed: ParsedWorkerReport, opts: TurnReportOpts | undefined, prUrl: string | null,
+): TaskArtifact {
+  const { commitRecordedByPm: _recordedByPm, ...prevArtifact } = readStoredArtifact(node.artifact_json).artifact ?? {};
   const reportDeliverables =
     parsed.kind === "ok" && opts?.reportMessage != null ? stepDeliverablesOfReport(parsed.report, opts.reportMessage) : [];
   return {
@@ -46,7 +49,7 @@ function mergeReportArtifact(node: TaskNodeDbRow, worker: ReportWorker, parsed: 
     ...(worker.branch ? { branch: worker.branch } : {}),
     ...(parsed.kind === "ok" && parsed.report.legacyCommit ? { commit: parsed.report.legacyCommit } : {}),
     ...(prUrl ? { prUrl } : {}),
-    ...(parsed.kind === "ok" ? { summary: truncateChars(parsed.report.summary, MAX_NODE_ARTIFACT_SUMMARY_CHARS) } : {}),
+    ...(parsed.kind === "ok" ? { summary: truncateChars(parsed.report.summary, MAX_NODE_ARTIFACT_SUMMARY_CHARS), reviewEvidenceInvalidated: undefined } : {}),
     ...(worker.review !== null && parsed.kind === "ok"
       ? {
           reviewVerdict: parsed.report.verdict ?? undefined,
@@ -167,16 +170,27 @@ export function onWorkerTurnReportIn(
   if (node === undefined) return { handled: false, graphStep: false };
   const graphRow = getGraphRow(g.db, node.graph_id);
   if (graphRow === undefined || graphRow.status !== "active") return { handled: false, graphStep: true };
+  let reviewStop = reviewStopOf(worker, parsed, forcedNote, opts);
+  if (reviewStop === null && worker.review !== null && parsed.kind === "ok" && parsed.report.verdict === "PASS") {
+    const problem = reviewDeliveryProblem(g.db, { graphRow, step: node, ...buildGraphMaps(g.db, graphRow.id) }, worker.review);
+    if (problem !== null) reviewStop = { label: "无法确认审查与交付一致", detail: problem };
+  }
+  const completed = reviewStop === null && forcedNote === null && parsed.kind === "ok" && parsed.report.status === "done" && parsed.report.deviation === null;
+  const followingUp = opts?.hasPendingFollowup === true;
+  // Review workers verify the reviewed branch outside the transaction before their PASS counts.
+  if (completed && !followingUp && worker.review !== null && opts?.reviewVerified === undefined) return { handled: true, outcome: "verify" };
   const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
-  const mergedArtifact = mergeReportArtifact(node, worker, parsed, opts, prUrl);
-  const pendingAsk = hasPendingStepAsk(g, node);
-  const run: TurnRun = { node, graphRow, artifactJson: serializeArtifact(mergedArtifact, pendingAsk && isStoredCheckpoint(node)) };
-  if (opts?.hasPendingFollowup === true) return saveArtifactOnlyIn(g, p, run);
-  const reviewStop = reviewStopOf(worker, parsed, forcedNote, opts);
-  if (reviewStop === null && forcedNote === null && parsed.kind === "ok" && parsed.report.status === "done" && parsed.report.deviation === null) {
-    // Review workers verify the reviewed branch outside the transaction before their PASS counts.
-    if (worker.review !== null && opts?.reviewVerified === undefined) return { handled: true, outcome: "verify" };
-    if (node.confirm === 1 && !pendingAsk) {
+  const ask = stepAskOf(g, node);
+  const waitingForAsk = pendingAsk(ask);
+  const reportedArtifact = mergeReportArtifact(node, worker, parsed, opts, prUrl);
+  const unverifiedPass = worker.review !== null && parsed.kind === "ok" && parsed.report.verdict === "PASS" &&
+    (!completed || opts?.reviewVerified === undefined);
+  const ordinaryAskId = ask !== null && ask.gateRef?.checkpoint !== true ? node.gate_ask_message_id : null;
+  const mergedArtifact = unverifiedPass ? withoutReviewEvidence(reportedArtifact, ordinaryAskId) : reportedArtifact;
+  const run: TurnRun = { node, graphRow, artifactJson: serializeArtifact(mergedArtifact, waitingForAsk && isStoredCheckpoint(node)) };
+  if (followingUp) return saveArtifactOnlyIn(g, p, run);
+  if (completed) {
+    if (node.confirm === 1 && !waitingForAsk) {
       const checkpointRun = { ...run, artifactJson: serializeArtifact(mergedArtifact, true) };
       return brakeToPmIn(g, p, checkpointRun, worker.id, { parsed, rawBody, forcedNote, reviewStop, checkpoint: true });
     }

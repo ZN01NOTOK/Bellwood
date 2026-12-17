@@ -19,8 +19,9 @@ import { wakeGraphPmIn, wakePmForSettledLeafIn } from "../pm-notices.ts";
 import { sandboxApprovalPendingForStep } from "../sandbox-approvals.ts";
 import { formatStepWaitingPmMessage } from "../task-graph-handoff.ts";
 import { stopQueuedDeliveryNotesIn, syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
-import { recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
-import { artifactWithoutCheckpoint, artifactWithoutWaitReason, hasText, isStoredCheckpoint, readStoredArtifact, serializeArtifact, workerIdsOf } from "./rows.ts";
+import { invalidateStaleReviewIn, recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
+import { reviewDeliveryProblem, reviewTargetOfStep } from "./review-evidence.ts";
+import { artifactWithoutCheckpoint, artifactWithoutWaitReason, hasText, isStoredCheckpoint, readStoredArtifact, serializeArtifact, withoutReviewEvidence, workerIdsOf } from "./rows.ts";
 import { buildGraphMaps, hasPendingStepAsk, isGraphAllSettled, loadGraph, publishGraphIn, stepPosition, touchGraph } from "./store.ts";
 import { formatCheckpointRejectionMessage, formatWorkerDecisionMessage, turnedListText } from "./text.ts";
 import { emptyProgress, type ProgressResult, type TaskGraphCtx, type TaskGraphDbRow, type TaskNodeDbRow } from "./types.ts";
@@ -109,8 +110,16 @@ function wakePmAfterCheckpointPassIn(g: TaskGraphCtx, p: Pending, run: DecisionR
 
 function passCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): DecisionResult {
   const { graphRow, node, input, t } = run;
-  const { byKey, incoming } = buildGraphMaps(g.db, graphRow.id);
-  assertUpstreamsDone(node.node_key, byKey, incoming, "提前放行下游检查点");
+  const maps = buildGraphMaps(g.db, graphRow.id);
+  assertUpstreamsDone(node.node_key, maps.byKey, maps.incoming, "提前放行下游检查点");
+  if (node.review === 1) {
+    const { artifact } = readStoredArtifact(node.artifact_json);
+    if (!artifact?.verifiedCommit || (artifact.reviewVerdict !== "PASS" && artifact.reviewVerdict !== "PASS+NOTES")) {
+      throw fail("conflict", `步骤「${node.node_key}」没有有效的审查结论。请重新审查后再确认。`);
+    }
+    const problem = reviewDeliveryProblem(g.db, { graphRow, step: node, ...maps }, reviewTargetOfStep(g.db, node));
+    if (problem !== null) throw fail("conflict", `${problem}。请重新审查后再确认。`);
+  }
   const wasAllSettled = isGraphAllSettled(g.db, graphRow.id);
   const endedWid = node.active_worker_id;
   const cleanedArtifactJson = artifactWithoutCheckpoint(node);
@@ -166,7 +175,7 @@ function rejectCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): Deci
       WHERE id = ?`,
     resumed ? "running" : "waiting",
     resumed ? null : "pm",
-    serializeArtifact(artifact, false, checkpointRejectionClientId),
+    serializeArtifact(node.review === 1 ? withoutReviewEvidence(artifact) : artifact, false, checkpointRejectionClientId),
     t,
     node.id,
   );
@@ -196,6 +205,7 @@ function sendToWorkerIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionT
     maxTimeMs: node.max_time_ms,
   });
   if (delivered === null) return null;
+  if (node.review === 1) invalidateStaleReviewIn(g, p, node, t, "retry");
   g.db.run(
     "UPDATE task_graph_steps SET status = 'running', waiting_for = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ?",
     artifactWithoutWaitReason(node),

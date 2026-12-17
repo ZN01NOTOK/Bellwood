@@ -328,7 +328,14 @@ function planPatch(g: TaskGraphCtx, caller: PmCaller, args: HubArgs<"graph.patch
     finalEdges,
   );
   const changedTargets = changedDependencyTargets(existingEdges, finalEdges);
-  for (const u of updates) if (u.cur.base !== u.nextBase) changedTargets.add(u.cur.node_key);
+  for (const u of updates) {
+    if (u.cur.base !== u.nextBase || u.cur.review !== u.nextReview || u.cur.brief !== u.nextBrief || u.cur.role !== u.nextRole) {
+      changedTargets.add(u.cur.node_key);
+    }
+  }
+  for (const key of changedTargets) {
+    if (nodesByKey.get(key)?.review !== 1 && updatedByKey.get(key)?.nextReview !== 1) changedTargets.delete(key);
+  }
   return { graphRow, patch, lists, existingNodes, nodesByKey, removeKeySet, added, updates, doneSteps, finalEdges, rankOf, nextGoal, changedTargets };
 }
 
@@ -346,7 +353,7 @@ function applyPatchIn(g: TaskGraphCtx, p: Pending, plan: PatchPlan): void {
   const t = g.now();
   for (const key of plan.changedTargets) {
     const node = plan.nodesByKey.get(key);
-    if (node) invalidateStaleReviewIn(g, p, node, t);
+    if (node) invalidateStaleReviewIn(g, p, node, t, "patch");
   }
   if (patch.title !== undefined) {
     g.db.run("UPDATE task_graphs SET title = ?, updated_at = ? WHERE id = ?", validateGraphTitle(patch.title), t, graphRow.id);

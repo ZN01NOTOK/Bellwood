@@ -1601,7 +1601,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       agentTimeoutMs: 500,
     });
     try {
-      // 1) Normal turn runs on the explicitly chosen unknown vendor (agy), not auto fallback (claude).
       const seenVendors: string[] = [];
       driver.onTurn = async ({ sessionId, input, emit }) => {
         const row = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", sessionId)!;
@@ -1614,7 +1613,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       expect(cmdDirect.status).toBe("answered");
       expect(cmdDirect.vendor).toBe("agy");
 
-      // 2) Cold turn on unknown vendor hits auth failure with zero side effects -> retries on available claude via isRetryableVendorSwitchFailure.
       seenVendors.length = 0;
       driver.onTurn = async ({ sessionId, input, emit }) => {
         const row = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", sessionId)!;
@@ -1640,7 +1638,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       expect(cmdRetry.vendor).toBe("claude");
       expect(cmdRetry.plan?.reply).toContain("鉴权失败后回退到可用厂商");
 
-      // 3) Warm observedQuota skips quota-limited unknown vendor immediately.
       observedQuota.observeTurnError("agy", "429 rate_limit_error", { model: agyPreset.id });
       seenVendors.length = 0;
       const cmdWarm = await unknownDispatcher.submitCommand({ clientId: "unk-warm-1", text: "热缓存跳过限额 unknown 厂商" });

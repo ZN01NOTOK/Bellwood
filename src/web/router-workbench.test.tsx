@@ -2715,14 +2715,12 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     await openRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
-    // 1. Auto 模式：挑 available 厂商
     const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${availablePresetShort}`) });
     await user.click(trigger);
     const popover = await screen.findByRole("dialog", { name: "Router model" });
     const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
     expect(within(group).getByRole("radio", { name: new RegExp(`Auto.*${availablePresetShort}`) })).toHaveAttribute("aria-checked", "true");
 
-    // 2. 点选 unknown 厂商：顶栏按钮立即显示该 unknown 厂商及其模型，与浮层单选点完全一致（绝不静默显示回 available 厂商）
     await user.click(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) }));
     await waitFor(() => expect(putCalls()).toHaveLength(1));
     expect(putCalls()[0]!.body).toEqual({
@@ -2774,7 +2772,6 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     await openRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
-    // 1. 顶栏显示 Auto + 回退命中的短模型名（而非把未选中的回退厂商伪装成已显式选中），title 说明原厂商未登录，零 · | / 连接符
     const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${availablePresetShort}`) });
     expect(trigger).toHaveTextContent("Auto");
     expect(trigger).toHaveTextContent(availablePresetShort);
@@ -2782,7 +2779,6 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(trigger.getAttribute("title")).toContain(`${signedOutSpec.label}: Not signed in`);
     expect(trigger.getAttribute("title")).not.toMatch(/[·|/]/);
 
-    // 2. 展开浮层：Auto 单选点亮（与顶栏一致），原保存厂商禁用行显示 Not signed in，打开浮层本身不触发 PUT
     await user.click(trigger);
     const popover = await screen.findByRole("dialog", { name: "Router model" });
     expect(popover.textContent).not.toMatch(/[·|/]/);
@@ -2795,7 +2791,6 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(within(popover).queryByRole("button", { name: /Model/ })).toBeNull();
     expect(putCalls()).toHaveLength(0);
 
-    // 3. 用户主动点击 Auto 可清除失效的持久化厂商偏好，移除 Not signed in 残留行
     await user.click(autoRadio);
     await waitFor(() => expect(putCalls()).toHaveLength(1));
     expect(putCalls()[0]!.body).toEqual({ vendor: null, model: null, effort: null });

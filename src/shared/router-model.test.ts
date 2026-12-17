@@ -40,13 +40,17 @@ describe("resolveRouterModelPreview（网页预览：服务端状态还没回来
   const first = VENDOR_LIST[0]!;
   const second = VENDOR_LIST[1]!;
 
-  it("previews Auto on the first vendor preset while every bundled catalog is still probing", () => {
+  it("matches the runtime while bundled catalogs are still probing: Auto names no unprobed vendor while an explicit vendor still resolves", () => {
     const catalogs = catalogsWith(() => "unknown", "bundled").map((c) => ({ ...c, probing: true }));
-    expect(resolveRouterModel(null, catalogs).ok).toBe(false);
-    expect(resolveRouterModelPreview(null, catalogs)).toMatchObject({
+    expect(resolveRouterModel(null, catalogs)).toMatchObject({ ok: false, code: "no_available_vendor", preferredVendor: null });
+    expect(resolveRouterModelPreview(null, catalogs)).toEqual(resolveRouterModel(null, catalogs));
+    const explicit = { vendor: first.id, model: null, effort: null };
+    expect(resolveRouterModelPreview(explicit, catalogs)).toEqual(resolveRouterModel(explicit, catalogs));
+    expect(resolveRouterModelPreview(explicit, catalogs)).toMatchObject({
       ok: true,
       vendor: first.id,
       model: first.models.routerDefault.model,
+      source: "explicit",
     });
   });
 
@@ -63,17 +67,13 @@ describe("resolveRouterModelPreview（网页预览：服务端状态还没回来
     });
   });
 
-  it("previews Auto on a vendor whose probe is still pending and skips unusable vendors", () => {
-    const catalogs = catalogsWith((vendor) => (vendor === first.id ? "signed_out" : vendor === second.id ? "unknown" : "not_installed")).map(
-      (c) => (c.vendor === second.id ? { ...c, probing: true } : c),
-    );
-    expect(resolveRouterModelPreview(null, catalogs)).toMatchObject({ ok: true, vendor: second.id });
-  });
-
-  it("matches the runtime for Auto once the only selectable vendor has settled as unknown", () => {
-    const catalogs = catalogsWith((vendor) => (vendor === first.id ? "signed_out" : vendor === second.id ? "unknown" : "not_installed"));
-    expect(resolveRouterModel(null, catalogs)).toMatchObject({ ok: false, code: "needs_sign_in", preferredVendor: null });
-    expect(resolveRouterModelPreview(null, catalogs)).toEqual(resolveRouterModel(null, catalogs));
+  it("matches the runtime for Auto when the only selectable vendor is unknown, even during a cached vendor catalog probe", () => {
+    const settled = catalogsWith((vendor) => (vendor === first.id ? "signed_out" : vendor === second.id ? "unknown" : "not_installed"));
+    const cachedProbing = settled.map((c) => (c.vendor === second.id ? { ...c, source: "vendor" as const, probing: true } : c));
+    for (const catalogs of [settled, cachedProbing]) {
+      expect(resolveRouterModel(null, catalogs)).toMatchObject({ ok: false, code: "needs_sign_in", preferredVendor: null });
+      expect(resolveRouterModelPreview(null, catalogs)).toEqual(resolveRouterModel(null, catalogs));
+    }
   });
 
   it("never reports an Auto fallback the runtime cannot make for a signed-out saved vendor, and still honors an explicit unknown vendor", () => {

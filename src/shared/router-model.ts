@@ -306,13 +306,5 @@ export function resolveRouterModelPreview(
   preference: RouterModelPreference | null | undefined,
   catalogs: readonly ModelCatalog[],
 ): RouterModelResolution {
-  const runtime = resolveRouterModel(preference, catalogs);
-  if (runtime.ok || runtime.preferredVendor !== null) return runtime;
-  // Dispatch waits for in-flight probes, so only those may still turn available; a settled unknown is what dispatch sees.
-  const probePending = (c: ModelCatalog): boolean => c.availability === "unknown" && c.probing === true;
-  if (!catalogs.some(probePending)) return runtime;
-  return resolveRouterModel(
-    preference,
-    catalogs.map((c) => (probePending(c) ? { ...c, availability: "available" as const } : c)),
-  );
+  return resolveRouterModel(preference, catalogs);
 }

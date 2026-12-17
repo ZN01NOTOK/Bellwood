@@ -2936,4 +2936,36 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
     expect(within(group).getByRole("radio", { name: unknownRow })).toBeEnabled();
   });
+
+  it("Auto during a cached vendor catalog refresh with unknown availability: trigger and Auto row stay plain Auto while the provider stays selectable", async () => {
+    const { catalogs: base, unknownSpec, unknownPresetShort } = settledUnknownCatalogs();
+    const catalogs = base.map((c) => (c.vendor === unknownSpec.id ? { ...c, probing: true } : c));
+    const { localApi } = installFleet({});
+    localApi.models = () => ({ status: 200, body: { catalogs } });
+
+    const user = userEvent.setup();
+    await openRouter();
+    const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
+
+    const unknownRow = new RegExp(`${unknownSpec.label}.*${unknownPresetShort}`);
+    const trigger = await screen.findByRole("button", { name: "Router model: Auto" });
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog", { name: "Router model" });
+    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
+    const unknownRadio = await within(group).findByRole("radio", { name: unknownRow });
+    expect(screen.getByRole("button", { name: "Router model: Auto" })).toHaveAttribute("title", "Auto");
+    expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(unknownRadio).toBeEnabled();
+
+    await user.click(unknownRadio);
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({
+      vendor: unknownSpec.id,
+      model: unknownSpec.models.routerDefault.model,
+      effort: unknownSpec.models.routerDefault.effort,
+    });
+    expect(
+      screen.getByRole("button", { name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`) }),
+    ).toBeInTheDocument();
+  });
 });

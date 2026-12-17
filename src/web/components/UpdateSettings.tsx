@@ -110,25 +110,25 @@ export function AboutSettings() {
   const line = failed || offer === null ? updateStatusLine(status, failed) : undefined;
   const notes = offer === null && status !== undefined ? status.releaseUrl : undefined;
   return (
-    <SettingsGroup title="About">
-      <div data-slot="settings-row" className={cn(INFO_ROW, "flex-wrap gap-x-4")}>
-        <div className="flex min-w-28 flex-1 flex-col">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="info-label truncate text-foreground">{PRODUCT_NAME}</span>
-            {status?.installKind === "source" && <span className="tool-badge type-pill shrink-0 px-2 py-0.5">Source</span>}
-          </div>
-          <div className="info-detail flex flex-wrap items-center gap-x-3 text-muted-foreground tabular-nums">
-            {status !== undefined && <span>{`v${status.currentVersion}`}</span>}
-            {line !== undefined && (
-              <span className="inline-flex items-center gap-2">
-                <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", failed ? "bg-caution" : "bg-success")} />
-                {line}
-              </span>
-            )}
+    <SettingsGroup label="About">
+      <div data-slot="settings-row" className={cn(INFO_ROW, "settings-version-row flex-wrap gap-x-4")}>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="info-label type-control text-foreground">Version</span>
+          <div className="settings-version-state flex min-w-0 flex-wrap gap-x-2 type-meta-wrap text-muted-foreground">
+            <span aria-live="polite" className="flex flex-wrap items-baseline gap-x-2">
+              {status !== undefined && <span>{`v${status.currentVersion}`}</span>}
+              {status?.installKind === "source" && <span className="tool-badge type-pill shrink-0 px-1.5">Source</span>}
+              {line !== undefined && (
+                <span className="inline-flex items-center gap-2">
+                  <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", failed || status?.status === "unavailable" ? "bg-caution" : "bg-success")} />
+                  {line}
+                </span>
+              )}
+            </span>
+            {notes !== undefined && <ReleaseNotes href={notes} />}
           </div>
         </div>
         <Details>
-          {notes !== undefined && <ReleaseNotes href={notes} />}
           <InfoAction disabled={checking} onClick={() => check.mutate()}>
             {checking && <Loader2 className="size-4" aria-hidden="true" />}
             Check for updates

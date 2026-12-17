@@ -339,16 +339,16 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(classOf(modalOverlay)).not.toContain("drawer-scrim");
     unmountModal();
 
-    const { unmount: unmountPage } = render(
+    const { unmount: unmountSettings } = render(
       <Dialog open>
-        <DialogContent workspace="page" title="Page">Body</DialogContent>
+        <DialogContent workspace="settings" title="Settings">Body</DialogContent>
       </Dialog>,
     );
-    const pageOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
-    expect(classOf(pageOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "bg-transparent"]));
-    expect(classOf(pageOverlay)).not.toContain("drawer-scrim");
-    expect(classOf(pageOverlay)).not.toContain("bg-[rgb(28_25_23_/_0.3)]");
-    unmountPage();
+    const settingsOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    expect(classOf(settingsOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "settings-scrim", "bg-[rgb(28_25_23_/_0.46)]", "dark:bg-[rgb(0_0_0_/_0.58)]"]));
+    expect(classOf(settingsOverlay)).not.toContain("drawer-scrim");
+    expect(settingsOverlay.querySelector(".settings-window-strip[data-window-drag]")).not.toBeNull();
+    unmountSettings();
 
     const { unmount: unmountDrawer } = render(
       <Dialog open>

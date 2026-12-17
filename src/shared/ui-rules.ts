@@ -115,9 +115,9 @@ export const UI_RULES = [
   {
     id: "ui:no-centered-workbench-modal",
     category: "containment",
-    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation, irreversible confirmations (max-w-110), and the frameless Image Lightbox.",
-    whenToUse: ["Editing, inspecting files or Workers, settings navigation, and quick Router follow-ups."],
-    neverUse: ["Centered scrimmed modal for multi-step workspace workflows, file preview, or settings"],
+    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation, irreversible confirmations (max-w-110), app-level Settings on roomy viewports, and the frameless Image Lightbox.",
+    whenToUse: ["Editing, inspecting files or Workers, and quick Router follow-ups."],
+    neverUse: ["Centered scrimmed modal for project workflows or ordinary file preview."],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" },
       { kind: "visual-rubric", principleId: "U6" },
@@ -198,7 +198,7 @@ export const UI_RULES = [
   {
     id: "ui:focus-and-escape-stack",
     category: "a11y",
-    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts; Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
+    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts. Desktop message composers use a distinct active fill and the text caret while editing, with a system-color outline on the textarea itself in forced colors. Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
     whenToUse: ["Every interactive control, dialog, popover, menu, and interruptible view."],
     neverUse: ["outline-none paired with focus-visible:outline-2", "Escape dismissing multiple stacked overlays at once"],
     enforcedBy: [
@@ -286,7 +286,7 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. WorkStatusIcon uses a 16px canvas with a ring on light themes and distinct fine-line symbols in dark mode. Overview and status pills use the theme palette, with emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
+    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. Task Graph rows use 16px fine-line symbols and a neutral activity ring. Overview uses emerald done, cobalt running, plum flagged, amber user and PM waits, brick failed, and gray pending, skipped and cancelled. Distinguish PM waits from user decisions by clock outline and accessible text. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
     whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
     neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas"],
     enforcedBy: [
@@ -304,7 +304,7 @@ export const UI_RULE_ID_SET: ReadonlySet<string> = new Set(UI_RULE_IDS);
 
 export interface ContainmentOption {
   readonly surface: string;
-  readonly scrim: "none" | "warm-30" | "deep-82" | "inlaid-workspace";
+  readonly scrim: "none" | "warm-30" | "warm-46" | "deep-82" | "inlaid-workspace";
   readonly whenToUse: string;
   readonly neverUse: string;
 }
@@ -343,8 +343,14 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   {
     surface: "Full-Workspace Page",
     scrim: "none",
-    whenToUse: "Settings categories beside a neutral settings canvas, or full Router workbench.",
-    neverUse: "Framing Settings as a centered floating modal over a dark backdrop.",
+    whenToUse: "Full Router workbench and app Settings when there is not room for a bounded overlay.",
+    neverUse: "Replacing a project conversation to show a lightweight preference on a roomy screen.",
+  },
+  {
+    surface: "Settings Dialog",
+    scrim: "warm-46",
+    whenToUse: "App-level Settings on roomy viewports: workbench remains visible but inactive. Keep category navigation, header keylines and dialog height stable across tabs.",
+    neverUse: "Project details, editing or transactional confirmation.",
   },
   {
     surface: "Image Lightbox",

@@ -33,10 +33,13 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
     setExpanded(prev => [...prev.keys()].every(k => keys.has(k)) ? prev : new Map([...prev].filter(([key]) => keys.has(key))));
   }, [fleet.listed, fleet.listFailed, groups]);
 
-  const row = ({ entry, key, name, working, writable }: SidebarRow) => {
+  const isActive = ({ entry, key }: SidebarRow) =>
+    !router.active && c.sidebarActiveRef?.device === key && c.sidebarActiveRef.id === entry.id;
+  const row = (item: SidebarRow) => {
+    const { entry, key, name, working, writable } = item;
     const id = conversationKey(key, entry.id);
     return <ProjectRow key={id} deviceKey={key} deviceName={name} entry={entry} pageLayout={false}
-      active={!router.active && c.sidebarActiveRef?.device === key && c.sidebarActiveRef.id === entry.id}
+      active={isActive(item)}
       working={working} waiting={c.reminders.waiting.has(id)} asking={c.reminders.asking.has(id)}
       readOnly={!writable} onSelect={onSelect} onTogglePin={c.togglePin} />;
   };
@@ -83,7 +86,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
         <div className={heading}><button className={toggle} aria-expanded={showArchive} disabled={!!needle} onClick={() => setArchiveOpen(!archiveOpen)}>
           Archived{showArchive ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         </button></div>
-        {showArchive && archived.filter(matches).map(row)}
+        {archived.filter(item => matches(item) && (showArchive || isActive(item))).map(row)}
       </section>}
     </div>
     {children}

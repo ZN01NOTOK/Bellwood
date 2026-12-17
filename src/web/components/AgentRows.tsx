@@ -69,6 +69,7 @@ export function AgentRows({
   onChange,
   disabled,
   stacked,
+  menuClassName,
   switchingToVendor,
   errors = {},
   customAction,
@@ -79,6 +80,7 @@ export function AgentRows({
   onChange: (draft: AgentDraft, row: AgentRowKey) => void;
   disabled?: boolean;
   stacked?: boolean;
+  menuClassName?: string;
   switchingToVendor?: AgentVendor | null;
   errors?: Partial<Record<AgentRowKey, ErrorLike | null>>;
   customAction?: ReactNode;
@@ -139,7 +141,7 @@ export function AgentRows({
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className={stacked ? "w-[var(--radix-select-trigger-width)]" : undefined}>
+              <SelectContent className={menuClassName}>
                 {vendors.map((c) => {
                   const label = vendorOptionLabel(c);
                   return (
@@ -196,7 +198,7 @@ export function AgentRows({
               )}
             </SelectTrigger>
             <SelectContent
-              className={stacked ? "w-[var(--radix-select-trigger-width)]" : undefined}
+              className={menuClassName}
               onCloseAutoFocus={(e) => {
                 if (!focusCustomOnClose.current) return;
                 e.preventDefault();
@@ -258,7 +260,7 @@ export function AgentRows({
               <SelectTrigger id={id} aria-label="Effort" variant="plain">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className={stacked ? "w-[var(--radix-select-trigger-width)]" : undefined}>
+              <SelectContent className={menuClassName}>
                 <SelectItem value="">{DEFAULT_CHOICE}</SelectItem>
                 {efforts.map((e) => (
                   <SelectItem key={e} value={e}>

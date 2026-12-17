@@ -3,7 +3,7 @@ import { mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright";
-import { API_PATHS, type CreatePmResponse } from "../src/shared/api.ts";
+import { API_PATHS, type CreatePmResponse, type QuotaResponse } from "../src/shared/api.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
 
@@ -34,12 +34,13 @@ interface BrowserGlobal {
       matches(selector: string): boolean;
       getAttribute(name: string): string | null;
     } | null;
-    documentElement: { scrollWidth: number };
+    documentElement: { scrollWidth: number; dataset: Record<string, string | undefined> };
     querySelector(selector: string): { getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
     elementFromPoint(x: number, y: number): { closest(selector: string): unknown } | null;
   };
   getComputedStyle(el: unknown, pseudoElt?: string | null): {
     fontSize: string;
+    fill: string;
     outlineStyle: string;
     outlineWidth: string;
     borderRadius: string;
@@ -123,7 +124,7 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
 
 const HEADER_WIDTHS = [320, 375, 390, 600, 839];
 const CLICK_WIDTHS = { xl: [320, 375, 390], lg: [320, 390], md: [320], sm: [320] };
-const HEADER_BUTTONS = [/^Side chat/, "Browse project files", /^Show work panel/];
+const HEADER_BUTTONS = [/^Side chat/, "Browse project files", /^(Show|Hide) work panel/];
 
 interface HeaderProbe {
   header: Rect | null;
@@ -189,6 +190,44 @@ async function assertHeaderHits(page: Page, pmName: string, label: string, width
   }
 }
 
+async function verifyMacHeader(page: Page, pmName: string): Promise<void> {
+  const listToggle = page.getByRole("button", { name: "Show project list" });
+  await page.evaluate(() => {
+    (globalThis as unknown as BrowserGlobal).document.documentElement.dataset.macosApp = "true";
+  });
+  try {
+    await page.getByRole("button", { name: /^Show work panel/ }).click();
+    await page.setViewportSize({ width: 850, height: HEIGHT_PX });
+    await settledWidths(page);
+    await listToggle.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    const listBounds = await listToggle.boundingBox();
+    assert.ok(listBounds && listBounds.x >= 88, `Project list overlaps the native controls: ${JSON.stringify(listBounds)}`);
+    await assertHeaderHits(page, pmName, "macOS side panel", 850);
+    await listToggle.click();
+    const drawer = page.getByRole("dialog", { name: "Project list" });
+    await drawer.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+
+    await page.setViewportSize({ width: 390, height: HEIGHT_PX });
+    await settledWidths(page);
+    const panel = page.locator("aside.work-panel");
+    const panelBounds = await panel.boundingBox();
+    assert.ok(panelBounds && panelBounds.y >= 44, `Full-width Work panel has no titlebar clearance: ${JSON.stringify(panelBounds)}`);
+    await panel.getByRole("tab", { name: "Info" }).click();
+    await panel.getByRole("tabpanel", { name: "Info" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await panel.getByRole("button", { name: "Close work panel" }).click();
+    const head = page.locator("#chat header");
+    await head.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    assert.ok((await head.boundingBox())?.y === 44, "Compact chat has no titlebar clearance");
+    await assertHeaderHits(page, pmName, "macOS compact chat", 390);
+  } finally {
+    await page.evaluate(() => {
+      delete (globalThis as unknown as BrowserGlobal).document.documentElement.dataset.macosApp;
+    });
+  }
+}
+
 async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string): Promise<void> {
   using folder = mkdtempDisposableSync(join(tmpdir(), "bellwood-header-"));
   const previousUrl = page.url();
@@ -221,6 +260,7 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
       await profile.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     }
   }
+  if (scale === "xl") await verifyMacHeader(page, pmName);
   await page.goto(previousUrl);
 }
 
@@ -326,6 +366,39 @@ async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number]
   assert.equal(await readSaved(), saved, "Resizing the window changed the saved pane widths");
 }
 
+async function verifyUsageTones(page: Page): Promise<void> {
+  let utilization = 0;
+  const quotaUrl = `**${API_PATHS.quota}*`;
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  await page.route(quotaUrl, (route) => route.fulfill({ json: {
+    groups: [{ vendor: "claude", id: "claude", windows: { five_hour: { utilization, resetsAt, status: "allowed" } } }],
+  } satisfies QuotaResponse }));
+  const fills = { light: new Set<string>(), dark: new Set<string>() };
+  const button = page.locator("nav .hourglass-trigger");
+  const popover = page.getByRole("dialog", { name: "Usage" });
+  try {
+    for (const [used, tone] of [[0.5, "normal"], [0.85, "warning"], [1, "full"]] as const) {
+      utilization = used;
+      await button.click();
+      await popover.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      const sand = page.locator(`[data-testid="rail-usage-icon"][data-tone="${tone}"] .hourglass-sand-bottom`);
+      await sand.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.locator(`html[data-ui-theme="${theme}"]`).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+        fills[theme].add(await sand.evaluate((el) => (globalThis as unknown as BrowserGlobal).getComputedStyle(el).fill));
+      }
+      await page.keyboard.press("Escape");
+      await popover.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    }
+    assert.equal(fills.light.size, 3, "Light Usage indicator collapses distinct states to one color");
+    assert.equal(fills.dark.size, 3, "Dark Usage indicator collapses distinct states to one color");
+  } finally {
+    await page.unroute(quotaUrl);
+    await page.emulateMedia({ colorScheme: null });
+  }
+}
+
 export async function verifyShellWidths(browser: Browser, loginUrl: string, origin: string, outDir: string): Promise<void> {
   const context = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: WIDE_PX, height: HEIGHT_PX } });
   try {
@@ -396,6 +469,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
         );
       }
     }
+    await verifyUsageTones(page);
     assert.deepEqual(errors, [], `Shell width check hit page errors: ${errors.join("; ")}`);
   } finally {
     await context.close();

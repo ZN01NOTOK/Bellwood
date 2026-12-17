@@ -42,6 +42,10 @@ export function deviceStatus(state: Pick<HubState, "phase" | "connection">, link
   return now - link.disconnectedAt < OFFLINE_AFTER_MS ? "reconnecting" : "offline";
 }
 
+export function isDeviceWritable(status: DeviceStatus | undefined, state: Pick<HubState, "phase" | "connection">): boolean {
+  return status === "online" && state.phase === "ready" && state.connection === "open";
+}
+
 export function isReadOnly(status: DeviceStatus): boolean {
   return status === "offline" || status === "unreachable";
 }

@@ -8,7 +8,7 @@ import { ProjectList } from "./components/ProjectList.tsx";
 import { PmWorkPanel, WorkerWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
 import { Notices } from "./components/Notices.tsx";
 import { RouterWorkbench } from "./components/RouterWorkbench.tsx";
-import { isReadOnly } from "./devices.ts";
+import { isDeviceWritable, isReadOnly } from "./devices.ts";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
@@ -81,7 +81,7 @@ export function FullPage({
 function DeviceWaiting({ connecting, name, leading }: { connecting: boolean; name: string; leading: React.ReactNode }) {
   return (
     <>
-      <header data-window-drag className="flex h-11 shrink-0 items-center px-3">{leading}</header>
+      <header data-window-drag data-shell-header className="flex h-11 shrink-0 items-center px-3">{leading}</header>
       {connecting ? (
         <FullPage busy title="Loading…" />
       ) : (
@@ -126,6 +126,13 @@ function ConversationPane({
     [guard, openPmProfile],
   );
   if (state.phase !== "ready") return <DeviceWaiting connecting={current.status === "connecting"} name={current.info.name} leading={leading} />;
+  if (c.unresolvedProject) return (
+    <>
+      <header data-shell-header data-window-drag className="flex h-11 shrink-0 items-center px-3">{leading}</header>
+      {notices}
+      <FullPage busy={c.awaitingCreated} title={c.awaitingCreated ? "Loading new project…" : "Project not available yet"} />
+    </>
+  );
   if (c.active && c.view) {
     return (
       <Conversation
@@ -164,7 +171,7 @@ function ConversationPane({
   }
   return (
     <>
-      {leading}
+      {leading != null && <header data-window-drag data-shell-header className="flex h-11 shrink-0 items-center px-3">{leading}</header>}
       {notices}
       <div className="flex flex-1 items-center justify-center text-minor text-muted-foreground">No conversations yet</div>
     </>
@@ -203,7 +210,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
     () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey }),
     [nav, conversationKey, panelKey, workerKey],
   );
-  const { openSettingsSection, openManageProviders, selectComputer, openDeviceConversation, openDeviceWorker } = c;
+  const { openSettingsSection, openManageProviders, openNewPm, selectComputer, openDeviceConversation, openDeviceWorker } = c;
+  const createOnCurrentComputer = useCallback(() => openNewPm(), [openNewPm]);
   const routerHostKey = c.routerHost.key;
   const openRouterProviders = useCallback(
     () => (routerHostKey === "" ? onManageLocalProviders() : openManageProviders(routerHostKey)),
@@ -235,9 +243,9 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           entries={c.listEntries}
           waiting={c.reminders.waiting}
           asking={c.reminders.asking}
-          readOnly={isReadOnly(current.status)}
+          readOnly={!isDeviceWritable(current.status, state)}
           onSelect={chrome.onSelectProject}
-          onNewPm={() => c.openNewPm()}
+          onNewPm={createOnCurrentComputer}
           onTogglePin={c.togglePin}
         />
       </Surface>}
@@ -279,7 +287,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           </main>
         </Surface>
       )}
-      {state.phase === "ready" && set.panel !== null && (
+      {!c.unresolvedProject && state.phase === "ready" && set.panel !== null && (
         <Surface id="panel" key={set.panel}>
           {sideChat.draft && sideChat.staging && c.active
             ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} mobile={mobile} layout={chrome.panelLayout}

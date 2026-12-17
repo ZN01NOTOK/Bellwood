@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,7 +30,7 @@ import {
   useDecisionDraft,
 } from "../decision-drafts.ts";
 import { LOCAL_DEVICE, isReadOnly, type DeviceView } from "../devices.ts";
-import { errorText, formatTime, type ErrorLike } from "../format.ts";
+import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useRouterCommands } from "../router-commands.ts";
 import { routerHostStateOf, type RouterHost } from "../router-host.ts";
@@ -48,7 +49,7 @@ import { FileDropZone } from "./FileDropZone.tsx";
 import { RouterCapabilitiesPopover } from "./RouterCapabilitiesPopover.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
-import { RouterDecisionCard } from "./RouterDecisionCard.tsx";
+import { RouterDecisionCard, RouterDecisionPreview } from "./RouterDecisionCard.tsx";
 import { RouterModelPicker } from "./RouterModelPicker.tsx";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { RouterStream } from "./RouterStream.tsx";
@@ -191,8 +192,11 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   selectedKey: string | null;
   onSelectKey: (key: string) => void;
 }) {
+  const desktop = !useMobileShell();
   const [collapsed, setCollapsed] = useState(false);
   const [rowsExpanded, setRowsExpanded] = useState(false);
+  const keyboardSelection = useRef<string | null>(null);
+  const questionHeading = useRef<HTMLHeadingElement>(null);
 
   const hasContent = decisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
   useEffect(() => {
@@ -206,6 +210,12 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
     closedDraft !== null
       ? null
       : ((selectedKey !== null ? decisions.find((d) => d.decision.key === selectedKey) : undefined) ?? decisions[0] ?? null);
+
+  const expandedKey = expandedEntry?.decision.key;
+  useLayoutEffect(() => {
+    if (keyboardSelection.current === expandedKey) questionHeading.current?.focus({ preventScroll: true });
+    keyboardSelection.current = null;
+  }, [expandedKey]);
 
   if (!hasContent) return null;
 
@@ -221,7 +231,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
         <div className="border-b border-border pt-2.5">
           <CollapsibleTrigger
             type="button"
-            className="touch-target flex h-8 w-full cursor-pointer items-center gap-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus"
+            className="touch-target flex h-8 w-full cursor-pointer items-center gap-2 type-section-label text-left text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus"
           >
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <ChevronRight
@@ -230,7 +240,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
               />
               <span className="truncate">Needs You</span>
             </span>
-            <span className="shrink-0 font-normal text-muted-foreground tabular-nums">{decisions.length + sandboxCards.length}</span>
+            <span className="shrink-0 type-meta text-muted-foreground">{decisions.length + sandboxCards.length}</span>
           </CollapsibleTrigger>
 
           <CollapsibleContent className="space-y-2 pt-2 pb-3">
@@ -245,6 +255,8 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
               <RouterDecisionCard
                 key={expandedEntry.decision.key}
                 entry={expandedEntry}
+                desktop={desktop}
+                questionRef={questionHeading}
                 multiDevice={multiDevice}
                 busy={false}
                 error={decisionErrors[expandedEntry.decision.key] ?? null}
@@ -257,46 +269,18 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
 
             {shownRows.length > 0 && (
               <div className="-mx-2.5 flex flex-col gap-0.5 pt-0.5">
-                {shownRows.map((entry) => {
-                  const firstLine =
-                    entry.decision.question.split(/\r?\n/, 1)[0]?.trim() || entry.decision.question;
-                  const showDevice = multiDevice || !entry.self;
-                  return (
-                    <button
-                      key={entry.decision.key}
-                      type="button"
-                      aria-expanded={false}
-                      data-offline={!entry.online ? "true" : undefined}
-                      className={cn(
-                        "flex w-full pointer-coarse:min-h-11 cursor-pointer items-center gap-2.5 border border-transparent px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px]",
-                        !entry.online && "bg-panel",
-                      )}
-                      onClick={() => onSelectKey(entry.decision.key)}
-                    >
-                      <span className="shrink-0 text-minor font-medium text-foreground">
-                        {entry.decision.pmName}
-                      </span>
-                      <span
-                        className="min-w-0 flex-1 truncate text-foreground"
-                        title={entry.decision.question}
-                      >
-                        {firstLine}
-                      </span>
-                      {showDevice && (
-                        <span className="shrink-0 text-xs text-muted-foreground">{entry.deviceName}</span>
-                      )}
-                      {!entry.online && (
-                        <span className="shrink-0 rounded-xs bg-hover-strong px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                          Offline
-                        </span>
-                      )}
-                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                        {formatTime(entry.decision.createdAt)}
-                      </span>
-                      <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    </button>
-                  );
-                })}
+                {shownRows.map((entry) => (
+                  <RouterDecisionPreview
+                    key={entry.decision.key}
+                    entry={entry}
+                    desktop={desktop}
+                    multiDevice={multiDevice}
+                    onSelect={(key, fromKeyboard) => {
+                      keyboardSelection.current = fromKeyboard ? key : null;
+                      onSelectKey(key);
+                    }}
+                  />
+                ))}
               </div>
             )}
 
@@ -750,7 +734,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       <FleetLooks lookOf={view.lookOf}>
       <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>
         <header
-          data-window-drag
+          data-window-drag data-shell-header
           className="flex h-[var(--topbar-height)] min-w-0 shrink-0 items-center justify-between gap-3 overflow-hidden pr-3 pl-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">

@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import {
+  isAgentVendor,
   vendorLabel,
   vendorSupportsAnyCapabilityIsolation,
   type AgentVendor,
@@ -27,9 +28,10 @@ import { cn } from "../lib/utils.ts";
 import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
-import { ChevronRight, Info, Loader2 } from "../ui/icons.ts";
+import { Blocks, ChevronDown, ChevronRight, Info, Loader2 } from "../ui/icons.ts";
 import { PanelState } from "../ui/panel.tsx";
 import { Switch } from "../ui/switch.tsx";
+import { VendorMark } from "../ui/vendor-marks.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { CollapsibleGroup, INFO_ROW, ReadonlyValue, RowError, SettingsGroup } from "./SettingsList.tsx";
 
@@ -113,7 +115,7 @@ function ItemRow({
         {!compact && row.description && <span className="capability-desc">{row.description}</span>}
       </span>
       {row.controllable ? (
-        <Switch id={id} title={scopeTitle} checked={row.enabled} disabled={disabled} onCheckedChange={onToggle} />
+        <Switch variant="settings" id={id} title={scopeTitle} checked={row.enabled} disabled={disabled} onCheckedChange={onToggle} />
       ) : (
         <ReadonlyValue title={scopeTitle}>Global only</ReadonlyValue>
       )}
@@ -152,22 +154,23 @@ function UnitRow({
   const scopeTitle = sharedScopeTitle(unit.sharedVendors);
   return (
     <Collapsible open={open || expanded} onOpenChange={setOpen}>
-      <div className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+      <div data-capability-unit={compact || undefined} className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
         <CollapsibleTrigger className={cn("group", INFO_ROW, "w-auto min-w-0 flex-1 self-stretch py-1 mr-0")}>
           <ChevronRight className="info-chevron size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
           <Labels compact={compact}>
-            <span title={unit.label} className="info-label type-row max-w-full min-w-0 truncate text-foreground">
+            <span title={unit.label} className={cn("info-label max-w-full min-w-0 truncate text-foreground", compact ? "type-control" : "type-row")}>
               {unit.label}
             </span>
             {!compact && <Audience vendors={unit.audience} sharedVendors={unit.sharedVendors} controllable={unit.controllable} />}
             {(unit.pinned > 0 || unit.pluginPinned) && <CustomBadge />}
           </Labels>
           {unit.controllable && (
-            <span className="info-val type-row shrink-0 tabular-nums">{countLabel(unit.enabled, unit.controllableTotal)}</span>
+            <span className={cn("info-val shrink-0 tabular-nums", compact ? "type-meta" : "type-row")}>{countLabel(unit.enabled, unit.controllableTotal)}</span>
           )}
         </CollapsibleTrigger>
         {unit.controllable ? (
           <Switch
+            variant="settings"
             aria-label={unit.label}
             title={scopeTitle}
             checked={unit.enabled > 0}
@@ -184,6 +187,31 @@ function UnitRow({
         ))}
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+function CompactCapabilityGroup({ section, summary, children }: {
+  section: CapabilitySection;
+  summary: string;
+  children: ReactNode;
+}) {
+  const id = section.id.startsWith("vendor:") ? section.id.slice("vendor:".length) : null;
+  return (
+    <section aria-label={section.label} className="min-w-0 rounded-card bg-panel p-1">
+      <Collapsible>
+        <h3>
+          <CollapsibleTrigger className="group touch-slot flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-panel px-2 text-left type-section-label text-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus data-[state=open]:bg-hover">
+            {isAgentVendor(id) ? <VendorMark vendor={id} /> : <Blocks className="size-4 shrink-0 text-muted-foreground" />}
+            <span className="min-w-0 flex-1 truncate" title={section.label}>{section.label}</span>
+            <span className="type-meta shrink-0 tabular-nums text-muted-foreground">{summary}</span>
+            <ChevronDown className="size-3 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+          </CollapsibleTrigger>
+        </h3>
+        <CollapsibleContent className="mx-2 border-t border-border px-1">
+          {children}
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
   );
 }
 
@@ -206,7 +234,8 @@ function SectionGroup({
     <UnitRow key={unit.id} unit={unit} view={view} expanded={searching} compact={compact} disabled={disabled} onApply={onApply} />
   ));
   const summary = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
-  if ((compact || section.secondary) && !searching) {
+  if (compact && !searching) return <CompactCapabilityGroup section={section} summary={summary}>{units}</CompactCapabilityGroup>;
+  if (section.secondary && !searching) {
     return (
       <div className="info-card info-card-solo">
         <CollapsibleGroup title={section.label} summary={summary}>

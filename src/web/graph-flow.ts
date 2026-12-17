@@ -1,6 +1,5 @@
 import { LRUCache } from "lru-cache";
 import type { CompletedWorkItem, TaskEdge, TaskGraph, TaskNodeKey } from "../shared/index.ts";
-import { GRAPH_EDGE_COLORS } from "../shared/ui-tokens.ts";
 import { GRAPH_FLOW_REM, LAYOUT_CACHE_PER_ARRAY_MAX } from "./limits.ts";
 import { nodeWorkStatusOf, WORK_STATUS_META, type WorkStatus } from "./work-status.ts";
 
@@ -30,7 +29,6 @@ export type EdgeTone = "completed" | "active" | "unsatisfied" | "cancelled" | "n
 
 export interface EdgeVisual {
   readonly tone: EdgeTone;
-  readonly color: string;
   readonly width: number;
   readonly dash: string;
   readonly minimapDash: string;
@@ -51,7 +49,6 @@ export interface OverviewEdge {
   readonly fromKey: TaskNodeKey;
   readonly toKey: TaskNodeKey;
   readonly d: string;
-  readonly color: string;
   readonly dash: string;
   readonly tone: EdgeTone;
 }
@@ -121,6 +118,8 @@ const frontierCache = new WeakMap<GraphFlow, readonly FlowStep[]>();
 const causalCache = new WeakMap<GraphFlow, Map<TaskNodeKey, CausalSets>>();
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
+const BASE_REM_PX = 16;
+const MIN_BRANCH_SCALE = 6 / (GRAPH_FLOW_REM.nodeH * BASE_REM_PX);
 
 const FRONTIER_ORDER: Partial<Record<WorkStatus, number>> = {
   waiting: 0,
@@ -276,13 +275,13 @@ export function completedFlowOf(item: Extract<CompletedWorkItem, { kind: "graph"
 
 export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): EdgeVisual {
   if (fromStatus === "cancelled" || toStatus === "cancelled") {
-    return { tone: "cancelled", color: GRAPH_EDGE_COLORS.cancelled, width: 1.1, dash: "2 2.5", minimapDash: "2 2" };
+    return { tone: "cancelled", width: 1.1, dash: "2 2.5", minimapDash: "2 2" };
   }
   if (
     (fromStatus === "failed" || fromStatus === "waiting" || fromStatus === "flagged" || fromStatus === "waiting_pm" || fromStatus === "pending") &&
     toStatus === "pending"
   ) {
-    return { tone: "unsatisfied", color: GRAPH_EDGE_COLORS.unsatisfied, width: 1.2, dash: "3 2.5", minimapDash: "2.5 2" };
+    return { tone: "unsatisfied", width: 1.2, dash: "3 2.5", minimapDash: "" };
   }
   if (
     fromStatus === "running" ||
@@ -292,12 +291,12 @@ export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): Edge
     fromStatus === "flagged" ||
     toStatus === "flagged"
   ) {
-    return { tone: "active", color: GRAPH_EDGE_COLORS.active, width: 1.35, dash: "", minimapDash: "" };
+    return { tone: "active", width: 1.35, dash: "", minimapDash: "" };
   }
   if ((fromStatus === "done" || fromStatus === "skipped") && (toStatus === "done" || toStatus === "skipped")) {
-    return { tone: "completed", color: GRAPH_EDGE_COLORS.completed, width: 1.2, dash: "", minimapDash: "" };
+    return { tone: "completed", width: 1.2, dash: "", minimapDash: "" };
   }
-  return { tone: "neutral", color: GRAPH_EDGE_COLORS.neutral, width: 1.2, dash: "", minimapDash: "" };
+  return { tone: "neutral", width: 1.2, dash: "", minimapDash: "" };
 }
 
 function computeTargetPorts(
@@ -384,7 +383,7 @@ function virtualDagOf(flow: GraphFlow): VirtualDag {
   const hit = virtualDagCache.get(flow);
   if (hit !== undefined) return hit;
 
-  const baseRem = 16;
+  const baseRem = BASE_REM_PX;
   const nodeW = Math.round(GRAPH_FLOW_REM.nodeW * baseRem);
   const nodeH = Math.round(GRAPH_FLOW_REM.nodeH * baseRem);
   const gapX = Math.round(GRAPH_FLOW_REM.gapX * baseRem);
@@ -469,7 +468,8 @@ function virtualDagOf(flow: GraphFlow): VirtualDag {
     const a = byKey.get(edge.fromKey);
     const b = byKey.get(edge.toKey);
     if (a === undefined || b === undefined) continue;
-    const targetPortY = portYBySig.get(`${edge.fromKey}\0${edge.toKey}`) ?? round1(b.y + b.h / 2);
+    const centerY = round1(b.y + b.h / 2);
+    const targetPortY = b.col === a.col + 1 ? centerY : portYBySig.get(`${edge.fromKey}\0${edge.toKey}`) ?? centerY;
     const y1 = round1(a.y + a.h / 2);
     const bypassChannelY =
       b.col - a.col > 1 && isHorizontalSpanObstructed(y1, a.col, b.col, nodes)
@@ -516,21 +516,27 @@ function virtualDagOf(flow: GraphFlow): VirtualDag {
   return dag;
 }
 
-export function overviewHeightPxOf(flow: GraphFlow, remPx = 16): number {
-  const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : 16;
-  const rows = virtualDagOf(flow).totalRows;
+export function overviewHeightPxOf(flow: GraphFlow, remPx = BASE_REM_PX, desktop = false): number {
+  const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : BASE_REM_PX;
+  const dag = virtualDagOf(flow);
+  if (desktop) {
+    return Math.round(Math.max(GRAPH_FLOW_REM.minimapH, dag.height / BASE_REM_PX + 2 * GRAPH_FLOW_REM.minimapPad) * safeRem);
+  }
   const heightRem = Math.min(
     GRAPH_FLOW_REM.minimapMaxH,
-    GRAPH_FLOW_REM.minimapH + Math.max(0, rows - 1) * GRAPH_FLOW_REM.minimapRowStep,
+    GRAPH_FLOW_REM.minimapH + Math.max(0, dag.totalRows - 2) * GRAPH_FLOW_REM.minimapRowStep,
   );
-  return Math.round(heightRem * safeRem);
+  // Only very tall graphs exceed the compact strip height; allow room for separated branch hits.
+  const minimumHeight = Math.ceil(dag.height * MIN_BRANCH_SCALE) + 2 * Math.round(GRAPH_FLOW_REM.minimapPad * safeRem);
+  return Math.max(Math.round(heightRem * safeRem), minimumHeight);
 }
 
-export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: number, padPx: number): OverviewGeometry {
+export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: number, padPx: number, remPx = BASE_REM_PX, desktop = false): OverviewGeometry {
   const w = Math.max(120, Math.round(widthPx));
   const h = Math.max(32, Math.round(heightPx));
   const pad = Math.max(2, Math.round(padPx));
-  const cacheKey = `${w}:${h}:${pad}`;
+  const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : BASE_REM_PX;
+  const cacheKey = `${w}:${h}:${pad}:${safeRem}:${desktop}`;
   let cache = overviewCache.get(flow);
   if (cache === undefined) {
     cache = new LRUCache<string, OverviewGeometry>({ max: LAYOUT_CACHE_PER_ARRAY_MAX });
@@ -541,10 +547,12 @@ export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: n
 
   const dag = virtualDagOf(flow);
   const scaleX = (w - pad * 2) / Math.max(1, dag.width);
-  const scaleY = (h - pad * 2) / Math.max(1, dag.height);
-  const scale = Math.min(scaleX, scaleY);
+  const fitY = (h - pad * 2) / Math.max(1, dag.height);
+  const scale = Math.min(scaleX, fitY, safeRem / BASE_REM_PX);
+  const branchScale = desktop ? safeRem / BASE_REM_PX : MIN_BRANCH_SCALE;
+  const scaleY = dag.totalRows === 1 ? scale : Math.max(scale, Math.min(fitY, branchScale));
   const offX = (w - dag.width * scale) / 2;
-  const offY = (h - dag.height * scale) / 2;
+  const offY = (h - dag.height * scaleY) / 2;
 
   const edges: OverviewEdge[] = [];
   for (const edge of dag.edges) {
@@ -552,12 +560,12 @@ export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: n
     const b = dag.byKey.get(edge.toKey);
     if (a === undefined || b === undefined) continue;
     const x1 = round1(offX + (a.x + a.w) * scale);
-    const y1 = round1(offY + (a.y + a.h / 2) * scale);
+    const y1 = round1(offY + (a.y + a.h / 2) * scaleY);
     const x2 = round1(offX + b.x * scale);
-    const y2 = round1(offY + edge.targetPortY * scale);
+    const y2 = round1(offY + edge.targetPortY * scaleY);
     let d: string;
     if (edge.bypassChannelY !== null) {
-      const cy = round1(offY + edge.bypassChannelY * scale);
+      const cy = round1(offY + edge.bypassChannelY * scaleY);
       const elbowStart = round1(x1 + dag.gapX * 0.6 * scale);
       const elbowEnd = round1(x2 - dag.gapX * 0.85 * scale);
       const c1 = round1((x1 + elbowStart) / 2);
@@ -567,13 +575,14 @@ export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: n
       d = `M${x1} ${y1} H${x2}`;
     } else {
       const cx = round1((x1 + x2) / 2);
-      d = `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
+      d = b.col === a.col + 1
+        ? `M${x1} ${y1} H${cx} V${y2} H${x2}`
+        : `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
     }
     edges.push({
       fromKey: edge.fromKey,
       toKey: edge.toKey,
       d,
-      color: edge.visual.color,
       dash: edge.visual.minimapDash,
       tone: edge.visual.tone,
     });
@@ -582,11 +591,11 @@ export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: n
   const maxRowH = Math.max(6, h - pad * 2);
   const nodes: OverviewNode[] = dag.nodes.map((node) => {
     const rawW = node.w * scale;
-    const rawH = node.h * scale;
-    const bw = round1(Math.max(4, rawW));
-    const bh = round1(dag.totalRows === 1 ? Math.max(10, Math.min(maxRowH, rawH)) : Math.max(6, rawH));
+    const rawH = node.h * scaleY;
+    const bw = round1(Math.max(Math.min(4, (node.w + dag.gapX / 2) * scale), rawW));
+    const bh = round1(dag.totalRows === 1 ? Math.max(10, Math.min(maxRowH, rawH)) : rawH);
     const cx = offX + (node.x + node.w / 2) * scale;
-    const cy = offY + (node.y + node.h / 2) * scale;
+    const cy = offY + (node.y + node.h / 2) * scaleY;
     return {
       key: node.key,
       title: node.title,
@@ -595,7 +604,7 @@ export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: n
       y: round1(cy - bh / 2),
       w: bw,
       h: bh,
-      fill: WORK_STATUS_META[node.status].minimapFill,
+      fill: `var(${WORK_STATUS_META[node.status].minimapToken})`,
     };
   });
 

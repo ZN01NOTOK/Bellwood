@@ -248,6 +248,15 @@ describe("badge to Settings", () => {
     expect(within(within(dialog).getByRole("region", { name: "About" })).getByRole("link", { name: "Download for macOS" })).toBeInTheDocument();
   });
 
+  it("uses a caution indicator for a completed update check without an available result", async () => {
+    serve({ ...upToDate, status: "unavailable" });
+    render(<AboutSettings />);
+    const about = screen.getByRole("region", { name: "About" });
+    const status = await within(about).findByText("Couldn't check for updates");
+    expect(status.querySelector('[aria-hidden="true"]')).toHaveClass("bg-caution");
+    expect(within(about).getByRole("button", { name: "Check for updates" })).toBeEnabled();
+  });
+
   it("AboutSettings renders version, source badge, status indicator, release notes, and check action", async () => {
     serve({ ...upToDate, installKind: "source" });
     render(<AboutSettings />);

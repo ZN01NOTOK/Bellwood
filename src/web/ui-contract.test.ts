@@ -13,7 +13,6 @@ import {
   FONT_STACKS,
   FONT_WEIGHTS,
   FORBIDDEN_SCARLET_HEXES,
-  GRAPH_EDGE_COLORS,
   ICON_SIZE_REM,
   MOTION_EASING,
   MOTION_MS,
@@ -1085,8 +1084,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
         assertValidNonScarletHex(`WORK_STATUS_ICON_COLORS.${status}.${part}`, hex);
       }
     }
-    for (const [edge, hex] of Object.entries(GRAPH_EDGE_COLORS)) {
-      assertValidNonScarletHex(`GRAPH_EDGE_COLORS.${edge}`, hex);
+    for (const token of ["--graph-edge", "--graph-edge-context", "--graph-edge-path"] as const) {
+      assertValidNonScarletHex(`dark ${token}`, DARK_COLORS[token]);
     }
 
     expect(OPTICAL_ALPHA_ALLOWLIST.map((e) => e.id)).toEqual([
@@ -1112,7 +1111,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(rule.neverUse.length).toBeGreaterThan(0);
       expect(rule.enforcedBy.length).toBeGreaterThan(0);
     }
-    expect(CONTAINMENT_MATRIX.length).toBe(8);
+    expect(CONTAINMENT_MATRIX.length).toBe(9);
     expect(ACTION_HIERARCHY.length).toBe(6);
     expect(INTERACTION_STATES.length).toBe(8);
     expect(CONFIRMATION_TIERS.map((t) => t.tier)).toEqual([0, 1, 2, 3]);

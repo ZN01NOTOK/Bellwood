@@ -3,8 +3,9 @@ import { vendorLabel, type PersonaView, type Pm, type WorkerPick } from "../../s
 import { useAgentEditor, useAliveRef, usePersona } from "../pm-persona.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown, Loader2 } from "../ui/icons.ts";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
+import { Popover, PopoverTrigger } from "../ui/popover.tsx";
 import { AgentRows } from "./AgentRows.tsx";
+import { ComposerPopoverContent, ComposerPopoverHeading, composerFieldMenu } from "./ComposerPopoverParts.tsx";
 import { RowError } from "./SettingsList.tsx";
 import { AgentPickLabel, useWorkerPickLabels, workerPickFullLabel } from "./WorkerPickTag.tsx";
 
@@ -48,19 +49,23 @@ function PmModelEditorBody({
   };
 
   return (
-    <div className="flex flex-col gap-2">
-      <AgentRows
-        value={agent.draft}
-        onChange={agent.change}
-        disabled={agent.saving}
-        stacked
-        switchingToVendor={persona.switchingToVendor}
-        onCustomSubmit={() => void handleSave()}
-        {...(onManageProviders !== undefined ? { onManageProviders } : {})}
-      />
-      {agent.error && <RowError error={agent.error} />}
-      <div className="mt-2 flex items-center justify-end">
-        <Button type="button" size="sm" disabled={!agent.canSave} onClick={() => void handleSave()}>
+    <div className="composer-pm-editor grid gap-2 p-2">
+      <ComposerPopoverHeading title="Project model" />
+      <div className="grid gap-1 rounded-card bg-panel p-4">
+        <AgentRows
+          value={agent.draft}
+          onChange={agent.change}
+          disabled={agent.saving}
+          stacked
+          menuClassName={composerFieldMenu(false)}
+          switchingToVendor={persona.switchingToVendor}
+          onCustomSubmit={() => void handleSave()}
+          {...(onManageProviders !== undefined ? { onManageProviders } : {})}
+        />
+      </div>
+      {agent.error && <div className="px-3"><RowError error={agent.error} /></div>}
+      <div className="flex justify-end px-1 pb-1">
+        <Button type="button" size="sm" disabled={!agent.canSave} aria-busy={agent.saving || undefined} onClick={() => void handleSave()}>
           {agent.saving && <Loader2 aria-hidden="true" />}
           Save
         </Button>
@@ -154,11 +159,10 @@ export const PmModelSwitcher = memo(function PmModelSwitcher({
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent
+      <ComposerPopoverContent
         side="top"
         align="end"
         aria-label="Model"
-        className="pm-model w-88 px-4 py-3"
         onInteractOutside={(e) => {
           if (saving) e.preventDefault();
         }}
@@ -174,7 +178,7 @@ export const PmModelSwitcher = memo(function PmModelSwitcher({
           onSaved={handleSaved}
           {...(handleManageProviders !== undefined ? { onManageProviders: handleManageProviders } : {})}
         />
-      </PopoverContent>
+      </ComposerPopoverContent>
     </Popover>
   );
 });

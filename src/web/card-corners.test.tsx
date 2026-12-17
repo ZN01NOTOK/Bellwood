@@ -204,6 +204,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     const decision = makeDecision();
     render(
       <RouterDecisionCard
+        desktop
         entry={{
           deviceKey: "local",
           deviceId: "00000000-0000-4000-8000-000000000001",

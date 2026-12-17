@@ -609,7 +609,6 @@ export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>>
   "src/web/components/ResourcesSettings.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/RetryNotice.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/RouterDecisionCard.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/RouterModelPicker.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/RouterStream.tsx#tsx-off-grid-spacing": 3,
   "src/web/components/RouterTurnRow.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/RouterWorkbench.tsx#tsx-off-grid-spacing": 12,

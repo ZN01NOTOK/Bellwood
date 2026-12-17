@@ -1,6 +1,6 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
-import { Check, ChevronDown, ChevronRight } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -29,17 +29,17 @@ import { ADD_PROVIDER_LABEL, isCatalogLoading, useModelCatalogs, useRefreshModel
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Drawer, DrawerContent, DrawerTitle } from "../ui/drawer.tsx";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
+import { Popover, PopoverTrigger } from "../ui/popover.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
-import { VendorMark } from "../ui/vendor-marks.tsx";
+import { COMPOSER_MENU_ACTION, ComposerPopoverContent, ComposerPopoverHeading, ComposerProviderOption, composerFieldMenu } from "./ComposerPopoverParts.tsx";
 import { RowError } from "./SettingsList.tsx";
 
 const AUTO_VALUE = "auto";
 
-const ROW_INTERACTIVE_CLASS = "flex h-8 w-full cursor-pointer items-center gap-3 rounded-pill px-3 text-left text-minor hover:enabled:bg-hover-strong focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11";
-const FIELD_ROW_CLASS = "flex h-8 items-center justify-between gap-3 pointer-coarse:min-h-11";
+const FIELD_ROW_CLASS = "composer-model-fields touch-slot min-h-8";
 
 interface RouterModelEffortFieldsProps {
+  menuClassName: string;
   modelSelectId: string;
   effortSelectId: string;
   selectedVendor: AgentVendor;
@@ -56,6 +56,7 @@ interface RouterModelEffortFieldsProps {
 }
 
 function RouterModelEffortFields({
+  menuClassName,
   modelSelectId,
   effortSelectId,
   selectedVendor,
@@ -71,9 +72,9 @@ function RouterModelEffortFields({
   onEffortChange,
 }: RouterModelEffortFieldsProps) {
   return (
-    <CollapsibleContent className="grid">
+    <CollapsibleContent className="grid gap-1 px-4 pb-2 pt-1">
       <div className={FIELD_ROW_CLASS}>
-        <label htmlFor={modelSelectId} className="shrink-0 text-minor text-foreground">
+        <label htmlFor={modelSelectId} className="type-row text-muted-foreground">
           Model
         </label>
         <Select value={selectedChoice.model} onValueChange={onModelChange}>
@@ -82,6 +83,7 @@ function RouterModelEffortFields({
             aria-label="Model"
             aria-busy={loadingModels || undefined}
             variant="plain"
+            className="composer-model-field touch-slot"
             onPointerDown={revalidateModels}
             onFocus={revalidateModels}
           >
@@ -93,7 +95,7 @@ function RouterModelEffortFields({
               <SelectValue />
             )}
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent align="end" className={menuClassName}>
             {loadingModels ? (
               <>
                 {explicitModel !== null && (
@@ -124,14 +126,14 @@ function RouterModelEffortFields({
       </div>
       {showEffort && selectedChoice.effort !== null && (
         <div className={FIELD_ROW_CLASS}>
-          <label htmlFor={effortSelectId} className="shrink-0 text-minor text-foreground">
+          <label htmlFor={effortSelectId} className="type-row text-muted-foreground">
             Effort
           </label>
           <Select value={selectedChoice.effort} onValueChange={onEffortChange}>
-            <SelectTrigger id={effortSelectId} aria-label="Effort" variant="plain">
+            <SelectTrigger id={effortSelectId} aria-label="Effort" variant="plain" className="composer-model-field touch-slot">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent align="end" className={menuClassName}>
               {supportedEfforts.map((eff) => (
                 <SelectItem key={eff} value={eff}>
                   {effortLabel(eff, selectedVendor, selectedCatalog)}
@@ -455,30 +457,23 @@ export const RouterModelPicker = memo(function RouterModelPicker({
     !selectedCatalog.models.some((m) => m.id === selectedChoice.model);
 
   const panelBody = (
-    <div className="info-list grid grid-cols-1">
+    <div className="composer-popover grid grid-cols-1 gap-2 p-2">
+      <ComposerPopoverHeading title="Router model" />
       <RadioGroupPrimitive.Root
         aria-label="Router provider"
         value={selectedRadioValue}
         onValueChange={handleRadioChange}
-        className="info-sec grid grid-cols-1 gap-0.5 pt-0"
+        className={cn("composer-provider-list grid grid-cols-1 rounded-card bg-panel p-1", !mobile && "desktop-model-choices")}
       >
-        <RadioGroupPrimitive.Item
+        <ComposerProviderOption
           value={AUTO_VALUE}
+          label="Auto"
+          detail={autoModelShort}
+          checked={selectedRadioValue === AUTO_VALUE}
           onClick={() => {
             if (isFallbackToAuto) handleRadioChange(AUTO_VALUE);
           }}
-          className={ROW_INTERACTIVE_CLASS}
-        >
-          <span className="shrink-0 text-foreground">Auto</span>
-          {autoModelShort !== null && (
-            <span title={autoModelShort} className="info-val ml-auto min-w-0 truncate tabular-nums">
-              {autoModelShort}
-            </span>
-          )}
-          <span className={cn("size-4 shrink-0", autoModelShort === null && "ml-auto")}>
-            {selectedRadioValue === AUTO_VALUE && <Check className="size-4" aria-hidden="true" />}
-          </span>
-        </RadioGroupPrimitive.Item>
+        />
 
         {listedCatalogs.map((cat) => {
           const selectable = isSelectable(cat.availability);
@@ -496,29 +491,15 @@ export const RouterModelPicker = memo(function RouterModelPicker({
             secondary = modelShortLabel(cat.vendor, preset.model, cat);
           }
           return (
-            <RadioGroupPrimitive.Item
+            <ComposerProviderOption
               key={cat.vendor}
               value={cat.vendor}
+              vendor={cat.vendor}
+              label={cat.label}
+              detail={secondary}
+              checked={checked}
               disabled={!selectable}
-              className={cn(
-                ROW_INTERACTIVE_CLASS,
-                !selectable && "disabled:cursor-default disabled:opacity-100",
-              )}
-            >
-              <span className={cn("inline-flex shrink-0 items-center gap-2", selectable ? "text-foreground" : "text-muted-foreground")}>
-                <VendorMark vendor={cat.vendor} />{cat.label}
-              </span>
-              {secondary !== null && (
-                <span title={secondary} className="info-val ml-auto min-w-0 truncate tabular-nums">
-                  {secondary}
-                </span>
-              )}
-              {selectable && (
-                <span className={cn("size-4 shrink-0", secondary === null && "ml-auto")}>
-                  {checked && <Check className="size-4" aria-hidden="true" />}
-                </span>
-              )}
-            </RadioGroupPrimitive.Item>
+            />
           );
         })}
       </RadioGroupPrimitive.Root>
@@ -527,16 +508,16 @@ export const RouterModelPicker = memo(function RouterModelPicker({
         selectedCatalog !== null &&
         selectedChoice !== null &&
         isSelectable(selectedCatalog.availability) && (
-          <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="info-sec">
-            <CollapsibleTrigger type="button" className={cn(ROW_INTERACTIVE_CLASS, "justify-between text-foreground")}>
+          <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="min-w-0">
+            <CollapsibleTrigger type="button" className={COMPOSER_MENU_ACTION}>
               <span>{showEffort ? "Model & effort" : "Model"}</span>
-              <span className="info-val flex items-center gap-1.5">
+              <span className="type-meta flex min-w-0 items-center gap-2 text-muted-foreground">
                 {!detailsOpen && showEffort && selectedChoice.effort !== null && (
-                  <span>{effortLabel(selectedChoice.effort, selectedVendor, selectedCatalog)}</span>
+                  <span className="truncate">{effortLabel(selectedChoice.effort, selectedVendor, selectedCatalog)}</span>
                 )}
                 <ChevronDown
                   className={cn(
-                    "info-chevron size-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+                    "info-chevron size-3 shrink-0 transition-transform motion-reduce:transition-none",
                     detailsOpen && "rotate-180",
                   )}
                   aria-hidden="true"
@@ -544,6 +525,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
               </span>
             </CollapsibleTrigger>
             <RouterModelEffortFields
+              menuClassName={composerFieldMenu(mobile)}
               modelSelectId={modelSelectId}
               effortSelectId={effortSelectId}
               selectedVendor={selectedVendor}
@@ -561,23 +543,20 @@ export const RouterModelPicker = memo(function RouterModelPicker({
           </Collapsible>
         )}
 
-      {saveError !== null && <RowError error={saveError} />}
+      {saveError !== null && <div className="px-4"><RowError error={saveError} /></div>}
 
       {showAddProvider && (
-        <div className="info-sec pb-0">
+        <div className="border-t border-border pt-1">
           <button
             type="button"
             onClick={() => {
               flushSync(() => setOpen(false));
               onManageProviders();
             }}
-            className={cn(
-              ROW_INTERACTIVE_CLASS,
-              "justify-between font-medium text-foreground",
-            )}
+            className={COMPOSER_MENU_ACTION}
           >
             <span>{ADD_PROVIDER_LABEL}</span>
-            <ChevronRight className="info-chevron size-3.5 shrink-0" aria-hidden="true" />
+            <ChevronRight className="info-chevron size-3 shrink-0" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -591,7 +570,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
       aria-label={triggerDisplay.ariaLabel}
       title={triggerDisplay.title}
       {...(mobile ? { "aria-expanded": open, "aria-haspopup": "dialog" as const, onClick: () => handleOpenChange(!open) } : {})}
-      className={cn("min-w-0 max-w-full gap-2 overflow-hidden px-3", open && "text-foreground")}
+      className={cn("min-w-0 max-w-[min(18rem,50vw)] gap-2 overflow-hidden px-3", open && "text-foreground")}
     >
       {triggerDisplay.prefix !== null && (
         <span className={cn("shrink-0 text-muted-foreground", triggerDisplay.prefixHideClass)}>
@@ -610,7 +589,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
         <Drawer open={open} onOpenChange={handleOpenChange} shouldScaleBackground={false}>
           <DrawerContent onCloseAutoFocus={(e) => e.preventDefault()}>
             <DrawerTitle className="sr-only">Router model</DrawerTitle>
-            <div className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 pt-1 pb-4">
+            <div className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2 pt-1 pb-4">
               {panelBody}
             </div>
           </DrawerContent>
@@ -622,9 +601,9 @@ export const RouterModelPicker = memo(function RouterModelPicker({
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
-      <PopoverContent align="end" aria-label="Router model" className="w-88 rounded-menu p-1">
+      <ComposerPopoverContent align="end" aria-label="Router model">
         {panelBody}
-      </PopoverContent>
+      </ComposerPopoverContent>
     </Popover>
   );
 });

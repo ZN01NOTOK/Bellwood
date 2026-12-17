@@ -3,9 +3,14 @@ import type { WorkerId } from "../../shared/index.ts";
 import { WORK_STATUS_ICON_COLORS as C } from "../../shared/ui-tokens.ts";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { cn } from "../lib/utils.ts";
+import { Circle, CircleCheck, Clock, Loader2, type Icon } from "../ui/icons.ts";
 import type { WorkStatus } from "../work-status.ts";
 
 export type WorkStatusSource = "header" | "card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
+
+const GRAPH_MARKS: Partial<Record<WorkStatus, Icon>> = {
+  done: CircleCheck, waiting: Clock, waiting_pm: Clock, running: Loader2, pending: Circle,
+};
 
 const RING = { cx: 8, cy: 8, r: 6.2, strokeWidth: 1.35 } as const;
 const MARK = { strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", fill: "none" } as const;
@@ -91,25 +96,26 @@ export function WorkStatusIcon({
   className,
 }: {
   status: WorkStatus;
-  tone?: "mineral" | "accent";
+  tone?: "mineral" | "accent" | "graph";
   workerId?: WorkerId | null | undefined;
   statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement {
   const dark = useResolvedTheme() === "dark";
+  const props = {
+    "aria-hidden": true,
+    "data-status": status,
+    "data-work-status": status,
+    "data-worker-id": workerId != null ? String(workerId) : undefined,
+    "data-worker-status-source": workerId != null ? statusSource : undefined,
+    className: cn("work-status-icon", className),
+  } as const;
+  const GraphMark = tone === "graph" ? GRAPH_MARKS[status] : undefined;
+  if (GraphMark) return <GraphMark {...props} data-graph-mark strokeWidth={1.75} />;
   const accent = tone === "accent" && status === "waiting";
   const ring = accent ? { fill: "var(--send)", stroke: "var(--send-ink)" } : C[status];
   return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      aria-hidden="true"
-      data-status={status}
-      data-work-status={status}
-      data-worker-id={workerId != null ? String(workerId) : undefined}
-      data-worker-status-source={workerId != null ? statusSource : undefined}
-      className={cn("work-status-icon", className)}
-    >
+    <svg viewBox="0 0 16 16" fill="none" {...props}>
       {dark ? <DarkMark status={status} /> : (
         <>
           <Ring fill={ring.fill} stroke={ring.stroke} />

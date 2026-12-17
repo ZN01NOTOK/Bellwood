@@ -74,7 +74,7 @@ function HeightHandle(p: ProjectTerminalPaneProps) {
 
 function TerminalHeader(p: ProjectTerminalPaneProps) {
   const header = terminalHeaderModel(p.state, p.folders);
-  return <div className={cn("flex shrink-0 items-center gap-2 pl-[var(--header-gutter-start)] pr-[var(--header-gutter-end)]", p.mobile ? "h-14" : "h-11")}>
+  return <div className={cn("flex shrink-0 items-center gap-2 pl-[var(--header-gutter-start)] pr-[var(--header-gutter-end)]", p.mobile ? "h-14" : "h-11 pointer-coarse:h-14")}>
     <Terminal {...HEADER_ICON} className={`${HEADER_ICON.className} shrink-0`} />
     {header.kind === "select" ?
       <Select value={header.selectedKey} onValueChange={(value) => { if (value !== "home") p.onSelectFolder(Number(value)); }}>
@@ -84,8 +84,8 @@ function TerminalHeader(p: ProjectTerminalPaneProps) {
     {p.state.phase === "connecting" && <span className="truncate text-xs text-muted-foreground">Connecting…</span>}
     <div className="ml-auto flex shrink-0 items-center gap-1">
       {!p.mobile && <Button variant="ghost" size="icon" className={HEADER_TOOL_CLASS} aria-label="Clear" title="Clear" onClick={p.onClear}><Trash2 {...HEADER_ICON} /></Button>}
-      {p.state.phase === "running" && <Button variant="ghost" size="icon" className={p.mobile ? "size-11" : HEADER_TOOL_CLASS} aria-label="End" title="End" onClick={p.onEnd}><Square {...HEADER_ICON} /></Button>}
-      <Button variant="ghost" size="icon" aria-label="Hide terminal" title="Hide terminal" className={p.mobile ? "size-11" : HEADER_TOOL_CLASS} onClick={p.onHide}><X {...HEADER_ICON} /></Button>
+      {p.state.phase === "running" && <Button variant="ghost" size="icon" className={p.mobile ? "touch-slot size-11" : HEADER_TOOL_CLASS} aria-label="End" title="End" onClick={p.onEnd}><Square {...HEADER_ICON} /></Button>}
+      <Button variant="ghost" size="icon" aria-label="Hide terminal" title="Hide terminal" className={p.mobile ? "touch-slot size-11" : HEADER_TOOL_CLASS} onClick={p.onHide}><X {...HEADER_ICON} /></Button>
     </div>
   </div>;
 }

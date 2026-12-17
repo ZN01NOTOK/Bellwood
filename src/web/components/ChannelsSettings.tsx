@@ -194,7 +194,7 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
       </div>
       {confirm && (
         <SettingsRow label="Also dissolve project groups" detail={view.hasOfflineComputers ? "Offline computers disconnect when they reconnect" : undefined}>
-          {(id) => <Switch id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
+          {(id) => <Switch variant="settings" id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
         </SettingsRow>
       )}
       {status.lastError && status.state !== "connected" && (

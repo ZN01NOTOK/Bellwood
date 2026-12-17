@@ -26,23 +26,26 @@ describe("Interface scale", () => {
     expect(readUiScale()).toBe("sm");
   });
 
-  it("Settings offers Compact, Default, Large, and XL option cards with Default checked, and a pick applies and saves the scale", async () => {
+  it("Settings offers four named options and applies and stores the selected scale", async () => {
     const user = userEvent.setup();
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} />);
-    const group = screen.getByRole("radiogroup", { name: "Interface scale" });
-    const radios = within(group).getAllByRole("radio");
-    expect(radios.map((r) => r.querySelector(".settings-name")?.textContent)).toEqual(["Compact", "Default", "Large", "XL"]);
-    expect(within(group).getByRole("radio", { name: /Default/ })).toHaveAttribute("aria-checked", "true");
-
-    await user.click(within(group).getByRole("radio", { name: /XL/ }));
+    const trigger = screen.getByRole("combobox", { name: "Interface scale" });
+    expect(trigger).toHaveTextContent("Default");
+    const open = async () => {
+      await user.click(trigger);
+      return within(await screen.findByRole("listbox"));
+    };
+    const options = await open();
+    expect(options.getAllByRole("option").map((option) => option.textContent)).toEqual(["Compact", "Default", "Large", "XL"]);
+    expect(options.getByRole("option", { name: "Default" })).toHaveAttribute("data-state", "checked");
+    await user.click(options.getByRole("option", { name: "XL" }));
     expect(document.documentElement.dataset.uiScale).toBe("xl");
     expect(localStorage.getItem(UI_SCALE_KEY)).toBe("xl");
-    expect(within(group).getByRole("radio", { name: /XL/ })).toHaveAttribute("aria-checked", "true");
-
-    await user.click(within(group).getByRole("radio", { name: /Compact/ }));
+    expect(trigger).toHaveTextContent("XL");
+    await user.click((await open()).getByRole("option", { name: "Compact" }));
     expect(document.documentElement.dataset.uiScale).toBe("sm");
     expect(localStorage.getItem(UI_SCALE_KEY)).toBe("sm");
-    expect(within(group).getByRole("radio", { name: /Compact/ })).toHaveAttribute("aria-checked", "true");
+    expect(trigger).toHaveTextContent("Compact");
   });
 
   it("sets Default to 16px with the other scales 1.5px apart, as percentages in styles.css, and registers every theme type tier", () => {

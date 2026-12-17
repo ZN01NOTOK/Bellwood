@@ -1,3 +1,4 @@
+import { LightboxZoomDock } from "./LightboxZoomDock.tsx";
 import { ManagedImage } from "./ManagedImage.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type * as React from "react";
@@ -5,7 +6,7 @@ import { clampView, fitScaleOf, isPannable, steppedScale, wheelFactorOf, zoomAt,
 import { HEADER_ICON, LIGHTBOX_CLICK_SLOP_PX, LIGHTBOX_FIT } from "../limits.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
-import { Minus, Plus, X } from "../ui/icons.ts";
+import { X } from "../ui/icons.ts";
 import { formatBytes } from "../upload.ts";
 import { resolveInlinePreviewUrl, useFileActions } from "./FileActions.tsx";
 import type { PreviewFile } from "./FilePreview.tsx";
@@ -73,25 +74,7 @@ function useLightboxZoom(image: Size | null, stage: Stage | null) {
   };
 }
 
-function LightboxControls({
-  file,
-  percent,
-  fitted,
-  actual,
-  onZoomOut,
-  onZoomIn,
-  onFit,
-  onActual,
-}: {
-  file: PreviewFile;
-  percent: string;
-  fitted: boolean;
-  actual: boolean;
-  onZoomOut: () => void;
-  onZoomIn: () => void;
-  onFit: () => void;
-  onActual: () => void;
-}): React.ReactElement {
+function LightboxControls({ file, ...zoom }: { file: PreviewFile } & React.ComponentProps<typeof LightboxZoomDock>): React.ReactElement {
   const { render, resultLine } = useFileActions(file);
   return (
     <>
@@ -107,22 +90,7 @@ function LightboxControls({
           <X {...HEADER_ICON} aria-hidden="true" />
         </Button>
       </DialogClose>
-      <div role="group" aria-label="Zoom" className="image-lightbox-dock image-lightbox-zoom">
-        <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out (-)" className="lightbox-control" onClick={onZoomOut}>
-          <Minus {...HEADER_ICON} aria-hidden="true" />
-        </Button>
-        <output aria-label="Zoom level" className="type-control w-14 text-center tabular-nums">{percent}</output>
-        <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in (+)" className="lightbox-control" onClick={onZoomIn}>
-          <Plus {...HEADER_ICON} aria-hidden="true" />
-        </Button>
-        <span aria-hidden="true" className="image-lightbox-divider" />
-        <Button variant="ghost" size="sm" aria-pressed={fitted} title="Fit to window (0)" className="lightbox-control" onClick={onFit}>
-          Fit
-        </Button>
-        <Button variant="ghost" size="sm" aria-pressed={actual} aria-label="Actual size" title="Actual size (1)" className="lightbox-control" onClick={onActual}>
-          1:1
-        </Button>
-      </div>
+      <LightboxZoomDock {...zoom} />
       <div role="group" aria-label="File actions" className="image-lightbox-dock image-lightbox-actions">
         {render({ variant: "ghost", size: "sm", className: "lightbox-control" })}
       </div>

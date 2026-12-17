@@ -165,13 +165,21 @@ describe("Composer 布局", () => {
     }
   });
 
-  it("聚焦态写在 styles.css 的 .composer-frame（Plain 2px 框聚焦只加深到 --border-focus，无光晕无套圈）：外框不带 ring / focus-within:，文字框自身无 focus ring，不用内联 <style>", () => {
-    const { container } = setup();
-    const frame = container.firstElementChild as HTMLElement;
-    expect(frame).toHaveClass("composer-frame", "bg-background");
-    expect(frame.className).not.toMatch(/border-primary|border-2|ring|focus-within:|rounded-|0_0_0_3px/);
-    expect(screen.getByRole("textbox", { name: "Message" }).className).not.toMatch(/ring/);
-    expect(container.querySelector("style")).toBeNull();
+  it("keeps the message caret, recipient description, and toolbar controls in the native tab order", async () => {
+    const user = userEvent.setup();
+    render(
+      <Composer value="Sample draft" placeholder="Message" recipient="PM: Sample project"
+        staging={staging()} onChange={() => {}} onSend={() => {}} />,
+    );
+    const input = screen.getByRole("textbox", { name: "Message" });
+    expect(input).toHaveClass("caret-foreground");
+    expect(input).toHaveAccessibleDescription("PM: Sample project");
+    await user.tab();
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Add files" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveFocus();
   });
 
   it("发送键状态：空输入且无附件时不可点（中性灰），有内容时变为强调色且可点，空变有内容时触发轻微回弹动效类", () => {

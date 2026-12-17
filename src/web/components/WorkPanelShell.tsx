@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import type * as React from "react";
 import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
-import { isReadOnly, routeDeviceOf } from "../devices.ts";
+import { isDeviceWritable, isReadOnly, routeDeviceOf } from "../devices.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
 import { routeHash } from "../route.ts";
@@ -12,7 +12,7 @@ import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
-import { PanelBody } from "../ui/panel.tsx";
+import { PanelBody, PanelState } from "../ui/panel.tsx";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
@@ -37,6 +37,15 @@ export function WorkerPane({
   notices: React.ReactNode;
   workerId: number;
 }) {
+  if (c.workerLookupFailed) {
+    return (
+      <>
+        {top}
+        {notices}
+        <PanelState variant="error" message="Couldn't load this Worker" onRetry={c.retryWorkerLookup} />
+      </>
+    );
+  }
   return (
     <WorkerConversation
         streams={hub.streams}
@@ -167,7 +176,8 @@ function renderInfoTab(
       onBrowseFolder={openFiles}
       onOpenWorker={openWorker}
       onArchived={onArchived}
-      onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
+      pinDisabled={!isDeviceWritable(current.status, state)}
+      onTogglePin={(pinned) => c.togglePin(pm.id, pinned, current.key)}
       onManageProviders={() => c.openManageProviders(current.key)}
       onEditDefaults={() => c.openSettingsSection("capabilities", current.key, "default")}
       defaultFallback={state.fallback ?? "off"}

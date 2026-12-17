@@ -357,15 +357,20 @@ describe("图表块：源码切换、放大、复制", () => {
     const user = userEvent.setup();
     const { container } = render(<Markdown text={fence("mermaid")} />);
     await rendered(container);
-    await user.click(screen.getByRole("button", { name: "Zoom" }));
+    const opener = screen.getByRole("button", { name: "Zoom" });
+    const inline = chartOf(container)!.querySelector("svg[data-fake]");
+    await user.click(opener);
     const dialog = await screen.findByRole("dialog");
     expect(dialog.querySelector("svg[data-fake]")).not.toBeNull();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(chartOf(container)).not.toBeNull();
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(chartOf(container)!.querySelector("svg[data-fake]")).toBe(inline);
 
     await user.click(container.querySelector("[data-chart-body]")!);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it("vega-lite：点图本身不放大（和图表自己的交互冲突），只有放大按钮", async () => {

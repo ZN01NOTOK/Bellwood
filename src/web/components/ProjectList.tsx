@@ -27,11 +27,11 @@ export interface ProjectListProps {
   entries: readonly ConversationEntry[];
   waiting: ReadonlySet<string>;
   asking: ReadonlySet<string>;
-  /** The computer is offline: pin toggles are disabled. */
+  /** Pin toggles require a ready, writable connection. */
   readOnly: boolean;
   onSelect: (ref: ConversationRef) => void;
   onNewPm: () => void;
-  onTogglePin: (pmId: PmId, pinned: boolean, device?: DeviceKey) => void;
+  onTogglePin: (pmId: PmId, pinned: boolean, device: DeviceKey) => void;
 }
 
 const GROUP_HEADING = "flex h-6.5 items-center gap-1.5 pr-2 text-minor font-medium text-list-ink-soft";
@@ -64,7 +64,7 @@ export const ProjectRow = memo(function ProjectRow({
   asking: boolean;
   readOnly: boolean;
   onSelect: (ref: ConversationRef) => void;
-  onTogglePin: (pmId: PmId, pinned: boolean, device?: DeviceKey) => void;
+  onTogglePin: (pmId: PmId, pinned: boolean, device: DeviceKey) => void;
 }) {
   const pm = entry.pm;
   const pinned = isPinned(entry);

@@ -406,8 +406,8 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     });
 
     const { api } = await bootSingle(snap);
-    // The work panel shows the checkpoint in Overview + live card without inline options or a reply form.
-    const railStep = await waitFor(() => within(sidePanel()).getByRole("button", { name: "方案检查点, waiting on you" }));
+    // The single-step row links to the checkpoint without duplicating its options or reply form.
+    const railStep = await waitFor(() => within(sidePanel()).getByRole("button", { name: /方案检查点, Waiting on you$/ }));
     expect(within(sidePanel()).queryByLabelText("Your reply")).toBeNull();
     expect(within(sidePanel()).queryByText("Recommended")).toBeNull();
     expect(railStep.tagName).toBe("BUTTON");
@@ -597,7 +597,7 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
     const toggle = await screen.findByRole("button", { name: "Show work panel (needs you)" });
     fireEvent.click(toggle);
     const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    const step = within(panel).getByRole("button", { name: new RegExp(`^${node.title}\\s*You$`) });
+    const step = within(panel).getByRole("button", { name: `${node.title} Waiting on you` });
     expect(step).toBeInTheDocument();
     expect(panel.querySelector('[data-overview-step][data-status="waiting"]')).not.toBeNull();
     if (node.sandboxApproval !== undefined) {
@@ -631,7 +631,7 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
     expect(running.closest("[data-live-step]")?.querySelector(".work-status-pill, .pixel-loader")).toBeNull();
     const overview = graphs.querySelector('[data-overview-step][data-status="running"]');
     expect(overview).toBeEmptyDOMElement();
-    expect(overview).toHaveStyle({ backgroundColor: WORK_STATUS_META.running.minimapFill });
+    expect(overview).toHaveStyle({ backgroundColor: `var(${WORK_STATUS_META.running.minimapToken})` });
     fireEvent.click(running);
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
@@ -1017,7 +1017,7 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     // 4) Completed historical graph, expanded inline
     await user.click(await within(sidePanel()).findByRole("tab", { name: "Completed 1" }));
     await user.click(await within(sidePanel()).findByRole("button", { name: "昨日已完成图, done" }));
-    await user.click(await waitFor(() => sidePanel().querySelector<HTMLElement>('[data-overview-step="h1"]')!));
+    await user.click(await within(sidePanel()).findByRole("button", { name: "归档清理, Done" }));
     await waitFor(() => expect(window.location.hash).toBe("#/w/504"));
     expect(api.callsTo("GET", /^\/api\/conversations\/lookup$/).length).toBeGreaterThanOrEqual(1);
   });
@@ -1092,7 +1092,7 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     });
 
     const rail = await waitFor(sidePanel);
-    await user.click(within(rail).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
+    await user.click(within(rail).getByRole("button", { name: /Deferred worker step, Waiting on PM$/ }));
     await user.click(within(rail).getByRole("button", { name: "Close work panel" }));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
 
@@ -1151,7 +1151,7 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     });
 
     const rail = await waitFor(sidePanel);
-    await user.click(within(rail).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
+    await user.click(within(rail).getByRole("button", { name: /Deferred worker step, Waiting on PM$/ }));
     await user.click(within(screen.getByRole("main")).getByRole("button", { name: /Chat worker/ }));
     await waitFor(() => expect(window.location.hash).toBe("#/w/31"));
 

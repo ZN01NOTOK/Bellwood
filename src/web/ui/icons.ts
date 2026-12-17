@@ -17,7 +17,9 @@ import {
   ChevronRight as LucideChevronRight,
   ChevronUp as LucideChevronUp,
   ChevronsUpDown as LucideChevronsUpDown,
+  Circle as LucideCircle,
   CircleAlert as LucideCircleAlert,
+  CircleCheck as LucideCircleCheck,
   CirclePlay as LucideCirclePlay,
   CircleX as LucideCircleX,
   Clock as LucideClock,
@@ -234,7 +236,9 @@ export const ChevronLeft = smooth(LucideChevronLeft, "ChevronLeft");
 export const ChevronRight = smooth(LucideChevronRight, "ChevronRight");
 export const ChevronUp = smooth(LucideChevronUp, "ChevronUp");
 export const ChevronsUpDown = smooth(LucideChevronsUpDown, "ChevronsUpDown");
+export const Circle = smooth(LucideCircle, "Circle");
 export const CircleAlert = smooth(LucideCircleAlert, "CircleAlert");
+export const CircleCheck = smooth(LucideCircleCheck, "CircleCheck");
 export const CirclePlay = smooth(LucideCirclePlay, "CirclePlay");
 export const CircleX = smooth(LucideCircleX, "CircleX");
 export const Clock = smooth(LucideClock, "Clock");

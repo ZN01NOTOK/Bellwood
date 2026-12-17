@@ -122,6 +122,21 @@ describe("New PM dialog with only Codex installed", () => {
     expect(created[0]!.vendor).toBe("codex");
   });
 
+  it("allows mobile menus to grow wider than the selected value", async () => {
+    installViewport(true);
+    serve(codexOnly);
+    const user = userEvent.setup();
+    const { dialog } = renderDialog();
+    await waitFor(async () => expect(await providerText(dialog)).toContain(vendorLabel("codex")));
+    for (const name of ["Provider", "Model", "Effort"]) {
+      await user.click(within(dialog).getByRole("combobox", { name }));
+      const menu = await screen.findByRole("listbox");
+      expect(menu).toHaveClass("min-w-[var(--radix-select-trigger-width)]");
+      expect(menu).not.toHaveClass("w-[var(--radix-select-trigger-width)]");
+      await user.keyboard("{Escape}");
+    }
+  });
+
   it("keeps the provider the user picked when the catalog refreshes", async () => {
     serve((v) => (v === "codex" || v === "kimi" ? "available" : "not_installed"));
     const user = userEvent.setup();

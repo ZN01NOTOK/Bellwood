@@ -250,6 +250,7 @@ export const WorkerConversation = memo(function WorkerConversation({
               <DraftComposer
                 autoFocus={!mobile}
                 draft={draft}
+                recipient={mobile ? undefined : `${view.workerKind === "side_chat" ? "Side chat" : "Worker"}: ${title}`}
                 placeholder={mobile ? "Message…" : phase === "preparing" ? `${title} is setting up…` : `Message ${title}…`}
                 disabled={phase === "preparing"}
                 stop={stop}

@@ -36,8 +36,8 @@ after(async () => {
   }
 });
 
-async function openPage() {
-  const page = await browser.newPage({ serviceWorkers: "block" });
+async function openPage(hasTouch = false) {
+  const page = await browser.newPage({ serviceWorkers: "block", hasTouch });
   page.setDefaultTimeout(5000);
   await page.goto(app.loginUrl);
   await page.goto(conversation);
@@ -75,6 +75,22 @@ void it("updates an open terminal when the system theme changes", async (t) => {
     const color = colorScheme === "dark" ? "rgb(33, 33, 33)" : "rgb(255, 255, 255)";
     assert.ok((await handle.getAttribute("style"))?.includes(`background-color: ${color}`));
     assert.ok(await handle.isVisible());
+  }
+});
+
+void it("keeps Clear and End as separate targets on touch tablets", async (t) => {
+  const page = await openPage(true);
+  t.after(() => page.close());
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.locator("[data-terminal-trigger]").tap();
+  const pane = page.locator("[data-terminal-pane]");
+  await pane.getByRole("button", { name: "End", exact: true }).waitFor();
+  for (const name of ["Clear", "End", "Hide terminal"]) {
+    const button = pane.getByRole("button", { name, exact: true });
+    await button.scrollIntoViewIfNeeded();
+    const box = await button.boundingBox();
+    assert.ok(box && box.width >= 44 && box.height >= 44, name);
+    await button.tap({ trial: true, position: { x: box.width - 1, y: box.height / 2 } });
   }
 });
 

@@ -90,6 +90,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     await user.click(trigger);
 
     const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    expect(drawer).toHaveClass("settings-subsurface");
     const rescanBtn = within(drawer).getByRole("button", { name: "Rescan" });
     const closeBtn = within(drawer).getByRole("button", { name: "Close" });
     expect(rescanBtn).toBeVisible();

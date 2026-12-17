@@ -1,8 +1,11 @@
-import { memo } from "react";
+import { memo, useMemo, type Ref } from "react";
+import { ChevronRight } from "../ui/icons.ts";
+import { cn } from "../lib/utils.ts";
 import type { ConversationId } from "../../shared/index.ts";
 import { cleanOptionLabel, recommendedIndexOf } from "../decision-actions.ts";
 import { getDecisionDraft, routerDecisionDraftKey, useDecisionDraft } from "../decision-drafts.ts";
 import { formatTime, type ErrorLike } from "../format.ts";
+import { routerDecisionText } from "../router-decision-text.ts";
 import type { FleetDecisionEntry } from "../selectors.ts";
 import { DeviceScopeOf } from "../device-scope.tsx";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
@@ -11,6 +14,8 @@ import { RowError } from "./SettingsList.tsx";
 
 export interface RouterDecisionCardProps {
   entry: FleetDecisionEntry;
+  desktop: boolean;
+  questionRef?: Ref<HTMLHeadingElement>;
   multiDevice: boolean;
   busy: boolean;
   error: ErrorLike | null;
@@ -22,6 +27,8 @@ export interface RouterDecisionCardProps {
 
 export const RouterDecisionCard = memo(function RouterDecisionCard({
   entry,
+  desktop,
+  questionRef,
   multiDevice,
   busy,
   error,
@@ -37,6 +44,9 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
   const disabled = !online || busy;
   const showProject = decision.projectName !== null && decision.projectName !== decision.pmName;
   const showDevice = multiDevice || !entry.self;
+  const { title, detail, emphasized } = useMemo(() => desktop ? routerDecisionText(decision.question, decision.context)
+    : { title: decision.question, detail: "", emphasized: true }, [desktop, decision.question, decision.context]);
+  const nodeTitle = desktop && decision.source.kind === "gate" ? decision.source.nodeTitle.trim() : "";
   const blockedCount = decision.source.kind === "gate" ? decision.source.blockedNodeCount : 0;
 
   return (
@@ -46,23 +56,28 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
       data-offline={!online ? "true" : undefined}
       className="overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2"
     >
-      <div className="flex flex-wrap items-center gap-2 text-minor">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <button
           type="button"
-          className="touch-target inline-flex cursor-pointer items-center gap-2 text-left font-semibold text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
+          className="touch-target inline-flex min-w-0 max-w-full cursor-pointer items-center type-meta-action text-left text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
           onClick={() => onOpenConversation(entry.deviceKey, decision.conversationId)}
         >
-          <span className="truncate">{decision.pmName}</span>
+          <span className="truncate" title={decision.pmName}>{decision.pmName}</span>
         </button>
-        {showProject && <span className="truncate text-muted-foreground">{decision.projectName}</span>}
-        {showDevice && <span className="truncate text-xs text-muted-foreground">{entry.deviceName}</span>}
+        {showProject && <span className="min-w-0 truncate type-meta text-muted-foreground" title={decision.projectName ?? undefined}>{decision.projectName}</span>}
+        {nodeTitle && !title.includes(nodeTitle) && <span className="min-w-0 truncate type-meta text-muted-foreground" title={nodeTitle}>{nodeTitle}</span>}
+        {showDevice && <span className="min-w-0 truncate type-meta text-muted-foreground" title={entry.deviceName}>{entry.deviceName}</span>}
         {!online && (
-          <span className="rounded-xs bg-hover-strong px-2 py-0.5 text-xs font-medium text-muted-foreground">Offline</span>
+          <OfflineBadge />
         )}
-        <span className="ml-auto text-xs text-muted-foreground tabular-nums">{formatTime(decision.createdAt)}</span>
+        <span className="ml-auto shrink-0 type-meta text-muted-foreground">{formatTime(decision.createdAt)}</span>
       </div>
 
-      <h3 className="mt-2.5 font-medium text-foreground">{decision.question}</h3>
+      <h3 ref={questionRef} tabIndex={-1} className={cn("mt-2 text-foreground [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-border-focus",
+        !emphasized ? "type-prose whitespace-pre-wrap" : "type-panel-title")}>
+        {title}
+      </h3>
+      {detail && <p className="mt-2 whitespace-pre-wrap type-prose text-foreground [overflow-wrap:anywhere]">{detail}</p>}
       <DeviceScopeOf deviceKey={entry.deviceKey}>
         <CardBody
           key={decision.key}
@@ -77,7 +92,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
             )
           }
           className="mt-2"
-          textClassName="leading-relaxed text-foreground"
+          textClassName={desktop ? "type-prose text-foreground" : "leading-relaxed text-foreground"}
         />
       </DeviceScopeOf>
 
@@ -121,3 +136,51 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
     </article>
   );
 });
+
+function OfflineBadge() {
+  return <span className="shrink-0 rounded-xs bg-hover-strong px-2 py-0.5 type-meta-action text-muted-foreground">Offline</span>;
+}
+
+export function RouterDecisionPreview({
+  entry,
+  desktop,
+  multiDevice,
+  onSelect,
+}: {
+  entry: FleetDecisionEntry;
+  desktop: boolean;
+  multiDevice: boolean;
+  onSelect: (key: string, fromKeyboard: boolean) => void;
+}) {
+  const { decision, deviceName, online, self } = entry;
+  const firstLine = decision.question.split(/\r?\n/, 1)[0]?.trim() || decision.question;
+  const nodeTitle = desktop && decision.source.kind === "gate" ? decision.source.nodeTitle.trim() : "";
+  const showSubject = nodeTitle !== "" && !firstLine.startsWith(nodeTitle);
+  return (
+    <button
+      type="button"
+      aria-expanded={false}
+      data-offline={!online ? "true" : undefined}
+      className={cn(
+        "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-panel px-2.5 py-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px]",
+        !online && "bg-panel",
+      )}
+      onClick={(event) => onSelect(decision.key, event.detail === 0)}
+    >
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate type-section-label text-foreground" title={showSubject ? `${nodeTitle}\n${decision.question}` : decision.question}>
+          {showSubject ? <><span className="mr-1">{nodeTitle}</span>{" "}<span className="font-normal text-muted-foreground">{firstLine}</span></> : firstLine}
+        </span>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+          <span className="min-w-0 truncate type-meta text-muted-foreground" title={decision.pmName}>{decision.pmName}</span>
+          {(multiDevice || !self) && (
+            <span className="min-w-0 truncate type-meta text-muted-foreground" title={deviceName}>{deviceName}</span>
+          )}
+        </span>
+      </span>
+      {!online && <OfflineBadge />}
+      <span className="shrink-0 type-meta text-muted-foreground">{formatTime(decision.createdAt)}</span>
+      <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </button>
+  );
+}

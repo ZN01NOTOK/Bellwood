@@ -103,10 +103,17 @@ describe("URL", () => {
     expect(row("小林")).toHaveAttribute("aria-current", "page");
   });
 
-  it("网址里的对话找不到：显示第一个", async () => {
+  it("keeps an unresolved desktop link without selecting another recipient", async () => {
     window.history.replaceState(null, "", "/#/c/999");
     await boot();
+    expect(title()).toBe("Project not available yet");
+    expect(location.hash).toBe("#/c/999");
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByLabelText("Choose files")).toBeNull();
+    expect(row("小林")).not.toHaveAttribute("aria-current");
+    await userEvent.click(row("小林"));
     expect(title()).toBe("小林");
+    expect(location.hash).toBe("#/c/1");
   });
 
   it("点左栏换对话：网址跟着变；浏览器后退回到上一个", async () => {
@@ -431,7 +438,7 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     // Radix starts listening for outside presses one tick after the page mounts.
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-    const topBar = document.querySelector("[data-page=page] [data-window-drag]")!;
+    const topBar = document.querySelector(".settings-scrim [data-window-drag]")!;
     for (const detail of [1, 2]) {
       act(() => {
         fireEvent.pointerDown(topBar, { button: 0, pointerType: "mouse" });
@@ -447,6 +454,7 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus());
   });
 });
 

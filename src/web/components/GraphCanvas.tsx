@@ -1,9 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import { createPortal } from "react-dom";
-import type { TaskGraph, TaskNode, TaskNodeKey, WorkerId } from "../../shared/index.ts";
-import { GRAPH_EDGE_COLORS } from "../../shared/ui-tokens.ts";
-import { cleanWorkerTitle } from "../format.ts";
+import type { TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import {
   activeFrontierStepsOf,
   causalSetsOf,
@@ -15,8 +13,8 @@ import {
   type GraphFlow,
   type OverviewEdge,
 } from "../graph-flow.ts";
-import { cn } from "../lib/utils.ts";
 import {
+  GRAPH_CONTEXT_STEP_LIMIT,
   GRAPH_FLOW_REM,
   OVERVIEW_DEFAULT_WIDTH_PX,
   OVERVIEW_SYNTHETIC_ENTER_WINDOW_MS,
@@ -26,15 +24,10 @@ import {
 import type { WorkerEntry } from "../selectors.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import { subscribeUiScale } from "../ui-scale.ts";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
-import { boundWorkerIdsOfNode, isStepSkippable } from "../work-panel-model.ts";
-import { triggerWaitLabel, WORK_STATUS_LABEL, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
-import { useResolvedTheme } from "../ui-theme.ts";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { graphSlotQueueOf, WORK_STATUS_LABEL, WORK_STATUS_META } from "../work-status.ts";
+import { GraphStepRow } from "./GraphStepRow.tsx";
 
 const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
-const CAUSAL_EDGE_COLOR = GRAPH_EDGE_COLORS.causal;
-const NON_CAUSAL_EDGE_COLOR = GRAPH_EDGE_COLORS.nonCausal;
 
 type CausalRole = "focus" | "path";
 
@@ -74,6 +67,7 @@ function ensurePointerDownTracker(): void {
 
 export interface GraphCanvasProps {
   flow: GraphFlow;
+  desktop: boolean;
   graph?: TaskGraph;
   workerByKey?: ReadonlyMap<WorkerId, WorkerEntry>;
   selectedKey?: TaskNodeKey | null;
@@ -126,13 +120,11 @@ function OverviewTooltip({
   step,
   anchorRect,
   stageRect,
-  barRect,
   panelElement,
 }: {
   step: FlowStep;
   anchorRect: DOMRect;
   stageRect: DOMRect | null;
-  barRect: DOMRect | null;
   panelElement: HTMLElement | null;
 }): React.ReactElement | null {
   const tipRef = useRef<HTMLDivElement>(null);
@@ -151,8 +143,7 @@ function OverviewTooltip({
       Math.min(window.innerWidth - tipW - OVERVIEW_TOOLTIP_PAD_PX, bounds.right - tipW - OVERVIEW_TOOLTIP_PAD_PX),
     );
     const left = Math.max(minLeft, Math.min(maxLeft, anchorRect.left + anchorRect.width / 2 - tipW / 2));
-    // Prefer below the Overview stage so the tooltip never covers blocks, the "Overview" label, or the graph title.
-    const avoidTop = barRect !== null && barRect.height > 0 ? barRect.top : stageRect !== null && stageRect.height > 0 ? stageRect.top : anchorRect.top;
+    const avoidTop = stageRect !== null && stageRect.height > 0 ? stageRect.top : anchorRect.top;
     const avoidBottom = stageRect !== null && stageRect.height > 0 ? stageRect.bottom : anchorRect.bottom;
     const maxBottom = Math.min(window.innerHeight - OVERVIEW_TOOLTIP_PAD_PX, bounds.bottom - OVERVIEW_TOOLTIP_PAD_PX);
     let top = avoidBottom + OVERVIEW_TOOLTIP_GAP_PX;
@@ -160,7 +151,7 @@ function OverviewTooltip({
       top = avoidTop - tipH - OVERVIEW_TOOLTIP_GAP_PX;
     }
     setPos({ left: Math.round(left), top: Math.round(Math.max(OVERVIEW_TOOLTIP_PAD_PX, top)) });
-  }, [anchorRect, stageRect, barRect, panelElement, step.key, step.title]);
+  }, [anchorRect, stageRect, panelElement, step.key, step.title, step.status]);
 
   if (typeof document === "undefined") return null;
 
@@ -175,249 +166,15 @@ function OverviewTooltip({
         top: pos?.top ?? -9999,
       }}
     >
-      {step.title}
+      {WORK_STATUS_META[step.status].detailLabel}: {step.title}
     </div>,
     document.body,
   );
 }
 
-function EarlierWorkersPopover({
-  workerIds,
-  workerByKey,
-  onOpenWorkerById,
-  onOpened,
-}: {
-  workerIds: readonly WorkerId[];
-  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
-  onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
-  onOpened: () => void;
-}): React.ReactElement {
-  const [open, setOpen] = useState(false);
-  const count = workerIds.length;
-  const plural = count === 1 ? "Worker" : "Workers";
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) onOpened();
-      }}
-    >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="work-live-more touch-target"
-          aria-label={`Show ${count} earlier ${plural}`}
-          title={`${count} earlier ${plural}`}
-          onClick={(ev) => ev.stopPropagation()}
-        >
-          +{count}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        variant="menu"
-        align="end"
-        sideOffset={6}
-        className="w-max min-w-44 max-w-68 p-1"
-        onClick={(ev) => ev.stopPropagation()}
-        onPointerDown={(ev) => ev.stopPropagation()}
-      >
-        <div className="flex flex-col">
-          {workerIds.map((wid) => {
-            const entry = workerByKey.get(wid);
-            const status = entry !== undefined ? workerWorkStatusOf(entry) : null;
-            const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
-            const statusText = status !== null ? WORK_STATUS_META[status].detailLabel : null;
-            const showTitle = title.length > 0 && title !== "Worker";
-            const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
-            const content = (
-              <>
-                {status !== null && <WorkStatusIcon status={status} workerId={wid} statusSource="popover" />}
-                <span className="shrink-0 font-medium text-foreground tabular-nums">#{wid}</span>
-                {showTitle ? (
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground" title={labelParts.join(" ")}>
-                    {title}
-                  </span>
-                ) : statusText !== null ? (
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{statusText}</span>
-                ) : null}
-              </>
-            );
-            return onOpenWorkerById !== undefined ? (
-              <button
-                key={wid}
-                type="button"
-                aria-label={labelParts.join(" ")}
-                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-pill px-3 text-left type-meta transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  setOpen(false);
-                  onOpenWorkerById(wid);
-                }}
-              >
-                {content}
-              </button>
-            ) : (
-              <span key={wid} className="flex h-8 items-center gap-2 px-2 type-meta">
-                {content}
-              </span>
-            );
-          })}
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function LiveStepCard({
-  step,
-  node,
-  graphStatus,
-  workerByKey,
-  triggerWait,
-  selected,
-  hovered,
-  causalRole,
-  skipDisabled,
-  onHoverStep,
-  onActivateStep,
-  onOpenWorkerById,
-  onSkipStep,
-}: {
-  step: FlowStep;
-  node: TaskNode | null;
-  graphStatus: TaskGraph["status"];
-  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
-  triggerWait: TaskGraph["deliveryTrigger"] | null;
-  selected: boolean;
-  hovered: boolean;
-  causalRole?: CausalRole | undefined;
-  skipDisabled: boolean;
-  onHoverStep: (key: TaskNodeKey | null) => void;
-  onActivateStep: (key: TaskNodeKey) => void;
-  onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
-  onSkipStep?: ((key: TaskNodeKey) => void) | undefined;
-}): React.ReactElement {
-  const pill = WORK_STATUS_META[step.status].pillLabel;
-  const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
-  const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
-  const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
-  const canSkip = node !== null && onSkipStep !== undefined && isStepSkippable(node, graphStatus);
-  const hasActions = earlierWorkerIds.length > 0 || canSkip;
-  const triggerLabel = triggerWait ? triggerWaitLabel(triggerWait) : null;
-
-  const [confirmingSkip, setConfirmingSkip] = useState(false);
-  const skipBtnRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!canSkip || skipDisabled) setConfirmingSkip(false);
-  }, [canSkip, skipDisabled, step.key]);
-
-  useEffect(() => {
-    if (!confirmingSkip) return;
-    const onPointerDown = (ev: PointerEvent) => {
-      if (skipBtnRef.current !== null && ev.target instanceof Node && skipBtnRef.current.contains(ev.target)) return;
-      setConfirmingSkip(false);
-    };
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== "Escape") return;
-      ev.stopPropagation();
-      ev.preventDefault();
-      setConfirmingSkip(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown, { capture: true });
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, { capture: true });
-      window.removeEventListener("keydown", onKeyDown, { capture: true });
-    };
-  }, [confirmingSkip]);
-
-  const cardAria = pill !== null ? `${step.title} ${pill}` : `${step.title} ${WORK_STATUS_LABEL[step.status]}`;
-
-  return (
-    <div
-      data-live-step={step.key}
-      data-status={step.status}
-      data-worker-id={currentWorkerId != null ? String(currentWorkerId) : undefined}
-      data-worker-status-source={currentWorkerId != null ? "card" : undefined}
-      data-selected={selected ? "true" : undefined}
-      data-hovered={hovered ? "true" : undefined}
-      data-causal={causalRole}
-      className="work-live-card"
-      onPointerEnter={(ev) => {
-        if (ev.pointerType !== "touch") onHoverStep(step.key);
-      }}
-      onPointerLeave={() => onHoverStep(null)}
-      onClick={(ev) => {
-        if ((ev.target as Element).closest("button, a") !== null) return;
-        setConfirmingSkip(false);
-        onActivateStep(step.key);
-      }}
-    >
-      <button
-        type="button"
-        aria-label={cardAria}
-        title={cardAria}
-        aria-pressed={selected || undefined}
-        className="work-live-card-main"
-        onClick={() => {
-          setConfirmingSkip(false);
-          onActivateStep(step.key);
-        }}
-      >
-        <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource="card" />
-        <span className="work-live-card-body">
-          <span className="work-live-card-title" title={cardAria}>
-            {step.title}
-          </span>
-          {triggerLabel !== null && (
-            <span className="work-live-card-wait" data-frontier-trigger={triggerWait?.triggerId} title={triggerLabel}>
-              {triggerLabel}
-            </span>
-          )}
-        </span>
-      </button>
-      {hasActions && (
-        <div className="work-live-card-actions">
-          {earlierWorkerIds.length > 0 && (
-            <EarlierWorkersPopover
-              workerIds={earlierWorkerIds}
-              workerByKey={workerByKey}
-              onOpenWorkerById={onOpenWorkerById}
-              onOpened={() => setConfirmingSkip(false)}
-            />
-          )}
-          {canSkip && (
-            <button
-              ref={skipBtnRef}
-              type="button"
-              className="work-live-skip touch-target"
-              data-confirming={confirmingSkip ? "true" : undefined}
-              aria-label={confirmingSkip ? `Confirm skip ${step.title}` : `Skip ${step.title}`}
-              disabled={skipDisabled}
-              onClick={(ev) => {
-                ev.stopPropagation();
-                if (!confirmingSkip) {
-                  setConfirmingSkip(true);
-                  return;
-                }
-                setConfirmingSkip(false);
-                onSkipStep(step.key);
-              }}
-            >
-              {confirmingSkip ? "Skip?" : "Skip"}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export const GraphCanvas = memo(function GraphCanvas({
   flow,
+  desktop,
   graph,
   workerByKey = EMPTY_WORKERS,
   selectedKey = null,
@@ -427,16 +184,14 @@ export const GraphCanvas = memo(function GraphCanvas({
   onSkipStep,
   skipDisabled = false,
 }: GraphCanvasProps): React.ReactElement {
-  const dark = useResolvedTheme() === "dark";
   const [box, setBox] = useState<HTMLDivElement | null>(null);
-  const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   const [tooltip, setTooltip] = useState<{
     key: TaskNodeKey;
     rect: DOMRect;
     stageRect: DOMRect | null;
-    barRect: DOMRect | null;
   } | null>(null);
+  const [focusedKey, setFocusedKey] = useState<TaskNodeKey | null>(null);
   const [spotlightKey, setSpotlightKey] = useState<TaskNodeKey | null>(null);
   const mountGuardRef = useRef<{ x: number; y: number } | null>(null);
   const { width: stageWidth, remPx } = useStageMetrics(stageEl);
@@ -461,16 +216,23 @@ export const GraphCanvas = memo(function GraphCanvas({
     () => (graph === undefined ? null : new Map(graph.nodes.map((n) => [n.key, n]))),
     [graph],
   );
-  const stageH = useMemo(() => overviewHeightPxOf(flow, remPx), [flow, remPx]);
+  const stageH = useMemo(() => overviewHeightPxOf(flow, remPx, desktop), [flow, remPx, desktop]);
   const padPx = Math.round(GRAPH_FLOW_REM.minimapPad * remPx);
-  const mm = useMemo(() => overviewGeometryOf(flow, stageWidth, stageH, padPx), [flow, stageWidth, stageH, padPx]);
-  const hoverKey = tooltip?.key ?? spotlightKey;
+  const mm = useMemo(() => overviewGeometryOf(flow, stageWidth, stageH, padPx, remPx, desktop), [flow, stageWidth, stageH, padPx, remPx, desktop]);
+  const hoverKey = tooltip?.key ?? spotlightKey ?? focusedKey;
   const focusKey = hoverKey ?? selectedKey;
   const causal = useMemo(() => causalSetsOf(flow, focusKey), [flow, focusKey]);
   const orderedEdges = useMemo(() => orderOverviewEdges(mm.edges, causal), [mm.edges, causal]);
 
   const activeGraph = graph !== undefined && graph.status === "active";
-  const liveSteps = useMemo(() => (activeGraph ? activeFrontierStepsOf(flow) : []), [activeGraph, flow]);
+  const liveSteps = useMemo(() => {
+    if (!activeGraph) return [];
+    const frontier = activeFrontierStepsOf(flow);
+    if (flow.steps.length > GRAPH_CONTEXT_STEP_LIMIT) return frontier;
+    if (frontier.length === 0 && !flow.steps.some((step) => step.status === "pending")) return frontier;
+    const queued = graphSlotQueueOf(graph);
+    return queued.length === 0 ? flow.steps : flow.steps.filter((step) => !queued.some((row) => row.key === step.key));
+  }, [activeGraph, flow, graph]);
   const waitingPmStep = activeGraph ? (liveSteps.find((s) => s.status === "waiting_pm") ?? null) : null;
   const triggerWait =
     activeGraph && !hasDeliveryRow && graph.deliveryTrigger !== undefined && waitingPmStep !== null ? graph.deliveryTrigger : null;
@@ -487,14 +249,15 @@ export const GraphCanvas = memo(function GraphCanvas({
 
   useEffect(() => {
     clearHover();
-  }, [selectedKey, graph?.id, clearHover]);
+    setFocusedKey(null);
+  }, [desktop, selectedKey, graph?.id, clearHover]);
 
   useEffect(() => {
-    if (tooltip === null && spotlightKey === null) return;
+    if (tooltip === null && spotlightKey === null && focusedKey === null) return;
     const onScroll = () => clearHover();
-    const onPointerDown = () => clearHover();
+    const onPointerDown = () => { clearHover(); setFocusedKey(null); };
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") clearHover();
+      if (ev.key === "Escape") onPointerDown();
     };
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
@@ -504,7 +267,7 @@ export const GraphCanvas = memo(function GraphCanvas({
       window.removeEventListener("pointerdown", onPointerDown, { capture: true });
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [tooltip, spotlightKey, clearHover]);
+  }, [tooltip, spotlightKey, focusedKey, clearHover]);
 
   const handleOverviewEnter = useCallback(
     (key: TaskNodeKey, ev: React.PointerEvent<HTMLElement>) => {
@@ -519,23 +282,26 @@ export const GraphCanvas = memo(function GraphCanvas({
         key,
         rect: ev.currentTarget.getBoundingClientRect(),
         stageRect: stageEl?.getBoundingClientRect() ?? null,
-        barRect: barEl?.getBoundingClientRect() ?? null,
       });
     },
-    [stageEl, barEl],
+    [stageEl],
   );
 
   const handleOverviewFocus = useCallback(
     (key: TaskNodeKey, el: HTMLElement) => {
+      if (desktop) {
+        clearHover();
+        setFocusedKey(key);
+        return;
+      }
       setSpotlightKey(null);
       setTooltip({
         key,
         rect: el.getBoundingClientRect(),
         stageRect: stageEl?.getBoundingClientRect() ?? null,
-        barRect: barEl?.getBoundingClientRect() ?? null,
       });
     },
-    [stageEl, barEl],
+    [clearHover, stageEl, desktop],
   );
 
   const handleActivateStep = useCallback(
@@ -554,7 +320,8 @@ export const GraphCanvas = memo(function GraphCanvas({
     [clearHover, onOpenWorkerById],
   );
 
-  const hoveredStep = tooltip !== null ? (flow.byKey.get(tooltip.key) ?? null) : null;
+  const inspectedKey = tooltip?.key ?? focusedKey;
+  const hoveredStep = inspectedKey === null ? null : flow.byKey.get(inspectedKey);
   const panelElement = box?.closest<HTMLElement>("aside.work-panel") ?? null;
   const interactive = onSelectStep !== undefined;
   const hasCards = liveSteps.length > 0;
@@ -563,12 +330,10 @@ export const GraphCanvas = memo(function GraphCanvas({
     <div
       ref={setBox}
       data-graph-canvas
+      data-desktop-graph={desktop || undefined}
       className="work-graph-paper"
     >
-      <div ref={setBarEl} className={cn("work-minimap-bar", !hasCards && "work-minimap-bar-sole")} data-minimap-bar>
-        <div className="work-minimap-head">
-          <span className="type-section-label text-muted-foreground">Overview</span>
-        </div>
+      <div role="group" aria-label="Overview" data-minimap-bar>
         <div ref={setStageEl} data-minimap-stage className="work-minimap-stage" style={{ height: stageH }}>
           <svg
             className="work-minimap-svg"
@@ -579,7 +344,7 @@ export const GraphCanvas = memo(function GraphCanvas({
               const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
               const activeStroke = causal.active !== null && highlighted;
               const nonCausal = causal.active !== null && !highlighted;
-              const stroke = activeStroke ? CAUSAL_EDGE_COLOR : nonCausal ? NON_CAUSAL_EDGE_COLOR : edge.color;
+              const stroke = activeStroke ? "var(--graph-edge-path)" : nonCausal ? "var(--graph-edge-context)" : "var(--graph-edge)";
               return (
                 <path
                   key={`${edge.fromKey}->${edge.toKey}`}
@@ -590,7 +355,8 @@ export const GraphCanvas = memo(function GraphCanvas({
                   d={edge.d}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth={activeStroke ? 1.6 : 1.1}
+                  strokeWidth={activeStroke ? 1.6 : 1.25}
+                  strokeLinejoin="round"
                   strokeDasharray={edge.dash || undefined}
                   strokeLinecap="round"
                 />
@@ -606,8 +372,7 @@ export const GraphCanvas = memo(function GraphCanvas({
               top: `${(node.y / mm.height) * 100}%`,
               width: `${(node.w / mm.width) * 100}%`,
               height: `${(node.h / mm.height) * 100}%`,
-              backgroundColor: dark && (node.status === "done" || node.status === "pending" || node.status === "waiting")
-                ? `var(--overview-${node.status})` : node.fill,
+              backgroundColor: node.fill,
             };
             if (interactive) {
               return (
@@ -626,7 +391,7 @@ export const GraphCanvas = memo(function GraphCanvas({
                   onFocus={(ev) => {
                     if (ev.currentTarget.matches(":focus-visible")) handleOverviewFocus(node.key, ev.currentTarget);
                   }}
-                  onBlur={clearHover}
+                  onBlur={() => { clearHover(); setFocusedKey(null); }}
                   onClick={() => handleActivateStep(node.key)}
                 />
               );
@@ -646,17 +411,22 @@ export const GraphCanvas = memo(function GraphCanvas({
                 onFocus={(ev) => {
                   if (ev.currentTarget.matches(":focus-visible")) handleOverviewFocus(node.key, ev.currentTarget);
                 }}
-                onBlur={clearHover}
+                onBlur={() => { clearHover(); setFocusedKey(null); }}
               />
             );
           })}
         </div>
+        {desktop && hoveredStep != null && (
+          <div role="tooltip" className="work-overview-caption" data-overview-tooltip={hoveredStep.key}>
+            {WORK_STATUS_META[hoveredStep.status].detailLabel}: {hoveredStep.title}
+          </div>
+        )}
       </div>
 
       {hasCards && (
         <div data-live-list className="work-live-list">
           {liveSteps.map((step) => (
-            <LiveStepCard
+            <GraphStepRow
               key={step.key}
               step={step}
               node={nodeByKey?.get(step.key) ?? null}
@@ -676,12 +446,11 @@ export const GraphCanvas = memo(function GraphCanvas({
         </div>
       )}
 
-      {hoveredStep !== null && tooltip !== null && (
+      {!desktop && hoveredStep != null && tooltip !== null && (
         <OverviewTooltip
           step={hoveredStep}
           anchorRect={tooltip.rect}
           stageRect={tooltip.stageRect}
-          barRect={tooltip.barRect}
           panelElement={panelElement}
         />
       )}

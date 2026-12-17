@@ -24,6 +24,8 @@ Default text uses a 16px system font. The conversation header is 44px tall with 
 
 ## Themes and activity
 
+App-level Settings uses a bounded dialog over the inactive workbench on roomy viewports, a full-window surface when space is tight, and the existing drill-down pages on phones. Categories and the current title stay accessible while the content scrolls.
+
 **Settings → General → Theme** stores Dark, Light or System locally. System follows OS changes and is the default. The initial HTML resolves the preference synchronously before the application loads. Unknown values remain untouched. Verify changes with portaled controls, file previews, charts and terminals already open.
 
 The four scale roots are 14.5, 16 (Default), 17.5 and 19px. Use system UI and monospace stacks. Use neutral pill buttons, 32px option rows inside a 20px menu with 4px padding, and a checkmark for selection. Use a 16px radius for wrapping options. Reserve color for status, data and vendor marks.

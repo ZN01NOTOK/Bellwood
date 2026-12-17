@@ -99,7 +99,7 @@ export function SelectContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "pointer-events-auto relative z-50 max-h-(--radix-select-content-available-height) min-w-[var(--radix-select-trigger-width)] max-w-[min(22.5rem,var(--radix-select-available-width))] overflow-x-hidden overflow-y-auto rounded-menu bg-[var(--menu)] text-foreground shadow-[var(--shadow-overlay)] outline-none",
+          "pointer-events-auto relative z-50 max-h-(--radix-select-content-available-height) min-w-[var(--radix-select-trigger-width)] max-w-[min(22.5rem,var(--radix-select-content-available-width))] wrap-anywhere overflow-x-hidden overflow-y-auto rounded-menu bg-[var(--menu)] text-foreground shadow-[var(--shadow-overlay)] outline-none",
           className,
         )}
         {...props}

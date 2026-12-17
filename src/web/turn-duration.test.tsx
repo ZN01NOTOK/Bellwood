@@ -159,4 +159,34 @@ describe("a user message sent while a turn runs", () => {
     const head = container.querySelector("[data-slot='agent-head']")!;
     expect(head.compareDocumentPosition(screen.getByText("Rendered the new style")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  describe.each([["the user then the PM", "user", "pm"], ["the PM then the user", "pm", "user"]] as const)("in a Worker conversation, from %s", (_label, firstSender, secondSender) => {
+    const task = makeMessage({ id: 1, sender: "pm", sessionId: null, text: "Task", ...at(0) });
+    const one = makeMessage({ id: 2, sender: firstSender, sessionId: null, text: `From ${firstSender}`, ...at(5) });
+    const two = makeMessage({ id: 3, sender: secondSender, sessionId: null, text: `From ${secondSender}`, ...at(10) });
+    const inputs: TurnSummary["inputs"] = [
+      { messageId: 1, role: "opening", afterMessageId: null }, { messageId: 2, role: "mid_turn", afterMessageId: 1 }, { messageId: 3, role: "mid_turn", afterMessageId: 2 },
+    ];
+    const turns = [running({ firstOutputId: 4, lastOutputId: 4, inputs })];
+
+    it("keeps both above the card in the order they were sent", () => {
+      expect(shape(groupMessages([task, one, two, answer], turns).items)).toEqual([1, 2, 3, { work: [], parts: [4] }]);
+      expect(shape(groupMessages([task, one, two], [running({ firstOutputId: null, lastOutputId: null, inputs })]).items)).toEqual([1, 2, 3]);
+    });
+
+    it("signs the reply as the Worker", () => {
+      const pm = { name: "PM", look: defaultLookOf(1) };
+      const worker = { name: "Builder", look: defaultLookOf(1), neutral: true };
+      const { container } = render(
+        <MessageList messages={[task, one, two, answer]} turns={turns} activeTurnId={10} pending={[]} agentOf={(m) => (m.sender === "pm" ? pm : worker)} hasMore={false}
+          older={undefined} onLoadOlder={() => {}} onRetry={() => {}} status={null} stepStartedAt={null} statusAgent={worker}
+          actions={{ retry: {}, onOpenWorker: () => {}, onRetryMessage: () => {}, onRevertPersona: () => Promise.resolve() }} />,
+      );
+      const heads = [...container.querySelectorAll("[data-slot='agent-head']")];
+      const replyHead = heads.filter((head) => head.compareDocumentPosition(screen.getByText("Rendered the new style")) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)!;
+      expect(replyHead.textContent).toContain("Builder");
+      expect(screen.getByText(`From ${firstSender}`).compareDocumentPosition(screen.getByText(`From ${secondSender}`)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByText(`From ${secondSender}`).compareDocumentPosition(replyHead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  });
 });

@@ -68,6 +68,26 @@ describe("resolveRouterModelPreview（网页预览：服务端状态还没回来
     expect(resolveRouterModelPreview(null, catalogs)).toMatchObject({ ok: true, vendor: second.id });
   });
 
+  it("一家 available + 一家 unknown 时：Auto 仍挑 available，显式选中 unknown 厂商时预览与服务端均命中该 unknown 厂商", () => {
+    const catalogs = catalogsWith((vendor) => (vendor === first.id ? "available" : vendor === second.id ? "unknown" : "not_installed"));
+    expect(resolveRouterModel(null, catalogs)).toMatchObject({ ok: true, vendor: first.id, source: "preset" });
+    expect(resolveRouterModelPreview(null, catalogs)).toEqual(resolveRouterModel(null, catalogs));
+
+    const explicitUnknown = {
+      vendor: second.id,
+      model: second.models.routerDefault.model,
+      effort: second.models.routerDefault.effort,
+    };
+    expect(resolveRouterModel(explicitUnknown, catalogs)).toEqual({
+      ok: true,
+      vendor: second.id,
+      model: second.models.routerDefault.model,
+      effort: second.models.routerDefault.effort,
+      source: "explicit",
+    });
+    expect(resolveRouterModelPreview(explicitUnknown, catalogs)).toEqual(resolveRouterModel(explicitUnknown, catalogs));
+  });
+
   it("全部没装或没登录：预览也是不可用", () => {
     const catalogs = catalogsWith((vendor) => (vendor === first.id ? "signed_out" : "not_installed"));
     expect(resolveRouterModelPreview(null, catalogs)).toMatchObject({ ok: false, code: "needs_sign_in" });

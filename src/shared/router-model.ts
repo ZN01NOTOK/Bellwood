@@ -4,6 +4,7 @@ import {
   effortsFor,
   firstUsableVendor,
   isAgentVendor,
+  isSelectable,
   splitModelEffort,
   vendorSpec,
   type AgentVendor,
@@ -215,7 +216,7 @@ export function resolveRouterModel(
 
   if (preferredVendor !== null && !isExcluded(preferredVendor)) {
     const preferredCatalog = catalogMap.get(preferredVendor);
-    if (preferredCatalog?.availability === "available") {
+    if (preferredCatalog !== undefined && isSelectable(preferredCatalog.availability)) {
       const explicitModel = nonEmpty(preference?.model);
       const explicitEffort = nonEmpty(preference?.effort);
       if (explicitModel !== null) {
@@ -305,17 +306,8 @@ export function resolveRouterModelPreview(
   preference: RouterModelPreference | null | undefined,
   catalogs: readonly ModelCatalog[],
 ): RouterModelResolution {
-  const allBundledUnknown =
-    catalogs.length > 0 &&
-    catalogs.every((c) => c.source === "bundled" && c.availability === "unknown");
-  if (allBundledUnknown) {
-    return resolveRouterModel(
-      preference,
-      catalogs.map((c) => ({ ...c, availability: "available" as const })),
-    );
-  }
-  const hasExplicitUnknown = catalogs.some((c) => c.availability === "unknown");
-  if (hasExplicitUnknown && !catalogs.some((c) => c.availability === "available")) {
+  const hasUnknown = catalogs.some((c) => c.availability === "unknown");
+  if (hasUnknown && !catalogs.some((c) => c.availability === "available")) {
     return resolveRouterModel(
       preference,
       catalogs.map((c) => (c.availability === "unknown" ? { ...c, availability: "available" as const } : c)),

@@ -2693,4 +2693,153 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(screen.getByText("spec.txt")).toBeVisible();
     expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)).toHaveLength(0);
   });
+
+  it("一家 available + 一家 unknown 时：Auto 命中 available；点选 unknown 厂商后顶栏按钮与浮层单选一致命中该厂商，无静默回退错位", async () => {
+    const availableSpec = VENDOR_LIST[0]!;
+    const unknownSpec = VENDOR_LIST.find((s) => s.id === "agy") ?? VENDOR_LIST[1]!;
+    const catalogs: ModelCatalog[] = VENDOR_LIST.map((spec) => {
+      const base = bundledModelCatalog(spec.id);
+      if (spec.id === availableSpec.id) return { ...base, source: "vendor", availability: "available" };
+      if (spec.id === unknownSpec.id) return { ...base, source: "vendor", availability: "unknown" };
+      return { ...base, source: "vendor", availability: "not_installed" };
+    });
+    const availableCat = catalogs.find((c) => c.vendor === availableSpec.id)!;
+    const unknownCat = catalogs.find((c) => c.vendor === unknownSpec.id)!;
+    const availablePresetShort = modelShortLabel(availableSpec.id, availableSpec.models.routerDefault.model, availableCat);
+    const unknownPresetShort = modelShortLabel(unknownSpec.id, unknownSpec.models.routerDefault.model, unknownCat);
+
+    const { localApi } = installFleet({});
+    localApi.models = () => ({ status: 200, body: { catalogs } });
+
+    const user = userEvent.setup();
+    await openRouter();
+    const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
+
+    const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${availablePresetShort}`) });
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog", { name: "Router model" });
+    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
+    expect(within(group).getByRole("radio", { name: new RegExp(`Auto.*${availablePresetShort}`) })).toHaveAttribute("aria-checked", "true");
+
+    await user.click(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) }));
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({
+      vendor: unknownSpec.id,
+      model: unknownSpec.models.routerDefault.model,
+      effort: unknownSpec.models.routerDefault.effort,
+    });
+    const updatedTrigger = screen.getByRole("button", {
+      name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`),
+    });
+    expect(updatedTrigger).toHaveTextContent(unknownSpec.label);
+    expect(updatedTrigger).toHaveTextContent(unknownPresetShort);
+    expect(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) })).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByRole("radio", { name: new RegExp(availableSpec.label) })).toHaveAttribute("aria-checked", "false");
+    expect(within(popover).getByRole("button", { name: /Model/ })).toBeInTheDocument();
+  });
+
+  it("已保存厂商变为 signed_out 时：自动回退态下顶栏与浮层一致指向 Auto 且保留原厂商 Not signed in 说明，零分隔符且不产生静默写入", async () => {
+    const availableSpec = VENDOR_LIST[0]!;
+    const signedOutSpec = VENDOR_LIST.find((s) => s.id === "agy") ?? VENDOR_LIST[1]!;
+    const catalogs: ModelCatalog[] = VENDOR_LIST.map((spec) => {
+      const base = bundledModelCatalog(spec.id);
+      if (spec.id === availableSpec.id) return { ...base, source: "vendor", availability: "available" };
+      if (spec.id === signedOutSpec.id) return { ...base, source: "vendor", availability: "signed_out" };
+      return { ...base, source: "vendor", availability: "not_installed" };
+    });
+    const availableCat = catalogs.find((c) => c.vendor === availableSpec.id)!;
+    const availablePresetShort = modelShortLabel(availableSpec.id, availableSpec.models.routerDefault.model, availableCat);
+
+    const { localApi } = installFleet({
+      local: makeSnapshot({
+        pms: [makePm({ id: 1, name: "小林" })],
+        projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
+        conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
+        router: {
+          ...emptyRouterSlice(),
+          settings: {
+            vendor: signedOutSpec.id,
+            model: signedOutSpec.models.routerDefault.model,
+            effort: signedOutSpec.models.routerDefault.effort,
+            updatedAt: 1_000,
+          },
+        },
+      }),
+    });
+    localApi.models = () => ({ status: 200, body: { catalogs } });
+
+    const user = userEvent.setup();
+    await openRouter();
+    const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
+
+    const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${availablePresetShort}`) });
+    expect(trigger).toHaveTextContent("Auto");
+    expect(trigger).toHaveTextContent(availablePresetShort);
+    expect(trigger.textContent).not.toMatch(/[·|/]/);
+    expect(trigger.getAttribute("title")).toContain(`${signedOutSpec.label}: Not signed in`);
+    expect(trigger.getAttribute("title")).not.toMatch(/[·|/]/);
+
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog", { name: "Router model" });
+    expect(popover.textContent).not.toMatch(/[·|/]/);
+    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
+    const autoRadio = within(group).getByRole("radio", { name: new RegExp(`Auto.*${availablePresetShort}`) });
+    expect(autoRadio).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByRole("radio", { name: new RegExp(availableSpec.label) })).toHaveAttribute("aria-checked", "false");
+    const signedOutRow = within(group).getByRole("radio", { name: new RegExp(`${signedOutSpec.label}.*Not signed in`) });
+    expect(signedOutRow).toBeDisabled();
+    expect(within(popover).queryByRole("button", { name: /Model/ })).toBeNull();
+    expect(putCalls()).toHaveLength(0);
+
+    await user.click(autoRadio);
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({ vendor: null, model: null, effort: null });
+    expect(within(group).queryByRole("radio", { name: new RegExp(signedOutSpec.label) })).toBeNull();
+  });
+
+  it("已保存厂商变为 signed_out 且本机无其他可用厂商时：顶栏与浮层一致显示 Not signed in，可切回 Auto", async () => {
+    const signedOutSpec = VENDOR_LIST.find((s) => s.id === "agy") ?? VENDOR_LIST[0]!;
+    const noFallbackCatalogs: ModelCatalog[] = VENDOR_LIST.map((spec) => ({
+      ...bundledModelCatalog(spec.id),
+      source: "vendor",
+      availability: spec.id === signedOutSpec.id ? "signed_out" : "not_installed",
+    }));
+
+    const { localApi } = installFleet({
+      local: makeSnapshot({
+        pms: [makePm({ id: 1, name: "小林" })],
+        projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
+        conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
+        router: {
+          ...emptyRouterSlice(),
+          settings: {
+            vendor: signedOutSpec.id,
+            model: signedOutSpec.models.routerDefault.model,
+            effort: signedOutSpec.models.routerDefault.effort,
+            updatedAt: 1_000,
+          },
+        },
+      }),
+    });
+    localApi.models = () => ({ status: 200, body: { catalogs: noFallbackCatalogs } });
+
+    const user = userEvent.setup();
+    await openRouter();
+    await screen.findByRole("dialog", { name: "Settings" });
+    await user.keyboard("{Escape}");
+    const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
+
+    const trigger = await screen.findByRole("button", { name: `Router model: ${signedOutSpec.label} Not signed in` });
+    expect(trigger.textContent).not.toMatch(/[·|/]/);
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog", { name: "Router model" });
+    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
+    expect(within(group).getByRole("radio", { name: /^Auto/ })).toHaveAttribute("aria-checked", "false");
+    expect(within(group).getByRole("radio", { name: new RegExp(`${signedOutSpec.label}.*Not signed in`) })).toBeDisabled();
+
+    await user.click(within(group).getByRole("radio", { name: /^Auto/ }));
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({ vendor: null, model: null, effort: null });
+    expect(screen.getByRole("button", { name: "Router model: Auto" })).toBeInTheDocument();
+  });
 });

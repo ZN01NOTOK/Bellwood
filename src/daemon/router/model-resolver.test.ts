@@ -107,6 +107,48 @@ describe("resolveRouterModel（零厂商分支 Router 模型选型器）", () =>
     });
   });
 
+  it("显式指定 unknown 状态厂商时，即便另有 available 厂商也一律采用用户选定的厂商与模型；被限额或排除时再回退", () => {
+    const catalogs = allCatalogsWith({
+      [firstVendor]: "available",
+      [secondVendor]: "unknown",
+    });
+    const secondPreset = vendorSpec(secondVendor).models.routerDefault;
+    const customModel = vendorSpec(secondVendor).models.bundled[0]!.id;
+    const customEffort = vendorSpec(secondVendor).models.efforts.at(-1)!;
+
+    expect(resolveRouterModel({ vendor: secondVendor, model: null, effort: null }, catalogs)).toEqual({
+      ok: true,
+      vendor: secondVendor,
+      model: secondPreset.model,
+      effort: secondPreset.effort,
+      source: "explicit",
+    });
+
+    expect(resolveRouterModel({ vendor: secondVendor, model: customModel, effort: customEffort }, catalogs)).toEqual({
+      ok: true,
+      vendor: secondVendor,
+      model: customModel,
+      effort: customEffort,
+      source: "explicit",
+    });
+
+    expect(
+      resolveRouterModel({ vendor: secondVendor, model: customModel, effort: customEffort }, catalogs, {
+        excludeVendors: [secondVendor],
+      }),
+    ).toEqual({
+      ok: true,
+      vendor: firstVendor,
+      model: vendorSpec(firstVendor).models.routerDefault.model,
+      effort: vendorSpec(firstVendor).models.routerDefault.effort,
+      source: "preset",
+      fallbackFromPreferred: {
+        vendor: secondVendor,
+        availability: "unknown",
+      },
+    });
+  });
+
   it("未指定偏好时，按 VENDOR_LIST 顺序跳过不可用厂商，挑第一家 available 厂商并命中其 routerDefault", () => {
     for (const spec of VENDOR_LIST) {
       const catalogs = allCatalogsWith({ [spec.id]: "available" });

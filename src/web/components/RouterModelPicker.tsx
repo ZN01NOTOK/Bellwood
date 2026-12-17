@@ -152,44 +152,74 @@ interface OptimisticSettings {
   confirmed: boolean;
 }
 
+function buildAutoTriggerDisplay(
+  activeResolution: ReturnType<typeof resolveRouterModelPreview>,
+  catalogMap: ReadonlyMap<AgentVendor, ModelCatalog>,
+  fallbackNote?: string,
+) {
+  if (activeResolution.ok) {
+    const cat = catalogMap.get(activeResolution.vendor) ?? bundledModelCatalog(activeResolution.vendor);
+    if (isCatalogLoading(cat)) {
+      return {
+        prefix: null,
+        prefixHideClass: "",
+        primary: "Auto",
+        ariaLabel: "Router model: Auto",
+        title: fallbackNote ? `Auto (${fallbackNote})` : "Auto",
+      };
+    }
+    const shortModel = modelShortLabel(activeResolution.vendor, activeResolution.model, cat);
+    const vLabel = vendorLabel(activeResolution.vendor);
+    const baseTitle = `Auto: ${vLabel} ${shortModel}, ${effortLabel(activeResolution.effort, activeResolution.vendor, cat)}`;
+    return {
+      prefix: "Auto",
+      prefixHideClass: "@max-[19rem]/chat:hidden",
+      primary: shortModel,
+      ariaLabel: `Router model: Auto ${shortModel}`,
+      title: fallbackNote ? `${baseTitle} (${fallbackNote})` : baseTitle,
+    };
+  }
+  return {
+    prefix: null,
+    prefixHideClass: "",
+    primary: "Auto",
+    ariaLabel: "Router model: Auto",
+    title: "Auto",
+  };
+}
+
 function buildRouterTriggerDisplay(
   effectiveSettings: RouterSettings,
   activeResolution: ReturnType<typeof resolveRouterModelPreview>,
   catalogMap: ReadonlyMap<AgentVendor, ModelCatalog>,
 ) {
   if (effectiveSettings.vendor === null) {
-    if (activeResolution.ok) {
-      const cat = catalogMap.get(activeResolution.vendor) ?? bundledModelCatalog(activeResolution.vendor);
-      if (isCatalogLoading(cat)) {
-        return {
-          prefix: null,
-          prefixHideClass: "",
-          primary: "Auto",
-          ariaLabel: "Router model: Auto",
-          title: "Auto",
-        };
-      }
-      const shortModel = modelShortLabel(activeResolution.vendor, activeResolution.model, cat);
-      const vLabel = vendorLabel(activeResolution.vendor);
-      return {
-        prefix: "Auto",
-        prefixHideClass: "@max-[19rem]/chat:hidden",
-        primary: shortModel,
-        ariaLabel: `Router model: Auto ${shortModel}`,
-        title: `Auto: ${vLabel} ${shortModel}, ${effortLabel(activeResolution.effort, activeResolution.vendor, cat)}`,
-      };
-    }
-    return {
-      prefix: null,
-      prefixHideClass: "",
-      primary: "Auto",
-      ariaLabel: "Router model: Auto",
-      title: "Auto",
-    };
+    return buildAutoTriggerDisplay(activeResolution, catalogMap);
   }
 
   const prefVendor = effectiveSettings.vendor;
   const prefCat = catalogMap.get(prefVendor) ?? bundledModelCatalog(prefVendor);
+  if (activeResolution.ok && activeResolution.fallbackFromPreferred !== undefined) {
+    const fb = activeResolution.fallbackFromPreferred;
+    const fbStatus = AVAILABILITY_LABELS[fb.availability];
+    const fbLabel = vendorLabel(fb.vendor);
+    return buildAutoTriggerDisplay(
+      activeResolution,
+      catalogMap,
+      fbStatus !== null ? `${fbLabel}: ${fbStatus}` : fbLabel,
+    );
+  }
+  const prefStatus = AVAILABILITY_LABELS[prefCat.availability];
+  if (prefStatus !== null) {
+    const vLabel = vendorLabel(prefVendor);
+    return {
+      prefix: vLabel,
+      prefixHideClass: "@max-[25rem]/chat:hidden",
+      primary: prefStatus,
+      ariaLabel: `Router model: ${vLabel} ${prefStatus}`,
+      title: `${vLabel}: ${prefStatus}`,
+    };
+  }
   if (effectiveSettings.model === null && isCatalogLoading(prefCat)) {
     const vLabel = vendorLabel(prefVendor);
     return {
@@ -415,7 +445,11 @@ export const RouterModelPicker = memo(function RouterModelPicker({
 
   const modelSelectId = useId();
   const effortSelectId = useId();
-  const selectedRadioValue = effectiveSettings.vendor ?? AUTO_VALUE;
+  const isFallbackToAuto =
+    effectiveSettings.vendor !== null &&
+    activeResolution.ok &&
+    activeResolution.fallbackFromPreferred !== undefined;
+  const selectedRadioValue = isFallbackToAuto ? AUTO_VALUE : (effectiveSettings.vendor ?? AUTO_VALUE);
   const loadingSelectedModels = selectedCatalog !== null && isCatalogLoading(selectedCatalog);
   const unlistedSelectedModel =
     selectedCatalog !== null &&
@@ -430,7 +464,13 @@ export const RouterModelPicker = memo(function RouterModelPicker({
         onValueChange={handleRadioChange}
         className="info-sec grid grid-cols-1 gap-0.5 pt-0"
       >
-        <RadioGroupPrimitive.Item value={AUTO_VALUE} className={ROW_INTERACTIVE_CLASS}>
+        <RadioGroupPrimitive.Item
+          value={AUTO_VALUE}
+          onClick={() => {
+            if (isFallbackToAuto) handleRadioChange(AUTO_VALUE);
+          }}
+          className={ROW_INTERACTIVE_CLASS}
+        >
           <span className="shrink-0 text-foreground">Auto</span>
           {autoModelShort !== null && (
             <span title={autoModelShort} className="info-val ml-auto min-w-0 truncate tabular-nums">
@@ -444,7 +484,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
 
         {listedCatalogs.map((cat) => {
           const selectable = isSelectable(cat.availability);
-          const checked = effectiveSettings.vendor === cat.vendor;
+          const checked = selectedRadioValue === cat.vendor;
           const catLoading = isCatalogLoading(cat);
           let secondary: string | null;
           if (!selectable) {

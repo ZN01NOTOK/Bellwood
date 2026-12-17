@@ -366,10 +366,10 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
       )!.id;
     };
 
-
+    const waitSince = f.clock.now;
+    f.clock.now += 10 * MINUTE;
     insertLegacy(41, "replied");
-    expect(dueAgendaRemindersOf(f.db, f.clock.now + 15 * MINUTE)).toHaveLength(1);
-
+    expect(dueAgendaRemindersOf(f.db, waitSince + 15 * MINUTE)).toHaveLength(1);
 
     const queuedLegacyId = insertLegacy(42, "queued");
     expect(f.ledger.isSystemMessageCurrent!(queuedLegacyId)).toBe(true);

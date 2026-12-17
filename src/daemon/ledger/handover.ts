@@ -1,4 +1,4 @@
-import { dropAgendaCursorIn, enqueueHandoverAgendaNoticeIn } from "./pm-agenda.ts";
+import { dropAgendaCursorIn } from "./pm-agenda.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 // Handover runs in the background on a fork of the PM session and swaps sessions between two turns, so the user keeps chatting throughout.
 import { describeFailure } from "../../shared/errors.ts";
@@ -430,7 +430,6 @@ export function createLedgerHandover(
       row.id,
     );
     p.after.push(() => dropQueued(conversationId));
-    if (old.pmId !== null) enqueueHandoverAgendaNoticeIn(ctx, p, { handoverId: row.id, pmId: old.pmId, conversationId, sessionId: next.id });
     if (!vendorSwitch) options.onRenewedIn?.(p, conversationId);
     return true;
   };

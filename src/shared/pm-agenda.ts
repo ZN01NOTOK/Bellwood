@@ -355,10 +355,6 @@ export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
 export const preambleAgendaSection = (agenda: PmAgenda, now: number): string =>
   `${PM_AGENDA_PREAMBLE_HEADING}\n\n${formatPmAgenda(agenda, now)}`;
 
-export function handoverAgendaNoticeText(agenda: PmAgenda): string {
-  return ["【交接后还有事等你】", ...needsPmAgendaLinesOf(agenda).map((line) => `- ${line.text}`)].join("\n");
-}
-
 export function isAgendaQuietHours(now: number): boolean {
   const hour = new Date(now).getHours();
   return PM_AGENDA_QUIET_START_HOUR > PM_AGENDA_QUIET_END_HOUR

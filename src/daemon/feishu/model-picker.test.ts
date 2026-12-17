@@ -215,4 +215,27 @@ describe("buildRouterModelSection 与 resolveRouterModelEdit（总助模型与�
     );
     expect(fallbackSection.summary).toContain("自动回退到 **Claude Code**");
   });
+
+  it("reports the signed-out saved vendor instead of an Auto fallback when the only other vendor settled as unknown", () => {
+    const cats = AGENT_VENDORS.map((vendor): ModelCatalog => ({
+      ...bundledModelCatalog(vendor),
+      availability: vendor === "claude" ? "signed_out" : vendor === "agy" ? "unknown" : "not_installed",
+    }));
+    const claudePreset = vendorSpec("claude").models.routerDefault;
+    const saved = buildRouterModelSection(
+      { vendor: "claude", model: claudePreset.model, effort: claudePreset.effort, updatedAt: 1 },
+      cats,
+    );
+    expect(saved.summary).not.toContain("自动回退");
+    expect(saved.summary).toContain("Claude Code 尚未登录");
+
+    const auto = buildRouterModelSection(defaultRouterSettings(), cats);
+    expect(auto.summary).not.toContain("实际选用");
+
+    const agyPreset = vendorSpec("agy").models.routerDefault;
+    expect(resolveRouterModelEdit(defaultRouterSettings(), cats, "vendor", "agy")).toEqual({
+      ok: true,
+      next: { vendor: "agy", model: agyPreset.model, effort: agyPreset.effort },
+    });
+  });
 });

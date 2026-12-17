@@ -36,7 +36,14 @@ import {
 } from "./store.ts";
 import type { StepWorkspacePlan, TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow, WorkerBindTarget } from "./types.ts";
 import { collectDirectUpstreams, upstreamStatusEntries } from "./upstream.ts";
-import { findActiveDownstream, resolveWorkspacePlan, upstreamDeliveredCommit, type PlanInput } from "./workspace.ts";
+import {
+  assertUpstreamsDone,
+  findActiveDownstream,
+  findIncompleteUpstream,
+  resolveWorkspacePlan,
+  upstreamDeliveredCommit,
+  type PlanInput,
+} from "./workspace.ts";
 
 function activeStepOfWorker(g: TaskGraphCtx, workerId: WorkerId): { node: TaskNodeDbRow; graphRow: TaskGraphDbRow } | null {
   const node = stepOfActiveWorker(g.db, workerId);
@@ -48,10 +55,11 @@ function activeStepOfWorker(g: TaskGraphCtx, workerId: WorkerId): { node: TaskNo
 
 function isReadyForSlot(g: TaskGraphCtx, node: TaskNodeDbRow, maps: ReturnType<typeof buildGraphMaps>): boolean {
   if (node.status !== "pending" || stepSlotOf(g.db, node.id) === null) return false;
-  return (maps.incoming.get(node.node_key) ?? []).every((u) => maps.byKey.get(u)?.status === "done");
+  return findIncompleteUpstream(node.node_key, maps.byKey, maps.incoming) === null;
 }
 
 function assertDispatchable(g: TaskGraphCtx, node: TaskNodeDbRow, nodeKey: TaskNodeKey, maps: ReturnType<typeof buildGraphMaps>): void {
+  assertUpstreamsDone(nodeKey, maps.byKey, maps.incoming, "提前派发或重派下游步骤");
   const replacing = node.active_worker_id !== null;
   const dispatchable =
     node.status === "done" ? node.skipped === 0
@@ -309,7 +317,8 @@ function reopenDoneStepIn(g: TaskGraphCtx, p: Pending, workerId: WorkerId): void
   if (reopened === undefined) return;
   const graphRow = getGraphRow(g.db, reopened.graph_id);
   if (graphRow === undefined || graphRow.status !== "active") return;
-  const { byKey, outgoing } = buildGraphMaps(g.db, graphRow.id);
+  const { byKey, incoming, outgoing } = buildGraphMaps(g.db, graphRow.id);
+  assertUpstreamsDone(reopened.node_key, byKey, incoming, `向原 Worker #${workerId} 发消息重开下游步骤`);
   const activeDownstream = findActiveDownstream(reopened.node_key, byKey, outgoing);
   if (activeDownstream !== null) {
     throw fail(
@@ -332,6 +341,8 @@ export function onWorkerResumedIn(g: TaskGraphCtx, p: Pending, workerId: WorkerI
   }
   const graphRow = getGraphRow(g.db, attnNode.graph_id);
   if (graphRow === undefined || graphRow.status !== "active") return;
+  const { byKey, incoming } = buildGraphMaps(g.db, graphRow.id);
+  assertUpstreamsDone(attnNode.node_key, byKey, incoming, `继续执行下游 Worker #${workerId}`);
   assertSlotFreeForWorkerIn(g, attnNode, workerId);
   const t = g.now();
   leaveStepIn(g.db, attnNode, {

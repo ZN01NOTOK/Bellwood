@@ -197,7 +197,7 @@ function patchedEdges(
     const fk = validateNodeKey(ae.from);
     const tk = validateNodeKey(ae.to);
     const target = nodesByKey.get(tk);
-    if (target !== undefined && (target.status === "running" || target.status === "done")) {
+    if (target !== undefined && isLocked(target)) {
       throw fail("conflict", `节点「${tk}」${statusOf(target)}，不能向其追加前置依赖`);
     }
     put(fk, tk);
@@ -349,7 +349,8 @@ function applyPatchIn(g: TaskGraphCtx, p: Pending, plan: PatchPlan): void {
   }
   g.db.run("DELETE FROM task_graph_edges WHERE graph_id = ?", graphRow.id);
   for (const e of plan.finalEdges) insertEdgeRow(g.db, graphRow.id, e);
-  for (const node of plan.doneSteps) {
+  const orderedDone = [...plan.doneSteps].sort((a, b) => (plan.rankOf.get(a.node_key) ?? 0) - (plan.rankOf.get(b.node_key) ?? 0));
+  for (const node of orderedDone) {
     if (node.status !== "done") markStepDoneIn(g, p, node, { nodeKey: node.node_key });
   }
 }
@@ -374,9 +375,13 @@ export function patchIn(
   const plan = planPatch(g, caller, args, context);
   const { graphRow, existingNodes } = plan;
   const wasAllSettled = existingNodes.length > 0 && existingNodes.every((n) => n.status === "done");
+  const newlyDone = new Set<TaskNodeKey>([
+    ...plan.doneSteps.filter((n) => n.status !== "done").map((n) => n.node_key),
+    ...plan.lists.skip.map(validateNodeKey),
+  ]);
   applyPatchIn(g, p, plan);
   const refreshedRow = getGraphRow(g.db, graphRow.id)!;
-  const progress = recomputeGraphProgressIn(g, p, refreshedRow, caller, context);
+  const progress = recomputeGraphProgressIn(g, p, refreshedRow, caller, context, newlyDone.size > 0 ? { unblockedBy: newlyDone } : undefined);
   syncDeliveryNoteAfterProgressIn(g, p, refreshedRow, wasAllSettled);
   const graph = publishGraphIn(g, p, graphRow.id);
   const progressNote = unlockedNoteOf(progress, graph).replace(/^；/u, "");

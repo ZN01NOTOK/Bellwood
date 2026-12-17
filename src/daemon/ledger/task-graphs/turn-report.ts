@@ -88,7 +88,10 @@ function completeStepIn(g: TaskGraphCtx, p: Pending, run: TurnRun): void {
     t,
     node.id,
   );
-  const progress = recomputeGraphProgressIn(g, p, graphRow, undefined, undefined, { retractBlockedWaiting: false });
+  const progress = recomputeGraphProgressIn(g, p, graphRow, undefined, undefined, {
+    retractBlockedWaiting: false,
+    unblockedBy: new Set([node.node_key]),
+  });
   syncDeliveryNoteAfterProgressIn(g, p, graphRow, wasAllSettled);
   if (progress.turned.some((u) => u.waitingFor === "pm")) {
     wakePmForTurnedIn(g, p, graphRow, progress.turned, `步骤「${node.node_key}（${node.title}）」已完成，`, `auto-done:${node.node_key}:${t}`);

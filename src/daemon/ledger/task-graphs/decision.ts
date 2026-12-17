@@ -25,6 +25,7 @@ import { buildGraphMaps, hasPendingStepAsk, isGraphAllSettled, loadGraph, publis
 import { formatCheckpointRejectionMessage, formatWorkerDecisionMessage, turnedListText } from "./text.ts";
 import { emptyProgress, type ProgressResult, type TaskGraphCtx, type TaskGraphDbRow, type TaskNodeDbRow } from "./types.ts";
 import { assertSlotFreeForWorkerIn } from "./slot-queue.ts";
+import { assertUpstreamsDone, findIncompleteUpstream } from "./workspace.ts";
 
 export const workerDecisionDedupeKey = (workerId: WorkerId, graphId: TaskGraphId, nodeKey: TaskNodeKey, dedupeId: string): string =>
   `pm:worker:${workerId}:gate-decide:${graphId}:${nodeKey}:${dedupeId}`;
@@ -108,6 +109,8 @@ function wakePmAfterCheckpointPassIn(g: TaskGraphCtx, p: Pending, run: DecisionR
 
 function passCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): DecisionResult {
   const { graphRow, node, input, t } = run;
+  const { byKey, incoming } = buildGraphMaps(g.db, graphRow.id);
+  assertUpstreamsDone(node.node_key, byKey, incoming, "提前放行下游检查点");
   const wasAllSettled = isGraphAllSettled(g.db, graphRow.id);
   const endedWid = node.active_worker_id;
   const cleanedArtifactJson = artifactWithoutCheckpoint(node);
@@ -123,7 +126,10 @@ function passCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): Decisi
   );
   // session.end for this worker must be queued before any downstream session.send.
   if (endedWid !== null) g.options.workers?.()?.stopWorkersIn(p, [endedWid]);
-  const progress = recomputeGraphProgressIn(g, p, graphRow, input.callerSession, input.context, { retractBlockedWaiting: false });
+  const progress = recomputeGraphProgressIn(g, p, graphRow, input.callerSession, input.context, {
+    retractBlockedWaiting: false,
+    unblockedBy: new Set([node.node_key]),
+  });
   syncDeliveryNoteAfterProgressIn(g, p, graphRow, wasAllSettled);
   const messageId = wakePmAfterCheckpointPassIn(g, p, run, progress);
   const graph = publishGraphIn(g, p, graphRow.id);
@@ -133,7 +139,11 @@ function passCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): Decisi
 function rejectCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): DecisionResult {
   const { graphRow, node, input, t } = run;
   const targetWid = node.active_worker_id;
-  if (targetWid !== null) assertSlotFreeForWorkerIn(g, node, targetWid);
+  if (targetWid !== null) {
+    const { byKey, incoming } = buildGraphMaps(g.db, graphRow.id);
+    assertUpstreamsDone(node.node_key, byKey, incoming, "继续执行下游步骤");
+    assertSlotFreeForWorkerIn(g, node, targetWid);
+  }
   settleAnsweredIn(g, p, run, input.choice ?? CONFIRM_REJECT_OPTION);
   const bridge = g.options.workers?.();
   const delivered =
@@ -176,6 +186,8 @@ function sendToWorkerIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionT
   const bridge = g.options.workers?.();
   if (node.active_worker_id === null || bridge === undefined) return null;
   const targetWid = node.active_worker_id;
+  const { byKey, incoming } = buildGraphMaps(g.db, graphRow.id);
+  assertUpstreamsDone(node.node_key, byKey, incoming, "继续执行下游步骤");
   assertSlotFreeForWorkerIn(g, node, targetWid);
   const delivered = bridge.deliverToWorkerIn(p, {
     workerId: targetWid,
@@ -256,7 +268,10 @@ function settleStepIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, upsDone: bo
     t,
     node.id,
   );
-  const progress = recomputeGraphProgressIn(g, p, graphRow, input.callerSession, input.context, { retractBlockedWaiting: false });
+  const progress = recomputeGraphProgressIn(g, p, graphRow, input.callerSession, input.context, {
+    retractBlockedWaiting: false,
+    ...(nextStatus === "done" ? { unblockedBy: new Set([node.node_key]) } : {}),
+  });
   syncDeliveryNoteAfterProgressIn(g, p, graphRow, wasAllSettled);
   const slimGraph = loadGraph(g, graphRow.id, false)!;
   const graph = loadGraph(g, graphRow.id)!;
@@ -277,7 +292,7 @@ export function executeStepDecisionIn(g: TaskGraphCtx, p: Pending, graphRow: Tas
   const sent = sendToWorkerIn(g, p, run, questionText);
   if (sent !== null) return sent;
   const { byKey, incoming } = buildGraphMaps(g.db, graphRow.id);
-  const upsDone = (incoming.get(node.node_key) ?? []).every((u) => byKey.get(u)?.status === "done");
+  const upsDone = findIncompleteUpstream(node.node_key, byKey, incoming) === null;
   if (workerIdsOf(node).length > 0) return handBackToPmIn(g, p, run, questionText);
   return settleStepIn(g, p, run, upsDone);
 }

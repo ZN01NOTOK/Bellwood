@@ -28,9 +28,10 @@ import { collectGraphBranches, collectGraphPrUrls, stopQueuedDeliveryNotesIn, sy
 import { recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
 import { isStoredCheckpoint, readStoredArtifact, serializeArtifact, toTaskNode, lastWorkerIdOf, workerIdsOf } from "./rows.ts";
 import { charLen, validateNodeKey } from "./spec.ts";
-import { getGraphRow, hasPendingStepAsk, hydrateGraphs, hydrateNodes, isGraphAllSettled, listStepRows, loadGraph, publishGraphIn, requireStepRow, resolveGraphForPm } from "./store.ts";
+import { buildGraphMaps, getGraphRow, hasPendingStepAsk, hydrateGraphs, hydrateNodes, isGraphAllSettled, listStepRows, loadGraph, publishGraphIn, requireStepRow, resolveGraphForPm } from "./store.ts";
 import { collapseOneLine, formatGraphText, unlockedNoteOf, workerIdList } from "./text.ts";
 import { emptyProgress, type PmCaller, type ProgressResult, type TaskGraphCtx, type TaskGraphDbRow, type TaskNodeDbRow } from "./types.ts";
+import { assertUpstreamsDone } from "./workspace.ts";
 
 export function show(g: TaskGraphCtx, caller: PmCaller, args: HubArgs<"graph.show">): HubResult<"graph.show"> {
   const row = resolveGraphForPm(g.db, caller.pmId, { graphId: args.graphId, requireActive: false });
@@ -92,6 +93,10 @@ function assertNotRunning(node: TaskNodeDbRow, nodeKey: TaskNodeKey, graphId: Ta
 
 export function markStepDoneIn(g: TaskGraphCtx, p: Pending, node: TaskNodeDbRow, args: HubArgs<"graph.done">): void {
   assertNotRunning(node, node.node_key, node.graph_id);
+  if (node.status !== "done") {
+    const { byKey, incoming } = buildGraphMaps(g.db, node.graph_id);
+    assertUpstreamsDone(node.node_key, byKey, incoming, "提前放行下游步骤");
+  }
   if (sandboxApprovalPendingForStep(g.db, node.id)) {
     throw fail("conflict", `步骤「${node.node_key}」在等用户确认 Worker 沙箱。请等用户确认，或先收工这个 Worker`);
   }
@@ -131,9 +136,13 @@ export function doneIn(g: TaskGraphCtx, p: Pending, caller: PmCaller, args: HubA
   }
   const active = graphRow.status === "active";
   const wasAllSettled = active && isGraphAllSettled(g.db, graphRow.id);
+  const wasNodeDone = node.status === "done";
   markStepDoneIn(g, p, node, args);
   const progress: ProgressResult = active
-    ? recomputeGraphProgressIn(g, p, graphRow, caller, context, { retractBlockedWaiting: false })
+    ? recomputeGraphProgressIn(g, p, graphRow, caller, context, {
+        retractBlockedWaiting: false,
+        ...(wasNodeDone ? {} : { unblockedBy: new Set([nodeKey]) }),
+      })
     : emptyProgress();
   if (active) syncDeliveryNoteAfterProgressIn(g, p, graphRow, wasAllSettled);
   const graph = publishGraphIn(g, p, graphRow.id);
@@ -169,7 +178,10 @@ function skipNodeInternalIn(
     t,
     node.id,
   );
-  const progress = recomputeGraphProgressIn(g, p, graphRow, callerSession, context, { retractBlockedWaiting: false });
+  const progress = recomputeGraphProgressIn(g, p, graphRow, callerSession, context, {
+    retractBlockedWaiting: false,
+    unblockedBy: new Set([nodeKey]),
+  });
   syncDeliveryNoteAfterProgressIn(g, p, graphRow, wasAllSettled);
   let messageId: MessageId | null = null;
   if (byUser) {

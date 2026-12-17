@@ -16,7 +16,7 @@ import {
   renderGraphStepTask,
 } from "../task-graph-handoff.ts";
 import { userBlockedPmNote } from "../user-blockers.ts";
-import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, readyOutcomeOf, workerIdsOf } from "./rows.ts";
+import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, isStoredCheckpoint, readyOutcomeOf, workerIdsOf } from "./rows.ts";
 import { admitStep, queueStep, unqueueSteps } from "./slots.ts";
 import { validateDagAndOrder } from "./spec.ts";
 import { buildGraphMaps, hasPendingStepAsk, touchGraph } from "./store.ts";
@@ -55,6 +55,53 @@ function setStepState(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, st
   node.waiting_for = waitingFor;
   node.artifact_json = artifactJson;
   g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, artifact_json = ?, updated_at = ? WHERE id = ?", status, waitingFor, artifactJson, run.t, node.id);
+}
+
+function invalidateStaleReviewIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, node: TaskNodeDbRow): boolean {
+  if (node.review !== 1 || node.skipped !== 0 || node.active_worker_id !== null) return false;
+  const stalePass = node.status === "done" || (node.status === "waiting" && isStoredCheckpoint(node));
+  if (!stalePass) return false;
+  const clearGate = node.confirm === 1 || isStoredCheckpoint(node);
+  if (clearGate && node.gate_ask_message_id !== null && hasPendingStepAsk(g, node)) {
+    g.messages.settleAskIn(p, node.gate_ask_message_id, { by: "close" });
+  }
+  node.status = "pending";
+  node.waiting_for = null;
+  node.artifact_json = null;
+  node.pm_note = null;
+  if (clearGate) {
+    node.gate_question = null;
+    node.gate_options_json = null;
+    node.gate_summary_md = null;
+    node.gate_recommended = null;
+    node.gate_ask_message_id = null;
+    node.decision_json = null;
+  }
+  const flag = clearGate ? 1 : 0;
+  g.db.run(
+    `UPDATE task_graph_steps
+        SET status = 'pending',
+            waiting_for = NULL,
+            artifact_json = NULL,
+            pm_note = NULL,
+            gate_question = CASE WHEN ? = 1 THEN NULL ELSE gate_question END,
+            gate_options_json = CASE WHEN ? = 1 THEN NULL ELSE gate_options_json END,
+            gate_summary_md = CASE WHEN ? = 1 THEN NULL ELSE gate_summary_md END,
+            gate_recommended = CASE WHEN ? = 1 THEN NULL ELSE gate_recommended END,
+            gate_ask_message_id = CASE WHEN ? = 1 THEN NULL ELSE gate_ask_message_id END,
+            decision_json = CASE WHEN ? = 1 THEN NULL ELSE decision_json END,
+            updated_at = ?
+      WHERE id = ?`,
+    flag,
+    flag,
+    flag,
+    flag,
+    flag,
+    flag,
+    run.t,
+    node.id,
+  );
+  return true;
 }
 
 function retractIfUpstreamReopened(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow): boolean {
@@ -229,38 +276,39 @@ function autoDispatchIn(
   }
 }
 
-function advanceReadyStepIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, node: TaskNodeDbRow, orderIdx: number): void {
+function advanceReadyStepIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, node: TaskNodeDbRow, orderIdx: number): boolean {
   if (hasText(node.gate_question) && node.decision_json === null) {
     const pendingAsk = hasPendingStepAsk(g, node);
     if (pendingAsk || node.gate_ask_message_id === null) {
       const waitingFor = pendingAsk ? "user" : "pm";
       setStepState(g, run, node, "waiting", waitingFor);
       run.result.turned.push({ key: node.node_key, title: node.title, waitingFor, question: node.gate_question });
-      return;
+      return false;
     }
   }
   const outcome = readyOutcomeOf(node);
   // Settling starts nothing, so it does not wait for a slot.
   if (outcome === "settle") {
     setStepState(g, run, node, "done", null);
-    return;
+    return true;
   }
   const admission = admitStep(g.db, node.graph_id, node.node_key);
   if (admission.kind === "queued") {
     queueStep(g.db, node.id, run.t);
     const { slot, position, holder } = admission;
     run.result.queued.push({ key: node.node_key, slot, position, holder, then: outcome });
-    return;
+    return false;
   }
   const { bridge, pm } = run;
   if (outcome === "start" && bridge !== undefined && pm !== null) {
     const { nodeRows } = run.maps;
     const pos = { index: nodeRows.findIndex((r) => r.node_key === node.node_key) + 1 || orderIdx + 1, total: nodeRows.length };
     autoDispatchIn(g, p, run, node, pos, bridge, pm);
-    return;
+    return false;
   }
   setStepState(g, run, node, "waiting", "pm");
   run.result.turned.push({ key: node.node_key, title: node.title, waitingFor: "pm" });
+  return false;
 }
 
 export function recomputeGraphProgressIn(
@@ -269,7 +317,7 @@ export function recomputeGraphProgressIn(
   graphRow: TaskGraphDbRow,
   callerSession?: AgentSessionRow | null,
   context?: HubCallContext,
-  opts: { retractBlockedWaiting?: boolean } = {},
+  opts: { retractBlockedWaiting?: boolean; unblockedBy?: ReadonlySet<TaskNodeKey> } = {},
 ): ProgressResult {
   const retractBlockedWaiting = opts.retractBlockedWaiting ?? true;
   const maps = buildGraphMaps(g.db, graphRow.id);
@@ -292,14 +340,31 @@ export function recomputeGraphProgressIn(
     context,
   };
   const notReady: number[] = [];
+  const settled = new Set<TaskNodeKey>();
+  const touched = new Set<TaskNodeKey>(opts.unblockedBy);
   for (let idx = 0; idx < order.length; idx++) {
     const key = order[idx]!;
     const node = maps.byKey.get(key)!;
-    const upsDone = (maps.incoming.get(key) ?? []).every((u) => maps.byKey.get(u)?.status === "done");
-    if (retractBlockedWaiting && !upsDone && retractIfUpstreamReopened(g, run, node)) continue;
+    const incoming = maps.incoming.get(key) ?? [];
+    const upsDone = incoming.every((u) => settled.has(u));
+    const newlyUnblocked = upsDone && incoming.some((u) => touched.has(u));
+    if (retractBlockedWaiting && !upsDone) {
+      if (!invalidateStaleReviewIn(g, p, run, node)) {
+        retractIfUpstreamReopened(g, run, node);
+      }
+    }
     if (node.status === "pending" && !upsDone) notReady.push(node.id);
-    if (node.status !== "pending" || !upsDone) continue;
-    advanceReadyStepIn(g, p, run, node, idx);
+    if (node.status === "pending" && upsDone) {
+      if (advanceReadyStepIn(g, p, run, node, idx)) {
+        settled.add(key);
+        touched.add(key);
+      }
+    } else if (newlyUnblocked && node.status === "waiting" && node.waiting_for === "pm" && node.active_worker_id === null) {
+      run.result.turned.push({ key: node.node_key, title: node.title, waitingFor: "pm" });
+    } else if (node.status === "done" && upsDone) {
+      settled.add(key);
+      if (newlyUnblocked) touched.add(key);
+    }
   }
   unqueueSteps(g.db, notReady);
   touchGraph(g.db, graphRow.id, run.t);

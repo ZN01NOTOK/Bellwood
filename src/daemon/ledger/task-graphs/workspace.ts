@@ -1,11 +1,11 @@
 // Invariant: Workspace lineage is derived purely from Task Graph edges and step flags (review, skipped, base);
 // review and skipped steps are pass-through nodes that never create or contest a mutable worktree.
 import { existsSync } from "node:fs";
-import type { TaskNodeKey } from "../../../shared/domain.ts";
+import { taskNodeStatusText, type TaskNodeKey } from "../../../shared/domain.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { Db } from "../../store/index.ts";
 import { fail } from "../context.ts";
-import { readStoredArtifact, workerIdsOf } from "./rows.ts";
+import { readStoredArtifact, toTaskNode, workerIdsOf } from "./rows.ts";
 import type { KeyAdjacency, StepWorkspacePlan, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
 export type StepMaps = { byKey: ReadonlyMap<TaskNodeKey, TaskNodeDbRow>; incoming: KeyAdjacency; outgoing: KeyAdjacency };
@@ -410,6 +410,42 @@ export function resolveWorkspacePlan(db: Db, input: PlanInput): StepWorkspacePla
     }
   }
   return { kind: "fork", baseBranch: w.branch };
+}
+
+export function findIncompleteUpstream(
+  startKey: TaskNodeKey,
+  byKey: ReadonlyMap<TaskNodeKey, TaskNodeDbRow>,
+  incoming: KeyAdjacency,
+): TaskNodeDbRow | null {
+  const queue = [...(incoming.get(startKey) ?? [])];
+  const visited = new Set<TaskNodeKey>([startKey]);
+  let head = 0;
+  while (head < queue.length) {
+    const k = queue[head++]!;
+    if (visited.has(k)) continue;
+    visited.add(k);
+    const n = byKey.get(k);
+    if (n === undefined) continue;
+    if (n.status !== "done") return n;
+    for (const prev of incoming.get(k) ?? []) {
+      if (!visited.has(prev)) queue.push(prev);
+    }
+  }
+  return null;
+}
+
+export function assertUpstreamsDone(
+  nodeKey: TaskNodeKey,
+  byKey: ReadonlyMap<TaskNodeKey, TaskNodeDbRow>,
+  incoming: KeyAdjacency,
+  action: string,
+): void {
+  const blocking = findIncompleteUpstream(nodeKey, byKey, incoming);
+  if (blocking === null) return;
+  throw fail(
+    "conflict",
+    `步骤「${nodeKey}」的前置步骤「${blocking.node_key}」尚未完成（${taskNodeStatusText(toTaskNode(blocking), "pm")}），不能${action}`,
+  );
 }
 
 export function findActiveDownstream(

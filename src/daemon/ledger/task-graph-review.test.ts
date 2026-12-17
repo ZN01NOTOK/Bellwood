@@ -781,21 +781,178 @@ describe("审查步骤只查不修", () => {
     expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "done", "done"]);
   });
 
-  it("重开的 impl 还在跑时重派 review：审查在独立 detached 目录照常开工，不收工在跑的 impl Worker", async () => {
-    const { graph, wReview, impl } = await startReview();
+  it("重开 impl 未完成时禁止抢跑重派或放行 review；独立 base 补审不受影响，impl 交付新提交 B 后必须经 B 审过才推进下游", async () => {
+    const { graph, wReview, impl, sha } = await startReview();
     endWorker(wReview);
     const wImpl2 = startStep(graph.id, "impl");
     await runWorktreeSync(wImpl2);
     expect(workerRow(wImpl2)).toMatchObject({ status: "open", worktree_path: impl.worktree_path });
 
-    const wReview2 = startStep(graph.id, "review");
-    expect(workerRow(wReview2)).toMatchObject({ status: "open", branch: null });
-    expect(workerRow(wReview2).worktree_path).not.toBe(impl.worktree_path);
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+    expect(() => startStep(graph.id, "docs")).toThrow(/前置步骤「review」尚未完成/);
+    expect(() => ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review" })).toThrow(/前置步骤「impl」尚未完成/);
+    expect(() =>
+      ledger.hubCall(lin.sessionId, "graph.patch", { graphId: graph.id, specJson: JSON.stringify({ doneSteps: ["review"] }) }),
+    ).toThrow(/前置步骤「impl」尚未完成/);
     expect(workerRow(wImpl2).status).toBe("open");
-    expect(graphNow(graph.id).nodes[0]).toMatchObject({ status: "running", activeWorkerId: wImpl2 });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["running", "waiting:pm", "pending"]);
+
+    git(repoDir, "checkout", "-b", "hub/indep-target");
+    writeFileSync(join(repoDir, "indep.ts"), "export const indep = 1;\n");
+    git(repoDir, "add", "indep.ts");
+    git(repoDir, "commit", "-m", "indep");
+    git(repoDir, "push", "origin", "hub/indep-target");
+    const indepSha = git(repoDir, "rev-parse", "HEAD");
+    git(repoDir, "checkout", "main");
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id,
+      specJson: JSON.stringify({
+        addSteps: [{ key: "indep-review", title: "独立补审", review: true, vendor: "codex", base: "hub/indep-target", deps: [] }],
+      }),
+    });
+    const wIndep = startStep(graph.id, "indep-review");
+    await runWorktreeCreate(wIndep);
+    await reportTurn(wIndep, report({ summary: "独立补审通过", verdict: "PASS", sha: indepSha }));
+    await runVerify();
+    expect(stepState(graph.id, "indep-review")).toBe("done");
+
+    await reportTurn(wImpl2, report({ status: "有问题", summary: "待确认边界", questions: "是否一并修空列表？" }));
+    expect(stepState(graph.id, "impl")).toBe("waiting:pm");
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+
+    enqueued.length = 0;
+    ledger.hubCall(lin.sessionId, "worker.send", { workerId: wImpl2, text: "一并修好后提交" });
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 3;\n");
+    git(impl.worktree_path, "commit", "-am", "fix B");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaB = git(impl.worktree_path, "rev-parse", "HEAD");
+    expect(shaB).not.toBe(sha);
+    await reportTurn(wImpl2, report({ summary: "提交 B 完成" }));
+
+    expect(stepState(graph.id, "impl")).toBe("done");
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    expect(stepState(graph.id, "docs")).toBe("pending");
+    expect(pmTexts().some((t) => t.includes("轮到了：review"))).toBe(true);
+
+    const wReview2 = startStep(graph.id, "review");
+    await runWorktreeCreate(wReview2);
+    await reportTurn(wReview2, report({ summary: "误拿旧提交报 PASS", verdict: "PASS", sha }));
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    expect(stepState(graph.id, "docs")).toBe("pending");
+
+    enqueued.length = 0;
+    ledger.hubCall(lin.sessionId, "worker.send", { workerId: wReview2, text: "核对最新提交重新给出结论" });
+    await reportTurn(wReview2, report({ summary: "提交 B 审查通过", verdict: "PASS", sha: shaB }));
+    await runVerify();
+    expect(stepState(graph.id, "review")).toBe("done");
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "review")?.artifact).toMatchObject({
+      reviewVerdict: "PASS",
+      verifiedCommit: shaB,
+    });
+    expect(stepState(graph.id, "docs")).toBe("running");
   });
 
-  it("build 与 accept 共用目录后重开：先 build 后 accept、先 accept 后 build 都报冲突，收工占用者后重开 build 仍在原分支和实现提交上", async () => {
+  it("review 已在提交 A 判 PASS 完成后重开 impl 并推提交 B：旧 PASS 立即失效重审 B，绝不拿旧绿灯放行下游", async () => {
+    const graph = createGraph([
+      { key: "impl", title: "实现", brief: "修好翻页", deps: [] },
+      { key: "review", title: "独立审查", brief: "重点看游标边界", review: true, vendor: "codex", deps: ["impl"] },
+      { key: "docs", title: "补文档", deps: ["review"] },
+    ]);
+    const wImpl1 = activeWorkerOf(graph.id, "impl");
+    await runWorktreeCreate(wImpl1);
+    const impl = workerRow(wImpl1);
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 2;\n");
+    git(impl.worktree_path, "commit", "-am", "commit A");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaA = git(impl.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wImpl1, report({ summary: "提交 A 完成" }));
+
+    const wReview1 = activeWorkerOf(graph.id, "review");
+    await runWorktreeCreate(wReview1);
+    await reportTurn(wReview1, report({ summary: "提交 A 审查通过", verdict: "PASS", sha: shaA }));
+    await runVerify();
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "waiting:pm"]);
+
+    const wImpl2 = startStep(graph.id, "impl");
+    await runWorktreeSync(wImpl2);
+    const afterReopen = graphNow(graph.id);
+    expect(afterReopen.nodes.map(stateOf)).toEqual(["running", "pending", "pending"]);
+    expect(afterReopen.nodes[1]!.artifact).toBeNull();
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+    expect(() => startStep(graph.id, "docs")).toThrow(/前置步骤「review」尚未完成/);
+
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id,
+      specJson: JSON.stringify({ updateSteps: [{ key: "docs", brief: "写进 README" }] }),
+    });
+
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 3;\n");
+    git(impl.worktree_path, "commit", "-am", "commit B");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaB = git(impl.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wImpl2, report({ summary: "提交 B 完成" }));
+
+    const afterImplB = graphNow(graph.id);
+    expect(afterImplB.nodes.map(stateOf)).toEqual(["done", "running", "pending"]);
+    expect(afterImplB.nodes[2]!.activeWorkerId).toBeNull();
+    expect(() => ledger.hubCall(lin.sessionId, "graph.finish", { graphId: graph.id, summary: "提前结束" })).toThrow(/还有未完成的节点/);
+
+    const wReview2 = activeWorkerOf(graph.id, "review");
+    expect(wReview2).not.toBe(wReview1);
+    await runWorktreeCreate(wReview2);
+    expect(git(workerRow(wReview2).worktree_path, "rev-parse", "HEAD")).toBe(shaB);
+    await reportTurn(wReview2, report({ summary: "提交 B 审查通过", verdict: "PASS", sha: shaB }));
+    await runVerify();
+
+    const finalGraph = graphNow(graph.id);
+    expect(finalGraph.nodes.map(stateOf)).toEqual(["done", "done", "running"]);
+    expect(finalGraph.nodes[1]!.artifact).toMatchObject({ reviewVerdict: "PASS", verifiedCommit: shaB });
+  });
+
+  it("跨已完与跳过中间步重开 impl、confirm 检查点旧卡以及 worker.send 重开均失效旧审查并守住前置依赖", async () => {
+    const graph = createGraph([
+      { key: "impl", title: "实现", brief: "写核心逻辑", deps: [] },
+      { key: "mid", title: "整理配置", brief: "补配置", deps: ["impl"] },
+      { key: "opt", title: "可选步骤", deps: ["mid"] },
+      { key: "review", title: "独立审查", brief: "静态审查", review: true, confirm: true, vendor: "codex", deps: ["opt"] },
+      { key: "docs", title: "补文档", brief: "写文档", deps: ["review"] },
+    ]);
+    ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "opt", reason: "本次无需" });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["running", "pending", "skipped", "pending", "pending"]);
+
+    const wImpl1 = activeWorkerOf(graph.id, "impl");
+    await runWorktreeCreate(wImpl1);
+    const impl = workerRow(wImpl1);
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 10;\n");
+    git(impl.worktree_path, "commit", "-am", "impl A");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    await reportTurn(wImpl1, report({ summary: "impl A 完成" }));
+
+    const wMid1 = activeWorkerOf(graph.id, "mid");
+    await runWorktreeSync(wMid1);
+    const shaA = git(impl.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wMid1, report({ summary: "mid 完成" }));
+
+    const wReview1 = activeWorkerOf(graph.id, "review");
+    await runWorktreeCreate(wReview1);
+    await reportTurn(wReview1, report({ summary: "A 审过待确认", verdict: "PASS", sha: shaA }));
+    await runVerify();
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    const askId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "采纳提交 A 的审查结论吗？" }).data.messageId;
+    endWorker(wReview1);
+
+    db.run("UPDATE workers SET status = 'open' WHERE id = ?", wImpl1);
+    ledger.hubCall(lin.sessionId, "worker.send", { workerId: wImpl1, text: "回退重改 impl" });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["running", "done", "skipped", "pending", "pending"]);
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "review")?.artifact).toBeNull();
+    expect(askOf(ledger.getMessage(askId)!)).toMatchObject({ closed: true });
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+
+    db.run("UPDATE workers SET status = 'open' WHERE id = ?", wMid1);
+    expect(() => ledger.hubCall(lin.sessionId, "worker.send", { workerId: wMid1, text: "抢跑重开 mid" })).toThrow(/前置步骤「impl」尚未完成/);
+  });
+
+  it("build 与 accept 共用目录后重开：依赖存在时受前置与下游守卫约束，拆边独立后双向均由目录占用守卫拦截", async () => {
     const graph = createGraph([
       { key: "build", title: "实现", brief: "完成开发", deps: [] },
       { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
@@ -808,11 +965,22 @@ describe("审查步骤只查不修", () => {
 
     const wBuild2 = startStep(graph.id, "build");
     expect(workerRow(wBuild2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
-    expect(() => startStep(graph.id, "accept")).toThrow(new RegExp(`Worker #${wBuild2} 占用.*worker end ${wBuild2}`));
+    expect(() => startStep(graph.id, "accept")).toThrow(/前置步骤「build」尚未完成/);
     expect(workerRow(wBuild2).status).toBe("open");
     expect(stepState(graph.id, "build")).toBe("running");
     expect(stepState(graph.id, "accept")).toBe("waiting:pm");
     endWorker(wBuild2);
+    expect(() => startStep(graph.id, "accept")).toThrow(/前置步骤「build」尚未完成/);
+
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id,
+      specJson: JSON.stringify({ removeEdges: [{ from: "build", to: "accept" }] }),
+    });
+
+    const wBuild2b = startStep(graph.id, "build");
+    expect(workerRow(wBuild2b)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
+    expect(() => startStep(graph.id, "accept")).toThrow(new RegExp(`Worker #${wBuild2b} 占用.*worker end ${wBuild2b}`));
+    endWorker(wBuild2b);
 
     const wAccept2 = startStep(graph.id, "accept");
     expect(workerRow(wAccept2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
@@ -831,7 +999,7 @@ describe("审查步骤只查不修", () => {
     expect(git(build.worktree_path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(build.branch);
   });
 
-  it("自动推进要接手的目录被重开的上游 Worker 占着：下游停在 waiting:pm 并说明占用者，不收工在跑的上游", async () => {
+  it("重开上游在跑时拒绝 graph.done 提前放行下游；自动推进要接手的目录仍有未收工 Worker 占着时停在 waiting:pm", async () => {
     const graph = createGraph([
       { key: "build", title: "实现", brief: "完成开发", deps: [] },
       { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
@@ -843,10 +1011,16 @@ describe("审查步骤只查不修", () => {
     endWorker(wAccept);
     const wBuild2 = startStep(graph.id, "build");
 
+    expect(() => ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "accept" })).toThrow(/前置步骤「build」尚未完成/);
+    expect(stepState(graph.id, "ship")).toBe("pending");
+
+    endWorker(wBuild2);
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "build" });
+    db.run("UPDATE workers SET status = 'open' WHERE id = ?", wBuild2);
+
     const done = ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "accept" });
     expect(done.text).toContain(`Worker #${wBuild2} 占用`);
     expect(stepState(graph.id, "ship")).toBe("waiting:pm");
     expect(workerRow(wBuild2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
-    expect(graphNow(graph.id).nodes[0]).toMatchObject({ status: "running", activeWorkerId: wBuild2 });
   });
 });

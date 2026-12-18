@@ -710,6 +710,7 @@ export class FakeLedger {
       messagesBefore: (c, b) => this.messagesBefore(c, b),
       messagesAfter: unused("messagesAfter"),
       lookupConversations: (q) => this.lookupConversations(q),
+      pendingCards: () => [],
       completedWork: (p, c, l) => this.completedWork(p, c, l),
       changesSince: (s) => this.changesSince(s),
       onStream: this.streams.subscribe,

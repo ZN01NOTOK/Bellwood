@@ -1,10 +1,11 @@
 import { FilePreviewHostProvider, useWorkPanelPreview } from "./file-preview-host.tsx";
 import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
 import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
+import { usePanelVisits } from "./panel-visits.ts";
 import { cn } from "./lib/utils.ts";
 import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pickableVendorCatalogs } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
 import { AppRail } from "./components/AppRail.tsx";
@@ -82,7 +83,7 @@ interface LayoutProps {
   model: ShellModel;
   content: ShellContent;
   quota: ReturnType<typeof quotaUsage>;
-  panel: "panel" | "worker" | "files" | "preview" | null;
+  panel: "panel" | "worker" | "files" | "preview" | "draft" | null;
   rename: ComputerRenameApi;
 }
 
@@ -235,6 +236,7 @@ function MobileWorkbench({ model, content: c, panel }: Omit<LayoutProps, "quota"
   );
 }
 
+
 function Workbench({
   model,
   content: c,
@@ -275,24 +277,26 @@ function Workbench({
     keepPanelOpen.current = routeChanges;
     setDrawerOpen(true);
   }, [mobile]);
-  const location = (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId;
+  const location = model.navigation.nav.pageId + "/" + (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId;
   const returnLabel = route?.view === "worker" ? "Back to Worker" : route?.view === "files" ? "Back to files" :
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
   const panelPreview = useWorkPanelPreview(location, returnLabel);
-  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList, panelPreview.restorePreview);
-  const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat");
-  const host = sideChat.draft ? draftPreview : panelPreview;
+  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, panelPreview);
+  const { draft: sideDraft, discard, draftPreview: reader, backToPreview } = sideChat;
+  const draftPreview = useMemo(() => sideDraft || !reader.activePreview ? reader : {
+    ...reader, activePreview: { ...reader.activePreview, returnLabel: backToPreview ? "Back to preview" : returnLabel },
+  }, [reader, sideDraft, backToPreview, returnLabel]);
+  const host = sideDraft || draftPreview.activePreview ? draftPreview : panelPreview;
   const { activePreview, closePreview } = host;
-  const [filesVisit, setFilesVisit] = useState<{ key: number; folderId: number | null }>({ key: 0, folderId: null });
+  const { open, files, remember } = usePanelVisits(model, c, panelPreview, mobile ? { drawerOpen, showMobileList } : null);
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
     if (activePmId === undefined) return;
     guard(() => {
-      closePreview();
-      setFilesVisit(visit => ({ key: visit.key + 1, folderId: folderId ?? null }));
-      navigate({ view: "files", pmId: activePmId, ...routeDeviceOf(current.key) });
+      discard();
+      open(activePmId, folderId);
     });
-  }, [activePmId, guard, closePreview, navigate, current.key]);
+  }, [activePmId, guard, discard, open]);
   const closeFiles = useCallback(() => {
     c.toggleRail(false);
     if (c.activeId !== null) navigate({ view: "conversation", id: c.activeId, ...routeDeviceOf(current.key) });
@@ -303,10 +307,9 @@ function Workbench({
   const mobilePanel = !c.routerActive && state.phase === "ready" && (
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
-  const filesRoute = state.phase === "ready" && route?.view === "files" ? route : null;
-  const filesPmId = filesRoute?.pmId ?? sideChat.filesPmId;
-  const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
-  const panel = activePreview ? "preview" : filesRoute && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
+  const showingFiles = files !== null && route?.view === "files";
+  const showPanel = mobile ? mobilePanel : desktopPanel;
+  const panel = activePreview ? "preview" : sideDraft ? "draft" : showingFiles ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
   const workerReturnPanelRef = useRef<number | null>(null);
   useEffect(() => {
     workerReturnPanelRef.current = null;
@@ -357,23 +360,25 @@ function Workbench({
     back();
   }, [mobile, c.openWorker, showMobileList, back]);
 
-  const { draft: sideDraft, discard } = sideChat;
   const toggleWorkPanel = useCallback(() => {
     if (activePreview) { closePreview(); return; }
     if (sideDraft) {
-      panelPreview.closePreview();
-      discard();
-      c.toggleRail(false);
-      setDrawerOpen(false);
-      if (c.activeId !== null && route?.view !== "conversation") c.select({ device: current.key, id: c.activeId });
+      guard(() => {
+        panelPreview.closePreview();
+        discard();
+        c.toggleRail(false);
+        setDrawerOpen(false);
+        if (c.activeId !== null && route?.view !== "conversation") c.select({ device: current.key, id: c.activeId });
+      });
       return;
     }
-    if (route?.view === "files") closeFiles();
+    if (route?.view === "files" && (mobile || c.activeId === null)) closeFiles();
     else if (mobile) {
       guard(() => setDrawerOpen((open) => !open));
-    } else if (c.activeId !== null && desktopPanel && (route?.view === "worker" || route?.view === "profile")) {
+    } else if (c.activeId !== null && (route?.view === "files" || (desktopPanel && (route?.view === "worker" || route?.view === "profile")))) {
+      // Files, a Worker, or the profile sits over the work panel; the toggle brings the work list back instead of closing.
       guard(() => {
-        c.toggleRail(false);
+        c.toggleRail(true);
         c.select({ device: current.key, id: c.activeId! });
       });
     } else {
@@ -391,7 +396,7 @@ function Workbench({
     </Button>
   ) : null, [mobile, back, canOpenList]);
   const closeMobilePanel = useCallback(() => setDrawerOpen(false), []);
-  const panelOpen = sideDraft !== null || (mobile ? drawerOpen : desktopPanel);
+  const panelOpen = sideDraft !== null || (mobile ? drawerOpen : !!activePreview || (desktopPanel && panelContent?.kind === "tab"));
   const hasFolders = activePmId !== undefined && !!c.active?.folders.length;
   const toolbar = useMemo(() => c.activeId === null || !hasFolders ? null : (
     <Button variant="ghost" size="icon" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>
@@ -408,9 +413,15 @@ function Workbench({
 
   return (
     <FilePreviewHostProvider value={host}><SurfaceScope>
-      {activePreview && <Surface id="preview"><WorkPanelFilePreview preview={activePreview} layout={panelLayout} onBack={activePreview.returnLabel ? closePreview : undefined} onClose={closePreview} /></Surface>}
-      {filesPmId !== null && <Surface id="files"><ProjectFilesPanel key={current.key + "/" + filesPmId + "/" + c.activeId + "/" + filesVisit.key} layout={panelLayout} deviceKey={current.key}
-        pmId={filesPmId} folders={activePmId === filesPmId ? c.active?.folders ?? [] : []} initialFolderId={filesVisit.folderId} onClose={closeFiles} /></Surface>}
+      <Surface id="preview">
+        {[panelPreview, draftPreview].map(({ activePreview: preview, closePreview: close }, index) => preview && (
+          <Activity key={index} mode={preview === activePreview ? "visible" : "hidden"}>
+            <WorkPanelFilePreview preview={preview} layout={panelLayout} onBack={preview.returnLabel ? close : undefined} onClose={close} />
+          </Activity>
+        ))}
+      </Surface>
+      {files && <Surface id="files"><ProjectFilesPanel key={files.key} layout={panelLayout} deviceKey={current.key}
+        pmId={files.pmId} folders={files.folders} initial={files.initial} onLocationChange={remember} onClose={closeFiles} /></Surface>}
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} />}

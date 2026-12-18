@@ -1,6 +1,7 @@
 import type { TurnSummary } from "../shared/turn.ts";
 import {
   MAX_CONVERSATION_LOOKUP_STATES,
+  MAX_PENDING_CARDS_PER_PM,
   MAX_REWOUND_PENDING_KEYS,
   ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX,
   ROUTER_STREAM_LIVE_MAX,
@@ -48,6 +49,7 @@ import {
 import type { ErrorInfo } from "./format.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 import type { ConnectionStatus } from "./connection.ts";
+import { workerGroupField } from "./worker-group.ts";
 
 export interface PendingMessage {
   clientId: string;
@@ -75,6 +77,7 @@ export interface ConversationView {
   workerBranch?: string | null;
   workerWorkspace?: ConversationSnapshot["workerWorkspace"];
   workerKind?: ConversationSnapshot["workerKind"];
+  workerGroup?: string;
   outsideRev?: number;
   /** Summaries of the turns behind the loaded messages, merged by turn id; absent when the daemon predates the turn ledger. */
   turns?: readonly TurnSummary[];
@@ -100,6 +103,8 @@ export interface HubState {
   folders: ProjectFolder[];
   personaRev: Record<PmId, number | undefined>;
   snapshotRev: number;
+  pendingCardsRev: Record<PmId, number | undefined>;
+  settledCards: { id: MessageId; seq: number }[];
   conversations: Record<ConversationId, ConversationView>;
   sessions: SessionState[];
   health: HealthEntry[];
@@ -129,6 +134,8 @@ export const initialState: HubState = {
   folders: [],
   personaRev: {},
   snapshotRev: 0,
+  pendingCardsRev: {},
+  settledCards: [],
   conversations: {},
   sessions: [],
   health: [],
@@ -433,13 +440,23 @@ function applyMessageChange(
   };
 }
 
+function invalidateCards(next: HubState, pmId: PmId | null | undefined, settled?: MessageId | null) {
+  if (pmId == null || !next.pms.some(pm => pm.id === pmId)) return;
+  next.pendingCardsRev = { ...next.pendingCardsRev, [pmId]: next.seq };
+  if (settled != null) next.settledCards = [...next.settledCards, { id: settled, seq: next.seq }].slice(-MAX_PENDING_CARDS_PER_PM);
+}
+
 export function applyChange(state: HubState, change: Change): HubState {
   if (change.seq <= state.seq) return state;
   const next = { ...state, seq: change.seq };
   switch (change.type) {
     case "message.created":
-    case "message.updated":
+    case "message.updated": {
+      const { message } = change.data;
+      const ask = askOf(message);
+      if (ask) invalidateCards(next, state.conversations[message.conversationId]?.conversation.pmId, ask.answered || ask.closed ? message.id : null);
       return applyMessageChange(state, next, change);
+    }
     case "session.status":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "health.updated":
@@ -460,6 +477,7 @@ export function applyChange(state: HubState, change: Change): HubState {
     }
     case "pm.removed": {
       const { pmId } = change.data;
+      const { [pmId]: _removed, ...pendingCardsRev } = state.pendingCardsRev;
       const removedProjectIds = new Set(state.projects.filter((p) => p.pmId === pmId).map((p) => p.id));
       const conversations = Object.fromEntries(
         Object.entries(state.conversations).filter(([, view]) => view.conversation.pmId !== pmId),
@@ -470,6 +488,7 @@ export function applyChange(state: HubState, change: Change): HubState {
       return {
         ...next,
         pms: state.pms.filter((p) => p.id !== pmId),
+        pendingCardsRev,
         projects: state.projects.filter((p) => p.pmId !== pmId),
         folders: state.folders.filter((f) => !removedProjectIds.has(f.projectId)),
         conversations,
@@ -488,16 +507,22 @@ export function applyChange(state: HubState, change: Change): HubState {
     case "conversation.created": {
       const { conversation, workerId, workerKind, workerWorkspace } = change.data;
       const prev = state.conversations[conversation.id];
+      const group = workerGroupField(change.data);
       const extra = {
         ...(workerId !== undefined ? { workerId } : {}),
         ...(workerWorkspace !== undefined ? { workerWorkspace } : {}),
         ...(workerKind === "side_chat" ? { workerKind } : {}),
+        ...group,
       };
       if (workerKind === "side_chat") {
         return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], hasMore: false, ...prev, conversation, ...extra } } };
       }
       if (prev) {
-        if ((workerId !== undefined && prev.workerId === undefined) || (workerWorkspace !== undefined && prev.workerWorkspace === undefined)) {
+        if (
+          (workerId !== undefined && prev.workerId === undefined) ||
+          (workerWorkspace !== undefined && prev.workerWorkspace === undefined) ||
+          (group.workerGroup !== undefined && prev.workerGroup === undefined)
+        ) {
           return {
             ...next,
             conversations: {
@@ -506,6 +531,7 @@ export function applyChange(state: HubState, change: Change): HubState {
                 ...prev,
                 ...(workerId !== undefined ? { workerId } : {}),
                 ...(workerWorkspace !== undefined ? { workerWorkspace } : {}),
+                ...(prev.workerGroup === undefined ? group : {}),
               },
             },
           };
@@ -544,6 +570,7 @@ export function applyChange(state: HubState, change: Change): HubState {
       const { item } = change.data;
       const existingIndex = state.router.items.findIndex((x) => x.id === item.id);
       if (item.kind === "decision") {
+        invalidateCards(next, item.pmId, item.status !== "pending" ? item.askMessageId : null);
         if (item.status !== "pending") {
           if (existingIndex === -1) return next;
           return {
@@ -613,6 +640,7 @@ export function applyChange(state: HubState, change: Change): HubState {
     case "turn.updated":
       return applyTurnUpdate(next, change.data.turn);
     case "worker.ended": {
+      invalidateCards(next, change.data.pmId);
       const { conversationId, workerId } = change.data;
       const view = state.conversations[conversationId];
       const sessions = clearConversationStreaming(state.sessions, conversationId);
@@ -635,6 +663,7 @@ export function applyChange(state: HubState, change: Change): HubState {
     }
     case "task_graph.created":
     case "task_graph.updated": {
+      invalidateCards(next, change.data.graph.pmId);
       const graph = normalizeTaskGraph(change.data.graph);
       const existingIndex = state.activeTaskGraphs.findIndex((g) => g.id === graph.id);
       if (graph.status !== "active") {
@@ -664,12 +693,14 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
     if (existing !== undefined) {
       const patchId = c.workerId !== undefined && existing.workerId === undefined;
       const patchEnded = c.workerEnded === true && existing.workerEnded !== true;
-      if (patchId || patchEnded) {
+      const group = existing.workerGroup === undefined ? workerGroupField(c) : {};
+      if (patchId || patchEnded || group.workerGroup !== undefined) {
         if (conversations === state.conversations) conversations = { ...state.conversations };
         conversations[c.conversation.id] = {
           ...existing,
           ...(patchId ? { workerId: c.workerId } : {}),
           ...(patchEnded ? { workerEnded: true } : {}),
+          ...group,
         };
       }
       continue;
@@ -686,6 +717,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
       ...(c.workerKind ? { workerKind: c.workerKind } : {}),
       ...(c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {}),
       ...(c.workerWorkspace !== undefined ? { workerWorkspace: c.workerWorkspace } : {}),
+      ...workerGroupField(c),
     };
   }
   const known = new Set(state.sessions.map((s) => s.sessionId));
@@ -758,6 +790,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     conversations[c.conversation.id] = {
       conversation: c.conversation, messages: keepLoaded ? prev.messages : c.messages,
       hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerId, ...workerEnded, ...workerLine, ...workerBranch, ...workerWorkspace, ...(c.workerKind ? { workerKind: c.workerKind } : {}),
+      ...workerGroupField(c),
     };
   }
   const all = snapshot.conversations.flatMap((c) => c.messages);
@@ -767,6 +800,8 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     phase: "ready",
     seq: snapshot.seq,
     snapshotRev: state.snapshotRev + 1,
+    pendingCardsRev: {},
+    settledCards: [],
     pms: snapshot.pms,
     projects: snapshot.projects,
     folders: snapshot.folders,

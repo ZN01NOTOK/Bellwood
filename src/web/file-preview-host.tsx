@@ -29,8 +29,7 @@ export function useWorkPanelPreview<Scope>(scope: Scope | null, returnLabel: str
   useEffect(() => { if (opened && !activePreview) closePreview(); }, [opened, activePreview, closePreview]);
   return useMemo(() => ({
     activePreview, openPreview, closePreview,
-    restorePreview: activePreview ? () => setOpened(opened) : null,
-  }), [activePreview, openPreview, closePreview, opened]);
+  }), [activePreview, openPreview, closePreview]);
 }
 
 const OpenPreview = createContext<FilePreviewHostApi["openPreview"] | null>(null);

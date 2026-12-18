@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PmId, ProjectFileEntry, ProjectFolder, ProjectFolderId } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { HEADER_ICON } from "../limits.ts";
@@ -20,12 +20,25 @@ import { SearchField } from "./SearchField.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { WorkPanelReader } from "./WorkPanelFilePreview.tsx";
 
+interface Reading {
+  entry: ProjectFileEntry;
+  position: { top: number; left: number };
+}
+
+export interface FilesLocation {
+  folderId: ProjectFolderId | null;
+  relPath: string;
+  query: string;
+  opened: Reading | null;
+}
+
 interface ProjectFilesPanelProps {
   layout: "side" | "sheet" | "page";
   deviceKey: DeviceKey;
   pmId: PmId;
   folders: readonly ProjectFolder[];
-  initialFolderId?: ProjectFolderId | null;
+  initial?: FilesLocation | undefined;
+  onLocationChange?: (value: FilesLocation) => void;
   onClose: () => void;
   onBack?: () => void;
 }
@@ -56,18 +69,22 @@ function DirectoryRows({ rows, showPath, onSelect }: {
 }
 
 export const ProjectFilesPanel = memo(function ProjectFilesPanel(props: ProjectFilesPanelProps) {
-  const { folders, initialFolderId } = props;
-  const [chosen, setChosen] = useState(initialFolderId);
-  const folder = folders.find(f => f.id === chosen) ?? folders.find(f => f.isMain) ?? folders[0];
-  return <FolderContents key={folder?.id ?? "empty"} {...props} folder={folder} chooseFolder={setChosen} />;
+  const { folders, initial } = props;
+  const [chosen, setChosen] = useState<ProjectFolderId>();
+  const folder = folders.find(f => f.id === (chosen ?? initial?.folderId)) ?? folders.find(f => f.isMain) ?? folders[0];
+  return <FolderContents key={folder?.id ?? "empty"} {...props} initial={chosen === undefined ? initial : undefined} folder={folder} chooseFolder={setChosen} />;
 });
 
-function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder, onClose, onBack }: ProjectFilesPanelProps & {
+function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder, onClose, onBack, initial, onLocationChange }: ProjectFilesPanelProps & {
   folder: ProjectFolder | undefined; chooseFolder: (id: ProjectFolderId) => void;
 }) {
-  const [relPath, navigate] = useState("");
-  const [query, setQuery] = useState("");
-  const [selectedPath, select] = useState<string | null>(null);
+  const saved = initial?.folderId === folder?.id ? initial : undefined;
+  const [relPath, navigate] = useState(saved?.relPath ?? "");
+  const [query, setQuery] = useState(saved?.query ?? "");
+  const [opened, select] = useState<Reading | null>(saved?.opened ?? null);
+  useLayoutEffect(() => {
+    onLocationChange?.({ folderId: folder?.id ?? null, relPath, query, opened });
+  }, [onLocationChange, folder?.id, relPath, query, opened]);
   const [image, setImage] = useState<PreviewFile | null>(null);
   const qc = useHubQueryClient();
   const client = useClient();
@@ -81,12 +98,13 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
     if (search.data?.query !== term) return [];
     return search.data.hits.map(hit => ({ key: hit.relPath, entry: { ...hit, kind: "file" as const }, sizeLabel: formatBytes(hit.size) }));
   }, [dir.data, term, search.data]);
-  const selected = selectedPath === null ? null : rows.find(row => row.entry.relPath === selectedPath && row.entry.kind === "file")?.entry;
+  const selected = opened === null ? null : rows.find(row => row.entry.relPath === opened.entry.relPath && row.entry.kind === "file")?.entry;
   const listing = term ? search : dir;
   useEffect(() => {
-    if (selectedPath !== null && !selected && listing.isSuccess && !listing.isFetching) select(null);
-  }, [selectedPath, selected, listing.isSuccess, listing.isFetching]);
-  if (folder && selected) return <WorkPanelReader layout={layout} file={projectFilePreviewOf(pmId, folder.id, selected, client.url)}
+    if (opened && !listing.isFetching && (listing.isError || (listing.isSuccess && !selected && !listing.data.truncated))) select(null);
+  }, [opened, selected, listing.isSuccess, listing.isFetching, listing.isError, listing.data?.truncated]);
+  const file = selected ?? (listing.data?.truncated ? opened?.entry : null);
+  if (folder && opened && file && !listing.isError) return <WorkPanelReader layout={layout} position={opened.position} file={projectFilePreviewOf(pmId, folder.id, file, client.url)}
     onBack={() => select(null)} backLabel="Back to files" onClose={onClose} />;
   const pending = term ? search.isPending || search.data?.query !== term : dir.isPending;
   const failed = term ? search.isError : dir.isError;
@@ -116,7 +134,8 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
       <DirectoryRows key={relPath + "/" + term} rows={rows} showPath={!!term} onSelect={entry => {
         if (entry.kind === "dir") return navigate(entry.relPath);
         const file = projectFilePreviewOf(pmId, folder.id, entry, client.url);
-        if (previewKindOfFile(file) === "image") setImage(file); else select(entry.relPath);
+        if (previewKindOfFile(file) === "image") setImage(file);
+        else select({ entry, position: { top: 0, left: 0 } });
       }} />}
     {image && <ImageLightbox file={image} open onOpenChange={open => { if (!open) setImage(null); }} />}
     {(term ? search.data?.truncated : dir.data?.truncated) && <p className="panel-col-pad type-meta py-2 text-muted-foreground">Showing a limited list. Search to narrow the results.</p>}

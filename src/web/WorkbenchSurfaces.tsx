@@ -121,13 +121,13 @@ function ConversationPane({
 }) {
   const { state, hub, current } = model;
   const { guard } = useUnsavedGuard();
-  const { openFromConversation, open: openSideChat } = sideChat;
-  const { openProfile: openPmProfile } = c;
+  const { openExisting } = sideChat;
+  const { openProfile: openPmProfile, openWorkerConversation } = c;
   const actions = useMemo(() => ({
     ...c.actions,
-    onOpenWorker: (id: number) => guard(() => openFromConversation(id)),
-  }), [c.actions, openFromConversation, guard]);
-  const openSideChatDraft = useCallback(() => guard(() => openSideChat()), [guard, openSideChat]);
+    onOpenWorker: (id: number) => guard(() => openWorkerConversation(id)),
+  }), [c.actions, openWorkerConversation, guard]);
+  const selectChat = useCallback((id: number) => guard(() => openExisting(id)), [guard, openExisting]);
   const openProfile = useCallback(
     (pmId: number, page?: Parameters<typeof openPmProfile>[1]) => guard(() => openPmProfile(pmId, page)),
     [guard, openPmProfile],
@@ -137,13 +137,15 @@ function ConversationPane({
     return (
       <Conversation
         streams={hub.streams}
+        autoFocus={!mobile && model.route?.view !== "files"}
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
-        onSideChatDraft={openSideChatDraft}
+        onSideChatDraft={sideChat.open}
         sideChatActive={sideChat.draft !== null}
-        onSideChatSend={sideChat.send}
-        openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
+        onMobileMove={mobile ? sideChat.move : undefined}
+        openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id) : undefined}
+        onOpenSideChat={selectChat}
         entry={c.active}
         view={c.view}
         pending={pendingOf(state, c.active.id)}
@@ -175,9 +177,14 @@ function ConversationPane({
     <>
       {leading}
       {notices}
-      <div className="flex flex-1 items-center justify-center text-minor text-muted-foreground">No conversations yet</div>
+      <div className="flex flex-1 items-center justify-center text-minor text-muted-foreground">{emptyMainText(model.route, c.workerLoading)}</div>
     </>
   );
+}
+
+function emptyMainText(route: ShellModel["route"], workerLoading: boolean): string {
+  if (route?.view !== "worker") return "No conversations yet";
+  return workerLoading ? "Finding this Worker's project manager…" : "No project manager to message for this Worker";
 }
 
 function useNotices(model: ShellModel, c: ShellContent, id: number | null, onManageProviders: () => void) {
@@ -207,12 +214,18 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   const pmId = c.profile?.id ?? c.active?.pm?.id;
   const conversationKey = c.activeId === null ? current.key : c.keyOf(c.activeId);
   const panelKey = pmId === undefined ? null : `${current.key}:${pmId}`;
+  // Remount on departure to the desktop overview even if Activity defers rendering it.
+  const panelKind = mobile || c.profile ? "tabs" : "overview";
   const workerKey = c.openWorker === null ? null : c.keyOf(c.openWorker);
   const set = useMemo(
     () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey }),
     [nav, conversationKey, panelKey, workerKey],
   );
   const color = c.active?.look.color ?? null;
+  const cancelDraft = () => {
+    sideChat.discard();
+    if (!mobile) document.querySelector<HTMLButtonElement>(".side-chat-trigger")?.focus({ preventScroll: true });
+  };
   const { openSettingsSection, openManageProviders, selectComputer, openDeviceConversation, openDeviceWorker } = c;
   const routerHostKey = c.routerHost.key;
   const openRouterProviders = useCallback(
@@ -312,12 +325,17 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         </Surface>
       )}
       {state.phase === "ready" && set.panel !== null && (
-        <Surface id="panel" key={set.panel}>
+        <Surface id="panel" key={`${set.panel}:${panelKind}`} keepActive={!!sideChat.draft && c.profile !== null}>
           <AccentScope color={color}>
-            {sideChat.draft && sideChat.staging && c.active
-              ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile} layout={chrome.panelLayout}
-                  onBack={() => sideChat.exit()} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
-              : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
+            <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />
+          </AccentScope>
+        </Surface>
+      )}
+      {state.phase === "ready" && sideChat.draft && sideChat.staging && c.active && (
+        <Surface id="draft" key={`draft:${set.panel}`}>
+          <AccentScope color={color}>
+            <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile} layout={chrome.panelLayout}
+              onBack={cancelDraft} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
           </AccentScope>
         </Surface>
       )}
@@ -329,8 +347,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
               content={c}
               layout={chrome.panelLayout}
               notices={workerNotices}
-              exitSideChat={sideChat.exit}
               onBack={chrome.onWorkerBack}
+              isCurrent={sideChat.isCurrent}
               workerId={c.openWorker}
             />
           </AccentScope>

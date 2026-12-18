@@ -1098,9 +1098,11 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
     await runWorktreeCreate(w2);
     runWorkerReportTurn(w2, buildReportBlock({ status: "做完了", summary: "s2 完成", commit: "c2", handoff: "s2 交棒" }));
     const chkMsg2 = escalateCheckpoint(graph.id, "s2");
+    expect(ledger.pendingCards(lin.pmId).map(card => card.askMessageId)).toEqual([chkMsg2]);
 
     ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id, reason: "需求取消" });
     expect(askOf(ledger.getMessage(chkMsg2)!)?.answered).toBeUndefined();
+    expect(ledger.pendingCards(lin.pmId)).toEqual([]);
     expect(db.get<{ status: string }>("SELECT status FROM workers WHERE id = ?", w2)?.status).toBe("ended");
     expect(ledger.snapshot().activeTaskGraphs).toEqual([]);
     expect(pendingDecisionsOf(ledger.snapshot(), "local")).toEqual([]);

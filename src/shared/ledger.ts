@@ -10,6 +10,7 @@ import type {
   DecideTaskNodeResponse,
   CompletedCursor,
   CompletedWorkPage,
+  PendingCard,
   LedgerSnapshot,
   MemoryTreeResponse,
   MessagesPage,
@@ -348,6 +349,7 @@ export interface Ledger extends LedgerHandoverWork {
   messagesAfter(conversationId: ConversationId, after: MessageId, limit: number): Message[];
   messagesBefore(conversationId: ConversationId, before: MessageId): MessagesPage;
   lookupConversations(query: { ids: readonly ConversationId[]; workerIds: readonly WorkerId[] }): ConversationsLookup;
+  pendingCards(pmId: PmId): PendingCard[];
   completedWork(pmId: PmId, cursor: CompletedCursor | null, limit: number): CompletedWorkPage;
   changesSince(seq: number): ChangesSince;
   onStream(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;

@@ -1035,6 +1035,51 @@ code {
   margin-left: 0.375rem;
   opacity: 1;
 }
+.side-chat-open-dot {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: var(--foreground-soft);
+  box-shadow: 0 0 0 2px var(--background);
+}
+.side-chat-menu-row {
+  display: flex;
+  width: 100%;
+  height: 2rem;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.5rem;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-minor);
+  font-weight: 400;
+  line-height: 1.25rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-press) ease-out;
+}
+.side-chat-menu-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+.side-chat-menu-row:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+.side-chat-menu-row:disabled {
+  color: var(--disabled-foreground);
+  cursor: not-allowed;
+}
+.side-chat-menu-sep {
+  height: 1px;
+  margin: 0.25rem 0.5rem;
+  background: var(--border);
+}
 @container chat (max-width: 14rem) {
   .side-chat-trigger:hover:not(:disabled),
   .side-chat-trigger:focus-visible:not(:disabled) {
@@ -2973,6 +3018,82 @@ input[type="search"]::-webkit-search-cancel-button {
 .work-completed-exp {
   padding-inline: var(--row-bleed-x);
   margin: 0.5rem 0 0.75rem;
+}
+.work-completed-row[data-nested="true"] {
+  padding-left: calc(var(--row-bleed-x) + 1.5rem);
+}
+.work-recent-list {
+  margin-inline: calc(-1 * var(--row-bleed-x));
+}
+.work-history-link {
+  margin-top: 0.5rem;
+  margin-left: calc(-1 * var(--row-bleed-x));
+  padding-inline: var(--row-bleed-x);
+  color: var(--foreground-soft);
+}
+.work-item-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0.125rem;
+  margin-inline: calc(-1 * var(--row-bleed-x));
+}
+.work-item-row {
+  width: 100%;
+  gap: 0.5rem;
+  padding-inline: var(--row-bleed-x);
+}
+.work-item-row[data-panel-row="comfortable"] {
+  align-items: flex-start;
+}
+.work-item[data-nested="true"] .work-item-row {
+  padding-left: calc(var(--row-bleed-x) + 1.5rem);
+}
+.work-item-lead {
+  display: flex;
+  height: 1.25rem;
+  flex-shrink: 0;
+  align-items: center;
+}
+.work-item-row[data-panel-row="comfortable"] > .work-row-chevron,
+.work-item-row[data-panel-row="comfortable"] > .work-item-meta {
+  margin-top: 0.125rem;
+}
+.work-item-title {
+  color: var(--foreground);
+}
+.work-item-sub {
+  display: flex;
+  min-width: 0;
+  gap: 0.375rem;
+  color: var(--muted-foreground);
+}
+.work-item-sub > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-item-sub > span:first-child {
+  flex-shrink: 0;
+}
+.work-item-sub-step {
+  color: var(--foreground-soft);
+}
+.work-item-meta {
+  color: var(--muted-foreground);
+}
+.work-item-split {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+.work-item-split > [aria-haspopup] {
+  margin-top: 0.25rem;
+  margin-right: 0;
+}
+.work-item-detail {
+  padding: 0.25rem var(--row-bleed-x) 0.75rem;
 }
 /* Below 720px the Settings categories turn into underline tabs on top of the sheet. */
 @media (max-width: 719px) {

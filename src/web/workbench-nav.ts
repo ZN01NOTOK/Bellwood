@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
+import { newClientId } from "./format.ts";
 import { parseRoute, routeHash, type Route, type SettingsSection } from "./route.ts";
 import { isDeviceId } from "../shared/index.ts";
 
@@ -15,6 +16,8 @@ export interface SettingsOverlay {
 export interface WorkbenchNav {
   page: PageRoute | null;
   settings: SettingsOverlay | null;
+  filesVisit?: string;
+  pageId?: string;
 }
 
 interface SettingsHistory {
@@ -87,7 +90,9 @@ export function sectionForDialogTab(tab: SettingsDialogSection, current: Setting
 
 export interface WorkbenchNavApi {
   nav: WorkbenchNav;
-  openPage: (page: PageRoute, sibling?: boolean) => void;
+  previousPage: PageRoute | null;
+  backToPreviousPage: () => boolean;
+  openPage: (page: PageRoute, sibling?: boolean, filesVisit?: string) => void;
   replacePage: (page: PageRoute | null) => void;
   repairPage: (page: PageRoute | null) => void;
   openSettings: (overlay?: SettingsOverlay) => void;
@@ -102,18 +107,48 @@ function writeHistory(hash: string, state: unknown, replace: boolean) {
   else window.history.pushState(state, "", url);
 }
 
+// Only pushes made by this document can establish a safe Back destination.
+const visit = crypto.getRandomValues(new Uint32Array(4)).join("-");
+
+function currentEntry() {
+  const entry = window.history.state;
+  return entry?.visit === visit && entry.destination === window.location.hash ? entry : null;
+}
+
+function previousPage(): PageRoute | null {
+  const entry = currentEntry();
+  if (typeof entry?.previous !== "string" || parseRoute(entry.destination)?.view !== "worker") return null;
+  const page = entry.previous === "" ? { view: "router" } as const : parseRoute(entry.previous);
+  return page?.view === "settings" ? null : page;
+}
+
 function readNav() {
-  return parseNav(window.location.hash, window.history.state);
+  const nav = parseNav(window.location.hash, window.history.state);
+  const entry = currentEntry();
+  if (typeof entry?.pageId === "string") nav.pageId = entry.pageId;
+  const id = entry?.filesVisit;
+  if (typeof id === "string") nav.filesVisit = id;
+  return nav;
 }
 
 export function useWorkbenchNav(): WorkbenchNavApi {
   const [nav, setNav] = useState(readNav);
+  const pendingBack = useRef(false);
+  const latest = useRef(nav);
+  latest.current = nav;
   const sync = useCallback(() => {
+    pendingBack.current = false;
     const next = readNav();
     if (next.settings !== null && navHash(next) !== window.location.hash) {
       writeHistory(navHash(next), window.history.state, true);
     }
-    setNav((prev) => navHash(prev) === navHash(next) &&
+    if (next.page && !next.pageId) {
+      next.pageId = newClientId();
+      if (next.page.view === "files") next.filesVisit = next.pageId;
+      writeHistory(window.location.hash, { ...settingsHistory(window.history.state), visit, destination: window.location.hash,
+        pageId: next.pageId, filesVisit: next.filesVisit }, true);
+    }
+    setNav((prev) => prev.pageId === next.pageId && navHash(prev) === navHash(next) &&
       navHash({ page: prev.page, settings: null }) === navHash({ page: next.page, settings: null }) &&
       prev.settings?.device === next.settings?.device &&
       prev.settings?.capabilityScope === next.settings?.capabilityScope ? prev : next);
@@ -128,10 +163,14 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     };
   }, [sync]);
 
-  const openPage = useCallback((page: PageRoute, sibling = false) => {
+  const openPage = useCallback((page: PageRoute, sibling = false, filesVisit?: string) => {
     const hash = routeHash(page);
-    if (hash === window.location.hash) return;
-    writeHistory(hash, sibling ? window.history.state : { hub: true, previous: window.location.hash }, sibling);
+    const same = hash === window.location.hash;
+    if (same && !filesVisit) return;
+    const entry = sibling ? currentEntry() : { hub: true, previous: window.location.hash };
+    const pageId = filesVisit ?? newClientId();
+    const source = page.view === "worker" ? currentEntry()?.filesVisit : page.view === "files" ? pageId : undefined;
+    writeHistory(hash, { ...entry, visit, destination: hash, pageId, filesVisit: source }, sibling);
     sync();
   }, [sync]);
 
@@ -155,9 +194,11 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     const fromHome = now.settings !== null && now.settings.section === undefined && overlay.section !== undefined;
     const settingsDepth = now.settings === null ? 1 : fromHome && entry.settingsDepth === 1 ? 2 : entry.settingsDepth;
     const replace = now.settings !== null && !fromHome;
+    const destination = navHash({ page: now.page, settings: overlay });
     writeHistory(
-      navHash({ page: now.page, settings: overlay }),
-      { behind, device: overlay.device, capabilityScope: overlay.capabilityScope, settingsDepth },
+      destination,
+      { behind, device: overlay.device, capabilityScope: overlay.capabilityScope, settingsDepth,
+        visit, destination, pageId: now.pageId, filesVisit: now.filesVisit },
       replace,
     );
     sync();
@@ -188,5 +229,12 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     else setSettings(settings.device === undefined ? {} : { device: settings.device });
   }, [closeSettings, setSettings]);
 
-  return { nav, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
+  const backToPreviousPage = useCallback(() => {
+    if (pendingBack.current || latest.current !== nav) return true;
+    if (currentEntry()?.pageId !== nav.pageId || previousPage() === null) return false;
+    pendingBack.current = true;
+    window.history.back();
+    return true;
+  }, [nav]);
+  return { nav, previousPage: previousPage(), backToPreviousPage, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
 }

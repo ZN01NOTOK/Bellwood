@@ -8,7 +8,6 @@ import { routeHash } from "../route.ts";
 import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type WorkerEntry } from "../selectors.ts";
 import { useServerInfo } from "../server-info.tsx";
 import type { useShellModel } from "../shell-model.ts";
-import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
@@ -17,6 +16,7 @@ import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
 import { WorkerDetailHeader, readonlyFallbackNoticeOf, workerMenuFactsOf } from "./WorkerDetail.tsx";
+import { WorkOverview } from "./WorkOverview.tsx";
 import { WorkPanel, WorkPanelDetailHeader, WorkPanelTabsSheet } from "./WorkPanel.tsx";
 
 export type ShellModel = ReturnType<typeof useShellModel>;
@@ -241,30 +241,66 @@ export function PmWorkPanel({
     focusAsk(id);
   }, [layout, onCloseMobile, toggleRail, focusAsk]);
   const openWorker = useCallback(
-    (id: number) => guard(() => openWorkerConversation(id)),
-    [guard, openWorkerConversation],
+    (id: number) => guard(() => {
+      if (!mobile) toggleRail(true);
+      openWorkerConversation(id);
+    }),
+    [guard, mobile, toggleRail, openWorkerConversation],
   );
 
   const page = c.profilePage;
+  const routeKey = `${route ? routeHash(route) : ""}/${current.key}/${c.active?.id ?? ""}`;
+  const readOnly = isReadOnly(current.status);
+
+  if (!mobile && pm === null) {
+    return (
+      <WorkOverview
+        layout={layout === "sheet" ? "sheet" : "side"}
+        pmId={pmId}
+        routeKey={routeKey}
+        graphs={c.railGraphs}
+        workers={c.railWorkers}
+        pendingCards={c.railPendingCards}
+        readOnly={readOnly}
+        onClose={closePanel}
+        onOpenWorker={openWorker}
+        {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
+        onOpenAsk={openAsk}
+        onNeedWorkers={c.ensureWorkers}
+      />
+    );
+  }
+
+  // On desktop the profile replaces the work list only while it shows, so closing it brings back whatever the panel was.
+  const closeProfile = mobile ? closePanel : () => guard(() => {
+    if (c.active === null) c.routerSummary.onSelect();
+    else navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+  });
   const info = pm === null ? undefined : {
     label: `${pm.name}'s settings`,
-    body: renderInfoTab(model, c, pm, closePanel, openFiles, openWorker, guard),
-    detailHeader: page === null ? undefined : (
+    // Desktop and phone share this tree so a draft in the profile survives a window resize across the layouts.
+    body: renderInfoTab(model, c, pm, closeProfile, openFiles, openWorker, guard),
+    detailHeader: page === null ? (mobile ? undefined : (
+      <WorkPanelDetailHeader
+        title={<h1 className="type-panel-title truncate text-foreground">Profile</h1>}
+        backLabel="Back"
+        onClose={closeProfile}
+        closeLabel="Close profile"
+      />
+    )) : (
       <WorkPanelDetailHeader
         title={<h1 className="type-panel-title truncate text-foreground">{infoPageTitle(page)}</h1>}
-        backLabel="Back to Info"
+        backLabel={mobile ? "Back to Info" : "Back to profile"}
         onBack={() => guard(() => c.openProfile(pm.id))}
-        {...(mobile ? {} : { onClose: closePanel })}
+        {...(mobile ? {} : { onClose: closeProfile, closeLabel: "Close profile" })}
       />
     ),
   };
 
-  const routeKey = `${route ? routeHash(route) : ""}/${current.key}/${c.active?.id ?? ""}`;
-
   return (
     <WorkPanelTabsSheet
       layout={layout}
-      readOnly={isReadOnly(current.status)}
+      readOnly={readOnly}
       tab={pm === null ? c.workTab : "info"}
       pmId={pmId}
       routeKey={routeKey}
@@ -283,18 +319,35 @@ export function PmWorkPanel({
   );
 }
 
+function workerBackLabel({ sideChat, mobile, origin, railOpen, pmName }: {
+  sideChat: boolean;
+  mobile: boolean;
+  origin: ShellModel["navigation"]["previousPage"];
+  railOpen: boolean;
+  pmName: string | null;
+}): string {
+  if (sideChat && (mobile || origin?.view === "worker")) return "Back to previous panel";
+  if (mobile) return "Back";
+  if (origin?.view === "router") return "Back to Router";
+  if (origin?.view === "worker") return "Back";
+  if (origin?.view === "files") return "Back to files";
+  if (origin?.view === "profile") return "Back to profile";
+  if (railOpen) return "Back to work";
+  return pmName === null ? "Back" : `Back to ${pmName}`;
+}
+
 export function WorkerWorkPanel({
   model,
   content: c,
   layout,
   notices,
   onBack,
+  isCurrent,
   workerId,
-  exitSideChat,
 }: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
   notices: React.ReactNode;
+  isCurrent: () => boolean;
   workerId: number;
-  exitSideChat: (id: number) => void;
 }) {
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
@@ -305,16 +358,17 @@ export function WorkerWorkPanel({
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
   const sideChat = (c.workerView?.workerKind ?? meta?.workerKind) === "side_chat";
-  const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
-  function openConversation(keepPanel: boolean) {
-    c.toggleRail(keepPanel);
-    if (c.active === null) c.routerSummary.onSelect();
-    else {
-      const conversation = { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const;
-      const exits = workPanelExitsOf({ kind: "worker", workerId }, conversation);
-      navigate((keepPanel ? exits.back : exits.close) ?? conversation);
-    }
+  // Back leaves the panel as it was before the Worker opened; Close also closes the work panel.
+  const origin = mobile ? null : model.navigation.previousPage;
+  const parent = c.active?.pm && c.active.pm.archivedAt == null
+    ? { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const : { view: "router" } as const;
+  function exit() {
+    if (!model.navigation.backToPreviousPage()) model.replace(parent);
+  }
+  function close() {
+    c.toggleRail(false);
+    navigate(parent);
   }
 
   return (
@@ -337,15 +391,9 @@ export function WorkerWorkPanel({
           sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
           workerReadonly={sideChat || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
-          backLabel={
-            sideChat
-              ? "Back to previous panel"
-              : !mobile && c.workerPmEntry
-                ? `Back to ${c.workerPmEntry.name}`
-                : "Back"
-          }
-          onBack={sideChat ? exit : mobile ? onBack : () => openConversation(true)}
-          {...(mobile ? {} : { onClose: () => openConversation(false) })}
+          backLabel={workerBackLabel({ sideChat, mobile, origin, railOpen: c.railOpen, pmName: c.workerPmEntry?.name ?? null })}
+          onBack={mobile && !sideChat ? onBack : exit}
+          {...(mobile ? {} : { onClose: close })}
           onStop={() => void hub.stop(workerId)}
           onEnd={() => void hub.client.postEndWorker(workerId).catch(() => {})}
         />
@@ -354,7 +402,7 @@ export function WorkerWorkPanel({
       <PanelBody mode="edge">
         {sideChat && !ended && !isReadOnly(current.status) && (
           <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
-            onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={exit} />
+            onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={() => { if (isCurrent()) exit(); }} />
         )}
         <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
       </PanelBody>

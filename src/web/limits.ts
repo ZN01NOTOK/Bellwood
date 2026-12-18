@@ -37,6 +37,10 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
+// The desktop work panel lists this many finished items under Recent before View all history.
+export const RECENT_WORK_ROWS = 3;
+// Worker group titles are display labels; longer names from a misbehaving daemon are cut here.
+export const WORKER_GROUP_MAX_CHARS = 120;
 // Task Graph Overview mineral-bar geometry in rem so blocks scale across all four interface scales.
 export const GRAPH_FLOW_REM = {
   nodeW: 9.25,
@@ -66,7 +70,6 @@ export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 export const FEISHU_SETUP_POLL_MS = 3_000;
 export const ROUTER_HOST_FAILOVER_GRACE_MS = 3_000;
 export const CHANNELS_GROUPS_AUTO_COLLAPSE_COUNT = 6;
-export const MAX_SIDE_CHAT_RETURN_TARGETS = 64;
 
 export const STREAM_PACER_DRAIN_MS = 130;
 export const STREAM_PACER_FLUSH_MS = 65;
@@ -85,6 +88,7 @@ export const TERMINAL_STATUS_REFRESH_MS = 5_000;
 export const STAGED_IMAGE_PREVIEW_CACHE_MAX = 64;
 export const STAGED_SLOTS_MAX = 64;
 export const PROJECT_FILES_SEARCH_DEBOUNCE_MS = 180;
+export const PROJECT_FILES_VISITS_MAX = 64;
 export const PROJECT_FILES_STALE_MS = 10_000;
 export const PROVIDERS_SPLIT_MIN_REM = 48;
 export const PROVIDER_AUTH_FLOW_TRACK_MAX = 64;

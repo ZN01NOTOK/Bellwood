@@ -132,8 +132,8 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
 
-describe("独立提问（留对话卡与面板入口红点，不再放右栏 Needs You 组）", () => {
-  it("有独立提问时不自动展开空的工作面板，没有 Needs You 组，工作面板入口亮提醒点；回答后提醒点消失", async () => {
+describe("独立提问（对话卡与面板入口红点）", () => {
+  it("有独立提问时不自动展开工作面板，工作面板入口亮提醒点；回答后提醒点消失", async () => {
     await boot(twoPms([makeUserMessage({ id: 1, text: "普通的话" })]));
     expect(rail()).not.toBeInTheDocument();
     expect(toggleButton()).toHaveAccessibleName("Show work panel");
@@ -141,18 +141,20 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
     unmountApp();
 
     const ws = await boot(twoPms([ask({ id: 1, text: QUESTION }), ask({ id: 2, text: "再问一个" })]));
+    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
     expect(rail()).not.toBeInTheDocument();
     expect(toggleButton()).toHaveAccessibleName("Show work panel (needs you)");
-    expect(screen.getByTestId("work-panel-attention")).toBeInTheDocument();
     expect(document.querySelector('[data-message-id="1"] [data-ask-card]')).toBeInTheDocument();
 
     fireEvent.click(toggleButton());
     expect(rail()).toBeInTheDocument();
-    expect(within(rail()!).queryByRole("region", { name: /^Needs You/ })).toBeNull();
+    expect(await within(rail()!).findByRole("region", { name: "Needs you" })).toBeInTheDocument();
     fireEvent.click(toggleButton());
 
+    api.pendingCards = () => ({ status: 200, body: [{ askMessageId: 2, question: "再问一个", createdAt: 1 }] });
     act(() => ws.push(messageChange(12, "message.updated", answered({ id: 1, text: QUESTION }))));
-    expect(screen.getByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
+    api.pendingCards = () => ({ status: 200, body: [] });
     act(() => ws.push(messageChange(13, "message.updated", answered({ id: 2, text: "再问一个" }))));
     expect(toggleButton()).toHaveAccessibleName("Show work panel");
     expect(screen.queryByTestId("work-panel-attention")).toBeNull();
@@ -173,17 +175,17 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
     const ws = await boot(twoPms([ask({ id: 1, text: QUESTION })]));
     act(() => ws.push(messageChange(11, "message.created", makeWorkerLine({ id: 2, line: { event: "report", status: "done", summary: "好了" } }))));
     act(() => ws.push(messageChange(12, "message.created", makeMessage({ id: 3, text: "Worker 说完了" }))));
-    expect(screen.getByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
     const composer = screen.getByRole("textbox", { name: "Message" });
     fireEvent.change(composer, { target: { value: "用 A" } });
     fireEvent.keyDown(composer, { key: "Enter" });
     await waitFor(() => expect(api.calls.some((c) => c.path === "/api/conversations/1/messages")).toBe(true));
-    expect(screen.getByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
   });
 
   it("用户先发的消息不算：提问在用户消息之后，照样亮提醒点", async () => {
     await boot(twoPms([makeUserMessage({ id: 1, text: "帮我选" }), ask({ id: 2, text: QUESTION })]));
-    expect(screen.getByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
   });
 
   it("刷新页面、重启后：已回答的（包括老数据里点过“知道了”的）不再亮提醒点", async () => {
@@ -199,7 +201,7 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
     const snapshot = twoPmsWithGate([ask({ id: 1, text: QUESTION }), makeMessage({ id: 2, text: "中间的话" })], 1);
     snapshot.conversations.push(makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }));
     await boot(snapshot);
-    const step = within(rail()!).getByRole("button", { name: "确认方案, waiting on you" });
+    const step = within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: /, waiting on you$/ });
     fireEvent.click(step);
     const target = document.querySelector('[data-message-id="1"]')!;
     expect(scrolled).toEqual([target]);
@@ -207,8 +209,10 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
 
     fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to 小林" }));
-    fireEvent.click(within(rail()!).getByRole("button", { name: "确认方案, waiting on you" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to work" }));
+    const returned = await screen.findByRole("complementary", { name: "Work panel" });
+    const needs = await within(returned).findByRole("region", { name: "Needs you" });
+    fireEvent.click(within(needs).getByRole("button", { name: /, waiting on you$/ }));
     expect(screen.queryByRole("complementary", { name: "修 X" })).not.toBeInTheDocument();
     await waitFor(() => expect(document.querySelector('[data-message-id="1"]')).toHaveAttribute("data-highlighted", "true"));
   });
@@ -216,11 +220,11 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
 
 describe("跳到提问只生效一次", () => {
   const messageOne = () => document.querySelector('[data-message-id="1"]');
-  const gateStep = () => within(rail()!).getByRole("button", { name: "确认方案, waiting on you" });
+  const gateStep = async () => within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: /, waiting on you$/ });
 
   it("点了等人步骤、切到别的对话再切回来：不再跳到那条提问，也没有高亮", async () => {
     await boot(twoPmsWithGate([ask({ id: 1, text: QUESTION }), makeMessage({ id: 2, text: "后来的话" })], 1));
-    fireEvent.click(gateStep());
+    fireEvent.click(await gateStep());
     expect(scrolled).toHaveLength(1);
     fireEvent.click(row("老马"));
     fireEvent.click(row("小林"));
@@ -233,8 +237,9 @@ describe("跳到提问只生效一次", () => {
     const snapshot = twoPmsWithGate([ask({ id: 1, text: QUESTION })], 1);
     snapshot.conversations.push(makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }));
     await boot(snapshot);
+    const step = await gateStep();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fireEvent.click(gateStep());
+    fireEvent.click(step);
     expect(scrolled).toHaveLength(1);
     expect(messageOne()).toHaveAttribute("data-highlighted", "true");
     fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
@@ -247,9 +252,9 @@ describe("跳到提问只生效一次", () => {
 
   it("再点同一个等人步骤照样跳、照样高亮", async () => {
     await boot(twoPmsWithGate([ask({ id: 1, text: QUESTION })], 1));
-    fireEvent.click(gateStep());
-    fireEvent.click(gateStep());
-    fireEvent.click(gateStep());
+    fireEvent.click(await gateStep());
+    fireEvent.click(await gateStep());
+    fireEvent.click(await gateStep());
     expect(scrolled).toHaveLength(3);
     expect(messageOne()).toHaveAttribute("data-highlighted", "true");
   });
@@ -292,7 +297,7 @@ describe("左栏标签和标题数字", () => {
     expect(screen.queryByTestId("work-panel-attention")).toBeNull();
     fireEvent.click(row("老马"));
     expect(document.querySelector('[data-message-id="22"] [data-ask-card]')).toBeInTheDocument();
-    expect(screen.getByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
   });
 });
 

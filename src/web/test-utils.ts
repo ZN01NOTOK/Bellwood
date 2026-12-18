@@ -2,6 +2,7 @@
 import { vi } from "vitest";
 import {
   AGENT_VENDORS,
+  askOf,
   API_PATHS,
   DEFAULT_AGENT_VENDOR,
   EMPTY_CAPABILITY_LAYER,
@@ -60,6 +61,7 @@ import type {
   MemoryOwner,
   MemoryTreeResponse,
   PostMessageRequest,
+  StartSideChatRequest,
   PostRouterCommandRequest,
   Project,
   ProjectFolder,
@@ -455,6 +457,7 @@ function jsonResponse(reply: Reply): Response {
 export class FakeApi {
   calls: RecordedCall[] = [];
   state: () => Reply | Promise<Reply>;
+  startSideChat: (pmId: number, body: StartSideChatRequest) => Reply | Promise<Reply> = () => ({ status: 201, body: { conversationId: 99 } });
   postMessage: (conversationId: number, body: PostMessageRequest) => Reply | Promise<Reply> = () => ({
     status: 200,
     body: { messageId: 999 },
@@ -471,6 +474,7 @@ export class FakeApi {
     status: 200,
     body: { conversations: [], sessions: [] } satisfies ConversationsLookup,
   });
+  pendingCards: (pmId: number) => Reply | Promise<Reply>;
   /** GET /api/pms/:id/completed. Defaults to an empty page. */
   completedWork: (pmId: number, query: URLSearchParams) => Reply | Promise<Reply> = () => ({
     status: 200,
@@ -1172,6 +1176,10 @@ export class FakeApi {
       if (sub === "cleanup" && method === "POST") return jsonResponse(await this.resourceCleanup(device));
     }
     if (method === "GET" && url.pathname === "/api/conversations/lookup") return jsonResponse(await this.lookup(url.searchParams));
+    const sideChat = /^\/api\/pms\/(\d+)\/side-chats$/.exec(url.pathname);
+    if (method === "POST" && sideChat) return jsonResponse(await this.startSideChat(Number(sideChat[1]), body));
+    const cards = /^\/api\/pms\/(\d+)\/pending-cards$/.exec(url.pathname);
+    if (method === "GET" && cards) return jsonResponse(await this.pendingCards(Number(cards[1])));
     const completed = /^\/api\/pms\/(\d+)\/completed$/.exec(url.pathname);
     if (method === "GET" && completed) {
       return jsonResponse(await this.completedWork(Number(completed[1]), url.searchParams));
@@ -1342,6 +1350,12 @@ export class FakeApi {
   }
 
   constructor(snapshot: StateSnapshot) {
+    this.pendingCards = pmId => ({ status: 200, body: snapshot.conversations.flatMap(view =>
+      view.conversation.kind !== "pm" || view.conversation.pmId !== pmId ? [] : view.messages.flatMap(message => {
+        const ask = askOf(message);
+        return !ask || ask.answered || ask.closed ? [] : [{ askMessageId: message.id, question: message.text, createdAt: message.createdAt,
+          blockerId: ask.blockerRef?.blockerId, sandboxApprovalId: ask.sandboxApprovalRef?.approvalId }];
+      })) });
     this.state = () => ({ status: 200, body: snapshot });
   }
 

@@ -709,8 +709,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
     messagesAfter: messages.messagesAfter,
     lookupConversations: snapshotQueries.lookupConversations,
+    pendingCards: workers.pendingCards,
     completedWork: (pmId, cursor, limit) => completedWorkPage(db, pmId, cursor, limit),
-
     changesSince: (seq) => log.since(seq),
     onStream: sessions.channel.subscribe,
     streamPreview: sessions.channel.previewOf,

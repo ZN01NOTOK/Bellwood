@@ -62,7 +62,7 @@ describe("带设备的网址", () => {
 it("push 标记 hub，replace 清除标记并支持列表", () => {
   const { result } = renderHook(useWorkbenchNav);
   act(() => result.current.openPage({ view: "conversation", id: 1 }));
-  expect(history.state).toEqual({ hub: true, previous: "" });
+  expect(history.state).toMatchObject({ hub: true, previous: "" });
   act(() => result.current.replacePage(null));
   expect(history.state).toBeNull();
   expect(location.hash).toBe("");
@@ -132,4 +132,38 @@ describe("PM settings drill-down pages", () => {
       expect(parseRoute(bad)).toBeNull();
     }
   });
+});
+
+it("keeps a Files visit through settings and replaces missing, stale or mismatched visit identities", () => {
+  history.replaceState(null, "", "/#/pm/2/files");
+  const { result } = renderHook(useWorkbenchNav);
+  const entry = history.state;
+  expect(entry.filesVisit).toBeTruthy();
+  act(() => result.current.openSettings());
+  act(() => result.current.showSettingsSection("providers"));
+  expect(result.current.nav.filesVisit).toBe(entry.filesVisit);
+  for (const state of [{ hub: true }, { ...entry, visit: "expired" }, { ...entry, destination: "#/pm/1/files" }]) {
+    act(() => {
+      history.replaceState(state, "", "/#/pm/2/files");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(result.current.nav.filesVisit).toBeTruthy();
+    expect(result.current.nav.filesVisit).not.toBe(entry.filesVisit);
+    expect(result.current.backToPreviousPage()).toBe(false);
+  }
+  history.replaceState(null, "", "/");
+});
+
+it("only backs out of a Worker pushed here, preserving a repeated visit and rejecting another device's entry", () => {
+  history.replaceState({ hub: true, previous: "#/c/1" }, "", "/#/w/8");
+  const { result } = renderHook(useWorkbenchNav);
+  expect(result.current.backToPreviousPage()).toBe(false);
+  act(() => result.current.openPage({ view: "router" }));
+  act(() => result.current.openPage({ view: "worker", id: 8, device: TOKYO }));
+  const entry = history.state;
+  act(() => result.current.openPage({ view: "worker", id: 8, device: TOKYO }));
+  expect(result.current.previousPage).toEqual({ view: "router" });
+  history.replaceState(entry, "", "/#/w/8");
+  expect(result.current.backToPreviousPage()).toBe(false);
+  history.replaceState(null, "", "/");
 });

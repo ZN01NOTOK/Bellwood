@@ -301,7 +301,7 @@ async function runChromiumChecks(
     return result;
   });
 
-  await tracker.runPhase("Work panel tabs: no focus mark on press, outline by keyboard", async () => {
+  await tracker.runPhase("Work panel toggle: no focus mark on press, outline by keyboard", async () => {
     await verifyTabFocus(page);
     await verifyCardCorners(page);
     if (pageErrors.length > 0) throw new Error(pageErrors.join("\n"));

@@ -10,6 +10,7 @@ import { FileViewerBody } from "./FileViewerBody.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 
 interface ReaderProps {
+  position?: { top: number; left: number };
   layout: "side" | "sheet" | "page";
   file: PreviewFile;
   onBack?: () => void;
@@ -17,7 +18,7 @@ interface ReaderProps {
   onClose: () => void;
 }
 
-export function WorkPanelReader({ layout, file, onBack, backLabel, onClose }: ReaderProps) {
+export function WorkPanelReader({ layout, file, onBack, backLabel, onClose, position }: ReaderProps) {
   const [expanded, setExpanded] = useState(false);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   return (
@@ -28,7 +29,7 @@ export function WorkPanelReader({ layout, file, onBack, backLabel, onClose }: Re
           {layout !== "page" && <Button size="icon" variant="ghost" embedded title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 {...HEADER_ICON} /></Button>}</>} />
     }>
       <PanelBody mode="edge">
-        <FileViewerBody file={file} toolbar={toolbar} />
+        <FileViewerBody file={file} toolbar={toolbar} position={position} />
       </PanelBody>
       {layout !== "page" && expanded && <FilePreview file={file} open onOpenChange={setExpanded} />}
     </WorkPanel>

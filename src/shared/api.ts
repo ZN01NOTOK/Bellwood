@@ -75,6 +75,7 @@ export const API_PATHS = {
   returnSideChat: (conversationId: ConversationId) => `/api/conversations/${conversationId}/return-to-pm`,
   renameConversation: (conversationId: ConversationId) => `/api/conversations/${conversationId}/title`,
   pms: "/api/pms",
+  pendingCards: (pmId: PmId) => `/api/pms/${pmId}/pending-cards`,
   completedWork: (pmId: PmId, cursor: CompletedCursor | null) =>
     `/api/pms/${pmId}/completed${cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
   persona: (pmId: PmId) => `/api/pms/${pmId}/persona`,
@@ -212,6 +213,15 @@ export const API_PATHS = {
   providerAuthApiKey: (vendor: string) => `/api/providers/${encodeURIComponent(vendor)}/auth/api-key`,
   providerAuthLogout: (vendor: string) => `/api/providers/${encodeURIComponent(vendor)}/auth/logout`,
 } as const;
+
+export interface PendingCard {
+  askMessageId: MessageId;
+  question: string;
+  createdAt: number;
+  sandboxApprovalId?: number;
+  blockerId?: number;
+  expiresAt?: number;
+}
 
 export interface StopConversationResponse {
   stopId: StopId | null;

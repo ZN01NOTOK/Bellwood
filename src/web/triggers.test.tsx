@@ -106,7 +106,7 @@ describe("触发器组", () => {
     expect(within(group).getByText("Daily 18:30")).toBeInTheDocument();
     expect(within(group).getByText("Last run failed")).toHaveAttribute("title", "上次超时");
     expect(within(group).getAllByRole("switch")).toHaveLength(1);
-    await user.click(screen.getByRole("button", { name: "Back to Info" }));
+    await user.click(screen.getByRole("button", { name: "Back to profile" }));
     act(() => ws.push(changeOf(12, "trigger.updated", { trigger: { ...edited, command: "hub clock --every 30m" } })));
     await user.click(await screen.findByRole("button", { name: /^Triggers/ }));
     const reopened = await screen.findByRole("region", { name: "Triggers" });

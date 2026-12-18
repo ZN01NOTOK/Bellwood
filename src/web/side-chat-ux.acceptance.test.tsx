@@ -22,7 +22,6 @@ import { createClient } from "./client.ts";
 import { DeviceHub } from "./device-hub.ts";
 import { DeviceScope } from "./device-scope.tsx";
 import { LOCAL_DEVICE } from "./devices.ts";
-import { MAX_SIDE_CHAT_RETURN_TARGETS } from "./limits.ts";
 import { workersOf, type WorkerEntry } from "./selectors.ts";
 import {
   FakeWebSocket,
@@ -36,13 +35,11 @@ import {
 } from "./test-utils.ts";
 import {
   activeSideChatDraftFor,
-  createReturnTargetStore,
   sideChatDraftKey,
   submitSideChatDraft,
 } from "./side-chat-draft.ts";
 import {
   captureSideChatReturnTarget,
-  resolveSideChatExit,
   workPanelExitsOf,
   workPanelOf,
   type SideChatDraftView,
@@ -154,7 +151,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     expect(container.textContent).toContain(buildSideChatIntroMessage("Lin"));
   });
 
-  it("U4/U5/U9/U10: blocks empty or over-cap draft submits, creates lazily with clientId, isolates PM/device/refresh, and caps returnTarget store", async () => {
+  it("U4/U5/U9/U10: blocks empty or over-cap draft submits, creates lazily with clientId, isolates PM/device/refresh", async () => {
     const draftA: SideChatDraftView = {
       deviceKey: "",
       pmId: 1,
@@ -176,7 +173,6 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
         initialMessageId: 901,
       }),
     );
-    const returnTargets = createReturnTargetStore(MAX_SIDE_CHAT_RETURN_TARGETS);
 
     await expect(
       submitSideChatDraft({
@@ -187,7 +183,6 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
         openSideChatCount: 0,
         upload: async () => [],
         startSideChat,
-        returnTargets,
       }),
     ).rejects.toThrow();
     expect(startSideChat).not.toHaveBeenCalled();
@@ -201,7 +196,6 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
         openSideChatCount: MAX_OPEN_SIDE_CHATS_PER_PM,
         upload: async () => [],
         startSideChat,
-        returnTargets,
       }),
     ).rejects.toThrow(/End an open side chat/i);
     expect(startSideChat).not.toHaveBeenCalled();
@@ -214,7 +208,6 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
       openSideChatCount: 0,
       upload: async () => [],
       startSideChat,
-      returnTargets,
     });
     expect(created.conversationId).toBe(770);
     expect(startSideChat).toHaveBeenCalledWith(1, {
@@ -222,28 +215,15 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
       initialText: "帮我拆解侧聊状态机",
       attachmentIds: [],
     });
-    expect(returnTargets.get(770)).toEqual({ kind: "worker", workerId: 42 });
-
-    const bounded = createReturnTargetStore(MAX_SIDE_CHAT_RETURN_TARGETS);
-    for (let i = 1; i <= MAX_SIDE_CHAT_RETURN_TARGETS + 5; i++) {
-      bounded.set(i, { kind: "worker", workerId: 1000 + i });
-    }
-    expect(bounded.size).toBe(MAX_SIDE_CHAT_RETURN_TARGETS);
-    expect(bounded.get(1)).toBeNull();
-    expect(bounded.take(MAX_SIDE_CHAT_RETURN_TARGETS + 5)).toEqual({
-      kind: "worker",
-      workerId: 1000 + MAX_SIDE_CHAT_RETURN_TARGETS + 5,
-    });
-    expect(bounded.get(MAX_SIDE_CHAT_RETURN_TARGETS + 5)).toBeNull();
   });
 
-  it("U6: maps sideChatDraft in workPanelOf and restores prior Worker or open list tab on exit", () => {
-    const conv = { view: "conversation", id: 10 } as const;
+  it("U6: maps sideChatDraft in workPanelOf and labels the underlying panel", () => {
     const fromWorker = captureSideChatReturnTarget({ kind: "worker", workerId: 42 }, "active");
     expect(fromWorker).toEqual({ kind: "worker", workerId: 42 });
 
     const fromClosed = captureSideChatReturnTarget(null, "completed");
-    expect(fromClosed).toEqual({ kind: "tab", tab: "completed" });
+    // A side chat started with the work panel closed leaves it closed on exit.
+    expect(fromClosed).toEqual({ kind: "conversation" });
 
     const draft: SideChatDraftView = {
       deviceKey: "",
@@ -256,44 +236,6 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
       draft,
     });
 
-    expect(
-      resolveSideChatExit({
-        returnTarget: fromWorker,
-        conversation: conv,
-        fallbackTab: "active",
-        closingWorkerId: 99,
-        hasWorker: (id) => id === 42,
-      }),
-    ).toEqual({
-      route: { view: "worker", id: 42 },
-      keepPanelOpen: true,
-    });
-
-    expect(
-      resolveSideChatExit({
-        returnTarget: fromWorker,
-        conversation: conv,
-        fallbackTab: "active",
-        closingWorkerId: 99,
-        hasWorker: () => false,
-      }),
-    ).toEqual({
-      route: conv,
-      tab: "active",
-      keepPanelOpen: true,
-    });
-
-    expect(
-      resolveSideChatExit({
-        returnTarget: fromClosed,
-        conversation: conv,
-        fallbackTab: "active",
-      }),
-    ).toEqual({
-      route: conv,
-      tab: "completed",
-      keepPanelOpen: true,
-    });
   });
 
   it("U7: collocates Send to PM and Close without sending in SideChatActionBar, expands SideChatReturnPanel inline with zero role=dialog modal, and adds inline quick-close in ActiveTab", () => {

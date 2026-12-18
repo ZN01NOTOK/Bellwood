@@ -3,14 +3,15 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { chromium, type Browser, type Locator, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page, type Response, type Route } from "playwright";
 import { API_PATHS, workerEventOf, type ConversationsLookup } from "../../src/shared/index.ts";
 import { seedScenario, startIsolatedDaemon, type IsolatedDaemon } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 import { fileVisitPaths, type Action } from "./side-chat-paths.ts";
 
-async function startSideChat(page: Page, message: string, cleanup: AsyncDisposableStack): Promise<number> {
-  await page.getByRole("button", { name: /^Side chat(?:$| \()/ }).click();
+async function startSideChat(page: Page, message: string, cleanup: AsyncDisposableStack, fromMenu = false): Promise<number> {
+  if (fromMenu) await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
+  await page.getByRole("button", { name: fromMenu ? "New side chat" : "Side chat", exact: true }).click();
   const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
   await draft.getByRole("textbox").fill(message);
   return sendFirstMessage(page, draft, cleanup);
@@ -20,7 +21,13 @@ async function sendFirstMessage(page: Page, draft: Locator, cleanup: AsyncDispos
   const created = page.waitForResponse(response =>
     response.request().method() === "POST" && response.url().endsWith("/side-chats"));
   await draft.getByRole("button", { name: "Send", exact: true }).click();
-  const response = await created;
+  const conversationId = await createdChat(page, await created, cleanup);
+  await page.waitForURL(url => url.hash === `#/w/${conversationId}`);
+  await page.getByRole("button", { name: "Send to PM", exact: true }).waitFor();
+  return conversationId;
+}
+
+async function createdChat(page: Page, response: Response, cleanup: AsyncDisposableStack) {
   assert.ok(response.ok(), await response.text());
   const { conversationId } = await response.json();
   cleanup.defer(async () => {
@@ -28,13 +35,11 @@ async function sendFirstMessage(page: Page, draft: Locator, cleanup: AsyncDispos
     const ended = await page.request.post(origin + API_PATHS.endWorker(conversationId), { headers: { origin } });
     assert.ok(ended.ok(), await ended.text());
   });
-  await page.waitForURL(url => url.hash === `#/w/${conversationId}`);
-  await page.getByRole("button", { name: "Send to PM", exact: true }).waitFor();
   return conversationId;
 }
 
 async function stageImage(composer: Locator, name: string) {
-  const buffer = readFileSync(new URL("../../src/web/public/icons/icon-192.png", import.meta.url));
+  const buffer = readFileSync(new URL(name === "main.png" ? "../../src/web/public/icons/icon-512.png" : "../../src/web/public/icons/icon-192.png", import.meta.url));
   await composer.locator('input[type="file"]').setInputFiles({ name, mimeType: "image/png", buffer });
   return composer.getByRole("button", { name: `Preview ${name}` });
 }
@@ -53,6 +58,61 @@ function countCreations(page: Page) {
     if (request.method() === "POST" && request.url().endsWith("/side-chats")) count++;
   });
   return () => count;
+}
+
+async function openSettings(page: Page) {
+  await page.getByRole("button", { name: /^Settings/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor();
+  return dialog;
+}
+
+async function checkSettingsDraft(page: Page, pm: number, memory: boolean) {
+  const source = page.url();
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+  });
+  const editor = page.getByRole("textbox", { name: "Memory", exact: true });
+  if (memory) await editor.fill("- [rule] Keep editing");
+  const main = page.getByRole("main").getByRole("textbox", { name: "Message", exact: true });
+  await main.fill("PM only");
+  await page.getByRole("button", { name: "Side chat", exact: true }).click();
+  const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+  await draft.getByRole("textbox").fill("Side only");
+  const image = await stageImage(draft, "side.png");
+  await image.waitFor();
+  for (const back of [false, true]) {
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Providers" }).click();
+    await page.waitForURL(url => url.hash === "#/settings/providers");
+    await page.keyboard.press("Tab");
+    assert.ok(await dialog.locator(":focus").count());
+    // Space would activate Close or Refresh when Tab lands on a button.
+    await page.keyboard.type("settings");
+    assert.ok(await dialog.locator(":focus").count());
+    if (back) await page.goBack();
+    else await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.waitForURL(source);
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await draft.isVisible());
+    assert.equal(await draft.getByRole("textbox").inputValue(), "Side only");
+    assert.ok(await image.isVisible());
+    assert.equal(await main.inputValue(), "PM only");
+    assert.deepEqual(writes, []);
+  }
+  if (memory) {
+    await draft.getByRole("button", { name: "Back to profile" }).click();
+    await page.getByRole("button", { name: "Close profile" }).click();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    assert.equal(await editor.inputValue(), "- [rule] Keep editing");
+    assert.deepEqual(writes, []);
+  } else {
+    await using cleanup = new AsyncDisposableStack();
+    const id = await sendFirstMessage(page, draft, cleanup);
+    assert.deepEqual(writes, [API_PATHS.uploads, API_PATHS.pmSideChats(pm)]);
+    await checkFirstMessage(page, id, pm, "Side only");
+  }
 }
 
 async function screenshot(page: Page, step: string) {
@@ -130,7 +190,7 @@ async function runFileVisit(page: Page, pm: number, file: string, name: string, 
         break;
       case "back":
       case "discard":
-        if (action === "back") await page.getByRole("button", { name: "Back to previous panel" }).click();
+        if (action === "back") await page.getByRole("button", { name: "Back to files" }).click();
         else await draft.getByRole("button", { name: "Back to files" }).click();
         await atFiles();
         if (deleted) await checkDirectory();
@@ -174,9 +234,16 @@ await describe("side chat in the workbench", async () => {
     root = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "side-chat-"));
     const home = join(root, "data");
     ({ ids } = await seedScenario({ home, projectsDir: join(root, "projects"), scenario: "standard" }));
-    daemon = process.env.SIDE_CHAT_LEDGER_ONLY === "1"
-      ? await startSideChatServer(home)
-      : await startIsolatedDaemon({ home, repoRoot: process.cwd() });
+    if (process.env.SIDE_CHAT_LEDGER_ONLY === "1") {
+      const server = await startSideChatServer(home);
+      daemon = server;
+      const conversationId = ids["c.lin"]!;
+      const { messageId } = server.ledger.postUserMessage({ conversationId, clientId: "busy", text: "Working" });
+      const { sessionId } = server.ledger.snapshot().sessions.find(s => s.conversationId === conversationId)!;
+      for (const type of ["message.delivered", "message.processing"] as const) {
+        server.ledger.applyDriverEvent(sessionId, { type, messageIds: [messageId], at: Date.now() });
+      }
+    } else daemon = await startIsolatedDaemon({ home, repoRoot: process.cwd() });
     browser = await chromium.launch();
   });
 
@@ -342,6 +409,377 @@ await describe("side chat in the workbench", async () => {
     }
   }
 
+  for (const memory of [false, true]) await it("Settings preserves a draft over " + (memory ? "Memory" : "PM"), async t => {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const pm = ids["pm.lin"]!;
+    await page.goto(daemon.origin + (memory ? "/#/pm/" + pm + "/memory" : "/#/c/" + ids["c.lin"]));
+    await checkSettingsDraft(page, pm, memory);
+  });
+
+  if (process.env.SIDE_CHAT_LEDGER_ONLY === "1") await it("main sends only to PM while a side draft covers Memory", async t => {
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const source = daemon.origin + "/#/pm/" + ids["pm.lin"] + "/memory";
+    await page.goto(source);
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+    });
+    const memory = page.getByRole("textbox", { name: "Memory" });
+    await memory.fill("- [rule] Keep this edit");
+    const main = page.getByRole("main").locator(".composer-dock");
+    const input = main.getByRole("textbox");
+    await input.fill("Main text");
+    const mainImage = await stageImage(main, "main.png");
+    await mainImage.waitFor();
+    const header = page.getByRole("button", { name: "Side chat", exact: true });
+    await header.click();
+    const draft = page.getByRole("complementary", { name: "Side chat" });
+    const side = draft.getByRole("textbox");
+    await side.fill("Side text");
+    const sideImage = await stageImage(draft, "side.png");
+    await sideImage.waitFor();
+    assert.deepEqual(writes, []);
+    const path = API_PATHS.messages(ids["c.lin"]!);
+    const send = main.getByRole("button", { name: "Send", exact: true });
+    await page.route(url => url.pathname === API_PATHS.uploads, route => route.fulfill({ status: 500, json: { error: "internal_error" } }), { times: 1 });
+    await send.click();
+    await main.getByRole("alert").waitFor();
+    assert.deepEqual(writes, [API_PATHS.uploads]);
+    assert.equal(await input.inputValue(), "Main text");
+    assert.ok(await mainImage.isVisible());
+    assert.equal(await side.inputValue(), "Side text");
+    assert.ok(await sideImage.isVisible());
+    const upload = page.waitForResponse(r => new URL(r.url()).pathname === API_PATHS.uploads);
+    const sent = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === path);
+    await send.click();
+    const file = await (await upload).json();
+    assert.equal(file.name, "main.png");
+    const response = await sent;
+    assert.ok(response.ok());
+    const body = response.request().postDataJSON();
+    assert.ok(body.clientId);
+    assert.deepEqual(body, { text: "Main text", attachmentIds: [file.id], clientId: body.clientId });
+    await mainImage.waitFor({ state: "detached" });
+    assert.equal(await input.inputValue(), "");
+    assert.equal(await side.inputValue(), "Side text");
+    assert.ok(await sideImage.isVisible());
+    await screenshot(page, "main-sent");
+    await draft.getByRole("button", { name: "Back to profile" }).click();
+    assert.equal(page.url(), source);
+    assert.equal(await memory.inputValue(), "- [rule] Keep this edit");
+    assert.ok(await header.and(page.locator(":focus")).isVisible());
+    assert.deepEqual(writes, [API_PATHS.uploads, API_PATHS.uploads, path]);
+  });
+
+  await it("keeps the attachment opened during side chat creation over the previous reader", { timeout: 30000 }, async t => {
+    await using cleanup = new AsyncDisposableStack();
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const source = daemon.origin + "/#/c/" + ids["c.you"];
+    await page.goto(source);
+    const creations = countCreations(page);
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "回归核对清单" }).click();
+    const original = page.getByRole("complementary", { name: "checklist.md" });
+    await original.waitFor();
+    await main.getByRole("button", { name: "Side chat", exact: true }).click();
+    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+    const message = "Confirm renewal";
+    await draft.getByRole("textbox").fill(message);
+    let hold!: (request: Route) => void;
+    const pending = new Promise<Route>(resolve => { hold = resolve; });
+    await page.route("**/side-chats", hold, { times: 1 });
+    await draft.getByRole("button", { name: "Send", exact: true }).click();
+    const route = await pending;
+    await main.getByRole("button", { name: "续期方案" }).click();
+    const reader = page.getByRole("complementary", { name: "cert-plan.md" });
+    const backToDraft = reader.getByRole("button", { name: "Back to side chat" });
+    await backToDraft.waitFor();
+    await reader.getByRole("button", { name: "Show source" }).click();
+    const sourceMode = reader.getByRole("button", { name: "Show preview" });
+    await sourceMode.waitFor();
+    await screenshot(page, "reader-pending");
+    const response = page.waitForResponse(r => r.request() === route.request());
+    await route.continue();
+    const id = await createdChat(page, await response, cleanup);
+    await checkFirstMessage(page, id, ids["pm.you"]!, message);
+    await backToDraft.waitFor({ state: "hidden" });
+    assert.equal(creations(), 1);
+    await screenshot(page, "reader-created");
+    assert.ok(await sourceMode.isVisible());
+    assert.ok(await reader.getByRole("button", { name: "Back to preview" }).isVisible());
+    assert.equal(page.url(), source);
+    await reader.getByRole("button", { name: "Close work panel" }).click();
+    await original.waitFor();
+    await screenshot(page, "reader-closed");
+    assert.equal(await draft.count(), 0);
+    await main.getByRole("button", { name: "Side chats, 1 open" }).click();
+    await page.getByRole("list", { name: "Open side chats" }).getByRole("button").click();
+    await page.waitForURL(url => url.hash === "#/w/" + id);
+    assert.equal(creations(), 1);
+  });
+
+  const senders = process.env.SIDE_CHAT_LEDGER_ONLY === "1" ? ["mobile", "side"] : ["side"];
+  for (const sender of senders) {
+    const moving = sender === "mobile";
+    const cases = ["covered", "returned", "replaced", "failed", "direct", "text only", ...(moving ? ["alone"] : [])];
+    for (const when of cases) await it(`create from ${sender} ${when}`, { timeout: 30000 }, async t => {
+      await using cleanup = new AsyncDisposableStack();
+      const page = await browser.newPage({ hasTouch: moving, serviceWorkers: "block", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+      t.after(() => page.close());
+      page.setDefaultTimeout(5000);
+      await page.goto(daemon.loginUrl);
+      const source = daemon.origin + "/#/c/" + ids["c.lin"];
+      const pm = ids["pm.lin"]!;
+      await page.goto(source);
+      const writes: string[] = [];
+      page.on("request", request => {
+        if (request.method() === "POST") writes.push(request.url().split("?")[0]!);
+      });
+      const main = page.getByRole("main");
+      const input = main.getByRole("textbox", { name: "Message", exact: true });
+      const open = page.getByRole("button", { name: "Side chat", exact: true });
+      const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+      const side = draft.getByRole("textbox");
+      const sideText = when === "returned" ? "Main text" : "Side text";
+      await input.fill("Main text");
+      const hasImage = when !== "text only";
+      if (hasImage || !moving) await (await stageImage(main, "main.png")).waitFor();
+      assert.equal(await main.getByRole("button", { name: "Move draft to side chat" }).count(), 0);
+      if (moving) {
+        await page.setViewportSize({ width: 390, height: 844 });
+      } else {
+        if (when === "direct") await screenshot(page, "busy-main");
+        await open.click();
+        assert.equal(await side.inputValue(), "");
+        await side.fill(sideText);
+        if (hasImage) await (await stageImage(draft, "side.png")).waitFor();
+        if (when === "direct") await screenshot(page, "dual");
+      }
+      assert.deepEqual(writes, []);
+      const submit = moving ? main.getByRole("button", { name: "Move draft to side chat" })
+        : draft.getByRole("button", { name: "Send", exact: true });
+      const text = moving ? "Main text" : sideText;
+      let clientId: string | undefined;
+      async function start() {
+        let hold!: (request: Route) => void;
+        const pending = new Promise<Route>(resolve => { hold = resolve; });
+        await page.route("**/side-chats", hold, { times: 1 });
+        const uploaded = hasImage ? page.waitForResponse(r => new URL(r.url()).pathname === API_PATHS.uploads) : null;
+        await submit.click();
+        const attachmentIds: string[] = [];
+        if (uploaded) {
+          const file = await (await uploaded).json();
+          assert.equal(file.name, moving ? "main.png" : "side.png");
+          attachmentIds.push(file.id);
+        }
+        const route = await pending;
+        const body = route.request().postDataJSON();
+        clientId ??= body.clientId;
+        assert.ok(clientId);
+        assert.deepEqual(body, { initialText: text, attachmentIds, clientId });
+        return route;
+      }
+      let route = await start();
+      if (moving && when !== "alone") {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open.click();
+        await side.fill(sideText);
+        await (await stageImage(draft, "side.png")).waitFor();
+      }
+      const dialog = ["direct", "alone"].includes(when) ? null : await openSettings(page);
+      const covered = when === "covered" || when === "text only";
+      if (dialog && !covered) {
+        await page.goBack();
+        await dialog.waitFor({ state: "hidden" });
+        assert.ok(await (moving ? main.locator(".composer-dock").getByRole("button", { name: "Send", exact: true }) : submit).isDisabled());
+        if (when === "replaced") {
+          if (moving) {
+            await input.fill("Temporary");
+            await input.fill("Main text");
+            await (await stageImage(main, "new.png")).waitFor();
+          } else {
+            await draft.getByRole("button", { name: /^Back/ }).click();
+            await open.click();
+            await side.fill("New draft");
+            await (await stageImage(draft, "new.png")).waitFor();
+          }
+        }
+      }
+      if (when === "failed") {
+        await route.fulfill({ status: 503, json: { error: "Unavailable" } });
+        await (moving ? main : draft).getByRole("alert").waitFor();
+        assert.equal(await input.inputValue(), "Main text");
+        assert.equal(await side.inputValue(), sideText);
+        assert.ok(await main.getByRole("button", { name: "Preview main.png" }).isVisible());
+        assert.ok(await draft.getByRole("button", { name: "Preview side.png" }).isVisible());
+        if (moving) {
+          await draft.getByRole("button", { name: /^Back/ }).click();
+          await page.setViewportSize({ width: 390, height: 844 });
+        }
+        route = await start();
+      }
+      const response = page.waitForResponse(r => r.request() === route.request());
+      await route.continue();
+      const id = await createdChat(page, await response, cleanup);
+      await checkFirstMessage(page, id, pm, text);
+      await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      if (dialog && covered) {
+        assert.ok(await dialog.isVisible());
+        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+        await dialog.waitFor({ state: "hidden" });
+      }
+      const navigate = moving ? ["alone", "failed"].includes(when) : when === "direct" || when === "failed";
+      if (navigate) await page.waitForURL(url => url.hash === "#/w/" + id);
+      else assert.equal(page.url(), source);
+      if (moving && navigate) await page.setViewportSize({ width: 1440, height: 900 });
+      const replaced = when === "replaced";
+      if (moving) await main.getByRole("button", { name: "Preview main.png" }).waitFor({ state: "detached" });
+      assert.equal(await input.inputValue(), moving && !replaced ? "" : "Main text");
+      assert.equal(await main.getByRole("button", { name: "Preview main.png" }).count(), moving ? 0 : 1);
+      if (moving && replaced) assert.ok(await main.getByRole("button", { name: "Preview new.png" }).isVisible());
+      if (moving && !navigate || !moving && replaced) {
+        assert.ok(await draft.isVisible(), "unsent side draft must stay open");
+        assert.equal(await side.inputValue(), moving ? sideText : "New draft");
+        assert.ok(await draft.getByRole("button", { name: moving ? "Preview side.png" : "Preview new.png" }).isVisible());
+        if (moving && when === "direct") {
+          await screenshot(page, "retained-side");
+          await page.getByRole("button", { name: "Side chats, 1 open" }).click();
+          await page.getByRole("list", { name: "Open side chats" }).getByRole("button").click();
+          await page.waitForURL(url => url.hash === "#/w/" + id);
+        }
+      } else if (!moving) {
+        await draft.waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "Side chats, 1 open" }).click();
+        assert.equal(await page.getByRole("button", { name: "Move draft to side chat" }).count(), 0);
+        await page.getByRole("button", { name: "New side chat" }).click();
+        assert.equal(await side.inputValue(), "");
+        assert.equal(await draft.getByRole("button", { name: "Preview side.png" }).count(), 0);
+      }
+      const attempt = [daemon.origin + API_PATHS.pmSideChats(pm)];
+      if (hasImage) attempt.unshift(daemon.origin + API_PATHS.uploads);
+      assert.deepEqual(writes, when === "failed" ? [...attempt, ...attempt] : attempt);
+    });
+  }
+
+  for (const action of ["end", "retry", "late", "end-draft", "send-draft", "end-cancel", "end-settings", "send-settings"]) await it("side chat exit " + action, async t => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const source = daemon.origin + "/#/w/" + ids["w.threshold"];
+    await page.goto(source);
+    await using cleanup = new AsyncDisposableStack();
+    const id = await startSideChat(page, "Review details", cleanup);
+    const end = action.startsWith("end");
+    const cover = action.endsWith("-draft") || action === "end-cancel";
+    const path = end ? API_PATHS.endWorker(id) : API_PATHS.returnSideChat(id);
+    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+    const visit = await page.evaluate("history.state");
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let begin!: () => void;
+    const started = new Promise<void>(resolve => { begin = resolve; });
+    let writes = 0;
+    const unexpected: string[] = [];
+    await page.route(/\/(messages|end|side-chats|return-to-pm)$/, route => {
+      if (route.request().method() !== "POST") return route.continue();
+      unexpected.push(route.request().url());
+      return route.abort();
+    });
+    await page.route("**" + path, async route => {
+      writes++;
+      if (action === "retry" && writes === 1) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+      begin();
+      await gate;
+      await route.continue();
+    });
+    let done: Promise<unknown>;
+    try {
+      if (end) await page.getByRole("button", { name: "Close without sending" }).click();
+      else {
+        await page.getByRole("button", { name: "Send to PM", exact: true }).click();
+        const editor = page.getByRole("region", { name: /^Send summary to / });
+        const send = editor.getByRole("button", { name: "Send to PM & close" });
+        await editor.getByRole("textbox").fill("Only this summary");
+        await send.click();
+        if (action === "retry") {
+          await editor.getByRole("alert").waitFor();
+          assert.equal(await editor.getByRole("textbox").inputValue(), "Only this summary");
+          await send.click();
+        }
+      }
+      await started;
+      assert.equal(new URL(page.url()).hash, "#/w/" + id);
+      if (action.endsWith("-settings")) {
+        const dialog = await openSettings(page);
+        if (end) {
+          await page.goBack();
+          await dialog.waitFor({ state: "hidden" });
+        }
+      } else if (cover) {
+        await page.getByRole("button", { name: "Side chats, 1 open" }).click();
+        await page.getByRole("button", { name: "New side chat" }).click();
+        await draft.getByRole("textbox").and(page.locator(":focus")).waitFor();
+        await draft.getByRole("textbox").fill("Keep this draft");
+        await (await stageImage(draft, "new.png")).waitFor();
+        if (action === "end-cancel") await draft.getByRole("button", { name: "Back to Worker" }).click();
+        assert.deepEqual(await page.evaluate("history.state"), visit);
+      } else if (action === "late") {
+        await page.getByRole("button", { name: "Browse project files" }).click();
+        await page.getByRole("complementary", { name: "Files", exact: true }).waitFor();
+      }
+      done = page.waitForResponse(r => r.url().endsWith(path) && r.ok()).then(response => response.finished());
+    } finally {
+      release();
+    }
+    await done;
+    if (action.endsWith("-settings")) {
+      await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      if (!end) await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("button", { name: "Back to previous panel" }).waitFor();
+      assert.equal(new URL(page.url()).hash, "#/w/" + id);
+      assert.equal(await page.getByRole("button", { name: "Close without sending" }).count(), 0);
+    } else if (cover) {
+      await page.getByRole("button", { name: "Side chat", exact: true }).waitFor();
+      await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      assert.equal(new URL(page.url()).hash, "#/w/" + id);
+      if (action !== "end-cancel") {
+        assert.equal(await draft.getByRole("textbox").inputValue(), "Keep this draft");
+        assert.ok(await draft.getByRole("button", { name: "Preview new.png" }).isVisible());
+        await draft.getByRole("button", { name: "Back to Worker" }).click();
+      }
+      await page.getByRole("button", { name: "Back to previous panel" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Close without sending" }).count(), 0);
+      await page.getByRole("button", { name: "Side chat", exact: true }).click();
+      assert.equal(await draft.getByRole("textbox").inputValue(), "");
+      assert.equal(await draft.getByRole("button", { name: "Preview new.png" }).count(), 0);
+      await draft.getByRole("button", { name: "Hide work panel" }).click();
+      await page.waitForURL(url => url.hash === "#/c/" + ids["c.lin"]);
+      assert.equal(await draft.count(), 0);
+    } else if (action === "late") {
+      await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      assert.ok(await page.getByRole("complementary", { name: "Files", exact: true }).isVisible());
+    } else {
+      await page.waitForURL(source);
+      await page.getByRole("complementary", { name: "按厂商配置换会话阈值" }).waitFor();
+      await page.goForward();
+      await page.waitForURL(url => url.hash === "#/w/" + id);
+      await page.getByRole("button", { name: "Back to previous panel" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Send to PM", exact: true }).count(), 0);
+    }
+    assert.equal(writes, action === "retry" ? 2 : 1);
+    assert.deepEqual(unexpected, []);
+  });
+
   await it("returns from two nested side chats to the original Worker one panel at a time", async t => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     t.after(() => page.close());
@@ -350,7 +788,7 @@ await describe("side chat in the workbench", async () => {
     await page.goto(daemon.origin + "/" + origin);
     await using cleanup = new AsyncDisposableStack();
     const first = await startSideChat(page, "First side chat", cleanup);
-    const second = await startSideChat(page, "Nested side chat", cleanup);
+    const second = await startSideChat(page, "Nested side chat", cleanup, true);
     for (const [from, to] of [[`#/w/${second}`, `#/w/${first}`], [`#/w/${first}`, origin]] as const) {
       await page.getByRole("button", { name: "Back to previous panel" }).click();
       await page.waitForURL(url => url.hash !== from);

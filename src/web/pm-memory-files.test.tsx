@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  API_PATHS,
   MEMORY_MAX_FILES,
   serverInfoFor,
   utf8Bytes,
@@ -165,7 +166,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(store.has("architecture.md")).toBe(false);
   });
 
-  it("prompts before discarding unsaved Memory edits on Back and Close work panel", async () => {
+  it("prompts before discarding unsaved Memory edits on Back and Close profile", async () => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
@@ -176,12 +177,12 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     const box = await within(page).findByRole("textbox", { name: "Memory" });
     await user.type(box, "\n- [[rule] Unsaved edit");
 
-    await user.click(within(page).getByRole("button", { name: "Back to Info" }));
+    await user.click(within(page).getByRole("button", { name: "Back to profile" }));
     const backDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
     await user.click(within(backDialog).getByRole("button", { name: "Keep editing" }));
     expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
 
-    await user.click(within(page).getByRole("button", { name: "Close work panel" }));
+    await user.click(within(page).getByRole("button", { name: "Close profile" }));
     const closeDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
     await user.click(within(closeDialog).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Memory" })).not.toBeInTheDocument());
@@ -245,7 +246,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
   });
 
-  it("guards busy-PM move-to-side-chat when Memory has unsaved edits", async () => {
+  it.each(["Keep editing", "Discard", "Cancel"])("busy PM keeps main and side drafts separate with %s", async choice => {
     const pm = makePm({ id: 1, name: "小林" });
     const project = makeProject({ id: 10, name: "demo", pmId: 1, conversationId: 1 });
     const snapshot = makeSnapshot({
@@ -259,20 +260,42 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
     const { user, page, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
-    const memoryBox = await within(page).findByRole("textbox", { name: "Memory" });
-    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
-
+    const creates = () => api.calls.filter(call => call.method === "POST" && call.path === API_PATHS.pmSideChats(pm.id));
     const chatInput = screen.getByRole("textbox", { name: "Message" });
-    await user.type(chatInput, "先聊一个旁聊问题");
-    const moveBtn = await screen.findByRole("button", { name: "Move draft to side chat" });
-    await user.click(moveBtn);
-
-    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
-    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
-    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
-    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
-    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
+    await user.type(chatInput, "Main only");
+    const image = (name: string) => new File([name], name, { type: "image/png" });
+    await user.upload(screen.getByLabelText("Choose files"), image("main.png"));
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const memory = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(memory, "\n- [[rule] Unsaved edit");
+    expect(screen.queryByRole("button", { name: "Move draft to side chat" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Side chat" }));
+    const pane = within(await screen.findByRole("complementary", { name: "Side chat" }));
+    const side = pane.getByRole("textbox");
+    expect(side).toHaveValue("");
+    await user.type(side, "Side only");
+    await user.upload(pane.getByLabelText("Choose files"), image("side.png"));
+    if (choice !== "Cancel") {
+      await user.click(pane.getByRole("button", { name: "Send" }));
+      const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+      expect(api.uploads).toHaveLength(0);
+      expect(creates()).toHaveLength(0);
+      await user.click(within(dialog).getByRole("button", { name: choice }));
+    }
+    if (choice === "Discard") {
+      await waitFor(() => expect(creates()).toHaveLength(1));
+      expect(api.uploads.map(upload => upload.name)).toEqual(["side.png"]);
+      expect(creates()[0]?.body).toEqual({ initialText: "Side only", attachmentIds: ["0000000000000001"], clientId: expect.any(String) });
+    } else {
+      expect(side).toHaveValue("Side only");
+      expect(pane.getByRole("button", { name: "Remove side.png" })).toBeVisible();
+      await user.click(pane.getByRole("button", { name: "Back to profile" }));
+      expect(memory).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+      expect(api.uploads).toHaveLength(0);
+      expect(creates()).toHaveLength(0);
+    }
+    expect(chatInput).toHaveValue("Main only");
+    expect(screen.getByRole("button", { name: "Remove main.png" })).toBeVisible();
   });
 
   it("guards InfoTab onNavigate in PmWorkPanel when an unsaved editor is active", async () => {

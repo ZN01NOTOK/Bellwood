@@ -14,6 +14,7 @@ import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { completedDayLabel, completedGraphToTaskGraph, completedKeyOf, prLabelOf, type CompletedDay } from "../work-panel-model.ts";
+import { completedEntriesOf } from "../work-overview-model.ts";
 import { completedWorkStatusOf } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
@@ -32,7 +33,8 @@ export interface CompletedTabProps {
 
 type FlatRow =
   | { kind: "day"; key: string; day: CompletedDay; isFirst: boolean }
-  | { kind: "item"; key: string; item: CompletedWorkItem; isExpanded: boolean }
+  | { kind: "item"; key: string; item: CompletedWorkItem; isExpanded: boolean; nested?: boolean }
+  | { kind: "group"; key: string; name: string; items: readonly CompletedWorkItem[]; finishedAt: number; isExpanded: boolean }
   | { kind: "footer-error"; key: string }
   | { kind: "footer-loading"; key: string };
 
@@ -47,6 +49,15 @@ function DayLabel({ dayStart }: { dayStart: number }) {
   return completedDayLabel(dayStart, useNow(MINUTE_TICK_MS));
 }
 
+/** Clock time today; otherwise the day, since Recent mixes days without day headers. */
+function FinishedLabel({ finishedAt }: { finishedAt: number }) {
+  const now = useNow(MINUTE_TICK_MS);
+  const day = new Date(finishedAt);
+  const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const label = completedDayLabel(dayStart, now);
+  return label === "Today" ? formatClockTime(finishedAt) : label;
+}
+
 function formatClockTime(ms: number): string {
   const d = new Date(ms);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
@@ -59,20 +70,22 @@ function headRange(count: number): number[] {
 
 function estimateRowHeight(row: FlatRow): number {
   if (row.kind === "day") return row.isFirst ? 40 : 48;
-  if (row.kind === "footer-error" || row.kind === "footer-loading") return 40;
+  if (row.kind === "footer-error" || row.kind === "footer-loading" || row.kind === "group") return row.kind === "group" ? 36 : 40;
   if (row.item.kind === "graph" && row.isExpanded) {
     return 36 + 88;
   }
   return 36;
 }
 
-const CompletedItemRow = memo(function CompletedItemRow({
+export const CompletedItemRow = memo(function CompletedItemRow({
   item,
   isExpanded,
   workerByKey,
   onToggleGraph,
   onOpenWorker,
   onActivateStep,
+  nested = false,
+  dayTime = false,
 }: {
   item: CompletedWorkItem;
   isExpanded: boolean;
@@ -80,6 +93,10 @@ const CompletedItemRow = memo(function CompletedItemRow({
   onToggleGraph: (key: string) => void;
   onOpenWorker: (id: ConversationId) => void;
   onActivateStep: (graph: TaskGraph, stepKey: TaskNodeKey) => void;
+  /** Indents a member row under its group. */
+  nested?: boolean;
+  /** Shows the day instead of the clock time for items from earlier days. */
+  dayTime?: boolean;
 }) {
   const key = completedKeyOf(item);
   const status = completedWorkStatusOf(item);
@@ -117,6 +134,7 @@ const CompletedItemRow = memo(function CompletedItemRow({
         data-worker-status-source={rowWorkerId != null ? "completed-row" : undefined}
         data-cancelled={cancelled || undefined}
         data-expanded={isExpanded || undefined}
+        data-nested={nested || undefined}
         className="work-completed-row h-8 pointer-coarse:min-h-11"
         onClick={(event) => {
           if ((event.target as Element).closest("a, button") !== null) return;
@@ -150,7 +168,7 @@ const CompletedItemRow = memo(function CompletedItemRow({
           </a>
         )}
         <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
-          {clockTime}
+          {dayTime ? <FinishedLabel finishedAt={item.finishedAt} /> : clockTime}
         </time>
         {item.kind === "graph" ? (
           <ChevronDown
@@ -172,6 +190,51 @@ const CompletedItemRow = memo(function CompletedItemRow({
           />
         </div>
       )}
+    </div>
+  );
+});
+
+export const CompletedGroupRow = memo(function CompletedGroupRow({
+  groupKey,
+  name,
+  items,
+  finishedAt,
+  isExpanded,
+  onToggle,
+  dayTime = false,
+}: {
+  groupKey: string;
+  name: string;
+  items: readonly CompletedWorkItem[];
+  finishedAt: number;
+  isExpanded: boolean;
+  onToggle: (key: string) => void;
+  dayTime?: boolean;
+}) {
+  const cancelled = items.every((item) => item.outcome === "cancelled");
+  const label = `${name}, ${items.length} Workers`;
+  return (
+    <div data-completed-key={groupKey} data-expanded={isExpanded || undefined} className="work-completed-row h-8 pointer-coarse:min-h-11"
+      onClick={(event) => {
+        if ((event.target as Element).closest("a, button") !== null) return;
+        onToggle(groupKey);
+      }}
+    >
+      <button type="button" aria-expanded={isExpanded} aria-label={label} title={name} onClick={() => onToggle(groupKey)} className="work-completed-trigger">
+        <WorkStatusIcon status={cancelled ? "cancelled" : "done"} statusSource="completed-row" />
+        <span className={cn("type-row min-w-0 flex-1 truncate text-left", cancelled ? "work-completed-title-cancelled" : "work-completed-title")} title={name}>
+          {name}
+        </span>
+      </button>
+      <span className="work-completed-time type-meta shrink-0 tabular-nums">{items.length} Workers</span>
+      <time dateTime={new Date(finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
+        {dayTime ? <FinishedLabel finishedAt={finishedAt} /> : formatClockTime(finishedAt)}
+      </time>
+      <ChevronDown
+        data-completed-disclosure
+        className={cn("work-row-chevron size-4 shrink-0 transition-transform motion-reduce:transition-none", isExpanded && "rotate-180")}
+        aria-hidden="true"
+      />
     </div>
   );
 });
@@ -238,9 +301,19 @@ export const CompletedTab = memo(function CompletedTab({
     const list: FlatRow[] = [];
     query.days.forEach((day, dayIndex) => {
       list.push({ kind: "day", key: `day:${day.dayStart}`, day, isFirst: dayIndex === 0 });
-      for (const item of day.items) {
-        const key = completedKeyOf(item);
-        list.push({ kind: "item", key, item, isExpanded: item.kind === "graph" && expandedKeys.has(key) });
+      for (const entry of completedEntriesOf(day.items)) {
+        if (entry.kind === "item") {
+          const key = completedKeyOf(entry.item);
+          list.push({ kind: "item", key, item: entry.item, isExpanded: entry.item.kind === "graph" && expandedKeys.has(key) });
+          continue;
+        }
+        const key = `day:${day.dayStart}:${entry.key}`;
+        const isExpanded = expandedKeys.has(key);
+        list.push({ kind: "group", key, name: entry.name, items: entry.items, finishedAt: entry.finishedAt, isExpanded });
+        if (!isExpanded) continue;
+        for (const item of entry.items) {
+          list.push({ kind: "item", key: completedKeyOf(item), item, isExpanded: false, nested: true });
+        }
       }
     });
     if (query.error !== null && query.days.length > 0) {
@@ -335,10 +408,14 @@ export const CompletedTab = memo(function CompletedTab({
                   <span className="tabular-nums">{row.day.items.length}</span>
                 </div>
               )}
+              {row.kind === "group" && (
+                <CompletedGroupRow groupKey={row.key} name={row.name} items={row.items} finishedAt={row.finishedAt} isExpanded={row.isExpanded} onToggle={toggleGraph} />
+              )}
               {row.kind === "item" && (
                 <CompletedItemRow
                   item={row.item}
                   isExpanded={row.isExpanded}
+                  nested={row.nested === true}
                   workerByKey={workerByKey}
                   onToggleGraph={toggleGraph}
                   onOpenWorker={onOpenWorker}

@@ -1,3 +1,5 @@
+import type { PmId } from "../../shared/index.ts";
+import { pendingCardsOfPm } from "./pending-cards.ts";
 import { createSideChatOperations } from "./workers/side-chat.ts";
 import type { LedgerContext } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
@@ -62,6 +64,7 @@ export function createLedgerWorkers(
     ...w.sandboxApprovals,
     appApprovals: w.appApprovals.broker,
     decideAppApproval: w.appApprovals.store.decide,
+    pendingCards: (pmId: PmId) => pendingCardsOfPm(ctx, pmId),
     approvalSnapshot() {
       const pendingSandboxApprovals = w.sandboxApprovals.listPendingSummaries();
       const pendingAppApprovals = w.appApprovals.store.listPendingSummaries();

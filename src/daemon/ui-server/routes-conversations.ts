@@ -105,6 +105,8 @@ export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): v
     return ledger.lookupConversations({ ids: parseIdList(ids, "ids"), workerIds: parseIdList(workerIds, "workerIds") });
   });
 
+  routes.get("/api/pms/:id/pending-cards", async (req) => ledger.pendingCards(idParam(req.params, "pm id")));
+
   routes.get("/api/pms/:id/completed", async (req): Promise<CompletedWorkPage> => {
     const pmId = idParam(req.params, "pm id");
     const { cursor, limit } = req.query as { cursor?: unknown; limit?: unknown };

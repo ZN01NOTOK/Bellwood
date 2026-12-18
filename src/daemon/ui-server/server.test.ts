@@ -632,6 +632,13 @@ describe("GET /api/state 和 /messages?before=", () => {
     expect((await call("POST", API_PATHS.endWorker(999))).statusCode).toBe(404);
   });
 
+  it("restricts pending cards to authenticated reads with a valid PM id", async () => {
+    const path = API_PATHS.pendingCards(1);
+    expect((await call("GET", path, { cookie: null })).statusCode).toBe(401);
+    expect((await call("GET", API_PATHS.pendingCards(0))).statusCode).toBe(400);
+    expect((await call("GET", path)).json()).toEqual([]);
+  });
+
   it("completed work feed route parses cursor and limit and returns 404 for unknown PM", async () => {
     ledger.snapshotValue = {
       ...ledger.snapshotValue,

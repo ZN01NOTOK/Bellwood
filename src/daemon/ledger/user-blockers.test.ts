@@ -406,6 +406,59 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
         specJson: JSON.stringify({ title, steps: [{ key: "verify", title: "验收", brief: "跑一遍", vendor: "agy" }] }),
       }).data.graph.id;
 
+    it("ignores stale step links in older ledgers", () => {
+      setVendor("agy", "signed_out");
+      const graphId = agyGraph(lin.sessionId, "Local");
+      const blockerId = showGraph(graphId).nodes[0]!.userBlocker!.id;
+      const restoreLink = () => db.run(`INSERT INTO user_blocker_steps (step_id, blocker_id)
+        SELECT id, ? FROM task_graph_steps WHERE graph_id = ?`, blockerId, graphId);
+      db.run("UPDATE task_graph_steps SET waiting_for = 'pm' WHERE graph_id = ?", graphId);
+      restoreLink();
+      expect(ledger.pendingCards(lin.pmId)).toEqual([]);
+      ledger.hubCall(lin.sessionId, "graph.cancel", { graphId });
+      db.run("UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'user' WHERE graph_id = ?", graphId);
+      restoreLink();
+      expect(ledger.pendingCards(lin.pmId)).toEqual([]);
+      expect(blockerCards()).toHaveLength(1);
+    });
+
+    it("keeps a shared blocker only while this PM has live work and reuses its historical card", async () => {
+      const block = () => {
+        const workerId = ledger.hubCall(lin.sessionId, "worker.start", {
+          title: "Inspect", task: "Inspect", vendor: "agy", noWorktree: true,
+        }).data.worker.id;
+        const send = workerSendActions(workerId)[0]!;
+        db.run("UPDATE actions SET status = 'failed' WHERE id = ?", send.id);
+        ledger.onActionFailed(send, "spawn_failed: agy exited before init (exit 1): Error: authentication required. Run 'agy' to log in");
+        return workerId;
+      };
+      const first = block();
+      const second = block();
+      const card = blockerCards()[0]!;
+      const ids = () => ledger.pendingCards(lin.pmId).map(c => c.askMessageId);
+      ledger.hubCall(lin.sessionId, "worker.end", { workerId: first });
+      expect(ids()).toEqual([card.id]);
+      ledger.hubCall(lin.sessionId, "worker.end", { workerId: second });
+      expect(ids()).toEqual([]);
+      expect(ledger.getMessage(card.id)).toEqual(card);
+      changes.length = 0;
+      const third = block();
+      expect(ids()).toEqual([card.id]);
+      expect(changes.some(c => c.type === "message.updated" && c.data.message.id === card.id)).toBe(true);
+      setVendor("agy", "signed_out");
+      const other = agyGraph(zhou.sessionId, "Other");
+      const local = agyGraph(lin.sessionId, "Local");
+      ledger.hubCall(lin.sessionId, "worker.end", { workerId: third });
+      expect(ids()).toEqual([card.id]);
+      ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: local });
+      expect(ids()).toEqual([]);
+      expect(blockerCards()).toEqual([card]);
+      expect(ledger.pendingCards(zhou.pmId)).toHaveLength(1);
+      availabilityByVendor.agy = "available";
+      expect((await recheck(askOf(card)!.blockerRef!.blockerId)).resolved).toBe(true);
+      expect(stateOf(showGraph(other, zhou.sessionId).nodes[0]!)).toBe("running");
+    });
+
     it("第二个项目经理手动派的 Worker 起不来：它的对话里也有一张卡，和第一个是同一条阻塞；点一次 Done 两边都接着走", async () => {
       const zhouWorker = ledger.hubCall(
         zhou.sessionId,
@@ -425,6 +478,9 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
       const zhouCards = blockerCards(zhou.conversationId);
       expect(zhouCards).toHaveLength(1);
       expect(askOf(zhouCards[0]!)?.blockerRef).toEqual({ blockerId });
+      const pendingIds = (pmId: number) => ledger.pendingCards(pmId).map(card => card.askMessageId);
+      expect(pendingIds(zhou.pmId)).toEqual([zhouCards[0]!.id]);
+      expect(pendingIds(lin.pmId)).toEqual([blockerCards(lin.conversationId)[0]!.id]);
       expect(blockerCards(lin.conversationId)).toHaveLength(1);
 
       availabilityByVendor.agy = "available";
@@ -433,6 +489,8 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
       expect(stateOf(showGraph(g1).nodes[0]!)).toBe("running");
       expect(ledger.getMessage(send.params.messageId)!.status).toBe("queued");
       expect(workerSendActions(zhouWorker).map((a) => a.params.messageId)).toEqual([send.params.messageId]);
+      expect(pendingIds(zhou.pmId)).toEqual([]);
+      expect(pendingIds(lin.pmId)).toEqual([]);
       for (const conversationId of [lin.conversationId, zhou.conversationId]) {
         expect(blockerCards(conversationId).map((m) => askOf(m)?.answered)).toEqual([true]);
       }

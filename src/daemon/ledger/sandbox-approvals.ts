@@ -157,7 +157,8 @@ export function createSandboxApprovalStore(deps: SandboxApprovalsDeps): SandboxA
     getByWorkerId: (id) => read(byWorker(id)),
     getById,
     listPendingSummaries() {
-      return db.all<ApprovalRow>(`${APPROVAL_SELECT} WHERE a.status = 'pending' AND w.status = 'open' ORDER BY a.id DESC LIMIT ?`, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX)
+      return db.all<ApprovalRow>(`${APPROVAL_SELECT} WHERE a.status = 'pending' AND w.status = 'open'
+        ORDER BY a.id DESC LIMIT ?`, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX)
         .map((row) => {
           const { decidedBy: _by, decisionClientId: _client, decidedAt: _decided, revokedAt: _revoked, updatedAt: _updated, stepId: _step, ...summary } = toApproval(row);
           return summary;

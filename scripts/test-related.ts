@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -48,7 +48,18 @@ function gitLines(cwd: string, args: string[]): string[] {
 
 /** Files changed since the merge base with `base`, plus staged, unstaged, and untracked files, as repo-relative POSIX paths. */
 export function listChangedFiles(cwd: string, base: string): string[] {
-  return collectChangedFiles((args) => gitLines(cwd, args), base, "both-paths").sort();
+  return collectChangedFiles((args) => gitLines(cwd, args), base, "both-paths", { includeIndex: true }).sort();
+}
+
+export function resolveTestRelatedArgs(cwd: string, argv: readonly string[]) {
+  const starts = argv.filter(arg => arg.startsWith("--worker-start="));
+  const targets = argv.filter(arg => arg.startsWith("--full-ci-base="));
+  const args = argv.filter(arg => !starts.includes(arg) && !targets.includes(arg));
+  if (targets.length !== 1 || targets[0] !== "--full-ci-base=main") return parseTestRelatedArgs(args);
+  const start = starts[0]?.slice("--worker-start=".length);
+  if (starts.length !== 1 || !start || !/^[a-f0-9]{40}$/.test(start)) return parseTestRelatedArgs(args);
+  const mergeBase = spawnSync("git", ["merge-base", start, "HEAD"], { cwd, encoding: "utf8" });
+  return parseTestRelatedArgs(args, mergeBase.status === 0 && mergeBase.stdout.trim() === start ? start : undefined);
 }
 
 /** The closing note when the sandbox made tests skip: CI still runs them, so this run cannot vouch for them. */
@@ -219,7 +230,7 @@ export async function runVitest(
 }
 
 async function main(argv: string[]): Promise<number> {
-  const { base, dryRun, explain, vitestArgs } = parseTestRelatedArgs(argv);
+  const { base, dryRun, explain, vitestArgs } = resolveTestRelatedArgs(REPO_ROOT, argv);
   let changed: string[];
   try {
     changed = listChangedFiles(REPO_ROOT, base);

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadVitestProjectSpecs, SCOPED_SOURCE_GUARDS, selectFastLocalTests } from "./local-gate-select.ts";
 import { REPO_ROOT } from "./stage-runtime-common.ts";
-import { ALWAYS_RUN_TESTS, listChangedFiles, sandboxSkipReport } from "./test-related.ts";
+import { ALWAYS_RUN_TESTS, listChangedFiles, resolveTestRelatedArgs, sandboxSkipReport } from "./test-related.ts";
 import { buildAtomicWriteSnippet, waitForJsonFile } from "../test/pid-file.ts";
 
 function scansRepoSourceTree(text: string): boolean {
@@ -44,7 +44,7 @@ describe("scripts/test-related.ts", () => {
     const repo = mkdtempSync(join(tmpdir(), "test-related-"));
     dirs.push(repo);
     git(repo, "init", "-q", "-b", "main");
-    for (const name of ["base.ts", "edited.ts", "staged.ts"]) writeFileSync(join(repo, name), "export {};\n");
+    for (const name of ["base.ts", "edited.ts", "staged.ts", "index.ts"]) writeFileSync(join(repo, name), "export {};\n");
     git(repo, "add", ".");
     git(repo, "commit", "-q", "-m", "base");
     git(repo, "checkout", "-q", "-b", "feature");
@@ -60,8 +60,49 @@ describe("scripts/test-related.ts", () => {
     git(repo, "add", "staged.ts");
     writeFileSync(join(repo, "edited.ts"), "export const e = 1;\n");
     writeFileSync(join(repo, "new.ts"), "export {};\n");
+    writeFileSync(join(repo, "index.ts"), "export const staged = true;\n");
+    git(repo, "add", "index.ts");
+    git(repo, "restore", "--source=HEAD", "--worktree", "index.ts");
 
-    expect(listChangedFiles(repo, "main")).toEqual(["edited.ts", "migrations/0001.sql", "new.ts", "staged.ts"]);
+    expect(listChangedFiles(repo, "main")).toEqual(["edited.ts", "index.ts", "migrations/0001.sql", "new.ts", "staged.ts"]);
+  });
+
+  it("pins each full-CI round across commits and falls back for stacked PRs or untrusted starts", () => {
+    const repo = mkdtempSync(join(tmpdir(), "test-related-"));
+    dirs.push(repo);
+    git(repo, "init", "-q", "-b", "main");
+    const commit = (name: string) => {
+      writeFileSync(join(repo, name), "export {};\n");
+      git(repo, "add", name);
+      git(repo, "commit", "-q", "-m", name);
+      return execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+    };
+    const initial = commit("base.ts");
+    git(repo, "update-ref", "refs/remotes/origin/main", initial);
+    git(repo, "checkout", "-q", "-b", "pr");
+    const takeover = commit("old.ts");
+    git(repo, "checkout", "-q", "main");
+    const unrelated = commit("other.ts");
+    git(repo, "checkout", "-q", "pr");
+    const ci = "--full-ci-base=main";
+    const start = "--worker-start=" + takeover;
+    const changes = (...args: string[]) => listChangedFiles(repo, resolveTestRelatedArgs(repo, args).base);
+    expect(changes(ci, "--worker-start=" + initial)).toEqual(["old.ts"]);
+    writeFileSync(join(repo, "first.ts"), "export {};\n");
+    expect(changes(ci, start)).toEqual(["first.ts"]);
+    commit("first.ts");
+    commit("second.ts");
+    expect(changes(ci, start)).toEqual(["first.ts", "second.ts"]);
+    expect(resolveTestRelatedArgs(repo, [start, ci, "--base", "main", "--dry-run", "--reporter=dot"])).toEqual({
+      base: "main", dryRun: true, explain: false, vitestArgs: ["--reporter=dot"],
+    });
+    for (const args of [
+      [], [ci], [start], [start, "--full-ci-base=parent"], [ci, "--worker-start=HEAD"],
+      [ci, "--worker-start=" + unrelated], [ci, "--worker-start=" + "0".repeat(40)],
+      [ci, start, "--worker-start=" + initial], [start, ci, "--full-ci-base=parent"],
+    ]) {
+      expect(changes(...args), args.join(" ")).toEqual(["first.ts", "old.ts", "second.ts"]);
+    }
   });
 
   it("lists more untracked paths than the default 1 MB child output buffer holds", () => {

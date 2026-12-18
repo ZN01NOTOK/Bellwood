@@ -219,6 +219,8 @@ export interface PendingCard {
   question: string;
   createdAt: number;
   sandboxApprovalId?: number;
+  blockerId?: number;
+  expiresAt?: number;
 }
 
 export interface StopConversationResponse {

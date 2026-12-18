@@ -1156,7 +1156,7 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     );
     expect(within(rail()!).queryAllByRole("tab")).toHaveLength(0);
     expect(within(rail()!).getByRole("heading", { name: "Work" })).toBeInTheDocument();
-    expect(within(within(rail()!).getByRole("region", { name: "Needs you" })).getByRole("button", { name: "用 A 还是 B？, waiting on you" })).toBeInTheDocument();
+    expect(within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: "用 A 还是 B？, waiting on you" })).toBeInTheDocument();
     expect(rows()).toEqual(["修 X"]);
     expect(rail()!.textContent).not.toMatch(/\bPieces?\b/i);
   });

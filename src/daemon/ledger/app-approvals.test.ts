@@ -81,6 +81,21 @@ describe("application approval ledger", () => {
     f.ledger.decideSandboxApproval!(approval.id, { decision: "reject", clientId: "decline" });
     expect(f.ledger.pendingCards(f.pm.pm.id)).toEqual([]);
   });
+  it("hides expired app requests even before the expiry sweep settles the chat message", async () => {
+    const worker = f.start();
+    const control = new AbortController();
+    const request = f.ledger.appApprovals.request(f.request(worker.id), control.signal);
+    try {
+      const [card] = f.ledger.pendingCards(f.pm.pm.id);
+      expect(card?.expiresAt).toBe(f.now() + APP_APPROVAL_WAIT_MAX_MS);
+      f.advance(APP_APPROVAL_WAIT_MAX_MS);
+      expect(askOf(f.ledger.getMessage(card!.askMessageId)!)?.answered).toBeUndefined();
+      expect(f.ledger.pendingCards(f.pm.pm.id)).toEqual([]);
+    } finally {
+      control.abort();
+      await Promise.allSettled([request]);
+    }
+  });
   it("posts one card in the PM conversation for the first request and attaches repeats for the same app", async () => {
     const worker = f.start();
     const gate = f.ledger.appApprovals;

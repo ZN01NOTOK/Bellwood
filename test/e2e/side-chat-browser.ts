@@ -9,8 +9,9 @@ import { seedScenario, startIsolatedDaemon, type IsolatedDaemon } from "../ui-po
 import { startSideChatServer } from "./side-chat-server.ts";
 import { fileVisitPaths, type Action } from "./side-chat-paths.ts";
 
-async function startSideChat(page: Page, message: string, cleanup: AsyncDisposableStack): Promise<number> {
-  await page.getByRole("button", { name: /^Side chat(?:$| \()/ }).click();
+async function startSideChat(page: Page, message: string, cleanup: AsyncDisposableStack, fromMenu = false): Promise<number> {
+  if (fromMenu) await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
+  await page.getByRole("button", { name: fromMenu ? "New side chat" : "Side chat", exact: true }).click();
   const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
   await draft.getByRole("textbox").fill(message);
   return sendFirstMessage(page, draft, cleanup);
@@ -350,7 +351,7 @@ await describe("side chat in the workbench", async () => {
     await page.goto(daemon.origin + "/" + origin);
     await using cleanup = new AsyncDisposableStack();
     const first = await startSideChat(page, "First side chat", cleanup);
-    const second = await startSideChat(page, "Nested side chat", cleanup);
+    const second = await startSideChat(page, "Nested side chat", cleanup, true);
     for (const [from, to] of [[`#/w/${second}`, `#/w/${first}`], [`#/w/${first}`, origin]] as const) {
       await page.getByRole("button", { name: "Back to previous panel" }).click();
       await page.waitForURL(url => url.hash !== from);

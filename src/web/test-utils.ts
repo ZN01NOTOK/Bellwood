@@ -2,6 +2,7 @@
 import { vi } from "vitest";
 import {
   AGENT_VENDORS,
+  askOf,
   API_PATHS,
   DEFAULT_AGENT_VENDOR,
   EMPTY_CAPABILITY_LAYER,
@@ -471,7 +472,7 @@ export class FakeApi {
     status: 200,
     body: { conversations: [], sessions: [] } satisfies ConversationsLookup,
   });
-  pendingCards: (pmId: number) => Reply | Promise<Reply> = () => ({ status: 200, body: [] });
+  pendingCards: (pmId: number) => Reply | Promise<Reply>;
   /** GET /api/pms/:id/completed. Defaults to an empty page. */
   completedWork: (pmId: number, query: URLSearchParams) => Reply | Promise<Reply> = () => ({
     status: 200,
@@ -1345,6 +1346,12 @@ export class FakeApi {
   }
 
   constructor(snapshot: StateSnapshot) {
+    this.pendingCards = pmId => ({ status: 200, body: snapshot.conversations.flatMap(view =>
+      view.conversation.kind !== "pm" || view.conversation.pmId !== pmId ? [] : view.messages.flatMap(message => {
+        const ask = askOf(message);
+        return !ask || ask.answered || ask.closed ? [] : [{ askMessageId: message.id, question: message.text, createdAt: message.createdAt,
+          blockerId: ask.blockerRef?.blockerId, sandboxApprovalId: ask.sandboxApprovalRef?.approvalId }];
+      })) });
     this.state = () => ({ status: 200, body: snapshot });
   }
 

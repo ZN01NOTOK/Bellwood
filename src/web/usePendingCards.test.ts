@@ -17,7 +17,7 @@ it("isolates identical PM and message numbers across devices and clears pending 
   const fetchLocal = vi.spyOn(local, "fetchPendingCards").mockReturnValue(first);
   const fetchRemote = vi.spyOn(remote, "fetchPendingCards").mockResolvedValueOnce([card]).mockRejectedValueOnce(new Error("Forbidden"));
   const { result, rerender } = renderHook(({ client, online }) =>
-    usePendingCards(client, online ? ready : { ...ready, connection: "reconnecting" }, 1, []),
+    usePendingCards(client, online ? ready : { ...ready, connection: "reconnecting" }, 1),
   { initialProps: { client: local, online: true } });
   expect(fetchLocal).toHaveBeenCalledOnce();
   rerender({ client: remote, online: true });
@@ -30,5 +30,10 @@ it("isolates identical PM and message numbers across devices and clears pending 
   rerender({ client: remote, online: true });
   await waitFor(() => expect(result.current.retry).not.toBeNull());
   expect(fetchRemote).toHaveBeenCalledTimes(2);
+  fetchRemote.mockResolvedValueOnce([card]);
+  act(() => result.current.retry!());
+  await waitFor(() => expect(result.current.cards).toEqual([card]));
+  expect(result.current.retry).toBeNull();
+  rerender({ client: remote, online: false });
   expect(result.current.cards).toEqual([]);
 });

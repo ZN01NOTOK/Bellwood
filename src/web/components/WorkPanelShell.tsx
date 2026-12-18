@@ -261,8 +261,7 @@ export function PmWorkPanel({
         routeKey={routeKey}
         graphs={c.railGraphs}
         workers={c.railWorkers}
-        asks={c.railAsks}
-        storedAsks={c.railStoredAsks}
+        pendingCards={c.railPendingCards}
         readOnly={readOnly}
         onClose={closePanel}
         onOpenWorker={openWorker}

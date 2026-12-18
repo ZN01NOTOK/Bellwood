@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TOKEN_USAGE, type CompletedWorkItem, type TaskGraph, type TaskNode } from "../shared/index.ts";
 import type { WorkerEntry } from "./selectors.ts";
-import { makeMessage } from "./test-utils.ts";
-import { askTitleOf, completedEntriesOf, decisionsOf, recentEntriesOf, workItemsOf } from "./work-overview-model.ts";
+import { completedEntriesOf, decisionsOf, recentEntriesOf, workItemsOf } from "./work-overview-model.ts";
 import type { CompletedDay } from "./work-panel-model.ts";
 import { workerGroupField, workerGroupOf } from "./worker-group.ts";
 
@@ -64,8 +63,7 @@ function finishedWorker(conversationId: number, finishedAt: number, group?: stri
   } as CompletedWorkItem;
 }
 
-const ask = (id: number, text: string, createdAt: number, meta: Record<string, unknown> = {}) =>
-  makeMessage({ id, text, createdAt, meta: { needsUser: true, options: ["Yes", "No"], ...meta } });
+const ask = (askMessageId: number, question: string, createdAt: number) => ({ askMessageId, question, createdAt });
 
 describe("workerGroupOf", () => {
   it("reads only a non-empty string and treats a missing field as ungrouped", () => {
@@ -86,7 +84,7 @@ describe("decisionsOf", () => {
       makeNode({ key: "pm", title: "PM review", status: "waiting", waitingFor: "pm", updatedAt: 5 }),
       makeNode({ key: "lonely", title: "Unlinked step", status: "waiting", waitingFor: "user", gateQuestion: "Merge now?\nDetails", updatedAt: 40 }),
     ], { title: "Release" });
-    const asks = [ask(21, "Ship it?", 20, { gateRef: { graphId: 5, nodeKey: "gate" } }), ask(22, "Add **logs**?", 10)];
+    const asks = [ask(21, "Ship it?", 20), ask(22, "Add **logs**?", 10)];
     const graphs = [graph];
     const items = decisionsOf(asks, graphs);
     expect(items.map((item) => [item.key, item.title, item.context])).toEqual([
@@ -98,26 +96,6 @@ describe("decisionsOf", () => {
     expect(decisionsOf(asks, graphs)).toBe(items);
   });
 
-  it("adds stored questions outside the loaded chat once, never twice with a loaded card or a step's card", () => {
-    const graph = makeGraph(5, [
-      makeNode({ key: "gate", title: "Ship gate", status: "waiting", waitingFor: "user", gateAskMessageId: 21, gateAskPending: true, updatedAt: 30 }),
-    ], { title: "Release" });
-    const asks = [ask(22, "Add logs?", 10)];
-    const graphs = [graph];
-    const stored = [3, 21, 22, 3].map((askMessageId, i) => ({
-      id: i + 1, kind: "decision" as const, status: "pending" as const, pmId: 1, projectId: null, conversationId: 1,
-      question: askMessageId === 3 ? "Keep **old** plan?\nmore" : "dup", context: "", options: [], askMessageId, resolution: null, createdAt: 2, updatedAt: 2,
-    }));
-    const items = decisionsOf(asks, graphs, stored);
-    expect(items.map((item) => [item.key, item.title])).toEqual([
-      ["ask:3", "Keep old plan?"],
-      ["ask:21", "Ship gate"],
-      ["ask:22", "Add logs?"],
-    ]);
-    expect(items[0]!.target).toEqual({ kind: "ask", messageId: 3 });
-    expect(decisionsOf(asks, graphs, stored)).toBe(items);
-  });
-
   it("matches a sandbox step by approval id and jumps by message id even when another card shares the approval number", () => {
     const graph = makeGraph(1, [makeNode({
       key: "sandbox", status: "waiting", waitingFor: "user", sandboxApproval: { id: 5, text: "Review" },
@@ -126,13 +104,20 @@ describe("decisionsOf", () => {
       { askMessageId: 5, question: "Allow Calculator", createdAt: 1 },
       { askMessageId: 12, question: "Sandbox", sandboxApprovalId: 5, createdAt: 2 },
     ];
-    expect(decisionsOf([], [graph], cards).map(item => item.target)).toEqual([
+    expect(decisionsOf(cards, [graph]).map(item => item.target)).toEqual([
       { kind: "ask", messageId: 5 }, { kind: "ask", messageId: 12 },
     ]);
   });
 
+  it("binds shared login steps to one card even when a sandbox has the same ID", () => {
+    const userBlocker = { id: 5, kind: "vendor_signed_out", vendor: "codex", device: "Local", recheckedAs: null } as const;
+    const graph = makeGraph(2, ["first", "second"].map(key => makeNode({ key, status: "waiting", waitingFor: "user", userBlocker })), { title: "Release" });
+    const cards = [{ ...ask(11, "Sandbox", 1), sandboxApprovalId: 5 }, { ...ask(12, "Sign in", 2), blockerId: 5 }];
+    expect(decisionsOf(cards, [graph]).map(item => [item.key, item.context])).toEqual([["ask:11", null], ["ask:12", "Release"]]);
+  });
+
   it("falls back to a neutral title when the ask has no text", () => {
-    expect(askTitleOf(makeMessage({ id: 1, text: "", meta: { needsUser: true } }))).toBe("Question from the PM");
+    expect(decisionsOf([ask(1, "", 1)], [])[0]?.title).toBe("Question from the PM");
   });
 });
 

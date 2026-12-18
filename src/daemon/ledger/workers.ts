@@ -1,6 +1,5 @@
-import type { PendingCard, PmId } from "../../shared/index.ts";
-import { pendingAsksOfPm } from "./pending-asks.ts";
-import { fail } from "./context.ts";
+import type { PmId } from "../../shared/index.ts";
+import { pendingCardsOfPm } from "./pending-cards.ts";
 import { createSideChatOperations } from "./workers/side-chat.ts";
 import type { LedgerContext } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
@@ -65,22 +64,7 @@ export function createLedgerWorkers(
     ...w.sandboxApprovals,
     appApprovals: w.appApprovals.broker,
     decideAppApproval: w.appApprovals.store.decide,
-    pendingCards(pmId: PmId): PendingCard[] {
-      if (!ctx.db.get("SELECT 1 FROM pms WHERE id = ? AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id = pms.id)", pmId)) {
-        throw fail("not_found", "Active project manager not found");
-      }
-      const cards: PendingCard[] = [];
-      for (const ask of pendingAsksOfPm(ctx.db, pmId)) {
-        if (ask.messageId !== null) cards.push({ askMessageId: ask.messageId, question: ask.question, createdAt: ask.askedAt });
-      }
-      for (const a of w.appApprovals.store.listPendingSummaries(pmId)) {
-        if (a.messageId !== null) cards.push({ askMessageId: a.messageId, question: `Allow ${a.appName}`, createdAt: a.createdAt });
-      }
-      for (const a of w.sandboxApprovals.listPendingSummaries(pmId)) {
-        if (a.messageId !== null) cards.push({ askMessageId: a.messageId, question: `Worker #${a.workerId} (${a.workerTitle})`, createdAt: a.createdAt, sandboxApprovalId: a.id });
-      }
-      return cards;
-    },
+    pendingCards: (pmId: PmId) => pendingCardsOfPm(ctx, pmId),
     approvalSnapshot() {
       const pendingSandboxApprovals = w.sandboxApprovals.listPendingSummaries();
       const pendingAppApprovals = w.appApprovals.store.listPendingSummaries();

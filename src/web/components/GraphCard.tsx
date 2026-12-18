@@ -1,7 +1,8 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import type { Message, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { Message, PendingCard, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import type { WorkerEntry } from "../selectors.ts";
+import { pendingMessageOf } from "../work-overview-model.ts";
 import { chatCardIdOf, showStepUserCard } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
@@ -87,12 +88,14 @@ export interface OpenStepCard {
  */
 export function useGraphStepActivation({
   asks,
+  cards,
   workerByKey,
   onOpenAsk,
   requestWorker,
   cancelPending,
 }: {
-  asks: readonly Message[] | undefined;
+  asks?: readonly Message[] | undefined;
+  cards?: readonly PendingCard[];
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   onOpenAsk: (id: MessageId) => void;
   requestWorker: (id: WorkerId) => boolean;
@@ -117,7 +120,7 @@ export function useGraphStepActivation({
       const node = graph.nodes.find((n) => n.key === key);
       if (node === undefined) return;
       if (showStepUserCard(node, graph.status)) {
-        const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
+        const chatCardId = cards ? pendingMessageOf(cards, node) : chatCardIdOf(node, graph.status, asks, graph.id);
         if (chatCardId !== null) openAsk(chatCardId);
         else toggleStepCard(graph.id, key);
         return;
@@ -126,7 +129,7 @@ export function useGraphStepActivation({
       if (bound.workerId !== null && requestWorker(bound.workerId)) return;
       cancelPending();
     },
-    [asks, workerByKey, openAsk, requestWorker, cancelPending, toggleStepCard],
+    [asks, cards, workerByKey, openAsk, requestWorker, cancelPending, toggleStepCard],
   );
   return { openCard, activateStep, toggleStepCard, openAsk };
 }

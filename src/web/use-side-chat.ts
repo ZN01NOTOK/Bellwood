@@ -71,12 +71,14 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     scopedTargets.current = { key: targetKey, store: createReturnTargetStore() };
   }
   const targets = scopedTargets.current.store;
+  const conversations = useRef(state.conversations);
+  conversations.current = state.conversations;
   const openFromConversation = useCallback((workerId: number) => {
-    if (state.conversations[workerId]?.workerKind === "side_chat" && (origin.kind !== "worker" || origin.workerId !== workerId)) {
+    if (conversations.current[workerId]?.workerKind === "side_chat" && (origin.kind !== "worker" || origin.workerId !== workerId)) {
       targets.set(workerId, draft?.returnTarget ?? origin);
     }
     openWorkerConversation(workerId);
-  }, [targets, draft, origin, openWorkerConversation, state.conversations]);
+  }, [targets, draft, origin, openWorkerConversation]);
   const location = useMemo(() => ({ scope, page, draft }), [scope, page, draft]);
   const latest = useRef(location);
   latest.current = location;
@@ -118,8 +120,6 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     if (routeHash(next.route) !== page) navigate(next.route);
     returnTarget?.restorePreview?.();
   };
-  const workerOrigin = targets.originOf(c.openWorker);
-  const filesPmId = workerOrigin?.kind === "files" ? workerOrigin.pmId : null;
-  return { draft, staging, filesPmId, backToPreview: !!restorePreview, open, discard, send, exit, openFromConversation };
+  return { draft, staging, backToPreview: !!restorePreview, open, discard, send, exit, openFromConversation };
 }
 export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

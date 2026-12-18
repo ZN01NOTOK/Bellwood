@@ -921,6 +921,9 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
     expect(s.activeTaskGraphs.map((g) => g.id)).toEqual([9]);
     s = applyChange(s, changeOf(19, "task_graph.updated", { graph: { ...baseGraph, status: "completed", completedAt: 120 } }));
     expect(s.activeTaskGraphs).toEqual([]);
+    expect(s.pendingCardsRev).toBe(19);
+    s = applyChange(s, changeOf(20, "task_graph.updated", { graph: { ...baseGraph, id: 10, status: "cancelled", completedAt: 125 } }));
+    expect(s.pendingCardsRev).toBe(20);
   });
 
   it("时间流近窗永远是连续的最新一段：created 插到前面并按 ROUTER_STREAM_LIVE_MAX 裁剪，updated 只更新近窗里已有的记录", () => {

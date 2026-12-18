@@ -397,10 +397,9 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const railPm = active?.pm?.id ?? null;
   const railWorkers = useMemo(() => (railPm === null ? EMPTY_WORKERS : workersOf(state, railPm)), [state.conversations, state.sessions, railPm]);
   const ensureWorkers = useCallback((ids: WorkerId[]) => hub.ensureWorkers(ids), [hub]);
-  const railAsks = useMemo(() => (active ? pendingAsks(state, active.id) : EMPTY_ASKS), [state.conversations, state.pms, state.pending, active?.id]);
-  const railStoredAsks = usePendingCards(hub.client, state,
-    !mobile && current.status === "online" && active?.pm?.archivedAt == null ? railPm : null,
-    active ? state.conversations[active.id]?.messages : undefined);
+  const railAsks = useMemo(() => (mobile && active ? pendingAsks(state, active.id) : EMPTY_ASKS), [mobile, state.conversations, state.pms, state.pending, active?.id]);
+  const railPendingCards = usePendingCards(hub.client, state,
+    !mobile && current.status === "online" && active?.pm?.archivedAt == null ? railPm : null);
   const railProjectId = active?.project?.id ?? null;
   const railGraphs = useMemo(() => activeGraphsOf(state, railProjectId), [state.activeTaskGraphs, railProjectId]);
   const railGraphNeedsYou = useMemo(
@@ -429,7 +428,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   );
   const profileEntry = profile ? entries.find((e) => e.pm?.id === profile.id) : undefined;
   const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
-  const railAttention = railAsks.length > 0 || railStoredAsks.cards.length > 0 || railGraphNeedsYou;
+  const railAttention = (mobile ? railAsks.length : railPendingCards.cards.length) > 0 || railGraphNeedsYou;
   const railPeeking = railPeek !== null && railPeek === railPm;
   const railOpen = active !== null && !railClosed && (railNeedsYou || railPeeking);
   const toggleRail = useCallback(
@@ -563,7 +562,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       profilePage,
       quotaFetchable,
       railAsks,
-      railStoredAsks,
+      railPendingCards,
       railAttention,
       railComputers,
       railGraphs,

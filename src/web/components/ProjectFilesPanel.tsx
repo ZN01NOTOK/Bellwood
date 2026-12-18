@@ -67,7 +67,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
 }) {
   const [relPath, navigate] = useState("");
   const [query, setQuery] = useState("");
-  const [selectedPath, select] = useState<string | null>(null);
+  const [opened, select] = useState<ProjectFileEntry | null>(null);
   const [image, setImage] = useState<PreviewFile | null>(null);
   const qc = useHubQueryClient();
   const client = useClient();
@@ -81,12 +81,12 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
     if (search.data?.query !== term) return [];
     return search.data.hits.map(hit => ({ key: hit.relPath, entry: { ...hit, kind: "file" as const }, sizeLabel: formatBytes(hit.size) }));
   }, [dir.data, term, search.data]);
-  const selected = selectedPath === null ? null : rows.find(row => row.entry.relPath === selectedPath && row.entry.kind === "file")?.entry;
+  const selected = opened === null ? null : rows.find(row => row.entry.relPath === opened.relPath && row.entry.kind === "file")?.entry;
   const listing = term ? search : dir;
   useEffect(() => {
-    if (selectedPath !== null && !selected && listing.isSuccess && !listing.isFetching) select(null);
-  }, [selectedPath, selected, listing.isSuccess, listing.isFetching]);
-  if (folder && selected) return <WorkPanelReader layout={layout} file={projectFilePreviewOf(pmId, folder.id, selected, client.url)}
+    if (opened !== null && !selected && listing.isSuccess && !listing.isFetching && !listing.data.truncated) select(null);
+  }, [opened, selected, listing.isSuccess, listing.isFetching, listing.data?.truncated]);
+  if (folder && opened) return <WorkPanelReader layout={layout} file={projectFilePreviewOf(pmId, folder.id, selected ?? opened, client.url)}
     onBack={() => select(null)} backLabel="Back to files" onClose={onClose} />;
   const pending = term ? search.isPending || search.data?.query !== term : dir.isPending;
   const failed = term ? search.isError : dir.isError;
@@ -116,7 +116,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
       <DirectoryRows key={relPath + "/" + term} rows={rows} showPath={!!term} onSelect={entry => {
         if (entry.kind === "dir") return navigate(entry.relPath);
         const file = projectFilePreviewOf(pmId, folder.id, entry, client.url);
-        if (previewKindOfFile(file) === "image") setImage(file); else select(entry.relPath);
+        if (previewKindOfFile(file) === "image") setImage(file); else select(entry);
       }} />}
     {image && <ImageLightbox file={image} open onOpenChange={open => { if (!open) setImage(null); }} />}
     {(term ? search.data?.truncated : dir.data?.truncated) && <p className="panel-col-pad type-meta py-2 text-muted-foreground">Showing a limited list. Search to narrow the results.</p>}

@@ -7,6 +7,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import type { StateSnapshot } from "../../src/shared/index.ts";
+import type { AnyActionRow } from "../../src/shared/actions.ts";
 import { seedScenario, workerReport, type IsolatedDaemon } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
@@ -14,8 +15,10 @@ const visits = createMachine({
   initial: "start",
   states: {
     start: { on: { router: "worker", files: "fromFile", project: "worker", profile: "worker", direct: "loading", reload: "pending" } },
-    fromFile: { on: { repeat: "worker", back: "returned" } },
-    returned: { on: { forward: "worker", lateSuccess: "done", lateError: "done" } },
+    fromFile: { on: { close: "done", repeat: "worker", nested: "inner", back: "returned" } },
+    returned: { on: { forward: "worker", lateSuccess: "released", lateError: "released" } },
+    inner: { on: { returnWorker: "worker" } },
+    released: { on: { forward: "worker" } },
     loading: { on: { success: "worker", failure: "done" } },
     worker: { on: { back: "done" } },
     pending: { on: { answer: "done" } },
@@ -24,27 +27,46 @@ const visits = createMachine({
 });
 const paths = getSimplePaths(visits, { toState: state => state.status === "done" })
   .map(path => path.steps.slice(1).map(step => step.event.type));
-assert.equal(paths.length, 10);
+for (const outcome of ["lateSuccess", "lateError"]) {
+  assert.ok(paths.some(path => path.join(" ") === `files back ${outcome} forward back`));
+}
 
 const dir = mkdtempSync(join(tmpdir(), "work-browser-"));
 let daemon: IsolatedDaemon;
 let browser: Browser;
 let conversation: number;
 let worker: number;
+let nested: number;
+let blocker: number;
+const decisions: number[] = [];
 before(async () => {
   const home = join(dir, "home");
   await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
     const other = s.pm("other", "Alpha");
     const pm = s.pm("owner", "Bravo", s.repo("owner"));
-    writeFileSync(join(dir, "projects", "owner", "docs", "plan.md"), "# Plan\n\n" + "Check this line.\n\n".repeat(150));
+    s.ledger.hubCall(pm.sessionId, "project.attach", { folder: s.repo("annex") });
+    writeFileSync(join(dir, "projects", "annex", "docs", "plan.md"), "# Annex\n\n" + "Check this line.\n\n".repeat(150));
     conversation = pm.conversationId;
+    const actions: AnyActionRow[] = [];
+    const unsubscribe = s.ledger.onActionEnqueued(action => actions.push(action));
+    s.ledger.hubCall(pm.sessionId, "worker.start", { title: "Sign in", task: "Inspect", vendor: "codex", noWorktree: true });
+    unsubscribe();
+    const send = actions.find(action => action.type === "session.send");
+    assert.ok(send);
+    s.ledger.onActionFailed(send, "spawn_failed: codex exited before thread ready (exit 1): Error: authentication required. Run codex login to log in");
+    const card = s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.find(message => message.meta?.blockerRef);
+    assert.ok(card);
+    blocker = card.id;
     for (const [owner, count] of [[pm, 30], [other, 21]] as const) {
       for (let i = 0; i < count; i++) {
-        s.ledger.hubCall(owner.sessionId, "ask", { text: `${owner === pm ? "Decision" : "Foreign"} ${i}?`, options: ["Accept", "Reject"] });
+        const response = s.ledger.hubCall(owner.sessionId, "ask", { text: `${owner === pm ? "Decision" : "Foreign"} ${i}?`, options: ["Accept", "Reject"] });
+        if (owner === pm) decisions.push(response.data.messageId);
       }
     }
     for (let i = 0; i < 110; i++) s.turn(pm, "Update " + i, ["Done"]);
+    assert.ok(!s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.some(message => message.id === blocker));
     assert.equal(s.ledger.snapshot().router.items.filter(item => item.pmId === pm.pmId).length, 29);
+    nested = s.worker(pm, undefined, "Inspect logs", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
     worker = s.worker(pm, undefined, "Review plan", "Review", workerReport("做完了", "Checked")).workerConversationId;
     s.ledger.hubCall(pm.sessionId, "router.report", { summary: "Checked", links: [{ label: "Inspect report", target: "worker:" + worker }] });
   } });
@@ -58,11 +80,27 @@ after(async () => {
 });
 
 async function answer(page: Page) {
+  const keys = async (ids: number[]) => {
+    const rows = page.locator("[data-decision-key]");
+    await rows.nth(ids.length - 1).waitFor();
+    const actual = await rows.evaluateAll(nodes => nodes.map(node => Number(node.getAttribute("data-decision-key")?.slice(4))));
+    assert.deepEqual(actual.sort((a, b) => a - b), ids.toSorted((a, b) => a - b));
+  };
   const region = page.getByRole("region", { name: "Needs you" });
   const rows = region.getByRole("button");
   await rows.first().waitFor();
   if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "pending.png") });
-  assert.equal(await rows.count(), 30);
+  await keys([blocker, ...decisions]);
+  const row = page.locator('[data-decision-key="ask:' + blocker + '"]');
+  await row.getByRole("button").click();
+  const login = page.getByTestId("user-blocker-card");
+  await login.waitFor();
+  await keys([blocker, ...decisions]);
+  const recheck = page.waitForResponse(response => response.url().endsWith("/recheck"));
+  await login.getByRole("button", { name: "Done" }).click();
+  assert.ok((await (await recheck).json()).resolved);
+  await row.waitFor({ state: "detached" });
+  await keys(decisions);
   await region.getByRole("button", { name: /^Decision 0\?/ }).click();
   const main = page.getByRole("main");
   await main.getByText("Decision 0?", { exact: true }).waitFor();
@@ -73,6 +111,7 @@ async function answer(page: Page) {
   await region.getByRole("button", { name: /^Decision 0\?/ }).waitFor({ state: "detached" });
   await rows.nth(28).waitFor();
   assert.equal(await rows.count(), 29);
+  await keys(decisions.slice(1));
   assert.equal(await rows.filter({ hasText: "Foreign" }).count(), 0);
 }
 
@@ -125,15 +164,17 @@ async function run(page: Page, path: string[]) {
   await page.goto(cold ? daemon.origin + "/#/w/" + worker : path[0] === "router" ? daemon.origin + "/#/router" : project);
   const main = page.getByRole("main");
   const report = main.getByRole("button", { name: /Review plan/ }).last();
-  const plan = page.getByRole("heading", { name: "Plan", exact: true });
+  const plan = page.getByRole("heading", { name: "Annex", exact: true });
   const panel = page.getByRole("complementary", { name: "Review plan" });
   const scroll = page.locator("[data-file-scroll]");
   let source = cold ? project : page.url();
-  for (const action of path) {
+  for (const [index, action] of path.entries()) {
     switch (action) {
       case "files": {
         await page.getByRole("button", { name: "Browse project files" }).click();
         const files = page.getByRole("complementary", { name: "Files", exact: true });
+        await files.getByRole("combobox", { name: "Project folder" }).click();
+        await page.getByRole("option", { name: "annex" }).click();
         await files.getByRole("button", { name: "docs" }).click();
         await files.locator('button[title="plan.md"]').click();
         await plan.waitFor();
@@ -153,15 +194,36 @@ async function run(page: Page, path: string[]) {
       case "router":
         await page.getByRole("button", { name: "Inspect report" }).click();
         break;
+      case "nested":
+        await panel.waitFor();
+        await main.getByRole("button", { name: /Inspect logs/ }).last().click();
+        await page.waitForURL(url => url.hash === "#/w/" + nested);
+        break;
+      case "returnWorker":
+        await page.getByRole("complementary", { name: "Inspect logs" }).getByRole("button", { name: /^Back/ }).click();
+        await panel.waitFor();
+        break;
+      case "close":
+        await panel.getByRole("button", { name: "Close work panel" }).click();
+        await page.waitForURL(project);
+        await page.getByRole("button", { name: "Browse project files" }).click();
+        assert.equal(await page.getByRole("combobox", { name: "Project folder" }).innerText(), "owner");
+        assert.equal(await plan.count(), 0);
+        break;
       case "repeat":
       case "project":
         await report.click();
         break;
       case "forward":
         await page.goForward();
+        if (path.includes("lateError")) {
+          await page.getByText("Worker not found", { exact: true }).waitFor();
+          assert.equal(await main.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
+        } else await panel.waitFor();
         break;
       case "reload":
         await report.waitFor();
+        await page.locator('[data-decision-key="ask:' + blocker + '"]').waitFor();
         await page.reload();
         break;
       case "answer":
@@ -197,6 +259,15 @@ async function run(page: Page, path: string[]) {
         if (path[0] === "files") {
           await plan.waitFor();
           assert.equal(await scroll.evaluate(node => node.scrollTop), 400);
+          if (index === path.length - 1) {
+            if (process.env.WORK_SCREENSHOTS && path.includes("lateError")) {
+              await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "restored.png") });
+            }
+            await probeOwner(page);
+            await page.getByRole("button", { name: "Back to files" }).click();
+            assert.equal(await page.getByRole("combobox", { name: "Project folder" }).innerText(), "annex");
+            await page.getByRole("navigation", { name: "Folder path" }).getByText("docs").waitFor();
+          }
         }
         break;
       default:

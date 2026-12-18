@@ -425,6 +425,9 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
       const zhouCards = blockerCards(zhou.conversationId);
       expect(zhouCards).toHaveLength(1);
       expect(askOf(zhouCards[0]!)?.blockerRef).toEqual({ blockerId });
+      const pendingIds = (pmId: number) => ledger.pendingCards(pmId).map(card => card.askMessageId);
+      expect(pendingIds(zhou.pmId)).toEqual([zhouCards[0]!.id]);
+      expect(pendingIds(lin.pmId)).toEqual([blockerCards(lin.conversationId)[0]!.id]);
       expect(blockerCards(lin.conversationId)).toHaveLength(1);
 
       availabilityByVendor.agy = "available";
@@ -433,6 +436,8 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
       expect(stateOf(showGraph(g1).nodes[0]!)).toBe("running");
       expect(ledger.getMessage(send.params.messageId)!.status).toBe("queued");
       expect(workerSendActions(zhouWorker).map((a) => a.params.messageId)).toEqual([send.params.messageId]);
+      expect(pendingIds(zhou.pmId)).toEqual([]);
+      expect(pendingIds(lin.pmId)).toEqual([]);
       for (const conversationId of [lin.conversationId, zhou.conversationId]) {
         expect(blockerCards(conversationId).map((m) => askOf(m)?.answered)).toEqual([true]);
       }

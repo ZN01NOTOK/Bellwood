@@ -126,6 +126,7 @@ function plainSnapshot(name: string): StateSnapshot {
 function closeChatGateCard(ws: FakeWebSocket, snapshot: StateSnapshot) {
   const closed = snapshot.conversations[0]?.messages.find((item) => item.id === 99);
   if (closed === undefined) throw new Error("Missing gate message");
+  snapshot.conversations[0]!.messages = snapshot.conversations[0]!.messages.filter(item => item.id !== 99);
   act(() => ws.push(messageChange(11, "message.updated", { ...closed, meta: { ...closed.meta, answered: true } })));
 }
 
@@ -177,7 +178,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const rail = await waitFor(sidePanel);
     expect(within(rail).queryByRole("tab")).toBeNull();
 
-    const needs = within(rail).getByRole("region", { name: "Needs you" });
+    const needs = await within(rail).findByRole("region", { name: "Needs you" });
     expect(within(needs).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
       "独立提问：要不要加日志？, waiting on you",
       "门禁提问：现在上线吗？, waiting on you",
@@ -246,9 +247,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(message).toHaveClass("rounded-sm");
     expect(window.location.hash).toBe("#/c/1");
 
-    const closed = snapshot.conversations[0]?.messages.find((item) => item.id === 99);
-    if (closed === undefined) throw new Error("Missing gate message");
-    act(() => ws.push(messageChange(11, "message.updated", { ...closed, meta: { ...closed.meta, answered: true } })));
+    closeChatGateCard(ws, snapshot);
     await user.click(within(graphCard()).getByRole("button", { name: "确认上线, waiting on you" }));
     const pane = await waitFor(() => graphCard("发布流水线"));
     expect(within(pane).getByTestId("peel-gate-card")).toBeInTheDocument();
@@ -1170,7 +1169,7 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
 
     const rail = await waitFor(sidePanel);
     await user.click(within(graphCard("Decision race graph")).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
-    const needsYou = within(rail).getByRole("region", { name: "Needs you" });
+    const needsYou = await within(rail).findByRole("region", { name: "Needs you" });
     const decision = within(needsYou).getByRole("button", { name: rowName });
     // A bare click event, as assistive tech sends it, so the row itself must drop the jump.
     fireEvent.click(decision);

@@ -1,9 +1,6 @@
 import {
-  askOf,
-  extractAskCard,
   splitCardTitle,
   type CompletedWorkItem,
-  type Message,
   type MessageId,
   type PendingCard,
   type TaskGraph,
@@ -13,7 +10,7 @@ import {
 } from "../shared/index.ts";
 import { stripMarkdown } from "./plainText.ts";
 import type { WorkerEntry } from "./selectors.ts";
-import { activeWorkOf, showStepUserCard, stepTargetOf, type CompletedDay } from "./work-panel-model.ts";
+import { activeWorkOf, showStepUserCard, type CompletedDay } from "./work-panel-model.ts";
 import { graphDeliveryOf, nodeWorkStatusOf, stepStatusDetailLabelOf, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
 import { workerGroupOf } from "./worker-group.ts";
 
@@ -76,8 +73,7 @@ export type CompletedEntry =
   | { kind: "item"; key: string; item: CompletedWorkItem }
   | { kind: "group"; key: string; name: string; items: readonly CompletedWorkItem[]; finishedAt: number };
 
-const decisionsCache = new WeakMap<readonly Message[], WeakMap<readonly TaskGraph[], WeakMap<readonly PendingCard[], readonly DecisionItem[]>>>();
-const NO_STORED: readonly PendingCard[] = [];
+const decisionsCache = new WeakMap<readonly PendingCard[], WeakMap<readonly TaskGraph[], readonly DecisionItem[]>>();
 const workItemsCache = new WeakMap<readonly TaskGraph[], WeakMap<readonly WorkerEntry[], readonly WorkItem[]>>();
 const completedEntriesCache = new WeakMap<readonly CompletedWorkItem[], readonly CompletedEntry[]>();
 const recentCache = new WeakMap<readonly CompletedDay[], Map<number, readonly CompletedEntry[]>>();
@@ -88,87 +84,45 @@ function firstLine(text: string): string {
   return stripMarkdown(line);
 }
 
-export function askTitleOf(message: Pick<Message, "sender" | "meta" | "text">): string {
-  const card = extractAskCard(message);
-  const title = firstLine(card?.question ?? message.text);
-  if (title !== "") return title;
-  const app = askOf(message)?.appApprovalRef;
-  return app !== undefined ? `Allow ${app.appName}` : "Question from the PM";
-}
-
 function stepTitleOf(node: TaskNode): string {
   const question = node.gateQuestion === null ? "" : firstLine(node.gateQuestion);
   return question !== "" ? question : node.title;
 }
 
-/** Pending PM questions plus task steps waiting on the user, oldest first, one row per card. Steps waiting on the PM never appear. */
-export function decisionsOf(
-  asks: readonly Message[],
-  graphs: readonly TaskGraph[],
-  stored: readonly PendingCard[] = NO_STORED,
-): readonly DecisionItem[] {
-  let byGraphs = decisionsCache.get(asks);
-  if (byGraphs === undefined) {
-    byGraphs = new WeakMap();
-    decisionsCache.set(asks, byGraphs);
-  }
-  let byStored = byGraphs.get(graphs);
-  if (byStored === undefined) {
-    byStored = new WeakMap();
-    byGraphs.set(graphs, byStored);
-  }
-  const hit = byStored.get(stored);
-  if (hit !== undefined) return hit;
+export function pendingMessageOf(cards: readonly PendingCard[], node: TaskNode): MessageId | null {
+  return cards.find(card => node.sandboxApproval ? card.sandboxApprovalId === node.sandboxApproval.id
+    : node.userBlocker ? card.blockerId === node.userBlocker.id : card.askMessageId === node.gateAskMessageId)?.askMessageId ?? null;
+}
 
-  const stepByAsk = new Map<MessageId, { graph: TaskGraph; node: TaskNode }>();
-  const bySandbox = new Map(stored.filter(card => card.sandboxApprovalId !== undefined).map(card => [card.sandboxApprovalId, card.askMessageId]));
-  const storedIds = new Set(stored.map(card => card.askMessageId));
-  const steps: { at: number; item: DecisionItem }[] = [];
+export function decisionsOf(cards: readonly PendingCard[], graphs: readonly TaskGraph[]): readonly DecisionItem[] {
+  let byGraphs = decisionsCache.get(cards);
+  if (!byGraphs) {
+    byGraphs = new WeakMap();
+    decisionsCache.set(cards, byGraphs);
+  }
+  const hit = byGraphs.get(graphs);
+  if (hit) return hit;
+  const context = new Map<MessageId, string>();
+  const entries: { at: number; item: DecisionItem }[] = [];
   for (const graph of graphs) {
     for (const node of graph.nodes) {
       if (!showStepUserCard(node, graph.status)) continue;
-      const target = stepTargetOf(node, [], asks, graph.id);
-      if (target.kind === "ask") {
-        stepByAsk.set(target.messageId, { graph, node });
-        continue;
-      }
-      const messageId = node.sandboxApproval ? bySandbox.get(node.sandboxApproval.id) : node.gateAskMessageId;
-      if (messageId != null && storedIds.has(messageId)) {
-        stepByAsk.set(messageId, { graph, node });
-        continue;
-      }
-      steps.push({
+      const id = pendingMessageOf(cards, node);
+      if (id != null) context.set(id, graph.title);
+      else if (node.gateAskMessageId == null && !node.sandboxApproval && !node.userBlocker) entries.push({
         at: node.updatedAt,
         item: { key: `step:${graph.id}:${node.key}`, title: stepTitleOf(node), context: graph.title, target: { kind: "step", graphId: graph.id, nodeKey: node.key } },
       });
     }
   }
-  const fromAsks = asks.map((message) => {
-    const step = stepByAsk.get(message.id);
-    return {
-      at: message.createdAt,
-      item: {
-        key: `ask:${message.id}`,
-        title: askTitleOf(message),
-        context: step?.graph.title ?? null,
-        target: { kind: "ask", messageId: message.id },
-      } satisfies DecisionItem,
-    };
-  });
-  const listed = new Set<MessageId>(asks.map((m) => m.id));
-  const fromStored = stored.flatMap((item) => {
-    const messageId = item.askMessageId;
-    if (listed.has(messageId)) return [];
-    listed.add(messageId);
-    const step = stepByAsk.get(messageId);
-    const title = step ? stepTitleOf(step.node) : firstLine(item.question);
-    return [{
-      at: item.createdAt,
-      item: { key: `ask:${messageId}`, title: title === "" ? "Question from the PM" : title, context: step?.graph.title ?? null, target: { kind: "ask", messageId } } satisfies DecisionItem,
-    }];
-  });
-  const result = [...fromStored, ...fromAsks, ...steps].toSorted((a, b) => a.at - b.at).map((entry) => entry.item);
-  byStored.set(stored, result);
+  for (const { askMessageId: messageId, question, createdAt } of cards) {
+    entries.push({ at: createdAt, item: {
+      key: `ask:${messageId}`, title: firstLine(question) || "Question from the PM",
+      context: context.get(messageId) ?? null, target: { kind: "ask", messageId },
+    } });
+  }
+  const result = entries.sort((a, b) => a.at - b.at).map(entry => entry.item);
+  byGraphs.set(graphs, result);
   return result;
 }
 

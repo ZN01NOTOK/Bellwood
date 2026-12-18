@@ -60,7 +60,7 @@ export interface AppApprovalStore {
   getById(id: AppApprovalId): AppApprovalRecord | null;
 
   /** Postcondition: returns up to PENDING_APP_APPROVALS_SNAPSHOT_MAX pending rows for open Workers, newest first. */
-  listPendingSummaries(pmId?: PmId): AppApprovalSummary[];
+  listPendingSummaries(): AppApprovalSummary[];
 
   /**
    * Precondition: called only from the authenticated ui-server route.
@@ -179,9 +179,9 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         return { kind: "pending", approvalId, expiresAt };
       });
     },
-    listPendingSummaries(pmId?: PmId) {
+    listPendingSummaries() {
       return db.all<ApprovalRow>(`${SELECT} WHERE a.status = 'pending' AND w.status = 'open' AND a.expires_at > ?
-        AND (? IS NULL OR a.pm_id = ?) ORDER BY a.id DESC LIMIT ?`, now(), pmId ?? null, pmId ?? null, PENDING_APP_APPROVALS_SNAPSHOT_MAX).map(summaryOf);
+        ORDER BY a.id DESC LIMIT ?`, now(), PENDING_APP_APPROVALS_SNAPSHOT_MAX).map(summaryOf);
     },
     decide(id, input) {
       return write((p) => {

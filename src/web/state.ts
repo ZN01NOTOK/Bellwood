@@ -647,6 +647,7 @@ export function applyChange(state: HubState, change: Change): HubState {
     }
     case "task_graph.created":
     case "task_graph.updated": {
+      next.pendingCardsRev = change.seq;
       const graph = normalizeTaskGraph(change.data.graph);
       const existingIndex = state.activeTaskGraphs.findIndex((g) => g.id === graph.id);
       if (graph.status !== "active") {

@@ -349,10 +349,16 @@ function Workbench({
         c.toggleRail(false);
         c.select({ device: current.key, id: c.activeId! });
       });
+    } else if (route?.view === "worker" && c.unresolvedWorkerOwner) {
+      guard(() => {
+        c.toggleRail(false);
+        if (window.history.state?.hub) window.history.back();
+        else replace(null);
+      });
     } else {
       guard(() => c.toggleRail());
     }
-  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, guard, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
+  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, guard, c.activeId, c.toggleRail, c.select, c.unresolvedWorkerOwner, desktopPanel, route?.view, current.key, replace]);
 
   const leading = useMemo(() => mobile ? (
     <Button variant="slot" size="icon" className="touch-slot shrink-0" aria-label="Back" onClick={back}>

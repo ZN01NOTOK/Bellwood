@@ -589,7 +589,7 @@ describe("点开 Worker", () => {
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup")).toHaveLength(1);
   });
 
-  it("找不到这个 Worker 的对话：单拉过也没有，写出来，能回去", async () => {
+  it("找不到这个 Worker 的对话：单拉过也没有，写出来，能回去（所属 PM 不明，回到 Router，不猜一个 PM）", async () => {
     const user = userEvent.setup();
     await boot(
       withWorker({
@@ -601,7 +601,8 @@ describe("点开 Worker", () => {
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup").map((c) => c.query.get("ids"))).toEqual(["30"]);
     await user.click(screen.getByRole("button", { name: "Close work panel" }));
     expect(screen.queryByRole("complementary", { name: "修 X" })).toBeNull();
-    expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toMatch(/^(#\/router)?$/));
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("Router"));
   });
 
   it("关闭右侧面板回到项目经理的会话", async () => {

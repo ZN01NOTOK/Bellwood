@@ -216,8 +216,10 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const explicitProject = route?.view === "conversation" || route?.view === "profile";
   const unresolvedProject = explicitProject && (routedEntry === undefined || awaitingCreated ||
     (route.view === "conversation" && state.conversations[route.id]?.conversation.kind === "pm" && routedEntry.pm === null));
+  // Until a worker link's owning PM is known, falling back to another PM would let the main composer send to the wrong project.
+  const unresolvedWorkerOwner = route?.view === "worker" && routeOnCurrentDevice && !wrongWorkerKind && routedEntry === undefined;
   const firstUnarchived = entries.find((e) => e.pm?.archivedAt == null) ?? entries[0];
-  const active = routerActive || unresolvedProject || !routeOnCurrentDevice ? null : (routedEntry ?? (route === null || startedInColumns ? firstUnarchived : null) ?? null);
+  const active = routerActive || unresolvedProject || unresolvedWorkerOwner || !routeOnCurrentDevice ? null :(routedEntry ?? (route === null || startedInColumns ? firstUnarchived : null) ?? null);
   const select = useCallback(
     (ref: ConversationRef) => {
       setPickedDevice(mobile ? ref.device : null);
@@ -502,6 +504,8 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       actions,
       awaitingCreated,
       unresolvedProject,
+      unresolvedWorkerOwner,
+      workerOwnerMissing: unresolvedWorkerOwner && (lookupStatus === "missing" || (workerView !== undefined && workerView.conversation.pmId !== null)),
       validFiles,
       look,
       clearFocus,

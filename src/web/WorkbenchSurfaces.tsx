@@ -133,6 +133,13 @@ function ConversationPane({
       <FullPage busy={c.awaitingCreated} title={c.awaitingCreated ? "Loading new project…" : "Project not available yet"} />
     </>
   );
+  if (c.unresolvedWorkerOwner) return (
+    <>
+      <header data-shell-header data-window-drag className="flex h-11 shrink-0 items-center px-3">{leading}</header>
+      {notices}
+      <FullPage busy={!c.workerOwnerMissing} title={c.workerOwnerMissing ? "Project not available yet" : "Loading project…"} />
+    </>
+  );
   if (c.active && c.view) {
     return (
       <Conversation

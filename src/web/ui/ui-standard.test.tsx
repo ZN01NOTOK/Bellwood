@@ -33,14 +33,15 @@ describe("界面标准：共用组件", () => {
     expect(css).not.toMatch(/\.work-panel-tab \{\s*border-radius: var\(--radius-sm\)/);
   });
 
-  it("draws links as blue --link text that underlines only on hover", () => {
+  it("draws links as blue --link text with a faint resting underline that darkens on hover", () => {
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-    expect(INLINE_LINK_CLASS.split(" ")).toEqual(expect.arrayContaining(["text-link", "hover:underline"]));
-    expect(INLINE_LINK_CLASS.split(" ")).not.toContain("underline");
+    expect(INLINE_LINK_CLASS.split(" ")).toEqual(expect.arrayContaining(["text-link", "underline", "hover:decoration-link"]));
+    expect(INLINE_LINK_CLASS).toContain("decoration-[color-mix(in_srgb,var(--link)_35%,var(--background))]");
     const css = read("../styles.css");
     const block = css.slice(css.indexOf(".markdown a,"), css.indexOf("}", css.indexOf(".markdown a,")));
     expect(block).toContain("color: var(--link);");
-    expect(block).toContain("text-decoration: none;");
+    expect(block).toContain("text-decoration: underline;");
+    expect(block).toContain("text-decoration-color: color-mix(in srgb, var(--link) 35%, var(--background));");
     expect(SOLID_COLOR_TOKENS["--link"]).not.toBe(SOLID_COLOR_TOKENS["--foreground"]);
     expect(DARK_COLORS["--link"]).not.toBe(DARK_COLORS["--foreground"]);
     expect(read("../components/RouterStream.tsx")).not.toContain("ExternalLink");

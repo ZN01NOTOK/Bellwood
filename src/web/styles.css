@@ -1435,13 +1435,14 @@ input[type="search"]::-webkit-search-cancel-button {
 .markdown a,
 .markdown [data-file-link] {
   color: var(--link);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 35%, var(--background));
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
 .markdown a:hover,
 .markdown [data-file-link]:hover {
-  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 .markdown [data-file-link] {
   display: inline;
@@ -2101,10 +2102,6 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
 [data-graph-mark][data-status="done"] { color: var(--overview-done); }
 [data-graph-mark][data-status="waiting"] { color: var(--overview-waiting); }
 [data-graph-mark][data-status="waiting_pm"] { color: var(--overview-pm); }
-[data-graph-mark][data-status="waiting_pm"] circle { stroke-dasharray: 5 3; }
-[data-shell="desktop"] .work-panel [data-graph-mark][data-status="waiting_pm"] circle {
-  stroke-dasharray: none;
-}
 [data-graph-mark][data-status="pending"] { color: var(--graph-track); }
 [data-graph-mark][data-status="running"] {
   color: var(--foreground);

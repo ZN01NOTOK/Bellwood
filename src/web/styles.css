@@ -242,7 +242,7 @@ html[data-ui-scale="xl"] {
   --border-hover: #bbbbbb;
   --border-focus: #171717;
   --composer-line: #f4f4f4;
-  --composer-line-focus: #f4f4f4;
+  --composer-line-focus: #787878;
   --disabled: #f4f4f4;
   --disabled-foreground: #777777;
   --disabled-border: #d4d4d4;
@@ -454,7 +454,7 @@ html[data-ui-scale="xl"] {
     --border-hover: #616161;
     --border-focus: #ececec;
     --composer-line: #2f2f2f;
-    --composer-line-focus: #2f2f2f;
+    --composer-line-focus: #929292;
     --disabled: #2f2f2f;
     --disabled-foreground: #989898;
     --disabled-border: #444444;
@@ -1011,6 +1011,12 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 [data-shell="desktop"] .composer-frame:has(textarea:focus) {
   background-color: var(--hover-strong);
+}
+@media (forced-colors: none) {
+  [data-shell="desktop"] .composer-frame:has(textarea[data-tab-focus]:focus) {
+    outline: 2px solid var(--composer-line-focus);
+    outline-offset: 2px;
+  }
 }
 @media (forced-colors: active) {
   [data-shell="desktop"] .composer-frame textarea:focus-visible {

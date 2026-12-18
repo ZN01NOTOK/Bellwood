@@ -176,20 +176,44 @@ async function checkDesktopFocus(page: Page) {
     await checkFrameRing(page.locator(".card-reply-row"));
     const colors = await focusColors(page);
     await input.focus();
+    const scripted = await focusStyle(frame);
+    const plain = { outline: "none", border: "0px", shadow: "none" };
+    assert.deepEqual(scripted.edges, plain);
+    assert.equal(scripted.fill, colors.focused);
     await page.keyboard.press("Shift+Tab");
     assert.equal(await frame.locator("textarea:focus").count(), 0);
     const resting = await focusStyle(frame);
     assert.equal(resting.fill, colors.resting);
+    assert.deepEqual(resting.edges, plain);
+    const bounds = await frame.boundingBox();
     await page.keyboard.press("Tab");
     assert.ok(await frame.locator("textarea:focus-visible").isVisible());
     const focused = await focusStyle(frame);
     assert.notEqual(focused.fill, resting.fill, colorScheme + " composer focus must change the fill");
     assert.equal(focused.fill, colors.focused);
-    assert.deepEqual(focused.edges, { outline: "none", border: "0px", shadow: "none" });
-    assert.deepEqual((await focusStyle(input)).edges, { outline: "none", border: "0px", shadow: "none" });
-    await page.keyboard.press("Shift+Tab");
+    assert.equal(focused.outline, "2px solid");
+    assert.equal(focused.offset, "2px");
+    assert.equal(focused.color, colorScheme === "dark" ? "rgb(146, 146, 146)" : "rgb(120, 120, 120)");
+    assert.deepEqual(await frame.boundingBox(), bounds);
+    assert.deepEqual((await focusStyle(input)).edges, plain);
+    await page.keyboard.type("draft");
+    assert.deepEqual(await focusStyle(frame), focused);
+    await page.keyboard.press("Tab");
     assert.equal(await frame.locator("textarea:focus").count(), 0);
     assert.deepEqual(await focusStyle(frame), resting);
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await frame.locator("textarea:focus").isVisible());
+    assert.deepEqual(await focusStyle(frame), focused);
+    await input.click();
+    assert.deepEqual(await focusStyle(frame), scripted);
+    await page.keyboard.type(" text");
+    await page.keyboard.press("ControlOrMeta+a");
+    assert.deepEqual(await focusStyle(frame), scripted);
+    await page.keyboard.press("Backspace");
+    await input.blur();
+    assert.deepEqual(await focusStyle(frame), resting);
+    await input.click();
+    assert.deepEqual(await focusStyle(frame), scripted);
   }
 
   await page.emulateMedia({ forcedColors: "active" });
@@ -199,6 +223,7 @@ async function checkDesktopFocus(page: Page) {
   await page.keyboard.press("Tab");
   assert.ok(await frame.locator("textarea:focus-visible").isVisible());
   const forced = await focusStyle(input);
+  assert.equal((await focusStyle(frame)).edges.outline, "none");
   assert.equal(forced.outline, "2px solid");
   assert.equal(forced.offset, "-2px");
   assert.equal(forced.color, (await focusColors(page)).highlight);
@@ -248,6 +273,14 @@ void it("keeps wrapping decision options aligned and shows focus on the reply an
   assert.ok(Math.abs(geometry.text) <= 1 && Math.abs(geometry.left) <= 1 && Math.abs(geometry.right) <= 1, JSON.stringify(geometry));
 
   await checkDesktopFocus(page);
+  await page.emulateMedia({ forcedColors: "none" });
+  await page.locator('nav[aria-label="Workspace"]').getByRole("button", { name: /Router/ }).click();
+  await page.getByRole("log", { name: "Router timeline" }).waitFor();
+  const router = page.locator(".composer-frame");
+  await router.locator("textarea:focus").waitFor();
+  await page.keyboard.type("draft");
+  assert.equal(await router.locator("textarea").inputValue(), "draft");
+  assert.equal((await focusStyle(router)).edges.outline, "none");
 
   for (const scale of ["md", "sm"]) {
     const phone = await workbench.browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });

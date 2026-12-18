@@ -271,6 +271,32 @@ function ComposerActions({
   );
 }
 
+function useComposerTabFocus(ref: React.RefObject<HTMLTextAreaElement | null>) {
+  useEffect(() => {
+    const input = ref.current;
+    if (!input?.closest('[data-shell="desktop"]')) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const clear = () => input.removeAttribute("data-tab-focus");
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !event.isTrusted || event.target === input || event.defaultPrevented) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
+      // Textareas also match :focus-visible on click. Only follow this Tab's default focus transfer.
+      const onFocus = (focus: FocusEvent) => {
+        if (focus.target === input && focus.relatedTarget === event.target && !event.defaultPrevented) {
+          input.setAttribute("data-tab-focus", "");
+        }
+      };
+      document.addEventListener("focusin", onFocus, { once: true, capture: true, signal });
+      setTimeout(() => document.removeEventListener("focusin", onFocus, true));
+    };
+    window.addEventListener("keydown", onKeyDown, { signal });
+    input.addEventListener("blur", clear, { signal });
+    input.addEventListener("pointerdown", clear, { signal });
+    return () => controller.abort();
+  }, [ref]);
+}
+
 function useComposerGlobalEscape({
   disabled,
   composing,
@@ -370,6 +396,7 @@ export const Composer = memo(function Composer({
   const placeholder = readOnly ?? placeholderProp;
   const stop = readOnly === null ? stopProp : undefined;
   const ref = useRef<HTMLTextAreaElement>(null);
+  useComposerTabFocus(ref);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const { files, busy, notice } = staging;
   useNoticeAutoHide(staging);

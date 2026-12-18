@@ -74,6 +74,7 @@ export const Conversation = memo(function Conversation({
   draft,
   staging,
   mobile = false,
+  autoFocus = !mobile,
   leading,
   panelToggle,
   toolbar,
@@ -108,6 +109,7 @@ export const Conversation = memo(function Conversation({
   staging: StagedFiles;
   leading?: React.ReactNode;
   mobile?: boolean;
+  autoFocus?: boolean;
   panelToggle?: React.ReactNode;
   toolbar: React.ReactNode;
   top: React.ReactNode;
@@ -272,7 +274,7 @@ export const Conversation = memo(function Conversation({
         ) : (
           <DraftComposer
             sideChat={composerSideChat}
-            autoFocus={!mobile}
+            autoFocus={autoFocus}
             draft={draft}
             placeholder={mobile ? "Message…" : `Message ${entry.name}…`}
             staging={staging}

@@ -121,12 +121,12 @@ function ConversationPane({
 }) {
   const { state, hub, current } = model;
   const { guard } = useUnsavedGuard();
-  const { openFromConversation, open: openSideChat } = sideChat;
-  const { openProfile: openPmProfile } = c;
+  const { open: openSideChat } = sideChat;
+  const { openProfile: openPmProfile, openWorkerConversation } = c;
   const actions = useMemo(() => ({
     ...c.actions,
-    onOpenWorker: (id: number) => guard(() => openFromConversation(id)),
-  }), [c.actions, openFromConversation, guard]);
+    onOpenWorker: (id: number) => guard(() => openWorkerConversation(id)),
+  }), [c.actions, openWorkerConversation, guard]);
   const openSideChatDraft = useCallback(() => guard(() => openSideChat()), [guard, openSideChat]);
   const openProfile = useCallback(
     (pmId: number, page?: Parameters<typeof openPmProfile>[1]) => guard(() => openPmProfile(pmId, page)),
@@ -137,6 +137,7 @@ function ConversationPane({
     return (
       <Conversation
         streams={hub.streams}
+        autoFocus={!mobile && model.route?.view !== "files"}
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
@@ -322,7 +323,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           <AccentScope color={color}>
             {sideChat.draft && sideChat.staging && c.active
               ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile} layout={chrome.panelLayout}
-                  onBack={() => sideChat.exit()} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
+                  onBack={sideChat.discard} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
               : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
           </AccentScope>
         </Surface>
@@ -335,7 +336,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
               content={c}
               layout={chrome.panelLayout}
               notices={workerNotices}
-              exitSideChat={sideChat.exit}
               onBack={chrome.onWorkerBack}
               workerId={c.openWorker}
             />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { newClientId } from "./format.ts";
@@ -17,6 +17,7 @@ export interface WorkbenchNav {
   page: PageRoute | null;
   settings: SettingsOverlay | null;
   filesVisit?: string;
+  pageId?: string;
 }
 
 interface SettingsHistory {
@@ -121,31 +122,33 @@ function previousPage(): PageRoute | null {
   return page?.view === "settings" ? null : page;
 }
 
-function backToPreviousPage() {
-  if (previousPage() === null) return false;
-  window.history.back();
-  return true;
-}
-
 function readNav() {
   const nav = parseNav(window.location.hash, window.history.state);
-  const id = currentEntry()?.filesVisit;
+  const entry = currentEntry();
+  if (typeof entry?.pageId === "string") nav.pageId = entry.pageId;
+  const id = entry?.filesVisit;
   if (typeof id === "string") nav.filesVisit = id;
   return nav;
 }
 
 export function useWorkbenchNav(): WorkbenchNavApi {
   const [nav, setNav] = useState(readNav);
+  const pendingBack = useRef(false);
+  const latest = useRef(nav);
+  latest.current = nav;
   const sync = useCallback(() => {
+    pendingBack.current = false;
     const next = readNav();
-    if (next.page?.view === "files" && !next.filesVisit) {
-      next.filesVisit = newClientId();
-      writeHistory(window.location.hash, { ...settingsHistory(window.history.state), visit, destination: window.location.hash, filesVisit: next.filesVisit }, true);
-    }
     if (next.settings !== null && navHash(next) !== window.location.hash) {
       writeHistory(navHash(next), window.history.state, true);
     }
-    setNav((prev) => prev.filesVisit === next.filesVisit && navHash(prev) === navHash(next) &&
+    if (next.page && !next.pageId) {
+      next.pageId = newClientId();
+      if (next.page.view === "files") next.filesVisit = next.pageId;
+      writeHistory(window.location.hash, { ...settingsHistory(window.history.state), visit, destination: window.location.hash,
+        pageId: next.pageId, filesVisit: next.filesVisit }, true);
+    }
+    setNav((prev) => prev.pageId === next.pageId && navHash(prev) === navHash(next) &&
       navHash({ page: prev.page, settings: null }) === navHash({ page: next.page, settings: null }) &&
       prev.settings?.device === next.settings?.device &&
       prev.settings?.capabilityScope === next.settings?.capabilityScope ? prev : next);
@@ -164,11 +167,10 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     const hash = routeHash(page);
     const same = hash === window.location.hash;
     if (same && !filesVisit) return;
-    const entry = { hub: true, previous: window.location.hash };
-    const source = page.view === "worker" ? currentEntry()?.filesVisit : filesVisit;
-    const state = page.view === "worker" || page.view === "files"
-      ? { ...entry, visit, destination: hash, filesVisit: source } : entry;
-    writeHistory(hash, sibling ? window.history.state : state, sibling || same);
+    const entry = sibling ? currentEntry() : { hub: true, previous: window.location.hash };
+    const pageId = filesVisit ?? newClientId();
+    const source = page.view === "worker" ? currentEntry()?.filesVisit : page.view === "files" ? pageId : undefined;
+    writeHistory(hash, { ...entry, visit, destination: hash, pageId, filesVisit: source }, sibling);
     sync();
   }, [sync]);
 
@@ -196,7 +198,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     writeHistory(
       destination,
       { behind, device: overlay.device, capabilityScope: overlay.capabilityScope, settingsDepth,
-        ...(now.filesVisit ? { visit, destination, filesVisit: now.filesVisit } : {}) },
+        visit, destination, pageId: now.pageId, filesVisit: now.filesVisit },
       replace,
     );
     sync();
@@ -227,5 +229,12 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     else setSettings(settings.device === undefined ? {} : { device: settings.device });
   }, [closeSettings, setSettings]);
 
+  const backToPreviousPage = useCallback(() => {
+    if (pendingBack.current || latest.current !== nav) return true;
+    if (currentEntry()?.pageId !== nav.pageId || previousPage() === null) return false;
+    pendingBack.current = true;
+    window.history.back();
+    return true;
+  }, [nav]);
   return { nav, previousPage: previousPage(), backToPreviousPage, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
 }

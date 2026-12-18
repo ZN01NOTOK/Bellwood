@@ -1,8 +1,7 @@
 import { FilePreviewHostProvider, useWorkPanelPreview } from "./file-preview-host.tsx";
 import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
-import { ProjectFilesPanel, type FilesLocation } from "./components/ProjectFilesPanel.tsx";
-import { LRUCache } from "lru-cache";
-import { listConversations } from "./conversation-list.ts";
+import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
+import { usePanelVisits } from "./panel-visits.ts";
 import { cn } from "./lib/utils.ts";
 import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -21,8 +20,8 @@ import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
 import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
-import { errorTitle, newClientId } from "./format.ts";
-import { HEADER_ICON, HEADER_TOOL_CLASS, PROJECT_FILES_VISITS_MAX, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
+import { errorTitle } from "./format.ts";
+import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
 import { MobileShell } from "./mobile/MobileShell.tsx";
 import { TabBar, mobileTabOf, type MobileTab } from "./mobile/TabBar.tsx";
@@ -237,38 +236,6 @@ function MobileWorkbench({ model, content: c, panel }: Omit<LayoutProps, "quota"
   );
 }
 
-function filesOwner(device: ShellModel["routedDevice"], pmId: number | null) {
-  if (device?.state.phase !== "ready" || pmId === null) return;
-  return listConversations(device.state).find(entry =>
-    entry.pm?.id === pmId && entry.pm.archivedAt == null && entry.project !== null);
-}
-
-function useFilesVisit({ route, current, routedDevice, navigation, fleet, navigate }: ShellModel) {
-  const [visits] = useState(() => new LRUCache<string, FilesLocation & { device: string; pmId: number }>({ max: PROJECT_FILES_VISITS_MAX }));
-  const device = current.key;
-  const key = navigation.nav.filesVisit;
-  const saved = key ? visits.peek(key) : undefined;
-  const pmId = route?.view === "files" ? route.pmId :
-    route?.view === "worker" && saved?.device === device ? saved.pmId : null;
-  const owner = filesOwner(routedDevice, pmId);
-  const open = useCallback((pmId: number, folderId?: number) => {
-    const id = newClientId();
-    visits.set(id, { device, pmId, folderId: folderId ?? null, relPath: "", query: "", opened: null });
-    navigate({ view: "files", pmId, ...routeDeviceOf(device) }, false, id);
-  }, [device, visits, navigate]);
-  const remember = useCallback((location: FilesLocation) => {
-    if (key && pmId !== null) visits.set(key, { device, pmId, ...location });
-  }, [visits, device, key, pmId]);
-  useEffect(() => {
-    for (const [id, item] of visits) {
-      const entry = filesOwner(fleet.devices.find(d => d.key === item.device), item.pmId);
-      if (!entry || (item.folderId !== null && !entry.folders.some(f => f.id === item.folderId && f.removedAt === null))) visits.delete(id);
-    }
-  }, [visits, fleet.devices]);
-  const initial = saved?.device === device && saved.pmId === pmId ? saved : undefined;
-  const files = owner && key && pmId !== null ? { key: device + "/" + pmId + "/" + key, pmId, initial, folders: owner.folders } : null;
-  return { open, files, remember };
-}
 
 function Workbench({
   model,
@@ -310,23 +277,24 @@ function Workbench({
     keepPanelOpen.current = routeChanges;
     setDrawerOpen(true);
   }, [mobile]);
-  const location = (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId;
+  const location = model.navigation.nav.pageId + "/" + (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId;
   const returnLabel = route?.view === "worker" ? "Back to Worker" : route?.view === "files" ? "Back to files" :
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
   const panelPreview = useWorkPanelPreview(location, returnLabel);
-  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList, panelPreview.restorePreview);
+  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, !!panelPreview.activePreview);
+  const { draft: sideDraft, discard } = sideChat;
   const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat");
   const host = sideChat.draft ? draftPreview : panelPreview;
   const { activePreview, closePreview } = host;
-  const { open, files, remember } = useFilesVisit(model);
+  const { open, files, remember } = usePanelVisits(model, c, panelPreview, mobile ? { drawerOpen, showMobileList } : null);
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
     if (activePmId === undefined) return;
     guard(() => {
-      closePreview();
+      discard();
       open(activePmId, folderId);
     });
-  }, [activePmId, guard, closePreview, open]);
+  }, [activePmId, guard, discard, open]);
   const closeFiles = useCallback(() => {
     c.toggleRail(false);
     if (c.activeId !== null) navigate({ view: "conversation", id: c.activeId, ...routeDeviceOf(current.key) });
@@ -390,7 +358,6 @@ function Workbench({
     back();
   }, [mobile, c.openWorker, showMobileList, back]);
 
-  const { draft: sideDraft, discard } = sideChat;
   const toggleWorkPanel = useCallback(() => {
     if (activePreview) { closePreview(); return; }
     if (sideDraft) {

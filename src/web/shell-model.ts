@@ -220,7 +220,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const keptEntry = route?.view === "worker" && workerView === undefined && openSource?.entryId != null
     ? entries.find((e) => e.id === openSource.entryId)
     : undefined;
-  const allowFallback = startedInColumns && route?.view !== "worker";
+  const allowFallback = startedInColumns && route?.view !== "worker" && route?.view !== "files";
   const active = routerActive ? null : (routedEntry ?? keptEntry ?? (route === null || allowFallback ? firstUnarchived : null) ?? null);
   if (active !== null) lastByDeviceRef.current.set(current.key, active.id);
   const select = useCallback(
@@ -308,7 +308,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const localFirst = (localEntries.find((e) => e.pm?.archivedAt == null) ?? localEntries[0])?.id ?? null;
   useEffect(() => {
     if (unknownDevice) {
-      if (localFirst !== null && route?.view !== "worker") repairPage({ view: "conversation", id: localFirst });
+      if (localFirst !== null && route?.view !== "worker" && route?.view !== "files") repairPage({ view: "conversation", id: localFirst });
       else repairPage({ view: "router" });
     }
   }, [unknownDevice, localFirst, repairPage, route?.view]);
@@ -340,16 +340,16 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   useEffect(() => {
     if (workerSource !== null && openSource === null) setWorkerSource(null);
   }, [workerSource, openSource]);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const openWorkerConversation = useCallback(
-    (id: ConversationId) => {
+    (id: ConversationId, sideChat = false) => {
       if (route?.view === "worker" && route.id === id) return;
       setWorkerSource({ device: current.key, id, entryId: activeId });
-      navigate({ view: "worker", id, ...here }, mobile && route?.view === "worker");
+      navigate({ view: "worker", id, ...here }, mobile && route?.view === "worker" && !sideChat && stateRef.current.conversations[id]?.workerKind !== "side_chat");
     },
     [navigate, here, mobile, route, current.key, activeId],
   );
-  const stateRef = useRef(state);
-  stateRef.current = state;
   const actions = useMemo(
     () => ({
       retry: state.retry,

@@ -131,7 +131,7 @@ async function runFileVisit(page: Page, pm: number, file: string, name: string, 
         break;
       case "back":
       case "discard":
-        if (action === "back") await page.getByRole("button", { name: "Back to previous panel" }).click();
+        if (action === "back") await page.getByRole("button", { name: "Back to files" }).click();
         else await draft.getByRole("button", { name: "Back to files" }).click();
         await atFiles();
         if (deleted) await checkDirectory();
@@ -342,6 +342,67 @@ await describe("side chat in the workbench", async () => {
       });
     }
   }
+
+  for (const action of ["end", "retry", "late"]) await it("side chat exit " + action, async t => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const source = daemon.origin + "/#/w/" + ids["w.threshold"];
+    await page.goto(source);
+    await using cleanup = new AsyncDisposableStack();
+    const id = await startSideChat(page, "Review details", cleanup);
+    const path = action === "end" ? API_PATHS.endWorker(id) : API_PATHS.returnSideChat(id);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let begin!: () => void;
+    const started = new Promise<void>(resolve => { begin = resolve; });
+    let writes = 0;
+    await page.route("**" + path, async route => {
+      writes++;
+      if (action === "retry" && writes === 1) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+      begin();
+      await gate;
+      await route.continue();
+    });
+    const done = page.waitForResponse(r => r.url().endsWith(path) && r.ok());
+    try {
+      if (action === "end") await page.getByRole("button", { name: "Close without sending" }).click();
+      else {
+        await page.getByRole("button", { name: "Send to PM", exact: true }).click();
+        const editor = page.getByRole("region", { name: /^Send summary to / });
+        const send = editor.getByRole("button", { name: "Send to PM & close" });
+        await editor.getByRole("textbox").fill("Only this summary");
+        await send.click();
+        if (action === "retry") {
+          await editor.getByRole("alert").waitFor();
+          assert.equal(await editor.getByRole("textbox").inputValue(), "Only this summary");
+          await send.click();
+        }
+      }
+      await started;
+      assert.equal(new URL(page.url()).hash, "#/w/" + id);
+      if (action === "late") {
+        await page.getByRole("button", { name: "Browse project files" }).click();
+        await page.getByRole("complementary", { name: "Files", exact: true }).waitFor();
+      }
+    } finally {
+      release();
+    }
+    await (await done).finished();
+    if (action === "late") {
+      await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      assert.ok(await page.getByRole("complementary", { name: "Files", exact: true }).isVisible());
+    } else {
+      await page.waitForURL(source);
+      await page.getByRole("complementary", { name: "按厂商配置换会话阈值" }).waitFor();
+      await page.goForward();
+      await page.waitForURL(url => url.hash === "#/w/" + id);
+      await page.getByRole("button", { name: "Back to previous panel" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Send to PM", exact: true }).count(), 0);
+    }
+    assert.equal(writes, action === "retry" ? 2 : 1);
+  });
 
   await it("returns from two nested side chats to the original Worker one panel at a time", async t => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

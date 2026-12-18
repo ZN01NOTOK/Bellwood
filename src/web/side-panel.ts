@@ -4,14 +4,13 @@ import type { InfoPage } from "./info-rows.ts";
 import type { Route, ScopedRoute } from "./route.ts";
 import type { WorkPanelTab } from "./work-panel-model.ts";
 
-export type WorkPanelReturnTarget = (
+export type WorkPanelReturnTarget =
   | { kind: "files"; pmId: PmId }
   | { kind: "worker"; workerId: ConversationId }
   | { kind: "tab"; tab: Exclude<WorkPanelTab, "info"> }
   | { kind: "info"; pmId: PmId; page: InfoPage | null }
   /** The panel was closed over the PM conversation, so leaving returns there without opening it. */
-  | { kind: "conversation" }
-) & { restorePreview?: () => void };
+  | { kind: "conversation" };
 
 export interface SideChatDraftView {
   readonly deviceKey: string;
@@ -56,12 +55,6 @@ export interface WorkPanelExits {
   back: ScopedRoute | null;
 }
 
-export interface ResolvedSideChatExit {
-  readonly route: ScopedRoute;
-  readonly tab?: Exclude<WorkPanelTab, "info">;
-  readonly keepPanelOpen: boolean;
-}
-
 export function workPanelExitsOf(
   content: WorkPanelContent,
   conversation: Extract<ScopedRoute, { view: "conversation" }>,
@@ -83,24 +76,4 @@ export function captureSideChatReturnTarget(
   if (current?.kind === "preview") return { kind: "tab", tab: fallbackTab };
   if (current === null) return { kind: "conversation" };
   return current.kind === "side_chat_draft" ? current.draft.returnTarget : current;
-}
-
-export function resolveSideChatExit({ returnTarget, conversation, fallbackTab, closingWorkerId, hasWorker }: {
-  returnTarget: WorkPanelReturnTarget | null;
-  conversation: Extract<ScopedRoute, { view: "conversation" }>;
-  fallbackTab: Exclude<WorkPanelTab, "info">;
-  closingWorkerId?: ConversationId | null;
-  hasWorker?: (id: ConversationId) => boolean;
-}): ResolvedSideChatExit {
-  const device = conversation.device === undefined ? {} : { device: conversation.device };
-  if (returnTarget?.kind === "worker" && returnTarget.workerId !== closingWorkerId && hasWorker?.(returnTarget.workerId)) {
-    return { route: { view: "worker", id: returnTarget.workerId, ...device }, keepPanelOpen: true };
-  }
-  if (returnTarget?.kind === "files") return { route: { view: "files", pmId: returnTarget.pmId, ...device }, keepPanelOpen: true };
-  if (returnTarget?.kind === "info") {
-    const page = returnTarget.page === null ? {} : { page: returnTarget.page };
-    return { route: { view: "profile", pmId: returnTarget.pmId, ...page, ...device }, keepPanelOpen: true };
-  }
-  if (returnTarget?.kind === "conversation") return { route: conversation, keepPanelOpen: false };
-  return { route: conversation, tab: returnTarget?.kind === "tab" ? returnTarget.tab : fallbackTab, keepPanelOpen: true };
 }

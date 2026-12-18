@@ -8,7 +8,6 @@ import { routeHash } from "../route.ts";
 import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type WorkerEntry } from "../selectors.ts";
 import { useServerInfo } from "../server-info.tsx";
 import type { useShellModel } from "../shell-model.ts";
-import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
@@ -327,7 +326,7 @@ function workerBackLabel({ sideChat, mobile, origin, railOpen, pmName }: {
   railOpen: boolean;
   pmName: string | null;
 }): string {
-  if (sideChat) return "Back to previous panel";
+  if (sideChat && (mobile || origin?.view === "worker")) return "Back to previous panel";
   if (mobile) return "Back";
   if (origin?.view === "router") return "Back to Router";
   if (origin?.view === "worker") return "Back";
@@ -344,11 +343,9 @@ export function WorkerWorkPanel({
   notices,
   onBack,
   workerId,
-  exitSideChat,
 }: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
   notices: React.ReactNode;
   workerId: number;
-  exitSideChat: (id: number) => void;
 }) {
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
@@ -359,19 +356,17 @@ export function WorkerWorkPanel({
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
   const sideChat = (c.workerView?.workerKind ?? meta?.workerKind) === "side_chat";
-  const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   // Back leaves the panel as it was before the Worker opened; Close also closes the work panel.
   const origin = mobile ? null : model.navigation.previousPage;
-  function openConversation(keepPanel: boolean) {
-    if (keepPanel && model.navigation.backToPreviousPage()) return;
-    if (!keepPanel) c.toggleRail(false);
-    if (c.active === null) c.routerSummary.onSelect();
-    else {
-      const conversation = { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const;
-      const exits = workPanelExitsOf({ kind: "worker", workerId }, conversation);
-      navigate((keepPanel ? exits.back : exits.close) ?? conversation);
-    }
+  const parent = c.active?.pm && c.active.pm.archivedAt == null
+    ? { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const : { view: "router" } as const;
+  function exit() {
+    if (!model.navigation.backToPreviousPage()) model.replace(parent);
+  }
+  function close() {
+    c.toggleRail(false);
+    navigate(parent);
   }
 
   return (
@@ -395,8 +390,8 @@ export function WorkerWorkPanel({
           workerReadonly={sideChat || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
           backLabel={workerBackLabel({ sideChat, mobile, origin, railOpen: c.railOpen, pmName: c.workerPmEntry?.name ?? null })}
-          onBack={sideChat ? exit : mobile ? onBack : () => openConversation(true)}
-          {...(mobile ? {} : { onClose: () => openConversation(false) })}
+          onBack={mobile && !sideChat ? onBack : exit}
+          {...(mobile ? {} : { onClose: close })}
           onStop={() => void hub.stop(workerId)}
           onEnd={() => void hub.client.postEndWorker(workerId).catch(() => {})}
         />

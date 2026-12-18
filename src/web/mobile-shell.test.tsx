@@ -62,7 +62,7 @@ it("直达 Piece 返回上级聊天，不增加历史", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Back" }));
   await waitFor(() => expect(location.hash).toBe("#/c/1"));
   expect(history.length).toBe(length);
-  expect(history.state).toBeNull();
+  expect(history.state?.hub).toBeUndefined();
 });
 
 it("新建 HTTP 先于 WS 时保留新对话，WS 到达后显示它", async () => {

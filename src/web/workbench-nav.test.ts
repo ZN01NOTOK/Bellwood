@@ -87,5 +87,6 @@ it("reads a page change that happens before the navigation listeners attach", ()
     return navigation;
   });
   expect(location.hash).toBe("#/w/30");
-  expect(result.current.nav).toEqual({ page: { view: "worker", id: 30 }, settings: null });
+  expect(result.current.nav).toEqual({ page: { view: "worker", id: 30 }, pageId: expect.any(String), settings: null });
+  expect(result.current.nav.pageId).toBe(history.state.pageId);
 });

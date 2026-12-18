@@ -14,14 +14,27 @@ import { startSideChatServer } from "./side-chat-server.ts";
 const visits = createMachine({
   initial: "start",
   states: {
-    start: { on: { router: "worker", files: "fromFile", project: "worker", profile: "worker", direct: "loading", reload: "pending" } },
-    fromFile: { on: { close: "done", repeat: "worker", nested: "inner", back: "returned", memo: "second", same: "second" } },
+    start: { on: { router: "worker", files: "fromFile", project: "worker", profile: "worker", direct: "loading", reload: "pending", root: "rootWorker" } },
+    rootWorker: { on: { repeatRoot: "returnedRoot" } },
+    returnedRoot: { on: { forward: "worker" } },
+    fromFile: { on: { close: "done", repeat: "worker", nested: "inner", back: "returned", memo: "second", same: "second", existing: "chat", create: "chat" } },
+    chat: { on: { chatBack: "report", browserBack: "replay", collapse: "done" } },
+    replay: { on: { chatForward: "reopened", fileBack: "restored" } },
+    reopened: { on: { doubleBack: "report" } },
+    report: { on: { back: "restored" } },
+    restored: { on: { forward: "middle" } },
+    middle: { on: { chatForward: "done" } },
     second: { on: { browserBack: "originalWorker" } },
     originalWorker: { on: { back: "original" } },
     original: { on: { forward: "revisited" } },
     revisited: { on: { nextFile: "again" } },
     again: { on: { browserBack: "worker" } },
-    returned: { on: { forward: "worker", lateSuccess: "released", lateError: "released" } },
+    returned: { on: { forward: "worker", lateSuccess: "released", lateError: "released", memo: "fresh", same: "fresh", changeSource: "routerWorker" } },
+    fresh: { on: { noForward: "branch" } },
+    branch: { on: { originalFile: "plan" } },
+    plan: { on: { nextFile: "done" } },
+    routerWorker: { on: { toRouter: "home" } },
+    home: { on: { originalFile: "done" } },
     inner: { on: { returnWorker: "worker" } },
     released: { on: { forward: "worker" } },
     loading: { on: { success: "worker", failure: "done" } },
@@ -84,6 +97,7 @@ before(async () => {
     assert.equal(s.ledger.snapshot().router.items.filter(item => item.pmId === pm.pmId).length, 29);
     nested = s.worker(pm, undefined, "Inspect logs", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
     worker = s.worker(pm, undefined, "Review plan", "Review", workerReport("做完了", "Checked")).workerConversationId;
+    s.ledger.startSideChat({ pmId: pm.pmId, clientId: "existing", title: "Existing discussion", initialText: "Review details" });
     s.ledger.hubCall(pm.sessionId, "router.report", { summary: "Checked", links: [{ label: "Inspect report", target: "worker:" + worker }] });
   } });
   daemon = await startSideChatServer(home);
@@ -233,6 +247,7 @@ async function checkDocument(page: Page, memo: boolean, top: number) {
   const scroll = reader.locator("[data-file-scroll]");
   assert.ok((await scroll.innerText()).includes(memo ? "Memo body." : "Check this line."));
   assert.equal(await scroll.evaluate(node => node.scrollTop), top);
+  assert.equal(await page.locator("textarea:focus").count(), 0);
 }
 
 async function run(page: Page, path: string[]) {
@@ -252,13 +267,78 @@ async function run(page: Page, path: string[]) {
   const plan = page.getByRole("heading", { name: "Annex", exact: true });
   const panel = page.getByRole("complementary", { name: "Review plan" });
   const scroll = page.locator("[data-file-scroll]");
+  const chat = page.getByRole("button", { name: "Send to PM", exact: true });
+  const browse = page.getByRole("button", { name: "Browse project files" });
+  const writes: string[] = [];
+  page.on("request", req => {
+    if (req.method() === "POST" && /\/(messages|end|side-chats|return-to-pm)$/.test(req.url())) writes.push(new URL(req.url()).pathname);
+  });
+  let chatUrl = "";
   let source = cold ? project : page.url();
   for (const [index, action] of path.entries()) {
     switch (action) {
+      case "root":
+        await browse.click();
+        await page.getByRole("combobox", { name: "Project folder" }).waitFor();
+        source = page.url();
+        await report.click();
+        await panel.waitFor();
+        break;
+      case "repeatRoot":
+        await page.goBack();
+        assert.equal(await page.getByRole("combobox", { name: "Project folder" }).innerText(), "owner");
+        await browse.click();
+        assert.equal(page.url(), source);
+        break;
+      case "existing":
+      case "create":
+        await panel.waitFor();
+        await main.getByRole("button", { name: /^Side chats,/ }).click();
+        if (action === "existing") {
+          await page.getByRole("list", { name: "Open side chats" }).getByText("Existing discussion").click();
+        } else {
+          await page.getByRole("button", { name: "New side chat" }).click();
+          const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+          await draft.getByRole("textbox").fill("New discussion");
+          await draft.getByRole("button", { name: "Send", exact: true }).click();
+        }
+        await chat.waitFor();
+        chatUrl = page.url();
+        await page.getByRole("complementary").getByText(action === "existing" ? "Review details" : "New discussion", { exact: true }).last().waitFor();
+        if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, action + ".png") });
+        break;
+      case "collapse":
+        await page.getByRole("complementary").getByRole("button", { name: "Hide work panel" }).click();
+        await page.waitForURL(project);
+        assert.equal(await chat.count(), 0);
+        await page.goBack();
+        await chat.waitFor();
+        assert.equal(page.url(), chatUrl);
+        break;
+      case "chatForward":
+        await page.goForward();
+        await chat.waitFor();
+        assert.equal(page.url(), chatUrl);
+        break;
+      case "chatBack":
+        await page.getByRole("complementary").getByRole("button", { name: /^Back/ }).click();
+        await panel.waitFor();
+        break;
+      case "doubleBack":
+        await page.getByRole("complementary").getByRole("button", { name: /^Back/ }).evaluate((button: { click(): void }) => {
+          button.click();
+          button.click();
+        });
+        await panel.waitFor();
+        break;
+      case "fileBack":
+        await page.goBack();
+        await checkDocument(page, false, 400);
+        break;
       case "memo":
       case "same":
       case "files": {
-        if (action !== "files") await panel.waitFor();
+        if (action !== "files" && !path.includes("noForward")) await panel.waitFor();
         await page.getByRole("button", { name: "Browse project files" }).click();
         const files = page.getByRole("complementary", { name: "Files", exact: true });
         assert.equal(await files.getByRole("combobox", { name: "Project folder" }).innerText(), "owner");
@@ -281,6 +361,34 @@ async function run(page: Page, path: string[]) {
         if (late) await lookup!.started;
         break;
       }
+      case "noForward":
+        await page.goForward();
+        if (new URL(page.url()).hash === "#/w/" + worker) {
+          await panel.getByRole("button", { name: /^Back/ }).click();
+          await scroll.waitFor();
+          assert.fail("Stale Worker reopened and returned to " + (await scroll.innerText()).slice(0, 25));
+        }
+        await checkDocument(page, path.includes("memo"), path.includes("memo") ? 0 : 100);
+        break;
+      case "originalFile":
+        await page.goBack();
+        await checkDocument(page, false, 400);
+        if (path.includes("changeSource")) {
+          await page.getByRole("button", { name: /^Settings/ }).click();
+          await page.waitForURL(url => url.hash.startsWith("#/settings"));
+          await page.goBack();
+          await checkDocument(page, false, 400);
+        }
+        break;
+      case "changeSource":
+        await page.getByRole("button", { name: /^Router/ }).first().click();
+        await page.getByRole("button", { name: "Inspect report" }).click();
+        await panel.waitFor();
+        break;
+      case "toRouter":
+        await panel.getByRole("button", { name: "Back to Router" }).click();
+        await page.getByRole("button", { name: "Inspect report" }).waitFor();
+        break;
       case "profile":
         await page.getByRole("button", { name: "View Bravo's profile" }).click();
         await page.waitForURL(url => url.hash.startsWith("#/pm/"));
@@ -354,6 +462,9 @@ async function run(page: Page, path: string[]) {
         await lookup!.release(503);
         await page.getByText("Worker not found", { exact: true }).waitFor();
         assert.equal(await main.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
+        await page.getByRole("button", { name: /^Back/ }).first().click();
+        await page.getByRole("log", { name: "Router timeline" }).waitFor();
+        assert.deepEqual(writes, []);
         break;
       case "lateSuccess":
       case "lateError":
@@ -383,6 +494,16 @@ async function run(page: Page, path: string[]) {
       default:
         assert.fail(action);
     }
+    if (chatUrl) assert.deepEqual(writes.map(url => url.split("/").pop()), path.includes("create") ? ["side-chats"] : []);
+  }
+  if (chatUrl) {
+    const id = Number(new URL(chatUrl).hash.split("/").pop());
+    const input = page.getByRole("complementary").getByRole("textbox", { name: "Message", exact: true });
+    await input.fill("Side chat routing probe");
+    const sent = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/messages"));
+    await input.press("Enter");
+    assert.equal(new URL((await sent).url()).pathname, "/api/conversations/" + id + "/messages");
+    await probeOwner(page);
   }
 }
 

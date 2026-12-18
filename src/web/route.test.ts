@@ -62,7 +62,7 @@ describe("带设备的网址", () => {
 it("push 标记 hub，replace 清除标记并支持列表", () => {
   const { result } = renderHook(useWorkbenchNav);
   act(() => result.current.openPage({ view: "conversation", id: 1 }));
-  expect(history.state).toEqual({ hub: true, previous: "" });
+  expect(history.state).toMatchObject({ hub: true, previous: "" });
   act(() => result.current.replacePage(null));
   expect(history.state).toBeNull();
   expect(location.hash).toBe("");

@@ -61,6 +61,7 @@ import type {
   MemoryOwner,
   MemoryTreeResponse,
   PostMessageRequest,
+  StartSideChatRequest,
   PostRouterCommandRequest,
   Project,
   ProjectFolder,
@@ -456,6 +457,7 @@ function jsonResponse(reply: Reply): Response {
 export class FakeApi {
   calls: RecordedCall[] = [];
   state: () => Reply | Promise<Reply>;
+  startSideChat: (pmId: number, body: StartSideChatRequest) => Reply | Promise<Reply> = () => ({ status: 201, body: { conversationId: 99 } });
   postMessage: (conversationId: number, body: PostMessageRequest) => Reply | Promise<Reply> = () => ({
     status: 200,
     body: { messageId: 999 },
@@ -1174,6 +1176,8 @@ export class FakeApi {
       if (sub === "cleanup" && method === "POST") return jsonResponse(await this.resourceCleanup(device));
     }
     if (method === "GET" && url.pathname === "/api/conversations/lookup") return jsonResponse(await this.lookup(url.searchParams));
+    const sideChat = /^\/api\/pms\/(\d+)\/side-chats$/.exec(url.pathname);
+    if (method === "POST" && sideChat) return jsonResponse(await this.startSideChat(Number(sideChat[1]), body));
     const cards = /^\/api\/pms\/(\d+)\/pending-cards$/.exec(url.pathname);
     if (method === "GET" && cards) return jsonResponse(await this.pendingCards(Number(cards[1])));
     const completed = /^\/api\/pms\/(\d+)\/completed$/.exec(url.pathname);

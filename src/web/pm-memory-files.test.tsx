@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  API_PATHS,
   MEMORY_MAX_FILES,
   serverInfoFor,
   utf8Bytes,
@@ -245,7 +246,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
   });
 
-  it("guards busy-PM move-to-side-chat when Memory has unsaved edits", async () => {
+  it.each(["Keep editing", "Discard", "Separate draft"])("busy PM moves only its own draft with %s", async choice => {
     const pm = makePm({ id: 1, name: "小林" });
     const project = makeProject({ id: 10, name: "demo", pmId: 1, conversationId: 1 });
     const snapshot = makeSnapshot({
@@ -259,20 +260,36 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
     const { user, page, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
-    const memoryBox = await within(page).findByRole("textbox", { name: "Memory" });
-    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
-
+    const creates = () => api.calls.filter(call => call.method === "POST" && call.path === API_PATHS.pmSideChats(pm.id));
     const chatInput = screen.getByRole("textbox", { name: "Message" });
-    await user.type(chatInput, "先聊一个旁聊问题");
-    const moveBtn = await screen.findByRole("button", { name: "Move draft to side chat" });
-    await user.click(moveBtn);
-
-    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
-    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
-    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
-    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
-    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
+    await user.type(chatInput, "Main only");
+    const separate = choice === "Separate draft";
+    if (separate) {
+      await user.click(screen.getByRole("button", { name: "Side chat" }));
+      const pane = await screen.findByRole("complementary", { name: "Side chat" });
+      await user.type(within(pane).getByRole("textbox"), "Side only");
+    } else {
+      await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+      await user.type(await within(page).findByRole("textbox", { name: "Memory" }), "\n- [[rule] Unsaved edit");
+    }
+    await user.click(await screen.findByRole("button", { name: "Move draft to side chat" }));
+    if (!separate) {
+      const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+      expect(creates()).toHaveLength(0);
+      await user.click(within(dialog).getByRole("button", { name: choice }));
+      if (choice === "Keep editing") {
+        expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+        expect(creates()).toHaveLength(0);
+        expect(chatInput).toHaveValue("Main only");
+        return;
+      }
+    }
+    await waitFor(() => expect(chatInput).toHaveValue(""));
+    expect(creates().map(call => call.body)).toEqual([{ initialText: "Main only", attachmentIds: [], clientId: expect.any(String) }]);
+    if (separate) {
+      const pane = screen.getByRole("complementary", { name: "Side chat" });
+      expect(within(pane).getByRole("textbox")).toHaveValue("Side only");
+    }
   });
 
   it("guards InfoTab onNavigate in PmWorkPanel when an unsaved editor is active", async () => {

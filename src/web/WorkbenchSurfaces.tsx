@@ -143,7 +143,7 @@ function ConversationPane({
         key={c.keyOf(c.active.id)}
         onSideChatDraft={sideChat.open}
         sideChatActive={sideChat.draft !== null}
-        onSideChatSend={sideChat.send}
+        onSideChatSend={sideChat.move}
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id) : undefined}
         onOpenSideChat={selectChat}
         entry={c.active}

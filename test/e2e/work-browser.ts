@@ -590,10 +590,11 @@ async function coveredPanel(t: TestContext, width: number, section?: "model" | "
   assert.ok(pm);
   const project = server.origin + "/#/c/" + ids["c.owner"];
   const writes: string[] = [];
-  await page.route(/\/(messages|side-chats|uploads|end|return-to-pm)$/, route => {
+  await page.route(url => /\/(messages|side-chats|uploads|end|return-to-pm)$/.test(url.pathname), route => {
     if (route.request().method() !== "POST") return route.continue();
-    writes.push(route.request().url());
-    return section === "memory" && route.request().url() === server.origin + API_PATHS.pmSideChats(pm)
+    const url = route.request().url().split("?")[0]!;
+    writes.push(url);
+    return section === "memory" && [server.origin + API_PATHS.uploads, server.origin + API_PATHS.pmSideChats(pm)].includes(url)
       ? route.continue() : route.abort();
   });
   if (section === "model") {
@@ -734,13 +735,18 @@ for (const exit of ["project", "chat", "close", "send"]) void it("covered memory
   const text = "- [rule] Keep this";
   await memory.fill(text);
   const url = page.url();
-  const leave = () => exit === "project" ? other() : exit === "chat" ? choose("Chat A") :
-    draft.getByRole("button", { name: exit === "close" ? "Hide work panel" : "Send", exact: true }).click();
+  const leave = async () => {
+    if (exit === "project") return other();
+    if (exit === "chat") return choose("Chat A");
+    if (exit === "send") await draft.locator('input[type="file"]').setInputFiles("src/web/public/icons/icon-192.png");
+    await draft.getByRole("button", { name: exit === "close" ? "Hide work panel" : "Send", exact: true }).click();
+  };
   await cover();
   await leave();
   await button("Keep editing").click();
   assert.deepEqual(writes, []);
   assert.equal(await draft.getByRole("textbox").inputValue(), "New draft");
+  if (exit === "send") assert.ok(await draft.getByRole("button", { name: "Preview icon-192.png" }).isVisible());
   await button("Back to profile").click();
   assert.equal(await memory.inputValue(), text);
   await cover();
@@ -748,7 +754,7 @@ for (const exit of ["project", "chat", "close", "send"]) void it("covered memory
   assert.deepEqual(writes, []);
   await page.getByRole("dialog").getByRole("button", { name: "Discard" }).click();
   await page.waitForURL(exit === "project" ? otherUrl : exit === "close" ? project : /#\/w\/\d+$/);
-  assert.deepEqual(writes, exit === "send" ? [server.origin + API_PATHS.pmSideChats(pm)] : []);
+  assert.deepEqual(writes, exit === "send" ? [server.origin + API_PATHS.uploads, server.origin + API_PATHS.pmSideChats(pm)] : []);
   assert.equal(await button("Keep editing").count(), 0);
   await page.goBack();
   await page.waitForURL(url);

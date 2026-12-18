@@ -169,9 +169,15 @@ export const Conversation = memo(function Conversation({
   const move = useCallback(async () => {
     const text = draft.get().trim();
     const files = staging.files.map(item => item.file);
-    if (await submit(text, files)) {
-      draft.clearIfMatch(text);
-      staging.removeSent(files);
+    let edited = false;
+    const unsubscribe = draft.subscribe(() => { edited = true; });
+    try {
+      if (await submit(text, files)) {
+        if (!edited) draft.set("");
+        staging.removeSent(files);
+      }
+    } finally {
+      unsubscribe();
     }
   }, [submit, draft, staging]);
   const guardedMove = useCallback(() => guard(() => { void move(); }), [guard, move]);

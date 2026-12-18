@@ -118,6 +118,7 @@ export interface WorkerDbRow {
   pm_conversation_id: number;
   worker_conversation_id: number;
   kind: WorkerKind;
+  worker_group: string | null;
   title: string;
   task: string;
   model: string | null;
@@ -311,6 +312,7 @@ export function toWorkerRecord(row: WorkerDbRow): WorkerRecord {
     pmId: row.pm_id,
     pmConversationId: row.pm_conversation_id,
     workerConversationId: row.worker_conversation_id,
+    ...(row.worker_group ? { workerGroup: row.worker_group } : {}),
     kind: row.kind,
     title: row.title,
     task: row.task,

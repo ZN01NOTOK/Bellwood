@@ -19,6 +19,7 @@ import {
   HUB_FILE_ARGS_MAX,
   LedgerRequestError,
   MAX_GATE_OPTIONS,
+  MAX_NAME_CHARS,
   ROUTER_REPORT_SUMMARY_MAX_CHARS,
   TASK_GRAPH_CREATE_JSON_HINT,
   TASK_GRAPH_PATCH_JSON_HINT,
@@ -208,6 +209,19 @@ describe("hub cli", () => {
           args: { title: "修 X", model: "claude-haiku-5-5", readonly: true, noWorktree: true, task: task.slice(0, -1) },
         },
       ]);
+    });
+
+    it("worker start --group accepts a bounded single line only for standalone tasks", async () => {
+      const args = ["worker", "start", "--title", "x", "--stdin", "--group"];
+      const group = "🌲".repeat(MAX_NAME_CHARS);
+      for (const extra of [[" "], ["a\nb"], [group + "x"], ["x", "--node", "s1"]]) {
+        const result = await hub([...args, ...extra], { stdin: stdinOf("t") });
+        expect(result.code).toBe(HUB_EXIT.usage);
+        expect(result.stderr).toMatch(/事项|--group/);
+      }
+      const ok = await hub([...args, ` ${group} `], { stdin: stdinOf("t") });
+      expect(ok.code, ok.stderr).toBe(HUB_EXIT.ok);
+      expect(ledger.calls.map((c) => c.args)).toEqual([{ title: "x", task: "t", group }]);
     });
 
     it("worker start --caps sends the mode; custom carries deduplicated --allow keys", async () => {

@@ -278,7 +278,7 @@ describe("hub role, --role, task graph step role, and permissions", () => {
 
     const w1 = await callHub(
       pmASessionId,
-      ["worker", "start", "--title", "审前端", "--role", "审查", "--no-worktree", "--stdin"],
+      ["worker", "start", "--title", "审前端", "--role", "审查", "--group", "界面改版", "--no-worktree", "--stdin"],
       "审查前端",
     );
     expect(w1.code, w1.stderr).toBe(HUB_EXIT.ok);
@@ -308,6 +308,9 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     const listFiltered = await callHub(pmASessionId, ["worker", "list", "--role", "审查"]);
     expect(listFiltered.code, listFiltered.stderr).toBe(HUB_EXIT.ok);
     expect(listFiltered.stdout).toContain("审前端");
+    expect(listFiltered.stdout).toContain("事项：界面改版");
+    expect(listFiltered.stdout.split("\n").find((line) => line.includes("审后端"))).not.toContain("事项");
+    expect((await callHub(pmBSessionId, ["worker", "list"])).stdout).not.toContain("界面改版");
     expect(listFiltered.stdout).toContain("角色：审查 r1");
     expect(listFiltered.stdout).toContain("审后端");
     expect(listFiltered.stdout).toContain("角色：审查 r2");
@@ -317,6 +320,7 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     const showW1 = await callHub(pmASessionId, ["worker", "show", String(w1Id)]);
     expect(showW1.code, showW1.stderr).toBe(HUB_EXIT.ok);
     expect(showW1.stdout).toContain("角色：审查 r1");
+    expect(showW1.stdout).toContain("事项：界面改版");
 
     // Simulate a report message on w1 so hub role show prints the report state.
     const pmConvId = db.get<{ conversation_id: number }>("SELECT conversation_id FROM projects WHERE id = ?", projectAId)!.conversation_id;

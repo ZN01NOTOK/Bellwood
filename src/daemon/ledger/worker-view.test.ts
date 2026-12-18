@@ -37,6 +37,7 @@ beforeEach(() => {
   ledger = createLedger(db, {
     now: () => now,
     initialSeq: 9_000,
+    osSandboxed: () => true,
     pmHomeRoot: join(dataHome, "pm-home"),
     dataHome,
     worktreesDir: join(dataHome, "worktrees"),
@@ -770,7 +771,8 @@ const showReport = (workerId: WorkerId, n?: number, caller = lin.sessionId) => l
 describe("hub worker show --task / --report", () => {
   it("--task 输出任务说明原文，不加任何别的", () => {
     const task = "第一行\n第二行 `代码`\n  缩进";
-    const w = startTask("T", task);
+    const w = ledger.hubCall(lin.sessionId, "worker.start", { title: "T", group: "发布", task, noWorktree: true }, {}).data.worker.id;
+    expect(show(w).text).toContain("事项：发布");
     expect(showTask(w).text).toBe(task);
   });
 

@@ -193,6 +193,7 @@ export interface HubArgsMap {
   "role.set": { name: string; summary?: string; text: string; reason: string };
   "role.remove": { name: string; reason: string };
   "worker.start": {
+    group?: string;
     title?: string;
     task?: string;
     role?: string;

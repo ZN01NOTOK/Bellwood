@@ -91,7 +91,8 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     const setting = `厂商 ${vendorLabel(session.vendor)}，模型 ${shown.model}，思考程度 ${shown.effort}`;
     const roleName = x.role_id === null ? undefined : roleNames.get(x.role_id);
     const roleTag = roleName === undefined ? "" : `，角色：${roleName} r${x.role_revision ?? 0}`;
-    return `#${x.id} ${x.title}${roleTag}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
+    const groupTag = x.worker_group ? `，事项：${x.worker_group}` : "";
+    return `#${x.id} ${x.title}${roleTag}${groupTag}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
   });
   if (hidden > 0) {
     lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} search <关键词> --scope workers\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);

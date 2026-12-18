@@ -157,6 +157,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const lines: string[] = [];
     lines.push(`Worker #${worker.id}“${worker.title}”：${state}${worker.readonly === 1 ? "，只读" : ""}`);
     if (roleName !== undefined) lines.push(`角色：${roleName} r${worker.role_revision ?? 0}`);
+    if (worker.worker_group) lines.push(`事项：${worker.worker_group}`);
     lines.push(`厂商 ${vendorLabel(session.vendor)}，模型 ${setting.model}，思考程度 ${setting.effort}`);
 
     const alive = session.pid !== null;

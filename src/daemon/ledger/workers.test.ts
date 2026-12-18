@@ -13,7 +13,7 @@ import type { HubArgs, HubCommand, WorkerHubStatus } from "../../shared/hub.ts";
 import { LEDGER_ERROR_HTTP_STATUS, LedgerRequestError } from "../../shared/ledger.ts";
 import type { HubCallContext, LedgerErrorCode, SetupOutcome, WorkspaceProbe } from "../../shared/ledger.ts";
 import { AGENT_VENDORS, type AgentVendor, type ModelCatalog, type VendorAvailability } from "../../shared/vendors.ts";
-import { MAX_SETUP_COMMAND_BYTES, MAX_TASK_BYTES, MAX_WORKER_TITLE_CHARS, SETUP_TIMEOUT_MS, WORKER_BACKGROUND_HOLD_MAX_MS, WORKER_DIRECT_CHAT_SUMMARY_MAX_CHARS, WORKER_DIRECT_CHAT_SUMMARY_MAX_MESSAGES, WORKER_LIST_RECENT_ENDED } from "../../shared/limits.ts";
+import { MAX_NAME_CHARS, MAX_SETUP_COMMAND_BYTES, MAX_TASK_BYTES, MAX_WORKER_TITLE_CHARS, SETUP_TIMEOUT_MS, WORKER_BACKGROUND_HOLD_MAX_MS, WORKER_DIRECT_CHAT_SUMMARY_MAX_CHARS, WORKER_DIRECT_CHAT_SUMMARY_MAX_MESSAGES, WORKER_LIST_RECENT_ENDED } from "../../shared/limits.ts";
 import { projectWorktreesDir, workerWorktreePath } from "../../shared/paths.ts";
 import { REPORT_END, REPORT_START, deliveryParts, offGraphDoneTail, unwrapWorkerReportText, workerBranchName } from "../../shared/worker.ts";
 import { listActions } from "../actions/index.ts";
@@ -177,6 +177,50 @@ function runTurn(worker: WorkerRecord, messageIds: MessageId[], text: string | n
   if (text !== null) ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: `u-${messageIds.join("-")}-${now}`, text, at: now });
   ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds, durationMs: 10, at: now, ...end });
 }
+
+describe("standalone Worker display groups", () => {
+  it("keeps the label on creation, restart, lookup and paged history without changing messages", () => {
+    repos.add(main);
+    const group = "发布准备";
+    const first = start({ group: `  ${group}  ` }).data.worker;
+    expect(changes.map((c) => c.type)).toEqual(["conversation.created", "session.created", "message.created", "message.created"]);
+    expect(changes[0]?.data).toMatchObject({ workerId: first.id, workerGroup: group });
+    expect(taskMessage(first).text).not.toContain(group);
+    expect(workerLines()[0]!.text).not.toContain(group);
+    changes.length = 0;
+    const plain = start({ title: group }).data.worker;
+    expect(changes[0]?.data).not.toHaveProperty("workerGroup");
+    const second = start({ group }).data.worker;
+    const side = ledger.startSideChat({ pmId: lin.pmId, clientId: "side", title: group });
+    ledger.close();
+    ledger = createLedger(db, options());
+    const conversations = ledger.snapshot().conversations;
+    for (const id of [first.id, second.id]) {
+      expect(conversations.find((c) => c.workerId === id)).toMatchObject({ workerGroup: group });
+      hub(lin.sessionId, "worker.end", { workerId: id });
+    }
+    for (const id of [plain.id, side.workerId]) {
+      expect(conversations.find((c) => c.workerId === id)).not.toHaveProperty("workerGroup");
+    }
+    const lookup = ledger.lookupConversations({ ids: [], workerIds: [first.id] });
+    expect(lookup.conversations[0]).toMatchObject({ workerGroup: group, workerEnded: true, messages: [] });
+    const page = ledger.completedWork(lin.pmId, null, 1);
+    expect(page).toMatchObject({ total: 2, items: [{ workerId: second.id, workerGroup: group }] });
+    expect(ledger.completedWork(lin.pmId, page.next, 1)).toMatchObject({
+      total: 2, items: [{ workerId: first.id, workerGroup: group }], next: null,
+    });
+    expect(ledger.completedWork(zhou.pmId, null, 1).total).toBe(0);
+  });
+
+  it("rejects invalid or graph labels before dispatch", () => {
+    for (const group of ["", "  ", "a\nb", "a\r", "a\u2028b", "\u200b", "a\0b", "x".repeat(MAX_NAME_CHARS + 1)]) {
+      expect(() => start({ group })).toThrow(/事项/);
+    }
+    expect(() => start({ group: "A", node: "step" })).toThrow(/--group/);
+    expect(() => start({ group: "A", graphId: 1 })).toThrow(/--group/);
+    expect(changes).toEqual([]);
+  });
+});
 
 describe("派活：在 worktree 里干（主文件夹是有提交的 git 仓库）", () => {
   it("workers 一行、Worker 的对话和会话、任务说明、会话里一行“已派出”、登记 worktree.create、hub_calls 一行", () => {

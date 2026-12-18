@@ -56,11 +56,13 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
       workerConvIds.length === 0
         ? []
         : db
-            .all<{ worker_id: WorkerId; id: number; branch: string | null; workspace: WorkerWorkspace }>(
-              `SELECT id AS worker_id, worker_conversation_id AS id, branch, workspace FROM workers WHERE worker_conversation_id ${IN_IDS}`,
+            .all<{ worker_id: WorkerId; id: number; branch: string | null; workspace: WorkerWorkspace; worker_group: string | null }>(
+              `SELECT w.id AS worker_id, w.worker_conversation_id AS id, w.branch, w.workspace, labels.worker_group
+                 FROM workers w LEFT JOIN worker_group_labels labels ON labels.worker_id = w.id
+                WHERE w.worker_conversation_id ${IN_IDS}`,
               idList(workerConvIds),
             )
-            .map((r) => [r.id, { workerId: r.worker_id, branch: r.branch, workspace: r.workspace }]),
+            .map((r) => [r.id, { workerId: r.worker_id, branch: r.branch, workspace: r.workspace, group: r.worker_group }]),
     );
     const endedWithMessages = new Set(
       ended.size === 0
@@ -80,6 +82,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
         ...(meta !== undefined ? { workerId: meta.workerId } : {}),
         ...(ended.has(row.id) ? { workerEnded: true } : {}),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
+        ...(meta?.group ? { workerGroup: meta.group } : {}),
         ...(workerLine !== undefined ? { workerLine } : {}),
         ...(meta !== undefined ? { workerBranch: meta.branch, workerWorkspace: meta.workspace } : {}),
       };

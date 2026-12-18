@@ -1,4 +1,5 @@
 import { validateAskOptions } from "../shared/domain.ts";
+import { checkWorkerGroup } from "../shared/worker-group.ts";
 import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { workerCapabilitiesOf } from "../shared/pm-capabilities.ts";
@@ -24,7 +25,7 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
   if (group === "worker" && action === "start") {
     allowOnly(
       values,
-      ["title", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+      ["title", "group", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
       "worker start",
     );
     expectPositionals(rest, 0, "worker start");
@@ -43,6 +44,11 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
       throw new UsageError(`${hub} worker start 传 --graph 时要同时传 --node <节点>`);
     }
     const body: Record<string, unknown> = values.title === undefined ? {} : { title: values.title };
+    if (values.group !== undefined) {
+      const error = checkWorkerGroup(values.group, takeover);
+      if (error !== null) throw new UsageError(error);
+      body.group = values.group.trim();
+    }
     if (values.role !== undefined) body.role = normalizeWorkerRoleName(values.role);
     if (values.vendor !== undefined) body.vendor = values.vendor;
     if (values.model !== undefined) body.model = values.model;

@@ -8,7 +8,7 @@ import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import type { StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
-import { seedScenario, workerReport, type IsolatedDaemon } from "../ui-polish/seed.ts";
+import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
 const visits = createMachine({
@@ -32,28 +32,38 @@ for (const outcome of ["lateSuccess", "lateError"]) {
 }
 
 const dir = mkdtempSync(join(tmpdir(), "work-browser-"));
-let daemon: IsolatedDaemon;
+let daemon: Awaited<ReturnType<typeof startSideChatServer>>;
+let ownerSession: number;
+let otherSession: number;
 let browser: Browser;
 let conversation: number;
 let worker: number;
 let nested: number;
 let blocker: number;
+let blockedWorker: number;
 const decisions: number[] = [];
+function blockWorker(ledger: typeof daemon.ledger) {
+  const actions: AnyActionRow[] = [];
+  const unsubscribe = ledger.onActionEnqueued(action => actions.push(action));
+  const { worker } = ledger.hubCall(ownerSession, "worker.start", { title: "Sign in", task: "Inspect", vendor: "codex", noWorktree: true }).data;
+  unsubscribe();
+  const send = actions.find(action => action.type === "session.send");
+  assert.ok(send);
+  ledger.onActionFailed(send, "spawn_failed: codex exited before thread ready (exit 1): Error: authentication required. Run codex login to log in");
+  return worker.id;
+}
+
 before(async () => {
   const home = join(dir, "home");
   await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
-    const other = s.pm("other", "Alpha");
+    const other = s.pm("other", "Alpha", s.repo("other"));
     const pm = s.pm("owner", "Bravo", s.repo("owner"));
+    ownerSession = pm.sessionId;
+    otherSession = other.sessionId;
     s.ledger.hubCall(pm.sessionId, "project.attach", { folder: s.repo("annex") });
     writeFileSync(join(dir, "projects", "annex", "docs", "plan.md"), "# Annex\n\n" + "Check this line.\n\n".repeat(150));
     conversation = pm.conversationId;
-    const actions: AnyActionRow[] = [];
-    const unsubscribe = s.ledger.onActionEnqueued(action => actions.push(action));
-    s.ledger.hubCall(pm.sessionId, "worker.start", { title: "Sign in", task: "Inspect", vendor: "codex", noWorktree: true });
-    unsubscribe();
-    const send = actions.find(action => action.type === "session.send");
-    assert.ok(send);
-    s.ledger.onActionFailed(send, "spawn_failed: codex exited before thread ready (exit 1): Error: authentication required. Run codex login to log in");
+    blockedWorker = blockWorker(s.ledger);
     const card = s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.find(message => message.meta?.blockerRef);
     assert.ok(card);
     blocker = card.id;
@@ -79,7 +89,49 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function answer(page: Page) {
+async function checkFocus(page: Page, foreignUpdate: Promise<void>) {
+  const button = page.getByRole("region", { name: "Needs you" }).getByRole("button", { name: /^Decision 0\?/ });
+  await button.focus();
+  const node = await button.elementHandle();
+  await node.evaluate(el => el.addEventListener("blur", () => el.setAttribute("data-blurred", "true")));
+  const check = async () => {
+    await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    assert.equal(await page.locator("[data-decision-key]").count(), 31);
+    assert.ok(await node.evaluate(el => el.matches(":focus:enabled") && !el.hasAttribute("data-blurred")));
+  };
+  const graph = (session: number, title: string) => daemon.ledger.hubCall(session, "graph.create", {
+    specJson: JSON.stringify({ title, steps: [{ key: "inspect", title: "Inspect", brief: "Inspect" }] }),
+  });
+  let release!: () => void;
+  let begin!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { begin = resolve; });
+  let reads = 0;
+  await page.route("**/pending-cards", async route => {
+    reads++;
+    begin();
+    await gate;
+    await route.continue();
+  });
+  try {
+    graph(otherSession, "Foreign refresh");
+    await foreignUpdate;
+    await check();
+    assert.equal(reads, 0);
+    graph(ownerSession, "Local refresh");
+    await started;
+    await check();
+    const done = page.waitForResponse(r => r.url().endsWith("/pending-cards"));
+    release();
+    await (await done).finished();
+    await check();
+  } finally {
+    release();
+    await page.unroute("**/pending-cards");
+  }
+}
+
+async function answer(page: Page, foreignUpdate: Promise<void>) {
   const keys = async (ids: number[]) => {
     const rows = page.locator("[data-decision-key]");
     await rows.nth(ids.length - 1).waitFor();
@@ -91,7 +143,21 @@ async function answer(page: Page) {
   await rows.first().waitFor();
   if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "pending.png") });
   await keys([blocker, ...decisions]);
+  await checkFocus(page, foreignUpdate);
   const row = page.locator('[data-decision-key="ask:' + blocker + '"]');
+  const second = blockWorker(daemon.ledger);
+  const history = daemon.ledger.getMessage(blocker);
+  daemon.ledger.hubCall(ownerSession, "worker.end", { workerId: blockedWorker });
+  await page.reload();
+  await keys([blocker, ...decisions]);
+  daemon.ledger.hubCall(ownerSession, "worker.end", { workerId: second });
+  await row.waitFor({ state: "detached" });
+  await keys(decisions);
+  await page.reload();
+  await keys(decisions);
+  assert.deepEqual(daemon.ledger.getMessage(blocker), history);
+  blockWorker(daemon.ledger);
+  await keys([blocker, ...decisions]);
   await row.getByRole("button").click();
   const login = page.getByTestId("user-blocker-card");
   await login.waitFor();
@@ -154,6 +220,9 @@ async function holdLookup(page: Page) {
 }
 
 async function run(page: Page, path: string[]) {
+  const foreignUpdate = new Promise<void>(resolve => page.on("websocket", socket => socket.on("framereceived", frame => {
+    if (frame.payload.toString().includes("Foreign refresh")) resolve();
+  })));
   const cold = path.includes("direct");
   const late = path.includes("lateSuccess") || path.includes("lateError");
   const lookup = cold || late ? await holdLookup(page) : null;
@@ -227,7 +296,7 @@ async function run(page: Page, path: string[]) {
         await page.reload();
         break;
       case "answer":
-        await answer(page);
+        await answer(page, foreignUpdate);
         break;
       case "direct":
         await lookup!.started;

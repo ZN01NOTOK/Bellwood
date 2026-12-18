@@ -69,7 +69,14 @@ export function createLedgerUserBlockers(
   };
 
   const ensureCardIn = (p: Pending, row: UserBlockerDbRow, conversationId: ConversationId) => {
-    if (db.get("SELECT 1 AS x FROM user_blocker_cards WHERE blocker_id = ? AND conversation_id = ?", row.id, conversationId) !== undefined) return;
+    const existing = db.get<{ message_id: number }>("SELECT message_id FROM user_blocker_cards WHERE blocker_id = ? AND conversation_id = ?", row.id, conversationId);
+    if (existing) {
+      // A new dependency can reactivate a historical card without changing its text.
+      if (p.changes.some(change => (change.type === "message.created" || change.type === "message.updated") && change.data.message.id === existing.message_id)) return;
+      const message = messages.getMessage(existing.message_id);
+      if (message) p.changes.push({ type: "message.updated", data: { message } });
+      return;
+    }
     const session = sessions.currentSession(conversationId);
     if (session === null) return;
     const card = messages.insertAskMessage(p, { ...session, conversationId }, userBlockerCardText(toUserBlocker(row)), undefined, {

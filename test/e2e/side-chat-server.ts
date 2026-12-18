@@ -7,7 +7,7 @@ import { resolveHubPaths } from "../../src/shared/paths.ts";
 import type { IsolatedDaemon } from "../ui-polish/seed.ts";
 
 // The UI and ledger run without an action dispatcher, so no Worker processes can start.
-export async function startSideChatServer(home: string): Promise<IsolatedDaemon> {
+export async function startSideChatServer(home: string): Promise<IsolatedDaemon & { ledger: ReturnType<typeof createLedger> }> {
   const paths = resolveHubPaths({ [ENV_HOME]: home }, home);
   const { db } = openStore(paths);
   const ledger = createLedger(db, {
@@ -20,6 +20,7 @@ export async function startSideChatServer(home: string): Promise<IsolatedDaemon>
     uploadsDir: paths.uploadsDir, sentFilesDir: paths.sentFilesDir,
   });
   return {
+    ledger,
     origin: `http://127.0.0.1:${ui.port}`,
     loginUrl: loginUrl(ui.port, token),
     async stop() {

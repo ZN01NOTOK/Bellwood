@@ -18,6 +18,8 @@ it("reads pre-Router PM questions by session key without reviving dismissed or o
     insert("sandbox", { sandboxApprovalRef: { approvalId: 1 } });
     insert("blocker", { blockerRef: { blockerId: 1 } });
     const current = f.hub("ask", { text: "New question", options: ["Yes", "No"] }).data.messageId;
+    const orphan = f.hub("ask", { text: "Orphan", options: ["Yes", "No"] }).data.messageId;
+    f.db.run("UPDATE messages SET meta = json_set(meta, '$.blockerRef.blockerId', 9) WHERE id = ?", orphan);
     expect(f.ledger.pendingCards(f.pm.pm.id).map(c => c.askMessageId).sort((a, b) => a - b)).toEqual([old, current]);
   } finally {
     await f.close();

@@ -451,6 +451,7 @@ describe("M2 新的变化类型", () => {
     expect(s2.sessions).toBe(s1.sessions);
     const s3 = applyChange(s2, changeOf(13, "worker.ended", { conversationId: 999, workerId: 999, pmId: 1, endedAt: 9_000 }));
     expect(s3.conversations).toBe(s1.conversations);
+    expect(s3.pendingCardsRev[1]).toBe(13);
 
     // 重连快照时 session 仍未退出，但 snapshot 带 workerEnded: true 且 messages 为空、hasMore 为 true，应保留已加载消息和 workerEnded
     const reconnected = reducer(s1, {
@@ -829,6 +830,19 @@ describe("归档项目经理状态与提醒（pm.removed、formatArchiveRemainin
 });
 
 describe("Router 与 TaskGraph 增量状态演进", () => {
+  it("invalidates only the PM that owns a card, even for a message outside loaded history", () => {
+    const start = loaded({
+      pms: [makePm(), makePm({ id: 2 })],
+      conversations: [makeConvSnapshot([makeMessage({ id: 300 })], { conversation: { id: 2, pmId: 2 }, hasMore: true })],
+    });
+    const message = makeMessage({ id: 10, conversationId: 2, sender: "agent", meta: { needsUser: true } });
+    const updated = applyChange(start, messageChange(12, "message.updated", message));
+    expect(updated.pendingCardsRev).toEqual({ 2: 12 });
+    expect(applyChange(updated, messageChange(11, "message.created", message))).toBe(updated);
+    expect(applyChange(updated, changeOf(13, "pm.removed", { pmId: 2 })).pendingCardsRev).toEqual({});
+    expect(reducer(updated, { type: "loaded", snapshot: makeSnapshot({ seq: 14 }) }).pendingCardsRev).toEqual({});
+  });
+
   it("router.* 与 task_graph.* 增删改收起及 pm.removed 级联清理", () => {
     let s = loaded();
     s = applyChange(
@@ -869,6 +883,7 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
       }),
     );
     expect(s.router.items.map((x) => x.id)).toEqual([2, 1]);
+    expect(s.pendingCardsRev).toEqual({ 1: 11 });
 
     // 已决拍板卡从活跃切片移除
     s = applyChange(
@@ -921,9 +936,9 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
     expect(s.activeTaskGraphs.map((g) => g.id)).toEqual([9]);
     s = applyChange(s, changeOf(19, "task_graph.updated", { graph: { ...baseGraph, status: "completed", completedAt: 120 } }));
     expect(s.activeTaskGraphs).toEqual([]);
-    expect(s.pendingCardsRev).toBe(19);
+    expect(s.pendingCardsRev[1]).toBe(19);
     s = applyChange(s, changeOf(20, "task_graph.updated", { graph: { ...baseGraph, id: 10, status: "cancelled", completedAt: 125 } }));
-    expect(s.pendingCardsRev).toBe(20);
+    expect(s.pendingCardsRev[1]).toBe(20);
   });
 
   it("时间流近窗永远是连续的最新一段：created 插到前面并按 ROUTER_STREAM_LIVE_MAX 裁剪，updated 只更新近窗里已有的记录", () => {

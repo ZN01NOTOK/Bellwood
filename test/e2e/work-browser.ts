@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, it } from "node:test";
+import { after, before, it, type TestContext } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
-import type { StateSnapshot } from "../../src/shared/index.ts";
+import { API_PATHS, bundledModelCatalog, type StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
@@ -569,4 +569,188 @@ for (const path of paths) void it(path.join(" "), { timeout: 30000 }, async () =
   } finally {
     await page.close();
   }
+});
+
+async function coveredPanel(t: TestContext, width: number, section?: "model" | "memory") {
+  const home = mkdtempSync(join(dir, "cover-"));
+  let chatA = 0;
+  const { ids } = await seedScenario({ home, projectsDir: home + "-projects", scenario(s) {
+    const pm = s.pm("owner", "Owner", s.repo("owner"), { vendor: "claude" });
+    s.pm("other", "Other", s.repo("other"), { vendor: "claude" });
+    if (!section) s.withAttachments(pm, "Plan", [{ name: "notes.md", mime: "text/markdown", body: Buffer.from("Check notes") }]);
+    chatA = s.ledger.startSideChat({ pmId: pm.pmId, clientId: "a", title: "Chat A", initialText: "Review A" }).conversationId;
+    s.ledger.startSideChat({ pmId: pm.pmId, clientId: "b", title: "Chat B", initialText: "Review B" });
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  const page = await browser.newPage({ viewport: { width, height: width === 960 ? 560 : 900 }, deviceScaleFactor: 2, serviceWorkers: "block" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(4000);
+  const pm = ids["pm.owner"];
+  assert.ok(pm);
+  const project = server.origin + "/#/c/" + ids["c.owner"];
+  const writes: string[] = [];
+  await page.route(/\/(messages|side-chats|uploads|end|return-to-pm)$/, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    writes.push(route.request().url());
+    return section === "memory" && route.request().url() === server.origin + API_PATHS.pmSideChats(pm)
+      ? route.continue() : route.abort();
+  });
+  if (section === "model") {
+    const catalog = { ...bundledModelCatalog("claude"), availability: "available", source: "vendor", probing: false,
+      models: ["opus", "haiku"].map(id => ({ id, label: id, description: null, efforts: ["high"] })), defaultModel: "opus" };
+    await page.route("**/api/models*", route => route.fulfill({ json: { catalogs: [catalog] } }));
+  }
+  await page.goto(server.loginUrl);
+  await page.goto(section ? server.origin + "/#/pm/" + pm + "/" + section : project);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const choose = async (name: string) => {
+    await button("Side chats, 2 open").click();
+    await button(name).click();
+  };
+  const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+  const cover = async () => {
+    await choose("New side chat");
+    await draft.getByRole("textbox").and(page.locator(":focus")).waitFor();
+    await draft.getByRole("textbox").fill("New draft");
+  };
+  const other = async () => {
+    const show = button("Show project list");
+    if (await show.isVisible()) await show.click();
+    await page.getByText("Other", { exact: true }).first().click();
+  };
+  return { page, server, pm, project, chatA, writes, draft, choose, cover, button, other, otherUrl: server.origin + "/#/c/" + ids["c.other"] };
+}
+
+for (const width of [1440, 960]) void it("select covered chat at " + width, async t => {
+  const { page, server, project, chatA, writes, draft, choose, cover } = await coveredPanel(t, width);
+  const a = page.getByRole("complementary", { name: "Chat A" });
+  const input = a.getByRole("textbox");
+  const visit = () => page.evaluate("[location.href, history.length, history.state]");
+  await choose("Chat A");
+  await input.fill("Only A");
+  const url = server.origin + "/#/w/" + chatA;
+  assert.equal(page.url(), url);
+  const first = await visit();
+  await cover();
+  await draft.locator('input[type="file"]').setInputFiles("src/web/public/icons/icon-192.png");
+  await draft.getByRole("button", { name: "Preview icon-192.png" }).click();
+  await page.getByRole("dialog", { name: "icon-192.png" }).getByRole("button", { name: "Close", exact: true }).click();
+  if (width === 1440) {
+    await page.getByText("notes.md", { exact: true }).click();
+    await page.getByText("Check notes").waitFor();
+  }
+  await choose("Chat A");
+  await input.and(page.locator(":focus")).waitFor();
+  assert.equal(await input.inputValue(), "Only A");
+  assert.equal(await a.getByRole("list", { name: "Files to send" }).count(), 0);
+  await choose("Chat A");
+  assert.deepEqual(await visit(), first);
+  await cover();
+  assert.equal(await draft.getByRole("list", { name: "Files to send" }).count(), 0);
+  await choose("Chat B");
+  const b = page.getByRole("complementary", { name: "Chat B" });
+  await b.getByRole("textbox").and(page.locator(":focus")).waitFor();
+  assert.equal(await b.getByRole("textbox").inputValue(), "");
+  await page.goBack();
+  await input.waitFor();
+  assert.equal(page.url(), url);
+  await cover();
+  await choose("Chat A");
+  await input.and(page.locator(":focus")).waitFor();
+  await page.goForward();
+  await b.waitFor();
+  await page.goBack();
+  await input.waitFor();
+  await page.goBack();
+  await page.waitForURL(project);
+  await page.goForward();
+  await input.waitFor();
+  assert.equal(await input.inputValue(), "Only A");
+  assert.deepEqual(writes, []);
+  const target = server.origin + API_PATHS.messages(chatA);
+  const request = page.waitForRequest(target);
+  await a.getByRole("button", { name: "Send", exact: true }).click();
+  assert.equal((await request).postDataJSON().text, "Only A");
+  assert.deepEqual(writes, [target]);
+});
+
+for (const outcome of ["success", "retry", "leave"]) void it("covered model " + outcome, async t => {
+  const { page, server, pm, cover, button, other, otherUrl, draft } = await coveredPanel(t, outcome === "retry" ? 960 : 1440, "model");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let count = 0;
+  const path = server.origin + API_PATHS.persona(pm);
+  await page.route(path, async route => {
+    if (route.request().method() !== "PUT") return route.continue();
+    count++;
+    await gate;
+    if (outcome === "retry" && count === 1) return route.fulfill({ status: 400, json: { error: "invalid" } });
+    return route.continue();
+  });
+  const model = page.getByRole("combobox", { name: "Model", exact: true });
+  await model.click();
+  await page.getByRole("option", { name: "haiku" }).click();
+  const response = page.waitForResponse(r => r.url() === path && r.request().method() === "PUT");
+  await button("Save").click();
+  await cover();
+  let otherModel = "";
+  if (outcome === "leave") {
+    await other();
+    await page.waitForURL(otherUrl);
+    await button("View Other's profile").click();
+    await page.getByText("Model", { exact: true }).click();
+    otherModel = await model.innerText();
+  }
+  release();
+  await (await response).finished();
+  await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  if (outcome === "leave") {
+    assert.equal(await model.innerText(), otherModel);
+    assert.ok(await model.isEnabled());
+    assert.ok(await page.getByRole("complementary", { name: "Other's settings" }).isVisible());
+    assert.equal(await draft.count(), 0);
+    return;
+  }
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.equal(await page.getByRole("listbox").count(), 0);
+  assert.ok(await draft.getByRole("textbox").and(page.locator(":focus")).isVisible());
+  await button("Back to profile").click();
+  await model.waitFor();
+  assert.ok(await model.isEnabled());
+  assert.equal(count, 1);
+  if (outcome === "retry") {
+    await page.getByRole("region", { name: "Model" }).getByRole("alert").waitFor();
+    await button("Save").click();
+  }
+  await button("Save").waitFor({ state: "detached" });
+  assert.equal(await model.innerText(), "haiku");
+  assert.equal(count, outcome === "retry" ? 2 : 1);
+});
+
+for (const exit of ["project", "chat", "close", "send"]) void it("covered memory " + exit, async t => {
+  const { page, server, pm, writes, draft, choose, cover, button, other, otherUrl, project } = await coveredPanel(t, exit === "chat" ? 960 : 1440, "memory");
+  const memory = page.getByRole("textbox", { name: "Memory" });
+  const text = "- [rule] Keep this";
+  await memory.fill(text);
+  const url = page.url();
+  const leave = () => exit === "project" ? other() : exit === "chat" ? choose("Chat A") :
+    draft.getByRole("button", { name: exit === "close" ? "Hide work panel" : "Send", exact: true }).click();
+  await cover();
+  await leave();
+  await button("Keep editing").click();
+  assert.deepEqual(writes, []);
+  assert.equal(await draft.getByRole("textbox").inputValue(), "New draft");
+  await button("Back to profile").click();
+  assert.equal(await memory.inputValue(), text);
+  await cover();
+  await leave();
+  assert.deepEqual(writes, []);
+  await page.getByRole("dialog").getByRole("button", { name: "Discard" }).click();
+  await page.waitForURL(exit === "project" ? otherUrl : exit === "close" ? project : /#\/w\/\d+$/);
+  assert.deepEqual(writes, exit === "send" ? [server.origin + API_PATHS.pmSideChats(pm)] : []);
+  assert.equal(await button("Keep editing").count(), 0);
+  await page.goBack();
+  await page.waitForURL(url);
+  assert.equal(await memory.inputValue(), "");
 });

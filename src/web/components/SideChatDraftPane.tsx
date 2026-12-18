@@ -1,4 +1,5 @@
 import { sideChatDraftKey } from "../side-chat-draft.ts";
+import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import type { SideChatDraftView } from "../side-panel.ts";
 import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
 import { useServerInfo } from "../server-info.tsx";
@@ -81,11 +82,14 @@ export function SideChatDraftPanel({ view, send, backToPreview, ...props }: Omit
   const drafts = useDraftStore<string>(false);
   const key = sideChatDraftKey(view.deviceKey, view.pmId);
   const { busy, error, submit } = useSideChatSend(send);
+  const { guard } = useUnsavedGuard();
   const target = view.returnTarget;
   const backLabel = backToPreview ? "Back to preview" : target.kind === "worker" ? "Back to Worker" :
     target.kind === "info" ? (props.mobile ? "Back to Info" : "Back to profile") :
     target.kind === "files" ? "Back to files" : target.kind === "conversation" ? "Back to conversation" :
     !props.mobile ? "Back to work" : target.tab === "completed" ? "Back to Completed" : "Back to Active";
   return <SideChatDraftPane {...props} backLabel={backLabel} draft={drafts.of(key)}
-    sending={busy} error={error} onSend={async (text, files) => { await submit(text, files); }} />;
+    sending={busy} error={error} onSend={(text, files) => guard(() => {
+      props.staging.track(submit(text, files).then(() => undefined));
+    })} />;
 }

@@ -281,7 +281,7 @@ function Workbench({
   const returnLabel = route?.view === "worker" ? "Back to Worker" : route?.view === "files" ? "Back to files" :
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
   const panelPreview = useWorkPanelPreview(location, returnLabel);
-  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, !!panelPreview.activePreview);
+  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, panelPreview);
   const { draft: sideDraft, discard } = sideChat;
   const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat");
   const host = sideChat.draft ? draftPreview : panelPreview;
@@ -361,11 +361,13 @@ function Workbench({
   const toggleWorkPanel = useCallback(() => {
     if (activePreview) { closePreview(); return; }
     if (sideDraft) {
-      panelPreview.closePreview();
-      discard();
-      c.toggleRail(false);
-      setDrawerOpen(false);
-      if (c.activeId !== null && route?.view !== "conversation") c.select({ device: current.key, id: c.activeId });
+      guard(() => {
+        panelPreview.closePreview();
+        discard();
+        c.toggleRail(false);
+        setDrawerOpen(false);
+        if (c.activeId !== null && route?.view !== "conversation") c.select({ device: current.key, id: c.activeId });
+      });
       return;
     }
     if (route?.view === "files" && (mobile || c.activeId === null)) closeFiles();

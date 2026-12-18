@@ -121,13 +121,13 @@ function ConversationPane({
 }) {
   const { state, hub, current } = model;
   const { guard } = useUnsavedGuard();
-  const { open: openSideChat } = sideChat;
+  const { openExisting } = sideChat;
   const { openProfile: openPmProfile, openWorkerConversation } = c;
   const actions = useMemo(() => ({
     ...c.actions,
     onOpenWorker: (id: number) => guard(() => openWorkerConversation(id)),
   }), [c.actions, openWorkerConversation, guard]);
-  const openSideChatDraft = useCallback(() => guard(() => openSideChat()), [guard, openSideChat]);
+  const selectChat = useCallback((id: number) => guard(() => openExisting(id)), [guard, openExisting]);
   const openProfile = useCallback(
     (pmId: number, page?: Parameters<typeof openPmProfile>[1]) => guard(() => openPmProfile(pmId, page)),
     [guard, openPmProfile],
@@ -141,11 +141,11 @@ function ConversationPane({
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
-        onSideChatDraft={openSideChatDraft}
+        onSideChatDraft={sideChat.open}
         sideChatActive={sideChat.draft !== null}
         onSideChatSend={sideChat.send}
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id) : undefined}
-        onOpenSideChat={actions.onOpenWorker}
+        onOpenSideChat={selectChat}
         entry={c.active}
         view={c.view}
         pending={pendingOf(state, c.active.id)}
@@ -213,7 +213,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   );
   const pmId = c.profile?.id ?? c.active?.pm?.id;
   const conversationKey = c.activeId === null ? current.key : c.keyOf(c.activeId);
-  const panelKey = pmId === undefined ? null : `${current.key}:${pmId}`;
+  // A hidden Activity can defer rendering the work list past a quick return to the discarded profile.
+  const panelKey = pmId === undefined ? null : `${current.key}:${pmId}:${c.profile ? "profile" : "work"}`;
   const workerKey = c.openWorker === null ? null : c.keyOf(c.openWorker);
   const set = useMemo(
     () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey }),
@@ -323,7 +324,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         </Surface>
       )}
       {state.phase === "ready" && set.panel !== null && (
-        <Surface id="panel" key={set.panel}>
+        <Surface id="panel" key={set.panel} keepActive={!mobile && !!sideChat.draft && c.profile !== null}>
           <AccentScope color={color}>
             <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />
           </AccentScope>

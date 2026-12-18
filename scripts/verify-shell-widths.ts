@@ -228,9 +228,8 @@ async function verifyMacHeader(page: Page, pmName: string): Promise<void> {
   }
 }
 
-async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string, folder: string): Promise<string> {
-  const previousUrl = page.url();
-  const origin = new URL(previousUrl).origin;
+async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string, folder: string): Promise<void> {
+  const origin = new URL(page.url()).origin;
   const response = await page.request.post(origin + API_PATHS.pms, {
     headers: { origin },
     data: { name: pmName, persona: "", folder },
@@ -260,17 +259,17 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
     }
   }
   if (scale === "xl") await verifyMacHeader(page, pmName);
-  return previousUrl;
 }
 
-async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number], outDir: string): Promise<void> {
-  // One finished Worker so the Recent entry and History exist in a fresh workspace; no other request is touched.
+async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number], outDir: string, folder: string): Promise<void> {
+  // Header checks can open the panel and cache the first completed-work response.
   await page.route(COMPLETED_FIXTURE, (route) => route.fulfill({ json: {
     items: [{ kind: "worker", workerId: 1, conversationId: 1, title: SMOKE_DELIVERY, outcome: "done", finishedAt: Date.now(), prUrl: null }],
     total: 1,
     next: null,
   } }));
   try {
+    await verifyHeaderClicks(page, scale, `Fern ${scale}`, folder);
     await verifyWorkPanelWidths(page, scale, outDir);
   } finally {
     await page.unroute(COMPLETED_FIXTURE);
@@ -483,8 +482,8 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       await draft.fill("");
 
       using folder = mkdtempDisposableSync(join(tmpdir(), "bellwood-header-"));
-      const previousUrl = await verifyHeaderClicks(page, scale, `Fern ${scale}`, folder.path);
-      await verifyWorkPanelRoundTrip(page, scale, outDir);
+      const previousUrl = page.url();
+      await verifyWorkPanelRoundTrip(page, scale, outDir, folder.path);
       await page.goto(previousUrl);
       if (scale === "md") {
 

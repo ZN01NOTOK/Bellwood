@@ -410,7 +410,7 @@ function splitCssRadiusTokens(value: string): string[] {
 }
 
 const ALLOWED_RADIUS_TOKEN_RE =
-  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|panel|card|menu|shell|pill)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|panel|card|menu|shell|pill)\)[^)]*\))$/i;
+  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|panel|card|menu|bubble|shell|pill)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|panel|card|menu|bubble|shell|pill)\)[^)]*\))$/i;
 
 function findCssOffScaleRadius(file: string, rawCss: string): ContractHit[] {
   const css = stripCssComments(rawCss);
@@ -1057,7 +1057,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(Object.keys(UI_SCALE_LABELS)).toEqual([...UI_SCALES]);
     expect(FONT_WEIGHTS).toEqual([400, 500, 600, 700]);
     expect(STROKE_PX.hairline).toBe(1);
-    expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12, card: 16, menu: 20, shell: 28, pill: 9999 });
+    expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12, card: 16, menu: 20, bubble: 24, shell: 28, pill: 9999 });
     expect(CONCENTRIC_RADIUS_TOLERANCE_PX).toBe(2);
     expect(ALLOWED_TAILWIND_RADII.length).toBeGreaterThanOrEqual(8);
     expect(ALLOWED_TAILWIND_RADII).not.toContain("rounded-tile");

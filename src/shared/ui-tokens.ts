@@ -244,6 +244,7 @@ export const RADII_PX = {
   panel: 12,
   card: 16,
   menu: 20,
+  bubble: 24,
   shell: 28,
   pill: 9999,
 } as const;
@@ -259,6 +260,7 @@ export const ALLOWED_TAILWIND_RADII = [
   "rounded-b-panel",
   "rounded-card",
   "rounded-menu",
+  "rounded-bubble",
   "rounded-shell",
   "rounded-pill",
   "rounded-full",
@@ -324,6 +326,7 @@ export const SOLID_COLOR_TOKENS = {
   "--list-reply": "#2868a6",
   "--list-field": "#eeeeee",
   "--list-field-line": "#eeeeee",
+  "--row-hover": "#f2f2f2",
   "--row-selected": "#ededed",
   "--row-selected-ink": "#171717",
   "--row-selected-ink-soft": "#505050",
@@ -470,6 +473,7 @@ export const DARK_COLORS = {
   "--list-reply": "#70afff",
   "--list-field": "#262626",
   "--list-field-line": "#262626",
+  "--row-hover": "#222222",
   "--row-selected": "#2a2a2a",
   "--row-selected-ink": "#ececec",
   "--row-selected-ink-soft": "#b4b4b4",
@@ -661,6 +665,7 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--danger", bg: "--danger-press", minRatio: 4.5, scope: "text" },
   { fg: "--row-selected-ink", bg: "--row-selected", minRatio: 7.0, scope: "text" },
   { fg: "--row-selected-ink-soft", bg: "--row-selected", minRatio: 4.5, scope: "text" },
+  { fg: "--list-ink-soft", bg: "--row-hover", minRatio: 4.5, scope: "text" },
   { fg: "--brand-ink", bg: "--background", minRatio: 7.0, scope: "text" },
   { fg: "--send-ink", bg: "--send", minRatio: 8.0, scope: "text" },
   { fg: "--send-ink", bg: "--send-hover", minRatio: 7.0, scope: "text" },
@@ -794,7 +799,7 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
       {
         selector: ":root",
         properties: [
-          "--shadow-tile",
+          "--shadow-selected",
           "--shadow-overlay",
           "--shadow-overlay-lift",
           "--shadow-dialog",
@@ -803,7 +808,7 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
       },
       {
         selector: '&[data-ui-theme="dark"]',
-        properties: ["--shadow-overlay-lift"],
+        properties: ["--shadow-overlay-lift", "--shadow-selected"],
       },
     ],
     tsxTargets: [

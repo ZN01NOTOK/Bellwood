@@ -213,7 +213,7 @@ describe("sidebar update badge", () => {
     const badge = await screen.findByRole("button", { name: "Update to v0.3.0" });
     // Update shares the footer tile recipe with Settings, so the two stack as one family.
     const settings = screen.getByRole("button", { name: "Settings" });
-    for (const action of [badge, settings]) expect(action).toHaveClass("size-8", "rounded-sm");
+    for (const action of [badge, settings]) expect(action).toHaveClass("size-8", "rounded-full");
     expect(badge.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(badge);
     expect(onOpenUpdates).toHaveBeenCalledTimes(1);

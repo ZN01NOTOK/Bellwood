@@ -1166,7 +1166,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     const header = screen.getByRole("heading", { name: "小林" }).closest("header")!;
     expect(within(header).getByRole("button", { name: "Hide work panel" })).toBe(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(toggle()).toHaveClass("aria-expanded:bg-hover");
+    expect(toggle()).toHaveClass("aria-expanded:bg-hover-strong");
     await user.click(closeRail());
     expect(rail()).not.toBeInTheDocument();
     expect(within(header).getByRole("button", { name: "Show work panel" })).toBe(toggle());

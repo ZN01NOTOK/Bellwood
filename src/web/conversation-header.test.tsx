@@ -108,7 +108,7 @@ describe("header line icons", () => {
     const side = await screen.findByRole("button", { name: "Side chat" });
     const files = await screen.findByRole("button", { name: "Browse project files" });
     for (const button of [side, terminal, files]) for (const name of HEADER_TOOL_CLASS.split(" ")) expect(button).toHaveClass(name);
-    for (const button of [side, terminal, files]) expect(button).toHaveClass("size-8", "rounded-sm");
+    for (const button of [side, terminal, files]) expect(button).toHaveClass("size-8", "rounded-full");
   });
 
   it("draws the work panel Close and Worker detail menu at the same level", () => {

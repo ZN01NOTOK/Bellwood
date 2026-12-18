@@ -74,7 +74,7 @@ export const ProjectRow = memo(function ProjectRow({
   return (
     <div
       className={cn(
-        "project-row flex min-w-0 items-center gap-1 rounded-sm transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
+        "project-row flex min-w-0 items-center gap-1 rounded-pill transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
         pageLayout ? "min-h-11 pr-3 pl-2" : "pointer-coarse:h-11 h-9 px-3",
         active ? "row-selected" : "hover:bg-list-hover",
       )}
@@ -122,7 +122,7 @@ export const ProjectRow = memo(function ProjectRow({
             onClick={() => onTogglePin(pm.id, !pinned, deviceKey)}
             className={cn(
               "grid cursor-pointer place-items-center text-list-ink-soft transition-colors hover:bg-list-hover hover:text-list-ink focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-not-allowed disabled:text-list-ink-disabled disabled:hover:bg-transparent disabled:hover:text-list-ink-disabled",
-              pageLayout ? "size-11 rounded-sm" : "size-6 rounded-sm",
+              pageLayout ? "size-11 rounded-sm" : "size-6 rounded-full",
             )}
           >
             {pinned ? <PinFilled className="size-3" /> : <Pin className="size-3" />}

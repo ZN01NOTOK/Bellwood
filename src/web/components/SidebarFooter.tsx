@@ -23,7 +23,7 @@ interface FooterProps {
   onOpenAccount: () => void;
   settingsOpen: boolean;
 }
-const ITEM = "grid size-8 shrink-0 place-items-center rounded-sm hover:bg-list-hover data-[state=open]:bg-list-hover";
+const ITEM = "grid size-8 shrink-0 place-items-center rounded-full hover:bg-list-hover data-[state=open]:bg-list-selected";
 const TILE = "grid place-items-center";
 function UsageTrigger({ meter, ...rest }: { meter: QuotaMeter | null } & React.ComponentProps<"button">) {
   if (meter === null) {
@@ -64,7 +64,7 @@ export function SidebarFooter(props: FooterProps) {
   const resources = useResourcesAttention();
   const update = reminder && `Update to v${reminder.latestVersion}`;
   return <div className="flex items-center gap-1 py-2">
-    <button aria-label="Account" title="Account" className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm pl-3 text-minor hover:bg-list-hover" onClick={props.onOpenAccount}>
+    <button aria-label="Account" title="Account" className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-pill pl-3 text-minor hover:bg-list-hover" onClick={props.onOpenAccount}>
       <User className="size-4 shrink-0" /><span className="truncate">Account</span>
     </button>
     {update && <button className={ITEM} aria-label={update} title={update} onClick={props.onOpenUpdates}><Download className="size-4" /></button>}

@@ -1,10 +1,10 @@
-// Shared primitives guard docs/ui-standard.md: harmonic 4/8/12px radii, 1px warm-ink lines, neutral focus, unified 32px control height, warm disabled primary, custom dropdowns.
+// Shared primitives guard docs/ui-standard.md: registered radii, pill and circle controls, 1px lines, neutral focus, unified 32px control height, custom dropdowns.
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
+import { HEADER_TOOL_CLASS, SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
 import { useAutoHideScrollbars } from "../useAutoHideScrollbars.ts";
 import { Button } from "./button.tsx";
 import { Dialog, DialogContent } from "./dialog.tsx";
@@ -16,6 +16,21 @@ import { Switch } from "./switch.tsx";
 const classOf = (el: HTMLElement) => el.className.split(/\s+/);
 
 describe("界面标准：共用组件", () => {
+  it("shapes desktop controls as pills and circles and marks selection with a filled pill and soft shadow", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(HEADER_TOOL_CLASS.split(" ")).toEqual(expect.arrayContaining(["size-8", "rounded-full", "aria-expanded:bg-hover-strong"]));
+    for (const file of ["../components/Sidebar.tsx", "../components/SidebarFooter.tsx"]) expect(read(file)).not.toMatch(/rounded-(?:sm|panel)\b/);
+    expect(read("../components/ProjectList.tsx")).toContain('"project-row flex min-w-0 items-center gap-1 rounded-pill');
+    expect(read("../components/SettingsDialog.tsx")).toMatch(/"settings-cat [^"]*\brounded-pill\b/);
+    expect(read("../components/Messages.tsx")).toContain('export const BUBBLE = "rounded-bubble ');
+    const css = read("../styles.css");
+    for (const selector of ["@utility row-selected", '[data-shell="desktop"] .work-panel-tab[data-state="active"]', '  .settings-cat[data-state="active"]']) {
+      const block = css.slice(css.indexOf(`${selector} {`), css.indexOf("}", css.indexOf(`${selector} {`)));
+      expect(block, selector).toContain("box-shadow: var(--shadow-selected);");
+    }
+    expect(css).not.toMatch(/\.work-panel-tab \{\s*border-radius: var\(--radius-sm\)/);
+  });
+
   it("keeps field focus outlines, a pill selector and coarse-pointer target sizes", () => {
     render(
       <>
@@ -37,7 +52,7 @@ describe("界面标准：共用组件", () => {
       expect(cls.some((c) => /^focus(-visible)?:field-focus$/.test(c))).toBe(true);
       expect(el.className).not.toMatch(/border-2|primary|ring/);
     }
-    expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toEqual(expect.arrayContaining(["rounded-sm", "h-8", "pointer-coarse:h-11"]));
+    expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
     expect(classOf(screen.getByRole("textbox", { name: "多行" }))).toContain("rounded-panel");
     expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
   });

@@ -148,13 +148,13 @@ describe("焦点", () => {
 });
 
 describe("ProjectList", () => {
-  it("选中的对话：奶油导航底上一条平的白色选中带，没有描边和投影，选中的名字用深色", async () => {
+  it("选中的对话：胶囊选中底带柔影，没有描边，选中的名字用深色", async () => {
     await boot();
     const activeRow = row("小林").closest(".project-row")!;
     const idleRow = row("老马").closest(".project-row")!;
     expect(row("小林")).toHaveAttribute("aria-current", "page");
-    expect(activeRow).toHaveClass("row-selected", "rounded-sm");
-    expect(idleRow).toHaveClass("hover:bg-list-hover", "rounded-sm");
+    expect(activeRow).toHaveClass("row-selected", "rounded-pill");
+    expect(idleRow).toHaveClass("hover:bg-list-hover", "rounded-pill");
     expect(idleRow.className).not.toMatch(/row-selected|tile-selected|border-select-line|bg-background|bg-jelly/);
     expect(within(row("小林")).getByText("小林")).toHaveClass("text-list-ink");
   });
@@ -202,7 +202,7 @@ describe("ProjectList", () => {
     );
     const quotaBtn = within(rail).getByRole("button", { name: /5h usage 37%/ });
     expect(quotaBtn).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project manager" })).toHaveClass("rounded-sm");
+    expect(screen.getByRole("button", { name: "New project manager" })).toHaveClass("rounded-full");
 
     await user.click(screen.getByRole("button", { name: "View 小林's profile" }));
     expect(within(rail).getByRole("button", { name: /5h usage 37%/ })).toBe(quotaBtn);

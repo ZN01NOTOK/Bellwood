@@ -15,6 +15,6 @@ This brief anchors visual DNA for `S1` through `S6` in `pnpm ui:polish`. Machine
 - **S1 Color** Use neutral solid surfaces. Reserve color for status, data and vendor marks.
 - **S2 Type scale** Use the registered rem scale, native UI and monospace stacks, and weights 400, 500, 600 and 700.
 - **S3 Spacing rhythm:** Consistent padding and row heights across sibling regions, single left-edge alignment per column (or deliberate >= 12px indents), and no cramped regions compressed by more than half.
-- **S4 Shape, lines, and depth** Use pill buttons, concentric menu corners, 1px hairlines and soft shadows on floating layers.
+- **S4 Shape, lines, and depth** Use pill controls, circular icon buttons, concentric menu corners, 1px hairlines, and soft shadows only on floating layers and selected pills.
 - **S5 Information density:** Compact navigation (at most two text lines with `truncate` + `title`), spacious reading columns, folded tool steps and long Task Graph chains by default.
 - **S6 Copy and tone:** Concise sentence-case English shell chrome, unified status verbs with Unicode ellipsis (`…`), layout spacing instead of middle dots/pipes/slashes, and zero explanatory gray captions.

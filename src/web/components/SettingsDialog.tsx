@@ -128,7 +128,7 @@ export function SettingsDialog({
           className="shell-group flex min-h-0 flex-1 flex-col min-[720px]:flex-row"
         >
           <div className="settings-categories flex shrink-0 flex-col min-[720px]:w-45">
-            <div aria-hidden="true" data-window-drag className="settings-category-header flex shrink-0 items-center px-4 max-[719px]:hidden">
+            <div aria-hidden="true" data-window-drag className="settings-category-header flex shrink-0 items-center px-5 max-[719px]:hidden">
               Settings
             </div>
             <TabsList
@@ -156,7 +156,7 @@ export function SettingsDialog({
                       document.dispatchEvent(new CustomEvent("settings-providers-reset"));
                     }
                   }}
-                  className="settings-cat relative flex shrink-0 cursor-pointer items-center gap-2 rounded-panel px-2 type-row whitespace-nowrap text-list-ink transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] max-[719px]:rounded-xs"
+                  className="settings-cat relative flex shrink-0 cursor-pointer items-center gap-2 rounded-pill px-3 type-row whitespace-nowrap text-list-ink transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] max-[719px]:rounded-xs"
                 >
                   <Icon className="size-4 shrink-0 text-list-ink-soft max-[719px]:hidden" aria-hidden="true" />
                   <span className="trim-cap">{label}</span>

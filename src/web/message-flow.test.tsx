@@ -225,9 +225,9 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(bubble).not.toHaveTextContent("Done");
     expect(bubble).not.toHaveTextContent("按钮统一成 36px");
     const userBubble = list([makeUserMessage({ id: 1 })]).container.querySelector("[data-bubble]") as HTMLElement;
-    expect(bubble).toHaveClass("rounded-sm", "text-minor", "hover:bg-hover");
+    expect(bubble).toHaveClass("rounded-pill", "text-minor", "hover:bg-hover");
     expect(bubble).not.toHaveClass("border", "bg-background");
-    expect(userBubble.className).not.toMatch(/rounded-(?!sm\b)/);
+    expect(userBubble).toHaveClass("rounded-bubble");
     expect(row.innerHTML).not.toContain("Piece「");
     await userEvent.click(bubble);
     expect(onOpenWorker).toHaveBeenCalledWith(30);

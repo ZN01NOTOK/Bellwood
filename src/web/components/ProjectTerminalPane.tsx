@@ -38,7 +38,7 @@ export function ProjectTerminalTrigger({ state, onToggle }: ProjectTerminalTrigg
   if (!state.visible) return null;
   return <Button variant="ghost" size="icon" data-terminal-trigger aria-label={state.label} title={state.label}
     aria-expanded={state.expanded} disabled={state.disabled} onClick={onToggle}
-    className={cn(HEADER_TOOL_CLASS, "relative", state.expanded && "bg-hover text-foreground")}>
+    className={cn(HEADER_TOOL_CLASS, "relative")}>
     <Terminal {...HEADER_ICON} />
     {state.runningDot && <span data-testid="terminal-running-dot" className="absolute top-1 right-1 size-1.5 rounded-full bg-status-active ring-2 ring-background" />}
   </Button>;

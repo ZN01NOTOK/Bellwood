@@ -112,7 +112,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
       />,
     );
     const button = screen.getByRole("button", { name: "Side chat" });
-    expect(button).toHaveClass("size-8", "rounded-sm");
+    expect(button).toHaveClass("size-8", "rounded-full");
     expect(button).not.toHaveAttribute("title");
     expect(button.textContent).toBe("");
     expect(button.textContent).not.toMatch(/\d/);

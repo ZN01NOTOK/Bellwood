@@ -147,7 +147,7 @@ describe("ThreadCard", () => {
       />,
     );
     const closedBtn = screen.getByRole("button");
-    expect(closedBtn).toHaveClass("rounded-sm", "hover:bg-hover");
+    expect(closedBtn).toHaveClass("rounded-pill", "hover:bg-hover");
     expect(closedBtn).not.toHaveClass("border", "bg-open");
     expect(closedBtn.querySelector("[data-dot]")).toHaveClass("shrink-0");
 

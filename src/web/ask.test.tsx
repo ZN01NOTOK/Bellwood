@@ -429,7 +429,7 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     expect(row).toContainElement(send);
     expect(row).toHaveAttribute("data-card-reply", "row");
     expect(row).toHaveClass("card-reply-row", "-mx-4", "pl-4");
-    expect(row.className).not.toMatch(/shadow-\[var\(--shadow-tile\)\]|border-border-strong|rounded-sm/);
+    expect(row.className).not.toMatch(/shadow-\[var\(--shadow-selected\)\]|border-border-strong|rounded-sm/);
     expect(card).toHaveClass("overflow-hidden", "rounded-shell");
     expect(send).toHaveClass("size-8", "rounded-pill", "send-button");
 

@@ -14,7 +14,7 @@ export const COMPOSER_MAX_HEIGHT_PX = 180;
 export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;
 export const COMPOSER_WRAP_PROBE_CHARS = 512;
 export const HEADER_ICON = { className: "size-4", strokeWidth: 1.75 } as const;
-export const HEADER_TOOL_CLASS = "touch-slot size-8 shrink-0 rounded-sm text-muted-foreground hover:text-foreground aria-expanded:bg-hover";
+export const HEADER_TOOL_CLASS = "touch-slot size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground aria-expanded:bg-hover-strong aria-expanded:text-foreground";
 export const SECOND_TICK_MS = 1_000;
 export const MINUTE_TICK_MS = 60_000;
 // Usage re-reads the daemon snapshot this often only while a vendor probe is in flight.

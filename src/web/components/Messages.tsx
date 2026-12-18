@@ -67,7 +67,7 @@ export interface MessageActions {
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
 }
 
-export const BUBBLE = "rounded-sm w-fit max-w-full px-4 py-2.5 leading-relaxed";
+export const BUBBLE = "rounded-bubble w-fit max-w-full px-4 py-2.5 leading-relaxed";
 export const SECONDARY = "text-minor text-muted-foreground";
 export const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 

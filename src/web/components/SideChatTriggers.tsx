@@ -1,6 +1,5 @@
 import { Button } from "../ui/button.tsx";
 import { MessageSquare } from "../ui/icons.ts";
-import { cn } from "../lib/utils.ts";
 import { HEADER_ICON, HEADER_TOOL_CLASS } from "../limits.ts";
 
 export interface SideChatHeaderButtonProps {
@@ -15,7 +14,7 @@ export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat }
     <Button
       variant="ghost"
       size="icon"
-      className={cn(HEADER_TOOL_CLASS, active && "bg-hover text-foreground")}
+      className={HEADER_TOOL_CLASS}
       aria-label="Side chat"
       aria-expanded={active}
       disabled={disabled || busy}

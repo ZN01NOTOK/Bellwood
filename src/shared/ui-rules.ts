@@ -257,6 +257,17 @@ export const UI_RULES = [
     ],
   },
   {
+    id: "ui:pill-circle-shapeless",
+    category: "controls",
+    rule: "Interactive and grouped controls are pills: fields, reply fields, buttons, segmented tabs, sidebar and Router rows, dropdown triggers and single-line bubbles. Icon-only buttons are 32px circles, transparent at rest, lightly filled on hover and filled when active. Text, headings and dividers have no shape. Wrapping bubbles use the 24px bubble radius and wrapping decision options the 16px card radius. Selected rows, tabs and categories fill their pill and carry --shadow-selected; other shadows belong only to overlays.",
+    whenToUse: ["Sidebar, header toolbars, work panel tabs, Settings categories and controls, message bubbles, and terminal tools."],
+    neverUse: ["8px or 12px boxed rows, categories or header icon tiles", "Square, outlined or underlined selection on desktop", "Shadows on resting bubbles or buttons"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" },
+      { kind: "visual-rubric", principleId: "S4" },
+    ],
+  },
+  {
     id: "ui:unified-control-and-icon-scale",
     category: "controls",
     rule: "Headers lock to h-11 (popovers h-10), inputs/selects/standard rows to h-8, comfortable rows to min-h-10, icon buttons to size-8 (size-4 SVG) or size-6 (size-3 SVG), switches to h-6 w-10 p-1, and linear icons to the 4-tier rem scale.",
@@ -391,7 +402,7 @@ export const INTERACTION_STATES: readonly InteractionStateSpec[] = [
   { state: "Hover", visualRule: "Shift fill one solid step (--hover, --send-hover, --danger-hover); never lift with glow." },
   { state: "Focus-Visible", visualRule: "2px solid --border-focus outline (offset 1px) or field-focus ring; never suppressed by outline-none." },
   { state: "Pressed", visualRule: "Shift fill one solid darker step (--send-press, --danger-press, or subtle solid mix) at 120ms." },
-  { state: "Selected", visualRule: "Use neutral selection fills. Menu selection shows only a checkmark until hover." },
+  { state: "Selected", visualRule: "Fill the pill or circle with a neutral selection color plus --shadow-selected on rows, tabs and categories. Menu selection shows only a checkmark until hover." },
   { state: "Disabled", visualRule: "100% opaque muted fill and accessible ink (never opacity-40/50/60)." },
   { state: "Invalid", visualRule: "1px --danger border and concise inline error text in --danger." },
   { state: "Read-Only / Offline", visualRule: "Solid neutral fill and solid muted indicator token; never translucent dot." },

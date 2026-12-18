@@ -345,13 +345,7 @@ export function WorkerWorkPanel({
           sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
           workerReadonly={sideChat || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
-          backLabel={
-            sideChat
-              ? "Back to previous panel"
-              : !mobile && c.workerPmEntry
-                ? `Back to ${c.workerPmEntry.name}`
-                : "Back"
-          }
+          backLabel={sideChat ? "Back to previous panel" : "Back"}
           onBack={sideChat ? exit : mobile ? onBack : () => openConversation(true)}
           {...(mobile ? {} : { onClose: () => openConversation(false) })}
           onStop={() => void hub.stop(workerId)}

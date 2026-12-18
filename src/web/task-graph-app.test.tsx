@@ -280,7 +280,8 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     act(() => ws.push(messageChange(11, "message.created", makeWorkerLine({
       id: 101, line: { workerId: 4, workerConversationId: 31, title: "零散的活", event: "ended" },
     }))));
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
     await user.click(await within(sidePanel()).findByRole("tab", { name: "Completed 1" }));
     expect(await within(sidePanel()).findByRole("button", { name: /零散的活/ })).toBeInTheDocument();
     expect(api.callsTo("GET", /\/completed$/)).toHaveLength(2);
@@ -992,14 +993,14 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     // 1) Mini-graph ended done node
     await user.click(within(rail).getByRole("button", { name: "已完成步骤, done" }));
     await waitFor(() => expect(window.location.hash).toBe("#/w/501"));
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
 
     // 2) Frontier strip ended failed row
     const failRow = within(sidePanel()).getByRole("button", { name: /审查打回\s*Failed/ });
     await user.click(failRow);
     await waitFor(() => expect(window.location.hash).toBe("#/w/503"));
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
 
     // 3) Earlier Worker popover on the graph card
@@ -1011,7 +1012,7 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     expect(earlierBtn).toHaveTextContent("Earlier attempt");
     await user.click(earlierBtn);
     await waitFor(() => expect(window.location.hash).toBe("#/w/502"));
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
 
     // 4) Completed historical graph, expanded inline
@@ -1157,7 +1158,7 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
 
     await act(async () => { lookupGate.resolve(); });
     expect(window.location.hash).toBe("#/w/31");
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(sidePanel);
     expect(window.location.hash).toBe("#/c/1");
   });

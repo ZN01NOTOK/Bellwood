@@ -232,13 +232,14 @@ describe("Old Worker opened from the Completed tab while its owning PM is unknow
     await browserBackToStart();
   });
 
-  it("after the lookup confirms the owner, Back to that PM also reuses the entry it came from", async () => {
+  it("after the lookup confirms the owner, a generic Back also reuses the entry it came from", async () => {
     const user = await openCompleted();
     await user.click(within(await screen.findByRole("tabpanel")).getByRole("button", { name: /旧活/ }));
     await inLookup();
     act(() => release(2));
-    await screen.findByRole("button", { name: "Back to 阿青" });
-    await backToCompleted(user, "Back to 阿青");
+    await waitFor(() => expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", placeholder("阿青")));
+    expect(screen.queryByRole("button", { name: /^Back to / })).toBeNull();
+    await backToCompleted(user);
     await browserBackToStart();
   });
 
@@ -311,10 +312,12 @@ describe("Old Worker opened from an explicit own-computer address while its owne
     await browserBackToStart();
   });
 
-  it("after the lookup confirms the owner, Back to that PM also reuses the original visit", async () => {
+  it("after the lookup confirms the owner, a generic Back also reuses the original visit", async () => {
     const user = await openFromDocument();
     act(() => release(2));
-    await backToDocument(user, "Back to 阿青");
+    await waitFor(() => expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", placeholder("阿青")));
+    expect(screen.queryByRole("button", { name: /^Back to / })).toBeNull();
+    await backToDocument(user, "Back");
     await browserBackToStart();
   });
 });

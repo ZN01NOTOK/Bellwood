@@ -33,7 +33,7 @@ import { ModelCatalogProvider } from "./models.tsx";
 import type { WorkerEntry } from "./selectors.ts";
 import { sideChatDraftKey } from "./side-chat-draft.ts";
 import { useDraftStore, useStagingStore } from "./upload.ts";
-import { workPanelExitsOf, workPanelOf } from "./side-panel.ts";
+import { workPanelOf } from "./side-panel.ts";
 import {
   makeCapabilitiesView,
   makeFolder,
@@ -269,32 +269,6 @@ describe("workPanelOf", () => {
     expect(workPanelOf({ route: { view: "router" }, open: true, tab: "active" })).toBeNull();
     expect(workPanelOf({ route: { view: "settings" }, open: true, tab: "active" })).toBeNull();
     expect(workPanelOf({ route: null, open: true, tab: "active" })).toBeNull();
-  });
-});
-
-describe("workPanelExitsOf", () => {
-  const conv = { view: "conversation" as const, id: 7 };
-
-  it("sends Worker back to the conversation with the panel open on the remembered tab", () => {
-    expect(workPanelExitsOf({ kind: "worker", workerId: 99 }, conv)).toEqual({
-      close: conv,
-      back: conv,
-    });
-  });
-
-  it("sends an Info page back to the Info summary", () => {
-    expect(workPanelExitsOf({ kind: "info", pmId: 3, page: "memory" }, conv)).toEqual({
-      close: conv,
-      back: { view: "profile", pmId: 3 },
-    });
-    expect(workPanelExitsOf({ kind: "info", pmId: 3, page: null }, conv)).toEqual({
-      close: conv,
-      back: null,
-    });
-    expect(workPanelExitsOf({ kind: "tab", tab: "active" }, conv)).toEqual({
-      close: conv,
-      back: null,
-    });
   });
 });
 

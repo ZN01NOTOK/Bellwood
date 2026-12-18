@@ -42,7 +42,6 @@ import {
 import {
   captureSideChatReturnTarget,
   resolveSideChatExit,
-  workPanelExitsOf,
   workPanelOf,
   type SideChatDraftView,
 } from "./side-panel.ts";
@@ -90,14 +89,10 @@ function DraftPaneHarness({
 }
 
 describe("side chat UX web unchanged regression rules", () => {
-  it("U6: preserves existing workPanelOf and workPanelExitsOf behavior for tab, info, and task worker routes", () => {
+  it("U6: preserves existing workPanelOf behavior for tab and task worker routes", () => {
     const conv = { view: "conversation", id: 12 } as const;
     expect(workPanelOf({ route: { view: "worker", id: 30 }, open: false, tab: "active" })).toEqual({ kind: "worker", workerId: 30 });
     expect(workPanelOf({ route: conv, open: true, tab: "completed" })).toEqual({ kind: "tab", tab: "completed" });
-    expect(workPanelExitsOf({ kind: "info", pmId: 5, page: "memory" }, conv)).toEqual({
-      close: conv,
-      back: { view: "profile", pmId: 5 },
-    });
   });
 });
 

@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
 import { routeDeviceOf } from "./devices.ts";
 import { errorText, newClientId } from "./format.ts";
-import { routeHash } from "./route.ts";
+import { parseRoute, routeHash } from "./route.ts";
 import { activeSideChatDraftFor, createReturnTargetStore, sideChatDraftKey, submitSideChatDraft } from "./side-chat-draft.ts";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import type { ConversationId, PmId } from "../shared/index.ts";
 import {
-  captureSideChatReturnTarget, liveReturnSource, resolveSideChatExit, workPanelOf, type SideChatDraftView, type WorkPanelReturnTarget,
+  captureSideChatReturnTarget, liveReturnSource, pmPlaceOf, resolveSideChatExit, workPanelOf, type SideChatDraftView, type WorkPanelReturnTarget,
 } from "./side-panel.ts";
 import { uploadFiles, useStagingStore } from "./upload.ts";
 import { pushedFrom } from "./workbench-nav.ts";
@@ -50,12 +50,13 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   const pmId = pm?.id;
   const { activeId, openWorkerConversation, workTab, toggleRail, setWorkTab } = c;
   const page = route && !model.navigation.nav.settings ? routeHash(route) : "";
-  const scope = useMemo(() => pmId !== undefined && activeId !== null && pm?.archivedAt == null && page
-    ? { deviceKey: current.key, pmId, pmConversationId: activeId } : null, [activeId, pmId, pm?.archivedAt, current.key, page]);
+  const archived = pm?.archivedAt != null;
+  const { source, scope } = useMemo(
+    () => pmPlaceOf({ deviceKey: current.key, pmId, pmConversationId: activeId, page, archived }), [current.key, pmId, activeId, page, archived]);
   const origin = useMemo((): WorkPanelReturnTarget => {
     const target = captureSideChatReturnTarget(workPanelOf({ route, open: panelOpen, tab: workTab }), workTab);
-    return { ...target, ...(restorePreview ? { restorePreview } : {}), ...(scope ? { source: { ...scope, page } } : {}) };
-  }, [route, panelOpen, workTab, restorePreview, scope, page]);
+    return { ...target, ...(restorePreview ? { restorePreview } : {}), ...(source ? { source } : {}) };
+  }, [route, panelOpen, workTab, restorePreview, source]);
   const [entry, setEntry] = useState<{ page: string; draft: SideChatDraftView } | null>(null);
   const draft = entry?.page === page ? activeSideChatDraftFor(entry.draft, scope) : null;
   useEffect(() => {
@@ -104,7 +105,10 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   }, [scope, draft, origin, count, hub.client, targets, location, openWorkerConversation]);
 
   const returnTo = (conversationId: ConversationId, railPmId: PmId | undefined, returnTarget: WorkPanelReturnTarget | null, workerId?: number) => {
-    const conversation = { view: "conversation", id: conversationId, ...routeDeviceOf(current.key) } as const;
+    // Address the return the way the visit this entry came from was addressed, so history reuses that visit instead of an equivalent URL.
+    const visited = liveReturnSource(returnTarget, current.key, pushedFrom());
+    const device = visited ? parseRoute(visited.page)?.device : routeDeviceOf(current.key).device;
+    const conversation = { view: "conversation", id: conversationId, ...(device === undefined ? {} : { device }) } as const;
     const next = resolveSideChatExit({
       conversation, returnTarget,
       fallbackTab: workTab, closingWorkerId: workerId,

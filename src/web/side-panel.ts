@@ -56,30 +56,10 @@ export function workPanelOf({ route, open, tab, preview, sideChatDraft }: WorkPa
   return open ? { kind: "tab", tab } : null;
 }
 
-export interface WorkPanelExits {
-  close: ScopedRoute;
-  /** Where the back arrow goes, or null when the header shows tabs instead. */
-  back: ScopedRoute | null;
-}
-
 export interface ResolvedSideChatExit {
   readonly route: ScopedRoute;
   readonly tab?: Exclude<WorkPanelTab, "info">;
   readonly keepPanelOpen: boolean;
-}
-
-export function workPanelExitsOf(
-  content: WorkPanelContent,
-  conversation: Extract<ScopedRoute, { view: "conversation" }>,
-): WorkPanelExits {
-  const onDevice = conversation.device === undefined ? {} : { device: conversation.device };
-  if (content.kind === "worker" || content.kind === "side_chat_draft") {
-    return { close: conversation, back: conversation };
-  }
-  if (content.kind === "info" && content.page !== null) {
-    return { close: conversation, back: { view: "profile", pmId: content.pmId, ...onDevice } };
-  }
-  return { close: conversation, back: null };
 }
 
 export function captureSideChatReturnTarget(
@@ -88,6 +68,26 @@ export function captureSideChatReturnTarget(
 ): WorkPanelReturnTarget {
   if (current?.kind === "preview") return { kind: "tab", tab: fallbackTab };
   return current?.kind === "side_chat_draft" ? current.draft.returnTarget : current ?? { kind: "tab", tab: fallbackTab };
+}
+
+export interface PmPlace {
+  readonly source: ReturnSource | null;
+  readonly scope: Omit<ReturnSource, "page"> | null;
+}
+
+const NO_PLACE: PmPlace = { source: null, scope: null };
+
+/** Back can return to any PM page that was read; only an unarchived PM's page can hold a new side chat. */
+export function pmPlaceOf({ deviceKey, pmId, pmConversationId, page, archived }: {
+  deviceKey: string;
+  pmId: PmId | undefined;
+  pmConversationId: ConversationId | null;
+  page: string;
+  archived: boolean;
+}): PmPlace {
+  if (pmId === undefined || pmConversationId === null || !page) return NO_PLACE;
+  const scope = { deviceKey, pmId, pmConversationId };
+  return { source: { ...scope, page }, scope: archived ? null : scope };
 }
 
 // History keeps only URLs, so the page this entry was pushed from ties a stored origin to the current visit.

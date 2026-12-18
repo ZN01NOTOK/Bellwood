@@ -8,7 +8,6 @@ import { routeHash } from "../route.ts";
 import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type WorkerEntry } from "../selectors.ts";
 import { useServerInfo } from "../server-info.tsx";
 import type { useShellModel } from "../shell-model.ts";
-import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
@@ -319,15 +318,10 @@ export function WorkerWorkPanel({
   const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
-    if (c.active === null) exitSideChat(workerId, keepPanel);
+    if (keepPanel || c.active === null) exitSideChat(workerId, keepPanel);
     else {
-      const conversation = { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const;
-      const exits = workPanelExitsOf({ kind: "worker", workerId }, conversation);
-      if (keepPanel) model.navigation.revisitPage(exits.back ?? conversation, () => c.toggleRail(true));
-      else {
-        c.toggleRail(false);
-        navigate(exits.close);
-      }
+      c.toggleRail(false);
+      navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
     }
   }
 

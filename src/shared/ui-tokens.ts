@@ -623,6 +623,7 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--foreground-soft", bg: "--panel", minRatio: 7, darkMinRatio: 6.4, scope: "text" },
   { fg: "--link", bg: "--background", minRatio: 4.5, scope: "text" },
   { fg: "--link", bg: "--panel", minRatio: 4.5, scope: "text" },
+  { fg: "--link", bg: "--hover-strong", minRatio: 4.5, scope: "text" },
   { fg: "--foreground-soft", bg: "--hover", minRatio: 4.5, scope: "text" },
   { fg: "--foreground-soft", bg: "--hover-strong", minRatio: 4.5, scope: "text" },
   { fg: "--graph-caption", bg: "--background", minRatio: 4.5, scope: "text" },

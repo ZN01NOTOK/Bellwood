@@ -1435,14 +1435,8 @@ input[type="search"]::-webkit-search-cancel-button {
 .markdown a,
 .markdown [data-file-link] {
   color: var(--link);
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--link) 35%, var(--background));
-  text-decoration-thickness: 1px;
+  text-decoration: underline 1px currentColor;
   text-underline-offset: 3px;
-}
-.markdown a:hover,
-.markdown [data-file-link]:hover {
-  text-decoration-color: currentColor;
 }
 .markdown [data-file-link] {
   display: inline;

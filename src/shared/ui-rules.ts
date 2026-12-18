@@ -57,7 +57,7 @@ export const UI_RULES = [
   {
     id: "ui:neutral-surfaces",
     category: "invariants",
-    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, vendor marks, and link text in --link blue with a faint resting underline. Use line icons and text shimmer for progress.",
+    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, vendor marks, and link text in --link blue with a thin currentColor underline. Use line icons and text shimmer for progress.",
     whenToUse: ["All shell chrome, navigation rails, content sheets, settings cards, and icon choices."],
     neverUse: ["Pixel art", "Colored action labels"],
     enforcedBy: [

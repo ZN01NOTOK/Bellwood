@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { contrastRatio } from "../../shared/slimes.ts";
 import { DARK_COLORS, SOLID_COLOR_TOKENS } from "../../shared/ui-tokens.ts";
 import { INLINE_LINK_CLASS } from "../components/Deliverables.tsx";
 import { HEADER_TOOL_CLASS, SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
@@ -33,15 +34,21 @@ describe("界面标准：共用组件", () => {
     expect(css).not.toMatch(/\.work-panel-tab \{\s*border-radius: var\(--radius-sm\)/);
   });
 
-  it("draws links as blue --link text with a faint resting underline that darkens on hover", () => {
+  it("draws links as blue --link text with a resting thin currentColor underline that clears 3:1 on every link surface", () => {
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-    expect(INLINE_LINK_CLASS.split(" ")).toEqual(expect.arrayContaining(["text-link", "underline", "hover:decoration-link"]));
-    expect(INLINE_LINK_CLASS).toContain("decoration-[color-mix(in_srgb,var(--link)_35%,var(--background))]");
+    const classes = INLINE_LINK_CLASS.split(" ");
+    expect(classes).toEqual(expect.arrayContaining(["text-link", "underline", "decoration-current", "decoration-1"]));
+    expect(classes.filter((c) => c.startsWith("hover:") || c.includes("color-mix"))).toEqual([]);
     const css = read("../styles.css");
     const block = css.slice(css.indexOf(".markdown a,"), css.indexOf("}", css.indexOf(".markdown a,")));
     expect(block).toContain("color: var(--link);");
-    expect(block).toContain("text-decoration: underline;");
-    expect(block).toContain("text-decoration-color: color-mix(in srgb, var(--link) 35%, var(--background));");
+    expect(block).toContain("text-decoration: underline 1px currentColor;");
+    expect(css).not.toMatch(/\.markdown a:hover|\.markdown \[data-file-link\]:hover|color-mix\(in srgb, var\(--link\)/);
+    for (const theme of [SOLID_COLOR_TOKENS, DARK_COLORS]) {
+      for (const surface of ["--background", "--panel", "--hover-strong", "--settings-card"] as const) {
+        expect(contrastRatio(theme["--link"], theme[surface])).toBeGreaterThanOrEqual(3);
+      }
+    }
     expect(SOLID_COLOR_TOKENS["--link"]).not.toBe(SOLID_COLOR_TOKENS["--foreground"]);
     expect(DARK_COLORS["--link"]).not.toBe(DARK_COLORS["--foreground"]);
     expect(read("../components/RouterStream.tsx")).not.toContain("ExternalLink");

@@ -40,7 +40,7 @@ export function useSideChatSend(send: SideChatSend) {
 }
 
 export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, showMobileList: (routeChanges: boolean) => void, restorePreview: (() => void) | null) {
-  const { route, current, state, hub, navigate } = model;
+  const { route, current, state, hub, navigate, replace } = model;
   const pm = c.active?.pm;
   const pmId = pm?.id;
   const { activeId, openWorkerConversation, workTab, toggleRail, setWorkTab } = c;
@@ -67,7 +67,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     draftFiles.retain(key => draft !== null && key === targetKey);
   }, [draftFiles, draft, targetKey]);
   const scopedTargets = useRef<{ key: string | null; store: ReturnType<typeof createReturnTargetStore> } | null>(null);
-  if (!scopedTargets.current || scopedTargets.current.key !== targetKey) {
+  // An unknown owner (worker lookup in flight) keeps the last device and PM's origins; only a different known owner drops them.
+  if (!scopedTargets.current || (targetKey !== null && scopedTargets.current.key !== targetKey)) {
     scopedTargets.current = { key: targetKey, store: createReturnTargetStore() };
   }
   const targets = scopedTargets.current.store;
@@ -96,8 +97,15 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     } else targets.take(result.conversationId);
   }, [scope, draft, origin, count, hub.client, targets, location, openWorkerConversation]);
 
-  const exit = (workerId?: number) => {
-    if (activeId === null || latest.current !== location) return;
+  const exit = (workerId?: number, keepPanel = true) => {
+    if (latest.current !== location) return;
+    if (activeId === null) {
+      // Without a known owning PM there is no conversation to fall back to, so never guess one.
+      toggleRail(keepPanel);
+      if (window.history.state?.hub) window.history.back();
+      else replace(null);
+      return;
+    }
     if (draft && restorePreview) {
       discard();
       return;

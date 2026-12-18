@@ -304,7 +304,7 @@ export function WorkerWorkPanel({
 }: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
   notices: React.ReactNode;
   workerId: number;
-  exitSideChat: (id: number) => void;
+  exitSideChat: (id: number, keepPanel?: boolean) => void;
 }) {
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
@@ -318,9 +318,9 @@ export function WorkerWorkPanel({
   const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
-    c.toggleRail(keepPanel);
-    if (c.active === null) c.routerSummary.onSelect();
+    if (c.active === null) exitSideChat(workerId, keepPanel);
     else {
+      c.toggleRail(keepPanel);
       const conversation = { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const;
       const exits = workPanelExitsOf({ kind: "worker", workerId }, conversation);
       navigate((keepPanel ? exits.back : exits.close) ?? conversation);

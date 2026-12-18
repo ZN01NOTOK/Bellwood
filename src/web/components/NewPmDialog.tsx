@@ -1,5 +1,6 @@
-import { Loader2, Pencil, TriangleAlert } from "../ui/icons.ts";
-import { useMemo, useState, type ReactNode } from "react";
+import { StatusShimmer } from "./StatusShimmer.tsx";
+import { Loader2, TriangleAlert } from "../ui/icons.ts";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   MAX_PERSONA_BYTES,
   isSelectable,
@@ -10,9 +11,8 @@ import {
   type ServerInfo,
 } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
-import { pickNewPmLook, type SlimeLook } from "../../shared/slimes.ts";
 import { DeviceScope, useClient } from "../device-scope.tsx";
-import { isReadOnly, type DeviceKey, type DeviceStatus } from "../devices.ts";
+import type { DeviceKey, DeviceStatus } from "../devices.ts";
 import { errorText, nameError, errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useModelCatalog, useModelCatalogs } from "../models.tsx";
@@ -23,8 +23,6 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogForm } from "../
 import { Input, Textarea } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { AgentRows, draftOf, settingOf, type AgentDraft } from "./AgentRows.tsx";
-import { Avatar } from "./Avatar.tsx";
-import { SlimePicker } from "./SlimePicker.tsx";
 import { CollapsibleGroup, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { newPmDefaultVendor, newPmProviderNotice } from "./new-pm-provider.ts";
 
@@ -35,26 +33,30 @@ export interface NewPmDevice {
   name: string;
   status: DeviceStatus;
   client: HubClient;
+  canWrite?: () => boolean;
+  canReceiveCreated?: () => boolean;
   server: ServerInfo;
-  takenLooks: readonly SlimeLook[];
 }
 
 function NewPmForm({
   mobile,
   deviceRow,
-  takenLooks,
+  canWrite,
   onCreated,
   onManageProviders,
 }: {
   mobile: boolean;
   deviceRow: ReactNode;
-  takenLooks: readonly SlimeLook[];
+  canWrite: () => boolean;
   onCreated: (conversationId: ConversationId) => void;
   onManageProviders?: () => void;
 }) {
   const client = useClient();
-  const [pickedLook, setPickedLook] = useState<SlimeLook | null>(null);
-  const look = pickedLook ?? pickNewPmLook(takenLooks, 0);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const allCatalogs = useModelCatalogs();
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
@@ -75,10 +77,12 @@ function NewPmForm({
   const agentCatalog = useModelCatalog(agent.vendor);
   const agentResult = settingOf(agent, agentCatalog);
   const vendorUsable = isSelectable(agentCatalog.availability);
-  const canSubmit = cleanName !== null && !personaTooLong && agentResult.ok && vendorUsable && !busy;
+  const writable = canWrite();
+  const canSubmit = writable && cleanName !== null && !personaTooLong && agentResult.ok && vendorUsable && !busy;
   const providerNotice = newPmProviderNotice(agentCatalog, allCatalogs);
 
   const pickFolder = async () => {
+    if (!canWrite()) return;
     setPicking(true);
     setPickError(null);
     try {
@@ -94,7 +98,7 @@ function NewPmForm({
 
   const submit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (cleanName === null || !canSubmit || !agentResult.ok) return;
+    if (cleanName === null || !canSubmit || !agentResult.ok || !canWrite()) return;
     setBusy(true);
     setError(null);
     try {
@@ -107,11 +111,11 @@ function NewPmForm({
         ...(effort !== null ? { effort } : {}),
         persona,
         ...(mainFolder ? { folder: mainFolder } : {}),
-        ...(pickedLook !== null ? { look: pickedLook } : {}),
       });
-      onCreated(res.conversationId);
+      if (active.current) onCreated(res.conversationId);
     } catch (err) {
       setError(errorText(err));
+    } finally {
       setBusy(false);
     }
   };
@@ -121,14 +125,6 @@ function NewPmForm({
       <DialogBody className={mobile ? "mx-0 my-0 px-4 py-4" : undefined}>
         <div className="info-list grid grid-cols-1">
           <div className="flex items-center gap-3 pb-3">
-            <SlimePicker look={look} onChange={setPickedLook}>
-              <button type="button" aria-label="Change look" title="Change look" className="info-avatar touch-target shrink-0">
-                <Avatar look={look} size={44} />
-                <span aria-hidden="true" className="info-avatar-pen">
-                  <Pencil className="size-2.5" aria-hidden="true" />
-                </span>
-              </button>
-            </SlimePicker>
             <div className="min-w-0 flex-1">
               <Input
                 aria-label="Name"
@@ -160,7 +156,7 @@ function NewPmForm({
                     onChange={(e) => setFolder(e.target.value)}
                   />
                   {canPick && (
-                    <InfoAction className="shrink-0" disabled={picking || busy} onClick={() => void pickFolder()}>
+                    <InfoAction className="shrink-0" disabled={!writable || picking || busy} onClick={() => void pickFolder()}>
                       {picking && <Loader2 className="size-3.5" aria-hidden="true" />}
                       Choose…
                     </InfoAction>
@@ -210,8 +206,7 @@ function NewPmForm({
       )}
       <DialogFooter className={mobile ? "border-t border-border bg-panel px-4 py-3" : undefined}>
         <Button type="submit" size={mobile ? "default" : "sm"} disabled={!canSubmit} className={mobile ? "h-11 w-full" : undefined}>
-          {busy && <Loader2 aria-hidden="true" />}
-          {busy ? "Creating…" : "Create"}
+          {busy ? <StatusShimmer text="Creating…" /> : "Create"}
         </Button>
       </DialogFooter>
     </DialogForm>
@@ -241,15 +236,16 @@ export function NewPmDialog({
         fullScreen={mobile}
         onOpenAutoFocus={mobile ? (e) => e.preventDefault() : undefined}
       >
-        {devices.length > 0 ? (
+        {open && (
           <DevicePicker
+            key={defaultDevice}
             mobile={mobile}
             devices={devices}
             defaultDevice={defaultDevice}
             onCreated={onCreated}
             {...(onManageProviders !== undefined ? { onManageProviders } : {})}
           />
-        ) : null}
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -269,7 +265,8 @@ function DevicePicker({
   onManageProviders?: (device: DeviceKey) => void;
 }) {
   const [key, setKey] = useState(defaultDevice);
-  const device = devices.find((d) => d.key === key) ?? devices[0]!;
+  const device = devices.find((d) => d.key === key);
+  if (!device) return <p role="status">Computer unavailable</p>;
   const deviceRow =
     devices.length > 1 ? (
       <SettingsRow label="Device">
@@ -280,7 +277,7 @@ function DevicePicker({
             </SelectTrigger>
             <SelectContent>
               {devices.map((d) => (
-                <SelectItem key={d.key} value={d.key} disabled={isReadOnly(d.status)}>
+                <SelectItem key={d.key} value={d.key} disabled={d.status !== "online"}>
                   {d.name}
                 </SelectItem>
               ))}
@@ -295,8 +292,8 @@ function DevicePicker({
         key={device.key}
         mobile={mobile}
         deviceRow={deviceRow}
-        takenLooks={device.takenLooks}
-        onCreated={(conversationId) => onCreated(device.key, conversationId)}
+        canWrite={() => device.status === "online" && device.canWrite?.() !== false}
+        onCreated={(conversationId) => { if (device.canReceiveCreated?.() !== false) onCreated(device.key, conversationId); }}
         {...(onManageProviders !== undefined ? { onManageProviders: () => onManageProviders(device.key) } : {})}
       />
     </DeviceScope>

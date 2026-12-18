@@ -313,13 +313,12 @@ describe("Router 第 2 波：路由与默认落地页", () => {
     expect(screen.queryByRole("region", { name: "Needs You" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Load earlier" })).toBeNull();
 
-    // 空态：实色嫩芽铃 + All clear
+    // 空态：All clear
     const main = container.querySelector("main")!;
     const allClear = within(main).getByText("All clear");
     expect(allClear).toBeInTheDocument();
     const emptyAvatar = allClear.parentElement?.querySelector("[data-slot='router-avatar']");
-    expect(emptyAvatar).not.toBeNull();
-    expect(emptyAvatar!.className).not.toContain("opacity-");
+    expect(emptyAvatar).toBeNull();
   });
 
   it("手机外壳空 hash 保持列表页首页（底栏 TabBar 挂 Router 入口且不带激活态），点击进入 #/router，点 Projects 退回列表页", async () => {
@@ -349,7 +348,7 @@ describe("Router 第 2 波：路由与默认落地页", () => {
 });
 
 describe("最左栏嫩芽铃入口与项目列表去重", () => {
-  it("AppRail 渲染 4.5rem 置顶 RouterAvatar 与跨机等待徽标，列表不再重复渲染 Needs You 分组", async () => {
+  it("Sidebar 渲染 置顶铃铛 与跨机等待徽标，列表不再重复渲染 Needs You 分组", async () => {
     const localSnap = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
@@ -409,7 +408,7 @@ describe("最左栏嫩芽铃入口与项目列表去重", () => {
     const rail = await screen.findByRole("navigation", { name: "Workspace" });
     const routerBtn = await within(rail).findByRole("button", { name: /Router/ });
     expect(routerBtn).toHaveAttribute("aria-current", "page");
-    expect(routerBtn.querySelector("[data-slot='router-avatar']")).not.toBeNull();
+    expect(routerBtn.querySelector("[data-slot='router-avatar']")).toBeNull();
     expect(routerBtn.className).not.toContain("jelly");
     await waitFor(() => expect(screen.getByTestId("rail-router-badge")).toHaveTextContent("2"));
 
@@ -502,17 +501,19 @@ describe("Needs You 托盘", () => {
     expect(routerScroll!.contains(timeline())).toBe(true);
     expect(timeline().className).not.toContain("overflow-y-auto");
 
-    // 只有第一张是卡片，其余每张一行（问题第一行截断，全文在 title）
+    // 只有第一张是卡片，其余是紧凑预览（问题第一行截断，全文在 title）。
     expect(tray.querySelectorAll("article")).toHaveLength(1);
     const rows = within(tray).getAllByRole("button", { expanded: false });
     expect(rows.map((r) => r.querySelector("[title]")?.getAttribute("title"))).toEqual(["是否同步更新文档？", "保留多少天历史？", "远端离线时的待决卡"]);
-    expect(rows[0]!.className).toContain("pointer-coarse:min-h-11");
+    expect(rows[0]).toHaveClass("min-h-11");
     expect(rows[0]!.querySelector(".truncate")).toHaveTextContent("是否同步更新文档？");
     expect(within(tray).queryByRole("button", { name: "Show more" })).toBeNull();
 
     // 路径 A：一键纯点选秒定（乐观隐藏），下一张自动展开
     const card1 = within(tray).getByText("接口节流窗口设多少？").closest("article")!;
     expect(within(card1).getByText("Recommended")).toBeInTheDocument();
+    expect(within(card1).getByRole("button", { name: "小林" })).toBeInTheDocument();
+    expect(within(card1).queryByText("agent-hub")).toBeNull();
     await user.click(within(card1).getByRole("button", { name: /70ms/ }));
     expect(within(tray).queryByText("接口节流窗口设多少？")).toBeNull();
     expect(localApi.callsTo("POST", /^\/api\/router\/items\/101\/resolve$/)[0]?.body).toMatchObject({ optionIndex: 0 });
@@ -528,10 +529,12 @@ describe("Needs You 托盘", () => {
     const restored = within(tray).getByText("是否同步更新文档？").closest("article")!;
     expect(within(restored).getByDisplayValue("补在第 21 节末尾")).toBeInTheDocument();
 
-    // 点一行换它展开（同时只有一张卡）；路径 C：不点选项，纯文字回车提交（optionIndex: null）
-    await user.click(within(tray).getByRole("button", { name: /保留多少天历史？/ }));
+    // 按键展开下一张卡时，焦点跟随问题；路径 C：不点选项，纯文字回车提交（optionIndex: null）。
+    within(tray).getByRole("button", { name: /保留多少天历史？/ }).focus();
+    await user.keyboard("{Enter}");
     expect(tray.querySelectorAll("article")).toHaveLength(1);
     const card3 = within(tray).getByText("保留多少天历史？").closest("article")!;
+    expect(within(card3).getByRole("heading", { name: "保留多少天历史？" })).toHaveFocus();
     await user.type(within(card3).getByLabelText("Your reply"), "改成 45 天折中{Enter}");
     await waitFor(() =>
       expect(localApi.callsTo("POST", /^\/api\/router\/items\/103\/resolve$/)[0]?.body).toMatchObject({ optionIndex: null, note: "改成 45 天折中" }),
@@ -553,7 +556,7 @@ describe("Needs You 托盘", () => {
     expect(within(offlineCard).getByText("Offline")).toBeInTheDocument();
     // 离线态使用 100% 实色中性底与 Offline 徽标，绝不用半透明淡化
     expect(offlineCard).toHaveAttribute("data-offline", "true");
-    expect(offlineCard).toHaveClass("bg-panel");
+    expect(offlineCard).toHaveClass("bg-chat-wait");
     expect(offlineCard.className).not.toContain("opacity-");
     expect(within(offlineCard).getByRole("button", { name: /方案甲/ })).toBeDisabled();
   });
@@ -1179,11 +1182,11 @@ describe("时间流：指令回合", () => {
     // 用户说的话：靠右的气泡，和项目经理对话里的用户气泡同一套
     const bubble = turn.querySelector("[data-bubble]")!;
     expect(bubble.className).toContain("bg-bubble-me");
-    expect(bubble).toHaveClass("rounded-sm");
+    expect(bubble).toHaveClass("rounded-bubble");
     expect(bubble.closest("[data-side='right']")).not.toBeNull();
     // 总助的结果：嫩芽铃头像 + Router，Markdown 全文
     expect(within(turn).getByText("Router")).toBeInTheDocument();
-    expect(turn.querySelector("[data-slot='router-avatar']")).not.toBeNull();
+    expect(turn.querySelector("[data-slot='router-avatar']")).toBeNull();
     const reply = turn.querySelector(".markdown")!;
     expect(reply.querySelector("strong")).toHaveTextContent("本机（MacBook）");
     expect(reply.textContent).not.toContain("**");
@@ -1268,7 +1271,7 @@ describe("时间流：指令回合", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveTextContent("排查 vitest 慢测");
     expect(rows[0]).toHaveTextContent("Started");
-    expect(rows[0]!.querySelector("[data-neutral='true']")).not.toBeNull();
+    expect(rows[0]!.querySelector("[data-neutral='true']")).toBeNull();
     expect(within(pieceTurn).getByText("先查 CI 缓存，再看并发数。")).toBeInTheDocument();
     await user.click(rows[0]!);
     expect(window.location.hash).toBe("#/w/30");
@@ -1660,13 +1663,14 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(tokyoHead).toHaveTextContent("Tokyo");
     expect(tokyoHead.textContent).not.toMatch(/[·|/]/);
 
-    // 链接行直接展示在正文下，不再折叠到 Show more。外链是普通行内链接（带图标，不用胶囊）；worker:N 可点；文件路径没有可预览的副本，画成普通文字
+    // 链接行直接展示在正文下，不再折叠到 Show more。外链是蓝色行内链接（不带图标，不用胶囊）；worker:N 可点；文件路径没有可预览的副本，画成普通文字
     expect(within(briefings()[1]!).queryByRole("button", { name: "Show more" })).toBeNull();
     const external = within(briefings()[1]!).getByRole("link", { name: /PR #398/ });
     expect(external).toHaveAttribute("href", "https://github.com/example/agent-hub/pull/398");
     expect(external).toHaveAttribute("target", "_blank");
     expect(external.className).not.toMatch(/rounded-full|bg-sidebar/);
-    expect(external.querySelector("svg")).not.toBeNull();
+    expect(external.querySelector("svg")).toBeNull();
+    expect(external).toHaveClass("text-link");
     const fileLabel = within(briefings()[1]!).getByText("回归报告");
     expect(fileLabel.closest("a, button")).toBeNull();
 
@@ -2348,9 +2352,10 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(popover.textContent).not.toMatch(/[·|/]/);
 
     const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
-    // jsdom 量不了版面：锁住浮层宽度跟内容走（280px 到 360px），装行的两层 grid 都是 minmax(0,1fr)，长模型名撑不宽列、只会自己截断
-    expect(popover).toHaveClass("w-max", "min-w-70", "max-w-[min(22.5rem,var(--radix-popover-content-available-width))]");
-    expect(group).toHaveClass("grid-cols-1");
+    // Keep a stable default width, but let the panel shrink below 280px when the viewport needs it.
+    expect(popover).toHaveClass("w-88", "min-w-0", "max-w-(--radix-popover-content-available-width)");
+    expect(within(popover).getByRole("heading", { name: "Router model" })).toBeVisible();
+    expect(group).toHaveClass("grid-cols-1", "desktop-model-choices");
     expect(group.parentElement).toHaveClass("grid-cols-1");
     expect(within(group).getByRole("radio", { name: new RegExp(`Auto.*${firstPresetShort}`) })).toHaveAttribute("aria-checked", "true");
     expect(within(group).queryByRole("radio", { name: new RegExp(signedOutSpec.label) })).toBeNull();
@@ -2381,6 +2386,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(detailsTrigger).toHaveAttribute("aria-expanded", "true");
     const pickOption = async (name: string, label: RegExp | string) => {
       await user.click(within(popover).getByRole("combobox", { name }));
+      expect(await screen.findByRole("listbox")).toHaveClass("desktop-model-choices");
       await user.click(await screen.findByRole("option", { name: label }));
     };
     await pickOption("Model", altModelLabel);
@@ -2501,7 +2507,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     await openRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
-    // 窄窗防溢出结构校验：header 带 min-w-0 overflow-hidden justify-between，左侧组 min-w-0 flex-1（h1 shrink-0），右侧模型按钮 min-w-0 max-w-full overflow-hidden + 文本 truncate
+    // 窄窗防溢出结构校验：header 带 min-w-0 overflow-hidden justify-between，左侧组 min-w-0 flex-1（h1 shrink-0），右侧模型按钮受视口宽度约束，长名称只截断文本
     const heading = screen.getByRole("heading", { level: 1, name: "Router" });
     const header = heading.closest("header")!;
     expect(header).toHaveClass("min-w-0", "overflow-hidden", "justify-between");
@@ -2509,7 +2515,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(heading).toHaveClass("shrink-0");
 
     const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${firstPresetShort}`) });
-    expect(trigger).toHaveClass("min-w-0", "max-w-full", "overflow-hidden");
+    expect(trigger).toHaveClass("min-w-0", "max-w-[min(18rem,50vw)]", "overflow-hidden");
     expect(within(trigger).getByText("Auto")).toHaveClass("@max-[19rem]/chat:hidden");
     expect(within(trigger).getByText(firstPresetShort)).toHaveClass("min-w-0", "truncate");
 
@@ -2518,6 +2524,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     const drawer = await screen.findByRole("dialog", { name: "Router model" });
     expect(drawer).toHaveAttribute("data-slot", "drawer-content");
     const group = within(drawer).getByRole("radiogroup", { name: "Router provider" });
+    expect(group).not.toHaveClass("desktop-model-choices");
     const secondRadio = within(group).getByRole("radio", { name: new RegExp(secondSpec.label) });
     expect(secondRadio.className).toContain("pointer-coarse:min-h-11");
 
@@ -2535,6 +2542,11 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     });
     expect(within(updatedTrigger).getByText(secondSpec.label)).toHaveClass("@max-[25rem]/chat:hidden");
     expect(within(updatedTrigger).getByText(secondPresetShort)).toHaveClass("min-w-0", "truncate");
+
+    await user.click(within(drawer).getByRole("button", { name: /Model & effort/ }));
+    await user.click(within(drawer).getByRole("combobox", { name: "Model" }));
+    expect(await screen.findByRole("listbox")).not.toHaveClass("desktop-model-choices");
+    await user.keyboard("{Escape}");
 
     // 手机端点击 Add provider… 关闭抽屉并钻取进入 #/settings/providers
     await user.click(within(drawer).getByRole("button", { name: "Add provider…" }));

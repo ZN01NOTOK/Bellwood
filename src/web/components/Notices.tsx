@@ -1,4 +1,5 @@
-import { Loader2, TriangleAlert, WifiOff, X } from "../ui/icons.ts";
+import { StatusShimmer } from "./StatusShimmer.tsx";
+import { TriangleAlert, WifiOff, X } from "../ui/icons.ts";
 import { memo, useCallback, useRef, useState } from "react";
 import { HEALTH_FAILURE_THRESHOLD, healthEntryKey, normalizeHealthVendor, type HealthEntry } from "../../shared/index.ts";
 import { describeFailure } from "../../shared/errors.ts";
@@ -119,15 +120,13 @@ export const Notices = memo(function Notices({
       {offline !== null && <OfflinePill notice={offline} />}
       {listFailed && (
         <div className={PILL} role="status" data-severity="info">
-          <Loader2 className={cn(ICON, " text-muted-foreground")} aria-hidden="true" />
           <span>Can't see other devices right now</span>
-          <span className="text-muted-foreground">Retrying…</span>
+          <StatusShimmer className="text-muted-foreground" text="Retrying…" />
         </div>
       )}
       {reconnecting && (
         <div className={PILL} data-severity="info">
-          <Loader2 className={cn(ICON, " text-muted-foreground")} aria-hidden="true" />
-          <span>Reconnecting…</span>
+          <StatusShimmer text="Reconnecting…" />
         </div>
       )}
     </div>

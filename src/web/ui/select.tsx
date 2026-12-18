@@ -42,8 +42,8 @@ export function SelectTrigger({
       className={cn(
         "group touch-target inline-flex h-8 min-w-0 cursor-pointer items-center justify-between gap-2 type-row text-foreground transition-colors disabled:cursor-default pointer-coarse:h-11 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0",
         variant === "plain"
-          ? "info-select -mr-2 h-8 w-auto max-w-56 gap-1 border-0 bg-transparent px-2 type-row tabular-nums disabled:text-disabled-foreground"
-          : "w-full rounded-sm border border-border-strong bg-background px-3 outline-none hover:border-border-hover focus-visible:field-focus data-[state=open]:field-focus aria-invalid:border-danger disabled:border-disabled-border disabled:bg-disabled disabled:text-disabled-foreground",
+          ? "info-select rounded-pill h-8 w-auto max-w-56 gap-1 border-0 bg-transparent px-2 type-row tabular-nums disabled:text-disabled-foreground"
+          : "w-full rounded-pill border-0 bg-panel px-3 hover:bg-hover-strong focus-visible:field-focus data-[state=open]:bg-hover-strong aria-invalid:ring-1 aria-invalid:ring-danger disabled:bg-disabled disabled:text-disabled-foreground",
         className,
       )}
       {...props}
@@ -99,7 +99,7 @@ export function SelectContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "pointer-events-auto relative z-50 max-h-(--radix-select-content-available-height) min-w-[var(--radix-select-trigger-width)] max-w-[min(22.5rem,var(--radix-select-available-width))] overflow-x-hidden overflow-y-auto rounded-sm border border-border bg-background text-foreground shadow-[var(--shadow-overlay)] outline-none",
+          "pointer-events-auto relative z-50 max-h-(--radix-select-content-available-height) min-w-[var(--radix-select-trigger-width)] max-w-[min(22.5rem,var(--radix-select-content-available-width))] wrap-anywhere overflow-x-hidden overflow-y-auto rounded-menu bg-[var(--menu)] text-foreground shadow-[var(--shadow-overlay)] outline-none",
           className,
         )}
         {...props}
@@ -128,7 +128,7 @@ export function SelectItem({ className, children, value, detail, ...props }: Rea
       data-slot="select-item"
       value={encodeValue(value) ?? ""}
       className={cn(
-        "relative flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-xs py-1 pr-8 pl-2 type-row outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:text-disabled-foreground data-[highlighted]:bg-hover data-[state=checked]:bg-open pointer-coarse:min-h-11",
+        "relative flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-pill py-1 pr-8 pl-3 type-row select-none data-[disabled]:pointer-events-none data-[disabled]:text-disabled-foreground hover:bg-hover-strong focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] pointer-coarse:min-h-11",
         className,
       )}
       {...props}

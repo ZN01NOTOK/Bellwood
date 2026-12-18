@@ -3,10 +3,8 @@ import { useState, type ReactNode } from "react";
 import type { PmId } from "../../shared/index.ts";
 import type { CapabilityProjectOption } from "../capabilities-model.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
-import { ChevronDown } from "../ui/icons.ts";
-import { Avatar } from "./Avatar.tsx";
+import { Check, ChevronDown } from "../ui/icons.ts";
 import { CustomBadge } from "./CapabilitiesPanel.tsx";
-import { RadioMark } from "./ChoiceRows.tsx";
 import { InfoTabs } from "./InfoTabs.tsx";
 
 export type CapabilityScopeChoice = "default" | "router" | "pm";
@@ -34,13 +32,12 @@ function ProjectPicker({
       <PopoverTrigger
         aria-label={`Project: ${value.label}`}
         title={value.label}
-        className="info-select touch-target flex h-7.5 max-w-full min-w-0 cursor-pointer items-center gap-1.5 px-2 text-minor"
+        className="info-select touch-target flex h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 px-2 text-minor"
       >
-        <Avatar look={value.look} size={18} />
         <span className="min-w-0 truncate">{value.label}</span>
         <ChevronDown className="info-chevron size-3.5 shrink-0" aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverContent aria-label="Projects" align="start" className="p-1.5">
+      <PopoverContent aria-label="Projects" align="start" variant="menu">
         <RadioGroup.Root
           aria-label="Project"
           value={String(value.pmId)}
@@ -55,12 +52,11 @@ function ProjectPicker({
               key={project.pmId}
               value={String(project.pmId)}
               title={project.label}
-              className="flex min-h-7.5 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xs px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] pointer-coarse:min-h-11"
+              className="flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-pill px-3 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] pointer-coarse:min-h-11"
             >
-              <Avatar look={project.look} size={20} />
               <span className="min-w-0 flex-1 truncate text-minor">{project.label}</span>
               {customized?.includes(project.pmId) === true && <CustomBadge />}
-              <RadioMark checked={project.pmId === value.pmId} />
+              {project.pmId === value.pmId && <Check className="size-4" aria-hidden="true" />}
             </RadioGroup.Item>
           ))}
         </RadioGroup.Root>

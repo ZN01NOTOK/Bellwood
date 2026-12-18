@@ -93,10 +93,9 @@ function fakePage(onSend: () => void, replyVisible: () => boolean): FakeUi {
   });
   const page = {
     getByRole: (role: string, options: { name: string; exact?: boolean }) => {
-      if (role === "navigation" && options.name === "Workspace") return { locator: () => ({ first: () => clickable("computer") }) };
       if (role === "region" && options.name === "Project managers") return { getByRole: (_role: string, button: { name: string }) => clickable(`pm ${button.name}`) };
       if (role === "textbox") {
-        const names = ["Message Router", "Message"].filter((name) => options.exact ? name === options.name : name.includes(options.name));
+        const names = ["Message"].filter((name) => options.exact ? name === options.name : name.includes(options.name));
         return { fill: async (text: string) => {
           if (names.length !== 1 || names[0] !== "Message") throw new Error(`expected the conversation composer, matched ${names.join(", ")}`);
           actions.push(`fill ${text}`);
@@ -132,7 +131,7 @@ describe("sendAndAwaitReply", () => {
     const ui = fakePage(() => (sent = true), () => true);
     const trip = await sendAndAwaitReply(ui.page, { origin: "http://127.0.0.1:1", cookie: "c=1", text: "verify", timeoutMs: 5_000 });
     expect(trip).toMatchObject({ conversationId: 1, userMessageId: 10, replyMessageId: 11 });
-    expect(ui.actions).toEqual(["click computer", "click pm Bench PM", "fill verify", "click Send", 'wait [data-message-id="11"]']);
+    expect(ui.actions).toEqual(["click pm Bench PM", "fill verify", "click Send", 'wait [data-message-id="11"]']);
   });
 
   it("rejects naming the step that timed out", async () => {

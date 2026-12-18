@@ -11,7 +11,7 @@ import {
   type TerminalSessionSummary,
   type TerminalTarget,
 } from "../shared/index.ts";
-import { CARBON_COLORS, BAY_BLUE_COLORS, SOLID_COLOR_TOKENS, type UiTheme } from "../shared/ui-tokens.ts";
+import { DARK_COLORS, SOLID_COLOR_TOKENS, type ResolvedTheme } from "../shared/ui-tokens.ts";
 
 import { TERMINAL_CHAT_MIN_REM, TERMINAL_PANE_HEIGHT_REM, TERMINAL_PANE_DEFAULT_MAX_RATIO, TERMINAL_PANE_DRAG_MAX_RATIO } from "./limits.ts";
 import { queryGenerationOf } from "./query-client.ts";
@@ -57,19 +57,19 @@ export interface TerminalThemePalette {
   readonly brightWhite: string;
 }
 
-export function terminalThemeOf(theme: UiTheme): TerminalThemePalette {
-  if (theme === "carbon") return {
-    background: CARBON_COLORS["--panel"], foreground: CARBON_COLORS["--foreground"],
-    cursor: CARBON_COLORS["--brand-ink"], selectionBackground: CARBON_COLORS["--slot-hover"],
+export function terminalThemeOf(theme: ResolvedTheme): TerminalThemePalette {
+  if (theme === "dark") return {
+    background: DARK_COLORS["--background"], foreground: DARK_COLORS["--foreground"],
+    cursor: DARK_COLORS["--brand-ink"], selectionBackground: DARK_COLORS["--slot-hover"],
     black: "#8994a5", brightBlack: "#a2adbf", red: "#ff9787", brightRed: "#ffb6aa",
     green: "#66daa9", brightGreen: "#93f6c8", yellow: "#ffd07c", brightYellow: "#ffe09e",
     blue: "#87c3ff", brightBlue: "#b6dbff", magenta: "#dbacff", brightMagenta: "#efcaff",
     cyan: "#7cdde6", brightCyan: "#abf3ff", white: "#d8dee9", brightWhite: "#ffffff",
   };
-  const colors = theme === "bay" ? BAY_BLUE_COLORS : SOLID_COLOR_TOKENS;
+  const colors = SOLID_COLOR_TOKENS;
   return {
-    background: colors["--panel"], foreground: colors["--foreground"], cursor: colors["--brand-ink"],
-    selectionBackground: theme === "bay" ? colors["--border-strong"] : "#d9cbb4",
+    background: colors["--background"], foreground: colors["--foreground"], cursor: colors["--brand-ink"],
+    selectionBackground: colors["--border-strong"],
     black: "#1c1917", brightBlack: "#6b635b", red: "#9c3b2e", brightRed: "#a84434",
     green: "#15733a", brightGreen: "#15803d", yellow: "#8a5200", brightYellow: "#945700",
     blue: "#1d5bbf", brightBlue: "#2563eb", magenta: "#7e22ce", brightMagenta: "#8b2fc9",

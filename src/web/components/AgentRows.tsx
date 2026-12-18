@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CUSTOM_MODEL,
@@ -22,7 +23,6 @@ import {
   useVendorChoices,
   vendorOptionLabel,
 } from "../models.tsx";
-import { Loader2 } from "../ui/icons.ts";
 import { Input } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { VendorMark } from "../ui/vendor-marks.tsx";
@@ -69,6 +69,7 @@ export function AgentRows({
   onChange,
   disabled,
   stacked,
+  menuClassName,
   switchingToVendor,
   errors = {},
   customAction,
@@ -79,6 +80,7 @@ export function AgentRows({
   onChange: (draft: AgentDraft, row: AgentRowKey) => void;
   disabled?: boolean;
   stacked?: boolean;
+  menuClassName?: string;
   switchingToVendor?: AgentVendor | null;
   errors?: Partial<Record<AgentRowKey, ErrorLike | null>>;
   customAction?: ReactNode;
@@ -139,7 +141,7 @@ export function AgentRows({
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={menuClassName}>
                 {vendors.map((c) => {
                   const label = vendorOptionLabel(c);
                   return (
@@ -189,14 +191,14 @@ export function AgentRows({
             >
               {loadingModels && choice === "" ? (
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <Loader2 className="size-3 shrink-0" aria-hidden="true" />
-                  <span className="truncate">Loading models…</span>
+                  <StatusShimmer className="truncate" text="Loading models…" />
                 </span>
               ) : (
                 <SelectValue />
               )}
             </SelectTrigger>
             <SelectContent
+              className={menuClassName}
               onCloseAutoFocus={(e) => {
                 if (!focusCustomOnClose.current) return;
                 e.preventDefault();
@@ -207,8 +209,7 @@ export function AgentRows({
               <SelectItem value="">{defaultModelText(catalog)}</SelectItem>
               {loadingModels ? (
                 <div role="status" className="flex items-center gap-2 px-2 py-2 text-minor text-muted-foreground">
-                  <Loader2 className="size-3 shrink-0" aria-hidden="true" />
-                  <span>Loading models…</span>
+                  <StatusShimmer className="truncate" text="Loading models…" />
                 </div>
               ) : (
                 catalog.models.map((m) => (
@@ -253,13 +254,13 @@ export function AgentRows({
         </SettingsRow>
       )}
       {efforts.length > 1 && (
-        <SettingsRow label="Effort" error={errors.effort}>
+        <SettingsRow label="Effort" wide={!!stacked} error={errors.effort}>
           {(id) => (
             <Select value={value.effort} disabled={disabled} onValueChange={(next) => onChange({ ...value, effort: next }, "effort")}>
               <SelectTrigger id={id} aria-label="Effort" variant="plain">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={menuClassName}>
                 <SelectItem value="">{DEFAULT_CHOICE}</SelectItem>
                 {efforts.map((e) => (
                   <SelectItem key={e} value={e}>

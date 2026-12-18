@@ -1,7 +1,8 @@
 import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
 import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
-import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Loader2, Plus, Square, Video, X } from "../ui/icons.ts";
+import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
@@ -53,7 +54,7 @@ const FRAME_CLASS = "composer-frame bg-background";
 // sizing differs once the draft wraps: one fixed line, then the browser's own content sizing up to the height cap.
 const ROW_CLASS = "@container relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
 const STATUS_CLASS = "col-start-2 row-start-2 @max-[32rem]:col-span-3 @max-[32rem]:row-start-3";
-const TEXT_TYPE = "px-2 leading-6";
+const TEXT_TYPE = "px-3 leading-6";
 // The stable gutter keeps the textarea and its overflow-hidden mirrors at one wrap width once the textarea starts scrolling.
 const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 [scrollbar-gutter:stable] ${TEXT_TYPE}`;
 // WebKit repaints only the cleared text's old rect when the placeholder returns; restyling on :placeholder-shown repaints all of it.
@@ -121,7 +122,7 @@ function ComposerChips({
   onRemoveFile: (key: string) => void;
 }) {
   return (
-    <ul aria-label="Files to send" className="flex flex-wrap items-center gap-2 px-4 pt-3">
+    <ul aria-label="Files to send" className="flex flex-wrap items-center gap-2 px-5 pt-3">
       {leadingChip}
       {workerPick !== null && (
         <WorkerPickChip pick={workerPick} disabled={busy || disabled} onEdit={onEditPick} onRemove={onRemovePick} />
@@ -188,10 +189,10 @@ function ComposerStatus({ notice, hasFiles, onDismiss }: { notice: ComposerNotic
         failed && hasFiles ? "col-span-3 row-start-3" : STATUS_CLASS,
         failed ? "text-danger" : "text-muted-foreground")}
     >
-      <Icon className="size-pixel-sm shrink-0" aria-hidden="true" />
+      <Icon className="size-3 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1 line-clamp-3 [overflow-wrap:anywhere]" title={title}>{line}</span>
       {onDismiss && <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
-        <X className="size-pixel-sm" aria-hidden="true" />
+        <X className="size-3" aria-hidden="true" />
       </button>}
     </div>
   );
@@ -322,6 +323,7 @@ export interface ComposerLink {
 export const Composer = memo(function Composer({
   value,
   placeholder: placeholderProp,
+  recipient,
   staging,
   workerPick = null,
   onWorkerPick,
@@ -343,6 +345,7 @@ export const Composer = memo(function Composer({
 }: {
   value: string;
   placeholder: string;
+  recipient?: string;
   staging: StagedFiles;
   workerPick?: WorkerPick | null;
   onWorkerPick?: (pick: WorkerPick | null) => void;
@@ -445,9 +448,14 @@ export const Composer = memo(function Composer({
     el?.focus({ preventScroll: true });
   };
 
-  useEffect(() => {
-    if (autoFocus && !disabled && pointerMatches(POINTER_FINE, true)) ref.current?.focus({ preventScroll: true });
-  }, []);
+  const focusOnMount = useEffectEvent(() => {
+    const input = ref.current;
+    if (!autoFocus || disabled || !input || !pointerMatches(POINTER_FINE, true)) return;
+    // A device disappearing can remount the background composer while a dialog still owns the keyboard.
+    const dialog = document.querySelector(OPEN_OVERLAY_SELECTOR);
+    if (!dialog || dialog.contains(input)) input.focus({ preventScroll: true });
+  });
+  useEffect(() => { focusOnMount(); }, []);
   useComposerGlobalEscape({
     disabled,
     composing: composing !== null,
@@ -533,6 +541,7 @@ export const Composer = memo(function Composer({
             ref={ref}
             rows={1}
             aria-label="Message"
+            aria-describedby={recipient && !disabled ? `${menuId}-recipient` : undefined}
             placeholder={placeholder}
             readOnly={busy}
             disabled={disabled}
@@ -581,7 +590,10 @@ export const Composer = memo(function Composer({
             }}
           />
           <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
-          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><Loader2 /> Uploading…</span>}
+          {recipient && !disabled && (
+            <span id={`${menuId}-recipient`} title={recipient} className="composer-recipient type-meta col-start-2 row-start-2 hidden min-w-0 truncate px-2 text-muted-foreground">{recipient}</span>
+          )}
+          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><StatusShimmer text="Uploading…" /></span>}
           {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
             trailingAction={trailingAction}

@@ -1,8 +1,7 @@
 import type * as React from "react";
-import { RouterAvatar } from "../components/RouterAvatar.tsx";
 import { cn } from "../lib/utils.ts";
 import type { Route } from "../route.ts";
-import { MessageSquare, Settings } from "../ui/icons.ts";
+import { Bell, MessageSquare, Settings } from "../ui/icons.ts";
 
 export type MobileTab = "router" | "projects" | "settings";
 
@@ -27,14 +26,14 @@ export function mobileTabOf(route: Route | null): MobileTab | null {
 }
 
 /**
- * Postcondition: renders the tab bar on the frame wood with Router, Projects, and Settings cells, marks the active one
+ * Postcondition: renders the tab bar on the frame with Router, Projects, and Settings cells, marks the active one
  * current with the rail's selected fill, and pads the bottom by the safe area; the shell hides it while the keyboard is open.
  */
 export function TabBar({ active, routerBadge, settingsAttention, onSelect }: TabBarProps): React.ReactElement {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="wood on-frame grid h-[calc(4rem+var(--safe-bottom))] shrink-0 grid-cols-3 border-t border-[var(--groove-dark)] pb-[var(--safe-bottom)] text-rail-ink shadow-[inset_0_1px_0_var(--groove-light)] select-none"
+      className="shell-surface on-frame grid h-[calc(4rem+var(--safe-bottom))] shrink-0 grid-cols-3 border-t border-[var(--groove-dark)] pb-[var(--safe-bottom)] text-rail-ink shadow-[inset_0_1px_0_var(--groove-light)] select-none"
     >
       <button
         type="button"
@@ -47,7 +46,7 @@ export function TabBar({ active, routerBadge, settingsAttention, onSelect }: Tab
         )}
       >
         <span className="relative">
-          <RouterAvatar size={22} />
+          <Bell className="size-5" aria-hidden="true" />
           {routerBadge > 0 && (
             <span
               data-testid="tabbar-router-badge"
@@ -71,7 +70,7 @@ export function TabBar({ active, routerBadge, settingsAttention, onSelect }: Tab
           active === "projects" ? "bg-rail-selected-strong font-semibold text-rail-ink" : "font-medium text-rail-ink-soft hover:bg-rail-hover",
         )}
       >
-        <MessageSquare className="size-pixel-md" aria-hidden="true" />
+        <MessageSquare className="size-4" aria-hidden="true" />
         <span>Projects</span>
       </button>
 
@@ -86,7 +85,7 @@ export function TabBar({ active, routerBadge, settingsAttention, onSelect }: Tab
         )}
       >
         <span className="relative">
-          <Settings className="size-pixel-md" aria-hidden="true" />
+          <Settings className="size-4" aria-hidden="true" />
           {settingsAttention && (
             <span
               data-testid="tabbar-settings-attention"

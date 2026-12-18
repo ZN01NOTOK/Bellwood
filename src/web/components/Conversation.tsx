@@ -1,5 +1,5 @@
 import type { LiveStreamStore } from "../stream-store.ts";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { effectiveFallback, HUB_COMPOSER_COMMANDS, type ConversationId, type FallbackChoice, type MessageId, type PmId, type WorkerPick } from "../../shared/index.ts";
 import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
@@ -8,7 +8,6 @@ import type { ConversationView, OlderState, PendingMessage } from "../state.ts";
 import type { SessionState } from "../../shared/index.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown } from "../ui/icons.ts";
-import { Avatar } from "./Avatar.tsx";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
@@ -26,7 +25,7 @@ import { inputSpent, type ResumeContext } from "./RetryMenu.tsx";
 import { RowError } from "./SettingsList.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 import { useStop, type StopRequestResult } from "../useStop.ts";
-import { actionStartedAt, hasAgentStatus, useAgentStatusNode } from "./AgentStatus.tsx";
+import { actionStartedAt, useAgentStatusNode } from "./AgentStatus.tsx";
 
 function ArchivedBanner({ pmId, archivedAt }: { pmId: PmId; archivedAt: number }) {
   const client = useClient();
@@ -63,8 +62,51 @@ function ArchivedBanner({ pmId, archivedAt }: { pmId: PmId; archivedAt: number }
   );
 }
 
+function ProjectProfileButton({ name, mobile, onOpen }: { name: string; mobile: boolean; onOpen: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const hintId = useId();
+  const [inspecting, setInspecting] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const showHint = !mobile && inspecting && clipped;
+  useLayoutEffect(() => {
+    const label = heading.current;
+    if (!inspecting || !label) return;
+    const measure = () => setClipped(label.scrollWidth > label.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(label);
+    return () => observer.disconnect();
+  }, [inspecting, name]);
+  return <>
+    <button
+      type="button"
+      aria-label={`View ${name}'s profile`}
+      aria-describedby={showHint ? hintId : undefined}
+      className={cn(
+        "-ml-1.5 flex min-w-0 max-w-full cursor-pointer items-center pr-2 pl-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus",
+        mobile ? "touch-slot h-11 gap-2.5" : "chat-head-profile h-8 gap-2",
+      )}
+      onClick={onOpen}
+      onFocus={(event) => setInspecting(!mobile && event.currentTarget.matches(":focus-visible"))}
+      onBlur={() => setInspecting(false)}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !showHint) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setInspecting(false);
+      }}
+    >
+      <h1 ref={heading} title={name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">{name}</h1>
+      <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </button>
+    {showHint && <span id={hintId} role="tooltip" className="chat-head-name-hint">{name}</span>}
+  </>;
+}
+
 export const Conversation = memo(function Conversation({
   entry,
+  deviceLabel,
   view,
   pending,
   session,
@@ -99,6 +141,7 @@ export const Conversation = memo(function Conversation({
   personaRev = 0,
 }: {
   entry: ConversationEntry;
+  deviceLabel?: string | null;
   view: ConversationView;
   pending: PendingMessage[];
   session: SessionState | null;
@@ -186,52 +229,44 @@ export const Conversation = memo(function Conversation({
   const handleLoadOlder = useCallback(() => onLoadOlder(id), [onLoadOlder, id]);
   const handleSend = useCallback((text: string, files: File[]) => onSend(id, text, files), [onSend, id]);
   const statusNode = useAgentStatusNode(session);
-  const avatarSize = mobile ? 34 : 24;
+  const headerTools = <>
+    {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={mobile && busy} openChats={openSideChats} onOpenChat={onOpenSideChat} onStartSideChat={onSideChatDraft} />}
+    <ConversationTerminalSlot slot="trigger" />
+    {toolbar}
+  </>;
   return (
     <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={readOnly} mobile={mobile}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" aria-label={entry.name} onFiles={staging.add}>
       <header
         data-window-drag
+        data-shell-header
         className={
           mobile
-            ? "flex min-h-14 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border pt-[var(--safe-top)] pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
-            : "chat-head min-w-0 shrink-0 overflow-hidden border-b border-border pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
+            ? "flex min-h-14 min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 overflow-hidden border-b border-border pt-[var(--safe-top)] pr-[var(--header-gutter-end)] pb-1 pl-[var(--header-gutter-start)]"
+            : "chat-head min-w-0 shrink-0 overflow-hidden pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
         }
       >
-        <div className={cn("flex min-w-0 items-center gap-2", mobile ? "flex-1" : "chat-head-lead")}>
+        <div className={cn("flex min-w-0 items-center gap-2", mobile ? "grow basis-32" : "chat-head-lead")}>
           {leading}
           {entry.pm ? (
-            <button
-              type="button"
-              aria-label={`View ${entry.pm.name}'s profile`}
-              className={cn(
-                "-ml-1.5 flex min-w-0 max-w-full cursor-pointer items-center pr-2 pl-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus",
-                mobile ? "h-11 gap-2.5" : "h-8 gap-2",
-              )}
-              onClick={() => entry.pm && onOpenProfile(entry.pm.id)}
-            >
-              <Avatar look={entry.look} size={avatarSize} working={hasAgentStatus(session)} className="shrink-0" />
-              <h1 title={entry.name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">
-                {entry.name}
-              </h1>
-              <ChevronDown className="size-pixel-sm shrink-0 text-muted-foreground" aria-hidden="true" />
-            </button>
+            <ProjectProfileButton name={entry.name} mobile={mobile} onOpen={() => entry.pm && onOpenProfile(entry.pm.id)} />
           ) : (
             <div className={cn("flex min-w-0 items-center", mobile ? "gap-2.5" : "gap-2")}>
-              <Avatar look={entry.look} size={avatarSize} working={hasAgentStatus(session)} className="shrink-0" />
               <h1 title={entry.name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">
                 {entry.name}
               </h1>
             </div>
           )}
+          {deviceLabel && <span className="max-w-[45%] truncate type-meta text-muted-foreground" title={deviceLabel}>{deviceLabel}</span>}
         </div>
-        <div className={mobile ? "ml-auto flex shrink-0 items-center gap-2" : "chat-head-tools"}>
-          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={mobile && busy} onStartSideChat={onSideChatDraft}
-            openChats={openSideChats} {...(onOpenSideChat !== undefined ? { onOpenChat: onOpenSideChat } : {})} />}
-          <ConversationTerminalSlot slot="trigger" />
-          {toolbar}
-        </div>
-        {panelToggle !== undefined && <div className={mobile ? "flex shrink-0 items-center" : "chat-head-toggle"}>{panelToggle}</div>}
+        {mobile ? (
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{headerTools}{panelToggle}</div>
+        ) : (
+          <>
+            <div className="chat-head-tools">{headerTools}</div>
+            {panelToggle !== undefined && <div className="chat-head-toggle">{panelToggle}</div>}
+          </>
+        )}
       </header>
       {top}
       {notices}
@@ -266,6 +301,7 @@ export const Conversation = memo(function Conversation({
             sending={busy}
             autoFocus={autoFocus}
             draft={draft}
+            recipient={!mobile && isPm ? `PM: ${entry.name}` : undefined}
             placeholder={mobile ? "Message…" : `Message ${entry.name}…`}
             staging={staging}
             stop={stop}

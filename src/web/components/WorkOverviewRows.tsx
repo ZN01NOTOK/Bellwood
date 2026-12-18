@@ -14,10 +14,10 @@ import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNode; fullTitle?: string }) {
   return (
-    <span className="flex min-w-0 flex-1 flex-col text-left">
+    <>
       <span className="work-item-title min-w-0 truncate" title={fullTitle ?? title}>{title}</span>
       {sub !== undefined && sub !== null && <span className="work-item-sub type-meta min-w-0 truncate">{sub}</span>}
-    </span>
+    </>
   );
 }
 
@@ -188,6 +188,7 @@ export const GraphRow = memo(function GraphRow({
       {open && (
         <section aria-label={graph.title} className="work-item-detail work-graph-item">
           <GraphBody
+            desktop
             graph={graph}
             workerByKey={workerByKey}
             openCardKey={openCard?.graphId === graph.id ? openCard.key : null}

@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
@@ -122,7 +123,7 @@ function EnvVarRow({
               aria-label={`Remove ${keyLabel}`}
               title="Remove variable"
               onClick={onRemove}
-              className="touch-target shrink-0 text-muted-foreground hover:text-danger pointer-coarse:size-11"
+              className="touch-target shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:size-11"
             >
               <Trash2 className="size-4" aria-hidden="true" />
             </Button>
@@ -293,8 +294,7 @@ export function MemoryEnvEditor({
     >
       {data === undefined && isFetching && (
         <div className="type-row flex items-center gap-2 py-4 text-muted-foreground">
-          <Loader2 className="size-4" aria-hidden="true" />
-          Loading…
+          <StatusShimmer text="Loading…" />
         </div>
       )}
       {data === undefined && loadError && !isFetching && (

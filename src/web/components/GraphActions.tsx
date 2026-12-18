@@ -82,14 +82,14 @@ export function GraphMenu({ graph }: { graph: TaskGraph }): React.ReactElement {
     <>
       <Popover open={menuOpen} onOpenChange={setMenuOpen}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={label} title="More actions" className="-mr-2 shrink-0">
+          <Button data-work-graph-menu variant="ghost" size="icon" aria-label={label} title="More actions" className="-mr-2 shrink-0">
             <MoreHorizontal {...HEADER_ICON} aria-hidden="true" />
           </Button>
         </PopoverTrigger>
         <PopoverContent variant="menu" align="end" className="w-52">
           <button
             type="button"
-            className="flex h-8 w-full cursor-pointer items-center rounded-xs px-2 text-left type-control text-danger transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
+            className="flex h-8 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
             onClick={() => {
               setMenuOpen(false);
               setConfirming(true);
@@ -117,7 +117,7 @@ export function StepUserActionCard({ graph, node }: { graph: TaskGraph; node: Ta
       className="mt-2 grid scroll-mt-2 grid-cols-1 gap-2 focus-visible:outline-2 focus-visible:outline-border-focus"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <WorkStatusIcon status="waiting" workerId={boundWorkerId} statusSource="user-action" />
+        <WorkStatusIcon tone="graph" status="waiting" workerId={boundWorkerId} statusSource="user-action" />
         <span className="type-row min-w-0 truncate text-foreground" title={node.title}>
           {node.title}
         </span>

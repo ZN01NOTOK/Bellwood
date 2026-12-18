@@ -154,9 +154,9 @@ describe("a user message sent while a turn runs", () => {
         older={undefined} onLoadOlder={() => {}} onRetry={() => {}} status={null} stepStartedAt={null} statusAgent={pm}
         actions={{ retry: {}, onOpenWorker: () => {}, onRetryMessage: () => {}, onRevertPersona: () => Promise.resolve() }} />,
     );
-    const order = [...container.querySelectorAll("[data-slot='agent-head'], [data-side='right']")].map((el) => (el.matches("[data-side='right']") ? el.textContent : "head"));
+    const order = [...container.querySelectorAll("[data-turn], [data-side='right']")].map((el) => (el.matches("[data-side='right']") ? el.textContent : "head"));
     expect(order).toEqual(["Start", "Drop the avatars", "head"]);
-    const head = container.querySelector("[data-slot='agent-head']")!;
+    const head = container.querySelector("[data-turn]")!;
     expect(head.compareDocumentPosition(screen.getByText("Rendered the new style")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -182,9 +182,8 @@ describe("a user message sent while a turn runs", () => {
           older={undefined} onLoadOlder={() => {}} onRetry={() => {}} status={null} stepStartedAt={null} statusAgent={worker}
           actions={{ retry: {}, onOpenWorker: () => {}, onRetryMessage: () => {}, onRevertPersona: () => Promise.resolve() }} />,
       );
-      const heads = [...container.querySelectorAll("[data-slot='agent-head']")];
-      const replyHead = heads.filter((head) => head.compareDocumentPosition(screen.getByText("Rendered the new style")) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)!;
-      expect(replyHead.textContent).toContain("Builder");
+      const replyHead = screen.getByText("Rendered the new style");
+      expect(container.querySelector("[data-slot=agent-head]")).toBeNull();
       expect(screen.getByText(`From ${firstSender}`).compareDocumentPosition(screen.getByText(`From ${secondSender}`)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByText(`From ${secondSender}`).compareDocumentPosition(replyHead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });

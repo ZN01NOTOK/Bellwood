@@ -1,4 +1,5 @@
 import type { CompletedWorkItem, SessionState, TaskGraph, TaskNode, WorkerId } from "../shared/index.ts";
+import type { SOLID_COLOR_TOKENS } from "../shared/ui-tokens.ts";
 import type { WorkerEntry } from "./selectors.ts";
 
 // Invariant: every status icon and status pill in the workbench comes from one of these nine values.
@@ -9,19 +10,19 @@ export interface WorkStatusMeta {
   readonly ariaLabel: string;
   readonly pillLabel: string | null;
   readonly detailLabel: string;
-  readonly minimapFill: string;
+  readonly minimapToken: keyof typeof SOLID_COLOR_TOKENS;
 }
 
 export const WORK_STATUS_META: Readonly<Record<WorkStatus, WorkStatusMeta>> = {
-  done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done", minimapFill: "#34785c" },
-  skipped: { ariaLabel: "skipped", pillLabel: "Skipped", detailLabel: "Skipped", minimapFill: "#bdbdbd" },
-  running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working", minimapFill: "#2e629e" },
-  waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you", minimapFill: "#d39a2a" },
-  flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM", minimapFill: "#5e3d86" },
-  waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM", minimapFill: "#9b86bd" },
-  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapFill: "#9c3b2e" },
-  pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started", minimapFill: "#dadada" },
-  cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled", minimapFill: "#cacaca" },
+  done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done", minimapToken: "--overview-done" },
+  skipped: { ariaLabel: "skipped", pillLabel: "Skipped", detailLabel: "Skipped", minimapToken: "--overview-skipped" },
+  running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working", minimapToken: "--overview-running" },
+  waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you", minimapToken: "--overview-waiting" },
+  flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM", minimapToken: "--graph-flagged-ink" },
+  waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM", minimapToken: "--overview-pm" },
+  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapToken: "--graph-failed-ink" },
+  pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started", minimapToken: "--overview-pending" },
+  cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled", minimapToken: "--overview-cancelled" },
 };
 
 export const WORK_STATUS_LABEL: Readonly<Record<WorkStatus, string>> = {
@@ -50,6 +51,7 @@ export function nodeWorkStatusOf(
   },
   graphStatus: TaskGraph["status"] = "active",
 ): WorkStatus {
+  if (node.status === "done" && !node.skipped && node.artifact?.reviewVerdict === "FAIL") return "failed";
   if (node.status === "cancelled" || graphStatus === "cancelled") {
     return node.status === "done" ? (node.skipped === true ? "skipped" : "done") : "cancelled";
   }

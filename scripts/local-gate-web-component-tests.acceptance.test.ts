@@ -43,7 +43,6 @@ const REAL_WEB_UPPER_PAIRS: readonly (readonly [string, readonly string[]])[] = 
   ["src/web/components/GraphDeliveryRow.tsx", ["src/web/graph-delivery-row.test.tsx"]],
   ["src/web/components/Markdown.tsx", ["src/web/markdown.test.tsx"]],
   ["src/web/components/ProjectList.tsx", ["src/web/project-list.test.ts"]],
-  ["src/web/components/RouterTopBar.tsx", ["src/web/router-topbar.test.tsx"]],
   ["src/web/components/RouterWorkbench.tsx", ["src/web/router-workbench.test.tsx"]],
   ["src/web/components/TurnProgress.tsx", ["src/web/turn-progress.test.ts"]],
   ["src/web/components/UpdateSettings.tsx", ["src/web/update-settings.test.tsx"]],
@@ -134,8 +133,8 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
   it("W3: normalizes stems and maps all 15 real src/web subdirectory components, case-mismatched co-located tests, and future components", async () => {
     expect(normalizeTestStem("TurnProgress")).toBe("turnprogress");
     expect(normalizeTestStem("turn-progress")).toBe("turnprogress");
-    expect(normalizeTestStem("RouterTopBar")).toBe("routertopbar");
-    expect(normalizeTestStem("router-topbar")).toBe("routertopbar");
+    expect(normalizeTestStem("RouterWorkbench")).toBe("routerworkbench");
+    expect(normalizeTestStem("router-workbench")).toBe("routerworkbench");
     expect(normalizeTestStem("mobile_settings")).toBe("mobilesettings");
 
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
@@ -160,8 +159,8 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
       }
     }
 
-    expect(matchStemTestFiles("src/web/components/Avatar.tsx", allTestFiles)).toContainEqual({
-      testFile: "src/web/components/avatar.test.tsx",
+    expect(matchStemTestFiles("src/web/components/ThreadCard.tsx", allTestFiles)).toContainEqual({
+      testFile: "src/web/components/ThreadCard.test.tsx",
       kind: "colocated-test",
     });
     expect(matchStemTestFiles("src/web/mobile/settings/MobileSettings.tsx", allTestFiles)).toContainEqual({
@@ -202,8 +201,8 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
       { testFile: "src/daemon/triggers/launch.test.ts", kind: "colocated-test" },
     ]);
 
-    expect(matchStemTestFiles("src\\web\\components\\RouterTopBar.tsx", allTestFiles)).toContainEqual({
-      testFile: "src/web/router-topbar.test.tsx",
+    expect(matchStemTestFiles("src\\web\\components\\RouterWorkbench.tsx", allTestFiles)).toContainEqual({
+      testFile: "src/web/router-workbench.test.tsx",
       kind: "web-upper-test",
     });
     expect(matchStemTestFiles("src/web/components/TurnProgress.test.tsx", allTestFiles)).toEqual([]);

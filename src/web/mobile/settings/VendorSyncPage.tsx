@@ -1,3 +1,4 @@
+import { StatusShimmer } from "../../components/StatusShimmer.tsx";
 import { Loader2 } from "../../ui/icons.ts";
 import { RowError, SettingsGroup } from "../../components/SettingsList.tsx";
 import { VendorSyncConfirmActions, VendorSyncDetailBody, useVendorSyncConfirm } from "../../components/VendorSyncSettings.tsx";
@@ -16,8 +17,7 @@ export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
       <div className="grid grid-cols-1 gap-3 py-2">
         {lastSummary !== null && <p className="text-minor leading-snug text-muted-foreground">{lastSummary}</p>}
         <Button variant="default" className={DRAWER_BUTTON} disabled={scanning || applying} onClick={previewVendorSync}>
-          {scanning && <Loader2 aria-hidden="true" />}
-          {scanning ? "Scanning…" : "Scan…"}
+          {scanning ? <StatusShimmer text="Scanning…" /> : "Scan…"}
         </Button>
         {scanError && <RowError error={scanError} />}
       </div>

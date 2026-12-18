@@ -112,7 +112,6 @@ describe("只有一台", () => {
     expect(window.location.hash).toBe("");
     expect(railDevice("This computer")).toBeInTheDocument();
     expect(within(rail()).queryByRole("button", { name: /^东京/ })).toBeNull();
-    await userEvent.click(railDevice("This computer"));
     await waitFor(() => expect(pmRow("小林")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /Switch computer/ })).toBeNull();
   });
@@ -121,7 +120,6 @@ describe("只有一台", () => {
     const fleet = new Fleet(onePm("小林"), onePm("阿青"), [mac]);
     await boot(fleet);
     expect(await within(rail()).findByRole("button", { name: /^Mac/ })).toBeInTheDocument();
-    await userEvent.click(railDevice("Mac"));
     await waitFor(() => expect(pmRow("小林")).toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
@@ -147,22 +145,21 @@ describe("只有一台", () => {
 });
 
 describe("两台", () => {
-  it("最左栏放设备格子，项目列表只列当前设备；同一个对话编号互不串；网址带设备", async () => {
+  it("侧栏同时显示各设备项目；同一个对话编号互不串；网址带设备", async () => {
     const fleet = new Fleet(onePm("小林"), onePm("阿青"));
     await boot(fleet);
     expect(await within(rail()).findByRole("button", { name: /^东京/ })).toBeInTheDocument();
     expect(railDevice("Mac")).toBeInTheDocument();
     expect(title()).toBe("Router");
 
-    await userEvent.click(railDevice("Mac"));
-    expect(within(nav()).queryByRole("button", { name: /阿青/ })).toBeNull();
+    expect(pmRow("阿青")).toBeVisible();
     await userEvent.click(pmRow("小林"));
     expect(window.location.hash).toBe("#/c/1");
     expect(title()).toBe("小林");
 
-    await userEvent.click(railDevice("东京"));
+    await userEvent.click(pmRow("阿青"));
     await waitFor(() => expect(pmRow("阿青")).toBeInTheDocument());
-    expect(within(nav()).queryByRole("button", { name: /小林/ })).toBeNull();
+    expect(pmRow("小林")).toBeVisible();
     expect(window.location.hash).toBe(`#/d/${TOKYO}/c/1`);
     expect(title()).toBe("阿青");
 
@@ -186,11 +183,10 @@ describe("两台", () => {
     const fleet = new Fleet(onePm("小林"), onePm("阿青"));
     await boot(fleet);
     await within(rail()).findByRole("button", { name: /^东京/ });
-    await userEvent.click(railDevice("Mac"));
-    expect(screen.getByRole("heading", { name: "Mac" })).toBeInTheDocument();
-    await userEvent.click(railDevice("东京"));
+    expect(railDevice("Mac")).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(pmRow("阿青"));
     await waitFor(() => expect(title()).toBe("阿青"));
-    expect(within(nav()).queryByRole("button", { name: /小林/ })).toBeNull();
+    expect(pmRow("小林")).toBeVisible();
   });
 
   it("一台断线只补那一台：带它自己的 seq 重连，本机的连接不动", async () => {
@@ -227,14 +223,14 @@ describe("Offline", () => {
 
     act(() => void vi.advanceTimersByTime(OFFLINE_AFTER_MS + 3 * 60_000));
     expect(railDevice("东京")).toHaveAccessibleName(/offline/i);
-    expect(railDevice("东京").lastElementChild).toHaveClass("text-rail-ink-soft");
+    expect(railDevice("东京")).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("status")).toHaveTextContent("东京 is offline. Showing content from 3m ago");
     expect(composer()).toBeDisabled();
-    expect(composer()).toHaveAttribute("placeholder", "东京 is offline. Can\'t send messages right now");
+    expect(composer()).toHaveAttribute("placeholder", "东京 is offline. Can't send messages right now");
     // 消息照常显示
     expect(within(screen.getByRole("main")).getByText("阿青你好")).toBeInTheDocument();
     // 别的设备不受影响
-    expect(railDevice("Mac").lastElementChild).toHaveClass("text-rail-ink");
+    expect(railDevice("Mac")).toBeEnabled();
   });
 
   it("离线设备在 Router 工作台 Needs You 托盘里变灰标 Offline（展开的卡和收起的单行都是），在线的不变", async () => {
@@ -269,7 +265,7 @@ describe("Offline", () => {
     const entryOf = (question: string) => within(needsSection).getByText(question).closest<HTMLElement>("article, button")!;
     const expectStates = () => {
       expect(entryOf("东京要确定")).toHaveAttribute("data-offline", "true");
-      expect(entryOf("东京要确定")).toHaveClass("bg-panel");
+      expect(entryOf("东京要确定")).toHaveClass(entryOf("东京要确定").tagName === "ARTICLE" ? "bg-chat-wait" : "bg-panel");
       expect(entryOf("东京要确定").className).not.toContain("opacity-");
       expect(within(entryOf("东京要确定")).getByText("Offline")).toBeInTheDocument();
       expect(entryOf("本机要确定")).not.toHaveAttribute("data-offline");
@@ -293,7 +289,7 @@ describe("Offline", () => {
     fleet.offline = true;
     await boot(fleet);
     await waitFor(() => expect(railDevice("东京")).toHaveAccessibleName(/offline/i));
-    expect(railDevice("东京").lastElementChild).toHaveClass("text-rail-ink-soft");
+    expect(railDevice("东京")).toHaveAttribute("aria-expanded", "false");
     act(() => {
       window.location.hash = `#/d/${TOKYO}/c/1`;
     });
@@ -343,7 +339,6 @@ describe("跨设备的等你确定", () => {
     await boot(fleet);
     const routerRow = await within(rail()).findByRole("button", { name: /Router/ });
     await waitFor(() => expect(within(routerRow).getByText("2")).toBeInTheDocument());
-    await userEvent.click(railDevice("Mac"));
     expect(within(nav()).queryByRole("region", { name: "Needs You" })).toBeNull();
     expect(document.title).toBe(`(2) ${PRODUCT_NAME}`);
     await userEvent.click(routerRow);
@@ -355,9 +350,8 @@ describe("跨设备的等你确定", () => {
   it("只有一台时左栏列表同样没有独立 Needs You 分组，对话行照常给读屏标出 Needs You", async () => {
     const fleet = new Fleet(onePm("小林", [ask(5, "本机要确定")]), onePm("阿青"), [mac]);
     await boot(fleet);
-    await waitFor(() => expect(railDevice("Mac")).toHaveAccessibleName(/1 waiting/));
+    expect(pmRow("小林")).toHaveAccessibleName(/Needs You/);
     expect(within(rail()).queryByTestId("rail-device-badge-local")).toBeNull();
-    await userEvent.click(railDevice("Mac"));
     await within(nav()).findByText("Needs You");
     expect(within(nav()).queryByRole("region", { name: "Needs You" })).toBeNull();
   });
@@ -382,8 +376,7 @@ describe("新建项目经理选设备", () => {
     });
     await boot(fleet);
     await within(rail()).findByRole("button", { name: /^东京/ });
-    await userEvent.click(railDevice("Mac"));
-    await userEvent.click(screen.getByRole("button", { name: "New project manager" }));
+    await userEvent.click(within(screen.getByRole("region", { name: "Mac" })).getByRole("button", { name: "New project manager" }));
     const dialog = await screen.findByRole("dialog");
     const device = within(dialog).getByRole("combobox", { name: "Device" });
     expect(device).toHaveTextContent("Mac");
@@ -409,7 +402,6 @@ describe("新建项目经理选设备", () => {
   it("只有一台时没有“设备”这一行", async () => {
     const fleet = new Fleet(onePm("小林"), onePm("阿青"), null);
     await boot(fleet);
-    await userEvent.click(railDevice("This computer"));
     await waitFor(() => expect(pmRow("小林")).toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "New project manager" }));
     const dialog = await screen.findByRole("dialog");
@@ -644,7 +636,7 @@ it("桌面点 0-PM 或连接中的电脑，随后新来 PM 时自动写入对话
   const fleet = new Fleet(empty, onePm("东京"), null);
   await boot(fleet);
 
-  await user.click(railDevice("This computer"));
+  expect(railDevice("This computer")).toBeInTheDocument();
   expect(location.hash).toBe("");
 
   act(() => {
@@ -657,6 +649,7 @@ it("桌面点 0-PM 或连接中的电脑，随后新来 PM 时自动写入对话
     );
   });
 
+  await user.click(await screen.findByRole("button", { name: "新经理" }));
   await waitFor(() => expect(location.hash).toBe("#/c/1"));
   expect(await screen.findByRole("complementary", { name: "Work panel" })).toBeInTheDocument();
 
@@ -682,10 +675,279 @@ it("桌面点连接中的远端电脑，加载完成出现 PM 后自动写入远
   fleet.remote.state = () => new Promise((resolve) => { finishRemote = resolve; });
   await boot(fleet, { connect: false });
 
-  await user.click(railDevice("东京"));
+  expect(railDevice("东京")).toBeDisabled();
   expect(location.hash).toBe("");
 
   await act(async () => finishRemote({ status: 200, body: remoteSnapshot }));
+  await user.click(await screen.findByRole("button", { name: "东京经理" }));
   await waitFor(() => expect(location.hash).toBe(`#/d/${TOKYO}/c/1`));
   expect(await screen.findByRole("complementary", { name: "Work panel" })).toBeInTheDocument();
+});
+
+it("routes pins and creation to the row computer and never falls back after removal", async () => {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  await boot(fleet);
+  const remote = within(screen.getByRole("region", { name: "东京" }));
+  await userEvent.click(remote.getByRole("button", { name: "Pin Remote PM" }));
+  await waitFor(() => expect(fleet.remote.callsTo("PUT", /\/pin$/)).toHaveLength(1));
+  expect(fleet.local.callsTo("PUT", /\/pin$/)).toHaveLength(0);
+  await userEvent.click(remote.getByRole("button", { name: "New project manager" }));
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("东京");
+  fleet.devices = [mac];
+  act(() => lastSocket("local").push({ type: "resync" }));
+  expect(await screen.findByText("Computer unavailable")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+  expect(fleet.local.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
+});
+
+it("opens navigation from an unreachable deep link on a 560px desktop", async () => {
+  vi.stubGlobal("innerWidth", 560);
+  history.replaceState(null, "", `/#/d/${TOKYO}/c/1`);
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  fleet.offline = true;
+  await boot(fleet);
+  await screen.findByText("Not connected to this computer yet");
+  await userEvent.click(screen.getByRole("button", { name: "Show project list" }));
+  const drawer = within(await screen.findByRole("dialog", { name: "Project list" }));
+  expect(drawer.getByRole("button", { name: "Router" })).toBeVisible();
+  expect(drawer.getByRole("button", { name: "Settings" })).toBeVisible();
+  await userEvent.click(drawer.getByRole("button", { name: "Local PM" }));
+  await waitFor(() => expect(location.hash).toBe("#/c/1"));
+});
+
+it("preserves the remote creation draft until its computer reconnects", async () => {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  await boot(fleet);
+  await userEvent.click(within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "New project manager" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Remote draft");
+  await userEvent.type(screen.getByRole("textbox", { name: "Main folder" }), "/remote");
+  act(() => lastSocket("tokyo").drop());
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Remote draft");
+  expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+  act(() => screen.getByRole("textbox", { name: "Name" }).closest("form")!.requestSubmit());
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
+  await waitFor(() => expect(sockets("tokyo")).toHaveLength(2), { timeout: 3000 });
+  act(() => lastSocket("tokyo").open());
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)[0]?.body).toMatchObject({ name: "Remote draft", folder: "/remote" });
+  expect(fleet.local.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
+});
+
+it.each(["reopen remote", "open local", "switch selection"])("ignores a late creation after %s", async (action) => {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  let finish!: () => void;
+  fleet.remote.createPm = () => new Promise(resolve => { finish = () => resolve({ status: 201, body: { pmId: 50, conversationId: 50 } }); });
+  await boot(fleet);
+  const openOn = (name: string) => userEvent.click(within(screen.getByRole("region", { name })).getByRole("button", { name: "New project manager" }));
+  await openOn("东京");
+  await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Old");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  if (action === "switch selection") {
+    await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
+    await userEvent.click(screen.getByRole("option", { name: "Mac" }));
+  } else {
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await openOn(action === "open local" ? "Mac" : "东京");
+  }
+  await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "New draft");
+  await act(async () => finish());
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("New draft");
+  expect(location.hash).toBe("");
+});
+
+it("keeps a successful remote create receipt while reconnecting without exposing a different recipient", async () => {
+  const user = userEvent.setup();
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  let finish!: () => void;
+  fleet.remote.createPm = () => new Promise(resolve => {
+    finish = () => resolve({ status: 201, body: { pmId: 50, conversationId: 50 } });
+  });
+  await boot(fleet);
+  await user.click(pmRow("Remote PM"));
+  await user.type(composer(), "Existing remote draft");
+  await user.click(within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "New project manager" }));
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "New remote");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)).toHaveLength(1);
+
+  act(() => lastSocket("tokyo").drop());
+  await act(async () => finish());
+  expect(location.hash).toBe("#/d/" + TOKYO + "/c/50");
+  expect(await screen.findByText("Loading new project…")).toBeVisible();
+  const expectNoRecipient = () => {
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByLabelText("Choose files")).toBeNull();
+    expect(fleet.local.callsTo("POST", /\/messages$/)).toHaveLength(0);
+    expect(fleet.remote.callsTo("POST", /\/messages$/)).toHaveLength(0);
+  };
+  expectNoRecipient();
+  await waitFor(() => expect(sockets("tokyo")).toHaveLength(2), { timeout: 3000 });
+  act(() => lastSocket("tokyo").open());
+  expectNoRecipient();
+  act(() => lastSocket("tokyo").push(changeOf(11, "conversation.created", {
+    conversation: makeConversation({ kind: "pm", id: 50, pmId: 50, title: "New remote" }),
+  })));
+  expectNoRecipient();
+  act(() => lastSocket("tokyo").push(changeOf(12, "pm.created", { pm: makePm({ id: 50, name: "New remote" }) })));
+  expect(await screen.findByRole("region", { name: "New remote" })).toBeVisible();
+  expect(composer()).toHaveValue("");
+});
+
+it.each([
+  { width: 1280, path: "/c/50" },
+  { width: 560, path: "/c/50" },
+  { width: 1280, path: "/pm/50" },
+  { width: 560, path: "/pm/50" },
+])("waits for the precise project on a desktop link at width $width ($path)", async ({ width, path }) => {
+  vi.stubGlobal("innerWidth", width);
+  history.replaceState(null, "", "/#/c/1");
+  const user = userEvent.setup();
+  const fleet = new Fleet(onePm("Existing PM"), onePm("Remote PM"), null);
+  await boot(fleet);
+  await user.type(composer(), "Existing draft");
+  const reply = await fetch("/api/pms", { method: "POST", body: JSON.stringify({ name: "Juniper", vendor: "claude", persona: "" }) });
+  expect(reply.status).toBe(201);
+  expect(await reply.json()).toMatchObject({ pmId: 50, conversationId: 50 });
+  act(() => { location.hash = "#" + path; });
+
+  const expectWaiting = () => {
+    expect(location.hash).toBe("#" + path);
+    expect(screen.getByText("Project not available yet")).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByLabelText("Choose files")).toBeNull();
+  };
+  await screen.findByText("Project not available yet");
+  expectWaiting();
+  if (width === 560) {
+    const toggle = screen.getByRole("button", { name: "Show project list" });
+    await user.click(toggle);
+    const drawer = within(await screen.findByRole("dialog", { name: "Project list" }));
+    expect(drawer.getByRole("button", { name: "Existing PM" })).toBeVisible();
+    await user.keyboard("{Escape}");
+  }
+
+  act(() => lastSocket("local").push(changeOf(11, "pm.created", { pm: makePm({ id: 50, name: "Juniper" }) })));
+  expectWaiting();
+  if (width === 560) expect(screen.getByRole("button", { name: "Show project list" })).toBeEnabled();
+  act(() => lastSocket("local").push(changeOf(12, "conversation.created", {
+    conversation: makeConversation({ kind: "pm", id: 50, pmId: 50, title: "Juniper" }),
+  })));
+  if (path.startsWith("/pm/")) {
+    expect(await screen.findByRole("complementary", { name: "Juniper's settings" })).toBeVisible();
+  } else {
+    expect(await screen.findByRole("region", { name: "Juniper" })).toBeVisible();
+    expect(composer()).toHaveValue("");
+  }
+  expect(location.hash).toBe("#" + path);
+});
+
+it.each(["/pm/999/files", "/w/1", `/d/${TOKYO}/c/1`])("recovers a stale compact desktop %s link without trapping the list", async (path) => {
+  vi.stubGlobal("innerWidth", 560);
+  history.replaceState(null, "", "/#" + path);
+  const fleet = new Fleet(onePm("Existing PM"), onePm("Remote PM"), null);
+  await boot(fleet);
+  await waitFor(() => expect(location.hash).toBe("#/router"));
+  expect(await screen.findByRole("log", { name: "Router timeline" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Existing PM" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Close work panel" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Show project list" }));
+  const list = await screen.findByRole("dialog", { name: "Project list" });
+  expect(list).toBeVisible();
+  await userEvent.click(within(list).getByRole("button", { name: "Existing PM" }));
+  await waitFor(() => expect(location.hash).toBe("#/c/1"));
+  expect(await screen.findByRole("region", { name: "Existing PM" })).toBeVisible();
+});
+
+it("keeps a scoped Worker link after a temporary lookup failure and retries on the same computer", async () => {
+  const user = userEvent.setup();
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  const worker = makeConvSnapshot([makeMessage({ id: 52, conversationId: 40, text: "Verified old work" })], {
+    conversation: { id: 40, kind: "worker", pmId: 1, title: "Old work" },
+  });
+  fleet.remote.lookup = () => ({ status: 503, body: { error: "Unavailable" } });
+  await boot(fleet);
+  const requested = "#/d/" + TOKYO + "/w/40";
+  act(() => { location.hash = requested; });
+  expect(await screen.findByText("Couldn't load this Worker")).toBeVisible();
+  expect(location.hash).toBe(requested);
+  expect(screen.queryByText("Worker not found")).toBeNull();
+  fleet.remote.lookup = () => ({ status: 200, body: { conversations: [worker], sessions: [] } });
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Verified old work")).toBeVisible();
+  expect(location.hash).toBe(requested);
+  expect(fleet.remote.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(2);
+  expect(fleet.local.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(0);
+});
+
+it("retains only the selected archived project row when the archive is collapsed", async () => {
+  history.replaceState(null, "", "/#/c/1");
+  const archived = onePm("Archived PM");
+  archived.pms[0] = makePm({ id: 1, name: "Archived PM", archivedAt: Date.now() });
+  archived.pms.push(makePm({ id: 2, name: "Second archived", archivedAt: Date.now() }));
+  archived.conversations.push(makeConvSnapshot([], { conversation: { kind: "pm", id: 2, pmId: 2, title: "Second archived" } }));
+  await boot(new Fleet(archived, onePm("Remote PM"), null));
+  const list = within(screen.getByRole("region", { name: "Archived" }));
+  expect(list.getByRole("button", { name: "Archived" })).toHaveAttribute("aria-expanded", "false");
+  expect(list.getByRole("button", { name: /^Archived PM/ })).toHaveAttribute("aria-current", "page");
+  expect(list.queryByRole("button", { name: /^Second archived/ })).toBeNull();
+  await userEvent.click(list.getByRole("button", { name: "Archived" }));
+  expect(list.getByRole("button", { name: /^Second archived/ })).toBeVisible();
+});
+
+it("disables the sidebar and Info pins during reconnect and leaves the ready snapshot readable", async () => {
+  history.replaceState(null, "", "/#/d/" + TOKYO + "/pm/1");
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  await boot(fleet);
+  const rowPin = () => within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "Pin Remote PM" });
+  const infoPin = () => screen.getByRole("button", { name: "Pin project" });
+  expect(rowPin()).toBeEnabled();
+  expect(infoPin()).toBeEnabled();
+  act(() => lastSocket("tokyo").drop());
+  expect(rowPin()).toBeDisabled();
+  expect(infoPin()).toBeDisabled();
+  expect(screen.getByText("Remote PM你好")).toBeVisible();
+  expect(fleet.remote.callsTo("PUT", /\/pin$/)).toHaveLength(0);
+});
+
+it("keeps keyboard input inside creation when losing the active computer restores a local draft", async () => {
+  const user = userEvent.setup();
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  history.replaceState(null, "", "/#/c/1");
+  await boot(fleet);
+  await user.type(composer(), "Private draft");
+  await user.click(pmRow("Remote PM"));
+  await user.click(within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "New project manager" }));
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "Remote draft");
+  fleet.devices = [mac];
+  act(() => lastSocket("local").push({ type: "resync" }));
+  await screen.findByText("Computer unavailable");
+  await waitFor(() => expect(location.hash).toBe("#/c/1"));
+  await user.keyboard("continued{Enter}");
+  expect(fleet.local.callsTo("POST", /messages$|pms$/)).toHaveLength(0);
+  expect(fleet.remote.callsTo("POST", /messages$|pms$/)).toHaveLength(0);
+  expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+  await user.keyboard("{Escape}");
+  expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Private draft");
+});
+
+it("distinguishes identically named pinned projects in the list and active header", async () => {
+  const user = userEvent.setup();
+  const snapshot = { ...onePm("星舟"), pms: [makePm({ id: 1, name: "星舟", pinnedAt: 100 })] };
+  const fleet = new Fleet(snapshot, snapshot);
+  await boot(fleet);
+  const pinned = within(screen.getByRole("region", { name: "Pinned" }));
+  await user.click(pinned.getByRole("button", { name: "星舟 Mac" }));
+  await user.type(composer(), "Local");
+  await user.click(pinned.getByRole("button", { name: "星舟 东京" }));
+  expect(composer()).toHaveValue("");
+  expect(screen.getByRole("main").querySelector("header")).toHaveTextContent("东京");
+  expect(location.hash).toBe(`#/d/${TOKYO}/c/1`);
+});
+
+it("distinguishes same-name computers in project groups and the creation picker", async () => {
+  const fleet = new Fleet(onePm("Studio"), onePm("Studio"), [mac, { ...tokyo, name: mac.name }]);
+  await boot(fleet);
+  const remote = screen.getByRole("region", { name: "Mac (3f2b8c1e)" });
+  await userEvent.click(within(remote).getByRole("button", { name: "New project manager" }));
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("Mac (3f2b8c1e)");
 });

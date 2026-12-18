@@ -1,8 +1,10 @@
-import { ChevronRight, Loader2, TriangleAlert, X } from "../ui/icons.ts";
+import { StatusShimmer } from "./StatusShimmer.tsx";
+import { ChevronRight, TriangleAlert, X } from "../ui/icons.ts";
 import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -28,7 +30,7 @@ import {
   useDecisionDraft,
 } from "../decision-drafts.ts";
 import { LOCAL_DEVICE, isReadOnly, type DeviceView } from "../devices.ts";
-import { errorText, formatTime, type ErrorLike } from "../format.ts";
+import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useRouterCommands } from "../router-commands.ts";
 import { routerHostStateOf, type RouterHost } from "../router-host.ts";
@@ -41,15 +43,13 @@ import type {
 import { useMobileShell } from "../shell-layout.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { uploadFiles, type DraftSlot, type StagedFiles } from "../upload.ts";
-import { Avatar } from "./Avatar.tsx";
 import { DraftComposer } from "./Composer.tsx";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { RouterCapabilitiesPopover } from "./RouterCapabilitiesPopover.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
-import { RouterDecisionCard } from "./RouterDecisionCard.tsx";
+import { RouterDecisionCard, RouterDecisionPreview } from "./RouterDecisionCard.tsx";
 import { RouterModelPicker } from "./RouterModelPicker.tsx";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { RouterStream } from "./RouterStream.tsx";
@@ -123,7 +123,6 @@ interface ClosedRouterDraft {
   question: string;
   deviceKey: string;
   conversationId: ConversationId;
-  look: Parameters<typeof Avatar>[0]["look"];
 }
 
 function closedDraftOf(entry: FleetDecisionEntry): ClosedRouterDraft {
@@ -134,7 +133,6 @@ function closedDraftOf(entry: FleetDecisionEntry): ClosedRouterDraft {
     question: entry.decision.question,
     deviceKey: entry.deviceKey,
     conversationId: entry.decision.conversationId,
-    look: entry.look,
   };
 }
 
@@ -157,7 +155,6 @@ const ClosedRouterDraftCard = memo(function ClosedRouterDraftCard({
           className="touch-target inline-flex cursor-pointer items-center gap-2 text-left font-semibold text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
           onClick={() => onOpenConversation(closed.deviceKey, closed.conversationId)}
         >
-          <Avatar look={closed.look} size={24} />
           <span className="truncate">{closed.pmName}</span>
         </button>
         <span className="rounded-xs bg-panel px-2 py-0.5 text-xs font-medium text-muted-foreground">Closed</span>
@@ -195,8 +192,11 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   selectedKey: string | null;
   onSelectKey: (key: string) => void;
 }) {
+  const desktop = !useMobileShell();
   const [collapsed, setCollapsed] = useState(false);
   const [rowsExpanded, setRowsExpanded] = useState(false);
+  const keyboardSelection = useRef<string | null>(null);
+  const questionHeading = useRef<HTMLHeadingElement>(null);
 
   const hasContent = decisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
   useEffect(() => {
@@ -210,6 +210,12 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
     closedDraft !== null
       ? null
       : ((selectedKey !== null ? decisions.find((d) => d.decision.key === selectedKey) : undefined) ?? decisions[0] ?? null);
+
+  const expandedKey = expandedEntry?.decision.key;
+  useLayoutEffect(() => {
+    if (keyboardSelection.current === expandedKey) questionHeading.current?.focus({ preventScroll: true });
+    keyboardSelection.current = null;
+  }, [expandedKey]);
 
   if (!hasContent) return null;
 
@@ -225,16 +231,16 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
         <div className="border-b border-border pt-2.5">
           <CollapsibleTrigger
             type="button"
-            className="touch-target flex h-8 w-full cursor-pointer items-center gap-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus"
+            className="touch-target flex h-8 w-full cursor-pointer items-center gap-2 type-section-label text-left text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus"
           >
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <ChevronRight
-                className={cn("size-pixel-sm shrink-0 transition-transform", !collapsed && "rotate-90")}
+                className={cn("size-3 shrink-0 transition-transform", !collapsed && "rotate-90")}
                 aria-hidden="true"
               />
               <span className="truncate">Needs You</span>
             </span>
-            <span className="shrink-0 font-normal text-muted-foreground tabular-nums">{decisions.length + sandboxCards.length}</span>
+            <span className="shrink-0 type-meta text-muted-foreground">{decisions.length + sandboxCards.length}</span>
           </CollapsibleTrigger>
 
           <CollapsibleContent className="space-y-2 pt-2 pb-3">
@@ -249,6 +255,8 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
               <RouterDecisionCard
                 key={expandedEntry.decision.key}
                 entry={expandedEntry}
+                desktop={desktop}
+                questionRef={questionHeading}
                 multiDevice={multiDevice}
                 busy={false}
                 error={decisionErrors[expandedEntry.decision.key] ?? null}
@@ -260,48 +268,19 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
             ) : null}
 
             {shownRows.length > 0 && (
-              <div className="-mx-2.5 flex flex-col gap-0.5 pt-0.5">
-                {shownRows.map((entry) => {
-                  const firstLine =
-                    entry.decision.question.split(/\r?\n/, 1)[0]?.trim() || entry.decision.question;
-                  const showDevice = multiDevice || !entry.self;
-                  return (
-                    <button
-                      key={entry.decision.key}
-                      type="button"
-                      aria-expanded={false}
-                      data-offline={!entry.online ? "true" : undefined}
-                      className={cn(
-                        "flex w-full pointer-coarse:min-h-11 cursor-pointer items-center gap-2.5 border border-transparent px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px]",
-                        !entry.online && "bg-panel",
-                      )}
-                      onClick={() => onSelectKey(entry.decision.key)}
-                    >
-                      <Avatar look={entry.look} size={20} />
-                      <span className="shrink-0 text-minor font-medium text-foreground">
-                        {entry.decision.pmName}
-                      </span>
-                      <span
-                        className="min-w-0 flex-1 truncate text-foreground"
-                        title={entry.decision.question}
-                      >
-                        {firstLine}
-                      </span>
-                      {showDevice && (
-                        <span className="shrink-0 text-xs text-muted-foreground">{entry.deviceName}</span>
-                      )}
-                      {!entry.online && (
-                        <span className="shrink-0 rounded-xs bg-hover-strong px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                          Offline
-                        </span>
-                      )}
-                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                        {formatTime(entry.decision.createdAt)}
-                      </span>
-                      <ChevronRight className="size-pixel-sm shrink-0 text-muted-foreground" aria-hidden="true" />
-                    </button>
-                  );
-                })}
+              <div className="-mx-3 flex flex-col gap-0.5 pt-0.5">
+                {shownRows.map((entry) => (
+                  <RouterDecisionPreview
+                    key={entry.decision.key}
+                    entry={entry}
+                    desktop={desktop}
+                    multiDevice={multiDevice}
+                    onSelect={(key, fromKeyboard) => {
+                      keyboardSelection.current = fromKeyboard ? key : null;
+                      onSelectKey(key);
+                    }}
+                  />
+                ))}
               </div>
             )}
 
@@ -329,17 +308,14 @@ function decisionInstanceToken(entry: FleetDecisionEntry): string {
 function TargetChip({
   label,
   deviceName,
-  look,
   onRemove,
 }: {
   label: string;
   deviceName: string | null;
-  look: Parameters<typeof Avatar>[0]["look"];
   onRemove: () => void;
 }) {
   return (
     <li className="flex max-w-full items-center gap-1.5 rounded-xs bg-panel py-1 pr-1 pl-2.5 text-minor text-foreground">
-      <Avatar look={look} size={16} />
       <span className="truncate font-medium">{label}</span>
       {deviceName !== null && <span className="shrink-0 text-xs text-muted-foreground">{deviceName}</span>}
       <button type="button" className={CHIP_REMOVE_CLASS} aria-label={`Remove target ${label}`} onClick={onRemove}>
@@ -697,7 +673,6 @@ export const RouterWorkbench = memo(function RouterWorkbench({
         <TargetChip
           label={selectedTarget.label}
           deviceName={view.multiDevice || !selectedTarget.self ? selectedTarget.deviceName : null}
-          look={selectedTarget.look}
           onRemove={() => draft.setTarget(null)}
         />
       ) : null,
@@ -759,12 +734,11 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       <FleetLooks lookOf={view.lookOf}>
       <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>
         <header
-          data-window-drag
-          className="flex h-11 min-w-0 shrink-0 items-center justify-between gap-3 overflow-hidden border-b border-border pr-3 pl-4"
+          data-window-drag data-shell-header
+          className="flex h-[var(--topbar-height)] min-w-0 shrink-0 items-center justify-between gap-3 overflow-hidden pr-3 pl-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {leading}
-            <RouterAvatar size={24} working={!showHostLoading && stream.turns.some((entry) => entry.status === "planning")} />
             <h1 className="shrink-0 text-title font-semibold text-foreground">Router</h1>
             {hostReconnecting && (
               <span className="min-w-0 truncate text-xs text-muted-foreground">Connecting…</span>
@@ -788,8 +762,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
 
         {showHostLoading ? (
           <div role="status" className="flex flex-1 items-center justify-center gap-2 px-6 text-minor text-muted-foreground">
-            <Loader2 className="size-4" aria-hidden="true" />
-            <span>Connecting…</span>
+            <StatusShimmer text="Connecting…" />
           </div>
         ) : (
           <RouterStream

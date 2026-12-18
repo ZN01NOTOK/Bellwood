@@ -52,11 +52,11 @@ function makeResources(held: HeldResourceItem[] = [HELD_WORKTREE]): ResourcesSna
   };
 }
 
-function renderPanel() {
+function renderPanel(mobile = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ResourcesSettings active />
+      <ResourcesSettings active mobile={mobile} />
     </QueryClientProvider>,
   );
 }
@@ -76,9 +76,9 @@ describe("ResourcesSettings", () => {
     renderPanel();
 
     const overview = await screen.findByRole("region", { name: "Summary" });
-    const grid = overview.querySelector(".settings-grid") as HTMLElement;
-    expect(grid).toHaveAttribute("data-cols", "4");
-    expect(grid).toHaveAttribute("data-kind", "stats");
+    expect(overview.querySelector("dl")).toBeInTheDocument();
+    expect(within(overview).getAllByRole("term")).toHaveLength(4);
+    expect(screen.getByText("No resources need review.")).toBeVisible();
     expect(within(overview).getByText("Chat & app data")).toBeVisible();
     expect(within(overview).getByText("Files & workspaces")).toBeVisible();
     expect(within(overview).getByText("Worker workspaces")).toBeVisible();
@@ -150,9 +150,61 @@ describe("ResourcesSettings", () => {
     const review = await screen.findByRole("region", { name: "Needs review" });
     expect(within(review).getByText("#42 Fix auth flow")).toBeVisible();
     expect(within(review).getByText("Unsaved file edits")).toBeVisible();
-    expect(within(review).getByText("src/auth.ts, src/auth.test.ts")).toBeVisible();
+    const item = within(review).getByRole("group", { name: HELD_WORKTREE.label });
+    expect(within(item).getByText(HELD_WORKTREE.worktreePath)).toBeVisible();
+    expect(within(item).getByText("src/auth.ts src/auth.test.ts")).toBeVisible();
+    expect(within(item).getByRole("button", { name: "Delete…" })).toHaveAccessibleDescription(HELD_WORKTREE.worktreePath);
     expect(within(review).getByRole("button", { name: "Keep" })).toBeVisible();
     expect(within(review).getByRole("button", { name: "Delete…" })).toBeVisible();
+  });
+
+  it("leads with pending targets while the held workspace count still includes kept branches", async () => {
+    const kept: HeldResourceItem = {
+      kind: "git_branch", targetKey: "1:topic", branch: "topic", label: "topic", reason: "unmerged_ended_branch", keptAt: 1,
+      repoFolder: "/repo", projectId: 1, projectName: "bellwood", commitsAhead: 2, workerId: 31, bytes: null, detectedAt: 1, samplePaths: [],
+    };
+    const snapshot = makeResources([HELD_WORKTREE, kept]);
+    const api = new FakeApi(makeSnapshot({}));
+    api.resources = () => ({ status: 200, body: { ...snapshot, branches: [{ ...snapshot.branches[0]!, unmergedHeldCount: 1 }] } });
+    api.install();
+    renderPanel();
+
+    const review = await screen.findByRole("region", { name: "Needs review" });
+    const summary = screen.getByRole("region", { name: "Summary" });
+    expect(review.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(review).getByRole("heading")).toHaveTextContent("Needs review(1)");
+    expect(within(review).queryByText("topic")).toBeNull();
+    const workspaces = within(summary).getByRole("group", { name: "Worker workspaces" });
+    expect(within(workspaces).getByText("6")).toBeVisible();
+    expect(within(workspaces).getByText("2 pending or kept")).toBeVisible();
+    expect(within(summary).queryByText(/to review/)).toBeNull();
+  });
+
+  it("distinguishes visible pending items from the uncapped count when a scan is truncated", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    api.resources = () => ({ status: 200, body: { ...makeResources([HELD_WORKTREE]), heldTruncated: true, attentionCount: 9 } });
+    api.install();
+    renderPanel();
+
+    const review = await screen.findByRole("region", { name: "Needs review" });
+    expect(within(review).getByText("Showing 1 of 9 pending items.")).toBeVisible();
+    expect(within(review).getAllByRole("button", { name: "Delete…" })).toHaveLength(1);
+  });
+
+  it("retains the summary-first tiles and standard confirmation surface on the phone", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    api.resources = () => ({ status: 200, body: makeResources([HELD_WORKTREE]) });
+    api.install();
+    renderPanel(true);
+
+    const review = await screen.findByRole("region", { name: "Needs review" });
+    const summary = screen.getByRole("region", { name: "Summary" });
+    expect(summary.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(summary.querySelector(".settings-grid")).toHaveAttribute("data-kind", "stats");
+    expect(within(review).getByText("src/auth.ts, src/auth.test.ts")).toBeVisible();
+    await user.click(within(review).getByRole("button", { name: "Delete…" }));
+    expect(await screen.findByRole("dialog", { name: "Delete workspace?" })).not.toHaveClass("settings-subsurface");
   });
 
   it("opens a destructive confirmation dialog before executing Delete", async () => {
@@ -174,11 +226,74 @@ describe("ResourcesSettings", () => {
     expect(decisionBodies).toEqual([]);
 
     const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    expect(dialog).toHaveClass("settings-subsurface");
     await user.click(within(dialog).getByRole("switch", { name: "Also delete branch hub/42-fix-auth" }));
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(decisionBodies).toEqual([{ kind: "worktree", targetKey: "42", action: "discard", deleteBranch: true }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Needs review" })).toBeNull());
+  });
+
+  it("keeps branch and process confirmations on their own objects", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const branch: HeldResourceItem = {
+      kind: "git_branch", targetKey: "1:topic", branch: "topic", label: "topic", reason: "unmerged_ended_branch", keptAt: null,
+      repoFolder: "/Users/dev/second repo", projectId: 1, projectName: "bellwood", commitsAhead: 2, workerId: 31, bytes: null, detectedAt: 1, samplePaths: [],
+    };
+    const process: HeldResourceItem = {
+      kind: "process", targetKey: "fixture-pid", label: "Watcher", command: "watch fixtures", reason: "leaked_process", keptAt: null,
+      pid: 42, cwd: "/home/dev/fixtures", projectId: null, projectName: null, sessionId: null, bytes: null, detectedAt: 1, samplePaths: ["/home/dev/fixtures"],
+    };
+    api.resources = () => ({ status: 200, body: makeResources([branch, process]) });
+    api.install();
+    renderPanel();
+
+    for (const [item, action, title, target] of [
+      [branch, "Delete…", "Delete branch?", "topic (/Users/dev/second repo)"],
+      [process, "Stop…", "Stop process?", "PID 42 watch fixtures"],
+    ] as const) {
+      const row = await screen.findByRole("group", { name: item.label });
+      const button = within(row).getByRole("button", { name: action });
+      expect(button).toHaveAccessibleDescription(target);
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: title });
+      expect(within(dialog).getByText(target)).toBeVisible();
+      expect(within(dialog).queryByRole("switch")).toBeNull();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    }
+    expect(api.callsTo("POST", /resources\/decision/)).toHaveLength(0);
+  });
+
+  it("does not carry the branch-deletion opt-in from a completed confirmation to another workspace", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const next = { ...HELD_WORKTREE, targetKey: "43", label: "#43 Next", branch: "next", worktreePath: "/Users/dev/work/43" };
+    let current = makeResources([HELD_WORKTREE, next]);
+    const decisions: unknown[] = [];
+    api.resources = () => ({ status: 200, body: current });
+    api.resourceDecision = (body) => {
+      decisions.push(body);
+      current = makeResources([next]);
+      return { status: 200, body: { snapshot: current, removedBytes: 0 } satisfies ResourceDecisionResponse };
+    };
+    api.install();
+    renderPanel();
+
+    const first = await screen.findByRole("group", { name: HELD_WORKTREE.label });
+    await user.click(within(first).getByRole("button", { name: "Delete…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    expect(within(dialog).getByText(HELD_WORKTREE.worktreePath)).toBeVisible();
+    await user.click(within(dialog).getByRole("switch"));
+    await user.click(within(dialog).getByRole("button", { name: /^Delete$/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(within(screen.getByRole("group", { name: next.label })).getByRole("button", { name: "Delete…" }));
+    const second = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    expect(within(second).getByText(next.worktreePath)).toBeVisible();
+    expect(within(second).getByRole("switch")).not.toBeChecked();
+    await user.click(within(second).getByRole("button", { name: "Cancel" }));
+    expect(decisions).toEqual([{ kind: "worktree", targetKey: "42", action: "discard", deleteBranch: true }]);
   });
 
   it("closes a remote computer's Delete confirmation when that computer goes offline", async () => {

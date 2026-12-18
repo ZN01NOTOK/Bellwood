@@ -1,12 +1,14 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { memo, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AgentVendor } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import type { RouterHost } from "../router-host.ts";
 import { Button } from "../ui/button.tsx";
-import { Loader2, SlidersHorizontal } from "../ui/icons.ts";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
+import { SlidersHorizontal } from "../ui/icons.ts";
+import { Popover, PopoverTrigger } from "../ui/popover.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
+import { ComposerPopoverContent, ComposerPopoverHeading } from "./ComposerPopoverParts.tsx";
 
 export interface RouterCapabilitiesPopoverProps {
   routerHost: RouterHost;
@@ -42,31 +44,30 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
           <span className="@max-[34rem]/chat:hidden">Capabilities</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent
+      <ComposerPopoverContent
         align="end"
-        variant="card"
         aria-label="Router capabilities"
-        className="flex max-h-[min(34rem,var(--radix-popover-content-available-height))] w-[min(26rem,var(--radix-popover-content-available-width))] max-w-[min(26rem,var(--radix-popover-content-available-width))] flex-col overflow-hidden p-0"
+        className="flex max-h-[min(34rem,var(--radix-popover-content-available-height))] w-104 flex-col overflow-hidden"
       >
-        <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
-          <h2 className="shrink-0 text-minor font-semibold text-foreground">Capabilities</h2>
-          {onOpenSettings !== undefined && (
+        <ComposerPopoverHeading
+          title="Capabilities"
+          className="mx-2 min-h-12"
+          action={onOpenSettings !== undefined && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 shrink-0 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+              className="h-8 shrink-0 px-2 type-meta-action text-muted-foreground hover:text-foreground"
               onClick={handleOpenSettings}
             >
               Open in Settings
             </Button>
           )}
-        </header>
-        <div className="settings-ui settings-sheet info-sheet min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        />
+        <div className="composer-capability-body grid min-h-0 flex-1 content-start gap-2 overflow-y-auto overscroll-y-contain px-3 pb-3">
           {routerHost.resolving || !routerHost.ready ? (
             <div role="status" className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-              <Loader2 className="size-4" aria-hidden="true" />
-              <span>Loading…</span>
+              <StatusShimmer text="Loading…" />
             </div>
           ) : (
             <CapabilitiesPanel
@@ -78,7 +79,7 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
             />
           )}
         </div>
-      </PopoverContent>
+      </ComposerPopoverContent>
     </Popover>
   );
 });

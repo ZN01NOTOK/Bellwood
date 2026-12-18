@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "./components/Markdown.tsx";
-import { useUiTheme } from "./ui-theme.ts";
+import { useResolvedTheme } from "./ui-theme.ts";
 import { chartCache, chartCacheKey, ChartLruCache } from "./charts/cache.ts";
 import { CHART_MAX_SOURCE_CHARS, CHART_MIN_HEIGHT, CHART_RENDERERS, resetChartRegistry, type ChartEngine, type ChartRenderer } from "./charts/registry.ts";
 import { remarkChartBlocks, CHART_CLOSED_ATTR } from "./charts/remark-chart-blocks.ts";
@@ -275,10 +275,10 @@ describe("图表块：加载、视口、缓存", () => {
       return { svg, dispose: release };
     });
     root.style.setProperty("--background", "#fcfdff");
-    act(() => useUiTheme.setState("bay"));
+    act(() => useResolvedTheme.setState("dark"));
     await waitFor(() => expect(renderFake).toHaveBeenCalledTimes(2));
     root.style.removeProperty("--background");
-    act(() => useUiTheme.setState("original"));
+    act(() => useResolvedTheme.setState("light"));
     finish();
     await waitFor(() => expect(release).toHaveBeenCalledOnce());
     expect(container.querySelector("svg[data-fake]")).not.toBeNull();
@@ -357,15 +357,20 @@ describe("图表块：源码切换、放大、复制", () => {
     const user = userEvent.setup();
     const { container } = render(<Markdown text={fence("mermaid")} />);
     await rendered(container);
-    await user.click(screen.getByRole("button", { name: "Zoom" }));
+    const opener = screen.getByRole("button", { name: "Zoom" });
+    const inline = chartOf(container)!.querySelector("svg[data-fake]");
+    await user.click(opener);
     const dialog = await screen.findByRole("dialog");
     expect(dialog.querySelector("svg[data-fake]")).not.toBeNull();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(chartOf(container)).not.toBeNull();
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(chartOf(container)!.querySelector("svg[data-fake]")).toBe(inline);
 
     await user.click(container.querySelector("[data-chart-body]")!);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it("vega-lite：点图本身不放大（和图表自己的交互冲突），只有放大按钮", async () => {

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
-import type { Pm, PmId, ServerInfo } from "../shared/index.ts";
-import { resolvePmLook, type SlimeLook } from "../shared/slimes.ts";
+import type { Pm, PmId } from "../shared/index.ts";
+import type { NewPmDevice } from "./components/NewPmDialog.tsx";
 import type { HubClient } from "./client.ts";
-import { LOCAL_DEVICE, conversationKey, type DeviceKey, type DeviceStatus, type DeviceView } from "./devices.ts";
+import { LOCAL_DEVICE, conversationKey, projectDeviceLabel, type DeviceKey, type DeviceView } from "./devices.ts";
 import type { ConversationRef } from "./notify.ts";
 import type { RailComputerInput } from "./rail-model.ts";
 import type { SettingsComputer } from "./settings-device-target.ts";
@@ -10,15 +10,6 @@ import type { DeviceSettings } from "./settings-model.ts";
 import type { useDraftStore } from "./upload.ts";
 
 const DRAG_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"], [data-no-drag]';
-
-export interface NewPmDevice {
-  key: DeviceKey;
-  name: string;
-  status: DeviceStatus;
-  client: HubClient;
-  server: ServerInfo;
-  takenLooks: SlimeLook[];
-}
 
 export function useWindowDrag(): void {
   useEffect(() => {
@@ -117,16 +108,18 @@ export function useDeviceSettings(
 
 export function newPmDevicesOf(
   devices: readonly DeviceView[],
-  clientForDevice: (key: DeviceKey) => HubClient,
+  hubFor: (key: DeviceKey) => { key: DeviceKey; client: HubClient },
+  writableClient: (key: DeviceKey) => HubClient | null,
+  currentClient: (key: DeviceKey) => HubClient | null,
 ): NewPmDevice[] {
-  return devices.map((d) => ({
-    key: d.key,
-    name: d.info.name,
-    status: d.status,
-    client: clientForDevice(d.key),
-    server: d.state.server,
-    takenLooks: d.state.pms.filter((pm: Pm) => pm.archivedAt == null).map(resolvePmLook),
-  }));
+  return devices.flatMap((d) => {
+    const { key, client } = hubFor(d.key);
+    return key === d.key ? [{
+      key, name: projectDeviceLabel(d, devices), status: d.status, client, server: d.state.server,
+      canWrite: () => writableClient(key) === client,
+      canReceiveCreated: () => currentClient(key) === client,
+    }] : [];
+  });
 }
 
 export function useStableRailInputs(devices: readonly DeviceView[]): readonly RailComputerInput[] {

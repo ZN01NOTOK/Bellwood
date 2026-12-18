@@ -78,6 +78,12 @@ function makeClient(over: Partial<HubClient> = {}): HubClient {
 async function pickSelectOption(user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement, label: string) {
   await user.click(trigger);
   const option = await screen.findByRole("option", { name: label });
+  const list = screen.getByRole("listbox");
+  expect(list).toHaveClass("desktop-model-choices");
+  const checked = list.querySelector('[data-state="checked"]');
+  await user.hover(option);
+  expect(checked?.querySelector("[data-slot=select-item-indicator] svg")).toBeInTheDocument();
+  expect(option).toHaveAttribute("data-state", "unchecked");
   await user.click(option);
 }
 

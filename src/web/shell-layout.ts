@@ -4,11 +4,9 @@ import {
   DESKTOP_WINDOW_MIN_PX,
   PROVIDERS_SPLIT_MIN_REM,
   SHELL_CHAT_MIN_REM,
-  SHELL_FRAME_PX,
   SHELL_GAP_PX,
   SHELL_LIST_REM,
   SHELL_PANEL_REM,
-  SHELL_RAIL_REM,
 } from "./limits.ts";
 import { DEFAULT_UI_SCALE, subscribeUiScale, UI_SCALE_ROOT_PX, type UiScale } from "./ui-scale.ts";
 import { MOBILE_SHELL_QUERY, useMediaQuery } from "./useMediaQuery.ts";
@@ -63,10 +61,10 @@ export interface DesktopShellFloor {
 }
 
 export function desktopMinWidthPx(remPx: number, mode: DesktopShellMode): number {
-  const list = mode.startsWith("router") ? 0 : SHELL_LIST_REM.min;
+  const list = SHELL_LIST_REM.min;
   const panel = mode.endsWith("-panel") ? SHELL_PANEL_REM.min : 0;
   const gap = mode.endsWith("-panel") ? SHELL_GAP_PX : 0;
-  return Math.ceil((SHELL_RAIL_REM + list + SHELL_CHAT_MIN_REM + panel) * safeRemPx(remPx) + SHELL_FRAME_PX + gap);
+  return Math.ceil((list + SHELL_CHAT_MIN_REM + panel) * safeRemPx(remPx) + gap);
 }
 
 export function useDesktopShellFloor(mode: DesktopShellMode): DesktopShellFloor {
@@ -97,7 +95,7 @@ export function nativeWindowMinSizePx(remPx: number): NativeWindowMinSize {
 }
 
 export function desktopChatPanelMinWidthPx(remPx: number): number {
-  return desktopMinWidthPx(remPx, "router-panel");
+  return Math.ceil((SHELL_CHAT_MIN_REM + SHELL_PANEL_REM.min) * safeRemPx(remPx) + SHELL_GAP_PX);
 }
 
 export function desktopViewportFitOf(width: number, remPx: number): DesktopViewportFit {

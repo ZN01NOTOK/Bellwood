@@ -63,7 +63,7 @@ export function resumeVendors(catalogs: readonly ModelCatalog[], current: AgentV
 }
 
 const MENU_ITEM =
-  "flex h-8 w-full cursor-pointer items-center rounded-xs px-2 text-left type-control text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11";
+  "flex h-8 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11";
 
 /** Wraps a Retry or Continue trigger; with other providers to switch to it opens a menu, otherwise a click resumes in place. */
 export function RetryMenu({

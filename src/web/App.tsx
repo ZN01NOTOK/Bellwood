@@ -8,7 +8,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pickableVendorCatalogs } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
-import { AppRail } from "./components/AppRail.tsx";
+import { Sidebar } from "./components/Sidebar.tsx";
+import { SidebarFooter } from "./components/SidebarFooter.tsx";
 import { NewPmDialog } from "./components/NewPmDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
@@ -88,58 +89,29 @@ interface LayoutProps {
 }
 
 function DesktopWorkbench({
-  model: { current, local, state, navigation },
+  model: { local, navigation },
   content: c,
-  quota,
   panel,
   rename,
   panes,
 }: LayoutProps & { panes: DesktopPanePresentation }) {
   const { widths, commit, reset } = usePaneWidths((s) => s);
-  const { guard } = useUnsavedGuard();
-  const { selectComputer } = c;
-  const guardedRouter = useMemo(
-    () => ({ ...c.routerSummary, onSelect: () => guard(c.routerSummary.onSelect) }),
-    [c.routerSummary, guard],
-  );
-  const guardedSelectComputer = useCallback(
-    (key: Parameters<typeof selectComputer>[0]) => guard(() => selectComputer(key)),
-    [selectComputer, guard],
-  );
-  const meter = useMemo(() => quotaMeterOf(quota), [quota]);
   const settings = navigation.nav.settings;
   const tab = dialogTabOf(settings?.section, c.deviceSettings !== null);
+  const compact = panes.workPanelLayout === "sheet";
   return (
-    <div data-shell="desktop" className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden">
-      <SurfaceOutlet id="topbar" />
+    <div data-shell="desktop" className="shell-surface relative flex h-full w-full min-w-0 flex-col overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1">
-        <AppRail
-          router={guardedRouter}
-          computers={c.railComputers}
-          selectedComputer={c.routerActive ? null : current.key}
-          meter={meter}
-          quota={quota}
-          quotaFetchable={state.server.currentQuota === true || c.quotaFetchable}
-          quotaReady={state.phase === "ready"}
-          onSelectComputer={guardedSelectComputer}
-          onOpenSettings={() => c.openSettingsSection("scale")}
-          settingsOpen={settings !== null}
-          onOpenUpdates={() => c.openSettingsSection("updates")}
-          onOpenAccount={() => c.openSettingsSection(c.accountTarget)}
-        />
-        <div className="shell-frame flex min-h-0 min-w-0 flex-1">
-          {c.routerActive && panel === null ? (
-            <main className="shell-group chat-main flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-              <SurfaceOutlet id="router" />
-            </main>
-          ) : !panes.showChatColumn && panel !== null ? (
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {!panes.showChatColumn && panel !== null ? (
             <div className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />
               <SurfaceOutlet id={panel} />
             </div>
           ) : (
             <div className="shell-group flex min-h-0 min-w-0 flex-1">
               <PaneGroup id="shell-panes">
-                {!c.routerActive && panes.showListColumn && <>
+                {panes.showListColumn && <>
                   <Pane
                     key="list"
                     id="list"
@@ -155,10 +127,11 @@ function DesktopWorkbench({
                 <Pane
                   key="chat"
                   id="chat"
-                  minRem={panes.workPanelLayout === "sheet" ? 0 : SHELL_CHAT_MIN_REM}
-                  className="shell-sheet shell-sheet-joined"
+                  minRem={compact ? 0 : SHELL_CHAT_MIN_REM}
+                  className={cn("shell-sheet", !compact && !panes.showListColumn && "native-leading-pane")}
                 >
-                  <SurfaceOutlet id={c.routerActive ? "router" : "conversation"} />
+                  {compact && <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />}
+                  {c.routerActive ? <main className="chat-main flex min-h-0 min-w-0 flex-1 flex-col"><SurfaceOutlet id="router" /></main> : <SurfaceOutlet id="conversation" />}
                 </Pane>
                 {panel !== null && (
                   <PaneHandle seam="gap" label="Resize side panel" onReset={() => reset("panel")} />
@@ -309,7 +282,7 @@ function Workbench({
   );
   const showingFiles = files !== null && route?.view === "files";
   const showPanel = mobile ? mobilePanel : desktopPanel;
-  const panel = activePreview ? "preview" : sideDraft ? "draft" : showingFiles ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
+  const panel = c.unresolvedProject ? null : activePreview ? "preview" : sideDraft ? "draft" : showingFiles ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
   const workerReturnPanelRef = useRef<number | null>(null);
   useEffect(() => {
     workerReturnPanelRef.current = null;
@@ -332,7 +305,7 @@ function Workbench({
   const panelLayout = mobile ? "page" : panes.workPanelLayout;
   const [listOpen, setListOpen] = useState(false);
   const listButton = useRef<HTMLButtonElement>(null);
-  const canOpenList = !mobile && !c.routerActive && panes.showListToggle && panes.showChatColumn;
+  const canOpenList = !mobile && panes.showListToggle && panes.showChatColumn;
   useEffect(() => { setListOpen(false); }, [canOpenList, current.key, route, settings]);
   const closeList = useCallback(() => setListOpen(false), []);
   const selectFromList = useCallback<ShellContent["select"]>((ref) => {
@@ -387,11 +360,11 @@ function Workbench({
   }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, guard, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
 
   const leading = useMemo(() => mobile ? (
-    <Button variant="slot" size="icon" className="shrink-0" aria-label="Back" onClick={back}>
+    <Button variant="slot" size="icon" className="touch-slot shrink-0" aria-label="Back" onClick={back}>
       <ArrowLeft aria-hidden="true" />
     </Button>
   ) : canOpenList ? (
-    <Button ref={listButton} variant="slot" size="icon" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} aria-label="Show project list" aria-haspopup="dialog" onClick={() => setListOpen(true)}>
+    <Button ref={listButton} variant="slot" size="icon" className={HEADER_TOOL_CLASS} aria-label="Show project list" aria-haspopup="dialog" onClick={() => setListOpen(true)}>
       <PanelLeftOpen />
     </Button>
   ) : null, [mobile, back, canOpenList]);
@@ -399,11 +372,11 @@ function Workbench({
   const panelOpen = sideDraft !== null || (mobile ? drawerOpen : !!activePreview || (desktopPanel && panelContent?.kind === "tab"));
   const hasFolders = activePmId !== undefined && !!c.active?.folders.length;
   const toolbar = useMemo(() => c.activeId === null || !hasFolders ? null : (
-    <Button variant="ghost" size="icon" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>
-  ), [openFiles, hasFolders, c.activeId]);
+    <Button variant="ghost" size="icon" className={HEADER_TOOL_CLASS} aria-expanded={route?.view === "files"} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>
+  ), [openFiles, hasFolders, c.activeId, route?.view]);
   const panelToggle = useMemo(() => c.activeId === null ? null : (
-    <WorkPanelToggle open={panelOpen} attention={c.railAttention} look={c.look} onToggle={toggleWorkPanel} />
-  ), [c.activeId, panelOpen, c.railAttention, c.look, toggleWorkPanel]);
+    <WorkPanelToggle open={panelOpen} attention={c.railAttention} onToggle={toggleWorkPanel} />
+  ), [c.activeId, panelOpen, c.railAttention, toggleWorkPanel]);
 
   const { setCreating, created } = c;
   const handleCreatedPm = useCallback((device: string, conversationId: number) => {
@@ -425,10 +398,21 @@ function Workbench({
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} />}
+      {!mobile && <Surface id="list">
+        <Sidebar model={model} content={c} onSelect={selectFromList} onClose={listOpen ? closeList : undefined}
+          onRouter={() => guard(() => { closeList(); c.routerSummary.onSelect(); })}>
+          <SidebarFooter meter={quotaMeterOf(quota)} quota={quota}
+            quotaFetchable={model.state.server.currentQuota === true || c.quotaFetchable}
+            quotaReady={model.state.phase === "ready"} settingsOpen={settings !== null}
+            onOpenAccount={() => { closeList(); c.openSettingsSection(c.accountTarget); }}
+            onOpenSettings={() => { closeList(); c.openSettingsSection("scale"); }}
+            onOpenUpdates={() => { closeList(); c.openSettingsSection("updates"); }} />
+        </Sidebar>
+      </Surface>}
       <NewPmDialog
         open={c.creating}
         devices={c.newPmDevices}
-        defaultDevice={current.key}
+        defaultDevice={c.creationDevice}
         onOpenChange={c.setCreating}
         onCreated={handleCreatedPm}
         onManageProviders={c.openManageProviders}
@@ -481,7 +465,6 @@ function Workbench({
           toolbar,
           panelLayout,
           onSelectProject: selectFromList,
-          onCloseList: listOpen && canOpenList ? closeList : undefined,
           onBack: back,
           onWorkerBack,
           onCloseMobile: closeMobilePanel,
@@ -519,7 +502,7 @@ export function App() {
   const gate = gatePage(model, mobile);
   if (gate !== null) {
     return (
-      <div data-window-drag className="wood flex h-full w-full p-[var(--frame-inset)] pt-[var(--topbar-height)]">
+      <div data-window-drag className="shell-surface flex h-full w-full">
         <div role={model.local.state.phase === "loading" ? "status" : "main"} className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col">{gate}</div>
       </div>
     );

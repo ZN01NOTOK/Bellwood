@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_OPEN_SIDE_CHATS_PER_PM,
   buildSideChatIntroMessage,
-  defaultLookOf,
   serverInfoFor,
   type CompletedWorkPage,
   type StartSideChatRequest,
@@ -47,7 +46,6 @@ import {
 import { useDraftStore, useStagingStore } from "./upload.ts";
 import { activeWorkOf } from "./work-panel-model.ts";
 
-const LOOK = defaultLookOf(1);
 const TOKYO_DEVICE = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
 
 function workerEntry(over: Partial<WorkerEntry> & { conversationId: number; title: string }): WorkerEntry {
@@ -77,7 +75,6 @@ function DraftPaneHarness({
   return (
     <SideChatDraftPane
       pmName={pmName}
-      look={LOOK}
       draft={drafts.of(key)}
       staging={staging.of(key)}
       layout={layout}
@@ -112,12 +109,11 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
       />,
     );
     const button = screen.getByRole("button", { name: "Side chat" });
-    expect(button).toHaveClass("side-chat-trigger");
+    expect(button).toHaveClass("size-8", "rounded-full");
     expect(button).not.toHaveAttribute("title");
-    expect(button.textContent).toBe("Side chat");
+    expect(button.textContent).toBe("");
     expect(button.textContent).not.toMatch(/\d/);
     expect(button.textContent).not.toContain("\u00b7");
-    expect(within(button).getByText("Side chat").parentElement).toHaveClass("side-chat-trigger-label");
 
     fireEvent.mouseEnter(button);
     expect(screen.queryByRole("tooltip")).toBeNull();
@@ -131,7 +127,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     const onBack = vi.fn();
     const onSend = vi.fn();
     render(<DraftPaneHarness pmName="Lin" onBack={onBack} onSend={onSend} />);
-    expect(screen.getByText(/Lin/)).toBeTruthy();
+    expect(screen.queryByText(/Lin/)).toBeNull();
     expect(screen.getByText(/不会打断|不打断/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Back to Worker" }));
@@ -145,10 +141,10 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     expect(container.querySelector("[data-layout='side']")).toBeNull();
   });
 
-  it("U3: renders SideChatIntroMessage directly with the PM slime avatar and intro text", () => {
-    const { container } = render(<SideChatIntroMessage pmName="Lin" look={LOOK} />);
-    expect(container.querySelector("[data-slot='avatar']")).not.toHaveAttribute("data-neutral");
-    expect(container.textContent).toContain(buildSideChatIntroMessage("Lin"));
+  it("U3: renders SideChatIntroMessage directly without a sender header", () => {
+    const { container } = render(<SideChatIntroMessage pmName="Lin" />);
+    expect(container.querySelector("[data-slot='avatar']")).toBeNull();
+    expect(container.textContent).toContain(buildSideChatIntroMessage("Lin").split("\n").at(-1));
   });
 
   it("U4/U5/U9/U10: blocks empty or over-cap draft submits, creates lazily with clientId, isolates PM/device/refresh", async () => {

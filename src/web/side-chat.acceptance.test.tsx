@@ -38,7 +38,7 @@ describe("side chat web unchanged regression rules", () => {
       summary: "All checks green",
     };
     const onOpen = vi.fn();
-    render(<ThreadCard line={line} look={LOOK} open={false} createdAt={1_700_000_000_000} onOpen={onOpen} />);
+    render(<ThreadCard line={line} open={false} createdAt={1_700_000_000_000} onOpen={onOpen} />);
     expect(screen.getByRole("button", { name: /Fix lint/ })).toBeTruthy();
 
     const emptyWork = activeWorkOf([], []);
@@ -148,8 +148,8 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("S12: renders user message bubbles with rounded-sm (8px) corners matching the approved prototypes", () => {
-    expect(BUBBLE).toContain("rounded-sm");
+  it("S12: renders user message bubbles with 24px corners matching the approved prototypes", () => {
+    expect(BUBBLE).toContain("rounded-bubble");
     const { container } = render(
       <>
         <MessageBubble
@@ -179,7 +179,7 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
     const bubbles = Array.from(container.querySelectorAll<HTMLElement>("[data-bubble]"));
     expect(bubbles).toHaveLength(2);
     for (const bubble of bubbles) {
-      expect(bubble.className).toContain("rounded-sm");
+      expect(bubble.className).toContain("rounded-bubble");
     }
   });
 });

@@ -6,7 +6,7 @@ import type { AccountId, AccountStatusView, DeviceFingerprint, DeviceInfo, MeshD
 import { createClient } from "../client.ts";
 import type { DeviceView } from "../devices.ts";
 import { initialState } from "../state.ts";
-import { defaultLookOf, lookKey, slimeLookOf } from "../../shared/slimes.ts";
+import { defaultLookOf, slimeLookOf } from "../../shared/slimes.ts";
 import { DeviceScope, FleetLooks, type FleetLookOf } from "../device-scope.tsx";
 import { serverInfoFor } from "../../shared/server-info.ts";
 import { FEISHU_SETUP_POLL_MS } from "../limits.ts";
@@ -46,7 +46,7 @@ function setup(
   return fetch;
 }
 
-it("shows the channel mark and resolves each group avatar by its local PM ID", async () => {
+it("shows the channel mark and omits group avatars", async () => {
   const chats = [5, 9].map((pmId) => ({
     name: `Group ${pmId}`,
     target: { kind: "pm", pmId },
@@ -64,8 +64,8 @@ it("shows the channel mark and resolves each group avatar by its local PM ID", a
   const region = (name: string) => screen.getByRole("region", { name });
   await screen.findByText("Connected");
   expect(region("Lark / Feishu").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-  expect(region("Group 5").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(custom));
-  expect(region("Group 9").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(defaultLookOf(9)));
+  expect(region("Group 5").querySelector("[data-look]")).toBeNull();
+  expect(region("Group 9").querySelector("[data-look]")).toBeNull();
 });
 
 it("shows the registration URL as a QR code, refreshes its expiry and cancels registration", async () => {
@@ -330,7 +330,7 @@ describe("Channels across computers", () => {
     expect(within(groups).getByRole("heading", { name: /Mac/ })).toBeVisible();
     expect(within(groups).getByRole("heading", { name: /Tokyo/ })).toBeVisible();
     const tokyoGroup = await screen.findByRole("region", { name: "Tokyo lab" });
-    expect(tokyoGroup.querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(tokyoLook));
+    expect(tokyoGroup.querySelector("[data-look]")).toBeNull();
 
     await user.click(within(tokyoGroup).getByRole("combobox", { name: "Respond to" }));
     await user.click(screen.getByRole("option", { name: "Mentions only" }));

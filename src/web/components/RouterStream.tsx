@@ -6,7 +6,7 @@ import {
   type InfiniteQueryObserverOptions,
   type QueryClient,
 } from "@tanstack/react-query";
-import { ChevronDown, ExternalLink } from "../ui/icons.ts";
+import { ChevronDown } from "../ui/icons.ts";
 import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import {
   ROUTER_STREAM_LIVE_MAX,
@@ -41,7 +41,6 @@ import { useStickToBottom } from "../useStickToBottom.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
 import { CardBody, INLINE_LINK_CLASS } from "./Deliverables.tsx";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { AgentHead } from "./Messages.tsx";
 import { RouterTurnRow } from "./RouterTurnRow.tsx";
 
@@ -89,8 +88,7 @@ function BriefingLinks({
         if (parsed.kind === "external") {
           return (
             <a key={idx} href={parsed.url} target="_blank" rel="noreferrer" className={INLINE_LINK_CLASS}>
-              <span>{label}</span>
-              <ExternalLink className="size-pixel-sm shrink-0" aria-hidden="true" />
+              {label}
             </a>
           );
         }
@@ -699,7 +697,6 @@ export const RouterStream = memo(function RouterStream({
 
       {empty && (
         <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
-          <RouterAvatar size={36} />
           <p className="text-minor text-muted-foreground">All clear</p>
         </div>
       )}

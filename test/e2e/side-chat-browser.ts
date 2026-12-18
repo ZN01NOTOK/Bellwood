@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -8,6 +8,8 @@ import { API_PATHS, workerEventOf, type ConversationsLookup } from "../../src/sh
 import { seedScenario, startIsolatedDaemon, type IsolatedDaemon } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 import { fileVisitPaths, type Action } from "./side-chat-paths.ts";
+
+const PROJECT_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
 async function startSideChat(page: Page, message: string, cleanup: AsyncDisposableStack, fromMenu = false): Promise<number> {
   if (fromMenu) await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
@@ -401,7 +403,7 @@ await describe("side chat in the workbench", async () => {
         const file = join(root, "projects", "crawler", "docs", name);
         const body = "Review crawler retry intervals";
         if (kind === "md") writeFileSync(file, `# ${body}\n`);
-        else copyFileSync(new URL("../../src/web/assets/thinking.png", import.meta.url), file);
+        else writeFileSync(file, PROJECT_PNG);
         await page.goto(daemon.loginUrl);
         await page.goto(`${daemon.origin}/#/c/${ids["c.qing"]}`);
         await runFileVisit(page, ids["pm.qing"]!, file, name, body, actions);

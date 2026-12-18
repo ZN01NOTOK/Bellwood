@@ -19,10 +19,10 @@ export function SettingsPage({
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col bg-background pt-[var(--safe-top)]">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col bg-[var(--preferences-surface)] pt-[var(--safe-top)]">
       <header
         className={cn(
-          "h-14 shrink-0 items-center gap-1 border-b border-border px-4",
+          "h-14 shrink-0 items-center gap-1 border-b border-[var(--preferences-line)] px-4",
           home ? "flex" : "grid grid-cols-[1fr_minmax(0,auto)_1fr] px-2",
         )}
       >
@@ -33,14 +33,14 @@ export function SettingsPage({
                 <ArrowLeft aria-hidden="true" />
               </Button>
             )}
-            <h1 className="min-w-0 truncate text-title font-semibold">{title}</h1>
+            <h1 className="min-w-0 truncate text-title font-normal">{title}</h1>
           </>
         ) : (
           <>
             <div className="justify-self-start">
               <BackToSettings onClick={onBack ?? (() => {})} />
             </div>
-            <h1 className="min-w-0 truncate text-center text-title font-semibold">{title}</h1>
+            <h1 className="min-w-0 truncate text-center text-title font-normal">{title}</h1>
             <div className="justify-self-end pr-2">{action}</div>
           </>
         )}
@@ -61,7 +61,7 @@ export function SettingsPage({
 function BackToSettings({ onClick }: { onClick: () => void }) {
   return (
     <Button variant="ghost" className="shrink-0 gap-0.5 px-1.5 text-body font-normal" onClick={onClick}>
-      <ChevronLeft className="size-pixel-sm" aria-hidden="true" />
+      <ChevronLeft className="size-3" aria-hidden="true" />
       Settings
     </Button>
   );

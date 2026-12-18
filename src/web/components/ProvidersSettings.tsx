@@ -58,7 +58,6 @@ function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
             <span className="info-label truncate text-foreground">Git</span>
             {running ? (
               <span title={gitJob.progressLine ?? "Installing…"} className="info-detail flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
                 <StatusShimmer className="min-w-0 truncate" text={gitJob.progressLine ?? "Installing…"} />
               </span>
             ) : (
@@ -171,7 +170,6 @@ function ProviderItemRow({
               title={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")}
               className="info-detail flex min-w-0 items-center gap-1.5 text-muted-foreground"
             >
-              <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
               <StatusShimmer className="min-w-0 truncate" text={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")} />
             </span>
           </span>
@@ -278,8 +276,7 @@ export function ProvidersListSection({
       >
         {model.loading && !model.status ? (
           <div className="flex items-center justify-center gap-2 py-6 text-minor text-muted-foreground">
-            <Loader2 className="size-3.5" aria-hidden="true" />
-            Loading…
+            <StatusShimmer text="Loading…" />
           </div>
         ) : model.loadError ? (
           <RowError error={model.loadError} />

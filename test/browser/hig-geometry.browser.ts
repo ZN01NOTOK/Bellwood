@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, before, it } from "node:test";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { API_PATHS } from "../../src/shared/api.ts";
-import { startWorkbench } from "../e2e/workbench-browser.ts";
+import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
 import {
@@ -30,32 +30,173 @@ after(async () => {
   await browser?.close();
 });
 
-void it("keeps project list avatars and group icons still when hovering the center or bottom edge of an avatar", async (t) => {
+void it("resolves the canvas before any stylesheets or application modules load", async (t) => {
+  const html = readFileSync(resolve(import.meta.dirname, "../../dist/web/index.html"), "utf8");
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route("**/*", route => route.request().resourceType() === "document"
+    ? route.fulfill({ contentType: "text/html", body: html })
+    : route.abort());
+  await page.addInitScript(() => {
+    const { location, localStorage } = globalThis as unknown as {
+      location: { search: string };
+      localStorage: { setItem(key: string, value: string): void; clear(): void };
+    };
+    localStorage.clear();
+    if (location.search) localStorage.setItem("agent-hub.uiTheme", location.search.slice(1));
+  });
+  for (const [choice, system, resolved, stored] of [
+    ["carbon", "light", "dark", "dark"],
+    ["original", "dark", "light", "light"],
+    ["bay", "dark", "light", "light"],
+    ["bay-blue", "dark", "light", "light"],
+    ["system", "dark", "dark", "system"],
+    ["unknown", "light", "light", "unknown"],
+    ["", "dark", "dark", null],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: system });
+    await page.goto(`http://localhost/?${choice}`);
+    const root = page.locator("html");
+    assert.equal(await root.getAttribute("data-ui-theme"), resolved);
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), resolved === "dark" ? "#212121" : "#ffffff");
+    const style = await root.getAttribute("style");
+    assert.ok(style?.includes(`color-scheme: ${resolved}`));
+    assert.ok(style?.includes(resolved === "dark" ? "background-color: rgb(33, 33, 33)" : "background-color: rgb(255, 255, 255)"));
+    const state = await page.context().storageState();
+    assert.equal(state.origins[0]?.localStorage.find(item => item.name === "agent-hub.uiTheme")?.value ?? null, stored);
+  }
+});
+
+void it("keeps project list labels and group icons still while hovering a pinned row", async (t) => {
   const workbench = await startWorkbench();
   t.after(() => workbench.close());
   const { pmId } = await workbench.client.createPm({ name: "Pinned example", persona: "" });
   assert.ok((await workbench.client.putJson(API_PATHS.pmPin(pmId), { pinned: true })).ok);
   const page = await workbench.openPage();
-  await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click();
-  const list = page.locator(".shell-list .sidebar-list");
-  const pet = list.locator('[aria-label="Pinned"] .avatar-tile svg');
-  const box = await pet.boundingBox();
+  const list = page.locator("nav[aria-label=Workspace]");
+  const label = list.locator('[aria-label="Pinned"] .project-identity > span');
+  const box = await label.boundingBox();
   assert.ok(box);
-  const landmarks = list.locator('[aria-label="Pinned"] h2 svg, [aria-label="Project managers"] h2 svg, .avatar-tile svg');
+  const landmarks = list.locator('[aria-label="Project managers"] header svg, .project-identity > span');
   const sample = () => landmarks.evaluateAll(elements => elements.map(el => {
     const icon = el as unknown as { getBoundingClientRect(): { x: number; y: number }; getAnimations(): unknown[] };
     const { x, y } = icon.getBoundingClientRect();
     return { x, y, animations: icon.getAnimations().length };
   }));
   const before = await sample();
-  assert.equal(before.length, 4);
+  assert.ok(before.length >= 3);
   assert.ok(before.every(icon => icon.animations === 0));
   for (const y of [box.y + box.height / 2, box.y + box.height - 0.9]) {
     await page.mouse.move(box.x + box.width + 60, y);
     await page.mouse.move(box.x + box.width / 2, y);
-    assert.ok(await list.locator('[aria-label="Pinned"] .avatar-tile svg:hover').isVisible());
+    assert.ok(await list.locator('[aria-label="Pinned"] .project-identity > span:hover').isVisible());
     assert.ok(await list.getByRole("button", { name: "Unpin Pinned example" }).isVisible());
     assert.deepEqual(await sample(), before);
+  }
+});
+
+void it("keeps the PM name and every touch action visible on a narrow phone at XL", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const name = "Kestrel";
+  const { conversationId } = await workbench.client.createPm({ name, persona: "", folder: workbench.env.dir });
+  const phone = await workbench.browser.newPage({ hasTouch: true, viewport: { width: 320, height: 700 }, reducedMotion: "reduce" });
+  t.after(() => phone.close());
+  await phone.context().addCookies([authCookieForContext(workbench.origin, workbench.client.cookie)]);
+  await phone.addInitScript(() => {
+    const { localStorage } = globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } };
+    localStorage.setItem("agent-hub.uiScale", "xl");
+  });
+  await phone.goto(workbench.origin + "/#/c/" + conversationId);
+  await phone.locator('html[data-ui-scale="xl"]').waitFor();
+  const title = phone.getByRole("heading", { name, exact: true });
+  const header = title.locator("xpath=ancestor::header");
+  for (const width of [320, 430]) {
+    await phone.setViewportSize({ width, height: 700 });
+    const heading = await title.boundingBox();
+    assert.ok(heading && heading.width >= 56, "PM name at " + width + "px: " + heading?.width);
+    const names = ["Back", "View Kestrel's profile", "Side chat", "Open terminal", "Browse project files", "Show work panel"];
+    for (const [index, label] of names.entries()) {
+      const button = header.getByRole("button", { name: label, exact: true });
+      const box = await button.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width, label);
+      if (index >= 2) {
+        if (width === 320) assert.ok(box.y >= heading.y + heading.height, label + " stays below the title");
+        else assert.ok(box.y < heading.y + heading.height && box.y + box.height > heading.y, label + " shares the title row");
+      }
+      await button.tap({ trial: true });
+    }
+  }
+});
+
+void it("keeps a wrapping decision option aligned with the reply and the send button", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const { conversationId } = await workbench.client.createPm({ name: "Wrapping options", persona: "" });
+  const page = await workbench.openPage({ hash: "#/c/" + conversationId, viewport: { width: 960, height: 560 } });
+  const withOptions = (target: Page) => target.route("**/api/state*", async route => {
+    const response = await route.fetch();
+    const state = await response.json();
+    const view = state.conversations.find((c: { conversation: { id: number } }) => c.conversation.id === conversationId);
+    view.messages.push({
+      id: 950001, conversationId, sessionId: null, workerId: null, sender: "agent", kind: "text",
+      text: "Select a retry policy", meta: { needsUser: true, options: ["Keep retrying until the connection recovers. ".repeat(5), "Stop"] },
+      collapsed: false, dedupeKey: "ask:" + conversationId + ":950001", status: null, failureReason: null,
+      createdAt: Date.now(), updatedAt: Date.now(),
+    });
+    await route.fulfill({ response, json: state });
+  });
+  await withOptions(page);
+  await page.reload();
+  const option = page.locator("[data-ask-option]").first();
+  await option.waitFor({ timeout: 5000 });
+  const geometry = await option.evaluate(el => {
+    type Box = { getBoundingClientRect(): { left: number; right: number; height: number } };
+    const { document, getComputedStyle } = globalThis as unknown as {
+      document: { querySelector(selector: string): Box | null };
+      getComputedStyle(element: unknown): { borderRadius: string; paddingLeft: string };
+    };
+    const css = getComputedStyle(el);
+    const button = el as unknown as Box & { firstElementChild: Box };
+    const marker = button.firstElementChild.getBoundingClientRect();
+    const reply = document.querySelector("[data-card-reply] textarea")!.getBoundingClientRect();
+    const input = document.querySelector(".composer-frame textarea")!;
+    const start = input.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(input).paddingLeft);
+    const send = document.querySelector('[data-card-reply] [aria-label="Send"]')!.getBoundingClientRect();
+    const composer = document.querySelector('.composer-frame [aria-label="Send"]')!.getBoundingClientRect();
+    return { height: button.getBoundingClientRect().height, radius: css.borderRadius, padding: css.paddingLeft,
+      text: start - reply.left, left: marker.left - reply.left, right: send.right - composer.right };
+  });
+  assert.ok(geometry.height > 44);
+  assert.equal(geometry.radius, "16px");
+  assert.equal(geometry.padding, "16px");
+  assert.ok(Math.abs(geometry.text) <= 1 && Math.abs(geometry.left) <= 1 && Math.abs(geometry.right) <= 1, JSON.stringify(geometry));
+
+  for (const selector of [".composer-frame", ".card-reply-row"]) {
+    const frame = page.locator(selector);
+    await frame.locator("textarea").focus();
+    const outline = await frame.evaluate(el => {
+      const { getComputedStyle } = globalThis as unknown as { getComputedStyle(el: unknown): { outlineWidth: string; outlineStyle: string } };
+      const css = getComputedStyle(el);
+      return [css.outlineWidth, css.outlineStyle];
+    });
+    assert.deepEqual(outline, ["2px", "solid"], selector);
+  }
+
+  for (const scale of ["md", "sm"]) {
+    const phone = await workbench.browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    await phone.context().addCookies([authCookieForContext(workbench.origin, workbench.client.cookie)]);
+    await phone.addInitScript(value => {
+      const { localStorage } = globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } };
+      localStorage.setItem("agent-hub.uiScale", value);
+    }, scale);
+    await withOptions(phone);
+    await phone.goto(workbench.origin + "/#/c/" + conversationId);
+    const stop = phone.locator("[data-ask-option]").filter({ hasText: "Stop" });
+    await stop.scrollIntoViewIfNeeded();
+    const box = await stop.boundingBox();
+    assert.ok(box && box.height >= 44, scale + " short decision target: " + box?.height);
+    await phone.close();
   }
 });
 
@@ -258,10 +399,10 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
   );
 
   for (const [scale, rootPx, radiusCss, shouldFail] of [
-    ["md", 17.5, "var(--radius-xs)", false],
-    ["xl", 20.5, "var(--radius-xs)", false],
-    ["md", 17.5, "var(--radius-sm)", true],
-    ["xl", 20.5, "var(--radius-sm)", true],
+    ["md", 16, "var(--radius-xs)", false],
+    ["xl", 19, "var(--radius-xs)", false],
+    ["md", 16, "var(--radius-panel)", true],
+    ["xl", 19, "var(--radius-panel)", true],
   ] as const) {
     const headerHtml = `<!doctype html><html data-ui-scale="${scale}"><head><style>
       ${STYLES_CSS}
@@ -269,7 +410,7 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
       body { margin: 0; background: #fff; }
       .work-panel {
         width: 300px;
-        border-radius: var(--radius-panel);
+        border-radius: ${shouldFail ? "var(--radius-panel)" : "0"};
         overflow: hidden;
         background: var(--background);
         display: flex;
@@ -321,10 +462,10 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
       };
     });
     assert.ok(Math.abs(actual.rootPx - rootPx) < 0.05, `scale ${scale}: expected root ${rootPx}px, got ${actual.rootPx}px`);
-    assert.equal(actual.panelRadius, "12px");
+    assert.equal(actual.panelRadius, shouldFail ? "12px" : "0px");
 
     const restingSnap = await page.evaluate(inPage.collectHigGeometryInPage);
-    assert.ok(restingSnap.radiiPairs.length >= 2, `scale ${scale}: expected corner-coupled header button pairs`);
+    if (shouldFail) assert.ok(restingSnap.radiiPairs.length >= 2, `scale ${scale}: expected corner-coupled header button pairs`);
     const restingHits = concentricRadiusHits(restingSnap.radiiPairs);
     if (shouldFail) {
       assert.ok(restingHits.length > 0, `expected concentric-radius failure for ${scale} with ${radiusCss}`);

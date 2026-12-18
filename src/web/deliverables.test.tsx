@@ -447,16 +447,16 @@ describe("各处入口", () => {
     expect(document.querySelector("[data-deliverables]")).toBeNull();
     expect(screen.queryByText(/做完了/)).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
+    await user.click(screen.getByRole("button", { name: /^交付物, 实现, Waiting on you$/ }));
     expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(77);
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
     expect(document.querySelector("[data-step-inspector]")).toBeNull();
 
     rerender(renderActiveGraph(graph, [], onOpenAsk));
-    await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
+    await user.click(screen.getByRole("button", { name: /^交付物, 实现, Waiting on you$/ }));
     expect(onOpenAsk).toHaveBeenCalledOnce();
     expect(screen.getByTestId("peel-gate-card")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
+    await user.click(screen.getByRole("button", { name: /^交付物, 实现, Waiting on you$/ }));
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
   });
 

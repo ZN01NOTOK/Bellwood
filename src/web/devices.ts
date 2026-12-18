@@ -18,6 +18,15 @@ export interface DeviceView {
   lastOnlineAt: number | null;
 }
 
+export function projectDeviceLabel({ key, info }: DeviceView, devices: readonly DeviceView[]): string {
+  const peers = devices.filter(d => d.key !== key && d.info.name === info.name);
+  if (!peers.length) return info.name;
+  if (info.self) return `${info.name} (This computer)`;
+  const short = info.id.slice(0, 8);
+  const id = peers.some(d => d.info.id.startsWith(short)) ? info.id : short;
+  return `${info.name} (${id})`;
+}
+
 export function deviceKeyOf(routeDevice: DeviceId | undefined, selfId: DeviceId | null): DeviceKey {
   return routeDevice === undefined || routeDevice === selfId ? LOCAL_DEVICE : routeDevice;
 }
@@ -40,6 +49,10 @@ export function deviceStatus(state: Pick<HubState, "phase" | "connection">, link
   if (state.connection === "open") return "online";
   if (link.disconnectedAt === null) return state.connection === "connecting" ? "connecting" : "reconnecting";
   return now - link.disconnectedAt < OFFLINE_AFTER_MS ? "reconnecting" : "offline";
+}
+
+export function isDeviceWritable(status: DeviceStatus | undefined, state: Pick<HubState, "phase" | "connection">): boolean {
+  return status === "online" && state.phase === "ready" && state.connection === "open";
 }
 
 export function isReadOnly(status: DeviceStatus): boolean {

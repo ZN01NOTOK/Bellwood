@@ -6,11 +6,9 @@ import { App } from "./App.tsx";
 import {
   DESKTOP_WINDOW_MIN_PX,
   SHELL_CHAT_MIN_REM,
-  SHELL_FRAME_PX,
   SHELL_GAP_PX,
   SHELL_LIST_REM,
   SHELL_PANEL_REM,
-  SHELL_RAIL_REM,
 } from "./limits.ts";
 import { PANE_WIDTHS_KEY, readPaneWidths, usePaneWidths } from "./pane-widths.ts";
 import {
@@ -127,17 +125,17 @@ afterEach(() => {
 
 describe("desktop side-by-side squeeze acceptance (new and changed behavior)", () => {
   it("uses compact column minimums and balanced default work panel width in src/web/limits.ts", () => {
-    expect(SHELL_LIST_REM).toEqual({ min: 11.5, default: 16.5, max: 25 });
+    expect(SHELL_LIST_REM).toEqual({ min: 11.5, default: 16.25, max: 25 });
     expect(SHELL_CHAT_MIN_REM).toBe(20);
-    expect(SHELL_PANEL_REM).toEqual({ min: 18, default: 28, max: 50 });
+    expect(SHELL_PANEL_REM).toEqual({ min: 18, default: 25, max: 50 });
   });
 
   it("computes exact desktopMinWidthPx across all four interface scales and four shell modes, with safe fallback for non-positive remPx", () => {
     const expected: Record<DesktopShellMode, readonly [number, number, number, number]> = {
-      router: [398, 435, 472, 509],
-      "router-panel": [690, 754, 818, 882],
-      chat: [582, 636, 690, 744],
-      "chat-panel": [874, 955, 1036, 1117],
+      router: [457, 504, 552, 599],
+      "router-panel": [719, 793, 868, 942],
+      chat: [457, 504, 552, 599],
+      "chat-panel": [719, 793, 868, 942],
     };
     for (const mode of ["router", "router-panel", "chat", "chat-panel"] as const) {
       UI_SCALES.forEach((scale, index) => {
@@ -154,22 +152,22 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
       initialProps: { mode: "chat-panel" as DesktopShellMode },
     });
     const initial = result.current;
-    expect(initial).toEqual({ minWidthPx: 955, chatMinRem: 20, remPx: 17.5 });
+    expect(initial).toEqual({ minWidthPx: 793, chatMinRem: 20, remPx: 16 });
 
     rerender({ mode: "chat-panel" });
     expect(result.current).toBe(initial);
 
     rerender({ mode: "chat" });
-    expect(result.current).toEqual({ minWidthPx: 636, chatMinRem: 20, remPx: 17.5 });
+    expect(result.current).toEqual({ minWidthPx: 504, chatMinRem: 20, remPx: 16 });
 
     act(() => saveUiScale("xl"));
-    expect(result.current).toEqual({ minWidthPx: 744, chatMinRem: 20, remPx: 20.5 });
+    expect(result.current).toEqual({ minWidthPx: 599, chatMinRem: 20, remPx: 19 });
 
     rerender({ mode: "chat-panel" });
-    expect(result.current).toEqual({ minWidthPx: 1117, chatMinRem: 20, remPx: 20.5 });
+    expect(result.current).toEqual({ minWidthPx: 942, chatMinRem: 20, remPx: 19 });
 
     act(() => saveUiScale("sm"));
-    expect(result.current).toEqual({ minWidthPx: 874, chatMinRem: 20, remPx: 16 });
+    expect(result.current).toEqual({ minWidthPx: 719, chatMinRem: 20, remPx: 14.5 });
   });
 
   it("uses the shared contract for both native default window sizes", () => {
@@ -226,7 +224,7 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
   });
 
   it("clips the full-width work panel at its rounded shell and allows it to shrink vertically", async () => {
-    bootDesktopWorkbench(640);
+    bootDesktopWorkbench(580);
     const panel = await screen.findByRole("complementary", { name: "Work panel" });
     expect(panel).toHaveAttribute("data-layout", "sheet");
     expect(panel.closest(".shell-sheet")).toHaveClass("min-h-0", "overflow-hidden");
@@ -234,25 +232,22 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
 
   it("clips project list contents to the rounded drawer boundary", async () => {
     const user = userEvent.setup();
-    bootDesktopWorkbench(839);
+    bootDesktopWorkbench(700);
     await user.click(await screen.findByRole("button", { name: "Show project list" }));
     const drawer = await screen.findByRole("dialog", { name: "Project list" });
     expect(drawer).toHaveClass("shell-group");
   });
 
-  it("dims the inlaid workspace behind the raised drawer without dimming the rail or top bar, keeps window drag live, and restores list-button focus after dismissal", async () => {
+  it("dims the workspace behind the drawer and restores list-button focus after dismissal", async () => {
     const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
-    bootDesktopWorkbench(839);
+    bootDesktopWorkbench(700);
     const toggle = await screen.findByRole("button", { name: "Show project list" });
     await user.click(toggle);
     const drawer = await screen.findByRole("dialog", { name: "Project list" });
     const overlay = document.querySelector('[data-slot="dialog-overlay"]')!;
-    expect(overlay).toHaveClass("inset-x-0", "top-[var(--topbar-height)]", "bottom-0", "bg-transparent", "drawer-scrim");
+    expect(overlay).toHaveClass("inset-x-0", "top-0", "bottom-0", "bg-transparent", "drawer-scrim");
     expect(overlay).not.toHaveClass("bg-[rgb(28_25_23_/_0.3)]");
-    expect(drawer).toHaveClass("top-[var(--topbar-height)]", "bottom-[var(--frame-inset)]", "shadow-[var(--shadow-dialog)]");
-    expect(drawer).not.toHaveClass("top-[calc(var(--topbar-height)+var(--frame-inset))]");
-    await user.click(document.querySelector<HTMLElement>(".shell-topbar")!);
-    expect(screen.getByRole("dialog", { name: "Project list" })).toBeVisible();
+    expect(drawer).toHaveClass("inset-y-0", "left-0", "shadow-[var(--shadow-dialog)]");
     const search = within(drawer).getByRole("searchbox", { name: "Search conversations" });
     await user.type(search, "growth");
     expect(drawer).toBeVisible();
@@ -264,23 +259,16 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     await waitFor(() => expect(toggle).toHaveFocus());
   });
 
-  it("lets a press on the top-bar Router input dismiss the project drawer and receive typing", async () => {
-    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
-    bootDesktopWorkbench(839);
-    const input = await screen.findByRole("textbox", { name: "Message Router" });
-    await user.click(await screen.findByRole("button", { name: "Show project list" }));
+  it("opens the sidebar drawer from Router at compact widths", async () => {
+    bootDesktopWorkbench(480, "#/router");
+    await userEvent.click(await screen.findByRole("button", { name: "Show project list" }));
     expect(await screen.findByRole("dialog", { name: "Project list" })).toBeVisible();
-    await user.click(input);
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Project list" })).toBeNull());
-    await waitFor(() => expect(input).toHaveFocus());
-    await user.keyboard("status");
-    expect(input).toHaveValue("status");
   });
 
   it("tolerates subpixel rounding shortfalls in computePaneLayout instead of aborting layout", () => {
     const layout = computePaneLayout(
       [
-        { id: "list", defaultRem: 16.5, minRem: 11.5, maxRem: 25 },
+        { id: "list", defaultRem: 16.25, minRem: 11.5, maxRem: 25 },
         { id: "chat", minRem: 20 },
         { id: "panel", defaultRem: 28, minRem: 18, maxRem: 50 },
       ],
@@ -312,11 +300,9 @@ describe("desktop side-by-side squeeze regression (unchanged rules)", () => {
     expect(result.current).toBe(false);
   });
 
-  it("keeps unchanged rail, frame, gap, and upper pane limits intact", () => {
-    expect(SHELL_RAIL_REM).toBe(4.5);
-    expect(SHELL_FRAME_PX).toBe(6);
-    expect(SHELL_GAP_PX).toBe(4);
-    expect(SHELL_LIST_REM.default).toBe(16.5);
+  it("keeps a hairline divider and bounded pane widths", () => {
+    expect(SHELL_GAP_PX).toBe(1);
+    expect(SHELL_LIST_REM.default).toBe(16.25);
     expect(SHELL_LIST_REM.max).toBe(25);
     expect(SHELL_PANEL_REM.max).toBe(50);
   });

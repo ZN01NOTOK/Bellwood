@@ -106,7 +106,7 @@ async function pickOption(user: ReturnType<typeof userEvent.setup>, trigger: HTM
 }
 
 function listPanel() {
-  return screen.getByRole("region", { name: "This computer" });
+  return screen.getByRole("navigation", { name: "Workspace" });
 }
 function nav(scope: HTMLElement = screen.getByRole("region", { name: "Project managers" })) {
   return scope;
@@ -114,7 +114,7 @@ function nav(scope: HTMLElement = screen.getByRole("region", { name: "Project ma
 function navRows(scope: HTMLElement = nav()) {
   return within(scope)
     .getAllByRole("button")
-    .filter((b) => !b.closest(".row-shortcuts"));
+    .filter((b) => b.matches(".project-row > button"));
 }
 function log() {
   return screen.getByRole("log", { name: "Messages" });
@@ -122,7 +122,7 @@ function log() {
 function inNav(name: string | RegExp, scope: HTMLElement = nav()) {
   return within(scope)
     .getAllByRole("button", { name })
-    .find((b) => !b.closest(".row-shortcuts"))!;
+    .find((b) => b.matches(".project-row > button"))!;
 }
 
 beforeEach(() => {
@@ -513,11 +513,11 @@ describe("对话顶栏", () => {
     expect(screen.queryByText("/work/bar")).not.toBeInTheDocument();
   });
 
-  it("agent 的消息署项目经理的名字；输入框提示发给它", async () => {
+  it("agent 消息隐藏名称；输入框提示发给它", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(inNav(/小林/));
-    expect(within(log()).getByText("小林")).toBeInTheDocument();
+    expect(within(log()).queryByText("小林")).toBeNull();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Message 小林…");
   });
 });
@@ -667,7 +667,7 @@ describe("资料页", () => {
     await openSettingsPage(user, page, /^Folders/);
     // 文件夹一组：一个文件夹一行，名字 + 路径（悬停看全），主文件夹在前、标出来
     const folders = within(groupIn(page, "Folders")).getAllByRole("listitem");
-    expect(folders.map((f) => f.getAttribute("title"))).toEqual(["/work/foo", "/work/docs"]);
+    expect(folders.map((f) => f.querySelector(".type-meta[title]")?.getAttribute("title"))).toEqual(["/work/foo", "/work/docs"]);
     expect(folders[0]).toHaveTextContent("foo");
     expect(folders[0]).toHaveTextContent("Main folder");
     expect(folders[1]).not.toHaveTextContent("Main folder");
@@ -732,7 +732,7 @@ describe("资料页", () => {
     await openSettingsPage(user, page, /^Memory(?:,|$)/);
     const box = await within(page).findByRole("textbox", { name: "Memory" });
     expect(box).toHaveAttribute("placeholder", MEMORY_PLACEHOLDER);
-    expect(box).toHaveClass("border-border-strong");
+    expect(box).toHaveClass("bg-slot-bg");
     expect(box).not.toHaveClass("info-field");
     await waitFor(() => expect(box).toHaveValue("- [rule] 旧"));
     expect(textSave(page)).not.toBeInTheDocument();
@@ -1861,7 +1861,7 @@ describe("归档与恢复项目经理（左栏已归档分组、聊天页归档�
 
     const archiveToggle = within(archived).getByRole("button", { name: /Archived/ });
     expect(archiveToggle).toHaveAttribute("aria-expanded", "false");
-    expect(archiveToggle).toHaveTextContent("1");
+    expect(archiveToggle).toHaveTextContent("Archived");
 
     // 点击展开“已归档”
     await user.click(archiveToggle);

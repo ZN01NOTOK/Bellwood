@@ -10,11 +10,10 @@ import {
   type PmId,
   type WorkerId,
 } from "../shared/index.ts";
-import type { AppRailRouter } from "./components/AppRail.tsx";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { useDevices } from "./device-hub.ts";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
-import { LOCAL_DEVICE, conversationKey, deviceKeyOf, deviceNotices, isReadOnly, routeDeviceOf, type DeviceKey } from "./devices.ts";
+import { LOCAL_DEVICE, conversationKey, deviceKeyOf, deviceNotices, isDeviceWritable, isReadOnly, routeDeviceOf, type DeviceKey } from "./devices.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import { railComputersOf } from "./rail-model.ts";
 import { routerHostStateOf, useRouterHost } from "./router-host.ts";
@@ -146,14 +145,10 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const [startedInColumns] = useState(!mobile);
   const [pendingCreated, setPendingCreated] = useState<ConversationRef | null>(null);
   const [pickedDevice, setPickedDevice] = useState<DeviceKey | null>(null);
-  const activatePickedDevice = useRef(false);
-  const lastByDeviceRef = useRef(new Map<DeviceKey, ConversationId>());
   const [workerSource, setWorkerSource] = useState<WorkerSource | null>(null);
   const prevEntriesRef = useRef<ConversationEntry[]>(EMPTY_ENTRIES);
   const devicesRef = useRef(fleet.devices);
   devicesRef.current = fleet.devices;
-  const routeRef = useRef(route);
-  routeRef.current = route;
   const effectivePickedDevice = route === null ? pickedDevice : null;
   const local = fleet.devices[0]!;
   const routedDevice = route !== null && route.view !== "router"
@@ -173,6 +168,8 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   useRerenderAt(resetTimes);
   const drafts = useDraftStore<string>();
   const staging = useStagingStore<string>();
+  const [projectSearch, setProjectSearch] = useState("");
+  const [creationDevice, setCreationDevice] = useState<DeviceKey>(LOCAL_DEVICE);
   const [creating, setCreating] = useState(false);
   const openSettings = useCallback(() => showSettings({ device: defaultSettingsDeviceRef.current }), [showSettings]);
   const openSettingsSection = useCallback((section: SettingsSection, device?: DeviceKey, capabilityScope?: CapabilityScopeChoice) => {
@@ -203,17 +200,25 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     route?.view === "profile" && !(profile?.archivedAt != null && route.page === "capabilities")
       ? (route.page ?? null)
       : null;
-  const routedWorker = route?.view === "worker" && routedDevice !== undefined && state.conversations[route.id]?.conversation.kind !== "pm" ? route.id : null;
-  const openWorker = routedWorker;
-  const workerView = openWorker === null ? undefined : state.conversations[openWorker];
+  const routeOnCurrentDevice = route?.device === undefined || routedDevice !== undefined;
+  const workerCandidate = route?.view === "worker" && routeOnCurrentDevice ? state.conversations[route.id] : undefined;
+  const wrongWorkerKind = workerCandidate !== undefined && workerCandidate.conversation.kind !== "worker";
+  const openWorker = route?.view === "worker" && routeOnCurrentDevice && !wrongWorkerKind ? route.id : null;
+  const workerView = openWorker === null ? undefined : workerCandidate;
   const routedEntry =
-    route === null || route.view === "router"
+    route === null || route.view === "router" || !routeOnCurrentDevice || state.phase !== "ready"
       ? undefined
       : route.view === "conversation"
         ? entries.find((e) => e.id === route.id)
         : route.view === "worker"
           ? entries.find((e) => e.pm !== null && e.pm.id === workerView?.conversation.pmId)
           : entries.find((e) => e.pm?.id === route.pmId);
+  const awaitingCreated = pendingCreated !== null && route?.view === "conversation" &&
+    route.id === pendingCreated.id && deviceKeyOf(route.device, fleet.selfId) === pendingCreated.device &&
+    (routedEntry?.pm == null);
+  const explicitProject = route?.view === "conversation" || route?.view === "profile";
+  const unresolvedProject = explicitProject && (routedEntry === undefined || awaitingCreated ||
+    (route.view === "conversation" && state.conversations[route.id]?.conversation.kind === "pm" && routedEntry.pm === null));
   const firstUnarchived = entries.find((e) => e.pm?.archivedAt == null) ?? entries[0];
   const openSource = liveWorkerSource(workerSource, route, current.key);
   // Until a Worker's owner is known, only the PM this opening came from may take the main area; never a fallback PM.
@@ -221,53 +226,20 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     ? entries.find((e) => e.id === openSource.entryId)
     : undefined;
   const allowFallback = startedInColumns && route?.view !== "worker" && route?.view !== "files";
-  const active = routerActive ? null : (routedEntry ?? keptEntry ?? (route === null || allowFallback ? firstUnarchived : null) ?? null);
-  if (active !== null) lastByDeviceRef.current.set(current.key, active.id);
+  const active = routerActive || unresolvedProject || !routeOnCurrentDevice ? null : (routedEntry ?? keptEntry ?? (route === null || allowFallback ? firstUnarchived : null) ?? null);
   const select = useCallback(
     (ref: ConversationRef) => {
-      activatePickedDevice.current = false;
       setPickedDevice(mobile ? ref.device : null);
       navigate({ view: "conversation", id: ref.id, ...routeDeviceOf(ref.device) }, mobile && route !== null);
     },
     [navigate, mobile, route],
   );
   const selectRouter = useCallback(() => {
-    activatePickedDevice.current = false;
     if (!mobile) setPickedDevice(null);
     navigate({ view: "router" }, mobile && route !== null);
   }, [navigate, mobile, route]);
-  const selectComputer = useCallback(
-    (key: DeviceKey) => {
-      activatePickedDevice.current = false;
-      if (mobile) {
-        setPickedDevice(key);
-        return;
-      }
-      const target = devicesRef.current.find((d) => d.key === key);
-      const targetEntries = target?.state.phase === "ready" ? listConversations(target.state) : EMPTY_ENTRIES;
-      const lastId = lastByDeviceRef.current.get(key);
-      const chosen =
-        (lastId === undefined ? undefined : targetEntries.find((e) => e.id === lastId && e.pm?.archivedAt == null)) ??
-        targetEntries.find((e) => e.pm?.archivedAt == null) ??
-        targetEntries[0];
-      if (chosen !== undefined) {
-        setPickedDevice(null);
-        navigate({ view: "conversation", id: chosen.id, ...routeDeviceOf(key) }, false);
-        return;
-      }
-      activatePickedDevice.current = true;
-      setPickedDevice(key);
-      if (routeRef.current !== null) replace(null);
-    },
-    [mobile, navigate, replace],
-  );
+  const selectComputer = useCallback((key: DeviceKey) => setPickedDevice(key), []);
   const activeId = active?.id ?? null;
-  useEffect(() => {
-    if (route !== null || !activatePickedDevice.current || activeId === null) return;
-    activatePickedDevice.current = false;
-    setPickedDevice(null);
-    repairPage({ view: "conversation", id: activeId, ...routeDeviceOf(current.key) });
-  }, [route, activeId, current.key, repairPage]);
   const reminderDevices = useMemo(() => fleet.devices.map((d) => ({ key: d.key, name: d.info.name, state: d.state })), [fleet.devices]);
   const reminders = useDeviceReminders(reminderDevices, activeId === null ? null : { device: current.key, id: activeId }, select);
   const runningWorkers = useMemo(
@@ -305,35 +277,37 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     () => (local.state.phase === "ready" ? (local.key === current.key ? entries : listConversations(local.state)) : []),
     [local.state, local.key, current.key, entries],
   );
-  const localFirst = (localEntries.find((e) => e.pm?.archivedAt == null) ?? localEntries[0])?.id ?? null;
+  const lastLocal = useRef<ConversationId | null>(null);
   useEffect(() => {
+    if (current.key === LOCAL_DEVICE && route?.view === "conversation" && activeId !== null) lastLocal.current = activeId;
     if (unknownDevice) {
-      if (localFirst !== null && route?.view !== "worker" && route?.view !== "files") repairPage({ view: "conversation", id: localFirst });
+      const target = mobile ? localEntries.find(e => e.pm?.archivedAt == null) ?? localEntries[0]
+        : creating && localEntries.find(e => e.id === lastLocal.current && e.pm?.archivedAt == null);
+      if (target && route?.view !== "worker" && route?.view !== "files") repairPage({ view: "conversation", id: target.id });
       else repairPage({ view: "router" });
     }
-  }, [unknownDevice, localFirst, repairPage, route?.view]);
-  const awaitingCreated = pendingCreated !== null && route?.view === "conversation" &&
-    route.id === pendingCreated.id && deviceKeyOf(route.device, fleet.selfId) === pendingCreated.device &&
-    routedEntry === undefined;
+  }, [unknownDevice, mobile, creating, localEntries, repairPage, route?.view, current.key, activeId]);
   useEffect(() => {
-    if (!awaitingCreated) setPendingCreated(null);
-  }, [awaitingCreated]);
+    if (pendingCreated !== null && !awaitingCreated) setPendingCreated(null);
+  }, [pendingCreated, awaitingCreated]);
   usePruneStaleDrafts(fleet.devices, fleet.listed, pendingCreated, drafts, ROUTER_DRAFT_KEY, staging);
-  const missingWorker = route?.view === "worker" && routedDevice !== undefined && state.phase === "ready" && workerView === undefined && state.conversations[route.id] === undefined ? route.id : null;
-  const workerLookup = missingWorker === null ? undefined : state.lookups[missingWorker];
+  const missingWorker = state.phase === "ready" && workerView === undefined ? openWorker : null;
+  const missingMobileConversation = mobile && route?.view === "conversation" && routeOnCurrentDevice &&
+    state.phase === "ready" && !awaitingCreated && state.conversations[route.id] === undefined ? route.id : null;
+  const lookupId = missingWorker ?? missingMobileConversation;
+  const lookupStatus = lookupId === null ? undefined : state.lookups[lookupId];
   useEffect(() => {
-    if (missingWorker !== null && workerLookup === undefined) hub.ensureConversation(missingWorker);
-  }, [hub, missingWorker, workerLookup]);
-  const invalidRoute = !startedInColumns && shellReady && (route?.device === undefined || routedDevice !== undefined) && state.phase === "ready" && !awaitingCreated && route !== null &&
-    route.view !== "router" &&
-    (route.view === "profile"
-      ? profile === null
-      : route.view === "worker"
-        ? workerView === undefined ? state.conversations[route.id] !== undefined || workerLookup === "missing" : routedEntry === undefined
-        : routedEntry === undefined);
+    if (lookupId !== null && lookupStatus === undefined) hub.ensureConversation(lookupId);
+  }, [hub, lookupId, lookupStatus]);
+  const retryWorkerLookup = useCallback(() => {
+    if (missingWorker !== null) hub.ensureConversation(missingWorker);
+  }, [hub, missingWorker]);
+  const validFiles = route?.view === "files" && routedEntry?.pm != null && routedEntry.pm.archivedAt == null;
+  const invalidRoute = shellReady && routeOnCurrentDevice && state.phase === "ready" &&
+    ((route?.view === "files" && !validFiles) || wrongWorkerKind || (mobile && lookupStatus === "missing"));
   useEffect(() => {
-    if (invalidRoute) repairPage(null);
-  }, [invalidRoute, repairPage]);
+    if (invalidRoute) repairPage(mobile ? null : { view: "router" });
+  }, [invalidRoute, mobile, repairPage]);
 
   const here = useMemo(() => routeDeviceOf(current.key), [current.key]);
   const keyOf = useCallback((id: ConversationId) => conversationKey(current.key, id), [current.key]);
@@ -415,7 +389,10 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     () => (rawLink === null ? null : { readOnly: rawLink.readOnly, waiting: rawLink.waiting }),
     [rawLink?.readOnly, rawLink?.waiting],
   );
-  const openNewPm = useCallback(() => setCreating(true), []);
+  const openNewPm = useCallback((key: DeviceKey = current.key) => {
+    setCreationDevice(key);
+    setCreating(true);
+  }, [current.key]);
   const refreshFleet = useCallback(() => void fleet.refresh(), [fleet.refresh]);
   const deviceSettings = useDeviceSettings(fleet.managed, fleet.devices, refreshFleet);
   const created = useCallback(
@@ -472,7 +449,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     [fleet.devices],
   );
   const routerWorking = !routerHost.resolving && routerHostStateOf(routerHost, fleet.devices).router.commands.some((c) => c.status === "planning");
-  const routerSummary = useMemo<AppRailRouter>(
+  const routerSummary = useMemo(
     () => ({
       active: routerActive,
       pendingCount: routerView.summary.pendingCount,
@@ -492,7 +469,6 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   );
   const openDeviceWorker = useCallback(
     (deviceKey: string, id: ConversationId) => {
-      activatePickedDevice.current = false;
       setPickedDevice(mobile ? deviceKey : null);
       navigate({ view: "worker", id, ...routeDeviceOf(deviceKey) });
     },
@@ -508,7 +484,19 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const settingsComputers = useStableSettingsComputers(fleet.devices);
   const computerPms = useStableComputerPms(fleet.devices);
   const railComputers = useMemo(() => railComputersOf(railInputs, reminders.asking), [railInputs, reminders.asking]);
-  const togglePin = useCallback((pmId: PmId, pinned: boolean) => togglePmPin(hub.client, pmId, pinned), [hub.client]);
+  const currentClient = useCallback((key: DeviceKey) => {
+    const target = fleetHub(key);
+    return target.key === key && target.state.phase !== "unauthorized" && devicesRef.current.some(d => d.key === key) ? target.client : null;
+  }, [fleetHub]);
+  const writableClient = useCallback((key: DeviceKey) => {
+    const target = fleetHub(key);
+    const device = devicesRef.current.find(d => d.key === key);
+    return target.key === key && isDeviceWritable(device?.status, target.state) ? target.client : null;
+  }, [fleetHub]);
+  const togglePin = useCallback((pmId: PmId, pinned: boolean, key: DeviceKey) => {
+    const client = writableClient(key);
+    if (client) return togglePmPin(client, pmId, pinned);
+  }, [writableClient]);
   const accountTarget = accountSettingsTarget(fleet.devices, fleet.managed);
 
   const shared = { navigate, replace, navigation, qc, fleet, route, local, routedDevice, current, hub, state };
@@ -520,7 +508,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const look = active?.look ?? NO_LOOK;
   const listEntries = reuseEntryList(prevEntriesRef.current, state.phase === "ready" ? entries : EMPTY_ENTRIES);
   prevEntriesRef.current = listEntries;
-  const newPmDevices = !creating ? EMPTY_NEW_PM_DEVICES : newPmDevicesOf(fleet.devices, clientForDevice);
+  const newPmDevices = !creating ? EMPTY_NEW_PM_DEVICES : newPmDevicesOf(fleet.devices, fleetHub, writableClient, currentClient);
   return {
     ...shared,
     content: {
@@ -528,12 +516,17 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       active,
       activeId,
       actions,
+      awaitingCreated,
+      unresolvedProject,
       look,
       clearFocus,
       clientForDevice,
       storeForDevice,
       created,
       creating,
+      creationDevice,
+      projectSearch,
+      setProjectSearch,
       settingsDevice: nav.settings?.device ?? defaultSettingsDevice,
       settingsCapabilityScope: nav.settings?.capabilityScope,
       settingsComputers,
@@ -589,7 +582,9 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       setWorkTab,
       view,
       workerLine,
-      workerLoading: workerLookup === "loading" || (missingWorker !== null && workerLookup === undefined),
+      workerLoading: missingWorker !== null && (lookupStatus === "loading" || lookupStatus === undefined),
+      workerLookupFailed: missingWorker !== null && lookupStatus === "error",
+      retryWorkerLookup,
       workerPmEntry,
       workerView,
       ensureWorkers,

@@ -4,11 +4,10 @@ import type { TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import { clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
-import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
-import { OptionRow } from "./OptionRow.tsx";
+import { OPTION_LIST, OptionRow } from "./OptionRow.tsx";
 
 function makeClientId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -82,7 +81,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   return (
     <div
       data-testid="peel-gate-card"
-      className="overflow-hidden rounded-panel border border-chat-wait-line bg-chat-wait p-4 [contain:layout_style]"
+      className="overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2 [contain:layout_style]"
     >
       {showQuestion && <p className="type-panel-title mb-1 wrap-anywhere text-foreground">{node.gateQuestion}</p>}
       <CardBody
@@ -93,7 +92,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
         textClassName="type-prose text-foreground"
       />
       {hasOptions && (
-        <div className="-mx-4 grid grid-cols-1 divide-y divide-border border-t border-border">
+        <div className={OPTION_LIST}>
           {node.gateOptions.map((opt, idx) => {
             const isRec = node.gateRecommended !== null && opt === node.gateRecommended;
             return (
@@ -124,7 +123,6 @@ export const GateDecisionCard = memo(function GateDecisionCard({
         disabled={decideMutation.isPending}
         pending={decideMutation.isPending}
         onSubmitNote={(raw) => submit(null, raw)}
-        className={cn("-mx-4 -mb-4 p-2 pl-4", !hasOptions && err === null && "mt-3")}
         buttonSize="sm"
       />
     </div>

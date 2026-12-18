@@ -4,24 +4,20 @@ import type { SideChatDraftView } from "../side-panel.ts";
 import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
 import { useServerInfo } from "../server-info.tsx";
 import { buildSideChatIntroMessage } from "../../shared/index.ts";
-import { AgentHead } from "./Messages.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { PanelBody } from "../ui/panel.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { readonlyFallbackNoticeOf } from "./WorkerDetail.tsx";
 import type * as React from "react";
-import type { SlimeLook } from "../../shared/slimes.ts";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
 import { useDraftStore, type DraftSlot, type StagedFiles } from "../upload.ts";
 
 export interface SideChatIntroMessageProps {
   pmName: string;
-  look: SlimeLook;
 }
 
 export interface SideChatDraftPaneProps {
   pmName: string;
-  look: SlimeLook;
   draft: DraftSlot;
   staging: StagedFiles;
   mobile?: boolean;
@@ -35,16 +31,15 @@ export interface SideChatDraftPaneProps {
   onSend: (text: string, files: File[]) => void | Promise<void>;
 }
 
-export function SideChatIntroMessage({ pmName, look }: SideChatIntroMessageProps) {
+export function SideChatIntroMessage({ pmName }: SideChatIntroMessageProps) {
   const intro = buildSideChatIntroMessage(pmName);
   const split = intro.lastIndexOf("\n");
   return <div className="mb-4">
-    <AgentHead identity={{ name: intro.slice(0, split), look }} />
-    {"\n"}<p className="type-prose">{intro.slice(split + 1)}</p>
+    <p className="type-prose">{intro.slice(split + 1)}</p>
   </div>;
 }
 
-export function SideChatDraftPane({ pmName, look, draft, staging, mobile, layout, sending, error, link,
+export function SideChatDraftPane({ pmName, draft, staging, mobile, layout, sending, error, link,
   backLabel, onBack, onClose, onSend }: SideChatDraftPaneProps): React.ReactElement {
   const server = useServerInfo();
   const fallback = readonlyFallbackNoticeOf(server.readonlySandbox, "main");
@@ -62,7 +57,7 @@ export function SideChatDraftPane({ pmName, look, draft, staging, mobile, layout
     <PanelBody mode="edge">
       <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>
         <div role="log" aria-label="Messages" className="messages min-h-0 flex-1 overflow-y-auto pt-8 pb-12">
-          <SideChatIntroMessage pmName={pmName} look={look} />
+          <SideChatIntroMessage pmName={pmName} />
         </div>
         <div className="chat-column relative z-10 -mt-6 w-full shrink-0 composer-dock">
           {error && <div role="alert" className="type-row mb-2 text-danger">{error}</div>}

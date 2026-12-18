@@ -28,7 +28,6 @@ function makeLocalDevice(folderPicker = true): NewPmDevice {
     status: "online",
     client: createClient(null),
     server: { ...serverInfoFor("darwin"), folderPicker },
-    takenLooks: [],
   };
 }
 
@@ -187,7 +186,7 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     await waitFor(() => expect(nameInput).toHaveFocus());
     // The name field fills the row beside the 44px avatar
     expect(nameInput).toHaveClass("h-8", "w-full");
-    expect(within(dialog).getByRole("button", { name: "Change look" }).parentElement).toContainElement(nameInput);
+    expect(nameInput).toBeVisible();
 
     const folderInput = within(dialog).getByRole("textbox", { name: "Main folder" });
     // The main folder field and Choose… share w-64 on one line

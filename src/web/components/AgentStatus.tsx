@@ -4,7 +4,6 @@ import { formatResetTime } from "../format.ts";
 import { isWaitingForQuota } from "../selectors.ts";
 import { describeStep, rateLimitedText, STEP_TEXT } from "../step-labels.ts";
 import { RetryNotice } from "./RetryNotice.tsx";
-import { Loader2 } from "../ui/icons.ts";
 import { ShimmerOverlay } from "./StatusShimmer.tsx";
 
 export function hasAgentStatus(session: SessionState | null): boolean {
@@ -55,7 +54,6 @@ export function AgentStatus({ session }: { session: SessionState | null }) {
   }
   return (
     <span role="status" aria-label="Status" data-busy={animated} className={animated ? "status-shimmer" : undefined}>
-      {animated && <Loader2 aria-hidden="true" />}
       {text}
       {animated && <Dots />}
       {animated && shimmerText !== null && <ShimmerOverlay text={`${shimmerText}…`} />}

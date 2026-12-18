@@ -1,0 +1,142 @@
+.composer-popover {
+  --composer-field-columns: minmax(4.5rem, 1fr) minmax(0, 2fr);
+  background-color: var(--preferences-menu);
+}
+/* A field may shrink to a short value without forcing its options into the same narrow lane. */
+.composer-field-menu {
+  width: min(max(14rem, var(--radix-select-trigger-width)), var(--radix-select-content-available-width));
+  background-color: var(--preferences-menu);
+}
+/* The model list is portaled. Its desktop rows keep the check for selection and the outline for focus. */
+.desktop-model-choices :is([role="option"], [role="radio"]):not(:disabled, [data-disabled]) {
+  color: var(--foreground-soft);
+  background-color: transparent;
+}
+.desktop-model-choices :is([role="option"], [role="radio"]):not(:disabled, [data-disabled]):hover,
+.desktop-model-choices .composer-provider-check {
+  color: var(--foreground);
+}
+.desktop-model-choices [data-slot="select-item"] {
+  border-radius: var(--radius-card);
+  padding-block: 0.375rem;
+}
+.composer-provider-list {
+  container: composer-vendors / inline-size;
+}
+.composer-provider-option {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 1rem;
+  grid-template-areas: "provider model check";
+  column-gap: 0.5rem;
+}
+.composer-provider-name { grid-area: provider; }
+.composer-provider-detail { grid-area: model; text-align: end; }
+.composer-provider-check { grid-area: check; }
+
+@container composer-vendors (max-width: 17rem) {
+  .composer-provider-option {
+    grid-template-columns: minmax(0, 1fr) 1rem;
+    grid-template-areas:
+      "provider check"
+      "model check";
+    align-content: center;
+    padding-block: 0.25rem;
+  }
+  .composer-provider-detail {
+    padding-inline-start: 1.5rem;
+    text-align: start;
+  }
+}
+
+.composer-model-fields,
+.composer-pm-editor [data-slot="settings-row"] {
+  display: grid;
+  grid-template-columns: var(--composer-field-columns);
+  align-items: center;
+  column-gap: 0.75rem;
+}
+.composer-pm-editor [data-slot="settings-row"] {
+  width: 100%;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+.composer-pm-editor [data-slot="settings-row"] > :nth-child(2) {
+  justify-content: stretch;
+  width: 100%;
+  min-width: 0;
+}
+.composer-pm-editor [data-slot="settings-row"] > :nth-child(3) {
+  grid-column: 1 / -1;
+}
+.composer-pm-editor [data-slot="settings-row"]:has([data-slot="input"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.composer-popover .composer-model-field,
+.composer-pm-editor [data-slot="select-trigger"] {
+  width: 100%;
+  max-width: none;
+  padding-inline: 0.75rem;
+  background-color: var(--panel);
+}
+.composer-pm-editor [data-slot="select-trigger"] {
+  background-color: var(--hover);
+}
+.composer-pm-editor [data-slot="select-trigger"]:disabled {
+  background-color: var(--disabled);
+}
+.composer-pm-editor [data-slot="settings-row"] .info-label {
+  color: var(--muted-foreground);
+}
+.composer-popover .composer-model-field:hover:enabled,
+.composer-popover .composer-model-field[data-state="open"] {
+  background-color: var(--hover);
+}
+.composer-pm-editor [data-slot="select-trigger"]:hover:enabled,
+.composer-pm-editor [data-slot="select-trigger"][data-state="open"] {
+  background-color: var(--hover-strong);
+}
+.composer-popover .composer-model-field:focus-visible,
+.composer-pm-editor [data-slot="select-trigger"]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+.composer-capability-body .info-toolbar {
+  padding-block: 0;
+  gap: 0.5rem;
+}
+.composer-capability-body [data-slot="search-field"],
+.composer-capability-body .info-toolbar-action {
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--panel);
+}
+.composer-capability-body .info-toolbar-action:hover:enabled {
+  background-color: var(--hover);
+}
+.composer-capability-body .info-sec {
+  margin: 0;
+  border: 0;
+}
+.composer-capability-body .info-card {
+  border: 0;
+  border-radius: var(--radius-card);
+  background-color: var(--panel);
+}
+.composer-capability-body .info-row {
+  width: 100%;
+  margin-inline: 0;
+  padding-inline: 0.5rem;
+}
+.composer-capability-body [data-capability-unit] {
+  padding-inline-end: 0.5rem;
+}
+.composer-capability-body .capability-children {
+  padding-inline-start: 0.75rem;
+}
+.composer-capability-body .capability-row .info-label,
+.composer-capability-body [data-capability-unit] .info-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.composer-capability-body .capability-kind-tag {
+  background-color: var(--popover);
+}

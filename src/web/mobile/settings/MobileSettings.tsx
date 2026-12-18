@@ -64,7 +64,7 @@ interface SubpageSpec {
 const withDevices = (ctx: SubpageContext, render: (devices: DeviceSettings) => ReactNode) =>
   ctx.devices === null ? (
     <div className="flex min-h-24 items-center justify-center">
-      <Loader2 className="size-pixel text-muted-foreground" aria-label="Loading" />
+      <Loader2 className="size-5 text-muted-foreground" aria-label="Loading" />
     </div>
   ) : (
     render(ctx.devices)

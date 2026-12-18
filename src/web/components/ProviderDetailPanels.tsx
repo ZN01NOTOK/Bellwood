@@ -323,7 +323,6 @@ function WaitingRow({ label = "Waiting for browser…", onCancelFlow }: { label?
   return (
     <FlowRow className="flex-nowrap justify-between">
       <span className="flex min-w-0 items-center gap-2 text-minor text-muted-foreground">
-        <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
         <StatusShimmer className="min-w-0 truncate" text={label} />
       </span>
       <InfoAction className="shrink-0" onClick={onCancelFlow}>
@@ -863,7 +862,6 @@ export function ProviderAccountBody({
                     title={updateJob.progressLine ?? "Updating…"}
                     className="flex min-w-0 items-center gap-1.5 text-minor text-muted-foreground"
                   >
-                    <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
                     <StatusShimmer className="min-w-0 truncate" text={updateJob.progressLine ?? "Updating…"} />
                   </span>
                 </span>

@@ -2,7 +2,7 @@ import { memo, type ReactNode } from "react";
 import { sanitizeAgentText, type ConversationId, type RouterCommandId } from "../../shared/index.ts";
 import { defaultLookOf } from "../../shared/slimes.ts";
 import { ApiError, type HubClient } from "../client.ts";
-import { DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
+import { DeviceScopeOf } from "../device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { errorLine, errorText, errorTitle, formatTime, type ErrorLike } from "../format.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
@@ -10,11 +10,9 @@ import { cn } from "../lib/utils.ts";
 import { canRetryCommand, runRetryIdOf, type RouterTurnDestination, type RouterTurnEntry } from "../router-stream.ts";
 import { ChevronRight, CircleAlert } from "../ui/icons.ts";
 import { AttachmentList } from "./Attachments.tsx";
-import { Avatar } from "./Avatar.tsx";
 import { ForwardReply } from "./ForwardReply.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { AgentHead, BUBBLE, CopyButton, SentBody, TEXT_BUTTON, UnsentMark } from "./Messages.tsx";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 
 const ROUTER_IDENTITY = { name: "Router", look: defaultLookOf(0) } as const;
@@ -46,7 +44,6 @@ function DestinationRow({
 }) {
   const showProject = dest.projectName !== null && dest.projectName !== dest.name;
   const showDevice = (multiDevice || !dest.self) && dest.deviceName !== "";
-  const look = useFleetLookOf()(dest.deviceKey, dest.pmId);
   return (
     <button
       type="button"
@@ -56,12 +53,11 @@ function DestinationRow({
         dest.worker ? onOpenWorker(dest.deviceKey, dest.conversationId) : onOpenConversation(dest.deviceKey, dest.conversationId)
       }
     >
-      <Avatar look={look} size={20} neutral={dest.worker} />
       <span className="min-w-0 truncate font-medium text-foreground">{dest.name}</span>
       {showProject && <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">{dest.projectName}</span>}
       {showDevice && <span className="shrink-0 text-xs text-muted-foreground">{dest.deviceName}</span>}
       {dest.opLabel !== null && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{dest.opLabel}</span>}
-      <ChevronRight className={cn("size-pixel-sm shrink-0 text-muted-foreground", dest.opLabel === null && "ml-auto")} aria-hidden="true" />
+      <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground", dest.opLabel === null && "ml-auto")} aria-hidden="true" />
     </button>
   );
 }
@@ -134,7 +130,7 @@ export const RouterTurnRow = memo(function RouterTurnRow({
 
         {!isSending && !isSendFailed && (
           <div className="mt-4 flex flex-col" data-side="left">
-            <AgentHead identity={ROUTER_IDENTITY} avatar={<RouterAvatar size={26} working={isRunning} />} />
+            <AgentHead identity={ROUTER_IDENTITY} />
             <div className="flex flex-col gap-2.5">
               {entry.destinations.length > 0 && (
                 <div className="-mx-2.5 flex flex-col gap-0.5">
@@ -160,13 +156,13 @@ export const RouterTurnRow = memo(function RouterTurnRow({
 
               {isRunning && (
                 <div className="text-minor text-muted-foreground">
-                  <StatusShimmer activity text="Working…" />
+                  <StatusShimmer text="Working…" />
                 </div>
               )}
 
               {isFailed && (
                 <div className="flex items-start gap-2 text-minor leading-5">
-                  <CircleAlert className="mt-0.75 size-pixel-sm shrink-0 text-danger" aria-hidden="true" />
+                  <CircleAlert className="mt-0.75 size-3 shrink-0 text-danger" aria-hidden="true" />
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
                     <span className="text-minor text-muted-foreground" title={failRaw}>
                       {failReason}

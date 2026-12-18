@@ -114,7 +114,7 @@ export interface HubState {
   pendingAppCards?: readonly PendingAppCard[];
   pendingSandboxCards?: readonly PendingSandboxCard[];
   activeTaskGraphs: TaskGraph[];
-  lookups: Record<ConversationId, "loading" | "missing" | undefined>;
+  lookups: Record<ConversationId, "loading" | "missing" | "error" | undefined>;
   server: ServerInfo;
   pending: PendingMessage[];
   older: Record<ConversationId, OlderState | undefined>;
@@ -728,7 +728,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
 function withLookups(
   lookups: HubState["lookups"],
   ids: readonly ConversationId[],
-  value: "loading" | "missing" | undefined,
+  value: HubState["lookups"][ConversationId],
 ): HubState["lookups"] {
   const next = { ...lookups };
   for (const id of ids) {
@@ -736,7 +736,9 @@ function withLookups(
     else next[id] = value;
   }
   if (Object.keys(next).length > MAX_CONVERSATION_LOOKUP_STATES) {
-    for (const [id, v] of Object.entries(next)) if (v === "missing") delete next[Number(id)];
+    for (const [id, status] of Object.entries(next)) {
+      if (status !== "loading" && !ids.includes(Number(id))) delete next[Number(id)];
+    }
   }
   return next;
 }
@@ -873,7 +875,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "lookupStart":
       return { ...state, lookups: withLookups(state.lookups, action.ids, "loading") };
     case "lookupFailed":
-      return { ...state, lookups: withLookups(state.lookups, action.ids, "missing") };
+      return { ...state, lookups: withLookups(state.lookups, action.ids, "error") };
     case "lookupDone": {
       const merged = mergeLoaded(state, action.lookup);
       const found = action.ids.filter((id) => merged.conversations[id] !== undefined);

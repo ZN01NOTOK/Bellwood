@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
@@ -6,9 +7,10 @@ import { cleanWorkerTitle, errorLine, errorText, errorTitle } from "../format.ts
 import { completedFlowOf } from "../graph-flow.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight, Loader2 } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
@@ -18,6 +20,7 @@ import { completedEntriesOf } from "../work-overview-model.ts";
 import { completedWorkStatusOf } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
+import { GraphStepRow } from "./GraphStepRow.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: readonly WorkerEntry[] = [];
@@ -79,6 +82,7 @@ function estimateRowHeight(row: FlatRow): number {
 
 export const CompletedItemRow = memo(function CompletedItemRow({
   item,
+  desktop,
   isExpanded,
   workerByKey,
   onToggleGraph,
@@ -88,6 +92,7 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   dayTime = false,
 }: {
   item: CompletedWorkItem;
+  desktop: boolean;
   isExpanded: boolean;
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   onToggleGraph: (key: string) => void;
@@ -125,6 +130,7 @@ export const CompletedItemRow = memo(function CompletedItemRow({
     [expandedGraph, onActivateStep],
   );
 
+  const single = desktop && expandedFlow?.steps.length === 1 ? expandedFlow.steps[0] : undefined;
   const rowWorkerId = item.kind === "worker" ? item.workerId : null;
   return (
     <div>
@@ -182,12 +188,22 @@ export const CompletedItemRow = memo(function CompletedItemRow({
       </div>
       {expandedFlow !== null && expandedGraph !== null && (
         <div className="work-completed-exp">
-          <GraphCanvas
-            flow={expandedFlow}
-            graph={expandedGraph}
-            workerByKey={workerByKey}
-            onSelectStep={handleSelectStep}
-          />
+          {single !== undefined ? (
+            <GraphStepRow
+              key={single.key}
+              summary={{ title: single.title }} step={single} node={expandedGraph.nodes[0]!}
+              graphStatus={expandedGraph.status} workerByKey={workerByKey}
+              triggerWait={null} onActivateStep={handleSelectStep} skipDisabled={false}
+            />
+          ) : (
+            <GraphCanvas
+              desktop={desktop}
+              flow={expandedFlow}
+              graph={expandedGraph}
+              workerByKey={workerByKey}
+              onSelectStep={handleSelectStep}
+            />
+          )}
         </div>
       )}
     </div>
@@ -247,6 +263,7 @@ export const CompletedTab = memo(function CompletedTab({
   onNeedWorkers,
   routeKey,
 }: CompletedTabProps): React.ReactElement {
+  const desktop = !useMobileShell();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [unsized, setUnsized] = useState(false);
@@ -413,6 +430,7 @@ export const CompletedTab = memo(function CompletedTab({
               )}
               {row.kind === "item" && (
                 <CompletedItemRow
+                  desktop={desktop}
                   item={row.item}
                   isExpanded={row.isExpanded}
                   nested={row.nested === true}
@@ -424,8 +442,7 @@ export const CompletedTab = memo(function CompletedTab({
               )}
               {row.kind === "footer-loading" && (
                 <div className="type-meta work-panel-muted flex items-center justify-center gap-2 py-3">
-                  <Loader2 className="size-3" aria-hidden="true" />
-                  <span>Loading…</span>
+                  <StatusShimmer text="Loading…" />
                 </div>
               )}
               {row.kind === "footer-error" && nextErrorInfo !== null && (

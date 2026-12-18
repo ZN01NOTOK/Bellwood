@@ -250,6 +250,13 @@ async function checkDocument(page: Page, memo: boolean, top: number) {
   assert.equal(await page.locator("textarea:focus").count(), 0);
 }
 
+async function assertLookupFailure(page: Page) {
+  await page.getByText("Couldn't load this Worker", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Retry", exact: true }).waitFor();
+  assert.equal(await page.getByText("Worker not found", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("main").getByRole("textbox", { name: "Message", exact: true }).count(), 0);
+}
+
 async function run(page: Page, path: string[]) {
   const foreignUpdate = new Promise<void>(resolve => page.on("websocket", socket => socket.on("framereceived", frame => {
     if (frame.payload.toString().includes("Foreign refresh")) resolve();
@@ -435,10 +442,8 @@ async function run(page: Page, path: string[]) {
         break;
       case "forward":
         await page.goForward();
-        if (path.includes("lateError")) {
-          await page.getByText("Worker not found", { exact: true }).waitFor();
-          assert.equal(await main.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
-        } else await panel.waitFor();
+        if (path.includes("lateError")) await assertLookupFailure(page);
+        else await panel.waitFor();
         break;
       case "reload":
         await report.waitFor();
@@ -460,8 +465,7 @@ async function run(page: Page, path: string[]) {
         break;
       case "failure":
         await lookup!.release(503);
-        await page.getByText("Worker not found", { exact: true }).waitFor();
-        assert.equal(await main.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
+        await assertLookupFailure(page);
         await page.getByRole("button", { name: /^Back/ }).first().click();
         await page.getByRole("log", { name: "Router timeline" }).waitFor();
         assert.deepEqual(writes, []);

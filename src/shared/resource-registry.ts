@@ -261,6 +261,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("worker_role_changes", "growing", "src/daemon/ledger/worker-roles.ts", "src/daemon/ledger/db-table-retention.ts, src/daemon/ledger/persona.ts", "automatic", [
     limit("WORKER_ROLE_CHANGES_LIMIT", WORKER_ROLE_CHANGES_LIMIT, "rows"),
   ]),
+  table("worker_group_labels", "retained_metadata", "src/daemon/ledger/workers/create.ts", "migrations/0075_worker_group.sql", "automatic"),
   table("worker_role_assignments", "retained_metadata", "src/daemon/ledger/workers/create.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("router_items", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_item_deliverables", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),

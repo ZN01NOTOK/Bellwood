@@ -3423,7 +3423,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
@@ -3610,7 +3610,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
@@ -3797,7 +3797,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
@@ -3984,7 +3984,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
@@ -4171,7 +4171,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
@@ -4358,7 +4358,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
@@ -4545,7 +4545,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
@@ -4734,7 +4734,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`hub help worker\`
   - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 20 步）
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。

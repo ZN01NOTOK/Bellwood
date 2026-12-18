@@ -45,7 +45,9 @@ export function createWorkersCtx(
 }
 
 export const SELECT_WORKER_WITH_ROLE =
-  "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id";
+  `SELECT w.*, wra.role_id, wra.role_revision, labels.worker_group
+     FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id
+     LEFT JOIN worker_group_labels labels ON labels.worker_id = w.id`;
 
 export const workerRow = (w: WorkersCtx, id: WorkerId): WorkerDbRow | null =>
   w.db.get<WorkerDbRow>(`${SELECT_WORKER_WITH_ROLE} WHERE w.id = ?`, id) ?? null;

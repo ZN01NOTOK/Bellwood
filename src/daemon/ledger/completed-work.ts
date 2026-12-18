@@ -38,6 +38,7 @@ interface FeedRow {
   conversation_id: ConversationId;
   title: string;
   raw_status: string;
+  worker_group: string | null;
 }
 
 interface StepRow {
@@ -215,14 +216,15 @@ const FEED_CTE = `
       JOIN json_each(s.worker_ids_json) je
      WHERE g.project_id = ? AND json_valid(s.worker_ids_json)
   ),
-  feed(finished_at, kind, id, conversation_id, title, raw_status) AS (
-    SELECT COALESCE(g.completed_at, g.updated_at), 'graph', g.id, g.conversation_id, g.title, g.status
+  feed(finished_at, kind, id, conversation_id, title, raw_status, worker_group) AS (
+    SELECT COALESCE(g.completed_at, g.updated_at), 'graph', g.id, g.conversation_id, g.title, g.status, NULL
       FROM task_graphs g
      WHERE g.project_id = ? AND g.status != 'active'
     UNION ALL
-    SELECT we.ended_at, 'worker', w.id, w.worker_conversation_id, w.title, CASE WHEN EXISTS (SELECT 1 FROM worker_side_chats s WHERE s.worker_id = w.id) THEN 'side_chat' ELSE w.status END
+    SELECT we.ended_at, 'worker', w.id, w.worker_conversation_id, w.title, CASE WHEN EXISTS (SELECT 1 FROM worker_side_chats s WHERE s.worker_id = w.id) THEN 'side_chat' ELSE w.status END, labels.worker_group
       FROM worker_endings we
       JOIN workers w ON w.id = we.worker_id
+      LEFT JOIN worker_group_labels labels ON labels.worker_id = w.id
      WHERE we.pm_id = ?
        AND w.status = 'ended'
        AND w.id NOT IN (SELECT worker_id FROM bound_workers)
@@ -250,7 +252,7 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
     parsedCursor === null
       ? db.all<FeedRow>(
           `${FEED_CTE}
-           SELECT finished_at, kind, id, conversation_id, title, raw_status
+           SELECT finished_at, kind, id, conversation_id, title, raw_status, worker_group
              FROM feed
             ORDER BY finished_at DESC, kind DESC, id DESC
             LIMIT ?`,
@@ -259,7 +261,7 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
         )
       : db.all<FeedRow>(
           `${FEED_CTE}
-           SELECT finished_at, kind, id, conversation_id, title, raw_status
+           SELECT finished_at, kind, id, conversation_id, title, raw_status, worker_group
              FROM feed
             WHERE finished_at < ?
                OR (finished_at = ? AND (kind < ? OR (kind = ? AND id < ?)))
@@ -301,6 +303,7 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
       conversationId: row.conversation_id,
       workerId: row.id,
       ...(row.raw_status === "side_chat" ? { workerKind: "side_chat" as const } : {}),
+      ...(row.worker_group ? { workerGroup: row.worker_group } : {}),
       title: row.title,
       outcome: row.raw_status === "side_chat" ? "done" : detail.outcome,
       finishedAt: row.finished_at,

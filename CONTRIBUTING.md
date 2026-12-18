@@ -27,9 +27,9 @@ pnpm typecheck
 pnpm test:related   # changed tests, co-located tests, vendor tests and lightweight guards
 ```
 
-Cloud CI runs `verify-smoke (ubuntu)` (`pnpm verify`, real daemon plus headless Chromium smoke check) on every PR; run `pnpm verify` locally when debugging UI or startup behavior.
+Cloud CI runs `verify-smoke (ubuntu)` (`pnpm verify`, real daemon plus headless Chromium smoke check) on every PR to `main`. Run `pnpm verify` locally when debugging UI or startup behavior.
 
-`pnpm test:related` compares your branch with `origin/main`, so run `git fetch origin main` first. Every PR runs the full suite across four Ubuntu shards in CI. Linux `bwrap` sandbox and Windows tests only run in the cloud, so their PR checks are their tests.
+By default, `pnpm test:related` compares your branch with `origin/main`, so run `git fetch origin main` first. Workers follow the [round selection rules](docs/review-and-merge.md#local-verification). Every PR to `main` runs the full suite across four Ubuntu shards in CI. Linux `bwrap` sandbox and Windows tests only run in the cloud, so their PR checks are their tests.
 
 ## Pull requests
 

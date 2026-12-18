@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { chromium, type Browser, type Locator, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page, type Route } from "playwright";
 import { API_PATHS, workerEventOf, type ConversationsLookup } from "../../src/shared/index.ts";
 import { seedScenario, startIsolatedDaemon, type IsolatedDaemon } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
@@ -54,6 +54,59 @@ function countCreations(page: Page) {
     if (request.method() === "POST" && request.url().endsWith("/side-chats")) count++;
   });
   return () => count;
+}
+
+async function openSettings(page: Page) {
+  await page.getByRole("button", { name: /^Settings/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor();
+  return dialog;
+}
+
+async function checkSettingsDraft(page: Page, pm: number, memory: boolean) {
+  const source = page.url();
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+  });
+  const editor = page.getByRole("textbox", { name: "Memory", exact: true });
+  if (memory) await editor.fill("- [rule] Keep editing");
+  const main = page.getByRole("main").getByRole("textbox", { name: "Message", exact: true });
+  await main.fill("PM only");
+  await page.getByRole("button", { name: "Side chat", exact: true }).click();
+  const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+  await draft.getByRole("textbox").fill("Side only");
+  const image = await stageImage(draft, "side.png");
+  await image.waitFor();
+  for (const back of [false, true]) {
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Providers" }).click();
+    await page.waitForURL(url => url.hash === "#/settings/providers");
+    await page.keyboard.press("Tab");
+    assert.ok(await dialog.locator(":focus").count());
+    await page.keyboard.type("settings only");
+    if (back) await page.goBack();
+    else await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.waitForURL(source);
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await draft.isVisible());
+    assert.equal(await draft.getByRole("textbox").inputValue(), "Side only");
+    assert.ok(await image.isVisible());
+    assert.equal(await main.inputValue(), "PM only");
+    assert.deepEqual(writes, []);
+  }
+  if (memory) {
+    await draft.getByRole("button", { name: "Back to profile" }).click();
+    await page.getByRole("button", { name: "Close profile" }).click();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    assert.equal(await editor.inputValue(), "- [rule] Keep editing");
+    assert.deepEqual(writes, []);
+  } else {
+    await using cleanup = new AsyncDisposableStack();
+    const id = await sendFirstMessage(page, draft, cleanup);
+    assert.deepEqual(writes, [API_PATHS.uploads, API_PATHS.pmSideChats(pm)]);
+    await checkFirstMessage(page, id, pm, "Side only");
+  }
 }
 
 async function screenshot(page: Page, step: string) {
@@ -343,7 +396,73 @@ await describe("side chat in the workbench", async () => {
     }
   }
 
-  for (const action of ["end", "retry", "late", "end-draft", "send-draft", "end-cancel"]) await it("side chat exit " + action, async t => {
+  for (const memory of [false, true]) await it("Settings preserves a draft over " + (memory ? "Memory" : "PM"), async t => {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const pm = ids["pm.lin"]!;
+    await page.goto(daemon.origin + (memory ? "/#/pm/" + pm + "/memory" : "/#/c/" + ids["c.lin"]));
+    await checkSettingsDraft(page, pm, memory);
+  });
+
+  for (const when of ["covered", "returned", "replaced", "failed"]) await it("Settings during creation " + when, { timeout: 30000 }, async t => {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const source = daemon.origin + "/#/c/" + ids["c.lin"];
+    await page.goto(source);
+    const creations = countCreations(page);
+    let hold!: (route: Route) => void;
+    const pending = new Promise<Route>(resolve => { hold = resolve; });
+    await page.route("**/side-chats", hold);
+    const open = page.getByRole("button", { name: "Side chat", exact: true });
+    await open.click();
+    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+    await draft.getByRole("textbox").fill("Sent once");
+    await (await stageImage(draft, "sent.png")).waitFor();
+    await draft.getByRole("button", { name: "Send", exact: true }).click();
+    const route = await pending;
+    const dialog = await openSettings(page);
+    if (when !== "covered") {
+      await page.goBack();
+      await dialog.waitFor({ state: "hidden" });
+      assert.ok(await draft.getByRole("textbox").isDisabled());
+      if (when === "replaced") {
+        await draft.getByRole("button", { name: /^Back/ }).click();
+        await open.click();
+        await draft.getByRole("textbox").fill("New draft");
+        await (await stageImage(draft, "new.png")).waitFor();
+      }
+    }
+    const response = page.waitForResponse(r => r.request() === route.request());
+    await route.fulfill(when === "failed" ? { status: 503, json: { error: "Unavailable" } } : { json: { conversationId: 99999 } });
+    await (await response).finished();
+    await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    if (when === "covered") {
+      assert.ok(await dialog.isVisible());
+      await page.goBack();
+      await dialog.waitFor({ state: "hidden" });
+    }
+    assert.equal(page.url(), source);
+    if (when === "failed") {
+      await draft.getByRole("alert").waitFor();
+      assert.equal(await draft.getByRole("textbox").inputValue(), "Sent once");
+      assert.ok(await draft.getByRole("button", { name: "Preview sent.png" }).isVisible());
+    } else if (when === "replaced") {
+      assert.equal(await draft.getByRole("textbox").inputValue(), "New draft");
+      assert.ok(await draft.getByRole("button", { name: "Preview new.png" }).isVisible());
+    } else {
+      await draft.waitFor({ state: "hidden" });
+      await open.click();
+      assert.equal(await draft.getByRole("textbox").inputValue(), "");
+      assert.equal(await draft.getByRole("button", { name: "Preview sent.png" }).count(), 0);
+    }
+    assert.equal(creations(), 1);
+  });
+
+  for (const action of ["end", "retry", "late", "end-draft", "send-draft", "end-cancel", "end-settings", "send-settings"]) await it("side chat exit " + action, async t => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
     t.after(() => page.close());
     page.setDefaultTimeout(5000);
@@ -392,7 +511,13 @@ await describe("side chat in the workbench", async () => {
       }
       await started;
       assert.equal(new URL(page.url()).hash, "#/w/" + id);
-      if (cover) {
+      if (action.endsWith("-settings")) {
+        const dialog = await openSettings(page);
+        if (end) {
+          await page.goBack();
+          await dialog.waitFor({ state: "hidden" });
+        }
+      } else if (cover) {
         await page.getByRole("button", { name: "Side chats, 1 open" }).click();
         await page.getByRole("button", { name: "New side chat" }).click();
         await draft.getByRole("textbox").and(page.locator(":focus")).waitFor();
@@ -409,7 +534,13 @@ await describe("side chat in the workbench", async () => {
       release();
     }
     await done;
-    if (cover) {
+    if (action.endsWith("-settings")) {
+      await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      if (!end) await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("button", { name: "Back to previous panel" }).waitFor();
+      assert.equal(new URL(page.url()).hash, "#/w/" + id);
+      assert.equal(await page.getByRole("button", { name: "Close without sending" }).count(), 0);
+    } else if (cover) {
       await page.getByRole("button", { name: "Side chat", exact: true }).waitFor();
       await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
       assert.equal(new URL(page.url()).hash, "#/w/" + id);

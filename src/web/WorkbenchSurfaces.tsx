@@ -213,8 +213,9 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   );
   const pmId = c.profile?.id ?? c.active?.pm?.id;
   const conversationKey = c.activeId === null ? current.key : c.keyOf(c.activeId);
-  // A hidden Activity can defer rendering the work list past a quick return to the discarded profile.
-  const panelKey = pmId === undefined ? null : `${current.key}:${pmId}:${c.profile ? "profile" : "work"}`;
+  const panelKey = pmId === undefined ? null : `${current.key}:${pmId}`;
+  // Remount on departure to the desktop overview even if Activity defers rendering it.
+  const panelKind = mobile || c.profile ? "tabs" : "overview";
   const workerKey = c.openWorker === null ? null : c.keyOf(c.openWorker);
   const set = useMemo(
     () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey }),
@@ -324,7 +325,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         </Surface>
       )}
       {state.phase === "ready" && set.panel !== null && (
-        <Surface id="panel" key={set.panel} keepActive={!mobile && !!sideChat.draft && c.profile !== null}>
+        <Surface id="panel" key={`${set.panel}:${panelKind}`} keepActive={!mobile && !!sideChat.draft && c.profile !== null}>
           <AccentScope color={color}>
             <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />
           </AccentScope>

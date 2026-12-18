@@ -45,7 +45,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   const pm = c.active?.pm;
   const pmId = pm?.id;
   const { activeId, openWorkerConversation, workTab } = c;
-  const page = route && !model.navigation.nav.settings ? model.navigation.nav.pageId : undefined;
+  const { settings, pageId } = model.navigation.nav;
+  const page = route ? pageId : undefined;
   const scope = useMemo(() => pmId !== undefined && activeId !== null && pm?.archivedAt == null && page
     ? { deviceKey: current.key, pmId, pmConversationId: activeId } : null, [activeId, pmId, pm?.archivedAt, current.key, page]);
   const origin = useMemo(() =>
@@ -70,10 +71,11 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   useEffect(() => {
     draftFiles.retain(key => draft !== null && key === targetKey);
   }, [draftFiles, draft, targetKey]);
-  const location = useMemo(() => ({ scope, page, draft, backToPreview }), [scope, page, draft, backToPreview]);
+  // Settings keeps the underlying draft but invalidates navigation from earlier requests.
+  const location = useMemo(() => ({ scope, page, draft, backToPreview, settings }), [scope, page, draft, backToPreview, settings]);
   const latest = useRef(location);
   latest.current = location;
-  const isCurrent = useCallback(() => latest.current === location, [location]);
+  const isCurrent = useCallback(() => !location.settings && latest.current === location, [location]);
   const count = pmId === undefined ? 0 : openSideChatsOfPm(state, pmId).length;
   const send = useCallback<SideChatSend>(async (text, files, clientId) => {
     if (!scope || !isCurrent()) throw new Error("Select an active project manager");
@@ -81,10 +83,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
       draft: draft ?? { ...scope, returnTarget: origin }, text, files, clientId, openSideChatCount: count,
       upload: incoming => uploadFiles([...incoming], hub.client), startSideChat: hub.client.startSideChat,
     });
-    if (isCurrent()) {
-      setEntry(null);
-      openWorkerConversation(result.conversationId, true);
-    }
+    if (draft) setEntry(prev => prev?.draft === draft ? null : prev);
+    if (isCurrent()) openWorkerConversation(result.conversationId, true);
   }, [scope, draft, origin, count, hub.client, isCurrent, openWorkerConversation]);
 
   return { draft, staging, backToPreview, open, openExisting, discard, send, isCurrent };

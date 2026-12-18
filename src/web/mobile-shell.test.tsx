@@ -220,6 +220,10 @@ it("pins from mobile Info, then unpins from the Projects page", async () => {
   active.focus();
   await user.keyboard("{End}");
   expect(await screen.findByRole("tab", { name: "Info", selected: true })).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(active).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(await screen.findByRole("tab", { name: "Info", selected: true })).toHaveFocus();
   await user.click(await screen.findByRole("button", { name: "Pin project" }));
   const pinPath = /^\/api\/pms\/1\/pin$/;
   expect(api.callsTo("PUT", pinPath).map(({ body }) => body)).toEqual([{ pinned: true }]);

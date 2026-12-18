@@ -575,9 +575,7 @@ export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: n
       d = `M${x1} ${y1} H${x2}`;
     } else {
       const cx = round1((x1 + x2) / 2);
-      d = b.col === a.col + 1
-        ? `M${x1} ${y1} H${cx} V${y2} H${x2}`
-        : `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
+      d = `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
     }
     edges.push({
       fromKey: edge.fromKey,

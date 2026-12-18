@@ -83,14 +83,14 @@ export function UpdateSettings({ titled = true }: { titled?: boolean }) {
     <SettingsGroup {...(titled ? { title: "Updates" } : { label: "Updates" })}>
       <SettingsRow
         label={status === undefined ? PRODUCT_NAME : `${PRODUCT_NAME} v${status.currentVersion}`}
-        badge={status?.installKind === "source" ? <span className="tool-badge shrink-0 px-1.5 py-px text-xs font-medium">Source</span> : undefined}
+        badge={status?.installKind === "source" ? <span className="tool-badge type-meta shrink-0 px-2 py-0.5 font-medium">Source</span> : undefined}
       >
         {(id) => line !== undefined && <ReadonlyValue id={id}>{line}</ReadonlyValue>}
       </SettingsRow>
       <div className="pt-1 pb-1">
         <Details>
           <InfoAction disabled={checking} onClick={() => check.mutate()}>
-            {checking && <Loader2 className="size-3.5" aria-hidden="true" />}
+            {checking && <Loader2 className="size-4" aria-hidden="true" />}
             Check for updates
           </InfoAction>
           {notes !== undefined && <ReleaseNotes href={notes} />}
@@ -112,12 +112,12 @@ export function AboutSettings() {
   return (
     <SettingsGroup label="About">
       <div data-slot="settings-row" className={cn(INFO_ROW, "settings-version-row flex-wrap gap-x-4")}>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="info-label type-control text-foreground">Version</span>
           <div className="settings-version-state flex min-w-0 flex-wrap gap-x-2 type-meta-wrap text-muted-foreground">
             <span aria-live="polite" className="flex flex-wrap items-baseline gap-x-2">
               {status !== undefined && <span>{`v${status.currentVersion}`}</span>}
-              {status?.installKind === "source" && <span className="tool-badge type-pill shrink-0 px-1.5">Source</span>}
+              {status?.installKind === "source" && <span className="tool-badge type-meta shrink-0 px-2 py-0.5 font-medium">Source</span>}
               {line !== undefined && (
                 <span className="inline-flex items-center gap-2">
                   <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", failed || status?.status === "unavailable" ? "bg-caution" : "bg-success")} />

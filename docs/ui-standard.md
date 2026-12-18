@@ -12,7 +12,7 @@ Bellwood's UI standard is a typed, machine-checked contract in TypeScript coveri
 
 The sidebar groups projects by computer on Router and conversation pages. It defaults to 16.25rem, with a 25rem work panel and a 1px divider. Compact windows open the same navigation in a drawer. The macOS shell reserves a 44px drag region above the sidebar and matches the resolved page theme.
 
-Default text uses a 16px system font. The conversation header is 44px tall with 2rem circular icon controls. Fields, buttons, tabs, sidebar rows, Settings categories and dropdown triggers are pills; icon-only buttons are circles; text and dividers have no shape. Selected rows, tabs and categories fill their pill and carry `--shadow-selected`, the only shadow outside overlays. Message bubbles use 24px corners. Decision options wrap inside 16px corners with 1rem horizontal padding. Each card has its own pill reply field. The terminal shares the conversation background and has one top hairline.
+Default text uses a 16px system font. The conversation header is 44px tall with 2rem circular icon controls. Fields, buttons, tabs, sidebar rows, Settings categories and dropdown triggers are pills; icon-only buttons are circles; text and dividers have no shape. Controls, chips and tags are separated by fill alone, never by a 1px outline; dividers, field focus rings and graph nodes keep their lines. Selected rows, tabs and categories fill their pill and carry `--shadow-selected`, the only shadow outside overlays. Message bubbles use 24px corners. Decision options wrap inside 16px corners with 1rem horizontal padding. Each card has its own pill reply field. The terminal shares the conversation background and has one top hairline.
 
 ## Automated enforcement
 
@@ -28,7 +28,7 @@ App-level Settings uses a bounded dialog over the inactive workbench on roomy vi
 
 **Settings → General → Theme** stores Dark, Light or System locally. System follows OS changes and is the default. The initial HTML resolves the preference synchronously before the application loads. Unknown values remain untouched. Verify changes with portaled controls, file previews, charts and terminals already open.
 
-The four scale roots are 14.5, 16 (Default), 17.5 and 19px. Use system UI and monospace stacks. Use neutral pill buttons, 32px option rows inside a 20px menu with 4px padding, and a checkmark for selection. Use a 16px radius for wrapping options. Reserve color for status, data and vendor marks.
+The four scale roots are 14.5, 16 (Default), 17.5 and 19px. Use system UI and monospace stacks. Use neutral pill buttons, 32px option rows inside a 20px menu with 4px padding, and a checkmark for selection. Use a 16px radius for wrapping options. Reserve color for status, data, vendor marks and link text, which is `--link` blue without a resting underline or external-link icon.
 
 Use a thin vector ring for activity without text and a shimmer for progress labels. Respect reduced motion. Keep graph Overview nodes static and expose step status through the leading icon, tooltip and accessible name.
 

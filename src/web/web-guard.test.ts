@@ -1810,8 +1810,6 @@ describe("web-guard：src/web 代码守卫", () => {
     const destructiveClasses = buttonVariants({ variant: "destructive" }).split(/\s+/);
     expect(destructiveClasses).toEqual(
       expect.arrayContaining([
-        "border",
-        "border-danger-line",
         "bg-danger-soft",
         "text-foreground",
         "hover:bg-danger-hover",

@@ -24,7 +24,9 @@ it("emphasizes only a plain opening question and keeps literal explanation, cont
   const props = { entry, multiDevice: false, busy: false, error: null, onNoteFocus: vi.fn(), onNoteChange: vi.fn(), onSubmit, onOpenConversation: vi.fn() };
   const view = render(<RouterDecisionCard {...props} desktop />);
   const card = within(screen.getByRole("article", { name: entry.decision.question }));
-  expect(card.getByText("Regional export")).toBeVisible();
+  expect(card.queryByText("Regional export")).toBeNull();
+  expect(card.queryByText("Reports")).toBeNull();
+  expect(card.getByRole("button", { name: "Lee" })).toBeVisible();
   const heading = card.getByRole("heading", { name: "Export daily?" });
   expect(heading).toHaveClass("type-panel-title");
   const literal = card.getByText("The hourly report is incomplete.");

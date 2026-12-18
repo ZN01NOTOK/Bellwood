@@ -512,6 +512,8 @@ describe("Needs You 托盘", () => {
     // 路径 A：一键纯点选秒定（乐观隐藏），下一张自动展开
     const card1 = within(tray).getByText("接口节流窗口设多少？").closest("article")!;
     expect(within(card1).getByText("Recommended")).toBeInTheDocument();
+    expect(within(card1).getByRole("button", { name: "小林" })).toBeInTheDocument();
+    expect(within(card1).queryByText("agent-hub")).toBeNull();
     await user.click(within(card1).getByRole("button", { name: /70ms/ }));
     expect(within(tray).queryByText("接口节流窗口设多少？")).toBeNull();
     expect(localApi.callsTo("POST", /^\/api\/router\/items\/101\/resolve$/)[0]?.body).toMatchObject({ optionIndex: 0 });
@@ -1661,13 +1663,14 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(tokyoHead).toHaveTextContent("Tokyo");
     expect(tokyoHead.textContent).not.toMatch(/[·|/]/);
 
-    // 链接行直接展示在正文下，不再折叠到 Show more。外链是普通行内链接（带图标，不用胶囊）；worker:N 可点；文件路径没有可预览的副本，画成普通文字
+    // 链接行直接展示在正文下，不再折叠到 Show more。外链是蓝色行内链接（不带图标，不用胶囊）；worker:N 可点；文件路径没有可预览的副本，画成普通文字
     expect(within(briefings()[1]!).queryByRole("button", { name: "Show more" })).toBeNull();
     const external = within(briefings()[1]!).getByRole("link", { name: /PR #398/ });
     expect(external).toHaveAttribute("href", "https://github.com/example/agent-hub/pull/398");
     expect(external).toHaveAttribute("target", "_blank");
     expect(external.className).not.toMatch(/rounded-full|bg-sidebar/);
-    expect(external.querySelector("svg")).not.toBeNull();
+    expect(external.querySelector("svg")).toBeNull();
+    expect(external).toHaveClass("text-link");
     const fileLabel = within(briefings()[1]!).getByText("回归报告");
     expect(fileLabel.closest("a, button")).toBeNull();
 

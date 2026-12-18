@@ -42,11 +42,9 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
   const note = useDecisionDraft(draftKey);
   const recommendedIdx = recommendedIndexOf(decision);
   const disabled = !online || busy;
-  const showProject = decision.projectName !== null && decision.projectName !== decision.pmName;
   const showDevice = multiDevice || !entry.self;
   const { title, detail, emphasized } = useMemo(() => desktop ? routerDecisionText(decision.question, decision.context)
     : { title: decision.question, detail: "", emphasized: true }, [desktop, decision.question, decision.context]);
-  const nodeTitle = desktop && decision.source.kind === "gate" ? decision.source.nodeTitle.trim() : "";
   const blockedCount = decision.source.kind === "gate" ? decision.source.blockedNodeCount : 0;
 
   return (
@@ -64,8 +62,6 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
         >
           <span className="truncate" title={decision.pmName}>{decision.pmName}</span>
         </button>
-        {showProject && <span className="min-w-0 truncate type-meta text-muted-foreground" title={decision.projectName ?? undefined}>{decision.projectName}</span>}
-        {nodeTitle && !title.includes(nodeTitle) && <span className="min-w-0 truncate type-meta text-muted-foreground" title={nodeTitle}>{nodeTitle}</span>}
         {showDevice && <span className="min-w-0 truncate type-meta text-muted-foreground" title={entry.deviceName}>{entry.deviceName}</span>}
         {!online && (
           <OfflineBadge />
@@ -162,12 +158,12 @@ export function RouterDecisionPreview({
       aria-expanded={false}
       data-offline={!online ? "true" : undefined}
       className={cn(
-        "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-panel px-2.5 py-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px]",
+        "flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-panel px-3 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px]",
         !online && "bg-panel",
       )}
       onClick={(event) => onSelect(decision.key, event.detail === 0)}
     >
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="truncate type-section-label text-foreground" title={showSubject ? `${nodeTitle}\n${decision.question}` : decision.question}>
           {showSubject ? <><span className="mr-1">{nodeTitle}</span>{" "}<span className="font-normal text-muted-foreground">{firstLine}</span></> : firstLine}
         </span>

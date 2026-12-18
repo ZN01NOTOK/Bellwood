@@ -441,10 +441,9 @@ describe("消息状态（照微信）：不写字，只有没发出去左边一�
     const row = mark.parentElement as HTMLElement;
     expect(row).toHaveClass("flex", "items-center", "justify-end");
     expect(row.firstElementChild).toBe(mark);
-    expect(mark.querySelector("span")).toHaveClass("size-5", "border", "border-danger-line", "bg-danger-soft", "text-danger");
+    expect(mark.querySelector("span")).toHaveClass("size-5", "rounded-full", "bg-danger-soft", "text-danger");
     expect(mark.querySelector("span")).not.toHaveClass("bg-danger");
     expect(mark.querySelector("span")).not.toHaveClass("text-white");
-    expect(mark.querySelector("span")!.className).not.toMatch(/rounded-/);
     fireEvent.click(mark);
     expect(onRetryMessage).toHaveBeenCalledWith(1, undefined);
   });

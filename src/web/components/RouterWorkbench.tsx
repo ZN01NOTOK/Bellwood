@@ -268,7 +268,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
             ) : null}
 
             {shownRows.length > 0 && (
-              <div className="-mx-2.5 flex flex-col gap-0.5 pt-0.5">
+              <div className="-mx-3 flex flex-col gap-0.5 pt-0.5">
                 {shownRows.map((entry) => (
                   <RouterDecisionPreview
                     key={entry.decision.key}

@@ -8,7 +8,7 @@ import { cn } from "../lib/utils.ts";
 import { formatBytes } from "../upload.ts";
 import { inlineUrl, type PreviewFile } from "./FilePreview.tsx";
 
-const CARD = "flex items-center gap-2.5 rounded-sm border border-border bg-panel py-1.5 pr-3.5 pl-1.5";
+const CARD = "flex items-center gap-2.5 rounded-sm bg-panel py-1.5 pr-3.5 pl-1.5";
 
 // A 404 means the daemon's file cleanup removed it; non-image cards need a HEAD probe because the browser never fetches them.
 export function useFileExpired(url: string | undefined, probe: boolean): [boolean, () => void] {
@@ -68,7 +68,7 @@ export function FileCard({
       </span>
     </>
   );
-  const cardClass = cn(CARD, muted && "border-disabled-border bg-disabled text-muted-foreground", className);
+  const cardClass = cn(CARD, muted && "bg-disabled text-muted-foreground", className);
   if (preview === undefined) {
     return (
       <span data-file-card data-muted={muted ? "true" : undefined} className={cardClass}>

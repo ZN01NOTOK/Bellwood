@@ -345,7 +345,7 @@ describe("keyboard focus on row controls", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "More settings" }));
     const memory = screen.getByRole("textbox", { name: "Memory" });
-    expect(memory).toHaveClass("border", "border-border-strong", "bg-background", "focus:field-focus");
+    expect(memory).toHaveClass("border-transparent", "bg-slot-bg", "focus:field-focus");
     expect(memory).not.toHaveClass("info-field");
     expect(memory.className).not.toMatch(/(^|\s)(focus:shadow-none|focus-visible:outline-none)(\s|$)/);
   });

@@ -352,9 +352,9 @@ function FoldersPage({ folders, onBrowseFolder }: { folders: ProjectFolder[]; on
                 type="button"
                 disabled={!onBrowseFolder}
                 onClick={() => onBrowseFolder?.(f.id)}
-                className={cn(INFO_ROW, "touch-target min-h-11 gap-2.5 py-1.5")}
+                className={cn(INFO_ROW, "touch-target min-h-11 gap-3 py-2")}
               >
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="truncate type-control text-foreground" title={folderBaseName(f.path)}>
                     {folderBaseName(f.path)}
                   </span>

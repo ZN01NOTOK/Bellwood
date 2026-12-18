@@ -57,7 +57,7 @@ export const UI_RULES = [
   {
     id: "ui:neutral-surfaces",
     category: "invariants",
-    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, and vendor marks. Use line icons and text shimmer for progress.",
+    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, vendor marks, and link text in --link blue. Use line icons and text shimmer for progress.",
     whenToUse: ["All shell chrome, navigation rails, content sheets, settings cards, and icon choices."],
     neverUse: ["Pixel art", "Colored action labels"],
     enforcedBy: [
@@ -69,7 +69,7 @@ export const UI_RULES = [
   {
     id: "ui:no-scarlet-or-solid-red",
     category: "invariants",
-    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use neutral labels on --danger-soft with --danger-line.",
+    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use neutral labels on a --danger-soft fill.",
     whenToUse: ["Destructive buttons, delete rows, error badges, and danger states."],
     neverUse: ["bg-danger with white text", "btn-solid", "Tailwind red-* classes or #d92d20"],
     enforcedBy: [
@@ -259,9 +259,9 @@ export const UI_RULES = [
   {
     id: "ui:pill-circle-shapeless",
     category: "controls",
-    rule: "Interactive and grouped controls are pills: fields, reply fields, buttons, segmented tabs, sidebar and Router rows, dropdown triggers and single-line bubbles. Icon-only buttons are 32px circles, transparent at rest, lightly filled on hover and filled when active. Text, headings and dividers have no shape. Wrapping bubbles use the 24px bubble radius and wrapping decision options the 16px card radius. Selected rows, tabs and categories fill their pill and carry --shadow-selected; other shadows belong only to overlays.",
+    rule: "Interactive and grouped controls are pills: fields, reply fields, buttons, segmented tabs, sidebar and Router rows, dropdown triggers and single-line bubbles. Icon-only buttons are 32px circles, transparent at rest, lightly filled on hover and filled when active. Interactive controls are separated from their surroundings by fill alone and never by a 1px outline; dividers, field focus rings and graph nodes keep their lines. Text, headings and dividers have no shape. Wrapping bubbles use the 24px bubble radius and wrapping decision options the 16px card radius. Selected rows, tabs and categories fill their pill and carry --shadow-selected; other shadows belong only to overlays.",
     whenToUse: ["Sidebar, header toolbars, work panel tabs, Settings categories and controls, message bubbles, and terminal tools."],
-    neverUse: ["8px or 12px boxed rows, categories or header icon tiles", "Square, outlined or underlined selection on desktop", "Shadows on resting bubbles or buttons"],
+    neverUse: ["8px or 12px boxed rows, categories or header icon tiles", "Outlined buttons, fields, triggers, chips or tags", "Square, outlined or underlined selection on desktop", "Shadows on resting bubbles or buttons"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" },
       { kind: "visual-rubric", principleId: "S4" },
@@ -385,11 +385,11 @@ export interface ActionTier {
 
 export const ACTION_HIERARCHY: readonly ActionTier[] = [
   { variant: "default", role: "Primary action", surface: "Solid --send with --send-ink" },
-  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "Solid --background with 1px --border-strong (--settings-border in Settings)" },
+  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "Solid --slot-bg fill without an outline, --slot-hover on hover" },
   { variant: "ghost", role: "Tertiary toolbar trigger or quiet icon action", surface: "Transparent rest, solid --hover on hover" },
   { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action in Info; neutral pill button in Settings cards" },
-  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Neutral foreground, --danger-line border in Settings, solid --danger-soft hover" },
-  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill, --danger-line border, --foreground text" },
+  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Neutral foreground on --danger-soft in Settings, solid --danger-hover on hover" },
+  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill without an outline, --foreground text" },
 ];
 
 export interface InteractionStateSpec {

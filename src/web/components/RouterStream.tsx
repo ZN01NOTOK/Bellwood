@@ -6,7 +6,7 @@ import {
   type InfiniteQueryObserverOptions,
   type QueryClient,
 } from "@tanstack/react-query";
-import { ChevronDown, ExternalLink } from "../ui/icons.ts";
+import { ChevronDown } from "../ui/icons.ts";
 import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import {
   ROUTER_STREAM_LIVE_MAX,
@@ -88,8 +88,7 @@ function BriefingLinks({
         if (parsed.kind === "external") {
           return (
             <a key={idx} href={parsed.url} target="_blank" rel="noreferrer" className={INLINE_LINK_CLASS}>
-              <span>{label}</span>
-              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+              {label}
             </a>
           );
         }

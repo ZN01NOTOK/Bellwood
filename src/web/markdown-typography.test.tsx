@@ -151,9 +151,11 @@ describe("表格", () => {
 });
 
 describe("链接与行内文件链接样式", () => {
-  it("styles.css 定义 --link: #171717，.markdown a 与 [data-file-link] 统一用中性链接字，内嵌 code 继承链接颜色", () => {
+  it("styles.css 定义蓝色 --link（浅色 #0a58ca、深色 #6aa7ff），.markdown a 与 [data-file-link] 统一用链接色、平时不画下划线，内嵌 code 继承链接颜色", () => {
     const css = readFileSync(join(process.cwd(), "src/web/styles.css"), "utf8");
-    expect(css).toMatch(/--link:\s*#171717;/);
+    expect(css).toMatch(/--link:\s*#0a58ca;/);
+    expect(css).toMatch(/--link:\s*#6aa7ff;/);
+    expect(css).toMatch(/\.markdown a,\s*\.markdown \[data-file-link\]\s*\{[^}]*text-decoration:\s*none/);
     expect(css).toMatch(/\.markdown a,\s*\.markdown \[data-file-link\]\s*\{[^}]*color:\s*var\(--link\)/);
     expect(css).toMatch(/\.markdown a code,\s*\.markdown \[data-file-link\] code\s*\{[^}]*color:\s*inherit/);
   });

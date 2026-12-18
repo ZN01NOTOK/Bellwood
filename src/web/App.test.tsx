@@ -115,9 +115,11 @@ describe("首屏", () => {
     expect(within(theirs.closest("[data-turn]") as HTMLElement).queryByText("小林")).toBeNull();
   });
 
-  it("没有对话：显示空态", async () => {
+  it("没有对话：桌面首页落在 Router，不出“项目不可用”占位", async () => {
     await boot(makeSnapshot({ pms: [], conversations: [] }));
-    expect(screen.getByText("No conversations yet")).toBeInTheDocument();
+    expect(window.location.hash).toBe("");
+    expect(await screen.findByText("All clear")).toBeInTheDocument();
+    expect(screen.queryByText("Project not available yet")).toBeNull();
   });
 
   it("对话里还没有消息：显示空态，输入框照常能用", async () => {

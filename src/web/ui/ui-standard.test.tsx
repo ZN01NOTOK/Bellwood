@@ -4,9 +4,11 @@ import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { DARK_COLORS, SOLID_COLOR_TOKENS } from "../../shared/ui-tokens.ts";
+import { INLINE_LINK_CLASS } from "../components/Deliverables.tsx";
 import { HEADER_TOOL_CLASS, SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
 import { useAutoHideScrollbars } from "../useAutoHideScrollbars.ts";
-import { Button } from "./button.tsx";
+import { Button, buttonVariants } from "./button.tsx";
 import { Dialog, DialogContent } from "./dialog.tsx";
 import { Drawer, DrawerContent, DrawerTitle } from "./drawer.tsx";
 import { Input, Textarea } from "./input.tsx";
@@ -31,6 +33,41 @@ describe("界面标准：共用组件", () => {
     expect(css).not.toMatch(/\.work-panel-tab \{\s*border-radius: var\(--radius-sm\)/);
   });
 
+  it("draws links as blue --link text that underlines only on hover", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(INLINE_LINK_CLASS.split(" ")).toEqual(expect.arrayContaining(["text-link", "hover:underline"]));
+    expect(INLINE_LINK_CLASS.split(" ")).not.toContain("underline");
+    const css = read("../styles.css");
+    const block = css.slice(css.indexOf(".markdown a,"), css.indexOf("}", css.indexOf(".markdown a,")));
+    expect(block).toContain("color: var(--link);");
+    expect(block).toContain("text-decoration: none;");
+    expect(SOLID_COLOR_TOKENS["--link"]).not.toBe(SOLID_COLOR_TOKENS["--foreground"]);
+    expect(DARK_COLORS["--link"]).not.toBe(DARK_COLORS["--foreground"]);
+    expect(read("../components/RouterStream.tsx")).not.toContain("ExternalLink");
+  });
+
+  it("separates interactive controls from their surroundings by fill, never by an outline", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const visibleBorder = /^(?:hover:|active:|disabled:|aria-expanded:)?border-(?!0$|transparent$|b$|t$|[lrxy]$)/;
+    for (const variant of ["default", "destructive", "outline", "ghost", "slot", "send"] as const) {
+      expect(buttonVariants({ variant }).split(/\s+/).filter((c) => visibleBorder.test(c)), variant).toEqual([]);
+    }
+    expect(read("./input.tsx")).not.toMatch(/border-border-strong|disabled:border-disabled-border/);
+    expect(read("../components/SearchField.tsx")).not.toMatch(/border-border-strong|border-list-field-line/);
+    const css = read("../styles.css");
+    const controls = /\.(?:btn-raised|btn-slot|info-action|info-select|info-toolbar-action|work-live-more|work-live-skip|work-report-file-chip|image-lightbox-close|image-lightbox-dock|tool-badge)\b/;
+    const outlined: string[] = [];
+    for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!controls.test(selector) || /:focus/.test(selector)) continue;
+      for (const [decl] of body.matchAll(/border(?:-color)?:[^;]+;/g)) {
+        if (!/:\s*(?:0|none|transparent|1px solid transparent);/.test(decl)) outlined.push(`${selector.trim()} → ${decl}`);
+      }
+    }
+    expect(outlined).toEqual([]);
+    const badge = css.slice(css.indexOf("  .tool-badge {"), css.indexOf("}", css.indexOf("  .tool-badge {")));
+    expect(badge).toContain("border-radius: var(--radius-pill);");
+  });
+
   it("keeps field focus outlines, a pill selector and coarse-pointer target sizes", () => {
     render(
       <>
@@ -48,7 +85,7 @@ describe("界面标准：共用组件", () => {
     );
     for (const el of [screen.getByRole("textbox", { name: "输入框" }), screen.getByRole("textbox", { name: "多行" })]) {
       const cls = classOf(el);
-      expect(cls).toEqual(expect.arrayContaining(["border", "border-border-strong", "type-row"]));
+      expect(cls).toEqual(expect.arrayContaining(["border-transparent", "bg-slot-bg", "type-row"]));
       expect(cls.some((c) => /^focus(-visible)?:field-focus$/.test(c))).toBe(true);
       expect(el.className).not.toMatch(/border-2|primary|ring/);
     }
@@ -241,7 +278,7 @@ describe("界面标准：共用组件", () => {
     }
 
     expect(classOf(screen.getByRole("button", { name: "Delete" }))).toEqual(
-      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+      expect.arrayContaining(["disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("button", { name: "Ghost" }))).toEqual(
       expect.arrayContaining(["active:bg-hover-strong", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
@@ -251,7 +288,7 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["text-foreground-soft", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("textbox", { name: "Disabled input" }))).toEqual(
-      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+      expect.arrayContaining(["disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("combobox", { name: "Disabled select" }))).toEqual(
       expect.arrayContaining(["hover:bg-hover-strong", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),

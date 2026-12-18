@@ -121,7 +121,7 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
     expect(linear.nodes.map(({ x, y }) => [x, y])).toEqual([[79, 29], [124, 29], [169, 29], [214, 29], [259, 29]]);
     const split = overviewGeometryOf(fork, 368, 72, 6);
     expect(split.nodes.map(({ x, y }) => [x, y])).toEqual([[124, 29], [169, 18], [169, 40], [214, 29]]);
-    expect(split.edges.every(({ d }) => d.includes(" V"))).toBe(true);
+    expect(split.edges.every(({ d }) => /^M[\d.]+ [\d.]+ C[\d. ]+$/.test(d) && !/[HV]/.test(d))).toBe(true);
   });
 
   it("fits a multi-branch left-to-right 2D DAG inside the Overview bar with mineral fills and cached references", () => {
@@ -208,8 +208,8 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
     const coords = edge.d.match(/[\d.]+/g)!.map(Number);
     expect(coords[0]).toBeCloseTo(branchSource.x + branchSource.w, 0);
     expect(coords[1]).toBeCloseTo(branchSource.y + branchSource.h / 2, 0);
-    expect(coords.at(-2)).toBeCloseTo(branchArm.y + branchArm.h / 2, 0);
-    expect(coords.at(-1)).toBeCloseTo(branchArm.x, 0);
+    expect(coords.at(-2)).toBeCloseTo(branchArm.x, 0);
+    expect(coords.at(-1)).toBeCloseTo(branchArm.y + branchArm.h / 2, 0);
   });
 
   it("gives desktop branches their natural row height even when a narrow rail compresses columns", () => {

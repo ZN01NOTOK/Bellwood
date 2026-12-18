@@ -224,7 +224,7 @@ describe("MemoryEditor", () => {
     });
 
     const box = screen.getByRole("textbox", { name: "Memory" });
-    expect(box).toHaveClass("border-border-strong");
+    expect(box).toHaveClass("bg-slot-bg");
     expect(box).not.toHaveClass("info-field");
 
     await user.type(box, " extra");
@@ -296,7 +296,7 @@ describe("MemoryEditor", () => {
 
     await user.click(within(filesRegion).getByRole("button", { name: "New" }));
     const contentBox = within(filesRegion).getByRole("textbox", { name: "Content" });
-    expect(contentBox).toHaveClass("border-border-strong");
+    expect(contentBox).toHaveClass("bg-slot-bg");
     expect(contentBox).not.toHaveClass("info-field");
 
     const pathInput = within(filesRegion).getByLabelText("File path");

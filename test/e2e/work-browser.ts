@@ -571,7 +571,7 @@ for (const path of paths) void it(path.join(" "), { timeout: 30000 }, async () =
   }
 });
 
-async function coveredPanel(t: TestContext, width: number, section?: "model" | "memory") {
+async function coveredPanel(t: TestContext, width: number, section?: "model" | "memory", hasTouch = false) {
   const home = mkdtempSync(join(dir, "cover-"));
   let chatA = 0;
   const { ids } = await seedScenario({ home, projectsDir: home + "-projects", scenario(s) {
@@ -583,7 +583,7 @@ async function coveredPanel(t: TestContext, width: number, section?: "model" | "
   } });
   const server = await startSideChatServer(home);
   t.after(() => server.stop());
-  const page = await browser.newPage({ viewport: { width, height: width === 960 ? 560 : 900 }, deviceScaleFactor: 2, serviceWorkers: "block" });
+  const page = await browser.newPage({ hasTouch, viewport: { width, height: width === 960 ? 560 : 900 }, deviceScaleFactor: 2, serviceWorkers: "block" });
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
   const pm = ids["pm.owner"];
@@ -612,7 +612,7 @@ async function coveredPanel(t: TestContext, width: number, section?: "model" | "
   const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
   const cover = async () => {
     await choose("New side chat");
-    await draft.getByRole("textbox").and(page.locator(":focus")).waitFor();
+    if (!hasTouch) await draft.getByRole("textbox").and(page.locator(":focus")).waitFor();
     await draft.getByRole("textbox").fill("New draft");
   };
   const other = async () => {
@@ -759,4 +759,47 @@ for (const exit of ["project", "chat", "close", "send"]) void it("covered memory
   await page.goBack();
   await page.waitForURL(url);
   assert.equal(await memory.inputValue(), "");
+});
+
+void it("a late creation cannot discard a later memory edit", async t => {
+  const { page, server, pm, draft, cover, button } = await coveredPanel(t, 1440, "memory");
+  const memory = page.getByRole("textbox", { name: "Memory" });
+  await memory.fill("- [rule] Edit A");
+  const url = page.url();
+  await cover();
+  const path = server.origin + API_PATHS.pmSideChats(pm);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(path, async route => {
+    await gate;
+    await route.fallback();
+  });
+  const sent = page.waitForRequest(path);
+  await draft.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Discard" }).click();
+  await sent;
+  const response = page.waitForResponse(path);
+  await button("Back to profile").click();
+  await memory.fill("- [rule] Edit B");
+  release();
+  assert.ok((await response).ok());
+  await button("Side chats, 3 open").waitFor();
+  assert.equal(page.url(), url);
+  assert.equal(await memory.inputValue(), "- [rule] Edit B");
+});
+
+void it("keeps the covered memory guard across a shell switch", async t => {
+  const { page, cover, button, draft, writes } = await coveredPanel(t, 1440, "memory", true);
+  const memory = page.getByRole("textbox", { name: "Memory" });
+  await memory.fill("- [rule] Before resize");
+  await cover();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Back to Info").waitFor();
+  assert.equal(await draft.getByRole("textbox").inputValue(), "New draft");
+  await draft.getByRole("button", { name: "Send", exact: true }).click();
+  await button("Keep editing").click();
+  assert.deepEqual(writes, []);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("Back to profile").click();
+  assert.equal(await memory.inputValue(), "- [rule] Before resize");
 });

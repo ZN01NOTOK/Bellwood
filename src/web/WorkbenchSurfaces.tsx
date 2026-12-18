@@ -143,7 +143,7 @@ function ConversationPane({
         key={c.keyOf(c.active.id)}
         onSideChatDraft={sideChat.open}
         sideChatActive={sideChat.draft !== null}
-        onSideChatSend={sideChat.move}
+        onMobileMove={mobile ? sideChat.move : undefined}
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id) : undefined}
         onOpenSideChat={selectChat}
         entry={c.active}
@@ -325,7 +325,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         </Surface>
       )}
       {state.phase === "ready" && set.panel !== null && (
-        <Surface id="panel" key={`${set.panel}:${panelKind}`} keepActive={!mobile && !!sideChat.draft && c.profile !== null}>
+        <Surface id="panel" key={`${set.panel}:${panelKind}`} keepActive={!!sideChat.draft && c.profile !== null}>
           <AccentScope color={color}>
             <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />
           </AccentScope>

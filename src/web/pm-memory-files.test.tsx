@@ -246,7 +246,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
   });
 
-  it.each(["Keep editing", "Discard", "Separate draft"])("busy PM moves only its own draft with %s", async choice => {
+  it.each(["Keep editing", "Discard", "Cancel"])("busy PM keeps main and side drafts separate with %s", async choice => {
     const pm = makePm({ id: 1, name: "小林" });
     const project = makeProject({ id: 10, name: "demo", pmId: 1, conversationId: 1 });
     const snapshot = makeSnapshot({
@@ -263,33 +263,39 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     const creates = () => api.calls.filter(call => call.method === "POST" && call.path === API_PATHS.pmSideChats(pm.id));
     const chatInput = screen.getByRole("textbox", { name: "Message" });
     await user.type(chatInput, "Main only");
-    const separate = choice === "Separate draft";
-    if (separate) {
-      await user.click(screen.getByRole("button", { name: "Side chat" }));
-      const pane = await screen.findByRole("complementary", { name: "Side chat" });
-      await user.type(within(pane).getByRole("textbox"), "Side only");
-    } else {
-      await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
-      await user.type(await within(page).findByRole("textbox", { name: "Memory" }), "\n- [[rule] Unsaved edit");
-    }
-    await user.click(await screen.findByRole("button", { name: "Move draft to side chat" }));
-    if (!separate) {
+    const image = (name: string) => new File([name], name, { type: "image/png" });
+    await user.upload(screen.getByLabelText("Choose files"), image("main.png"));
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const memory = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(memory, "\n- [[rule] Unsaved edit");
+    expect(screen.queryByRole("button", { name: "Move draft to side chat" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Side chat" }));
+    const pane = within(await screen.findByRole("complementary", { name: "Side chat" }));
+    const side = pane.getByRole("textbox");
+    expect(side).toHaveValue("");
+    await user.type(side, "Side only");
+    await user.upload(pane.getByLabelText("Choose files"), image("side.png"));
+    if (choice !== "Cancel") {
+      await user.click(pane.getByRole("button", { name: "Send" }));
       const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+      expect(api.uploads).toHaveLength(0);
       expect(creates()).toHaveLength(0);
       await user.click(within(dialog).getByRole("button", { name: choice }));
-      if (choice === "Keep editing") {
-        expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
-        expect(creates()).toHaveLength(0);
-        expect(chatInput).toHaveValue("Main only");
-        return;
-      }
     }
-    await waitFor(() => expect(chatInput).toHaveValue(""));
-    expect(creates().map(call => call.body)).toEqual([{ initialText: "Main only", attachmentIds: [], clientId: expect.any(String) }]);
-    if (separate) {
-      const pane = screen.getByRole("complementary", { name: "Side chat" });
-      expect(within(pane).getByRole("textbox")).toHaveValue("Side only");
+    if (choice === "Discard") {
+      await waitFor(() => expect(creates()).toHaveLength(1));
+      expect(api.uploads.map(upload => upload.name)).toEqual(["side.png"]);
+      expect(creates()[0]?.body).toEqual({ initialText: "Side only", attachmentIds: ["0000000000000001"], clientId: expect.any(String) });
+    } else {
+      expect(side).toHaveValue("Side only");
+      expect(pane.getByRole("button", { name: "Remove side.png" })).toBeVisible();
+      await user.click(pane.getByRole("button", { name: "Back to profile" }));
+      expect(memory).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+      expect(api.uploads).toHaveLength(0);
+      expect(creates()).toHaveLength(0);
     }
+    expect(chatInput).toHaveValue("Main only");
+    expect(screen.getByRole("button", { name: "Remove main.png" })).toBeVisible();
   });
 
   it("guards InfoTab onNavigate in PmWorkPanel when an unsaved editor is active", async () => {

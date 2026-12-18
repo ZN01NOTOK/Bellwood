@@ -5,17 +5,18 @@ import { errorText, newClientId } from "./format.ts";
 import { activeSideChatDraftFor, sideChatDraftKey, submitSideChatDraft } from "./side-chat-draft.ts";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { captureSideChatReturnTarget, workPanelOf, type SideChatDraftView } from "./side-panel.ts";
-import { uploadFiles, useStagingStore } from "./upload.ts";
+import { useUnsavedGuard } from "./unsaved-guard.tsx";
+import { uploadFiles, useStagingStore, type DraftSlot, type StagedFiles } from "./upload.ts";
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
 
-export function useSideChatSend(send: SideChatSend) {
+export function useSideChatSend(send: SideChatSend | undefined) {
   const pending = useRef(false);
   const retry = useRef<{ text: string; files: File[]; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = useCallback(async (text: string, files: File[]) => {
-    if (pending.current) return false;
+    if (!send || pending.current) return false;
     const previous = retry.current;
     const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i])
       ? previous.id : newClientId();
@@ -36,6 +37,30 @@ export function useSideChatSend(send: SideChatSend) {
     }
   }, [send]);
   return { submit, busy, error };
+}
+
+export function useMobileDraftMove(send: SideChatSend | undefined, draft: DraftSlot, staging: StagedFiles) {
+  const { guard } = useUnsavedGuard();
+  const { submit, busy, error } = useSideChatSend(send);
+  const move = useMemo(() => {
+    if (!send) return undefined;
+    const transfer = async () => {
+      const text = draft.get().trim();
+      const files = staging.files.map(item => item.file);
+      let edited = false;
+      const unsubscribe = draft.subscribe(() => { edited = true; });
+      try {
+        if (await submit(text, files)) {
+          if (!edited) draft.set("");
+          staging.removeSent(files);
+        }
+      } finally {
+        unsubscribe();
+      }
+    };
+    return () => guard(() => { void transfer(); });
+  }, [send, submit, draft, staging, guard]);
+  return { move, busy, error };
 }
 
 export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, preview: FilePreviewHostApi) {
@@ -77,17 +102,24 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   latest.current = location;
   const isCurrent = useCallback(() => !location.settings && latest.current === location, [location]);
   const count = pmId === undefined ? 0 : openSideChatsOfPm(state, pmId).length;
-  const create = useCallback(async (submitted: SideChatDraftView | null, text: string, files: File[], clientId: string) => {
-    if (!scope || !isCurrent()) throw new Error("Select an active project manager");
-    const result = await submitSideChatDraft({
-      draft: submitted ?? { ...scope, returnTarget: origin }, text, files, clientId, openSideChatCount: count,
+  const create = useCallback(async (view: SideChatDraftView, text: string, files: File[], clientId: string) => {
+    if (!isCurrent()) throw new Error("Select an active project manager");
+    return submitSideChatDraft({
+      draft: view, text, files, clientId, openSideChatCount: count,
       upload: incoming => uploadFiles([...incoming], hub.client), startSideChat: hub.client.startSideChat,
     });
-    if (submitted) setEntry(prev => prev?.draft === submitted ? null : prev);
-    if (isCurrent() && submitted === draft) openWorkerConversation(result.conversationId, true);
-  }, [scope, draft, origin, count, hub.client, isCurrent, openWorkerConversation]);
-  const move = useCallback<SideChatSend>((...args) => create(null, ...args), [create]);
-  const send = useCallback<SideChatSend>((...args) => create(draft, ...args), [create, draft]);
+  }, [count, hub.client, isCurrent]);
+  const move = useCallback<SideChatSend>(async (...args) => {
+    if (!scope || draft) throw new Error("Select an active project manager");
+    const result = await create({ ...scope, returnTarget: origin }, ...args);
+    if (isCurrent()) openWorkerConversation(result.conversationId, true);
+  }, [scope, draft, origin, create, isCurrent, openWorkerConversation]);
+  const send = useCallback<SideChatSend>(async (...args) => {
+    if (!draft) throw new Error("Select an active project manager");
+    const result = await create(draft, ...args);
+    setEntry(prev => prev?.draft === draft ? null : prev);
+    if (isCurrent()) openWorkerConversation(result.conversationId, true);
+  }, [draft, create, isCurrent, openWorkerConversation]);
 
   return { draft, staging, backToPreview, open, openExisting, discard, move, send, isCurrent };
 }

@@ -419,13 +419,71 @@ await describe("side chat in the workbench", async () => {
     await checkSettingsDraft(page, pm, memory);
   });
 
-  const senders = process.env.SIDE_CHAT_LEDGER_ONLY === "1" ? ["main", "side"] : ["side"];
+  if (process.env.SIDE_CHAT_LEDGER_ONLY === "1") await it("main sends only to PM while a side draft covers Memory", async t => {
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const source = daemon.origin + "/#/pm/" + ids["pm.lin"] + "/memory";
+    await page.goto(source);
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+    });
+    const memory = page.getByRole("textbox", { name: "Memory" });
+    await memory.fill("- [rule] Keep this edit");
+    const main = page.getByRole("main").locator(".composer-dock");
+    const input = main.getByRole("textbox");
+    await input.fill("Main text");
+    const mainImage = await stageImage(main, "main.png");
+    await mainImage.waitFor();
+    const header = page.getByRole("button", { name: "Side chat", exact: true });
+    await header.click();
+    const draft = page.getByRole("complementary", { name: "Side chat" });
+    const side = draft.getByRole("textbox");
+    await side.fill("Side text");
+    const sideImage = await stageImage(draft, "side.png");
+    await sideImage.waitFor();
+    assert.deepEqual(writes, []);
+    const path = API_PATHS.messages(ids["c.lin"]!);
+    const send = main.getByRole("button", { name: "Send", exact: true });
+    await page.route(url => url.pathname === API_PATHS.uploads, route => route.fulfill({ status: 500, json: { error: "internal_error" } }), { times: 1 });
+    await send.click();
+    await main.getByRole("alert").waitFor();
+    assert.deepEqual(writes, [API_PATHS.uploads]);
+    assert.equal(await input.inputValue(), "Main text");
+    assert.ok(await mainImage.isVisible());
+    assert.equal(await side.inputValue(), "Side text");
+    assert.ok(await sideImage.isVisible());
+    const upload = page.waitForResponse(r => new URL(r.url()).pathname === API_PATHS.uploads);
+    const sent = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === path);
+    await send.click();
+    const file = await (await upload).json();
+    assert.equal(file.name, "main.png");
+    const response = await sent;
+    assert.ok(response.ok());
+    const body = response.request().postDataJSON();
+    assert.ok(body.clientId);
+    assert.deepEqual(body, { text: "Main text", attachmentIds: [file.id], clientId: body.clientId });
+    await mainImage.waitFor({ state: "detached" });
+    assert.equal(await input.inputValue(), "");
+    assert.equal(await side.inputValue(), "Side text");
+    assert.ok(await sideImage.isVisible());
+    await screenshot(page, "main-sent");
+    await draft.getByRole("button", { name: "Back to profile" }).click();
+    assert.equal(page.url(), source);
+    assert.equal(await memory.inputValue(), "- [rule] Keep this edit");
+    assert.ok(await header.and(page.locator(":focus")).isVisible());
+    assert.deepEqual(writes, [API_PATHS.uploads, API_PATHS.uploads, path]);
+  });
+
+  const senders = process.env.SIDE_CHAT_LEDGER_ONLY === "1" ? ["mobile", "side"] : ["side"];
   for (const sender of senders) {
-    const moving = sender === "main";
-    const cases = ["covered", "returned", "replaced", "failed", "direct", ...(moving ? ["alone", "text only"] : [])];
+    const moving = sender === "mobile";
+    const cases = ["covered", "returned", "replaced", "failed", "direct", "text only", ...(moving ? ["alone"] : [])];
     for (const when of cases) await it(`create from ${sender} ${when}`, { timeout: 30000 }, async t => {
       await using cleanup = new AsyncDisposableStack();
-      const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+      const page = await browser.newPage({ hasTouch: moving, serviceWorkers: "block", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
       t.after(() => page.close());
       page.setDefaultTimeout(5000);
       await page.goto(daemon.loginUrl);
@@ -441,15 +499,22 @@ await describe("side chat in the workbench", async () => {
       const open = page.getByRole("button", { name: "Side chat", exact: true });
       const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
       const side = draft.getByRole("textbox");
-      const sideText = when === "direct" ? "Main text" : "Side text";
+      const sideText = when === "returned" ? "Main text" : "Side text";
       await input.fill("Main text");
       const hasImage = when !== "text only";
-      if (hasImage) await (await stageImage(main, "main.png")).waitFor();
-      if (when !== "alone") {
+      if (hasImage || !moving) await (await stageImage(main, "main.png")).waitFor();
+      assert.equal(await main.getByRole("button", { name: "Move draft to side chat" }).count(), 0);
+      if (moving) {
+        await page.setViewportSize({ width: 390, height: 844 });
+      } else {
+        if (when === "direct") await screenshot(page, "busy-main");
         await open.click();
+        assert.equal(await side.inputValue(), "");
         await side.fill(sideText);
-        await (await stageImage(draft, "side.png")).waitFor();
+        if (hasImage) await (await stageImage(draft, "side.png")).waitFor();
+        if (when === "direct") await screenshot(page, "dual");
       }
+      assert.deepEqual(writes, []);
       const submit = moving ? main.getByRole("button", { name: "Move draft to side chat" })
         : draft.getByRole("button", { name: "Send", exact: true });
       const text = moving ? "Main text" : sideText;
@@ -474,12 +539,18 @@ await describe("side chat in the workbench", async () => {
         return route;
       }
       let route = await start();
+      if (moving && when !== "alone") {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open.click();
+        await side.fill(sideText);
+        await (await stageImage(draft, "side.png")).waitFor();
+      }
       const dialog = ["direct", "alone"].includes(when) ? null : await openSettings(page);
       const covered = when === "covered" || when === "text only";
       if (dialog && !covered) {
         await page.goBack();
         await dialog.waitFor({ state: "hidden" });
-        assert.ok(await submit.isDisabled());
+        assert.ok(await (moving ? main.locator(".composer-dock").getByRole("button", { name: "Send", exact: true }) : submit).isDisabled());
         if (when === "replaced") {
           if (moving) {
             await input.fill("Temporary");
@@ -500,6 +571,10 @@ await describe("side chat in the workbench", async () => {
         assert.equal(await side.inputValue(), sideText);
         assert.ok(await main.getByRole("button", { name: "Preview main.png" }).isVisible());
         assert.ok(await draft.getByRole("button", { name: "Preview side.png" }).isVisible());
+        if (moving) {
+          await draft.getByRole("button", { name: /^Back/ }).click();
+          await page.setViewportSize({ width: 390, height: 844 });
+        }
         route = await start();
       }
       const response = page.waitForResponse(r => r.request() === route.request());
@@ -512,9 +587,10 @@ await describe("side chat in the workbench", async () => {
         await dialog.getByRole("button", { name: "Close", exact: true }).click();
         await dialog.waitFor({ state: "hidden" });
       }
-      const navigate = moving ? when === "alone" : when === "direct" || when === "failed";
+      const navigate = moving ? ["alone", "failed"].includes(when) : when === "direct" || when === "failed";
       if (navigate) await page.waitForURL(url => url.hash === "#/w/" + id);
       else assert.equal(page.url(), source);
+      if (moving && navigate) await page.setViewportSize({ width: 1440, height: 900 });
       const replaced = when === "replaced";
       if (moving) await main.getByRole("button", { name: "Preview main.png" }).waitFor({ state: "detached" });
       assert.equal(await input.inputValue(), moving && !replaced ? "" : "Main text");
@@ -533,6 +609,7 @@ await describe("side chat in the workbench", async () => {
       } else if (!moving) {
         await draft.waitFor({ state: "hidden" });
         await page.getByRole("button", { name: "Side chats, 1 open" }).click();
+        assert.equal(await page.getByRole("button", { name: "Move draft to side chat" }).count(), 0);
         await page.getByRole("button", { name: "New side chat" }).click();
         assert.equal(await side.inputValue(), "");
         assert.equal(await draft.getByRole("button", { name: "Preview side.png" }).count(), 0);

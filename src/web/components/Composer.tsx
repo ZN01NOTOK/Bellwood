@@ -221,7 +221,7 @@ function ComposerAttachButton({ disabled, onFiles }: { disabled: boolean; onFile
 
 function ComposerActions({
   trailingAction,
-  sideChat,
+  mobileMove,
   hasContent,
   disabled,
   canSend,
@@ -232,7 +232,7 @@ function ComposerActions({
   onSubmit,
 }: {
   trailingAction: React.ReactNode;
-  sideChat: { pmBusy: boolean; openCount: number; busy: boolean; move: () => void } | undefined;
+  mobileMove: { pmBusy: boolean; openCount: number; move: () => void } | undefined;
   hasContent: boolean;
   disabled: boolean;
   canSend: boolean;
@@ -245,11 +245,11 @@ function ComposerActions({
   return (
     <div className={ACTIONS_CLASS}>
       {trailingAction}
-      {sideChat && (
+      {mobileMove && (
         <BusyDraftSideChatButton
-          visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent, archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })}
-          disabled={!canSend || picking || sideChat.busy}
-          onMoveDraftToSideChat={sideChat.move}
+          visible={canMoveDraftToSideChat({ pmBusy: mobileMove.pmBusy, hasDraft: hasContent, archived: false, readOnly: disabled, openSideChatCount: mobileMove.openCount })}
+          disabled={!canSend || picking}
+          onMoveDraftToSideChat={mobileMove.move}
         />
       )}
       {showStop && stop !== undefined ? (
@@ -335,7 +335,8 @@ export const Composer = memo(function Composer({
   source,
   onChange,
   onSend,
-  sideChat,
+  sending = false,
+  mobileMove,
   disabled: disabledProp = false,
   link = null,
   autoFocus = false,
@@ -356,8 +357,9 @@ export const Composer = memo(function Composer({
   link?: ComposerLink | null;
   source?: ComposerSource;
   onChange: (value: string) => void;
-  sideChat?: { pmBusy: boolean; openCount: number; busy: boolean; move: () => void };
+  mobileMove?: { pmBusy: boolean; openCount: number; move: () => void };
   onSend: (text: string, files: File[]) => void | Promise<void>;
+  sending?: boolean;
   autoFocus?: boolean;
 }) {
   const readOnly = link?.readOnly ?? null;
@@ -371,7 +373,7 @@ export const Composer = memo(function Composer({
   useEffect(() => { staging.ensurePreviews?.(); }, [staging]);
   const tooLong = value.length * 3 > MAX_MESSAGE_BYTES && byteLength(value) > MAX_MESSAGE_BYTES;
   const hasContent = value.trim() !== "" || files.length > 0;
-  const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy && !sideChat?.busy;
+  const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy && !sending;
   const showStop = stop !== undefined && stop.busy && !hasContent;
   const blockingMessage = tooLong ? "Message too long" : showStop && stop.failed ? "Couldn't stop" : null;
   const status: ComposerNotice | null = blockingMessage ? { kind: "failed", message: blockingMessage } : notice;
@@ -583,7 +585,7 @@ export const Composer = memo(function Composer({
           {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
             trailingAction={trailingAction}
-            sideChat={sideChat}
+            mobileMove={mobileMove}
             hasContent={hasContent}
             disabled={disabled}
             canSend={canSend}

@@ -12,8 +12,7 @@ import { Avatar } from "./Avatar.tsx";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
-import { useUnsavedGuard } from "../unsaved-guard.tsx";
-import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
+import { useMobileDraftMove, type SideChatSend } from "../use-side-chat.ts";
 import { SideChatHeaderButton, type OpenSideChat } from "./SideChatTriggers.tsx";
 
 const NO_SIDE_CHATS: readonly OpenSideChat[] = [];
@@ -90,7 +89,7 @@ export const Conversation = memo(function Conversation({
   openSideChats = NO_SIDE_CHATS,
   onOpenSideChat,
   onSideChatDraft,
-  onSideChatSend,
+  onMobileMove,
   sideChatActive,
   focus,
   onFocusDone,
@@ -124,7 +123,7 @@ export const Conversation = memo(function Conversation({
   openSideChats?: readonly OpenSideChat[];
   onOpenSideChat?: (id: ConversationId) => void;
   onSideChatDraft: () => void;
-  onSideChatSend: SideChatSend;
+  onMobileMove?: SideChatSend;
   sideChatActive?: boolean;
   focus: { id: MessageId; n: number } | null;
   onFocusDone: () => void;
@@ -164,25 +163,9 @@ export const Conversation = memo(function Conversation({
       ) : null,
     [mobile, isPm, archived, readOnly, entry.pm, personaRev, onManageProviders],
   );
-  const { guard } = useUnsavedGuard();
-  const { submit, busy, error } = useSideChatSend(onSideChatSend);
-  const move = useCallback(async () => {
-    const text = draft.get().trim();
-    const files = staging.files.map(item => item.file);
-    let edited = false;
-    const unsubscribe = draft.subscribe(() => { edited = true; });
-    try {
-      if (await submit(text, files)) {
-        if (!edited) draft.set("");
-        staging.removeSent(files);
-      }
-    } finally {
-      unsubscribe();
-    }
-  }, [submit, draft, staging]);
-  const guardedMove = useCallback(() => guard(() => { void move(); }), [guard, move]);
-  const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats.length, busy, move: guardedMove },
-    [sideChatPm, stop.busy, openSideChats.length, busy, guardedMove]);
+  const { move, busy, error } = useMobileDraftMove(onMobileMove, draft, staging);
+  const composerSideChat = useMemo(() => !move || sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats.length, move },
+    [move, sideChatPm, stop.busy, openSideChats.length]);
   const turnsRef = useRef(view.turns);
   turnsRef.current = view.turns;
   const resumeVendor = sideChatPm !== null ? entry.pm?.vendor : undefined;
@@ -243,7 +226,7 @@ export const Conversation = memo(function Conversation({
           )}
         </div>
         <div className={mobile ? "ml-auto flex shrink-0 items-center gap-2" : "chat-head-tools"}>
-          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={busy} onStartSideChat={onSideChatDraft}
+          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={mobile && busy} onStartSideChat={onSideChatDraft}
             openChats={openSideChats} {...(onOpenSideChat !== undefined ? { onOpenChat: onOpenSideChat } : {})} />}
           <ConversationTerminalSlot slot="trigger" />
           {toolbar}
@@ -279,7 +262,8 @@ export const Conversation = memo(function Conversation({
           <ArchivedBanner key={entry.pm.id} pmId={entry.pm.id} archivedAt={entry.pm.archivedAt} />
         ) : (
           <DraftComposer
-            sideChat={composerSideChat}
+            mobileMove={composerSideChat}
+            sending={busy}
             autoFocus={autoFocus}
             draft={draft}
             placeholder={mobile ? "Message…" : `Message ${entry.name}…`}

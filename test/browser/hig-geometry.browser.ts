@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, before, it } from "node:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { API_PATHS } from "../../src/shared/api.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
@@ -129,7 +129,77 @@ void it("keeps the PM name and every touch action visible on a narrow phone at X
   }
 });
 
-void it("keeps a wrapping decision option aligned with the reply and the send button", async (t) => {
+function focusStyle(target: Locator) {
+  return target.evaluate(el => {
+    const { getComputedStyle } = globalThis as unknown as {
+      getComputedStyle(element: unknown): {
+        backgroundColor: string; outlineWidth: string; outlineStyle: string; outlineColor: string;
+        outlineOffset: string; borderWidth: string; boxShadow: string;
+      };
+    };
+    const css = getComputedStyle(el);
+    return {
+      fill: css.backgroundColor, outline: css.outlineWidth + " " + css.outlineStyle, color: css.outlineColor,
+      offset: css.outlineOffset, edges: { outline: css.outlineStyle, border: css.borderWidth, shadow: css.boxShadow },
+    };
+  });
+}
+
+async function checkFrameRing(frame: Locator) {
+  const input = frame.locator("textarea");
+  await input.focus();
+  assert.equal((await focusStyle(frame)).outline, "2px solid", frame.toString());
+  await input.blur();
+  assert.equal((await focusStyle(frame)).edges.outline, "none");
+}
+
+function focusColors(page: Page) {
+  return page.evaluate<{ resting: string; focused: string; highlight: string }>(`(() => {
+    const probe = document.querySelector(".composer-frame").appendChild(document.createElement("span"));
+    probe.style.cssText = "position: absolute; background: var(--composer-surface); outline-color: Highlight";
+    const css = getComputedStyle(probe);
+    const resting = css.backgroundColor;
+    const highlight = css.outlineColor;
+    probe.style.backgroundColor = "var(--hover-strong)";
+    const focused = css.backgroundColor;
+    probe.remove();
+    return { resting, focused, highlight };
+  })()`);
+}
+
+async function checkDesktopFocus(page: Page) {
+  const frame = page.locator('[data-shell="desktop"] .composer-frame');
+  const input = frame.locator("textarea");
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.locator(`html[data-ui-theme="${colorScheme}"]`).waitFor();
+    await checkFrameRing(page.locator(".card-reply-row"));
+    const colors = await focusColors(page);
+    const resting = await focusStyle(frame);
+    assert.equal(resting.fill, colors.resting);
+    await input.focus();
+    const focused = await focusStyle(frame);
+    assert.notEqual(focused.fill, resting.fill, colorScheme + " composer focus must change the fill");
+    assert.equal(focused.fill, colors.focused);
+    assert.deepEqual(focused.edges, { outline: "none", border: "0px", shadow: "none" });
+    assert.deepEqual((await focusStyle(input)).edges, { outline: "none", border: "0px", shadow: "none" });
+    await input.blur();
+    assert.deepEqual(await focusStyle(frame), resting);
+  }
+
+  await page.emulateMedia({ forcedColors: "active" });
+  await input.focus();
+  await page.keyboard.press("Shift+Tab");
+  assert.equal((await focusStyle(input)).edges.outline, "none");
+  await page.keyboard.press("Tab");
+  assert.ok(await frame.locator("textarea:focus-visible").isVisible());
+  const forced = await focusStyle(input);
+  assert.equal(forced.outline, "2px solid");
+  assert.equal(forced.offset, "-2px");
+  assert.equal(forced.color, (await focusColors(page)).highlight);
+}
+
+void it("keeps wrapping decision options aligned and shows focus on the reply and composer", async (t) => {
   const workbench = await startWorkbench();
   t.after(() => workbench.close());
   const { conversationId } = await workbench.client.createPm({ name: "Wrapping options", persona: "" });
@@ -172,16 +242,7 @@ void it("keeps a wrapping decision option aligned with the reply and the send bu
   assert.equal(geometry.padding, "16px");
   assert.ok(Math.abs(geometry.text) <= 1 && Math.abs(geometry.left) <= 1 && Math.abs(geometry.right) <= 1, JSON.stringify(geometry));
 
-  for (const selector of [".composer-frame", ".card-reply-row"]) {
-    const frame = page.locator(selector);
-    await frame.locator("textarea").focus();
-    const outline = await frame.evaluate(el => {
-      const { getComputedStyle } = globalThis as unknown as { getComputedStyle(el: unknown): { outlineWidth: string; outlineStyle: string } };
-      const css = getComputedStyle(el);
-      return [css.outlineWidth, css.outlineStyle];
-    });
-    assert.deepEqual(outline, ["2px", "solid"], selector);
-  }
+  await checkDesktopFocus(page);
 
   for (const scale of ["md", "sm"]) {
     const phone = await workbench.browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
@@ -196,6 +257,7 @@ void it("keeps a wrapping decision option aligned with the reply and the send bu
     await stop.scrollIntoViewIfNeeded();
     const box = await stop.boundingBox();
     assert.ok(box && box.height >= 44, scale + " short decision target: " + box?.height);
+    await checkFrameRing(phone.locator(".composer-frame"));
     await phone.close();
   }
 });

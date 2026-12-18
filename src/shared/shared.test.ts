@@ -787,6 +787,7 @@ describe("M3：Worker 的记录", () => {
       | "pmConversationId"
       | "workerConversationId"
       | "kind"
+      | "workerGroup"
       | "title"
       | "task"
       | "model"

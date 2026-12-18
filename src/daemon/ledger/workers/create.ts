@@ -125,6 +125,7 @@ export function resolveWorkerModelEffort(w: WorkersCtx, input: {
 export type NewWorkerRows =
   | {
       kind: "task";
+      group?: string | undefined;
       pmId: PmId;
       project: ProjectDbRow;
       title: string;
@@ -158,6 +159,7 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
   const workspace = n.kind === "side_chat" ? "main" : n.workspace;
   const readonly = n.kind === "side_chat" ? 1 : (n.readonly ? 1 : 0);
   const task = n.kind === "side_chat" ? "" : n.task;
+  const group = n.kind === "task" ? n.group : undefined;
   const inherit = n.kind === "side_chat" ? null : n.inherit;
   const reviewJson = n.kind === "side_chat" ? null : n.reviewJson;
   const capabilities: WorkerCapabilities = n.kind === "side_chat" ? { mode: "inherit" } : n.capabilities;
@@ -192,12 +194,14 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
     t,
     n.kind,
   ).lastInsertRowid;
+  if (group !== undefined) w.db.run("INSERT INTO worker_group_labels (worker_id, worker_group) VALUES (?, ?)", id, group);
   p.changes.push({
     type: "conversation.created",
     data: {
       conversation,
       workerId: id,
       workerWorkspace: workspace,
+      ...(group !== undefined ? { workerGroup: group } : {}),
       ...(n.kind === "side_chat" ? { workerKind: "side_chat" as const } : {}),
     },
   });

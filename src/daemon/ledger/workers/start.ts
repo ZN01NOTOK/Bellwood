@@ -1,4 +1,5 @@
 import { normalizeName, normalizeWorkerTitle } from "../../../shared/domain.ts";
+import { checkWorkerGroup } from "../../../shared/worker-group.ts";
 import { HUB_LIMITS } from "../../../shared/hub-limits.ts";
 import type { AgentSessionRow, WorkerId } from "../../../shared/domain.ts";
 import { HUB_HELP_ONLY_COMMANDS, type HubArgs, type HubResult, type ProjectCard, type WorkerStartQueuedResult } from "../../../shared/hub.ts";
@@ -381,6 +382,10 @@ export function startIn(
   w: WorkersCtx, p: Pending, caller: PmCaller, args: StartArgs, context: HubCallContext,
 ): HubResult<"worker.start"> | WorkerStartQueuedResult {
   w.persona.assertPmNotArchived(caller.pmId);
+  if (args.group !== undefined) {
+    const error = checkWorkerGroup(args.group, args.node !== undefined || args.graphId !== undefined);
+    if (error !== null) throw fail("invalid", error);
+  }
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
   const bindTarget =
@@ -424,6 +429,7 @@ export function startIn(
     pmId: caller.pmId,
     project,
     title: brief.title,
+    group: args.group?.trim(),
     task: brief.task,
     ...agent.setting.overrides,
     readonly: agent.readonly,

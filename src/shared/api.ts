@@ -229,6 +229,7 @@ export interface ConversationSnapshot {
   workerBranch?: string | null;
   workerWorkspace?: WorkerWorkspace;
   workerKind?: WorkerKind;
+  workerGroup?: string;
 }
 
 export interface StateSnapshot {
@@ -576,7 +577,7 @@ export interface ChangeDataMap {
   "project.created": { project: Project };
   "project.updated": { project: Project };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
-  "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerWorkspace?: WorkerWorkspace };
+  "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerGroup?: string; workerWorkspace?: WorkerWorkspace };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };
   "session.created": { session: SessionState };
   "trigger.updated": { trigger: TriggerRecord };
@@ -838,6 +839,7 @@ export type CompletedWorkItem =
       conversationId: ConversationId;
       workerId: WorkerId;
       workerKind?: WorkerKind;
+      workerGroup?: string;
       title: string;
       outcome: "done" | "cancelled";
       finishedAt: number;

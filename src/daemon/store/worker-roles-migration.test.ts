@@ -54,6 +54,7 @@ describe("0067_worker_roles", () => {
 
     const result = migrate(db);
     expect(result.applied).toContain(67);
+    expect(db.get("SELECT worker_group FROM worker_group_labels WHERE worker_id = 10")).toBeUndefined();
     expect(migrate(db).applied).toEqual([]);
 
     expect(db.get("SELECT worker_id, role_id, role_revision FROM worker_role_assignments WHERE worker_id = 10")).toBeUndefined();
@@ -95,6 +96,7 @@ describe("0067_worker_roles", () => {
     ).toThrow(/CHECK/);
 
     db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (10, 1, 1)");
+    db.run("INSERT INTO worker_group_labels (worker_id, worker_group) VALUES (10, 'Release')");
     expect(() =>
       db!.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (999, 1, 1)"),
     ).toThrow(/FOREIGN KEY/);
@@ -106,10 +108,12 @@ describe("0067_worker_roles", () => {
     expect(db.get("SELECT role FROM task_graph_step_roles WHERE step_id = 1")).toEqual({ role: "审查" });
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
 
-    // Re-running migrations from user_version 66 or pre-0056 stays idempotent and preserves role data.
-    for (const rollbackVersion of [66, 55]) {
+    db.close();
+    db = openDatabase(join(dir, "hub.sqlite"));
+    for (const rollbackVersion of [74, 66, 55]) {
       db.exec(`PRAGMA user_version = ${rollbackVersion}`);
       expect(() => migrate(db!)).not.toThrow();
+      expect(db.get("SELECT worker_group FROM worker_group_labels WHERE worker_id = 10")).toEqual({ worker_group: "Release" });
       expect(db.get("SELECT role_id, role_revision FROM worker_role_assignments WHERE worker_id = 10")).toEqual({
         role_id: 1,
         role_revision: 1,

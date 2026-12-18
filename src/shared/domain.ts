@@ -145,6 +145,7 @@ export interface WorkerRecord {
   pmConversationId: ConversationId;
   workerConversationId: ConversationId;
   kind?: WorkerKind;
+  workerGroup?: string;
   title: string;
   task: string;
   model: string | null;

@@ -33,6 +33,7 @@ export function describeParseError(err: unknown, allowedFlags?: readonly string[
 export type Options = {
   name?: string;
   role?: string;
+  group?: string;
   folder?: string;
   description?: string;
   text?: string;
@@ -109,6 +110,7 @@ export interface Parsed {
 export const HUB_ARG_OPTIONS = {
   name: { type: "string" },
   role: { type: "string" },
+  group: { type: "string" },
   folder: { type: "string" },
   description: { type: "string" },
   text: { type: "string" },

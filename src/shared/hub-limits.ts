@@ -98,6 +98,7 @@ export const HUB_LIMITS = {
   "role.summary": { label: "角色简介", unit: "chars", max: WORKER_ROLE_SUMMARY_MAX_CHARS, commands: ["role.set"] },
   "role.count": { label: "活跃角色", unit: "items", max: WORKER_ROLES_MAX_PER_PROJECT, commands: ["role.set"] },
   "worker.title": { label: "Worker 标题", unit: "chars", max: MAX_WORKER_TITLE_CHARS, commands: ["worker.start"] },
+  "worker.group": { label: "事项名", unit: "chars", max: MAX_NAME_CHARS, commands: ["worker.start"] },
   "worker.task": { label: "任务说明", unit: "bytes", max: MAX_TASK_BYTES, commands: ["worker.start", "worker.send"], tip: LONG_TEXT_TIP },
   "worker.model": { label: "模型名", unit: "chars", max: MAX_MODEL_CHARS, commands: ["worker.start", "graph.create", "graph.patch"] },
   "worker.allow": { label: "点名的外接能力", unit: "items", max: WORKER_CAPABILITY_ALLOW_MAX, commands: ["worker.start", "graph.create", "graph.patch"] },

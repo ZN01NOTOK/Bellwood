@@ -36,7 +36,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     commands: ["worker.start", "worker.send", "worker.end", "worker.max-time", "worker.list", "worker.show", "worker.log"],
     seats: ["pm"],
     usage: () => `
-  - \`${HUB} worker start --title <标题> [--group <事项名>] [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；独立 Worker 用同名 --group 归并显示，不传递上下文（worker list 查事项名）；参数说明见 \`${HUB} help worker\`
+  - \`${HUB} worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`${HUB} help worker\`
   - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）`,
     what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",

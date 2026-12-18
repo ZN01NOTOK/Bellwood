@@ -12,9 +12,9 @@ import { fingerprintPromptOf, projectContext, TEST_MEMORY_DIR, workerContext } f
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 // Updating any pinned hash restarts live sessions and triggers a one-time full cache write per session.
-const PINNED_PM_HUB_MANUAL_SHA = "a7d91721b61612ed60ac2b9e43d2521d4b09fc73c89e7565d4dc924665a45310";
+const PINNED_PM_HUB_MANUAL_SHA = "07fed1e7d7e58de918215132459fa7f3059cdeba96f227d43c744770ebcf78b2";
 const PINNED_SKILL_CATALOG_SHA = "c0de12ec2125ca770cacc6ad850773f433d21efe4001e10666411238f059d2ff";
-const PINNED_PM_FINGERPRINT_PROMPT_SHA = "922e07e6835262ae9bd86eeb3e1a6a954e34554505a658ffdeaf516f75223b03";
+const PINNED_PM_FINGERPRINT_PROMPT_SHA = "02d85adae55018b6ede457928a80d40152b0badec12e9a1c28d96d8ddade4171";
 const PINNED_WORKER_FINGERPRINT_PROMPT_SHA = "d863271e59824f4e6bd4430697e59649fefcb3773040503501245ea323b026ce";
 
 const CACHE_REBUILD_HINT =

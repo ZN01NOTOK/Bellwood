@@ -101,19 +101,24 @@ export function useGraphStepActivation({
   openCard: OpenStepCard | null;
   activateStep: (graph: TaskGraph, key: TaskNodeKey) => void;
   toggleStepCard: (graphId: TaskGraphId, key: TaskNodeKey) => void;
+  openAsk: (id: MessageId) => void;
 } {
   const [openCard, setOpenCard] = useState<OpenStepCard | null>(null);
   const toggleStepCard = useCallback((graphId: TaskGraphId, key: TaskNodeKey) => {
+    cancelPending();
     setOpenCard((prev) => (prev?.graphId === graphId && prev.key === key ? null : { graphId, key }));
-  }, []);
+  }, [cancelPending]);
+  const openAsk = useCallback((id: MessageId) => {
+    cancelPending();
+    onOpenAsk(id);
+  }, [cancelPending, onOpenAsk]);
   const activateStep = useCallback(
     (graph: TaskGraph, key: TaskNodeKey) => {
       const node = graph.nodes.find((n) => n.key === key);
       if (node === undefined) return;
       if (showStepUserCard(node, graph.status)) {
-        cancelPending();
         const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
-        if (chatCardId !== null) onOpenAsk(chatCardId);
+        if (chatCardId !== null) openAsk(chatCardId);
         else toggleStepCard(graph.id, key);
         return;
       }
@@ -121,7 +126,7 @@ export function useGraphStepActivation({
       if (bound.workerId !== null && requestWorker(bound.workerId)) return;
       cancelPending();
     },
-    [asks, workerByKey, onOpenAsk, requestWorker, cancelPending, toggleStepCard],
+    [asks, workerByKey, openAsk, requestWorker, cancelPending, toggleStepCard],
   );
-  return { openCard, activateStep, toggleStepCard };
+  return { openCard, activateStep, toggleStepCard, openAsk };
 }

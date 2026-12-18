@@ -590,19 +590,19 @@ describe("点开 Worker", () => {
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup")).toHaveLength(1);
   });
 
-  it("找不到这个 Worker 的对话：单拉过也没有，写出来，能回去", async () => {
+  it.each(["direct link", "PM report"])("closes a missing Worker opened via %s after one lookup", async (source) => {
     const user = userEvent.setup();
-    await boot(
-      withWorker({
-        conversations: [makeConvSnapshot([makeWorkerLine({ id: 2, conversationId: 1 })], { conversation: { id: 1, pmId: 1, title: "小林" } })],
-      }),
-    );
-    await showWorker();
+    const snapshot = withWorker();
+    await boot({ ...snapshot, conversations: snapshot.conversations.filter((c) => c.conversation.id !== 30) });
+    if (source === "direct link") await showWorker();
+    else await user.click(within(log()).getByRole("button", { name: "修 X, Done, 改好了，测试通过" }));
     expect(await screen.findByText("Worker not found")).toBeInTheDocument();
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup").map((c) => c.query.get("ids"))).toEqual(["30"]);
     await user.click(screen.getByRole("button", { name: "Close work panel" }));
     expect(screen.queryByRole("complementary", { name: "修 X" })).toBeNull();
-    expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close work panel" })).toBeNull();
+    if (source === "direct link") expect(screen.getByRole("log", { name: "Router timeline" })).toBeInTheDocument();
+    else expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
   });
 
   it("关闭右侧面板回到项目经理的会话", async () => {

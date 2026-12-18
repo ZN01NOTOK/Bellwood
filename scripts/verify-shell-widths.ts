@@ -123,6 +123,8 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
 
 const HEADER_WIDTHS = [320, 375, 390, 600, 839];
 const CLICK_WIDTHS = { xl: [320, 375, 390], lg: [320, 390], md: [320], sm: [320] };
+const COMPLETED_FIXTURE = "**/api/pms/*/completed*";
+const SMOKE_DELIVERY = "Smoke delivery";
 const HEADER_BUTTONS = [/^Side chat/, "Browse project files", /^Show work panel/];
 
 interface HeaderProbe {
@@ -189,13 +191,13 @@ async function assertHeaderHits(page: Page, pmName: string, label: string, width
   }
 }
 
-async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string): Promise<void> {
-  using folder = mkdtempDisposableSync(join(tmpdir(), "bellwood-header-"));
+/** Leaves the page on the new PM's conversation, which has a project folder, and returns the URL it started on. */
+async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string, folder: string): Promise<string> {
   const previousUrl = page.url();
   const origin = new URL(previousUrl).origin;
   const response = await page.request.post(origin + API_PATHS.pms, {
     headers: { origin },
-    data: { name: pmName, persona: "", folder: folder.path },
+    data: { name: pmName, persona: "", folder },
   });
   assert.equal(response.status(), 201);
   const { pmId, conversationId } = await response.json() as CreatePmResponse;
@@ -221,10 +223,48 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
       await profile.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     }
   }
-  await page.goto(previousUrl);
+  return previousUrl;
 }
 
 async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number], outDir: string): Promise<void> {
+  // One finished Worker so the Recent entry and History exist in a fresh workspace; no other request is touched.
+  await page.route(COMPLETED_FIXTURE, (route) => route.fulfill({ json: {
+    items: [{ kind: "worker", workerId: 1, conversationId: 1, title: SMOKE_DELIVERY, outcome: "done", finishedAt: Date.now(), prUrl: null }],
+    total: 1,
+    next: null,
+  } }));
+  try {
+    await verifyWorkPanelWidths(page, scale, outDir);
+  } finally {
+    await page.unroute(COMPLETED_FIXTURE);
+  }
+}
+
+async function assertUsable(controls: Locator, expected: readonly (string | RegExp)[], within: Rect, label: string): Promise<void> {
+  const found = await controls.evaluateAll((items) => items.map((item) => {
+    const el = item as unknown as Box & { contains(node: unknown): boolean; getAttribute(name: string): string | null; textContent: string | null; scrollWidth: number; clientWidth: number };
+    const r = el.getBoundingClientRect();
+    const doc = (globalThis as unknown as BrowserGlobal).document;
+    return {
+      name: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "",
+      left: r.left, right: r.left + r.width, width: r.width, height: r.height,
+      clipped: el.scrollWidth > el.clientWidth + 0.5,
+      onTop: el.contains(doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+    };
+  }));
+  const names = found.map((control) => control.name);
+  assert.equal(found.length, expected.length, `${label}: expected ${expected.map(String).join(", ")}, got ${JSON.stringify(names)}`);
+  for (const [i, want] of expected.entries()) {
+    assert.ok(typeof want === "string" ? names[i] === want : want.test(names[i]!), `${label}: expected ${String(want)} at ${i}, got ${JSON.stringify(names)}`);
+  }
+  for (const control of found) {
+    assert.ok(control.width > 0 && control.height > 0 && control.onTop && !control.clipped &&
+      control.left >= within.x - 0.5 && control.right <= within.x + within.width + 0.5,
+    `${label} clips or covers a control: ${JSON.stringify(control)}`);
+  }
+}
+
+async function verifyWorkPanelWidths(page: Page, scale: typeof SCALES[number], outDir: string): Promise<void> {
   const atWidth = async (width: number) => {
     await page.setViewportSize({ width, height: HEIGHT_PX });
     const widths = await settledWidths(page);
@@ -262,17 +302,21 @@ async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number]
     const panel = page.locator("aside.work-panel");
     const bounds = await panel.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 0.5);
-    const controls = panel.locator('.work-panel-header [role="tab"], .work-panel-header button[aria-label^="Close"]');
-    const usable = await controls.evaluateAll((items) => items.map((item) => {
-      const el = item as unknown as Box & { contains(node: unknown): boolean };
-      const r = el.getBoundingClientRect();
-      const doc = (globalThis as unknown as BrowserGlobal).document;
-      return { left: r.left, right: r.left + r.width, onTop: el.contains(doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
-    }));
-    assert.equal(usable.length, 4, "Expected three work panel tabs and Close");
-    for (const control of usable) {
-      assert.ok(control.onTop && control.left >= bounds.x && control.right <= bounds.x + bounds.width + 0.5,
-        `${scale} at ${width}px clips or covers a work panel control: ${JSON.stringify(control)}`);
+    const label = `${scale} at ${width}px`;
+    await assertUsable(panel.locator(".work-panel-header h2, .work-panel-header button"), ["Work", "Close work panel"], bounds, `${label} Work header`);
+    const historyLink = panel.getByRole("button", { name: "View all history", exact: true });
+    await assertUsable(historyLink, ["View all history"], bounds, `${label} Recent`);
+    await historyLink.click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await assertUsable(panel.locator(".work-panel-header h2, .work-panel-header button"), ["Back to work", "History", "Close work panel"], bounds, `${label} History header`);
+    await panel.getByText(SMOKE_DELIVERY, { exact: true }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await panel.getByRole("button", { name: "Back to work", exact: true }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await historyLink.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    if (widths.layout === "side") {
+      const chatHeader = page.locator("#chat header").first();
+      const header = await chatHeader.boundingBox();
+      assert.ok(header, `${label}: the conversation header is hidden beside the work panel`);
+      await assertUsable(chatHeader.locator('button[aria-label="Browse project files"], button[aria-label^="View "]'),
+        [/^View .*'s profile$/, "Browse project files"], header, `${label} project resources beside the work panel`);
     }
     if (width === MIN_WIDTH[scale] || (scale === "md" && [839, 640, 480].includes(width))) {
       await page.screenshot({ animations: "disabled", path: join(outDir, `desktop-${scale}-${width}.png`) });
@@ -375,8 +419,10 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       assert.equal(await draft.inputValue(), DRAFT, `${scale} back at ${WIDE_PX}px: the draft typed in the narrow window is gone`);
       await draft.fill("");
 
-      await verifyHeaderClicks(page, scale, `Fern ${scale}`);
+      using folder = mkdtempDisposableSync(join(tmpdir(), "bellwood-header-"));
+      const previousUrl = await verifyHeaderClicks(page, scale, `Fern ${scale}`, folder.path);
       await verifyWorkPanelRoundTrip(page, scale, outDir);
+      await page.goto(previousUrl);
       if (scale === "md") {
 
         // Keyboard Tab focus onto a standard Button renders a visible 2px solid focus outline.

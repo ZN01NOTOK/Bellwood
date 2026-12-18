@@ -19,7 +19,7 @@ import {
 } from "./domain.ts";
 import { ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX, ROUTER_RECENT_COMMANDS_SNAPSHOT_MAX } from "./limits.ts";
 import { isRewoundMessage } from "./rewind.ts";
-import { emptyRouterSlice, type RouterItem, type RouterReportItem, type RouterSlice } from "./router.ts";
+import { emptyRouterSlice, type RouterDecisionItem, type RouterItem, type RouterReportItem, type RouterSlice } from "./router.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 
 export const WAITING_SETTLE_MS = 3_000;
@@ -200,6 +200,33 @@ export function pendingAsks(state: ReminderState, conversationId: ConversationId
   }
   const all = unansweredAsksIn(view.messages);
   return all.length === 0 ? NO_MESSAGES : all;
+}
+
+const storedAsksCache = new WeakMap<readonly RouterItem[], WeakMap<readonly Message[], RouterDecisionItem[]>>();
+const NO_STORED_ASKS: RouterDecisionItem[] = [];
+
+/** Pending PM questions the ledger still holds for this conversation whose chat card is outside the loaded messages. */
+export function storedPendingAsks(state: ReminderState, conversationId: ConversationId): RouterDecisionItem[] {
+  const view = state.conversations[conversationId];
+  const items = state.router?.items;
+  if (!view || !items || items.length === 0 || view.conversation.kind === "worker" || isPmArchived(state, view.conversation.pmId)) {
+    return NO_STORED_ASKS;
+  }
+  let byMessages = storedAsksCache.get(items);
+  if (byMessages === undefined) {
+    byMessages = new WeakMap();
+    storedAsksCache.set(items, byMessages);
+  }
+  const hit = byMessages.get(view.messages);
+  if (hit !== undefined) return hit;
+  // A loaded card is the fresher record, answered or not, so only cards outside the window come from the ledger.
+  const loaded = new Set(view.messages.map((m) => m.id));
+  const found = items.filter((item): item is RouterDecisionItem =>
+    item.kind === "decision" && item.status === "pending" && item.conversationId === conversationId &&
+    item.pmId === view.conversation.pmId && item.askMessageId !== null && !loaded.has(item.askMessageId));
+  const result = found.length === 0 ? NO_STORED_ASKS : found;
+  byMessages.set(view.messages, result);
+  return result;
 }
 
 const allPendingAsksCache = new WeakMap<

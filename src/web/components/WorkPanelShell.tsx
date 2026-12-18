@@ -262,6 +262,7 @@ export function PmWorkPanel({
         graphs={c.railGraphs}
         workers={c.railWorkers}
         asks={c.railAsks}
+        storedAsks={c.railStoredAsks}
         readOnly={readOnly}
         onClose={closePanel}
         onOpenWorker={openWorker}

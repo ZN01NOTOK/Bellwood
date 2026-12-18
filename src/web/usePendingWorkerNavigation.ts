@@ -60,6 +60,18 @@ export function usePendingWorkerNavigation({
     };
   }, [cancelPending]);
 
+  const waiting = pending !== null;
+  // Any later press or key is a newer choice; a late lookup must never take the screen from it.
+  useEffect(() => {
+    if (!waiting) return;
+    document.addEventListener("pointerdown", cancelPending, true);
+    document.addEventListener("keydown", cancelPending, true);
+    return () => {
+      document.removeEventListener("pointerdown", cancelPending, true);
+      document.removeEventListener("keydown", cancelPending, true);
+    };
+  }, [waiting, cancelPending]);
+
   useEffect(() => {
     if (scopeRef.current === scopeKey) return;
     scopeRef.current = scopeKey;

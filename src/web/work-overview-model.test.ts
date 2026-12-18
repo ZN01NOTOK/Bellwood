@@ -98,6 +98,26 @@ describe("decisionsOf", () => {
     expect(decisionsOf(asks, graphs)).toBe(items);
   });
 
+  it("adds stored questions outside the loaded chat once, never twice with a loaded card or a step's card", () => {
+    const graph = makeGraph(5, [
+      makeNode({ key: "gate", title: "Ship gate", status: "waiting", waitingFor: "user", gateAskMessageId: 21, gateAskPending: true, updatedAt: 30 }),
+    ], { title: "Release" });
+    const asks = [ask(22, "Add logs?", 10)];
+    const graphs = [graph];
+    const stored = [3, 21, 22, 3].map((askMessageId, i) => ({
+      id: i + 1, kind: "decision" as const, status: "pending" as const, pmId: 1, projectId: null, conversationId: 1,
+      question: askMessageId === 3 ? "Keep **old** plan?\nmore" : "dup", context: "", options: [], askMessageId, resolution: null, createdAt: 2, updatedAt: 2,
+    }));
+    const items = decisionsOf(asks, graphs, stored);
+    expect(items.map((item) => [item.key, item.title])).toEqual([
+      ["ask:3", "Keep old plan?"],
+      ["ask:22", "Add logs?"],
+      ["step:5:gate", "Ship gate"],
+    ]);
+    expect(items[0]!.target).toEqual({ kind: "ask", messageId: 3 });
+    expect(decisionsOf(asks, graphs, stored)).toBe(items);
+  });
+
   it("falls back to a neutral title when the ask has no text", () => {
     expect(askTitleOf(makeMessage({ id: 1, text: "", meta: { needsUser: true } }))).toBe("Question from the PM");
   });
@@ -165,5 +185,16 @@ describe("completedEntriesOf", () => {
     const recent = recentEntriesOf(days, 3);
     expect(recent.map((entry) => entry.key)).toEqual(["worker:1", "worker:2", "worker:3"]);
     expect(recentEntriesOf(days, 3)).toBe(recent);
+  });
+
+  it("skips closed side chats and backfills Recent with deliveries, while full history keeps them", () => {
+    const side = (conversationId: number, finishedAt: number): CompletedWorkItem =>
+      ({ kind: "worker", conversationId, workerId: conversationId, workerKind: "side_chat", title: `S${conversationId}`, outcome: "done", finishedAt, prUrl: null });
+    const items = [side(1, 99), side(2, 98), finishedWorker(3, 90), side(4, 80), finishedWorker(5, 70), finishedWorker(6, 60), finishedWorker(7, 50)];
+    const days = [{ dayStart: 1, items }] as unknown as CompletedDay[];
+    expect(recentEntriesOf(days, 3).map((entry) => entry.key)).toEqual(["worker:3", "worker:5", "worker:6"]);
+    expect(completedEntriesOf(items).map((entry) => entry.key)).toContain("worker:1");
+    const onlySide = [{ dayStart: 1, items: [side(1, 99), side(2, 98)] }] as unknown as CompletedDay[];
+    expect(recentEntriesOf(onlySide, 3)).toEqual([]);
   });
 });

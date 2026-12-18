@@ -5,6 +5,7 @@ import {
   type CompletedWorkItem,
   type Message,
   type MessageId,
+  type RouterDecisionItem,
   type TaskGraph,
   type TaskGraphId,
   type TaskNode,
@@ -75,7 +76,8 @@ export type CompletedEntry =
   | { kind: "item"; key: string; item: CompletedWorkItem }
   | { kind: "group"; key: string; name: string; items: readonly CompletedWorkItem[]; finishedAt: number };
 
-const decisionsCache = new WeakMap<readonly Message[], WeakMap<readonly TaskGraph[], readonly DecisionItem[]>>();
+const decisionsCache = new WeakMap<readonly Message[], WeakMap<readonly TaskGraph[], WeakMap<readonly RouterDecisionItem[], readonly DecisionItem[]>>>();
+const NO_STORED: readonly RouterDecisionItem[] = [];
 const workItemsCache = new WeakMap<readonly TaskGraph[], WeakMap<readonly WorkerEntry[], readonly WorkItem[]>>();
 const completedEntriesCache = new WeakMap<readonly CompletedWorkItem[], readonly CompletedEntry[]>();
 const recentCache = new WeakMap<readonly CompletedDay[], Map<number, readonly CompletedEntry[]>>();
@@ -100,13 +102,22 @@ function stepTitleOf(node: TaskNode): string {
 }
 
 /** Pending PM questions plus task steps waiting on the user, oldest first, one row per card. Steps waiting on the PM never appear. */
-export function decisionsOf(asks: readonly Message[], graphs: readonly TaskGraph[]): readonly DecisionItem[] {
+export function decisionsOf(
+  asks: readonly Message[],
+  graphs: readonly TaskGraph[],
+  stored: readonly RouterDecisionItem[] = NO_STORED,
+): readonly DecisionItem[] {
   let byGraphs = decisionsCache.get(asks);
   if (byGraphs === undefined) {
     byGraphs = new WeakMap();
     decisionsCache.set(asks, byGraphs);
   }
-  const hit = byGraphs.get(graphs);
+  let byStored = byGraphs.get(graphs);
+  if (byStored === undefined) {
+    byStored = new WeakMap();
+    byGraphs.set(graphs, byStored);
+  }
+  const hit = byStored.get(stored);
   if (hit !== undefined) return hit;
 
   const stepByAsk = new Map<MessageId, { graph: TaskGraph; node: TaskNode }>();
@@ -137,8 +148,20 @@ export function decisionsOf(asks: readonly Message[], graphs: readonly TaskGraph
       } satisfies DecisionItem,
     };
   });
-  const result = [...fromAsks, ...steps].toSorted((a, b) => a.at - b.at).map((entry) => entry.item);
-  byGraphs.set(graphs, result);
+  const listed = new Set<MessageId>(asks.map((m) => m.id));
+  for (const graph of graphs) for (const node of graph.nodes) if (node.gateAskMessageId != null) listed.add(node.gateAskMessageId);
+  const fromStored = stored.flatMap((item) => {
+    const messageId = item.askMessageId;
+    if (messageId === null || listed.has(messageId)) return [];
+    listed.add(messageId);
+    const title = firstLine(item.question);
+    return [{
+      at: item.createdAt,
+      item: { key: `ask:${messageId}`, title: title === "" ? "Question from the PM" : title, context: null, target: { kind: "ask", messageId } } satisfies DecisionItem,
+    }];
+  });
+  const result = [...fromStored, ...fromAsks, ...steps].toSorted((a, b) => a.at - b.at).map((entry) => entry.item);
+  byStored.set(stored, result);
   return result;
 }
 
@@ -248,7 +271,7 @@ export function completedEntriesOf(items: readonly CompletedWorkItem[]): readonl
   return result;
 }
 
-/** The newest few finished entries across days, groups folded, for the Recent section. */
+/** The newest few finished deliveries across the loaded days, groups folded, for the Recent section. */
 export function recentEntriesOf(days: readonly CompletedDay[], limit: number): readonly CompletedEntry[] {
   let byLimit = recentCache.get(days);
   if (byLimit === undefined) {
@@ -257,7 +280,8 @@ export function recentEntriesOf(days: readonly CompletedDay[], limit: number): r
   }
   const hit = byLimit.get(limit);
   if (hit !== undefined) return hit;
-  const items = days.flatMap((day) => day.items);
+  // Closed side chats deliver nothing, so Recent skips them and backfills; full history still lists them.
+  const items = days.flatMap((day) => day.items.filter((item) => !(item.kind === "worker" && item.workerKind === "side_chat")));
   const result = completedEntriesOf(items).slice(0, limit);
   byLimit.set(limit, result);
   return result;

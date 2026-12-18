@@ -176,9 +176,14 @@ function ConversationPane({
     <>
       {leading}
       {notices}
-      <div className="flex flex-1 items-center justify-center text-minor text-muted-foreground">No conversations yet</div>
+      <div className="flex flex-1 items-center justify-center text-minor text-muted-foreground">{emptyMainText(model.route, c.workerLoading)}</div>
     </>
   );
+}
+
+function emptyMainText(route: ShellModel["route"], workerLoading: boolean): string {
+  if (route?.view !== "worker") return "No conversations yet";
+  return workerLoading ? "Finding this Worker's project manager…" : "No project manager to message for this Worker";
 }
 
 function useNotices(model: ShellModel, c: ShellContent, id: number | null, onManageProviders: () => void) {

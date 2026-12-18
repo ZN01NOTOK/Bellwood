@@ -10,7 +10,7 @@ import {
   makeUserMessage,
   makeWorkerConversation,
 } from "./test-helpers.ts";
-import { pendingDecisionsOf, type Change, type Message, type SessionState, type StateSnapshot, type TaskGraph } from "./index.ts";
+import { pendingDecisionsOf, type Change, type Message, type RouterDecisionItem, type SessionState, type StateSnapshot, type TaskGraph } from "./index.ts";
 import {
   ReminderTracker,
   WAITING_SETTLE_MS,
@@ -20,6 +20,7 @@ import {
   reminderPayload,
   reminderStateFrom,
   routerReminderSummary,
+  storedPendingAsks,
   unreadRouterReports,
   visibleSessionOf,
   waitingConversations,
@@ -90,6 +91,32 @@ describe("规则（从 web/selectors.ts 搬来，行为不变）", () => {
     });
     const state: ReminderState = { ...reminderStateFrom(snap), pending: [{ conversationId: 1, phase: "sending" }] };
     expect(pendingAsks(state, 1).map((m) => m.id)).toEqual([5, 6]);
+  });
+
+  it("storedPendingAsks: only this conversation's pending ledger questions whose card is not loaded, none for an archived PM", () => {
+    const item = (id: number, over: Partial<RouterDecisionItem>): RouterDecisionItem => ({
+      id, kind: "decision", status: "pending", pmId: 1, projectId: null, conversationId: 1, question: `q${id}`, context: "",
+      options: [], askMessageId: null, resolution: null, createdAt: T0, updatedAt: T0, ...over,
+    });
+    const snap = snapshot({ pm1: [ask({ id: 5 })] });
+    snap.router = {
+      ...snap.router,
+      items: [
+        item(1, { askMessageId: 3 }),
+        item(2, { askMessageId: 5 }),
+        item(3, { askMessageId: 4, status: "resolved" }),
+        item(4, { askMessageId: 21, pmId: 2, conversationId: 2 }),
+        item(5, {}),
+      ],
+    };
+    const state = reminderStateFrom(snap);
+    const first = storedPendingAsks(state, 1);
+    expect(first.map((i) => i.id)).toEqual([1]);
+    expect(storedPendingAsks(state, 1)).toBe(first);
+    expect(storedPendingAsks(state, 2).map((i) => i.id)).toEqual([4]);
+    expect(storedPendingAsks(state, 30)).toEqual([]);
+    const archived = reminderStateFrom({ ...snap, pms: snap.pms.map((pm) => (pm.id === 1 ? { ...pm, archivedAt: T0 } : pm)) });
+    expect(storedPendingAsks(archived, 1)).toEqual([]);
   });
 
   it("等你确定：没回答的 hub ask，从老到新", () => {

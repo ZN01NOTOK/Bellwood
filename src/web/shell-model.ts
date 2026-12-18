@@ -8,6 +8,7 @@ import {
   type MessageId,
   type PersonaChangeId,
   type PmId,
+  type RouterDecisionItem,
   type WorkerId,
 } from "../shared/index.ts";
 import type { AppRailRouter } from "./components/AppRail.tsx";
@@ -31,12 +32,13 @@ import {
   type ConversationEntry,
   type WorkerEntry,
 } from "./selectors.ts";
-import { totalRunningWorkers } from "../shared/reminders.ts";
+import { storedPendingAsks, totalRunningWorkers } from "../shared/reminders.ts";
 import { useDeviceReminders, type ConversationRef } from "./notify.ts";
 import { useDraftStore, useStagingStore } from "./upload.ts";
 import { mobileBack } from "./mobile/back.ts";
 import type { InfoPage, SettingsSection } from "./route.ts";
 import { useWorkbenchNav } from "./workbench-nav.ts";
+import { liveWorkerSource, type WorkerSource } from "./worker-source.ts";
 import {
   accountSettingsTarget,
   newPmDevicesOf,
@@ -57,6 +59,7 @@ export const ROUTER_DRAFT_KEY = "router";
 const EMPTY_ENTRIES: ConversationEntry[] = [];
 const EMPTY_WORKERS: WorkerEntry[] = [];
 const EMPTY_ASKS: Message[] = [];
+const EMPTY_STORED_ASKS: RouterDecisionItem[] = [];
 
 declare global {
   interface Window {
@@ -146,6 +149,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const [pickedDevice, setPickedDevice] = useState<DeviceKey | null>(null);
   const activatePickedDevice = useRef(false);
   const lastByDeviceRef = useRef(new Map<DeviceKey, ConversationId>());
+  const [workerSource, setWorkerSource] = useState<WorkerSource | null>(null);
   const prevEntriesRef = useRef<ConversationEntry[]>(EMPTY_ENTRIES);
   const devicesRef = useRef(fleet.devices);
   devicesRef.current = fleet.devices;
@@ -212,11 +216,13 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
           ? entries.find((e) => e.pm !== null && e.pm.id === workerView?.conversation.pmId)
           : entries.find((e) => e.pm?.id === route.pmId);
   const firstUnarchived = entries.find((e) => e.pm?.archivedAt == null) ?? entries[0];
-  // A Worker whose owner is still unknown keeps the PM the user came from, so no other PM's chat or files take its place.
-  const keptEntry = route?.view === "worker" && workerView === undefined
-    ? entries.find((e) => e.id === lastByDeviceRef.current.get(current.key))
+  const openSource = liveWorkerSource(workerSource, route, current.key);
+  // Until a Worker's owner is known, only the PM this opening came from may take the main area; never a fallback PM.
+  const keptEntry = route?.view === "worker" && workerView === undefined && openSource?.entryId != null
+    ? entries.find((e) => e.id === openSource.entryId)
     : undefined;
-  const active = routerActive ? null : (routedEntry ?? keptEntry ?? (route === null || startedInColumns ? firstUnarchived : null) ?? null);
+  const ownerUnknown = route?.view === "worker" && workerView === undefined;
+  const active = routerActive ? null : (routedEntry ?? keptEntry ?? (route === null || (startedInColumns && !ownerUnknown) ? firstUnarchived : null) ?? null);
   if (active !== null) lastByDeviceRef.current.set(current.key, active.id);
   const select = useCallback(
     (ref: ConversationRef) => {
@@ -332,15 +338,18 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
 
   const here = useMemo(() => routeDeviceOf(current.key), [current.key]);
   const keyOf = useCallback((id: ConversationId) => conversationKey(current.key, id), [current.key]);
-  const [workerOrigin, setWorkerOrigin] = useState<{ id: ConversationId; route: NonNullable<typeof route> } | null>(null);
+  useEffect(() => {
+    if (workerSource !== null && openSource === null) setWorkerSource(null);
+  }, [workerSource, openSource]);
   const openWorkerConversation = useCallback(
     (id: ConversationId) => {
-      setWorkerOrigin(!mobile && (route?.view === "files" || route?.view === "profile") ? { id, route } : null);
+      const back = !mobile && (route?.view === "files" || route?.view === "profile") ? route : null;
+      setWorkerSource({ device: current.key, id, entryId: activeId, back });
       navigate({ view: "worker", id, ...here }, mobile && route?.view === "worker");
     },
-    [navigate, here, mobile, route],
+    [navigate, here, mobile, route, current.key, activeId],
   );
-  const workerBack = workerOrigin !== null && workerOrigin.id === openWorker ? workerOrigin.route : null;
+  const workerBack = openSource?.back ?? null;
   const stateRef = useRef(state);
   stateRef.current = state;
   const actions = useMemo(
@@ -391,6 +400,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const railWorkers = useMemo(() => (railPm === null ? EMPTY_WORKERS : workersOf(state, railPm)), [state.conversations, state.sessions, railPm]);
   const ensureWorkers = useCallback((ids: WorkerId[]) => hub.ensureWorkers(ids), [hub]);
   const railAsks = useMemo(() => (active ? pendingAsks(state, active.id) : EMPTY_ASKS), [state.conversations, state.pms, state.pending, active?.id]);
+  const railStoredAsks = useMemo(() => (active ? storedPendingAsks(state, active.id) : EMPTY_STORED_ASKS), [state.conversations, state.pms, state.router.items, active?.id]);
   const railProjectId = active?.project?.id ?? null;
   const railGraphs = useMemo(() => activeGraphsOf(state, railProjectId), [state.activeTaskGraphs, railProjectId]);
   const railGraphNeedsYou = useMemo(
@@ -419,7 +429,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   );
   const profileEntry = profile ? entries.find((e) => e.pm?.id === profile.id) : undefined;
   const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
-  const railAttention = railAsks.length > 0 || railGraphNeedsYou;
+  const railAttention = railAsks.length > 0 || railStoredAsks.length > 0 || railGraphNeedsYou;
   const railPeeking = railPeek !== null && railPeek === railPm;
   const railOpen = active !== null && !railClosed && (railNeedsYou || railPeeking);
   const toggleRail = useCallback(
@@ -485,6 +495,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     (deviceKey: string, id: ConversationId) => {
       activatePickedDevice.current = false;
       setPickedDevice(mobile ? deviceKey : null);
+      setWorkerSource({ device: deviceKey, id, entryId: null, back: null });
       navigate({ view: "worker", id, ...routeDeviceOf(deviceKey) });
     },
     [mobile, navigate],
@@ -553,6 +564,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       profilePage,
       quotaFetchable,
       railAsks,
+      railStoredAsks,
       railAttention,
       railComputers,
       railGraphs,

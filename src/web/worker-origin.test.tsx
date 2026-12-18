@@ -41,9 +41,9 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function boot(lookup: (gate: Promise<void>) => FakeApi["lookup"]) {
+async function boot(lookup: (gate: Promise<void>) => FakeApi["lookup"], hash = "#/c/2") {
   const gate = deferred();
-  window.history.replaceState(null, "", "/#/c/2");
+  window.history.replaceState(null, "", `/${hash}`);
   const api = new FakeApi(snapshot());
   api.lookup = lookup(gate.promise);
   api.install();
@@ -108,5 +108,62 @@ describe("a Worker opened from the project files", () => {
     expect(screen.getByRole("complementary", { name: "Files" })).toBe(files);
     expect(composer()).toHaveAttribute("placeholder", expect.stringContaining("阿青"));
     expect(api.callsTo("POST", /\/messages$/)).toHaveLength(0);
+  });
+});
+
+const missing = (gate: Promise<void>): FakeApi["lookup"] => async () => {
+  await gate;
+  return { status: 200, body: { conversations: [], sessions: [] } };
+};
+const mainComposer = () => within(screen.getByRole("main")).queryByRole("textbox", { name: "Message" });
+const messagePosts = (api: FakeApi) => api.callsTo("POST", /\/messages$/).map((c) => c.path);
+
+describe("a cold direct link to a Worker of the second PM", () => {
+  it.each([
+    ["while the owner lookup is pending", null],
+    ["after the owner lookup fails", failed],
+    ["after the owner lookup finds no Worker", missing],
+  ] as const)("offers no writable composer for the first PM %s", async (_case, settle) => {
+    const { api, release } = await boot(settle ?? found, `#/w/${WORKER}`);
+    await waitFor(() => expect(api.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(1));
+    if (settle !== null) {
+      await act(async () => { release(); });
+      await screen.findByText("Worker not found");
+    }
+    expect(window.location.hash).toBe(`#/w/${WORKER}`);
+    expect(mainComposer()).toBeNull();
+    expect(within(screen.getByRole("main")).queryByText("小林")).toBeNull();
+    expect(messagePosts(api)).toEqual([]);
+    release();
+  });
+
+  it("sends to the owning PM once the lookup finds it", async () => {
+    const user = userEvent.setup();
+    const { api, release } = await boot(found, `#/w/${WORKER}`);
+    await waitFor(() => expect(api.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(1));
+    expect(mainComposer()).toBeNull();
+    await act(async () => { release(); });
+    await waitFor(() => expect(mainComposer()).toHaveAttribute("placeholder", expect.stringContaining("阿青")));
+    await user.type(mainComposer()!, "for the owner{Enter}");
+    await waitFor(() => expect(messagePosts(api)).toEqual(["/api/conversations/2/messages"]));
+  });
+});
+
+describe("the Files origin of a Worker", () => {
+  it("is used up once the user leaves, so a later opening of the same Worker has no Back to files", async () => {
+    const user = userEvent.setup();
+    const { release } = await boot(found);
+    await openFilesThenWorker(user);
+    await act(async () => { release(); });
+    expect(await screen.findByRole("button", { name: "Back to files" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Router/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#/router"));
+    act(() => {
+      window.history.pushState(null, "", `/#/w/${WORKER}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await screen.findByRole("complementary", { name: "Review crawler plan" });
+    expect(screen.queryByRole("button", { name: "Back to files" })).toBeNull();
+    expect(mainComposer()).toHaveAttribute("placeholder", expect.stringContaining("阿青"));
   });
 });

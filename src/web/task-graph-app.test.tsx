@@ -3,7 +3,7 @@
 // Cancel graph 要二次确认；连续流式帧里右栏零重画。
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DeviceInfo, StateSnapshot, TaskGraph, TaskNode } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import * as ActiveTabMod from "./components/ActiveTab.tsx";
@@ -271,6 +271,21 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     act(() => ws.push(changeOf(11, "task_graph.updated", { graph: { ...graph(), status: "cancelled", completedAt: 4_000 } })));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cancel this task graph?" })).not.toBeInTheDocument());
     expect(within(sidePanel()).queryByRole("region", { name: "发布流水线" })).toBeNull();
+  });
+
+  it("keeps closed side chats out of Recent but in full history, with the history entry even when the page holds only side chats", async () => {
+    const user = userEvent.setup();
+    const side = (conversationId: number, title: string) =>
+      ({ kind: "worker", workerKind: "side_chat", workerId: conversationId, conversationId, title, outcome: "done", finishedAt: Date.now() - conversationId, prUrl: null });
+    const { api } = await bootSingle(graphSnapshot(), (api) => {
+      api.completedWork = () => ({ status: 200, body: { items: [side(41, "Quick side question"), side(42, "Another aside")], total: 2, next: null } });
+    });
+    await waitFor(() => expect(api.callsTo("GET", /\/completed$/)).toHaveLength(1));
+    const recent = await within(sidePanel()).findByRole("region", { name: "Recent" });
+    expect(within(recent).queryByRole("button", { name: /Quick side question/ })).toBeNull();
+    await user.click(within(recent).getByRole("button", { name: "View all history" }));
+    expect(await within(sidePanel()).findByRole("button", { name: /Quick side question/ })).toBeInTheDocument();
+    expect(api.callsTo("GET", /\/completed$/)).toHaveLength(1);
   });
 
   it("adds a standalone Worker to Recent after it ends from its detail view", async () => {
@@ -1107,6 +1122,130 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     await act(async () => { lookupGate.resolve(); });
     await user.click(screen.getByRole("button", { name: "Show work panel" }));
     await waitFor(sidePanel);
+    expect(window.location.hash).toBe("#/c/1");
+  });
+
+  it.each([
+    ["a chat decision", "加日志吗？, waiting on you", false],
+    ["an inline step decision", "现在上线吗？, waiting on you", true],
+  ] as const)("drops a pending graph Worker jump once the user opens %s in Needs you", async (_case, rowName, inline) => {
+    Element.prototype.scrollIntoView = vi.fn();
+    onTestFinished(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+    const user = userEvent.setup();
+    const lookupGate = deferred();
+    const raceGraph: TaskGraph = {
+      ...graph(),
+      id: 79,
+      title: "Decision race graph",
+      nodes: [
+        makeNode({ key: "late", title: "Deferred worker step", status: "waiting", waitingFor: "pm", workerIds: [101], sortOrder: 0 }),
+        makeNode({ key: "gate", title: "确认上线", status: "waiting", waitingFor: "user", sortOrder: 1, gateQuestion: "现在上线吗？", gateOptions: ["上线", "再等等"] }),
+      ],
+      edges: [],
+    };
+    const snap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })],
+      conversations: [
+        makeConvSnapshot(
+          [
+            makeUserMessage({ id: 1, conversationId: 1, text: "Check workers", createdAt: 5_000 }),
+            makeMessage({ id: 98, text: "加日志吗？", createdAt: 5_500, meta: { needsUser: true }, dedupeKey: "ask:1:98" }),
+          ],
+          { conversation: { id: 1, pmId: 1, title: "小林" } },
+        ),
+      ],
+      sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1 })],
+      activeTaskGraphs: [raceGraph],
+    });
+    await bootSingle(snap, (api) => {
+      api.lookup = async () => {
+        await lookupGate.promise;
+        return {
+          status: 200,
+          body: { conversations: [makeConvSnapshot([], { workerId: 101, conversation: makeWorkerConversation({ id: 1010, title: "Deferred worker" }) })], sessions: [] },
+        };
+      };
+    });
+
+    const rail = await waitFor(sidePanel);
+    await user.click(within(graphCard("Decision race graph")).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
+    const needsYou = within(rail).getByRole("region", { name: "Needs you" });
+    const decision = within(needsYou).getByRole("button", { name: rowName });
+    // A bare click event, as assistive tech sends it, so the row itself must drop the jump.
+    fireEvent.click(decision);
+    if (inline) expect(decision).toHaveAttribute("aria-expanded", "true");
+
+    await act(async () => { lookupGate.resolve(); });
+    await act(async () => {});
+    expect(window.location.hash).toBe("#/c/1");
+    expect(screen.queryByRole("complementary", { name: "Deferred worker" })).toBeNull();
+    if (inline) expect(within(sidePanel()).getByRole("button", { name: rowName })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("still opens the graph Worker when its lookup returns and the user chose nothing else", async () => {
+    const user = userEvent.setup();
+    const lookupGate = deferred();
+    const raceGraph: TaskGraph = {
+      ...graph(),
+      id: 80,
+      title: "Lookup control graph",
+      nodes: [makeNode({ key: "late", title: "Deferred worker step", status: "waiting", waitingFor: "pm", workerIds: [101], sortOrder: 0 })],
+      edges: [],
+    };
+    const snap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })],
+      conversations: [makeConvSnapshot([makeUserMessage({ id: 1, conversationId: 1, text: "Check workers", createdAt: 5_000 })], { conversation: { id: 1, pmId: 1, title: "小林" } })],
+      sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1 })],
+      activeTaskGraphs: [raceGraph],
+    });
+    await bootSingle(snap, (api) => {
+      api.lookup = async () => {
+        await lookupGate.promise;
+        return {
+          status: 200,
+          body: { conversations: [makeConvSnapshot([], { workerId: 101, conversation: makeWorkerConversation({ id: 1010, title: "Deferred worker" }) })], sessions: [] },
+        };
+      };
+    });
+    await waitFor(sidePanel);
+    await user.click(within(graphCard("Lookup control graph")).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
+    await act(async () => { lookupGate.resolve(); });
+    await waitFor(() => expect(window.location.hash).toBe("#/w/1010"));
+  });
+
+  it("drops a pending graph Worker jump once the user turns to the chat while it waits", async () => {
+    const user = userEvent.setup();
+    const lookupGate = deferred();
+    const raceGraph: TaskGraph = {
+      ...graph(),
+      id: 81,
+      title: "Chat race graph",
+      nodes: [makeNode({ key: "late", title: "Deferred worker step", status: "waiting", waitingFor: "pm", workerIds: [101], sortOrder: 0 })],
+      edges: [],
+    };
+    const snap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })],
+      conversations: [makeConvSnapshot([makeUserMessage({ id: 1, conversationId: 1, text: "Check workers", createdAt: 5_000 })], { conversation: { id: 1, pmId: 1, title: "小林" } })],
+      sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1 })],
+      activeTaskGraphs: [raceGraph],
+    });
+    await bootSingle(snap, (api) => {
+      api.lookup = async () => {
+        await lookupGate.promise;
+        return {
+          status: 200,
+          body: { conversations: [makeConvSnapshot([], { workerId: 101, conversation: makeWorkerConversation({ id: 1010, title: "Deferred worker" }) })], sessions: [] },
+        };
+      };
+    });
+    await waitFor(sidePanel);
+    await user.click(within(graphCard("Chat race graph")).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
+    await user.click(within(screen.getByRole("main")).getByRole("textbox", { name: "Message" }));
+    await act(async () => { lookupGate.resolve(); });
+    await act(async () => {});
     expect(window.location.hash).toBe("#/c/1");
   });
 

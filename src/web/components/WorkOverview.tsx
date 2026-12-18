@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, Message, MessageId, PmId, RouterDecisionItem, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { errorLine, errorText, errorTitle } from "../format.ts";
 import { RECENT_WORK_ROWS } from "../limits.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
@@ -23,6 +23,8 @@ export interface WorkOverviewProps {
   graphs: readonly TaskGraph[];
   workers: readonly WorkerEntry[];
   asks: readonly Message[];
+  /** Pending questions the ledger holds whose chat card is not loaded yet. */
+  storedAsks: readonly RouterDecisionItem[];
   readOnly: boolean;
   onClose: () => void;
   onOpenWorker: (id: ConversationId) => void;
@@ -69,6 +71,7 @@ export function WorkOverview(props: WorkOverviewProps): React.ReactElement {
           graphs={props.graphs}
           workers={props.workers}
           asks={props.asks}
+          storedAsks={props.storedAsks}
           readOnly={props.readOnly}
           {...(props.routeKey !== undefined ? { routeKey: props.routeKey } : {})}
           completed={completed}
@@ -87,6 +90,7 @@ export const OverviewBody = memo(function OverviewBody({
   graphs,
   workers,
   asks,
+  storedAsks,
   readOnly,
   routeKey,
   completed,
@@ -98,7 +102,7 @@ export const OverviewBody = memo(function OverviewBody({
 }: Omit<WorkOverviewProps, "layout" | "pmId" | "onClose"> & { completed: CompletedWorkQuery; onViewHistory: () => void }) {
   const [skipError, setSkipError] = useState("");
   const { skip, pending: skipPending } = useSkipStep(setSkipError);
-  const decisions = decisionsOf(asks, graphs);
+  const decisions = decisionsOf(asks, graphs, storedAsks);
   const items = workItemsOf(graphs, workers);
   const recent = recentEntriesOf(completed.days, RECENT_WORK_ROWS);
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
@@ -116,14 +120,15 @@ export const OverviewBody = memo(function OverviewBody({
     scopeKey: routeKey,
   });
   const openWorkerById = useCallback((workerId: WorkerId) => void requestWorker(workerId), [requestWorker]);
-  const { openCard, activateStep, toggleStepCard } = useGraphStepActivation({ asks, workerByKey, onOpenAsk, requestWorker, cancelPending });
+  const { openCard, activateStep, toggleStepCard, openAsk } = useGraphStepActivation({ asks, workerByKey, onOpenAsk, requestWorker, cancelPending });
 
   const activateDecision = useCallback((item: DecisionItem) => {
-    if (item.target.kind === "ask") onOpenAsk(item.target.messageId);
+    if (item.target.kind === "ask") openAsk(item.target.messageId);
     else toggleStepCard(item.target.graphId, item.target.nodeKey);
-  }, [onOpenAsk, toggleStepCard]);
+  }, [openAsk, toggleStepCard]);
 
-  if (decisions.length === 0 && items.length === 0 && recent.length === 0) {
+  const hasHistory = completed.days.length > 0;
+  if (decisions.length === 0 && items.length === 0 && recent.length === 0 && !hasHistory) {
     if (completed.status === "loading") return <PanelState variant="loading" />;
     if (completed.status !== "error") return <PanelState variant="empty" message="Nothing running" />;
   }
@@ -246,7 +251,18 @@ function RecentSection({
       </PanelSection>
     );
   }
-  if (entries.length === 0) return null;
+  if (entries.length === 0) {
+    if (completed.days.length === 0) return null;
+    return (
+      <PanelSection density="lg" aria-label="Recent">
+        <PanelSectionHeader label="Recent" />
+        <p className="type-row text-muted-foreground">No recent deliveries</p>
+        <Button type="button" variant="ghost" size="sm" className="work-history-link" onClick={onViewHistory}>
+          View all history
+        </Button>
+      </PanelSection>
+    );
+  }
   return (
     <PanelSection density="lg" aria-label="Recent">
       <PanelSectionHeader label="Recent" />

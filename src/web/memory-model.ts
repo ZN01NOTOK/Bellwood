@@ -348,6 +348,11 @@ export function buildWebMemoryFindingGroups(
   });
 }
 
+// A paired daemon may report rules from a different version.
+export function isSupportedMemoryFinding(finding: MemoryFinding): boolean {
+  return typeof finding.kind === "string" && Object.hasOwn(MEMORY_RULES, finding.kind);
+}
+
 export function mergeWebMemoryFindings(
   auditView: MemoryAuditView,
   ownerKind: MemoryOwner["kind"],
@@ -361,7 +366,7 @@ export function mergeWebMemoryFindings(
   }
   const extra =
     !hasTreeData && !dirty
-      ? initialFindings.filter((f) => MEMORY_RULES[f.kind].scope === "tree")
+      ? initialFindings.filter((f) => isSupportedMemoryFinding(f) && MEMORY_RULES[f.kind].scope === "tree")
       : ownerKind === "pm"
         ? initialFindings.filter((f) => f.kind === "shared_file_drift")
         : [];

@@ -147,10 +147,20 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(prompt.startsWith(base)).toBe(true);
     expect(Buffer.byteLength(suffix)).toBeLessThanOrEqual(MEMORY_LISTING_MAX_BYTES);
     expect(suffix).not.toMatch(/HIDDEN_PAYLOAD|\u202e|`/);
-    expect(suffix).toContain("仅显示部分");
+    expect(suffix).toContain("清单可能不完整，可浏览目录。");
     const shown = suffix.split("\n").filter((line) => line.startsWith('"')).map((line) => JSON.parse(line));
     expect(shown.length).toBeGreaterThan(1);
     expect(shown).toEqual(names.slice(0, shown.length));
+  });
+
+  it("warns of possible omissions at the exact scan cap even when all eligible files fit", async () => {
+    const root = join(dir, "state", "pm-memory", "1");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "visible.md"), "");
+    for (let i = 1; i < PM_MEMORY_MAX_DIR_SCAN; i++) writeFileSync(join(root, `.private-${i}`), "");
+    const files = await make()(row(7));
+    expect(files.memoryListing?.text).toContain('"visible.md"\n清单可能不完整，可浏览目录。');
+    expect(files.memoryListing?.text).not.toContain(".private");
   });
 
   it("signals an exhausted scan even when filtered names take no display space", async () => {
@@ -158,7 +168,7 @@ describe("prepareLaunch（M2、M3）", () => {
     mkdirSync(root, { recursive: true });
     for (let i = 0; i <= PM_MEMORY_MAX_DIR_SCAN; i++) writeFileSync(join(root, `.private-${i}`), "");
     const files = await make()(row(7));
-    expect(files.memoryListing?.text).toContain("仅显示部分");
+    expect(files.memoryListing?.text).toContain("清单可能不完整，可浏览目录。");
     expect(files.memoryListing?.text).not.toContain(".private");
   });
 

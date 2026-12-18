@@ -84,6 +84,29 @@ function renderEditor(
 }
 
 describe("MemoryEditor", () => {
+  it.each([PM_OWNER, { kind: "role", roleId: 7 }] as const)(
+    "keeps only supported $kind warnings across tree loading with older daemon findings",
+    async (owner) => {
+      const initialFindings = [
+        { kind: "index_multi_file", line: 1, count: 2 },
+        { kind: "file_not_indexed", path: "orphan.md" },
+        { kind: "future_rule" },
+        { kind: "__proto__" },
+        { kind: "file_too_large", path: "old.md", bytes: 70_000, limit: MEMORY_FILE_MAX_BYTES },
+      ] as NonNullable<MemoryEditorProps["initialFindings"]>;
+      const items = [{ path: "new.md", bytes: 70_000, isDir: false, updatedAt: 1_000 }];
+      renderEditor({ owner, initialFindings }, { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 70_000 }) });
+
+      expect(screen.getByText("1 warning")).toBeTruthy();
+      expect(screen.getByRole("list", { name: "Memory findings" })).toHaveTextContent("old.md is");
+      await screen.findByText("new.md");
+      const findings = screen.getByRole("list", { name: "Memory findings" });
+      expect(findings).toHaveTextContent("new.md is");
+      expect(findings).not.toHaveTextContent("old.md");
+      expect(screen.getByText("1 warning")).toBeTruthy();
+    },
+  );
+
   it("renders the resident budget meter and transitions tones across normal, >= 80%, and over budget", async () => {
     const nearText = `- [rule] ${"a".repeat(Math.ceil(MEMORY_RESIDENT_MAX_BYTES * 0.82))}`;
     const { rerenderEditor } = renderEditor({ savedText: "- [rule] Keep replies short." });

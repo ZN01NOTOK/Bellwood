@@ -1,4 +1,5 @@
 import { formatMemoryBytes, utf8Bytes, type PersonaView, type Pm, type ProjectFolder, type TriggerRecord } from "../shared/index.ts";
+import { isSupportedMemoryFinding } from "./memory-model.ts";
 
 // Invariant: the Info tab is a list of rows that each open one existing editor; values here are display text only.
 
@@ -61,7 +62,7 @@ function memorySummary(
 ): string {
   const hasText = persona.text.trim() !== "";
   const fileCount = memoryFiles ?? 0;
-  const issueCount = persona.findings?.length ?? 0;
+  const issueCount = persona.findings?.filter(isSupportedMemoryFinding).length ?? 0;
   if (!hasText && fileCount === 0 && issueCount === 0) return "Empty";
   const parts: string[] = [];
   if (hasText) parts.push(formatMemoryBytes(utf8Bytes(persona.text), "en"));

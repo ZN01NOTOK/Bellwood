@@ -27,7 +27,7 @@ import { FileDropZone } from "./FileDropZone.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SideChatIntroMessage } from "./SideChatDraftPane.tsx";
 import { MessageList } from "./MessageList.tsx";
-import { AgentHead, CopyButton, displayText, type AgentIdentity, type MessageActions } from "./Messages.tsx";
+import { CopyButton, displayText, type MessageActions } from "./Messages.tsx";
 import { useStop, type StopRequestResult } from "../useStop.ts";
 import { actionStartedAt, useAgentStatusNode } from "./AgentStatus.tsx";
 
@@ -53,7 +53,7 @@ function WorkerFailureStrip({ outcome, vendor }: { outcome: WorkerOutcome; vendo
   );
 }
 
-function RetainedReport({ outcome, identity }: { outcome: WorkerOutcome; identity: AgentIdentity }) {
+function RetainedReport({ outcome }: { outcome: WorkerOutcome }) {
   const body = outcome.reportBody;
   const fallback = outcome.line.summary?.trim() || workerStatusOf(outcome.line).label || "";
   const formatted = body !== null ? displayText(body) : null;
@@ -61,7 +61,6 @@ function RetainedReport({ outcome, identity }: { outcome: WorkerOutcome; identit
   const copyText = body ?? fallback;
   return (
     <div className="mt-6 flex flex-col" data-retained-outcome="report">
-      <AgentHead identity={identity} />
       <div className="flex flex-col gap-2">
         {markdown !== null ? (
           <div className="type-prose w-full min-w-0">
@@ -81,11 +80,9 @@ function RetainedReport({ outcome, identity }: { outcome: WorkerOutcome; identit
 
 function PurgedWorkerHistory({
   outcomes,
-  identity,
   vendor,
 }: {
   outcomes: readonly WorkerOutcome[];
-  identity: AgentIdentity;
   vendor?: AgentVendor;
 }) {
   return (
@@ -99,7 +96,7 @@ function PurgedWorkerHistory({
         </div>
         {outcomes.map((outcome) =>
           outcome.line.event === "report" ? (
-            <RetainedReport key={outcome.id} outcome={outcome} identity={identity} />
+            <RetainedReport key={outcome.id} outcome={outcome} />
           ) : (
             <WorkerFailureStrip key={outcome.id} outcome={outcome} vendor={vendor} />
           ),
@@ -213,7 +210,7 @@ export const WorkerConversation = memo(function WorkerConversation({
         <>
           {view.conversation.purgedAt !== undefined ? (
             outcomes.length > 0 ? (
-              <PurgedWorkerHistory outcomes={outcomes} identity={identity} vendor={vendor} />
+              <PurgedWorkerHistory outcomes={outcomes} vendor={vendor} />
             ) : (
               <div role="status" className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-muted-foreground">
                 {CLEARED_NOTICE}
@@ -222,7 +219,7 @@ export const WorkerConversation = memo(function WorkerConversation({
           ) : (
             <div className="relative min-h-0 flex-1">
               <MessageList
-                intro={view.workerKind === "side_chat" ? <SideChatIntroMessage pmName={pm.name} look={pm.look} /> : undefined}
+                intro={view.workerKind === "side_chat" ? <SideChatIntroMessage pmName={pm.name} /> : undefined}
                 messages={view.messages}
                 turns={view.turns}
                 activeTurnId={session?.activeTurnId}

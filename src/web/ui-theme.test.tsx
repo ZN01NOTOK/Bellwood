@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { SettingsDialogFixture } from "./components/settings-dialog-fixture.tsx";
-import { installUiTheme, UI_THEME_KEY, useUiTheme } from "./ui-theme.ts";
+import { installUiTheme, saveUiTheme, UI_THEME_KEY, useResolvedTheme, useUiTheme } from "./ui-theme.ts";
 
 const notify = { permission: "granted" as const, enabled: false, setEnabled: async () => {} };
 const root = document.documentElement;
@@ -11,14 +11,14 @@ afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
   delete root.dataset.uiTheme;
-  useUiTheme.setState("original");
+  useUiTheme.setState("system");
 });
 
-it("leaves new and existing profiles on Original without writing a preference", () => {
+it("leaves new and existing profiles on System without writing a preference", () => {
   for (const stored of [null, "invalid"]) {
     if (stored) localStorage.setItem(UI_THEME_KEY, stored);
     const stop = installUiTheme();
-    expect(root).not.toHaveAttribute("data-ui-theme");
+    expect(root.dataset.uiTheme).toBe("light");
     expect(localStorage.getItem(UI_THEME_KEY)).toBe(stored);
     stop();
   }
@@ -29,28 +29,28 @@ it("applies the General choice immediately, restores it before rendering and fol
   const stop = installUiTheme();
   render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} />);
   const group = within(screen.getByRole("radiogroup", { name: "Theme" }));
-  const original = group.getByRole("radio", { name: "Original" });
-  const bay = group.getByRole("radio", { name: "Bay Blue" });
-  expect(original).toBeChecked();
-  await user.click(group.getByRole("radio", { name: "Carbon" }));
-  expect(root.dataset.uiTheme).toBe("carbon");
-  expect(localStorage.getItem(UI_THEME_KEY)).toBe("carbon");
-  await user.click(bay);
-  expect(root.dataset.uiTheme).toBe("bay");
-  expect(localStorage.getItem(UI_THEME_KEY)).toBe("bay");
+  const system = group.getByRole("radio", { name: "System" });
+  const light = group.getByRole("radio", { name: "Light" });
+  expect(system).toBeChecked();
+  await user.click(group.getByRole("radio", { name: "Dark" }));
+  expect(root.dataset.uiTheme).toBe("dark");
+  expect(localStorage.getItem(UI_THEME_KEY)).toBe("dark");
+  await user.click(light);
+  expect(root.dataset.uiTheme).toBe("light");
+  expect(localStorage.getItem(UI_THEME_KEY)).toBe("light");
   stop();
   delete root.dataset.uiTheme;
   const uninstall = installUiTheme();
-  expect(root.dataset.uiTheme).toBe("bay");
-  await user.click(original);
-  expect(root).not.toHaveAttribute("data-ui-theme");
-  expect(localStorage.getItem(UI_THEME_KEY)).toBe("original");
-  localStorage.setItem(UI_THEME_KEY, "bay");
+  expect(root.dataset.uiTheme).toBe("light");
+  await user.click(system);
+  expect(root.dataset.uiTheme).toBe("light");
+  expect(localStorage.getItem(UI_THEME_KEY)).toBe("system");
+  localStorage.setItem(UI_THEME_KEY, "light");
   act(() => { window.dispatchEvent(new StorageEvent("storage", { key: UI_THEME_KEY })); });
-  expect(bay).toBeChecked();
+  expect(light).toBeChecked();
   localStorage.clear();
   act(() => { window.dispatchEvent(new StorageEvent("storage")); });
-  expect(original).toBeChecked();
+  expect(system).toBeChecked();
   uninstall();
 });
 
@@ -59,11 +59,44 @@ it("keeps the visible choice usable for this session when storage is blocked", a
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
   const stop = installUiTheme();
-  expect(root).not.toHaveAttribute("data-ui-theme");
+  expect(root.dataset.uiTheme).toBe("light");
   render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} />);
-  const bay = screen.getByRole("radio", { name: "Bay Blue" });
-  await userEvent.click(bay);
-  expect(bay).toBeChecked();
-  expect(root.dataset.uiTheme).toBe("bay");
+  const light = screen.getByRole("radio", { name: "Light" });
+  await userEvent.click(light);
+  expect(light).toBeChecked();
+  expect(root.dataset.uiTheme).toBe("light");
   stop();
+});
+
+it.each([["original", "light"], ["bay", "light"], ["bay-blue", "light"], ["carbon", "dark"]])("migrates %s exactly once", (old, next) => {
+  localStorage.setItem(UI_THEME_KEY, old);
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  installUiTheme()();
+  installUiTheme()();
+  expect(writes).toHaveBeenCalledExactlyOnceWith(UI_THEME_KEY, next);
+  expect(root.dataset.uiTheme).toBe(next);
+});
+
+it("follows the system until explicitly overridden and unsubscribes on disposal", () => {
+  const media = Object.assign(new EventTarget(), { matches: true });
+  vi.stubGlobal("matchMedia", () => media);
+  try {
+    const stop = installUiTheme();
+    expect(useUiTheme.getState()).toBe("system");
+    expect(useResolvedTheme.getState()).toBe("dark");
+    media.matches = false;
+    media.dispatchEvent(new Event("change"));
+    expect(root.style.colorScheme).toBe("light");
+    saveUiTheme("light");
+    media.matches = true;
+    media.dispatchEvent(new Event("change"));
+    expect(useResolvedTheme.getState()).toBe("light");
+    saveUiTheme("system");
+    stop();
+    media.matches = false;
+    media.dispatchEvent(new Event("change"));
+    expect(useResolvedTheme.getState()).toBe("dark");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

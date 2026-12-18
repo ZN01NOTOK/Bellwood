@@ -1,8 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "./icons.ts";
-import { useRef } from "react";
 import type * as React from "react";
-import { AccentScope, useAccentColor } from "../lib/accent-scope.tsx";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./button.tsx";
 
@@ -10,21 +8,6 @@ export const Dialog = DialogPrimitive.Root;
 
 export const ZOOM_DIALOG = "h-auto max-h-[90dvh] w-fit max-w-[min(96vw,1400px)] min-w-[min(96vw,26rem)]";
 export const DialogClose = DialogPrimitive.Close;
-
-type PointerDownOutside = NonNullable<React.ComponentProps<typeof DialogPrimitive.Content>["onPointerDownOutside"]>;
-
-// A press on blank window chrome drags or zooms the native window, so it never dismisses a page; a control in the chrome
-// (such as the top-bar Router input) still does, and keeps the focus the press gave it.
-const keepWindowChrome: PointerDownOutside = (event) => {
-  const target = event.detail.originalEvent.target;
-  if (target instanceof Element && target.closest("[data-window-drag]") && !target.closest("[data-no-drag]")) event.preventDefault();
-};
-
-function chromeControlOf(target: EventTarget | null): HTMLElement | null {
-  const control = target instanceof Element ? target.closest<HTMLElement>("[data-window-drag] [data-no-drag]") : null;
-  if (control === null || control.matches("input, textarea, button")) return control;
-  return control.querySelector<HTMLElement>("input, textarea, button");
-}
 
 export function DialogContent({
   className,
@@ -36,8 +19,6 @@ export function DialogContent({
   header,
   headerActions,
   workspace,
-  onPointerDownOutside,
-  onCloseAutoFocus,
   ...props
 }: Omit<React.ComponentProps<typeof DialogPrimitive.Content>, "title"> & {
   title: string;
@@ -50,15 +31,13 @@ export function DialogContent({
   headerActions?: React.ReactNode;
   workspace?: "page" | "drawer";
 }) {
-  const accent = useAccentColor();
-  const pressedChrome = useRef<HTMLElement | null>(null);
   const content = (
     <>
       <DialogPrimitive.Overlay
         data-slot="dialog-overlay"
         className={cn(
           "fixed inset-x-0 bottom-0 z-50",
-          workspace ? "top-[var(--topbar-height)] bg-transparent" : lightbox ? "top-0 bg-[rgb(20_17_15_/_0.82)]" : "top-0 bg-[rgb(28_25_23_/_0.3)]",
+          workspace ? "top-0 bg-transparent" : lightbox ? "top-0 bg-[rgb(20_17_15_/_0.82)]" : "top-0 bg-[rgb(28_25_23_/_0.3)]",
           workspace === "drawer" && "drawer-scrim",
         )}
       />
@@ -68,36 +47,15 @@ export function DialogContent({
         data-lightbox={lightbox || undefined}
         data-page={workspace}
         aria-describedby={undefined}
-        onPointerDownOutside={
-          workspace
-            ? (event) => {
-                onPointerDownOutside?.(event);
-                keepWindowChrome(event);
-                pressedChrome.current = event.defaultPrevented ? null : chromeControlOf(event.detail.originalEvent.target);
-              }
-            : onPointerDownOutside
-        }
-        onCloseAutoFocus={
-          workspace
-            ? (event) => {
-                const control = pressedChrome.current;
-                pressedChrome.current = null;
-                if (control) {
-                  event.preventDefault();
-                  control.focus();
-                } else onCloseAutoFocus?.(event);
-              }
-            : onCloseAutoFocus
-        }
         className={cn(
           fullScreen
             ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-panel pt-[var(--safe-top)] pb-[max(var(--safe-bottom),var(--kb-inset))] outline-none"
             : lightbox
               ? "fixed inset-0 z-50 overflow-hidden outline-none"
               : workspace === "drawer"
-                ? "shell-group fixed top-[var(--topbar-height)] bottom-[var(--frame-inset)] left-18 z-50 flex w-[min(20rem,calc(100%-4.5rem-var(--frame-inset)))] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
+                ? "shell-group fixed inset-y-0 left-0 z-50 flex w-[min(16.25rem,100%)] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
                 : workspace === "page"
-                  ? "wood shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
+                  ? "shell-surface settings-workspace fixed inset-0 z-50 flex flex-col overflow-hidden outline-none"
                   : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
           className,
         )}
@@ -127,7 +85,7 @@ export function DialogContent({
               <div className="flex shrink-0 items-center gap-1">
                 {headerActions}
                 <DialogPrimitive.Close asChild>
-                  <Button type="button" variant="ghost" size="icon" embedded aria-label="Close" title="Close" className="shrink-0">
+                  <Button type="button" variant="ghost" size="icon" aria-label="Close" title="Close" className="shrink-0">
                     <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                   </Button>
                 </DialogPrimitive.Close>
@@ -155,7 +113,7 @@ export function DialogContent({
       </DialogPrimitive.Content>
     </>
   );
-  return <DialogPrimitive.Portal>{accent === null ? content : <AccentScope color={accent}>{content}</AccentScope>}</DialogPrimitive.Portal>;
+  return <DialogPrimitive.Portal>{content}</DialogPrimitive.Portal>;
 }
 
 export function DialogBody({ className, ...props }: React.ComponentProps<"div">) {

@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 // Invariant: discard actions always open a confirmation dialog before removing user-owned files, and routine quota denominators stay hidden below RESOURCES_WARN_RATIO.
 import { useState, type ReactNode } from "react";
 import {
@@ -415,8 +416,7 @@ export function ResourcesSettings({
 
       {model.loading && (
         <div className="flex items-center justify-center gap-2 py-6 text-minor text-muted-foreground">
-          <Loader2 className="size-3.5" aria-label="Loading" />
-          <span aria-hidden="true">Loading…</span>
+          <StatusShimmer text="Loading…" />
         </div>
       )}
 

@@ -166,7 +166,7 @@ describe("PanelState", () => {
 
     const loading = document.querySelector<HTMLElement>("[data-panel-state='loading']")!;
     expect(loading).toHaveTextContent("Loading…");
-    expect(loading.querySelector("svg")).toHaveClass("size-4");
+    expect(loading.querySelector(".status-shimmer")).toHaveTextContent("Loading…");
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Failed to load");

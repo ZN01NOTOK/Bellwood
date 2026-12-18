@@ -3,7 +3,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   VENDOR_LIST,
-  defaultLookOf,
   serverInfoFor,
   type ProjectDirPage,
   type ProjectFileEntry,
@@ -16,7 +15,6 @@ import { FileViewerBody } from "./components/FileViewerBody.tsx";
 import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { FilePreviewHostProvider, useFilePreviewHost, type WorkPanelPreview } from "./file-preview-host.tsx";
-import { AccentScope } from "./lib/accent-scope.tsx";
 import { STAGED_IMAGE_PREVIEW_CACHE_MAX } from "./limits.ts";
 import {
   breadcrumbSegmentsOf,
@@ -59,7 +57,7 @@ function withProviders(ui: React.ReactElement, platform: "darwin" | "linux" = "d
     ...render(
       <QueryClientProvider client={qc}>
         <DeviceScope client={client} server={serverInfoFor(platform)}>
-          <AccentScope color={defaultLookOf(0).color}>{ui}</AccentScope>
+          {ui}
         </DeviceScope>
       </QueryClientProvider>,
     ),

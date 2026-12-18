@@ -3,12 +3,13 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { API_PATHS, type TerminalClientFrame, type TerminalServerFrame } from "../../shared/index.ts";
+import { FONT_STACKS } from "../../shared/ui-tokens.ts";
 import { useClient } from "../device-scope.tsx";
 import { TERMINAL_XTERM_SCROLLBACK_LINES } from "../limits.ts";
 import type { TerminalInputBuffer } from "../terminal-input.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import { isTerminalToggleShortcut, terminalThemeOf, type TerminalUiEvent } from "../terminal-model.ts";
-import { useUiTheme } from "../ui-theme.ts";
+import { useResolvedTheme } from "../ui-theme.ts";
 
 export interface TerminalInput {
   focus(): void;
@@ -25,14 +26,14 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
     const host = element.current;
     if (!host) return;
     const terminal = new Terminal({
-      theme: terminalThemeOf(useUiTheme.getState()), minimumContrastRatio: 4.5, scrollback: TERMINAL_XTERM_SCROLLBACK_LINES,
-      fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace", fontSize: Math.round(readRootRemPx() * 0.8),
+      theme: terminalThemeOf(useResolvedTheme.getState()), minimumContrastRatio: 4.5, scrollback: TERMINAL_XTERM_SCROLLBACK_LINES,
+      fontFamily: FONT_STACKS.code, fontSize: Math.round(readRootRemPx() * 0.8),
       cursorBlink: true, allowProposedApi: false,
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(host);
-    const unsubscribe = useUiTheme.subscribe((theme) => { terminal.options.theme = terminalThemeOf(theme); });
+    const unsubscribe = useResolvedTheme.subscribe((theme) => { terminal.options.theme = terminalThemeOf(theme); });
     terminal.attachCustomKeyEventHandler((event) => !isTerminalToggleShortcut(event));
     onInputReady({ focus: () => terminal.focus(), clear: () => { terminal.clear(); terminal.focus(); } });
     terminal.onData((data) => buffer.send(data));

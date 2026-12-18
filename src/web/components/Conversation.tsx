@@ -8,12 +8,9 @@ import type { ConversationView, OlderState, PendingMessage } from "../state.ts";
 import type { SessionState } from "../../shared/index.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown } from "../ui/icons.ts";
-import { Avatar } from "./Avatar.tsx";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
-import { useUnsavedGuard } from "../unsaved-guard.tsx";
-import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
 import { SideChatHeaderButton } from "./SideChatTriggers.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
 import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTerminal.tsx";
@@ -25,7 +22,7 @@ import { inputSpent, type ResumeContext } from "./RetryMenu.tsx";
 import { RowError } from "./SettingsList.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 import { useStop, type StopRequestResult } from "../useStop.ts";
-import { actionStartedAt, hasAgentStatus, useAgentStatusNode } from "./AgentStatus.tsx";
+import { actionStartedAt, useAgentStatusNode } from "./AgentStatus.tsx";
 
 function ArchivedBanner({ pmId, archivedAt }: { pmId: PmId; archivedAt: number }) {
   const client = useClient();
@@ -84,9 +81,7 @@ export const Conversation = memo(function Conversation({
   onLoadOlder,
   actions,
   link = null,
-  openSideChats = 0,
   onSideChatDraft,
-  onSideChatSend,
   sideChatActive,
   focus,
   onFocusDone,
@@ -116,9 +111,7 @@ export const Conversation = memo(function Conversation({
   onLoadOlder: (conversationId: ConversationId) => void;
   actions: MessageActions;
   link?: ComposerLink | null;
-  openSideChats?: number;
   onSideChatDraft: () => void;
-  onSideChatSend: SideChatSend;
   sideChatActive?: boolean;
   focus: { id: MessageId; n: number } | null;
   onFocusDone: () => void;
@@ -158,19 +151,6 @@ export const Conversation = memo(function Conversation({
       ) : null,
     [mobile, isPm, archived, readOnly, entry.pm, personaRev, onManageProviders],
   );
-  const { guard } = useUnsavedGuard();
-  const { submit, busy, error } = useSideChatSend(onSideChatSend);
-  const move = useCallback(async () => {
-    const text = draft.get().trim();
-    const files = staging.files.map(item => item.file);
-    if (await submit(text, files)) {
-      draft.clearIfMatch(text);
-      staging.removeSent(files);
-    }
-  }, [submit, draft, staging]);
-  const guardedMove = useCallback(() => guard(() => { void move(); }), [guard, move]);
-  const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy, move: guardedMove },
-    [sideChatPm, stop.busy, openSideChats, busy, guardedMove]);
   const turnsRef = useRef(view.turns);
   turnsRef.current = view.turns;
   const resumeVendor = sideChatPm !== null ? entry.pm?.vendor : undefined;
@@ -191,7 +171,6 @@ export const Conversation = memo(function Conversation({
   const handleLoadOlder = useCallback(() => onLoadOlder(id), [onLoadOlder, id]);
   const handleSend = useCallback((text: string, files: File[]) => onSend(id, text, files), [onSend, id]);
   const statusNode = useAgentStatusNode(session);
-  const avatarSize = mobile ? 34 : 24;
   return (
     <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={readOnly} mobile={mobile}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" aria-label={entry.name} onFiles={staging.add}>
@@ -200,7 +179,7 @@ export const Conversation = memo(function Conversation({
         className={
           mobile
             ? "flex min-h-14 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border pt-[var(--safe-top)] pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
-            : "chat-head min-w-0 shrink-0 overflow-hidden border-b border-border pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
+            : "chat-head min-w-0 shrink-0 overflow-hidden pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
         }
       >
         <div className={cn("flex min-w-0 items-center gap-2", mobile ? "flex-1" : "chat-head-lead")}>
@@ -215,15 +194,13 @@ export const Conversation = memo(function Conversation({
               )}
               onClick={() => entry.pm && onOpenProfile(entry.pm.id)}
             >
-              <Avatar look={entry.look} size={avatarSize} working={hasAgentStatus(session)} className="shrink-0" />
               <h1 title={entry.name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">
                 {entry.name}
               </h1>
-              <ChevronDown className="size-pixel-sm shrink-0 text-muted-foreground" aria-hidden="true" />
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           ) : (
             <div className={cn("flex min-w-0 items-center", mobile ? "gap-2.5" : "gap-2")}>
-              <Avatar look={entry.look} size={avatarSize} working={hasAgentStatus(session)} className="shrink-0" />
               <h1 title={entry.name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">
                 {entry.name}
               </h1>
@@ -231,7 +208,7 @@ export const Conversation = memo(function Conversation({
           )}
         </div>
         <div className={mobile ? "ml-auto flex shrink-0 items-center gap-2" : "chat-head-tools"}>
-          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={busy} onStartSideChat={onSideChatDraft} />}
+          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} onStartSideChat={onSideChatDraft} />}
           <ConversationTerminalSlot slot="trigger" />
           {toolbar}
         </div>
@@ -239,7 +216,6 @@ export const Conversation = memo(function Conversation({
       </header>
       {top}
       {notices}
-      {error && <div role="alert" className="px-5 py-2 text-minor text-danger">{error}</div>}
       <div className="relative min-h-0 flex-1">
         <MessageList
           messages={messages}
@@ -266,7 +242,6 @@ export const Conversation = memo(function Conversation({
           <ArchivedBanner key={entry.pm.id} pmId={entry.pm.id} archivedAt={entry.pm.archivedAt} />
         ) : (
           <DraftComposer
-            sideChat={composerSideChat}
             autoFocus={!mobile}
             draft={draft}
             placeholder={mobile ? "Message…" : `Message ${entry.name}…`}

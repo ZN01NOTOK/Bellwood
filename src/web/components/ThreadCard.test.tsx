@@ -1,11 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { defaultLookOf } from "../../shared/slimes.ts";
 import { formatTime } from "../format.ts";
 import { ThreadCard } from "./ThreadCard.tsx";
 
-const look = defaultLookOf(1);
 const ts = Date.UTC(2026, 10, 23, 4, 15, 0);
 
 describe("ThreadCard", () => {
@@ -13,7 +11,6 @@ describe("ThreadCard", () => {
     const { container } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "修复: Fix login bug", readonly: false, event: "report", status: "done", summary: "Patched token refresh\nSecond line" }}
-        look={look}
         open={false}
         createdAt={ts}
         onOpen={vi.fn()}
@@ -24,20 +21,20 @@ describe("ThreadCard", () => {
     expect(button).not.toHaveTextContent("修复:");
     expect(button).not.toHaveTextContent("Done");
     expect(button).not.toHaveTextContent("Patched token refresh");
-    expect(container.querySelector("[data-slot='avatar']")).toHaveAttribute("data-neutral", "true");
+    expect(container.querySelector("[data-slot='avatar']")).toBeNull();
   });
 
-  it("is a ProjectList-sized row: h-6.5, the note sprite at the avatar tile's 1.3125rem, an 8px dot, and a hairline when joined", () => {
+  it("is a ProjectList-sized row: h-6.5, an inline 8px dot, and a hairline when joined", () => {
     const line = { workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "report", status: "done", summary: "ok" } as const;
-    const { container, rerender } = render(<ThreadCard line={line} look={look} open={false} onOpen={vi.fn()} />);
+    const { container, rerender } = render(<ThreadCard line={line} open={false} onOpen={vi.fn()} />);
     const article = container.querySelector("article[data-worker-report]");
     expect(article).toHaveClass("mt-4");
     expect(article).not.toHaveClass("border-t");
     expect(screen.getByRole("button")).toHaveClass("h-6.5", "text-minor");
-    expect(container.querySelector("[data-slot='avatar']")?.getAttribute("style")).toContain("width: 1.3125rem");
+    expect(container.querySelector("[data-slot='avatar']")).toBeNull();
     expect(container.querySelector("[data-dot]")).toHaveClass("size-2");
 
-    rerender(<ThreadCard line={line} look={look} open={false} joined onOpen={vi.fn()} />);
+    rerender(<ThreadCard line={line} open={false} joined onOpen={vi.fn()} />);
     expect(article).toHaveClass("border-t", "border-border");
     expect(article).not.toHaveClass("mt-4");
     expect(article).toHaveAttribute("data-joined");
@@ -48,7 +45,6 @@ describe("ThreadCard", () => {
     render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title, readonly: false, event: "report", status: "done", summary: "ok" }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -63,7 +59,6 @@ describe("ThreadCard", () => {
     const { container, rerender } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "turn_failed", status: null, summary: raw }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -74,7 +69,6 @@ describe("ThreadCard", () => {
     rerender(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "worktree_failed", status: null, summary: "branch conflict" }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -87,7 +81,6 @@ describe("ThreadCard", () => {
     const { container, rerender } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Step", readonly: false, event: "report", status: "done", summary: "ok" }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -97,7 +90,6 @@ describe("ThreadCard", () => {
     rerender(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Step", readonly: false, event: "report", status: "problem", summary: "blocked" }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -109,7 +101,6 @@ describe("ThreadCard", () => {
     rerender(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Step", readonly: false, event: "report", status: "gave_up", summary: "stopped" }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -119,7 +110,6 @@ describe("ThreadCard", () => {
     rerender(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Step", readonly: false, event: "report", status: "unformatted", summary: "plain" }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -133,7 +123,6 @@ describe("ThreadCard", () => {
     render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 42, title: "Task", readonly: false, event: "report", status: "done", summary: "ok" }}
-        look={look}
         open={false}
         onOpen={onOpen}
       />,
@@ -153,7 +142,6 @@ describe("ThreadCard", () => {
     const { rerender } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 42, title: "Task", readonly: false, event: "report", status: "done", summary: "ok" }}
-        look={look}
         open={false}
         onOpen={vi.fn()}
       />,
@@ -161,20 +149,18 @@ describe("ThreadCard", () => {
     const closedBtn = screen.getByRole("button");
     expect(closedBtn).toHaveClass("rounded-sm", "hover:bg-hover");
     expect(closedBtn).not.toHaveClass("border", "bg-open");
-    // The dot's halo takes the surface behind it: white at rest, the hover fill on hover, the open fill while open.
-    expect(closedBtn.querySelector("[data-dot]")).toHaveClass("shadow-[0_0_0_2px_var(--background)]", "group-hover:shadow-[0_0_0_2px_var(--hover)]");
+    expect(closedBtn.querySelector("[data-dot]")).toHaveClass("shrink-0");
 
     rerender(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 42, title: "Task", readonly: false, event: "report", status: "done", summary: "ok" }}
-        look={look}
         open={true}
         onOpen={vi.fn()}
       />,
     );
     const openBtn = screen.getByRole("button");
     expect(openBtn).toHaveClass("bg-open");
-    expect(openBtn.querySelector("[data-dot]")).toHaveClass("shadow-[0_0_0_2px_var(--open)]");
+    expect(openBtn.querySelector("[data-dot]")).toHaveClass("shrink-0");
     expect(openBtn).not.toHaveClass("border");
     expect(openBtn.closest("[data-open]")).not.toBeNull();
   });

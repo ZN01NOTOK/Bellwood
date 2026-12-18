@@ -12,7 +12,6 @@ import {
   useDismissedUpdate,
   useUpdateStatus,
 } from "../update-model.ts";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { INFO_ROW, InfoAction, ReadonlyValue, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const INLINE_ACTION = "info-action touch-target";
@@ -113,7 +112,6 @@ export function AboutSettings() {
   return (
     <SettingsGroup title="About">
       <div data-slot="settings-row" className={cn(INFO_ROW, "flex-wrap gap-x-4")}>
-        <RouterAvatar size={36} />
         <div className="flex min-w-28 flex-1 flex-col">
           <div className="flex min-w-0 items-center gap-2">
             <span className="info-label truncate text-foreground">{PRODUCT_NAME}</span>

@@ -40,17 +40,17 @@ const setup = (over: Partial<StagedFiles> = {}) =>
   render(<Composer value="第一行\n第二行" placeholder="发消息" staging={staging(over)} onChange={() => {}} onSend={() => {}} />);
 
 describe("Composer 布局", () => {
-  it("keeps + and Send the same 32px size: + is a ghost icon button in the body color with a 16px plus, Send a flat pastel square with a thin arrow", () => {
+  it("keeps + and Send the same 32px size: + is a ghost icon button in the body color with a 16px plus, Send a round button with a thin arrow", () => {
     setup();
     const attach = screen.getByRole("button", { name: "Add files" });
     const send = screen.getByRole("button", { name: "Send" });
     expect(attach).toHaveClass("text-foreground", "hover:bg-hover");
     expect(attach.className).not.toMatch(/(^|\s)bg-/);
-    for (const el of [attach, send]) expect(el).toHaveClass("size-8", "rounded-sm");
+    for (const el of [attach, send]) expect(el).toHaveClass("size-8", "rounded-pill");
     expect(attach.querySelector("svg")).toHaveClass("size-4");
     expect(attach.querySelector("svg")).toHaveAttribute("stroke-width", "1.75");
     expect(send).toHaveClass("send-button");
-    expect(send.className).not.toMatch(/btn-solid|btn-honey/);
+    expect(send.className).not.toMatch(/btn-solid|btn-slot/);
     expect(send.querySelector("svg")).toHaveAttribute("stroke-width", "1.75");
     expect(attach.closest(".composer-frame")).not.toBeNull();
   });
@@ -102,11 +102,11 @@ describe("Composer 布局", () => {
     expect(list).toHaveClass("items-center");
   });
 
-  it("starts the pending files on the draft's text edge (files 16px, text 8px inside an 8px row inset)", () => {
+  it("starts the pending files on the draft's text edge (files 20px, text 12px inside an 8px row inset)", () => {
     setup({ files: [{ key: "a", file: new File(["x"], "a.txt") }] });
-    expect(screen.getByRole("list", { name: "Files to send" })).toHaveClass("px-4");
+    expect(screen.getByRole("list", { name: "Files to send" })).toHaveClass("px-5");
     const box = screen.getByRole("textbox", { name: "Message" });
-    expect(box).toHaveClass("px-2");
+    expect(box).toHaveClass("px-3");
     expect(box.parentElement).toHaveClass("px-2");
   });
 
@@ -156,7 +156,7 @@ describe("Composer 布局", () => {
       );
       const btn = screen.queryByRole("button", { name: "Stop" });
       if (files.length === 0) {
-        expect(btn).toHaveClass("size-8", "rounded-sm", "send-button");
+        expect(btn).toHaveClass("size-8", "rounded-pill", "send-button");
         expect(btn?.parentElement).toHaveClass("col-start-3", "row-start-2");
       } else {
         expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument(); // 有待发文件：不是停止

@@ -156,7 +156,7 @@ afterEach(() => {
 
 describe("desktop zero-clip floor and dynamic native minSize acceptance (new and changed behavior)", () => {
   it("S1: computes DPI-safe 4px-aligned nativeWindowMinSizePx across all four interface scales with safe fallback for malformed remPx", () => {
-    const expected = [876, 960, 1040, 1120] as const;
+    const expected = [724, 796, 872, 944] as const;
     UI_SCALES.forEach((scale, index) => {
       const remPx = UI_SCALE_ROOT_PX[scale];
       const size = nativeWindowMinSizePx(remPx);
@@ -173,10 +173,10 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
 
   it("S2: computes desktopChatPanelMinWidthPx and classifies desktopViewportFitOf and desktopPanePresentationOf across all four scales", () => {
     const matrix: readonly [keyof typeof UI_SCALE_ROOT_PX, number, number][] = [
-      ["sm", 690, 874],
-      ["md", 754, 955],
-      ["lg", 818, 1036],
-      ["xl", 882, 1117],
+      ["sm", 552, 719],
+      ["md", 609, 793],
+      ["lg", 666, 868],
+      ["xl", 723, 942],
     ];
     for (const [scale, chatPanel, fourCol] of matrix) {
       const remPx = UI_SCALE_ROOT_PX[scale];
@@ -186,11 +186,11 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
       expect(desktopViewportFitOf(chatPanel, remPx), `${scale} at chatPanel`).toBe("chat-panel");
       expect(desktopViewportFitOf(chatPanel - 1, remPx), `${scale} below chatPanel`).toBe("compact");
     }
-    expect(desktopChatPanelMinWidthPx(0)).toBe(754);
-    expect(desktopViewportFitOf(839, UI_SCALE_ROOT_PX.md)).toBe("chat-panel");
-    expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.lg)).toBe("chat-panel");
-    expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.xl)).toBe("chat-panel");
-    expect(desktopViewportFitOf(640, UI_SCALE_ROOT_PX.md)).toBe("compact");
+    expect(desktopChatPanelMinWidthPx(0)).toBe(609);
+    expect(desktopViewportFitOf(740, UI_SCALE_ROOT_PX.md)).toBe("chat-panel");
+    expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.lg)).toBe("all-columns");
+    expect(desktopViewportFitOf(920, UI_SCALE_ROOT_PX.xl)).toBe("chat-panel");
+    expect(desktopViewportFitOf(580, UI_SCALE_ROOT_PX.md)).toBe("compact");
     expect(desktopViewportFitOf(480, UI_SCALE_ROOT_PX.md)).toBe("compact");
     expect(desktopViewportFitOf(0, UI_SCALE_ROOT_PX.md)).toBe("all-columns");
     expect(desktopViewportFitOf(Number.NaN, UI_SCALE_ROOT_PX.md)).toBe("all-columns");
@@ -233,11 +233,11 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     });
   });
 
-  it("S3: at 839px Default shows ProjectList when panel is closed, auto-collapses ProjectList on opening WorkPanel to keep Chat and WorkPanel side by side with zero occlusion", async () => {
+  it("S3: at 740px Default shows ProjectList when panel is closed, auto-collapses ProjectList on opening WorkPanel to keep Chat and WorkPanel side by side with zero occlusion", async () => {
     applyUiScale("md");
     localStorage.setItem("agent-hub.rightRail", "closed");
     const user = userEvent.setup();
-    const { rendered } = bootWorkbench(839);
+    const { rendered } = bootWorkbench(740);
 
     const desktopShell = await waitFor(() => {
       const el = rendered.container.querySelector<HTMLElement>('[data-shell="desktop"]');
@@ -248,11 +248,11 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(desktopShell.style.minWidth).toBe("");
     expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
 
-    // Panel closed at 839px: ProjectList + Conversation fit without collapsing anything.
+    // Panel closed at 740px: ProjectList + Conversation fit without collapsing anything.
     expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Show project list/ })).toBeNull();
 
-    // Opening WorkPanel at 839px auto-collapses ProjectList so Conversation and WorkPanel stay side by side.
+    // Opening WorkPanel at 740px auto-collapses ProjectList so Conversation and WorkPanel stay side by side.
     await user.click(await screen.findByRole("button", { name: /Show work panel/ }));
     const panel = await screen.findByRole("complementary", { name: "Work panel" });
     expect(panel).toHaveAttribute("data-layout", "side");
@@ -278,7 +278,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(screen.queryByRole("button", { name: /Show project list/ })).toBeNull();
   });
 
-  it("S4: below 754px Default (640px and 480px) folds ProjectList, opens WorkPanel as a full .shell-frame sheet with zero sliced chat text, preserves drafts, and sends two consecutive turns", async () => {
+  it("S4: below 609px Default (580px and 480px) folds ProjectList, opens WorkPanel as a full .shell-frame sheet with zero sliced chat text, preserves drafts, and sends two consecutive turns", async () => {
     applyUiScale("md");
     localStorage.setItem("agent-hub.rightRail", "closed");
     const user = userEvent.setup();
@@ -287,11 +287,11 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     const composer = within(main).getByRole("textbox", { name: "Message" });
     await user.type(composer, "Draft kept across resize");
 
-    resizeViewport(839);
+    resizeViewport(740);
     expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
     expect(composer).toHaveValue("Draft kept across resize");
 
-    resizeViewport(640);
+    resizeViewport(580);
     expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
     expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
     expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
@@ -340,21 +340,21 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(result.current).toBe("all-columns");
     expect(hookRenders).toBe(baselineHookRenders);
 
-    resizeViewport(839);
+    resizeViewport(740);
     expect(result.current).toBe("chat-panel");
     expect(hookRenders).toBe(baselineHookRenders + 1);
 
-    for (let w = 940; w >= 760; w -= 20) {
+    for (let w = 780; w >= 700; w -= 20) {
       resizeViewport(w);
     }
     expect(result.current).toBe("chat-panel");
     expect(hookRenders).toBe(baselineHookRenders + 1);
 
-    resizeViewport(640);
+    resizeViewport(580);
     expect(result.current).toBe("compact");
     expect(hookRenders).toBe(baselineHookRenders + 2);
 
-    for (let w = 620; w >= 480; w -= 20) {
+    for (let w = 600; w >= 480; w -= 20) {
       resizeViewport(w);
     }
     expect(result.current).toBe("compact");
@@ -363,7 +363,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     type MemoTarget = { type: (...args: unknown[]) => unknown };
     const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
     const convSpy = vi.spyOn(ConversationMod.Conversation as unknown as MemoTarget, "type");
-    const listSpy = vi.spyOn(ProjectListMod.ProjectList as unknown as MemoTarget, "type");
+    const listSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
     const activeSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
 
     const { resizeViewport: resizeApp } = bootWorkbench(1440);
@@ -486,7 +486,7 @@ describe("desktop zero-clip floor regression (unchanged rules)", () => {
     expect(result.current).toBe(false);
   });
 
-  it("R2: opens QuotaPopover cleanly from AppRail at desktop minimum width without throwing", async () => {
+  it("R2: opens QuotaPopover cleanly from Sidebar at desktop minimum width without throwing", async () => {
     const user = userEvent.setup();
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
     bootWorkbench(960, "#/c/1", { quota: { utilization: 0.42, resetsAt, status: "allowed" } });

@@ -122,7 +122,7 @@ describe("URL", () => {
     expect(title()).toBe("小林");
   });
 
-  it("点顶栏头像打开资料页：网址是 #/pm/<编号>", async () => {
+  it("点顶栏名称打开资料页：网址是 #/pm/<编号>", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(screen.getByRole("button", { name: "View 小林\'s profile" }));
@@ -159,17 +159,17 @@ describe("ProjectList", () => {
     expect(within(row("老马")).queryByText(/Working/)).not.toBeInTheDocument();
   });
 
-  it("每行只有头像和名字：有消息和没消息的行一样高，都不显示最近消息", async () => {
+  it("每行只显示项目名：有消息和没消息的行一样高，都不显示最近消息", async () => {
     await boot();
     const empty = row("新来的");
     const withMessage = row("小林");
     expect(within(withMessage).queryByText("小林你好")).not.toBeInTheDocument();
-    expect(empty.closest(".project-row")).toHaveClass("h-6.5");
-    expect(withMessage.closest(".project-row")).toHaveClass("h-6.5");
+    expect(empty.closest(".project-row")).toHaveClass("h-9");
+    expect(withMessage.closest(".project-row")).toHaveClass("h-9");
     expect(empty).toHaveTextContent("新来的");
   });
 
-  it("额度、设置与账号常驻最左栏 AppRail，切到资料页也不搬家；新建在项目列表顶栏", async () => {
+  it("额度、设置与账号常驻最左栏 Sidebar，切到资料页也不搬家；新建在项目列表顶栏", async () => {
     const user = userEvent.setup();
     const ws = await boot();
     const rail = screen.getByRole("navigation", { name: "Workspace" });
@@ -195,7 +195,7 @@ describe("ProjectList", () => {
     );
     const quotaBtn = within(rail).getByRole("button", { name: /5h usage 37%/ });
     expect(quotaBtn).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project manager" })).toHaveClass("btn-honey");
+    expect(screen.getByRole("button", { name: "New project manager" })).toHaveClass("rounded-sm");
 
     await user.click(screen.getByRole("button", { name: "View 小林's profile" }));
     expect(within(rail).getByRole("button", { name: /5h usage 37%/ })).toBe(quotaBtn);
@@ -309,13 +309,13 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     window.history.replaceState(null, "", "/");
   });
 
-  it("data-macos-app='true': the wood top bar holds the traffic lights, so the rail has no inset of its own; the top bar and every column header drag the window", async () => {
+  it("data-macos-app='true': the sidebar reserves a draggable strip above Router", async () => {
     document.documentElement.dataset.macosApp = "true";
     const user = userEvent.setup();
     await boot();
 
     const shell = document.querySelector<HTMLElement>("[data-shell='desktop']")!;
-    const topBar = shell.querySelector<HTMLElement>(".shell-topbar")!;
+    const topBar = shell.querySelector<HTMLElement>(".window-controls-space")!;
     expect(shell.firstElementChild!.contains(topBar)).toBe(true);
     expect(topBar).toHaveAttribute("data-window-drag");
     const rail = screen.getByRole("navigation", { name: "Workspace" });
@@ -419,19 +419,19 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     expect(postWindowDrag).toHaveBeenCalledTimes(2);
   });
 
-  it("Settings 打开时木头顶栏照样拖窗、双击缩放，按在顶栏上不算点了外面，Esc 照样关", async () => {
+  it("Settings 打开时标题栏照样拖窗、双击缩放，按在顶栏上不算点了外面，Esc 照样关", async () => {
     const user = userEvent.setup();
     const postWindowDrag = vi.fn();
     window.webkit = { messageHandlers: { windowDrag: { postMessage: postWindowDrag } } };
     await boot();
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const settings = await screen.findByRole("dialog", { name: "Settings" });
-    expect(document.querySelector("[data-slot='dialog-overlay']")).toHaveClass("top-[var(--topbar-height)]");
+    expect(document.querySelector("[data-slot='dialog-overlay']")).toHaveClass("top-0");
     expect(document.querySelector("[data-slot='dialog-overlay']")).not.toHaveClass("inset-0");
     // Radix starts listening for outside presses one tick after the page mounts.
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-    const topBar = document.querySelector(".shell-topbar[data-window-drag]")!;
+    const topBar = document.querySelector("[data-page=page] [data-window-drag]")!;
     for (const detail of [1, 2]) {
       act(() => {
         fireEvent.pointerDown(topBar, { button: 0, pointerType: "mouse" });
@@ -492,7 +492,7 @@ describe("视口与滚动容器锁定（docs/ui-standard.md 第 19 条）", () =
     expect(profileScroller).toHaveClass("overflow-x-hidden", "overscroll-y-contain");
   });
 
-  it("窄窗口下项目列表不收成头像条：保留搜索框、头像和名字", async () => {
+  it("窄窗口下项目列表保留搜索框和名字", async () => {
     const observers: Array<{ obs: ResizeObserver; cb: ResizeObserverCallback; targets: Element[] }> = [];
     vi.stubGlobal(
       "ResizeObserver",
@@ -523,7 +523,7 @@ describe("视口与滚动容器锁定（docs/ui-standard.md 第 19 条）", () =
     });
     const listRegion = screen.getByRole("region", { name: "This computer" });
     expect(listRegion).not.toHaveClass("w-18");
-    expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
     expect(within(listRegion).getByTitle("小林")).toHaveTextContent("小林");
     expect(within(listRegion).getByRole("button", { name: "New project manager" })).toBeInTheDocument();
     expect(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: "Settings" })).toBeInTheDocument();

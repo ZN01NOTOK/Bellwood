@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
@@ -8,7 +9,7 @@ import { MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight, Loader2 } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
@@ -347,8 +348,7 @@ export const CompletedTab = memo(function CompletedTab({
               )}
               {row.kind === "footer-loading" && (
                 <div className="type-meta work-panel-muted flex items-center justify-center gap-2 py-3">
-                  <Loader2 className="size-3" aria-hidden="true" />
-                  <span>Loading…</span>
+                  <StatusShimmer text="Loading…" />
                 </div>
               )}
               {row.kind === "footer-error" && nextErrorInfo !== null && (

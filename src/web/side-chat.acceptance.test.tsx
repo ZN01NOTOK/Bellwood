@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { MAX_OPEN_SIDE_CHATS_PER_PM, defaultLookOf, type WorkerMessageMeta } from "../shared/index.ts";
+import { defaultLookOf, type WorkerMessageMeta } from "../shared/index.ts";
 import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { BUBBLE, MessageBubble, PendingBubble } from "./components/Messages.tsx";
 import { SideChatReturnPanel } from "./components/SideChatActionBar.tsx";
-import { BusyDraftSideChatButton, SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
+import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
 import { ThreadCard } from "./components/ThreadCard.tsx";
-import { canMoveDraftToSideChat, openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
+import { openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
 import { initialState, type HubState } from "./state.ts";
 import { makeConversation, makePm, makeSession, makeUserMessage } from "./test-utils.ts";
 import { activeWorkOf } from "./work-panel-model.ts";
@@ -38,7 +38,7 @@ describe("side chat web unchanged regression rules", () => {
       summary: "All checks green",
     };
     const onOpen = vi.fn();
-    render(<ThreadCard line={line} look={LOOK} open={false} createdAt={1_700_000_000_000} onOpen={onOpen} />);
+    render(<ThreadCard line={line} open={false} createdAt={1_700_000_000_000} onOpen={onOpen} />);
     expect(screen.getByRole("button", { name: /Fix lint/ })).toBeTruthy();
 
     const emptyWork = activeWorkOf([], []);
@@ -86,54 +86,13 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
     expect(open).toHaveLength(1);
   });
 
-  it("S1/S12: gates busy-composer draft handoff on PM busy state, draft content, archive/read-only state, and open cap without requiring a project", () => {
-    expect(
-      canMoveDraftToSideChat({
-        pmBusy: true,
-        hasDraft: true,
-        archived: false,
-        readOnly: false,
-        openSideChatCount: 0,
-      }),
-    ).toBe(true);
-    expect(
-      canMoveDraftToSideChat({
-        pmBusy: false,
-        hasDraft: true,
-        archived: false,
-        readOnly: false,
-        openSideChatCount: 0,
-      }),
-    ).toBe(false);
-    expect(
-      canMoveDraftToSideChat({
-        pmBusy: true,
-        hasDraft: true,
-        archived: true,
-        readOnly: false,
-        openSideChatCount: 0,
-      }),
-    ).toBe(false);
-    expect(
-      canMoveDraftToSideChat({
-        pmBusy: true,
-        hasDraft: true,
-        archived: false,
-        readOnly: false,
-        openSideChatCount: MAX_OPEN_SIDE_CHATS_PER_PM,
-      }),
-    ).toBe(false);
-  });
-
-  it("S1/S3/S4/S9: renders header trigger, busy draft trigger, and SideChatReturnPanel without explanatory subtext", () => {
+  it("S1/S3/S4/S9: renders header trigger, and SideChatReturnPanel without explanatory subtext", () => {
     const onStart = vi.fn();
-    const onMove = vi.fn();
     const onSubmit = vi.fn(async () => {});
 
     render(
       <>
         <SideChatHeaderButton disabled={false} onStartSideChat={onStart} />
-        <BusyDraftSideChatButton visible onMoveDraftToSideChat={onMove} />
         <SideChatReturnPanel
           pmName="Lin"
           conversationId={101}

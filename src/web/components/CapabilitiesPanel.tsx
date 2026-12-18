@@ -110,7 +110,7 @@ function ItemRow({
           {!compact && <Audience vendors={row.audience} sharedVendors={row.sharedVendors} controllable={row.controllable} />}
           {row.pinned && <CustomBadge />}
         </Labels>
-        {row.description && <span className="capability-desc">{row.description}</span>}
+        {!compact && row.description && <span className="capability-desc">{row.description}</span>}
       </span>
       {row.controllable ? (
         <Switch id={id} title={scopeTitle} checked={row.enabled} disabled={disabled} onCheckedChange={onToggle} />
@@ -206,7 +206,7 @@ function SectionGroup({
     <UnitRow key={unit.id} unit={unit} view={view} expanded={searching} compact={compact} disabled={disabled} onApply={onApply} />
   ));
   const summary = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
-  if (section.secondary && !searching) {
+  if ((compact || section.secondary) && !searching) {
     return (
       <div className="info-card info-card-solo">
         <CollapsibleGroup title={section.label} summary={summary}>

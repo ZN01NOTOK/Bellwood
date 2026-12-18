@@ -89,7 +89,6 @@ const SIZE_PIXEL_TOKEN_RE = /^size-pixel(?:-(?:sm|md|lg))?$/;
 const RAW_DURATION_TOKEN_RE = /^duration-(?:[1-9]\d*|\[(?!var\(--motion-)(?!0m?s\])[^\]]+\])$/;
 const HAIRLINE_PREFIXES = new Set(["w", "h", "top", "right", "bottom", "left", "inset", "inset-x", "inset-y"]);
 
-const TOPBAR_SELECTOR_RE = /^(?:html\[data-macos-app="true"\]\s+)?(?:\.shell-topbar|\.topbar-router)(?:[:[][^\s>+~]*)?(?:\s+\[data-topbar-send\])?$/;
 const PANE_HANDLE_SELECTOR_RE = /^(?:\.pane-handle(?:[:[][^\s>+~]*)?\s+)?\.pane-handle(?:-(?:bar|grip|dot))?(?:[:[][^\s>+~]*)?$/;
 const SCROLLBAR_SELECTOR_RE = /^[^,]+::-webkit-scrollbar(?:-(?:track|thumb))?(?::(?:hover|active))?$/;
 const TURN_PROGRESS_ITEM_SELECTOR_RE = /^(?:\.turn-progress-list(?:[:[][^\s>+~]*)?\s+)?\.turn-progress-item(?:[:[][^\s>+~]*)*$/;
@@ -163,7 +162,6 @@ function isAllowedPhysicalPxContext(header: string, ancestors: readonly string[]
   if (ancestors.some((a) => a === ":root" || a === "@theme" || a === "@theme inline")) return true;
   if (ancestors.some((a) => /pointer\s*:\s*coarse/i.test(a))) return true;
   if (ancestors.some((a) => /^@(?:-\w+-)?keyframes\b/i.test(a.trim()))) return true;
-  if (allSelectorsMatch(header, TOPBAR_SELECTOR_RE)) return true;
   if (allSelectorsMatch(header, PANE_HANDLE_SELECTOR_RE)) return true;
   if (allSelectorsMatch(header, SCROLLBAR_SELECTOR_RE)) return true;
   // Hairlines, focus/tab indicators, checklist rail, and 1-2px optical offsets on pseudo-elements or inset lines.
@@ -579,59 +577,49 @@ export function evaluateTightBaseline(
 
 // Transitional Stage 3 baselines (zero slack, monotonic ratchet to 0 in PR 2-PR 6).
 export const TRANSITIONAL_CSS_BASELINE: Readonly<Record<string, number>> = {
-  "src/web/styles.css#css-physical-px": 4,
+  "src/web/styles.css#css-physical-px": 2,
   "src/web/styles.css#css-motion-token": 3,
 };
 
 export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>> = {
-  "src/web/WorkbenchSurfaces.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/AccountSettings.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/AppApprovalCard.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/AppRail.tsx#tsx-off-grid-spacing": 8,
-  "src/web/components/AskCard.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/Attachments.tsx#tsx-off-grid-spacing": 7,
+  "src/web/components/AskCard.tsx#tsx-off-grid-spacing": 1,
+  "src/web/components/Attachments.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/BrowserSessions.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/CapabilityScopeSwitch.tsx#tsx-off-grid-spacing": 6,
-  "src/web/components/ChartBlock.tsx#tsx-off-grid-spacing": 5,
+  "src/web/components/CapabilityScopeSwitch.tsx#tsx-off-grid-spacing": 3,
+  "src/web/components/ChartBlock.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/ChoiceRows.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/CodeBlock.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/Composer.tsx#tsx-off-grid-spacing": 9,
-  "src/web/components/ComposerMenu.tsx#tsx-off-grid-spacing": 3,
+  "src/web/components/Composer.tsx#tsx-off-grid-spacing": 7,
+  "src/web/components/ComposerMenu.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/ComputerSwitcher.tsx#tsx-off-grid-spacing": 5,
-  "src/web/components/Conversation.tsx#tsx-off-grid-spacing": 6,
-  "src/web/components/DeviceBadges.tsx#tsx-off-grid-spacing": 1,
+  "src/web/components/Conversation.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/DeviceSettings.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/FeishuForms.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/ForwardReply.tsx#tsx-off-grid-spacing": 2,
+  "src/web/components/ForwardReply.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/Markdown.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/Messages.tsx#tsx-off-grid-spacing": 13,
-  "src/web/components/NewPmDialog.tsx#tsx-off-grid-spacing": 4,
+  "src/web/components/Messages.tsx#tsx-off-grid-spacing": 10,
+  "src/web/components/NewPmDialog.tsx#tsx-off-grid-spacing": 3,
   "src/web/components/Notices.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/ProjectList.tsx#tsx-off-grid-spacing": 11,
+  "src/web/components/ProjectList.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/ProjectTerminalPane.tsx#tsx-off-grid-spacing": 5,
-  "src/web/components/ProviderDetailPanels.tsx#tsx-off-grid-spacing": 10,
-  "src/web/components/ProvidersSettings.tsx#tsx-off-grid-spacing": 7,
+  "src/web/components/ProviderDetailPanels.tsx#tsx-off-grid-spacing": 8,
+  "src/web/components/ProvidersSettings.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/QuotaPopover.tsx#tsx-off-grid-spacing": 8,
-  "src/web/components/ResourcesSettings.tsx#tsx-off-grid-spacing": 8,
+  "src/web/components/ResourcesSettings.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/RetryNotice.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/RouterDecisionCard.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/RouterModelPicker.tsx#tsx-off-grid-spacing": 7,
-  "src/web/components/RouterStream.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/RouterTopBar.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/RouterTopBarPopover.tsx#tsx-off-grid-spacing": 3,
-  "src/web/components/RouterTurnRow.tsx#tsx-off-grid-spacing": 6,
-  "src/web/components/RouterWorkbench.tsx#tsx-off-grid-spacing": 14,
-  "src/web/components/SideChatTriggers.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/SlimePicker.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/ThreadCard.tsx#tsx-off-grid-spacing": 6,
-  "src/web/components/TurnProgress.tsx#tsx-off-grid-spacing": 10,
+  "src/web/components/RouterModelPicker.tsx#tsx-off-grid-spacing": 4,
+  "src/web/components/RouterStream.tsx#tsx-off-grid-spacing": 3,
+  "src/web/components/RouterTurnRow.tsx#tsx-off-grid-spacing": 4,
+  "src/web/components/RouterWorkbench.tsx#tsx-off-grid-spacing": 12,
+  "src/web/components/ThreadCard.tsx#tsx-off-grid-spacing": 3,
+  "src/web/components/TurnProgress.tsx#tsx-off-grid-spacing": 8,
   "src/web/components/UpdateSettings.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/VendorSyncSettings.tsx#tsx-off-grid-spacing": 13,
+  "src/web/components/VendorSyncSettings.tsx#tsx-off-grid-spacing": 12,
   "src/web/components/WorkerPickTag.tsx#tsx-off-grid-spacing": 0,
-  "src/web/mobile/TabBar.tsx#tsx-off-grid-spacing": 7,
-  "src/web/mobile/settings/BrowsersPage.tsx#tsx-off-grid-spacing": 1,
-  "src/web/mobile/settings/MobileSettings.tsx#tsx-off-grid-spacing": 5,
+  "src/web/mobile/TabBar.tsx#tsx-off-grid-spacing": 5,
+  "src/web/mobile/settings/MobileSettings.tsx#tsx-off-grid-spacing": 4,
   "src/web/mobile/settings/SettingsNavRow.tsx#tsx-off-grid-spacing": 3,
-  "src/web/mobile/settings/SettingsPage.tsx#tsx-off-grid-spacing": 3,
-  "src/web/mobile/settings/SignInPage.tsx#tsx-off-grid-spacing": 1,
+  "src/web/mobile/settings/SettingsPage.tsx#tsx-off-grid-spacing": 2,
 };

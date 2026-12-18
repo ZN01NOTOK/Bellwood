@@ -1,3 +1,4 @@
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { ExternalLink, Loader2 } from "../ui/icons.ts";
 import { useId, useState } from "react";
 import type { MeshApprovalView, RelayConnectionState } from "../../shared/index.ts";
@@ -54,8 +55,7 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
     : waitingForPeer
       ? (
           <span role="status" data-testid="pairing-wait" className="flex min-w-0 items-center gap-2" title={`Waiting for ${device.name} to confirm…`}>
-            <Loader2 className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">Waiting for {device.name} to confirm…</span>
+            <StatusShimmer className="truncate" text={`Waiting for ${device.name} to confirm…`} />
           </span>
         )
       : platformLabel(device.platform);

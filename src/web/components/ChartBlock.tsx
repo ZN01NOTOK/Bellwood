@@ -13,7 +13,7 @@ import {
 } from "../charts/registry.ts";
 import { chartTheme } from "../charts/theme.ts";
 import { cn } from "../lib/utils.ts";
-import { useUiTheme } from "../ui-theme.ts";
+import { useResolvedTheme } from "../ui-theme.ts";
 import { Dialog, DialogBody, DialogContent, ZOOM_DIALOG } from "../ui/dialog.tsx";
 import { BarButton, CodeBody, CodeView, CopyCodeButton } from "./CodeBlock.tsx";
 
@@ -59,7 +59,7 @@ function FailedChart({ language, source, message }: { language: string; source: 
   return (
     <div data-chart-failed className="md-chart-failed">
       <div data-chart-error title={message} className="mb-1.5 flex items-center gap-2 text-minor text-danger">
-        <AlertCircle className="size-pixel-sm shrink-0" />
+        <AlertCircle className="size-3 shrink-0" />
         <span className="truncate">{firstLine(message)}</span>
       </div>
       <CodeView code={source} language={language} />
@@ -70,7 +70,7 @@ function FailedChart({ language, source, message }: { language: string; source: 
 export const ChartBlock = memo(function ChartBlock({ language, source }: { language: string; source: string }) {
   const renderer = chartRendererOf(language);
   const tooLong = source.length > CHART_MAX_SOURCE_CHARS;
-  const uiTheme = useUiTheme();
+  const uiTheme = useResolvedTheme();
   const theme = useMemo(chartTheme, [uiTheme]);
   const key = chartCacheKey(language, source, theme.version);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
@@ -151,7 +151,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
           </BarButton>
           {ok && !showSource && (
             <BarButton aria-label="Zoom" onClick={() => setZoomed(true)}>
-              <Maximize2 className="size-pixel-sm" />
+              <Maximize2 className="size-3" />
             </BarButton>
           )}
           <CopyCodeButton code={source} />
@@ -171,7 +171,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
           <div key={key} ref={host} data-chart-host />
           {loading && (
             <div data-chart-loading className="absolute inset-0 flex items-center justify-center text-muted-foreground">
-              <Loader2 className="size-pixel" aria-hidden="true" />
+              <Loader2 className="size-5" aria-hidden="true" />
             </div>
           )}
         </div>

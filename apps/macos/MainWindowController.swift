@@ -13,8 +13,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
     private var didAttemptTokenAuth = false
     private(set) var isShowingErrorPage = false
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
-    // The page draws a wood top bar of this height under the transparent title bar (--topbar-height in src/web/styles.css).
-    static let webTopBarHeight: CGFloat = 40
+    static let webTopBarHeight: CGFloat = 44
 
     init(
         supervisor: DaemonSupervisor,
@@ -32,6 +31,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         (function() {
           document.documentElement.dataset.desktopShell = "macos";
           document.documentElement.dataset.macosApp = "true";
+
+          new MutationObserver(function() {
+            window.webkit.messageHandlers.windowTheme.postMessage(document.documentElement.dataset.uiTheme);
+          }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui-theme"] });
 
           var origFocus = window.focus ? window.focus.bind(window) : function() {};
           window.focus = function() {
@@ -115,12 +118,13 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         contentController.add(self, name: "authNeeded")
         contentController.add(self, name: "sendNotification")
         contentController.add(self, name: "activateWindow")
+        contentController.add(self, name: "windowTheme")
 
         window.title = "Bellwood"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = false
-        window.backgroundColor = NSColor.white
+        window.backgroundColor = .windowBackgroundColor
         window.delegate = self
         window.contentView = webView
         if !window.setFrameUsingName("AgentHubMainWindow") {
@@ -285,7 +289,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         <head>
         <meta charset="utf-8">
         <style>
-          body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; font: 15px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; color: #18181b; background: #ffffff; padding: 24px; box-sizing: border-box; text-align: center; }
+          body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; font: 15px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; color-scheme: light dark; color: CanvasText; background: Canvas; padding: 24px; box-sizing: border-box; text-align: center; }
           p { margin: 0; max-width: 520px; }
           .muted { font-size: 13.5px; color: #71717a; word-break: break-all; }
         </style>
@@ -318,6 +322,14 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
             let askingCount = body["askingCount"] as? Int ?? 0
             let waitingCount = body["waitingCount"] as? Int ?? 0
             onStatusUpdate(runningWorkers, askingCount, waitingCount)
+
+        case "windowTheme":
+            guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
+                  url.scheme == "http", navigationPolicy.decide(url, target: .mainFrame) == .allow,
+                  let theme = message.body as? String, ["light", "dark"].contains(theme) else { return }
+            let color = NSColor(srgbRed: 33 / 255, green: 33 / 255, blue: 33 / 255, alpha: 1)
+            window.backgroundColor = theme == "dark" ? color : .white
+            webView.underPageBackgroundColor = window.backgroundColor
 
         case "windowMinSize":
             guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,

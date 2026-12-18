@@ -222,14 +222,11 @@ export function CardNoteForm({
       data-invalid={invalid === undefined ? undefined : "true"}
       data-disabled={disabled ? "true" : undefined}
       className={cn(
-        "card-reply-row -mx-4 -mb-4 flex items-end gap-3 border-t border-border p-2 pl-4",
+        "card-reply-row -mx-4 mt-2 flex items-end gap-3 p-1 pl-4",
         disabled && "bg-disabled",
         className,
       )}
     >
-      <span aria-hidden="true" className={cn("flex h-8 w-4 shrink-0 items-center self-start", disabled ? "text-disabled-foreground" : "text-muted-foreground")}>
-        <PencilLine className="size-4" />
-      </span>
       <label htmlFor={id} className="sr-only">
         {label}
       </label>
@@ -256,7 +253,7 @@ export function CardNoteForm({
           }
         }}
       />
-      <Button type="button" variant="send" size="icon" embedded aria-label="Send" disabled={!canSend} onClick={() => onSubmitNote(note)} className="shrink-0">
+      <Button type="button" variant="send" size="icon" aria-label="Send" disabled={!canSend} onClick={() => onSubmitNote(note)} className="shrink-0">
         {pending ? <Loader2 className="size-4" aria-hidden="true" /> : <ArrowUp className="size-4" strokeWidth={1.75} aria-hidden="true" />}
       </Button>
     </div>

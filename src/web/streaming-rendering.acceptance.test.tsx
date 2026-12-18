@@ -357,7 +357,7 @@ describe("web smooth streaming acceptance (new behavior - fails against skeleton
 
     type MemoTarget = { type: (...args: unknown[]) => unknown };
     const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
-    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectList as unknown as MemoTarget, "type");
+    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
     const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
 
     openFirstConversation(snapshot);

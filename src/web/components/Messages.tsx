@@ -35,7 +35,6 @@ import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { AskCard } from "./AskCard.tsx";
 import { AttachmentList } from "./Attachments.tsx";
-import { Avatar } from "./Avatar.tsx";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { DeliverableFiles } from "./Deliverables.tsx";
 import { ThreadCard } from "./ThreadCard.tsx";
@@ -72,34 +71,15 @@ export const BUBBLE = "rounded-sm w-fit max-w-full px-4 py-2.5 leading-relaxed";
 export const SECONDARY = "text-minor text-muted-foreground";
 export const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
-export function AgentHead({
-  identity,
-  avatar,
-  onClick,
-  trailing,
-  working = false,
-}: {
+export function AgentHead({ identity, onClick, trailing }: {
   identity: AgentIdentity;
-  avatar?: React.ReactNode;
   onClick?: () => void;
   trailing?: React.ReactNode;
-  working?: boolean;
 }) {
-  const icon = <span className="relative flex shrink-0">{avatar ?? <Avatar look={identity.look} size={26} neutral={identity.neutral} working={working} />}</span>;
-  const name = <div className="type-control min-w-0 truncate text-muted-foreground">{identity.name}</div>;
+  const name = <span className="type-control min-w-0 truncate text-muted-foreground">{identity.name}</span>;
   return (
     <div className="mb-1.5 flex min-w-0 items-center gap-2" data-slot="agent-head">
-      {onClick ? (
-        <button type="button" className={cn("inline-flex min-w-0 items-center gap-2", TEXT_BUTTON)} onClick={onClick}>
-          {icon}
-          {name}
-        </button>
-      ) : (
-        <>
-          {icon}
-          {name}
-        </>
-      )}
+      {onClick ? <button type="button" className={cn("inline-flex min-w-0", TEXT_BUTTON)} onClick={onClick}>{name}</button> : name}
       {trailing}
     </div>
   );
@@ -193,7 +173,7 @@ export function CopyButton({ text }: { text: string }) {
   };
   return (
     <Button variant="ghost" size="icon" className="-ml-2 size-7" aria-label={copied ? "Copied" : "Copy"} title={copied ? "Copied" : "Copy"} onClick={copy}>
-      {copied ? <Check className="size-pixel-sm" aria-hidden="true" /> : <Copy className="size-pixel-sm" aria-hidden="true" />}
+      {copied ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
     </Button>
   );
 }
@@ -233,7 +213,6 @@ export function revertedChangeIds(messages: readonly Message[]): ReadonlySet<Per
 export const TurnView = memo(
   function TurnView({
     turn,
-    identity,
     status,
     stepStartedAt = null,
     streamingText,
@@ -271,13 +250,12 @@ export const TurnView = memo(
     const progress = turnProgress(turn.work, turn.checklists);
     return (
       <div className="mt-6 flex flex-col [[data-list-head]>&]:mt-2" data-turn data-side="left" data-running={running ? "true" : undefined}>
-        <AgentHead identity={identity} working={running} />
         <div className="flex flex-col gap-2.5">
           {turn.parts.map((m) =>
             m.sender === "agent" ? (
               <AgentText key={m.id} message={m} highlighted={m.id === highlightId} onAnswerAsk={actions.onAnswerAsk} leanReports={leanReports} />
             ) : (
-              <TurnNotice key={m.id} message={m} identity={identity} actions={actions} revertedChanges={reverted} />
+              <TurnNotice key={m.id} message={m} actions={actions} revertedChanges={reverted} />
             ),
           )}
           {streamSource ? <StreamingReply source={streamSource} legacy={streamingText} /> : hasLiveText && (
@@ -396,7 +374,7 @@ const WORKER_NOTICE_ICONS: Partial<Record<WorkerMessageMeta["event"], Icon>> = {
 };
 
 function EventIcon({ icon: Icon, danger = false }: { icon: Icon; danger?: boolean }) {
-  return <Icon className={cn("size-pixel-sm shrink-0", danger ? "text-danger" : "text-muted-foreground")} aria-hidden="true" />;
+  return <Icon className={cn("size-3 shrink-0", danger ? "text-danger" : "text-muted-foreground")} aria-hidden="true" />;
 }
 
 function EventLabel({ label, danger = false }: { label: string; danger?: boolean }) {
@@ -624,13 +602,11 @@ export const EventGroupView = memo(
 
 function WorkerItem({
   line,
-  look,
   createdAt,
   head,
   actions,
 }: {
   line: WorkerMessageMeta;
-  look: SlimeLook;
   createdAt: number;
   head: boolean;
   actions: MessageActions;
@@ -640,7 +616,6 @@ function WorkerItem({
     return (
       <ThreadCard
         line={line}
-        look={look}
         open={actions.openWorkerId === line.workerConversationId}
         createdAt={createdAt}
         vendor={actions.vendorOf?.(line.workerConversationId)}
@@ -656,9 +631,8 @@ function WorkerItem({
   );
 }
 
-function TurnNotice({ message, identity, actions, revertedChanges }: {
+function TurnNotice({ message, actions, revertedChanges }: {
   message: Message;
-  identity: AgentIdentity;
   actions: MessageActions;
   revertedChanges: ReadonlySet<PersonaChangeId>;
 }) {
@@ -667,13 +641,12 @@ function TurnNotice({ message, identity, actions, revertedChanges }: {
   const line = workerEventOf(message);
   return line === null
     ? <SystemNotice message={message} actions={actions} revertedChanges={revertedChanges} inTurn />
-    : <WorkerItem line={line} look={identity.look} createdAt={message.createdAt} head={false} actions={actions} />;
+    : <WorkerItem line={line} createdAt={message.createdAt} head={false} actions={actions} />;
 }
 
 export const MessageBubble = memo(
   function MessageBubble({
     message,
-    identity,
     head,
     actions,
     highlighted = false,
@@ -687,12 +660,11 @@ export const MessageBubble = memo(
     revertedChanges?: ReadonlySet<PersonaChangeId>;
   }) {
     const workerLine = workerEventOf(message);
-    if (workerLine) return <WorkerItem line={workerLine} look={identity.look} createdAt={message.createdAt} head={head} actions={actions} />;
+    if (workerLine) return <WorkerItem line={workerLine} createdAt={message.createdAt} head={head} actions={actions} />;
     if (message.sender === "system") return <SystemNotice message={message} actions={actions} revertedChanges={revertedChanges} />;
     if (message.sender === "user") return <UserBubble message={message} actions={actions} />;
     return (
       <div className={cn("flex flex-col", head ? "mt-6 [[data-list-head]>&]:mt-2" : "mt-2.5")} data-side="left" data-head={head}>
-        {head && <AgentHead identity={identity} />}
         <LongBrief>
           <AgentText message={message} highlighted={highlighted} onAnswerAsk={actions.onAnswerAsk} />
         </LongBrief>
@@ -890,7 +862,6 @@ export function PendingBubble({ pending, onRetry }: { pending: PendingMessage; o
 export function EmptyConversation({ identity }: { identity?: AgentIdentity }) {
   return (
     <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
-      {identity && <Avatar look={identity.look} size={120} neutral={identity.neutral} />}
       <div className="flex flex-col items-center gap-0.5">
         {identity && <div className="text-title font-semibold">{identity.name}</div>}
         <div className={SECONDARY}>No messages yet</div>

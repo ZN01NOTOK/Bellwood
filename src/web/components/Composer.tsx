@@ -1,7 +1,6 @@
-import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
-import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
+import { StatusShimmer } from "./StatusShimmer.tsx";
 import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
-import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Loader2, Plus, Square, Video, X } from "../ui/icons.ts";
+import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
@@ -53,7 +52,7 @@ const FRAME_CLASS = "composer-frame bg-background";
 // sizing differs once the draft wraps: one fixed line, then the browser's own content sizing up to the height cap.
 const ROW_CLASS = "@container relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
 const STATUS_CLASS = "col-start-2 row-start-2 @max-[32rem]:col-span-3 @max-[32rem]:row-start-3";
-const TEXT_TYPE = "px-2 leading-6";
+const TEXT_TYPE = "px-3 leading-6";
 // The stable gutter keeps the textarea and its overflow-hidden mirrors at one wrap width once the textarea starts scrolling.
 const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 [scrollbar-gutter:stable] ${TEXT_TYPE}`;
 // WebKit repaints only the cleared text's old rect when the placeholder returns; restyling on :placeholder-shown repaints all of it.
@@ -121,7 +120,7 @@ function ComposerChips({
   onRemoveFile: (key: string) => void;
 }) {
   return (
-    <ul aria-label="Files to send" className="flex flex-wrap items-center gap-2 px-4 pt-3">
+    <ul aria-label="Files to send" className="flex flex-wrap items-center gap-2 px-5 pt-3">
       {leadingChip}
       {workerPick !== null && (
         <WorkerPickChip pick={workerPick} disabled={busy || disabled} onEdit={onEditPick} onRemove={onRemovePick} />
@@ -188,10 +187,10 @@ function ComposerStatus({ notice, hasFiles, onDismiss }: { notice: ComposerNotic
         failed && hasFiles ? "col-span-3 row-start-3" : STATUS_CLASS,
         failed ? "text-danger" : "text-muted-foreground")}
     >
-      <Icon className="size-pixel-sm shrink-0" aria-hidden="true" />
+      <Icon className="size-3 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1 line-clamp-3 [overflow-wrap:anywhere]" title={title}>{line}</span>
       {onDismiss && <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
-        <X className="size-pixel-sm" aria-hidden="true" />
+        <X className="size-3" aria-hidden="true" />
       </button>}
     </div>
   );
@@ -221,9 +220,6 @@ function ComposerAttachButton({ disabled, onFiles }: { disabled: boolean; onFile
 
 function ComposerActions({
   trailingAction,
-  sideChat,
-  hasContent,
-  disabled,
   canSend,
   picking,
   showStop,
@@ -232,9 +228,6 @@ function ComposerActions({
   onSubmit,
 }: {
   trailingAction: React.ReactNode;
-  sideChat: { pmBusy: boolean; openCount: number; busy: boolean; move: () => void } | undefined;
-  hasContent: boolean;
-  disabled: boolean;
   canSend: boolean;
   picking: boolean;
   showStop: boolean;
@@ -245,13 +238,6 @@ function ComposerActions({
   return (
     <div className={ACTIONS_CLASS}>
       {trailingAction}
-      {sideChat && (
-        <BusyDraftSideChatButton
-          visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent, archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })}
-          disabled={!canSend || picking || sideChat.busy}
-          onMoveDraftToSideChat={sideChat.move}
-        />
-      )}
       {showStop && stop !== undefined ? (
         <StopButton stop={stop} />
       ) : (
@@ -335,7 +321,6 @@ export const Composer = memo(function Composer({
   source,
   onChange,
   onSend,
-  sideChat,
   disabled: disabledProp = false,
   link = null,
   autoFocus = false,
@@ -356,7 +341,6 @@ export const Composer = memo(function Composer({
   link?: ComposerLink | null;
   source?: ComposerSource;
   onChange: (value: string) => void;
-  sideChat?: { pmBusy: boolean; openCount: number; busy: boolean; move: () => void };
   onSend: (text: string, files: File[]) => void | Promise<void>;
   autoFocus?: boolean;
 }) {
@@ -371,7 +355,7 @@ export const Composer = memo(function Composer({
   useEffect(() => { staging.ensurePreviews?.(); }, [staging]);
   const tooLong = value.length * 3 > MAX_MESSAGE_BYTES && byteLength(value) > MAX_MESSAGE_BYTES;
   const hasContent = value.trim() !== "" || files.length > 0;
-  const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy && !sideChat?.busy;
+  const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy;
   const showStop = stop !== undefined && stop.busy && !hasContent;
   const blockingMessage = tooLong ? "Message too long" : showStop && stop.failed ? "Couldn't stop" : null;
   const status: ComposerNotice | null = blockingMessage ? { kind: "failed", message: blockingMessage } : notice;
@@ -579,13 +563,10 @@ export const Composer = memo(function Composer({
             }}
           />
           <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
-          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><Loader2 /> Uploading…</span>}
+          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><StatusShimmer text="Uploading…" /></span>}
           {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
             trailingAction={trailingAction}
-            sideChat={sideChat}
-            hasContent={hasContent}
-            disabled={disabled}
             canSend={canSend}
             picking={picking}
             showStop={showStop}

@@ -7,7 +7,7 @@ import { defaultLookOf } from "../../shared/slimes.ts";
 import { LOCAL_DEVICE } from "../devices.ts";
 import type { ConversationEntry } from "../selectors.ts";
 import { makeMessage, makePm, makeProject } from "../test-utils.ts";
-import { ProjectList, type ProjectListProps } from "./ProjectList.tsx";
+import { ProjectList, ProjectRow, type ProjectListProps } from "./ProjectList.tsx";
 
 function entry(
   id: number,
@@ -46,12 +46,10 @@ function SearchableList(props: ListProps) {
   return <ProjectList {...props} />;
 }
 
-function renderList(overrides: Partial<Omit<ListProps, "layout" | "switcher">> = {}) {
+function renderList(overrides: Partial<ListProps> = {}) {
   const props: ListProps = {
-    layout: "column",
     computer: { key: LOCAL_DEVICE, name: "MacBook Pro", status: "online" },
     entries: [],
-    active: null,
     waiting: new Set(),
     asking: new Set(),
     readOnly: false,
@@ -71,10 +69,8 @@ describe("ProjectList", () => {
 
     rerender(
       <SearchableList
-        layout="column"
         computer={{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online" }}
         entries={[entry(1, { name: "Alpha" }), entry(2, { name: "Beta", pinnedAt: 100 })]}
-        active={null}
         waiting={new Set()}
         asking={new Set()}
         readOnly={false}
@@ -103,9 +99,9 @@ describe("ProjectList", () => {
     expect(activeBtns.map((b) => b.textContent?.trim())).toEqual(["Recent Unpinned", "Older Unpinned"]);
   });
 
-  it("keeps Archived collapsed until opened, searched, or holding the active PM", async () => {
+  it("keeps Archived collapsed until opened or searched", async () => {
     const user = userEvent.setup();
-    const { rerender } = renderList({
+    renderList({
       entries: [entry(1, { name: "Live" }), entry(2, { name: "Old Work", archived: true })],
     });
     const toggle = screen.getByRole("button", { name: /Archived/ });
@@ -123,22 +119,6 @@ describe("ProjectList", () => {
     expect(screen.getByRole("button", { name: /^Old Work(?:\s+Deletes|\s*$)/ })).toBeInTheDocument();
     await user.clear(screen.getByRole("searchbox"));
     expect(screen.queryByRole("button", { name: /^Old Work(?:\s+Deletes|\s*$)/ })).toBeNull();
-
-    rerender(
-      <SearchableList
-        layout="column"
-        computer={{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online" }}
-        entries={[entry(1, { name: "Live" }), entry(2, { name: "Old Work", archived: true })]}
-        active={{ device: LOCAL_DEVICE, id: 2 }}
-        waiting={new Set()}
-        asking={new Set()}
-        readOnly={false}
-        onSelect={vi.fn()}
-        onNewPm={vi.fn()}
-        onTogglePin={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole("button", { name: /^Old Work(?:\s+Deletes|\s*$)/ })).toBeInTheDocument();
   });
 
   it("turns the Archived chevron instantly, without a transform transition", async () => {
@@ -154,16 +134,15 @@ describe("ProjectList", () => {
     expect(chevron?.getAttribute("class") ?? "").not.toMatch(/transition|animate/);
   });
 
-  it("marks the active row, keeps every name at one weight, and shows an amber ask dot and a cobalt reply dot", () => {
+  it("keeps every name at one weight, and shows an amber ask dot and a cobalt reply dot", () => {
     renderList({
       entries: [entry(1, { name: "Ask PM" }), entry(2, { name: "Wait PM" }), entry(3, { name: "Read PM", text: "Done." })],
-      active: { device: LOCAL_DEVICE, id: 1 },
       asking: new Set(["1"]),
       waiting: new Set(["2"]),
     });
     const activeBtn = screen.getByRole("button", { name: /^Ask PM\s+Needs You$/ });
-    expect(activeBtn).toHaveAttribute("aria-current", "page");
-    expect(activeBtn.closest(".project-row")).toHaveClass("row-selected");
+    expect(activeBtn).not.toHaveAttribute("aria-current");
+    expect(activeBtn.closest(".project-row")).not.toHaveClass("row-selected");
     expect(screen.getByRole("button", { name: /^Wait PM\s+Your turn$/ })).toBeInTheDocument();
     const readBtn = screen.getByRole("button", { name: "Read PM" });
     const nameClasses = ["Ask PM", "Wait PM", "Read PM"].map((name) => screen.getByText(name).className);
@@ -185,14 +164,12 @@ describe("ProjectList", () => {
       onTogglePin,
     });
     await user.click(screen.getByRole("button", { name: "Pin Docs" }));
-    expect(onTogglePin).toHaveBeenCalledWith(5, true);
+    expect(onTogglePin).toHaveBeenCalledWith(5, true, LOCAL_DEVICE);
 
     rerender(
       <SearchableList
-        layout="column"
         computer={{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "offline" }}
         entries={[entry(5, { name: "Docs", pinnedAt: 100 })]}
-        active={null}
         waiting={new Set()}
         asking={new Set()}
         readOnly={true}
@@ -205,18 +182,18 @@ describe("ProjectList", () => {
     expect(unpinBtn).toBeDisabled();
     expect(unpinBtn.className).not.toContain("opacity-");
     expect(unpinBtn).toHaveClass("disabled:text-list-ink-disabled");
-    expect(document.querySelector(".avatar-tile")).toHaveAttribute("data-muted", "true");
+    expect(document.querySelector(".avatar-tile")).toBeNull();
   });
 
   it("keeps Pin as the row's only shortcut, leaving the name room; PM settings open from the conversation header", () => {
-    const { container } = renderList({ entries: [entry(7, { name: "API" })] });
+    const { container } = render(<ProjectRow entry={entry(7, { name: "API" })} deviceKey={LOCAL_DEVICE} pageLayout={false} active waiting={false} asking={false} readOnly={false} onTogglePin={vi.fn()} onSelect={vi.fn()} />);
     const shortcuts = container.querySelector(".row-shortcuts")!;
     expect(within(shortcuts as HTMLElement).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Pin API"]);
     expect(screen.queryByRole("button", { name: "API settings" })).toBeNull();
   });
 
   it("renders row shortcuts inside the hover-only class and nowhere else", () => {
-    const { container } = renderList({ entries: [entry(1, { name: "Alpha" })] });
+    const { container } = render(<ProjectRow entry={entry(1, { name: "Alpha" })} deviceKey={LOCAL_DEVICE} pageLayout={false} active waiting={false} asking={false} readOnly={false} onTogglePin={vi.fn()} onSelect={vi.fn()} />);
     const shortcuts = container.querySelectorAll(".row-shortcuts");
     expect(shortcuts).toHaveLength(1);
     const pinBtn = screen.getByRole("button", { name: "Pin Alpha" });
@@ -226,7 +203,7 @@ describe("ProjectList", () => {
     expect(css).toMatch(/@media\s*\(hover:\s*hover\)/);
   });
 
-  it("constrains a long computer name in the header so it truncates before the New PM button in desktop and phone layouts", () => {
+  it("constrains a long computer name in the header so it truncates before the New PM button in single and multi-computer layouts", () => {
     const longName = "Yuxin Zhang's MacBook Pro";
     const computers = [
       { key: LOCAL_DEVICE, name: longName, platform: "darwin", status: "online" as const, badge: 0, self: true },
@@ -242,7 +219,7 @@ describe("ProjectList", () => {
     expect(heading).toHaveAttribute("title", longName);
     expect(within(desktopHeader).getByRole("button", { name: "New project manager" })).toHaveClass("shrink-0");
 
-    rerender(<ProjectList {...props} layout="page" switcher={{ computers, onSelectComputer: vi.fn(), onManageComputers: vi.fn() }} />);
+    rerender(<ProjectList {...props} switcher={{ computers, onSelectComputer: vi.fn(), onManageComputers: vi.fn() }} />);
     const trigger = screen.getByRole("button", { name: `Switch computer (${longName})` });
     const header = trigger.closest("header")!;
     const wrapper = trigger.parentElement!;

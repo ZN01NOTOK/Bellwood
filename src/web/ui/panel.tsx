@@ -1,8 +1,9 @@
+import { StatusShimmer } from "../components/StatusShimmer.tsx";
 import { forwardRef } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./button.tsx";
-import { ArrowLeft, Loader2, X } from "./icons.ts";
+import { ArrowLeft, X } from "./icons.ts";
 
 export interface PanelHeaderProps {
   variant?: "tabs" | "detail";
@@ -40,7 +41,7 @@ export function PanelHeader({
       >
         <div className="flex h-full min-w-0 items-center gap-2">
           {hasBack && (
-            <Button variant="ghost" size="icon" embedded className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+            <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
               <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
             </Button>
           )}
@@ -51,7 +52,7 @@ export function PanelHeader({
           <Button
             variant="ghost"
             size="icon"
-            embedded
+
             className="shrink-0"
             aria-label={closeLabel}
             title={closeLabel}
@@ -71,7 +72,7 @@ export function PanelHeader({
       className={cn("work-panel-header flex h-11 shrink-0 items-center gap-2", startPad, endPad, className)}
     >
       {hasBack && (
-        <Button variant="ghost" size="icon" embedded className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+        <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
           <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
         </Button>
       )}
@@ -81,7 +82,7 @@ export function PanelHeader({
         <Button
           variant="ghost"
           size="icon"
-          embedded
+
           className="shrink-0"
           aria-label={closeLabel}
           title={closeLabel}
@@ -240,8 +241,7 @@ export function PanelState({
           className,
         )}
       >
-        <Loader2 className="size-4 shrink-0" aria-hidden="true" />
-        <span>{message ?? "Loading…"}</span>
+        <StatusShimmer text={message ?? "Loading…"} />
       </div>
     );
   }

@@ -32,7 +32,7 @@ describe("AgentStatus：消息流里的状态", () => {
     const { container } = render(<AgentStatus session={working({ step: { type: "thinking" } })} />);
     const status = screen.getByRole("status", { name: "Status" });
     expect(status).toHaveTextContent("Thinking…");
-    expect(status.firstElementChild).toHaveClass("pixel-loader");
+    expect(status.querySelector("svg")).toBeNull();
     expect(status.firstElementChild).toHaveAttribute("aria-hidden", "true");
     const dots = container.querySelector("span[aria-hidden='true']") as HTMLElement;
     expect(dots).toHaveTextContent("…");
@@ -92,14 +92,14 @@ function list(messages: ReturnType<typeof makeMessage>[], over: { pending?: Pend
   );
 }
 
-const heads = (container: HTMLElement) => Array.from(container.querySelectorAll("[data-slot='agent-head']")) as HTMLElement[];
+const turns = (container: HTMLElement) => Array.from(container.querySelectorAll("[data-turn]")) as HTMLElement[];
 const statusLine = () => screen.getByRole("status", { name: "Status" }).closest("[data-work-line]") as HTMLElement;
 
 describe("MessageList turn status below reply text", () => {
-  it("这一轮还没出回复（最后一条是用户的消息）：底部先出一轮“头像 名字”，下面一行状态", () => {
+  it("这一轮还没出回复（最后一条是用户的消息）：底部直接显示状态", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "做点事", status: "processing" })]);
-    const [head] = heads(container);
-    expect(head).toHaveTextContent(/^项目经理$/);
+    const [head] = turns(container);
+    expect(head).not.toHaveTextContent("项目经理");
     expect(statusLine()).toHaveTextContent("Writing…");
     expect(head!.closest("[data-turn]")).toHaveAttribute("data-running", "true");
     // 在用户消息后面
@@ -110,27 +110,27 @@ describe("MessageList turn status below reply text", () => {
   it("用户消息还在发（待发的）：也在底部出这一轮", () => {
     const pending: PendingMessage = { clientId: "c", text: "hi", attachments: [], phase: "sending", failure: null } as unknown as PendingMessage;
     const { container } = list([makeMessage({ id: 1, text: "旧回复" })], { pending: [pending] });
-    expect(heads(container)).toHaveLength(2);
-    expect(statusLine().closest("[data-turn]")).toBe(heads(container)[1]!.closest("[data-turn]"));
+    expect(turns(container)).toHaveLength(2);
+    expect(statusLine().closest("[data-turn]")).toBe(turns(container)[1]!.closest("[data-turn]"));
   });
 
   it("shows one status below the reply in the same turn", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "做点事" }), makeMessage({ id: 2, text: "好的" })]);
-    expect(heads(container)).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
     const turn = statusLine().closest("[data-turn]") as HTMLElement;
     expect(turn).toHaveTextContent("好的");
     expect(turn.querySelectorAll("[data-work-line]")).toHaveLength(1);
     expect(screen.getByText("好的").compareDocumentPosition(statusLine()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("一串操作和回复：一个头像，状态那一行能点开看操作", () => {
+  it("一串操作和回复：一个轮次，状态那一行能点开看操作", () => {
     const { container } = list([
       makeUserMessage({ id: 1, text: "做点事" }),
       makeToolMessage({ id: 2 }),
       makeMessage({ id: 3, text: "第二段回复" }),
       makeToolMessage({ id: 4 }),
     ]);
-    expect(heads(container)).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
     expect(statusLine()).toHaveTextContent("Writing…");
     expect(within(statusLine()).getByRole("button")).toBeInTheDocument();
   });
@@ -142,7 +142,7 @@ describe("MessageList turn status below reply text", () => {
       makeToolMessage({ id: 3 }),
       makeMessage({ id: 4, text: "这一轮回复" }),
     ]);
-    const all = heads(container);
+    const all = turns(container);
     expect(all).toHaveLength(2);
     expect(all[0]!.closest("[data-turn]")).not.toHaveAttribute("data-running");
     expect(all[1]!.closest("[data-turn]")).toHaveAttribute("data-running", "true");
@@ -150,14 +150,14 @@ describe("MessageList turn status below reply text", () => {
 
   it("这一轮结束（没有状态）：状态没了，只有一个头像", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "做点事" }), makeToolMessage({ id: 2 }), makeMessage({ id: 3, text: "好了" })], { status: null });
-    expect(heads(container)).toHaveLength(1);
+    expect(turns(container)).toHaveLength(1);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("a Worker report read as a new turn starts a fresh status card", () => {
     const { container } = list([makeMessage({ id: 1, text: "旧回复" }), makeWorkerLine({ id: 2, conversationId: 1, status: "replied", line: { event: "report", status: "done", summary: "好了" } })]);
     expect(statusLine().closest("[data-turn]")).not.toHaveTextContent("旧回复");
-    expect(heads(container).at(-1)).toHaveTextContent(/^项目经理$/);
+    expect(turns(container).at(-1)).toContainElement(statusLine());
   });
 
   it("keeps the status separate after the user messages a Worker directly", () => {
@@ -225,7 +225,7 @@ describe("Composer：发送键和停止键", () => {
     expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
     const button = screen.getByRole("button", { name: "Stop" });
     expect(button).toBeEnabled();
-    expect(button).toHaveClass("size-8", "rounded-sm", "send-button");
+    expect(button).toHaveClass("size-8", "rounded-pill", "send-button");
     expect(button.parentElement).toHaveClass("col-start-3", "justify-self-end");
     expect(button.querySelector("svg")).toHaveClass("fill-current");
     await userEvent.click(button);

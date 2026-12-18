@@ -1,6 +1,5 @@
 import type * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
-import { AccentScope, useAccentColor } from "../lib/accent-scope.tsx";
 import { cn } from "../lib/utils.ts";
 
 export const Drawer = DrawerPrimitive.Root;
@@ -9,7 +8,6 @@ export const DrawerClose = DrawerPrimitive.Close;
 export const DrawerTitle = DrawerPrimitive.Title;
 
 export function DrawerContent({ className, children, ...props }: React.ComponentProps<typeof DrawerPrimitive.Content>) {
-  const accent = useAccentColor();
   const content = (
     <>
       <DrawerPrimitive.Overlay data-slot="drawer-overlay" className="fixed inset-0 z-50 bg-[rgb(28_25_23_/_0.3)]" />
@@ -27,5 +25,5 @@ export function DrawerContent({ className, children, ...props }: React.Component
       </DrawerPrimitive.Content>
     </>
   );
-  return <DrawerPrimitive.Portal>{accent === null ? content : <AccentScope color={accent}>{content}</AccentScope>}</DrawerPrimitive.Portal>;
+  return <DrawerPrimitive.Portal>{content}</DrawerPrimitive.Portal>;
 }

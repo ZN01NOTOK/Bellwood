@@ -89,7 +89,7 @@ export function GraphMenu({ graph }: { graph: TaskGraph }): React.ReactElement {
         <PopoverContent variant="menu" align="end" className="w-52">
           <button
             type="button"
-            className="flex h-8 w-full cursor-pointer items-center rounded-xs px-2 text-left type-control text-danger transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
+            className="flex h-8 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
             onClick={() => {
               setMenuOpen(false);
               setConfirming(true);

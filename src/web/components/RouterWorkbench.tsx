@@ -1,4 +1,5 @@
-import { ChevronRight, Loader2, TriangleAlert, X } from "../ui/icons.ts";
+import { StatusShimmer } from "./StatusShimmer.tsx";
+import { ChevronRight, TriangleAlert, X } from "../ui/icons.ts";
 import {
   memo,
   useCallback,
@@ -41,11 +42,9 @@ import type {
 import { useMobileShell } from "../shell-layout.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { uploadFiles, type DraftSlot, type StagedFiles } from "../upload.ts";
-import { Avatar } from "./Avatar.tsx";
 import { DraftComposer } from "./Composer.tsx";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
-import { RouterAvatar } from "./RouterAvatar.tsx";
 import { RouterCapabilitiesPopover } from "./RouterCapabilitiesPopover.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
@@ -123,7 +122,6 @@ interface ClosedRouterDraft {
   question: string;
   deviceKey: string;
   conversationId: ConversationId;
-  look: Parameters<typeof Avatar>[0]["look"];
 }
 
 function closedDraftOf(entry: FleetDecisionEntry): ClosedRouterDraft {
@@ -134,7 +132,6 @@ function closedDraftOf(entry: FleetDecisionEntry): ClosedRouterDraft {
     question: entry.decision.question,
     deviceKey: entry.deviceKey,
     conversationId: entry.decision.conversationId,
-    look: entry.look,
   };
 }
 
@@ -157,7 +154,6 @@ const ClosedRouterDraftCard = memo(function ClosedRouterDraftCard({
           className="touch-target inline-flex cursor-pointer items-center gap-2 text-left font-semibold text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
           onClick={() => onOpenConversation(closed.deviceKey, closed.conversationId)}
         >
-          <Avatar look={closed.look} size={24} />
           <span className="truncate">{closed.pmName}</span>
         </button>
         <span className="rounded-xs bg-panel px-2 py-0.5 text-xs font-medium text-muted-foreground">Closed</span>
@@ -229,7 +225,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
           >
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <ChevronRight
-                className={cn("size-pixel-sm shrink-0 transition-transform", !collapsed && "rotate-90")}
+                className={cn("size-3 shrink-0 transition-transform", !collapsed && "rotate-90")}
                 aria-hidden="true"
               />
               <span className="truncate">Needs You</span>
@@ -277,7 +273,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                       )}
                       onClick={() => onSelectKey(entry.decision.key)}
                     >
-                      <Avatar look={entry.look} size={20} />
                       <span className="shrink-0 text-minor font-medium text-foreground">
                         {entry.decision.pmName}
                       </span>
@@ -298,7 +293,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                         {formatTime(entry.decision.createdAt)}
                       </span>
-                      <ChevronRight className="size-pixel-sm shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                     </button>
                   );
                 })}
@@ -329,17 +324,14 @@ function decisionInstanceToken(entry: FleetDecisionEntry): string {
 function TargetChip({
   label,
   deviceName,
-  look,
   onRemove,
 }: {
   label: string;
   deviceName: string | null;
-  look: Parameters<typeof Avatar>[0]["look"];
   onRemove: () => void;
 }) {
   return (
     <li className="flex max-w-full items-center gap-1.5 rounded-xs bg-panel py-1 pr-1 pl-2.5 text-minor text-foreground">
-      <Avatar look={look} size={16} />
       <span className="truncate font-medium">{label}</span>
       {deviceName !== null && <span className="shrink-0 text-xs text-muted-foreground">{deviceName}</span>}
       <button type="button" className={CHIP_REMOVE_CLASS} aria-label={`Remove target ${label}`} onClick={onRemove}>
@@ -697,7 +689,6 @@ export const RouterWorkbench = memo(function RouterWorkbench({
         <TargetChip
           label={selectedTarget.label}
           deviceName={view.multiDevice || !selectedTarget.self ? selectedTarget.deviceName : null}
-          look={selectedTarget.look}
           onRemove={() => draft.setTarget(null)}
         />
       ) : null,
@@ -760,11 +751,10 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>
         <header
           data-window-drag
-          className="flex h-11 min-w-0 shrink-0 items-center justify-between gap-3 overflow-hidden border-b border-border pr-3 pl-4"
+          className="flex h-[var(--topbar-height)] min-w-0 shrink-0 items-center justify-between gap-3 overflow-hidden pr-3 pl-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {leading}
-            <RouterAvatar size={24} working={!showHostLoading && stream.turns.some((entry) => entry.status === "planning")} />
             <h1 className="shrink-0 text-title font-semibold text-foreground">Router</h1>
             {hostReconnecting && (
               <span className="min-w-0 truncate text-xs text-muted-foreground">Connecting…</span>
@@ -788,8 +778,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
 
         {showHostLoading ? (
           <div role="status" className="flex flex-1 items-center justify-center gap-2 px-6 text-minor text-muted-foreground">
-            <Loader2 className="size-4" aria-hidden="true" />
-            <span>Connecting…</span>
+            <StatusShimmer text="Connecting…" />
           </div>
         ) : (
           <RouterStream

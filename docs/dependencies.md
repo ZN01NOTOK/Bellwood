@@ -38,7 +38,6 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `tailwindcss` and `@tailwindcss/vite`: Styling (`styles.css`).
 - `lucide-react`: Smooth-line UI icons re-exported from `src/web/ui/icons.ts` alongside custom device-type and pinned SVGs.
 - `react-resizable-panels`: Resizable multi-column shell panes with min and max bounds (`src/web/ui/resizable.tsx`).
-- `lato-font`: Bundled Lato 2.015 web fonts in the `400`, `500`, and `600` weights, used unmodified (`src/web/styles.css`, preloaded by `vite.config.ts`).
 - `clsx` and `tailwind-merge`: Class merging in `cn()` (`lib/utils.ts`). `class-variance-authority`: button variants (`ui/button.tsx`).
 - `qrcode-generator`: QR code rendering in `components/QrCode.tsx` and terminal QR output in `src/feishu/main.ts`.
 - Markdown rendering: `react-markdown`, `remark-gfm`, `remark-breaks`, `remark-cjk-friendly`, and `remark-cjk-friendly-gfm-strikethrough` (`components/Markdown.tsx`).
@@ -48,7 +47,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 ### UI primitives (`src/web/ui/`)
 
 - Built on Radix primitives with `shadcn/ui` styling conventions. The repository has **no `components.json` and no `@/` path alias**, so `shadcn add` cannot run directly.
-- Installed primitives: `button` (`@radix-ui/react-slot` and `class-variance-authority`), `input`, `select` (`@radix-ui/react-select`), `resizable` (`react-resizable-panels`), `dialog` (`@radix-ui/react-dialog`), `drawer` (`vaul`, wrapped only in `src/web/ui/drawer.tsx`), `popover` (`@radix-ui/react-popover`), `tabs` (`@radix-ui/react-tabs`), `collapsible` (`@radix-ui/react-collapsible`), `avatar` (`@radix-ui/react-avatar`), and `switch`. `ChoiceRows.tsx`, `RouterModelPicker.tsx`, and `CapabilityScopeSwitch.tsx` use `@radix-ui/react-radio-group` directly.
+- Installed primitives: `button` (`@radix-ui/react-slot` and `class-variance-authority`), `input`, `select` (`@radix-ui/react-select`), `resizable` (`react-resizable-panels`), `dialog` (`@radix-ui/react-dialog`), `drawer` (`vaul`, wrapped only in `src/web/ui/drawer.tsx`), `popover` (`@radix-ui/react-popover`), `tabs` (`@radix-ui/react-tabs`), `collapsible` (`@radix-ui/react-collapsible`), and `switch`. `ChoiceRows.tsx`, `RouterModelPicker.tsx`, and `CapabilityScopeSwitch.tsx` use `@radix-ui/react-radio-group` directly.
 - Not installed: `Sheet`, `Textarea`, `Tooltip`, `DropdownMenu`, `ScrollArea`, and `Sonner`.
 - To add a primitive: inspect upstream source with `pnpm dlx shadcn@latest view <name>`, copy it into `src/web/ui/<name>.tsx` with relative imports (`../lib/utils.ts`), install any runtime package with `pnpm add`, and align styles with `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, and `docs/ui-standard.md`.
 

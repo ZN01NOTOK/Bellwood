@@ -13,7 +13,7 @@ export function SearchField({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  /** list: the solid lighter-wood field on the year rings of the PM list. */
+  /** list: the list search field. */
   tone?: "default" | "list";
   className?: string;
 }) {

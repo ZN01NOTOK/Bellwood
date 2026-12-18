@@ -1684,7 +1684,7 @@ describe("web-guard：src/web 代码守卫", () => {
     const scriptInputs = files.map((file) => ({ file: relative(WEB_DIR, file), content: readFileSync(file, "utf8") }));
     const result = checkInfiniteAnimations(cssInputs, scriptInputs);
     expect(result.infiniteRefs.map((ref) => ref.name)).toEqual(
-      expect.arrayContaining(["status-shimmer", "status-shimmer-counter", "slime-hop-working", "bell-swing-working"]),
+      expect.arrayContaining(["status-shimmer", "status-shimmer-counter"]),
     );
     expect(result.violations).toEqual([]);
   });
@@ -1761,7 +1761,6 @@ describe("web-guard：src/web 代码守卫", () => {
       const rel = relative(WEB_DIR, file).replaceAll("\\", "/");
       const lines = stripComments(readFileSync(file, "utf8")).split("\n");
       lines.forEach((line, index) => {
-        if (rel === "components/Avatar.tsx" && line.includes('neutral ? "piece" : "main"')) return;
         if (pieceWord.test(line)) hits.push(`${rel}:${index + 1}: ${line.trim()}`);
       });
     }
@@ -1814,7 +1813,7 @@ describe("web-guard：src/web 代码守卫", () => {
         "border",
         "border-danger-line",
         "bg-danger-soft",
-        "text-danger",
+        "text-foreground",
         "hover:bg-danger-hover",
         "active:bg-danger-press",
       ]),

@@ -416,7 +416,7 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     }
   });
 
-  it("回复框是卡片列表的最后一行：不自带框，靠上方细线和卡片外框收住，Send 图标按钮在行里；支持 Shift+Enter 换行且输入框继承正文阅读字号", async () => {
+  it("卡片底部保留独立胶囊回复框和发送键，支持 Shift+Enter 换行并继承正文阅读字号", async () => {
     await boot(twoPms([ask({ id: 3, text: "纯文本提问，没有选项" })]));
     const card = document.querySelector('[data-message-id="3"] [data-ask-card]') as HTMLElement;
     const input = within(card).getByRole("textbox", { name: "Your reply" });
@@ -428,10 +428,10 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     const row = input.closest("[data-card-reply]")!;
     expect(row).toContainElement(send);
     expect(row).toHaveAttribute("data-card-reply", "row");
-    expect(row).toHaveClass("-mx-4", "-mb-4", "border-t", "border-border");
+    expect(row).toHaveClass("card-reply-row", "-mx-4", "pl-4");
     expect(row.className).not.toMatch(/shadow-\[var\(--shadow-tile\)\]|border-border-strong|rounded-sm/);
-    expect(card).toHaveClass("overflow-hidden", "rounded-sm");
-    expect(send).toHaveClass("size-8", "rounded-xs", "send-button");
+    expect(card).toHaveClass("overflow-hidden", "rounded-shell");
+    expect(send).toHaveClass("size-8", "rounded-pill", "send-button");
 
     fireEvent.change(input, { target: { value: "第一行" } });
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
@@ -451,7 +451,7 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     );
     const card = document.querySelector('[data-message-id="1"] [data-ask-card]') as HTMLElement;
     const other = document.querySelector('[data-message-id="2"] [data-ask-card]') as HTMLElement;
-    expect(card).toHaveClass("border-chat-wait-line", "bg-chat-wait");
+    expect(card).toHaveClass("rounded-shell", "bg-chat-wait");
     expect(card).toHaveAttribute("data-unanswered", "true");
     const buttons = within(card).getAllByRole("button").filter((b) => b.hasAttribute("data-ask-option"));
     expect(buttons[0]).not.toBeDisabled();
@@ -465,7 +465,7 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
       ]),
     );
     expect(api.calls.filter((c) => c.path === "/api/conversations/1/messages")).toEqual([]);
-    expect(card).toHaveClass("border-border", "bg-background");
+    expect(card).toHaveClass("rounded-shell", "bg-chat-wait");
     expect(card).not.toHaveAttribute("data-unanswered");
     expect(buttons[0]).toBeDisabled();
     expect(buttons[1]).toBeDisabled();
@@ -473,8 +473,7 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     expect(buttons[1]).toHaveClass("bg-chat-chosen");
     expect(buttons[0]).not.toHaveAttribute("data-chosen");
     for (const b of buttons) expect(b.className).not.toMatch(/btn-raised|tile-open|shadow/);
-    // 回答后卡片收在最后一行：列表贴到卡片底边，不留一截白边
-    expect(buttons[1]!.closest("[role='group']")).toHaveClass("-mb-4");
+    expect(buttons[1]!.closest("[role='group']")).not.toHaveClass("-mb-4");
     for (const b of within(other).getAllByRole("button").filter((x) => x.hasAttribute("data-ask-option"))) expect(b).not.toBeDisabled();
   });
 

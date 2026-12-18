@@ -48,7 +48,7 @@ function PmModelEditorBody({
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col gap-2">
       <AgentRows
         value={agent.draft}
         onChange={agent.change}
@@ -158,7 +158,7 @@ export const PmModelSwitcher = memo(function PmModelSwitcher({
         side="top"
         align="end"
         aria-label="Model"
-        className="w-72 px-4 py-3"
+        className="pm-model w-88 px-4 py-3"
         onInteractOutside={(e) => {
           if (saving) e.preventDefault();
         }}

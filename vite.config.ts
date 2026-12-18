@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { PRODUCT_NAME } from "./src/shared/names.ts";
+import { THEME_CONFIG } from "./src/shared/ui-tokens.ts";
 import { webManifest } from "./src/web/pwa-manifest.ts";
 
 // Kept local so editing src/shared/limits.ts does not invalidate Vite's config and trigger a full Vitest run.
@@ -39,18 +40,24 @@ const productName: Plugin = {
   transformIndexHtml: (html) => html.replaceAll("%PRODUCT_NAME%", PRODUCT_NAME),
 };
 
-// The Lato faces start downloading with the HTML instead of after the first layout, so the first paint is already in Lato.
-const LATO_FILE = /[\\/]lato-font[\\/]fonts[\\/]/;
-const preloadFonts: Plugin = {
-  name: "preload-fonts",
-  apply: "build",
-  transformIndexHtml: {
-    order: "post",
-    handler: (_html, ctx) =>
-      Object.values(ctx.bundle ?? {})
-        .filter((file) => file.type === "asset" && file.originalFileNames.some((name) => LATO_FILE.test(name)))
-        .map((file) => ({ tag: "link", attrs: { rel: "preload", href: `/${file.fileName}`, as: "font", type: "font/woff2", crossorigin: true }, injectTo: "head" as const })),
-  },
+const initialTheme: Plugin = {
+  name: "initial-theme",
+  transformIndexHtml: (html) => html.replace(/<meta name="theme-color"[^>]*>/, (meta) => `${meta}
+    <script>
+      (() => {
+        const { key, query, legacy, backgrounds } = ${JSON.stringify(THEME_CONFIG)};
+        let choice;
+        try { choice = localStorage.getItem(key); } catch {}
+        if (Object.hasOwn(legacy, choice)) {
+          choice = legacy[choice];
+          try { localStorage.setItem(key, choice); } catch {}
+        }
+        const theme = choice === "dark" || choice === "light" ? choice : matchMedia(query).matches ? "dark" : "light";
+        const root = document.documentElement;
+        root.dataset.uiTheme = root.style.colorScheme = theme;
+        root.style.backgroundColor = document.querySelector('meta[name="theme-color"]').content = backgrounds[theme];
+      })();
+    </script>`),
 };
 
 /**
@@ -73,7 +80,7 @@ const pwa: Plugin = {
 
 export default defineConfig({
   root: "src/web",
-  plugins: [react(), tailwindcss(), productName, pwa, preloadFonts],
+  plugins: [react(), tailwindcss(), productName, pwa, initialTheme],
   // Service Worker（sw.ts）不引 names.ts（会被拆成共享的 chunk，普通 Service Worker 不能 import），产品名从这里填
   define: { __PRODUCT_NAME__: JSON.stringify(PRODUCT_NAME) },
   build: {

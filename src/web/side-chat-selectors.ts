@@ -1,18 +1,10 @@
-import { MAX_OPEN_SIDE_CHATS_PER_PM, type PmId } from "../shared/index.ts";
+import type { PmId } from "../shared/index.ts";
 import { workersOf, type WorkerEntry } from "./selectors.ts";
 import type { HubState } from "./state.ts";
 
 export interface PartitionedActiveWorkers {
   readonly sideChats: readonly WorkerEntry[];
   readonly taskWorkers: readonly WorkerEntry[];
-}
-
-export interface MoveDraftToSideChatEligibility {
-  pmBusy: boolean;
-  hasDraft: boolean;
-  archived: boolean;
-  readOnly: boolean;
-  openSideChatCount: number;
 }
 
 const partitions = new WeakMap<readonly WorkerEntry[], PartitionedActiveWorkers>();
@@ -32,8 +24,4 @@ export function partitionActiveWorkers(workers: readonly WorkerEntry[]): Partiti
 
 export function openSideChatsOfPm(state: HubState, pmId: PmId): readonly WorkerEntry[] {
   return partitionActiveWorkers(workersOf(state, pmId)).sideChats;
-}
-
-export function canMoveDraftToSideChat(input: MoveDraftToSideChatEligibility): boolean {
-  return input.pmBusy && input.hasDraft && !input.archived && !input.readOnly && input.openSideChatCount < MAX_OPEN_SIDE_CHATS_PER_PM;
 }

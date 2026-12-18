@@ -5,9 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALLOWED_LINE_HEIGHTS,
   ALLOWED_TAILWIND_RADII,
-  AVATAR_SIZE_REM,
-  BAY_BLUE_COLORS,
-  CARBON_COLORS,
+  DARK_COLORS,
   CONCENTRIC_RADIUS_TOLERANCE_PX,
   CONTRAST_PAIRS,
   CONTROL_HEIGHT_REM,
@@ -270,17 +268,12 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
   // 5. Shell geometry across styles.css, src/web/limits.ts, and apps/macos/MainWindowController.swift
   const geometryPairs: readonly [string, number][] = [
     ["--topbar-height", SHELL_GEOMETRY_PX.topbarHeight],
-    ["--frame-inset", SHELL_GEOMETRY_PX.frameInset],
     ["--shell-gap", SHELL_GEOMETRY_PX.shellGap],
   ];
   for (const [prop, px] of geometryPairs) {
     if (rootDecls.get(prop) !== `${px}px`) {
       errors.push(`styles.css :root ${prop} is "${rootDecls.get(prop) ?? "<missing>"}", expected "${px}px"`);
     }
-  }
-  const frameMatch = /SHELL_FRAME_PX\s*=\s*SHELL_GEOMETRY_PX\.frameInset\b|SHELL_FRAME_PX\s*=\s*(\d+)/.exec(limitsSource);
-  if (frameMatch === null || (frameMatch[1] !== undefined && Number(frameMatch[1]) !== SHELL_GEOMETRY_PX.frameInset)) {
-    errors.push(`src/web/limits.ts SHELL_FRAME_PX does not match SHELL_GEOMETRY_PX.frameInset (${SHELL_GEOMETRY_PX.frameInset})`);
   }
   const gapMatch = /SHELL_GAP_PX\s*=\s*SHELL_GEOMETRY_PX\.shellGap\b|SHELL_GAP_PX\s*=\s*(\d+)/.exec(limitsSource);
   if (gapMatch === null || (gapMatch[1] !== undefined && Number(gapMatch[1]) !== SHELL_GEOMETRY_PX.shellGap)) {
@@ -344,15 +337,17 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
 function checkContrastPairs(
   tokens: Readonly<Record<SolidColorToken, string>>,
   pairs: readonly ContrastPair[],
+  dark = false,
 ): string[] {
   const errors: string[] = [];
   for (const pair of pairs) {
     const fgHex = tokens[pair.fg];
     const bgHex = tokens[pair.bg];
     const ratio = contrastRatio(fgHex, bgHex);
-    if (ratio < pair.minRatio) {
+    const minimum = dark ? pair.darkMinRatio ?? pair.minRatio : pair.minRatio;
+    if (ratio < minimum) {
       errors.push(
-        `${pair.fg} (${fgHex}) on ${pair.bg} (${bgHex}) [${pair.scope}]: contrast ${ratio.toFixed(2)}:1 < required ${pair.minRatio}:1`,
+        `${pair.fg} (${fgHex}) on ${pair.bg} (${bgHex}) [${pair.scope}]: contrast ${ratio.toFixed(2)}:1 < required ${minimum}:1`,
       );
     }
   }
@@ -416,7 +411,7 @@ function splitCssRadiusTokens(value: string): string[] {
 }
 
 const ALLOWED_RADIUS_TOKEN_RE =
-  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|panel)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|panel)\)[^)]*\))$/i;
+  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|panel|card|menu|shell|pill)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|panel|card|menu|shell|pill)\)[^)]*\))$/i;
 
 function findCssOffScaleRadius(file: string, rawCss: string): ContractHit[] {
   const css = stripCssComments(rawCss);
@@ -1061,22 +1056,21 @@ describe("UI TypeScript contract and enforcement guards", () => {
   it("keeps ui-tokens.ts and ui-rules.ts structurally complete, valid, and free of scarlet hexes", () => {
     expect(UI_SCALES).toEqual(["sm", "md", "lg", "xl"]);
     expect(Object.keys(UI_SCALE_LABELS)).toEqual([...UI_SCALES]);
-    expect(FONT_WEIGHTS).toEqual([400, 500, 600, 700, 900]);
+    expect(FONT_WEIGHTS).toEqual([400, 500, 600, 700]);
     expect(STROKE_PX.hairline).toBe(1);
-    expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12 });
+    expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12, card: 16, menu: 20, shell: 28, pill: 9999 });
     expect(CONCENTRIC_RADIUS_TOLERANCE_PX).toBe(2);
     expect(ALLOWED_TAILWIND_RADII.length).toBeGreaterThanOrEqual(8);
     expect(ALLOWED_TAILWIND_RADII).not.toContain("rounded-tile");
     const spaceKeys = Object.keys(SPACE_REM) as SpaceToken[];
     const typeRoleKeys = Object.keys(TYPE_ROLES) as TypeRole[];
-    expect(spaceKeys.length).toBe(9);
+    expect(spaceKeys.length).toBe(13);
     expect(Object.keys(SEMANTIC_SPACING_REM).length).toBe(12);
     expect(PHYSICAL_PX_ALLOWLIST.length).toBe(6);
     expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(8);
     expect(typeRoleKeys.length).toBe(13);
     expect(CONTROL_HEIGHT_REM.header).toBe(2.75);
     expect(ICON_SIZE_REM).toEqual({ micro: 0.75, standard: 1, rail: 1.25, hero: 2 });
-    expect(AVATAR_SIZE_REM).toEqual({ xs: 1, sm: 1.5, md: 2, lg: 2.75 });
 
     const scarletSet = new Set(FORBIDDEN_SCARLET_HEXES.map((h) => h.toLowerCase()));
     const assertValidNonScarletHex = (label: string, hex: string): void => {
@@ -1096,7 +1090,6 @@ describe("UI TypeScript contract and enforcement guards", () => {
     }
 
     expect(OPTICAL_ALPHA_ALLOWLIST.map((e) => e.id)).toEqual([
-      "wood-surface-overlays",
       "elevation-shadows",
       "modal-drawer-scrim",
       "scroll-mask-and-scrollbar",
@@ -1133,8 +1126,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(checkContrastPairs(SOLID_COLOR_TOKENS, CONTRAST_PAIRS)).toEqual([]);
   });
 
-  it.each([["bay", BAY_BLUE_COLORS], ["carbon", CARBON_COLORS]] as const)("keeps the %s root palette in sync with its accessible solid colors", (name, palette) => {
-    expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, ...palette }, CONTRAST_PAIRS)).toEqual([]);
+  it.each([["dark", DARK_COLORS]] as const)("keeps the %s root palette in sync with its accessible solid colors", (name, palette) => {
+    expect(checkContrastPairs(palette, CONTRAST_PAIRS, true)).toEqual([]);
     const root = splitCssBlocksAndDeclarations(stripCssComments(stylesCss));
     const colors = new Map<string, string>();
     walkCssBlocks(root.blocks, [], (block, ancestors) => {
@@ -1183,9 +1176,9 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;\n  --text-unregistered: 2.25rem;")
         .replace("--motion-press: 120ms;", "--motion-press: 140ms;")
         .replace("--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);", "--ease-standard: cubic-bezier(0.5, 0, 0.5, 1);\n  --ease-extra: cubic-bezier(0.1, 0.2, 0.3, 1);")
-        .replace("font-size: 128.125%;", "font-size: 130%;");
-      const mutatedLimits = limitsSource.replace(/SHELL_FRAME_PX = [^;]+;/, "SHELL_FRAME_PX = 9;");
-      const mutatedSwift = swiftSource.replace("webTopBarHeight: CGFloat = 40", "webTopBarHeight: CGFloat = 44");
+        .replace("font-size: 118.75%;", "font-size: 130%;");
+      const mutatedLimits = limitsSource.replace(/SHELL_GAP_PX = [^;]+;/, "SHELL_GAP_PX = 9;");
+      const mutatedSwift = swiftSource.replace("webTopBarHeight: CGFloat = 44", "webTopBarHeight: CGFloat = 40");
 
       const errs = checkCssTokenSync(mutatedCss, mutatedLimits, mutatedSwift);
       expect(errs).toEqual(
@@ -1200,7 +1193,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
           expect.stringContaining("--ease-standard"),
           expect.stringContaining("--ease-extra"),
           expect.stringContaining('html[data-ui-scale="xl"]'),
-          expect.stringContaining("SHELL_FRAME_PX"),
+          expect.stringContaining("SHELL_GAP_PX"),
           expect.stringContaining("webTopBarHeight"),
         ]),
       );
@@ -1278,10 +1271,9 @@ describe("UI TypeScript contract and enforcement guards", () => {
     it("Check 7a negative control: catches non-allowlisted CSS alpha, modern color functions, percentage/SVG opacity, and selector allowlist bypasses", () => {
       const ok = `
         :root {
-          --rail-hover: rgb(255 244 228 / 0.12);
           --shadow-dialog: 0 2px 6px rgb(28 25 23 / 0.08);
         }
-        .wood-rings { --border: rgb(255 244 228 / 0.12); }
+
         .drawer-scrim::before { background-color: rgb(28 25 23 / 0.3); }
         .side-chat-trigger-label { opacity: 0; }
         .side-chat-trigger:hover:not(:disabled) .side-chat-trigger-label { opacity: 1; }
@@ -1311,11 +1303,11 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .messages[data-scrolling] .card { scrollbar-color: rgba(0, 0, 0, 0.5) transparent; }
         .messages::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.5); }
         .messages::-webkit-scrollbar-thumb .card { background: rgba(0, 0, 0, 0.5); }
-        .wood-rings .card { --border: rgba(0, 0, 0, 0.5); }
-        .wood-rings > .card { --border: rgba(0, 0, 0, 0.5); }
-        .wood-rings.card { --border: rgba(0, 0, 0, 0.5); }
-        .wood-rings[data-card] { --border: rgba(0, 0, 0, 0.5); }
-        .wood-rings:hover .card { --border: rgba(0, 0, 0, 0.5); }
+        .side-surface .card { --border: rgba(0, 0, 0, 0.5); }
+        .side-surface > .card { --border: rgba(0, 0, 0, 0.5); }
+        .side-surface.card { --border: rgba(0, 0, 0, 0.5); }
+        .side-surface[data-card] { --border: rgba(0, 0, 0, 0.5); }
+        .side-surface:hover .card { --border: rgba(0, 0, 0, 0.5); }
         .on-frame .card { --groove-dark: rgba(0, 0, 0, 0.5); }
         .side-chat-trigger-label .child { opacity: 0; }
         .a.b[data-scrolling] { scrollbar-color: rgba(0, 0, 0, 0.5) transparent; }
@@ -1460,8 +1452,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
     it("HIG CSS guards negative controls: catches --text-body hijack, layout physical px, raw motion durations, and loose/exceeded baselines", () => {
       const okCss = `
-        :root { --topbar-height: 40px; --motion-press: 120ms; }
-        .topbar-router { height: calc(var(--topbar-height) - 12px); }
+        :root { --topbar-height: 44px; --motion-press: 120ms; }
+        .window-controls-space { height: var(--topbar-height); }
         .pane-handle { width: 6px; margin-inline: -3px; }
         .panel { padding: var(--panel-pad-top) var(--panel-pad-x); transition: color var(--motion-press) ease-out; }
         @media (pointer: coarse) { .touch-target::after { min-width: 44px; min-height: 44px; } }
@@ -1473,14 +1465,14 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
       const badCss = `
         [data-shell="desktop"] .chat-text { --text-body: var(--text-minor); }
-        [data-router-quick] { --text-body: var(--text-minor); }
+        [data-router-turn] { --text-body: var(--text-minor); }
         .settings-sheet { --text-body: var(--text-minor); }
-        .settings-sheet { [data-router-quick] { --text-body: var(--text-minor); } }
+        .settings-sheet { [data-router-turn] { --text-body: var(--text-minor); } }
         .panel-box { padding: 12px 20px; width: 28px; }
-        .topbar-router-popover { padding: 12px; }
+        .window-controls-space-popover { padding: 12px; }
         .shell-topbar-custom { height: 48px; }
         .pane-handle-custom { width: 12px; }
-        .topbar-router .popover-card { padding: 12px; }
+        .window-controls-space .popover-card { padding: 12px; }
         .turn-progress-item-custom { width: 1.35px; }
         .fade { transition: opacity 150ms ease; animation: pop 240ms linear; }
       `;

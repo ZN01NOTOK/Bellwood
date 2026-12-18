@@ -210,15 +210,10 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
         if (observation.viewport.kind === "desktop") {
           desktopStep += 1;
           if (desktopStep === 1) {
-            const computerBtn = observation.a11yNodes.find(
-              (n) => n.role === "button" && n.name !== "" && n.name !== "Router" && n.name !== "Settings" && n.name !== "Usage" && !/send|message|router/i.test(n.name),
-            );
             return {
-              thought: "Clicking the computer rail item to open project list.",
+              thought: "Opening Router from the workspace sidebar.",
               confusion: null,
-              action: computerBtn
-                ? { kind: "click_label", role: "button", label: computerBtn.name }
-                : { kind: "finish", achieved: false, summary: "No computer button found" },
+              action: { kind: "click_label", role: "button", label: "Router" },
             };
           }
           if (desktopStep === 2) {
@@ -232,7 +227,7 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
             return {
               thought: "Clicking the plus button via normalized [0,1000] click_point.",
               confusion: null,
-              action: { kind: "click_point", x: 266, y: 88 },
+              action: { kind: "click_point", x: 180, y: 145 },
             };
           }
           return {
@@ -266,8 +261,11 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
     expect(seen[0]?.a11yText).toMatch(/Router|All clear/i);
     expect(seen[1]?.a11yNodes.some((n) => n.role === "button" && /New project manager/i.test(n.name))).toBe(true);
     expect(trace.steps.some((s) => s.noiseReason !== null && /click_point|bounds|coordinate/i.test(s.noiseReason))).toBe(true);
-    const dialogObs = seen.find((o) => o.viewport.kind === "desktop" && o.a11yNodes.some((n) => n.role === "dialog" || (/New project manager/i.test(n.name) && o.a11yText.includes("Create"))));
-    expect(dialogObs).toBeDefined();
+    const dialogObs = seen.find((o) => o.viewport.kind === "desktop" && o.a11yNodes.some((n) => n.role === "dialog"));
+    expect(dialogObs?.a11yNodes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "heading", name: "New project manager" }),
+      expect.objectContaining({ role: "button", name: "Create" }),
+    ]));
     const narrowObs = seen.find((o) => o.viewport.kind === "narrow");
     expect(narrowObs).toBeDefined();
     expect(narrowObs?.a11yNodes.some((n) => n.role === "dialog")).toBe(false);

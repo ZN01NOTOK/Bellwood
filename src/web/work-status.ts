@@ -50,6 +50,7 @@ export function nodeWorkStatusOf(
   },
   graphStatus: TaskGraph["status"] = "active",
 ): WorkStatus {
+  if (node.status === "done" && !node.skipped && node.artifact?.reviewVerdict === "FAIL") return "failed";
   if (node.status === "cancelled" || graphStatus === "cancelled") {
     return node.status === "done" ? (node.skipped === true ? "skipped" : "done") : "cancelled";
   }

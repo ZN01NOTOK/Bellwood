@@ -866,9 +866,14 @@ it("keeps a scoped Worker link after a temporary lookup failure and retries on t
   expect(await screen.findByText("Couldn't load this Worker")).toBeVisible();
   expect(location.hash).toBe(requested);
   expect(screen.queryByText("Worker not found")).toBeNull();
+  const main = within(screen.getByRole("main"));
+  expect(main.getByRole("heading", { name: "Couldn't load project" })).toBeVisible();
+  expect(main.queryByText("Loading project…")).toBeNull();
+  expect(main.queryByRole("textbox", { name: "Message" })).toBeNull();
   fleet.remote.lookup = () => ({ status: 200, body: { conversations: [worker], sessions: [] } });
   await user.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Verified old work")).toBeVisible();
+  expect(within(screen.getByRole("main")).queryByRole("heading", { name: "Couldn't load project" })).toBeNull();
   expect(location.hash).toBe(requested);
   expect(fleet.remote.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(2);
   expect(fleet.local.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(0);

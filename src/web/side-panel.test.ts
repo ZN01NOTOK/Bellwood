@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { workPanelExitsOf, workPanelOf } from "./side-panel.ts";
+import { liveReturnSource, workPanelExitsOf, workPanelOf, type WorkPanelReturnTarget } from "./side-panel.ts";
 
 const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
 
@@ -72,5 +72,28 @@ describe("workPanelExitsOf", () => {
   it("gives top-level tabs and Info summary no back arrow", () => {
     expect(workPanelExitsOf({ kind: "tab", tab: "active" }, conv)).toEqual({ close: conv, back: null });
     expect(workPanelExitsOf({ kind: "info", pmId: 5, page: null }, conv)).toEqual({ close: conv, back: null });
+  });
+});
+
+describe("liveReturnSource", () => {
+  const source = { deviceKey: "local", pmId: 2, pmConversationId: 2, page: "#/c/2" };
+  const target: WorkPanelReturnTarget = { kind: "tab", tab: "active", source };
+
+  it("returns the source when this visit was pushed from its page on the same computer", () => {
+    expect(liveReturnSource(target, "local", "#/c/2")).toBe(source);
+  });
+
+  it("ignores the same conversation id reached on another computer", () => {
+    expect(liveReturnSource(target, TOKYO, "#/c/2")).toBeNull();
+  });
+
+  it("ignores an origin left over from an earlier visit or a direct link", () => {
+    expect(liveReturnSource(target, "local", "#/router")).toBeNull();
+    expect(liveReturnSource(target, "local", undefined)).toBeNull();
+  });
+
+  it("ignores targets captured without a PM page", () => {
+    expect(liveReturnSource({ kind: "tab", tab: "active" }, "local", "#/c/2")).toBeNull();
+    expect(liveReturnSource(null, "local", "#/c/2")).toBeNull();
   });
 });

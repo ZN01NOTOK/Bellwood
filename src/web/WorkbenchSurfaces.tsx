@@ -137,7 +137,10 @@ function ConversationPane({
     <>
       <header data-shell-header data-window-drag className="flex h-11 shrink-0 items-center px-3">{leading}</header>
       {notices}
-      <FullPage busy={!c.workerOwnerMissing} title={c.workerOwnerMissing ? "Project not available yet" : "Loading project…"} />
+      <FullPage
+        busy={!c.workerOwnerMissing && !c.workerLookupFailed}
+        title={c.workerOwnerMissing ? "Project not available yet" : c.workerLookupFailed ? "Couldn't load project" : "Loading project…"}
+      />
     </>
   );
   if (c.active && c.view) {

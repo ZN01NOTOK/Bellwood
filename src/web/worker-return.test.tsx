@@ -12,9 +12,12 @@ import {
   makePm,
   makeSession,
   makeSnapshot,
+  makeUserMessage,
   makeWorkerConversation,
   makeWorkerLine,
 } from "./test-utils.ts";
+
+const NOTES = { id: "0000000000000001", name: "notes.md", path: "/tmp/notes.md", size: 12, mime: "text/markdown" };
 
 let api: FakeApi;
 let release: (pmId: number) => void;
@@ -27,7 +30,10 @@ function snapshot(): StateSnapshot {
     pms: [makePm({ id: 1, name: "小林" }), makePm({ id: 2, name: "阿青" })],
     conversations: [
       makeConvSnapshot([makeMessage({ id: 1, conversationId: 1, text: "派个 Worker 修 X" }), returned], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-      makeConvSnapshot([], { conversation: { id: 2, pmId: 2, title: "阿青" } }),
+      makeConvSnapshot([
+        makeUserMessage({ id: 2, conversationId: 2, text: "看看这份", meta: { attachments: [NOTES] } }),
+        makeWorkerLine({ id: 3, conversationId: 2, status: "replied", line: { event: "report", workerId: 5, workerConversationId: 50, title: "旧活" } }),
+      ], { conversation: { id: 2, pmId: 2, title: "阿青" } }),
       makeConvSnapshot([makeMessage({ id: 10, conversationId: 30, sender: "pm", sessionId: null, text: "任务：修 X" })], { conversation: makeWorkerConversation() }),
     ],
     sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 2, pmId: 2 })],
@@ -38,9 +44,10 @@ async function boot(hash: string) {
   window.location.hash = hash;
   api = new FakeApi(snapshot());
   api.lookup = (query) => new Promise((resolve) => {
-    release = (pmId) => resolve({ status: 200, body: { conversations: query.get("ids") === "40" ? [{
+    const ids = query.get("ids");
+    release = (pmId) => resolve({ status: 200, body: { conversations: ids === "40" ? [{
       ...makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 40, pmId, title: "Layout options" }) }), workerKind: "side_chat" as const,
-    }] : [], sessions: [] } });
+    }] : ids === "50" ? [makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 50, pmId, title: "旧活" }) })] : [], sessions: [] } });
   });
   api.install();
   installFakeWebSocket();
@@ -106,5 +113,54 @@ describe("Worker panel return while its owning PM is unknown", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.hash).toMatch(/^(#\/router)?$/));
     expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("Router"));
+  });
+});
+
+describe("Old Worker opened from a PM page while its owning PM is unknown", () => {
+  async function openOldWorker(from: "document" | "work panel") {
+    await boot("#/c/2");
+    const user = userEvent.setup();
+    if (from === "document") {
+      await user.click(within(await within(main()).findByRole("list", { name: "Attachments" })).getByRole("button", { name: /notes\.md/ }));
+      await screen.findByRole("complementary", { name: "notes.md" });
+    } else {
+      await user.click(await screen.findByRole("button", { name: "Show work panel" }));
+      await screen.findByRole("tab", { name: /Active/ });
+    }
+    await user.click(within(main()).getByRole("button", { name: /旧活/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#/w/50"));
+    await lookedUp();
+    expect(await within(main()).findByText("Loading project…")).toBeInTheDocument();
+    expect(within(main()).queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "notes.md" })).toBeNull();
+    return user;
+  }
+
+  it("Back returns to the PM page with its document still open, and a late lookup keeps it", async () => {
+    const user = await openOldWorker("document");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/2"));
+    expect(await screen.findByRole("complementary", { name: "notes.md" })).toBeInTheDocument();
+    expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("阿青"));
+    await act(async () => release(2));
+    expect(window.location.hash).toBe("#/c/2");
+    expect(screen.getByRole("complementary", { name: "notes.md" })).toBeInTheDocument();
+  });
+
+  it("Back reopens the work panel of the PM it was opened from", async () => {
+    const user = await openOldWorker("work panel");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/2"));
+    expect(await screen.findByRole("tab", { name: /Active/ })).toBeInTheDocument();
+    expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("阿青"));
+  });
+
+  it.each(["document", "work panel"] as const)("Close from a %s returns to the PM page with the panel closed", async (from) => {
+    const user = await openOldWorker(from);
+    await user.click(screen.getByRole("button", { name: "Close work panel" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/2"));
+    expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("阿青"));
+    expect(screen.queryByRole("complementary", { name: "notes.md" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /Active/ })).toBeNull();
   });
 });

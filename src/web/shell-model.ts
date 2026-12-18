@@ -395,11 +395,11 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const railPeeking = railPeek !== null && railPeek === railPm;
   const railOpen = active !== null && !railClosed && (railNeedsYou || railPeeking);
   const toggleRail = useCallback(
-    (forceOpen?: boolean) => {
+    (forceOpen?: boolean, pmId: PmId | null = railPm) => {
       const closed = forceOpen === undefined ? railOpen : !forceOpen;
       setRailClosed(closed);
       saveRailClosed(closed);
-      setRailPeek(closed ? null : railPm);
+      setRailPeek(closed ? null : pmId);
     },
     [railOpen, railPm],
   );

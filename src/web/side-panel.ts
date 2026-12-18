@@ -9,7 +9,15 @@ export type WorkPanelReturnTarget = (
   | { kind: "worker"; workerId: ConversationId }
   | { kind: "tab"; tab: Exclude<WorkPanelTab, "info"> }
   | { kind: "info"; pmId: PmId; page: InfoPage | null }
-) & { restorePreview?: () => void };
+) & { restorePreview?: () => void; source?: ReturnSource };
+
+/** The PM page a return target was captured on. */
+export interface ReturnSource {
+  readonly deviceKey: string;
+  readonly pmId: PmId;
+  readonly pmConversationId: ConversationId;
+  readonly page: string;
+}
 
 export interface SideChatDraftView {
   readonly deviceKey: string;
@@ -80,6 +88,12 @@ export function captureSideChatReturnTarget(
 ): WorkPanelReturnTarget {
   if (current?.kind === "preview") return { kind: "tab", tab: fallbackTab };
   return current?.kind === "side_chat_draft" ? current.draft.returnTarget : current ?? { kind: "tab", tab: fallbackTab };
+}
+
+// History keeps only URLs, so the page this entry was pushed from ties a stored origin to the current visit.
+export function liveReturnSource(target: WorkPanelReturnTarget | null, deviceKey: string, previousPage: unknown): ReturnSource | null {
+  const source = target?.source;
+  return source && source.deviceKey === deviceKey && source.page === previousPage ? source : null;
 }
 
 export function resolveSideChatExit({ returnTarget, conversation, fallbackTab, closingWorkerId, hasWorker }: {

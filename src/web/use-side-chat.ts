@@ -5,7 +5,10 @@ import { errorText, newClientId } from "./format.ts";
 import { routeHash } from "./route.ts";
 import { activeSideChatDraftFor, createReturnTargetStore, sideChatDraftKey, submitSideChatDraft } from "./side-chat-draft.ts";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
-import { captureSideChatReturnTarget, resolveSideChatExit, workPanelOf, type SideChatDraftView } from "./side-panel.ts";
+import type { ConversationId, PmId } from "../shared/index.ts";
+import {
+  captureSideChatReturnTarget, liveReturnSource, resolveSideChatExit, workPanelOf, type SideChatDraftView, type WorkPanelReturnTarget,
+} from "./side-panel.ts";
 import { uploadFiles, useStagingStore } from "./upload.ts";
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
@@ -47,10 +50,10 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   const page = route && !model.navigation.nav.settings ? routeHash(route) : "";
   const scope = useMemo(() => pmId !== undefined && activeId !== null && pm?.archivedAt == null && page
     ? { deviceKey: current.key, pmId, pmConversationId: activeId } : null, [activeId, pmId, pm?.archivedAt, current.key, page]);
-  const origin = useMemo(() => {
+  const origin = useMemo((): WorkPanelReturnTarget => {
     const target = captureSideChatReturnTarget(workPanelOf({ route, open: panelOpen, tab: workTab }), workTab);
-    return restorePreview ? { ...target, restorePreview } : target;
-  }, [route, panelOpen, workTab, restorePreview]);
+    return { ...target, ...(restorePreview ? { restorePreview } : {}), ...(scope ? { source: { ...scope, page } } : {}) };
+  }, [route, panelOpen, workTab, restorePreview, scope, page]);
   const [entry, setEntry] = useState<{ page: string; draft: SideChatDraftView } | null>(null);
   const draft = entry?.page === page ? activeSideChatDraftFor(entry.draft, scope) : null;
   useEffect(() => {
@@ -97,10 +100,32 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     } else targets.take(result.conversationId);
   }, [scope, draft, origin, count, hub.client, targets, location, openWorkerConversation]);
 
+  const returnTo = (conversationId: ConversationId, railPmId: PmId | undefined, returnTarget: WorkPanelReturnTarget | null, workerId?: number) => {
+    const conversation = { view: "conversation", id: conversationId, ...routeDeviceOf(current.key) } as const;
+    const next = resolveSideChatExit({
+      conversation, returnTarget,
+      fallbackTab: workTab, closingWorkerId: workerId,
+      hasWorker: id => !!state.conversations[id] || c.railWorkers.some(worker => worker.conversationId === id),
+    });
+    setEntry(null);
+    toggleRail(true, railPmId);
+    if (next.tab) {
+      setWorkTab(next.tab);
+      showMobileList(routeHash(next.route) !== page);
+    }
+    if (routeHash(next.route) !== page) navigate(next.route);
+    returnTarget?.restorePreview?.();
+  };
   const exit = (workerId?: number, keepPanel = true) => {
     if (latest.current !== location) return;
     if (activeId === null) {
-      // Without a known owning PM there is no conversation to fall back to, so never guess one.
+      const stored = keepPanel && workerId !== undefined ? targets.get(workerId) : null;
+      const source = liveReturnSource(stored, current.key, window.history.state?.previous);
+      if (source && state.conversations[source.pmConversationId]) {
+        returnTo(source.pmConversationId, source.pmId, targets.take(workerId!), workerId);
+        return;
+      }
+      // Without a known owning PM or a page this visit came from, never guess a conversation to fall back to.
       toggleRail(keepPanel);
       if (window.history.state?.hub) window.history.back();
       else replace(null);
@@ -110,21 +135,7 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
       discard();
       return;
     }
-    const conversation = { view: "conversation", id: activeId, ...routeDeviceOf(current.key) } as const;
-    const returnTarget = draft?.returnTarget ?? (workerId === undefined ? null : targets.take(workerId));
-    const next = resolveSideChatExit({
-      conversation, returnTarget,
-      fallbackTab: workTab, closingWorkerId: workerId,
-      hasWorker: id => !!state.conversations[id] || c.railWorkers.some(worker => worker.conversationId === id),
-    });
-    setEntry(null);
-    toggleRail(true);
-    if (next.tab) {
-      setWorkTab(next.tab);
-      showMobileList(routeHash(next.route) !== page);
-    }
-    if (routeHash(next.route) !== page) navigate(next.route);
-    returnTarget?.restorePreview?.();
+    returnTo(activeId, pmId, draft?.returnTarget ?? (workerId === undefined ? null : targets.take(workerId)), workerId);
   };
   const workerOrigin = targets.originOf(c.openWorker);
   const filesPmId = workerOrigin?.kind === "files" ? workerOrigin.pmId : null;

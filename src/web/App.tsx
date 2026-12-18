@@ -282,9 +282,11 @@ function Workbench({
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
   const panelPreview = useWorkPanelPreview(location, returnLabel);
   const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, panelPreview);
-  const { draft: sideDraft, discard } = sideChat;
-  const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat");
-  const host = sideChat.draft ? draftPreview : panelPreview;
+  const { draft: sideDraft, discard, draftPreview: reader, backToPreview } = sideChat;
+  const draftPreview = useMemo(() => sideDraft || !reader.activePreview ? reader : {
+    ...reader, activePreview: { ...reader.activePreview, returnLabel: backToPreview ? "Back to preview" : returnLabel },
+  }, [reader, sideDraft, backToPreview, returnLabel]);
+  const host = sideDraft || draftPreview.activePreview ? draftPreview : panelPreview;
   const { activePreview, closePreview } = host;
   const { open, files, remember } = usePanelVisits(model, c, panelPreview, mobile ? { drawerOpen, showMobileList } : null);
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;

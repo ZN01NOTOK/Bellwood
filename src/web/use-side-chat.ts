@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
-import type { FilePreviewHostApi } from "./file-preview-host.tsx";
+import { useWorkPanelPreview, type FilePreviewHostApi } from "./file-preview-host.tsx";
 import { errorText, newClientId } from "./format.ts";
 import { activeSideChatDraftFor, sideChatDraftKey, submitSideChatDraft } from "./side-chat-draft.ts";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
@@ -78,13 +78,21 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     captureSideChatReturnTarget(workPanelOf({ route, open: panelOpen, tab: workTab }), workTab), [route, panelOpen, workTab]);
   const [entry, setEntry] = useState<{ page: string; draft: SideChatDraftView } | null>(null);
   const draft = entry && entry.page === page ? activeSideChatDraftFor(entry.draft, scope) : null;
+  // A reader opened during submission can outlive its draft within the same project visit.
+  const draftPreview = useWorkPanelPreview(scope, "Back to side chat");
+  const { activePreview: reader, closePreview: closeReader } = draftPreview;
   useEffect(() => {
     if (entry && !draft) setEntry(null);
   }, [entry, draft]);
   const open = useCallback(() => {
-    if (page && scope && !draft) setEntry({ page, draft: { ...scope, returnTarget: origin } });
-  }, [scope, draft, page, origin]);
-  const discard = useCallback(() => setEntry(null), []);
+    if (!page || !scope || draft) return;
+    closeReader();
+    setEntry({ page, draft: { ...scope, returnTarget: origin } });
+  }, [scope, draft, page, origin, closeReader]);
+  const discard = useCallback(() => {
+    closeReader();
+    setEntry(null);
+  }, [closeReader]);
   const openExisting = useCallback((id: number) => {
     if (draft) discard();
     if (backToPreview) closePreview();
@@ -97,7 +105,7 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     draftFiles.retain(key => draft !== null && key === targetKey);
   }, [draftFiles, draft, targetKey]);
   // Settings keeps the underlying draft but invalidates navigation from earlier requests.
-  const location = useMemo(() => ({ scope, page, draft, backToPreview, settings }), [scope, page, draft, backToPreview, settings]);
+  const location = useMemo(() => ({ scope, page, draft, reader, backToPreview, settings }), [scope, page, draft, reader, backToPreview, settings]);
   const latest = useRef(location);
   latest.current = location;
   const isCurrent = useCallback(() => !location.settings && latest.current === location, [location]);
@@ -121,6 +129,6 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     if (isCurrent()) openWorkerConversation(result.conversationId, true);
   }, [draft, create, isCurrent, openWorkerConversation]);
 
-  return { draft, staging, backToPreview, open, openExisting, discard, move, send, isCurrent };
+  return { draft, draftPreview, staging, backToPreview, open, openExisting, discard, move, send, isCurrent };
 }
 export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

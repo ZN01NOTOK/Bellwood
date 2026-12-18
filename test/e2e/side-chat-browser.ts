@@ -477,6 +477,56 @@ await describe("side chat in the workbench", async () => {
     assert.deepEqual(writes, [API_PATHS.uploads, API_PATHS.uploads, path]);
   });
 
+  await it("keeps the attachment opened during side chat creation over the previous reader", { timeout: 30000 }, async t => {
+    await using cleanup = new AsyncDisposableStack();
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(daemon.loginUrl);
+    const source = daemon.origin + "/#/c/" + ids["c.you"];
+    await page.goto(source);
+    const creations = countCreations(page);
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "回归核对清单" }).click();
+    const original = page.getByRole("complementary", { name: "checklist.md" });
+    await original.waitFor();
+    await main.getByRole("button", { name: "Side chat", exact: true }).click();
+    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+    const message = "Confirm renewal";
+    await draft.getByRole("textbox").fill(message);
+    let hold!: (request: Route) => void;
+    const pending = new Promise<Route>(resolve => { hold = resolve; });
+    await page.route("**/side-chats", hold, { times: 1 });
+    await draft.getByRole("button", { name: "Send", exact: true }).click();
+    const route = await pending;
+    await main.getByRole("button", { name: "续期方案" }).click();
+    const reader = page.getByRole("complementary", { name: "cert-plan.md" });
+    const backToDraft = reader.getByRole("button", { name: "Back to side chat" });
+    await backToDraft.waitFor();
+    await reader.getByRole("button", { name: "Show source" }).click();
+    const sourceMode = reader.getByRole("button", { name: "Show preview" });
+    await sourceMode.waitFor();
+    await screenshot(page, "reader-pending");
+    const response = page.waitForResponse(r => r.request() === route.request());
+    await route.continue();
+    const id = await createdChat(page, await response, cleanup);
+    await checkFirstMessage(page, id, ids["pm.you"]!, message);
+    await backToDraft.waitFor({ state: "hidden" });
+    assert.equal(creations(), 1);
+    await screenshot(page, "reader-created");
+    assert.ok(await sourceMode.isVisible());
+    assert.ok(await reader.getByRole("button", { name: "Back to preview" }).isVisible());
+    assert.equal(page.url(), source);
+    await reader.getByRole("button", { name: "Close work panel" }).click();
+    await original.waitFor();
+    await screenshot(page, "reader-closed");
+    assert.equal(await draft.count(), 0);
+    await main.getByRole("button", { name: "Side chats, 1 open" }).click();
+    await page.getByRole("list", { name: "Open side chats" }).getByRole("button").click();
+    await page.waitForURL(url => url.hash === "#/w/" + id);
+    assert.equal(creations(), 1);
+  });
+
   const senders = process.env.SIDE_CHAT_LEDGER_ONLY === "1" ? ["mobile", "side"] : ["side"];
   for (const sender of senders) {
     const moving = sender === "mobile";

@@ -114,12 +114,12 @@ function ConversationPane({
 }) {
   const { state, hub, current } = model;
   const { guard } = useUnsavedGuard();
-  const { openFromConversation, open: openSideChat } = sideChat;
+  const { openWorker, open: openSideChat } = sideChat;
   const { openProfile: openPmProfile } = c;
   const actions = useMemo(() => ({
     ...c.actions,
-    onOpenWorker: (id: number) => guard(() => openFromConversation(id)),
-  }), [c.actions, openFromConversation, guard]);
+    onOpenWorker: (id: number) => guard(() => openWorker(id)),
+  }), [c.actions, openWorker, guard]);
   const openSideChatDraft = useCallback(() => guard(() => openSideChat()), [guard, openSideChat]);
   const openProfile = useCallback(
     (pmId: number, page?: Parameters<typeof openPmProfile>[1]) => guard(() => openPmProfile(pmId, page)),
@@ -302,7 +302,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           {sideChat.draft && sideChat.staging && c.active
             ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} mobile={mobile} layout={chrome.panelLayout}
                 onBack={() => sideChat.exit()} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
-            : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
+            : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} onOpenWorker={sideChat.openWorker} {...chrome} />}
         </Surface>
       )}
       {state.phase === "ready" && set.worker !== null && c.openWorker !== null && (

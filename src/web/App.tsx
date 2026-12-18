@@ -287,13 +287,13 @@ function Workbench({
   useEffect(() => {
     if (route?.view !== "worker") workerReturnPanelRef.current = null;
   }, [route?.view]);
-  const { openWorkerConversation } = c;
+  const { openWorker: openSourcedWorker } = sideChat;
   const openGraphWorker = useCallback((id: number) => {
     guard(() => {
       if (mobile) workerReturnPanelRef.current = id;
-      openWorkerConversation(id);
+      openSourcedWorker(id);
     });
-  }, [guard, mobile, openWorkerConversation]);
+  }, [guard, mobile, openSourcedWorker]);
 
   const { remPx } = useDesktopShellFloor("chat-panel");
   const fit = useDesktopViewportFit(remPx);

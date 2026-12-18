@@ -208,7 +208,7 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
     fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to 小林" }));
-    fireEvent.click(within(rail()!).getByRole("button", { name: "方案评审, 确认方案, Waiting on you" }));
+    fireEvent.click(within(await screen.findByRole("complementary", { name: "Work panel" })).getByRole("button", { name: "方案评审, 确认方案, Waiting on you" }));
     expect(screen.queryByRole("complementary", { name: "修 X" })).not.toBeInTheDocument();
     await waitFor(() => expect(document.querySelector('[data-message-id="1"]')).toHaveAttribute("data-highlighted", "true"));
   });

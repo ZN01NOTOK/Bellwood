@@ -197,6 +197,7 @@ interface WorkPanelShellProps {
 }
 
 export function PmWorkPanel({
+  onOpenWorker,
   model,
   content: c,
   layout,
@@ -205,7 +206,7 @@ export function PmWorkPanel({
   onSwitchMobileTab,
   onOpenGraphWorker,
   openFiles,
-}: WorkPanelShellProps) {
+}: WorkPanelShellProps & { onOpenWorker: (id: number) => void }) {
   const { navigate, current, route } = model;
   const { guard } = useUnsavedGuard();
   const mobile = layout === "page";
@@ -244,15 +245,15 @@ export function PmWorkPanel({
     });
   }
 
-  const { openAsk: focusAsk, openWorkerConversation, toggleRail } = c;
+  const { openAsk: focusAsk, toggleRail } = c;
   const openAsk = useCallback((id: number) => {
     if (layout === "page") onCloseMobile();
     if (layout === "sheet") toggleRail(false);
     focusAsk(id);
   }, [layout, onCloseMobile, toggleRail, focusAsk]);
   const openWorker = useCallback(
-    (id: number) => guard(() => openWorkerConversation(id)),
-    [guard, openWorkerConversation],
+    (id: number) => guard(() => onOpenWorker(id)),
+    [guard, onOpenWorker],
   );
 
   const page = c.profilePage;
@@ -320,10 +321,13 @@ export function WorkerWorkPanel({
   function openConversation(keepPanel: boolean) {
     if (c.active === null) exitSideChat(workerId, keepPanel);
     else {
-      c.toggleRail(keepPanel);
       const conversation = { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const;
       const exits = workPanelExitsOf({ kind: "worker", workerId }, conversation);
-      navigate((keepPanel ? exits.back : exits.close) ?? conversation);
+      if (keepPanel) model.navigation.revisitPage(exits.back ?? conversation, () => c.toggleRail(true));
+      else {
+        c.toggleRail(false);
+        navigate(exits.close);
+      }
     }
   }
 

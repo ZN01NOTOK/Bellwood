@@ -10,6 +10,7 @@ import {
   captureSideChatReturnTarget, liveReturnSource, resolveSideChatExit, workPanelOf, type SideChatDraftView, type WorkPanelReturnTarget,
 } from "./side-panel.ts";
 import { uploadFiles, useStagingStore } from "./upload.ts";
+import { pushedFrom } from "./workbench-nav.ts";
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
 
@@ -43,7 +44,8 @@ export function useSideChatSend(send: SideChatSend) {
 }
 
 export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, showMobileList: (routeChanges: boolean) => void, restorePreview: (() => void) | null) {
-  const { route, current, state, hub, navigate, replace } = model;
+  const { route, current, state, hub, replace } = model;
+  const { revisitPage } = model.navigation;
   const pm = c.active?.pm;
   const pmId = pm?.id;
   const { activeId, openWorkerConversation, workTab, toggleRail, setWorkTab } = c;
@@ -75,7 +77,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     scopedTargets.current = { key: targetKey, store: createReturnTargetStore() };
   }
   const targets = scopedTargets.current.store;
-  const openFromConversation = useCallback((workerId: number) => {
+  // Every same-computer Worker entry on a page records where it came from, so Back can return to that visit.
+  const openWorker = useCallback((workerId: number) => {
     if (origin.kind !== "worker" || origin.workerId !== workerId) {
       targets.set(workerId, draft?.returnTarget ?? origin);
     }
@@ -108,19 +111,23 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
       hasWorker: id => !!state.conversations[id] || c.railWorkers.some(worker => worker.conversationId === id),
     });
     setEntry(null);
-    toggleRail(true, railPmId);
-    if (next.tab) {
-      setWorkTab(next.tab);
-      showMobileList(routeHash(next.route) !== page);
-    }
-    if (routeHash(next.route) !== page) navigate(next.route);
-    returnTarget?.restorePreview?.();
+    const moves = routeHash(next.route) !== page;
+    const restore = () => {
+      toggleRail(true, railPmId);
+      if (next.tab) {
+        setWorkTab(next.tab);
+        showMobileList(moves);
+      }
+      returnTarget?.restorePreview?.();
+    };
+    if (moves) revisitPage(next.route, restore);
+    else restore();
   };
   const exit = (workerId?: number, keepPanel = true) => {
     if (latest.current !== location) return;
     if (activeId === null) {
       const stored = keepPanel && workerId !== undefined ? targets.get(workerId) : null;
-      const source = liveReturnSource(stored, current.key, window.history.state?.previous);
+      const source = liveReturnSource(stored, current.key, pushedFrom());
       if (source && state.conversations[source.pmConversationId]) {
         returnTo(source.pmConversationId, source.pmId, targets.take(workerId!), workerId);
         return;
@@ -139,6 +146,6 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   };
   const workerOrigin = targets.originOf(c.openWorker);
   const filesPmId = workerOrigin?.kind === "files" ? workerOrigin.pmId : null;
-  return { draft, staging, filesPmId, backToPreview: !!restorePreview, open, discard, send, exit, openFromConversation };
+  return { draft, staging, filesPmId, backToPreview: !!restorePreview, open, discard, send, exit, openWorker };
 }
 export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

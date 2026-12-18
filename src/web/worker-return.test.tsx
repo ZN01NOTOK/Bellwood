@@ -164,3 +164,79 @@ describe("Old Worker opened from a PM page while its owning PM is unknown", () =
     expect(screen.queryByRole("tab", { name: /Active/ })).toBeNull();
   });
 });
+
+describe("Old Worker opened from the Completed tab while its owning PM is unknown", () => {
+  const OLD = { kind: "worker" as const, conversationId: 50, workerId: 5, title: "旧活", outcome: "done" as const, finishedAt: Date.now(), prUrl: null };
+  const placeholder = (name: string) => expect.stringContaining(name);
+
+  async function openCompleted() {
+    await boot("#/c/1");
+    api.completedWork = () => ({ status: 200, body: { items: [OLD], total: 1, next: null } });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("button", { name: /阿青/ }))[0]!);
+    await waitFor(() => expect(window.location.hash).toBe("#/c/2"));
+    await user.click(await screen.findByRole("button", { name: "Show work panel" }));
+    await user.click(await screen.findByRole("tab", { name: /Completed/ }));
+    return user;
+  }
+
+  async function inLookup() {
+    await waitFor(() => expect(window.location.hash).toBe("#/w/50"));
+    await lookedUp();
+    expect(await within(main()).findByText("Loading project…")).toBeInTheDocument();
+    expect(within(main()).queryByRole("textbox", { name: "Message" })).toBeNull();
+  }
+
+  async function backToCompleted(user: ReturnType<typeof userEvent.setup>, name = "Back") {
+    await user.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/2"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Completed/ })).toHaveAttribute("aria-selected", "true"));
+    expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", placeholder("阿青"));
+  }
+
+  async function browserBackToStart() {
+    act(() => window.history.back());
+    await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
+    expect(within(main()).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", placeholder("小林"));
+  }
+
+  it("a Completed row: app Back restores Completed on the same history entry, then browser Back reaches the start page", async () => {
+    const user = await openCompleted();
+    const row = await screen.findByRole("tabpanel");
+    await user.click(await within(row).findByRole("button", { name: /旧活/ }));
+    await inLookup();
+    await backToCompleted(user);
+    await act(async () => release(2));
+    expect(window.location.hash).toBe("#/c/2");
+    expect(screen.getByRole("tab", { name: /Completed/ })).toHaveAttribute("aria-selected", "true");
+    await browserBackToStart();
+  });
+
+  it("a conversation link with Completed open: app Back restores Completed without pushing a new entry", async () => {
+    const user = await openCompleted();
+    await user.click(within(main()).getByRole("button", { name: /旧活/ }));
+    await inLookup();
+    await backToCompleted(user);
+    await browserBackToStart();
+  });
+
+  it("after the lookup confirms the owner, Back to that PM also reuses the entry it came from", async () => {
+    const user = await openCompleted();
+    await user.click(within(await screen.findByRole("tabpanel")).getByRole("button", { name: /旧活/ }));
+    await inLookup();
+    act(() => release(2));
+    await screen.findByRole("button", { name: "Back to 阿青" });
+    await backToCompleted(user, "Back to 阿青");
+    await browserBackToStart();
+  });
+
+  it("Close during the lookup still returns to the PM page with the panel closed", async () => {
+    const user = await openCompleted();
+    await user.click(within(await screen.findByRole("tabpanel")).getByRole("button", { name: /旧活/ }));
+    await inLookup();
+    await user.click(screen.getByRole("button", { name: "Close work panel" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/2"));
+    expect(screen.queryByRole("tab", { name: /Completed/ })).toBeNull();
+    await browserBackToStart();
+  });
+});

@@ -349,6 +349,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
                 onBack={vi.fn()}
                 onCloseMobile={vi.fn()}
                 onSwitchMobileTab={vi.fn()}
+                onOpenWorker={vi.fn()}
                 openFiles={vi.fn()}
               />
             </UnsavedGuardProvider>

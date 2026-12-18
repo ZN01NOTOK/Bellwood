@@ -398,6 +398,26 @@ describe("M2 新的变化类型", () => {
     expect(s2.conversations[2]?.messages).toHaveLength(1);
   });
 
+  it("carries the optional Worker group from snapshots, conversation.created, and lookups; a server without it leaves Workers ungrouped", () => {
+    const workerConv = (id: number) => ({ ...makeConvSnapshot([]).conversation, id, kind: "worker" as const, pmId: 1, title: `W${id}` });
+    const grouped = { ...makeConvSnapshot([], { conversation: workerConv(30), workerId: 3 }), workerGroup: "Docs" };
+    const legacy = makeConvSnapshot([], { conversation: workerConv(31), workerId: 4 });
+    const s0 = loaded({ conversations: [makeConvSnapshot([]), grouped, legacy] });
+    expect(s0.conversations[30]?.workerGroup).toBe("Docs");
+    expect(s0.conversations[31]).not.toHaveProperty("workerGroup");
+    expect(workersOf(s0, 1).map((w) => [w.conversationId, w.workerGroup])).toEqual(expect.arrayContaining([[30, "Docs"], [31, undefined]]));
+
+    const created = { conversation: workerConv(32), workerId: 5, workerGroup: "Docs" } as Parameters<typeof changeOf<"conversation.created">>[2];
+    const s1 = applyChange(s0, changeOf(s0.seq + 1, "conversation.created", created));
+    expect(s1.conversations[32]?.workerGroup).toBe("Docs");
+    const s2 = applyChange(s1, changeOf(s1.seq + 1, "conversation.created", { conversation: workerConv(33), workerId: 6 }));
+    expect(s2.conversations[33]).not.toHaveProperty("workerGroup");
+
+    const opsWorker = { ...makeConvSnapshot([], { conversation: workerConv(34), workerId: 7 }), workerGroup: "  Ops " };
+    const looked = reducer(s2, { type: "lookupDone", ids: [34], lookup: { conversations: [opsWorker], sessions: [] } });
+    expect(looked.conversations[34]?.workerGroup).toBe("Ops");
+  });
+
   it("conversation.purged：Worker 对话的消息清空、打上 purgedAt、没有更早的；不认识的对话只推进 seq；别的对话不动", () => {
     const worker = { ...makeConvSnapshot([]).conversation, id: 30, kind: "worker" as const, pmId: 1, title: "修 X" };
     const s0 = loaded({

@@ -110,7 +110,7 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
       hasWorker: id => !!state.conversations[id] || c.railWorkers.some(worker => worker.conversationId === id),
     });
     setEntry(null);
-    toggleRail(true);
+    if (next.keepPanelOpen) toggleRail(true);
     if (next.tab) {
       setWorkTab(next.tab);
       showMobileList(routeHash(next.route) !== page);

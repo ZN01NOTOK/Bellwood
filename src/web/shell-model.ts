@@ -212,7 +212,11 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
           ? entries.find((e) => e.pm !== null && e.pm.id === workerView?.conversation.pmId)
           : entries.find((e) => e.pm?.id === route.pmId);
   const firstUnarchived = entries.find((e) => e.pm?.archivedAt == null) ?? entries[0];
-  const active = routerActive ? null : (routedEntry ?? (route === null || startedInColumns ? firstUnarchived : null) ?? null);
+  // A Worker whose owner is still unknown keeps the PM the user came from, so no other PM's chat or files take its place.
+  const keptEntry = route?.view === "worker" && workerView === undefined
+    ? entries.find((e) => e.id === lastByDeviceRef.current.get(current.key))
+    : undefined;
+  const active = routerActive ? null : (routedEntry ?? keptEntry ?? (route === null || startedInColumns ? firstUnarchived : null) ?? null);
   if (active !== null) lastByDeviceRef.current.set(current.key, active.id);
   const select = useCallback(
     (ref: ConversationRef) => {
@@ -328,12 +332,15 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
 
   const here = useMemo(() => routeDeviceOf(current.key), [current.key]);
   const keyOf = useCallback((id: ConversationId) => conversationKey(current.key, id), [current.key]);
+  const [workerOrigin, setWorkerOrigin] = useState<{ id: ConversationId; route: NonNullable<typeof route> } | null>(null);
   const openWorkerConversation = useCallback(
     (id: ConversationId) => {
+      setWorkerOrigin(!mobile && (route?.view === "files" || route?.view === "profile") ? { id, route } : null);
       navigate({ view: "worker", id, ...here }, mobile && route?.view === "worker");
     },
-    [navigate, here, mobile, route?.view],
+    [navigate, here, mobile, route],
   );
+  const workerBack = workerOrigin !== null && workerOrigin.id === openWorker ? workerOrigin.route : null;
   const stateRef = useRef(state);
   stateRef.current = state;
   const actions = useMemo(
@@ -411,7 +418,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     [select],
   );
   const profileEntry = profile ? entries.find((e) => e.pm?.id === profile.id) : undefined;
-  const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended);
+  const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
   const railAttention = railAsks.length > 0 || railGraphNeedsYou;
   const railPeeking = railPeek !== null && railPeek === railPm;
   const railOpen = active !== null && !railClosed && (railNeedsYou || railPeeking);
@@ -574,6 +581,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       workerLine,
       workerLoading: workerLookup === "loading" || (missingWorker !== null && workerLookup === undefined),
       workerPmEntry,
+      workerBack,
       workerView,
       ensureWorkers,
       firstRunCheck: shouldCheckFirstRunProviders ? { client: localClientRef, onDone: markProvidersGuided } : null,

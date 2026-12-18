@@ -1050,15 +1050,15 @@ describe("最左栏的额度", () => {
   });
 });
 
-describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推开对话）", () => {
+describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", () => {
   const toggle = () => screen.queryByRole("button", { name: /(?:Show|Hide) work panel/ });
   const closeRail = () => within(rail()!).getByRole("button", { name: "Close work panel" });
   const rail = () => screen.queryByRole("complementary", { name: "Work panel" });
-  const workerGroup = () => within(rail()!).getByRole("region", { name: "Workers" });
+  const workerGroup = () => within(rail()!).getByRole("region", { name: "In progress" });
   const rows = () =>
     within(workerGroup())
       .getAllByRole("button")
-      .map((b) => b.textContent);
+      .map((b) => b.querySelector(".work-item-title")?.textContent ?? b.textContent);
   /** 小林（对话 1）派了 30 修 X、31 写文档、32 查日志；老马（对话 2）派了 40 老马的活。 */
   const crowd = (over: Partial<StateSnapshot> = {}) =>
     withWorker({
@@ -1145,7 +1145,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     expect(within(main).getByRole("textbox")).toBeVisible();
   });
 
-  it("顶栏显示 Active、Completed、Info 三个页签，无 Needs You 组也不出现 Pieces", async () => {
+  it("shows one Work list with no tabs: the PM question under Needs you, live Workers under In progress, never Pieces", async () => {
     await boot(
       crowd({
         conversations: [
@@ -1154,10 +1154,10 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
         ],
       }),
     );
-    const tabs = within(rail()!).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["Active", "Completed", "Info"]);
-    expect(tabs[0]).toHaveTextContent("Active1");
-    expect(within(rail()!).queryByRole("region", { name: /^Needs You/ })).toBeNull();
+    expect(within(rail()!).queryAllByRole("tab")).toHaveLength(0);
+    expect(within(rail()!).getByRole("heading", { name: "Work" })).toBeInTheDocument();
+    expect(within(within(rail()!).getByRole("region", { name: "Needs you" })).getByRole("button", { name: "用 A 还是 B？, waiting on you" })).toBeInTheDocument();
+    expect(rows()).toEqual(["修 X"]);
     expect(rail()!.textContent).not.toMatch(/\bPieces?\b/i);
   });
 
@@ -1192,16 +1192,18 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     expect(rail()).toBeInTheDocument();
   });
 
-  it("独立 Worker 行只有状态图标、标题和右箭头，不写状态词", async () => {
+  it("a standalone Worker row shows its icon and title, and names its status only when it is not simply running", async () => {
     await boot(crowd());
-    expect(rail()!).not.toHaveTextContent(/Working…|Idle/);
+    expect(rail()!).not.toHaveTextContent(/Working…|Idle|online/i);
+    expect(within(workerGroup()).getByRole("button", { name: /修 X/ })).not.toHaveTextContent("Waiting on PM");
+    expect(within(workerGroup()).getByRole("button", { name: /写文档/ })).toHaveTextContent("Waiting on PM");
     expect(rows()).toEqual(["修 X", "写文档"]);
     expect(within(rail()!).queryByRole("button", { name: /查日志/ })).not.toBeInTheDocument();
     const rowBtn = within(workerGroup()).getByRole("button", { name: /修 X/ });
     expect(rowBtn.querySelector("[data-status='running']")).not.toBeNull();
   });
 
-  it("Completed 页签按需拉取 /api/pms/:id/completed 并显示已完成工作", async () => {
+  it("fetches /api/pms/:id/completed once and lists the newest delivery under Recent", async () => {
     const user = userEvent.setup();
     await boot(crowd(), (fake) => {
       fake.completedWork = () => ({
@@ -1223,12 +1225,15 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
         },
       });
     });
-    await waitFor(() => expect(within(rail()!).getByRole("tab", { name: /Completed/ })).toHaveTextContent("Completed1"));
-    await user.click(within(rail()!).getByRole("tab", { name: /Completed/ }));
+    const recent = await within(rail()!).findByRole("region", { name: "Recent" });
+    expect(within(recent).getByRole("button", { name: /查日志/ })).toBeInTheDocument();
+    await user.click(within(rail()!).getByRole("button", { name: "View all history" }));
     expect(await within(rail()!).findByRole("button", { name: /查日志/ })).toBeInTheDocument();
+    await user.click(within(rail()!).getByRole("button", { name: "Back to work" }));
+    expect(within(rail()!).getByRole("region", { name: "Recent" })).toBeInTheDocument();
   });
 
-  it("一堆收工的 Worker：Active 页签只列在干活的", async () => {
+  it("一堆收工的 Worker：In progress 只列没收工的", async () => {
     const ended = Array.from({ length: 30 }, (_, i) => 100 + i);
     await boot(
       crowd({
@@ -1245,7 +1250,6 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
       }),
     );
     expect(rows()).toEqual(["修 X"]);
-    expect(within(rail()!).getByRole("tab", { name: /Active/ })).toHaveTextContent("Active1");
   });
 
   it("打开一个已收工的 Worker 的对话：在右侧面板打开详情，点返回切回工作面板", async () => {
@@ -1254,11 +1258,11 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     window.location.hash = "#/w/32";
     const panel = await screen.findByRole("complementary", { name: "查日志" });
     expect(within(panel).getByRole("region", { name: "Worker 查日志" })).toBeInTheDocument();
-    await user.click(within(panel).getByRole("button", { name: "Back to 小林" }));
+    await user.click(within(panel).getByRole("button", { name: "Back to work" }));
     expect(rail()).toBeInTheDocument();
   });
 
-  it("各状态：准备中算在跑排前面，停止中不算；不认识的 activity 当在跑；行里都不写状态词", async () => {
+  it("各状态：准备中算在跑排前面，停止中不算；不认识的 activity 当在跑", async () => {
     const stopping = makeSession({ sessionId: 3, conversationId: 30, activity: "stopping" });
     const preparing = makeSession({ sessionId: 4, conversationId: 31, activity: "preparing" });
     const unknown = makeSession({ sessionId: 6, conversationId: 40, activity: "bogus" as SessionState["activity"] });
@@ -1338,7 +1342,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     await user.click(row(/修 X/));
     expect(screen.getByRole("region", { name: "Worker 修 X" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/w/30");
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back to work" }));
     expect(rail()).toBeInTheDocument();
     expect(window.location.hash).toBe("#/c/1");
     await user.click(row(/写文档/));
@@ -1446,7 +1450,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back to work" }));
     expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
     expect(rail()).toBeInTheDocument();
 
@@ -1485,7 +1489,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     expect(screen.getByRole("main")).toBe(mainBefore);
     await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back to work" }));
     expect(rail()).toBeInTheDocument();
     expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Close work panel" }));
@@ -1970,10 +1974,11 @@ describe("在 Worker 页面直接对它说话", () => {
     push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 30, status: "running", activity: "working" })));
     push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 20, conversationId: 1, line: { event: "ended" } })));
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
-    const aside = screen.getByRole("complementary", { name: "Work panel" });
+    await user.click(screen.getByRole("button", { name: /^Back to / }));
+    // Nothing left running, so the panel may have folded away; the toggle still brings it back.
+    if (screen.queryByRole("complementary", { name: "Work panel" }) === null) await user.click(screen.getByRole("button", { name: /^Show work panel/ }));
+    const aside = await screen.findByRole("complementary", { name: "Work panel" });
     expect(within(aside).getByText("Nothing running")).toBeInTheDocument();
-    expect(within(aside).getByRole("tab", { name: /Completed/ })).toBeInTheDocument();
   });
 
   it("建 worktree 失败（worktree_failed 那一行）：不显示输入框，显示失败原因而非 Completed", async () => {

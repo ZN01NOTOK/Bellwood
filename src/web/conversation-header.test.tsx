@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -75,6 +76,27 @@ describe("header line icons", () => {
       expect(icon(button)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
     }
     expect(screen.getByTestId("terminal-running-dot")).toHaveClass("size-1.5");
+  });
+
+  it("lists open side chats above New side chat so a closed reader can be found again", async () => {
+    const user = userEvent.setup();
+    const opened: number[] = [];
+    let started = 0;
+    render(
+      <SideChatHeaderButton
+        disabled={false}
+        onStartSideChat={() => { started += 1; }}
+        openChats={[{ conversationId: 41, title: "Why is the build slow?", ended: false, tone: "neutral", activity: "idle" }]}
+        onOpenChat={(id) => opened.push(id)}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Side chats, 1 open" }));
+    const menu = await screen.findByRole("dialog", { name: "Side chats" });
+    await user.click(within(within(menu).getByRole("list", { name: "Open side chats" })).getByRole("button", { name: /Why is the build slow\?/ }));
+    expect(opened).toEqual([41]);
+    await user.click(screen.getByRole("button", { name: "Side chats, 1 open" }));
+    await user.click(await screen.findByRole("button", { name: "New side chat" }));
+    expect(started).toBe(1);
   });
 
   it("gives the three header tools one color, height, and hover recipe", async () => {

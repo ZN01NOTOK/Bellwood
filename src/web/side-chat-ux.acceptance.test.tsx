@@ -243,7 +243,8 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     expect(fromWorker).toEqual({ kind: "worker", workerId: 42 });
 
     const fromClosed = captureSideChatReturnTarget(null, "completed");
-    expect(fromClosed).toEqual({ kind: "tab", tab: "completed" });
+    // A side chat started with the work panel closed leaves it closed on exit.
+    expect(fromClosed).toEqual({ kind: "conversation" });
 
     const draft: SideChatDraftView = {
       deviceKey: "",
@@ -291,8 +292,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
       }),
     ).toEqual({
       route: conv,
-      tab: "completed",
-      keepPanelOpen: true,
+      keepPanelOpen: false,
     });
   });
 

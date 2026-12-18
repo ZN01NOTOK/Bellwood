@@ -101,13 +101,13 @@ function normalizeMarkdownTablePipes(text: string): string {
 }
 
 describe("new behavior: README and user documentation rewrite (expected to fail before implementation)", () => {
-  it("A1: README.md and README.zh-CN.md remove retired Pieces terminology and document the Work panel tabs", () => {
+  it("A1: README.md and README.zh-CN.md remove retired Pieces terminology and document the Work panel sections", () => {
     for (const file of ["README.md", "README.zh-CN.md"] as const) {
       const text = readRepoFile(file);
       expect(text, `${file} must not refer to retired Pieces UI terminology`).not.toMatch(/\bPieces\b/);
-      expect(text, `${file} must name the Active tab`).toContain("Active");
-      expect(text, `${file} must name the Completed tab`).toContain("Completed");
-      expect(text, `${file} must name the Info tab`).toContain("Info");
+      for (const section of ["Needs you", "In progress", "Recent"]) {
+        expect(text, `${file} must name the ${section} section`).toContain(section);
+      }
     }
     expect(readRepoFile("README.md")).toMatch(/work panel/i);
   });

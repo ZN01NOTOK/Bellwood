@@ -37,6 +37,10 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
+// The desktop work panel lists this many finished items under Recent before View all history.
+export const RECENT_WORK_ROWS = 3;
+// Worker group titles are display labels; longer names from a misbehaving daemon are cut here.
+export const WORKER_GROUP_MAX_CHARS = 120;
 // Task Graph Overview mineral-bar geometry in rem so blocks scale across all four interface scales.
 export const GRAPH_FLOW_REM = {
   nodeW: 9.25,

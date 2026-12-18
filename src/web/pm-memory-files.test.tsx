@@ -165,7 +165,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(store.has("architecture.md")).toBe(false);
   });
 
-  it("prompts before discarding unsaved Memory edits on Back and Close work panel", async () => {
+  it("prompts before discarding unsaved Memory edits on Back and Close profile", async () => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
@@ -176,12 +176,12 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     const box = await within(page).findByRole("textbox", { name: "Memory" });
     await user.type(box, "\n- [[rule] Unsaved edit");
 
-    await user.click(within(page).getByRole("button", { name: "Back to Info" }));
+    await user.click(within(page).getByRole("button", { name: "Back to profile" }));
     const backDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
     await user.click(within(backDialog).getByRole("button", { name: "Keep editing" }));
     expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
 
-    await user.click(within(page).getByRole("button", { name: "Close work panel" }));
+    await user.click(within(page).getByRole("button", { name: "Close profile" }));
     const closeDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
     await user.click(within(closeDialog).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Memory" })).not.toBeInTheDocument());

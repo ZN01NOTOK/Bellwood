@@ -331,7 +331,7 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   {
     surface: "Right WorkPanel",
     scrim: "none",
-    whenToUse: "Active Task Graph, Worker detail, Completed feed, Info drill-downs, and unified pure-white file preview.",
+    whenToUse: "The work list (needs you, in progress, recent, full history), Worker detail, the PM profile and its drill-downs, side chats, and unified pure-white file preview.",
     neverUse: "Opening a centered modal for Worker inspection or file preview.",
   },
   {

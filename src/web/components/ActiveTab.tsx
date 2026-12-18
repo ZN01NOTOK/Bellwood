@@ -1,8 +1,7 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, Message, MessageId, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle } from "../format.ts";
-import { graphFlowOf } from "../graph-flow.ts";
 import { HEADER_ICON } from "../limits.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { partitionActiveWorkers } from "../side-chat-selectors.ts";
@@ -10,13 +9,9 @@ import { Button } from "../ui/button.tsx";
 import { ChevronRight, X } from "../ui/icons.ts";
 import { PanelBody, PanelRow, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
-import { chatCardIdOf, showStepUserCard, type ActiveWork } from "../work-panel-model.ts";
-import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
-import { resolveBoundWorker } from "./GateDecisionCard.tsx";
-import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
-import { GraphCanvas } from "./GraphCanvas.tsx";
-import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
-import { GraphSlotQueueRows } from "./GraphSlotQueueRows.tsx";
+import type { ActiveWork } from "../work-panel-model.ts";
+import { workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
+import { GraphCard, useGraphStepActivation } from "./GraphCard.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export interface ActiveTabProps {
@@ -34,65 +29,6 @@ export interface ActiveTabProps {
   skipDisabled?: boolean;
   readOnly?: boolean;
 }
-
-const GraphCard = memo(function GraphCard({
-  graph,
-  workerByKey,
-  openCardKey,
-  readOnly,
-  onActivateStep,
-  onOpenWorkerById,
-  onSkipStep,
-  skipDisabled,
-}: {
-  graph: TaskGraph;
-  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
-  openCardKey: TaskNodeKey | null;
-  readOnly: boolean;
-  onActivateStep: (graph: TaskGraph, key: TaskNodeKey) => void;
-  onOpenWorkerById: (workerId: WorkerId) => void;
-  onSkipStep?: (graphId: TaskGraphId, key: TaskNodeKey) => void;
-  skipDisabled?: boolean;
-}) {
-  const flow = useMemo(() => graphFlowOf(graph), [graph]);
-  const delivery = graphDeliveryOf(graph, graph.deliveryTrigger ?? null);
-  const slotQueue = graphSlotQueueOf(graph);
-  const handleSelectStep = useCallback((key: TaskNodeKey) => onActivateStep(graph, key), [onActivateStep, graph]);
-  const handleSkip = useCallback(
-    (key: TaskNodeKey) => onSkipStep?.(graph.id, key),
-    [onSkipStep, graph.id],
-  );
-  const openCardNode = openCardKey === null ? undefined : graph.nodes.find((n) => n.key === openCardKey && showStepUserCard(n, graph.status));
-
-  return (
-    <section aria-label={graph.title} className="work-graph-item">
-      <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
-        <h3 className="work-graph-title type-panel-title min-w-0 truncate" title={graph.title}>
-          {graph.title}
-        </h3>
-        <div className="work-graph-meta type-meta flex shrink-0 items-center gap-2 tabular-nums">
-          <span>{delivery.progress}</span>
-          {delivery.status && <span>{delivery.status}</span>}
-          {graph.status === "active" && !readOnly && <GraphMenu graph={graph} />}
-        </div>
-      </div>
-      <GraphCanvas
-        flow={flow}
-        graph={graph}
-        workerByKey={workerByKey}
-        selectedKey={openCardNode?.key ?? null}
-        hasDeliveryRow={delivery.row !== null}
-        onSelectStep={handleSelectStep}
-        onOpenWorkerById={onOpenWorkerById}
-        onSkipStep={onSkipStep !== undefined ? handleSkip : undefined}
-        skipDisabled={skipDisabled}
-      />
-      {openCardNode !== undefined && <StepUserActionCard graph={graph} node={openCardNode} />}
-      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} />}
-      {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
-    </section>
-  );
-});
 
 function WorkerListSection({
   label,
@@ -197,26 +133,7 @@ export const ActiveTab = memo(function ActiveTab({
     [requestWorker],
   );
 
-  const [openCard, setOpenCard] = useState<{ graphId: TaskGraphId; key: TaskNodeKey } | null>(null);
-  const handleActivateStep = useCallback(
-    (graph: TaskGraph, key: TaskNodeKey) => {
-      const node = graph.nodes.find((n) => n.key === key);
-      if (node === undefined) return;
-      if (showStepUserCard(node, graph.status)) {
-        cancelPending();
-        const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
-        if (chatCardId !== null) onOpenAsk(chatCardId);
-        else setOpenCard((prev) => (prev?.graphId === graph.id && prev.key === key ? null : { graphId: graph.id, key }));
-        return;
-      }
-      const bound = resolveBoundWorker(node, workerByKey);
-      if (bound.workerId !== null && requestWorker(bound.workerId)) {
-        return;
-      }
-      cancelPending();
-    },
-    [asks, workerByKey, onOpenAsk, requestWorker, cancelPending],
-  );
+  const { openCard, activateStep: handleActivateStep } = useGraphStepActivation({ asks, workerByKey, onOpenAsk, requestWorker, cancelPending });
 
   if (work.graphs.length === 0 && work.workers.length === 0) {
     return <PanelState variant="empty" message="Nothing running" />;

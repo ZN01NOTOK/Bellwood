@@ -216,8 +216,8 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
       assert.ok(box, `${label}: the profile ${part} is hidden`);
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForURL(`${origin}/#/pm/${pmId}`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-      await page.getByRole("tabpanel", { name: "Info" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-      await page.getByRole("button", { name: "Close work panel" }).click();
+      await page.getByRole("complementary", { name: `${pmName}'s settings` }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      await page.getByRole("button", { name: "Close profile" }).click();
       await profile.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     }
   }

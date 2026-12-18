@@ -143,7 +143,8 @@ function ConversationPane({
         onSideChatDraft={openSideChatDraft}
         sideChatActive={sideChat.draft !== null}
         onSideChatSend={sideChat.send}
-        openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
+        openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id) : undefined}
+        onOpenSideChat={actions.onOpenWorker}
         entry={c.active}
         view={c.view}
         pending={pendingOf(state, c.active.id)}

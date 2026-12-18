@@ -9,6 +9,8 @@ export type WorkPanelReturnTarget = (
   | { kind: "worker"; workerId: ConversationId }
   | { kind: "tab"; tab: Exclude<WorkPanelTab, "info"> }
   | { kind: "info"; pmId: PmId; page: InfoPage | null }
+  /** The panel was closed over the PM conversation, so leaving returns there without opening it. */
+  | { kind: "conversation" }
 ) & { restorePreview?: () => void };
 
 export interface SideChatDraftView {
@@ -79,7 +81,8 @@ export function captureSideChatReturnTarget(
   fallbackTab: Exclude<WorkPanelTab, "info">,
 ): WorkPanelReturnTarget {
   if (current?.kind === "preview") return { kind: "tab", tab: fallbackTab };
-  return current?.kind === "side_chat_draft" ? current.draft.returnTarget : current ?? { kind: "tab", tab: fallbackTab };
+  if (current === null) return { kind: "conversation" };
+  return current.kind === "side_chat_draft" ? current.draft.returnTarget : current;
 }
 
 export function resolveSideChatExit({ returnTarget, conversation, fallbackTab, closingWorkerId, hasWorker }: {
@@ -98,5 +101,6 @@ export function resolveSideChatExit({ returnTarget, conversation, fallbackTab, c
     const page = returnTarget.page === null ? {} : { page: returnTarget.page };
     return { route: { view: "profile", pmId: returnTarget.pmId, ...page, ...device }, keepPanelOpen: true };
   }
+  if (returnTarget?.kind === "conversation") return { route: conversation, keepPanelOpen: false };
   return { route: conversation, tab: returnTarget?.kind === "tab" ? returnTarget.tab : fallbackTab, keepPanelOpen: true };
 }

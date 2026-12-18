@@ -368,12 +368,13 @@ function Workbench({
       if (c.activeId !== null && route?.view !== "conversation") c.select({ device: current.key, id: c.activeId });
       return;
     }
-    if (route?.view === "files") closeFiles();
+    if (route?.view === "files" && (mobile || c.activeId === null)) closeFiles();
     else if (mobile) {
       guard(() => setDrawerOpen((open) => !open));
-    } else if (c.activeId !== null && desktopPanel && (route?.view === "worker" || route?.view === "profile")) {
+    } else if (c.activeId !== null && (route?.view === "files" || (desktopPanel && (route?.view === "worker" || route?.view === "profile")))) {
+      // Files, a Worker, or the profile sits over the work panel; the toggle brings the work list back instead of closing.
       guard(() => {
-        c.toggleRail(false);
+        c.toggleRail(true);
         c.select({ device: current.key, id: c.activeId! });
       });
     } else {
@@ -391,7 +392,7 @@ function Workbench({
     </Button>
   ) : null, [mobile, back, canOpenList]);
   const closeMobilePanel = useCallback(() => setDrawerOpen(false), []);
-  const panelOpen = sideDraft !== null || (mobile ? drawerOpen : desktopPanel);
+  const panelOpen = sideDraft !== null || (mobile ? drawerOpen : !!activePreview || (desktopPanel && panelContent?.kind === "tab"));
   const hasFolders = activePmId !== undefined && !!c.active?.folders.length;
   const toolbar = useMemo(() => c.activeId === null || !hasFolders ? null : (
     <Button variant="ghost" size="icon" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>

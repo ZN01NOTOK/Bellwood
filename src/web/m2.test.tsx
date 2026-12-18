@@ -80,7 +80,7 @@ async function openSettingsPage(user: ReturnType<typeof userEvent.setup>, page: 
   await user.click(within(pagesNav).getByRole("button", { name }));
 }
 async function backToSettingsSummary(user: ReturnType<typeof userEvent.setup>, page: HTMLElement) {
-  await user.click(within(page).getByRole("button", { name: "Back to Info" }));
+  await user.click(within(page).getByRole("button", { name: "Back to profile" }));
 }
 
 /** 记忆那一组的“保存”（改了才有）。 */
@@ -861,7 +861,7 @@ describe("资料页", () => {
     await backToSettingsSummary(user, page);
     expect(within(settingsPagesNav(page)).queryByRole("button", { name: /Worktree setup/ })).not.toBeInTheDocument();
     expect(within(page).queryByText("还没有")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
+    await user.click(screen.getByRole("button", { name: "Close profile" }));
     expect(screen.queryByRole("complementary", { name: "阿周's settings" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "阿周" })).toBeInTheDocument();
   });

@@ -95,7 +95,8 @@ describe("要用户动手的提醒卡", () => {
     Element.prototype.scrollIntoView = vi.fn();
     try {
       const api = await boot(snapshot());
-      const graphs = await waitFor(() => within(sidePanel()).getByRole("region", { name: "卡片修复" }));
+      await user.click(await within(await waitFor(sidePanel)).findByRole("button", { name: /^卡片修复, / }));
+      const graphs = within(sidePanel()).getByRole("region", { name: "卡片修复" });
       expect(within(graphs).queryByTestId("peel-gate-card")).toBeNull();
       expect(within(graphs).queryByTestId("user-blocker-card")).toBeNull();
       expect(within(graphs).queryByText("Waiting on PM")).toBeNull();
@@ -117,7 +118,8 @@ describe("要用户动手的提醒卡", () => {
     Element.prototype.scrollIntoView = vi.fn();
     try {
       const api = await boot(snapshot());
-      const graphs = await waitFor(() => within(sidePanel()).getByRole("region", { name: "卡片修复" }));
+      await user.click(await within(await waitFor(sidePanel)).findByRole("button", { name: /^卡片修复, / }));
+      const graphs = within(sidePanel()).getByRole("region", { name: "卡片修复" });
 
       await user.click(within(graphs).getByRole("button", { name: /^验收\s*You$/ }));
       await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));

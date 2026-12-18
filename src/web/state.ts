@@ -48,6 +48,7 @@ import {
 import type { ErrorInfo } from "./format.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 import type { ConnectionStatus } from "./connection.ts";
+import { workerGroupField } from "./worker-group.ts";
 
 export interface PendingMessage {
   clientId: string;
@@ -75,6 +76,7 @@ export interface ConversationView {
   workerBranch?: string | null;
   workerWorkspace?: ConversationSnapshot["workerWorkspace"];
   workerKind?: ConversationSnapshot["workerKind"];
+  workerGroup?: string;
   outsideRev?: number;
   /** Summaries of the turns behind the loaded messages, merged by turn id; absent when the daemon predates the turn ledger. */
   turns?: readonly TurnSummary[];
@@ -488,16 +490,22 @@ export function applyChange(state: HubState, change: Change): HubState {
     case "conversation.created": {
       const { conversation, workerId, workerKind, workerWorkspace } = change.data;
       const prev = state.conversations[conversation.id];
+      const group = workerGroupField(change.data);
       const extra = {
         ...(workerId !== undefined ? { workerId } : {}),
         ...(workerWorkspace !== undefined ? { workerWorkspace } : {}),
         ...(workerKind === "side_chat" ? { workerKind } : {}),
+        ...group,
       };
       if (workerKind === "side_chat") {
         return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], hasMore: false, ...prev, conversation, ...extra } } };
       }
       if (prev) {
-        if ((workerId !== undefined && prev.workerId === undefined) || (workerWorkspace !== undefined && prev.workerWorkspace === undefined)) {
+        if (
+          (workerId !== undefined && prev.workerId === undefined) ||
+          (workerWorkspace !== undefined && prev.workerWorkspace === undefined) ||
+          (group.workerGroup !== undefined && prev.workerGroup === undefined)
+        ) {
           return {
             ...next,
             conversations: {
@@ -506,6 +514,7 @@ export function applyChange(state: HubState, change: Change): HubState {
                 ...prev,
                 ...(workerId !== undefined ? { workerId } : {}),
                 ...(workerWorkspace !== undefined ? { workerWorkspace } : {}),
+                ...(prev.workerGroup === undefined ? group : {}),
               },
             },
           };
@@ -664,12 +673,14 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
     if (existing !== undefined) {
       const patchId = c.workerId !== undefined && existing.workerId === undefined;
       const patchEnded = c.workerEnded === true && existing.workerEnded !== true;
-      if (patchId || patchEnded) {
+      const group = existing.workerGroup === undefined ? workerGroupField(c) : {};
+      if (patchId || patchEnded || group.workerGroup !== undefined) {
         if (conversations === state.conversations) conversations = { ...state.conversations };
         conversations[c.conversation.id] = {
           ...existing,
           ...(patchId ? { workerId: c.workerId } : {}),
           ...(patchEnded ? { workerEnded: true } : {}),
+          ...group,
         };
       }
       continue;
@@ -686,6 +697,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
       ...(c.workerKind ? { workerKind: c.workerKind } : {}),
       ...(c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {}),
       ...(c.workerWorkspace !== undefined ? { workerWorkspace: c.workerWorkspace } : {}),
+      ...workerGroupField(c),
     };
   }
   const known = new Set(state.sessions.map((s) => s.sessionId));
@@ -758,6 +770,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     conversations[c.conversation.id] = {
       conversation: c.conversation, messages: keepLoaded ? prev.messages : c.messages,
       hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerId, ...workerEnded, ...workerLine, ...workerBranch, ...workerWorkspace, ...(c.workerKind ? { workerKind: c.workerKind } : {}),
+      ...workerGroupField(c),
     };
   }
   const all = snapshot.conversations.flatMap((c) => c.messages);

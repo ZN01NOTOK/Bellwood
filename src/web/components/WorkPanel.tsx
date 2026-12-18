@@ -157,6 +157,38 @@ export function WorkPanelToggle({
   );
 }
 
+/** Skips a task step once at a time; failures land in `setError`, which is cleared when a new skip starts. */
+export function useSkipStep(setError: (message: string) => void): {
+  skip: (graphId: TaskGraphId, key: TaskNodeKey) => void;
+  pending: boolean;
+} {
+  const client = useClient();
+  const qc = useHubQueryClient();
+  const inFlightRef = useRef(false);
+  const { mutate, isPending } = useMutation(
+    {
+      mutationFn: async (vars: { graphId: TaskGraphId; key: TaskNodeKey }) => {
+        await client.postTaskGraphSkip(vars.graphId, vars.key);
+      },
+      onMutate: () => setError(""),
+      onError: (cause) => setError(errorText(cause).text),
+      onSettled: () => {
+        inFlightRef.current = false;
+      },
+    },
+    qc,
+  );
+  const skip = useCallback(
+    (graphId: TaskGraphId, key: TaskNodeKey) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      mutate({ graphId, key });
+    },
+    [mutate],
+  );
+  return { skip, pending: isPending };
+}
+
 export function WorkPanelTabsSheet({
   layout,
   tab,
@@ -195,32 +227,9 @@ export function WorkPanelTabsSheet({
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
 }): React.ReactElement {
   const client = useClient();
-  const qc = useHubQueryClient();
   const [closing, setClosing] = useState<ReadonlySet<number>>(new Set());
   const [closeError, setCloseError] = useState("");
-  const skipInFlightRef = useRef(false);
-  const skipMutation = useMutation(
-    {
-      mutationFn: async (vars: { graphId: TaskGraphId; key: TaskNodeKey }) => {
-        await client.postTaskGraphSkip(vars.graphId, vars.key);
-      },
-      onMutate: () => setCloseError(""),
-      onError: (cause) => setCloseError(errorText(cause).text),
-      onSettled: () => {
-        skipInFlightRef.current = false;
-      },
-    },
-    qc,
-  );
-  const { mutate: skipStep, isPending: skipPending } = skipMutation;
-  const handleSkipStep = useCallback(
-    (graphId: TaskGraphId, key: TaskNodeKey) => {
-      if (skipInFlightRef.current) return;
-      skipInFlightRef.current = true;
-      skipStep({ graphId, key });
-    },
-    [skipStep],
-  );
+  const { skip: handleSkipStep, pending: skipPending } = useSkipStep(setCloseError);
   const closeSideChat = useCallback(async (id: number) => {
     setClosing(ids => new Set(ids).add(id));
     setCloseError("");

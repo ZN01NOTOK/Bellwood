@@ -82,8 +82,10 @@ export function SideChatDraftPanel({ view, send, backToPreview, ...props }: Omit
   const key = sideChatDraftKey(view.deviceKey, view.pmId);
   const { busy, error, submit } = useSideChatSend(send);
   const target = view.returnTarget;
-  const backLabel = backToPreview ? "Back to preview" : target.kind === "worker" ? "Back to Worker" : target.kind === "info" ? "Back to Info" :
-    target.kind === "files" ? "Back to files" : target.tab === "completed" ? "Back to Completed" : "Back to Active";
+  const backLabel = backToPreview ? "Back to preview" : target.kind === "worker" ? "Back to Worker" :
+    target.kind === "info" ? (props.mobile ? "Back to Info" : "Back to profile") :
+    target.kind === "files" ? "Back to files" : target.kind === "conversation" ? "Back to conversation" :
+    !props.mobile ? "Back to work" : target.tab === "completed" ? "Back to Completed" : "Back to Active";
   return <SideChatDraftPane {...props} backLabel={backLabel} draft={drafts.of(key)}
     sending={busy} error={error} onSend={async (text, files) => { await submit(text, files); }} />;
 }

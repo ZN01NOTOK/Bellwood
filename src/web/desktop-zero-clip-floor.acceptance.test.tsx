@@ -260,9 +260,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
     const listToggle = await screen.findByRole("button", { name: /Show project list/ });
     expect(listToggle).toBeVisible();
-    expect(within(panel).getByRole("tab", { name: /^Active/ })).toBeVisible();
-    expect(within(panel).getByRole("tab", { name: /^Completed/ })).toBeVisible();
-    expect(within(panel).getByRole("tab", { name: "Info" })).toBeVisible();
+    expect(within(panel).getByRole("heading", { name: "Work" })).toBeVisible();
     expect(within(panel).getByRole("button", { name: "Close work panel" })).toBeVisible();
     expect(desktopShell.style.minWidth).toBe("");
 
@@ -299,7 +297,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     const sheetPanel = await screen.findByRole("complementary", { name: "Work panel" });
     expect(sheetPanel).toHaveAttribute("data-layout", "sheet");
     expect(rendered.container.querySelector('[data-panel][id="chat"]')).toBeNull();
-    expect(within(sheetPanel).getByRole("tab", { name: "Info" })).toBeVisible();
+    expect(within(sheetPanel).getByRole("heading", { name: "Work" })).toBeVisible();
     expect(within(sheetPanel).getByRole("button", { name: "Close work panel" })).toBeVisible();
     await user.click(within(sheetPanel).getByRole("button", { name: "Close work panel" }));
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft kept across resize");

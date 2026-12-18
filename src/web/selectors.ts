@@ -519,6 +519,8 @@ export function workerPhaseOf(state: HubState, workerConversationId: Conversatio
 
 export interface WorkerEntry {
   workerKind?: "task" | "side_chat";
+  /** Explicit group name from the daemon; the caller's state already scopes it to one device and PM. */
+  workerGroup?: string;
   conversationId: ConversationId;
   workerId?: WorkerId;
   title: string;
@@ -568,7 +570,7 @@ function sameWorkerSessionFields(a: SessionState | null, b: SessionState | null)
 function sameWorkerEntry(a: WorkerEntry, b: WorkerEntry): boolean {
   return (
     a.conversationId === b.conversationId &&
-    a.workerKind === b.workerKind && a.workerId === b.workerId &&
+    a.workerKind === b.workerKind && a.workerId === b.workerId && a.workerGroup === b.workerGroup &&
     a.title === b.title &&
     a.activity === b.activity &&
     a.ended === b.ended &&
@@ -643,7 +645,7 @@ function workerConvsForPm(conversations: HubState["conversations"], pmId: PmId):
 function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
   const { latest, endedAt: endedLines } = workerLinesOf(state, pmId);
   return workerConvsForPm(state.conversations, pmId)
-    .map(({ conversation, messages, workerId: snapshotWorkerId, workerBranch, workerKind }) => {
+    .map(({ conversation, messages, workerId: snapshotWorkerId, workerBranch, workerKind, workerGroup }) => {
       const session = sessionOf(state, conversation.id);
       const latestEntry = latest.get(conversation.id);
       const workerId = snapshotWorkerId ?? latestEntry?.line.workerId ?? messages[0]?.workerId ?? undefined;
@@ -651,6 +653,7 @@ function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
       return {
         conversationId: conversation.id,
         ...(workerKind ? { workerKind } : {}),
+        ...(workerGroup !== undefined && workerKind !== "side_chat" ? { workerGroup } : {}),
         ...(workerId !== undefined ? { workerId } : {}),
         title: conversation.title,
         activity: session?.activity ?? "idle",

@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import { EMPTY_TOKEN_USAGE, type CompletedWorkItem, type TaskGraph, type TaskNode } from "../shared/index.ts";
+import type { WorkerEntry } from "./selectors.ts";
+import { makeMessage } from "./test-utils.ts";
+import { askTitleOf, completedEntriesOf, decisionsOf, recentEntriesOf, workItemsOf } from "./work-overview-model.ts";
+import type { CompletedDay } from "./work-panel-model.ts";
+import { workerGroupField, workerGroupOf } from "./worker-group.ts";
+
+function makeWorker(overrides: Partial<WorkerEntry> & { conversationId: number }): WorkerEntry {
+  return { title: `W${overrides.conversationId}`, activity: "working", ended: false, usage: EMPTY_TOKEN_USAGE, tone: "neutral", ...overrides };
+}
+
+function makeNode(overrides: Partial<TaskNode> & { key: string }): TaskNode {
+  return {
+    title: overrides.key,
+    status: "pending",
+    waitingFor: null,
+    skipped: false,
+    sortOrder: 0,
+    activeWorkerId: null,
+    workerIds: [],
+    artifact: null,
+    gateQuestion: null,
+    gateOptions: [],
+    gateSummaryMd: null,
+    gateRecommended: null,
+    gateAskMessageId: null,
+    decision: null,
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+function makeGraph(id: number, nodes: TaskNode[], over: Partial<TaskGraph> = {}): TaskGraph {
+  return {
+    id,
+    projectId: 1,
+    pmId: 1,
+    conversationId: 1,
+    title: `Graph ${id}`,
+    status: "active",
+    originMsgId: null,
+    nodes,
+    edges: [],
+    createdAt: 1,
+    updatedAt: 1,
+    completedAt: null,
+    readySince: null,
+    ...over,
+  };
+}
+
+function finishedWorker(conversationId: number, finishedAt: number, group?: string): CompletedWorkItem {
+  return {
+    kind: "worker",
+    conversationId,
+    workerId: conversationId,
+    title: `W${conversationId}`,
+    outcome: "done",
+    finishedAt,
+    prUrl: null,
+    ...(group !== undefined ? { workerGroup: group } : {}),
+  } as CompletedWorkItem;
+}
+
+const ask = (id: number, text: string, createdAt: number, meta: Record<string, unknown> = {}) =>
+  makeMessage({ id, text, createdAt, meta: { needsUser: true, options: ["Yes", "No"], ...meta } });
+
+describe("workerGroupOf", () => {
+  it("reads only a non-empty string and treats a missing field as ungrouped", () => {
+    expect(workerGroupOf({})).toBeUndefined();
+    expect(workerGroupOf(null)).toBeUndefined();
+    expect(workerGroupOf({ workerGroup: 7 })).toBeUndefined();
+    expect(workerGroupOf({ workerGroup: "   " })).toBeUndefined();
+    expect(workerGroupOf({ workerGroup: " Docs refresh " })).toBe("Docs refresh");
+    expect(workerGroupField({ workerGroup: "" })).toEqual({});
+    expect(workerGroupField({ workerGroup: "a" })).toEqual({ workerGroup: "a" });
+  });
+});
+
+describe("decisionsOf", () => {
+  it("lists a step and its chat card once, keeps plain asks, and never lists steps waiting on the PM", () => {
+    const graph = makeGraph(5, [
+      makeNode({ key: "gate", title: "Ship gate", status: "waiting", waitingFor: "user", gateAskMessageId: 21, gateAskPending: true, updatedAt: 30 }),
+      makeNode({ key: "pm", title: "PM review", status: "waiting", waitingFor: "pm", updatedAt: 5 }),
+      makeNode({ key: "lonely", title: "Unlinked step", status: "waiting", waitingFor: "user", gateQuestion: "Merge now?\nDetails", updatedAt: 40 }),
+    ], { title: "Release" });
+    const asks = [ask(21, "Ship it?", 20, { gateRef: { graphId: 5, nodeKey: "gate" } }), ask(22, "Add **logs**?", 10)];
+    const graphs = [graph];
+    const items = decisionsOf(asks, graphs);
+    expect(items.map((item) => [item.key, item.title, item.context])).toEqual([
+      ["ask:22", "Add logs?", null],
+      ["ask:21", "Ship it?", "Release"],
+      ["step:5:lonely", "Merge now?", "Release"],
+    ]);
+    expect(items[2]!.target).toEqual({ kind: "step", graphId: 5, nodeKey: "lonely" });
+    expect(decisionsOf(asks, graphs)).toBe(items);
+  });
+
+  it("falls back to a neutral title when the ask has no text", () => {
+    expect(askTitleOf(makeMessage({ id: 1, text: "", meta: { needsUser: true } }))).toBe("Question from the PM");
+  });
+});
+
+describe("workItemsOf", () => {
+  it("folds Workers sharing an exact group name, keeps singletons and legacy Workers as rows, and drops side chats", () => {
+    const workers = [
+      makeWorker({ conversationId: 1, workerGroup: "Docs" }),
+      makeWorker({ conversationId: 2, workerGroup: "Docs", activity: "idle" }),
+      makeWorker({ conversationId: 3, workerGroup: "docs" }),
+      makeWorker({ conversationId: 4 }),
+      makeWorker({ conversationId: 5, workerKind: "side_chat" }),
+      makeWorker({ conversationId: 6, title: "Docs" }),
+    ];
+    const noGraphs: TaskGraph[] = [];
+    const items = workItemsOf(noGraphs, workers);
+    expect(items.map((item) => item.key)).toEqual(["group:Docs", "worker:3", "worker:4", "worker:6"]);
+    const group = items[0]!;
+    expect(group.kind === "group" && group.workers.map((w) => w.conversationId)).toEqual([1, 2]);
+    expect(workItemsOf(noGraphs, workers)).toBe(items);
+  });
+
+  it("puts work that needs the user or is stuck ahead of running work and keeps the waiting step as the focus", () => {
+    const blocked = makeGraph(2, [
+      makeNode({ key: "a", title: "Build", status: "done", sortOrder: 0 }),
+      makeNode({ key: "b", title: "Approve", status: "waiting", waitingFor: "user", sortOrder: 1 }),
+    ], { title: "Blocked" });
+    const items = workItemsOf([blocked], [makeWorker({ conversationId: 9 })]);
+    expect(items.map((item) => item.key)).toEqual(["graph:2", "worker:9"]);
+    const first = items[0]!;
+    expect(first.kind === "graph" && [first.status, first.focus?.title, first.progress]).toEqual(["waiting", "Approve", "1/2"]);
+  });
+
+  it("orders a failed Worker before a running group", () => {
+    const items = workItemsOf([], [
+      makeWorker({ conversationId: 1, workerGroup: "G" }),
+      makeWorker({ conversationId: 2, workerGroup: "G" }),
+      makeWorker({ conversationId: 3, tone: "danger", activity: "idle" }),
+    ]);
+    expect(items[0]!.key).toBe("worker:3");
+  });
+});
+
+describe("completedEntriesOf", () => {
+  it("folds finished Workers of one group at the newest member and leaves ungrouped or single members alone", () => {
+    const items = [
+      finishedWorker(1, 90, "Docs"),
+      finishedWorker(2, 80),
+      finishedWorker(3, 70, "Docs"),
+      finishedWorker(4, 60, "Solo"),
+    ];
+    const entries = completedEntriesOf(items);
+    expect(entries.map((entry) => entry.key)).toEqual(["group:Docs", "worker:2", "worker:4"]);
+    const group = entries[0]!;
+    expect(group.kind === "group" && [group.items.length, group.finishedAt]).toEqual([2, 90]);
+    expect(completedEntriesOf(items)).toBe(entries);
+  });
+
+  it("caps Recent to the newest entries across days and keeps the reference for the same days", () => {
+    const days: CompletedDay[] = [
+      { dayStart: 2, items: [finishedWorker(1, 90), finishedWorker(2, 80)] },
+      { dayStart: 1, items: [finishedWorker(3, 10), finishedWorker(4, 5)] },
+    ] as unknown as CompletedDay[];
+    const recent = recentEntriesOf(days, 3);
+    expect(recent.map((entry) => entry.key)).toEqual(["worker:1", "worker:2", "worker:3"]);
+    expect(recentEntriesOf(days, 3)).toBe(recent);
+  });
+});

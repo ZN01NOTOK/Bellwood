@@ -102,6 +102,7 @@ export interface HubState {
   folders: ProjectFolder[];
   personaRev: Record<PmId, number | undefined>;
   snapshotRev: number;
+  pendingCardsRev?: number;
   conversations: Record<ConversationId, ConversationView>;
   sessions: SessionState[];
   health: HealthEntry[];
@@ -441,6 +442,7 @@ export function applyChange(state: HubState, change: Change): HubState {
   switch (change.type) {
     case "message.created":
     case "message.updated":
+      if (askOf(change.data.message)) next.pendingCardsRev = change.seq;
       return applyMessageChange(state, next, change);
     case "session.status":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
@@ -553,6 +555,7 @@ export function applyChange(state: HubState, change: Change): HubState {
       const { item } = change.data;
       const existingIndex = state.router.items.findIndex((x) => x.id === item.id);
       if (item.kind === "decision") {
+        next.pendingCardsRev = change.seq;
         if (item.status !== "pending") {
           if (existingIndex === -1) return next;
           return {

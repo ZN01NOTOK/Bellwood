@@ -53,6 +53,7 @@ import {
   type ConversationsLookup,
   type CompletedCursor,
   type CompletedWorkPage,
+  type PendingCard,
   type MessagesPage,
   type WorkerId,
   type ModelsResponse,
@@ -312,6 +313,7 @@ export function createClient(device: DeviceId | null) {
       request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`),
     fetchConversationsLookup: (query: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>
       request<ConversationsLookup>(at(API_PATHS.conversationsLookup(query))),
+    fetchPendingCards: (pmId: PmId, signal: AbortSignal) => request<PendingCard[]>(at(API_PATHS.pendingCards(pmId)), { signal }),
     fetchCompletedWork: (pmId: PmId, cursor: CompletedCursor | null, signal?: AbortSignal) =>
       request<CompletedWorkPage>(at(API_PATHS.completedWork(pmId, cursor)), signal ? { signal } : undefined),
     fetchTurnReply: (messageId: MessageId) => request<TurnReplyView>(at(API_PATHS.messageTurnReply(messageId))),

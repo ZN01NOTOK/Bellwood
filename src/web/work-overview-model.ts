@@ -5,7 +5,7 @@ import {
   type CompletedWorkItem,
   type Message,
   type MessageId,
-  type RouterDecisionItem,
+  type PendingCard,
   type TaskGraph,
   type TaskGraphId,
   type TaskNode,
@@ -76,8 +76,8 @@ export type CompletedEntry =
   | { kind: "item"; key: string; item: CompletedWorkItem }
   | { kind: "group"; key: string; name: string; items: readonly CompletedWorkItem[]; finishedAt: number };
 
-const decisionsCache = new WeakMap<readonly Message[], WeakMap<readonly TaskGraph[], WeakMap<readonly RouterDecisionItem[], readonly DecisionItem[]>>>();
-const NO_STORED: readonly RouterDecisionItem[] = [];
+const decisionsCache = new WeakMap<readonly Message[], WeakMap<readonly TaskGraph[], WeakMap<readonly PendingCard[], readonly DecisionItem[]>>>();
+const NO_STORED: readonly PendingCard[] = [];
 const workItemsCache = new WeakMap<readonly TaskGraph[], WeakMap<readonly WorkerEntry[], readonly WorkItem[]>>();
 const completedEntriesCache = new WeakMap<readonly CompletedWorkItem[], readonly CompletedEntry[]>();
 const recentCache = new WeakMap<readonly CompletedDay[], Map<number, readonly CompletedEntry[]>>();
@@ -105,7 +105,7 @@ function stepTitleOf(node: TaskNode): string {
 export function decisionsOf(
   asks: readonly Message[],
   graphs: readonly TaskGraph[],
-  stored: readonly RouterDecisionItem[] = NO_STORED,
+  stored: readonly PendingCard[] = NO_STORED,
 ): readonly DecisionItem[] {
   let byGraphs = decisionsCache.get(asks);
   if (byGraphs === undefined) {
@@ -121,6 +121,8 @@ export function decisionsOf(
   if (hit !== undefined) return hit;
 
   const stepByAsk = new Map<MessageId, { graph: TaskGraph; node: TaskNode }>();
+  const bySandbox = new Map(stored.filter(card => card.sandboxApprovalId !== undefined).map(card => [card.sandboxApprovalId, card.askMessageId]));
+  const storedIds = new Set(stored.map(card => card.askMessageId));
   const steps: { at: number; item: DecisionItem }[] = [];
   for (const graph of graphs) {
     for (const node of graph.nodes) {
@@ -128,6 +130,11 @@ export function decisionsOf(
       const target = stepTargetOf(node, [], asks, graph.id);
       if (target.kind === "ask") {
         stepByAsk.set(target.messageId, { graph, node });
+        continue;
+      }
+      const messageId = node.sandboxApproval ? bySandbox.get(node.sandboxApproval.id) : node.gateAskMessageId;
+      if (messageId != null && storedIds.has(messageId)) {
+        stepByAsk.set(messageId, { graph, node });
         continue;
       }
       steps.push({
@@ -149,15 +156,15 @@ export function decisionsOf(
     };
   });
   const listed = new Set<MessageId>(asks.map((m) => m.id));
-  for (const graph of graphs) for (const node of graph.nodes) if (node.gateAskMessageId != null) listed.add(node.gateAskMessageId);
   const fromStored = stored.flatMap((item) => {
     const messageId = item.askMessageId;
-    if (messageId === null || listed.has(messageId)) return [];
+    if (listed.has(messageId)) return [];
     listed.add(messageId);
-    const title = firstLine(item.question);
+    const step = stepByAsk.get(messageId);
+    const title = step ? stepTitleOf(step.node) : firstLine(item.question);
     return [{
       at: item.createdAt,
-      item: { key: `ask:${messageId}`, title: title === "" ? "Question from the PM" : title, context: null, target: { kind: "ask", messageId } } satisfies DecisionItem,
+      item: { key: `ask:${messageId}`, title: title === "" ? "Question from the PM" : title, context: step?.graph.title ?? null, target: { kind: "ask", messageId } } satisfies DecisionItem,
     }];
   });
   const result = [...fromStored, ...fromAsks, ...steps].toSorted((a, b) => a.at - b.at).map((entry) => entry.item);

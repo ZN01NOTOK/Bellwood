@@ -133,3 +133,17 @@ describe("PM settings drill-down pages", () => {
     }
   });
 });
+
+it("only backs out of a Worker pushed here, preserving a repeated visit and rejecting another device's entry", () => {
+  history.replaceState({ hub: true, previous: "#/c/1" }, "", "/#/w/8");
+  const { result } = renderHook(useWorkbenchNav);
+  expect(result.current.backToPreviousPage()).toBe(false);
+  act(() => result.current.openPage({ view: "router" }));
+  act(() => result.current.openPage({ view: "worker", id: 8, device: TOKYO }));
+  const entry = history.state;
+  act(() => result.current.openPage({ view: "worker", id: 8, device: TOKYO }));
+  expect(result.current.previousPage).toEqual({ view: "router" });
+  history.replaceState(entry, "", "/#/w/8");
+  expect(result.current.backToPreviousPage()).toBe(false);
+  history.replaceState(null, "", "/");
+});

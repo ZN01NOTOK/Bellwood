@@ -1,6 +1,6 @@
 import { ManagedImage } from "./ManagedImage.tsx";
 import { Check, Code, Copy, Eye, FileText, MoreHorizontal } from "../ui/icons.ts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, codeLanguageOf, type PreviewKind } from "../../shared/index.ts";
 import { fetchFileBytes } from "../client.ts";
 import { HEADER_ICON } from "../limits.ts";
@@ -221,6 +221,16 @@ export function FileViewerBody({ file, toolbar }: FileViewerBodyProps) {
 
 function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => void }) {
   const kind = previewKindOfFile(file);
+  const scroll = useRef<HTMLDivElement>(null);
+  const position = useRef({ top: 0, left: 0 });
+  // Detaching a hidden surface can reset its DOM scroll offset.
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (node) {
+      node.scrollTop = position.current.top;
+      node.scrollLeft = position.current.left;
+    }
+  }, []);
   const [viewing, setViewing] = useState(false);
   const { pending, failed, controls, note, body, reading } = usePreviewBody(file, kind);
   const { render, resultLine } = useFileActions(file);
@@ -277,7 +287,9 @@ function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => v
       {/* The live region stays mounted so an action receipt is announced, but takes no room until it has text. */}
       <div role="status" data-file-status={status ? "" : undefined} className={status ? "type-meta shrink-0 border-b border-border px-[var(--panel-pad-x)] py-2 text-muted-foreground" : "sr-only"}>{status}</div>
       {/* Only text views fade the top edge: a scrolled line must not look cut off, but CSV's sticky header must stay opaque. */}
-      <div data-file-scroll className={reading ? "page-fade min-h-0 flex-1 overflow-auto bg-background" : "min-h-0 flex-1 overflow-auto bg-background"}>{content}</div>
+      <div data-file-scroll ref={scroll} onScroll={({ currentTarget }) => {
+        if (currentTarget.isConnected) position.current = { top: currentTarget.scrollTop, left: currentTarget.scrollLeft };
+      }} className={reading ? "page-fade min-h-0 flex-1 overflow-auto bg-background" : "min-h-0 flex-1 overflow-auto bg-background"}>{content}</div>
     </>
   );
 }

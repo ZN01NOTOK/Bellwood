@@ -50,7 +50,6 @@ function snapshot(archived = false): StateSnapshot {
   snap.router = {
     ...snap.router,
     items: [
-      oldItem,
       decision(2, { askMessageId: LOADED_ASK, question: "Ship it today?" }),
       decision(3, { pmId: 2, projectId: 2, conversationId: 2, askMessageId: 41, question: "Another PM's question?" }),
     ],
@@ -61,6 +60,7 @@ function snapshot(archived = false): StateSnapshot {
 async function boot(snap: StateSnapshot) {
   window.history.replaceState(null, "", "/#/c/1");
   const api = new FakeApi(snap);
+  api.pendingCards = pmId => ({ status: 200, body: pmId === 1 ? [oldItem] : [] });
   api.older = () => ({
     status: 200,
     body: { messages: [oldAsk], hasMore: false },
@@ -108,17 +108,19 @@ describe("Needs you after a reload", () => {
 
   it("drops a stored question answered elsewhere before its card was ever loaded", async () => {
     const user = userEvent.setup();
-    await boot(snapshot());
+    const api = await boot(snapshot());
     await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
     const panel = await screen.findByRole("complementary", { name: "Work panel" });
     expect(rowsOf(panel)).toHaveLength(2);
+    api.pendingCards = () => ({ status: 200, body: [] });
     act(() => FakeWebSocket.last.push(changeOf(50, "router.item.updated", { item: { ...oldItem, status: "resolved", updatedAt: 9_999 } })));
     await waitFor(() => expect(rowsOf(screen.getByRole("complementary", { name: "Work panel" }))).toEqual(["Ship it today?, waiting on you"]));
   });
 
   it("shows no stored question for an archived PM", async () => {
-    await boot(snapshot(true));
+    const api = await boot(snapshot(true));
     await waitFor(() => expect(within(screen.getByRole("main")).getByText("Ship it today?")).toBeInTheDocument());
     expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+    expect(api.callsTo("GET", /pending-cards$/)).toHaveLength(0);
   });
 });

@@ -72,11 +72,11 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   }
   const targets = scopedTargets.current.store;
   const openFromConversation = useCallback((workerId: number) => {
-    if (origin.kind !== "worker" || origin.workerId !== workerId) {
+    if (state.conversations[workerId]?.workerKind === "side_chat" && (origin.kind !== "worker" || origin.workerId !== workerId)) {
       targets.set(workerId, draft?.returnTarget ?? origin);
     }
     openWorkerConversation(workerId);
-  }, [targets, draft, origin, openWorkerConversation]);
+  }, [targets, draft, origin, openWorkerConversation, state.conversations]);
   const location = useMemo(() => ({ scope, page, draft }), [scope, page, draft]);
   const latest = useRef(location);
   latest.current = location;

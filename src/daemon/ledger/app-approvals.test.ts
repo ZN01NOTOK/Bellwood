@@ -69,6 +69,18 @@ describe("application approval ledger", () => {
     f.hub("worker.end", { workerId: worker.id });
     expect(store.openOrAttach(f.request(worker.id))).toMatchObject({ kind: "ineligible" });
   });
+  it("withholds the ledger list for archived projects", () => {
+    f.ledger.archivePm(f.pm.pm.id);
+    expect(() => f.ledger.pendingCards(f.pm.pm.id)).toThrow();
+  });
+  it("finds the sandbox message by PM and removes it after a decision", () => {
+    const worker = f.start({}, false);
+    const approval = f.ledger.snapshot().pendingSandboxApprovals!.find(row => row.workerId === worker.id)!;
+    expect(f.ledger.pendingCards(f.pm.pm.id)).toEqual([expect.objectContaining({ askMessageId: approval.messageId, sandboxApprovalId: approval.id })]);
+    expect(() => f.ledger.pendingCards(999)).toThrow();
+    f.ledger.decideSandboxApproval!(approval.id, { decision: "reject", clientId: "decline" });
+    expect(f.ledger.pendingCards(f.pm.pm.id)).toEqual([]);
+  });
   it("posts one card in the PM conversation for the first request and attaches repeats for the same app", async () => {
     const worker = f.start();
     const gate = f.ledger.appApprovals;
@@ -81,7 +93,9 @@ describe("application approval ledger", () => {
       expect(card).toMatchObject({ workerId: worker.id, conversationId: f.pm.conversation.id, appId: "com.apple.calculator" });
       expect(askOf(f.ledger.getMessage(card!.messageId!)!)).toMatchObject({ appApprovalRef: { approvalId: card!.id } });
       expect(f.db.get("SELECT request_count FROM worker_app_approvals WHERE id = ?", card!.id)).toMatchObject({ request_count: 2 });
+      expect(f.ledger.pendingCards(f.pm.pm.id)).toEqual([expect.objectContaining({ askMessageId: card!.messageId })]);
       f.ledger.decideAppApproval!(card!.id, allow);
+      expect(f.ledger.pendingCards(f.pm.pm.id)).toEqual([]);
       await expect(Promise.all([first, second])).resolves.toEqual(["accept", "accept"]);
     } finally { control.abort(); }
   });

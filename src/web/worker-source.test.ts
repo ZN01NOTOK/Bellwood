@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { liveWorkerSource, type WorkerSource } from "./worker-source.ts";
 
 const files = { view: "files", pmId: 2 } as const;
-const source: WorkerSource = { device: "local", id: 50, entryId: 2, back: files };
+const source: WorkerSource = { device: "local", id: 50, entryId: 2 };
 
 describe("liveWorkerSource", () => {
   it("holds only for the Worker route it was recorded for, on the same device", () => {

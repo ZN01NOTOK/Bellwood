@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, PmId, RouterDecisionItem, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { errorLine, errorText, errorTitle } from "../format.ts";
 import { RECENT_WORK_ROWS } from "../limits.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { PanelBody, PanelHeader, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { useCompletedWork, type CompletedWorkQuery } from "../useCompletedWork.ts";
+import type { usePendingCards } from "../usePendingCards.ts";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { completedKeyOf } from "../work-panel-model.ts";
 import { decisionsOf, recentEntriesOf, workItemsOf, type DecisionItem, type WorkItem } from "../work-overview-model.ts";
@@ -24,7 +25,7 @@ export interface WorkOverviewProps {
   workers: readonly WorkerEntry[];
   asks: readonly Message[];
   /** Pending questions the ledger holds whose chat card is not loaded yet. */
-  storedAsks: readonly RouterDecisionItem[];
+  storedAsks: ReturnType<typeof usePendingCards>;
   readOnly: boolean;
   onClose: () => void;
   onOpenWorker: (id: ConversationId) => void;
@@ -102,7 +103,7 @@ export const OverviewBody = memo(function OverviewBody({
 }: Omit<WorkOverviewProps, "layout" | "pmId" | "onClose"> & { completed: CompletedWorkQuery; onViewHistory: () => void }) {
   const [skipError, setSkipError] = useState("");
   const { skip, pending: skipPending } = useSkipStep(setSkipError);
-  const decisions = decisionsOf(asks, graphs, storedAsks);
+  const decisions = decisionsOf(asks, graphs, storedAsks.cards);
   const items = workItemsOf(graphs, workers);
   const recent = recentEntriesOf(completed.days, RECENT_WORK_ROWS);
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
@@ -128,14 +129,20 @@ export const OverviewBody = memo(function OverviewBody({
   }, [openAsk, toggleStepCard]);
 
   const hasHistory = completed.days.length > 0;
-  if (decisions.length === 0 && items.length === 0 && recent.length === 0 && !hasHistory) {
-    if (completed.status === "loading") return <PanelState variant="loading" />;
+  if (decisions.length === 0 && items.length === 0 && recent.length === 0 && !hasHistory && !storedAsks.retry) {
+    if (storedAsks.loading || completed.status === "loading") return <PanelState variant="loading" />;
     if (completed.status !== "error") return <PanelState variant="empty" message="Nothing running" />;
   }
 
   return (
     <PanelBody mode="scroll">
       {skipError && <div role="alert" className="py-2 type-row text-danger">{skipError}</div>}
+      {storedAsks.retry && (
+        <div className="flex items-center justify-between gap-3">
+          <p role="alert" className="type-row truncate text-danger">Couldn’t load pending cards</p>
+          <Button type="button" variant="ghost" size="sm" onClick={storedAsks.retry}>Retry</Button>
+        </div>
+      )}
       {decisions.length > 0 && (
         <PanelSection density="lg" aria-label="Needs you">
           <PanelSectionHeader label="Needs you" count={decisions.length} />

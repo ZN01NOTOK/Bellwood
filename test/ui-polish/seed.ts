@@ -40,7 +40,7 @@ export interface SeedOptions {
   home: string;
   /** 放演示项目主文件夹的目录（路径会显示在界面上，所以由调用方给固定路径）。 */
   projectsDir: string;
-  scenario: Scenario;
+  scenario: Scenario | ((story: Story) => void);
 }
 
 export interface SeedResult {
@@ -79,7 +79,7 @@ export async function seedScenario(options: SeedOptions): Promise<SeedResult> {
 /** two-devices 剧本里第二台设备的数据目录。 */
 export const peerHomeOf = (home: string): string => `${resolve(home)}-peer`;
 
-function seedHome(rawHome: string, projectsDir: string, scenario: Scenario | "two-devices-peer", device: (typeof SEED_DEVICES)[number]): SeedResult {
+function seedHome(rawHome: string, projectsDir: string, scenario: SeedOptions["scenario"] | "two-devices-peer", device: (typeof SEED_DEVICES)[number]): SeedResult {
   const home = resolve(rawHome);
   assertIsolated(home);
   if (existsSync(home) && readdirSync(home).length > 0) throw new Error(`种子目录 ${home} 不是空的，不覆盖`);
@@ -107,7 +107,7 @@ function seedHome(rawHome: string, projectsDir: string, scenario: Scenario | "tw
   });
   const story = new Story(ledger, projectsDir, paths.uploadsDir, paths.sentFilesDir, () => clock, (minutes) => (clock += minutes * 60_000));
   try {
-    SCENARIOS[scenario](story);
+    (typeof scenario === "function" ? scenario : SCENARIOS[scenario])(story);
     story.settle();
     // 种子里登记的动作（起会话、建 worktree、发消息）都当已经做过：截图用的守护进程不去真的起 agent
     db.run("UPDATE actions SET status = 'done' WHERE status IN ('pending', 'running')");
@@ -327,7 +327,7 @@ const SCENARIOS: Record<Scenario | "two-devices-peer", (s: Story) => void> = {
 const PR_142 = "https://github.com/example/agent-hub/pull/142";
 
 /** Worker 按精简格式写的汇报（src/shared/worker.ts 的 WORKER_REPORT_FORMAT）：正文在前，尾块只写状态、摘要和有内容的选填栏。 */
-const workerReport = (status: "做完了" | "有问题" | "放弃了", summary: string, extra: { body?: string; question?: string } = {}): string =>
+export const workerReport = (status: "做完了" | "有问题" | "放弃了", summary: string, extra: { body?: string; question?: string } = {}): string =>
   [
     ...(extra.body === undefined ? [] : [extra.body, ""]),
     REPORT_START,

@@ -87,6 +87,8 @@ export function sectionForDialogTab(tab: SettingsDialogSection, current: Setting
 
 export interface WorkbenchNavApi {
   nav: WorkbenchNav;
+  previousPage: PageRoute | null;
+  backToPreviousPage: () => boolean;
   openPage: (page: PageRoute, sibling?: boolean) => void;
   replacePage: (page: PageRoute | null) => void;
   repairPage: (page: PageRoute | null) => void;
@@ -100,6 +102,22 @@ function writeHistory(hash: string, state: unknown, replace: boolean) {
   const url = `${window.location.pathname}${window.location.search}${hash}`;
   if (replace) window.history.replaceState(state, "", url);
   else window.history.pushState(state, "", url);
+}
+
+// Only pushes made by this document can establish a safe Back destination.
+const visit = crypto.getRandomValues(new Uint32Array(4)).join("-");
+
+function previousPage(): PageRoute | null {
+  const entry = window.history.state;
+  if (entry?.visit !== visit || entry.destination !== window.location.hash || typeof entry.previous !== "string") return null;
+  const page = entry.previous === "" ? { view: "router" } as const : parseRoute(entry.previous);
+  return page?.view === "settings" ? null : page;
+}
+
+function backToPreviousPage() {
+  if (previousPage() === null) return false;
+  window.history.back();
+  return true;
 }
 
 function readNav() {
@@ -131,7 +149,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
   const openPage = useCallback((page: PageRoute, sibling = false) => {
     const hash = routeHash(page);
     if (hash === window.location.hash) return;
-    writeHistory(hash, sibling ? window.history.state : { hub: true, previous: window.location.hash }, sibling);
+    writeHistory(hash, sibling ? window.history.state : { hub: true, previous: window.location.hash, ...(page.view === "worker" ? { visit, destination: hash } : {}) }, sibling);
     sync();
   }, [sync]);
 
@@ -188,5 +206,5 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     else setSettings(settings.device === undefined ? {} : { device: settings.device });
   }, [closeSettings, setSettings]);
 
-  return { nav, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
+  return { nav, previousPage: previousPage(), backToPreviousPage, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
 }

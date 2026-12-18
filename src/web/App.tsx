@@ -304,7 +304,9 @@ function Workbench({
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
   const filesRoute = state.phase === "ready" && route?.view === "files" ? route : null;
-  const filesPmId = filesRoute?.pmId ?? sideChat.filesPmId;
+  const previous = model.navigation.previousPage;
+  const behindWorker = route?.view === "worker" && previous?.view === "files" && previous.device === route.device ? previous.pmId : null;
+  const filesPmId = filesRoute?.pmId ?? behindWorker ?? sideChat.filesPmId;
   const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
   const panel = activePreview ? "preview" : filesRoute && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
   const workerReturnPanelRef = useRef<number | null>(null);

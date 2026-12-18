@@ -324,12 +324,14 @@ export function PmWorkPanel({
 function workerBackLabel({ sideChat, mobile, origin, railOpen, pmName }: {
   sideChat: boolean;
   mobile: boolean;
-  origin: ShellContent["workerBack"];
+  origin: ShellModel["navigation"]["previousPage"];
   railOpen: boolean;
   pmName: string | null;
 }): string {
   if (sideChat) return "Back to previous panel";
   if (mobile) return "Back";
+  if (origin?.view === "router") return "Back to Router";
+  if (origin?.view === "worker") return "Back";
   if (origin?.view === "files") return "Back to files";
   if (origin?.view === "profile") return "Back to profile";
   if (railOpen) return "Back to work";
@@ -361,12 +363,9 @@ export function WorkerWorkPanel({
   const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   // Back leaves the panel as it was before the Worker opened; Close also closes the work panel.
-  const origin = mobile ? null : c.workerBack;
+  const origin = mobile ? null : model.navigation.previousPage;
   function openConversation(keepPanel: boolean) {
-    if (keepPanel && origin !== null) {
-      navigate(origin);
-      return;
-    }
+    if (keepPanel && model.navigation.backToPreviousPage()) return;
     if (!keepPanel) c.toggleRail(false);
     if (c.active === null) c.routerSummary.onSelect();
     else {

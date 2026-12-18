@@ -111,11 +111,24 @@ describe("decisionsOf", () => {
     const items = decisionsOf(asks, graphs, stored);
     expect(items.map((item) => [item.key, item.title])).toEqual([
       ["ask:3", "Keep old plan?"],
+      ["ask:21", "Ship gate"],
       ["ask:22", "Add logs?"],
-      ["step:5:gate", "Ship gate"],
     ]);
     expect(items[0]!.target).toEqual({ kind: "ask", messageId: 3 });
     expect(decisionsOf(asks, graphs, stored)).toBe(items);
+  });
+
+  it("matches a sandbox step by approval id and jumps by message id even when another card shares the approval number", () => {
+    const graph = makeGraph(1, [makeNode({
+      key: "sandbox", status: "waiting", waitingFor: "user", sandboxApproval: { id: 5, text: "Review" },
+    })]);
+    const cards = [
+      { askMessageId: 5, question: "Allow Calculator", createdAt: 1 },
+      { askMessageId: 12, question: "Sandbox", sandboxApprovalId: 5, createdAt: 2 },
+    ];
+    expect(decisionsOf([], [graph], cards).map(item => item.target)).toEqual([
+      { kind: "ask", messageId: 5 }, { kind: "ask", messageId: 12 },
+    ]);
   });
 
   it("falls back to a neutral title when the ask has no text", () => {

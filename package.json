@@ -22,6 +22,7 @@
     "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/relay/cloudflare/tsconfig.json && tsc --noEmit -p src/web/tsconfig.json && tsc --noEmit -p src/web/tsconfig.sw.json && tsc --noEmit -p test/ui-polish/tsconfig.in-page.json && vitest run --reporter=dot",
     "smoke": "node test/smoke/main.ts",
     "test:side-chat-browser": "vite build && node test/e2e/side-chat-browser.ts",
+    "test:work-browser": "vite build && node test/e2e/work-browser.ts",
     "verify": "node scripts/verify-smoke.ts",
     "tester": "node test/tester/cli.ts",
     "blind-walkthrough": "node test/blind-walkthrough/cli.ts",

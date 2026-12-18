@@ -84,7 +84,7 @@ export interface SandboxApprovalStore {
    * Precondition: called for snapshot assembly.
    * Postcondition: returns up to PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX pending approvals for open Workers, newest first.
    */
-  listPendingSummaries(): SandboxApprovalSummary[];
+  listPendingSummaries(pmId?: PmId): SandboxApprovalSummary[];
 
   /**
    * Precondition: workerId is a valid WorkerId.
@@ -156,8 +156,9 @@ export function createSandboxApprovalStore(deps: SandboxApprovalsDeps): SandboxA
     },
     getByWorkerId: (id) => read(byWorker(id)),
     getById,
-    listPendingSummaries() {
-      return db.all<ApprovalRow>(`${APPROVAL_SELECT} WHERE a.status = 'pending' AND w.status = 'open' ORDER BY a.id DESC LIMIT ?`, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX)
+    listPendingSummaries(pmId?: PmId) {
+      return db.all<ApprovalRow>(`${APPROVAL_SELECT} WHERE a.status = 'pending' AND w.status = 'open'
+        AND (? IS NULL OR a.pm_id = ?) ORDER BY a.id DESC LIMIT ?`, pmId ?? null, pmId ?? null, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX)
         .map((row) => {
           const { decidedBy: _by, decisionClientId: _client, decidedAt: _decided, revokedAt: _revoked, updatedAt: _updated, stepId: _step, ...summary } = toApproval(row);
           return summary;

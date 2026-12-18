@@ -8,8 +8,6 @@ export interface WorkerSource {
   readonly id: ConversationId;
   /** The PM conversation the user opened it from, or null when no PM was on screen (Router, another device). */
   readonly entryId: ConversationId | null;
-  /** The desktop page to return to (Files or the profile), or null for the default back action. */
-  readonly back: PageRoute | null;
 }
 
 /** The source only while the route still shows the Worker it was recorded for, on the same device. */

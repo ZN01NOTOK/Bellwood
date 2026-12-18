@@ -471,6 +471,7 @@ export class FakeApi {
     status: 200,
     body: { conversations: [], sessions: [] } satisfies ConversationsLookup,
   });
+  pendingCards: (pmId: number) => Reply | Promise<Reply> = () => ({ status: 200, body: [] });
   /** GET /api/pms/:id/completed. Defaults to an empty page. */
   completedWork: (pmId: number, query: URLSearchParams) => Reply | Promise<Reply> = () => ({
     status: 200,
@@ -1172,6 +1173,8 @@ export class FakeApi {
       if (sub === "cleanup" && method === "POST") return jsonResponse(await this.resourceCleanup(device));
     }
     if (method === "GET" && url.pathname === "/api/conversations/lookup") return jsonResponse(await this.lookup(url.searchParams));
+    const cards = /^\/api\/pms\/(\d+)\/pending-cards$/.exec(url.pathname);
+    if (method === "GET" && cards) return jsonResponse(await this.pendingCards(Number(cards[1])));
     const completed = /^\/api\/pms\/(\d+)\/completed$/.exec(url.pathname);
     if (method === "GET" && completed) {
       return jsonResponse(await this.completedWork(Number(completed[1]), url.searchParams));

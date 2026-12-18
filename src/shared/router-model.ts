@@ -183,6 +183,10 @@ function buildUnavailableMessage(
   if (code === "needs_sign_in") {
     const signedOut = vendors.filter((v) => v.availability === "signed_out");
     const commands = signedOut.map((v) => `\`${v.loginCommand}\``).join(" 或 ");
+    if (vendors.some((v) => v.availability === "unknown")) {
+      const labels = signedOut.map((v) => v.label).join("、");
+      return `暂无已确认可用的厂商。${labels} 尚未登录，请在终端运行 ${commands} 登录后再试`;
+    }
     return `本机已安装的厂商均未登录，请先在终端运行 ${commands} 登录后再试`;
   }
   if (anyAvailable) {

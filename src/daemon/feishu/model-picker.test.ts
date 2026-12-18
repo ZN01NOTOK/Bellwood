@@ -216,31 +216,44 @@ describe("buildRouterModelSection 与 resolveRouterModelEdit（总助模型与�
     expect(fallbackSection.summary).toContain("自动回退到 **Claude Code**");
   });
 
-  it("reports the signed-out saved vendor and no Auto pick when the only other vendor is settled or probing unknown", () => {
-    const settled = AGENT_VENDORS.map((vendor): ModelCatalog => ({
+  const [first, second] = AGENT_VENDORS;
+  const signedOut = vendorSpec(first);
+  const alternative = vendorSpec(second);
+  const withAlternative = (availability: ModelCatalog["availability"], probing = false) =>
+    AGENT_VENDORS.map((vendor): ModelCatalog => ({
       ...bundledModelCatalog(vendor),
       source: "vendor",
-      availability: vendor === "claude" ? "signed_out" : vendor === "agy" ? "unknown" : "not_installed",
+      availability: vendor === first ? "signed_out" : vendor === second ? availability : "not_installed",
+      ...(vendor === second && probing ? { probing } : {}),
     }));
-    const cachedProbing = settled.map((c) => (c.vendor === "agy" ? { ...c, probing: true } : c));
-    const claudePreset = vendorSpec("claude").models.routerDefault;
-    const agyPreset = vendorSpec("agy").models.routerDefault;
 
-    for (const cats of [settled, cachedProbing]) {
-      const saved = buildRouterModelSection(
-        { vendor: "claude", model: claudePreset.model, effort: claudePreset.effort, updatedAt: 1 },
-        cats,
-      );
-      expect(saved.summary).not.toContain("自动回退");
-      expect(saved.summary).toContain("Claude Code 尚未登录");
+  it.each([false, true])("only attributes sign-out to the confirmed vendor when the alternative is unknown (probing=%s)", (probing) => {
+    const cats = withAlternative("unknown", probing);
+    const saved = buildRouterModelSection({ vendor: first, ...signedOut.models.routerDefault, updatedAt: 1 }, cats);
+    expect(saved.summary).not.toContain("自动回退");
+    expect(saved.summary).toContain(`${signedOut.label} 尚未登录`);
 
-      const auto = buildRouterModelSection(defaultRouterSettings(), cats);
-      expect(auto.summary).not.toContain("实际选用");
+    const auto = buildRouterModelSection(defaultRouterSettings(), cats);
+    expect(auto.summary).toBe(
+      `当前：**Auto（自动）**\n暂无已确认可用的厂商。${signedOut.label} 尚未登录，请在终端运行 \`${signedOut.cli.loginCommand}\` 登录后再试`,
+    );
 
-      expect(resolveRouterModelEdit(defaultRouterSettings(), cats, "vendor", "agy")).toEqual({
-        ok: true,
-        next: { vendor: "agy", model: agyPreset.model, effort: agyPreset.effort },
-      });
-    }
+    expect(resolveRouterModelEdit(defaultRouterSettings(), cats, "vendor", second)).toEqual({
+      ok: true,
+      next: { vendor: second, ...alternative.models.routerDefault },
+    });
+  });
+
+  it("keeps both login commands when all installed vendors are signed out", () => {
+    const auto = buildRouterModelSection(defaultRouterSettings(), withAlternative("signed_out"));
+    expect(auto.summary).toContain(
+      `本机已安装的厂商均未登录，请先在终端运行 \`${signedOut.cli.loginCommand}\` 或 \`${alternative.cli.loginCommand}\` 登录后再试`,
+    );
+  });
+
+  it("shows the actual Auto pick once the alternative is available", () => {
+    const auto = buildRouterModelSection(defaultRouterSettings(), withAlternative("available"));
+    expect(auto.summary).toContain(`实际选用 **${alternative.label}，`);
+    expect(auto.summary).not.toContain("未登录");
   });
 });

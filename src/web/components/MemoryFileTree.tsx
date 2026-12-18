@@ -165,7 +165,6 @@ function FileTreeItemRow({
   onCloseEditImmediate,
   onToggleConfirmDelete,
   onCancelDelete,
-  onInsertIndex,
   onDirtyChange,
   onSaved,
   onDeleted,
@@ -181,7 +180,6 @@ function FileTreeItemRow({
   onCloseEditImmediate: () => void;
   onToggleConfirmDelete: () => void;
   onCancelDelete: () => void;
-  onInsertIndex?: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (path: string) => void;
   onDeleted: (path: string) => void;
@@ -221,11 +219,6 @@ function FileTreeItemRow({
             <span className="type-row block truncate font-mono text-foreground" title={row.path}>
               {row.name}
             </span>
-            {!row.indexed && (
-              <span className="mt-0.5 block">
-                <span className="tool-badge type-meta inline-block px-2 py-0.5 font-medium">not indexed</span>
-              </span>
-            )}
             {row.sharedRoleRefCount > 0 && (
               <span className="mt-0.5 block">
                 <span className="tool-badge type-meta inline-block px-2 py-0.5 font-medium tabular-nums">
@@ -236,16 +229,6 @@ function FileTreeItemRow({
           </span>
           <span className="info-val type-meta mt-0.5 shrink-0 tabular-nums">{formatMemoryBytes(row.bytes, "en")}</span>
         </button>
-        {!readOnly && !row.indexed && onInsertIndex !== undefined && (
-          <InfoAction
-            className="info-action-meta h-8 shrink-0"
-            aria-label={`Add index entry for ${row.path}`}
-            title={`Add [index] entry for ${row.path}`}
-            onClick={onInsertIndex}
-          >
-            + Index
-          </InfoAction>
-        )}
         {!readOnly && (
           <Button
             type="button"
@@ -327,7 +310,6 @@ export const MemoryFileTree = memo(function MemoryFileTree({
   onRequestCloseEdit,
   onCloseEditImmediate,
   onConfirmDeleteChange,
-  onInsertIndex,
   onDirtyChange,
   onSaved,
   onDeleted,
@@ -342,7 +324,6 @@ export const MemoryFileTree = memo(function MemoryFileTree({
   onRequestCloseEdit: () => void;
   onCloseEditImmediate: () => void;
   onConfirmDeleteChange: (path: string | null) => void;
-  onInsertIndex?: (path: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (path: string) => void;
   onDeleted: (path: string) => void;
@@ -379,7 +360,6 @@ export const MemoryFileTree = memo(function MemoryFileTree({
             onCloseEditImmediate={onCloseEditImmediate}
             onToggleConfirmDelete={() => onConfirmDeleteChange(confirmingDelete ? null : row.path)}
             onCancelDelete={() => onConfirmDeleteChange(null)}
-            {...(onInsertIndex !== undefined ? { onInsertIndex: () => onInsertIndex(row.path) } : {})}
             onDirtyChange={onDirtyChange}
             onSaved={onSaved}
             onDeleted={onDeleted}

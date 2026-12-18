@@ -37,23 +37,6 @@ export const MEMORY_PLACEHOLDER = [
   "- [until 2026-12-31] Temporary migration constraint.",
 ].join("\n");
 
-const INDEX_TRIGGER_PLACEHOLDER = "<specific task>";
-
-export function appendMemoryIndexEntry(
-  currentText: string,
-  relPath: string,
-): { readonly text: string; readonly selectionStart: number; readonly selectionEnd: number } {
-  const formattedPath = /\s/.test(relPath) ? `\`${relPath}\`` : relPath;
-  const line = `- [index] Read ${formattedPath} only when ${INDEX_TRIGGER_PLACEHOLDER} (skip for routine edits).`;
-  const prefix = currentText === "" ? "" : currentText.endsWith("\n") ? currentText : `${currentText}\n`;
-  const selectionStart = prefix.length + line.indexOf(INDEX_TRIGGER_PLACEHOLDER);
-  return {
-    text: `${prefix}${line}`,
-    selectionStart,
-    selectionEnd: selectionStart + INDEX_TRIGGER_PLACEHOLDER.length,
-  };
-}
-
 export type MemoryMeterTone = "normal" | "high" | "over";
 
 export interface MemoryMeter {
@@ -108,7 +91,6 @@ export interface MemoryTreeRow {
 
 export interface MemoryAuditSharedContext {
   readonly sharedFiles?: readonly string[] | null;
-  readonly externallyIndexedPaths?: readonly string[] | null;
 }
 
 export interface RoleSharedRefRow {
@@ -188,12 +170,8 @@ export function formatWebMemoryFinding(finding: MemoryFinding, resident?: string
       const isShared = finding.path.startsWith(MEMORY_SHARED_REF_PREFIX);
       return `Line ${finding.line}: ${finding.path} does not exist in ${isShared ? "shared/" : "memory"} files; fix the path or remove the link`;
     }
-    case "index_multi_file":
-      return `Line ${finding.line}: lists ${finding.count} files in one [index] entry; split into one file per entry`;
     case "index_vague_trigger":
       return `Line ${finding.line}: clarify when to read this [index] file (use "only when ..." and an optional skip)`;
-    case "file_not_indexed":
-      return `${finding.path} is not indexed; add a - [index] line describing when to read it, or delete it`;
     case "file_too_large":
       return `${finding.path} is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}); split or trim it`;
     case "tree_over_budget":
@@ -259,12 +237,8 @@ function formatWebFindingDetail(finding: MemoryFinding, resident?: string): stri
       return `Line ${finding.line}: [until ${finding.day}]`;
     case "index_missing_file":
       return `Line ${finding.line}: ${finding.path}`;
-    case "index_multi_file":
-      return `Line ${finding.line}: ${finding.count} files`;
     case "index_vague_trigger":
       return `Line ${finding.line}`;
-    case "file_not_indexed":
-      return finding.path;
     case "file_too_large":
       return `${finding.path} (${formatMemoryBytes(finding.bytes, "en")})`;
     case "shared_file_drift":
@@ -286,7 +260,7 @@ function groupLabelAndHint(group: MemoryFindingGroup, resident?: string): { labe
     case "entry_too_long":
       return {
         label: `Entries over ${formatMemoryBytes(group.findings[0]!.limit, "en")}`,
-        hint: "Keep only the rule here and move detail to a memory file behind - [index].",
+        hint: "Keep only the rule here and move detail to a memory file.",
       };
     case "entry_untagged":
       return {
@@ -313,20 +287,10 @@ function groupLabelAndHint(group: MemoryFindingGroup, resident?: string): { labe
         label: "Broken [index] links",
         hint: "Fix the file path, create the file, or remove the broken [index] entry.",
       };
-    case "index_multi_file":
-      return {
-        label: "[index] entries with multiple files",
-        hint: "Keep one file per [index] entry so unrelated files are not read together.",
-      };
     case "index_vague_trigger":
       return {
         label: "Vague [index] triggers",
         hint: 'Specify when to read each file (for example, "Read guide.md only when changing X (skip for routine edits)").',
-      };
-    case "file_not_indexed":
-      return {
-        label: "Unindexed memory files",
-        hint: "Add a - [index] line describing when to read the file, or delete it.",
       };
     case "file_too_large":
       return {
@@ -384,6 +348,11 @@ export function buildWebMemoryFindingGroups(
   });
 }
 
+// A paired daemon may report rules from a different version.
+export function isSupportedMemoryFinding(finding: MemoryFinding): boolean {
+  return typeof finding.kind === "string" && Object.hasOwn(MEMORY_RULES, finding.kind);
+}
+
 export function mergeWebMemoryFindings(
   auditView: MemoryAuditView,
   ownerKind: MemoryOwner["kind"],
@@ -397,7 +366,7 @@ export function mergeWebMemoryFindings(
   }
   const extra =
     !hasTreeData && !dirty
-      ? initialFindings.filter((f) => MEMORY_RULES[f.kind].scope === "tree")
+      ? initialFindings.filter((f) => isSupportedMemoryFinding(f) && MEMORY_RULES[f.kind].scope === "tree")
       : ownerKind === "pm"
         ? initialFindings.filter((f) => f.kind === "shared_file_drift")
         : [];
@@ -423,9 +392,6 @@ function buildAuditView(
     tree,
     today,
     ...(sharedContext?.sharedFiles !== undefined ? { sharedFiles: sharedContext.sharedFiles } : {}),
-    ...(sharedContext?.externallyIndexedPaths !== undefined
-      ? { externallyIndexedPaths: sharedContext.externallyIndexedPaths }
-      : {}),
   });
   const groups = buildWebMemoryFindingGroups(audit.findings, resident);
   let blockingCount = 0;
@@ -450,9 +416,7 @@ export function memoryAuditViewOf(
 ): MemoryAuditView {
   const sharedFilesKey =
     sharedContext?.sharedFiles == null ? "-" : `=${sharedContext.sharedFiles.join("\u0001")}`;
-  const externalKey =
-    sharedContext?.externallyIndexedPaths == null ? "-" : `=${sharedContext.externallyIndexedPaths.join("\u0001")}`;
-  const key = `${ownerKind}\u0000${today}\u0000${sharedFilesKey}\u0000${externalKey}\u0000${resident}`;
+  const key = `${ownerKind}\u0000${today}\u0000${sharedFilesKey}\u0000${resident}`;
   if (tree === null) {
     const cached = nullTreeAuditCache.get(key);
     if (cached !== undefined) return cached;

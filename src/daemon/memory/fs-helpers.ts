@@ -142,7 +142,8 @@ function isSkippableEntryName(name: string, depth: number): boolean {
   return false;
 }
 
-export function scanTreeInRealDir(realDir: string, startDepth = 1): MemoryTreeItem[] {
+export function scanTreeInRealDir(realDir: string, startDepth = 1, listing?: { truncated: boolean }): MemoryTreeItem[] {
+  let visited = 0;
   const items: MemoryTreeItem[] = [];
   let remaining = MEMORY_TREE_MAX_ITEMS;
 
@@ -155,6 +156,11 @@ export function scanTreeInRealDir(realDir: string, startDepth = 1): MemoryTreeIt
       for (let scanned = 0; scanned < PM_MEMORY_MAX_DIR_SCAN && remaining > 0; scanned++) {
         const entry = readNextEntryOrNull(dir);
         if (entry === null) break;
+        if (listing && scanned + 1 === PM_MEMORY_MAX_DIR_SCAN) listing.truncated = true;
+        if (listing && ++visited > MEMORY_TREE_MAX_ITEMS) {
+          listing.truncated = true;
+          break;
+        }
         if (isSkippableEntryName(entry.name, depth)) continue;
         const full = join(dirPath, entry.name);
         let st;
@@ -178,12 +184,13 @@ export function scanTreeInRealDir(realDir: string, startDepth = 1): MemoryTreeIt
               items.length = startIdx;
               remaining += removed;
             }
-          }
-        } else if (st.isFile()) {
+          } else if (listing) listing.truncated = true;
+        } else if (st.isFile() && (!listing || st.nlink === 1)) {
           items.push({ path: rel, bytes: st.size, isDir: false, updatedAt: Math.trunc(st.mtimeMs) });
           remaining--;
           foundFile = true;
         }
+        if (listing && remaining === 0) listing.truncated = true;
       }
     } finally {
       dir.closeSync();

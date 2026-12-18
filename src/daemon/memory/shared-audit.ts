@@ -37,7 +37,6 @@ export interface ProjectSharedContext {
   readonly pmSharedFiles: readonly MemorySharedFileInfo[];
   readonly pmSharedPaths: readonly string[] | null;
   readonly sharedRoleRefCounts: Readonly<Record<string, number>>;
-  readonly externallyIndexedPaths: ReadonlySet<string>;
 }
 
 export interface RoleAuditEntry {
@@ -110,7 +109,6 @@ export function buildProjectSharedContext(
       ? null
       : [...pmSharedPaths].sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
   const counts: Record<string, number> = {};
-  const externallyIndexedPaths = new Set<string>();
 
   if (nfcToActualTreePath.size > 0) {
     for (const role of activeRoles) {
@@ -118,7 +116,6 @@ export function buildProjectSharedContext(
         const actualTreePath = nfcToActualTreePath.get(ref);
         if (actualTreePath === undefined) continue;
         counts[actualTreePath] = (counts[actualTreePath] ?? 0) + 1;
-        externallyIndexedPaths.add(toNfc(actualTreePath));
       }
     }
   }
@@ -128,7 +125,6 @@ export function buildProjectSharedContext(
     pmSharedFiles,
     pmSharedPaths,
     sharedRoleRefCounts: counts,
-    externallyIndexedPaths,
   };
 }
 
@@ -325,7 +321,6 @@ export function auditProjectMemories(
     resident: pmResident,
     tree: sharedCtx.pmTree,
     today,
-    externallyIndexedPaths: sharedCtx.externallyIndexedPaths,
   });
   const pmAudit = appendMemoryAuditFindings(pmBaseAudit, driftFindings);
   const roleAudits: RoleAuditEntry[] = activeRoles.map((role) => {
@@ -361,7 +356,6 @@ export function auditPmMemoryWithRoles(
     resident: pmResident,
     tree: sharedCtx.pmTree,
     today,
-    externallyIndexedPaths: sharedCtx.externallyIndexedPaths,
   });
   return { tree: sharedCtx.pmTree, audit: appendMemoryAuditFindings(pmBaseAudit, driftFindings) };
 }

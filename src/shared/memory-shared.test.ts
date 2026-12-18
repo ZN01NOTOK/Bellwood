@@ -109,26 +109,21 @@ describe("extractSharedMemoryRefs and shared: audit rules", () => {
       { kind: "index_missing_file", line: 2, path: "shared:missing.md" },
       { kind: "index_missing_file", line: 3, path: "shared:../outside.md" },
       { kind: "index_missing_file", line: 4, path: "shared:a/b/c.md" },
-      { kind: "index_multi_file", line: 5, count: 2 },
-      { kind: "index_multi_file", line: 6, count: 2 },
       { kind: "index_vague_trigger", line: 7 },
       { kind: "index_vague_trigger", line: 8 },
     ]);
 
-    // When sharedFiles is null/omitted, shared: missing-file checks stay quiet while entry rules still apply.
+    // When sharedFiles is null/omitted, shared: missing-file checks stay quiet.
     const noShared = auditMemory({
       owner: "role",
       resident: "- [index] Read shared:missing.md and shared:other.md only when styling.",
       tree: roleTree,
       today: TODAY,
     });
-    expect(noShared.findings).toEqual([
-      { kind: "index_multi_file", line: 1, count: 2 },
-      { kind: "file_not_indexed", path: "local.md" },
-    ]);
+    expect(noShared.findings).toEqual([]);
   });
 
-  it("derives PM sharedFileSet from tree so PM shared: refs both satisfy file_not_indexed and report missing shared: links", () => {
+  it("derives PM sharedFileSet from tree so PM shared: refs report missing shared: links", () => {
     const pmTree: MemoryTreeItem[] = [
       { path: "shared/ui.md", bytes: 120, isDir: false },
       { path: "shared/role-only.md", bytes: 120, isDir: false },
@@ -144,11 +139,9 @@ describe("extractSharedMemoryRefs and shared: audit rules", () => {
       resident,
       tree: pmTree,
       today: TODAY,
-      externallyIndexedPaths: new Set(["shared/role-only.md"]),
     });
     expect(audit.findings).toEqual([
       { kind: "index_missing_file", line: 2, path: "shared:missing.md" },
-      { kind: "file_not_indexed", path: "shared/orphan.md" },
     ]);
 
     // When tree is null, PM does not report index_missing_file for shared: links.

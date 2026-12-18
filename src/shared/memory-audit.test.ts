@@ -207,7 +207,7 @@ describe("auditMemory finding coverage", () => {
     ]);
   });
 
-  it("detects file_not_indexed, file_too_large, tree_over_budget, and tree_over_count with PM vs role budgets", () => {
+  it("detects file_too_large, tree_over_budget, and tree_over_count with PM vs role budgets", () => {
     const resident = [
       "- [index] notes/release.md: read before releasing",
       "- [index] ./notes/local.md: read when updating local config.",
@@ -237,12 +237,7 @@ describe("auditMemory finding coverage", () => {
 
     const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
     expect(audit.findings).toEqual([
-      { kind: "file_not_indexed", path: "REVIEW.md" },
-      { kind: "file_not_indexed", path: "nested.md" },
-      { kind: "file_not_indexed", path: "notes/big.md" },
       { kind: "file_too_large", path: "notes/big.md", bytes: MEMORY_FILE_MAX_BYTES + 1, limit: MEMORY_FILE_MAX_BYTES },
-      { kind: "file_not_indexed", path: "notes/prefix.md" },
-      { kind: "file_not_indexed", path: "release.md" },
     ]);
     expect(audit.digest).toBe(createHash("sha256").update(JSON.stringify(audit.findings), "utf8").digest("hex"));
 
@@ -354,7 +349,6 @@ describe("auditMemory finding coverage", () => {
       "until_expired@4",
       "loose_text@6",
       "entry_untagged@7",
-      "file_not_indexed",
     ]);
   });
 
@@ -403,8 +397,7 @@ describe("auditMemory finding coverage", () => {
     expect(emptyTreeAudit.findings).toEqual([{ kind: "index_missing_file", line: 1, path: "ghost.md" }]);
   });
 
-  it("detects index_multi_file when a single [index] entry references 2+ distinct files (local or repo:)", () => {
-    expect(MEMORY_RULES.index_multi_file).toEqual({ scope: "entry", blocksAgentWrite: false });
+  it("allows multiple local and repo references in an explicit [index] entry", () => {
     const tree: MemoryTreeItem[] = [
       { path: "a.md", bytes: 64, isDir: false },
       { path: "b.md", bytes: 64, isDir: false },
@@ -422,12 +415,7 @@ describe("auditMemory finding coverage", () => {
     ].join("\n");
 
     const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
-    expect(audit.findings).toEqual([
-      { kind: "index_multi_file", line: 4, count: 2 },
-      { kind: "index_multi_file", line: 5, count: 2 },
-      { kind: "index_multi_file", line: 6, count: 3 },
-      { kind: "index_multi_file", line: 7, count: 2 },
-    ]);
+    expect(audit.findings).toEqual([]);
     expect(agentMemoryWriteVerdict("", resident, TODAY)).toEqual({ ok: true });
   });
 
@@ -511,10 +499,8 @@ describe("auditMemory finding coverage", () => {
       { kind: "index_missing_file", line: 11, path: "缺失说明.md" },
       { kind: "index_missing_file", line: 12, path: "notes/a.md" },
       { kind: "index_missing_file", line: 12, path: "notes/b.md" },
-      { kind: "index_multi_file", line: 12, count: 2 },
       { kind: "index_missing_file", line: 13, path: "notes/缺失文档.md" },
       { kind: "index_missing_file", line: 13, path: "notes/排错.md" },
-      { kind: "index_multi_file", line: 13, count: 2 },
     ]);
 
     const nullTreeAudit = auditMemory({
@@ -578,7 +564,6 @@ describe("auditMemory finding coverage", () => {
     expect(auditMemory({ owner: "pm", resident: explicitMissing, tree, today: TODAY }).findings).toEqual([
       { kind: "index_missing_file", line: 1, path: "package.json" },
       { kind: "index_missing_file", line: 2, path: "package.json" },
-      { kind: "file_not_indexed", path: "guide.md" },
     ]);
 
     const treeWithPkg: MemoryTreeItem[] = [
@@ -592,7 +577,7 @@ describe("auditMemory finding coverage", () => {
         tree: treeWithPkg,
         today: TODAY,
       }).findings,
-    ).toEqual([{ kind: "index_multi_file", line: 1, count: 2 }]);
+    ).toEqual([]);
   });
 });
 
@@ -689,9 +674,7 @@ describe("formatMemoryFindings", () => {
     { kind: "until_too_far", line: 9, day: parseLocalDay("2027-02-01")!, limit: MEMORY_UNTIL_MAX_DAYS },
     { kind: "until_expired", line: 10, day: parseLocalDay("2026-11-28")! },
     { kind: "index_missing_file", line: 11, path: "notes/missing.md" },
-    { kind: "index_multi_file", line: 12, count: 3 },
     { kind: "index_vague_trigger", line: 13 },
-    { kind: "file_not_indexed", path: "notes/a/b.md" },
     { kind: "file_too_large", path: "notes/big.md", bytes: 92_160, limit: MEMORY_FILE_MAX_BYTES },
     { kind: "tree_over_budget", bytes: 1_200_000, limit: MEMORY_PM_TREE_MAX_BYTES },
     { kind: "tree_over_count", count: 55, limit: MEMORY_MAX_FILES },
@@ -710,7 +693,7 @@ describe("formatMemoryFindings", () => {
     expect(zh).toContain("并入上面条目");
     expect(zh).toContain("[index]");
     expect(zh).toContain("notes/missing.md");
-    expect(zh).toContain("1 文件 1 条目");
+    expect(zh).not.toContain("1 文件 1 条目");
     expect(zh).toContain("触发条件过短或过于宽泛");
     expect(zh).toContain("[user] 和 [feedback] 改 [rule]");
     expect(zh).toContain("[reference] 改 [index]");
@@ -727,7 +710,7 @@ describe("formatMemoryFindings", () => {
     expect(en).toContain("merge it into the entry above");
     expect(en).toContain("[index]");
     expect(en).toContain("notes/missing.md");
-    expect(en).toContain("one file per entry");
+    expect(en).not.toContain("one file per entry");
     expect(en).toContain("too short or vague");
     expect(en).toContain("[user] and [feedback] -> [rule]");
     expect(en).toContain("[reference] -> [index]");
@@ -743,19 +726,19 @@ describe("formatMemoryFindings", () => {
   it("groups findings in MEMORY_RULES order while preserving intra-group order", () => {
     expect(groupMemoryFindings([])).toEqual([]);
     const mixed: readonly MemoryFinding[] = [
-      { kind: "file_not_indexed", path: "a.md" },
+      { kind: "file_too_large", bytes: 80_000, limit: MEMORY_FILE_MAX_BYTES, path: "a.md" },
       { kind: "entry_untagged", line: 4 },
       { kind: "loose_text", line: 2, bytes: 40 },
       { kind: "entry_untagged", line: 9 },
       { kind: "resident_over_budget", bytes: 9_000, limit: MEMORY_RESIDENT_MAX_BYTES },
-      { kind: "file_not_indexed", path: "b.md" },
+      { kind: "file_too_large", bytes: 80_000, limit: MEMORY_FILE_MAX_BYTES, path: "b.md" },
     ];
     const groups = groupMemoryFindings(mixed);
     expect(groups.map((g) => g.kind)).toEqual([
       "resident_over_budget",
       "loose_text",
       "entry_untagged",
-      "file_not_indexed",
+      "file_too_large",
     ]);
     expect(groups.map((g) => g.blocksAgentWrite)).toEqual([true, true, true, false]);
     expect(groups[2]!.findings).toEqual([
@@ -763,8 +746,8 @@ describe("formatMemoryFindings", () => {
       { kind: "entry_untagged", line: 9 },
     ]);
     expect(groups[3]!.findings).toEqual([
-      { kind: "file_not_indexed", path: "a.md" },
-      { kind: "file_not_indexed", path: "b.md" },
+      { kind: "file_too_large", bytes: 80_000, limit: MEMORY_FILE_MAX_BYTES, path: "a.md" },
+      { kind: "file_too_large", bytes: 80_000, limit: MEMORY_FILE_MAX_BYTES, path: "b.md" },
     ]);
   });
 
@@ -774,7 +757,7 @@ describe("formatMemoryFindings", () => {
     const resident = [...longUntagged, ...loose].join("\n");
     const tree: MemoryTreeItem[] = Array.from({ length: 50 }, (_, i) => ({
       path: `notes/orphan-${String(i + 1).padStart(2, "0")}.md`,
-      bytes: 128,
+      bytes: MEMORY_FILE_MAX_BYTES + 1,
       isDir: false,
     }));
     const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
@@ -810,21 +793,17 @@ describe("formatMemoryFindings", () => {
     const groupedIndexFindings: readonly MemoryFinding[] = [
       { kind: "index_missing_file", line: 1, path: "a.md" },
       { kind: "index_missing_file", line: 2, path: "b.md" },
-      { kind: "index_multi_file", line: 3, count: 2 },
-      { kind: "index_multi_file", line: 4, count: 3 },
       { kind: "index_vague_trigger", line: 5 },
       { kind: "index_vague_trigger", line: 6 },
     ];
     const groupedZh = formatMemoryFindings(groupedIndexFindings, "zh");
     expect(groupedZh).toContain("失效索引路径（2 处）");
-    expect(groupedZh).toContain("单条索引多个文件（2 处）");
     expect(groupedZh).toContain("[index] 触发条件过短或宽泛（2 处）");
     expect(groupedZh).not.toContain("\u2014");
     expect(groupedZh).not.toContain("\u00b7");
 
     const groupedEn = formatMemoryFindings(groupedIndexFindings, "en");
     expect(groupedEn).toContain("Broken [index] links (2)");
-    expect(groupedEn).toContain("[index] entries listing multiple files (2)");
     expect(groupedEn).toContain("Vague [index] triggers (2)");
     expect(groupedEn).not.toContain("\u2014");
     expect(groupedEn).not.toContain("\u00b7");

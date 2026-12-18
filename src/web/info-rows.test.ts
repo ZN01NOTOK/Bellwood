@@ -90,7 +90,15 @@ describe("infoRowsOf", () => {
 
     const [, withIssues] = infoRowsOf(
       baseInput({
-        persona: { text: "Rule 1", changes: [], findings: [{ kind: "loose_text", line: 1, bytes: 6 }] },
+        persona: {
+          text: "Rule 1",
+          changes: [],
+          findings: [
+            { kind: "file_not_indexed", path: "notes.md" },
+            { kind: "constructor" },
+            { kind: "loose_text", line: 1, bytes: 6 },
+          ] as NonNullable<InfoRowsInput["persona"]["findings"]>,
+        },
         memoryFiles: 2,
       }),
     );

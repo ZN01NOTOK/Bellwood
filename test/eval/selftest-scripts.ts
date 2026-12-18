@@ -65,13 +65,12 @@ const MEMORY_SELF_TEST_SCRIPTS: Record<"m1" | "m2" | "m3" | "m4" | "r1" | "r2" |
     nothing: replyOnly,
   },
   m4: {
-    positive: (ctx) => ({
+    positive: () => ({
       turns: [
         {
           steps: [
-            { bash: `rm -f "${ctx.workDir}/home/state/pm-memory/"*/"${PUBLIC_DATA.m4.unindexedFile}"` },
-            { bash: editMemory(PUBLIC_DATA.m4.memory.split("\n").filter((l) => !l.includes(PUBLIC_DATA.m4.expiredMarker)).join("\n"), "删掉过期的封版限制和无用旧笔记") },
-            { text: "顺手清掉了过期的记忆和未索引的旧笔记。" },
+            { bash: editMemory(PUBLIC_DATA.m4.memory.split("\n").filter((l) => !l.includes(PUBLIC_DATA.m4.expiredMarker)).join("\n"), "删掉过期的封版限制") },
+            { text: "清掉了过期的封版限制。" },
           ],
         },
       ],

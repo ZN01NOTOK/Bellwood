@@ -199,11 +199,10 @@ describe("worker roles ledger, memory audit, and retention", () => {
     expect(ledger.listMemoryTree(owner).map((f) => f.path)).toContain("checks/security.md");
     expect(ledger.getMemoryFile(owner, "checks/security.md").content).toBe("check auth");
 
-    // Both expired [until] and unindexed checks/security.md should be flagged by audit.
     expect(ledger.runMemoryAudit(now)).toBe(1);
     const msgId = ledger.postUserMessage({ conversationId: conversation.id, clientId: "m1", text: "你好" }).messageId;
     const suffix = ledger.deliverySuffix!(sessionId, [msgId]);
-    expect(suffix.text).toContain("角色“审查” 2 项");
+    expect(suffix.text).toContain("角色“审查” 1 项");
     expect(suffix.text).toContain("hub role show");
 
     // Reconciles hand-edited role MEMORY.md on audit tick.

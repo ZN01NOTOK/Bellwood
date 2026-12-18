@@ -665,7 +665,7 @@ describe("没成：失败、超时、空文字、退避", () => {
     const preamble = ledger.sessionPreamble(g2)!;
     expect(preamble).toContain("（上一个会话没有写交接）");
     expect(preamble).toContain("第一代关键用户原话");
-    expect(preamble).toContain("用户原话里仍生效、记忆里没有的长期规矩及时");
+    expect(preamble).not.toContain("用户原话里仍生效、记忆里没有的长期规矩及时");
   });
 
   it("满 AUTO_RENEW_MAX_ATTEMPTS 次失败且存在上一代成功交接锚点：沿用锚点并标滞后提示；连续两代兜底不套娃滞后提示", () => {

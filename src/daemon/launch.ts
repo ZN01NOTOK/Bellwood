@@ -36,6 +36,7 @@ import type {
   CapabilityPolicy,
   LaunchContext,
   LaunchFiles,
+  DriverOptions,
   Ledger,
   PersonaNote,
   PersonaUpdate,
@@ -62,12 +63,14 @@ import {
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
 import { materializeMemorySnapshot, readPinnedMemorySnapshot } from "./memory/store.ts";
+import { isSafeSubdir, resolveSafeOwnerDir, scanTreeInRealDir } from "./memory/fs-helpers.ts";
 import type { MemoryEnvStore } from "./memory/env-store.ts";
 import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
 import { agentSeatOf, launchVendorOf, type SeatRole } from "../shared/agent-seat.ts";
 import {
   buildFingerprintPrompt,
   buildSystemPrompt,
+  formatMemoryListing,
   deriveCapabilitiesBoundary,
   deriveSandboxBoundary,
   personaUpdateNote,
@@ -487,8 +490,29 @@ function writePushGuardHook(dir: string, script: string): Record<string, string>
   return reviewPushGuardEnv(hooksDir, process.env);
 }
 
+function launchMemoryListing(
+  seat: ReturnType<typeof agentSeatOf>,
+  isolatedDir: string | undefined,
+  pmMemoryDir: string,
+  previous: LaunchFiles["memoryListing"],
+): LaunchFiles["memoryListing"] {
+  const dir = seat.kind === "pm" ? seat.memory.dir : isolatedDir;
+  if (!dir) return undefined;
+  if (previous?.dir === dir) return previous;
+  try {
+    const realDir = seat.kind === "pm"
+      ? resolveSafeOwnerDir({ pmMemoryDir }, { kind: "pm", pmId: seat.pm.id }, { create: false })
+      : dir;
+    const scan = { truncated: false };
+    const items = realDir && isSafeSubdir(realDir) ? scanTreeInRealDir(realDir, 1, scan) : [];
+    return { dir, text: formatMemoryListing(items.filter((item) => !item.isDir).map((item) => item.path), scan.truncated) };
+  } catch {
+    return { dir, text: "" };
+  }
+}
+
 /** Launch files are rewritten on every start so they always match the current settings. */
-export function createLaunchPreparer(options: LaunchPreparerOptions): (session: AgentSessionRow) => Promise<LaunchFiles> {
+export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOptions["prepareLaunch"] {
   const { launchDir, dataDir, stateDir, worktreesDir, getLaunchContext, tokens, hubSock, hubBinDir } = options;
   const resolveBasePath = () =>
     typeof options.basePath === "function"
@@ -507,7 +531,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     }
     return fallbackSideChatMemory;
   };
-  return async (session) => {
+  return async (session, previousListing) => {
     const basePath = resolveBasePath();
     const ownerTag = `s${session.id}:${tagNonce}`;
     const ownerEnv = makeSessionOwnerTag(session.id, tagNonce, options.parentSessionTag ?? process.env[ENV_SESSION_OWNER_TAG]);
@@ -666,7 +690,8 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
             inventory,
           }),
         };
-    if (!sideChatSnapshotReady) writeFileSync(promptFile, buildSystemPrompt(seat, promptVendor, promptEnv), { mode: 0o600 });
+    const memoryListing = sideChatSnapshotReady ? undefined : launchMemoryListing(seat, isolatedMemoryDir, pmMemoryRoot, previousListing);
+    if (!sideChatSnapshotReady) writeFileSync(promptFile, buildSystemPrompt(seat, promptVendor, promptEnv, memoryListing?.text), { mode: 0o600 });
     if (outerSandbox === "enforced") await prepareOsSandbox({ dataDir, stateDir, writeScope, readonly: readonlyPolicy });
     const env = options.env ?? process.env;
     const hasOuterSandbox = vendorInput.osSandboxed && (!readonly || (vendor && vendorNeedsOuterReadonlySandbox(vendor, platform)));
@@ -689,6 +714,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         : hash(Object.entries(ownerPrivateEnv).sort(([a], [b]) => a.localeCompare(b)));
     return {
       promptFile,
+      memoryListing,
       ...(settingsFile === undefined ? {} : { settingsFile }),
       ...(skillsDir === undefined ? {} : { skillsDir }),
       ownerTag,

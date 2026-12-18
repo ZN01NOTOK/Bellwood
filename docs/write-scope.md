@@ -25,6 +25,14 @@ Normal Workers enforce least-privilege read access over `dataDir` via `DataDirRe
 - **Sent-file boundary**: `isShareable` in `src/daemon/sent-files.ts` enforces the same `DataDirReadScope` so a session cannot leak denied `dataDir` files by attaching them as deliverables or inline links.
 - **Setup failure logs**: Because `state/logs/setup/worker-<id>.log` sits inside `state/`, the daemon includes the failing setup command and log tail directly in the Worker's opening message when setup fails.
 
+### Memory filenames in startup prompts
+
+New sessions and handovers include a snapshot of relative filenames, even when the resident `MEMORY.md` is empty. The PM listing comes from its own directory. Side chats and role Workers list only their materialized copies. Workers without a role get no listing. This hint grants no access and never writes back into memory. Only explicit `shared:` references in the pinned role text project PM files into a role copy. Removing a reference affects future copies. Expiration filtering changes the displayed text, not that grant.
+
+The listing includes non-text names and skips the root entry file, hidden and secret names, and links. A bounded scan and a separate 1 KiB prompt budget can omit paths. Names are quoted clues for selective reading. Nothing opens a file in response to a keyword. If a name is missing or stale, browse the directory. Directory edits do not restart sessions or send updates, and resumed contexts may retain earlier listings.
+
+Upgrades leave files and resident text intact. No per-file index is required. Keep existing `[index]` conditions, `repo:` references and shared grants where needed. The usual resident update and undo mechanisms cover the entry text only.
+
 ### Layer-by-layer read enforcement
 
 1. **Outer OS sandboxes** enforce `DataDirReadScope` across the entire process tree:

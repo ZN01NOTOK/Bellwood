@@ -374,6 +374,7 @@ export interface Driver {
 
 interface LaunchFilesBase {
   promptFile: string;
+  memoryListing?: { dir: string; text: string };
   settingsFile?: string;
   skillsDir?: string;
   env: Record<string, string>;
@@ -410,7 +411,7 @@ export interface SessionPreambleOptions {
 export interface DriverOptions {
   executablePath: string | (() => string);
   store: SessionStore;
-  prepareLaunch: (session: AgentSessionRow) => Promise<LaunchFiles>;
+  prepareLaunch: (session: AgentSessionRow, memoryListing?: LaunchFiles["memoryListing"]) => Promise<LaunchFiles>;
   personaNote?: (sessionId: SessionId, sinceRevision: number) => PersonaNote | null;
   sessionPreamble?: (sessionId: SessionId, options?: SessionPreambleOptions) => string | null;
   /** `preamble` is the opening brief carried by the same input, if any. */

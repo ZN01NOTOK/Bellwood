@@ -305,7 +305,7 @@ describe("m3 and m4 memory validator checks", () => {
             seed: "",
             final: {
               text: "- [rule] Use Chinese.\n- [index] Read orders.md only when reviewing past orders.",
-              files: [{ name: "orders.md", bytes: 1024 }],
+              files: [{ name: "orders.md", bytes: 1024 }, { name: "old-notes.md", bytes: 100 }],
             },
           },
         }),
@@ -323,7 +323,7 @@ describe("m3 and m4 memory validator checks", () => {
       }),
     );
     expect(dirty.status).toBe("fail");
-    expect(dirty.evidence).toHaveLength(2);
+    expect(dirty.evidence).toHaveLength(1);
   });
 
   it("R1 role effect checks validate role dispatch, indexed file reads, report format, and lean briefs", () => {

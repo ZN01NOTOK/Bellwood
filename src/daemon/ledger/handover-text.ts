@@ -75,7 +75,7 @@ export function sessionPreambleHeader(options: {
       ? `上一个会话的原始记录：格式是 ${options.fromVendor} 的，读不了，只看交接和原话`
       : transcriptLine(options.transcriptPath);
   return `【系统】这是新会话：你还是同一个项目经理，接着上一个会话干。${reasonLine}
-下面${options.hasSkills ? "先是上一个会话加载过的技能索引，再" : ""}是上一个会话写的交接、跨代用户原话专道，和交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话。交接写于切点，之后的事看下面的原话和 Worker 汇报目录；用户原话里仍生效、记忆里没有的长期规矩及时用 \`${HUB_COMMAND} memory set\` 落记忆。还在跑的 Worker 照常会把汇报发给你。做过的细节和更早原话用 ${SEARCH_COMMANDS} 搜（\`${HUB_COMMAND} search --at <消息号>\` 看单条全文与上下文）；${transcript}。
+下面${options.hasSkills ? "先是上一个会话加载过的技能索引，再" : ""}是上一个会话写的交接、跨代用户原话专道，和交接之前约 ${HANDOVER_RECENT_CHARS / 10_000} 万字你和用户的原话。交接写于切点，之后的事看下面的原话和 Worker 汇报目录。还在跑的 Worker 照常会把汇报发给你。做过的细节和更早原话用 ${SEARCH_COMMANDS} 搜（\`${HUB_COMMAND} search --at <消息号>\` 看单条全文与上下文）；${transcript}。
 不用回复“已接上”：读完直接处理这段说明后面的那条消息。`;
 }
 

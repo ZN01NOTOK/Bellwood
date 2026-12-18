@@ -7,6 +7,7 @@ import {
   type AgentSessionRow,
   type DriverEvent,
   type LaunchCapabilityCheck,
+  type LaunchFiles,
   type MessageId,
   type MessageSource,
   type SessionId,
@@ -74,6 +75,7 @@ export type StartupOutcome<TConflict = string | null> =
 
 interface LaunchSnapshot {
   fingerprint: string;
+  memoryListing?: LaunchFiles["memoryListing"];
   cwd: string;
   addDirs: string[];
   model: string | null;

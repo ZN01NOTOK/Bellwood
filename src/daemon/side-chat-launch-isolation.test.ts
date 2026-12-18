@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
   EMPTY_TOKEN_USAGE,
+  MEMORY_FILE_MAX_BYTES,
   RELAUNCH_NOTE,
   type AgentSessionRow,
   type LaunchContext,
@@ -139,6 +140,47 @@ function blocksPathInClaudePerms(deny: readonly string[], target: string): boole
 }
 
 describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps PM-equal reads and a stable fingerprint", () => {
+  it("lists only materialized names for a side chat or role, and none for a plain Worker", async () => {
+    const pm = join(pmMemoryDir, "1");
+    mkdirSync(join(pm, "shared"));
+    writeFileSync(join(pm, "shared", "allowed.md"), "SHARED_BODY");
+    writeFileSync(join(pm, "shared", "other.md"), "OTHER_BODY");
+    writeFileSync(join(pm, "shared", "oversize.md"), Buffer.alloc(MEMORY_FILE_MAX_BYTES + 1));
+    const role = join(stateDir, "role-memory", "3");
+    mkdirSync(role, { recursive: true });
+    writeFileSync(join(role, "local.png"), "LOCAL_BODY");
+    const base = sideChatCtx("claude");
+    const resident = "- [index] 仅在校色时读 shared:allowed.md 和 shared:oversize.md";
+    const prepare = createLaunchPreparer({
+      launchDir, dataDir, stateDir, pmMemoryDir, homeDir, worktreesDir, hubSock, sideChatMemory,
+      osSandboxed: true, workerPlatform: "linux", sessionTmp: makeSessionTmp(),
+      hubBinDir: join(dataDir, "run", "bin"), tokens: { issue: () => "tok" },
+      prepareOsSandbox: async () => {},
+      getLaunchContext: (id) => {
+        if (id === 1) return base;
+        const worker = workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null });
+        if (id === 2) return { ...worker, pm: base.pm };
+        return { ...worker, pm: base.pm, worker: { ...worker.worker!, roleId: 3, roleRevision: 1 },
+          workerRole: { roleId: 3, revision: 1, name: "artist", resident } };
+      },
+    });
+    const prompt = async (id: number) => readFileSync((await prepare(sessionRow(id, "claude"))).promptFile, "utf8");
+    const side = await prompt(1);
+    expect(side).toContain('"notes/release.md"');
+    expect(side).toContain('"shared/other.md"');
+    expect(side).not.toMatch(/private.md|OTHER_BODY|PM1_RELEASE_NOTES/);
+    const pinned = await prompt(3);
+    expect(pinned).toContain(resident);
+    expect(pinned).not.toContain('"shared/oversize.md"');
+    expect(pinned).toContain('"local.png"\n"shared/allowed.md"');
+    expect(pinned).not.toMatch(/other.md|release.md|SHARED_BODY|LOCAL_BODY/);
+    writeFileSync(join(pm, "later.md"), "");
+    writeFileSync(join(role, "later.png"), "");
+    expect(await prompt(1)).toBe(side);
+    expect(await prompt(3)).toBe(pinned);
+    expect(await prompt(2)).not.toMatch(/启动时可见|other.md|release.md|local.png|allowed.md|later.md/);
+  });
+
   it("R2-1: Claude side chat reads state/ like the PM across darwin, linux, and win32 (post-launch siblings, DB backups, router-home, its own copy) while its copy stays write-denied", async () => {
     registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
     const postLaunchTargets = [

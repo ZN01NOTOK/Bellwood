@@ -501,7 +501,7 @@ export abstract class BaseSessionDriver<
       }
       let files: LaunchFiles | null = null;
       try {
-        files = await this.opts.prepareLaunch(this.store(st));
+        files = await this.opts.prepareLaunch(this.store(st), proc.launched.memoryListing);
       } catch (error) {
         if (proc.outerSandbox !== "vendor_only") {
           this.internalError(st.id, `prepareLaunch before writing failed, keeping the running process: ${errorMessage(error)}`);
@@ -734,6 +734,7 @@ export abstract class BaseSessionDriver<
       outerSandbox: files.outerSandbox,
       launched: {
         fingerprint: files.fingerprint,
+        memoryListing: files.memoryListing,
         cwd: row.cwd,
         addDirs: [...row.addDirs],
         model: row.model,

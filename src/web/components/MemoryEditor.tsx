@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
   MAX_PERSONA_BYTES,
@@ -23,7 +23,6 @@ import { MINUTE_TICK_MS } from "../limits.ts";
 import {
   EMPTY_SHARED_REFS,
   MEMORY_PLACEHOLDER,
-  appendMemoryIndexEntry,
   lineRangeInText,
   memoryAuditViewOf,
   memoryOwnerTreeLimit,
@@ -497,7 +496,6 @@ function MemoryFilesSection({
   hasTreeData,
   files,
   onRefetchTree,
-  onInsertIndex,
   onFilesChanged,
 }: {
   owner: MemoryOwner;
@@ -511,7 +509,6 @@ function MemoryFilesSection({
   hasTreeData: boolean;
   files: MemoryFileActions;
   onRefetchTree: () => void;
-  onInsertIndex: (path: string) => void;
   onFilesChanged?: () => void;
 }) {
   const full = fileCount >= MEMORY_MAX_FILES;
@@ -592,7 +589,6 @@ function MemoryFilesSection({
             onRequestCloseEdit={files.requestCloseEdit}
             onCloseEditImmediate={files.closeEditImmediate}
             onConfirmDeleteChange={files.setConfirmDelete}
-            onInsertIndex={onInsertIndex}
             onDirtyChange={files.setFileDirty}
             onSaved={files.markSaved}
             onDeleted={files.markDeleted}
@@ -614,29 +610,6 @@ function selectLineInTextarea(ta: HTMLTextAreaElement | null, current: string, l
     ta.scrollTop = Math.max(0, Math.round(ratio * ta.scrollHeight - ta.clientHeight / 3));
   }
   ta.scrollIntoView?.({ block: "nearest" });
-}
-
-function usePendingTextareaSelection(
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>,
-  text: string,
-  reset: boolean,
-): (start: number, end: number) => void {
-  const pendingRef = useRef<{ start: number; end: number } | null>(null);
-  if (reset) pendingRef.current = null;
-  useLayoutEffect(() => {
-    const sel = pendingRef.current;
-    if (sel === null) return;
-    pendingRef.current = null;
-    const ta = textareaRef.current;
-    if (ta === null) return;
-    ta.focus();
-    ta.setSelectionRange(sel.start, sel.end);
-    ta.scrollTop = ta.scrollHeight;
-    ta.scrollIntoView?.({ block: "nearest" });
-  }, [textareaRef, text]);
-  return useCallback((start: number, end: number) => {
-    pendingRef.current = { start, end };
-  }, []);
 }
 
 export function MemoryEditor({
@@ -773,8 +746,8 @@ export function MemoryEditor({
     if (owner.kind === "role") {
       return sharedFiles === undefined ? undefined : { sharedFiles: sharedFiles.map((f) => f.path) };
     }
-    return sharedRoleRefCounts === undefined ? undefined : { externallyIndexedPaths: Object.keys(sharedRoleRefCounts) };
-  }, [owner.kind, sharedFiles, sharedRoleRefCounts]);
+    return undefined;
+  }, [owner.kind, sharedFiles]);
   const auditView = memoryAuditViewOf(owner.kind, text, treeData !== undefined ? treeItems : null, activeDay, sharedContext);
   const { findingGroups, warningCount } = useMemo(
     () => mergeWebMemoryFindings(auditView, owner.kind, text, treeData !== undefined, dirty, initialFindings),
@@ -797,20 +770,6 @@ export function MemoryEditor({
 
   const textRef = useRef(text);
   textRef.current = text;
-  const scheduleSelection = usePendingTextareaSelection(textareaRef, text, ownerSwitched || syncSwitched);
-
-  const handleInsertIndex = useCallback(
-    (relPath: string) => {
-      if (readOnly) return;
-      const inserted = appendMemoryIndexEntry(textRef.current, relPath);
-      scheduleSelection(inserted.selectionStart, inserted.selectionEnd);
-      setDraftText(inserted.text);
-      setConfirming(false);
-      setSaveFeedback(null);
-    },
-    [readOnly, scheduleSelection],
-  );
-
   const commitSave = useCallback((nextText: string) => {
     setAwaiting("save");
     setSaveFeedback(null);
@@ -919,7 +878,6 @@ export function MemoryEditor({
         hasTreeData={treeData !== undefined}
         files={files}
         onRefetchTree={handleCreateConflict}
-        onInsertIndex={handleInsertIndex}
         {...(onFilesChanged !== undefined ? { onFilesChanged } : {})}
       />
       {owner.kind === "role" && <RoleSharedFilesSection items={sharedRefs} />}

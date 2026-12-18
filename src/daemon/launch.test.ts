@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -6,6 +6,8 @@ import {
   AGENT_VENDORS,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
+  MEMORY_LISTING_MAX_BYTES,
+  PM_MEMORY_MAX_DIR_SCAN,
   ORCHESTRATION_SKILL_NAME,
   PM_AUTO_COMPACT_WINDOW,
   REVIEW_HOOKS_DIR,
@@ -129,6 +131,65 @@ describe("prepareLaunch（M2、M3）", () => {
     issued = [];
     launchDir = join(dir, "state", "launch");
     worktreesDir = join(dir, "worktrees");
+  });
+
+  it("bounds the full UTF-8 suffix and escapes special names without splitting paths", async () => {
+    const root = join(dir, "state", "pm-memory", "1");
+    mkdirSync(root, { recursive: true });
+    const special = "a `#\u202e.md";
+    const names = [special, ...Array.from({ length: 10 }, (_, i) => `图${i}${"星".repeat(72)}.png`)];
+    for (const name of names) writeFileSync(join(root, name), "HIDDEN_PAYLOAD");
+    const prepare = make();
+    const files = await prepare(row(7));
+    const prompt = readFileSync(files.promptFile, "utf8");
+    const base = promptOf(projectContext(), dir, join(launchDir, "7"));
+    const suffix = prompt.slice(base.length - 1);
+    expect(prompt.startsWith(base)).toBe(true);
+    expect(Buffer.byteLength(suffix)).toBeLessThanOrEqual(MEMORY_LISTING_MAX_BYTES);
+    expect(suffix).not.toMatch(/HIDDEN_PAYLOAD|\u202e|`/);
+    expect(suffix).toContain("仅显示部分");
+    const shown = suffix.split("\n").filter((line) => line.startsWith('"')).map((line) => JSON.parse(line));
+    expect(shown.length).toBeGreaterThan(1);
+    expect(shown).toEqual(names.slice(0, shown.length));
+  });
+
+  it("signals an exhausted scan even when filtered names take no display space", async () => {
+    const root = join(dir, "state", "pm-memory", "1");
+    mkdirSync(root, { recursive: true });
+    for (let i = 0; i <= PM_MEMORY_MAX_DIR_SCAN; i++) writeFileSync(join(root, `.private-${i}`), "");
+    const files = await make()(row(7));
+    expect(files.memoryListing?.text).toContain("仅显示部分");
+    expect(files.memoryListing?.text).not.toContain(".private");
+  });
+
+  it("lists PM filenames with empty memory, refreshes on generation change and keeps the live fingerprint", async () => {
+    const root = join(dir, "state", "pm-memory", "1");
+    mkdirSync(join(root, "参考"), { recursive: true });
+    const file = join(root, "参考", "遥星.md");
+    writeFileSync(file, "PRIVATE_BODY");
+    for (const name of ["MEMORY.md", ".hidden", "key.pem", "图.gif"]) writeFileSync(join(root, name), "PRIVATE_BODY");
+    linkSync(join(root, ".hidden"), join(root, "linked.txt"));
+    if (process.platform !== "win32") symlinkSync(file, join(root, "alias.md"));
+    const pm = { ...projectContext().pm, persona: "" };
+    contexts.set(7, projectContext({ pm }));
+    const prepare = make();
+    const first = await prepare(row(7));
+    const prompt = readFileSync(first.promptFile, "utf8");
+    expect(prompt).toContain('"参考/遥星.md"\n"图.gif"');
+    expect(prompt).not.toMatch(/PRIVATE_BODY|\.hidden|key\.pem|linked\.txt|alias\.md|# 你的记忆/);
+    renameSync(file, join(root, "新名.md"));
+    rmSync(join(root, "图.gif"));
+    writeFileSync(join(root, "追加.txt"), "");
+    const live = await prepare(row(7), first.memoryListing);
+    expect(readFileSync(live.promptFile, "utf8")).toBe(prompt);
+    const persona = "- [index] 仅在发布时读 repo:guide.md\n- [until 2000-01-01] EXPIRED_RULE";
+    contexts.set(9, projectContext({ sessionId: 9, pm: { ...pm, persona } }));
+    const next = await prepare({ ...row(9), generation: 2 });
+    const updated = readFileSync(next.promptFile, "utf8");
+    expect(updated).toContain('"新名.md"\n"追加.txt"');
+    expect(updated).toContain("- [index] 仅在发布时读 repo:guide.md");
+    expect(updated).not.toMatch(/EXPIRED_RULE|遥星|图.gif/);
+    expect((await prepare(row(7))).fingerprint).toBe(first.fingerprint);
   });
 
   it("写 prompt.md、settings.json（放行 hub、hub.sock）；env 带令牌、socket、PATH；fingerprint 按两份内容算（记忆除外）", async () => {

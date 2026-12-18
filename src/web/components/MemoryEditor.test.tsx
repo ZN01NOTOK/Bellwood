@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { StrictMode, useState } from "react";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_PERSONA_BYTES,
   MEMORY_RESIDENT_MAX_BYTES,
+  MEMORY_FILE_MAX_BYTES,
   parseLocalDay,
   serverInfoFor,
   type MemoryFileDetail,
@@ -155,7 +156,7 @@ describe("MemoryEditor", () => {
     expect(screen.queryByRole("button", { name: "New" })).toBeNull();
   });
 
-  it("hides redundant indexed chips on clean files, shows not indexed on unindexed files, and clears it once indexed", async () => {
+  it("lists standalone files without warnings or index actions", async () => {
     const user = userEvent.setup();
     const items: MemoryTreeItem[] = [
       { path: "notes", bytes: 0, isDir: true, updatedAt: 1_000 },
@@ -171,8 +172,9 @@ describe("MemoryEditor", () => {
     expect(await within(filesRegion).findByText("notes")).toBeInTheDocument();
     expect(within(filesRegion).getByText("a")).toBeInTheDocument();
     expect(within(filesRegion).getByText("b.md")).toBeInTheDocument();
-    expect(within(filesRegion).getByText("not indexed")).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Memory findings" })).toHaveTextContent("notes/a/b.md is not indexed");
+    expect(within(filesRegion).queryByText("not indexed")).toBeNull();
+    expect(within(filesRegion).queryByRole("button", { name: /Add index entry/ })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
 
     const box = screen.getByRole("textbox", { name: "Memory" });
     await user.type(box, "\n- [[index] Read notes/a/b.md only when updating nested notes (skip for routine edits).");
@@ -190,6 +192,7 @@ describe("MemoryEditor", () => {
       "- [rule] Keep replies concise.",
       "- Missing tag line",
       longRule,
+      "- [index] Read missing.md only when reviewing drafts.",
     ].join("\n");
     const items: MemoryTreeItem[] = [{ path: "notes/orphan.md", bytes: 120, isDir: false, updatedAt: 1_000 }];
     renderEditor(
@@ -482,12 +485,12 @@ describe("MemoryEditor", () => {
     ];
     const resident = lines.join("\n");
     const treeItems: MemoryTreeItem[] = Array.from({ length: 40 }, (_, i) => ({
-      path: `notes/unindexed-${i + 1}.md`,
+      path: `notes/large-${i + 1}.md`,
       bytes: 128,
       isDir: false,
       updatedAt: 1_000,
     }));
-    const initialTreeFindings = treeItems.map((item) => ({ kind: "file_not_indexed" as const, path: item.path }));
+    const initialTreeFindings = treeItems.map((item) => ({ kind: "file_too_large" as const, bytes: 70_000, limit: MEMORY_FILE_MAX_BYTES, path: item.path }));
 
     let resolveTree!: (res: { items: MemoryTreeItem[]; totalBytes: number }) => void;
     const pendingTree = new Promise<{ items: MemoryTreeItem[]; totalBytes: number }>((resolve) => {
@@ -507,13 +510,13 @@ describe("MemoryEditor", () => {
       "Text outside entries2",
       "Entries over 400 B40",
       "Missing leading tags120",
-      "Unindexed memory files40",
+      "Memory files over 64 KB40",
     ]);
-    expect(within(findingsList).queryByText("notes/unindexed-1.md")).toBeNull();
+    expect(within(findingsList).queryByText("notes/large-1.md")).toBeNull();
     expect(within(findingsList).queryByText("Line 1")).toBeNull();
 
     resolveTree({ items: treeItems, totalBytes: treeItems.length * 128 });
-    await waitFor(() => expect(within(screen.getByRole("region", { name: "Memory files" })).getByText("unindexed-1.md")).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Memory files" })).getByText("large-1.md")).toBeInTheDocument());
 
     const untaggedTrigger = within(findingsList).getByRole("button", { name: /Missing leading tags/ });
     expect(untaggedTrigger).toHaveAttribute("aria-expanded", "false");
@@ -600,15 +603,15 @@ describe("MemoryEditor", () => {
     );
   });
 
-  it("keeps expanded tree categories while treeData loads, then resets them once file deletes or index edits clear the category", async () => {
+  it("keeps expanded tree categories while treeData loads, then resets them once file deletes clear the category", async () => {
     const user = userEvent.setup();
     const initialItems: MemoryTreeItem[] = [
-      { path: "notes/a.md", bytes: 60, isDir: false, updatedAt: 1_000 },
-      { path: "notes/b.md", bytes: 60, isDir: false, updatedAt: 1_000 },
+      { path: "notes/a.md", bytes: 70_000, isDir: false, updatedAt: 1_000 },
+      { path: "notes/b.md", bytes: 70_000, isDir: false, updatedAt: 1_000 },
     ];
     const reloadedItems: MemoryTreeItem[] = [
-      { path: "notes/c.md", bytes: 60, isDir: false, updatedAt: 2_000 },
-      { path: "notes/d.md", bytes: 60, isDir: false, updatedAt: 2_000 },
+      { path: "notes/c.md", bytes: 70_000, isDir: false, updatedAt: 2_000 },
+      { path: "notes/d.md", bytes: 70_000, isDir: false, updatedAt: 2_000 },
     ];
     let resolveInitialTree!: (res: { items: MemoryTreeItem[]; totalBytes: number }) => void;
     const pendingTree = new Promise<{ items: MemoryTreeItem[]; totalBytes: number }>((resolve) => {
@@ -624,16 +627,16 @@ describe("MemoryEditor", () => {
         savedText: "- [rule] Keep notes concise.",
         rev: 1,
         initialFindings: [
-          { kind: "file_not_indexed", path: "notes/a.md" },
-          { kind: "file_not_indexed", path: "notes/b.md" },
+          { kind: "file_too_large", bytes: 70_000, limit: MEMORY_FILE_MAX_BYTES, path: "notes/a.md" },
+          { kind: "file_too_large", bytes: 70_000, limit: MEMORY_FILE_MAX_BYTES, path: "notes/b.md" },
         ],
       },
       { fetchMemoryTree },
     );
 
     const findingsList = screen.getByRole("list", { name: "Memory findings" });
-    await user.click(within(findingsList).getByRole("button", { name: /Unindexed memory files/ }));
-    expect(within(findingsList).getByRole("button", { name: /Unindexed memory files/ })).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(findingsList).getByRole("button", { name: /Memory files over 64 KB/ }));
+    expect(within(findingsList).getByRole("button", { name: /Memory files over 64 KB/ })).toHaveAttribute("aria-expanded", "true");
 
     const box = screen.getByRole("textbox", { name: "Memory" });
     await user.type(box, "\n- [[rule] Local draft before tree arrives");
@@ -642,7 +645,7 @@ describe("MemoryEditor", () => {
     resolveInitialTree({ items: initialItems, totalBytes: 120 });
     const filesRegion = screen.getByRole("region", { name: "Memory files" });
     await within(filesRegion).findByText("a.md");
-    expect(within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", { name: /Unindexed memory files/ })).toHaveAttribute(
+    expect(within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", { name: /Memory files over 64 KB/ })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
@@ -657,24 +660,9 @@ describe("MemoryEditor", () => {
     rerenderEditor({ savedText: "- [rule] Keep notes concise.", rev: 2, syncKey: "1:1", initialFindings: [] });
     await within(filesRegion).findByText("c.md");
     const afterDeleteTrigger = within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", {
-      name: /Unindexed memory files/,
+      name: /Memory files over 64 KB/,
     });
     expect(afterDeleteTrigger).toHaveAttribute("aria-expanded", "false");
-
-    await user.click(afterDeleteTrigger);
-    expect(afterDeleteTrigger).toHaveAttribute("aria-expanded", "true");
-    await user.type(
-      box,
-      "\n- [[index] Read notes/c.md only when updating C.\n- [[index] Read notes/d.md only when updating D.",
-    );
-    expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "Discard" }));
-    const discardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
-    await user.click(within(discardDialog).getByRole("button", { name: "Discard" }));
-    expect(
-      within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", { name: /Unindexed memory files/ }),
-    ).toHaveAttribute("aria-expanded", "false");
   });
 
   it("prunes empty shell folders from tree rows, collapses inline edit on delete without stacked Cancel buttons, and keeps New touch-sized", async () => {
@@ -749,55 +737,16 @@ describe("MemoryEditor", () => {
     }
   });
 
-  it("shows 3-line example placeholder and inserts a focused [index] skeleton via + Index on unindexed files only", async () => {
-    const user = userEvent.setup();
-    const items: MemoryTreeItem[] = [
-      { path: "notes", bytes: 0, isDir: true, updatedAt: 1_000 },
-      { path: "notes/guide.md", bytes: 120, isDir: false, updatedAt: 1_000 },
-      { path: "notes/space name.md", bytes: 80, isDir: false, updatedAt: 1_000 },
-      { path: "notes/indexed.md", bytes: 60, isDir: false, updatedAt: 1_000 },
-    ];
-    const { rerenderEditor } = renderEditor(
-      { savedText: "" },
-      { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 260 }) },
-    );
+  it("shows example syntax even with empty memory", () => {
+    renderEditor({ savedText: "" });
 
     const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
     expect(box).toHaveAttribute("placeholder", MEMORY_PLACEHOLDER);
     expect(MEMORY_PLACEHOLDER).not.toContain("\u2014");
     expect(MEMORY_PLACEHOLDER).not.toContain("\u00b7");
-
-    const filesRegion = screen.getByRole("region", { name: "Memory files" });
-    await within(filesRegion).findByText("guide.md");
-    const addGuideBtn = within(filesRegion).getByRole("button", { name: "Add index entry for notes/guide.md" });
-    expect(addGuideBtn).toHaveTextContent("+ Index");
-
-    await user.click(addGuideBtn);
-    expect(box.value).toBe("- [index] Read notes/guide.md only when <specific task> (skip for routine edits).");
-    expect(document.activeElement).toBe(box);
-    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("<specific task>");
-    expect(within(filesRegion).queryByRole("button", { name: "Add index entry for notes/guide.md" })).toBeNull();
-
-    await user.keyboard("updating billing");
-    expect(box.value).toBe("- [index] Read notes/guide.md only when updating billing (skip for routine edits).");
-
-    await user.click(within(filesRegion).getByRole("button", { name: "Add index entry for notes/space name.md" }));
-    expect(box.value).toBe(
-      "- [index] Read notes/guide.md only when updating billing (skip for routine edits).\n" +
-        "- [index] Read `notes/space name.md` only when <specific task> (skip for routine edits).",
-    );
-    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("<specific task>");
-    expect(within(filesRegion).queryByRole("button", { name: "Add index entry for notes/space name.md" })).toBeNull();
-
-    rerenderEditor({
-      savedText: "- [index] Read notes/indexed.md only when checking indexed docs.",
-      syncKey: "1:1",
-      readOnly: true,
-    });
-    expect(within(filesRegion).queryByRole("button", { name: /Add index entry/ })).toBeNull();
   });
 
-  it("displays index_missing_file, index_multi_file, and index_vague_trigger as non-blocking warnings with line jumps", async () => {
+  it("displays index_missing_file and index_vague_trigger as non-blocking warnings with line jumps", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
     const items: MemoryTreeItem[] = [
@@ -814,18 +763,18 @@ describe("MemoryEditor", () => {
       { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 128 }) },
     );
 
-    expect(await screen.findByText("3 warnings")).toBeInTheDocument();
+    expect(await screen.findByText("2 warnings")).toBeInTheDocument();
     expect(screen.queryByText(/blocking/)).toBeNull();
     const findingsList = screen.getByRole("list", { name: "Memory findings" });
     expect(findingsList).toHaveTextContent("Line 1: ghost.md does not exist in memory files");
-    expect(findingsList).toHaveTextContent("Line 2: lists 2 files in one [index] entry");
+    expect(findingsList).not.toHaveTextContent("Line 2: lists 2 files in one [index] entry");
     expect(findingsList).toHaveTextContent("Line 3: clarify when to read this [index] file");
 
     const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
-    await user.click(within(findingsList).getByRole("button", { name: /Line 2:/ }));
+    await user.click(within(findingsList).getByRole("button", { name: /Line 1:/ }));
     expect(document.activeElement).toBe(box);
     expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe(
-      "- [index] Read a.md and b.md only when changing billing.",
+      "- [index] Read ghost.md only when preparing releases.",
     );
 
     await user.type(box, "\n- [[rule] Keep replies concise.");
@@ -847,74 +796,14 @@ describe("MemoryEditor", () => {
       TODAY,
     );
     expect(grouped.blockingCount).toBe(0);
-    expect(grouped.warningCount).toBe(6);
+    expect(grouped.warningCount).toBe(4);
     expect(grouped.groups.map((g) => ({ kind: g.kind, label: g.label, count: g.count }))).toEqual([
       { kind: "index_missing_file", label: "Broken [index] links", count: 2 },
-      { kind: "index_multi_file", label: "[index] entries with multiple files", count: 2 },
       { kind: "index_vague_trigger", label: "Vague [index] triggers", count: 2 },
     ]);
   });
 
-  it("clears a pending + Index textarea selection when owner or syncKey switches before layout commit", async () => {
-    const items: MemoryTreeItem[] = [
-      { path: "notes/guide.md", bytes: 120, isDir: false, updatedAt: 1_000 },
-    ];
-    const client = makeEditorClient({
-      fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 120 }),
-    });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let updateProps!: (next: Partial<MemoryEditorProps>) => void;
-
-    function Harness() {
-      const [props, setProps] = useState<MemoryEditorProps>({
-        owner: PM_OWNER,
-        savedText: "",
-        syncKey: "1:0",
-        readOnly: false,
-        saving: false,
-        onSave: vi.fn(),
-        today: TODAY,
-      });
-      updateProps = (next) => setProps((prev) => ({ ...prev, ...next }));
-      return (
-        <QueryClientProvider client={qc}>
-          <DeviceScope client={client} server={TEST_SERVER}>
-            <MemoryEditor {...props} />
-          </DeviceScope>
-        </QueryClientProvider>
-      );
-    }
-
-    render(<Harness />);
-    const filesRegion = screen.getByRole("region", { name: "Memory files" });
-    await within(filesRegion).findByText("guide.md");
-    const addBtn = within(filesRegion).getByRole("button", { name: "Add index entry for notes/guide.md" });
-    const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
-
-    act(() => {
-      addBtn.click();
-      updateProps({
-        savedText: "- [rule] External sync replaced resident memory.",
-        syncKey: "1:1",
-      });
-    });
-    expect(box.value).toBe("- [rule] External sync replaced resident memory.");
-    expect(document.activeElement).not.toBe(box);
-
-    const addBtn2 = within(filesRegion).getByRole("button", { name: "Add index entry for notes/guide.md" });
-    act(() => {
-      addBtn2.click();
-      updateProps({
-        owner: { kind: "pm", pmId: 2 },
-        savedText: "- [rule] Second PM resident memory.",
-        syncKey: "2:0",
-      });
-    });
-    expect(box.value).toBe("- [rule] Second PM resident memory.");
-    expect(document.activeElement).not.toBe(box);
-  });
-
-  it("shows PM shared/ role counts, hides not-indexed on role-referenced shared files, warns on delete, and preserves server shared_file_drift", async () => {
+  it("shows PM shared/ role counts, warns on delete, and preserves server shared_file_drift", async () => {
     const user = userEvent.setup();
     const items: MemoryTreeItem[] = [
       { path: "shared", bytes: 0, isDir: true, updatedAt: 1_000 },
@@ -945,9 +834,7 @@ describe("MemoryEditor", () => {
 
     expect(within(filesRegion).getByText("2 roles")).toBeTruthy();
     expect(within(filesRegion).getByText("1 role")).toBeTruthy();
-    expect(within(filesRegion).getAllByText("not indexed")).toHaveLength(1);
-    expect(within(filesRegion).queryByRole("button", { name: "Add index entry for shared/ui-style.md" })).toBeNull();
-    expect(within(filesRegion).getByRole("button", { name: "Add index entry for shared/orphan.md" })).toBeTruthy();
+    expect(within(filesRegion).queryByText("not indexed")).toBeNull();
 
     await user.click(within(filesRegion).getByRole("button", { name: "Delete shared/ui-style.md" }));
     expect(within(filesRegion).getByText("Referenced by 2 roles. Deleting breaks those shared: links.")).toBeTruthy();

@@ -24,7 +24,6 @@ import {
 import {
   analyzeIndexEntry,
   decodeNonSlashPercent,
-  extractSharedMemoryRefs,
   isVagueIndexDescription,
   matchesMemoryPathInText,
   toNfc,
@@ -39,9 +38,7 @@ export type MemoryFinding =
   | { readonly kind: "until_too_far"; readonly line: number; readonly day: LocalDay; readonly limit: number }
   | { readonly kind: "until_expired"; readonly line: number; readonly day: LocalDay }
   | { readonly kind: "index_missing_file"; readonly line: number; readonly path: string }
-  | { readonly kind: "index_multi_file"; readonly line: number; readonly count: number }
   | { readonly kind: "index_vague_trigger"; readonly line: number }
-  | { readonly kind: "file_not_indexed"; readonly path: string }
   | { readonly kind: "file_too_large"; readonly path: string; readonly bytes: number; readonly limit: number }
   | { readonly kind: "tree_over_budget"; readonly bytes: number; readonly limit: number }
   | { readonly kind: "tree_over_count"; readonly count: number; readonly limit: number }
@@ -79,9 +76,7 @@ export const MEMORY_RULES = {
   until_too_far: { scope: "entry", blocksAgentWrite: true },
   until_expired: { scope: "entry", blocksAgentWrite: true },
   index_missing_file: { scope: "tree", blocksAgentWrite: false },
-  index_multi_file: { scope: "entry", blocksAgentWrite: false },
   index_vague_trigger: { scope: "entry", blocksAgentWrite: false },
-  file_not_indexed: { scope: "tree", blocksAgentWrite: false },
   file_too_large: { scope: "tree", blocksAgentWrite: false },
   tree_over_budget: { scope: "tree", blocksAgentWrite: false },
   tree_over_count: { scope: "tree", blocksAgentWrite: false },
@@ -101,8 +96,6 @@ export interface AuditMemoryInput {
   readonly today: LocalDay;
   /** Role owner: available PM shared relative paths (without leading shared/). */
   readonly sharedFiles?: readonly string[] | null;
-  /** PM owner: PM tree paths (e.g. shared/ui.md) indexed by active roles. */
-  readonly externallyIndexedPaths?: ReadonlySet<string> | readonly string[] | null;
 }
 
 export type MemoryWriteVerdict =
@@ -278,9 +271,6 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
           });
         }
       }
-      if (analysis.refs.length >= 2) {
-        lineFindings.push({ kind: "index_multi_file", line: entry.line, count: analysis.refs.length });
-      }
       if (isVagueIndexDescription(analysis.cleanDesc)) {
         lineFindings.push({ kind: "index_vague_trigger", line: entry.line });
       }
@@ -289,23 +279,9 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
   lineFindings.sort((a, b) => a.line - b.line);
   findings.push(...lineFindings);
   if (treeFiles !== null) {
-    const isIndexed = treeFiles.length > 0 ? createMemoryIndexMatcher(resident) : null;
-    const externalSet =
-      input.externallyIndexedPaths == null
-        ? null
-        : new Set(Array.from(input.externallyIndexedPaths, (path) => toNfc(path)));
-    const pmSharedRefs =
-      owner === "pm" && treeFiles.length > 0 ? new Set(extractSharedMemoryRefs(resident, sharedPathsDesc)) : null;
     let totalBytes = 0;
     for (const file of treeFiles) {
       totalBytes += file.bytes;
-      const nfcPath = toNfc(file.path);
-      const sharedRel = owner === "pm" ? sharedRelPathFromTreePath(nfcPath) : null;
-      const indexed =
-        isIndexed!(file.path) ||
-        (externalSet !== null && externalSet.has(nfcPath)) ||
-        (sharedRel !== null && pmSharedRefs !== null && pmSharedRefs.has(sharedRel));
-      if (!indexed) findings.push({ kind: "file_not_indexed", path: file.path });
       if (file.bytes > MEMORY_FILE_MAX_BYTES) {
         findings.push({ kind: "file_too_large", path: file.path, bytes: file.bytes, limit: MEMORY_FILE_MAX_BYTES });
       }
@@ -394,9 +370,7 @@ function emptyBuckets(): FindingBuckets {
     until_too_far: [],
     until_expired: [],
     index_missing_file: [],
-    index_multi_file: [],
     index_vague_trigger: [],
-    file_not_indexed: [],
     file_too_large: [],
     tree_over_budget: [],
     tree_over_count: [],
@@ -433,14 +407,8 @@ export function groupMemoryFindings(findings: readonly MemoryFinding[]): readonl
       case "index_missing_file":
         buckets.index_missing_file.push(finding);
         break;
-      case "index_multi_file":
-        buckets.index_multi_file.push(finding);
-        break;
       case "index_vague_trigger":
         buckets.index_vague_trigger.push(finding);
-        break;
-      case "file_not_indexed":
-        buckets.file_not_indexed.push(finding);
         break;
       case "file_too_large":
         buckets.file_too_large.push(finding);
@@ -474,11 +442,11 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
   if (locale === "zh") {
     switch (finding.kind) {
       case "resident_over_budget":
-        return `全文 ${formatMemoryBytes(finding.bytes, "zh")}，上限 ${formatMemoryBytes(finding.limit, "zh")}：精简结论，把长细节挪到记忆目录文件并用 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）索引`;
+        return `全文 ${formatMemoryBytes(finding.bytes, "zh")}，上限 ${formatMemoryBytes(finding.limit, "zh")}：精简结论，把长细节挪到记忆目录文件`;
       case "loose_text":
-        return `第 ${finding.line} 行是条目外正文或超长标题（${formatMemoryBytes(finding.bytes, "zh")}，标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节）：并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`;
+        return `第 ${finding.line} 行是条目外正文或超长标题（${formatMemoryBytes(finding.bytes, "zh")}，标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节）：并入上面条目、删掉，或把细节挪到记忆目录文件`;
       case "entry_too_long":
-        return `第 ${finding.line} 行条目 ${formatMemoryBytes(finding.bytes, "zh")}，单条上限 ${formatMemoryBytes(finding.limit, "zh")}：只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`;
+        return `第 ${finding.line} 行条目 ${formatMemoryBytes(finding.bytes, "zh")}，单条上限 ${formatMemoryBytes(finding.limit, "zh")}：只写结论，为什么写进 --reason，细节挪到记忆目录文件`;
       case "entry_untagged":
         return `第 ${finding.line} 行没有开头标记：用 [rule]、[index] 或 [until YYYY-MM-DD]（旧标记映射：[user] 和 [feedback] 改 [rule]，[reference] 改 [index]，[project] 改 [until YYYY-MM-DD] 或 [rule]）`;
       case "until_bad_date":
@@ -491,12 +459,8 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
         const isShared = finding.path.startsWith(MEMORY_SHARED_REF_PREFIX);
         return `第 ${finding.line} 行 [index] 引用的 ${finding.path} 不在${isShared ? "项目共享目录 shared/" : "记忆目录"}里：核对路径、补建文件，或删掉死链`;
       }
-      case "index_multi_file":
-        return `第 ${finding.line} 行 [index] 引用了 ${finding.count} 个文件：拆成 1 文件 1 条目，避免无关文件被一并读入`;
       case "index_vague_trigger":
         return `第 ${finding.line} 行 [index] 触发条件过短或过于宽泛：改成 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`;
-      case "file_not_indexed":
-        return `文件 ${finding.path} 没有被记忆索引：加一条 - [index] 仅在<具体场景>时读 ${finding.path}（<日常场景>不读），或删掉无用文件`;
       case "file_too_large":
         return `文件 ${finding.path} 有 ${formatMemoryBytes(finding.bytes, "zh")}，单文件上限 ${formatMemoryBytes(finding.limit, "zh")}：拆分或精简`;
       case "tree_over_budget":
@@ -511,11 +475,11 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
   }
   switch (finding.kind) {
     case "resident_over_budget":
-      return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit: keep only conclusions, move long details to a memory file, and add - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
+      return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit: keep only conclusions, move long details to a memory file`;
     case "loose_text":
-      return `Line ${finding.line} is text outside an entry or a heading over ${MEMORY_HEADING_MAX_BYTES} B (${formatMemoryBytes(finding.bytes, "en")}): merge it into the entry above, delete it, or move detail to a memory file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
+      return `Line ${finding.line} is text outside an entry or a heading over ${MEMORY_HEADING_MAX_BYTES} B (${formatMemoryBytes(finding.bytes, "en")}): merge it into the entry above, delete it, or move detail to a memory file`;
     case "entry_too_long":
-      return `Line ${finding.line} entry is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
+      return `Line ${finding.line} entry is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): keep only the rule, put the reason in --reason, and move detail to a file`;
     case "entry_untagged":
       return `Line ${finding.line} has no leading tag: use [rule], [index], or [until YYYY-MM-DD] (legacy mapping: [user] and [feedback] -> [rule], [reference] -> [index], [project] -> [until YYYY-MM-DD] or [rule])`;
     case "until_bad_date":
@@ -528,12 +492,8 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
       const isShared = finding.path.startsWith(MEMORY_SHARED_REF_PREFIX);
       return `Line ${finding.line} [index] references missing file ${finding.path}: fix the path, create the file${isShared ? " under shared/" : ""}, or remove the dead link`;
     }
-    case "index_multi_file":
-      return `Line ${finding.line} [index] references ${finding.count} files: split into one file per entry so unrelated files are not read together`;
     case "index_vague_trigger":
       return `Line ${finding.line} [index] trigger is too short or vague: write - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
-    case "file_not_indexed":
-      return `File ${finding.path} is not indexed: add - [index] Read ${finding.path} only when <specific trigger> (skip for <routine>), or delete the unused file`;
     case "file_too_large":
       return `File ${finding.path} is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): split or trim it`;
     case "tree_over_budget":
@@ -560,22 +520,22 @@ function formatGroupMeta(
     case "loose_text":
       return locale === "zh"
         ? {
-            header: `条目外正文或超长标题（${n} 处）：标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节；并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`,
+            header: `条目外正文或超长标题（${n} 处）：标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节；并入上面条目、删掉，或把细节挪到记忆目录文件`,
             items: group.findings.map((f) => `第 ${f.line} 行（${formatMemoryBytes(f.bytes, "zh")}）`),
           }
         : {
-            header: `Text outside entries or long headings (${n}): headings limit ${MEMORY_HEADING_MAX_BYTES} B; merge into the entry above, delete, or move detail to a memory file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`,
+            header: `Text outside entries or long headings (${n}): headings limit ${MEMORY_HEADING_MAX_BYTES} B; merge into the entry above, delete, or move detail to a memory file`,
             items: group.findings.map((f) => `Line ${f.line} (${formatMemoryBytes(f.bytes, "en")})`),
           };
     case "entry_too_long": {
       const limit = group.findings[0]!.limit;
       return locale === "zh"
         ? {
-            header: `单条超长（${n} 处）：单条上限 ${formatMemoryBytes(limit, "zh")}；只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`,
+            header: `单条超长（${n} 处）：单条上限 ${formatMemoryBytes(limit, "zh")}；只写结论，为什么写进 --reason，细节挪到记忆目录文件`,
             items: group.findings.map((f) => `第 ${f.line} 行（${formatMemoryBytes(f.bytes, "zh")}）`),
           }
         : {
-            header: `Entries over limit (${n}): limit ${formatMemoryBytes(limit, "en")}; keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`,
+            header: `Entries over limit (${n}): limit ${formatMemoryBytes(limit, "en")}; keep only the rule, put the reason in --reason, and move detail to a file`,
             items: group.findings.map((f) => `Line ${f.line} (${formatMemoryBytes(f.bytes, "en")})`),
           };
     }
@@ -631,16 +591,6 @@ function formatGroupMeta(
             header: `Broken [index] links (${n}): fix the path, create the file, or remove the dead link`,
             items: group.findings.map((f) => `Line ${f.line} (${f.path})`),
           };
-    case "index_multi_file":
-      return locale === "zh"
-        ? {
-            header: `单条索引多个文件（${n} 处）：拆成 1 文件 1 条目，避免无关文件被一并读入`,
-            items: group.findings.map((f) => `第 ${f.line} 行（${f.count} 个文件）`),
-          }
-        : {
-            header: `[index] entries listing multiple files (${n}): split into one file per entry`,
-            items: group.findings.map((f) => `Line ${f.line} (${f.count} files)`),
-          };
     case "index_vague_trigger":
       return locale === "zh"
         ? {
@@ -650,16 +600,6 @@ function formatGroupMeta(
         : {
             header: `Vague [index] triggers (${n}): write - [index] Read <file> only when <specific trigger> (skip for <routine>)`,
             items: group.findings.map((f) => `Line ${f.line}`),
-          };
-    case "file_not_indexed":
-      return locale === "zh"
-        ? {
-            header: `未索引文件（${n} 个）：加一条 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读），或删掉无用文件`,
-            items: group.findings.map((f) => f.path),
-          }
-        : {
-            header: `Unindexed memory files (${n}): add - [index] Read <file> only when <specific trigger> (skip for <routine>), or delete unused files`,
-            items: group.findings.map((f) => f.path),
           };
     case "file_too_large": {
       const limit = group.findings[0]!.limit;

@@ -220,17 +220,15 @@ describe("memory audit loop and delivery suffix reminders", () => {
     expect(ticks).toBe(4);
   });
 
-  it("exempts PM shared/ files referenced by active roles, restores file_not_indexed on archive, and flags broken role shared: links on PM delete", () => {
+  it("allows standalone shared files but flags broken role shared: links on PM delete", () => {
     const repo = join(root, "repo-shared");
     mkdirSync(repo, { recursive: true });
     const { pm, project } = ledger.createPm({ name: "阿青", persona: "- [rule] 保持简短。", folder: repo });
     ledger.putMemoryFile({ kind: "pm", pmId: pm.id }, "shared/ui-guide.md", "# UI Guide");
 
-    // Unreferenced shared/ui-guide.md is flagged as file_not_indexed on PM.
-    expect(ledger.getPersona(pm.id).findings).toEqual([{ kind: "file_not_indexed", path: "shared/ui-guide.md" }]);
-    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)?.finding_count).toBe(1);
+    expect(ledger.getPersona(pm.id).findings).toEqual([]);
+    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)).toBeUndefined();
 
-    // An active role citing shared:ui-guide.md immediately clears PM's file_not_indexed.
     const role = ledger.setWorkerRole({ kind: "user" }, project!.id, "frontend", {
       summary: "处理前端改动",
       text: "- [index] 仅在改前端样式时读 shared:ui-guide.md（后端不读）",
@@ -239,12 +237,10 @@ describe("memory audit loop and delivery suffix reminders", () => {
     expect(ledger.getPersona(pm.id).findings).toEqual([]);
     expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)).toBeUndefined();
 
-    // Archiving the role immediately restores PM's file_not_indexed.
     ledger.archiveWorkerRoleById({ kind: "user" }, project!.id, role.id, "暂不使用");
-    expect(ledger.getPersona(pm.id).findings).toEqual([{ kind: "file_not_indexed", path: "shared/ui-guide.md" }]);
-    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)?.finding_count).toBe(1);
+    expect(ledger.getPersona(pm.id).findings).toEqual([]);
+    expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)).toBeUndefined();
 
-    // Restoring the role clears PM's file_not_indexed again.
     ledger.restoreWorkerRole({ kind: "user" }, project!.id, role.id, "继续使用");
     expect(ledger.getPersona(pm.id).findings).toEqual([]);
     expect(rows().find((r) => r.owner_key === `pm:${pm.id}`)).toBeUndefined();

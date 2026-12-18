@@ -164,17 +164,17 @@ describe("HUB_MANUAL completeness", () => {
     }
   });
 
-  it("documents memory tags, resident/entry caps, action-triggered index entries, and role selection in the PM manual", () => {
+  it("documents memory tags, resident/entry caps, startup filenames, and role selection in the PM manual", () => {
     const pmManual = renderHubManual("pm", "claude");
     expect(pmManual).toContain("8 KB");
     expect(pmManual).toContain("400 B");
-    expect(pmManual).toContain("每轮都会带进系统提示词");
-    expect(pmManual).toContain("换代交接会忘掉旧对话细节");
+    expect(pmManual).toContain("常驻正文可为空");
+    expect(pmManual).toContain("更新原条目");
     expect(pmManual).toContain("`- [rule]`");
     expect(pmManual).toContain("`- [index]`");
     expect(pmManual).toContain("`- [until YYYY-MM-DD]`");
-    expect(pmManual).toContain("1 文件 1 条目");
-    expect(pmManual).toContain("仅在<具体场景>时读 <文件>（<日常场景>不读）");
+    expect(pmManual).not.toContain("1 文件 1 条目");
+    expect(pmManual).toContain("启动时列文件名");
     expect(pmManual).toContain("与角色共用的参考文件放 `shared/`，角色里用 `shared:<文件>` 引用");
     expect(pmManual).toContain("有匹配角色时派活传 `--role <名>` 或步骤写 `role`");
     expect(pmManual).not.toContain("上限：");

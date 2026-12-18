@@ -164,8 +164,8 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(memHelp.stdout).toContain("- [rule]");
     expect(memHelp.stdout).toContain("- [index]");
     expect(memHelp.stdout).toContain(`${MEMORY_UNTIL_MAX_DAYS} 天内`);
-    expect(memHelp.stdout).toContain("1 文件 1 条目");
-    expect(memHelp.stdout).toContain("仅在<具体场景>时读 <文件>（<日常场景>不读）");
+    expect(memHelp.stdout).not.toContain("1 文件 1 条目");
+    expect(memHelp.stdout).toContain("启动时列文件名");
     expect(memHelp.stdout).toContain("与角色共用的参考文件放 shared/，角色里用 shared:<文件> 引用");
     expect(memHelp.stdout).not.toContain("\u2014");
     expect(memHelp.stdout).toContain("分步缩减");

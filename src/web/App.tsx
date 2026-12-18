@@ -97,12 +97,14 @@ function DesktopWorkbench({
   const { widths, commit, reset } = usePaneWidths((s) => s);
   const settings = navigation.nav.settings;
   const tab = dialogTabOf(settings?.section, c.deviceSettings !== null);
+  const compact = panes.workPanelLayout === "sheet";
   return (
     <div data-shell="desktop" className="shell-surface relative flex h-full w-full min-w-0 flex-col overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1">
           {!panes.showChatColumn && panel !== null ? (
             <div className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />
               <SurfaceOutlet id={panel} />
             </div>
           ) : (
@@ -124,9 +126,10 @@ function DesktopWorkbench({
                 <Pane
                   key="chat"
                   id="chat"
-                  minRem={panes.workPanelLayout === "sheet" ? 0 : SHELL_CHAT_MIN_REM}
-                  className="shell-sheet"
+                  minRem={compact ? 0 : SHELL_CHAT_MIN_REM}
+                  className={cn("shell-sheet", !compact && !panes.showListColumn && "native-leading-pane")}
                 >
+                  {compact && <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />}
                   {c.routerActive ? <main className="chat-main flex min-h-0 min-w-0 flex-1 flex-col"><SurfaceOutlet id="router" /></main> : <SurfaceOutlet id="conversation" />}
                 </Pane>
                 {panel !== null && (
@@ -273,9 +276,9 @@ function Workbench({
   const mobilePanel = !c.routerActive && state.phase === "ready" && (
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
-  const filesRoute = state.phase === "ready" && route?.view === "files" ? route : null;
+  const filesRoute = c.validFiles && route?.view === "files" ? route : null;
   const filesPmId = filesRoute?.pmId ?? sideChat.filesPmId;
-  const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
+  const showPanel = !c.unresolvedProject && (sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel));
   const panel = activePreview ? "preview" : filesRoute && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
   const workerReturnPanelRef = useRef<number | null>(null);
   useEffect(() => {
@@ -284,13 +287,13 @@ function Workbench({
   useEffect(() => {
     if (route?.view !== "worker") workerReturnPanelRef.current = null;
   }, [route?.view]);
-  const { openWorkerConversation } = c;
+  const { openWorker: openSourcedWorker } = sideChat;
   const openGraphWorker = useCallback((id: number) => {
     guard(() => {
       if (mobile) workerReturnPanelRef.current = id;
-      openWorkerConversation(id);
+      openSourcedWorker(id);
     });
-  }, [guard, mobile, openWorkerConversation]);
+  }, [guard, mobile, openSourcedWorker]);
 
   const { remPx } = useDesktopShellFloor("chat-panel");
   const fit = useDesktopViewportFit(remPx);
@@ -352,7 +355,7 @@ function Workbench({
   }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, guard, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
 
   const leading = useMemo(() => mobile ? (
-    <Button variant="slot" size="icon" className="shrink-0" aria-label="Back" onClick={back}>
+    <Button variant="slot" size="icon" className="touch-slot shrink-0" aria-label="Back" onClick={back}>
       <ArrowLeft aria-hidden="true" />
     </Button>
   ) : canOpenList ? (

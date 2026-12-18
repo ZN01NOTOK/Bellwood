@@ -77,7 +77,7 @@ export function SwitchRow({
         </label>
         {detail && <div className="text-xs leading-snug text-muted-foreground">{detail}</div>}
       </div>
-      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
+      <Switch variant="settings" id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
     </div>
   );
 }

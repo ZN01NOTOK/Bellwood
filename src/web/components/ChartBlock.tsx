@@ -14,7 +14,7 @@ import {
 import { chartTheme } from "../charts/theme.ts";
 import { cn } from "../lib/utils.ts";
 import { useResolvedTheme } from "../ui-theme.ts";
-import { Dialog, DialogBody, DialogContent, ZOOM_DIALOG } from "../ui/dialog.tsx";
+import { ChartZoomDialog } from "./ChartZoomDialog.tsx";
 import { BarButton, CodeBody, CodeView, CopyCodeButton } from "./CodeBlock.tsx";
 
 const TOO_LONG_TEXT = `Chart source is too long (over ${CHART_MAX_SOURCE_CHARS.toLocaleString("en-US")} characters), not rendered`;
@@ -29,28 +29,6 @@ function useNearViewport(ref: { current: Element | null }, enabled: boolean): bo
     return () => observer.disconnect();
   }, [near, enabled, ref]);
   return near;
-}
-
-const ZOOM_MAX_SCALE = 2.5;
-
-function ZoomedSvg({ svg }: { svg: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const host = ref.current;
-    if (host === null) return;
-    host.innerHTML = svg;
-    const el = host.querySelector("svg");
-    const box = el?.viewBox.baseVal;
-    if (el === null || box === undefined || box.width === 0) return;
-    el.setAttribute("width", String(box.width));
-    el.setAttribute("height", String(box.height));
-    el.style.maxHeight = "none";
-    el.style.width = `${box.width * ZOOM_MAX_SCALE}px`;
-    el.style.maxWidth = "100%";
-    el.style.height = "auto";
-    host.style.width = `${box.width * ZOOM_MAX_SCALE}px`;
-  }, [svg]);
-  return <div ref={ref} data-chart-zoomed className="mx-auto max-w-full" />;
 }
 
 const firstLine = (message: string) => message.split("\n", 1)[0]!.trim();
@@ -77,6 +55,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
   const [loadFailed, setLoadFailed] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const zoomButton = useRef<HTMLButtonElement>(null);
 
   const entry: ChartCacheEntry | undefined = tooLong ? { ok: false, message: TOO_LONG_TEXT } : chartCache.get(key);
   const shell = useRef<HTMLDivElement>(null);
@@ -150,7 +129,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
             <ToggleIcon className="size-3.5" />
           </BarButton>
           {ok && !showSource && (
-            <BarButton aria-label="Zoom" onClick={() => setZoomed(true)}>
+            <BarButton ref={zoomButton} aria-label="Zoom" aria-haspopup="dialog" onClick={() => setZoomed(true)}>
               <Maximize2 className="size-3" />
             </BarButton>
           )}
@@ -176,15 +155,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
           )}
         </div>
       </div>
-      {entry?.ok === true && (
-        <Dialog open={zoomed} onOpenChange={setZoomed}>
-          <DialogContent title="Chart" className={cn(ZOOM_DIALOG, "w-[min(96vw,1400px)]")}>
-            <DialogBody className="overflow-auto">
-              <ZoomedSvg svg={entry.svg} />
-            </DialogBody>
-          </DialogContent>
-        </Dialog>
-      )}
+      {zoomed && entry?.ok === true && <ChartZoomDialog svg={entry.svg} opener={zoomButton} onOpenChange={setZoomed} />}
     </>
   );
 });

@@ -1545,7 +1545,7 @@ export function fakeDropData(things: (File | FakeEntry)[]): { files: FileList; i
   return { files: things.map(asFile) as unknown as FileList, items: items as unknown as DataTransferItemList, types: ["Files"] };
 }
 
-/** 若当前网址是空锚点（否则不动显式路由），切到快照里排第一的未归档 PM 对话（无对话时给 `#/c/1` 以落到“暂无对话”占位）。供专测对话页的旧套件复用。 */
+/** 若当前网址是空锚点（否则不动显式路由），切到快照里排第一的未归档 PM 对话（无对话时不改网址，落到首页）。供专测对话页的旧套件复用。 */
 export function openFirstConversation(snapshot: StateSnapshot): void {
   if (window.location.hash !== "" && window.location.hash !== "#") return;
   const archived = new Set(snapshot.pms.filter((p) => p.archivedAt != null).map((p) => p.id));
@@ -1556,5 +1556,6 @@ export function openFirstConversation(snapshot: StateSnapshot): void {
     const tb = b.messages.findLast((m) => !isQuietMessage(m))?.createdAt ?? b.conversation.createdAt;
     return tb - ta || a.conversation.id - b.conversation.id;
   });
-  window.history.replaceState(null, "", `/#/c/${list[0]?.conversation.id ?? 1}`);
+  const first = list[0];
+  if (first !== undefined) window.history.replaceState(null, "", `/#/c/${first.conversation.id}`);
 }

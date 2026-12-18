@@ -57,7 +57,7 @@ export const UI_RULES = [
   {
     id: "ui:neutral-surfaces",
     category: "invariants",
-    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, and vendor marks. Use line icons and text shimmer for progress.",
+    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, vendor marks, and link text in --link blue with a thin currentColor underline. Use line icons and text shimmer for progress.",
     whenToUse: ["All shell chrome, navigation rails, content sheets, settings cards, and icon choices."],
     neverUse: ["Pixel art", "Colored action labels"],
     enforcedBy: [
@@ -69,7 +69,7 @@ export const UI_RULES = [
   {
     id: "ui:no-scarlet-or-solid-red",
     category: "invariants",
-    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use neutral labels on --danger-soft with --danger-line.",
+    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use neutral labels on a --danger-soft fill.",
     whenToUse: ["Destructive buttons, delete rows, error badges, and danger states."],
     neverUse: ["bg-danger with white text", "btn-solid", "Tailwind red-* classes or #d92d20"],
     enforcedBy: [
@@ -115,9 +115,9 @@ export const UI_RULES = [
   {
     id: "ui:no-centered-workbench-modal",
     category: "containment",
-    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation, irreversible confirmations (max-w-110), and the frameless Image Lightbox.",
-    whenToUse: ["Editing, inspecting files or Workers, settings navigation, and quick Router follow-ups."],
-    neverUse: ["Centered scrimmed modal for multi-step workspace workflows, file preview, or settings"],
+    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation, irreversible confirmations (max-w-110), app-level Settings on roomy viewports, and the frameless Image Lightbox.",
+    whenToUse: ["Editing, inspecting files or Workers, and quick Router follow-ups."],
+    neverUse: ["Centered scrimmed modal for project workflows or ordinary file preview."],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" },
       { kind: "visual-rubric", principleId: "U6" },
@@ -198,7 +198,7 @@ export const UI_RULES = [
   {
     id: "ui:focus-and-escape-stack",
     category: "a11y",
-    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts; Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
+    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts. Desktop message composers use a distinct active fill and the text caret while editing, with a system-color outline on the textarea itself in forced colors. Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
     whenToUse: ["Every interactive control, dialog, popover, menu, and interruptible view."],
     neverUse: ["outline-none paired with focus-visible:outline-2", "Escape dismissing multiple stacked overlays at once"],
     enforcedBy: [
@@ -257,6 +257,17 @@ export const UI_RULES = [
     ],
   },
   {
+    id: "ui:pill-circle-shapeless",
+    category: "controls",
+    rule: "Interactive and grouped controls are pills: fields, reply fields, buttons, segmented tabs, sidebar and Router rows, dropdown triggers and single-line bubbles. Icon-only buttons are 32px circles, transparent at rest, lightly filled on hover and filled when active. Interactive controls are separated from their surroundings by fill alone and never by a 1px outline; dividers, field focus rings and graph nodes keep their lines. Text, headings and dividers have no shape. Wrapping bubbles use the 24px bubble radius and wrapping decision options the 16px card radius. Selected rows, tabs and categories fill their pill and carry --shadow-selected; other shadows belong only to overlays.",
+    whenToUse: ["Sidebar, header toolbars, work panel tabs, Settings categories and controls, message bubbles, and terminal tools."],
+    neverUse: ["8px or 12px boxed rows, categories or header icon tiles", "Outlined buttons, fields, triggers, chips or tags", "Square, outlined or underlined selection on desktop", "Shadows on resting bubbles or buttons"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" },
+      { kind: "visual-rubric", principleId: "S4" },
+    ],
+  },
+  {
     id: "ui:unified-control-and-icon-scale",
     category: "controls",
     rule: "Headers lock to h-11 (popovers h-10), inputs/selects/standard rows to h-8, comfortable rows to min-h-10, icon buttons to size-8 (size-4 SVG) or size-6 (size-3 SVG), switches to h-6 w-10 p-1, and linear icons to the 4-tier rem scale.",
@@ -286,7 +297,7 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. WorkStatusIcon uses a 16px canvas with a ring on light themes and distinct fine-line symbols in dark mode. Overview and status pills use the theme palette, with emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
+    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. Task Graph rows use 16px fine-line symbols and a neutral activity ring. Overview uses emerald done, cobalt running, plum flagged, amber user and PM waits, brick failed, and gray pending, skipped and cancelled. Distinguish PM waits from user decisions by clock outline and accessible text. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
     whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
     neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas"],
     enforcedBy: [
@@ -304,7 +315,7 @@ export const UI_RULE_ID_SET: ReadonlySet<string> = new Set(UI_RULE_IDS);
 
 export interface ContainmentOption {
   readonly surface: string;
-  readonly scrim: "none" | "warm-30" | "deep-82" | "inlaid-workspace";
+  readonly scrim: "none" | "warm-30" | "warm-46" | "deep-82" | "inlaid-workspace";
   readonly whenToUse: string;
   readonly neverUse: string;
 }
@@ -343,8 +354,14 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   {
     surface: "Full-Workspace Page",
     scrim: "none",
-    whenToUse: "Settings categories beside a neutral settings canvas, or full Router workbench.",
-    neverUse: "Framing Settings as a centered floating modal over a dark backdrop.",
+    whenToUse: "Full Router workbench and app Settings when there is not room for a bounded overlay.",
+    neverUse: "Replacing a project conversation to show a lightweight preference on a roomy screen.",
+  },
+  {
+    surface: "Settings Dialog",
+    scrim: "warm-46",
+    whenToUse: "App-level Settings on roomy viewports: workbench remains visible but inactive. Keep category navigation, header keylines and dialog height stable across tabs.",
+    neverUse: "Project details, editing or transactional confirmation.",
   },
   {
     surface: "Image Lightbox",
@@ -368,11 +385,11 @@ export interface ActionTier {
 
 export const ACTION_HIERARCHY: readonly ActionTier[] = [
   { variant: "default", role: "Primary action", surface: "Solid --send with --send-ink" },
-  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "Solid --background with 1px --border-strong (--settings-border in Settings)" },
+  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "Solid --slot-bg fill without an outline, --slot-hover on hover" },
   { variant: "ghost", role: "Tertiary toolbar trigger or quiet icon action", surface: "Transparent rest, solid --hover on hover" },
   { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action in Info; neutral pill button in Settings cards" },
-  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Neutral foreground, --danger-line border in Settings, solid --danger-soft hover" },
-  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill, --danger-line border, --foreground text" },
+  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Neutral foreground on --danger-soft in Settings, solid --danger-hover on hover" },
+  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill without an outline, --foreground text" },
 ];
 
 export interface InteractionStateSpec {
@@ -385,7 +402,7 @@ export const INTERACTION_STATES: readonly InteractionStateSpec[] = [
   { state: "Hover", visualRule: "Shift fill one solid step (--hover, --send-hover, --danger-hover); never lift with glow." },
   { state: "Focus-Visible", visualRule: "2px solid --border-focus outline (offset 1px) or field-focus ring; never suppressed by outline-none." },
   { state: "Pressed", visualRule: "Shift fill one solid darker step (--send-press, --danger-press, or subtle solid mix) at 120ms." },
-  { state: "Selected", visualRule: "Use neutral selection fills. Menu selection shows only a checkmark until hover." },
+  { state: "Selected", visualRule: "Fill the pill or circle with a neutral selection color plus --shadow-selected on rows, tabs and categories. Menu selection shows only a checkmark until hover." },
   { state: "Disabled", visualRule: "100% opaque muted fill and accessible ink (never opacity-40/50/60)." },
   { state: "Invalid", visualRule: "1px --danger border and concise inline error text in --danger." },
   { state: "Read-Only / Offline", visualRule: "Solid neutral fill and solid muted indicator token; never translucent dot." },

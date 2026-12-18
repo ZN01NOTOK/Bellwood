@@ -501,6 +501,26 @@ describe("DeviceHub 按需拉取", () => {
     return { api, hub };
   };
 
+  it("does not merge a conversation lookup from before snapshot replacement", async () => {
+    const { api, hub } = await bootHub();
+    onTestFinished(() => hub.dispose());
+    const lookup = { conversations: [makeConvSnapshot([], { conversation: makeWorkerConversation() })], sessions: [] };
+    let finish!: (value: typeof lookup) => void;
+    const first = vi.spyOn(hub.client, "fetchConversationsLookup").mockImplementationOnce(() =>
+      new Promise(resolve => { finish = resolve; }),
+    );
+    hub.ensureConversation(30);
+    expect(first).toHaveBeenCalledOnce();
+    expect(hub.state.lookups[30]).toBe("loading");
+
+    api.state = () => ({ status: 200, body: makeSnapshot({ seq: 2 }) });
+    await hub.reload();
+    expect(hub.state.lookups[30]).toBeUndefined();
+    await act(async () => finish(lookup));
+    expect(hub.state.conversations[30]).toBeUndefined();
+    expect(hub.state.lookups[30]).toBeUndefined();
+  });
+
   it("ensureWorkers 超过接口单次上限的 Worker 编号分批拉：每批不超过上限，合起来一个不漏、不重复", async () => {
     const { api, hub } = await bootHub();
     const ids = Array.from({ length: CONVERSATION_LOOKUP_MAX_IDS + 5 }, (_, i) => 1000 + i);

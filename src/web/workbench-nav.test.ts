@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useLayoutEffect } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { dialogTabOf, navHash, parseNav, sectionForDialogTab, useWorkbenchNav } from "./workbench-nav.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -88,4 +88,49 @@ it("reads a page change that happens before the navigation listeners attach", ()
   });
   expect(location.hash).toBe("#/w/30");
   expect(result.current.nav).toEqual({ page: { view: "worker", id: 30 }, settings: null });
+});
+
+describe("revisitPage", () => {
+  function fromWorker() {
+    history.replaceState(null, "", "/#/c/1");
+    const hook = renderHook(useWorkbenchNav);
+    act(() => hook.result.current.openPage({ view: "conversation", id: 2 }));
+    act(() => hook.result.current.openPage({ view: "worker", id: 5 }));
+    return hook;
+  }
+
+  it("consumes the entry it was pushed from and runs the restore once that page shows", async () => {
+    const { result } = fromWorker();
+    const length = history.length;
+    const arrive = vi.fn(() => expect(location.hash).toBe("#/c/2"));
+    act(() => result.current.revisitPage({ view: "conversation", id: 2 }, arrive));
+    expect(arrive).not.toHaveBeenCalled();
+    await waitFor(() => expect(arrive).toHaveBeenCalledOnce());
+    expect(result.current.nav.page).toEqual({ view: "conversation", id: 2 });
+    expect(history.length).toBe(length);
+    act(() => history.back());
+    await waitFor(() => expect(location.hash).toBe("#/c/1"));
+    expect(arrive).toHaveBeenCalledOnce();
+  });
+
+  it("opens any other page as a new entry and restores right away", () => {
+    const { result } = fromWorker();
+    const arrive = vi.fn();
+    act(() => result.current.revisitPage({ view: "conversation", id: 3 }, arrive));
+    expect(location.hash).toBe("#/c/3");
+    expect(arrive).toHaveBeenCalledOnce();
+  });
+
+  it("drops a restore whose page was left for another one before it showed", async () => {
+    const { result } = fromWorker();
+    const arrive = vi.fn();
+    act(() => {
+      result.current.revisitPage({ view: "conversation", id: 2 }, arrive);
+      result.current.openPage({ view: "conversation", id: 9 });
+    });
+    expect(location.hash).toBe("#/c/9");
+    act(() => history.go(-2));
+    await waitFor(() => expect(result.current.nav.page).toEqual({ view: "conversation", id: 2 }));
+    expect(arrive).not.toHaveBeenCalled();
+  });
 });

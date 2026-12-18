@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { workPanelExitsOf, workPanelOf } from "./side-panel.ts";
+import { activeSideChatDraftFor } from "./side-chat-draft.ts";
+import { liveReturnSource, pmPlaceOf, workPanelOf, type WorkPanelReturnTarget } from "./side-panel.ts";
 
 const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
 
@@ -47,30 +48,46 @@ describe("workPanelOf", () => {
   });
 });
 
-describe("workPanelExitsOf", () => {
-  const conv = { view: "conversation", id: 12 } as const;
-  const remoteConv = { view: "conversation", id: 12, device: TOKYO } as const;
+describe("liveReturnSource", () => {
+  const source = { deviceKey: "local", pmId: 2, pmConversationId: 2, page: "#/c/2" };
+  const target: WorkPanelReturnTarget = { kind: "tab", tab: "active", source };
 
-  it("closes every content kind back to the conversation route", () => {
-    expect(workPanelExitsOf({ kind: "tab", tab: "active" }, conv).close).toEqual(conv);
-    expect(workPanelExitsOf({ kind: "worker", workerId: 30 }, conv).close).toEqual(conv);
-    expect(workPanelExitsOf({ kind: "info", pmId: 5, page: null }, conv).close).toEqual(conv);
-    expect(workPanelExitsOf({ kind: "info", pmId: 5, page: "history" }, conv).close).toEqual(conv);
+  it("returns the source when this visit was pushed from its page on the same computer", () => {
+    expect(liveReturnSource(target, "local", "#/c/2")).toBe(source);
   });
 
-  it("sends a Worker back arrow to the conversation and an Info page back arrow to Info summary", () => {
-    expect(workPanelExitsOf({ kind: "worker", workerId: 30 }, conv)).toEqual({
-      close: conv,
-      back: conv,
-    });
-    expect(workPanelExitsOf({ kind: "info", pmId: 5, page: "worktree" }, remoteConv)).toEqual({
-      close: remoteConv,
-      back: { view: "profile", pmId: 5, device: TOKYO },
-    });
+  it("ignores the same conversation id reached on another computer", () => {
+    expect(liveReturnSource(target, TOKYO, "#/c/2")).toBeNull();
   });
 
-  it("gives top-level tabs and Info summary no back arrow", () => {
-    expect(workPanelExitsOf({ kind: "tab", tab: "active" }, conv)).toEqual({ close: conv, back: null });
-    expect(workPanelExitsOf({ kind: "info", pmId: 5, page: null }, conv)).toEqual({ close: conv, back: null });
+  it("ignores an origin left over from an earlier visit or a direct link", () => {
+    expect(liveReturnSource(target, "local", "#/router")).toBeNull();
+    expect(liveReturnSource(target, "local", undefined)).toBeNull();
+  });
+
+  it("ignores targets captured without a PM page", () => {
+    expect(liveReturnSource({ kind: "tab", tab: "active" }, "local", "#/c/2")).toBeNull();
+    expect(liveReturnSource(null, "local", "#/c/2")).toBeNull();
+  });
+});
+
+describe("pmPlaceOf", () => {
+  const at = { deviceKey: "local", pmId: 2, pmConversationId: 2, page: "#/c/2", archived: false };
+
+  it("records an archived PM page as a return source but gives it no side chat scope", () => {
+    const place = pmPlaceOf({ ...at, archived: true });
+    expect(place.source).toEqual({ deviceKey: "local", pmId: 2, pmConversationId: 2, page: "#/c/2" });
+    expect(place.scope).toBeNull();
+    expect(activeSideChatDraftFor({ deviceKey: "local", pmId: 2, pmConversationId: 2, returnTarget: { kind: "tab", tab: "completed" } }, place.scope)).toBeNull();
+  });
+
+  it("gives an unarchived PM page both a return source and a side chat scope", () => {
+    expect(pmPlaceOf(at)).toEqual({ source: { deviceKey: "local", pmId: 2, pmConversationId: 2, page: "#/c/2" }, scope: { deviceKey: "local", pmId: 2, pmConversationId: 2 } });
+  });
+
+  it("has neither without a PM, a conversation, or a page", () => {
+    for (const missing of [{ pmId: undefined }, { pmConversationId: null }, { page: "" }]) {
+      expect(pmPlaceOf({ ...at, ...missing })).toEqual({ source: null, scope: null });
+    }
   });
 });

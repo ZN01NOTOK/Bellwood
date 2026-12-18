@@ -14,7 +14,7 @@ export const COMPOSER_MAX_HEIGHT_PX = 180;
 export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;
 export const COMPOSER_WRAP_PROBE_CHARS = 512;
 export const HEADER_ICON = { className: "size-4", strokeWidth: 1.75 } as const;
-export const HEADER_TOOL_CLASS = "size-8 shrink-0 rounded-sm text-muted-foreground hover:text-foreground aria-expanded:bg-hover";
+export const HEADER_TOOL_CLASS = "touch-slot size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground aria-expanded:bg-hover-strong aria-expanded:text-foreground";
 export const SECOND_TICK_MS = 1_000;
 export const MINUTE_TICK_MS = 60_000;
 // Usage re-reads the daemon snapshot this often only while a vendor probe is in flight.
@@ -34,21 +34,21 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
-// Task Graph Overview mineral-bar geometry in rem so blocks scale across all four interface scales.
+// Long plans keep the priority-sorted frontier in view instead of pushing other graphs below the fold.
+export const GRAPH_CONTEXT_STEP_LIMIT = 6;
 export const GRAPH_FLOW_REM = {
-  nodeW: 9.25,
-  nodeH: 4.5,
-  gapX: 1.5,
-  gapY: 0.875,
+  nodeW: 1.875,
+  nodeH: 0.875,
+  gapX: 0.9375,
+  gapY: 0.5,
   padX: 0.625,
   padY: 0.5,
-  paperPadInline: 1.75,
-  minimapH: 2.875,
-  minimapRowStep: 1.0,
+  minimapH: 4.5,
+  minimapRowStep: 1.25,
   minimapMaxH: 5.5,
   minimapPad: 0.375,
-  portInset: 0.875,
-  portMaxStep: 0.875,
+  portInset: 0.1875,
+  portMaxStep: 0.25,
 } as const;
 export const OVERVIEW_DEFAULT_WIDTH_PX = 300;
 export const OVERVIEW_TOOLTIP_GAP_PX = 6;
@@ -82,6 +82,9 @@ export const PROVIDERS_SPLIT_MIN_REM = 48;
 export const PROVIDER_AUTH_FLOW_TRACK_MAX = 64;
 export const MEMORY_AUDIT_CACHE_MAX = 32;
 export const MEMORY_TREE_AUDIT_CACHE_MAX = 16;
+// Vectors can grow past their native size in Fit without making small charts dominate the window.
+export const CHART_FIT_MAX_SCALE = 2.5;
+
 // Image lightbox zoom range, button step factor, and wheel sensitivity per pixel of scroll (pinch gestures arrive as ctrl+wheel).
 export const LIGHTBOX_ZOOM = { min: 0.05, max: 8, step: 1.25, wheelPerPx: 0.002, pinchPerPx: 0.01 } as const;
 // The fitted image takes at most this share of the window and keeps these rem gutters clear for the controls on the scrim.

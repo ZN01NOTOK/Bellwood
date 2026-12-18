@@ -209,3 +209,40 @@ describe("弹出列表走真接口地址", () => {
     expect(box().value).toBe("/compact ");
   });
 });
+
+describe("Worker 链接所属 PM 还没确定时，主窗格不挂可发送的输入框", () => {
+  afterEach(() => {
+    window.location.hash = "";
+  });
+
+  it("快照里没有这个 Worker：主窗格只显示加载占位，不落到别的 PM；拉到后主窗格恢复为它的 PM", async () => {
+    const worker = makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 31, pmId: 1, title: "写文档" }) });
+    let release: () => void = () => {};
+    window.location.hash = "#/w/31";
+    api = new FakeApi(
+      makeSnapshot({
+        pms: [makePm({ id: 1, name: "小林" }), makePm({ id: 2, name: "阿青" })],
+        conversations: [
+          makeConvSnapshot([], { conversation: { id: 2, pmId: 2, title: "阿青" } }),
+          makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "小林" } }),
+        ],
+        sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 2, pmId: 2 })],
+      }),
+    );
+    api.lookup = (query) => new Promise((resolve) => {
+      release = () => resolve({ status: 200, body: { conversations: query.get("ids") === "31" ? [worker] : [], sessions: [] } });
+    });
+    api.install();
+    installFakeWebSocket();
+    render(<App />);
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.last.open());
+    const main = await screen.findByRole("main");
+    expect(await within(main).findByText("Loading project…")).toBeInTheDocument();
+    expect(within(main).queryByRole("textbox", { name: "Message" })).toBeNull();
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/api/conversations/lookup")).toBe(true));
+    act(() => release());
+    await waitFor(() => expect(within(screen.getByRole("main")).getByRole("textbox", { name: "Message" })).toBeInTheDocument());
+    expect(within(screen.getByRole("main")).getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("小林"));
+  });
+});

@@ -17,7 +17,9 @@ import {
   ChevronRight as LucideChevronRight,
   ChevronUp as LucideChevronUp,
   ChevronsUpDown as LucideChevronsUpDown,
+  Circle as LucideCircle,
   CircleAlert as LucideCircleAlert,
+  CircleCheck as LucideCircleCheck,
   CirclePlay as LucideCirclePlay,
   CircleX as LucideCircleX,
   Clock as LucideClock,
@@ -39,6 +41,7 @@ import {
   Maximize2 as LucideMaximize2,
   Minimize2 as LucideMinimize2,
   Minus as LucideMinus,
+  MessageCircleMore as LucideMessageCircleMore,
   MessageCircleQuestionMark as LucideMessageCircleQuestionMark,
   MessageSquare as LucideMessageSquare,
   Monitor as LucideMonitor,
@@ -234,7 +237,9 @@ export const ChevronLeft = smooth(LucideChevronLeft, "ChevronLeft");
 export const ChevronRight = smooth(LucideChevronRight, "ChevronRight");
 export const ChevronUp = smooth(LucideChevronUp, "ChevronUp");
 export const ChevronsUpDown = smooth(LucideChevronsUpDown, "ChevronsUpDown");
+export const Circle = smooth(LucideCircle, "Circle");
 export const CircleAlert = smooth(LucideCircleAlert, "CircleAlert");
+export const CircleCheck = smooth(LucideCircleCheck, "CircleCheck");
 export const CirclePlay = smooth(LucideCirclePlay, "CirclePlay");
 export const CircleX = smooth(LucideCircleX, "CircleX");
 export const Clock = smooth(LucideClock, "Clock");
@@ -256,6 +261,7 @@ export const Laptop = smooth(LucideLaptop, "Laptop");
 export const Maximize2 = smooth(LucideMaximize2, "Maximize2");
 export const Minimize2 = smooth(LucideMinimize2, "Minimize2");
 export const Minus = smooth(LucideMinus, "Minus");
+export const MessageCircleMore = smooth(LucideMessageCircleMore, "MessageCircleMore");
 export const MessageCircleQuestionMark = smooth(LucideMessageCircleQuestionMark, "MessageCircleQuestionMark");
 export const MessageSquare = smooth(LucideMessageSquare, "MessageSquare");
 export const Monitor = smooth(LucideMonitor, "Monitor");

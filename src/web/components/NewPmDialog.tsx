@@ -34,6 +34,7 @@ export interface NewPmDevice {
   status: DeviceStatus;
   client: HubClient;
   canWrite?: () => boolean;
+  canReceiveCreated?: () => boolean;
   server: ServerInfo;
 }
 
@@ -292,7 +293,7 @@ function DevicePicker({
         mobile={mobile}
         deviceRow={deviceRow}
         canWrite={() => device.status === "online" && device.canWrite?.() !== false}
-        onCreated={(conversationId) => { if (device.canWrite?.() !== false) onCreated(device.key, conversationId); }}
+        onCreated={(conversationId) => { if (device.canReceiveCreated?.() !== false) onCreated(device.key, conversationId); }}
         {...(onManageProviders !== undefined ? { onManageProviders: () => onManageProviders(device.key) } : {})}
       />
     </DeviceScope>

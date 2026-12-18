@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { parseRoute, routeHash, type Route, type SettingsSection } from "./route.ts";
@@ -88,6 +88,8 @@ export function sectionForDialogTab(tab: SettingsDialogSection, current: Setting
 export interface WorkbenchNavApi {
   nav: WorkbenchNav;
   openPage: (page: PageRoute, sibling?: boolean) => void;
+  /** Return to `page`: consume the entry this one was pushed from when that is `page`, else open it. `onArrive` runs once the page shows. */
+  revisitPage: (page: PageRoute, onArrive: () => void) => void;
   replacePage: (page: PageRoute | null) => void;
   repairPage: (page: PageRoute | null) => void;
   openSettings: (overlay?: SettingsOverlay) => void;
@@ -102,14 +104,26 @@ function writeHistory(hash: string, state: unknown, replace: boolean) {
   else window.history.pushState(state, "", url);
 }
 
+/** The page an in-app push left from, when the current entry is one. */
+export function pushedFrom(): string | null {
+  const state: unknown = window.history.state;
+  if (state === null || typeof state !== "object") return null;
+  const { hub, previous } = state as Record<string, unknown>;
+  return hub === true && typeof previous === "string" ? previous : null;
+}
+
 function readNav() {
   return parseNav(window.location.hash, window.history.state);
 }
 
 export function useWorkbenchNav(): WorkbenchNavApi {
   const [nav, setNav] = useState(readNav);
+  const arrival = useRef<{ from: string; to: string; run: () => void } | null>(null);
   const sync = useCallback(() => {
     const next = readNav();
+    const pending = arrival.current;
+    const hash = window.location.hash;
+    if (pending && hash !== pending.from) arrival.current = null;
     if (next.settings !== null && navHash(next) !== window.location.hash) {
       writeHistory(navHash(next), window.history.state, true);
     }
@@ -117,6 +131,8 @@ export function useWorkbenchNav(): WorkbenchNavApi {
       navHash({ page: prev.page, settings: null }) === navHash({ page: next.page, settings: null }) &&
       prev.settings?.device === next.settings?.device &&
       prev.settings?.capabilityScope === next.settings?.capabilityScope ? prev : next);
+    // Runs in the popstate task so its updates render together with the restored page and survive scope cleanups.
+    if (pending && hash === pending.to && next.settings === null) pending.run();
   }, []);
   useEffect(() => {
     window.addEventListener("popstate", sync);
@@ -134,6 +150,18 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     writeHistory(hash, sibling ? window.history.state : { hub: true, previous: window.location.hash }, sibling);
     sync();
   }, [sync]);
+
+  const revisitPage = useCallback((page: PageRoute, onArrive: () => void) => {
+    const hash = routeHash(page);
+    if (readNav().settings === null && hash !== window.location.hash && pushedFrom() === hash) {
+      arrival.current = { from: window.location.hash, to: hash, run: onArrive };
+      window.history.back();
+      return;
+    }
+    arrival.current = null;
+    openPage(page);
+    onArrive();
+  }, [openPage]);
 
   const replacePage = useCallback((page: PageRoute | null) => {
     writeHistory(page === null ? "" : routeHash(page), null, true);
@@ -188,5 +216,5 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     else setSettings(settings.device === undefined ? {} : { device: settings.device });
   }, [closeSettings, setSettings]);
 
-  return { nav, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
+  return { nav, openPage, revisitPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
 }

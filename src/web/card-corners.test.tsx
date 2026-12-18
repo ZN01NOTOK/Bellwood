@@ -204,6 +204,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     const decision = makeDecision();
     render(
       <RouterDecisionCard
+        desktop
         entry={{
           deviceKey: "local",
           deviceId: "00000000-0000-4000-8000-000000000001",
@@ -251,7 +252,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
   it("deletes the unused CardNoteForm variant='field' branch from Deliverables.tsx", () => {
     const src = readFileSync("src/web/components/Deliverables.tsx", "utf8");
     expect(src).not.toMatch(/variant\s*=\s*"field"/);
-    expect(src).not.toContain("shadow-[var(--shadow-tile)]");
+    expect(src).not.toContain("shadow-[var(--shadow-selected)]");
   });
 
   it("keeps collapsible summaries compact and transparent with a single prefix icon", async () => {

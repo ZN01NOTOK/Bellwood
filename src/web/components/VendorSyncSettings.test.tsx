@@ -90,6 +90,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     await user.click(trigger);
 
     const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    expect(drawer).toHaveClass("settings-subsurface");
     const rescanBtn = within(drawer).getByRole("button", { name: "Rescan" });
     const closeBtn = within(drawer).getByRole("button", { name: "Close" });
     expect(rescanBtn).toBeVisible();
@@ -139,7 +140,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
 
     await user.click(within(drawer).getByRole("button", { name: "Sync" }));
     const confirmBtn = within(drawer).getByRole("button", { name: "Remove & sync" });
-    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground", "border-danger-line"]));
+    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground"]));
     expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
     await user.click(confirmBtn);
 
@@ -293,7 +294,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     const cancelBtn = within(drawer).getByRole("button", { name: "Cancel" });
     expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cancelBtn.className.split(/\s+/)).not.toContain("btn-raised");
-    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground", "border-danger-line"]));
+    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground"]));
 
     // Escape cancels inline confirmation first without closing the drawer.
     await user.keyboard("{Escape}");

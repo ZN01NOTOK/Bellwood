@@ -1566,7 +1566,7 @@ it("keeps Worker role partition, metadata, and recent-Worker status views refere
 
 it("shares fleet rows through streaming, separates pending by device and drops removed devices", () => {
   const state = monthState();
-  const local: DeviceView = { key: "", status: "online", state: { ...state, phase: "ready" }, info: placeholderSelf("linux"), lastOnlineAt: 1 };
+  const local: DeviceView = { key: "", status: "online", state: { ...state, phase: "ready", connection: "open" }, info: placeholderSelf("linux"), lastOnlineAt: 1 };
   const remote = { ...local, key: "peer" };
   const first = sidebarOf([local, remote]);
   const pending = { clientId: "c1", conversationId: PM_CONVERSATION, text: "hi", attachments: [], phase: "sending", createdAt: 1 } as const;
@@ -1577,4 +1577,22 @@ it("shares fleet rows through streaming, separates pending by device and drops r
   const live = (text: string) => sidebarOf([{ ...local, state: applyChange(local.state, sessionChange(state.seq + 1, { ...session, streamingText: text })) }]);
   expect(live("a")).toBe(live("ab"));
   expect(live("abc").groups).toHaveLength(1);
+});
+
+it("keeps pinned rows from a ready offline snapshot but drops rows from a non-ready peer", () => {
+  const base = monthState();
+  const pms = base.pms.map(pm => ({ ...pm, pinnedAt: 1 }));
+  const offline: DeviceView = {
+    key: "peer", status: "offline", info: placeholderSelf("linux"), lastOnlineAt: 1,
+    state: { ...base, phase: "ready", connection: "reconnecting", pms },
+  };
+  const cached = sidebarOf([offline]);
+  expect(cached.groups[0]?.snapshot).toBe(true);
+  expect(cached.pinned.length).toBeGreaterThan(0);
+  expect(cached.pinned.every(row => !row.writable)).toBe(true);
+
+  const unauthorized = sidebarOf([{ ...offline, state: { ...offline.state, phase: "unauthorized" } }]);
+  expect(unauthorized.groups[0]).toMatchObject({ snapshot: false, active: [] });
+  expect(unauthorized.pinned).toEqual([]);
+  expect(unauthorized.archived).toEqual([]);
 });

@@ -1,7 +1,8 @@
-import type { DeviceView } from "./devices.ts";
+import { isDeviceWritable, type DeviceView } from "./devices.ts";
 import { projectListOf } from "./project-list.ts";
 import { listConversations, visibleSessionOf, type ConversationEntry } from "./selectors.ts";
 
+const NO_ENTRIES: ConversationEntry[] = [];
 const activityCache = new WeakMap<DeviceView["state"]["sessions"], {
   conversations: DeviceView["state"]["conversations"];
   pending: DeviceView["state"]["pending"];
@@ -23,16 +24,16 @@ function activityOf({ state }: DeviceView, entries: ConversationEntry[]) {
 function groupOf(device: DeviceView) {
   const { key, info, state, status } = device;
   const ready = state.phase === "ready";
-  const entries = listConversations(state);
-  const busy = activityOf(device, entries);
-  const writable = ready && status === "online";
+  const entries = ready ? listConversations(state) : NO_ENTRIES;
+  const writable = isDeviceWritable(status, state);
+  const busy = writable ? activityOf(device, entries) : null;
   const row = (entry: ConversationEntry) => ({
     key, entry, writable, name: info.name,
-    working: writable && busy.has(entry.id),
+    working: busy?.has(entry.id) ?? false,
   });
   const sections = projectListOf(entries);
   return {
-    key, name: info.name, status, writable, snapshot: ready || device.lastOnlineAt !== null || entries.length > 0,
+    key, name: info.name, status, writable, snapshot: ready,
     active: sections.active.map(row), pinned: sections.pinned.map(row), archived: sections.archived.map(row),
   };
 }

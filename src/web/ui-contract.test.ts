@@ -13,7 +13,6 @@ import {
   FONT_STACKS,
   FONT_WEIGHTS,
   FORBIDDEN_SCARLET_HEXES,
-  GRAPH_EDGE_COLORS,
   ICON_SIZE_REM,
   MOTION_EASING,
   MOTION_MS,
@@ -411,7 +410,7 @@ function splitCssRadiusTokens(value: string): string[] {
 }
 
 const ALLOWED_RADIUS_TOKEN_RE =
-  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|panel|card|menu|shell|pill)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|panel|card|menu|shell|pill)\)[^)]*\))$/i;
+  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|panel|card|menu|bubble|shell|pill)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|panel|card|menu|bubble|shell|pill)\)[^)]*\))$/i;
 
 function findCssOffScaleRadius(file: string, rawCss: string): ContractHit[] {
   const css = stripCssComments(rawCss);
@@ -1058,7 +1057,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(Object.keys(UI_SCALE_LABELS)).toEqual([...UI_SCALES]);
     expect(FONT_WEIGHTS).toEqual([400, 500, 600, 700]);
     expect(STROKE_PX.hairline).toBe(1);
-    expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12, card: 16, menu: 20, shell: 28, pill: 9999 });
+    expect(RADII_PX).toEqual({ xs: 4, sm: 8, panel: 12, card: 16, menu: 20, bubble: 24, shell: 28, pill: 9999 });
     expect(CONCENTRIC_RADIUS_TOLERANCE_PX).toBe(2);
     expect(ALLOWED_TAILWIND_RADII.length).toBeGreaterThanOrEqual(8);
     expect(ALLOWED_TAILWIND_RADII).not.toContain("rounded-tile");
@@ -1085,8 +1084,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
         assertValidNonScarletHex(`WORK_STATUS_ICON_COLORS.${status}.${part}`, hex);
       }
     }
-    for (const [edge, hex] of Object.entries(GRAPH_EDGE_COLORS)) {
-      assertValidNonScarletHex(`GRAPH_EDGE_COLORS.${edge}`, hex);
+    for (const token of ["--graph-edge", "--graph-edge-context", "--graph-edge-path"] as const) {
+      assertValidNonScarletHex(`dark ${token}`, DARK_COLORS[token]);
     }
 
     expect(OPTICAL_ALPHA_ALLOWLIST.map((e) => e.id)).toEqual([
@@ -1112,7 +1111,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(rule.neverUse.length).toBeGreaterThan(0);
       expect(rule.enforcedBy.length).toBeGreaterThan(0);
     }
-    expect(CONTAINMENT_MATRIX.length).toBe(8);
+    expect(CONTAINMENT_MATRIX.length).toBe(9);
     expect(ACTION_HIERARCHY.length).toBe(6);
     expect(INTERACTION_STATES.length).toBe(8);
     expect(CONFIRMATION_TIERS.map((t) => t.tier)).toEqual([0, 1, 2, 3]);

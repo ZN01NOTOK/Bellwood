@@ -4,9 +4,12 @@ import { cn } from "../lib/utils.ts";
 export function Switch({
   checked,
   onCheckedChange,
+  variant = "default",
   className,
   ...props
-}: Omit<React.ComponentProps<"button">, "onClick" | "role"> & { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+}: Omit<React.ComponentProps<"button">, "onClick" | "role"> & { checked: boolean; onCheckedChange: (checked: boolean) => void; variant?: "default" | "settings" }) {
+  const settings = variant === "settings";
+  const position = checked ? (settings ? "translate-x-3" : "translate-x-4") : "translate-x-0";
   return (
     <button
       type="button"
@@ -14,7 +17,8 @@ export function Switch({
       aria-checked={checked}
       data-slot="switch"
       className={cn(
-        "switch-track touch-target relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-pill transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-not-allowed",
+        "switch-track touch-target relative inline-flex h-5 shrink-0 cursor-pointer items-center rounded-pill transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-not-allowed",
+        settings ? "settings-switch w-8" : "w-9",
         checked ? "switch-track-on" : "switch-track-off",
         className,
       )}
@@ -23,7 +27,7 @@ export function Switch({
     >
       <span
         aria-hidden="true"
-        className={cn("pointer-events-none block switch-thumb rounded-pill transition-transform duration-[var(--motion-press)] ease-out motion-reduce:transition-none", checked ? "translate-x-4" : "translate-x-0")}
+        className={cn("pointer-events-none block switch-thumb rounded-pill transition-transform duration-[var(--motion-press)] ease-out motion-reduce:transition-none", position)}
       />
     </button>
   );

@@ -1,18 +1,17 @@
 import { useCallback } from "react";
 import type * as React from "react";
 import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
-import { isReadOnly, routeDeviceOf } from "../devices.ts";
+import { isDeviceWritable, isReadOnly, routeDeviceOf } from "../devices.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
 import { routeHash } from "../route.ts";
 import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type WorkerEntry } from "../selectors.ts";
 import { useServerInfo } from "../server-info.tsx";
 import type { useShellModel } from "../shell-model.ts";
-import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
-import { PanelBody } from "../ui/panel.tsx";
+import { PanelBody, PanelState } from "../ui/panel.tsx";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
@@ -37,6 +36,15 @@ export function WorkerPane({
   notices: React.ReactNode;
   workerId: number;
 }) {
+  if (c.workerLookupFailed) {
+    return (
+      <>
+        {top}
+        {notices}
+        <PanelState variant="error" message="Couldn't load this Worker" onRetry={c.retryWorkerLookup} />
+      </>
+    );
+  }
   return (
     <WorkerConversation
         streams={hub.streams}
@@ -167,7 +175,8 @@ function renderInfoTab(
       onBrowseFolder={openFiles}
       onOpenWorker={openWorker}
       onArchived={onArchived}
-      onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
+      pinDisabled={!isDeviceWritable(current.status, state)}
+      onTogglePin={(pinned) => c.togglePin(pm.id, pinned, current.key)}
       onManageProviders={() => c.openManageProviders(current.key)}
       onEditDefaults={() => c.openSettingsSection("capabilities", current.key, "default")}
       defaultFallback={state.fallback ?? "off"}
@@ -187,6 +196,7 @@ interface WorkPanelShellProps {
 }
 
 export function PmWorkPanel({
+  onOpenWorker,
   model,
   content: c,
   layout,
@@ -195,7 +205,7 @@ export function PmWorkPanel({
   onSwitchMobileTab,
   onOpenGraphWorker,
   openFiles,
-}: WorkPanelShellProps) {
+}: WorkPanelShellProps & { onOpenWorker: (id: number) => void }) {
   const { navigate, current, route } = model;
   const { guard } = useUnsavedGuard();
   const mobile = layout === "page";
@@ -234,15 +244,15 @@ export function PmWorkPanel({
     });
   }
 
-  const { openAsk: focusAsk, openWorkerConversation, toggleRail } = c;
+  const { openAsk: focusAsk, toggleRail } = c;
   const openAsk = useCallback((id: number) => {
     if (layout === "page") onCloseMobile();
     if (layout === "sheet") toggleRail(false);
     focusAsk(id);
   }, [layout, onCloseMobile, toggleRail, focusAsk]);
   const openWorker = useCallback(
-    (id: number) => guard(() => openWorkerConversation(id)),
-    [guard, openWorkerConversation],
+    (id: number) => guard(() => onOpenWorker(id)),
+    [guard, onOpenWorker],
   );
 
   const page = c.profilePage;
@@ -294,7 +304,7 @@ export function WorkerWorkPanel({
 }: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
   notices: React.ReactNode;
   workerId: number;
-  exitSideChat: (id: number) => void;
+  exitSideChat: (id: number, keepPanel?: boolean) => void;
 }) {
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
@@ -308,12 +318,10 @@ export function WorkerWorkPanel({
   const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
-    c.toggleRail(keepPanel);
-    if (c.active === null) c.routerSummary.onSelect();
+    if (keepPanel || c.active === null) exitSideChat(workerId, keepPanel);
     else {
-      const conversation = { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const;
-      const exits = workPanelExitsOf({ kind: "worker", workerId }, conversation);
-      navigate((keepPanel ? exits.back : exits.close) ?? conversation);
+      c.toggleRail(false);
+      navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
     }
   }
 
@@ -337,13 +345,7 @@ export function WorkerWorkPanel({
           sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
           workerReadonly={sideChat || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
-          backLabel={
-            sideChat
-              ? "Back to previous panel"
-              : !mobile && c.workerPmEntry
-                ? `Back to ${c.workerPmEntry.name}`
-                : "Back"
-          }
+          backLabel={sideChat ? "Back to previous panel" : "Back"}
           onBack={sideChat ? exit : mobile ? onBack : () => openConversation(true)}
           {...(mobile ? {} : { onClose: () => openConversation(false) })}
           onStop={() => void hub.stop(workerId)}

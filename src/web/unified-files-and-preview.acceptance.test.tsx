@@ -24,7 +24,7 @@ import {
 } from "./project-files-model.ts";
 import { queryGenerationOf } from "./query-client.ts";
 import { parseRoute, routeHash } from "./route.ts";
-import { workPanelExitsOf, workPanelOf } from "./side-panel.ts";
+import { workPanelOf } from "./side-panel.ts";
 import {
   createStagedPreviewPool,
   isStagedImageFile,
@@ -184,10 +184,6 @@ describe("Unified right-hand pure-white preview, project files, and composer thu
     expect(workPanelOf({ route: { view: "files", pmId: 3 }, open: false, tab: "active" })).toEqual({
       kind: "files",
       pmId: 3,
-    });
-    expect(workPanelExitsOf({ kind: "files", pmId: 3 }, { view: "conversation", id: 7 })).toEqual({
-      close: { view: "conversation", id: 7 },
-      back: null,
     });
 
     const folder = makeFolder({ id: 1, projectId: 10, path: "/Users/me/bellwood", isMain: true });

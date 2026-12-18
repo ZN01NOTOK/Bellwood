@@ -29,7 +29,7 @@ export function DialogContent({
   header?: React.ReactNode;
   /** Centered dialogs only: a compact one-row header with a truncating title, these controls, then Close. */
   headerActions?: React.ReactNode;
-  workspace?: "page" | "drawer";
+  workspace?: "settings" | "drawer";
 }) {
   const content = (
     <>
@@ -37,10 +37,16 @@ export function DialogContent({
         data-slot="dialog-overlay"
         className={cn(
           "fixed inset-x-0 bottom-0 z-50",
-          workspace ? "top-0 bg-transparent" : lightbox ? "top-0 bg-[rgb(20_17_15_/_0.82)]" : "top-0 bg-[rgb(28_25_23_/_0.3)]",
-          workspace === "drawer" && "drawer-scrim",
+          workspace === "drawer" && "top-0 bg-transparent drawer-scrim",
+          workspace === "settings" && "top-0 bg-[rgb(28_25_23_/_0.46)] dark:bg-[rgb(0_0_0_/_0.58)] settings-scrim",
+          lightbox && "top-0 bg-[rgb(20_17_15_/_0.82)]",
+          workspace !== "drawer" && workspace !== "settings" && !lightbox && "top-0 bg-[rgb(28_25_23_/_0.3)]",
         )}
-      />
+      >
+        {workspace === "settings" && (
+          <div aria-hidden="true" data-window-drag className="settings-window-strip window-controls-space" />
+        )}
+      </DialogPrimitive.Overlay>
       <DialogPrimitive.Content
         data-slot="dialog-content"
         data-fullscreen={fullScreen || undefined}
@@ -54,8 +60,8 @@ export function DialogContent({
               ? "fixed inset-0 z-50 overflow-hidden outline-none"
               : workspace === "drawer"
                 ? "shell-group fixed inset-y-0 left-0 z-50 flex w-[min(16.25rem,100%)] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
-                : workspace === "page"
-                  ? "shell-surface settings-workspace fixed inset-0 z-50 flex flex-col overflow-hidden outline-none"
+                : workspace === "settings"
+                  ? "settings-workspace fixed z-50 flex flex-col overflow-hidden outline-none"
                   : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
           className,
         )}

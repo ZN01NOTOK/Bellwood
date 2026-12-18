@@ -21,8 +21,8 @@ export function SearchField({
     <div
       data-slot="search-field"
       className={cn(
-        "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm border border-border-strong pr-1 pl-3 transition-[border-color,box-shadow] focus-within:field-focus pointer-coarse:h-auto",
-        tone === "list" ? "border-list-field-line bg-list-field" : "bg-background",
+        "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-pill border border-transparent pr-1 pl-3 transition-[border-color,box-shadow] focus-within:field-focus pointer-coarse:h-auto",
+        tone === "list" ? "bg-list-field" : "bg-slot-bg",
         className,
       )}
     >

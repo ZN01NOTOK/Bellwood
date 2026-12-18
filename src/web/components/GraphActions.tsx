@@ -82,7 +82,7 @@ export function GraphMenu({ graph }: { graph: TaskGraph }): React.ReactElement {
     <>
       <Popover open={menuOpen} onOpenChange={setMenuOpen}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={label} title="More actions" className="-mr-2 shrink-0">
+          <Button data-work-graph-menu variant="ghost" size="icon" aria-label={label} title="More actions" className="-mr-2 shrink-0">
             <MoreHorizontal {...HEADER_ICON} aria-hidden="true" />
           </Button>
         </PopoverTrigger>
@@ -117,7 +117,7 @@ export function StepUserActionCard({ graph, node }: { graph: TaskGraph; node: Ta
       className="mt-2 grid scroll-mt-2 grid-cols-1 gap-2 focus-visible:outline-2 focus-visible:outline-border-focus"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <WorkStatusIcon status="waiting" workerId={boundWorkerId} statusSource="user-action" />
+        <WorkStatusIcon tone="graph" status="waiting" workerId={boundWorkerId} statusSource="user-action" />
         <span className="type-row min-w-0 truncate text-foreground" title={node.title}>
           {node.title}
         </span>

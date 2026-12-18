@@ -199,7 +199,7 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
     const snapshot = twoPmsWithGate([ask({ id: 1, text: QUESTION }), makeMessage({ id: 2, text: "中间的话" })], 1);
     snapshot.conversations.push(makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }));
     await boot(snapshot);
-    const step = within(rail()!).getByRole("button", { name: "确认方案, waiting on you" });
+    const step = within(rail()!).getByRole("button", { name: "方案评审, 确认方案, Waiting on you" });
     fireEvent.click(step);
     const target = document.querySelector('[data-message-id="1"]')!;
     expect(scrolled).toEqual([target]);
@@ -207,8 +207,9 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
 
     fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to 小林" }));
-    fireEvent.click(within(rail()!).getByRole("button", { name: "确认方案, waiting on you" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
+    fireEvent.click(within(await screen.findByRole("complementary", { name: "Work panel" })).getByRole("button", { name: "方案评审, 确认方案, Waiting on you" }));
     expect(screen.queryByRole("complementary", { name: "修 X" })).not.toBeInTheDocument();
     await waitFor(() => expect(document.querySelector('[data-message-id="1"]')).toHaveAttribute("data-highlighted", "true"));
   });
@@ -216,7 +217,7 @@ describe("独立提问（留对话卡与面板入口红点，不再放右栏 Nee
 
 describe("跳到提问只生效一次", () => {
   const messageOne = () => document.querySelector('[data-message-id="1"]');
-  const gateStep = () => within(rail()!).getByRole("button", { name: "确认方案, waiting on you" });
+  const gateStep = () => within(rail()!).getByRole("button", { name: "方案评审, 确认方案, Waiting on you" });
 
   it("点了等人步骤、切到别的对话再切回来：不再跳到那条提问，也没有高亮", async () => {
     await boot(twoPmsWithGate([ask({ id: 1, text: QUESTION }), makeMessage({ id: 2, text: "后来的话" })], 1));
@@ -429,7 +430,7 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     expect(row).toContainElement(send);
     expect(row).toHaveAttribute("data-card-reply", "row");
     expect(row).toHaveClass("card-reply-row", "-mx-4", "pl-4");
-    expect(row.className).not.toMatch(/shadow-\[var\(--shadow-tile\)\]|border-border-strong|rounded-sm/);
+    expect(row.className).not.toMatch(/shadow-\[var\(--shadow-selected\)\]|border-border-strong|rounded-sm/);
     expect(card).toHaveClass("overflow-hidden", "rounded-shell");
     expect(send).toHaveClass("size-8", "rounded-pill", "send-button");
 

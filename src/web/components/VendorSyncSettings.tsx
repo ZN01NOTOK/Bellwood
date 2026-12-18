@@ -96,7 +96,7 @@ function VendorSyncItemRow({
           </span>
         </button>
         <div className="flex h-5.5 shrink-0 items-center">
-          <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
+          <Switch variant="settings" aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
         </div>
       </div>
       {expanded && (
@@ -366,7 +366,7 @@ export function VendorSyncDetailFooter({
     );
   }
   return (
-    <div className={drawer ? "shrink-0 border-t border-border bg-settings-sheet px-5 py-3" : "settings-footer"}>
+    <div className={drawer ? "vendor-sync-drawer-footer shrink-0 border-t border-border bg-settings-sheet px-5 py-3" : "settings-footer"}>
       {applyError !== null && (
         <div className="pb-2">
           <RowError error={applyError} />
@@ -415,7 +415,7 @@ export function VendorSyncDrawer({
       <DialogContent
         title="CLI config sync"
         headerActions={<VendorSyncRescanAction vendor={vendor} />}
-        className="settings-ui vendor-sync-drawer top-0 right-0 bottom-0 left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0"
+        className={cn("settings-ui vendor-sync-drawer top-0 right-0 bottom-0 left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0", !mobile && "settings-subsurface")}
         onEscapeKeyDown={(event) => {
           if (vendor.applying || confirmEscapeRef.current?.()) event.preventDefault();
         }}

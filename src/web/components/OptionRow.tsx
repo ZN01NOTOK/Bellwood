@@ -21,8 +21,8 @@ export function OptionRow({
       type="button"
       data-chosen={chosen || undefined}
       className={cn(
-        "group flex w-full cursor-pointer items-baseline gap-3 rounded-card px-4 py-1 text-left transition-colors duration-[var(--motion-press)] focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default motion-reduce:transition-none",
-        compact ? "type-control min-h-9 pointer-coarse:min-h-11" : "min-h-9 leading-6",
+        "group touch-slot flex min-h-9 w-full cursor-pointer items-baseline gap-3 rounded-card px-4 py-1 text-left transition-colors duration-[var(--motion-press)] focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default motion-reduce:transition-none",
+        compact ? "type-control" : "leading-6",
         chosen ? "bg-chat-chosen" : "hover:bg-hover active:bg-hover disabled:text-disabled-foreground disabled:hover:bg-transparent disabled:active:bg-transparent",
         className,
       )}

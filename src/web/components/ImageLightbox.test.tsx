@@ -252,10 +252,10 @@ describe("ImageLightbox", () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it("rounds the Close button like the title chip, with no later control rule overriding its radius", () => {
+  it("rounds the Close button as a pill, with no later control rule overriding its radius", () => {
     const { dialog } = openLightbox();
     const close = within(dialog).getByRole("button", { name: "Close" });
-    expect(closeRadiusWinner([...close.classList])).toBe(".image-lightbox-close var(--radius-panel)");
+    expect(closeRadiusWinner([...close.classList])).toBe(".image-lightbox-close var(--radius-pill)");
   });
 
   it("leaves ordinary dialogs on the warm 30% scrim inside their framed card", () => {

@@ -667,7 +667,7 @@ describe("资料页", () => {
     await openSettingsPage(user, page, /^Folders/);
     // 文件夹一组：一个文件夹一行，名字 + 路径（悬停看全），主文件夹在前、标出来
     const folders = within(groupIn(page, "Folders")).getAllByRole("listitem");
-    expect(folders.map((f) => f.getAttribute("title"))).toEqual(["/work/foo", "/work/docs"]);
+    expect(folders.map((f) => f.querySelector(".type-meta[title]")?.getAttribute("title"))).toEqual(["/work/foo", "/work/docs"]);
     expect(folders[0]).toHaveTextContent("foo");
     expect(folders[0]).toHaveTextContent("Main folder");
     expect(folders[1]).not.toHaveTextContent("Main folder");
@@ -732,7 +732,7 @@ describe("资料页", () => {
     await openSettingsPage(user, page, /^Memory(?:,|$)/);
     const box = await within(page).findByRole("textbox", { name: "Memory" });
     expect(box).toHaveAttribute("placeholder", MEMORY_PLACEHOLDER);
-    expect(box).toHaveClass("border-border-strong");
+    expect(box).toHaveClass("bg-slot-bg");
     expect(box).not.toHaveClass("info-field");
     await waitFor(() => expect(box).toHaveValue("- [rule] 旧"));
     expect(textSave(page)).not.toBeInTheDocument();

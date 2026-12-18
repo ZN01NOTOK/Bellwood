@@ -4,7 +4,7 @@ Bellwood's UI standard is a typed, machine-checked contract in TypeScript coveri
 
 ## Single source of truth
 
-- [`../src/shared/ui-tokens.ts`](../src/shared/ui-tokens.ts): Interface scales (`UI_SCALES`, `UI_SCALE_ROOT_PX`), 4px rem spatial grid (`SPACE_REM`, `SEMANTIC_SPACING_REM`, `PHYSICAL_PX_ALLOWLIST`), rem type scale (`TYPE_SCALE_REM`), semantic type roles (`TYPE_ROLES`, `ALLOWED_LINE_HEIGHTS`, `FONT_STACKS`, native `FONT_WEIGHTS` of 400/500/600/700), corner radii (`RADII_PX`: 4/8/12/16/20/28/9999px, `CONCENTRIC_RADIUS_TOLERANCE_PX`, `ALLOWED_TAILWIND_RADII`), control/icon ladders (`CONTROL_HEIGHT_REM`, `ICON_SIZE_REM`), stroke widths (`STROKE_PX`), shell geometry (`SHELL_GEOMETRY_PX`), motion tokens (`MOTION_MS`, `MOTION_EASING`), solid opaque color tokens (`SOLID_COLOR_TOKENS`, `DARK_COLORS`, `CONTRAST_PAIRS`), banned scarlet hexes (`FORBIDDEN_SCARLET_HEXES`), and the exhaustive optical-only alpha allowlist (`OPTICAL_ALPHA_ALLOWLIST`).
+- [`../src/shared/ui-tokens.ts`](../src/shared/ui-tokens.ts): Interface scales (`UI_SCALES`, `UI_SCALE_ROOT_PX`), 4px rem spatial grid (`SPACE_REM`, `SEMANTIC_SPACING_REM`, `PHYSICAL_PX_ALLOWLIST`), rem type scale (`TYPE_SCALE_REM`), semantic type roles (`TYPE_ROLES`, `ALLOWED_LINE_HEIGHTS`, `FONT_STACKS`, native `FONT_WEIGHTS` of 400/500/600/700), corner radii (`RADII_PX`: 4/8/12/16/20/24/28/9999px, `CONCENTRIC_RADIUS_TOLERANCE_PX`, `ALLOWED_TAILWIND_RADII`), control/icon ladders (`CONTROL_HEIGHT_REM`, `ICON_SIZE_REM`), stroke widths (`STROKE_PX`), shell geometry (`SHELL_GEOMETRY_PX`), motion tokens (`MOTION_MS`, `MOTION_EASING`), solid opaque color tokens (`SOLID_COLOR_TOKENS`, `DARK_COLORS`, `CONTRAST_PAIRS`), banned scarlet hexes (`FORBIDDEN_SCARLET_HEXES`), and the exhaustive optical-only alpha allowlist (`OPTICAL_ALPHA_ALLOWLIST`).
 - [`../src/shared/ui-rules.ts`](../src/shared/ui-rules.ts): Structured `ui:*` invariants (`UI_RULES`, `UI_RULE_IDS`) including spatial grid, semantic type roles, concentric radii, unified controls/icons, keyline and rem bleed, and single-source work status, plus `CONTAINMENT_MATRIX`, `ACTION_HIERARCHY`, `INTERACTION_STATES`, and `CONFIRMATION_TIERS`.
 - [`../src/web/ui/panel.tsx`](../src/web/ui/panel.tsx) and [`../src/web/work-status.ts`](../src/web/work-status.ts): Shared panel layout primitives (`PanelHeader`, `PanelBody`, `PanelSection`, `PanelSectionHeader`, `PanelRow`, `PanelState`) and single-source status resolution (`resolveWorkerHeaderStatus`, `findBoundTaskNode`).
 
@@ -12,7 +12,7 @@ Bellwood's UI standard is a typed, machine-checked contract in TypeScript coveri
 
 The sidebar groups projects by computer on Router and conversation pages. It defaults to 16.25rem, with a 25rem work panel and a 1px divider. Compact windows open the same navigation in a drawer. The macOS shell reserves a 44px drag region above the sidebar and matches the resolved page theme.
 
-Default text uses a 16px system font. The conversation header is 44px tall with 2rem icon controls and 8px corners. Decision options wrap inside 16px corners with 1rem horizontal padding. Each card has its own pill reply field. The terminal shares the conversation background and has one top hairline.
+Default text uses a 16px system font. The conversation header is 44px tall with 2rem circular icon controls. Fields, buttons, tabs, sidebar rows, Settings categories and dropdown triggers are pills; icon-only buttons are circles; text and dividers have no shape. Controls, chips and tags are separated by fill alone, never by a 1px outline; dividers, field focus rings and graph nodes keep their lines. Selected rows, tabs and categories fill their pill and carry `--shadow-selected`, the only shadow outside overlays. Message bubbles use 24px corners. Decision options wrap inside 16px corners with 1rem horizontal padding. Each card has its own pill reply field. The terminal shares the conversation background and has one top hairline.
 
 ## Automated enforcement
 
@@ -24,9 +24,11 @@ Default text uses a 16px system font. The conversation header is 44px tall with 
 
 ## Themes and activity
 
+App-level Settings uses a bounded dialog over the inactive workbench on roomy viewports, a full-window surface when space is tight, and the existing drill-down pages on phones. Categories and the current title stay accessible while the content scrolls.
+
 **Settings → General → Theme** stores Dark, Light or System locally. System follows OS changes and is the default. The initial HTML resolves the preference synchronously before the application loads. Unknown values remain untouched. Verify changes with portaled controls, file previews, charts and terminals already open.
 
-The four scale roots are 14.5, 16 (Default), 17.5 and 19px. Use system UI and monospace stacks. Use neutral pill buttons, 32px option rows inside a 20px menu with 4px padding, and a checkmark for selection. Use a 16px radius for wrapping options. Reserve color for status, data and vendor marks.
+The four scale roots are 14.5, 16 (Default), 17.5 and 19px. Use system UI and monospace stacks. Use neutral pill buttons, 32px option rows inside a 20px menu with 4px padding, and a checkmark for selection. Use a 16px radius for wrapping options. Reserve color for status, data, vendor marks and link text, which is `--link` blue with a thin `currentColor` underline and no external-link icon.
 
 Use a thin vector ring for activity without text and a shimmer for progress labels. Respect reduced motion. Keep graph Overview nodes static and expose step status through the leading icon, tooltip and accessible name.
 

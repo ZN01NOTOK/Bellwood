@@ -308,6 +308,7 @@ export interface ComposerLink {
 export const Composer = memo(function Composer({
   value,
   placeholder: placeholderProp,
+  recipient,
   staging,
   workerPick = null,
   onWorkerPick,
@@ -327,6 +328,7 @@ export const Composer = memo(function Composer({
 }: {
   value: string;
   placeholder: string;
+  recipient?: string;
   staging: StagedFiles;
   workerPick?: WorkerPick | null;
   onWorkerPick?: (pick: WorkerPick | null) => void;
@@ -515,6 +517,7 @@ export const Composer = memo(function Composer({
             ref={ref}
             rows={1}
             aria-label="Message"
+            aria-describedby={recipient && !disabled ? `${menuId}-recipient` : undefined}
             placeholder={placeholder}
             readOnly={busy}
             disabled={disabled}
@@ -563,6 +566,9 @@ export const Composer = memo(function Composer({
             }}
           />
           <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
+          {recipient && !disabled && (
+            <span id={`${menuId}-recipient`} title={recipient} className="composer-recipient type-meta col-start-2 row-start-2 hidden min-w-0 truncate px-2 text-muted-foreground">{recipient}</span>
+          )}
           {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><StatusShimmer text="Uploading…" /></span>}
           {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions

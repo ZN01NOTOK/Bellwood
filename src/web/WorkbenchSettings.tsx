@@ -192,7 +192,7 @@ function WorkbenchSettingsSurfaces({ mobile, device, capabilityScope, routerHost
           />
         </Surface>
       )}
-      {surfaces.includes("resources") && <Surface id="settings:resources"><ResourcesSettings devices={computers} defaultDeviceKey={device} /></Surface>}
+      {surfaces.includes("resources") && <Surface id="settings:resources"><ResourcesSettings mobile={mobile} devices={computers} defaultDeviceKey={device} /></Surface>}
       {surfaces.includes("account") && <Surface id="settings:account"><AccountSettings draft={relayDraft} /></Surface>}
       {showProviders && (
         <ProvidersSurface

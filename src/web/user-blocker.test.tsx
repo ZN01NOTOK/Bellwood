@@ -101,7 +101,7 @@ describe("要用户动手的提醒卡", () => {
       expect(within(graphs).queryByText("Waiting on PM")).toBeNull();
       expect(within(sidePanel()).queryByRole("region", { name: /^Needs You$/ })).toBeNull();
 
-      await user.click(within(graphs).getByRole("button", { name: "验收, waiting on you" }));
+      await user.click(within(graphs).getByRole("button", { name: "卡片修复, 验收, Waiting on you" }));
       await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);
@@ -119,7 +119,7 @@ describe("要用户动手的提醒卡", () => {
       const api = await boot(snapshot());
       const graphs = await waitFor(() => within(sidePanel()).getByRole("region", { name: "卡片修复" }));
 
-      await user.click(within(graphs).getByRole("button", { name: /^验收\s*You$/ }));
+      await user.click(within(graphs).getByRole("button", { name: "卡片修复, 验收, Waiting on you" }));
       await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);

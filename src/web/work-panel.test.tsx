@@ -22,6 +22,7 @@ import { WorkerDetailHeader, readonlyFallbackNoticeOf } from "./components/Worke
 import { SideChatDraftPane } from "./components/SideChatDraftPane.tsx";
 import { WorkerReportText } from "./components/WorkerReportText.tsx";
 import { useResolvedTheme } from "./ui-theme.ts";
+import { WorkGraphText } from "./components/WorkGraphText.tsx";
 import { WorkStatusIcon } from "./components/WorkStatusIcon.tsx";
 import { WorkPanel, WorkPanelHeader } from "./components/WorkPanel.tsx";
 import { DeviceScope } from "./device-scope.tsx";
@@ -32,7 +33,7 @@ import { ModelCatalogProvider } from "./models.tsx";
 import type { WorkerEntry } from "./selectors.ts";
 import { sideChatDraftKey } from "./side-chat-draft.ts";
 import { useDraftStore, useStagingStore } from "./upload.ts";
-import { workPanelExitsOf, workPanelOf } from "./side-panel.ts";
+import { workPanelOf } from "./side-panel.ts";
 import {
   makeCapabilitiesView,
   makeFolder,
@@ -140,7 +141,8 @@ describe("Card #752 Overview mineral bar and filtered live white cards", () => {
     );
 
     expect(container.querySelector("[data-minimap-bar]")).not.toBeNull();
-    expect(screen.getByText("Overview")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByText("Overview")).toBeNull();
     expect(screen.queryByRole("button", { name: "Focus active" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
     expect(container.querySelector("[data-minimap-lens]")).toBeNull();
@@ -148,7 +150,7 @@ describe("Card #752 Overview mineral bar and filtered live white cards", () => {
 
     const flagBlock = container.querySelector<HTMLElement>('[data-overview-step="flag_step"]')!;
     expect(flagBlock).not.toBeNull();
-    expect(flagBlock.style.backgroundColor).toBe("rgb(94, 61, 134)");
+    expect(flagBlock.style.backgroundColor).toBe("var(--graph-flagged-ink)");
 
     const liveKeys = [...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep);
     expect(liveKeys).toEqual(["wait_step", "fail_step", "flag_step", "run_step", "pm_step"]);
@@ -270,34 +272,8 @@ describe("workPanelOf", () => {
   });
 });
 
-describe("workPanelExitsOf", () => {
-  const conv = { view: "conversation" as const, id: 7 };
-
-  it("sends Worker back to the conversation with the panel open on the remembered tab", () => {
-    expect(workPanelExitsOf({ kind: "worker", workerId: 99 }, conv)).toEqual({
-      close: conv,
-      back: conv,
-    });
-  });
-
-  it("sends an Info page back to the Info summary", () => {
-    expect(workPanelExitsOf({ kind: "info", pmId: 3, page: "memory" }, conv)).toEqual({
-      close: conv,
-      back: { view: "profile", pmId: 3 },
-    });
-    expect(workPanelExitsOf({ kind: "info", pmId: 3, page: null }, conv)).toEqual({
-      close: conv,
-      back: null,
-    });
-    expect(workPanelExitsOf({ kind: "tab", tab: "active" }, conv)).toEqual({
-      close: conv,
-      back: null,
-    });
-  });
-});
-
 describe("ActiveTab", () => {
-  it("renders one card per active graph under a counted Task graphs section with no Expand control", () => {
+  it("renders one entry per active graph under a counted Task graphs section with no Expand control", () => {
     const g1 = makeGraph(
       1,
       "Redesign right panel",
@@ -315,11 +291,138 @@ describe("ActiveTab", () => {
     const s1 = within(section).getByRole("region", { name: "Redesign right panel" });
     expect(within(s1).getByText("1/2 steps")).toBeInTheDocument();
     const s2 = within(section).getByRole("region", { name: "Migrate relay" });
-    expect(within(s2).getByText("0/1 steps")).toBeInTheDocument();
+    expect(within(s2).getByText("Not started")).toBeVisible();
+    expect(within(s2).getByText("DNS")).toBeVisible();
+    expect(within(s2).queryByRole("group", { name: "Overview" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Expand / })).toBeNull();
   });
 
-  it("renders mineral Overview without Focus active, Start, or lens, hides GraphStepInspector, and filters white cards to running and needs-attention steps", () => {
+  it("keeps the same desktop step target through live updates with no inline Skip action", () => {
+    const onSkip = vi.fn();
+    const onOpen = vi.fn();
+    const workers = [makeWorker({ conversationId: 123, workerId: 7, title: "Write notes" })];
+    const tree = (state: Partial<TaskNode>, readySince: number | null = null) => {
+      const graph = { ...makeGraph(23, "Notes", [makeNode({ key: "draft", title: "Write notes", ...state })]), readySince };
+      return <ActiveTab work={activeWorkOf([graph], [])} workers={workers} onOpenWorker={onOpen} onOpenAsk={vi.fn()} onSkipStep={onSkip} />;
+    };
+    const waiting = { status: "waiting", waitingFor: "pm" } as const;
+    const view = render(tree(waiting));
+    const target = view.container.querySelector("[data-single-step] .work-live-card-main")!;
+    expect(view.container.querySelector(".work-live-skip")).toBeNull();
+    expect(screen.getByText("Waiting on PM")).toBeVisible();
+    view.rerender(tree({ status: "running", activeWorkerId: 7, workerIds: [7] }));
+    expect(view.container.querySelector("[data-single-step] .work-live-card-main")).toBe(target);
+    expect(screen.getByText("Working")).toBeVisible();
+    expect(view.container.querySelector(".work-live-skip")).toBeNull();
+    fireEvent.click(target);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(123);
+    view.rerender(tree(waiting));
+    expect(view.container.querySelector(".work-live-skip")).toBeNull();
+    expect(onSkip).not.toHaveBeenCalled();
+    view.rerender(tree({ status: "done", workerIds: [7] }, Date.now()));
+    expect(screen.getByText("Done")).toBeVisible();
+    expect(screen.getByText("Waiting for the PM")).toBeVisible();
+    expect(screen.getByText("Delivery")).toBeVisible();
+    expect(view.container.querySelector("[data-minimap-stage]")).toBeNull();
+    expect(screen.getByRole("button", { name: "More actions for Notes" })).toBeVisible();
+    view.rerender(tree({ status: "done" }));
+    expect(screen.getByText("Awaiting delivery")).toBeVisible();
+    expect(view.container.querySelector("[data-graph-delivery]")).toBeNull();
+  });
+
+  it("keeps the full desktop task, status, and trigger text available in a compact row", () => {
+    const title = "RunSupportedExecutionModesAndValidateTheResultAcrossEveryEnvironment";
+    const stepTitle = "ReviewAllSavedReportsWithAnIndependentWorker";
+    const triggerName = "CrossPlatformCheckCompletionNotification";
+    const triggerLabel = `Waiting for trigger #4: ${triggerName}`;
+    const graph = {
+      ...makeGraph(17, title, [makeNode({ key: "check", title: stepTitle, status: "waiting", waitingFor: "pm" })]),
+      deliveryTrigger: { triggerId: 4, name: triggerName },
+    };
+    render(<ActiveTab work={activeWorkOf([graph], [])} workers={[]} onOpenWorker={vi.fn()} onOpenAsk={vi.fn()} />);
+    const row = screen.getByRole("button", { name: `${title}, ${stepTitle}, Waiting on PM, ${triggerLabel}` });
+    expect(row).toBeDisabled();
+    expect(within(row).getByText(stepTitle)).toHaveAttribute("title", stepTitle);
+    expect(within(row).getByText("Waiting on PM")).toHaveAttribute("title", "Waiting on PM");
+    expect(within(row).getByText(triggerLabel)).toHaveAttribute("title", triggerLabel);
+    expect(screen.getByRole("button", { name: `More actions for ${title}` })).toBeVisible();
+  });
+
+  it("reveals clipped passive graph text with Tab without making its disabled action callable", async () => {
+    const user = userEvent.setup();
+    const onOpenWorker = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-work-ellipsis") ? 300 : 0;
+    });
+    const title = "CrossPlatformReleaseVerification";
+    const stepTitle = "InspectTheSelectedRelease";
+    const graph = {
+      ...makeGraph(18, title, [makeNode({ key: "check", title: stepTitle, status: "waiting", waitingFor: "pm" })]),
+      deliveryTrigger: { triggerId: 5, name: "Read pending results" },
+    };
+    const label = `${title}, ${stepTitle}, Waiting on PM, Waiting for trigger #5: Read pending results`;
+    render(
+      <>
+        <button type="button">Before Work</button>
+        <ActiveTab work={activeWorkOf([graph], [])} workers={[]} onOpenWorker={onOpenWorker} onOpenAsk={vi.fn()} />
+      </>,
+    );
+
+    const fullTextTarget = screen.getByRole("group", { name: label });
+    const scrollBody = fullTextTarget.closest('[data-panel-body="scroll"]')!;
+    vi.spyOn(scrollBody, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 0, 350, 560));
+    vi.spyOn(fullTextTarget, "getBoundingClientRect").mockReturnValue(new DOMRect(610, 100, 300, 48));
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Before Work" })).toHaveFocus();
+    await user.tab();
+    expect(fullTextTarget).toHaveFocus();
+    expect(screen.getByRole("tooltip")).toHaveTextContent(label);
+    expect(screen.getByRole("button", { name: label })).toBeDisabled();
+    await user.keyboard("{Enter} ");
+    expect(onOpenWorker).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    expect(fullTextTarget).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: `More actions for ${title}` })).toHaveFocus();
+  });
+
+  it("hides the Completed caption when its focused virtual row scrolls out of view", async () => {
+    const user = userEvent.setup();
+    const label = "Completed task with a clipped title";
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-work-ellipsis") ? 300 : 0;
+    });
+    const { container } = render(
+      <div data-panel-body="virtual">
+        <WorkGraphText label={label} passive>
+          <span data-work-ellipsis>{label}</span>
+        </WorkGraphText>
+      </div>,
+    );
+    const rail = container.querySelector('[data-panel-body="virtual"]')!;
+    const anchor = screen.getByRole("group", { name: label });
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 80, 350, 400));
+    const box = vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(new DOMRect(610, 88, 300, 48));
+    await user.tab();
+    expect(anchor).toHaveFocus();
+    expect(screen.getByRole("tooltip")).toHaveTextContent(label);
+
+    box.mockReturnValue(new DOMRect(610, 24, 300, 48));
+    fireEvent.scroll(rail);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(anchor).toHaveFocus();
+
+    box.mockReturnValue(new DOMRect(610, 88, 300, 48));
+    fireEvent.scroll(rail);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(label);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(anchor).toHaveFocus();
+  });
+
+  it("shows small active graphs in step order with distinct status icons and no redundant labels", () => {
     const branching = makeGraph(
       2,
       "Multi-branch workflow",
@@ -349,7 +452,8 @@ describe("ActiveTab", () => {
     );
     expect(container.querySelector("[data-graph-canvas]")).not.toBeNull();
     expect(container.querySelector("[data-minimap-bar]")).not.toBeNull();
-    expect(screen.getByText("Overview")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByText("Overview")).toBeNull();
     expect(screen.queryByRole("button", { name: "Focus active" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
     expect(container.querySelector("[data-minimap-lens]")).toBeNull();
@@ -359,15 +463,18 @@ describe("ActiveTab", () => {
     expect(container.querySelector('[data-overview-step="d"]')).toHaveAttribute("data-status", "failed");
 
     const liveCards = [...container.querySelectorAll<HTMLElement>("[data-live-step]")];
-    expect(liveCards.map((el) => el.dataset.liveStep)).toEqual(["d", "c", "b"]);
-    for (const [index, label] of ["Failed", "Flagged", "Working"].entries()) {
+    expect(liveCards.map((el) => el.dataset.liveStep)).toEqual(["a", "b", "c", "d", "e"]);
+    for (const [index, label] of ["Done", "Working", "Flagged", "Failed", "Not started"].entries()) {
       const card = liveCards[index]!;
       expect(card).not.toHaveTextContent(label);
       expect(within(card).getByRole("button", { name: new RegExp(label) })).toHaveAttribute("title", expect.stringContaining(label));
       expect(card.querySelector(".work-status-icon")).not.toBeNull();
     }
-    expect(container.querySelector('[data-live-step="a"]')).toBeNull();
-    expect(container.querySelector('[data-live-step="e"]')).toBeNull();
+    expect(liveCards[0]!.querySelector("[data-graph-mark][data-status=done] path")).not.toBeNull();
+    expect(liveCards[1]!.querySelector("[data-graph-mark].loading-ring circle[stroke-dasharray]")).not.toBeNull();
+    expect(liveCards[4]!.querySelector("[data-graph-mark][data-status=pending] circle")).not.toBeNull();
+    expect(container.querySelector('[data-live-step="a"] .work-live-card-main')).toBeDisabled();
+    expect(container.querySelector('[data-live-step="e"] .work-live-card-main')).toBeDisabled();
   });
 
   it("shows graph-level deliveryTrigger inside the waiting_pm white card and opens no user card for a PM-side wait", () => {
@@ -402,8 +509,10 @@ describe("ActiveTab", () => {
     const triggerEl = container.querySelector<HTMLElement>('[data-frontier-trigger="19"]')!;
     expect(triggerEl).not.toBeNull();
     expect(triggerEl).toHaveTextContent("Waiting for trigger #19: PR #592 cloud checks");
-    expect(container.querySelector('[data-live-step="s1"]')).toBeNull();
-    expect(container.querySelector('[data-live-step="s3"]')).toBeNull();
+    expect(container.querySelector('[data-graph-mark][data-status="waiting_pm"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Wait CI Waiting on PM" })).toBeInTheDocument();
+    expect(container.querySelector('[data-live-step="s1"] .work-live-card-main')).toBeDisabled();
+    expect(container.querySelector('[data-live-step="s3"] .work-live-card-main')).toBeDisabled();
 
     fireEvent.pointerEnter(screen.getByRole("button", { name: "Wait CI, waiting on PM" }), { pointerType: "mouse" });
     expect(document.body.querySelector<HTMLElement>('[data-overview-tooltip="s2"]')).toHaveTextContent("Wait CI");
@@ -496,7 +605,7 @@ describe("ActiveTab", () => {
     expect(screen.getByText("Awaiting delivery")).toBeInTheDocument();
   });
 
-  it("renders skipped Overview blocks in neutral gray with an aria-label while hiding skipped/pending cards below", () => {
+  it("shows neutral skipped blocks, context rows and a distinct user decision clock", () => {
     const g = makeGraph(
       11,
       "Skip and wait graph",
@@ -520,10 +629,12 @@ describe("ActiveTab", () => {
     );
     const skippedBtn = screen.getByRole("button", { name: "Skipped migration, skipped" });
     expect(skippedBtn).toHaveAttribute("data-status", "skipped");
-    expect(skippedBtn.style.backgroundColor).toBe("rgb(189, 189, 189)");
+    expect(skippedBtn.style.backgroundColor).toBe("var(--overview-skipped)");
     expect(container.querySelector('[data-overview-step="a"]')).toHaveAttribute("aria-label", "Done step, done");
     expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("aria-label", "User gate, waiting on you");
-    expect([...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep)).toEqual(["c"]);
+    expect([...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep)).toEqual(["a", "b", "c"]);
+    expect(container.querySelector('[data-graph-mark][data-status="waiting"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "User gate Waiting on you" })).toBeInTheDocument();
   });
 
   it("shows every running and needs-attention step as its own white card without collapsing behind a frontier +N cap", () => {
@@ -588,6 +699,7 @@ describe("ActiveTab", () => {
   });
 
   it("places OverviewTooltip below the Overview stage so it never occludes blocks or the Overview label, flips above bar near bottom, and clears on pointerdown", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const g = makeGraph(14, "Header guard graph", [
       makeNode({ key: "a", title: "Top step", status: "running", workerIds: [7], sortOrder: 0 }),
     ]);
@@ -621,7 +733,7 @@ describe("ActiveTab", () => {
     expect(document.body.querySelector("[data-overview-tooltip]")).toBeNull();
   });
 
-  it("opens bound Workers directly on an Active graph white card or Overview click, exposes multi-worker chips, and keeps Skip reachable", async () => {
+  it("opens bound Workers and earlier Workers from desktop graph rows without offering Skip", async () => {
     const onOpenWorker = vi.fn();
     const onNeedWorkers = vi.fn();
     const onSkipStep = vi.fn();
@@ -661,7 +773,8 @@ describe("ActiveTab", () => {
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
     expect(screen.queryByText("Depends on")).toBeNull();
     expect(screen.queryByText("Unlocks")).toBeNull();
-    expect(container.querySelector('[data-live-step="deploy"]')).toBeNull();
+    expect(container.querySelector('[data-live-step="deploy"] .work-live-card-main')).toBeDisabled();
+    expect(container.querySelector('[data-live-step="deploy"] .work-live-skip')).toBeNull();
 
     fireEvent.click(container.querySelector<HTMLElement>('[data-live-step="review"] button.work-live-card-main')!);
     expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(903);
@@ -671,17 +784,21 @@ describe("ActiveTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Open Worker #202/ }));
     expect(onNeedWorkers).toHaveBeenCalledWith([202]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Skip Independent review" }));
+    expect(screen.queryByRole("button", { name: "Skip Independent review" })).toBeNull();
+    expect(container.querySelector(".work-live-skip")).toBeNull();
     expect(onSkipStep).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm skip Independent review" }));
-    expect(onSkipStep).toHaveBeenCalledWith(15, "review");
 
     fireEvent.click(container.querySelector<HTMLElement>('[data-overview-step="deploy"]')!);
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
     expect(screen.queryByText("Depends on")).toBeNull();
   });
 
-  it("shows only the latest 4/5-digit Worker ID inline plus an earlier-Workers popover with status/title and requires two-click inline Skip confirmation", async () => {
+  it("on mobile, opens earlier Workers and retains two-click inline Skip confirmation", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("coarse"),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
     const onOpenWorker = vi.fn();
     const onNeedWorkers = vi.fn();
     const postTaskGraphSkip = vi.fn();
@@ -756,7 +873,8 @@ describe("ActiveTab", () => {
     const auditCard = container.querySelector<HTMLElement>('[data-live-step="audit"]')!;
     const retryCard = container.querySelector<HTMLElement>('[data-live-step="retry"]')!;
     const pmCard = container.querySelector<HTMLElement>('[data-live-step="pm_idle"]')!;
-    expect(container.querySelector('[data-live-step="ship"]')).toBeNull();
+    expect(container.querySelector('[data-live-step="ship"] .work-live-card-main')).toBeDisabled();
+    expect(container.querySelector('[data-live-step="ship"] .work-live-skip')).toBeNull();
     expect(auditCard.querySelector(".work-live-card-top")).toBeNull();
     expect(auditCard.querySelector(".work-live-card-foot")).toBeNull();
     expect(auditCard.querySelector(".work-live-worker-tag")).toBeNull();
@@ -770,7 +888,7 @@ describe("ActiveTab", () => {
     expect(within(pmCard).queryByRole("button", { name: /^Open Worker #/ })).toBeNull();
     expect(within(pmCard).queryByRole("button", { name: /earlier Worker/ })).toBeNull();
 
-    fireEvent.click(within(auditCard).getByRole("button", { name: "Audit contrast Flagged" }));
+    fireEvent.click(within(auditCard).getByRole("button", { name: "Audit contrast Flagged for PM" }));
     expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(9549);
     onOpenWorker.mockClear();
 
@@ -891,7 +1009,7 @@ describe("ActiveTab", () => {
         if (surface === "completed") {
           fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
         }
-        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-overview-step="c1"]' : '[data-overview-step="s1"]')!);
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-live-step="c1"] .work-live-card-main' : '[data-live-step="s1"] .work-live-card-main')!);
         expect(onNeedWorkers).toHaveBeenCalledWith([101]);
 
         view.rerender(renderTree("hidden", []));
@@ -932,7 +1050,7 @@ describe("ActiveTab", () => {
         if (surface === "completed") {
           fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
         }
-        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-overview-step="c1"]' : '[data-overview-step="s1"]')!);
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-live-step="c1"] .work-live-card-main' : '[data-live-step="s1"] .work-live-card-main')!);
         window.history.pushState(null, "", "/#/w/2020");
         window.dispatchEvent(new HashChangeEvent("hashchange"));
         await act(async () => { resolveLookup(); });
@@ -972,7 +1090,7 @@ describe("ActiveTab", () => {
         if (surface === "completed") {
           fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
         }
-        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-overview-step="c1"]' : '[data-overview-step="s1"]')!);
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-live-step="c1"] .work-live-card-main' : '[data-live-step="s1"] .work-live-card-main')!);
         await act(async () => { resolveLookup(); });
         view.rerender(renderTree([loaded101]));
         expect(onOpenWorker, `${surface}: unmatched lookup must clear pending state`).not.toHaveBeenCalled();
@@ -1088,7 +1206,7 @@ describe("ActiveTab", () => {
     expect(onOpenWorker).toHaveBeenLastCalledWith(602);
   });
 
-  it("mounts a lightweight Overview tooltip portal on mouse hover and spotlights causal links with solid opaque strokes", () => {
+  it("shows desktop hover details below the diagram in normal flow and spotlights causal links with solid opaque strokes", () => {
     const g = makeGraph(
       9,
       "Causal portal",
@@ -1106,10 +1224,12 @@ describe("ActiveTab", () => {
         }),
         makeNode({ key: "c", title: "Step C", status: "pending", sortOrder: 2 }),
         makeNode({ key: "side", title: "Unrelated branch", status: "running", sortOrder: 3 }),
+        makeNode({ key: "side-tail", title: "Unrelated follow-up", status: "pending", sortOrder: 4 }),
       ],
       [
         { fromKey: "a", toKey: "b" },
         { fromKey: "b", toKey: "c" },
+        { fromKey: "side", toKey: "side-tail" },
       ],
     );
     const { container } = render(
@@ -1120,6 +1240,8 @@ describe("ActiveTab", () => {
         onOpenAsk={vi.fn()}
       />,
     );
+    const sideEdge = container.querySelector('[data-edge-from="side"]');
+    expect(sideEdge).toHaveAttribute("stroke", "var(--graph-edge)");
     const blockB = screen.getByRole("button", { name: "Step B, flagged for PM" });
     fireEvent.pointerEnter(blockB, { pointerType: "touch" });
     expect(document.body.querySelector("[data-overview-tooltip]")).toBeNull();
@@ -1127,7 +1249,7 @@ describe("ActiveTab", () => {
     fireEvent.pointerEnter(blockB, { pointerType: "mouse" });
     const tip = document.body.querySelector<HTMLElement>('[data-overview-tooltip="b"]')!;
     expect(tip).not.toBeNull();
-    expect(tip.parentElement).toBe(document.body);
+    expect(tip.previousElementSibling).toBe(container.querySelector("[data-minimap-stage]"));
     expect(tip).toHaveTextContent("Step B");
 
     expect(container.querySelector('[data-overview-step="b"]')).toHaveAttribute("data-causal", "focus");
@@ -1135,16 +1257,53 @@ describe("ActiveTab", () => {
     expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("data-causal", "path");
     expect(container.querySelector('[data-overview-step="side"]')).not.toHaveAttribute("data-dimmed");
     expect(container.querySelector('[data-overview-step="side"]')).not.toHaveAttribute("data-causal");
+    expect(container.querySelector(".work-minimap-svg path[data-causal=path]")).toHaveAttribute("stroke", "var(--graph-edge-path)");
+    expect(sideEdge).toHaveAttribute("stroke", "var(--graph-edge-context)");
     for (const edge of container.querySelectorAll(".work-minimap-svg path")) {
       expect(edge).not.toHaveAttribute("opacity");
       expect(edge).not.toHaveAttribute("data-dimmed");
     }
 
     fireEvent.pointerLeave(blockB);
+    expect(sideEdge).toHaveAttribute("stroke", "var(--graph-edge)");
     expect(document.body.querySelector("[data-overview-tooltip]")).toBeNull();
   });
 
+  it.each(["overview", "live card"])("inspects and activates the keyboard target with the pointer still over another %s", async (pointerSource) => {
+    const user = userEvent.setup();
+    const onOpenWorker = vi.fn();
+    const graph = makeGraph(9, "Switch targets", [
+      makeNode({ key: "a", title: "First step", status: "done", workerIds: [2], sortOrder: 0 }),
+      makeNode({ key: "b", title: "Second step", status: "running", sortOrder: 1 }),
+    ]);
+    const { container } = render(
+      <ActiveTab
+        work={activeWorkOf([graph], [])}
+        workers={[makeWorker({ conversationId: 201, workerId: 2, ended: true })]}
+        onOpenWorker={onOpenWorker}
+        onOpenAsk={vi.fn()}
+      />,
+    );
+    const first = screen.getByRole("button", { name: "First step, done" });
+    const second = screen.getByRole("button", { name: "Second step, running" });
+    const hovered = pointerSource === "overview" ? second : container.querySelector('[data-live-step="b"]')!;
+    act(() => screen.getByRole("button", { name: "More actions for Switch targets" }).focus());
+    fireEvent.pointerEnter(hovered, { pointerType: "mouse" });
+    expect(second).toHaveAttribute("data-causal", "focus");
+    if (pointerSource === "overview") expect(screen.getByRole("tooltip")).toHaveTextContent("Second step");
+
+    await user.tab();
+    expect(first).toHaveFocus();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("First step");
+    expect(first).toHaveAttribute("data-causal", "focus");
+    expect(second).not.toHaveAttribute("data-causal", "focus");
+
+    await user.keyboard("{Enter}");
+    expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(201);
+  });
+
   it("clamps OverviewTooltip horizontally inside a narrow right rail so it never overflows panel bounds", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const g = makeGraph(10, "Narrow panel tooltip", [
       makeNode({ key: "a", title: "Step A", status: "running", workerIds: [7], sortOrder: 0 }),
     ]);
@@ -1192,7 +1351,7 @@ describe("ActiveTab", () => {
         onOpenAsk={onOpenAsk}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Inspect Calculator, waiting on you" }));
+    fireEvent.click(screen.getByRole("button", { name: /Inspect Calculator, Waiting on you$/ }));
     expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(11);
     expect(container.querySelector("[data-decision-key]")).toBeNull();
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
@@ -1206,7 +1365,7 @@ describe("ActiveTab", () => {
         onOpenAsk={onOpenAsk}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Inspect Calculator, waiting on you" }));
+    fireEvent.click(screen.getByRole("button", { name: /Inspect Calculator, Waiting on you$/ }));
     expect(onOpenAsk).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-decision-key="inspect"]')).not.toBeNull();
   });
@@ -1891,10 +2050,12 @@ describe("WorkerReportText", () => {
     expect(cleanWorkerTitle("Fix timeout")).toBe("Fix timeout");
   });
 
-  it("aligns .work-minimap-bar and .work-live-list inline padding to --card-pad-compact and wide mode to --card-pad to match GateDecisionCard", () => {
+  it("aligns the topology strip and row icons to the graph title without an inset or divider", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.work-minimap-bar\s*\{[^}]*padding:\s*0\.5rem var\(--card-pad-compact\);/);
-    expect(css).toMatch(/\.work-live-list\s*\{[^}]*padding:\s*0\.5rem var\(--card-pad-compact\);/);
+    expect(css).not.toMatch(/\.work-minimap-(?:bar|head)\s*\{/);
+    expect(css).toMatch(/\.work-minimap-stage\s*\{[^}]*border-radius: var\(--radius-panel\);/);
+    expect(css).toMatch(/\.work-live-list\s*\{[^}]*padding-top: 0\.25rem;/);
+    expect(css).toMatch(/\.work-live-card-main\s*\{[^}]*padding: 0 0\.25rem 0 var\(--row-bleed-x\);/);
   });
 });
 
@@ -1943,7 +2104,7 @@ describe("status-icon-sync DOM attributes", () => {
         </DeviceScope>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Build step, waiting on you" }));
+    fireEvent.click(screen.getByRole("button", { name: /Build step, Waiting on you$/ }));
 
     const samples: StatusSyncSample[] = [];
     for (const el of container.querySelectorAll("[data-work-status][data-worker-id], .work-status-icon[data-status]")) {

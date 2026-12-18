@@ -103,10 +103,17 @@ describe("URL", () => {
     expect(row("小林")).toHaveAttribute("aria-current", "page");
   });
 
-  it("网址里的对话找不到：显示第一个", async () => {
+  it("keeps an unresolved desktop link without selecting another recipient", async () => {
     window.history.replaceState(null, "", "/#/c/999");
     await boot();
+    expect(title()).toBe("Project not available yet");
+    expect(location.hash).toBe("#/c/999");
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByLabelText("Choose files")).toBeNull();
+    expect(row("小林")).not.toHaveAttribute("aria-current");
+    await userEvent.click(row("小林"));
     expect(title()).toBe("小林");
+    expect(location.hash).toBe("#/c/1");
   });
 
   it("点左栏换对话：网址跟着变；浏览器后退回到上一个", async () => {
@@ -141,13 +148,13 @@ describe("焦点", () => {
 });
 
 describe("ProjectList", () => {
-  it("选中的对话：奶油导航底上一条平的白色选中带，没有描边和投影，选中的名字用深色", async () => {
+  it("选中的对话：胶囊选中底带柔影，没有描边，选中的名字用深色", async () => {
     await boot();
     const activeRow = row("小林").closest(".project-row")!;
     const idleRow = row("老马").closest(".project-row")!;
     expect(row("小林")).toHaveAttribute("aria-current", "page");
-    expect(activeRow).toHaveClass("row-selected", "rounded-sm");
-    expect(idleRow).toHaveClass("hover:bg-list-hover", "rounded-sm");
+    expect(activeRow).toHaveClass("row-selected", "rounded-pill");
+    expect(idleRow).toHaveClass("hover:bg-list-hover", "rounded-pill");
     expect(idleRow.className).not.toMatch(/row-selected|tile-selected|border-select-line|bg-background|bg-jelly/);
     expect(within(row("小林")).getByText("小林")).toHaveClass("text-list-ink");
   });
@@ -195,7 +202,7 @@ describe("ProjectList", () => {
     );
     const quotaBtn = within(rail).getByRole("button", { name: /5h usage 37%/ });
     expect(quotaBtn).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project manager" })).toHaveClass("rounded-sm");
+    expect(screen.getByRole("button", { name: "New project manager" })).toHaveClass("rounded-full");
 
     await user.click(screen.getByRole("button", { name: "View 小林's profile" }));
     expect(within(rail).getByRole("button", { name: /5h usage 37%/ })).toBe(quotaBtn);
@@ -431,7 +438,7 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     // Radix starts listening for outside presses one tick after the page mounts.
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-    const topBar = document.querySelector("[data-page=page] [data-window-drag]")!;
+    const topBar = document.querySelector(".settings-scrim [data-window-drag]")!;
     for (const detail of [1, 2]) {
       act(() => {
         fireEvent.pointerDown(topBar, { button: 0, pointerType: "mouse" });
@@ -447,6 +454,7 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus());
   });
 });
 

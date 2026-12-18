@@ -14,7 +14,7 @@ import type { PreviewFile } from "./FilePreview.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 export const INLINE_LINK_CLASS =
-  "touch-target inline-flex cursor-pointer items-center gap-1 text-link underline decoration-[color-mix(in_srgb,var(--link)_40%,var(--background))] transition-colors hover:decoration-link focus-visible:outline-2 focus-visible:outline-border-focus";
+  "touch-target inline-flex cursor-pointer items-center gap-1 text-link underline decoration-current decoration-1 underline-offset-3 focus-visible:outline-2 focus-visible:outline-border-focus";
 
 function usePreview(item: Deliverable): PreviewFile {
   const client = useClient();

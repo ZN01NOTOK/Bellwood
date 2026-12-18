@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -37,6 +37,28 @@ describe("conversation header slots", () => {
     for (const name of ["Side chat", "Browse project files"]) expect(within(tools as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
   });
 
+  it.each([false, true])("reveals an overflowing project name only on desktop keyboard focus (mobile: %s)", async (mobile) => {
+    boot(mobile);
+    const profile = await screen.findByRole("button", { name: "View Fern's profile" });
+    const title = within(profile).getByRole("heading", { name: "Fern" });
+    let width = 80;
+    Object.defineProperties(title, { clientWidth: { get: () => width }, scrollWidth: { get: () => 80 } });
+    act(() => profile.focus());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => profile.blur());
+    width = 40;
+    act(() => profile.focus());
+    if (mobile) {
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      return;
+    }
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Fern");
+    expect(profile).toHaveAccessibleDescription("Fern");
+    fireEvent.keyDown(profile, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(profile).toHaveFocus();
+  });
+
   it("leaves the tools slot empty when an archived conversation has no tools, so the compact grid adds no second row", async () => {
     boot(false, { withProject: false, archived: true });
     const toggle = await screen.findByRole("button", { name: "Show work panel" });
@@ -52,7 +74,7 @@ describe("conversation header slots", () => {
     expect(within(tools).queryByRole("button", { name: "Browse project files" })).toBeNull();
   });
 
-  it("keeps one flat row on a touch phone with the toggle last", async () => {
+  it("keeps the mobile header actions in order with the toggle last", async () => {
     boot(true);
     const toggle = await screen.findByRole("button", { name: "Show work panel" });
     const header = toggle.closest("header");
@@ -86,7 +108,7 @@ describe("header line icons", () => {
     const side = await screen.findByRole("button", { name: "Side chat" });
     const files = await screen.findByRole("button", { name: "Browse project files" });
     for (const button of [side, terminal, files]) for (const name of HEADER_TOOL_CLASS.split(" ")) expect(button).toHaveClass(name);
-    for (const button of [side, terminal, files]) expect(button).toHaveClass("size-8", "rounded-sm");
+    for (const button of [side, terminal, files]) expect(button).toHaveClass("size-8", "rounded-full");
   });
 
   it("draws the work panel Close and Worker detail menu at the same level", () => {

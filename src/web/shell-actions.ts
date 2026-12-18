@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
-import type { Pm, PmId, ServerInfo } from "../shared/index.ts";
+import type { Pm, PmId } from "../shared/index.ts";
+import type { NewPmDevice } from "./components/NewPmDialog.tsx";
 import type { HubClient } from "./client.ts";
-import { LOCAL_DEVICE, conversationKey, type DeviceKey, type DeviceStatus, type DeviceView } from "./devices.ts";
+import { LOCAL_DEVICE, conversationKey, type DeviceKey, type DeviceView } from "./devices.ts";
 import type { ConversationRef } from "./notify.ts";
 import type { RailComputerInput } from "./rail-model.ts";
 import type { SettingsComputer } from "./settings-device-target.ts";
@@ -9,14 +10,6 @@ import type { DeviceSettings } from "./settings-model.ts";
 import type { useDraftStore } from "./upload.ts";
 
 const DRAG_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"], [data-no-drag]';
-
-export interface NewPmDevice {
-  key: DeviceKey;
-  name: string;
-  status: DeviceStatus;
-  client: HubClient;
-  server: ServerInfo;
-}
 
 export function useWindowDrag(): void {
   useEffect(() => {
@@ -117,10 +110,15 @@ export function newPmDevicesOf(
   devices: readonly DeviceView[],
   hubFor: (key: DeviceKey) => { key: DeviceKey; client: HubClient },
   writableClient: (key: DeviceKey) => HubClient | null,
+  currentClient: (key: DeviceKey) => HubClient | null,
 ): NewPmDevice[] {
   return devices.flatMap((d) => {
     const { key, client } = hubFor(d.key);
-    return key === d.key ? [{ key, name: d.info.name, status: d.status, client, canWrite: () => writableClient(key) === client, server: d.state.server }] : [];
+    return key === d.key ? [{
+      key, name: d.info.name, status: d.status, client, server: d.state.server,
+      canWrite: () => writableClient(key) === client,
+      canReceiveCreated: () => currentClient(key) === client,
+    }] : [];
   });
 }
 

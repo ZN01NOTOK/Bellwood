@@ -589,7 +589,7 @@ describe("点开 Worker", () => {
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup")).toHaveLength(1);
   });
 
-  it("找不到这个 Worker 的对话：单拉过也没有，写出来，能回去", async () => {
+  it("找不到这个 Worker 的对话：单拉过也没有，写出来，能回去（所属 PM 不明，回到 Router，不猜一个 PM）", async () => {
     const user = userEvent.setup();
     await boot(
       withWorker({
@@ -601,7 +601,8 @@ describe("点开 Worker", () => {
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup").map((c) => c.query.get("ids"))).toEqual(["30"]);
     await user.click(screen.getByRole("button", { name: "Close work panel" }));
     expect(screen.queryByRole("complementary", { name: "修 X" })).toBeNull();
-    expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toMatch(/^(#\/router)?$/));
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("Router"));
   });
 
   it("关闭右侧面板回到项目经理的会话", async () => {
@@ -1166,7 +1167,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     const header = screen.getByRole("heading", { name: "小林" }).closest("header")!;
     expect(within(header).getByRole("button", { name: "Hide work panel" })).toBe(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(toggle()).toHaveClass("aria-expanded:bg-hover");
+    expect(toggle()).toHaveClass("aria-expanded:bg-hover-strong");
     await user.click(closeRail());
     expect(rail()).not.toBeInTheDocument();
     expect(within(header).getByRole("button", { name: "Show work panel" })).toBe(toggle());
@@ -1253,7 +1254,8 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     window.location.hash = "#/w/32";
     const panel = await screen.findByRole("complementary", { name: "查日志" });
     expect(within(panel).getByRole("region", { name: "Worker 查日志" })).toBeInTheDocument();
-    await user.click(within(panel).getByRole("button", { name: "Back to 小林" }));
+    await user.click(within(panel).getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
     expect(rail()).toBeInTheDocument();
   });
 
@@ -1337,7 +1339,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     await user.click(row(/修 X/));
     expect(screen.getByRole("region", { name: "Worker 修 X" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/w/30");
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     expect(rail()).toBeInTheDocument();
     expect(window.location.hash).toBe("#/c/1");
     await user.click(row(/写文档/));
@@ -1445,7 +1447,8 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
     expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
     expect(rail()).toBeInTheDocument();
 
@@ -1484,7 +1487,8 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     expect(screen.getByRole("main")).toBe(mainBefore);
     await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
     expect(rail()).toBeInTheDocument();
     expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Close work panel" }));
@@ -1969,7 +1973,8 @@ describe("在 Worker 页面直接对它说话", () => {
     push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 30, status: "running", activity: "working" })));
     push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 20, conversationId: 1, line: { event: "ended" } })));
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
     const aside = screen.getByRole("complementary", { name: "Work panel" });
     expect(within(aside).getByText("Nothing running")).toBeInTheDocument();
     expect(within(aside).getByRole("tab", { name: /Completed/ })).toBeInTheDocument();

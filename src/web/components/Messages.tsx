@@ -67,7 +67,7 @@ export interface MessageActions {
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
 }
 
-export const BUBBLE = "rounded-sm w-fit max-w-full px-4 py-2.5 leading-relaxed";
+export const BUBBLE = "rounded-bubble w-fit max-w-full px-4 py-2.5 leading-relaxed";
 export const SECONDARY = "text-minor text-muted-foreground";
 export const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
@@ -319,7 +319,7 @@ export const TurnView = memo(
 
 type RevertPhase = "idle" | "busy" | "done" | "conflict" | "error";
 
-const EVENT_ROW = "flex w-full items-center gap-1.5 px-1 py-0.5 text-left text-xs leading-4";
+const EVENT_ROW = "flex w-full items-center gap-2 py-0.5 text-left text-xs leading-4";
 const EVENT_TEXT = "min-w-0 truncate text-muted-foreground";
 const EVENT_TRIGGER =
   "event-strip-trigger cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default pointer-coarse:min-h-11";
@@ -374,11 +374,11 @@ const WORKER_NOTICE_ICONS: Partial<Record<WorkerMessageMeta["event"], Icon>> = {
 };
 
 function EventIcon({ icon: Icon, danger = false }: { icon: Icon; danger?: boolean }) {
-  return <Icon className={cn("size-3 shrink-0", danger ? "text-danger" : "text-muted-foreground")} aria-hidden="true" />;
+  return <Icon strokeWidth={1.5} className={cn("size-3 shrink-0", danger ? "text-danger" : "text-muted-foreground")} aria-hidden="true" />;
 }
 
 function EventLabel({ label, danger = false }: { label: string; danger?: boolean }) {
-  return <span className={cn("mr-1 font-medium", danger ? "text-danger" : "text-foreground")}>{label}</span>;
+  return <span className={cn("mr-1", danger && "text-danger")}>{label}</span>;
 }
 
 function EventStripShell({
@@ -457,7 +457,7 @@ function CollapsibleEvent({
           {text}
         </span>
       </CollapsibleTrigger>
-      {children !== null && <CollapsibleContent className="pt-1 pr-1 pb-1 pl-5.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{children}</CollapsibleContent>}
+      {children !== null && <CollapsibleContent className="pt-1 pr-1 pb-1 pl-5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{children}</CollapsibleContent>}
     </Collapsible>
   );
 }
@@ -778,7 +778,7 @@ export function SentBody({ unsent, children }: { unsent: React.ReactNode; childr
   );
 }
 
-const UNSENT_DOT_BASE = "flex size-5 shrink-0 items-center justify-center text-xs leading-none font-semibold";
+const UNSENT_DOT_BASE = "flex size-5 shrink-0 items-center justify-center rounded-full text-xs leading-none font-semibold";
 const UNSENT_LABEL = "Not sent";
 
 export function UnsentMark({
@@ -803,8 +803,8 @@ export function UnsentMark({
       className={cn(
         UNSENT_DOT_BASE,
         retrying
-          ? "border border-disabled-border bg-disabled text-disabled-foreground"
-          : "border border-danger-line bg-danger-soft text-danger group-hover:bg-danger-hover group-active:bg-danger-press",
+          ? "bg-disabled text-disabled-foreground"
+          : "bg-danger-soft text-danger group-hover:bg-danger-hover group-active:bg-danger-press",
       )}
       aria-hidden="true"
     >

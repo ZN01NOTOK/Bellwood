@@ -1,69 +1,61 @@
-import * as RadioGroup from "@radix-ui/react-radio-group";
 import { UI_THEME_LABELS, UI_THEMES, type UiTheme } from "../../shared/ui-tokens.ts";
 import type { NotifySettings } from "../notify.ts";
 import { NOTIFY_BLOCKED, isNotifyBlocked, useUiScaleSetting } from "../settings-model.ts";
 import { UI_SCALE_ROOT_PX, type UiScale } from "../ui-scale.ts";
 import { saveUiTheme, useUiTheme } from "../ui-theme.ts";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { Switch } from "../ui/switch.tsx";
-import { RadioMark } from "./ChoiceRows.tsx";
 import { SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { AboutSettings } from "./UpdateSettings.tsx";
 
-const SCALE_SAMPLE_PER_ROOT_PX = 1.75;
-
-function ScaleTiles() {
-  const { scale, options, setScale } = useUiScaleSetting();
+function PreferenceChoice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string; title?: string }[];
+  onChange: (value: T) => void;
+}) {
   return (
-    <SettingsGroup title="Interface scale" bare>
-      <RadioGroup.Root aria-label="Interface scale" value={scale} onValueChange={(next) => setScale(next as UiScale)} className="settings-grid" data-cols="4">
-        {options.map((o) => (
-          <RadioGroup.Item key={o.value} value={o.value} className="settings-tile">
-            {/* Absolute px so each sample shows its own scale, whichever scale the page is at now. */}
-            <span aria-hidden="true" className="settings-tile-preview" style={{ fontSize: UI_SCALE_ROOT_PX[o.value] * SCALE_SAMPLE_PER_ROOT_PX }}>
-              Aa
-            </span>
-            <span className="flex items-center gap-3 px-4 py-3">
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="settings-name truncate">{o.label}</span>
-                <span className="settings-meta tabular-nums">{UI_SCALE_ROOT_PX[o.value]} px</span>
-              </span>
-              <RadioMark checked={o.value === scale} />
-            </span>
-          </RadioGroup.Item>
-        ))}
-      </RadioGroup.Root>
+    <SettingsGroup label={label} bare>
+      <div className="settings-preference">
+        <span className="type-control text-foreground">{label}</span>
+        <Select value={value} onValueChange={(next) => onChange(next as T)}>
+          <SelectTrigger aria-label={label} variant="plain" className="settings-value-trigger">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end" className="settings-value-menu">
+            {options.map((option) => (
+              <SelectItem key={option.value} value={option.value} title={option.title} className="settings-value-option">
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
     </SettingsGroup>
   );
 }
 
-function ThemeTiles() {
-  const theme = useUiTheme();
-  return (
-    <SettingsGroup title="Theme" bare>
-      <RadioGroup.Root aria-label="Theme" value={theme} onValueChange={(next) => saveUiTheme(next as UiTheme)} className="settings-grid" data-cols="3">
-        {UI_THEMES.map((value) => (
-          <RadioGroup.Item key={value} value={value} className="settings-tile">
-            <span className="flex items-center justify-between gap-3 px-4 py-3">
-              <span className="settings-name truncate" title={UI_THEME_LABELS[value]}>{UI_THEME_LABELS[value]}</span>
-              <RadioMark checked={value === theme} />
-            </span>
-          </RadioGroup.Item>
-        ))}
-      </RadioGroup.Root>
-    </SettingsGroup>
-  );
-}
+const themeOptions = UI_THEMES.map((value) => ({ label: UI_THEME_LABELS[value], value }));
 
 export function GeneralSettings({ notify }: { notify: NotifySettings }) {
+  const { scale, options, setScale } = useUiScaleSetting();
+  const theme = useUiTheme();
   return (
-    <>
-      <ScaleTiles />
-      <ThemeTiles />
-      <SettingsGroup title="Notifications">
+    <div className="settings-general">
+      <PreferenceChoice<UiScale> label="Interface scale" value={scale} onChange={setScale}
+        options={options.map((option) => ({ ...option, title: `${UI_SCALE_ROOT_PX[option.value]} px` }))} />
+      <PreferenceChoice<UiTheme> label="Theme" value={theme} options={themeOptions} onChange={saveUiTheme} />
+      <SettingsGroup label="Notifications">
         <SettingsRow label="Notify me when it's my turn" detail={NOTIFY_BLOCKED[notify.permission]}>
           {(id) => (
             <Switch
               id={id}
+              variant="settings"
               aria-label="Notifications"
               checked={notify.enabled}
               disabled={isNotifyBlocked(notify)}
@@ -73,6 +65,6 @@ export function GeneralSettings({ notify }: { notify: NotifySettings }) {
         </SettingsRow>
       </SettingsGroup>
       <AboutSettings />
-    </>
+    </div>
   );
 }

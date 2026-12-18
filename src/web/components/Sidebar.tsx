@@ -8,7 +8,7 @@ import { ProjectRow } from "./ProjectList.tsx";
 import { SearchField } from "./SearchField.tsx";
 import type { ShellContent, ShellModel } from "./WorkPanelShell.tsx";
 
-const heading = "mt-3 flex h-8 gap-2 min-w-0 items-center pl-3 pr-2 text-xs font-medium text-list-ink-soft";
+const heading = "mt-3 flex h-8 gap-2 min-w-0 items-center pl-3 pr-1 text-xs font-medium text-list-ink-soft";
 const toggle = "flex min-w-0 flex-1 items-center gap-1 hover:text-list-ink";
 
 export function Sidebar({ model, content: c, onSelect, onRouter, onClose, children }: {
@@ -33,10 +33,13 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
     setExpanded(prev => [...prev.keys()].every(k => keys.has(k)) ? prev : new Map([...prev].filter(([key]) => keys.has(key))));
   }, [fleet.listed, fleet.listFailed, groups]);
 
-  const row = ({ entry, key, name, working, writable }: SidebarRow) => {
+  const isActive = ({ entry, key }: SidebarRow) =>
+    !router.active && c.sidebarActiveRef?.device === key && c.sidebarActiveRef.id === entry.id;
+  const row = (item: SidebarRow) => {
+    const { entry, key, name, working, writable } = item;
     const id = conversationKey(key, entry.id);
     return <ProjectRow key={id} deviceKey={key} deviceName={name} entry={entry} pageLayout={false}
-      active={!router.active && c.sidebarActiveRef?.device === key && c.sidebarActiveRef.id === entry.id}
+      active={isActive(item)}
       working={working} waiting={c.reminders.waiting.has(id)} asking={c.reminders.asking.has(id)}
       readOnly={!writable} onSelect={onSelect} onTogglePin={c.togglePin} />;
   };
@@ -45,7 +48,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
     <div data-window-drag className="window-controls-space shrink-0" />
     <div className="mt-2 flex items-center">
       <button aria-label={router.pendingCount ? `Router (${router.pendingCount} waiting)` : "Router"} aria-current={router.active ? "page" : undefined}
-        className={cn("flex h-9 min-w-0 flex-1 items-center gap-2 rounded-sm px-3 text-minor hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus", router.active && "row-selected")} onClick={onRouter}>
+        className={cn("flex h-9 min-w-0 flex-1 items-center gap-2 rounded-pill px-3 text-minor hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus", router.active && "row-selected")} onClick={onRouter}>
         <Bell className="size-4" />Router
         {router.pendingCount > 0 && <span aria-hidden="true" className="ml-auto size-2 rounded-full bg-list-ask" />}
         {router.working && <Loader2 className="size-4" />}
@@ -53,7 +56,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
       </button>
       {onClose && <button aria-label="Close" onClick={onClose}><X className="size-4" /></button>}
     </div>
-    <SearchField label="Search conversations" tone="list" className="mt-2 h-9 flex-none rounded-full border-0" value={query} onChange={setQuery} />
+    <SearchField label="Search conversations" tone="list" className="mt-2 h-9 flex-none border-0" value={query} onChange={setQuery} />
     <div className="sidebar-list page-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
       {pinned.some(matches) && <section aria-label="Pinned"><h2 className={heading}>Pinned</h2>{pinned.filter(matches).map(row)}</section>}
       <section aria-label="Project managers">
@@ -71,7 +74,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
                 <span className="min-w-0 truncate" title={g.name}>{g.name}</span>
                 {g.snapshot && <Chevron className="size-3 shrink-0" />}
               </button>
-              {g.writable ? <button className="grid size-7 shrink-0 place-items-center rounded-sm hover:bg-list-hover" aria-label="New project manager" title={`New project manager on ${g.name}`} onClick={() => c.openNewPm(g.key)}><Plus className="size-4" /></button>
+              {g.writable ? <button className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-list-hover" aria-label="New project manager" title={`New project manager on ${g.name}`} onClick={() => c.openNewPm(g.key)}><Plus className="size-4" /></button>
                 : <span className="text-xs">{status}</span>}
             </header>
             {open && g.snapshot && rows.map(row)}
@@ -83,7 +86,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
         <div className={heading}><button className={toggle} aria-expanded={showArchive} disabled={!!needle} onClick={() => setArchiveOpen(!archiveOpen)}>
           Archived{showArchive ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         </button></div>
-        {showArchive && archived.filter(matches).map(row)}
+        {archived.filter(item => matches(item) && (showArchive || isActive(item))).map(row)}
       </section>}
     </div>
     {children}

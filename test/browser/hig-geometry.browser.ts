@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, before, it } from "node:test";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { API_PATHS } from "../../src/shared/api.ts";
-import { startWorkbench } from "../e2e/workbench-browser.ts";
+import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
 import {
@@ -95,12 +95,46 @@ void it("keeps project list labels and group icons still while hovering a pinned
   }
 });
 
+void it("keeps the PM name and every touch action visible on a narrow phone at XL", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const name = "Kestrel";
+  const { conversationId } = await workbench.client.createPm({ name, persona: "", folder: workbench.env.dir });
+  const phone = await workbench.browser.newPage({ hasTouch: true, viewport: { width: 320, height: 700 }, reducedMotion: "reduce" });
+  t.after(() => phone.close());
+  await phone.context().addCookies([authCookieForContext(workbench.origin, workbench.client.cookie)]);
+  await phone.addInitScript(() => {
+    const { localStorage } = globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } };
+    localStorage.setItem("agent-hub.uiScale", "xl");
+  });
+  await phone.goto(workbench.origin + "/#/c/" + conversationId);
+  await phone.locator('html[data-ui-scale="xl"]').waitFor();
+  const title = phone.getByRole("heading", { name, exact: true });
+  const header = title.locator("xpath=ancestor::header");
+  for (const width of [320, 430]) {
+    await phone.setViewportSize({ width, height: 700 });
+    const heading = await title.boundingBox();
+    assert.ok(heading && heading.width >= 56, "PM name at " + width + "px: " + heading?.width);
+    const names = ["Back", "View Kestrel's profile", "Side chat", "Open terminal", "Browse project files", "Show work panel"];
+    for (const [index, label] of names.entries()) {
+      const button = header.getByRole("button", { name: label, exact: true });
+      const box = await button.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width, label);
+      if (index >= 2) {
+        if (width === 320) assert.ok(box.y >= heading.y + heading.height, label + " stays below the title");
+        else assert.ok(box.y < heading.y + heading.height && box.y + box.height > heading.y, label + " shares the title row");
+      }
+      await button.tap({ trial: true });
+    }
+  }
+});
+
 void it("keeps a wrapping decision option aligned with the reply and the send button", async (t) => {
   const workbench = await startWorkbench();
   t.after(() => workbench.close());
   const { conversationId } = await workbench.client.createPm({ name: "Wrapping options", persona: "" });
   const page = await workbench.openPage({ hash: "#/c/" + conversationId, viewport: { width: 960, height: 560 } });
-  await page.route("**/api/state*", async route => {
+  const withOptions = (target: Page) => target.route("**/api/state*", async route => {
     const response = await route.fetch();
     const state = await response.json();
     const view = state.conversations.find((c: { conversation: { id: number } }) => c.conversation.id === conversationId);
@@ -112,6 +146,7 @@ void it("keeps a wrapping decision option aligned with the reply and the send bu
     });
     await route.fulfill({ response, json: state });
   });
+  await withOptions(page);
   await page.reload();
   const option = page.locator("[data-ask-option]").first();
   await option.waitFor({ timeout: 5000 });
@@ -136,6 +171,33 @@ void it("keeps a wrapping decision option aligned with the reply and the send bu
   assert.equal(geometry.radius, "16px");
   assert.equal(geometry.padding, "16px");
   assert.ok(Math.abs(geometry.text) <= 1 && Math.abs(geometry.left) <= 1 && Math.abs(geometry.right) <= 1, JSON.stringify(geometry));
+
+  for (const selector of [".composer-frame", ".card-reply-row"]) {
+    const frame = page.locator(selector);
+    await frame.locator("textarea").focus();
+    const outline = await frame.evaluate(el => {
+      const { getComputedStyle } = globalThis as unknown as { getComputedStyle(el: unknown): { outlineWidth: string; outlineStyle: string } };
+      const css = getComputedStyle(el);
+      return [css.outlineWidth, css.outlineStyle];
+    });
+    assert.deepEqual(outline, ["2px", "solid"], selector);
+  }
+
+  for (const scale of ["md", "sm"]) {
+    const phone = await workbench.browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    await phone.context().addCookies([authCookieForContext(workbench.origin, workbench.client.cookie)]);
+    await phone.addInitScript(value => {
+      const { localStorage } = globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } };
+      localStorage.setItem("agent-hub.uiScale", value);
+    }, scale);
+    await withOptions(phone);
+    await phone.goto(workbench.origin + "/#/c/" + conversationId);
+    const stop = phone.locator("[data-ask-option]").filter({ hasText: "Stop" });
+    await stop.scrollIntoViewIfNeeded();
+    const box = await stop.boundingBox();
+    assert.ok(box && box.height >= 44, scale + " short decision target: " + box?.height);
+    await phone.close();
+  }
 });
 
 void it("reports zero HIG findings on compliant real DOM and catches all 5 violations on broken real DOM", async (t) => {

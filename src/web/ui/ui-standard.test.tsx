@@ -1,12 +1,15 @@
-// Shared primitives guard docs/ui-standard.md: harmonic 4/8/12px radii, 1px warm-ink lines, neutral focus, unified 32px control height, warm disabled primary, custom dropdowns.
+// Shared primitives guard docs/ui-standard.md: registered radii, pill and circle controls, 1px lines, neutral focus, unified 32px control height, custom dropdowns.
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
+import { contrastRatio } from "../../shared/slimes.ts";
+import { DARK_COLORS, SOLID_COLOR_TOKENS } from "../../shared/ui-tokens.ts";
+import { INLINE_LINK_CLASS } from "../components/Deliverables.tsx";
+import { HEADER_TOOL_CLASS, SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
 import { useAutoHideScrollbars } from "../useAutoHideScrollbars.ts";
-import { Button } from "./button.tsx";
+import { Button, buttonVariants } from "./button.tsx";
 import { Dialog, DialogContent } from "./dialog.tsx";
 import { Drawer, DrawerContent, DrawerTitle } from "./drawer.tsx";
 import { Input, Textarea } from "./input.tsx";
@@ -16,6 +19,63 @@ import { Switch } from "./switch.tsx";
 const classOf = (el: HTMLElement) => el.className.split(/\s+/);
 
 describe("界面标准：共用组件", () => {
+  it("shapes desktop controls as pills and circles and marks selection with a filled pill and soft shadow", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(HEADER_TOOL_CLASS.split(" ")).toEqual(expect.arrayContaining(["size-8", "rounded-full", "aria-expanded:bg-hover-strong"]));
+    for (const file of ["../components/Sidebar.tsx", "../components/SidebarFooter.tsx"]) expect(read(file)).not.toMatch(/rounded-(?:sm|panel)\b/);
+    expect(read("../components/ProjectList.tsx")).toContain('"project-row flex min-w-0 items-center gap-1 rounded-pill');
+    expect(read("../components/SettingsDialog.tsx")).toMatch(/"settings-cat [^"]*\brounded-pill\b/);
+    expect(read("../components/Messages.tsx")).toContain('export const BUBBLE = "rounded-bubble ');
+    const css = read("../styles.css");
+    for (const selector of ["@utility row-selected", '[data-shell="desktop"] .work-panel-tab[data-state="active"]', '  .settings-cat[data-state="active"]']) {
+      const block = css.slice(css.indexOf(`${selector} {`), css.indexOf("}", css.indexOf(`${selector} {`)));
+      expect(block, selector).toContain("box-shadow: var(--shadow-selected);");
+    }
+    expect(css).not.toMatch(/\.work-panel-tab \{\s*border-radius: var\(--radius-sm\)/);
+  });
+
+  it("draws links as blue --link text with a resting thin currentColor underline that clears 3:1 on every link surface", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const classes = INLINE_LINK_CLASS.split(" ");
+    expect(classes).toEqual(expect.arrayContaining(["text-link", "underline", "decoration-current", "decoration-1"]));
+    expect(classes.filter((c) => c.startsWith("hover:") || c.includes("color-mix"))).toEqual([]);
+    const css = read("../styles.css");
+    const block = css.slice(css.indexOf(".markdown a,"), css.indexOf("}", css.indexOf(".markdown a,")));
+    expect(block).toContain("color: var(--link);");
+    expect(block).toContain("text-decoration: underline 1px currentColor;");
+    expect(css).not.toMatch(/\.markdown a:hover|\.markdown \[data-file-link\]:hover|color-mix\(in srgb, var\(--link\)/);
+    for (const theme of [SOLID_COLOR_TOKENS, DARK_COLORS]) {
+      for (const surface of ["--background", "--panel", "--hover-strong", "--settings-card"] as const) {
+        expect(contrastRatio(theme["--link"], theme[surface])).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(SOLID_COLOR_TOKENS["--link"]).not.toBe(SOLID_COLOR_TOKENS["--foreground"]);
+    expect(DARK_COLORS["--link"]).not.toBe(DARK_COLORS["--foreground"]);
+    expect(read("../components/RouterStream.tsx")).not.toContain("ExternalLink");
+  });
+
+  it("separates interactive controls from their surroundings by fill, never by an outline", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const visibleBorder = /^(?:hover:|active:|disabled:|aria-expanded:)?border-(?!0$|transparent$|b$|t$|[lrxy]$)/;
+    for (const variant of ["default", "destructive", "outline", "ghost", "slot", "send"] as const) {
+      expect(buttonVariants({ variant }).split(/\s+/).filter((c) => visibleBorder.test(c)), variant).toEqual([]);
+    }
+    expect(read("./input.tsx")).not.toMatch(/border-border-strong|disabled:border-disabled-border/);
+    expect(read("../components/SearchField.tsx")).not.toMatch(/border-border-strong|border-list-field-line/);
+    const css = read("../styles.css");
+    const controls = /\.(?:btn-raised|btn-slot|info-action|info-select|info-toolbar-action|work-live-more|work-live-skip|work-report-file-chip|image-lightbox-close|image-lightbox-dock|tool-badge)\b/;
+    const outlined: string[] = [];
+    for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!controls.test(selector) || /:focus/.test(selector)) continue;
+      for (const [decl] of body.matchAll(/border(?:-color)?:[^;]+;/g)) {
+        if (!/:\s*(?:0|none|transparent|1px solid transparent);/.test(decl)) outlined.push(`${selector.trim()} → ${decl}`);
+      }
+    }
+    expect(outlined).toEqual([]);
+    const badge = css.slice(css.indexOf("  .tool-badge {"), css.indexOf("}", css.indexOf("  .tool-badge {")));
+    expect(badge).toContain("border-radius: var(--radius-pill);");
+  });
+
   it("keeps field focus outlines, a pill selector and coarse-pointer target sizes", () => {
     render(
       <>
@@ -33,11 +93,11 @@ describe("界面标准：共用组件", () => {
     );
     for (const el of [screen.getByRole("textbox", { name: "输入框" }), screen.getByRole("textbox", { name: "多行" })]) {
       const cls = classOf(el);
-      expect(cls).toEqual(expect.arrayContaining(["border", "border-border-strong", "type-row"]));
+      expect(cls).toEqual(expect.arrayContaining(["border-transparent", "bg-slot-bg", "type-row"]));
       expect(cls.some((c) => /^focus(-visible)?:field-focus$/.test(c))).toBe(true);
       expect(el.className).not.toMatch(/border-2|primary|ring/);
     }
-    expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toEqual(expect.arrayContaining(["rounded-sm", "h-8", "pointer-coarse:h-11"]));
+    expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
     expect(classOf(screen.getByRole("textbox", { name: "多行" }))).toContain("rounded-panel");
     expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
   });
@@ -226,7 +286,7 @@ describe("界面标准：共用组件", () => {
     }
 
     expect(classOf(screen.getByRole("button", { name: "Delete" }))).toEqual(
-      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+      expect.arrayContaining(["disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("button", { name: "Ghost" }))).toEqual(
       expect.arrayContaining(["active:bg-hover-strong", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
@@ -236,7 +296,7 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["text-foreground-soft", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("textbox", { name: "Disabled input" }))).toEqual(
-      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+      expect.arrayContaining(["disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("combobox", { name: "Disabled select" }))).toEqual(
       expect.arrayContaining(["hover:bg-hover-strong", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
@@ -339,16 +399,16 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(classOf(modalOverlay)).not.toContain("drawer-scrim");
     unmountModal();
 
-    const { unmount: unmountPage } = render(
+    const { unmount: unmountSettings } = render(
       <Dialog open>
-        <DialogContent workspace="page" title="Page">Body</DialogContent>
+        <DialogContent workspace="settings" title="Settings">Body</DialogContent>
       </Dialog>,
     );
-    const pageOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
-    expect(classOf(pageOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "bg-transparent"]));
-    expect(classOf(pageOverlay)).not.toContain("drawer-scrim");
-    expect(classOf(pageOverlay)).not.toContain("bg-[rgb(28_25_23_/_0.3)]");
-    unmountPage();
+    const settingsOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    expect(classOf(settingsOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "settings-scrim", "bg-[rgb(28_25_23_/_0.46)]", "dark:bg-[rgb(0_0_0_/_0.58)]"]));
+    expect(classOf(settingsOverlay)).not.toContain("drawer-scrim");
+    expect(settingsOverlay.querySelector(".settings-window-strip[data-window-drag]")).not.toBeNull();
+    unmountSettings();
 
     const { unmount: unmountDrawer } = render(
       <Dialog open>

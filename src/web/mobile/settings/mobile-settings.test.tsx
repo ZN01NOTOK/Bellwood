@@ -437,7 +437,7 @@ describe("子页", () => {
       fireEvent.click(removeRow);
       const remove = within(drawer).getByRole("button", { name: "Remove" });
       const removeClasses = remove.className.split(/\s+/);
-      expect(removeClasses).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground", "border-danger-line", "h-11"]));
+      expect(removeClasses).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground", "h-11"]));
       expect(removeClasses).not.toContain("bg-danger");
       expect(removeClasses).not.toContain("btn-solid");
       expect(within(drawer).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
@@ -1018,7 +1018,7 @@ describe("Updates page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(0);
     const confirmBtn = screen.getByRole("button", { name: "Remove & sync" });
-    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground", "border-danger-line"]));
+    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground"]));
     expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

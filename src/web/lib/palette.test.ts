@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { JELLY_COLOR_IDS, jellyColorOf } from "../../shared/slimes.ts";
-import { SOLID_COLOR_TOKENS } from "../../shared/ui-tokens.ts";
+import { DARK_COLORS, SOLID_COLOR_TOKENS } from "../../shared/ui-tokens.ts";
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { CHART_CATEGORY_COLORS, contrastRatio } from "./palette.ts";
 
@@ -29,29 +29,35 @@ describe("颜色表", () => {
 describe("Graph status colors", () => {
   const css = readFileSync("src/web/styles.css", "utf8");
   const rootVars = SOLID_COLOR_TOKENS;
-  it("keeps Task Graph Overview fills and status pills on the Settings palette, high-contrast, non-red on flagged, and free of #d92d20", () => {
+  it("uses themed Task Graph fills and high-contrast status pills, preserving non-red flagged states", () => {
     const hex = (prop: keyof typeof rootVars) => rootVars[prop];
     const white = hex("--background");
 
-    expect(WORK_STATUS_META.done.minimapFill).toBe("#34785c");
-    expect(WORK_STATUS_META.running.minimapFill).toBe("#2e629e");
-    expect(WORK_STATUS_META.flagged.minimapFill).toBe(hex("--tag-plum-ink"));
-    expect(WORK_STATUS_META.failed.minimapFill).toBe(hex("--danger"));
-    expect(WORK_STATUS_META.waiting.minimapFill).toBe("#d39a2a");
-    expect(WORK_STATUS_META.waiting_pm.minimapFill).toBe("#9b86bd");
-    expect(WORK_STATUS_META.pending.minimapFill).toBe("#dadada");
-    expect(WORK_STATUS_META.skipped.minimapFill).toBe("#bdbdbd");
-    expect(WORK_STATUS_META.cancelled.minimapFill).toBe("#cacaca");
+    expect(hex("--graph-paper")).toBe("#f5f5f5");
+    expect(hex("--graph-action")).toBe("#e4e4e4");
+    expect(DARK_COLORS["--graph-paper"]).toBe("#2f2f2f");
+    expect(hex(WORK_STATUS_META.done.minimapToken)).toBe("#30a46c");
+    expect(hex(WORK_STATUS_META.running.minimapToken)).toBe("#3b82f6");
+    expect(hex(WORK_STATUS_META.flagged.minimapToken)).toBe(hex("--tag-plum-ink"));
+    expect(hex(WORK_STATUS_META.failed.minimapToken)).toBe(hex("--danger"));
+    expect(hex(WORK_STATUS_META.waiting.minimapToken)).toBe("#dd9a1f");
+    expect(hex(WORK_STATUS_META.waiting_pm.minimapToken)).toBe("#bf8421");
+    expect(hex(WORK_STATUS_META.pending.minimapToken)).toBe("#d6d6d6");
+    expect(hex(WORK_STATUS_META.skipped.minimapToken)).toBe("#bdbdbd");
+    expect(hex(WORK_STATUS_META.cancelled.minimapToken)).toBe("#cacaca");
     const neutral = (h: string) => h.slice(1, 3) === h.slice(3, 5) && h.slice(3, 5) === h.slice(5, 7);
     for (const status of ["pending", "skipped", "cancelled"] as const) {
-      expect(neutral(WORK_STATUS_META[status].minimapFill), `${status} Overview fill is a pure neutral gray`).toBe(true);
+      expect(neutral(hex(WORK_STATUS_META[status].minimapToken)), `${status} Overview fill is a pure neutral gray`).toBe(true);
       expect(neutral(hex(`--graph-${status}-bg`)), `${status} pill background is a pure neutral gray`).toBe(true);
     }
 
     const allStatuses: WorkStatus[] = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"];
     for (const status of allStatuses) {
-      expect(WORK_STATUS_META[status].minimapFill).toMatch(/^#[0-9a-f]{6}$/);
-      expect(WORK_STATUS_META[status].minimapFill.toLowerCase()).not.toBe("#d92d20");
+      const token = WORK_STATUS_META[status].minimapToken;
+      expect(DARK_COLORS[token]).not.toBe(hex(token));
+      expect(contrastRatio(DARK_COLORS[token], DARK_COLORS["--graph-paper"])).toBeGreaterThan(2);
+      expect(hex(WORK_STATUS_META[status].minimapToken)).toMatch(/^#[0-9a-f]{6}$/);
+      expect(hex(WORK_STATUS_META[status].minimapToken).toLowerCase()).not.toBe("#d92d20");
     }
 
     expect(contrastRatio(hex("--graph-done-ink"), hex("--graph-done-bg"))).toBeGreaterThanOrEqual(4.5);
@@ -63,14 +69,35 @@ describe("Graph status colors", () => {
     expect(contrastRatio(hex("--graph-failed-ink"), hex("--graph-failed-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--graph-pending-ink"), hex("--graph-pending-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--graph-cancelled-ink"), hex("--graph-cancelled-bg"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(WORK_STATUS_META.flagged.minimapFill, white)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex(WORK_STATUS_META.flagged.minimapToken), white)).toBeGreaterThanOrEqual(4.5);
 
     const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
-    const [fmR, , fmB] = rgb(WORK_STATUS_META.flagged.minimapFill);
+    const [fmR, , fmB] = rgb(hex(WORK_STATUS_META.flagged.minimapToken));
     const [fiR, , fiB] = rgb(hex("--graph-flagged-ink"));
     expect(fmB).toBeGreaterThan(fmR);
     expect(fiB).toBeGreaterThan(fiR);
-    expect(WORK_STATUS_META.flagged.minimapFill).not.toBe(WORK_STATUS_META.failed.minimapFill);
+    expect(hex(WORK_STATUS_META.flagged.minimapToken)).not.toBe(hex(WORK_STATUS_META.failed.minimapToken));
+  });
+
+  it("keeps desktop pending blocks and both contextual and ordinary connections readable against the diagram", () => {
+    for (const colors of [SOLID_COLOR_TOKENS, DARK_COLORS]) {
+      expect(contrastRatio(colors["--graph-muted-mark"], colors["--graph-paper"])).toBeGreaterThanOrEqual(3);
+    }
+    expect(contrastRatio(SOLID_COLOR_TOKENS["--graph-caption"], SOLID_COLOR_TOKENS["--graph-paper"])).toBeGreaterThanOrEqual(3);
+    expect(css).toMatch(/\.work-graph-paper\[data-desktop-graph\]\s*\{\s*--overview-pending: var\(--graph-muted-mark\)/);
+    expect(css).toMatch(/html:not\(\[data-ui-theme="dark"\]\) \.work-graph-paper\[data-desktop-graph\]\s*\{\s*--graph-edge: var\(--graph-caption\);\s*--graph-edge-context: var\(--graph-muted-mark\)/);
+  });
+
+  it("keeps dark Overview paths visible even when a different branch is focused", () => {
+    for (const token of ["--graph-edge", "--graph-edge-context", "--graph-edge-path"] as const) {
+      const value = DARK_COLORS[token];
+      expect(contrastRatio(value, DARK_COLORS["--graph-paper"]), token).toBeGreaterThanOrEqual(3);
+      expect(value.slice(1, 3)).toBe(value.slice(3, 5));
+      expect(value.slice(3, 5)).toBe(value.slice(5));
+    }
+    expect(contrastRatio(DARK_COLORS["--graph-edge-path"], DARK_COLORS["--graph-paper"]))
+      .toBeGreaterThan(contrastRatio(DARK_COLORS["--graph-edge-context"], DARK_COLORS["--graph-paper"]));
+    expect(SOLID_COLOR_TOKENS["--graph-edge"]).toBe("#d4d4d4");
   });
 
   it("enforces 100% solid opaque Task Graph tokens, CSS rules, and SVG icons with zero opacity dimming or transparent mixes", () => {

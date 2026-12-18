@@ -65,20 +65,33 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
     }
   });
 
-  it("设置是工作台里的一页：盖住最左栏右边，没有遮罩、外框和阴影；内容是中性浅灰面配白卡，分组采用 .info-card 或平铺网格", () => {
+  it("uses a dedicated modal surface, with accessible preference groups and a fixed close action", async () => {
+    const user = userEvent.setup();
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={devices} section="general" />);
     const page = screen.getByRole("dialog", { name: "Settings" });
-    expect(page).toHaveAttribute("data-page");
-    expect(page).toHaveClass("settings-workspace", "inset-0");
-    expect(page.className).not.toMatch(/shadow|(^|\s)border(\s|$)|rounded/);
-    expect(document.querySelector("[data-slot='dialog-overlay']")).toHaveClass("bg-transparent");
+    expect(page).toHaveAttribute("data-page", "settings");
+    expect(page).toHaveClass("settings-workspace");
+    expect(document.querySelector("[data-slot='dialog-overlay']")).toHaveClass("settings-scrim");
     const panel = screen.getByRole("tabpanel", { name: "General" });
     expect(panel).toHaveClass("settings-sheet", "settings-ui", "shell-sheet");
     expect(within(panel).getByRole("button", { name: "Close" })).toBeInTheDocument();
     const groups = within(panel).getAllByRole("region");
     expect(groups.length).toBeGreaterThan(0);
     expect(within(panel).getByRole("region", { name: "Notifications" }).querySelector(".info-card")).not.toBeNull();
-    expect(within(panel).getByRole("region", { name: "Interface scale" }).querySelector(".settings-grid")).not.toBeNull();
+    for (const name of ["Interface scale", "Theme"] as const) {
+      const trigger = within(panel).getByRole("combobox", { name });
+      expect(trigger).toHaveClass("settings-value-trigger", "info-select");
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+    }
+    expect(within(panel).queryByRole("listbox")).not.toBeInTheDocument();
+    const scale = within(panel).getByRole("combobox", { name: "Interface scale" });
+    await user.click(scale);
+    const options = await screen.findByRole("listbox");
+    expect(scale).toHaveAttribute("aria-controls", options.id);
+    expect(scale).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(scale).toHaveAttribute("aria-expanded", "false"));
+    expect(page).toBeInTheDocument();
   });
 
   it("会话那一行：Sign out 在行右边那块里，那块靠右、不收缩、不比行宽；左边名字和小字能收（截断、换行）让路", async () => {

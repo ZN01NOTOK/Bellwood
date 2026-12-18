@@ -220,6 +220,10 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
     [nav, conversationKey, panelKey, workerKey],
   );
   const color = c.active?.look.color ?? null;
+  const cancelDraft = () => {
+    sideChat.discard();
+    if (!mobile) document.querySelector<HTMLButtonElement>(".side-chat-trigger")?.focus({ preventScroll: true });
+  };
   const { openSettingsSection, openManageProviders, selectComputer, openDeviceConversation, openDeviceWorker } = c;
   const routerHostKey = c.routerHost.key;
   const openRouterProviders = useCallback(
@@ -321,10 +325,15 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
       {state.phase === "ready" && set.panel !== null && (
         <Surface id="panel" key={set.panel}>
           <AccentScope color={color}>
-            {sideChat.draft && sideChat.staging && c.active
-              ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile} layout={chrome.panelLayout}
-                  onBack={sideChat.discard} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
-              : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
+            <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />
+          </AccentScope>
+        </Surface>
+      )}
+      {state.phase === "ready" && sideChat.draft && sideChat.staging && c.active && (
+        <Surface id="draft" key={`draft:${set.panel}`}>
+          <AccentScope color={color}>
+            <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile} layout={chrome.panelLayout}
+              onBack={cancelDraft} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
           </AccentScope>
         </Surface>
       )}
@@ -337,6 +346,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
               layout={chrome.panelLayout}
               notices={workerNotices}
               onBack={chrome.onWorkerBack}
+              isCurrent={sideChat.isCurrent}
               workerId={c.openWorker}
             />
           </AccentScope>

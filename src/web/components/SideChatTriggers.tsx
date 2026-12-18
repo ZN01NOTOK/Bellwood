@@ -56,7 +56,8 @@ export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat, 
   return (
     <Popover open={menuOpen} onOpenChange={setMenuOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent variant="menu" align="end" className="w-64" aria-label="Side chats">
+      <PopoverContent variant="menu" align="end" className="w-64" aria-label="Side chats"
+        onCloseAutoFocus={event => { if (document.activeElement instanceof HTMLTextAreaElement) event.preventDefault(); }}>
         <ul aria-label="Open side chats">
           {openChats.map((chat) => (
             <li key={chat.conversationId}>

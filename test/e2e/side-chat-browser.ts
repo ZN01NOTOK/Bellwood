@@ -343,7 +343,7 @@ await describe("side chat in the workbench", async () => {
     }
   }
 
-  for (const action of ["end", "retry", "late"]) await it("side chat exit " + action, async t => {
+  for (const action of ["end", "retry", "late", "end-draft", "send-draft", "end-cancel"]) await it("side chat exit " + action, async t => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
     t.after(() => page.close());
     page.setDefaultTimeout(5000);
@@ -352,12 +352,22 @@ await describe("side chat in the workbench", async () => {
     await page.goto(source);
     await using cleanup = new AsyncDisposableStack();
     const id = await startSideChat(page, "Review details", cleanup);
-    const path = action === "end" ? API_PATHS.endWorker(id) : API_PATHS.returnSideChat(id);
+    const end = action.startsWith("end");
+    const cover = action.endsWith("-draft") || action === "end-cancel";
+    const path = end ? API_PATHS.endWorker(id) : API_PATHS.returnSideChat(id);
+    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+    const visit = await page.evaluate("history.state");
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     let begin!: () => void;
     const started = new Promise<void>(resolve => { begin = resolve; });
     let writes = 0;
+    const unexpected: string[] = [];
+    await page.route(/\/(messages|end|side-chats|return-to-pm)$/, route => {
+      if (route.request().method() !== "POST") return route.continue();
+      unexpected.push(route.request().url());
+      return route.abort();
+    });
     await page.route("**" + path, async route => {
       writes++;
       if (action === "retry" && writes === 1) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
@@ -365,9 +375,9 @@ await describe("side chat in the workbench", async () => {
       await gate;
       await route.continue();
     });
-    const done = page.waitForResponse(r => r.url().endsWith(path) && r.ok());
+    let done: Promise<unknown>;
     try {
-      if (action === "end") await page.getByRole("button", { name: "Close without sending" }).click();
+      if (end) await page.getByRole("button", { name: "Close without sending" }).click();
       else {
         await page.getByRole("button", { name: "Send to PM", exact: true }).click();
         const editor = page.getByRole("region", { name: /^Send summary to / });
@@ -382,15 +392,41 @@ await describe("side chat in the workbench", async () => {
       }
       await started;
       assert.equal(new URL(page.url()).hash, "#/w/" + id);
-      if (action === "late") {
+      if (cover) {
+        await page.getByRole("button", { name: "Side chats, 1 open" }).click();
+        await page.getByRole("button", { name: "New side chat" }).click();
+        await draft.getByRole("textbox").and(page.locator(":focus")).waitFor();
+        await draft.getByRole("textbox").fill("Keep this draft");
+        await (await stageImage(draft, "new.png")).waitFor();
+        if (action === "end-cancel") await draft.getByRole("button", { name: "Back to Worker" }).click();
+        assert.deepEqual(await page.evaluate("history.state"), visit);
+      } else if (action === "late") {
         await page.getByRole("button", { name: "Browse project files" }).click();
         await page.getByRole("complementary", { name: "Files", exact: true }).waitFor();
       }
+      done = page.waitForResponse(r => r.url().endsWith(path) && r.ok()).then(response => response.finished());
     } finally {
       release();
     }
-    await (await done).finished();
-    if (action === "late") {
+    await done;
+    if (cover) {
+      await page.getByRole("button", { name: "Side chat", exact: true }).waitFor();
+      await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      assert.equal(new URL(page.url()).hash, "#/w/" + id);
+      if (action !== "end-cancel") {
+        assert.equal(await draft.getByRole("textbox").inputValue(), "Keep this draft");
+        assert.ok(await draft.getByRole("button", { name: "Preview new.png" }).isVisible());
+        await draft.getByRole("button", { name: "Back to Worker" }).click();
+      }
+      await page.getByRole("button", { name: "Back to previous panel" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Close without sending" }).count(), 0);
+      await page.getByRole("button", { name: "Side chat", exact: true }).click();
+      assert.equal(await draft.getByRole("textbox").inputValue(), "");
+      assert.equal(await draft.getByRole("button", { name: "Preview new.png" }).count(), 0);
+      await draft.getByRole("button", { name: "Hide work panel" }).click();
+      await page.waitForURL(url => url.hash === "#/c/" + ids["c.lin"]);
+      assert.equal(await draft.count(), 0);
+    } else if (action === "late") {
       await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
       assert.ok(await page.getByRole("complementary", { name: "Files", exact: true }).isVisible());
     } else {
@@ -402,6 +438,7 @@ await describe("side chat in the workbench", async () => {
       assert.equal(await page.getByRole("button", { name: "Send to PM", exact: true }).count(), 0);
     }
     assert.equal(writes, action === "retry" ? 2 : 1);
+    assert.deepEqual(unexpected, []);
   });
 
   await it("returns from two nested side chats to the original Worker one panel at a time", async t => {

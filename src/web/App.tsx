@@ -5,7 +5,7 @@ import { usePanelVisits } from "./panel-visits.ts";
 import { cn } from "./lib/utils.ts";
 import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pickableVendorCatalogs } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
 import { AppRail } from "./components/AppRail.tsx";
@@ -83,7 +83,7 @@ interface LayoutProps {
   model: ShellModel;
   content: ShellContent;
   quota: ReturnType<typeof quotaUsage>;
-  panel: "panel" | "worker" | "files" | "preview" | null;
+  panel: "panel" | "worker" | "files" | "preview" | "draft" | null;
   rename: ComputerRenameApi;
 }
 
@@ -306,8 +306,8 @@ function Workbench({
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
   const showingFiles = files !== null && route?.view === "files";
-  const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
-  const panel = activePreview ? "preview" : showingFiles && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
+  const showPanel = mobile ? mobilePanel : desktopPanel;
+  const panel = activePreview ? "preview" : sideDraft ? "draft" : showingFiles ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
   const workerReturnPanelRef = useRef<number | null>(null);
   useEffect(() => {
     workerReturnPanelRef.current = null;
@@ -409,7 +409,13 @@ function Workbench({
 
   return (
     <FilePreviewHostProvider value={host}><SurfaceScope>
-      {activePreview && <Surface id="preview"><WorkPanelFilePreview preview={activePreview} layout={panelLayout} onBack={activePreview.returnLabel ? closePreview : undefined} onClose={closePreview} /></Surface>}
+      <Surface id="preview">
+        {[panelPreview, draftPreview].map(({ activePreview: preview, closePreview: close }, index) => preview && (
+          <Activity key={index} mode={preview === activePreview ? "visible" : "hidden"}>
+            <WorkPanelFilePreview preview={preview} layout={panelLayout} onBack={preview.returnLabel ? close : undefined} onClose={close} />
+          </Activity>
+        ))}
+      </Surface>
       {files && <Surface id="files"><ProjectFilesPanel key={files.key} layout={panelLayout} deviceKey={current.key}
         pmId={files.pmId} folders={files.folders} initial={files.initial} onLocationChange={remember} onClose={closeFiles} /></Surface>}
       {mobile

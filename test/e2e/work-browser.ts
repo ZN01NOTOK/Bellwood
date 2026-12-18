@@ -507,6 +507,60 @@ async function run(page: Page, path: string[]) {
   }
 }
 
+for (const width of [1440, 960]) void it("draft over history at " + width, async t => {
+  const home = join(dir, "history-" + width);
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects-" + width), scenario(s) {
+    const history = s.pm("history", "History project", s.repo("history"));
+    s.ledger.startSideChat({ pmId: history.pmId, clientId: "history", title: "Release discussion", initialText: "Review" });
+    for (let i = 0; i < 32; i++) {
+      const specJson = JSON.stringify({ title: "Release " + i, steps: [{ key: "ship", title: "Ship" }] });
+      const graphId = s.ledger.hubCall(history.sessionId, "graph.create", { specJson }).data.graph.id;
+      s.ledger.hubCall(history.sessionId, "graph.done", { graphId, nodeKey: "ship", summary: "Released" });
+      s.ledger.hubCall(history.sessionId, "graph.finish", { graphId, summary: "Released", unmergedOk: true });
+    }
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  const page = await browser.newPage({ viewport: { width, height: width === 960 ? 560 : 900 }, deviceScaleFactor: 2, serviceWorkers: "block" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(4000);
+  await page.goto(server.loginUrl);
+  await page.goto(server.origin + "/#/c/" + ids["c.history"]);
+  const trigger = page.getByRole("button", { name: "Side chats, 1 open" });
+  await trigger.waitFor();
+  const show = page.getByRole("button", { name: "Show work panel" });
+  if (await show.isVisible()) await show.click();
+  await page.getByRole("button", { name: "View all history" }).click();
+  const history = page.getByRole("heading", { name: "History", exact: true });
+  const release = page.getByRole("button", { name: "Release 25, done" });
+  await release.click();
+  const scroll = page.locator('[data-panel-body="virtual"]');
+  await scroll.evaluate(el => { el.scrollTop = 120; });
+  const visit = () => page.evaluate("[location.href, history.length, history.state]");
+  const before = await visit();
+  const writes: string[] = [];
+  await page.route(/\/(messages|end|side-chats|return-to-pm)$/, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    writes.push(route.request().url());
+    return route.abort();
+  });
+  await trigger.click();
+  await page.getByRole("button", { name: "New side chat" }).click();
+  const draft = page.getByRole("complementary", { name: "Side chat" });
+  await draft.getByRole("textbox").and(page.locator(":focus")).waitFor();
+  await draft.getByRole("textbox").fill("Discard this");
+  assert.ok(!await history.isVisible());
+  if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "draft-" + width + ".png") });
+  await draft.getByRole("button", { name: "Back to work" }).click();
+  await history.waitFor();
+  if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "history-" + width + ".png") });
+  assert.deepEqual(await visit(), before);
+  assert.deepEqual(writes, []);
+  assert.equal(await release.getAttribute("aria-expanded"), "true");
+  assert.equal(await scroll.evaluate(el => el.scrollTop), 120);
+  assert.ok(await trigger.and(page.locator(":focus")).isVisible());
+});
+
 for (const path of paths) void it(path.join(" "), { timeout: 30000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, serviceWorkers: "block" });
   page.setDefaultTimeout(5000);

@@ -342,9 +342,11 @@ export function WorkerWorkPanel({
   layout,
   notices,
   onBack,
+  isCurrent,
   workerId,
 }: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
   notices: React.ReactNode;
+  isCurrent: () => boolean;
   workerId: number;
 }) {
   const { state, hub, current, navigate } = model;
@@ -400,7 +402,7 @@ export function WorkerWorkPanel({
       <PanelBody mode="edge">
         {sideChat && !ended && !isReadOnly(current.status) && (
           <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
-            onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={exit} />
+            onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={() => { if (isCurrent()) exit(); }} />
         )}
         <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
       </PanelBody>

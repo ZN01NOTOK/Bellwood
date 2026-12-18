@@ -62,9 +62,10 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   useEffect(() => {
     draftFiles.retain(key => draft !== null && key === targetKey);
   }, [draftFiles, draft, targetKey]);
-  const location = useMemo(() => ({ scope, page, draft }), [scope, page, draft]);
+  const location = useMemo(() => ({ scope, page, draft, backToPreview }), [scope, page, draft, backToPreview]);
   const latest = useRef(location);
   latest.current = location;
+  const isCurrent = useCallback(() => latest.current === location, [location]);
   const count = pmId === undefined ? 0 : openSideChatsOfPm(state, pmId).length;
   const send = useCallback<SideChatSend>(async (text, files, clientId) => {
     if (!scope) throw new Error("Select an active project manager");
@@ -72,12 +73,12 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
       draft: draft ?? { ...scope, returnTarget: origin }, text, files, clientId, openSideChatCount: count,
       upload: incoming => uploadFiles([...incoming], hub.client), startSideChat: hub.client.startSideChat,
     });
-    if (latest.current === location) {
+    if (isCurrent()) {
       setEntry(null);
       openWorkerConversation(result.conversationId, true);
     }
-  }, [scope, draft, origin, count, hub.client, location, openWorkerConversation]);
+  }, [scope, draft, origin, count, hub.client, isCurrent, openWorkerConversation]);
 
-  return { draft, staging, backToPreview, open, discard, send };
+  return { draft, staging, backToPreview, open, discard, send, isCurrent };
 }
 export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

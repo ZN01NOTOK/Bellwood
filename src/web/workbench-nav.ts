@@ -18,6 +18,7 @@ export interface WorkbenchNav {
   settings: SettingsOverlay | null;
   filesVisit?: string;
   pageId?: string;
+  repaired?: boolean;
 }
 
 interface SettingsHistory {
@@ -136,9 +137,10 @@ export function useWorkbenchNav(): WorkbenchNavApi {
   const pendingBack = useRef(false);
   const latest = useRef(nav);
   latest.current = nav;
-  const sync = useCallback(() => {
+  const sync = useCallback((source?: Event | "repair") => {
     pendingBack.current = false;
     const next = readNav();
+    if (source === "repair") next.repaired = true;
     if (next.settings !== null && navHash(next) !== window.location.hash) {
       writeHistory(navHash(next), window.history.state, true);
     }
@@ -184,7 +186,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     const behind = page === null ? "" : routeHash(page);
     if (now.settings === null) writeHistory(behind, null, true);
     else writeHistory(window.location.hash, { behind, device: now.settings.device, capabilityScope: now.settings.capabilityScope }, true);
-    sync();
+    sync("repair");
   }, [sync]);
 
   const setSettings = useCallback((overlay: SettingsOverlay) => {

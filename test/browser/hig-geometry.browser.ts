@@ -175,15 +175,20 @@ async function checkDesktopFocus(page: Page) {
     await page.locator(`html[data-ui-theme="${colorScheme}"]`).waitFor();
     await checkFrameRing(page.locator(".card-reply-row"));
     const colors = await focusColors(page);
+    await input.focus();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await frame.locator("textarea:focus").count(), 0);
     const resting = await focusStyle(frame);
     assert.equal(resting.fill, colors.resting);
-    await input.focus();
+    await page.keyboard.press("Tab");
+    assert.ok(await frame.locator("textarea:focus-visible").isVisible());
     const focused = await focusStyle(frame);
     assert.notEqual(focused.fill, resting.fill, colorScheme + " composer focus must change the fill");
     assert.equal(focused.fill, colors.focused);
     assert.deepEqual(focused.edges, { outline: "none", border: "0px", shadow: "none" });
     assert.deepEqual((await focusStyle(input)).edges, { outline: "none", border: "0px", shadow: "none" });
-    await input.blur();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await frame.locator("textarea:focus").count(), 0);
     assert.deepEqual(await focusStyle(frame), resting);
   }
 

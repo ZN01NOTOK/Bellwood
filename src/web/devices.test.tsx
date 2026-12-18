@@ -610,9 +610,10 @@ describe("设置 → 设备", () => {
   });
 });
 
-it("手机直达远端：清单及目标快照未到不误清路由，到达后仍清理真实无效编号", async () => {
+it.each(["c/999", "pm/1/memory"])("waits for the remote snapshot before repairing a missing mobile link %s", async (path) => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
-  history.replaceState(null, "", `/#/d/${TOKYO}/c/999`);
+  const hash = `#/d/${TOKYO}/${path}`;
+  history.replaceState(null, "", "/" + hash);
   const fleet = new Fleet(onePm("本机"), onePm("东京"));
   let finishList!: (response: Response) => void;
   let finishState!: (reply: { status: number; body: StateSnapshot }) => void;
@@ -623,11 +624,28 @@ it("手机直达远端：清单及目标快照未到不误清路由，到达后�
   installFakeWebSocket();
   render(<App />);
   await waitFor(() => expect(sockets("local")).toHaveLength(1));
-  expect(location.hash).toBe(`#/d/${TOKYO}/c/999`);
+  expect(location.hash).toBe(hash);
   await act(async () => finishList(Response.json({ devices: [mac, tokyo] })));
-  expect(location.hash).toBe(`#/d/${TOKYO}/c/999`);
-  await act(async () => finishState({ status: 200, body: onePm("东京") }));
+  expect(location.hash).toBe(hash);
+  const body = path === "c/999" ? onePm("东京") : makeSnapshot({ pms: [], conversations: [] });
+  await act(async () => finishState({ status: 200, body }));
   await waitFor(() => expect(location.hash).toBe(""));
+  expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
+});
+
+it("waits for late PM data on a mobile Memory link and returns to Projects on deletion", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
+  const hash = `#/d/${TOKYO}/pm/1/memory`;
+  history.replaceState(null, "", "/" + hash);
+  const remote = onePm("Remote PM");
+  await boot(new Fleet(onePm("Local PM"), { ...remote, pms: [] }));
+  expect(location.hash).toBe(hash);
+  act(() => lastSocket("tokyo").push(changeOf(11, "pm.created", { pm: remote.pms[0]! })));
+  expect(await screen.findByText("Memory files")).toBeVisible();
+  expect(location.hash).toBe(hash);
+  act(() => lastSocket("tokyo").push(changeOf(12, "pm.removed", { pmId: 1 })));
+  await waitFor(() => expect(location.hash).toBe(""));
+  expect(pmRow("Local PM")).toBeVisible();
 });
 
 it("桌面点 0-PM 或连接中的电脑，随后新来 PM 时自动写入对话路由并恢复工作面板展开与切换", async () => {
@@ -907,6 +925,35 @@ it("disables the sidebar and Info pins during reconnect and leaves the ready sna
   expect(infoPin()).toBeDisabled();
   expect(screen.getByText("Remote PM你好")).toBeVisible();
   expect(fleet.remote.callsTo("PUT", /\/pin$/)).toHaveLength(0);
+});
+
+it.each(["", "Saved"])("does not redirect typing or Enter to Router after device removal (draft %j)", async draft => {
+  const user = userEvent.setup();
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  await boot(fleet);
+  if (draft) await user.type(composer(), draft);
+  await user.click(pmRow("Local PM"));
+  await user.type(composer(), "Private");
+  await user.click(pmRow("Remote PM"));
+  await user.type(composer(), "Remote");
+  expect(composer()).toHaveFocus();
+  fleet.devices = [mac];
+  act(() => lastSocket("local").push({ type: "resync" }));
+  await waitFor(() => expect(location.hash).toBe("#/router"));
+  await user.keyboard(draft ? "{Enter}continued" : "continued{Enter}");
+  expect(composer()).not.toHaveFocus();
+  expect(composer()).toHaveValue(draft);
+  const writes = /messages$|router\/commands$/;
+  expect(fleet.local.callsTo("POST", writes)).toHaveLength(0);
+  expect(fleet.remote.callsTo("POST", writes)).toHaveLength(0);
+  await user.click(pmRow("Local PM"));
+  expect(composer()).toHaveFocus();
+  expect(composer()).toHaveValue("Private");
+  await user.click(within(rail()).getByRole("button", { name: "Router" }));
+  expect(composer()).toHaveFocus();
+  expect(composer()).toHaveValue(draft);
+  await user.keyboard("explicit{Enter}");
+  await waitFor(() => expect(fleet.local.callsTo("POST", /router\/commands$/)).toHaveLength(1));
 });
 
 it("keeps keyboard input inside creation when losing the active computer restores a local draft", async () => {

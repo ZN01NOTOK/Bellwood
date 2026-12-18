@@ -139,7 +139,7 @@ function ConversationPane({
     return (
       <Conversation
         streams={hub.streams}
-        autoFocus={!mobile && model.route?.view !== "files"}
+        autoFocus={c.autoFocusComposer}
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
@@ -271,7 +271,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         <Surface id="router">
           <RouterWorkbench
             leading={chrome.leading}
-            toolbar={null}
+            autoFocus={c.autoFocusComposer}
             notices={routerNotices}
             view={c.routerView}
             devices={fleet.devices}

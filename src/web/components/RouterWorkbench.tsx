@@ -491,7 +491,7 @@ function useRouterDecisions(
 
 export const RouterWorkbench = memo(function RouterWorkbench({
   leading,
-  toolbar,
+  autoFocus,
   notices,
   view,
   devices,
@@ -507,7 +507,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   onOpenRouterCapabilities,
 }: {
   leading?: ReactNode;
-  toolbar?: ReactNode;
+  autoFocus: boolean;
   notices?: ReactNode;
   view: FleetRouterView;
   devices: readonly DeviceView[];
@@ -746,7 +746,6 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           </div>
           <DeviceScope client={hostClient} server={hostState.server}>
             <div className="flex shrink-0 items-center gap-2">
-              {toolbar}
               {!mobile && (
                 <RouterCapabilitiesPopover
                   routerHost={activeHost}
@@ -790,7 +789,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
             staging={staging}
             source={composerSource}
             placeholder={mobile ? "Tell Router…" : "Tell Router, or type @ to pick a project…"}
-            autoFocus={!mobile}
+            autoFocus={autoFocus}
             leadingChip={targetChip}
             onSelectTarget={handleSelectTarget}
             onSend={handleComposerSend}

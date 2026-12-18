@@ -194,13 +194,13 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const clearFocus = useCallback(() => setFocus(null), []);
 
   const entries = useMemo(() => listConversations(state), [state.conversations, state.pms, state.projects, state.folders]);
-  const profilePm = route?.view === "profile" ? route.pmId : null;
+  const routeOnCurrentDevice = route?.device === undefined || routedDevice !== undefined;
+  const profilePm = route?.view === "profile" && routeOnCurrentDevice ? route.pmId : null;
   const profile = profilePm === null ? null : (state.pms.find((p) => p.id === profilePm) ?? null);
   const profilePage =
     route?.view === "profile" && !(profile?.archivedAt != null && route.page === "capabilities")
       ? (route.page ?? null)
       : null;
-  const routeOnCurrentDevice = route?.device === undefined || routedDevice !== undefined;
   const workerCandidate = route?.view === "worker" && routeOnCurrentDevice ? state.conversations[route.id] : undefined;
   const wrongWorkerKind = workerCandidate !== undefined && workerCandidate.conversation.kind !== "worker";
   const openWorker = route?.view === "worker" && routeOnCurrentDevice && !wrongWorkerKind ? route.id : null;
@@ -303,8 +303,10 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     if (missingWorker !== null) hub.ensureConversation(missingWorker);
   }, [hub, missingWorker]);
   const validFiles = route?.view === "files" && routedEntry?.pm != null && routedEntry.pm.archivedAt == null;
+  const missingProfile = mobile && profilePm !== null && profile === null &&
+    !entries.some(entry => state.conversations[entry.id]?.conversation.pmId === profilePm);
   const invalidRoute = shellReady && routeOnCurrentDevice && state.phase === "ready" &&
-    ((route?.view === "files" && !validFiles) || wrongWorkerKind || (mobile && lookupStatus === "missing"));
+    ((route?.view === "files" && !validFiles) || wrongWorkerKind || missingProfile || (mobile && lookupStatus === "missing"));
   useEffect(() => {
     if (invalidRoute) repairPage(mobile ? null : { view: "router" });
   }, [invalidRoute, mobile, repairPage]);
@@ -515,6 +517,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       accountTarget,
       active,
       activeId,
+      autoFocusComposer: !mobile && !nav.repaired && route?.view !== "files",
       actions,
       awaitingCreated,
       unresolvedProject,

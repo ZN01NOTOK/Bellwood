@@ -1,6 +1,8 @@
 import { FilePreviewHostProvider, useWorkPanelPreview } from "./file-preview-host.tsx";
 import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
-import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
+import { ProjectFilesPanel, type FilesLocation } from "./components/ProjectFilesPanel.tsx";
+import { LRUCache } from "lru-cache";
+import { listConversations } from "./conversation-list.ts";
 import { cn } from "./lib/utils.ts";
 import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -19,8 +21,8 @@ import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
 import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
-import { errorTitle } from "./format.ts";
-import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
+import { errorTitle, newClientId } from "./format.ts";
+import { HEADER_ICON, HEADER_TOOL_CLASS, PROJECT_FILES_VISITS_MAX, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
 import { MobileShell } from "./mobile/MobileShell.tsx";
 import { TabBar, mobileTabOf, type MobileTab } from "./mobile/TabBar.tsx";
@@ -235,19 +237,37 @@ function MobileWorkbench({ model, content: c, panel }: Omit<LayoutProps, "quota"
   );
 }
 
-function useFilesVisit({ route, current, routedDevice, content }: ShellModel) {
-  const [visit, setVisit] = useState<{ device: string; pmId: number; key: number; folderId: number | null } | null>(null);
-  const device = current.key;
-  const pmId = route?.view === "files" ? route.pmId
-    : route?.view === "worker" && visit?.device === device ? visit.pmId : null;
-  const owner = routedDevice && content?.listEntries.find(entry =>
+function filesOwner(device: ShellModel["routedDevice"], pmId: number | null) {
+  if (device?.state.phase !== "ready" || pmId === null) return;
+  return listConversations(device.state).find(entry =>
     entry.pm?.id === pmId && entry.pm.archivedAt == null && entry.project !== null);
+}
+
+function useFilesVisit({ route, current, routedDevice, navigation, fleet, navigate }: ShellModel) {
+  const [visits] = useState(() => new LRUCache<string, FilesLocation & { device: string; pmId: number }>({ max: PROJECT_FILES_VISITS_MAX }));
+  const device = current.key;
+  const key = navigation.nav.filesVisit;
+  const saved = key ? visits.peek(key) : undefined;
+  const pmId = route?.view === "files" ? route.pmId :
+    route?.view === "worker" && saved?.device === device ? saved.pmId : null;
+  const owner = filesOwner(routedDevice, pmId);
   const open = useCallback((pmId: number, folderId?: number) => {
-    setVisit(prev => ({ device, pmId, key: (prev?.key ?? 0) + 1, folderId: folderId ?? null }));
-  }, [device]);
-  if (owner && pmId !== null && (visit?.device !== device || visit.pmId !== pmId)) open(pmId);
-  else if (!owner && visit) setVisit(null);
-  return { open, files: owner && visit ? { ...visit, folders: owner.folders } : null };
+    const id = newClientId();
+    visits.set(id, { device, pmId, folderId: folderId ?? null, relPath: "", query: "", opened: null });
+    navigate({ view: "files", pmId, ...routeDeviceOf(device) }, false, id);
+  }, [device, visits, navigate]);
+  const remember = useCallback((location: FilesLocation) => {
+    if (key && pmId !== null) visits.set(key, { device, pmId, ...location });
+  }, [visits, device, key, pmId]);
+  useEffect(() => {
+    for (const [id, item] of visits) {
+      const entry = filesOwner(fleet.devices.find(d => d.key === item.device), item.pmId);
+      if (!entry || (item.folderId !== null && !entry.folders.some(f => f.id === item.folderId && f.removedAt === null))) visits.delete(id);
+    }
+  }, [visits, fleet.devices]);
+  const initial = saved?.device === device && saved.pmId === pmId ? saved : undefined;
+  const files = owner && key && pmId !== null ? { key: device + "/" + pmId + "/" + key, pmId, initial, folders: owner.folders } : null;
+  return { open, files, remember };
 }
 
 function Workbench({
@@ -298,16 +318,15 @@ function Workbench({
   const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat");
   const host = sideChat.draft ? draftPreview : panelPreview;
   const { activePreview, closePreview } = host;
-  const { open, files } = useFilesVisit(model);
+  const { open, files, remember } = useFilesVisit(model);
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
     if (activePmId === undefined) return;
     guard(() => {
       closePreview();
       open(activePmId, folderId);
-      navigate({ view: "files", pmId: activePmId, ...routeDeviceOf(current.key) });
     });
-  }, [activePmId, guard, closePreview, navigate, current.key, open]);
+  }, [activePmId, guard, closePreview, open]);
   const closeFiles = useCallback(() => {
     c.toggleRail(false);
     if (c.activeId !== null) navigate({ view: "conversation", id: c.activeId, ...routeDeviceOf(current.key) });
@@ -424,8 +443,8 @@ function Workbench({
   return (
     <FilePreviewHostProvider value={host}><SurfaceScope>
       {activePreview && <Surface id="preview"><WorkPanelFilePreview preview={activePreview} layout={panelLayout} onBack={activePreview.returnLabel ? closePreview : undefined} onClose={closePreview} /></Surface>}
-      {files && <Surface id="files"><ProjectFilesPanel key={files.device + "/" + files.pmId + "/" + files.key} layout={panelLayout} deviceKey={files.device}
-        pmId={files.pmId} folders={files.folders} initialFolderId={files.folderId} onClose={closeFiles} /></Surface>}
+      {files && <Surface id="files"><ProjectFilesPanel key={files.key} layout={panelLayout} deviceKey={current.key}
+        pmId={files.pmId} folders={files.folders} initial={files.initial} onLocationChange={remember} onClose={closeFiles} /></Surface>}
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} />}

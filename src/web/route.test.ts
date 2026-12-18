@@ -134,6 +134,26 @@ describe("PM settings drill-down pages", () => {
   });
 });
 
+it("keeps a Files visit through settings and replaces missing, stale or mismatched visit identities", () => {
+  history.replaceState(null, "", "/#/pm/2/files");
+  const { result } = renderHook(useWorkbenchNav);
+  const entry = history.state;
+  expect(entry.filesVisit).toBeTruthy();
+  act(() => result.current.openSettings());
+  act(() => result.current.showSettingsSection("providers"));
+  expect(result.current.nav.filesVisit).toBe(entry.filesVisit);
+  for (const state of [{ hub: true }, { ...entry, visit: "expired" }, { ...entry, destination: "#/pm/1/files" }]) {
+    act(() => {
+      history.replaceState(state, "", "/#/pm/2/files");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(result.current.nav.filesVisit).toBeTruthy();
+    expect(result.current.nav.filesVisit).not.toBe(entry.filesVisit);
+    expect(result.current.backToPreviousPage()).toBe(false);
+  }
+  history.replaceState(null, "", "/");
+});
+
 it("only backs out of a Worker pushed here, preserving a repeated visit and rejecting another device's entry", () => {
   history.replaceState({ hub: true, previous: "#/c/1" }, "", "/#/w/8");
   const { result } = renderHook(useWorkbenchNav);

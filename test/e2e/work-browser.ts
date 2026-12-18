@@ -15,7 +15,12 @@ const visits = createMachine({
   initial: "start",
   states: {
     start: { on: { router: "worker", files: "fromFile", project: "worker", profile: "worker", direct: "loading", reload: "pending" } },
-    fromFile: { on: { close: "done", repeat: "worker", nested: "inner", back: "returned" } },
+    fromFile: { on: { close: "done", repeat: "worker", nested: "inner", back: "returned", memo: "second", same: "second" } },
+    second: { on: { browserBack: "originalWorker" } },
+    originalWorker: { on: { back: "original" } },
+    original: { on: { forward: "revisited" } },
+    revisited: { on: { nextFile: "again" } },
+    again: { on: { browserBack: "worker" } },
     returned: { on: { forward: "worker", lateSuccess: "released", lateError: "released" } },
     inner: { on: { returnWorker: "worker" } },
     released: { on: { forward: "worker" } },
@@ -62,6 +67,7 @@ before(async () => {
     otherSession = other.sessionId;
     s.ledger.hubCall(pm.sessionId, "project.attach", { folder: s.repo("annex") });
     writeFileSync(join(dir, "projects", "annex", "docs", "plan.md"), "# Annex\n\n" + "Check this line.\n\n".repeat(150));
+    writeFileSync(join(dir, "projects", "owner", "memo.md"), "# Main memo\n\nMemo body.");
     conversation = pm.conversationId;
     blockedWorker = blockWorker(s.ledger);
     const card = s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.find(message => message.meta?.blockerRef);
@@ -219,6 +225,16 @@ async function holdLookup(page: Page) {
   };
 }
 
+async function checkDocument(page: Page, memo: boolean, top: number) {
+  const title = memo ? "memo.md" : "plan.md";
+  const reader = page.getByRole("complementary", { name: title, exact: true });
+  await reader.getByRole("heading", { name: title, exact: true }).waitFor();
+  await reader.getByRole("heading", { name: memo ? "Main memo" : "Annex", exact: true }).waitFor();
+  const scroll = reader.locator("[data-file-scroll]");
+  assert.ok((await scroll.innerText()).includes(memo ? "Memo body." : "Check this line."));
+  assert.equal(await scroll.evaluate(node => node.scrollTop), top);
+}
+
 async function run(page: Page, path: string[]) {
   const foreignUpdate = new Promise<void>(resolve => page.on("websocket", socket => socket.on("framereceived", frame => {
     if (frame.payload.toString().includes("Foreign refresh")) resolve();
@@ -239,16 +255,27 @@ async function run(page: Page, path: string[]) {
   let source = cold ? project : page.url();
   for (const [index, action] of path.entries()) {
     switch (action) {
+      case "memo":
+      case "same":
       case "files": {
+        if (action !== "files") await panel.waitFor();
         await page.getByRole("button", { name: "Browse project files" }).click();
         const files = page.getByRole("complementary", { name: "Files", exact: true });
+        assert.equal(await files.getByRole("combobox", { name: "Project folder" }).innerText(), "owner");
+        if (action === "memo") {
+          await files.locator('button[title="memo.md"]').click();
+          await checkDocument(page, true, 0);
+          break;
+        }
         await files.getByRole("combobox", { name: "Project folder" }).click();
         await page.getByRole("option", { name: "annex" }).click();
         await files.getByRole("button", { name: "docs" }).click();
         await files.locator('button[title="plan.md"]').click();
         await plan.waitFor();
-        await scroll.evaluate(node => { node.scrollTop = 400; });
-        assert.equal(await scroll.evaluate(node => node.scrollTop), 400);
+        const top = action === "same" ? 100 : 400;
+        await scroll.evaluate((node, y) => { node.scrollTop = y; }, top);
+        await checkDocument(page, false, top);
+        if (action === "same") break;
         source = page.url();
         await report.click();
         if (late) await lookup!.started;
@@ -282,6 +309,21 @@ async function run(page: Page, path: string[]) {
       case "repeat":
       case "project":
         await report.click();
+        break;
+      case "nextFile": {
+        await page.goForward();
+        assert.equal(page.url(), source);
+        const memo = path.includes("memo");
+        await checkDocument(page, memo, memo ? 0 : 100);
+        await page.getByRole("button", { name: "Back to files" }).click();
+        assert.equal(await page.getByRole("combobox", { name: "Project folder" }).innerText(), memo ? "owner" : "annex");
+        if (memo) assert.equal(await page.getByRole("navigation", { name: "Folder path" }).count(), 0);
+        else await page.getByRole("navigation", { name: "Folder path" }).getByText("docs").waitFor();
+        break;
+      }
+      case "browserBack":
+        await page.goBack();
+        await panel.waitFor();
         break;
       case "forward":
         await page.goForward();
@@ -326,8 +368,7 @@ async function run(page: Page, path: string[]) {
         await page.waitForURL(url => url.hash !== "#/w/" + worker);
         assert.equal(page.url(), source);
         if (path[0] === "files") {
-          await plan.waitFor();
-          assert.equal(await scroll.evaluate(node => node.scrollTop), 400);
+          await checkDocument(page, false, 400);
           if (index === path.length - 1) {
             if (process.env.WORK_SCREENSHOTS && path.includes("lateError")) {
               await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "restored.png") });

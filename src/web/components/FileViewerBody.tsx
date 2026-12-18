@@ -209,30 +209,31 @@ function OtherInfo({ file }: { file: PreviewFile }) {
 }
 
 interface FileViewerBodyProps {
+  position?: { top: number; left: number } | undefined;
   file: PreviewFile;
   /** Header slot that receives the view toggle, Copy, and the file actions menu. */
   toolbar: HTMLElement | null;
 }
 
-export function FileViewerBody({ file, toolbar }: FileViewerBodyProps) {
+export function FileViewerBody({ file, toolbar, position }: FileViewerBodyProps) {
   const [attempt, setAttempt] = useState(0);
-  return <Viewer key={file.url + "/" + attempt} file={file} toolbar={toolbar} retry={() => setAttempt(n => n + 1)} />;
+  return <Viewer key={file.url + "/" + attempt} file={file} toolbar={toolbar} position={position} retry={() => setAttempt(n => n + 1)} />;
 }
 
-function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => void }) {
+function Viewer({ file, toolbar, retry, position: saved }: FileViewerBodyProps & { retry: () => void }) {
   const kind = previewKindOfFile(file);
   const scroll = useRef<HTMLDivElement>(null);
-  const position = useRef({ top: 0, left: 0 });
+  const position = useRef(saved ?? { top: 0, left: 0 });
+  const [viewing, setViewing] = useState(false);
+  const { pending, failed, controls, note, body, reading } = usePreviewBody(file, kind);
   // Detaching a hidden surface can reset its DOM scroll offset.
   useLayoutEffect(() => {
     const node = scroll.current;
-    if (node) {
+    if (node && !pending && !failed) {
       node.scrollTop = position.current.top;
       node.scrollLeft = position.current.left;
     }
-  }, []);
-  const [viewing, setViewing] = useState(false);
-  const { pending, failed, controls, note, body, reading } = usePreviewBody(file, kind);
+  }, [pending, failed]);
   const { render, resultLine } = useFileActions(file);
 
   const src = resolveInlinePreviewUrl(file.url);
@@ -288,7 +289,10 @@ function Viewer({ file, toolbar, retry }: FileViewerBodyProps & { retry: () => v
       <div role="status" data-file-status={status ? "" : undefined} className={status ? "type-meta shrink-0 border-b border-border px-[var(--panel-pad-x)] py-2 text-muted-foreground" : "sr-only"}>{status}</div>
       {/* Only text views fade the top edge: a scrolled line must not look cut off, but CSV's sticky header must stay opaque. */}
       <div data-file-scroll ref={scroll} onScroll={({ currentTarget }) => {
-        if (currentTarget.isConnected) position.current = { top: currentTarget.scrollTop, left: currentTarget.scrollLeft };
+        if (!pending && !failed && currentTarget.isConnected) {
+          position.current.top = currentTarget.scrollTop;
+          position.current.left = currentTarget.scrollLeft;
+        }
       }} className={reading ? "page-fade min-h-0 flex-1 overflow-auto bg-background" : "min-h-0 flex-1 overflow-auto bg-background"}>{content}</div>
     </>
   );

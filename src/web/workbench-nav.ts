@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
+import { newClientId } from "./format.ts";
 import { parseRoute, routeHash, type Route, type SettingsSection } from "./route.ts";
 import { isDeviceId } from "../shared/index.ts";
 
@@ -15,6 +16,7 @@ export interface SettingsOverlay {
 export interface WorkbenchNav {
   page: PageRoute | null;
   settings: SettingsOverlay | null;
+  filesVisit?: string;
 }
 
 interface SettingsHistory {
@@ -89,7 +91,7 @@ export interface WorkbenchNavApi {
   nav: WorkbenchNav;
   previousPage: PageRoute | null;
   backToPreviousPage: () => boolean;
-  openPage: (page: PageRoute, sibling?: boolean) => void;
+  openPage: (page: PageRoute, sibling?: boolean, filesVisit?: string) => void;
   replacePage: (page: PageRoute | null) => void;
   repairPage: (page: PageRoute | null) => void;
   openSettings: (overlay?: SettingsOverlay) => void;
@@ -107,9 +109,14 @@ function writeHistory(hash: string, state: unknown, replace: boolean) {
 // Only pushes made by this document can establish a safe Back destination.
 const visit = crypto.getRandomValues(new Uint32Array(4)).join("-");
 
-function previousPage(): PageRoute | null {
+function currentEntry() {
   const entry = window.history.state;
-  if (entry?.visit !== visit || entry.destination !== window.location.hash || typeof entry.previous !== "string") return null;
+  return entry?.visit === visit && entry.destination === window.location.hash ? entry : null;
+}
+
+function previousPage(): PageRoute | null {
+  const entry = currentEntry();
+  if (typeof entry?.previous !== "string" || parseRoute(entry.destination)?.view !== "worker") return null;
   const page = entry.previous === "" ? { view: "router" } as const : parseRoute(entry.previous);
   return page?.view === "settings" ? null : page;
 }
@@ -121,17 +128,24 @@ function backToPreviousPage() {
 }
 
 function readNav() {
-  return parseNav(window.location.hash, window.history.state);
+  const nav = parseNav(window.location.hash, window.history.state);
+  const id = currentEntry()?.filesVisit;
+  if (typeof id === "string") nav.filesVisit = id;
+  return nav;
 }
 
 export function useWorkbenchNav(): WorkbenchNavApi {
   const [nav, setNav] = useState(readNav);
   const sync = useCallback(() => {
     const next = readNav();
+    if (next.page?.view === "files" && !next.filesVisit) {
+      next.filesVisit = newClientId();
+      writeHistory(window.location.hash, { ...settingsHistory(window.history.state), visit, destination: window.location.hash, filesVisit: next.filesVisit }, true);
+    }
     if (next.settings !== null && navHash(next) !== window.location.hash) {
       writeHistory(navHash(next), window.history.state, true);
     }
-    setNav((prev) => navHash(prev) === navHash(next) &&
+    setNav((prev) => prev.filesVisit === next.filesVisit && navHash(prev) === navHash(next) &&
       navHash({ page: prev.page, settings: null }) === navHash({ page: next.page, settings: null }) &&
       prev.settings?.device === next.settings?.device &&
       prev.settings?.capabilityScope === next.settings?.capabilityScope ? prev : next);
@@ -146,10 +160,15 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     };
   }, [sync]);
 
-  const openPage = useCallback((page: PageRoute, sibling = false) => {
+  const openPage = useCallback((page: PageRoute, sibling = false, filesVisit?: string) => {
     const hash = routeHash(page);
-    if (hash === window.location.hash) return;
-    writeHistory(hash, sibling ? window.history.state : { hub: true, previous: window.location.hash, ...(page.view === "worker" ? { visit, destination: hash } : {}) }, sibling);
+    const same = hash === window.location.hash;
+    if (same && !filesVisit) return;
+    const entry = { hub: true, previous: window.location.hash };
+    const source = page.view === "worker" ? currentEntry()?.filesVisit : filesVisit;
+    const state = page.view === "worker" || page.view === "files"
+      ? { ...entry, visit, destination: hash, filesVisit: source } : entry;
+    writeHistory(hash, sibling ? window.history.state : state, sibling || same);
     sync();
   }, [sync]);
 
@@ -173,9 +192,11 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     const fromHome = now.settings !== null && now.settings.section === undefined && overlay.section !== undefined;
     const settingsDepth = now.settings === null ? 1 : fromHome && entry.settingsDepth === 1 ? 2 : entry.settingsDepth;
     const replace = now.settings !== null && !fromHome;
+    const destination = navHash({ page: now.page, settings: overlay });
     writeHistory(
-      navHash({ page: now.page, settings: overlay }),
-      { behind, device: overlay.device, capabilityScope: overlay.capabilityScope, settingsDepth },
+      destination,
+      { behind, device: overlay.device, capabilityScope: overlay.capabilityScope, settingsDepth,
+        ...(now.filesVisit ? { visit, destination, filesVisit: now.filesVisit } : {}) },
       replace,
     );
     sync();

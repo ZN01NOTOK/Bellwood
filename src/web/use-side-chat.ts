@@ -106,6 +106,11 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     }
     const conversation = { view: "conversation", id: activeId, ...routeDeviceOf(current.key) } as const;
     const returnTarget = draft?.returnTarget ?? (workerId === undefined ? null : targets.take(workerId));
+    const { previousPage, backToPreviousPage } = model.navigation;
+    if (workerId !== undefined && previousPage?.view === "files" && backToPreviousPage()) {
+      if (returnTarget?.restorePreview) window.addEventListener("popstate", returnTarget.restorePreview, { once: true });
+      return;
+    }
     const next = resolveSideChatExit({
       conversation, returnTarget,
       fallbackTab: workTab, closingWorkerId: workerId,

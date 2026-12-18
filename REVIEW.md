@@ -23,7 +23,7 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 ## Before you review
 
 1. Before reading the diff, compare `git rev-parse HEAD` with the PR head and check `git status`. On a mismatch or dirty checkout, stop without a verdict. Report "有问题" and `not reviewable` with the mismatched commits or dirty paths, including untracked files.
-2. Follow the [independent verdict procedure](docs/review-and-merge.md#independent-verdict) while CI runs. Before issuing a verdict, run `node scripts/wait-checks.ts <PR>` once to [collect results](docs/review-and-merge.md#cloud-checks-and-handoff). Only branches without a PR need a local `pnpm test:related`.
+2. Start the [independent review](docs/review-and-merge.md#independent-verdict) without waiting for CI. Before issuing a verdict, run `node scripts/wait-checks.ts <PR>` once to [collect results](docs/review-and-merge.md#cloud-checks-and-handoff). If the base differs from `main`, this can pass with no checks. Without a PR, run [`pnpm test:related` locally](docs/review-and-merge.md#local-verification) instead.
 
 ## Match rules by path
 
@@ -128,9 +128,9 @@ Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541, #648,
 
 Trigger: `src/web/**`, `src/daemon/actions/**`, `src/daemon/feishu/**`, `src/daemon/handlers.ts`, `src/daemon/mesh/**`, `src/daemon/peers/**`, `src/daemon/worktree-cleanup.ts`
 
-Check: After each `await`, verify the current operation and target before writing, navigating or closing, including the exact cache key whose generation advances. A reply from a previous dialog instance closed its replacement, a slow status read destroyed the active bridge, and concurrent starts raced for one target.
+Check: After each `await`, verify the operation still owns its target before writing, navigating or closing, and advance the exact cache key's generation on every write path. Relying on visibility let a late reply close a replacement dialog and left a hidden editor stuck saving.
 
-Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648, #705, #747
+Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605, #643, #648, #705, #747, #752
 
 ### Interface changes come with a real-browser render
 
@@ -144,9 +144,9 @@ Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552,
 
 Trigger: `src/web/**`
 
-Check: Compare each host of a shared component, including drawers, expanded dialogs and mobile, through loading, disconnect and recovery. Rewrites lost drafts, return paths, sender identity, read-only and archived states, and fallbacks for unknown values, so confirm any intended removal in the PR body.
+Check: Compare each host (drawers, expanded dialogs, mobile) through loading, disconnect and recovery, including what Back restores when two visits share a URL. Rewrites lost the original document, drafts, sender identity, read-only and archived states, and fallbacks for unknown values, so confirm intended removals in the PR body.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752
 
 ### Feishu replay and transient-error paths settle cleanly
 
@@ -234,7 +234,7 @@ Trigger: `src/daemon/ledger/task-graphs/workspace.ts`, `src/daemon/ledger/task-g
 
 Check: Trace `branch`, `worktreePath`, `baseCommit` and the delivered `commit` together through base overrides, fan-in and takeover in either order. Mixing branches, trusting a stale local ref or falling back to a fresh checkout when the inherited directory was busy lost the implementation under review.
 
-Seen in: #491, #520, #640, #743
+Seen in: #491, #520, #640, #743, #746
 
 ### A passing verification result identifies the check that ran
 

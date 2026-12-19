@@ -46,6 +46,7 @@ function defaultSnapshot(): StateSnapshot {
 
 const box = () => screen.getByRole("textbox", { name: "Message" });
 const sendButton = () => screen.getByRole("button", { name: "Send" });
+const addFiles = () => screen.queryByRole("button", { name: "Add files" });
 const picker = () => screen.getByLabelText("Choose files") as HTMLInputElement;
 const log = () => screen.getByRole("log", { name: "Messages" });
 const pendingList = () => screen.queryByRole("list", { name: "Files to send" });
@@ -405,6 +406,7 @@ describe("上传失败：消息不发出，提示可见，输入的文字和待�
 
   it("失败后再点发送：重新上传、发出，成功后清空", async () => {
     const { user, restore } = await failWith(() => ({ status: 500, body: { error: "x" } }), "failed to upload");
+    expect(addFiles()).toBeEnabled();
     restore();
     await user.click(sendButton());
     await waitFor(() => expect(posts()).toHaveLength(1));
@@ -440,19 +442,25 @@ describe("上传过程中", () => {
       return ok(name, f);
     };
     await user.type(box(), "慢慢传");
-    await user.upload(picker(), file("a.txt"));
+    await user.upload(picker(), file("photo.png", "png", "image/png"));
+    expect(addFiles()).toBeEnabled();
     await user.click(sendButton());
     await waitFor(() => expect(api.uploads).toHaveLength(1));
+    expect(screen.getByText("Uploading…").closest('[role="status"]')).toBeVisible();
+    expect(addFiles()).toBeNull();
     expect(sendButton()).toBeDisabled();
+    expect(box()).toHaveValue("慢慢传");
     expect(box()).toHaveAttribute("readonly");
     await user.keyboard("{Enter}");
     expect(api.uploads).toHaveLength(1);
     // 传的时候不能再去掉或添加文件
-    expect(screen.getByRole("button", { name: "Remove a.txt" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove photo.png" })).toBeDisabled();
     finish();
     await waitFor(() => expect(posts()).toHaveLength(1));
     await waitFor(() => expect(box()).toHaveValue(""));
     expect(box()).not.toHaveAttribute("readonly");
+    expect(screen.queryByText("Uploading…")).toBeNull();
+    expect(addFiles()).toBeEnabled();
   });
 });
 

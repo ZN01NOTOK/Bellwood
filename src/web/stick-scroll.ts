@@ -16,6 +16,7 @@ export interface StickScrollInput extends ScrollLayout {
   readonly userScrolledDown?: boolean;
   readonly following?: boolean;
   readonly navigating?: boolean;
+  readonly resumeOnClamp?: boolean;
   /** While a reply streams, any unexplained upward drift is the reader leaving; otherwise only a jump beyond the stick distance is. */
   readonly streaming?: boolean;
 }
@@ -43,7 +44,9 @@ export function shouldDisengageStick(input: StickScrollInput): StickScrollState 
   const drifted = layoutStable && input.scrollTop < input.prevScrollTop - SCROLL_ROUNDING_PX;
   const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (drifted && (input.streaming === true || !nearBottom)));
   const returning = nearBottom && input.scrollTop > input.prevScrollTop && (input.userScrolledDown || gap < prevMax - input.prevScrollTop);
-  const stick = !input.navigating && ((input.following ?? true) ? !movedUp : returning);
+  // WebKit may finish a downward scroll by shrinking measured rows and clamping the offset backwards.
+  const clamped = input.resumeOnClamp === true && !input.userScrolledUp && maxTop < prevMax && Math.abs(gap) <= SCROLL_ROUNDING_PX;
+  const stick = !input.navigating && ((input.following ?? true) ? !movedUp : returning || clamped);
   return { nearBottom, stick };
 }
 

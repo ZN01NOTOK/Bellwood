@@ -1,6 +1,6 @@
 import type { StreamSource } from "./StreamingReply.tsx";
 import { ChevronDown } from "../ui/icons.ts";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage, userMessageDedupeKey, type Message, type MessageId, type PersonaChangeId } from "../../shared/index.ts";
 import type { TurnId, TurnSummary } from "../../shared/turn.ts";
 import { groupMessages, liveTurnKeyOf } from "../selectors.ts";
@@ -82,6 +82,10 @@ export const MessageList = memo(function MessageList({
   hasMore,
   older,
   onLoadOlder,
+  onLoadNewer,
+  onFollowingChange,
+  onReturnToLive,
+  onCancelJump,
   onRetry,
   actions,
   focus,
@@ -103,6 +107,10 @@ export const MessageList = memo(function MessageList({
   hasMore: boolean;
   older: OlderState | undefined;
   onLoadOlder: () => void;
+  onLoadNewer?: (() => void) | undefined;
+  onFollowingChange?: ((following: boolean) => void) | undefined;
+  onReturnToLive?: (() => void) | undefined;
+  onCancelJump?: (() => void) | undefined;
   onRetry: (clientId: string) => void;
   actions: MessageActions;
   focus?: { id: MessageId; n: number } | null;
@@ -127,7 +135,10 @@ export const MessageList = memo(function MessageList({
   const lastKey = `${messages.findLast((m) => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0))?.id ?? 0}:${pending.length}:${busy}:${footer != null}`;
 
   const [seeking, setSeeking] = useState<MessageId | null>(null);
-  const cancelSeek = useCallback(() => setSeeking(null), []);
+  const cancelSeek = useCallback(() => {
+    setSeeking(null);
+    onCancelJump?.();
+  }, [onCancelJump]);
   const { ref, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
     streaming,
@@ -135,9 +146,14 @@ export const MessageList = memo(function MessageList({
     ownCount: pending.length,
     canLoadOlder: hasMore,
     onLoadOlder,
+    onLoadNewer,
+    resumeOnClamp: !!onReturnToLive,
   });
 
   const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    onFollowingChange?.(following && !onLoadNewer && !focus && seeking === null);
+  }, [onFollowingChange, following, onLoadNewer, focus, seeking]);
   const typingRef = useRef<HTMLDivElement>(null);
   const count = items.length + pending.length;
   const getItemKey = useCallback(
@@ -159,8 +175,11 @@ export const MessageList = memo(function MessageList({
     ),
     [items, seeking],
   );
-  const { virtualizer, onFocus, onBlur } = useVirtualRows({ scrollRef: ref, listRef, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}:${older}:${items.length === 0}` });
-  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder });
+  const { virtualizer, onFocus, onBlur } = useVirtualRows({
+    scrollRef: ref, listRef, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}:${older}:${items.length === 0}`,
+    prepending: !!onReturnToLive && older === "loading" && seeking === null,
+  });
+  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, virtualFocus: !!onReturnToLive, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder });
 
   useEffect(() => {
     if (messages.length === 0 && hasMore && older === undefined) {
@@ -226,9 +245,9 @@ export const MessageList = memo(function MessageList({
           {streaming && <div data-stream-anchor aria-hidden="true" />}
         </div>
       </div>
-      {away && (
+      {(away || onLoadNewer) && (
         <div className="messages pointer-events-none absolute inset-x-0 bottom-9 flex justify-center" data-back-to-bottom>
-          <Button variant="outline" size="icon" className="pointer-events-auto" aria-label="Scroll to bottom" title="Scroll to bottom" onClick={scrollToBottom}>
+          <Button variant="outline" size="icon" className="pointer-events-auto" aria-label="Scroll to bottom" title="Scroll to bottom" onClick={onReturnToLive ?? scrollToBottom}>
             <ChevronDown aria-hidden="true" />
           </Button>
         </div>

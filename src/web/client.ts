@@ -309,8 +309,8 @@ export function createClient(device: DeviceId | null) {
       request<ProjectFileSearchResponse>(at(API_PATHS.pmFilesSearch(pmId, folderId, query)), { signal }),
     fetchState: (signal?: AbortSignal) => request<StateSnapshot>(at(API_PATHS.state), signal ? { signal } : undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     postDismissHealth: (body: DismissHealthRequest) => postJson<void>(at(API_PATHS.dismissHealth), body),
-    fetchOlderMessages: (conversationId: ConversationId, before: MessageId) =>
-      request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`),
+    fetchOlderMessages: (conversationId: ConversationId, before: MessageId, signal?: AbortSignal) =>
+      request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`, signal ? { signal } : undefined),
     fetchConversationsLookup: (query: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>
       request<ConversationsLookup>(at(API_PATHS.conversationsLookup(query))),
     fetchPendingCards: (pmId: PmId, signal: AbortSignal) => request<PendingCard[]>(at(API_PATHS.pendingCards(pmId)), { signal }),

@@ -4,6 +4,7 @@ export const IMAGE_LOADING_DELAY_MS = 180;
 export const IMAGE_PROBE_TIMEOUT_MS = 4500;
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
+export const ASK_HISTORY_MAX_PAGES = 32;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
 export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;

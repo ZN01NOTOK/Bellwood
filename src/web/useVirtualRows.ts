@@ -1,4 +1,4 @@
-import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { LOAD_OLDER_DISTANCE_PX } from "./limits.ts";
 import type { OlderState } from "./state.ts";
@@ -14,6 +14,7 @@ type RowVirtualizer = Virtualizer<HTMLDivElement, Element>;
 export interface VirtualRowsOptions {
   scrollRef: RefObject<HTMLDivElement | null>;
   following: boolean;
+  prepending: boolean;
   seekIndex: number;
   listRef: RefObject<HTMLDivElement | null>;
   count: number;
@@ -39,7 +40,7 @@ const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clie
 
 const rowOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-index]") : null);
 
-export function useVirtualRows({ scrollRef, listRef, count, getItemKey, following, seekIndex, headLayoutKey }: VirtualRowsOptions): VirtualRows {
+export function useVirtualRows({ scrollRef, listRef, count, getItemKey, following, prepending, seekIndex, headLayoutKey }: VirtualRowsOptions): VirtualRows {
   const [scrollMargin, setScrollMargin] = useState(0);
   // A scroller without layout (jsdom, display: none) reports a zero viewport; render a bounded tail instead of a single row.
   const [unsized, setUnsized] = useState(false);
@@ -75,6 +76,11 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     overscan: OVERSCAN_ROWS,
     scrollMargin,
     anchorTo: "end",
+    measureElement(node, entry, instance) {
+      // Refresh row starts between synchronous ref measurements so resizeItem compares against the already adjusted offset.
+      if (prepending && !entry) instance.getTotalSize();
+      return measureElement(node, entry, instance);
+    },
     // Footer padding puts the virtual end above the physical bottom of the scroller.
     scrollEndThreshold: following ? undefined : -1,
     initialOffset: Number.MAX_SAFE_INTEGER,
@@ -113,6 +119,7 @@ const centerBehavior = (): ScrollBehavior =>
   typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
 export interface FocusOptions {
+  virtualFocus: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   virtualizer: RowVirtualizer;
   hasMore: boolean;
@@ -127,7 +134,7 @@ export interface FocusOptions {
 }
 
 /** Centers and highlights the focused message, scrolling an unmounted row into the window first. */
-export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder }: FocusOptions): MessageId | null {
+export function useFocusMessage({ scrollRef, virtualizer, virtualFocus, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder }: FocusOptions): MessageId | null {
   const [highlightId, setHighlightId] = useState<MessageId | null>(null);
   const find = useCallback((id: MessageId) => scrollRef.current?.querySelector(`[data-message-id="${id}"]`) ?? null, [scrollRef]);
 
@@ -137,7 +144,8 @@ export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFo
     const log = scrollRef.current;
     const box = el?.getBoundingClientRect();
     const nearHead = log && box && log.scrollTop + box.top - log.getBoundingClientRect().top + (box.height - log.clientHeight) / 2 < LOAD_OLDER_DISTANCE_PX;
-    if (el && older !== "loading" && !(hasMore && nearHead)) {
+    // On a newly mounted history window, initial row measurements can undo a native smooth scroll.
+    if (!virtualFocus && el && older !== "loading" && !(hasMore && nearHead)) {
       setSeeking(null);
       el.scrollIntoView({ block: "center", behavior: centerBehavior() });
       setHighlightId(id);

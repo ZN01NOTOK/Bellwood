@@ -193,3 +193,49 @@ describe("MessageList virtual rows", () => {
     expect(document.activeElement).toBe(focusable);
   });
 });
+
+it("resumes following when row measurements clamp a downward scroll to the end of joined history", () => {
+  const options = { onReturnToLive: vi.fn() };
+  const view = render(list(conversation(40), null, options));
+  const log = screen.getByRole("log");
+  let height = 65674;
+  Object.defineProperty(log, "scrollHeight", { get: () => height });
+  fireEvent.wheel(log, { deltaY: -1200 });
+  log.scrollTop = 59012;
+  fireEvent.scroll(log);
+  fireEvent.wheel(log, { deltaY: 50000 });
+  log.scrollTop = height - viewportPx - 86;
+  fireEvent.scroll(log);
+  fireEvent(log, new Event("scrollend"));
+  height -= 282;
+  log.scrollTop = height - viewportPx;
+  fireEvent.scroll(log);
+  height += 330;
+  view.rerender(list(conversation(45), null, options));
+  expect(log.scrollTop).toBe(height - viewportPx);
+});
+
+it("holds the first visible history row while equally many rows leave the far end", () => {
+  vi.useFakeTimers();
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(70);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(66);
+  const messages = conversation(400);
+  const options = { hasMore: true, onReturnToLive: vi.fn() };
+  const view = render(list(messages.slice(100), null, options));
+  const log = screen.getByRole("log");
+  fireEvent.wheel(log, { deltaY: -50000 });
+  log.scrollTop = 0;
+  fireEvent.scroll(log);
+  const offset = () => {
+    const row = screen.getByText("question 101").closest<HTMLElement>("[data-index]")!;
+    return Number.parseFloat(/translateY\((.+)px\)/.exec(row.style.transform)![1]!) - log.scrollTop;
+  };
+  view.rerender(list(messages.slice(100), null, { ...options, older: "loading" }));
+  act(() => { vi.advanceTimersByTime(200); });
+  vi.useRealTimers();
+  const top = offset();
+  log.scrollTo = ((options: ScrollToOptions) => { log.scrollTop = options.top!; }) as typeof log.scrollTo;
+  view.rerender(list(messages.slice(0, 300), null, { ...options, older: "loading" }));
+  view.rerender(list(messages.slice(0, 300), null, options));
+  expect(offset()).toBe(top);
+});

@@ -39,6 +39,7 @@ const ROUND_PATTERN = /^[A-Z]\d{1,2}(?:-confirm)?$/;
 
 const USAGE = `用法：pnpm ui:polish <命令>
   inventory
+  scan [--only pm,worker,side-chat,router,markdown,stop,new-pm,profile,memory,settings] [--full] [--json]
   shots [--round R01] [--only <界面或区域>[,<界面或区域>…]]… [--verify] [--engine chromium|webkit]
   calibrate-shots [--round C1]
   brief --round <id> --judge <厂商/模型> --batch <n> [--batch-size <n>] [--run <n>]
@@ -56,6 +57,11 @@ export async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
   try {
     switch (command) {
+      case "scan": {
+        const { values } = parse(rest, { only: { type: "string", multiple: true }, full: { type: "boolean" }, json: { type: "boolean" } });
+        const { scan } = await import("./scan.ts");
+        return await scan(values.only?.flatMap(value => value.split(",")), !!values.full, !!values.json);
+      }
       case "inventory":
         parse(rest, {});
         process.stdout.write(inventoryMarkdown(SCREEN_INVENTORY));

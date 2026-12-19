@@ -40,10 +40,10 @@ For managed images, check fast and slow loads, retry after a network failure, an
 
 ## Visual review
 
-- Run `pnpm ui:polish` for automated Playwright measurements (`concentric-radius`, `header-keyline-sync`, `header-button-uniformity`, `type-role-combo`, `status-icon-sync`, `ragged-edge` 1.5–12px, and layout checks) and blind visual scoring driven directly by `src/shared/ui-tokens.ts` and `src/shared/ui-rules.ts` (`test/ui-polish/rubric.ts`, `test/ui-polish/judge-prompt.ts`, and [style-brief.md](ui-polish/baseline/style-brief.md)).
+- Run `pnpm ui:polish scan` to build and measure real controls in isolated Chromium. The quick pass pairs 1440x900 Default light with 960x560 XL dark and samples desktop touch. Use `--full` for both scales and themes at each size. Filter with `--only worker,new-pm` or any [scene IDs](../test/ui-polish/scan-spec.ts). Use `pnpm -s ui:polish scan --json` for automation. Violations and missing coverage exit nonzero with the operation, actual and expected values and a temporary screenshot when available.
+- The [browser checks](../test/browser/hig-geometry.browser.ts) inject faults into real controls. The scanner distinguishes keyboard and pointer transfer from Model to Custom. It samples the stroke and gap at each side's midpoint for keyboard outlines on New PM fields and desktop composer frames. During a pending Trigger update it compares the switch with and without its loading ring. The Resources confirmation switch only needs to be disabled while waiting. Memory clipping uses line geometry and hit tests. Use `pnpm ui:polish shots` for general geometry and type combinations and the [visual review](ui-polish/baseline/style-brief.md) for optical judgment.
 - Verify desktop changes on a real browser render across `1440x900` and `960x560` at both `Default` and `XL` interface scales, side by side with the main conversation view: the standard is the floor, and the screen must also look right against it.
 
 ## Update rule
-
 - Change tokens or cross-screen rules in `src/shared/ui-tokens.ts` or `src/shared/ui-rules.ts` first, then update `src/web/styles.css` and components to match.
 - Keep this index concise (under 50 lines); put behavioral contracts in source modules and tests rather than per-page prose.

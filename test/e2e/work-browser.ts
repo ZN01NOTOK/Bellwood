@@ -8,7 +8,8 @@ import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import { API_PATHS, bundledModelCatalog, MESSAGE_PAGE_SIZE, type StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
-import { RADII_PX } from "../../src/shared/ui-tokens.ts";
+import { RADII_PX, TYPE_SCALE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
+import { checkNewPmLayout, checkNewPmModelFocus } from "./new-pm-browser.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
@@ -93,7 +94,8 @@ before(async () => {
         if (owner === pm) decisions.push(response.data.messageId);
       }
     }
-    for (let i = 0; i < 110; i++) s.turn(pm, "Update " + i, ["Done"]);
+    for (let i = 0; i < 109; i++) s.turn(pm, "Update " + i, ["Done"]);
+    s.turn(pm, "Show the change", ["Done\n\n- Set `ready`\n\n```ts\nconst ready = true\n```"]);
     assert.ok(!s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.some(message => message.id === blocker));
     assert.equal(s.ledger.snapshot().router.items.filter(item => item.pmId === pm.pmId).length, 29);
     nested = s.worker(pm, undefined, "Inspect logs", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
@@ -108,6 +110,60 @@ after(async () => {
   await browser?.close();
   await daemon?.stop();
   rmSync(dir, { recursive: true, force: true });
+});
+
+for (const scale of ["md", "xl"] as const) void it("matches both desktop conversation columns at " + scale, async t => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 560 } });
+  t.after(() => page.close());
+  await page.addInitScript(`localStorage.setItem("agent-hub.uiScale", "${scale}")`);
+  await page.goto(daemon.loginUrl);
+  await page.goto(daemon.origin + "/#/w/" + worker);
+  await page.locator(".work-panel [data-worker-report] .markdown p").first().waitFor();
+  const frames = page.locator(".composer-frame");
+  await frames.nth(1).waitFor();
+  const root = UI_SCALE_ROOT_PX[scale];
+  const action = [`${RADII_PX.pill}px`, 2 * root, 2 * root];
+  assert.deepEqual(await frames.evaluateAll(nodes => nodes.map(el => {
+    const style = (node: typeof el) => el.ownerDocument.defaultView.getComputedStyle(node);
+    return [style(el).borderRadius, ...["Add files", "Send"].map(label => {
+      const button = el.querySelector(`button[aria-label="${label}"]`)!;
+      const { width, height } = button.getBoundingClientRect();
+      return [style(button).borderRadius, width, height];
+    })];
+  })), Array(2).fill([`${RADII_PX.shell}px`, action, action]));
+  for (const [selector, tier, leading] of [
+    [".rounded-bubble", "body", 1.625],
+    [".messages .markdown p", "body", 1.65],
+    [".markdown li", "body", 1.65],
+    ["[data-worker-report] .markdown p", "body", 1.65],
+    [".composer-frame textarea", "body", 1.6],
+    [".markdown li code", "nav", 1.65],
+    [".md-code-body code", "nav", 1.6],
+  ] as const) {
+    const sizes = await page.locator(selector).evaluateAll(nodes => nodes.map(el => {
+      const style = el.ownerDocument.defaultView.getComputedStyle(el);
+      return { size: parseFloat(style.fontSize), height: parseFloat(style.lineHeight), weight: style.fontWeight };
+    }));
+    const expected = root * TYPE_SCALE_REM[tier];
+    assert.ok(sizes.length > 0 && sizes.every(s => s.size === expected && s.weight === "400" && Math.abs(s.height - expected * leading) < 0.01), selector);
+  }
+});
+
+const newPmCases = [
+  { input: "mouse", hasTouch: false, folderPicker: false },
+  { input: "mouse with picker", hasTouch: false, folderPicker: true },
+  { input: "touch with picker", hasTouch: true, folderPicker: true },
+];
+for (const { input, hasTouch, folderPicker } of newPmCases) void it("checks desktop New PM layout and keyboard focus for " + input, async t => {
+  const page = await browser.newPage({ hasTouch, viewport: { width: 960, height: hasTouch ? 800 : 560 } });
+  t.after(() => page.close());
+  await checkNewPmLayout(page, daemon.loginUrl, hasTouch, folderPicker);
+});
+
+void it("tracks keyboard and pointer focus through the desktop New PM model menu", async t => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 560 }, colorScheme: "light" });
+  t.after(() => page.close());
+  await checkNewPmModelFocus(page, daemon.loginUrl);
 });
 
 for (const scale of ["md", "sm"]) void it("keeps adjacent profile touch targets separate at " + scale, async t => {

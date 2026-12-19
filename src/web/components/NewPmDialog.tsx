@@ -26,8 +26,6 @@ import { AgentRows, draftOf, settingOf, type AgentDraft } from "./AgentRows.tsx"
 import { CollapsibleGroup, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { newPmDefaultVendor, newPmProviderNotice } from "./new-pm-provider.ts";
 
-const FIELD_WIDTH = "w-64";
-
 export interface NewPmDevice {
   key: DeviceKey;
   name: string;
@@ -121,10 +119,10 @@ function NewPmForm({
   };
 
   return (
-    <DialogForm className={mobile ? "gap-0" : undefined} onSubmit={(e) => void submit(e)}>
-      <DialogBody className={mobile ? "mx-0 my-0 px-4 py-4" : undefined}>
+    <DialogForm className={mobile ? "gap-0" : "settings-ui"} onSubmit={(e) => void submit(e)}>
+      <DialogBody className={mobile ? "mx-0 my-0 px-4 py-4" : "mb-0 scroll-py-1 pb-1"}>
         <div className="info-list grid grid-cols-1">
-          <div className="flex items-center gap-3 pb-3">
+          <div className={mobile ? "flex items-center gap-3 pb-3" : "pb-2"}>
             <div className="min-w-0 flex-1">
               <Input
                 aria-label="Name"
@@ -132,7 +130,7 @@ function NewPmForm({
                 value={name}
                 autoFocus={!mobile}
                 autoComplete="off"
-                className="h-8 w-full text-minor"
+                className={mobile ? "h-8 w-full text-minor" : "h-10 px-4 text-body"}
                 aria-invalid={nameProblem !== null}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -143,7 +141,7 @@ function NewPmForm({
             {deviceRow}
             <SettingsRow label="Main folder" stacked={mobile} error={pickError}>
               {(id) => (
-                <div className={cn("flex items-center gap-4.5", mobile ? "min-w-0 flex-1" : FIELD_WIDTH)}>
+                <div className={cn("flex items-center", mobile ? "min-w-0 flex-1 gap-4.5" : "new-pm-field gap-2")}>
                   <Input
                     id={id}
                     value={folder}
@@ -152,7 +150,7 @@ function NewPmForm({
                     autoCorrect="off"
                     spellCheck={false}
                     placeholder="Optional"
-                    className="h-7.5 min-w-0 flex-1 text-minor"
+                    className={cn("min-w-0 flex-1", mobile ? "h-7.5 text-minor" : "text-nav")}
                     onChange={(e) => setFolder(e.target.value)}
                   />
                   {canPick && (
@@ -179,8 +177,10 @@ function NewPmForm({
                 placeholder="Memory"
                 rows={3}
                 aria-invalid={personaTooLong}
-                className="mt-2 max-h-[60vh] min-h-20 font-mono text-minor placeholder:font-sans"
+                className={cn("mt-2 max-h-[60vh]", mobile ? "min-h-20 font-mono text-minor placeholder:font-sans" : "block px-4 py-3 text-body leading-6")}
                 value={persona}
+                // WebKit can reveal just the caret and leave the last lines behind the footer.
+                onFocus={mobile ? undefined : (event) => event.currentTarget.scrollIntoView?.({ block: "nearest" })}
                 onChange={(e) => setPersona(e.target.value)}
               />
               {personaTooLong && <RowError>Memory is too long</RowError>}
@@ -200,12 +200,12 @@ function NewPmForm({
         </p>
       )}
       {error && (
-        <p role="alert" title={errorTitle(error)} className={cn("text-minor text-danger [overflow-wrap:anywhere]", mobile && "px-4 pb-2")}>
+        <p role="alert" title={errorTitle(error)} className={cn("text-minor text-danger [overflow-wrap:anywhere]", mobile ? "px-4 pb-2" : "max-h-24 shrink-0 overflow-y-auto")}>
           {errorLine(error)}
         </p>
       )}
       <DialogFooter className={mobile ? "border-t border-border bg-panel px-4 py-3" : undefined}>
-        <Button type="submit" size={mobile ? "default" : "sm"} disabled={!canSubmit} className={mobile ? "h-11 w-full" : undefined}>
+        <Button type="submit" disabled={!canSubmit} className={mobile ? "h-11 w-full" : "min-w-20 text-nav"}>
           {busy ? <StatusShimmer text="Creating…" /> : "Create"}
         </Button>
       </DialogFooter>
@@ -234,6 +234,13 @@ export function NewPmDialog({
       <DialogContent
         title="New project manager"
         fullScreen={mobile}
+        className={mobile ? undefined : "new-pm settings-subsurface"}
+        onKeyDownCapture={mobile ? undefined : (event) => {
+          // React capture follows portaled menus. Typing in a field alone is not keyboard navigation.
+          if (event.key !== "Tab" && event.target instanceof Element && event.target.matches("input, textarea")) return;
+          event.currentTarget.setAttribute("data-keyboard-focus", "");
+        }}
+        onPointerDownCapture={mobile ? undefined : (event) => event.currentTarget.removeAttribute("data-keyboard-focus")}
         onOpenAutoFocus={mobile ? (e) => e.preventDefault() : undefined}
       >
         {open && (
@@ -272,7 +279,7 @@ function DevicePicker({
       <SettingsRow label="Device">
         {(id) => (
           <Select value={device.key} onValueChange={setKey}>
-            <SelectTrigger id={id} aria-label="Device" variant="plain">
+            <SelectTrigger id={id} aria-label="Device" variant="plain" title={mobile ? undefined : device.name}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

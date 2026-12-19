@@ -267,11 +267,12 @@ describe("对话列的宽度（docs/ui-standard.md 第 8 条，照 t3code）", (
     expect(value(column, "padding-right")).toBeUndefined();
   });
 
-  it("reading size: the document carries one reading size for the desktop shell and portals, and the phone shell query raises it", () => {
-    expect(value(body("body"), "font-size")).toBe("var(--text-minor)");
-    const phone = css.match(/@media ([^{]+)\{\s*body\s*\{\s*font-size:\s*([^;]+);/);
+  it("uses body size for reading and keeps the smaller explicit prose role on phones", () => {
+    expect(value(body("body"), "font-size")).toBe("var(--text-body)");
+    expect(value(body("@utility type-prose"), "font-size")).toBe("var(--text-body)");
+    const phone = css.match(/@media ([^{]+)\{\s*\.type-prose\s*\{\s*font-size:\s*([^;]+);/);
     expect(phone?.[1]?.trim()).toBe(MOBILE_SHELL_QUERY);
-    expect(phone?.[2]).toBe("var(--text-body)");
+    expect(phone?.[2]).toBe("var(--text-minor)");
     expect(css).not.toMatch(/\.chat-text\s*\{[^}]*--text-body/);
     expect(css).not.toMatch(/\[data-router-quick\]\s*\{[^}]*--text-body/);
   });

@@ -1,5 +1,6 @@
 import type { Locator } from "playwright";
 import { hang } from "./patches.ts";
+import { spinnerPaint } from "./scan-paint.ts";
 import { memoryEdge, type Probe } from "./scan-probe.ts";
 import type { Scene } from "./scan-spec.ts";
 
@@ -216,7 +217,8 @@ async function switches(p: Probe, settings: boolean) {
   await hang(page, url, method);
   const trigger = settings ? page.getByRole("button", { name: "Delete", exact: true }) : track;
   await Promise.all([page.waitForRequest(req => req.method() === method && url.test(req.url())), trigger.click()]);
-  await inspect(label, track, { ...pill, disabled: true, ...(settings ? {} : { busy: "true" }) });
+  const box = await inspect(label, track, { ...pill, disabled: true, ...(settings ? {} : { busy: "true" }) });
+  if (!settings && box) await p.check(label, "spinner", await spinnerPaint(track, box), "visible");
 }
 
 export async function measureScene(p: Probe, id: Scene) {

@@ -754,3 +754,24 @@ void it("checks desktop roles in the workbench and locates regressions despite l
   ]) assert.ok(hits.some(hit => JSON.stringify(hit) === JSON.stringify(expected)), JSON.stringify({ expected, hits }));
   assert.deepEqual(clean.flatMap(result => result.issues), []);
 });
+
+void it("requires painted pending indicators and keyboard outlines even when control styles and semantics pass", async () => {
+  const { runDesktopScan } = await import("../ui-polish/scan.ts");
+  const { scanPlan } = await import("../ui-polish/scan-spec.ts");
+  const jobs = scanPlan(["profile", "new-pm", "pm"], false).filter(job => !job.touch);
+  jobs.push({ ...jobs.find(job => job.id === "profile" && job.theme === "dark")!, scale: "md" });
+  const results = await runDesktopScan(browser, jobs, async (page, { id, scale, theme }) => {
+    const clip = theme === "light" ? "-4px" : "0";
+    const spinner = theme === "light" ? "clip-path: inset(0)" : scale === "md" ? "width: 0; height: 0" : "clip-path: inset(50%)";
+    if (id === "profile") await page.addStyleTag({ content: `[role=switch][aria-busy=true] .loading-ring { ${spinner} }` });
+    if (id === "new-pm") await page.addStyleTag({ content: `[role=dialog] input[aria-invalid]:not([aria-label]):focus { clip-path: inset(${clip}) }` });
+    if (id === "pm") await page.addStyleTag({ content: `main [data-multiline] { clip-path: inset(${clip} -4px -4px) }` });
+  });
+  const hits = results.flatMap(r => r.issues.map(i => [r.id, r.theme, r.scale, i.state, i.control, i.property, i.actual]));
+  assert.deepEqual(hits, [
+    ["profile", "dark", "xl", "pending request", "每日抓取报告 enabled", "spinner", "no visible stroke"],
+    ["new-pm", "dark", "xl", "Tab to Model, Enter, End, Enter", "Model name", "outline paint", "missing top, right, bottom, left"],
+    ["pm", "dark", "xl", "PM keyboard", "PM frame", "outline paint", "missing top"],
+    ["profile", "dark", "md", "pending request", "每日抓取报告 enabled", "spinner", "empty"],
+  ]);
+});

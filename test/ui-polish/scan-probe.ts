@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Locator, Page } from "playwright";
+import { outlinePaint } from "./scan-paint.ts";
 import { desktopSpec, type Job } from "./scan-spec.ts";
 
 export interface Finding {
@@ -26,7 +27,7 @@ async function readBox(target: Locator) {
     const border = ["Top", "Right", "Bottom", "Left"].some(side =>
       parseFloat(s["border" + side + "Width"]) > 0 && s["border" + side + "Color"] !== "rgba(0, 0, 0, 0)");
     return {
-      radius: s.borderRadius, width: rect.width, height: rect.height, left: rect.left,
+      radius: s.borderRadius, width: rect.width, height: rect.height, left: rect.left, top: rect.top,
       fontSize: s.fontSize, weight: Number(s.fontWeight), lineHeight: parseFloat(s.lineHeight),
       fill: s.backgroundColor, border, outline: s.outlineStyle === "none" ? "none" : s.outline,
       offset: s.outlineOffset, shadow: s.boxShadow, resize: s.resize,
@@ -74,6 +75,9 @@ export function probe(page: Page, result: Result, dir: string) {
     for (const [key, value] of Object.entries(expected)) {
       if (key === "offset" && box.outline === "none") continue;
       await check(control, key, box[key as keyof Expected], value);
+    }
+    if (expected.offset === "2px" && box.outline === expected.outline && box.offset === expected.offset) {
+      await check(control, "outline paint", await outlinePaint(page, box, spec.focus), "visible");
     }
     result.states[state]!.push(control);
     return box;

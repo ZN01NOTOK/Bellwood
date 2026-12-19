@@ -236,12 +236,11 @@ export function NewPmDialog({
         fullScreen={mobile}
         className={mobile ? undefined : "new-pm settings-subsurface"}
         onKeyDownCapture={mobile ? undefined : (event) => {
-          if (event.key === "Tab") event.currentTarget.setAttribute("data-tab-focus", "");
+          // React capture follows portaled menus. Typing in a field alone is not keyboard navigation.
+          if (event.key !== "Tab" && event.target instanceof Element && event.target.matches("input, textarea")) return;
+          event.currentTarget.setAttribute("data-keyboard-focus", "");
         }}
-        onBlurCapture={mobile ? undefined : (event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.removeAttribute("data-tab-focus");
-        }}
-        onPointerDownCapture={mobile ? undefined : (event) => event.currentTarget.removeAttribute("data-tab-focus")}
+        onPointerDownCapture={mobile ? undefined : (event) => event.currentTarget.removeAttribute("data-keyboard-focus")}
         onOpenAutoFocus={mobile ? (e) => e.preventDefault() : undefined}
       >
         {open && (

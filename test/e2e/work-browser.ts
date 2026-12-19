@@ -9,7 +9,7 @@ import { getSimplePaths } from "xstate/graph";
 import { API_PATHS, bundledModelCatalog, MESSAGE_PAGE_SIZE, type StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
 import { RADII_PX, TYPE_SCALE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
-import { readFocus } from "../../scripts/verify-settings-keyboard.ts";
+import { checkNewPmLayout, checkNewPmModelFocus } from "./new-pm-browser.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
@@ -149,46 +149,21 @@ for (const scale of ["md", "xl"] as const) void it("matches both desktop convers
   }
 });
 
-void it("shows keyboard focus without an automatic ring in desktop New PM", async t => {
-  const page = await browser.newPage({ viewport: { width: 960, height: 560 } });
+const newPmCases = [
+  { input: "mouse", hasTouch: false, folderPicker: false },
+  { input: "mouse with picker", hasTouch: false, folderPicker: true },
+  { input: "touch with picker", hasTouch: true, folderPicker: true },
+];
+for (const { input, hasTouch, folderPicker } of newPmCases) void it("checks desktop New PM layout and keyboard focus for " + input, async t => {
+  const page = await browser.newPage({ hasTouch, viewport: { width: 960, height: hasTouch ? 800 : 560 } });
   t.after(() => page.close());
-  await page.goto(daemon.loginUrl);
-  await page.getByRole("button", { name: "New project manager" }).first().click();
-  const dialog = page.getByRole("dialog", { name: "New project manager" });
-  const name = dialog.getByRole("textbox", { name: "Name" });
-  await name.and(page.locator(":focus")).waitFor();
-  assert.equal((await readFocus(page)).ring, false);
-  await page.keyboard.press("Tab");
-  assert.ok((await readFocus(page)).ring);
-  await page.keyboard.press("Shift+Tab");
-  assert.ok(await name.and(page.locator(":focus")).isVisible());
-  assert.ok((await readFocus(page)).ring);
-  await name.click();
-  assert.equal((await readFocus(page)).ring, false);
-  await page.keyboard.type("Atlas");
-  assert.equal((await readFocus(page)).ring, false);
-  await dialog.getByRole("button", { name: "More settings" }).click();
-  const memory = dialog.getByRole("textbox", { name: "Memory" });
-  await memory.fill("First line\nSecond line\nLast line");
-  assert.deepEqual(await memory.evaluate(el => {
-    const style = el.ownerDocument.defaultView.getComputedStyle(el);
-    return [style.borderRadius, el.scrollHeight <= el.clientHeight];
-  }), [`${RADII_PX.panel}px`, true]);
-  const selects = await dialog.getByRole("combobox").evaluateAll(nodes => nodes.map(el => {
-    const { x, width, height } = el.getBoundingClientRect();
-    return { x, width, height };
-  }));
-  assert.ok(selects.length >= 3 && selects.every(s => s.width === 16 * UI_SCALE_ROOT_PX.md && s.height === 2 * UI_SCALE_ROOT_PX.md && s.x === selects[0]?.x));
-  await dialog.getByRole("button", { name: "Create" }).focus();
-  await page.keyboard.press("Shift+Tab");
-  assert.ok(await memory.and(page.locator(":focus")).isVisible());
-  assert.ok((await readFocus(page)).ring);
-  assert.ok(await memory.evaluate(el => {
-    const area = el.getBoundingClientRect();
-    const scroll = el.closest('[data-slot="dialog-body"]')!;
-    const body = scroll.getBoundingClientRect();
-    return area.top >= body.top && area.bottom <= body.bottom && scroll.scrollWidth <= scroll.clientWidth;
-  }));
+  await checkNewPmLayout(page, daemon.loginUrl, hasTouch, folderPicker);
+});
+
+void it("tracks keyboard and pointer focus through the desktop New PM model menu", async t => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 560 }, colorScheme: "light" });
+  t.after(() => page.close());
+  await checkNewPmModelFocus(page, daemon.loginUrl);
 });
 
 for (const scale of ["md", "sm"]) void it("keeps adjacent profile touch targets separate at " + scale, async t => {

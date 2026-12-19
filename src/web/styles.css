@@ -3765,7 +3765,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   border-color: var(--danger);
 }
 @media (forced-colors: none) {
-  .new-pm[data-tab-focus] :is(input, textarea):focus-visible {
+  .new-pm[data-keyboard-focus] :is(input, textarea):focus-visible {
     outline: 2px solid var(--composer-line-focus);
     outline-offset: 2px;
   }

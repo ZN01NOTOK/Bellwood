@@ -198,7 +198,7 @@ export const UI_RULES = [
   {
     id: "ui:focus-and-escape-stack",
     category: "a11y",
-    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts. Desktop message composers and New PM text fields use an active fill and add a 2px --composer-line-focus outline on Tab or Shift+Tab entry until blur or pointer press. Forced colors use a system outline on the focused field. Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
+    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts. Desktop message composers and New PM text fields use an active fill and add a 2px --composer-line-focus outline on Tab or Shift+Tab entry until blur or pointer press. New PM also shows this outline when a keyboard menu selection moves focus into a text field. Forced colors use a system outline on the focused field. Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
     whenToUse: ["Every interactive control, dialog, popover, menu, and interruptible view."],
     neverUse: ["outline-none paired with focus-visible:outline-2", "Escape dismissing multiple stacked overlays at once"],
     enforcedBy: [

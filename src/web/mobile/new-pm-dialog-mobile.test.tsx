@@ -162,7 +162,7 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     expect(onCreated).toHaveBeenCalledWith(LOCAL_DEVICE, expect.any(Number));
   });
 
-  it("keeps the desktop modal styling, the name beside the look avatar, autoFocus, and submission when !mobile", async () => {
+  it("autofocuses Name and creates a project manager from the desktop dialog", async () => {
     installViewport(false);
     const user = userEvent.setup();
     const onCreated = vi.fn();
@@ -178,29 +178,28 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "New project manager" });
-    expect(dialog).toHaveClass("max-w-120", "rounded-panel", "border", "border-border", "p-5", "shadow-[var(--shadow-dialog)]");
-    expect(dialog.className).not.toContain("border-2");
-    expect(dialog.className).not.toContain("inset-0");
+    expect(dialog).not.toHaveAttribute("data-fullscreen");
 
     const nameInput = within(dialog).getByRole("textbox", { name: "Name" });
     await waitFor(() => expect(nameInput).toHaveFocus());
-    // The name field fills the row beside the 44px avatar
-    expect(nameInput).toHaveClass("h-8", "w-full");
     expect(nameInput).toBeVisible();
 
     const folderInput = within(dialog).getByRole("textbox", { name: "Main folder" });
-    // The main folder field and Choose… share w-64 on one line
-    expect(folderInput).toHaveClass("flex-1", "min-w-0", "h-7.5");
-    expect(folderInput.parentElement).toHaveClass("w-64");
+    expect(folderInput).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Choose…" })).toBeVisible();
     expect(folderInput).toHaveAttribute("autocapitalize", "none");
     expect(folderInput).toHaveAttribute("autocorrect", "off");
     expect(folderInput).toHaveAttribute("spellcheck", "false");
 
     const createBtn = within(dialog).getByRole("button", { name: "Create" });
-    expect(createBtn.className).not.toContain("w-full");
+    expect(createBtn).toBeDisabled();
 
     await user.type(nameInput, "Desktop PM");
+    expect(createBtn).toBeEnabled();
     await user.click(createBtn);
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(LOCAL_DEVICE, expect.any(Number)));
+    expect(api.callsTo("POST", /^\/api\/pms$/).map(call => call.body)).toEqual([
+      expect.objectContaining({ name: "Desktop PM" }),
+    ]);
   });
 });

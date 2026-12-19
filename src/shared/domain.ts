@@ -916,6 +916,7 @@ export interface TaskArtifact {
   deliverables?: Deliverable[];
   reviewVerdict?: StoredReviewVerdict;
   verifiedCommit?: string;
+  reviewEvidenceInvalidated?: true;
 }
 
 export interface TaskDecision {

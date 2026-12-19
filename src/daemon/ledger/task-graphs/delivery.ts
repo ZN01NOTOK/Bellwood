@@ -104,7 +104,7 @@ function deliveryNodeLine(db: Db, graph: TaskGraph, n: TaskNode, i: number, extr
   if (lastWid !== null) {
     parts.push(`Worker #${lastWid}`);
     workerBranch = db.get<{ branch: string | null }>("SELECT branch FROM workers WHERE id = ?", lastWid)?.branch ?? null;
-    const parsed = lastReportOf(db, graph.conversationId, lastWid);
+    const parsed = n.artifact?.reviewEvidenceInvalidated ? null : lastReportOf(db, graph.conversationId, lastWid);
     if (parsed?.kind === "ok") {
       report = { summary: parsed.report.summary, commit: parsed.report.legacyCommit };
     } else if (parsed?.summary) {
@@ -138,7 +138,7 @@ function decisionLines(graph: TaskGraph): string[] {
 
 function lastHandoffLine(db: Db, graph: TaskGraph): string[] {
   const lastActiveNode = [...graph.nodes].reverse().find((n) => !n.skipped && n.workerIds.length > 0);
-  if (lastActiveNode === undefined) return [];
+  if (lastActiveNode === undefined || lastActiveNode.artifact?.reviewEvidenceInvalidated) return [];
   const parsed = lastReportOf(db, graph.conversationId, lastActiveNode.workerIds.at(-1)!);
   if (parsed?.kind !== "ok" || parsed.report.body.trim() === "") return [];
   return [`最后一步的交棒：\n${parsed.report.body.trim()}`];

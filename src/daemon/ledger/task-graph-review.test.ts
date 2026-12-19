@@ -41,7 +41,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 const stateOf = (n: Pick<TaskNode, "status" | "waitingFor" | "skipped">): string =>
   n.status === "waiting" ? `waiting:${n.waitingFor}` : n.status === "done" && n.skipped ? "skipped" : n.status;
 
-function report(fields: { status?: string; summary: string; verdict?: string; sha?: string; questions?: string; files?: string }): string {
+function report(fields: { status?: string; summary: string; verdict?: string; sha?: string; commit?: string; questions?: string; files?: string }): string {
   return [
     REPORT_START,
     `状态: ${fields.status ?? "做完了"}`,
@@ -49,7 +49,7 @@ function report(fields: { status?: string; summary: string; verdict?: string; sh
     ...(fields.verdict !== undefined ? [`结论: ${fields.verdict}`] : []),
     ...(fields.sha !== undefined ? [`验证提交: ${fields.sha}`] : []),
     "PR: 无",
-    "提交: 无",
+    `提交: ${fields.commit ?? "无"}`,
     "测试: pnpm test 通过",
     "偏离: 无",
     "交棒: 查了 a.ts:1",
@@ -165,18 +165,24 @@ describe("审查步骤只查不修", () => {
     )!;
 
   /** impl -> review -> docs：impl 提交并推到 origin、汇报做完了，审查目录建好。返回各步的 Worker 和被审提交。 */
-  const startReview = async (reviewStep: { confirm?: boolean; vendor?: "agy" } = {}) => {
+  const startReview = async (
+    reviewStep: { confirm?: boolean; vendor?: "agy"; review?: boolean } = {},
+    throughSkipped = false,
+    beforeCheckout?: (impl: ReturnType<typeof workerRow>) => void,
+  ) => {
     const graph = ledger.hubCall(lin.sessionId, "graph.create", {
       specJson: JSON.stringify({
         title: "修翻页",
         goal: "修好翻页并通过独立审查。",
         steps: [
           { key: "impl", title: "实现", brief: "修好翻页" },
+          ...(throughSkipped ? [{ key: "optional", title: "可选步骤" }] : []),
           { key: "review", title: "独立审查", brief: "重点看游标边界", review: true, vendor: "codex", ...reviewStep },
           { key: "docs", title: "补文档", brief: "写进 README" },
         ],
       }),
     }).data.graph;
+    if (throughSkipped) ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "optional" });
     const wImpl = graph.nodes[0]!.activeWorkerId!;
     await runWorktreeCreate(wImpl);
     const impl = workerRow(wImpl);
@@ -184,8 +190,9 @@ describe("审查步骤只查不修", () => {
     git(impl.worktree_path, "commit", "-am", "fix");
     git(impl.worktree_path, "push", "origin", impl.branch!);
     const sha = git(impl.worktree_path, "rev-parse", "HEAD");
-    await reportTurn(wImpl, report({ summary: "修好了" }));
-    const wReview = graphNow(graph.id).nodes[1]!.activeWorkerId!;
+    await reportTurn(wImpl, report({ summary: "修好了", commit: sha }));
+    const wReview = graphNow(graph.id).nodes.find((n) => n.key === "review")!.activeWorkerId!;
+    beforeCheckout?.(impl);
     await runWorktreeCreate(wReview);
     enqueued.length = 0;
     return { graph, wImpl, wReview, impl, sha };
@@ -386,7 +393,7 @@ describe("审查步骤只查不修", () => {
     expect(row.branch).toBeNull();
     expect(row.worktree_path).not.toBe(impl.worktree_path);
     expect(row.base_commit).toBe(sha);
-    expect(parseReviewTarget(row.review_json)).toEqual({ branch: impl.branch, snapshot: { sha, local: sha, remote: { name: "origin", sha }, pr: null } });
+    expect(parseReviewTarget(row.review_json)).toEqual({ branch: impl.branch, snapshot: { sha, local: sha, remote: { name: "origin", sha }, pr: null, expectedDeliveryCommit: sha } });
     expect(git(row.worktree_path, "rev-parse", "HEAD")).toBe(sha);
     expect(stateOf(graphNow(graph.id).nodes[1]!)).toBe("running");
     const first = db.get<{ text: string }>("SELECT text FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", sessionOf(wReview).conversation_id)!.text;
@@ -566,7 +573,7 @@ describe("审查步骤只查不修", () => {
     await runWorktreeCreate(w);
     const row = workerRow(w);
     expect(row.branch).toBeNull();
-    expect(parseReviewTarget(row.review_json)).toEqual({ branch: "hub/target-pr", snapshot: { sha, local: sha, remote: { name: "origin", sha }, pr: null } });
+    expect(parseReviewTarget(row.review_json)).toEqual({ branch: "hub/target-pr", snapshot: { sha, local: sha, remote: { name: "origin", sha }, pr: null, expectedDeliveryCommit: null } });
     expect(git(row.worktree_path, "rev-parse", "HEAD")).toBe(sha);
     enqueued.length = 0;
 
@@ -691,6 +698,308 @@ describe("审查步骤只查不修", () => {
     ledger.hubCall(lin.sessionId, "worker.end", { workerId });
     createSessionStore(db).update(sessionOf(workerId).id, { status: "ended", pid: null });
   };
+  it.each(["replace", "reject", "interrupt"])("invalidates review evidence after %s", async (path) => {
+    const { graph, wReview, sha } = await startReview({ confirm: true });
+    const patch = (spec: object) => ledger.hubCall(lin.sessionId, "graph.patch", { graphId: graph.id, specJson: JSON.stringify(spec) });
+    const done = (nodeKey: string) => ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey });
+    await reportTurn(wReview, report({ summary: "Reviewed A", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release A?" }).data.messageId;
+    endWorker(wReview);
+    if (path === "replace") {
+      patch({ addSteps: [{ key: "b", title: "B", brief: "Provide a separate worktree", deps: [] }] });
+      const wB = activeWorkerOf(graph.id, "b");
+      await runWorktreeCreate(wB);
+      await reportTurn(wB, report({ summary: "B ready" }));
+      patch({ updateSteps: [{ key: "review", deps: ["impl"] }] });
+      expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBeFalsy();
+      patch({ updateSteps: [{ key: "review", deps: ["b"] }] });
+      expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBe(true);
+      expect(() => ledger.decideTaskNode(graph.id, "review", { askMessageId, choice: "通过", clientId: "obsolete" })).toThrow(/已经被处理/);
+      expect(stepState(graph.id, "docs")).toBe("pending");
+      expect(stepState(graph.id, "review")).toBe("waiting:pm");
+      expect(graphNow(graph.id).nodes.find((n) => n.key === "review")?.workerIds).toEqual([wReview]);
+    } else {
+      ledger.decideTaskNode(graph.id, "review", { askMessageId, choice: "打回", clientId: "reject" });
+      if (path === "interrupt") endWorker(startStep(graph.id, "review"));
+      endWorker(startStep(graph.id, "impl"));
+      done("impl");
+      done("review");
+    }
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(node.artifact?.reviewVerdict).toBeUndefined();
+    expect(node.artifact?.verifiedCommit).toBeUndefined();
+  });
+
+  it("invalidates a transitive review when an already delivered commit changes, but accepts metadata backfills", async () => {
+    const { graph, wReview, impl, sha } = await startReview({ confirm: true }, true);
+    await reportTurn(wReview, report({ summary: "Reviewed A", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release A?" }).data.messageId;
+    const doneImpl = (args: { commit?: string; prUrl?: string; summary?: string }) =>
+      ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "impl", ...args });
+    doneImpl({ prUrl: "https://example.test/pull/22", summary: "A ready for review" });
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "impl")!.artifact).toMatchObject({
+      commit: sha, prUrl: "https://example.test/pull/22", summary: "A ready for review",
+    });
+    expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBeFalsy();
+
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 7;\n");
+    git(impl.worktree_path, "commit", "-am", "B");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaB = git(impl.worktree_path, "rev-parse", "HEAD");
+    expect(() => doneImpl({ commit: shaB })).toThrow(/review/);
+    endWorker(wReview);
+    doneImpl({ commit: shaB });
+    expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBe(true);
+    expect(() => ledger.decideTaskNode(graph.id, "review", { askMessageId, choice: "通过", clientId: "old-commit" })).toThrow(/已经被处理/);
+    const next = activeWorkerOf(graph.id, "review");
+    expect(next).not.toBe(wReview);
+    await runWorktreeCreate(next);
+    expect(git(workerRow(next).worktree_path, "rev-parse", "HEAD")).toBe(shaB);
+    expect(stepState(graph.id, "docs")).toBe("pending");
+  });
+
+  it.each([false, true])("checks legacy review evidence after upgrade with remote ahead=%s", async (ahead) => {
+    const beforeCheckout = ahead ? (impl: ReturnType<typeof workerRow>) => {
+      const clone = join(root, "upstream-ahead");
+      git(root, "clone", "--quiet", "--branch", impl.branch!, join(root, "origin.git"), clone);
+      git(clone, "commit", "--allow-empty", "-m", "Advance the remote review branch");
+      git(clone, "push", "origin", impl.branch!);
+    } : undefined;
+    const { graph, wReview, sha } = await startReview({ confirm: true }, false, beforeCheckout);
+    const target = parseReviewTarget(workerRow(wReview).review_json)!;
+    const snapshot = target.snapshot!;
+    expect(snapshot.expectedDeliveryCommit).toBe(sha);
+    expect(snapshot.sha === sha).toBe(!ahead);
+    await reportTurn(wReview, report({ summary: "Verified checkout", verdict: "PASS", sha: snapshot.sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release this review?" }).data.messageId;
+    delete snapshot.expectedDeliveryCommit;
+    db.run("UPDATE workers SET review_json = ? WHERE id = ?", JSON.stringify(target), wReview);
+
+    const approve = () => ledger.decideTaskNode(graph.id, "review", { askMessageId, choice: "通过", clientId: "legacy-approval" });
+    if (ahead) {
+      expect(approve).toThrow(/旧审查记录.*无法确认.*重新审查/);
+      expect(stepState(graph.id, "docs")).toBe("pending");
+    } else {
+      approve();
+      expect(stepState(graph.id, "review")).toBe("done");
+      expect(stepState(graph.id, "docs")).toBe("running");
+    }
+  });
+
+  it.each(["commit", "branch"])("expires a checkpoint on an automatically reconciled delivery %s", async (edit) => {
+    const { graph, wReview, impl, sha } = await startReview({ confirm: true }, true);
+    await reportTurn(wReview, report({ summary: "Reviewed A", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release A?" }).data.messageId;
+    if (edit === "commit") git(impl.worktree_path, "commit", "--allow-empty", "-m", "New worktree HEAD");
+    else git(impl.worktree_path, "branch", "-m", "feature/renamed-delivery");
+    await ledger.reconcileWorkerGraph?.(wReview);
+    const delivery = graphNow(graph.id).nodes.find((n) => n.key === "impl")?.artifact;
+    if (edit === "commit") expect(delivery?.commit).toBe(git(impl.worktree_path, "rev-parse", "HEAD"));
+    else expect(delivery?.branch).toBe("feature/renamed-delivery");
+    expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBe(true);
+    expect(() => ledger.decideTaskNode(graph.id, "review", { askMessageId, choice: "通过", clientId: "outdated" })).toThrow(/已经被处理/);
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    expect(stepState(graph.id, "docs")).toBe("pending");
+  });
+
+  it.each(["brief", "role"])("expires a waiting checkpoint after review configuration %s changes", async (field) => {
+    const newScope = field === "brief" ? { brief: "Review a different boundary" } : { role: "review-ui" };
+    const { graph, wReview, sha } = await startReview({ confirm: true });
+    await reportTurn(wReview, report({ summary: "Verified under previous scope", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Accept previous scope?" }).data.messageId;
+    endWorker(wReview);
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id, specJson: JSON.stringify({ updateSteps: [{ key: "review", ...newScope }] }),
+    });
+    expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBe(true);
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(stateOf(node)).toBe("waiting:pm");
+    expect(node.workerIds).toEqual([wReview]);
+    expect(node.artifact?.reviewVerdict).toBeUndefined();
+  });
+
+  it("clears diagnostic files when retrying a review with no verdict yet", async () => {
+    const { graph, wReview, sha } = await startReview({ confirm: true });
+    const diagnostic = join(workerRow(wReview).worktree_path, "diagnostic.md");
+    writeFileSync(diagnostic, "# Earlier attempt\n");
+    await reportTurn(wReview, report({
+      status: "有问题", summary: "Could not review", files: `\n- [Old diagnostic](${diagnostic})`,
+    }));
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(node.artifact?.deliverables?.map((file) => file.label)).toEqual(["Old diagnostic"]);
+    ledger.hubCall(lin.sessionId, "worker.send", { workerId: wReview, text: "Retry the review" });
+    await reportTurn(wReview, report({ summary: "Verified on the retry", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Accept the new review?" }).data.messageId;
+    expect(askOf(ledger.getMessage(askMessageId)!)?.deliverables ?? []).toEqual([]);
+  });
+
+  it("requires an explicit review branch before rewriting a delivered branch with an implicit reviewer", async () => {
+    const { graph, wReview, impl, sha } = await startReview({ confirm: true });
+    await reportTurn(wReview, report({ summary: "Reviewed A", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Use A?" }).data.messageId;
+    endWorker(wReview);
+
+    const branch = "feature/review-target-b";
+    git(repoDir, "switch", "-c", branch, "main");
+    git(repoDir, "commit", "--allow-empty", "-m", "deliver B");
+    const shaB = git(repoDir, "rev-parse", "HEAD");
+    const deliverB = () => ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "impl", branch, commit: shaB });
+    expect(deliverB).toThrow(/review.*base/);
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "impl")?.artifact).toMatchObject({ branch: impl.branch, commit: sha });
+    expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBeFalsy();
+
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id, specJson: JSON.stringify({ updateSteps: [{ key: "review", base: branch }] }),
+    });
+    deliverB();
+    const next = startStep(graph.id, "review");
+    expect(ledger.getWorktreeTask(next)?.checkout).toMatchObject({ kind: "review", branch, expected: shaB });
+    await runWorktreeCreate(next);
+    expect(git(workerRow(next).worktree_path, "rev-parse", "HEAD")).toBe(shaB);
+    expect(stepState(graph.id, "docs")).toBe("pending");
+  });
+
+  it("allows a diagnostic checkout but rejects PASS when the replacement delivery is missing", async () => {
+    const { graph, wReview, sha } = await startReview({ confirm: true });
+    await reportTurn(wReview, report({ summary: "Reviewed A", verdict: "PASS", sha }));
+    await runVerify();
+    endWorker(wReview);
+    git(repoDir, "commit", "--allow-empty", "-m", "not on the reviewed branch");
+    const shaB = git(repoDir, "rev-parse", "HEAD");
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "impl", commit: shaB });
+    const next = activeWorkerOf(graph.id, "review");
+    expect(ledger.getWorktreeTask(next)?.checkout).toMatchObject({ kind: "review", expected: shaB });
+    await runWorktreeCreate(next);
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "impl")?.artifact?.commit).toBe(shaB);
+    expect(git(workerRow(next).worktree_path, "rev-parse", "HEAD")).toBe(sha);
+    await reportTurn(next, report({ summary: "Reviewed the fallback", verdict: "PASS", sha }));
+    if (enqueued.some((a) => a.type === "review.verify")) await runVerify();
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(node.artifact?.reviewVerdict).toBeUndefined();
+    expect(node.artifact?.verifiedCommit).toBeUndefined();
+    expect(node.waitReason).toBe("review_failed");
+    expect(pmTexts().some((text) => text.includes(shaB))).toBe(true);
+    expect(stepState(graph.id, "docs")).toBe("pending");
+  });
+
+  it("keeps previous review files on the old card but never attaches them to a fresh checkpoint", async () => {
+    const { graph, wReview, impl, sha } = await startReview({ confirm: true });
+    const verdictFile = join(workerRow(wReview).worktree_path, "verdict-a.md");
+    writeFileSync(verdictFile, "# Verdict for A\n");
+    await reportTurn(wReview, report({ summary: "Reviewed A", verdict: "PASS", sha, files: `\n- [Verdict A](${verdictFile})` }));
+    await runVerify();
+    const older = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release A?" }).data.messageId;
+    expect(askOf(ledger.getMessage(older)!)?.deliverables?.map((item) => item.label)).toEqual(["Verdict A"]);
+    endWorker(wReview);
+
+    git(impl.worktree_path, "commit", "--allow-empty", "-m", "Deliver B");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaB = git(impl.worktree_path, "rev-parse", "HEAD");
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "impl", commit: shaB });
+    const next = activeWorkerOf(graph.id, "review");
+    await runWorktreeCreate(next);
+    await reportTurn(next, report({ summary: "Reviewed B", verdict: "PASS", sha: shaB }));
+    await runVerify();
+    const newer = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release B?" }).data.messageId;
+    expect(askOf(ledger.getMessage(newer)!)?.deliverables ?? []).toEqual([]);
+    const oldAsk = askOf(ledger.getMessage(older)!);
+    expect(oldAsk?.closed).toBe(true);
+    expect(oldAsk?.deliverables?.map((item) => item.label)).toEqual(["Verdict A"]);
+  });
+
+  it("records an ordinary answer without reusing the prior PASS if its new review turn is interrupted", async () => {
+    const { graph, wReview, sha } = await startReview({ confirm: true });
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Which locale?" }).data.messageId;
+    await reportTurn(wReview, report({ summary: "Earlier PASS", verdict: "PASS", sha }));
+    await runVerify();
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "review")?.artifact).toMatchObject({ reviewVerdict: "PASS", verifiedCommit: sha });
+    expect(askOf(ledger.getMessage(askMessageId)!)?.gateRef?.checkpoint).toBeUndefined();
+
+    ledger.decideTaskNode(graph.id, "review", { askMessageId, note: "English", clientId: "review-locale" });
+    endWorker(wReview);
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review" });
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(node.decision?.note).toBe("English");
+    expect(askOf(ledger.getMessage(askMessageId)!)?.answered).toBe(true);
+    expect(node.artifact?.reviewVerdict).toBeUndefined();
+    expect(node.artifact?.verifiedCommit).toBeUndefined();
+  });
+
+  it("allows manual release but does not publish a rejected PASS or reuse its summary", async () => {
+    const { graph, wReview } = await startReview();
+    const unrelated = git(repoDir, "rev-parse", "main");
+    await reportTurn(wReview, report({ summary: "PASS from an unrelated revision", verdict: "PASS", sha: unrelated }));
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    endWorker(wReview);
+    const released = ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review", note: "PM released manually" }).data.graph;
+    const review = released.nodes.find((n) => n.key === "review")!;
+    expect(review.status).toBe("done");
+    expect(review.artifact?.reviewVerdict).toBeUndefined();
+    expect(review.artifact?.verifiedCommit).toBeUndefined();
+    const downstream = sessionOf(activeWorkerOf(graph.id, "docs"));
+    const handoff = db.get<{ text: string }>("SELECT text FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", downstream.conversation_id)?.text;
+    expect(handoff).toContain("PM released manually");
+    expect(handoff).not.toContain("PASS from an unrelated revision");
+  });
+
+  it.each([false, true])("expires a checkpoint when a working step changes review mode from %s", async (review) => {
+    const { graph, wReview, sha } = await startReview({ confirm: true, review });
+    await reportTurn(wReview, report({ summary: "Prior result", ...(review ? { verdict: "PASS", sha } : {}) }));
+    if (review) await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Use the prior result?" }).data.messageId;
+    endWorker(wReview);
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id, specJson: JSON.stringify({ updateSteps: [{ key: "review", review: !review }] }),
+    });
+    expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBe(true);
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(stateOf(node)).toBe("waiting:pm");
+    expect(node.artifact?.reviewVerdict).toBeUndefined();
+    expect(stepState(graph.id, "docs")).toBe("pending");
+  });
+
+  it.each(["replace", "send"])("expires a verified checkpoint when a fresh attempt uses %s", async (mode) => {
+    const { graph, wReview, sha } = await startReview({ confirm: true });
+    await reportTurn(wReview, report({ summary: "Passed before retry", verdict: "PASS", sha }));
+    await runVerify();
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Release the first result?" }).data.messageId;
+    let worker = wReview;
+    if (mode === "replace") worker = startStep(graph.id, "review");
+    else ledger.hubCall(lin.sessionId, "worker.send", { workerId: wReview, text: "Check this again" });
+    expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBe(true);
+    endWorker(worker);
+    const released = ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review" }).data.graph;
+    expect(released.nodes.find((n) => n.key === "review")!.artifact?.reviewVerdict).toBeUndefined();
+  });
+
+  it.each([false, true])("preserves an ordinary review question when answered=%s", async (answered) => {
+    const { graph, wReview } = await startReview({ confirm: true });
+    endWorker(wReview);
+    const askMessageId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "Which locale?" }).data.messageId;
+    if (answered) ledger.decideTaskNode(graph.id, "review", { askMessageId, note: "English", clientId: "locale" });
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review" });
+    endWorker(activeWorkerOf(graph.id, "docs"));
+    endWorker(startStep(graph.id, "impl"));
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "impl" });
+    const node = graphNow(graph.id).nodes.find((n) => n.key === "review")!;
+    expect(node.gateQuestion).toBe("Which locale?");
+    if (answered) {
+      expect(node.decision?.note).toBe("English");
+      const session = sessionOf(node.activeWorkerId!);
+      expect(db.get<{ text: string }>("SELECT text FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", session.conversation_id)?.text).toContain("English");
+    } else {
+      expect(stateOf(node)).toBe("waiting:user");
+      expect(askOf(ledger.getMessage(askMessageId)!)?.closed).toBeFalsy();
+    }
+  });
+
   const waitsForFirstTurn = (workerId: WorkerId) => {
     const s = sessionOf(workerId);
     const first = db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", s.conversation_id)!;
@@ -781,21 +1090,178 @@ describe("审查步骤只查不修", () => {
     expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "done", "done"]);
   });
 
-  it("重开的 impl 还在跑时重派 review：审查在独立 detached 目录照常开工，不收工在跑的 impl Worker", async () => {
-    const { graph, wReview, impl } = await startReview();
+  it("重开 impl 未完成时禁止抢跑重派或放行 review；独立 base 补审不受影响，impl 交付新提交 B 后必须经 B 审过才推进下游", async () => {
+    const { graph, wReview, impl, sha } = await startReview();
     endWorker(wReview);
     const wImpl2 = startStep(graph.id, "impl");
     await runWorktreeSync(wImpl2);
     expect(workerRow(wImpl2)).toMatchObject({ status: "open", worktree_path: impl.worktree_path });
 
-    const wReview2 = startStep(graph.id, "review");
-    expect(workerRow(wReview2)).toMatchObject({ status: "open", branch: null });
-    expect(workerRow(wReview2).worktree_path).not.toBe(impl.worktree_path);
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+    expect(() => startStep(graph.id, "docs")).toThrow(/前置步骤「review」尚未完成/);
+    expect(() => ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "review" })).toThrow(/前置步骤「impl」尚未完成/);
+    expect(() =>
+      ledger.hubCall(lin.sessionId, "graph.patch", { graphId: graph.id, specJson: JSON.stringify({ doneSteps: ["review"] }) }),
+    ).toThrow(/前置步骤「impl」尚未完成/);
     expect(workerRow(wImpl2).status).toBe("open");
-    expect(graphNow(graph.id).nodes[0]).toMatchObject({ status: "running", activeWorkerId: wImpl2 });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["running", "waiting:pm", "pending"]);
+
+    git(repoDir, "checkout", "-b", "hub/indep-target");
+    writeFileSync(join(repoDir, "indep.ts"), "export const indep = 1;\n");
+    git(repoDir, "add", "indep.ts");
+    git(repoDir, "commit", "-m", "indep");
+    git(repoDir, "push", "origin", "hub/indep-target");
+    const indepSha = git(repoDir, "rev-parse", "HEAD");
+    git(repoDir, "checkout", "main");
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id,
+      specJson: JSON.stringify({
+        addSteps: [{ key: "indep-review", title: "独立补审", review: true, vendor: "codex", base: "hub/indep-target", deps: [] }],
+      }),
+    });
+    const wIndep = startStep(graph.id, "indep-review");
+    await runWorktreeCreate(wIndep);
+    await reportTurn(wIndep, report({ summary: "独立补审通过", verdict: "PASS", sha: indepSha }));
+    await runVerify();
+    expect(stepState(graph.id, "indep-review")).toBe("done");
+
+    await reportTurn(wImpl2, report({ status: "有问题", summary: "待确认边界", questions: "是否一并修空列表？" }));
+    expect(stepState(graph.id, "impl")).toBe("waiting:pm");
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+
+    enqueued.length = 0;
+    ledger.hubCall(lin.sessionId, "worker.send", { workerId: wImpl2, text: "一并修好后提交" });
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 3;\n");
+    git(impl.worktree_path, "commit", "-am", "fix B");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaB = git(impl.worktree_path, "rev-parse", "HEAD");
+    expect(shaB).not.toBe(sha);
+    await reportTurn(wImpl2, report({ summary: "提交 B 完成" }));
+
+    expect(stepState(graph.id, "impl")).toBe("done");
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    expect(stepState(graph.id, "docs")).toBe("pending");
+    expect(pmTexts().some((t) => t.includes("轮到了：review"))).toBe(true);
+
+    const wReview2 = startStep(graph.id, "review");
+    await runWorktreeCreate(wReview2);
+    await reportTurn(wReview2, report({ summary: "误拿旧提交报 PASS", verdict: "PASS", sha }));
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    expect(stepState(graph.id, "docs")).toBe("pending");
+
+    enqueued.length = 0;
+    ledger.hubCall(lin.sessionId, "worker.send", { workerId: wReview2, text: "核对最新提交重新给出结论" });
+    await reportTurn(wReview2, report({ summary: "提交 B 审查通过", verdict: "PASS", sha: shaB }));
+    await runVerify();
+    expect(stepState(graph.id, "review")).toBe("done");
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "review")?.artifact).toMatchObject({
+      reviewVerdict: "PASS",
+      verifiedCommit: shaB,
+    });
+    expect(stepState(graph.id, "docs")).toBe("running");
   });
 
-  it("build 与 accept 共用目录后重开：先 build 后 accept、先 accept 后 build 都报冲突，收工占用者后重开 build 仍在原分支和实现提交上", async () => {
+  it("review 已在提交 A 判 PASS 完成后重开 impl 并推提交 B：旧 PASS 立即失效重审 B，绝不拿旧绿灯放行下游", async () => {
+    const graph = createGraph([
+      { key: "impl", title: "实现", brief: "修好翻页", deps: [] },
+      { key: "review", title: "独立审查", brief: "重点看游标边界", review: true, vendor: "codex", deps: ["impl"] },
+      { key: "docs", title: "补文档", deps: ["review"] },
+    ]);
+    const wImpl1 = activeWorkerOf(graph.id, "impl");
+    await runWorktreeCreate(wImpl1);
+    const impl = workerRow(wImpl1);
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 2;\n");
+    git(impl.worktree_path, "commit", "-am", "commit A");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaA = git(impl.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wImpl1, report({ summary: "提交 A 完成" }));
+
+    const wReview1 = activeWorkerOf(graph.id, "review");
+    await runWorktreeCreate(wReview1);
+    await reportTurn(wReview1, report({ summary: "提交 A 审查通过", verdict: "PASS", sha: shaA }));
+    await runVerify();
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "waiting:pm"]);
+
+    const wImpl2 = startStep(graph.id, "impl");
+    await runWorktreeSync(wImpl2);
+    const afterReopen = graphNow(graph.id);
+    expect(afterReopen.nodes.map(stateOf)).toEqual(["running", "pending", "pending"]);
+    expect(afterReopen.nodes[1]!.artifact).toEqual({ reviewEvidenceInvalidated: true });
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+    expect(() => startStep(graph.id, "docs")).toThrow(/前置步骤「review」尚未完成/);
+
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id,
+      specJson: JSON.stringify({ updateSteps: [{ key: "docs", brief: "写进 README" }] }),
+    });
+
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 3;\n");
+    git(impl.worktree_path, "commit", "-am", "commit B");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    const shaB = git(impl.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wImpl2, report({ summary: "提交 B 完成" }));
+
+    const afterImplB = graphNow(graph.id);
+    expect(afterImplB.nodes.map(stateOf)).toEqual(["done", "running", "pending"]);
+    expect(afterImplB.nodes[2]!.activeWorkerId).toBeNull();
+    expect(() => ledger.hubCall(lin.sessionId, "graph.finish", { graphId: graph.id, summary: "提前结束" })).toThrow(/还有未完成的节点/);
+
+    const wReview2 = activeWorkerOf(graph.id, "review");
+    expect(wReview2).not.toBe(wReview1);
+    await runWorktreeCreate(wReview2);
+    expect(git(workerRow(wReview2).worktree_path, "rev-parse", "HEAD")).toBe(shaB);
+    await reportTurn(wReview2, report({ summary: "提交 B 审查通过", verdict: "PASS", sha: shaB }));
+    await runVerify();
+
+    const finalGraph = graphNow(graph.id);
+    expect(finalGraph.nodes.map(stateOf)).toEqual(["done", "done", "running"]);
+    expect(finalGraph.nodes[1]!.artifact).toMatchObject({ reviewVerdict: "PASS", verifiedCommit: shaB });
+  });
+
+  it("跨已完与跳过中间步重开 impl、confirm 检查点旧卡以及 worker.send 重开均失效旧审查并守住前置依赖", async () => {
+    const graph = createGraph([
+      { key: "impl", title: "实现", brief: "写核心逻辑", deps: [] },
+      { key: "mid", title: "整理配置", brief: "补配置", deps: ["impl"] },
+      { key: "opt", title: "可选步骤", deps: ["mid"] },
+      { key: "review", title: "独立审查", brief: "静态审查", review: true, confirm: true, vendor: "codex", deps: ["opt"] },
+      { key: "docs", title: "补文档", brief: "写文档", deps: ["review"] },
+    ]);
+    ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "opt", reason: "本次无需" });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["running", "pending", "skipped", "pending", "pending"]);
+
+    const wImpl1 = activeWorkerOf(graph.id, "impl");
+    await runWorktreeCreate(wImpl1);
+    const impl = workerRow(wImpl1);
+    writeFileSync(join(impl.worktree_path, "a.ts"), "export const a = 10;\n");
+    git(impl.worktree_path, "commit", "-am", "impl A");
+    git(impl.worktree_path, "push", "origin", impl.branch!);
+    await reportTurn(wImpl1, report({ summary: "impl A 完成" }));
+
+    const wMid1 = activeWorkerOf(graph.id, "mid");
+    await runWorktreeSync(wMid1);
+    const shaA = git(impl.worktree_path, "rev-parse", "HEAD");
+    await reportTurn(wMid1, report({ summary: "mid 完成" }));
+
+    const wReview1 = activeWorkerOf(graph.id, "review");
+    await runWorktreeCreate(wReview1);
+    await reportTurn(wReview1, report({ summary: "A 审过待确认", verdict: "PASS", sha: shaA }));
+    await runVerify();
+    expect(stepState(graph.id, "review")).toBe("waiting:pm");
+    const askId = ledger.hubCall(lin.sessionId, "ask", { graphId: graph.id, node: "review", text: "采纳提交 A 的审查结论吗？" }).data.messageId;
+    endWorker(wReview1);
+
+    db.run("UPDATE workers SET status = 'open' WHERE id = ?", wImpl1);
+    ledger.hubCall(lin.sessionId, "worker.send", { workerId: wImpl1, text: "回退重改 impl" });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["running", "done", "skipped", "pending", "pending"]);
+    expect(graphNow(graph.id).nodes.find((n) => n.key === "review")?.artifact).toEqual({ reviewEvidenceInvalidated: true });
+    expect(askOf(ledger.getMessage(askId)!)).toMatchObject({ closed: true });
+    expect(() => startStep(graph.id, "review")).toThrow(/前置步骤「impl」尚未完成/);
+
+    db.run("UPDATE workers SET status = 'open' WHERE id = ?", wMid1);
+    expect(() => ledger.hubCall(lin.sessionId, "worker.send", { workerId: wMid1, text: "抢跑重开 mid" })).toThrow(/前置步骤「impl」尚未完成/);
+  });
+
+  it("build 与 accept 共用目录后重开：依赖存在时受前置与下游守卫约束，拆边独立后双向均由目录占用守卫拦截", async () => {
     const graph = createGraph([
       { key: "build", title: "实现", brief: "完成开发", deps: [] },
       { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
@@ -808,11 +1274,22 @@ describe("审查步骤只查不修", () => {
 
     const wBuild2 = startStep(graph.id, "build");
     expect(workerRow(wBuild2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
-    expect(() => startStep(graph.id, "accept")).toThrow(new RegExp(`Worker #${wBuild2} 占用.*worker end ${wBuild2}`));
+    expect(() => startStep(graph.id, "accept")).toThrow(/前置步骤「build」尚未完成/);
     expect(workerRow(wBuild2).status).toBe("open");
     expect(stepState(graph.id, "build")).toBe("running");
     expect(stepState(graph.id, "accept")).toBe("waiting:pm");
     endWorker(wBuild2);
+    expect(() => startStep(graph.id, "accept")).toThrow(/前置步骤「build」尚未完成/);
+
+    ledger.hubCall(lin.sessionId, "graph.patch", {
+      graphId: graph.id,
+      specJson: JSON.stringify({ removeEdges: [{ from: "build", to: "accept" }] }),
+    });
+
+    const wBuild2b = startStep(graph.id, "build");
+    expect(workerRow(wBuild2b)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
+    expect(() => startStep(graph.id, "accept")).toThrow(new RegExp(`Worker #${wBuild2b} 占用.*worker end ${wBuild2b}`));
+    endWorker(wBuild2b);
 
     const wAccept2 = startStep(graph.id, "accept");
     expect(workerRow(wAccept2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
@@ -831,7 +1308,7 @@ describe("审查步骤只查不修", () => {
     expect(git(build.worktree_path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(build.branch);
   });
 
-  it("自动推进要接手的目录被重开的上游 Worker 占着：下游停在 waiting:pm 并说明占用者，不收工在跑的上游", async () => {
+  it("重开上游在跑时拒绝 graph.done 提前放行下游；自动推进要接手的目录仍有未收工 Worker 占着时停在 waiting:pm", async () => {
     const graph = createGraph([
       { key: "build", title: "实现", brief: "完成开发", deps: [] },
       { key: "accept", title: "验收", brief: "跑验收", deps: ["build"] },
@@ -843,10 +1320,16 @@ describe("审查步骤只查不修", () => {
     endWorker(wAccept);
     const wBuild2 = startStep(graph.id, "build");
 
+    expect(() => ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "accept" })).toThrow(/前置步骤「build」尚未完成/);
+    expect(stepState(graph.id, "ship")).toBe("pending");
+
+    endWorker(wBuild2);
+    ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "build" });
+    db.run("UPDATE workers SET status = 'open' WHERE id = ?", wBuild2);
+
     const done = ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "accept" });
     expect(done.text).toContain(`Worker #${wBuild2} 占用`);
     expect(stepState(graph.id, "ship")).toBe("waiting:pm");
     expect(workerRow(wBuild2)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
-    expect(graphNow(graph.id).nodes[0]).toMatchObject({ status: "running", activeWorkerId: wBuild2 });
   });
 });

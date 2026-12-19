@@ -1,5 +1,3 @@
-// Invariant: updateSteps mutates step configuration only and never transitions a waiting step to pending or dispatches a Worker.
-
 import { readStepNoOuterSandbox, writeStepNoOuterSandbox } from "../sandbox-approvals.ts";
 import { assertStepSandboxRequest } from "./sandbox.ts";
 import { taskNodeStatusText } from "../../../shared/domain.ts";
@@ -20,7 +18,7 @@ import { readWorkerCapabilities, writeWorkerCapabilities } from "../capability-r
 import { fail, type Pending } from "../context.ts";
 import { syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
 import { markStepDoneIn } from "./lifecycle.ts";
-import { recomputeGraphProgressIn } from "./progress.ts";
+import { invalidateStaleReviewIn, recomputeGraphProgressIn } from "./progress.ts";
 import { artifactWithoutWaitReason, toTaskNode } from "./rows.ts";
 import {
   assertReviewStepsHaveTarget,
@@ -197,7 +195,7 @@ function patchedEdges(
     const fk = validateNodeKey(ae.from);
     const tk = validateNodeKey(ae.to);
     const target = nodesByKey.get(tk);
-    if (target !== undefined && (target.status === "running" || target.status === "done")) {
+    if (target !== undefined && isLocked(target)) {
       throw fail("conflict", `节点「${tk}」${statusOf(target)}，不能向其追加前置依赖`);
     }
     put(fk, tk);
@@ -288,6 +286,7 @@ interface PatchPlan {
   updates: PreparedUpdate[];
   doneSteps: TaskNodeDbRow[];
   finalEdges: TaskEdge[];
+  changedTargets: Set<TaskNodeKey>;
   rankOf: Map<TaskNodeKey, number>;
   nextGoal: string | null | undefined;
 }
@@ -328,12 +327,34 @@ function planPatch(g: TaskGraphCtx, caller: PmCaller, args: HubArgs<"graph.patch
     ],
     finalEdges,
   );
-  return { graphRow, patch, lists, existingNodes, nodesByKey, removeKeySet, added, updates, doneSteps, finalEdges, rankOf, nextGoal };
+  const changedTargets = changedDependencyTargets(existingEdges, finalEdges);
+  for (const u of updates) {
+    if (u.cur.base !== u.nextBase || u.cur.review !== u.nextReview || u.cur.brief !== u.nextBrief || u.cur.role !== u.nextRole) {
+      changedTargets.add(u.cur.node_key);
+    }
+  }
+  for (const key of changedTargets) {
+    if (nodesByKey.get(key)?.review !== 1 && updatedByKey.get(key)?.nextReview !== 1) changedTargets.delete(key);
+  }
+  return { graphRow, patch, lists, existingNodes, nodesByKey, removeKeySet, added, updates, doneSteps, finalEdges, rankOf, nextGoal, changedTargets };
+}
+
+function changedDependencyTargets(before: TaskEdgeDbRow[], after: TaskEdge[]): Set<TaskNodeKey> {
+  const removed = new Map(before.map((e) => [edgeSig(e.from_key, e.to_key), e.to_key]));
+  const changed = new Set<TaskNodeKey>();
+  for (const edge of after) {
+    if (!removed.delete(edgeSig(edge.fromKey, edge.toKey))) changed.add(edge.toKey);
+  }
+  return new Set([...changed, ...removed.values()]);
 }
 
 function applyPatchIn(g: TaskGraphCtx, p: Pending, plan: PatchPlan): void {
   const { graphRow, patch } = plan;
   const t = g.now();
+  for (const key of plan.changedTargets) {
+    const node = plan.nodesByKey.get(key);
+    if (node) invalidateStaleReviewIn(g, p, node, t, "patch");
+  }
   if (patch.title !== undefined) {
     g.db.run("UPDATE task_graphs SET title = ?, updated_at = ? WHERE id = ?", validateGraphTitle(patch.title), t, graphRow.id);
   }
@@ -349,7 +370,8 @@ function applyPatchIn(g: TaskGraphCtx, p: Pending, plan: PatchPlan): void {
   }
   g.db.run("DELETE FROM task_graph_edges WHERE graph_id = ?", graphRow.id);
   for (const e of plan.finalEdges) insertEdgeRow(g.db, graphRow.id, e);
-  for (const node of plan.doneSteps) {
+  const orderedDone = [...plan.doneSteps].sort((a, b) => (plan.rankOf.get(a.node_key) ?? 0) - (plan.rankOf.get(b.node_key) ?? 0));
+  for (const node of orderedDone) {
     if (node.status !== "done") markStepDoneIn(g, p, node, { nodeKey: node.node_key });
   }
 }
@@ -374,9 +396,13 @@ export function patchIn(
   const plan = planPatch(g, caller, args, context);
   const { graphRow, existingNodes } = plan;
   const wasAllSettled = existingNodes.length > 0 && existingNodes.every((n) => n.status === "done");
+  const newlyDone = new Set<TaskNodeKey>([
+    ...plan.doneSteps.filter((n) => n.status !== "done").map((n) => n.node_key),
+    ...plan.lists.skip.map(validateNodeKey),
+  ]);
   applyPatchIn(g, p, plan);
   const refreshedRow = getGraphRow(g.db, graphRow.id)!;
-  const progress = recomputeGraphProgressIn(g, p, refreshedRow, caller, context);
+  const progress = recomputeGraphProgressIn(g, p, refreshedRow, caller, context, newlyDone.size > 0 ? { unblockedBy: newlyDone } : undefined);
   syncDeliveryNoteAfterProgressIn(g, p, refreshedRow, wasAllSettled);
   const graph = publishGraphIn(g, p, graphRow.id);
   const progressNote = unlockedNoteOf(progress, graph).replace(/^；/u, "");

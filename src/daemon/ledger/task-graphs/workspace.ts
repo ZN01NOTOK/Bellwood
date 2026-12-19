@@ -1,11 +1,11 @@
 // Invariant: Workspace lineage is derived purely from Task Graph edges and step flags (review, skipped, base);
 // review and skipped steps are pass-through nodes that never create or contest a mutable worktree.
 import { existsSync } from "node:fs";
-import type { TaskNodeKey } from "../../../shared/domain.ts";
+import { taskNodeStatusText, type TaskNodeKey } from "../../../shared/domain.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { Db } from "../../store/index.ts";
 import { fail } from "../context.ts";
-import { readStoredArtifact, workerIdsOf } from "./rows.ts";
+import { readStoredArtifact, toTaskNode, workerIdsOf } from "./rows.ts";
 import type { KeyAdjacency, StepWorkspacePlan, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
 export type StepMaps = { byKey: ReadonlyMap<TaskNodeKey, TaskNodeDbRow>; incoming: KeyAdjacency; outgoing: KeyAdjacency };
@@ -244,11 +244,14 @@ function latestWorktreeWorker(db: Db, projectId: number, step: TaskNodeDbRow): U
 
 const REPORTED_COMMIT = /\b[0-9a-f]{7,40}\b/i;
 
+export const parseDeliveredCommit = (value: string | undefined): string | null =>
+  REPORTED_COMMIT.exec(value ?? "")?.[0]?.toLowerCase() ?? null;
+
 function readWorkspaceDelivery(step: TaskNodeDbRow): { branch: string | null; commit: string | null } {
   const { artifact } = readStoredArtifact(step.artifact_json);
   return {
     branch: artifact?.branch?.trim() || null,
-    commit: REPORTED_COMMIT.exec(artifact?.commit ?? "")?.[0]?.toLowerCase() ?? null,
+    commit: parseDeliveredCommit(artifact?.commit),
   };
 }
 
@@ -374,7 +377,7 @@ export function graphStillUsesStepWorktree(db: Db, projectId: number, maps: Step
   return false;
 }
 
-function resolveReviewPlan(db: Db, input: PlanInput): Extract<StepWorkspacePlan, { kind: "review" }> {
+export function resolveReviewPlan(db: Db, input: PlanInput): Extract<StepWorkspacePlan, { kind: "review" }> {
   const { graphRow, step } = input;
   if (step.base !== null) return { kind: "review", branch: step.base };
   const target = resolveImplicitReviewTarget(step.node_key, input);
@@ -412,21 +415,62 @@ export function resolveWorkspacePlan(db: Db, input: PlanInput): StepWorkspacePla
   return { kind: "fork", baseBranch: w.branch };
 }
 
+export function findIncompleteUpstream(
+  startKey: TaskNodeKey,
+  byKey: ReadonlyMap<TaskNodeKey, TaskNodeDbRow>,
+  incoming: KeyAdjacency,
+): TaskNodeDbRow | null {
+  const queue = [...(incoming.get(startKey) ?? [])];
+  const visited = new Set<TaskNodeKey>([startKey]);
+  let head = 0;
+  while (head < queue.length) {
+    const k = queue[head++]!;
+    if (visited.has(k)) continue;
+    visited.add(k);
+    const n = byKey.get(k);
+    if (n === undefined) continue;
+    if (n.status !== "done") return n;
+    for (const prev of incoming.get(k) ?? []) {
+      if (!visited.has(prev)) queue.push(prev);
+    }
+  }
+  return null;
+}
+
+export function assertUpstreamsDone(
+  nodeKey: TaskNodeKey,
+  byKey: ReadonlyMap<TaskNodeKey, TaskNodeDbRow>,
+  incoming: KeyAdjacency,
+  action: string,
+): void {
+  const blocking = findIncompleteUpstream(nodeKey, byKey, incoming);
+  if (blocking === null) return;
+  throw fail(
+    "conflict",
+    `步骤「${nodeKey}」的前置步骤「${blocking.node_key}」尚未完成（${taskNodeStatusText(toTaskNode(blocking), "pm")}），不能${action}`,
+  );
+}
+
+export function* downstreamStepKeys(startKey: TaskNodeKey, outgoing: KeyAdjacency): IterableIterator<TaskNodeKey> {
+  const queue = [...(outgoing.get(startKey) ?? [])];
+  const visited = new Set<TaskNodeKey>([startKey]);
+  for (let head = 0; head < queue.length; head++) {
+    const key = queue[head]!;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    yield key;
+    queue.push(...(outgoing.get(key) ?? []));
+  }
+}
+
 export function findActiveDownstream(
   startKey: TaskNodeKey,
   byKey: ReadonlyMap<TaskNodeKey, TaskNodeDbRow>,
   outgoing: KeyAdjacency,
 ): TaskNodeKey | null {
-  const queue = [...(outgoing.get(startKey) ?? [])];
-  const visited = new Set<TaskNodeKey>();
-  while (queue.length > 0) {
-    const k = queue.shift()!;
-    if (visited.has(k)) continue;
-    visited.add(k);
-    const n = byKey.get(k);
-    if (n === undefined) continue;
-    if (n.status === "running" || n.active_worker_id !== null) return k;
-    queue.push(...(outgoing.get(k) ?? []));
+  for (const key of downstreamStepKeys(startKey, outgoing)) {
+    const node = byKey.get(key);
+    if (node !== undefined && (node.status === "running" || node.active_worker_id !== null)) return key;
   }
   return null;
 }

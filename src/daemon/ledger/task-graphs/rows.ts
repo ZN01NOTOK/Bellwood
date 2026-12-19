@@ -1,6 +1,7 @@
 import {
   isTaskNodeWaitingDecision,
   TASK_NODE_WAIT_REASONS,
+  type MessageId,
   type TaskArtifact,
   type TaskDecision,
   type TaskNode,
@@ -46,7 +47,9 @@ export function readyOutcomeOf(row: Pick<TaskNodeDbRow, "brief" | "decision_json
   return row.decision_json !== null && workerIdsOf(row).length === 0 ? "settle" : "pm";
 }
 
-type StoredTaskArtifact = TaskArtifact & {
+type DeliveryArtifact = TaskArtifact & { commitRecordedByPm?: true };
+
+type StoredTaskArtifact = DeliveryArtifact & {
   checkpointPending?: boolean;
   checkpointRejectionClientId?: string;
   waitReason?: TaskNodeWaitReason;
@@ -60,7 +63,7 @@ function validWaitReason(value: unknown): TaskNodeWaitReason | undefined {
 }
 
 export function readStoredArtifact(raw: string | null): {
-  artifact: TaskArtifact | null;
+  artifact: DeliveryArtifact | null;
   checkpointPending: boolean;
   checkpointRejectionClientId?: string;
   waitReason?: TaskNodeWaitReason;
@@ -82,7 +85,7 @@ export function readStoredArtifact(raw: string | null): {
 }
 
 export function serializeArtifact(
-  artifact: TaskArtifact | null | undefined,
+  artifact: DeliveryArtifact | null | undefined,
   checkpointPending: boolean,
   checkpointRejectionClientId?: string,
   waitReason?: TaskNodeWaitReason,
@@ -99,6 +102,12 @@ export function serializeArtifact(
 
 export const decisionWakeupClientIdOf = (row: Pick<TaskNodeDbRow, "decision_json" | "artifact_json">): string | undefined =>
   decisionOf(row)?.clientId ?? readStoredArtifact(row.artifact_json).checkpointRejectionClientId;
+
+export function withoutReviewEvidence(artifact: TaskArtifact | null, ordinaryAskId?: MessageId | null): TaskArtifact {
+  const { reviewVerdict: _verdict, verifiedCommit: _commit, summary: _summary, deliverables, ...delivery } = artifact ?? {};
+  const askFiles = ordinaryAskId == null ? [] : (deliverables ?? []).filter((file) => file.origin?.messageId === ordinaryAskId);
+  return { ...delivery, ...(askFiles.length > 0 ? { deliverables: askFiles } : {}), reviewEvidenceInvalidated: true };
+}
 
 export const artifactWithoutCheckpoint = (row: Pick<TaskNodeDbRow, "artifact_json">): string | null =>
   serializeArtifact(readStoredArtifact(row.artifact_json).artifact, false);
@@ -118,10 +127,13 @@ export function isStoredCheckpoint(node: Pick<TaskNodeDbRow, "artifact_json">): 
 }
 
 /** Slim snapshots keep deliverables only on steps waiting for a user decision, to bound snapshot size. */
-function artifactForView(artifact: TaskArtifact | null, waitingDecision: boolean, includeDetails: boolean): TaskArtifact | null {
-  if (artifact?.deliverables === undefined || waitingDecision || includeDetails) return artifact;
-  const { deliverables: _omitted, ...rest } = artifact;
-  return Object.keys(rest).length > 0 ? rest : null;
+function artifactForView(artifact: DeliveryArtifact | null, waitingDecision: boolean, includeDetails: boolean): TaskArtifact | null {
+  if (artifact === null) return null;
+  const showFiles = waitingDecision || includeDetails;
+  if (artifact.commitRecordedByPm === undefined && (artifact.deliverables === undefined || showFiles)) return artifact;
+  const { commitRecordedByPm: _recordedByPm, deliverables, ...rest } = artifact;
+  const visible = showFiles && deliverables !== undefined ? { ...rest, deliverables } : rest;
+  return Object.keys(visible).length > 0 ? visible : null;
 }
 
 export function toTaskNode(row: TaskNodeDbRow, includeDetails = false, waiting?: {

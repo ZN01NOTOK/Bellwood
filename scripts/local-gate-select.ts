@@ -77,8 +77,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/web/lib/palette.test.ts",
-    include: ["src/web/**/*.tsx"],
-    exclude: ["**/*.test.tsx"],
+    include: ["src/web/components/GraphCanvas.tsx", "src/web/components/WorkStatusIcon.tsx"],
   },
   {
     testFile: "src/web/ui/icons.test.ts",
@@ -92,7 +91,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/web/ui/ui-standard.test.tsx",
-    include: ["src/web/components/**/*.tsx", "src/web/ui/**/*.tsx", "src/web/main.tsx"],
+    include: ["src/web/components/**/*.tsx", "src/web/ui/**/*.tsx"],
     exclude: ["**/*.test.tsx"],
   },
   {

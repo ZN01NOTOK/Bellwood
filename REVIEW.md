@@ -29,7 +29,7 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 
 1. Run `node scripts/match-review-rules.ts --git` to match the branch diff (`origin/main...HEAD`), staged and unstaged changes, and non-ignored untracked files against the base rules' `Trigger:` patterns. The base defaults to `origin/main`, falls back to `main`, and can be set with `--base <ref>`. Before editing, append planned paths after `--git`.
 2. A rule applies when at least one changed file matches one of its `Trigger:` patterns. `*` matches inside one path segment, including dotfiles. `**` matches any number of directories, including hidden directories at any nesting depth.
-3. Read the matched `Check:` lines before the diff and ask whether the change could repeat those failures. Some triggers cover a whole layer, so a matched rule may have nothing to do with the change. The rules are reference, not steps to complete or report on, and defects they do not mention count just as much. If no rule applies, only the [reminders for every change](#reminders-for-every-change) remain.
+3. Read the matched `Check:` lines before the diff. Use relevant failures as examples alongside the [reminders for every change](#reminders-for-every-change). A broad match can be irrelevant, and unlisted defects count equally.
 
 ## Grade every finding
 
@@ -136,17 +136,17 @@ Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, 
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`, `src/web/stick-scroll.ts`, `src/web/useStickToBottom.ts`, `src/web/useVirtualRows.ts`, `src/web/useMediaQuery.ts`
 
-Check: [Render the changed screen](docs/review-and-merge.md#verify-on-the-real-surface) narrow and wide at `Default` and `XL` with long unbreakable names: headers, toolbars, and right panels clipped or overlapped there, and sticky or floating controls covered click targets after scrolling. For scrolling and focus, try a small upward scroll while a reply streams, and close a drawer, because both lost the user's position.
+Check: In the [browser comparison](docs/review-and-merge.md#verify-on-the-real-surface), try long unbreakable names at `Default` and `XL` for clipping, then check visible Tab focus and clicks near row edges or floating controls. Streaming, paging and closing a drawer have all undone the reader's last scroll.
 
-Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689, #747
+Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689, #747, #757, #758, #760
 
 ### A rewrite keeps what the old code guaranteed
 
 Trigger: `src/web/**`
 
-Check: Compare each host (drawers, expanded dialogs, mobile) through loading, disconnect and recovery, including what Back restores when two visits share a URL. Rewrites lost the original document, drafts, sender identity, read-only and archived states, and fallbacks for unknown values, so confirm intended removals in the PR body.
+Check: Compare drawers, expanded dialogs and mobile through loading, disconnect and recovery, tracing where typing goes and what Back restores on separate visits to the same URL. Confirm intended removals in the PR body, since rewrites lost drafts, documents, sender identity, read-only and archived states, and fallbacks for unknown values.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752, #757
 
 ### Feishu replay and transient-error paths settle cleanly
 

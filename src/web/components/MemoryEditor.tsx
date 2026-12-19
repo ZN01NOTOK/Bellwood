@@ -825,7 +825,7 @@ export function MemoryEditor({
           placeholder={MEMORY_PLACEHOLDER}
           rows={8}
           disabled={readOnly}
-          className="type-code min-h-40 max-h-[55vh] rounded-panel"
+          className="type-code min-h-40 max-h-[55vh]"
           value={text}
           onChange={(e) => {
             if (!readOnly) {

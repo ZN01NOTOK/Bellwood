@@ -2,10 +2,10 @@ import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 
 const FIELD =
-  "w-full rounded-pill border border-transparent bg-slot-bg px-3 type-row text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus:field-focus aria-invalid:border-danger disabled:cursor-default disabled:bg-disabled disabled:text-disabled-foreground";
+  "w-full border border-transparent bg-slot-bg px-3 type-row text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus:field-focus aria-invalid:border-danger disabled:cursor-default disabled:bg-disabled disabled:text-disabled-foreground";
 
 export function Input({ className, ...props }: React.ComponentProps<"input">) {
-  return <input data-slot="input" className={cn(FIELD, "h-8 pointer-coarse:h-11", className)} {...props} />;
+  return <input data-slot="input" className={cn(FIELD, "rounded-pill h-8 pointer-coarse:h-11", className)} {...props} />;
 }
 
 const BARE_FIELD =

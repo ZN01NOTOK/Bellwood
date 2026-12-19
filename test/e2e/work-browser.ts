@@ -8,6 +8,7 @@ import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import { API_PATHS, bundledModelCatalog, MESSAGE_PAGE_SIZE, type StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
+import { RADII_PX } from "../../src/shared/ui-tokens.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
@@ -742,6 +743,17 @@ for (const outcome of ["success", "retry", "leave"]) void it("covered model " + 
   await button("Save").waitFor({ state: "detached" });
   assert.equal(await model.innerText(), "haiku");
   assert.equal(count, outcome === "retry" ? 2 : 1);
+});
+
+void it("keeps multiline Memory text inside the rendered corners", async t => {
+  const { page } = await coveredPanel(t, 960, "memory");
+  const memory = page.getByRole("textbox", { name: "Memory" });
+  await memory.fill(Array.from({ length: 8 }, (_, i) => `- [rule] Line ${i + 1}`).join("\n"));
+  const corners = await memory.evaluate(el => {
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    return [style.borderTopLeftRadius, style.borderBottomLeftRadius];
+  });
+  assert.deepEqual(corners, Array(2).fill(`${RADII_PX.panel}px`));
 });
 
 for (const exit of ["project", "chat", "close", "send"]) void it("covered memory " + exit, async t => {

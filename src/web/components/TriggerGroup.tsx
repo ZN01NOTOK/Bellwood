@@ -242,7 +242,7 @@ export function TriggerGroup({ pmId, triggers, disabled = false }: { pmId: numbe
   const ended = triggers.filter((trigger) => trigger.status !== "active").sort((a, b) => b.updatedAt - a.updatedAt);
   const full = open.length >= TRIGGERS_PER_PM_MAX;
   return (
-    <SettingsGroup label="Triggers">
+    <SettingsGroup label="Triggers" className="trigger-list">
       {open.map((trigger) => (
         <TriggerItem key={trigger.id} trigger={trigger} disabled={disabled} />
       ))}

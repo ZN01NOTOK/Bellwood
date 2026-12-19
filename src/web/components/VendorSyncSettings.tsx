@@ -100,7 +100,7 @@ function VendorSyncItemRow({
         </div>
       </div>
       {expanded && (
-        <div id={detailId} className="-mx-2 mt-1.5 grid min-w-0 grid-cols-1 gap-2 rounded-sm bg-panel px-3 py-2.5 text-xs">
+        <div id={detailId} className="vendor-sync-detail -mx-2 mt-1.5 grid min-w-0 grid-cols-1 gap-2 rounded-sm bg-panel px-3 py-2.5 text-xs">
           {details}
         </div>
       )}

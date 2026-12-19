@@ -305,7 +305,6 @@ html[data-ui-scale="xl"] {
   --graph-cancelled-ink: #555555;
   --settings-sheet: #f4f4f4;
   --preferences-surface: #ffffff;
-  --preferences-nav: #fcfcfc;
   --preferences-line: #e3e3e3;
   --preferences-chosen: #e8e8e8;
   --preferences-hover: #f2f2f2;
@@ -517,7 +516,6 @@ html[data-ui-scale="xl"] {
     --graph-cancelled-ink: #9daaba;
     --settings-sheet: #252525;
     --preferences-surface: #212121;
-    --preferences-nav: #1c1c1c;
     --preferences-line: #434343;
     --preferences-chosen: #2a2a2a;
     --preferences-hover: #303030;
@@ -1138,19 +1136,30 @@ input[type="search"]::-webkit-search-cancel-button {
     height: 1rem;
     background: var(--preferences-thumb);
   }
+  [data-shell="desktop"] .switch-track .switch-thumb { background: var(--preferences-thumb); }
+  [data-shell="desktop"] .switch-track-off:not(:disabled),
   .settings-switch.switch-track-off:not(:disabled) {
     background-color: var(--preferences-switch-off);
     box-shadow: none;
   }
+  [data-shell="desktop"] .switch-track-on:not(:disabled),
   .settings-switch.switch-track-on:not(:disabled) {
     background-color: var(--preferences-switch);
     box-shadow: none;
   }
+  [data-shell="desktop"] .switch-track-on:is(:hover, :active):not(:disabled),
   .settings-switch.switch-track-on:hover:not(:disabled),
   .settings-switch.switch-track-on:active:not(:disabled) {
     background-color: var(--preferences-switch-press);
   }
+  [data-shell="desktop"] .switch-track-off:disabled .switch-thumb,
   .settings-switch.switch-track-off:disabled .switch-thumb { background: var(--disabled-foreground); }
+  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) .switch-track:disabled {
+    box-shadow: none;
+  }
+  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) .switch-track-on:disabled {
+    background-color: color-mix(in srgb, var(--preferences-switch) 45%, var(--switch-off-disabled));
+  }
   .btn-primary {
     border: 1px solid transparent;
     background-color: var(--send);
@@ -2948,11 +2957,8 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
     gap: 0.25rem 1rem;
   }
 }
-/* The Settings page sits on a neutral light canvas under white list cards and option tiles. Unlayered so the scope outranks row utilities. */
 .settings-sheet {
   background: var(--settings-sheet);
-}
-.settings-sheet {
   container: settings-sheet / inline-size;
 }
 .settings-scroll {
@@ -2972,9 +2978,8 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   box-shadow: var(--shadow-dialog);
   --settings-sheet: var(--preferences-surface);
   --settings-card: var(--preferences-surface);
-  --settings-divider: var(--preferences-line);
   --settings-hover: var(--preferences-hover);
-  --settings-hover-strong: var(--preferences-chosen);
+  --settings-hover-strong: var(--row-selected);
 }
 .settings-workspace .settings-window-spacer {
   display: none;
@@ -2987,7 +2992,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 }
 .settings-categories {
   min-height: 0;
-  background: var(--preferences-nav);
+  background: var(--list);
   color: var(--list-ink);
 }
 .settings-category-header,
@@ -3025,8 +3030,9 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   color: var(--list-ink);
 }
 @media (min-width: 720px) {
+  .settings-cat:hover { background: var(--list-hover); }
   .settings-cat[data-state="active"] {
-    background: var(--preferences-chosen);
+    background: var(--row-selected);
     box-shadow: var(--shadow-selected);
   }
 }
@@ -3042,10 +3048,6 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 }
 .settings-workspace .settings-footer {
   padding-inline-end: var(--settings-body-end);
-}
-.settings-workspace .providers-split-detail {
-  border-inline-start: 0;
-  background: var(--preferences-nav);
 }
 .settings-workspace .settings-footer,
 .settings-subsurface .vendor-sync-drawer-footer {
@@ -3108,10 +3110,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 .providers-sheet[data-layout="split"] .providers-master {
   grid-area: 2 / 1;
 }
-.providers-split-detail {
-  grid-area: 1 / 2 / 3 / 3;
-  border-left: 1px solid var(--settings-border);
-}
+.providers-split-detail { grid-area: 1 / 2 / 3 / 3; }
 .settings-scroll.providers-master {
   container-name: settings-page providers-master;
 }
@@ -3173,13 +3172,6 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   font-weight: 400;
   color: var(--muted-foreground);
 }
-.settings-ui .info-card {
-  padding-inline: var(--row-bleed-x);
-  border: 1px solid var(--settings-border);
-  border-radius: var(--radius-panel);
-  background: var(--settings-card);
-  overflow: hidden;
-}
 .settings-ui .info-card:empty {
   display: none;
 }
@@ -3190,93 +3182,71 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   margin-block: 0;
   padding-block: 0.625rem;
 }
-.settings-ui .info-card > * + *::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  inset-inline: calc(-1 * var(--row-bleed-x));
-  border-top: 1px solid var(--settings-divider);
-  pointer-events: none;
-}
 .settings-ui .info-card .info-row {
   height: auto;
-  min-height: 2.5rem;
-  padding-block: 0.375rem;
-  border-radius: 0;
+  min-height: 2.25rem;
+  padding-block: 0.25rem;
+  border-radius: var(--radius-pill);
   gap: 0.75rem;
 }
 .settings-ui .info-card .info-row.pl-6 {
   padding-left: calc(var(--row-bleed-x) + 1.5rem);
 }
-/* App preferences keep dividers in the reading column without frames around each group. */
 .settings-workspace .settings-ui .info-heading {
-  font-size: var(--text-title);
-  font-weight: 400;
+  font-size: var(--text-nav);
+  font-weight: 600;
   color: var(--foreground);
 }
-:is(.settings-workspace .settings-ui, .settings-subsurface) .info-card {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-:is(.settings-workspace .settings-ui, .settings-subsurface) .info-card > * + *::before { inset-inline: 0; }
 .settings-workspace .settings-ui .info-label,
 .settings-workspace .settings-ui .info-val {
   font-size: var(--text-nav);
   font-weight: 400;
 }
-/* A unit's own rows sit in a faint inset band with hairlines that start at the indent, so each switch lines up with its name. */
-.settings-ui .capability-children {
-  margin-inline: calc(-1 * var(--row-bleed-x));
-  padding-inline: var(--row-bleed-x);
-  background: var(--settings-sheet);
-}
-.settings-ui .capability-children > .info-row {
-  position: relative;
-}
-.settings-ui .capability-children > .info-row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: calc(var(--row-bleed-x) + 1.5rem);
-  border-top: 1px solid var(--settings-divider);
-  pointer-events: none;
-}
-/* CollapsibleGroup rows inside an info-card mirror capability-children so nested SettingsRow items keep crisp row dividers. */
-.settings-ui .info-card .collapsible-content {
-  margin-inline: calc(-1 * var(--row-bleed-x));
-  padding-inline: var(--row-bleed-x);
-  padding-left: calc(var(--row-bleed-x) + 1rem);
-  background: var(--settings-sheet);
-}
-.settings-ui .info-card .collapsible-content[data-state="open"]:not(:empty) {
-  border-top: 1px solid var(--settings-divider);
-}
-.settings-ui .info-card .collapsible-content > * {
-  position: relative;
-}
-.settings-ui .info-card .collapsible-content > * + *::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: calc(-1 * var(--row-bleed-x));
-  left: 0;
-  border-top: 1px solid var(--settings-divider);
-  pointer-events: none;
-}
-.settings-ui .info-card .collapsible-content > * + .info-row::before {
-  right: 0;
-  left: var(--row-bleed-x);
+/* Only the phone panel and phone sync drawer retain grouped cards. */
+.settings-ui:where(.work-panel[data-layout="page"] *, .vendor-sync-drawer:not(.settings-subsurface)) {
+  .info-card .info-row {
+    min-height: 2.5rem;
+    padding-block: 0.375rem;
+    border-radius: 0;
+  }
+  .info-card {
+    padding-inline: var(--row-bleed-x);
+    border: 1px solid var(--settings-border);
+    border-radius: var(--radius-panel);
+    background: var(--settings-card);
+    overflow: hidden;
+  }
+  .capability-children, .info-card .collapsible-content {
+    margin-inline: calc(-1 * var(--row-bleed-x));
+    padding-inline: var(--row-bleed-x);
+    background: var(--settings-sheet);
+  }
+  .info-card .collapsible-content { padding-left: calc(var(--row-bleed-x) + 1rem); }
+  .info-card .collapsible-content[data-state="open"]:not(:empty) {
+    border-top: 1px solid var(--settings-divider);
+  }
+  .capability-children > .info-row, .collapsible-content > * { position: relative; }
+  .info-card > * + *::before,
+  .collapsible-content > * + *::before,
+  .capability-children > .info-row::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    inset-inline: calc(-1 * var(--row-bleed-x));
+    border-top: 1px solid var(--settings-divider);
+    pointer-events: none;
+  }
+  .collapsible-content > * + *::before { left: 0; }
+  .collapsible-content > * + .info-row::before { inset-inline: var(--row-bleed-x) 0; }
+  .capability-children > .info-row::before { inset-inline: calc(var(--row-bleed-x) + 1.5rem) 0; }
+  .capability-row:hover, .vendor-sync-row-head:where(:has(> button:hover)) { background: var(--settings-hover); }
+  .vendor-sync-row-head[data-expanded="true"] { background: var(--settings-hover-strong); }
 }
 /* Sizes clear the group chevron column (16px icon + 12px row gap) so they line up under the breakdown total. */
 .settings-ui .storage-size {
   padding-inline-end: 1.75rem;
 }
 /* Desktop resource actions share an edge; target paths can wrap without abbreviating the object. */
-.settings-workspace .resource-review > .info-card {
-  padding-inline: 0;
-}
 .resource-item .info-row {
   width: 100%;
   margin-inline: 0;
@@ -3298,9 +3268,6 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   column-gap: 1rem;
   padding-block: 0.375rem;
 }
-.resource-facts > div + div {
-  border-top: 1px solid var(--preferences-line);
-}
 .resource-facts dt, .resource-facts dd:first-of-type {
   font-size: var(--text-nav);
   line-height: 1.25rem;
@@ -3312,21 +3279,15 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   padding-inline: var(--row-bleed-x);
   background: var(--settings-sheet);
 }
-.settings-ui .capability-row:hover {
-  background: var(--settings-hover);
-}
 .settings-ui button.info-row:hover:not(:disabled),
 .settings-ui button.info-row:active:not(:disabled),
 .settings-ui a.info-row:hover,
-.settings-ui a.info-row:active,
-.settings-ui .vendor-sync-row-head:has(> button:hover) {
+.settings-ui a.info-row:active {
   background: var(--settings-hover);
 }
 .settings-ui .info-row[data-selected="true"],
 .settings-ui button.info-row[data-selected="true"]:hover:not(:disabled),
-.settings-ui button.info-row[data-selected="true"]:active:not(:disabled),
-.settings-ui .vendor-sync-row-head[data-expanded="true"],
-.settings-ui .vendor-sync-row-head[data-expanded="true"]:has(> button:hover) {
+.settings-ui button.info-row[data-selected="true"]:active:not(:disabled) {
   background: var(--settings-hover-strong);
 }
 .settings-ui .info-label {
@@ -3628,16 +3589,9 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   font-weight: 600;
   color: var(--foreground);
 }
-.settings-general { padding-inline-end: 1rem; }
 .settings-general > .info-sec {
   margin: 0;
   padding: 0;
-  border-block-end: 1px solid var(--preferences-line);
-}
-.settings-general > .info-sec:last-child { border-block-end: 0; }
-.settings-general > .info-sec > .info-card {
-  padding-inline: 0;
-  overflow: visible;
 }
 .settings-general > .info-sec > .info-card > .info-row,
 .settings-preference {
@@ -3760,6 +3714,48 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
+.work-panel:not([data-layout="page"]):has(.info-sheet) {
+  background: var(--list);
+  --settings-sheet: var(--list);
+  --settings-hover: var(--list-hover);
+  --settings-hover-strong: var(--row-selected);
+  --slot-bg: var(--list-field);
+  --panel-pad-top: 0.5rem;
+}
+.settings-ui:where(.work-panel:not([data-layout="page"]) .info-sheet, .settings-workspace *, .settings-subsurface) {
+  .info-row:is(:has(.info-detail), .info-row-multiline, .provider-item-row),
+  .memory-file-toggle:has(.tool-badge) {
+    border-radius: var(--radius-card);
+    padding-block: 0.5rem;
+  }
+  .memory-file-toggle { border-radius: var(--radius-pill); }
+  .memory-file-toggle:hover { background: var(--list-hover); }
+  .info-row[data-selected="true"], .memory-file-toggle[aria-expanded="true"],
+  :where(.info-tabs) > .info-tab[data-state="active"], .vendor-sync-row-head > button[aria-expanded="true"] {
+    background: var(--row-selected);
+    box-shadow: var(--shadow-selected);
+  }
+  .trigger-list .info-row:has(.info-detail) { align-items: flex-start; }
+  .trigger-list .info-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+:is(.settings-workspace, .settings-subsurface) {
+  .vendor-sync-row-head { background: transparent; }
+  .vendor-sync-row-head > button {
+    margin: -0.25rem -0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-card);
+  }
+  .vendor-sync-row-head > button:where(:hover) { background: var(--settings-hover); }
+  .vendor-sync-detail {
+    background: transparent;
+    padding-block: 0.25rem;
+    padding-inline-start: 1.5rem;
+  }
+  .vendor-sync-detail ul { border-top: 0; }
+}
 @media (forced-colors: active) {
   .settings-workspace, .settings-subsurface, .settings-value-menu {
     border: 1px solid CanvasText;
@@ -3782,18 +3778,17 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   .settings-workspace .settings-cat[data-state="active"] > svg {
     color: currentColor;
   }
-  :is(.settings-workspace, .settings-subsurface) [role="switch"] {
+  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) [role="switch"] {
     border: 1px solid ButtonText;
   }
-  :is(.settings-workspace, .settings-subsurface) [role="switch"] .switch-thumb {
+  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) [role="switch"] .switch-thumb {
     forced-color-adjust: none;
     background-color: ButtonText;
   }
-  :is(.settings-workspace, .settings-subsurface) [role="switch"]:disabled .switch-thumb {
+  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) [role="switch"]:disabled .switch-thumb {
     background-color: GrayText;
   }
 }
-/* Info in the narrow work panel wears the Settings sheet and cards with a tighter rhythm and no capability descriptions. */
 .info-sheet {
   --row-bleed-x: 0.75rem;
   background: var(--settings-sheet);

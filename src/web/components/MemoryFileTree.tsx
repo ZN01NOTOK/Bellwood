@@ -115,7 +115,7 @@ function EditMemoryFileRow({
         aria-label={`${path} content`}
         rows={6}
         disabled={readOnly || save.isPending}
-        className="type-code min-h-32 max-h-72 rounded-panel placeholder:font-sans"
+        className="type-code min-h-32 max-h-72 placeholder:font-sans"
         value={content}
         onChange={(e) => {
           if (!readOnly) setDraft(e.target.value);
@@ -210,7 +210,7 @@ function FileTreeItemRow({
           aria-expanded={editing}
           onClick={onToggleEdit}
           className={cn(
-            "-ml-2 flex min-h-8 min-w-0 flex-1 items-start gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus pointer-coarse:min-h-11",
+            "memory-file-toggle -ml-2 flex min-h-8 min-w-0 flex-1 items-start gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus pointer-coarse:min-h-11",
             editing && "bg-open",
           )}
         >
@@ -485,7 +485,7 @@ export function NewMemoryFileForm({
         placeholder="Markdown content"
         rows={5}
         disabled={create.isPending}
-        className="type-code min-h-28 max-h-60 rounded-panel placeholder:font-sans"
+        className="type-code min-h-28 max-h-60 placeholder:font-sans"
         value={content}
         onChange={(e) => setContent(e.target.value)}
         onKeyDown={submitShortcut}

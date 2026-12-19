@@ -193,3 +193,24 @@ describe("MessageList virtual rows", () => {
     expect(document.activeElement).toBe(focusable);
   });
 });
+
+it("resumes following when row measurements clamp a downward scroll to the end of joined history", () => {
+  const options = { onReturnToLive: vi.fn() };
+  const view = render(list(conversation(40), null, options));
+  const log = screen.getByRole("log");
+  let height = 65674;
+  Object.defineProperty(log, "scrollHeight", { get: () => height });
+  fireEvent.wheel(log, { deltaY: -1200 });
+  log.scrollTop = 59012;
+  fireEvent.scroll(log);
+  fireEvent.wheel(log, { deltaY: 50000 });
+  log.scrollTop = height - viewportPx - 86;
+  fireEvent.scroll(log);
+  fireEvent(log, new Event("scrollend"));
+  height -= 282;
+  log.scrollTop = height - viewportPx;
+  fireEvent.scroll(log);
+  height += 330;
+  view.rerender(list(conversation(45), null, options));
+  expect(log.scrollTop).toBe(height - viewportPx);
+});

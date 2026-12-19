@@ -1,12 +1,11 @@
-import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MESSAGE_PAGE_SIZE, type MessagesPage, type MessageId } from "../shared/index.ts";
+import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { MESSAGE_PAGE_SIZE, TURN_HISTORY_MAX_PER_CONV, type MessagesPage, type MessageId } from "../shared/index.ts";
 import { ASK_HISTORY_MAX_PAGES } from "./limits.ts";
 import { useClient } from "./device-scope.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import type { ConversationView, OlderState } from "./state.ts";
 
-type Cursor = { before: number } | { after: number };
 type Focus = { id: MessageId; n: number };
 
 // IDs span conversations. Advance only when a page overlaps the previous end, even across large holes.
@@ -31,14 +30,78 @@ export async function followingPage(after: number, head: number, read: (before: 
   throw new Error("Conversation history changed");
 }
 
-function historyOf(pages: MessagesPage[], view: ConversationView) {
-  const head = view.messages[0]!.id;
-  const joined = pages.at(-1)!.messages.at(-1)!.id >= head - 1;
-  const messages = pages.flatMap(page => page.messages).filter(message => message.id < head);
-  if (joined) messages.push(...view.messages);
+type History = MessagesPage & { joined: boolean };
+type Request =
+  | { kind: "jump"; before: number }
+  | { kind: "older"; before: number }
+  | { kind: "newer"; after: number; head: number }
+  | { kind: "refresh"; ranges: { first: number; last: number }[] };
+type Reading = {
+  target: number | null;
+  history: History | null;
+  request: Request | null;
+  rev: string;
+  failed?: boolean;
+};
+
+const limit = ASK_HISTORY_MAX_PAGES * MESSAGE_PAGE_SIZE;
+
+function combine(pages: MessagesPage[]): MessagesPage {
+  const rows = pages.flatMap(page => page.messages);
   const turns = new Map(pages.flatMap(page => page.turns ?? []).map(turn => [turn.id, turn]));
-  if (joined) for (const turn of view.turns ?? []) turns.set(turn.id, turn);
-  return { messages, turns: [...turns.values()], hasMore: pages[0]!.hasMore, joined };
+  return {
+    messages: rows,
+    hasMore: pages[0]!.hasMore,
+    turns: [...turns.values()].sort((a, b) => a.id - b.id).slice(-TURN_HISTORY_MAX_PER_CONV),
+  };
+}
+
+function withLive(page: MessagesPage, view: ConversationView, older: boolean): History {
+  const head = view.messages[0]!.id;
+  const last = page.messages.at(-1)?.id;
+  const joined = last !== undefined && last >= head - 1;
+  const window = joined ? combine([{ ...page, messages: page.messages.filter(m => m.id < head) }, view]) : page;
+  if (window.messages.length <= limit) return { ...window, joined };
+  if (older) {
+    // Evict the live overlap as a unit so it cannot immediately displace the page just fetched.
+    const messages = window.messages.slice(0, limit).filter(m => m.id < head - 1);
+    return { ...window, messages, joined: false };
+  }
+  return { ...window, messages: window.messages.slice(-limit), hasMore: true, joined };
+}
+
+function refreshRequest(history: History, head: number): Request | null {
+  const rows = history.messages.filter(m => m.id < head);
+  const ranges = [];
+  for (let i = 0; i < rows.length; i += MESSAGE_PAGE_SIZE) {
+    ranges.push({ first: rows[i]!.id, last: rows[Math.min(i + MESSAGE_PAGE_SIZE, rows.length) - 1]!.id });
+  }
+  return ranges.length ? { kind: "refresh", ranges } : null;
+}
+
+async function readWindow(request: Request, read: (before: number) => Promise<MessagesPage>) {
+  if (request.kind === "newer") return followingPage(request.after, request.head, read);
+  if (request.kind !== "refresh") return read(request.before);
+  // Each retained slice fits one backwards read, regardless of gaps in the global IDs.
+  return combine(await Promise.all(request.ranges.map(async ({ first, last }) => {
+    const page = await read(last + 1);
+    const messages = page.messages.filter(m => m.id >= first);
+    return { ...page, messages, hasMore: page.hasMore || messages.length < page.messages.length };
+  })));
+}
+
+function integrate(history: History | null, request: Request, page: MessagesPage) {
+  if (!history || request.kind === "jump") return page;
+  if (request.kind === "older") return history.messages[0]?.id === request.before ? combine([page, history]) : history;
+  if (request.kind === "newer") return history.messages.at(-1)?.id === request.after ? combine([history, page]) : history;
+  const last = request.ranges.at(-1)!.last;
+  const tail = history.messages.filter(m => m.id > last);
+  return tail.length ? combine([page, { ...history, messages: tail }]) : page;
+}
+
+function jumpTo(target: number | null, rev: string): Reading {
+  const before = (target ?? 0) + Math.floor(MESSAGE_PAGE_SIZE / 2);
+  return { target, rev, history: null, request: target === null ? null : { kind: "jump", before } };
 }
 
 export function useAskHistory(view: ConversationView, focus: Focus | null, enabled: boolean, onFocusDone: () => void, snapshotRev = 0) {
@@ -46,70 +109,59 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
   const qc = useHubQueryClient();
   const id = view.conversation.id;
   const head = view.messages[0]?.id;
-  const [anchor, setAnchor] = useState<number | null>(null);
+  const rev = `${snapshotRev}:${view.outsideRev ?? 0}`;
+  const [reading, setReading] = useState(() => jumpTo(null, rev));
   const [pending, setPending] = useState<Focus | null>(null);
-  const key = (at: number | null) => ["ask-history", client.device, id, at] as const;
-  let target = enabled && view.hasMore && head !== undefined ? anchor : null;
-  if (enabled && focus && head !== undefined && view.hasMore) {
-    const current = anchor === null ? undefined : qc.getQueryData<InfiniteData<MessagesPage>>(key(anchor));
-    if (!current?.pages.some(page => page.messages.some(m => m.id === focus.id))) {
-      target = head - focus.id >= MESSAGE_PAGE_SIZE ? focus.id : null;
-    }
+  let target = enabled && view.hasMore && head !== undefined ? reading.target : null;
+  const missing = focus && !reading.history?.messages.some(m => m.id === focus.id);
+  if (enabled && focus && head !== undefined && view.hasMore && missing) {
+    target = head - focus.id >= MESSAGE_PAGE_SIZE ? focus.id : null;
   }
-  const queryKey = key(target);
-  const query = useInfiniteQuery({
-    queryKey,
-    enabled: target !== null,
+  const evicted = missing && reading.history !== null && target !== null;
+  const current = useMemo(() => target === reading.target && !evicted ? reading : jumpTo(target, rev), [reading, target, rev, evicted]);
+  const { request } = current;
+  const query = useQuery({
+    queryKey: ["ask-history", client.device, id, target, current.rev, request],
+    enabled: !!request,
+    retry: request?.kind === "refresh" ? 1 : false,
     gcTime: 0,
-    maxPages: ASK_HISTORY_MAX_PAGES,
-    initialPageParam: { before: (target ?? 0) + Math.floor(MESSAGE_PAGE_SIZE / 2) } as Cursor,
-    queryFn: async ({ pageParam, signal }) => {
-      const read = (before: number) => client.fetchOlderMessages(id, before, signal);
-      const page = "before" in pageParam ? await read(pageParam.before) : await followingPage(pageParam.after, head!, read);
-      if (page.messages.length === 0) throw new Error("Conversation history changed");
-      return page;
-    },
-    getPreviousPageParam: page => page.hasMore ? { before: page.messages[0]!.id } : undefined,
-    getNextPageParam: page => {
-      const after = page.messages.at(-1)!.id;
-      return head !== undefined && after < head - 1 ? { after } : undefined;
-    },
+    queryFn: ({ signal }) => readWindow(request!, before => client.fetchOlderMessages(id, before, signal)),
   }, qc);
-  const history = useMemo(() => query.data && head !== undefined ? historyOf(query.data.pages, view) : null, [query.data, view, head]);
+  const history = useMemo(() => {
+    if (target === null) return null;
+    const page = request && query.data ? integrate(current.history, request, query.data) : current.history;
+    if (!page?.messages.length) return null;
+    return replaceEqualDeep(current.history, withLive(page, view, request?.kind === "older" && !!query.data));
+  }, [target, request, query.data, current.history, view]);
   const waiting = target !== null && !history;
+  const reset = useCallback(() => {
+    setReading(jumpTo(null, rev));
+    setPending(null);
+    onFocusDone();
+  }, [onFocusDone, rev]);
   useLayoutEffect(() => {
-    if (anchor !== target) setAnchor(target);
+    if (request && (query.data || query.isError)) {
+      if (!history) return reset();
+      setReading({ target, history, rev: current.rev, request: null, failed: query.isError && request.kind === "older" });
+    } else if (!request && history && current.rev !== rev) {
+      setReading({ target, history, rev, request: refreshRequest(history, head!) });
+    } else if (current !== reading || history !== reading.history) {
+      setReading({ ...current, history });
+    }
     if (waiting && focus) {
       // Consume the shell request before a project switch can replay it in a different conversation.
       if (pending?.id !== focus.id) setPending(focus);
       onFocusDone();
     } else if (!waiting && pending) setPending(null);
-  }, [anchor, target, waiting, focus, pending, onFocusDone]);
-  const { fetchPreviousPage, fetchNextPage, isFetching, isFetchingPreviousPage, isFetchPreviousPageError } = query;
+  }, [target, current, reading, request, history, rev, head, query.data, query.isError, reset, waiting, focus, pending, onFocusDone]);
   const loadOlder = useCallback(() => {
-    if (!isFetching) void fetchPreviousPage();
-  }, [isFetching, fetchPreviousPage]);
+    setReading(prev => prev.request || !prev.history?.hasMore ? prev :
+      { ...prev, request: { kind: "older", before: prev.history.messages[0]!.id } });
+  }, []);
   const loadNewer = useCallback(() => {
-    if (!isFetching) void fetchNextPage();
-  }, [isFetching, fetchNextPage]);
-  const reset = useCallback(() => {
-    setAnchor(null);
-    setPending(null);
-    onFocusDone();
-  }, [onFocusDone]);
-  useEffect(() => {
-    if (target !== null && query.isLoadingError) reset();
-  }, [target, query.isLoadingError, reset]);
-  const rev = `${snapshotRev}:${view.outsideRev ?? 0}`;
-  const previous = useRef({ target, rev });
-  const { refetch } = query;
-  useEffect(() => {
-    if (target !== null && previous.current.target === target && previous.current.rev !== rev) {
-      if (isFetching) return;
-      void refetch();
-    }
-    previous.current = { target, rev };
-  }, [rev, isFetching, refetch, target]);
-  const older: OlderState | undefined = isFetchingPreviousPage ? "loading" : isFetchPreviousPageError ? "error" : undefined;
+    setReading(prev => prev.request || !prev.history || prev.history.joined || head === undefined ? prev :
+      { ...prev, request: { kind: "newer", after: prev.history.messages.at(-1)!.id, head } });
+  }, [head]);
+  const older: OlderState | undefined = request?.kind === "older" ? "loading" : current.failed ? "error" : undefined;
   return { history, older, loadOlder, loadNewer, reset, waiting, focus: waiting ? null : focus ?? pending, anchor: history ? target : null };
 }

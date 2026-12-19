@@ -113,6 +113,7 @@ const centerBehavior = (): ScrollBehavior =>
   typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
 export interface FocusOptions {
+  virtualFocus: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   virtualizer: RowVirtualizer;
   hasMore: boolean;
@@ -127,7 +128,7 @@ export interface FocusOptions {
 }
 
 /** Centers and highlights the focused message, scrolling an unmounted row into the window first. */
-export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder }: FocusOptions): MessageId | null {
+export function useFocusMessage({ scrollRef, virtualizer, virtualFocus, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder }: FocusOptions): MessageId | null {
   const [highlightId, setHighlightId] = useState<MessageId | null>(null);
   const find = useCallback((id: MessageId) => scrollRef.current?.querySelector(`[data-message-id="${id}"]`) ?? null, [scrollRef]);
 
@@ -137,7 +138,8 @@ export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFo
     const log = scrollRef.current;
     const box = el?.getBoundingClientRect();
     const nearHead = log && box && log.scrollTop + box.top - log.getBoundingClientRect().top + (box.height - log.clientHeight) / 2 < LOAD_OLDER_DISTANCE_PX;
-    if (el && older !== "loading" && !(hasMore && nearHead)) {
+    // On a newly mounted history window, initial row measurements can undo a native smooth scroll.
+    if (!virtualFocus && el && older !== "loading" && !(hasMore && nearHead)) {
       setSeeking(null);
       el.scrollIntoView({ block: "center", behavior: centerBehavior() });
       setHighlightId(id);

@@ -61,3 +61,96 @@ it("ignores a late history response after another decision or a return to the li
   expect(result.current.history).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it("keeps reading through a rolling live tail and a smaller reconnect snapshot", async () => {
+  const read = readFrom(range(1, 900));
+  vi.spyOn(localClient, "fetchOlderMessages").mockImplementation((_id, before) => read(before));
+  const { result, rerender } = renderHook(({ end, count, rev }) => {
+    const view = makeConvSnapshot(range(end - count + 1, count).map(id => makeMessage({ id, text: "Live" })), { hasMore: true });
+    return useAskHistory(view, end === 601 ? { id: 253, n: 1 } : null, true, vi.fn(), rev);
+  }, { initialProps: { end: 601, count: 200, rev: 0 } });
+  const ids = () => result.current.history?.messages.map(m => m.id);
+  await waitFor(() => expect(ids()).toContain(253));
+  act(() => result.current.loadNewer());
+  await waitFor(() => expect(ids()).toEqual(range(203, 399)));
+  for (const end of [602, 700, 850]) {
+    rerender({ end, count: 200, rev: 0 });
+    expect(ids()).toEqual(range(203, end - 202));
+  }
+  rerender({ end: 850, count: 20, rev: 1 });
+  expect(ids()).toEqual(range(203, 648));
+  expect(result.current.history?.joined).toBe(true);
+});
+
+it("refreshes the retained sparse range after paging back and answering the decision", async () => {
+  const ids = range(1, 400).map(i => i * 10);
+  const read = readFrom(ids);
+  let answered = false;
+  vi.spyOn(localClient, "fetchOlderMessages").mockImplementation(async (_id, before) => {
+    const page = await read(before);
+    if (answered) for (const message of page.messages) if (message.id === 2000) message.text = "Answered";
+    return page;
+  });
+  const view = makeConvSnapshot([makeMessage({ id: 4000 })], { hasMore: true });
+  const { result, rerender } = renderHook((rev: number) =>
+    useAskHistory({ ...view, outsideRev: rev }, rev ? null : { id: 2000, n: 1 }, true, vi.fn()), { initialProps: 0 });
+  const messages = () => result.current.history?.messages ?? [];
+  await waitFor(() => expect(messages()).toHaveLength(100));
+  act(() => result.current.loadOlder());
+  await waitFor(() => expect(messages()).toHaveLength(200));
+  act(() => result.current.loadNewer());
+  await waitFor(() => expect(messages().at(-1)?.id).toBeGreaterThan(2040));
+  const retained = messages().map(m => m.id);
+  expect(retained).toEqual(ids.slice(4, 4 + retained.length));
+  answered = true;
+  rerender(1);
+  await waitFor(() => expect(messages().find(m => m.id === 2000)?.text).toBe("Answered"));
+  expect(messages().map(m => m.id)).toEqual(retained);
+});
+
+it("preserves live writes during refresh, allows deletions and never bridges an unseen gap", async () => {
+  const ids = range(1, 900);
+  const read = readFrom(ids);
+  let resolve!: (page: MessagesPage) => void;
+  const delayed = new Promise<MessagesPage>(done => { resolve = done; });
+  const fetch = vi.spyOn(localClient, "fetchOlderMessages").mockImplementation((_id, before) => read(before));
+  const { result, rerender } = renderHook(({ end, rev }) => {
+    const view = makeConvSnapshot(range(end - 199, 200).map(id => makeMessage({ id, text: "Live" })), { hasMore: true });
+    return useAskHistory(view, rev ? null : { id: 253, n: 1 }, true, vi.fn(), rev);
+  }, { initialProps: { end: 601, rev: 0 } });
+  const messages = () => result.current.history?.messages ?? [];
+  await waitFor(() => expect(messages()).toHaveLength(100));
+  act(() => result.current.loadNewer());
+  await waitFor(() => expect(messages()).toHaveLength(399));
+  fetch.mockImplementationOnce(() => delayed);
+  rerender({ end: 601, rev: 1 });
+  expect(fetch).toHaveBeenCalledTimes(4);
+  rerender({ end: 630, rev: 1 });
+  await act(async () => resolve(await readFrom(ids.filter(id => id !== 260))(303)));
+  await waitFor(() => expect(messages().map(m => m.id)).toEqual(range(203, 428).filter(id => id !== 260)));
+  expect(messages().filter(m => m.id >= 402).every(m => m.text === "Live")).toBe(true);
+  rerender({ end: 900, rev: 1 });
+  expect(result.current.history?.joined).toBe(false);
+  expect(messages().at(-1)?.id).toBe(630);
+});
+
+it("evicts from the opposite end when paging back from a full window", async () => {
+  const read = readFrom(range(1, 5000));
+  vi.spyOn(localClient, "fetchOlderMessages").mockImplementation((_id, before) => read(before));
+  const { result, rerender } = renderHook((end: number) => {
+    const view = makeConvSnapshot(range(end - 199, 200).map(id => makeMessage({ id })), { hasMore: true });
+    return useAskHistory(view, end === 1601 ? { id: 1253, n: 1 } : null, true, vi.fn());
+  }, { initialProps: 1601 });
+  const ids = () => result.current.history?.messages.map(m => m.id);
+  await waitFor(() => expect(ids()).toHaveLength(100));
+  act(() => result.current.loadNewer());
+  await waitFor(() => expect(ids()).toHaveLength(399));
+  for (let end = 1702; end <= 4902; end += 200) rerender(end);
+  expect(ids()).toEqual(range(1703, 3200));
+  act(() => result.current.loadOlder());
+  await waitFor(() => expect(ids()?.[0]).toBe(1603));
+  expect(result.current.history?.joined).toBe(false);
+  expect(ids()).toEqual(range(1603, ids()!.length));
+  act(() => result.current.loadNewer());
+  await waitFor(() => expect(ids()).toEqual(range(1703, 3200)));
+});

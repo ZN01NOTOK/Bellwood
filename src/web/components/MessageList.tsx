@@ -145,6 +145,7 @@ export const MessageList = memo(function MessageList({
     canLoadOlder: hasMore,
     onLoadOlder,
     onLoadNewer,
+    resumeOnClamp: !!onReturnToLive,
   });
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -170,7 +171,7 @@ export const MessageList = memo(function MessageList({
     [items, seeking],
   );
   const { virtualizer, onFocus, onBlur } = useVirtualRows({ scrollRef: ref, listRef, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}:${older}:${items.length === 0}` });
-  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder });
+  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, virtualFocus: !!onReturnToLive, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder });
 
   useEffect(() => {
     if (messages.length === 0 && hasMore && older === undefined) {

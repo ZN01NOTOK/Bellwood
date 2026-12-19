@@ -218,7 +218,7 @@ describe("T7 Resources expand rows", () => {
     attentionCount: 0,
   };
 
-  it("puts Storage breakdown and Kept in one group with no double line", async () => {
+  it("indents Storage breakdown and Kept under a single group", async () => {
     api.resources = () => ({ status: 200, body: snapshot });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -234,10 +234,8 @@ describe("T7 Resources expand rows", () => {
     for (const region of [breakdown, keptRegion]) {
       expect(region).not.toHaveClass("info-sec");
       expectNoBoxInside(region);
-      expect(region.querySelector(".collapsible-content")).not.toBeNull();
+      expect(region.querySelector(".collapsible-content")).toHaveClass("pl-4");
     }
-    const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.settings-ui \.info-card \.collapsible-content > \* \+ \*::before\s*\{[^}]*border-top:\s*1px solid var\(--settings-divider\)/);
   });
 });
 

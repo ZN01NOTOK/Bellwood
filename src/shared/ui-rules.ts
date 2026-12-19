@@ -137,7 +137,7 @@ export const UI_RULES = [
   {
     id: "ui:neutral-actions",
     category: "foundations",
-    rule: "Use the theme primary fill for send buttons and enabled switches. Keep action labels neutral. Use the same raised surface for message bubbles, composers and decisions.",
+    rule: "Use the theme primary fill for send buttons and the Settings blue for enabled desktop switches. Keep action labels neutral. Use the same raised surface for message bubbles, composers and decisions.",
     whenToUse: ["PM composer send buttons, ask/gate waiting cards, and user message bubbles."],
     neverUse: ["Per-conversation action colors", "Multiple competing accent hues in one view"],
     enforcedBy: [
@@ -173,7 +173,7 @@ export const UI_RULES = [
   {
     id: "ui:no-box-in-box",
     category: "controls",
-    rule: "Never nest a bordered box inside another bordered box; partition card sections with spacing or hairlines, keep tags and inline code flat without borders, and match concentric inner corners on full-bleed footer rows.",
+    rule: "Never nest a bordered box inside another bordered box; separate desktop Profile and Settings groups with spacing alone, keep tags and inline code flat without borders, and match concentric inner corners on full-bleed footer rows.",
     whenToUse: ["Cards, group panels, ask/gate cards, event strips, and settings sections."],
     neverUse: ["Bordered cards nested inside bordered cards", "Bordered pill badges inside bordered containers"],
     enforcedBy: [

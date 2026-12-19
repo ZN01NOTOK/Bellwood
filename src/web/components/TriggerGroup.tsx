@@ -109,7 +109,14 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
             </span>
           ) : (
             <>
-              <Switch id={id} aria-label={`${trigger.name} enabled`} checked={trigger.enabled} disabled={locked || spent} onCheckedChange={(on) => void run(() => client.putTriggerEnabled(trigger.id, on))} />
+              <Switch
+                id={id}
+                aria-label={`${trigger.name} enabled`}
+                aria-busy={busy}
+                checked={trigger.enabled}
+                disabled={locked || spent}
+                onCheckedChange={(on) => void run(() => client.putTriggerEnabled(trigger.id, on))}
+              />
               <Button variant="ghost" size="icon-xs" aria-label={`Delete ${trigger.name}`} disabled={locked} onClick={() => setConfirming(true)}>
                 <Trash2 aria-hidden="true" />
               </Button>
@@ -242,7 +249,7 @@ export function TriggerGroup({ pmId, triggers, disabled = false }: { pmId: numbe
   const ended = triggers.filter((trigger) => trigger.status !== "active").sort((a, b) => b.updatedAt - a.updatedAt);
   const full = open.length >= TRIGGERS_PER_PM_MAX;
   return (
-    <SettingsGroup label="Triggers">
+    <SettingsGroup label="Triggers" className="trigger-list">
       {open.map((trigger) => (
         <TriggerItem key={trigger.id} trigger={trigger} disabled={disabled} />
       ))}

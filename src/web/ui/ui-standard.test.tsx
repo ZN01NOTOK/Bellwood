@@ -81,6 +81,7 @@ describe("界面标准：共用组件", () => {
       <>
         <Input aria-label="输入框" />
         <Textarea aria-label="多行" />
+        <Textarea aria-label="Bare" variant="bare" />
         <Select value="a" onValueChange={() => {}}>
           <SelectTrigger aria-label="下拉">
             <SelectValue />
@@ -98,7 +99,10 @@ describe("界面标准：共用组件", () => {
       expect(el.className).not.toMatch(/border-2|primary|ring/);
     }
     expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
-    expect(classOf(screen.getByRole("textbox", { name: "多行" }))).toContain("rounded-panel");
+    const radii = (name: string) => classOf(screen.getByRole("textbox", { name })).filter((c) => c.startsWith("rounded-"));
+    expect(radii("输入框")).toEqual(["rounded-pill"]);
+    expect(radii("多行")).toEqual(["rounded-panel"]);
+    expect(radii("Bare")).toEqual([]);
     expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
   });
 
@@ -320,6 +324,8 @@ describe("界面标准：共用组件", () => {
     expect(css).toMatch(/\.switch-track-on:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-hover\);/);
     expect(css).toMatch(/\.switch-track-on:active:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-press\);/);
     expect(css).toMatch(/\.switch-track-on:disabled\s*\{[^}]*background-color:\s*var\(--disabled-foreground\);/);
+    expect(screen.getByRole("switch", { name: "Disabled switch on" })).toHaveClass("desktop-switch");
+    expect(css).toMatch(/:is\(\.desktop-switch, \.settings-switch\)\.switch-track-on:not\(:disabled\)[^{]*\{[^}]*background-color:\s*var\(--preferences-switch\)/);
   });
 
 

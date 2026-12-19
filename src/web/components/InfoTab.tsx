@@ -49,7 +49,6 @@ import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./Se
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 import { WorkerRolesRow } from "./WorkerRolesRow.tsx";
 
-// Info shares the Settings sheet and card treatment; info-sheet keeps the narrow panel's compact overrides.
 const INFO_SHEET = "settings-ui info-sheet";
 
 export interface InfoTabProps {
@@ -352,7 +351,7 @@ function FoldersPage({ folders, onBrowseFolder }: { folders: ProjectFolder[]; on
                 type="button"
                 disabled={!onBrowseFolder}
                 onClick={() => onBrowseFolder?.(f.id)}
-                className={cn(INFO_ROW, "touch-target min-h-11 gap-3 py-2")}
+                className={cn(INFO_ROW, "info-row-multiline touch-target min-h-11 gap-3 py-2")}
               >
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="truncate type-control text-foreground" title={folderBaseName(f.path)}>

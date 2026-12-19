@@ -212,7 +212,7 @@ function CreateRoleForm({
               setMemory(e.target.value);
               setSubmitError(null);
             }}
-            className="type-code min-h-36 rounded-panel"
+            className="type-code min-h-36"
           />
         )}
       </SettingsRow>
@@ -906,7 +906,7 @@ export function WorkerRolesRow({
                       <button
                         type="button"
                         onClick={() => guard(() => setSelectedRoleId(role.id))}
-                        className={cn(INFO_ROW, "gap-3 py-2 text-left")}
+                        className={cn(INFO_ROW, "info-row-multiline gap-3 py-2 text-left")}
                       >
                         <span className="min-w-0 flex-1">
                           <span className="type-row block truncate font-medium text-foreground" title={role.name}>
@@ -955,7 +955,7 @@ export function WorkerRolesRow({
                       <button
                         type="button"
                         onClick={() => guard(() => setSelectedRoleId(role.id))}
-                        className={cn(INFO_ROW, "min-w-0 flex-1 text-left")}
+                        className={cn(INFO_ROW, "info-row-multiline min-w-0 flex-1 text-left")}
                       >
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-minor text-muted-foreground" title={role.name}>

@@ -8,6 +8,7 @@ import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import { API_PATHS, bundledModelCatalog, MESSAGE_PAGE_SIZE, type StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
+import { RADII_PX } from "../../src/shared/ui-tokens.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
@@ -107,6 +108,30 @@ after(async () => {
   await browser?.close();
   await daemon?.stop();
   rmSync(dir, { recursive: true, force: true });
+});
+
+for (const scale of ["md", "sm"]) void it("keeps adjacent profile touch targets separate at " + scale, async t => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 900, height: 800 } });
+  t.after(() => page.close());
+  await page.addInitScript(`localStorage.setItem("agent-hub.uiScale", "${scale}")`);
+  await page.goto(daemon.loginUrl);
+  await page.goto(daemon.origin + "/#/c/" + conversation);
+  await page.locator(`html[data-ui-scale="${scale}"]`).waitFor();
+  await page.getByRole("button", { name: "View Bravo's profile" }).click();
+  const nav = page.getByRole("navigation", { name: "Project manager settings pages" });
+  for (const name of ["Model", "Folders"]) {
+    const row = nav.getByRole("button", { name: new RegExp("^" + name) });
+    for (const bottom of [true, false]) {
+      const box = await row.boundingBox();
+      assert.ok(box);
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + (bottom ? box.height - 3 : 3));
+      const back = page.getByRole("button", { name: "Back to profile" });
+      await back.waitFor();
+      assert.equal(new URL(page.url()).hash.split("/").at(-1), name.toLowerCase());
+      assert.ok(box.height >= 44);
+      await back.click();
+    }
+  }
 });
 
 async function checkFocus(page: Page, foreignUpdate: Promise<void>) {
@@ -742,6 +767,17 @@ for (const outcome of ["success", "retry", "leave"]) void it("covered model " + 
   await button("Save").waitFor({ state: "detached" });
   assert.equal(await model.innerText(), "haiku");
   assert.equal(count, outcome === "retry" ? 2 : 1);
+});
+
+void it("keeps multiline Memory text inside the rendered corners", async t => {
+  const { page } = await coveredPanel(t, 960, "memory");
+  const memory = page.getByRole("textbox", { name: "Memory" });
+  await memory.fill(Array.from({ length: 8 }, (_, i) => `- [rule] Line ${i + 1}`).join("\n"));
+  const corners = await memory.evaluate(el => {
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    return [style.borderTopLeftRadius, style.borderBottomLeftRadius];
+  });
+  assert.deepEqual(corners, Array(2).fill(`${RADII_PX.panel}px`));
 });
 
 for (const exit of ["project", "chat", "close", "send"]) void it("covered memory " + exit, async t => {

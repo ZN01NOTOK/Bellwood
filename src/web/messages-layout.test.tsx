@@ -23,7 +23,7 @@ function agent(text: string) {
 }
 
 describe("agent 消息布局", () => {
-  it("没有头像那一列的缩进：头像和名字在正文上方，正文占满整行", () => {
+  it("没有头像那一列的缩进：正文占满整行", () => {
     const { container } = agent("你好");
     const turn = container.querySelector("[data-turn]") as HTMLElement;
     expect(turn.className).not.toContain("flex-row");
@@ -33,15 +33,7 @@ describe("agent 消息布局", () => {
     expect(body.className).not.toContain("max-w-[85%]");
     expect(body.className).toContain("w-full");
     expect(body.className).toContain("min-w-0");
-    // 名字在正文前面
-    const name = Array.from(turn.querySelectorAll("div")).find((d) => d.textContent === "小林")!;
-    expect(name.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("头像 26px（标准档，按根字号缩放）", () => {
-    const { container } = agent("你好");
-    const avatar = container.querySelector("[data-slot='avatar']") as HTMLElement;
-    expect(avatar.style.width).toBe("1.625rem");
+    expect(turn.querySelector("[data-slot=agent-head]")).toBeNull();
   });
 
   it("正文不带气泡底色和圆角气泡", () => {
@@ -50,11 +42,11 @@ describe("agent 消息布局", () => {
     expect(container.innerHTML).not.toContain("rounded-[22px]");
   });
 
-  it("连续消息只有第一条带头像和名字", () => {
+  it("连续消息不带头像和名字", () => {
     const { container } = list([makeMessage({ id: 1, text: "第一条" }), makeMessage({ id: 2, text: "第二条" })]);
     expect(container.querySelectorAll("article[data-side='left']")).toHaveLength(2);
-    expect(container.querySelectorAll("[data-slot='avatar']")).toHaveLength(1);
-    expect(container.textContent?.match(/小林/g)).toHaveLength(1);
+    expect(container.querySelectorAll("[data-slot='avatar']")).toHaveLength(0);
+    expect(container).not.toHaveTextContent("小林");
   });
 
   it("操作合成的那一行同样从最左边开始", () => {
@@ -77,13 +69,13 @@ describe("agent 消息布局", () => {
     expect(css).toMatch(/\.markdown \.md-code-body,[^{]*\{[^}]*overflow-x:\s*auto/);
   });
 
-  it("用户消息气泡用 rounded-sm 与 bg-bubble-me", () => {
+  it("用户消息气泡用 rounded-bubble 与 bg-bubble-me", () => {
     const { container } = render(
       <MessageBubble message={makeUserMessage({ id: 2, text: "你好" })} identity={identity} head actions={actions} />,
     );
     const bubble = container.querySelector("article[data-side='right'] > div") as HTMLElement;
     expect(bubble.className).toContain("bg-bubble-me");
-    expect(bubble.className).toContain("rounded-sm");
+    expect(bubble.className).toContain("rounded-bubble");
     expect(bubble.className).toContain("max-w-[80%]");
   });
 });

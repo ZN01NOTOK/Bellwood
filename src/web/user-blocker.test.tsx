@@ -121,7 +121,7 @@ describe("要用户动手的提醒卡", () => {
       await user.click(await within(await waitFor(sidePanel)).findByRole("button", { name: /^卡片修复, / }));
       const graphs = within(sidePanel()).getByRole("region", { name: "卡片修复" });
 
-      await user.click(within(graphs).getByRole("button", { name: /^验收\s*You$/ }));
+      await user.click(within(graphs).getByRole("button", { name: "验收 Waiting on you" }));
       await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);

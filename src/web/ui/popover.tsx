@@ -3,7 +3,6 @@ import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 
 export const Popover = PopoverPrimitive.Root;
-export const PopoverAnchor = PopoverPrimitive.Anchor;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
 
 export function PopoverContent({
@@ -21,12 +20,12 @@ export function PopoverContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "z-50 w-max max-w-[min(22.5rem,var(--radix-popover-content-available-width))] max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain border border-border bg-background shadow-[var(--shadow-overlay)] outline-none",
+          "z-50 w-max max-w-[min(22.5rem,var(--radix-popover-content-available-width))] max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain bg-[var(--popover)] shadow-[var(--shadow-overlay)] outline-none",
           variant === "menu"
-            ? "min-w-44 rounded-sm p-1"
+            ? "min-w-44 rounded-menu bg-[var(--menu)] p-1"
             : variant === "card"
-              ? "min-w-70 rounded-panel p-0"
-              : "min-w-70 rounded-sm p-4",
+              ? "min-w-70 rounded-shell p-0"
+              : "min-w-70 rounded-menu p-4",
           className,
         )}
         {...props}

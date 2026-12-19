@@ -110,13 +110,13 @@ describe("T2 SettingsGroup draws no box anywhere", () => {
   });
 });
 
-describe("T3 Settings categories use the sidebar's compact rows", () => {
-  it("renders every category trigger at h-7 text-minor, the main sidebar's reading size", () => {
+describe("T3 Settings categories share a quietly styled rail", () => {
+  it("uses the shared category row with controlled sizing and a focus outline", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
     const tabs = within(screen.getByRole("tablist", { name: "Settings categories" })).getAllByRole("tab");
     expect(tabs.length).toBeGreaterThan(0);
     for (const tab of tabs) {
-      expect(tab).toHaveClass("h-7", "text-minor");
+      expect(tab).toHaveClass("settings-cat", "type-row", "focus-visible:outline-2");
       expect(tab).not.toHaveClass("text-body");
       expect(tab).not.toHaveClass("h-6.5");
     }
@@ -153,17 +153,14 @@ describe("T5 New PM dialog", () => {
     render(
       <NewPmDialog
         open
-        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: { ...serverInfoFor("darwin"), folderPicker: true }, takenLooks: [] }]}
+        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: { ...serverInfoFor("darwin"), folderPicker: true } }]}
         defaultDevice={LOCAL_DEVICE}
         onOpenChange={() => {}}
         onCreated={() => {}}
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "New project manager" });
-    const look = within(dialog).getByRole("button", { name: "Change look" });
-    const name = within(dialog).getByRole("textbox", { name: "Name" });
-    expect(look).toHaveClass("info-avatar");
-    expect(look.parentElement).toContainElement(name);
+    expect(within(dialog).getByRole("textbox", { name: "Name" })).toBeVisible();
     expect(within(dialog).queryByText("Look")).toBeNull();
     const body = dialog.querySelector<HTMLElement>("[data-slot='dialog-body']")!;
     for (const group of within(body).getAllByRole("region")) expectNoBoxInside(group);
@@ -244,14 +241,14 @@ describe("T7 Resources expand rows", () => {
   });
 });
 
-describe("T8 full-page states sit on the wood frame", () => {
-  it("renders the signed-out page inside .wood on a .shell-sheet", async () => {
+describe("T8 full-page states sit on the window frame", () => {
+  it("renders the signed-out page inside .shell-surface on a .shell-sheet", async () => {
     api.state = () => ({ status: 401, body: { error: "unauthorized" } });
     installFakeWebSocket();
     render(<App />);
     const heading = await screen.findByRole("heading", { name: "Not signed in" });
     expect(heading.closest(".shell-sheet")).not.toBeNull();
-    expect(heading.closest(".wood")).not.toBeNull();
+    expect(heading.closest(".shell-surface")).not.toBeNull();
   });
 });
 
@@ -340,7 +337,7 @@ describe("keyboard focus on row controls", () => {
     render(
       <NewPmDialog
         open
-        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: serverInfoFor("darwin"), takenLooks: [] }]}
+        devices={[{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online", client: createClient(null), server: serverInfoFor("darwin") }]}
         defaultDevice={LOCAL_DEVICE}
         onOpenChange={() => {}}
         onCreated={() => {}}
@@ -348,7 +345,7 @@ describe("keyboard focus on row controls", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "More settings" }));
     const memory = screen.getByRole("textbox", { name: "Memory" });
-    expect(memory).toHaveClass("border", "border-border-strong", "bg-background", "focus:field-focus");
+    expect(memory).toHaveClass("border-transparent", "bg-slot-bg", "focus:field-focus");
     expect(memory).not.toHaveClass("info-field");
     expect(memory.className).not.toMatch(/(^|\s)(focus:shadow-none|focus-visible:outline-none)(\s|$)/);
   });
@@ -396,7 +393,7 @@ describe("Settings CSS scoping and reduced-motion guards", () => {
   it("disables transitions on Settings controls under prefers-reduced-motion", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     const reducedBlocks = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]!).join("\n");
-    for (const selector of [".settings-ui button.info-action", ".settings-ui .info-select", "button.settings-tile"]) {
+    for (const selector of [".settings-ui button.info-action", ".settings-ui .info-select"]) {
       expect(reducedBlocks).toContain(selector);
     }
   });

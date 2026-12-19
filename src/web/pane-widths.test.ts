@@ -14,8 +14,8 @@ describe("clampPaneWidth", () => {
 });
 
 describe("readPaneWidths", () => {
-  it("returns 16.5 rem and 28 rem when nothing is stored", () => {
-    expect(readPaneWidths({ getItem: () => null })).toEqual({ list: 16.5, panel: 28 });
+  it("returns 16.25 rem and 28 rem when nothing is stored", () => {
+    expect(readPaneWidths({ getItem: () => null })).toEqual({ list: 16.25, panel: 25 });
   });
 
   it("clamps stored widths that sit outside their limits", () => {
@@ -23,10 +23,10 @@ describe("readPaneWidths", () => {
   });
 
   it("falls back per pane for corrupt JSON, non-numbers, and non-finite values", () => {
-    expect(readPaneWidths({ getItem: () => "{not-json" })).toEqual({ list: 16.5, panel: 28 });
-    expect(readPaneWidths({ getItem: () => JSON.stringify([1, 2]) })).toEqual({ list: 16.5, panel: 28 });
-    expect(readPaneWidths({ getItem: () => JSON.stringify({ list: "20", panel: 30 }) })).toEqual({ list: 16.5, panel: 30 });
-    expect(readPaneWidths({ getItem: () => JSON.stringify({ list: 20, panel: null }) })).toEqual({ list: 20, panel: 28 });
+    expect(readPaneWidths({ getItem: () => "{not-json" })).toEqual({ list: 16.25, panel: 25 });
+    expect(readPaneWidths({ getItem: () => JSON.stringify([1, 2]) })).toEqual({ list: 16.25, panel: 25 });
+    expect(readPaneWidths({ getItem: () => JSON.stringify({ list: "20", panel: 30 }) })).toEqual({ list: 16.25, panel: 30 });
+    expect(readPaneWidths({ getItem: () => JSON.stringify({ list: 20, panel: null }) })).toEqual({ list: 20, panel: 25 });
   });
 
   it("returns the defaults when storage throws on access", () => {
@@ -36,7 +36,7 @@ describe("readPaneWidths", () => {
           throw new DOMException("blocked");
         },
       }),
-    ).toEqual({ list: 16.5, panel: 28 });
+    ).toEqual({ list: 16.25, panel: 25 });
   });
 });
 
@@ -51,7 +51,7 @@ describe("usePaneWidths", () => {
     localStorage.setItem(PANE_WIDTHS_KEY, JSON.stringify({ list: 19 }));
     const { usePaneWidths } = await import("./pane-widths.ts");
     const { result } = renderHook(() => usePaneWidths((s) => s));
-    expect(result.current.widths).toEqual({ list: 19, panel: 28 });
+    expect(result.current.widths).toEqual({ list: 19, panel: 25 });
 
     act(() => result.current.commit("panel", 80));
     expect(result.current.widths).toEqual({ list: 19, panel: 50 });
@@ -64,11 +64,11 @@ describe("usePaneWidths", () => {
     const { result } = renderHook(() => usePaneWidths((s) => s));
 
     act(() => result.current.reset("list"));
-    expect(result.current.widths).toEqual({ list: 16.5, panel: 35 });
+    expect(result.current.widths).toEqual({ list: 16.25, panel: 35 });
     expect(JSON.parse(localStorage.getItem(PANE_WIDTHS_KEY)!)).toEqual({ panel: 35 });
 
     act(() => result.current.reset("panel"));
-    expect(result.current.widths).toEqual({ list: 16.5, panel: 28 });
+    expect(result.current.widths).toEqual({ list: 16.25, panel: 25 });
     expect(localStorage.getItem(PANE_WIDTHS_KEY)).toBeNull();
   });
 
@@ -92,7 +92,7 @@ describe("usePaneWidths", () => {
     rerender();
     expect(result.current.widths).toBe(first);
 
-    act(() => result.current.commit("list", 16.5));
+    act(() => result.current.commit("list", 16.25));
     expect(result.current.widths).toBe(first);
 
     act(() => result.current.reset("panel"));

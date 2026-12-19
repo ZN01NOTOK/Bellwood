@@ -1,11 +1,12 @@
 import { Blocks, Cable, MessageSquare, Monitor, Server, Settings, Shield, X, type Icon } from "../ui/icons.ts";
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ComputerRenameApi } from "../settings-drafts.ts";
 import type { NotifySettings } from "../notify.ts";
 import { cn } from "../lib/utils.ts";
 import { LOCAL_DEVICE } from "../devices.ts";
 import { useCachedResourcesSummary } from "../resources-model.ts";
+import { useMediaQuery } from "../useMediaQuery.ts";
 import type { DeviceSettings } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
@@ -19,16 +20,14 @@ export type { DeviceSettings };
 
 export type SettingsBodies = Record<"channels" | "capabilities" | "resources" | "account" | "providers", ReactNode>;
 
-type SectionGroup = "app" | "agents" | "system";
-
-const SECTIONS: readonly { id: SettingsDialogSection; label: string; icon: Icon; group: SectionGroup }[] = [
-  { id: "general", label: "General", icon: Settings, group: "app" },
-  { id: "providers", label: "Providers", icon: Blocks, group: "agents" },
-  { id: "channels", label: "Channels", icon: MessageSquare, group: "agents" },
-  { id: "capabilities", label: "Capabilities", icon: Cable, group: "agents" },
-  { id: "resources", label: "Resources", icon: Server, group: "system" },
-  { id: "computers", label: "Computers", icon: Monitor, group: "system" },
-  { id: "security", label: "Security & Access", icon: Shield, group: "system" },
+const SECTIONS: readonly { id: SettingsDialogSection; label: string; icon: Icon }[] = [
+  { id: "general", label: "General", icon: Settings },
+  { id: "providers", label: "Providers", icon: Blocks },
+  { id: "channels", label: "Channels", icon: MessageSquare },
+  { id: "capabilities", label: "Capabilities", icon: Cable },
+  { id: "resources", label: "Resources", icon: Server },
+  { id: "computers", label: "Computers", icon: Monitor },
+  { id: "security", label: "Security & Access", icon: Shield },
 ];
 
 export function SettingsDialog({
@@ -53,7 +52,9 @@ export function SettingsDialog({
   const sections = SECTIONS.filter((s) => s.id !== "computers" || devices !== null);
   const effectiveSection = section ?? (devices === null ? "general" : "computers");
   const resourcesSummary = useCachedResourcesSummary(LOCAL_DEVICE);
+  const vertical = useMediaQuery("(min-width: 720px)");
   const pressedTabRef = useRef<{ id: SettingsDialogSection; wasActive: boolean; el: HTMLElement } | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -89,12 +90,26 @@ export function SettingsDialog({
     security: <BrowserSessionsSettings />,
   };
 
-  // Settings is a page of the workbench: the categories sit on the year rings, joined to the neutral sheet of the open category.
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="Settings"
-        workspace="page"
+        workspace="settings"
+        onOpenAutoFocus={() => {
+          returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const previous = returnFocusRef.current;
+          returnFocusRef.current = null;
+          if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
+          if (document.activeElement === document.body) {
+            document.querySelector<HTMLElement>("[data-settings-trigger]")?.focus({ preventScroll: true });
+          }
+          if (document.activeElement === document.body) {
+            document.querySelector<HTMLElement>('[aria-label="Show project list"]')?.focus({ preventScroll: true });
+          }
+        }}
         onEscapeKeyDown={(event) => {
           const esc = new CustomEvent("settings-escape", { cancelable: true });
           if (!document.dispatchEvent(esc)) event.preventDefault();
@@ -102,61 +117,60 @@ export function SettingsDialog({
         onPointerDownOutside={(event) => {
           // A surface is hosted outside the dialog's React tree, but its outlet is inside the dialog.
           const target = event.detail.originalEvent.target;
-          if (target instanceof Element && target.closest('[data-slot="dialog-content"][data-page], [data-slot="popover-content"], [data-slot="select-content"]')) event.preventDefault();
+          if (target instanceof Element && target.closest('.settings-window-strip, [data-slot="dialog-content"][data-page], [data-slot="popover-content"], [data-slot="select-content"]')) event.preventDefault();
         }}
       >
+        <div aria-hidden="true" data-window-drag className="settings-window-spacer window-controls-space shrink-0" />
         <Tabs
           value={effectiveSection}
           onValueChange={(val) => onSectionChange?.(val as SettingsDialogSection)}
-          orientation="vertical"
+          orientation={vertical ? "vertical" : "horizontal"}
           className="shell-group flex min-h-0 flex-1 flex-col min-[720px]:flex-row"
         >
-          <div className="wood-rings shell-list flex shrink-0 flex-col max-[719px]:after:hidden min-[720px]:w-58">
-            <div aria-hidden="true" data-window-drag className="groove-bottom flex h-11 shrink-0 items-center pl-4 text-title font-semibold text-list-ink max-[719px]:hidden">
+          <div className="settings-categories flex shrink-0 flex-col min-[720px]:w-45">
+            <div aria-hidden="true" data-window-drag className="settings-category-header flex shrink-0 items-center px-5 max-[719px]:hidden">
               Settings
             </div>
             <TabsList
               aria-label="Settings categories"
-              className="flex h-10 min-w-0 gap-5 overflow-x-auto px-5 min-[720px]:h-auto min-[720px]:flex-col min-[720px]:gap-y-0.5 min-[720px]:overflow-x-visible min-[720px]:px-2 min-[720px]:pt-3 min-[720px]:pb-3"
+              className="settings-category-list flex min-w-0 overflow-x-auto px-2 min-[720px]:flex-col min-[720px]:gap-y-1 min-[720px]:overflow-x-visible min-[720px]:p-2"
             >
-              {sections.map(({ id, label, icon: Icon, group }, index) => (
-                <Fragment key={id}>
-                  {index > 0 && sections[index - 1]!.group !== group && <div role="separator" className="groove mx-3 my-2 shrink-0 max-[719px]:hidden" />}
-                  <TabsTrigger
-                    value={id}
-                    onMouseDownCapture={(event) => {
-                      pressedTabRef.current = { id, wasActive: effectiveSection === id, el: event.currentTarget };
-                    }}
-                    onPointerCancel={() => {
-                      pressedTabRef.current = null;
-                    }}
-                    onKeyDown={() => {
-                      pressedTabRef.current = null;
-                    }}
-                    onClick={() => {
-                      const pressed = pressedTabRef.current;
-                      pressedTabRef.current = null;
-                      const wasActive = pressed !== null && pressed.id === id ? pressed.wasActive : effectiveSection === id;
-                      if (id === "providers" && wasActive) {
-                        document.dispatchEvent(new CustomEvent("settings-providers-reset"));
-                      }
-                    }}
-                    className="settings-cat relative flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-minor whitespace-nowrap text-list-ink transition-[background-color,box-shadow,color] duration-[var(--motion-surface)] hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] motion-reduce:transition-none max-[719px]:h-full max-[719px]:rounded-none max-[719px]:px-0 max-[719px]:text-minor max-[719px]:font-medium max-[719px]:text-list-ink-soft max-[719px]:hover:bg-transparent max-[719px]:hover:text-list-ink max-[719px]:data-[state=active]:text-list-ink min-[720px]:data-[state=active]:row-selected"
-                  >
-                    <Icon className="size-4 shrink-0 text-list-ink-soft max-[719px]:hidden" aria-hidden="true" />
-                    <span className="trim-cap">{label}</span>
-                    {id === "resources" && resourcesSummary.attention && (
-                      <span
-                        data-testid="resources-tab-attention"
-                        aria-hidden="true"
-                        className={cn(
-                          "ml-auto size-2 shrink-0 rounded-full bg-rail-danger",
-                          effectiveSection === "resources" && "min-[720px]:bg-danger",
-                        )}
-                      />
-                    )}
-                  </TabsTrigger>
-                </Fragment>
+              {sections.map(({ id, label, icon: Icon }) => (
+                <TabsTrigger
+                  key={id}
+                  value={id}
+                  onMouseDownCapture={(event) => {
+                    pressedTabRef.current = { id, wasActive: effectiveSection === id, el: event.currentTarget };
+                  }}
+                  onPointerCancel={() => {
+                    pressedTabRef.current = null;
+                  }}
+                  onKeyDown={() => {
+                    pressedTabRef.current = null;
+                  }}
+                  onClick={() => {
+                    const pressed = pressedTabRef.current;
+                    pressedTabRef.current = null;
+                    const wasActive = pressed !== null && pressed.id === id ? pressed.wasActive : effectiveSection === id;
+                    if (id === "providers" && wasActive) {
+                      document.dispatchEvent(new CustomEvent("settings-providers-reset"));
+                    }
+                  }}
+                  className="settings-cat relative flex shrink-0 cursor-pointer items-center gap-2 rounded-pill px-3 type-row whitespace-nowrap text-list-ink transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] max-[719px]:rounded-xs"
+                >
+                  <Icon className="size-4 shrink-0 text-list-ink-soft max-[719px]:hidden" aria-hidden="true" />
+                  <span className="trim-cap">{label}</span>
+                  {id === "resources" && resourcesSummary.attention && (
+                    <span
+                      data-testid="resources-tab-attention"
+                      aria-hidden="true"
+                      className={cn(
+                        "ml-auto size-2 shrink-0 rounded-full bg-rail-danger",
+                        effectiveSection === "resources" && "min-[720px]:bg-danger",
+                      )}
+                    />
+                  )}
+                </TabsTrigger>
               ))}
             </TabsList>
           </div>
@@ -176,7 +190,7 @@ export function SettingsDialog({
                       </DialogClose>
                     }
                   />
-                  <div className="settings-scroll dialog-body-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
+                  <div className={cn("settings-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain", id !== "resources" && "dialog-body-fade")}>
                     <div className="settings-col">
                       <div className="info-list grid grid-cols-1 content-start">{content[id]}</div>
                     </div>

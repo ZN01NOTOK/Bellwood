@@ -53,13 +53,13 @@ async function measureListHeader(page: Page, computerName: string, switchable: b
       const plus = header.querySelector('button[aria-label="New project manager"]');
       const trigger = isSwitchable
         ? header.querySelector(`button[aria-label="Switch computer (${escaped})"]`)
-        : header.querySelector("h1");
+        : header.querySelector("button[aria-expanded]");
       if (plus === null || trigger === null) {
         throw new Error(`Missing header control: trigger=${trigger !== null}, plus=${plus !== null}`);
       }
-      const label = isSwitchable ? trigger.querySelector("span") : trigger;
+      const label = trigger.querySelector("span");
       if (label === null) throw new Error("Missing computer name label");
-      const chevron = isSwitchable ? trigger.querySelector("svg") : null;
+      const chevron = trigger.querySelector("svg");
       const box = (el: BrowserElement): Box => {
         const r = el.getBoundingClientRect();
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
@@ -93,7 +93,7 @@ function assertHeaderGeometry(label: string, m: HeaderMeasurement, switchable: b
     m.label.scrollWidth > m.label.clientWidth + 1,
     `${label}: long computer name did not truncate (scrollWidth=${m.label.scrollWidth}, clientWidth=${m.label.clientWidth})`,
   );
-  if (switchable) {
+  if (switchable || m.chevron) {
     assert.ok(m.chevron !== null, `${label}: switchable header missing ChevronDown`);
     assert.ok(m.chevron.width >= 10 && m.chevron.height >= 10, `${label}: ChevronDown collapsed (${m.chevron.width}x${m.chevron.height})`);
     assert.ok(m.chevron.left >= m.label.right - 0.5, `${label}: ChevronDown overlaps computer name text`);
@@ -165,8 +165,7 @@ export async function verifyProjectListHeader(browser: Browser, loginUrl: string
     await page.goto(loginUrl);
     await page.waitForURL(`${origin}/`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await page.locator("#root textarea").first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await page.locator('nav[aria-label="Workspace"] button[data-testid^="rail-device-"]').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    const heading = page.getByRole("heading", { name: LONG_COMPUTER_NAME, exact: true });
+    const heading = page.getByRole("button", { name: LONG_COMPUTER_NAME, exact: true });
     await heading.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 
     assertHeaderGeometry("desktop multi-device default (rest)", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
@@ -184,7 +183,7 @@ export async function verifyProjectListHeader(browser: Browser, loginUrl: string
 
     config.hasPeer = false;
     await page.reload();
-    await page.getByRole("heading", { name: LONG_COMPUTER_NAME }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.getByRole("button", { name: LONG_COMPUTER_NAME }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     assertHeaderGeometry("desktop single-device narrow", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
     assert.deepEqual(errors, [], `Desktop header check hit page errors: ${errors.join("; ")}`);
   } finally {

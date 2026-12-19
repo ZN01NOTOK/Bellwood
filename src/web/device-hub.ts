@@ -94,6 +94,7 @@ export class DeviceHub {
   private recovery: StreamRecovery | null = null;
   private loading: AbortController | null = null;
   private readonly olderInFlight = new Set<ConversationId>();
+  private lookupGeneration = 0;
   private readonly requestedWorkers = new Set<WorkerId>();
   private readonly inFlightWorkerLookups = new Map<WorkerId, Promise<void>>();
   private readonly inFlightPosts = new Map<string, { conversationId: ConversationId; after: "none" | "stop" | "rewind" }>();
@@ -154,6 +155,7 @@ export class DeviceHub {
 
   private dispatch(action: Action): void {
     if (action.type === "loaded") {
+      this.lookupGeneration++;
       this.requestedWorkers.clear();
       this.inFlightWorkerLookups.clear();
     }
@@ -268,6 +270,7 @@ export class DeviceHub {
 
   dispose(): void {
     this.alive = false;
+    this.lookupGeneration++;
     this.streams.clearAll();
     this.loading?.abort();
     this.loading = null;
@@ -635,7 +638,8 @@ export class DeviceHub {
   };
 
   ensureConversation = (conversationId: ConversationId): void => {
-    if (this.state.phase !== "ready" || this.state.conversations[conversationId] || this.state.lookups[conversationId] !== undefined) return;
+    const status = this.state.lookups[conversationId];
+    if (this.state.phase !== "ready" || this.state.conversations[conversationId] || status === "loading" || status === "missing") return;
     void this.lookup([conversationId], []);
   };
 
@@ -672,12 +676,14 @@ export class DeviceHub {
   };
 
   private async lookup(ids: ConversationId[], workerIds: WorkerId[]): Promise<void> {
+    const generation = this.lookupGeneration;
+    const current = () => this.alive && this.state.phase === "ready" && this.lookupGeneration === generation;
     if (ids.length > 0) this.dispatch({ type: "lookupStart", ids });
     try {
       const lookup = await this.client.fetchConversationsLookup({ ids, workerIds });
-      if (this.alive) this.dispatch({ type: "lookupDone", ids, lookup });
+      if (current()) this.dispatch({ type: "lookupDone", ids, lookup });
     } catch {
-      if (!this.alive) return;
+      if (!current()) return;
       if (ids.length > 0) this.dispatch({ type: "lookupFailed", ids });
       for (const id of workerIds) this.requestedWorkers.delete(id);
     }

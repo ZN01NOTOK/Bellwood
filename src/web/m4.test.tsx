@@ -68,11 +68,11 @@ const nav = () => screen.getByRole("region", { name: "Project managers" });
 const row = (name: string) =>
   within(nav())
     .getAllByRole("button", { name: new RegExp(name) })
-    .find((b) => !b.closest(".row-shortcuts"))!;
+    .find((b) => b.matches(".project-row > button"))!;
 const hasName = (name: string) =>
   within(nav())
     .queryAllByRole("button", { name: new RegExp(name) })
-    .some((b) => !b.closest(".row-shortcuts"));
+    .some((b) => b.matches(".project-row > button"));
 const hasMark = (name: string) => within(row(name)).queryByText("Your turn") !== null;
 const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
@@ -314,7 +314,7 @@ describe("Search", () => {
     (screen.queryByRole("region", { name: "Project managers" })
       ? within(nav())
           .queryAllByRole("button")
-          .filter((b) => !b.closest(".row-shortcuts"))
+          .filter((b) => b.matches(".project-row > button"))
       : []
     ).map((b) => b.textContent ?? "");
   const type = (value: string) => fireEvent.change(search(), { target: { value } });
@@ -365,7 +365,7 @@ describe("Search", () => {
     await boot(withProjects());
     type("没有这个");
     expect(names()).toEqual([]);
-    expect(screen.getByRole("region", { name: "This computer" })).toHaveTextContent(/No matching conversations$/);
+    expect(screen.getByRole("navigation", { name: "Workspace" })).toHaveTextContent(/No matching conversations/);
     type("");
     expect(names()).toHaveLength(2);
   });

@@ -14,7 +14,7 @@ import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
-const menuRow = "flex h-8 min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-xs px-2 text-left type-control transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
+const menuRow = "flex h-8 min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
 
 export interface ReadonlyFallbackNotice {
   pill: "Worktree RO" | "Tool-level RO";
@@ -178,7 +178,7 @@ export function WorkerDetailHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                embedded
+
                 className="shrink-0"
                 {...(sideChat && { "aria-haspopup": false })}
                 aria-label="More worker actions"
@@ -258,7 +258,7 @@ export function WorkerDetailHeader({
                         setOpen(false);
                         onEnd();
                       }}
-                      className={cn(menuRow, "text-danger")}
+                      className={cn(menuRow, "text-foreground")}
                     >
                       End
                     </button>

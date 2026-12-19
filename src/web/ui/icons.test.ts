@@ -35,23 +35,11 @@ describe("图标出口", () => {
     expect(svg).toHaveAttribute("stroke-width", "1.5");
   });
 
-  it("renders a decorative 5 by 5 activity indicator with 36 original frames", () => {
+  it("renders an animated vector ring unless reduced motion is enabled", () => {
     const loader = render(createElement(icons.Loader2, { className: "size-4" })).container.querySelector("svg")!;
-    expect(loader).toHaveClass("pixel-loader", "size-4");
-    expect(loader).toHaveAttribute("viewBox", "0 0 15 15");
-    expect(loader).toHaveAttribute("aria-hidden", "true");
-    expect(loader.querySelector("image")).toHaveAttribute("width", String(36 * 15));
-    const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toContain("--motion-thinking: 3240ms");
-    expect(css).toContain("--motion-bell: 3200ms");
-    const animated = css.match(/@media \(prefers-reduced-motion: no-preference\) \{[^@]*pixel-flow[^@]*/)?.[0] ?? "";
-    expect(animated).toContain("pixel-flow var(--motion-thinking) steps(36)");
-    expect(animated).toContain("honey-glow var(--motion-bell) steps(40)");
-    for (const [name, side, frames] of [["bell48", 96, 40], ["thinking", 60, 36]] as const) {
-      const strip = readFileSync(`src/web/assets/${name}.png`);
-      expect(strip.readUInt32BE(16)).toBe(side * frames);
-      expect(strip.readUInt32BE(20)).toBe(side);
-    }
+    expect(loader).toHaveClass("motion-safe:animate-spin", "size-4");
+    expect(loader.querySelectorAll("circle")).toHaveLength(2);
+    expect(loader.querySelector("image")).toBeNull();
   });
 
   it("provides the solid pin, the usage hourglass, the send arrow, more and user, and five device icons", () => {

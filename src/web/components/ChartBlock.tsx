@@ -13,8 +13,8 @@ import {
 } from "../charts/registry.ts";
 import { chartTheme } from "../charts/theme.ts";
 import { cn } from "../lib/utils.ts";
-import { useUiTheme } from "../ui-theme.ts";
-import { Dialog, DialogBody, DialogContent, ZOOM_DIALOG } from "../ui/dialog.tsx";
+import { useResolvedTheme } from "../ui-theme.ts";
+import { ChartZoomDialog } from "./ChartZoomDialog.tsx";
 import { BarButton, CodeBody, CodeView, CopyCodeButton } from "./CodeBlock.tsx";
 
 const TOO_LONG_TEXT = `Chart source is too long (over ${CHART_MAX_SOURCE_CHARS.toLocaleString("en-US")} characters), not rendered`;
@@ -31,35 +31,13 @@ function useNearViewport(ref: { current: Element | null }, enabled: boolean): bo
   return near;
 }
 
-const ZOOM_MAX_SCALE = 2.5;
-
-function ZoomedSvg({ svg }: { svg: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const host = ref.current;
-    if (host === null) return;
-    host.innerHTML = svg;
-    const el = host.querySelector("svg");
-    const box = el?.viewBox.baseVal;
-    if (el === null || box === undefined || box.width === 0) return;
-    el.setAttribute("width", String(box.width));
-    el.setAttribute("height", String(box.height));
-    el.style.maxHeight = "none";
-    el.style.width = `${box.width * ZOOM_MAX_SCALE}px`;
-    el.style.maxWidth = "100%";
-    el.style.height = "auto";
-    host.style.width = `${box.width * ZOOM_MAX_SCALE}px`;
-  }, [svg]);
-  return <div ref={ref} data-chart-zoomed className="mx-auto max-w-full" />;
-}
-
 const firstLine = (message: string) => message.split("\n", 1)[0]!.trim();
 
 function FailedChart({ language, source, message }: { language: string; source: string; message: string }) {
   return (
     <div data-chart-failed className="md-chart-failed">
       <div data-chart-error title={message} className="mb-1.5 flex items-center gap-2 text-minor text-danger">
-        <AlertCircle className="size-pixel-sm shrink-0" />
+        <AlertCircle className="size-3 shrink-0" />
         <span className="truncate">{firstLine(message)}</span>
       </div>
       <CodeView code={source} language={language} />
@@ -70,13 +48,14 @@ function FailedChart({ language, source, message }: { language: string; source: 
 export const ChartBlock = memo(function ChartBlock({ language, source }: { language: string; source: string }) {
   const renderer = chartRendererOf(language);
   const tooLong = source.length > CHART_MAX_SOURCE_CHARS;
-  const uiTheme = useUiTheme();
+  const uiTheme = useResolvedTheme();
   const theme = useMemo(chartTheme, [uiTheme]);
   const key = chartCacheKey(language, source, theme.version);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const zoomButton = useRef<HTMLButtonElement>(null);
 
   const entry: ChartCacheEntry | undefined = tooLong ? { ok: false, message: TOO_LONG_TEXT } : chartCache.get(key);
   const shell = useRef<HTMLDivElement>(null);
@@ -150,8 +129,8 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
             <ToggleIcon className="size-3.5" />
           </BarButton>
           {ok && !showSource && (
-            <BarButton aria-label="Zoom" onClick={() => setZoomed(true)}>
-              <Maximize2 className="size-pixel-sm" />
+            <BarButton ref={zoomButton} aria-label="Zoom" aria-haspopup="dialog" onClick={() => setZoomed(true)}>
+              <Maximize2 className="size-3" />
             </BarButton>
           )}
           <CopyCodeButton code={source} />
@@ -171,20 +150,12 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
           <div key={key} ref={host} data-chart-host />
           {loading && (
             <div data-chart-loading className="absolute inset-0 flex items-center justify-center text-muted-foreground">
-              <Loader2 className="size-pixel" aria-hidden="true" />
+              <Loader2 className="size-5" aria-hidden="true" />
             </div>
           )}
         </div>
       </div>
-      {entry?.ok === true && (
-        <Dialog open={zoomed} onOpenChange={setZoomed}>
-          <DialogContent title="Chart" className={cn(ZOOM_DIALOG, "w-[min(96vw,1400px)]")}>
-            <DialogBody className="overflow-auto">
-              <ZoomedSvg svg={entry.svg} />
-            </DialogBody>
-          </DialogContent>
-        </Dialog>
-      )}
+      {zoomed && entry?.ok === true && <ChartZoomDialog svg={entry.svg} opener={zoomButton} onOpenChange={setZoomed} />}
     </>
   );
 });

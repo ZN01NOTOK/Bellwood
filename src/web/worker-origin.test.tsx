@@ -118,6 +118,13 @@ const missing = (gate: Promise<void>): FakeApi["lookup"] => async () => {
 const mainComposer = () => within(screen.getByRole("main")).queryByRole("textbox", { name: "Message" });
 const messagePosts = (api: FakeApi) => api.callsTo("POST", /\/messages$/).map((c) => c.path);
 
+it.each(["#/pm/999/files", "#/w/1"])("repairs an invalid desktop detail %s without selecting another PM", async (hash) => {
+  const { api } = await boot(found, hash);
+  await waitFor(() => expect(window.location.hash).toBe("#/router"));
+  expect(mainComposer()).toHaveAttribute("placeholder", expect.stringContaining("Tell Router"));
+  expect(messagePosts(api)).toEqual([]);
+});
+
 describe("a cold direct link to a Worker of the second PM", () => {
   it.each([
     ["while the owner lookup is pending", null],
@@ -128,7 +135,7 @@ describe("a cold direct link to a Worker of the second PM", () => {
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(1));
     if (settle !== null) {
       await act(async () => { release(); });
-      await screen.findByText("Worker not found");
+      await screen.findByText(settle === failed ? "Couldn't load this Worker" : "Worker not found");
     }
     expect(window.location.hash).toBe(`#/w/${WORKER}`);
     expect(mainComposer()).toBeNull();

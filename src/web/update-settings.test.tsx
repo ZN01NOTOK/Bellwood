@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UPDATE_CHECK_RETRY_MS, UPDATE_CHECK_TTL_MS, serverInfoFor, type UpdateStatus } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { createClient } from "./client.ts";
-import { AppRail } from "./components/AppRail.tsx";
-import { LOCAL_DEVICE } from "./devices.ts";
+import { SidebarFooter } from "./components/SidebarFooter.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { AboutSettings, UpdateSettings } from "./components/UpdateSettings.tsx";
 import { queryClient } from "./query-client.ts";
@@ -46,14 +45,12 @@ const group = () => screen.getByRole("region", { name: "Updates" });
 function renderRailTools(onOpenUpdates = vi.fn()) {
   render(
     <DeviceScope client={createClient(null)} server={serverInfoFor("darwin")}>
-      <AppRail
-        router={{ active: false, pendingCount: 0, working: false, onSelect: () => {} }}
-        computers={[]}
-        selectedComputer={LOCAL_DEVICE}
+      <SidebarFooter
+        settingsOpen={false}
+        quotaReady={false}
         meter={null}
         quota={[]}
         quotaFetchable={false}
-        onSelectComputer={() => {}}
         onOpenSettings={() => {}}
         onOpenUpdates={onOpenUpdates}
         onOpenAccount={() => {}}
@@ -210,13 +207,13 @@ describe("Updates settings group", () => {
 });
 
 describe("sidebar update badge", () => {
-  it("appears above Settings on AppRail for a bundled install with a newer release and opens the Updates section", async () => {
+  it("appears above Settings on SidebarFooter for a bundled install with a newer release and opens the Updates section", async () => {
     serve(bundledUpdate());
     const onOpenUpdates = renderRailTools();
     const badge = await screen.findByRole("button", { name: "Update to v0.3.0" });
     // Update shares the footer tile recipe with Settings, so the two stack as one family.
     const settings = screen.getByRole("button", { name: "Settings" });
-    expect(badge.firstElementChild!.className).toBe(settings.firstElementChild!.className);
+    for (const action of [badge, settings]) expect(action).toHaveClass("size-8", "rounded-full");
     expect(badge.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(badge);
     expect(onOpenUpdates).toHaveBeenCalledTimes(1);
@@ -249,6 +246,15 @@ describe("badge to Settings", () => {
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(dialog).getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
     expect(within(within(dialog).getByRole("region", { name: "About" })).getByRole("link", { name: "Download for macOS" })).toBeInTheDocument();
+  });
+
+  it("uses a caution indicator for a completed update check without an available result", async () => {
+    serve({ ...upToDate, status: "unavailable" });
+    render(<AboutSettings />);
+    const about = screen.getByRole("region", { name: "About" });
+    const status = await within(about).findByText("Couldn't check for updates");
+    expect(status.querySelector('[aria-hidden="true"]')).toHaveClass("bg-caution");
+    expect(within(about).getByRole("button", { name: "Check for updates" })).toBeEnabled();
   });
 
   it("AboutSettings renders version, source badge, status indicator, release notes, and check action", async () => {

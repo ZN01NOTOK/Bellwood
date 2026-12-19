@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CompletedWorkItem, TaskNode } from "../shared/index.ts";
+import { MAX_GRAPH_NODES } from "../shared/limits.ts";
 import {
   activeFrontierStepsOf,
   causalSetsOf,
@@ -96,6 +97,33 @@ describe("graphFlowOf", () => {
 });
 
 describe("overviewGeometryOf & overviewHeightPxOf", () => {
+  it("centers compact chains and split/joins at the same block size without stretching to fill the rail", () => {
+    const nodes = ["a", "b", "c", "d", "e"].map((key, sortOrder) => makeNode(key, { sortOrder }));
+    const chain = graphFlowOf({
+      nodes,
+      edges: nodes.slice(1).map((node, index) => ({ fromKey: nodes[index]!.key, toKey: node.key })),
+    });
+    const fork = graphFlowOf({
+      nodes: nodes.slice(0, 4),
+      edges: [
+        { fromKey: "a", toKey: "b" }, { fromKey: "a", toKey: "c" },
+        { fromKey: "b", toKey: "d" }, { fromKey: "c", toKey: "d" },
+      ],
+    });
+    for (const flow of [chain, fork]) {
+      expect(overviewHeightPxOf(flow, 16)).toBe(72);
+      const geo = overviewGeometryOf(flow, 368, 72, 6);
+      expect(geo.nodes.every((node) => node.w === 30 && node.h === 14)).toBe(true);
+      expect(overviewGeometryOf(flow, 368, 72, 6, 14).nodes[0]!.w).toBe(26.3);
+      expect(overviewGeometryOf(flow, 368, 90, 8, 20).nodes[0]!.w).toBe(37.5);
+    }
+    const linear = overviewGeometryOf(chain, 368, 72, 6);
+    expect(linear.nodes.map(({ x, y }) => [x, y])).toEqual([[79, 29], [124, 29], [169, 29], [214, 29], [259, 29]]);
+    const split = overviewGeometryOf(fork, 368, 72, 6);
+    expect(split.nodes.map(({ x, y }) => [x, y])).toEqual([[124, 29], [169, 18], [169, 40], [214, 29]]);
+    expect(split.edges.every(({ d }) => /^M[\d.]+ [\d.]+ C[\d. ]+$/.test(d) && !/[HV]/.test(d))).toBe(true);
+  });
+
   it("fits a multi-branch left-to-right 2D DAG inside the Overview bar with mineral fills and cached references", () => {
     const flow = graphFlowOf({
       nodes: [
@@ -117,7 +145,7 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
       ],
     });
     const height = overviewHeightPxOf(flow, 16);
-    expect(height).toBeGreaterThan(46);
+    expect(height).toBe(72);
     const geo = overviewGeometryOf(flow, 300, height, 6);
     expect(overviewGeometryOf(flow, 300, height, 6)).toBe(geo);
     expect(geo.width).toBe(300);
@@ -129,11 +157,11 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
       expect(n.y).toBeGreaterThanOrEqual(0);
       expect(n.y + n.h).toBeLessThanOrEqual(height);
     }
-    expect(byKey.get("scope")!.fill).toBe("#34785c");
-    expect(byKey.get("ui")!.fill).toBe("#2e629e");
-    expect(byKey.get("flag")!.fill).toBe("#5e3d86");
-    expect(byKey.get("gate")!.fill).toBe("#d39a2a");
-    expect(byKey.get("ship")!.fill).toBe("#dadada");
+    expect(byKey.get("scope")!.fill).toBe("var(--overview-done)");
+    expect(byKey.get("ui")!.fill).toBe("var(--overview-running)");
+    expect(byKey.get("flag")!.fill).toBe("var(--graph-flagged-ink)");
+    expect(byKey.get("gate")!.fill).toBe("var(--overview-waiting)");
+    expect(byKey.get("ship")!.fill).toBe("var(--overview-pending)");
     expect(byKey.get("scope")!.x).toBeLessThan(byKey.get("api")!.x);
     expect(byKey.get("api")!.x).toBeLessThan(byKey.get("gate")!.x);
     expect(byKey.get("gate")!.x).toBeLessThan(byKey.get("ship")!.x);
@@ -146,7 +174,7 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
     const edges = Array.from({ length: 15 }, (_, i) => ({ fromKey: `s${i + 1}`, toKey: `s${i + 2}` }));
     const flow = graphFlowOf({ nodes, edges });
     const h = overviewHeightPxOf(flow, 16);
-    expect(h).toBe(46);
+    expect(h).toBe(72);
     const geo = overviewGeometryOf(flow, 320, h, 6);
     for (let i = 0; i < geo.nodes.length; i++) {
       const n = geo.nodes[i]!;
@@ -156,6 +184,60 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
         const prev = geo.nodes[i - 1]!;
         expect(prev.x + prev.w).toBeLessThan(n.x);
       }
+    }
+  });
+
+  it("preserves separated 6px blocks and connected edges for a full 32-step plan in a narrow rail", () => {
+    const trunk = Array.from({ length: MAX_GRAPH_NODES - 1 }, (_, index) => makeNode(`step-${index}`, { sortOrder: index }));
+    const branch = makeNode("fork", { sortOrder: trunk.length });
+    const edges = trunk.slice(1).map((next, index) => ({ fromKey: trunk[index]!.key, toKey: next.key }));
+    edges.push({ fromKey: "step-0", toKey: branch.key }, { fromKey: branch.key, toKey: "step-2" });
+    const flow = graphFlowOf({ nodes: [...trunk, branch], edges });
+    const geo = overviewGeometryOf(flow, 288, overviewHeightPxOf(flow), 6);
+    expect(flow.layers).toHaveLength(MAX_GRAPH_NODES - 1);
+    expect(geo.nodes).toHaveLength(MAX_GRAPH_NODES);
+    expect(geo.edges).toHaveLength(edges.length);
+    expect(geo.height).toBe(72);
+    expect(geo.nodes.every((node) => node.h >= 6)).toBe(true);
+    const trunkArm = geo.nodes.find((node) => node.key === "step-1")!;
+    const branchArm = geo.nodes.find((node) => node.key === branch.key)!;
+    expect(branchArm.x).toBe(trunkArm.x);
+    expect(branchArm.y - (trunkArm.y + trunkArm.h)).toBeGreaterThan(3);
+    const branchSource = geo.nodes.find((node) => node.key === "step-0")!;
+    const edge = geo.edges.find(({ fromKey, toKey }) => fromKey === branchSource.key && toKey === branch.key)!;
+    const coords = edge.d.match(/[\d.]+/g)!.map(Number);
+    expect(coords[0]).toBeCloseTo(branchSource.x + branchSource.w, 0);
+    expect(coords[1]).toBeCloseTo(branchSource.y + branchSource.h / 2, 0);
+    expect(coords.at(-2)).toBeCloseTo(branchArm.x, 0);
+    expect(coords.at(-1)).toBeCloseTo(branchArm.y + branchArm.h / 2, 0);
+  });
+
+  it("gives desktop branches their natural row height even when a narrow rail compresses columns", () => {
+    const nodes = Array.from({ length: 23 }, (_, i) => makeNode(`s${i}`, { sortOrder: i }));
+    const edges = nodes.slice(1, 17).map((n, i) => ({ fromKey: nodes[i]!.key, toKey: n.key }));
+    for (const n of nodes.slice(17)) edges.push({ fromKey: "s0", toKey: n.key }, { fromKey: n.key, toKey: "s2" });
+    const flow = graphFlowOf({ nodes, edges });
+    for (const rem of [16, 19]) {
+      const height = overviewHeightPxOf(flow, rem, true);
+      expect(height).toBeGreaterThan(overviewHeightPxOf(flow, rem));
+      const desktop = overviewGeometryOf(flow, 288, height, 6, rem, true);
+      const touch = overviewGeometryOf(flow, 288, height, 6, rem);
+      expect(desktop).not.toBe(touch);
+      expect(desktop.nodes.every((n) => n.h >= rem * 0.85)).toBe(true);
+      expect(desktop.edges.map((e) => [e.fromKey, e.toKey])).toEqual(edges.map((e) => [e.fromKey, e.toKey]));
+      expect(desktop.nodes.find((n) => n.key === "s17")!.y).toBeGreaterThan(desktop.nodes.find((n) => n.key === "s1")!.y + rem);
+    }
+  });
+
+  it("adds only the height needed to keep a maximum-width branch legible and non-overlapping", () => {
+    const nodes = Array.from({ length: MAX_GRAPH_NODES }, (_, index) => makeNode(`step-${index}`, { sortOrder: index }));
+    const flow = graphFlowOf({ nodes, edges: nodes.slice(1).map((node) => ({ fromKey: nodes[0]!.key, toKey: node.key })) });
+    const geo = overviewGeometryOf(flow, 288, overviewHeightPxOf(flow), 6);
+    const branches = geo.nodes.slice(1);
+    expect(branches).toHaveLength(MAX_GRAPH_NODES - 1);
+    expect(branches.every((node) => node.h >= 6 && node.y > 0 && node.y + node.h < geo.height)).toBe(true);
+    for (const [index, node] of branches.slice(1).entries()) {
+      expect(node.y).toBeGreaterThan(branches[index]!.y + branches[index]!.h);
     }
   });
 
@@ -202,7 +284,7 @@ describe("overviewGeometryOf & overviewHeightPxOf", () => {
 });
 
 describe("edgeVisualOf", () => {
-  it("uses strictly neutral warm-gray and warm-brown edges with zero red or pink strokes", () => {
+  it("keeps distinct edge semantics and cancellation dashes", () => {
     expect(edgeVisualOf("done", "done")).toMatchObject({ tone: "completed", dash: "" });
     expect(edgeVisualOf("done", "failed")).toMatchObject({ tone: "active", dash: "" });
     expect(edgeVisualOf("failed", "pending")).toMatchObject({ tone: "unsatisfied", dash: "3 2.5" });
@@ -213,17 +295,8 @@ describe("edgeVisualOf", () => {
     expect(edgeVisualOf("running", "pending")).toMatchObject({ tone: "active", dash: "" });
     expect(edgeVisualOf("done", "cancelled")).toMatchObject({ tone: "cancelled", dash: "2 2.5" });
 
-    const all = [
-      edgeVisualOf("done", "done"),
-      edgeVisualOf("failed", "pending"),
-      edgeVisualOf("done", "failed"),
-      edgeVisualOf("waiting", "pending"),
-      edgeVisualOf("running", "pending"),
-      edgeVisualOf("cancelled", "pending"),
-    ];
-    for (const v of all) {
-      expect(v.color.toLowerCase()).not.toMatch(/d92d20|ff0000|f0b5b0|be4a28|a83e1f/);
-    }
+    expect(edgeVisualOf("cancelled", "pending").minimapDash).toBe("2 2");
+    expect(edgeVisualOf("waiting", "pending").minimapDash).toBe("");
   });
 });
 

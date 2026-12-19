@@ -10,8 +10,11 @@ import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
 import { GraphSlotQueueRows } from "./GraphSlotQueueRows.tsx";
+import { GraphStepRow } from "./GraphStepRow.tsx";
+import { WorkGraphText } from "./WorkGraphText.tsx";
 
 export interface GraphBodyProps {
+  desktop: boolean;
   graph: TaskGraph;
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   openCardKey: TaskNodeKey | null;
@@ -23,6 +26,8 @@ export interface GraphBodyProps {
 
 /** The step canvas plus whatever hangs under it: the inline step card, the slot queue, and the delivery row. */
 export const GraphBody = memo(function GraphBody({
+  summary,
+  desktop,
   graph,
   workerByKey,
   openCardKey,
@@ -30,16 +35,32 @@ export const GraphBody = memo(function GraphBody({
   onOpenWorkerById,
   onSkipStep,
   skipDisabled,
-}: GraphBodyProps) {
+}: GraphBodyProps & { summary?: { title: string; menu: React.ReactNode } }) {
   const flow = useMemo(() => graphFlowOf(graph), [graph]);
   const delivery = graphDeliveryOf(graph, graph.deliveryTrigger ?? null);
   const slotQueue = graphSlotQueueOf(graph);
   const handleSelectStep = useCallback((key: TaskNodeKey) => onActivateStep(graph, key), [onActivateStep, graph]);
   const handleSkip = useCallback((key: TaskNodeKey) => onSkipStep?.(graph.id, key), [onSkipStep, graph.id]);
   const openCardNode = openCardKey === null ? undefined : graph.nodes.find((n) => n.key === openCardKey && showStepUserCard(n, graph.status));
+  const single = summary && flow.steps[0];
   return (
     <>
-      <GraphCanvas
+      {single && summary ? (
+        <GraphStepRow
+          key={single.key}
+          summary={summary}
+          step={single}
+          node={graph.nodes[0]!}
+          graphStatus={graph.status}
+          workerByKey={workerByKey}
+          triggerWait={single.status === "waiting_pm" ? graph.deliveryTrigger ?? null : null}
+          selected={openCardNode?.key === single.key}
+          onActivateStep={handleSelectStep}
+          onOpenWorkerById={onOpenWorkerById}
+          skipDisabled={false}
+        />
+      ) : <GraphCanvas
+        desktop={desktop}
         flow={flow}
         graph={graph}
         workerByKey={workerByKey}
@@ -49,10 +70,19 @@ export const GraphBody = memo(function GraphBody({
         onOpenWorkerById={onOpenWorkerById}
         onSkipStep={onSkipStep !== undefined ? handleSkip : undefined}
         skipDisabled={skipDisabled}
-      />
+      />}
       {openCardNode !== undefined && <StepUserActionCard graph={graph} node={openCardNode} />}
-      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} />}
-      {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
+      {single && slotQueue[0] ? (
+        <WorkGraphText label={slotQueue[0].text} passive>
+          <p data-work-ellipsis data-slot-queue={single.key} className="work-step-delivery type-meta" title={slotQueue[0].text}>{slotQueue[0].text}</p>
+        </WorkGraphText>
+      ) : slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} />}
+      {delivery.row !== null && <GraphDeliveryRow row={delivery.row} compact={!!single} />}
+      {single && delivery.status !== null && delivery.row === null && (
+        <WorkGraphText label={delivery.status} passive>
+          <p data-work-ellipsis className="work-step-delivery type-meta" title={delivery.status}>{delivery.status}</p>
+        </WorkGraphText>
+      )}
     </>
   );
 });
@@ -60,19 +90,21 @@ export const GraphBody = memo(function GraphBody({
 export const GraphCard = memo(function GraphCard({ readOnly, ...body }: GraphBodyProps & { readOnly: boolean }) {
   const { graph } = body;
   const delivery = graphDeliveryOf(graph, graph.deliveryTrigger ?? null);
+  const menu = graph.status === "active" && !readOnly ? <GraphMenu graph={graph} /> : null;
+  const compact = body.desktop && graph.nodes.length === 1;
   return (
     <section aria-label={graph.title} className="work-graph-item">
-      <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
+      {!compact && <div className="work-graph-header mb-1 flex min-h-8 items-center justify-between gap-2">
         <h3 className="work-graph-title type-panel-title min-w-0 truncate" title={graph.title}>
           {graph.title}
         </h3>
-        <div className="work-graph-meta type-meta flex shrink-0 items-center gap-2 tabular-nums">
+        <div className="work-graph-meta type-meta flex items-center tabular-nums">
           <span>{delivery.progress}</span>
           {delivery.status && <span>{delivery.status}</span>}
-          {graph.status === "active" && !readOnly && <GraphMenu graph={graph} />}
+          {menu}
         </div>
-      </div>
-      <GraphBody {...body} />
+      </div>}
+      <GraphBody {...body} {...(compact && { summary: { title: graph.title, menu } })} />
     </section>
   );
 });

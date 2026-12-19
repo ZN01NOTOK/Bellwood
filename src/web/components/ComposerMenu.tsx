@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef } from "react";
 import type { MenuItem, MenuKind, MenuState } from "../composer-suggest.ts";
 import { cn } from "../lib/utils.ts";
 import { VendorMark } from "../ui/vendor-marks.tsx";
-import { Avatar } from "./Avatar.tsx";
 
 const KIND_TEXT: Readonly<Record<MenuKind, { label: string; empty: string }>> = {
   command: { label: "Commands", empty: "No matching commands" },
@@ -60,8 +59,7 @@ export function ComposerMenu({
                 onMouseMove={() => index !== menu.activeIndex && onHighlight(index)}
                 onClick={() => onSelect(item)}
               >
-                {menu.kind === "file" && <FileText className="size-pixel shrink-0 text-muted-foreground" aria-hidden="true" />}
-                {menu.kind === "target" && item.look !== undefined && <Avatar look={item.look} size={20} />}
+                {menu.kind === "file" && <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
                 <span
                   title={item.label}
                   className={cn(
@@ -78,7 +76,7 @@ export function ComposerMenu({
                 </span>
                 {menu.kind === "vendor" && !isAction && <VendorMark vendor={item.id.slice("worker:vendor:".length)} className="order-first" />}
                 {item.detail !== "" && <span title={item.detail} className="min-w-0 flex-1 truncate text-minor text-muted-foreground">{item.detail}</span>}
-                {isAction && <ChevronRight className="size-pixel-sm shrink-0 text-brand-ink" aria-hidden="true" />}
+                {isAction && <ChevronRight className="size-3 shrink-0 text-brand-ink" aria-hidden="true" />}
               </li>
             );
           })}

@@ -67,7 +67,7 @@ export function PlatformIcon({ platform, className, size = "sm", solid = false }
   const line = PLATFORM_ICONS[platform.toLowerCase()] ?? Monitor;
   const filled = SOLID_ICONS.get(line);
   return createElement(solid && filled ? filled : line, {
-    className: cn(size === "sm" && "size-pixel-sm shrink-0", className),
+    className: cn(size === "sm" && "size-3 shrink-0", className),
     "aria-hidden": true,
     ...(solid && !filled ? { fill: "currentColor" } : {}),
   });

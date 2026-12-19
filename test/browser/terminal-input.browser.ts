@@ -36,8 +36,8 @@ after(async () => {
   }
 });
 
-async function openPage() {
-  const page = await browser.newPage({ serviceWorkers: "block" });
+async function openPage(hasTouch = false) {
+  const page = await browser.newPage({ serviceWorkers: "block", hasTouch });
   page.setDefaultTimeout(5000);
   await page.goto(app.loginUrl);
   await page.goto(conversation);
@@ -60,6 +60,39 @@ async function openSlowTerminal(page: Page) {
   await page.locator('[data-terminal-surface] textarea:focus').waitFor();
   return loaded.resolve;
 }
+
+void it("updates an open terminal when the system theme changes", async (t) => {
+  const page = await openPage();
+  t.after(() => page.close());
+  await page.locator("[data-terminal-trigger]").click();
+  const viewport = page.locator("[data-terminal-surface] .xterm-scrollable-element");
+  await viewport.waitFor();
+  const handle = await viewport.elementHandle();
+  assert.ok(handle);
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.locator(`html[data-ui-theme="${colorScheme}"]`).waitFor();
+    const color = colorScheme === "dark" ? "rgb(33, 33, 33)" : "rgb(255, 255, 255)";
+    assert.ok((await handle.getAttribute("style"))?.includes(`background-color: ${color}`));
+    assert.ok(await handle.isVisible());
+  }
+});
+
+void it("keeps Clear and End as separate targets on touch tablets", async (t) => {
+  const page = await openPage(true);
+  t.after(() => page.close());
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.locator("[data-terminal-trigger]").tap();
+  const pane = page.locator("[data-terminal-pane]");
+  await pane.getByRole("button", { name: "End", exact: true }).waitFor();
+  for (const name of ["Clear", "End", "Hide terminal"]) {
+    const button = pane.getByRole("button", { name, exact: true });
+    await button.scrollIntoViewIfNeeded();
+    const box = await button.boundingBox();
+    assert.ok(box && box.width >= 44 && box.height >= 44, name);
+    await button.tap({ trial: true, position: { x: box.width - 1, y: box.height / 2 } });
+  }
+});
 
 void it("keeps chat editing in the composer when the terminal module arrives", async (t) => {
   const page = await openPage();

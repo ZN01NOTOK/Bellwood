@@ -9,7 +9,6 @@ import {
   FONT_WEIGHTS,
   RADII_PX,
   SEMANTIC_SPACING_REM,
-  SHELL_GEOMETRY_PX,
   SOLID_COLOR_TOKENS,
   STROKE_PX,
   TYPE_ROLES,
@@ -88,7 +87,7 @@ export const PRINCIPLES: readonly Principle[] = [
     dimension: "style",
     title: "配色",
     source: "基准图的风格说明；src/shared/ui-tokens.ts；src/shared/ui-rules.ts",
-    check: `暖木外框（${SOLID_COLOR_TOKENS["--wood-top"]}）+ 年轮木列表（${SOLID_COLOR_TOKENS["--rings-top"]}）+ 纯白（${SOLID_COLOR_TOKENS["--background"]}）/暖纸（${SOLID_COLOR_TOKENS["--panel"]}）工作台面，设置页采用中性浅灰底（${SOLID_COLOR_TOKENS["--settings-sheet"]}）配纯白卡片与钴蓝选中/翠绿正向控件强调色；PM 作用域主发送与等待卡采用 PM 淡色体系，非 PM 保持中性或 Router 蜜金；破坏性动作统一暖砖红淡色体系（${SOLID_COLOR_TOKENS["--danger-soft"]} / ${SOLID_COLOR_TOKENS["--danger"]}，禁 #d92d20 与实心大红）；内容、状态点、空态与禁用态一律 100% 不透明实色（禁半透明淡化）；像素风仅限角色头像与品牌插画；颜色跑出这套气质才记，对比度不在这里记`,
+    check: `深浅主题使用中性实色侧栏与画布（浅色 ${SOLID_COLOR_TOKENS["--sidebar"]} 和 ${SOLID_COLOR_TOKENS["--background"]}），仅数据、状态及厂商图标保留彩色。`,
   },
   {
     id: "S2",
@@ -109,7 +108,7 @@ export const PRINCIPLES: readonly Principle[] = [
     dimension: "style",
     title: "形状",
     source: "基准图的风格说明；src/shared/ui-tokens.ts；src/shared/ui-rules.ts",
-    check: `圆角收口为三档 4px 谐波阶梯（${RADII_LIST}px，圆点和单选圈为正圆），嵌套圆角须满足同心公式 R_in = max(4px, R_out - inset)（容差 ${CONCENTRIC_RADIUS_TOLERANCE_PX}px，贴边全出血为 R_out - 1px）；线一律 ${STROKE_PX.hairline}px，木面用凹槽线，栏与栏靠底色和 ${SHELL_GEOMETRY_PX.shellGap}px 木缝分开、不画线；不框套框，标签和行内代码是无边平色块；投影只留给嵌槽、输入框、浮层和弹窗，按钮和卡片平铺；没有毛玻璃、发光和非木面渐变`,
+    check: `圆角用已登记档位（${RADII_LIST}px），同心圆角容差 ${CONCENTRIC_RADIUS_TOLERANCE_PX}px，分割线 ${STROKE_PX.hairline}px。胶囊按钮，菜单外圆角 20px、内边距 4px，投影仅用于浮层和弹窗。`,
   },
   {
     id: "S5",

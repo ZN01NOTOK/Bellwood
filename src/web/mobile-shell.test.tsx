@@ -67,7 +67,9 @@ it("直达 Piece 返回上级聊天，不增加历史", async () => {
 
 it("新建 HTTP 先于 WS 时保留新对话，WS 到达后显示它", async () => {
   boot();
-  fireEvent.click(await screen.findByRole("button", { name: "New project manager" }));
+  const create = await screen.findByRole("button", { name: "New project manager" });
+  act(() => FakeWebSocket.last.open());
+  fireEvent.click(create);
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "新经理" } });
   fireEvent.click(screen.getByRole("button", { name: /^Create$/ }));
   await waitFor(() => expect(location.hash).toBe("#/c/50"));

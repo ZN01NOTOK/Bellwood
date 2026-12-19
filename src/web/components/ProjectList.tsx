@@ -5,13 +5,10 @@ import { conversationKey, type DeviceKey, type DeviceStatus } from "../devices.t
 import { NEEDS_YOU, YOUR_TURN } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import type { ConversationRef } from "../notify.ts";
-import { filterProjectList, isPinned, type ProjectListComputerSwitcher, projectListHeaderModeOf, projectListOf } from "../project-list.ts";
+import { filterProjectList, isPinned, type ProjectListComputerSwitcher, projectListOf } from "../project-list.ts";
 import type { ConversationEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight, MessageSquare, Pin, PinFilled, Plus, X } from "../ui/icons.ts";
-import { useUiTheme } from "../ui-theme.ts";
-import { ShimmerOverlay } from "./StatusShimmer.tsx";
-import { AvatarTile } from "./Avatar.tsx";
+import { ChevronDown, ChevronRight, Loader2, MessageSquare, Pin, PinFilled, Plus } from "../ui/icons.ts";
 import { ComputerSwitcher } from "./ComputerSwitcher.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
@@ -22,34 +19,21 @@ export interface ProjectListComputer {
   status: DeviceStatus;
 }
 
-interface ProjectListBaseProps {
+export interface ProjectListProps {
+  switcher?: ProjectListComputerSwitcher | null;
+  search?: string;
+  onSearch?: (query: string) => void;
   computer: ProjectListComputer;
   entries: readonly ConversationEntry[];
-  activeWorking?: boolean;
-  active: ConversationRef | null;
   waiting: ReadonlySet<string>;
   asking: ReadonlySet<string>;
-  /** The computer is offline: avatars dim and pin toggles are disabled. */
+  /** Pin toggles require a ready, writable connection. */
   readOnly: boolean;
   onSelect: (ref: ConversationRef) => void;
-  onClose?: (() => void) | undefined;
   onNewPm: () => void;
-  onTogglePin: (pmId: PmId, pinned: boolean) => void;
+  onTogglePin: (pmId: PmId, pinned: boolean, device: DeviceKey) => void;
 }
 
-interface ProjectListColumnProps extends ProjectListBaseProps {
-  layout: "column";
-  switcher?: never;
-}
-
-interface ProjectListPageProps extends ProjectListBaseProps {
-  layout: "page";
-  switcher?: ProjectListComputerSwitcher | null;
-}
-
-export type ProjectListProps = ProjectListColumnProps | ProjectListPageProps;
-
-// Headings start on the list's 8px edge, shared with the search field and the selected band.
 const GROUP_HEADING = "flex h-6.5 items-center gap-1.5 pr-2 text-minor font-medium text-list-ink-soft";
 const GROUP_ICON = "size-3.5 shrink-0";
 
@@ -57,8 +41,10 @@ function GroupGroove() {
   return <div aria-hidden="true" data-testid="group-groove" className="groove" />;
 }
 
-const ProjectRow = memo(function ProjectRow({
+export const ProjectRow = memo(function ProjectRow({
   deviceKey,
+  deviceName,
+  showDevice,
   entry,
   pageLayout,
   active,
@@ -70,6 +56,8 @@ const ProjectRow = memo(function ProjectRow({
   onTogglePin,
 }: {
   deviceKey: DeviceKey;
+  deviceName?: string;
+  showDevice?: boolean;
   entry: ConversationEntry;
   pageLayout: boolean;
   active: boolean;
@@ -78,7 +66,7 @@ const ProjectRow = memo(function ProjectRow({
   asking: boolean;
   readOnly: boolean;
   onSelect: (ref: ConversationRef) => void;
-  onTogglePin: (pmId: PmId, pinned: boolean) => void;
+  onTogglePin: (pmId: PmId, pinned: boolean, device: DeviceKey) => void;
 }) {
   const pm = entry.pm;
   const pinned = isPinned(entry);
@@ -88,27 +76,28 @@ const ProjectRow = memo(function ProjectRow({
   return (
     <div
       className={cn(
-        "project-row flex min-w-0 items-center gap-1 rounded-sm transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
-        pageLayout ? "min-h-11 pr-3 pl-2" : "pointer-coarse:h-11 h-6.5 pr-2 pl-2",
+        "project-row flex min-w-0 items-center gap-1 rounded-pill transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
+        pageLayout ? "min-h-11 pr-3 pl-2" : "pointer-coarse:h-11 h-9 px-3",
         active ? "row-selected" : "hover:bg-list-hover",
       )}
     >
       <button
         type="button"
+        title={deviceName ? `${entry.name} (${deviceName})` : undefined}
         aria-current={active ? "page" : undefined}
         onClick={() => onSelect({ device: deviceKey, id: entry.id })}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch text-left focus-visible:outline-2 focus-visible:outline-border-focus"
       >
         <span className="project-identity contents">
-          <AvatarTile look={entry.look} muted={readOnly} />
           <span
             title={entry.name}
-            className={cn("min-w-0 flex-1 truncate text-list-ink", working && "status-shimmer", pageLayout ? "text-body" : "text-minor")}
+            className={cn("min-w-0 flex-1 truncate text-list-ink", pageLayout ? "text-body" : "text-minor")}
           >
             {entry.name}
-            {working && <ShimmerOverlay text={entry.name} />}
           </span>
         </span>{" "}
+        {showDevice && <span className="max-w-[45%] truncate type-meta text-list-ink-soft">{deviceName}</span>}
+        {working && !waitsOnYou && <Loader2 className="size-4 shrink-0" />}
         {waitsOnYou !== null && (
           <>
             <span
@@ -116,7 +105,7 @@ const ProjectRow = memo(function ProjectRow({
               data-testid="project-row-attention"
               data-attention={asking ? "asking" : "waiting"}
               title={waitsOnYou}
-              className={cn("size-2 shrink-0 rounded-full", asking ? "bg-list-ask" : "bg-list-reply")}
+              className={cn("mx-1 size-2 shrink-0 rounded-full", asking ? "bg-list-ask" : "bg-list-reply")}
             />
             <span className="sr-only">{waitsOnYou}</span>
           </>
@@ -133,13 +122,13 @@ const ProjectRow = memo(function ProjectRow({
             aria-label={pinned ? `Unpin ${entry.name}` : `Pin ${entry.name}`}
             title={pinned ? "Unpin" : "Pin"}
             disabled={readOnly || archivedAt !== null}
-            onClick={() => onTogglePin(pm.id, !pinned)}
+            onClick={() => onTogglePin(pm.id, !pinned, deviceKey)}
             className={cn(
               "grid cursor-pointer place-items-center text-list-ink-soft transition-colors hover:bg-list-hover hover:text-list-ink focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-not-allowed disabled:text-list-ink-disabled disabled:hover:bg-transparent disabled:hover:text-list-ink-disabled",
-              pageLayout ? "size-11 rounded-sm" : "size-6 rounded-sm",
+              pageLayout ? "size-11 rounded-sm" : "size-6 rounded-full",
             )}
           >
-            {pinned ? <PinFilled className="size-pixel-sm" /> : <Pin className="size-pixel-sm" />}
+            {pinned ? <PinFilled className="size-3" /> : <Pin className="size-3" />}
           </button>
         </div>
       )}
@@ -147,39 +136,31 @@ const ProjectRow = memo(function ProjectRow({
   );
 });
 
-/**
- * Postcondition: renders the header, search, and the Pinned, Project managers, and collapsed Archived groups from
- * projectListOf; row shortcuts appear on hover and keyboard focus on hover-capable pointers. On the phone page, the pin button stays visible.
- */
 export const ProjectList = memo(function ProjectList({
-  layout,
+  search,
+  onSearch,
   computer,
   switcher,
   entries,
-  active,
-  activeWorking,
   waiting,
   asking,
   readOnly,
   onSelect,
   onNewPm,
-  onClose,
   onTogglePin,
 }: ProjectListProps): React.ReactElement {
-  const carbon = useUiTheme() === "carbon";
-  const [query, setQuery] = useState("");
+
+  const [localQuery, setLocalQuery] = useState("");
+  const query = search ?? localQuery;
+  const setQuery = onSearch ?? setLocalQuery;
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
   const sections = useMemo(() => projectListOf(entries), [entries]);
   const filtered = useMemo(() => filterProjectList(sections, query), [sections, query]);
 
-  const isPage = layout === "page";
-  const isSelected = (entry: ConversationEntry) => !isPage && active !== null && active.device === computer.key && active.id === entry.id;
-  const activeInArchived = filtered.archived.some(isSelected);
-  const showArchived = archivedOpen || query.trim() !== "" || activeInArchived;
-
-  const drawer = projectListHeaderModeOf(layout, switcher?.computers.length ?? 0) === "switcher" ? switcher : null;
+  const showArchived = archivedOpen || query.trim() !== "";
+  const drawer = switcher && switcher.computers.length >= 2 ? switcher : null;
   if (!drawer && switcherOpen) setSwitcherOpen(false);
 
   const hasMatches = filtered.pinned.length + filtered.active.length + filtered.archived.length > 0;
@@ -187,7 +168,7 @@ export const ProjectList = memo(function ProjectList({
   return (
     <section
       aria-label={computer.name}
-      className={cn("wood-rings flex min-h-0 min-w-0 flex-col text-list-ink", isPage ? "flex-1 pt-[var(--safe-top)]" : "shell-list h-full")}
+      className="side-surface flex min-h-0 min-w-0 flex-1 flex-col pt-[var(--safe-top)] text-list-ink"
     >
       <header data-window-drag className="groove-bottom flex h-11 min-w-0 shrink-0 items-center justify-between gap-3 pr-3 pl-4">
         <div className={cn("flex min-w-0 flex-1 items-center", drawer && "-ml-1.5")}>
@@ -205,7 +186,7 @@ export const ProjectList = memo(function ProjectList({
                   <span title={computer.name} className="min-w-0 truncate">
                     {computer.name}
                   </span>
-                  <ChevronDown className="size-pixel-sm shrink-0 text-list-ink-soft" aria-hidden="true" />
+                  <ChevronDown className="size-3 shrink-0 text-list-ink-soft" aria-hidden="true" />
                 </button>
               }
               onOpenChange={setSwitcherOpen}
@@ -221,11 +202,6 @@ export const ProjectList = memo(function ProjectList({
         <Button variant="slot" size="icon" className="size-7 shrink-0" aria-label="New project manager" title="New project manager" onClick={onNewPm}>
           <Plus aria-hidden="true" />
         </Button>
-        {onClose && (
-          <Button variant="slot" size="icon" className="size-7 shrink-0" aria-label="Close" onClick={onClose}>
-            <X aria-hidden="true" />
-          </Button>
-        )}
       </header>
 
       <div className="shrink-0 px-2 pt-3 pb-1">
@@ -253,9 +229,8 @@ export const ProjectList = memo(function ProjectList({
                         key={entry.id}
                         deviceKey={computer.key}
                         entry={entry}
-                        pageLayout={isPage}
-                        active={isSelected(entry)}
-                        working={carbon && !!activeWorking && isSelected(entry) && !readOnly}
+                        pageLayout
+                        active={false}
                         waiting={waiting.has(key)}
                         asking={asking.has(key)}
                         readOnly={readOnly}
@@ -283,9 +258,8 @@ export const ProjectList = memo(function ProjectList({
                         key={entry.id}
                         deviceKey={computer.key}
                         entry={entry}
-                        pageLayout={isPage}
-                        active={isSelected(entry)}
-                        working={carbon && !!activeWorking && isSelected(entry) && !readOnly}
+                        pageLayout
+                        active={false}
                         waiting={waiting.has(key)}
                         asking={asking.has(key)}
                         readOnly={readOnly}
@@ -322,8 +296,8 @@ export const ProjectList = memo(function ProjectList({
                           key={entry.id}
                           deviceKey={computer.key}
                           entry={entry}
-                          pageLayout={isPage}
-                          active={isSelected(entry)}
+                          pageLayout
+                          active={false}
                           waiting={waiting.has(key)}
                           asking={asking.has(key)}
                           readOnly={readOnly}

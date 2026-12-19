@@ -30,7 +30,7 @@ export function BrowsersPage({ onSignedOut }: { onSignedOut?: () => void }) {
       <SettingsGroup label="Signed-in browsers">
         {sessions === null && loadError === null && (
           <div className="flex min-h-11 items-center justify-center">
-            <Loader2 className="size-pixel text-muted-foreground" aria-label="Loading" />
+            <Loader2 className="size-5 text-muted-foreground" aria-label="Loading" />
           </div>
         )}
         {loadError !== null && (

@@ -165,7 +165,7 @@ describe("PaneHandle", () => {
     expect(css).toContain('.pane-handle[data-separator="active"] .pane-handle-bar');
   });
 
-  it("joins the list to the conversation with a zero-width joint and parts the side panel with a 4px gap of frame wood", () => {
+  it("joins the list to the conversation with a zero-width joint and parts the side panel with a 1px divider", () => {
     mockHorizontalLayout();
     render(
       <PaneGroup id="test-seams">
@@ -188,7 +188,7 @@ describe("PaneHandle", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/\.pane-handle\[data-seam="joint"\] \{\s*width: 6px;\s*margin-inline: -3px;/);
     expect(css).toMatch(/\.pane-handle\[data-seam="gap"\] \{\s*width: var\(--shell-gap\);/);
-    expect(css).toMatch(/--shell-gap: 4px;/);
+    expect(css).toMatch(/--shell-gap: 1px;/);
     const handle = /\.pane-handle \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(handle).not.toMatch(/background/);
   });
@@ -266,7 +266,7 @@ describe("Pane", () => {
 
   it("restores saved widths after squeezing all three panes at the desktop minimum", () => {
     const rootPx = 17.5;
-    const layout = mockHorizontalLayout(1715.25, 4, rootPx);
+    const layout = mockHorizontalLayout(1715.25, 1, rootPx);
     const onCommitList = vi.fn();
     const onCommitPanel = vi.fn();
     const { container } = render(

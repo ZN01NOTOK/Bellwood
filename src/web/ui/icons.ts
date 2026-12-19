@@ -1,4 +1,3 @@
-import thinking from "../assets/thinking.png";
 import {
   AlertCircle as LucideAlertCircle,
   Archive as LucideArchive,
@@ -18,7 +17,9 @@ import {
   ChevronRight as LucideChevronRight,
   ChevronUp as LucideChevronUp,
   ChevronsUpDown as LucideChevronsUpDown,
+  Circle as LucideCircle,
   CircleAlert as LucideCircleAlert,
+  CircleCheck as LucideCircleCheck,
   CirclePlay as LucideCirclePlay,
   CircleX as LucideCircleX,
   Clock as LucideClock,
@@ -40,6 +41,7 @@ import {
   Maximize2 as LucideMaximize2,
   Minimize2 as LucideMinimize2,
   Minus as LucideMinus,
+  MessageCircleMore as LucideMessageCircleMore,
   MessageCircleQuestionMark as LucideMessageCircleQuestionMark,
   MessageSquare as LucideMessageSquare,
   Monitor as LucideMonitor,
@@ -122,8 +124,10 @@ export const FeishuLogo = customStroke("FeishuLogo", () => [
 ]);
 
 export const Loader2: Icon = ({ className, ...props }) =>
-  createElement("svg", { ...a11y(props), viewBox: "0 0 15 15", className: ["pixel-loader", className].filter(Boolean).join(" ") },
-    createElement("image", { href: thinking, width: 540, height: 15 }));
+  createElement("svg", { ...a11y(props), viewBox: "0 0 24 24", fill: "none", ...LINE_MARK,
+    className: ["loading-ring shrink-0 motion-safe:animate-spin", className].filter(Boolean).join(" ") },
+    createElement("circle", { cx: 12, cy: 12, r: 9, stroke: "var(--border-strong)", strokeWidth: 2 }),
+    createElement("circle", { cx: 12, cy: 12, r: 9, stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeDasharray: "16 41" }));
 
 const PIN_HEAD_PATH =
   "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z";
@@ -233,7 +237,9 @@ export const ChevronLeft = smooth(LucideChevronLeft, "ChevronLeft");
 export const ChevronRight = smooth(LucideChevronRight, "ChevronRight");
 export const ChevronUp = smooth(LucideChevronUp, "ChevronUp");
 export const ChevronsUpDown = smooth(LucideChevronsUpDown, "ChevronsUpDown");
+export const Circle = smooth(LucideCircle, "Circle");
 export const CircleAlert = smooth(LucideCircleAlert, "CircleAlert");
+export const CircleCheck = smooth(LucideCircleCheck, "CircleCheck");
 export const CirclePlay = smooth(LucideCirclePlay, "CirclePlay");
 export const CircleX = smooth(LucideCircleX, "CircleX");
 export const Clock = smooth(LucideClock, "Clock");
@@ -255,6 +261,7 @@ export const Laptop = smooth(LucideLaptop, "Laptop");
 export const Maximize2 = smooth(LucideMaximize2, "Maximize2");
 export const Minimize2 = smooth(LucideMinimize2, "Minimize2");
 export const Minus = smooth(LucideMinus, "Minus");
+export const MessageCircleMore = smooth(LucideMessageCircleMore, "MessageCircleMore");
 export const MessageCircleQuestionMark = smooth(LucideMessageCircleQuestionMark, "MessageCircleQuestionMark");
 export const MessageSquare = smooth(LucideMessageSquare, "MessageSquare");
 export const Monitor = smooth(LucideMonitor, "Monitor");

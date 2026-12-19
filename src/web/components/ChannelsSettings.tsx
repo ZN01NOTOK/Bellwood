@@ -194,7 +194,7 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
       </div>
       {confirm && (
         <SettingsRow label="Also dissolve project groups" detail={view.hasOfflineComputers ? "Offline computers disconnect when they reconnect" : undefined}>
-          {(id) => <Switch id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
+          {(id) => <Switch variant="settings" id={id} disabled={busy} checked={dissolve} onCheckedChange={setDissolve} />}
         </SettingsRow>
       )}
       {status.lastError && status.state !== "connected" && (
@@ -394,7 +394,7 @@ function NodeGroups({ node, groups, multi, actions }: { node: FeishuNode; groups
         <p className="py-3 text-minor text-muted-foreground">{multi ? "No project groups" : "No project groups yet."}</p>
       )}
       {groups.map((chat) => (
-        <ProjectPolicy key={chat.chatId} deviceKey={node.key} chat={chat} busy={busy} save={(policy) => actions.setPolicy(node.key, policy)} />
+        <ProjectPolicy key={chat.chatId} chat={chat} busy={busy} save={(policy) => actions.setPolicy(node.key, policy)} />
       ))}
     </>
   );

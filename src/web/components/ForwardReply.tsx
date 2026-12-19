@@ -29,10 +29,10 @@ export const ForwardReply = memo(function ForwardReply({
   const identity = { name: dest.name, look: lookOf(dest.deviceKey, dest.pmId) };
   return (
     <div data-forward-reply data-state={state.kind} data-side="left" className="mt-4 flex min-w-0 flex-col">
-      <AgentHead identity={identity} working={state.kind === "waiting"} onClick={() => onOpenConversation(dest.deviceKey, dest.conversationId)} />
+      <AgentHead identity={identity} onClick={() => onOpenConversation(dest.deviceKey, dest.conversationId)} />
       {state.kind === "waiting" && (
         <div className={SECONDARY}>
-          <StatusShimmer activity text="Working…" />
+          <StatusShimmer text="Working…" />
         </div>
       )}
       {state.kind === "replied" && (
@@ -49,7 +49,7 @@ export const ForwardReply = memo(function ForwardReply({
       {state.kind === "ended" &&
         (failure !== null ? (
           <div className="flex items-start gap-2 text-minor leading-5">
-            <CircleAlert className="mt-0.75 size-pixel-sm shrink-0 text-danger" aria-hidden="true" />
+            <CircleAlert className="mt-0.75 size-3 shrink-0 text-danger" aria-hidden="true" />
             <span className="min-w-0 text-minor text-muted-foreground [overflow-wrap:anywhere]" title={failure.raw}>
               {failure.text}
             </span>

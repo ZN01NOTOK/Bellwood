@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StatusShimmer } from "./StatusShimmer.tsx";
+import { useCallback, useMemo, useState } from "react";
 import type * as React from "react";
 import {
   DEFAULT_AGENT_VENDOR,
@@ -16,7 +17,6 @@ import {
   type ProjectFolder,
   type TriggerRecord,
 } from "../../shared/index.ts";
-import { resolvePmLook, type SlimeLook } from "../../shared/slimes.ts";
 import { capabilitySections, capabilityTotals, useCapabilitiesView } from "../capabilities-model.ts";
 import { useClient } from "../device-scope.tsx";
 import { DEFAULT_CHOICE, errorLine, errorText, shortPath, type ErrorLike } from "../format.ts";
@@ -36,10 +36,9 @@ import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
-import { ChevronRight, Loader2, Pencil, Pin, PinFilled } from "../ui/icons.ts";
+import { ChevronRight, Loader2, Pin, PinFilled } from "../ui/icons.ts";
 import { PanelBody, PanelRow, PanelState } from "../ui/panel.tsx";
 import { AgentRows } from "./AgentRows.tsx";
-import { Avatar } from "./Avatar.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
 import { PmFallbackRow } from "./FallbackSettings.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
@@ -47,7 +46,6 @@ import { MemoryEnvEditor } from "./MemoryEnvEditor.tsx";
 import { WorktreeSetupGroup } from "./ProjectGroups.tsx";
 import { TriggerGroup } from "./TriggerGroup.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
-import { SlimePicker } from "./SlimePicker.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 import { WorkerRolesRow } from "./WorkerRolesRow.tsx";
 
@@ -69,6 +67,7 @@ export interface InfoTabProps {
   onNavigate: (page: InfoPage | null) => void;
   /** After Archive succeeds. */
   onArchived: () => void;
+  pinDisabled?: boolean;
   onTogglePin: (pinned: boolean) => void;
   onManageProviders?: () => void;
   onEditDefaults?: () => void;
@@ -87,58 +86,6 @@ export function formatModelSummary(persona: Pick<PersonaView, "vendor" | "model"
       : modelShortLabel(persona.vendor, split.model, catalog);
   const effortPart = split.effort === null ? null : effortLabel(split.effort, persona.vendor, catalog);
   return effortPart === null ? modelPart : `${modelPart} ${effortPart}`;
-}
-
-function LookAvatarButton({ pm, disabled }: { pm: Pm; disabled: boolean }) {
-  const client = useClient();
-  const saved = resolvePmLook(pm);
-  const [preview, setPreview] = useState<{ look: SlimeLook; awaitingEchoFrom: Pm | null } | null>(null);
-  const [error, setError] = useState<ErrorLike | null>(null);
-  const queued = useRef<{ look: SlimeLook; before: Pm } | null>(null);
-  const saving = useRef(false);
-  useEffect(() => {
-    if (preview?.look === saved && preview.awaitingEchoFrom !== null && pm !== preview.awaitingEchoFrom) {
-      setPreview(null);
-    }
-  }, [preview, saved, pm]);
-  const look = preview?.look ?? saved;
-  const change = async (next: SlimeLook) => {
-    queued.current = { look: next, before: pm };
-    setPreview({ look: next, awaitingEchoFrom: null });
-    setError(null);
-    if (saving.current) return;
-    saving.current = true;
-    while (queued.current !== null) {
-      const { look: pending, before } = queued.current;
-      queued.current = null;
-      try {
-        await client.putPmLook(pm.id, pending);
-        if (queued.current === null) setPreview({ look: pending, awaitingEchoFrom: before });
-      } catch (err) {
-        if (queued.current === null) {
-          setPreview(null);
-          setError(errorText(err));
-        }
-      }
-    }
-    saving.current = false;
-  };
-  return (
-    <SlimePicker look={look} onChange={(next) => void change(next)} error={error}>
-      <button
-        type="button"
-        disabled={disabled}
-        aria-label="Change look"
-        title="Change look"
-        className="info-avatar touch-target shrink-0"
-      >
-        <Avatar look={look} size={44} />
-        <span aria-hidden="true" data-testid="info-avatar-pencil" className="info-avatar-pen">
-          <Pencil className="size-3" aria-hidden="true" />
-        </span>
-      </button>
-    </SlimePicker>
-  );
 }
 
 function ArchiveStatusGroup({ pmId, archivedAt, disabled }: { pmId: number; archivedAt: number; disabled: boolean }) {
@@ -161,8 +108,7 @@ function ArchiveStatusGroup({ pmId, archivedAt, disabled }: { pmId: number; arch
       <SettingsRow label="Archived" detail={<ArchiveRemaining archivedAt={archivedAt} />} error={unarchiveError}>
         {() => (
           <Button size="sm" disabled={disabled || unarchiving} onClick={() => void unarchive()}>
-            {unarchiving && <Loader2 aria-hidden="true" />}
-            {unarchiving ? "Restoring…" : "Restore"}
+            {unarchiving ? <StatusShimmer text="Restoring…" /> : "Restore"}
           </Button>
         )}
       </SettingsRow>
@@ -227,8 +173,7 @@ function InfoFooterActions({
           onClick={() => setConfirmRenew(true)}
           className="info-action touch-target"
         >
-          {renewBusy && <Loader2 className="size-4" aria-hidden="true" />}
-          {renewBusy ? "Handing off…" : "New session"}
+          {renewBusy ? <StatusShimmer text="Handing off…" /> : "New session"}
         </button>
         <button
           type="button"
@@ -321,12 +266,12 @@ function InfoSummaryRows({
                 onClick={() => onNavigate(row.page)}
                 className="info-row"
               >
-                <span className="min-w-0 truncate text-foreground" title={row.label}>
+                <span className="min-w-0 truncate type-control text-foreground" title={row.label}>
                   {row.label}
                 </span>
                 <span className="ml-auto flex min-w-0 shrink items-center gap-2">
                   {row.value !== null && (
-                    <span title={row.value} className="info-val max-w-44 truncate tabular-nums">
+                    <span title={row.value} className="info-val max-w-44 truncate type-meta">
                       {row.value}
                     </span>
                   )}
@@ -402,17 +347,25 @@ function FoldersPage({ folders, onBrowseFolder }: { folders: ProjectFolder[]; on
       ) : (
         <ul>
           {folders.map((f) => (
-            <li key={f.id} title={f.path}><button type="button" disabled={!onBrowseFolder} onClick={() => onBrowseFolder?.(f.id)} className={cn(INFO_ROW, "touch-target h-8 gap-4 type-row hover:bg-hover")}>
-              <span className="min-w-0 shrink-0 truncate text-foreground" title={folderBaseName(f.path)}>
-                {folderBaseName(f.path)}
-              </span>
-              <span className="info-val ml-auto flex min-w-0 items-center gap-3 tabular-nums">
-                <span className="min-w-0 truncate" title={f.path}>
-                  {shortPath(f.path)}
+            <li key={f.id}>
+              <button
+                type="button"
+                disabled={!onBrowseFolder}
+                onClick={() => onBrowseFolder?.(f.id)}
+                className={cn(INFO_ROW, "touch-target min-h-11 gap-3 py-2")}
+              >
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="truncate type-control text-foreground" title={folderBaseName(f.path)}>
+                    {folderBaseName(f.path)}
+                  </span>
+                  <span className="truncate type-meta text-muted-foreground" title={f.path}>
+                    {shortPath(f.path)}
+                  </span>
                 </span>
-                {f.isMain && <span className="shrink-0">Main folder</span>}
-              </span>
-            </button></li>
+                {f.isMain && <span className="shrink-0 whitespace-nowrap type-meta text-muted-foreground">Main folder</span>}
+                {onBrowseFolder && <ChevronRight className="info-chevron size-4 shrink-0" aria-hidden="true" />}
+              </button>
+            </li>
           ))}
         </ul>
       )}
@@ -579,13 +532,6 @@ function InfoDetailPage({
   );
 }
 
-/**
- * Postcondition: the summary shows the 44px avatar with no frame (hover shows a pencil badge; clicking opens the look
- * picker), the 16px name and the muted project name, the two row groups from infoRowsOf, and the `New session` and red
- * `Archive` text actions; an archived PM shows the existing archive status group instead of Archive. A page renders the
- * existing editor for that page (AgentRows, folders list, TriggerGroup, CapabilitiesPanel, MemoryEditor,
- * WorktreeSetupGroup, history list).
- */
 export function InfoTab({
   onBrowseFolder,
   pm,
@@ -598,6 +544,7 @@ export function InfoTab({
   readOnly,
   onNavigate,
   onArchived,
+  pinDisabled = false,
   onTogglePin,
   onManageProviders,
   onEditDefaults,
@@ -644,7 +591,6 @@ export function InfoTab({
   return (
     <PanelBody mode="scroll" className={INFO_SHEET}>
       <div className="info-id">
-        <LookAvatarButton pm={pm} disabled={readOnly || archived} />
         <div className="min-w-0 flex-1">
           <h1 title={pm.name} className="type-page-title truncate text-foreground">
             {pm.name}
@@ -662,7 +608,7 @@ export function InfoTab({
             className="-mr-2 shrink-0"
             aria-label={pinLabel}
             title={pinLabel}
-            disabled={readOnly}
+            disabled={readOnly || pinDisabled}
             onClick={() => onTogglePin(!pinned)}
           >
             {pinned ? <PinFilled className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}

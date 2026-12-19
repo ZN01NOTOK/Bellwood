@@ -275,6 +275,7 @@ function RecentSection({
             const key = completedKeyOf(entry.item);
             return (
               <CompletedItemRow
+                desktop
                 key={key}
                 item={entry.item}
                 isExpanded={expanded.has(key)}
@@ -292,6 +293,7 @@ function RecentSection({
               <CompletedGroupRow groupKey={entry.key} name={entry.name} items={entry.items} finishedAt={entry.finishedAt} isExpanded={open} onToggle={toggle} dayTime />
               {open && entry.items.map((item) => (
                 <CompletedItemRow
+                  desktop
                   key={completedKeyOf(item)}
                   item={item}
                   isExpanded={false}

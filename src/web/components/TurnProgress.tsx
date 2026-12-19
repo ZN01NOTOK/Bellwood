@@ -14,7 +14,7 @@ import type { MessageActions } from "./Messages.tsx";
 
 const SECONDARY = "text-minor text-muted-foreground";
 const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
-const CHEVRON_CLS = "size-pixel-sm shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-90 motion-reduce:transition-none";
+const CHEVRON_CLS = "size-3 shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-90 motion-reduce:transition-none";
 const STATUS_LABEL: Readonly<Record<ChecklistStatus, string>> = {
   pending: "Pending",
   in_progress: "In progress",
@@ -133,7 +133,7 @@ function ChecklistRow({ step, running, onOpenWorker }: { step: ChecklistStepView
           <ChecklistStatusIcon status={item.status} />
           {title}
           <ChevronRight
-            className="mt-1 size-pixel-sm shrink-0 text-disabled-foreground transition-[color,transform] duration-200 group-hover/step:text-foreground group-data-[state=open]/step:rotate-90 motion-reduce:transition-none"
+            className="mt-1 size-3 shrink-0 text-disabled-foreground transition-[color,transform] duration-200 group-hover/step:text-foreground group-data-[state=open]/step:rotate-90 motion-reduce:transition-none"
             aria-hidden="true"
           />
         </CollapsibleTrigger>

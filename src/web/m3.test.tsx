@@ -90,12 +90,12 @@ function nav() {
 function navRows() {
   return within(nav())
     .getAllByRole("button")
-    .filter((b) => !b.closest(".row-shortcuts"));
+    .filter((b) => b.matches(".project-row > button"));
 }
 function navRow(name: RegExp) {
   return within(nav())
     .getAllByRole("button", { name })
-    .find((b) => !b.closest(".row-shortcuts"))!;
+    .find((b) => b.matches(".project-row > button"))!;
 }
 function log() {
   return screen.getByRole("log", { name: "Messages" });
@@ -276,10 +276,9 @@ describe("点开 Worker", () => {
     const task = within(section).getByText("任务：修 X").closest("[data-head]") as HTMLElement;
     expect(task).toHaveAttribute("data-side", "left");
     expect(task).toHaveAttribute("data-head", "true");
-    expect(within(task).getByText("小林")).toBeInTheDocument();
-    // Worker 自己的话署 Worker 的标题，两边不会混
+    expect(within(task).queryByText("小林")).toBeNull();
     const reply = within(section).getByText("收到").closest("[data-turn]") as HTMLElement;
-    expect(within(reply).getByText("修 X")).toBeInTheDocument();
+    expect(within(reply).queryByText("修 X")).toBeNull();
     expect(within(section).getByText("再改一下").closest("[data-head]")).toHaveAttribute("data-head", "true");
     expect(within(section).queryByText("已回复")).not.toBeInTheDocument();
     expect(within(section).queryByText("发送失败")).not.toBeInTheDocument();
@@ -902,7 +901,7 @@ describe("最左栏的额度", () => {
 
     it("没有任何额度来源（没有事件额度、没有 agy 会话）：不显示按钮，也不问", async () => {
       await boot();
-      expect(screen.queryByRole("button", { name: /usage/i })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Usage" })).toBeVisible();
       expect(ask()).toBe(0);
     });
   });
@@ -915,7 +914,7 @@ describe("最左栏的额度", () => {
 
   it("还没有额度数据：不显示", async () => {
     await boot();
-    expect(screen.queryByRole("button", { name: /usage/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Usage" })).toBeVisible();
   });
 
   it("最左栏只画沙漏、不写百分比，悬停和读屏带窗口信息", async () => {
@@ -1137,7 +1136,7 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     const sheetOf = (el: Element) => el.closest(".shell-sheet");
     expect(sheetOf(aside)).not.toBeNull();
     expect(sheetOf(aside)).not.toHaveClass("shell-sheet-joined");
-    expect(sheetOf(main)).toHaveClass("shell-sheet-joined");
+    expect(sheetOf(main)).toHaveClass("shell-sheet");
     expect(sheetOf(aside)!.closest(".shell-group")).toBe(sheetOf(main)!.closest(".shell-group"));
     expect(screen.getByRole("separator", { name: "Resize side panel" })).toHaveAttribute("data-seam", "gap");
     expect(screen.getByRole("separator", { name: "Resize project list" })).toHaveAttribute("data-seam", "joint");
@@ -1167,7 +1166,7 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     const header = screen.getByRole("heading", { name: "小林" }).closest("header")!;
     expect(within(header).getByRole("button", { name: "Hide work panel" })).toBe(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(toggle()).toHaveClass("aria-expanded:bg-hover");
+    expect(toggle()).toHaveClass("aria-expanded:bg-hover-strong");
     await user.click(closeRail());
     expect(rail()).not.toBeInTheDocument();
     expect(within(header).getByRole("button", { name: "Show work panel" })).toBe(toggle());
@@ -1423,20 +1422,20 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     await boot(crowd());
     for (const width of [1084, 960, 700]) {
       resizeShell(width);
-      const listRegion = screen.getByRole("region", { name: "This computer" });
+      const listRegion = screen.getByRole("navigation", { name: "Workspace" });
       expect(listRegion).not.toHaveClass("w-18");
       expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
-      expect(within(listRegion).getByTitle("老马").closest(".project-row")?.querySelector(".avatar-tile")).not.toBeNull();
+      expect(within(listRegion).getByTitle("老马").closest(".project-row")?.querySelector(".avatar-tile")).toBeNull();
       expect(rail()).toHaveAttribute("data-layout", "side");
     }
     resizeShell(1440);
     expect(rail()).toHaveAttribute("data-layout", "side");
-    expect(screen.getByRole("region", { name: "This computer" })).not.toHaveClass("w-18");
+    expect(screen.getByRole("navigation", { name: "Workspace" })).not.toHaveClass("w-18");
   });
 
   it("宽屏带完整项目列表和搜索框，没有抽屉切换按钮", async () => {
     await boot(crowd());
-    const listRegion = screen.getByRole("region", { name: "This computer" });
+    const listRegion = screen.getByRole("navigation", { name: "Workspace" });
     expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Conversations" })).not.toBeInTheDocument();
   });

@@ -14,6 +14,7 @@ import {
 
 describe("nodeWorkStatusOf", () => {
   it("maps done steps to done and skipped steps to distinct skipped status", () => {
+    expect(nodeWorkStatusOf({ status: "done", waitingFor: null, artifact: { reviewVerdict: "FAIL" } })).toBe("failed");
     expect(nodeWorkStatusOf({ status: "done", waitingFor: null })).toBe("done");
     expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: false })).toBe("done");
     expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: true })).toBe("skipped");

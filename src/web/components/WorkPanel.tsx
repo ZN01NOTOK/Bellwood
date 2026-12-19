@@ -1,8 +1,9 @@
+import { HEADER_TOOL_CLASS } from "../limits.ts";
+import { PanelLeftOpen } from "../ui/icons.ts";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey } from "../../shared/index.ts";
-import type { SlimeLook } from "../../shared/slimes.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
@@ -14,7 +15,6 @@ import { activeWorkOf, type WorkPanelTab } from "../work-panel-model.ts";
 import { errorText } from "../format.ts";
 import { useClient } from "../device-scope.tsx";
 import { ActiveTab } from "./ActiveTab.tsx";
-import { Avatar } from "./Avatar.tsx";
 import { CompletedTab } from "./CompletedTab.tsx";
 
 export interface WorkPanelHeaderProps {
@@ -41,7 +41,7 @@ export function WorkPanelHeader({
       onBack={onBack}
       backLabel={backLabel}
       leading={
-        <TabsList aria-label="Work panel tabs" className="flex h-full items-stretch gap-5">
+        <TabsList aria-label="Work panel tabs" className="flex h-full items-center gap-1">
           <TabsTrigger value="active" aria-label={`Active ${activeCount}`} className="work-panel-tab touch-target">
             <span className="work-panel-tab-label">
               <span>Active</span>
@@ -126,12 +126,10 @@ export function WorkPanel({ layout, label, header, children, tabs }: WorkPanelPr
 export function WorkPanelToggle({
   open,
   attention,
-  look,
   onToggle,
 }: {
   open: boolean;
   attention: boolean;
-  look: SlimeLook;
   onToggle: () => void;
 }): React.ReactElement {
   const label = open ? "Hide work panel" : attention ? "Show work panel (needs you)" : "Show work panel";
@@ -143,9 +141,9 @@ export function WorkPanelToggle({
       aria-expanded={open}
       title={label}
       onClick={onToggle}
-      className="relative shrink-0"
+      className={`relative ${HEADER_TOOL_CLASS}`}
     >
-      <Avatar look={look} size={24} neutral />
+      <PanelLeftOpen aria-hidden="true" />
       {attention && !open && (
         <span
           aria-hidden="true"

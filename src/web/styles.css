@@ -96,7 +96,7 @@
   letter-spacing: -0.005em;
 }
 @utility type-prose {
-  font-size: var(--text-minor);
+  font-size: var(--text-body);
   font-weight: 400;
   line-height: 1.625;
 }
@@ -633,15 +633,14 @@ body,
   height: 100dvh;
 }
 
-/* The document carries the reading size so portaled surfaces (Settings, popovers) inherit it too; the query mirrors MOBILE_SHELL_QUERY. */
 body {
   @apply bg-background text-foreground font-sans antialiased;
-  font-size: var(--text-minor);
+  font-size: var(--text-body);
   line-height: 1.6;
 }
 @media (pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px) {
-  body {
-    font-size: var(--text-body);
+  .type-prose {
+    font-size: var(--text-minor);
   }
 }
 
@@ -1589,6 +1588,9 @@ input[type="search"]::-webkit-search-cancel-button {
   font-size: inherit;
   white-space: pre;
 }
+:where([data-shell="desktop"] :is(.messages, .router-timeline)) .markdown :is(code, .md-code-body, .md-code-body pre) {
+  font-size: var(--text-nav);
+}
 
 .markdown .md-chart {
   box-shadow: none;
@@ -1954,12 +1956,10 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
     font-weight: 600;
   }
 }
-.work-panel .composer-frame {
+.work-panel[data-layout="page"] .composer-frame {
   border-radius: var(--radius-panel);
 }
-.work-panel .composer-frame .send-button,
-.work-panel .composer-frame button[aria-label="Add files"],
-.work-panel .composer-frame button[aria-label="Stop"] {
+.work-panel[data-layout="page"] .composer-frame :is(.send-button, button[aria-label="Add files"], button[aria-label="Stop"]) {
   border-radius: var(--radius-xs);
 }
 .work-panel .code-view {
@@ -3713,16 +3713,79 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
-:is(.settings-workspace .settings-ui, .settings-subsurface) :is([data-slot="search-field"], [data-slot="input"]:not([data-slot="search-field"] *, [aria-invalid="true"], :disabled)) {
+:is(.settings-workspace .settings-ui, .settings-subsurface:not(.new-pm)) :is([data-slot="search-field"], [data-slot="input"]:not([data-slot="search-field"] *, [aria-invalid="true"], :disabled)) {
   border: 0;
   background-color: var(--slot-bg);
 }
 :is(.settings-workspace .settings-ui, .settings-subsurface) :is([data-slot="search-field"]:focus-within, [data-slot="input"]:not([data-slot="search-field"] *):focus) {
   box-shadow: none;
 }
-:is(.settings-workspace .settings-ui, .settings-subsurface) :is([data-slot="search-field"]:has(input:focus-visible), [data-slot="input"]:not([data-slot="search-field"] *):focus-visible) {
+:is(.settings-workspace .settings-ui, .settings-subsurface:not(.new-pm)) :is([data-slot="search-field"]:has(input:focus-visible), [data-slot="input"]:not([data-slot="search-field"] *):focus-visible) {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
+}
+.new-pm {
+  border-radius: var(--radius-menu);
+}
+.new-pm .dialog-body-fade {
+  --fade-bottom: 0px;
+  overflow-anchor: none;
+}
+.new-pm .info-sec {
+  margin-bottom: 0;
+}
+.new-pm .info-card .info-row {
+  min-height: 2.75rem;
+}
+.new-pm .collapsible-content {
+  padding-left: 0;
+}
+.new-pm :is(.info-label, .info-select, button.info-action) {
+  font-size: var(--text-nav);
+  font-weight: 400;
+}
+.new-pm :is(.new-pm-field, .info-select, .collapsible-content input) {
+  width: 16rem;
+  max-width: 100%;
+}
+.new-pm :is(.info-select, button.info-action) {
+  height: 2rem;
+  padding-inline: 0.75rem;
+}
+/* WebKit counts the hidden native select after the trigger in the scrollable width. */
+.new-pm select[aria-hidden="true"] {
+  inset-inline-start: 0;
+}
+.new-pm :is(input, textarea):focus {
+  box-shadow: none;
+  background: var(--slot-hover);
+  border-color: transparent;
+}
+.new-pm :is(input, textarea)[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+@media (forced-colors: none) {
+  .new-pm[data-tab-focus] :is(input, textarea):focus-visible {
+    outline: 2px solid var(--composer-line-focus);
+    outline-offset: 2px;
+  }
+}
+@media (pointer: coarse) {
+  .new-pm .info-card .info-row {
+    min-height: max(44px, 2.75rem);
+  }
+  .new-pm :is(input, .info-select, button.info-action, button[type="submit"]) {
+    min-height: 44px;
+  }
+  .new-pm :is(.info-select, button.info-action) {
+    height: 2.75rem;
+  }
+}
+@media (forced-colors: active) {
+  .new-pm :is(input, textarea):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .work-panel:not([data-layout="page"]):has(.info-sheet) {
   background: var(--list);

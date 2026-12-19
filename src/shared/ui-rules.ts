@@ -198,7 +198,7 @@ export const UI_RULES = [
   {
     id: "ui:focus-and-escape-stack",
     category: "a11y",
-    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts. Desktop message composers use an active fill and add a 2px --composer-line-focus outline on Tab or Shift+Tab entry until blur or pointer press. Forced colors use only the system outline on the textarea. Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
+    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts. Desktop message composers and New PM text fields use an active fill and add a 2px --composer-line-focus outline on Tab or Shift+Tab entry until blur or pointer press. Forced colors use a system outline on the focused field. Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
     whenToUse: ["Every interactive control, dialog, popover, menu, and interruptible view."],
     neverUse: ["outline-none paired with focus-visible:outline-2", "Escape dismissing multiple stacked overlays at once"],
     enforcedBy: [
@@ -231,7 +231,7 @@ export const UI_RULES = [
   {
     id: "ui:semantic-type-roles",
     category: "foundations",
-    rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600/700), and line height (1rem/1.25rem/1.375rem/1.5rem/1.75rem/2rem/1.625/1.5); the document body carries one reading size (--text-minor on the desktop shell, --text-body on the phone shell) that chat, Router, and portaled Settings inherit, with no --text-body overrides.",
+    rule: "Shell text binds to TYPE_ROLES (@utility type-*). The document body supplies --text-body to chat, Router and portals. Desktop user messages, assistant prose, lists, reports and drafts read at 0.9375rem with regular weight, message code at 0.875rem and secondary text at --text-minor or --text-xs. Phone type-prose retains --text-minor. Never override --text-body.",
     whenToUse: ["Every page title, panel title, prose block, control, list row, section label, meta caption, and code surface."],
     neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Hard-coding text-body on chat or Settings text that should inherit the reading size", "Section actions larger than their sectionLabel", "Vertically centering sibling texts of different type roles in one row instead of aligning their baselines"],
     enforcedBy: [
@@ -259,7 +259,7 @@ export const UI_RULES = [
   {
     id: "ui:pill-circle-shapeless",
     category: "controls",
-    rule: "Interactive and grouped controls are pills: fields, reply fields, buttons, segmented tabs, sidebar and Router rows, dropdown triggers and single-line bubbles. Icon-only buttons are 32px circles, transparent at rest, lightly filled on hover and filled when active. Interactive controls are separated from their surroundings by fill alone and never by a 1px outline; dividers, field focus rings and graph nodes keep their lines. Text, headings and dividers have no shape. Wrapping bubbles use the 24px bubble radius and wrapping decision options the 16px card radius. Selected rows, tabs and categories fill their pill and carry --shadow-selected; other shadows belong only to overlays.",
+    rule: "All desktop composers use 28px corners with circular actions. Multiline form fields use 12px corners. Interactive and grouped controls are pills: single-line fields, reply fields, buttons, segmented tabs, sidebar and Router rows, dropdown triggers and single-line bubbles. Icon-only buttons are 32px circles, transparent at rest, lightly filled on hover and filled when active. Interactive controls are separated from their surroundings by fill alone and never by a 1px outline; dividers, field focus rings and graph nodes keep their lines. Text, headings and dividers have no shape. Wrapping bubbles use the 24px bubble radius and wrapping decision options the 16px card radius. Selected rows, tabs and categories fill their pill and carry --shadow-selected; other shadows belong only to overlays.",
     whenToUse: ["Sidebar, header toolbars, work panel tabs, Settings categories and controls, message bubbles, and terminal tools."],
     neverUse: ["8px or 12px boxed rows, categories or header icon tiles", "Outlined buttons, fields, triggers, chips or tags", "Square, outlined or underlined selection on desktop", "Shadows on resting bubbles or buttons"],
     enforcedBy: [

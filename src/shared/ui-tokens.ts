@@ -159,7 +159,7 @@ export const TYPE_ROLES = {
   },
   prose: {
     utility: "type-prose",
-    tier: "minor",
+    tier: "body",
     weight: 400,
     lineHeight: ALLOWED_LINE_HEIGHTS.prose,
   },

@@ -1,6 +1,6 @@
 import type { StreamSource } from "./StreamingReply.tsx";
 import { ChevronDown } from "../ui/icons.ts";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage, userMessageDedupeKey, type Message, type MessageId, type PersonaChangeId } from "../../shared/index.ts";
 import type { TurnId, TurnSummary } from "../../shared/turn.ts";
 import { groupMessages, liveTurnKeyOf } from "../selectors.ts";
@@ -83,6 +83,7 @@ export const MessageList = memo(function MessageList({
   older,
   onLoadOlder,
   onLoadNewer,
+  onFollowingChange,
   onReturnToLive,
   onCancelJump,
   onRetry,
@@ -107,6 +108,7 @@ export const MessageList = memo(function MessageList({
   older: OlderState | undefined;
   onLoadOlder: () => void;
   onLoadNewer?: (() => void) | undefined;
+  onFollowingChange?: ((following: boolean) => void) | undefined;
   onReturnToLive?: (() => void) | undefined;
   onCancelJump?: (() => void) | undefined;
   onRetry: (clientId: string) => void;
@@ -149,6 +151,9 @@ export const MessageList = memo(function MessageList({
   });
 
   const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    onFollowingChange?.(following && !onLoadNewer && !focus && seeking === null);
+  }, [onFollowingChange, following, onLoadNewer, focus, seeking]);
   const typingRef = useRef<HTMLDivElement>(null);
   const count = items.length + pending.length;
   const getItemKey = useCallback(
@@ -170,7 +175,10 @@ export const MessageList = memo(function MessageList({
     ),
     [items, seeking],
   );
-  const { virtualizer, onFocus, onBlur } = useVirtualRows({ scrollRef: ref, listRef, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}:${older}:${items.length === 0}` });
+  const { virtualizer, onFocus, onBlur } = useVirtualRows({
+    scrollRef: ref, listRef, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}:${older}:${items.length === 0}`,
+    prepending: !!onReturnToLive && older === "loading" && seeking === null,
+  });
   const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, virtualFocus: !!onReturnToLive, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder });
 
   useEffect(() => {

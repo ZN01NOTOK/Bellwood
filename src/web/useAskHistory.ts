@@ -56,18 +56,23 @@ function combine(pages: MessagesPage[]): MessagesPage {
   };
 }
 
-function withLive(page: MessagesPage, view: ConversationView, older: boolean): History {
+function append(history: History, page: MessagesPage): MessagesPage {
+  const combined = combine([history, page]);
+  return combined.messages.length <= limit ? combined : { ...combined, messages: combined.messages.slice(-limit), hasMore: true };
+}
+
+function withLive(page: MessagesPage, view: ConversationView, following: boolean): History {
   const head = view.messages[0]!.id;
-  const last = page.messages.at(-1)?.id;
-  const joined = last !== undefined && last >= head - 1;
-  const window = joined ? combine([{ ...page, messages: page.messages.filter(m => m.id < head) }, view]) : page;
-  if (window.messages.length <= limit) return { ...window, joined };
-  if (older) {
-    // Evict the live overlap as a unit so it cannot immediately displace the page just fetched.
-    const messages = window.messages.slice(0, limit).filter(m => m.id < head - 1);
-    return { ...window, messages, joined: false };
-  }
-  return { ...window, messages: window.messages.slice(-limit), hasMore: true, joined };
+  const last = page.messages.at(-1)!.id;
+  const start = last < head - 1 ? -1 : view.messages.findIndex(m => m.id >= page.messages[0]!.id);
+  if (start < 0) return { ...page, messages: page.messages.slice(0, limit), joined: false };
+  // Ordinary pagination can make the live list larger than the window. While reading, only fill free space.
+  const prefix = page.messages.filter(m => m.id < head).slice(0, limit);
+  const end = following ? view.messages.length : Math.min(view.messages.length, start + limit - prefix.length);
+  const live = view.messages.slice(Math.max(start, end - limit), end);
+  const window = combine([{ ...page, messages: prefix }, { ...view, messages: live }]);
+  const messages = window.messages.slice(-limit);
+  return { ...window, messages, joined: end === view.messages.length, hasMore: page.hasMore || messages[0]?.id !== page.messages[0]?.id };
 }
 
 function refreshRequest(history: History, head: number): Request | null {
@@ -93,7 +98,7 @@ async function readWindow(request: Request, read: (before: number) => Promise<Me
 function integrate(history: History | null, request: Request, page: MessagesPage) {
   if (!history || request.kind === "jump") return page;
   if (request.kind === "older") return history.messages[0]?.id === request.before ? combine([page, history]) : history;
-  if (request.kind === "newer") return history.messages.at(-1)?.id === request.after ? combine([history, page]) : history;
+  if (request.kind === "newer") return history.messages.at(-1)?.id === request.after ? append(history, page) : history;
   const last = request.ranges.at(-1)!.last;
   const tail = history.messages.filter(m => m.id > last);
   return tail.length ? combine([page, { ...history, messages: tail }]) : page;
@@ -112,6 +117,7 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
   const rev = `${snapshotRev}:${view.outsideRev ?? 0}`;
   const [reading, setReading] = useState(() => jumpTo(null, rev));
   const [pending, setPending] = useState<Focus | null>(null);
+  const [following, setFollowing] = useState(false);
   let target = enabled && view.hasMore && head !== undefined ? reading.target : null;
   const missing = focus && !reading.history?.messages.some(m => m.id === focus.id);
   if (enabled && focus && head !== undefined && view.hasMore && missing) {
@@ -131,8 +137,9 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
     if (target === null) return null;
     const page = request && query.data ? integrate(current.history, request, query.data) : current.history;
     if (!page?.messages.length) return null;
-    return replaceEqualDeep(current.history, withLive(page, view, request?.kind === "older" && !!query.data));
-  }, [target, request, query.data, current.history, view]);
+    const follow = following && current.history?.joined === true && request?.kind !== "older";
+    return replaceEqualDeep(current.history, withLive(page, view, follow));
+  }, [target, request, query.data, current.history, following, view]);
   const waiting = target !== null && !history;
   const reset = useCallback(() => {
     setReading(jumpTo(null, rev));
@@ -159,9 +166,19 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
       { ...prev, request: { kind: "older", before: prev.history.messages[0]!.id } });
   }, []);
   const loadNewer = useCallback(() => {
-    setReading(prev => prev.request || !prev.history || prev.history.joined || head === undefined ? prev :
-      { ...prev, request: { kind: "newer", after: prev.history.messages.at(-1)!.id, head } });
-  }, [head]);
+    setReading(prev => {
+      if (prev.request || !prev.history || prev.history.joined || head === undefined) return prev;
+      const after = prev.history.messages.at(-1)!.id;
+      if (after >= head - 1) {
+        const start = view.messages.findIndex(m => m.id > after);
+        if (start < 0) return prev;
+        const messages = view.messages.slice(start, start + MESSAGE_PAGE_SIZE);
+        const page = append(prev.history, { ...view, messages });
+        return { ...prev, history: withLive(page, view, false) };
+      }
+      return { ...prev, request: { kind: "newer", after, head } };
+    });
+  }, [head, view]);
   const older: OlderState | undefined = request?.kind === "older" ? "loading" : current.failed ? "error" : undefined;
-  return { history, older, loadOlder, loadNewer, reset, waiting, focus: waiting ? null : focus ?? pending, anchor: history ? target : null };
+  return { history, older, loadOlder, loadNewer, setFollowing, reset, waiting, focus: waiting ? null : focus ?? pending, anchor: history ? target : null };
 }

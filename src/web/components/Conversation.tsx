@@ -294,6 +294,7 @@ export const Conversation = memo(function Conversation({
           older={jump.history ? jump.older : older}
           onLoadOlder={jump.history ? jump.loadOlder : handleLoadOlder}
           onLoadNewer={detached ? jump.loadNewer : undefined}
+          onFollowingChange={jump.history ? jump.setFollowing : undefined}
           onReturnToLive={jump.history ? jump.reset : undefined}
           onCancelJump={jump.waiting ? jump.reset : undefined}
           onRetry={onRetry}

@@ -14,6 +14,7 @@ type RowVirtualizer = Virtualizer<HTMLDivElement, Element>;
 export interface VirtualRowsOptions {
   scrollRef: RefObject<HTMLDivElement | null>;
   following: boolean;
+  prepending: boolean;
   seekIndex: number;
   listRef: RefObject<HTMLDivElement | null>;
   count: number;
@@ -39,7 +40,7 @@ const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clie
 
 const rowOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-index]") : null);
 
-export function useVirtualRows({ scrollRef, listRef, count, getItemKey, following, seekIndex, headLayoutKey }: VirtualRowsOptions): VirtualRows {
+export function useVirtualRows({ scrollRef, listRef, count, getItemKey, following, prepending, seekIndex, headLayoutKey }: VirtualRowsOptions): VirtualRows {
   const [scrollMargin, setScrollMargin] = useState(0);
   // A scroller without layout (jsdom, display: none) reports a zero viewport; render a bounded tail instead of a single row.
   const [unsized, setUnsized] = useState(false);
@@ -83,6 +84,23 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     useAnimationFrameWithResizeObserver: true,
     observeElementRect: observeRect,
     rangeExtractor,
+  });
+
+  const prependAnchor = useRef<{ key: string; index: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const anchor = prependAnchor.current;
+    prependAnchor.current = null;
+    if (!el || following || seekIndex >= 0) return;
+    if (anchor) {
+      // Synchronous measurements during a sliding prepend can leave the estimated offset one row off.
+      const row = virtualizer.getVirtualItems().find(item => item.key === anchor.key);
+      if (row && row.index > anchor.index) el.scrollTop = row.start - anchor.top;
+    }
+    if (prepending) {
+      const row = virtualizer.getVirtualItems().find(item => item.end > el.scrollTop);
+      if (row) prependAnchor.current = { key: getItemKey(row.index), index: row.index, top: row.start - el.scrollTop };
+    }
   });
 
   const marginRef = useRef<number | null>(null);

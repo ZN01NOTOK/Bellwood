@@ -9,6 +9,7 @@ import { deflateSync } from "node:zlib";
 import { openStore } from "../../src/daemon/store/index.ts";
 import { createLedger, type SqliteLedger } from "../../src/daemon/ledger/index.ts";
 import { DEFAULT_PM_NAME } from "../../src/daemon/prompt.ts";
+import { resolveStartupPaths } from "../../src/daemon/startup-paths.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
 import {
   API_PATHS,
@@ -573,6 +574,7 @@ export async function startIsolatedDaemon(options: { home: string; repoRoot: str
   const scratch = join(home, "..", `${home.split(sep).pop()}-scratch`);
   assertIsolated(home);
   assertIsolated(scratch);
+  const paths = resolveStartupPaths({ [ENV_HOME]: home }, homedir());
   mkdirSync(join(scratch, "user-home"), { recursive: true });
   for (const [name, description] of SEED_USER_SKILLS) {
     const dir = join(scratch, "user-home", ".claude", "skills", name);
@@ -599,9 +601,16 @@ export async function startIsolatedDaemon(options: { home: string; repoRoot: str
   let err = "";
   child.stdout.setEncoding("utf8").on("data", (c: string) => (out += c));
   child.stderr.setEncoding("utf8").on("data", (c: string) => (err += c));
-  const exited = new Promise<void>((done) => child.once("exit", () => done()));
-  const match = await new Promise<RegExpExecArray>((ok, fail) => {
+  const closed = new Promise<void>((done) => child.once("close", () => done()));
+  const stop = async () => {
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    const killer = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    await closed;
+    clearTimeout(killer);
+  };
+  const login = new Promise<RegExpExecArray>((ok, fail) => {
     const timer = setTimeout(() => fail(new Error(`守护进程 15 秒没给登录网址：${err}`)), 15_000);
+    child.once("error", fail);
     const check = () => {
       const m = LOGIN_URL.exec(out);
       if (m) {
@@ -610,24 +619,22 @@ export async function startIsolatedDaemon(options: { home: string; repoRoot: str
       }
     };
     child.stdout.on("data", check);
-    void exited.then(() => {
+    void closed.then(() => {
       clearTimeout(timer);
       fail(new Error(`守护进程提前退出：${err}`));
     });
   });
-  const origin = `http://127.0.0.1:${match[1]}`;
-  const daemon: IsolatedDaemon = {
-    loginUrl: `${origin}${API_PATHS.auth}?token=${readFileSync(resolveHubPaths({ [ENV_HOME]: home }, homedir()).uiTokenFile, "utf8").trim()}`,
-    origin,
-    async stop() {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      const killer = setTimeout(() => child.kill("SIGKILL"), 5_000);
-      await exited;
-      clearTimeout(killer);
-    },
-  };
-  if (options.pairWith !== undefined) await pair(daemon, options.pairWith);
-  return daemon;
+  try {
+    const match = await login;
+    const origin = `http://127.0.0.1:${match[1]}`;
+    const loginUrl = `${origin}${API_PATHS.auth}?token=${readFileSync(paths.uiTokenFile, "utf8").trim()}`;
+    const daemon = { loginUrl, origin, stop };
+    if (options.pairWith !== undefined) await pair(daemon, options.pairWith);
+    return daemon;
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 
 /** 和网页“设置 → 账号与设备”一样：两台登录同一个账号，entry 核对批准 peer，两边都点“一致”。 */

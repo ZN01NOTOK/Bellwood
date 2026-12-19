@@ -129,11 +129,24 @@ describe("触发器组", () => {
     expect(api.callsTo("PUT", /^\/api\/triggers\/1$/).map((c) => c.body)).toEqual([{ enabled: false }, { enabled: true }]);
   });
 
-  it("开关失败：行下面显示原因", async () => {
+  it("shows progress only while the toggle is pending and restores it on failure", async () => {
     const { user, group } = await openProfile();
-    api.setTriggerEnabled = () => ({ status: 404, body: { error: "没有 #1 触发器" } });
-    await user.click(within(group).getByRole("switch", { name: "晨报 enabled" }));
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    api.setTriggerEnabled = async () => {
+      await pending;
+      return { status: 404, body: { error: "没有 #1 触发器" } };
+    };
+    const toggle = within(group).getByRole("switch", { name: "晨报 enabled" });
+    await user.click(toggle);
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-busy", "true");
+    expect(toggle.querySelector(".loading-ring")).not.toBeNull();
+    release();
     expect(await within(group).findByRole("alert")).toHaveTextContent("没有 #1 触发器");
+    expect(toggle).toBeEnabled();
+    expect(toggle).toBeChecked();
+    expect(toggle.querySelector(".loading-ring")).toBeNull();
   });
 
   it("删除要二次确认：取消不删，确认才发请求", async () => {

@@ -237,6 +237,7 @@ async function noCloseOverlap(page: Page, label: string): Promise<void> {
       issues.push(`.settings-col right=${colRect.right.toFixed(1)} > Close left=${closeRect.left.toFixed(1)}`);
     }
     const prevScroll = scroller.scrollTop;
+    const clip = scroller.getBoundingClientRect();
     const controls = Array.from(col.querySelectorAll('button, [role="switch"], [role="combobox"], input, a'));
     const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     for (const ctrl of controls) {
@@ -247,16 +248,18 @@ async function noCloseOverlap(page: Page, label: string): Promise<void> {
         scroller.scrollTop = targetScroll;
       }
       const r = ctrl.getBoundingClientRect();
-      const sRect = scroller.getBoundingClientRect();
-      if (r.bottom <= sRect.top + 2 || r.top >= sRect.bottom - 2) continue;
-      if (r.right > closeRect.left - 1 && r.top < closeRect.bottom && r.bottom > closeRect.top) {
-        const name = ctrl.getAttribute("aria-label") ?? (ctrl.textContent ?? "").trim().slice(0, 32);
-        issues.push(`${name}: right=${r.right.toFixed(1)} overlaps Close left=${closeRect.left.toFixed(1)}`);
+      const left = Math.max(r.left, clip.left);
+      const right = Math.min(r.right, clip.right);
+      const top = Math.max(r.top, clip.top);
+      const bottom = Math.min(r.bottom, clip.bottom);
+      if (right <= left || bottom <= top) continue;
+      const name = ctrl.getAttribute("aria-label") ?? (ctrl.textContent ?? "").trim().slice(0, 32);
+      if (right > closeRect.left && left < closeRect.right && top < closeRect.bottom && bottom > closeRect.top) {
+        issues.push(`${name}: right=${right.toFixed(1)} overlaps Close left=${closeRect.left.toFixed(1)}`);
         continue;
       }
-      const hit = g.document.elementFromPoint(Math.max(r.left + 2, r.right - 2), r.top + r.height / 2);
+      const hit = g.document.elementFromPoint(Math.max((left + right) / 2, right - 2), (top + bottom) / 2);
       if (hit !== null && (hit === closeBtn || closeBtn.contains(hit))) {
-        const name = ctrl.getAttribute("aria-label") ?? (ctrl.textContent ?? "").trim().slice(0, 32);
         issues.push(`${name}: hit test intercepted by Close`);
       }
     }

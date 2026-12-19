@@ -1136,28 +1136,27 @@ input[type="search"]::-webkit-search-cancel-button {
     height: 1rem;
     background: var(--preferences-thumb);
   }
-  [data-shell="desktop"] .switch-track .switch-thumb { background: var(--preferences-thumb); }
-  [data-shell="desktop"] .switch-track-off:not(:disabled),
-  .settings-switch.switch-track-off:not(:disabled) {
+  .desktop-switch .switch-thumb { background: var(--preferences-thumb); }
+  :is(.desktop-switch, .settings-switch).switch-track-off:not(:disabled) {
     background-color: var(--preferences-switch-off);
     box-shadow: none;
   }
-  [data-shell="desktop"] .switch-track-on:not(:disabled),
-  .settings-switch.switch-track-on:not(:disabled) {
+  :is(.desktop-switch, .settings-switch).switch-track-on:not(:disabled) {
     background-color: var(--preferences-switch);
     box-shadow: none;
   }
-  [data-shell="desktop"] .switch-track-on:is(:hover, :active):not(:disabled),
-  .settings-switch.switch-track-on:hover:not(:disabled),
-  .settings-switch.switch-track-on:active:not(:disabled) {
+  :is(.desktop-switch, .settings-switch).switch-track-on:is(:hover, :active):not(:disabled) {
     background-color: var(--preferences-switch-press);
   }
-  [data-shell="desktop"] .switch-track-off:disabled .switch-thumb,
-  .settings-switch.switch-track-off:disabled .switch-thumb { background: var(--disabled-foreground); }
-  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) .switch-track:disabled {
+  :is(.desktop-switch, .settings-switch).switch-track-off:disabled:not([aria-busy="true"]) .switch-thumb { background: var(--disabled-foreground); }
+  .desktop-switch[aria-busy="true"] .switch-thumb {
+    background: var(--preferences-thumb);
+    color: var(--preferences-switch-press);
+  }
+  .desktop-switch:disabled {
     box-shadow: none;
   }
-  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) .switch-track-on:disabled {
+  .desktop-switch.switch-track-on:disabled {
     background-color: color-mix(in srgb, var(--preferences-switch) 45%, var(--switch-off-disabled));
   }
   .btn-primary {
@@ -3672,7 +3671,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 @media (pointer: coarse) {
   .settings-cat,
   .settings-workspace .settings-ui .settings-value-trigger {
-    min-height: 2.75rem;
+    min-height: max(44px, 2.75rem);
   }
 }
 /* Flat Settings controls retain their pressed and focus states without rest-state frames. */
@@ -3723,6 +3722,14 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   --panel-pad-top: 0.5rem;
 }
 .settings-ui:where(.work-panel:not([data-layout="page"]) .info-sheet, .settings-workspace *, .settings-subsurface) {
+  @media (pointer: coarse) {
+    :is(.info-row, .info-heading:has(.touch-target), .memory-file-toggle, .info-tabs > .info-tab) {
+      min-height: max(44px, 2.75rem);
+    }
+    .info-row [data-slot="button"], .info-tabs > .info-tab {
+      min-width: 44px;
+    }
+  }
   .info-row:is(:has(.info-detail), .info-row-multiline, .provider-item-row),
   .memory-file-toggle:has(.tool-badge) {
     border-radius: var(--radius-card);
@@ -3778,14 +3785,14 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   .settings-workspace .settings-cat[data-state="active"] > svg {
     color: currentColor;
   }
-  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) [role="switch"] {
+  .desktop-switch {
     border: 1px solid ButtonText;
   }
-  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) [role="switch"] .switch-thumb {
+  .desktop-switch .switch-thumb {
     forced-color-adjust: none;
     background-color: ButtonText;
   }
-  :is([data-shell="desktop"], .settings-workspace, .settings-subsurface) [role="switch"]:disabled .switch-thumb {
+  .desktop-switch:disabled .switch-thumb {
     background-color: GrayText;
   }
 }

@@ -324,7 +324,8 @@ describe("界面标准：共用组件", () => {
     expect(css).toMatch(/\.switch-track-on:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-hover\);/);
     expect(css).toMatch(/\.switch-track-on:active:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-press\);/);
     expect(css).toMatch(/\.switch-track-on:disabled\s*\{[^}]*background-color:\s*var\(--disabled-foreground\);/);
-    expect(css).toMatch(/\[data-shell="desktop"\] \.switch-track-on:not\(:disabled\)[^{]*\{[^}]*background-color:\s*var\(--preferences-switch\)/);
+    expect(screen.getByRole("switch", { name: "Disabled switch on" })).toHaveClass("desktop-switch");
+    expect(css).toMatch(/:is\(\.desktop-switch, \.settings-switch\)\.switch-track-on:not\(:disabled\)[^{]*\{[^}]*background-color:\s*var\(--preferences-switch\)/);
   });
 
 

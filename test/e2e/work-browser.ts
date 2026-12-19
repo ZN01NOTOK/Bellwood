@@ -110,6 +110,30 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+for (const scale of ["md", "sm"]) void it("keeps adjacent profile touch targets separate at " + scale, async t => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 900, height: 800 } });
+  t.after(() => page.close());
+  await page.addInitScript(`localStorage.setItem("agent-hub.uiScale", "${scale}")`);
+  await page.goto(daemon.loginUrl);
+  await page.goto(daemon.origin + "/#/c/" + conversation);
+  await page.locator(`html[data-ui-scale="${scale}"]`).waitFor();
+  await page.getByRole("button", { name: "View Bravo's profile" }).click();
+  const nav = page.getByRole("navigation", { name: "Project manager settings pages" });
+  for (const name of ["Model", "Folders"]) {
+    const row = nav.getByRole("button", { name: new RegExp("^" + name) });
+    for (const bottom of [true, false]) {
+      const box = await row.boundingBox();
+      assert.ok(box);
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + (bottom ? box.height - 3 : 3));
+      const back = page.getByRole("button", { name: "Back to profile" });
+      await back.waitFor();
+      assert.equal(new URL(page.url()).hash.split("/").at(-1), name.toLowerCase());
+      assert.ok(box.height >= 44);
+      await back.click();
+    }
+  }
+});
+
 async function checkFocus(page: Page, foreignUpdate: Promise<void>) {
   const button = page.getByRole("region", { name: "Needs you" }).getByRole("button", { name: /^Decision 0\?/ });
   await button.focus();

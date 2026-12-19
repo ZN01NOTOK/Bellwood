@@ -151,6 +151,7 @@ function ConversationPane({
         entry={c.active}
         deviceLabel={!mobile && sidebarOf(model.fleet.devices).sharedNames.has(c.active.name) ? projectDeviceLabel(current, model.fleet.devices) : null}
         view={c.view}
+        snapshotRev={state.snapshotRev}
         pending={pendingOf(state, c.active.id)}
         session={visibleSessionOf(state, c.active.id)}
         older={state.older[c.active.id]}

@@ -187,10 +187,21 @@ async function answer(page: Page, foreignUpdate: Promise<void>) {
   assert.ok((await (await recheck).json()).resolved);
   await row.waitFor({ state: "detached" });
   await keys(decisions);
+  await page.reload();
+  await keys(decisions);
+  const historyRequests: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/messages?before=")) historyRequests.push(request.url());
+  });
   await region.getByRole("button", { name: /^Decision 0\?/ }).click();
   const main = page.getByRole("main");
   await main.getByText("Decision 0?", { exact: true }).waitFor();
   const card = main.locator("[data-ask-card]").filter({ hasText: "Decision 0?" });
+  await page.waitForFunction(option => {
+    const box = option.getBoundingClientRect();
+    return option.contains(option.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }, await card.locator("[data-ask-option]").first().elementHandle());
+  assert.equal(historyRequests.length, 1, historyRequests.join(", "));
   const answered = page.waitForResponse(response => response.url().endsWith("/answer"));
   await card.locator("[data-ask-option]").first().click();
   assert.ok((await answered).ok());

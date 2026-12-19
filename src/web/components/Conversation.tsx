@@ -11,10 +11,12 @@ import { ChevronDown } from "../ui/icons.ts";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
+import { useAskHistory } from "../useAskHistory.ts";
 import { useMobileDraftMove, type SideChatSend } from "../use-side-chat.ts";
 import { SideChatHeaderButton, type OpenSideChat } from "./SideChatTriggers.tsx";
 
 const NO_SIDE_CHATS: readonly OpenSideChat[] = [];
+const NO_PENDING: PendingMessage[] = [];
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
 import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTerminal.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
@@ -108,6 +110,7 @@ export const Conversation = memo(function Conversation({
   entry,
   deviceLabel,
   view,
+  snapshotRev,
   pending,
   session,
   streams,
@@ -143,6 +146,7 @@ export const Conversation = memo(function Conversation({
   entry: ConversationEntry;
   deviceLabel?: string | null;
   view: ConversationView;
+  snapshotRev?: number;
   pending: PendingMessage[];
   session: SessionState | null;
   streams?: LiveStreamStore;
@@ -195,7 +199,10 @@ export const Conversation = memo(function Conversation({
   const client = useClient();
   const isPm = view.conversation.kind === "pm";
   const source = useMemo(() => conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined), [id, client, isPm]);
-  const messages = useMemo(() => visibleMessages(view.messages), [view.messages]);
+  const jump = useAskHistory(view, focus, !mobile && isPm, onFocusDone, snapshotRev);
+  const displayed = jump.history ?? view;
+  const detached = jump.history?.joined === false;
+  const messages = useMemo(() => visibleMessages(displayed.messages), [displayed.messages]);
   const archived = entry.pm?.archivedAt != null;
   const readOnly = !!link?.readOnly || !!link?.waiting;
   const sideChatPm = isPm && !archived ? entry.pm?.id ?? null : null;
@@ -227,7 +234,11 @@ export const Conversation = memo(function Conversation({
   const agent = useMemo(() => ({ name: entry.name, look: entry.look }), [entry.name, entry.look]);
   const agentOf = useCallback(() => agent, [agent]);
   const handleLoadOlder = useCallback(() => onLoadOlder(id), [onLoadOlder, id]);
-  const handleSend = useCallback((text: string, files: File[]) => onSend(id, text, files), [onSend, id]);
+  const returnToLive = jump.anchor !== null || jump.waiting ? jump.reset : undefined;
+  const handleSend = useCallback((text: string, files: File[]) => {
+    returnToLive?.();
+    return onSend(id, text, files);
+  }, [onSend, id, returnToLive]);
   const statusNode = useAgentStatusNode(session);
   const headerTools = <>
     {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={mobile && busy} openChats={openSideChats} onOpenChat={onOpenSideChat} onStartSideChat={onSideChatDraft} />}
@@ -273,23 +284,27 @@ export const Conversation = memo(function Conversation({
       {error && <div role="alert" className="px-5 py-2 text-minor text-danger">{error}</div>}
       <div className="relative min-h-0 flex-1">
         <MessageList
+          key={jump.anchor}
           messages={messages}
-          turns={view.turns}
-          activeTurnId={session?.activeTurnId}
-          pending={pending}
+          turns={displayed.turns}
+          activeTurnId={detached ? null : session?.activeTurnId}
+          pending={detached ? NO_PENDING : pending}
           agentOf={agentOf}
-          hasMore={view.hasMore}
-          older={older}
-          onLoadOlder={handleLoadOlder}
+          hasMore={displayed.hasMore}
+          older={jump.history ? jump.older : older}
+          onLoadOlder={jump.history ? jump.loadOlder : handleLoadOlder}
+          onLoadNewer={detached ? jump.loadNewer : undefined}
+          onReturnToLive={jump.history ? jump.reset : undefined}
+          onCancelJump={jump.waiting ? jump.reset : undefined}
           onRetry={onRetry}
           actions={messageActions}
-          focus={focus}
+          focus={jump.focus}
           onFocusDone={onFocusDone}
-          status={statusNode}
+          status={detached ? null : statusNode}
           stepStartedAt={actionStartedAt(session)}
           statusAgent={agent}
           streamSource={streamSource}
-          streamingText={session?.streamingText ?? null}
+          streamingText={detached ? null : session?.streamingText ?? null}
         />
       </div>
       <div className="chat-column pointer-events-none relative z-10 -mt-6.5 w-full shrink-0 composer-dock *:pointer-events-auto">

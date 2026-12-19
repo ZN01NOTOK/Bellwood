@@ -1,6 +1,6 @@
 import { createCoalescedBottomScroller, observeScrollIntent, shouldDisengageStick, type ScrollIntent, type ScrollLayout } from "./stick-scroll.ts";
 import { LOAD_OLDER_DISTANCE_PX, NEAR_BOTTOM_DISTANCE_PX } from "./limits.ts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 export interface UseStickToBottomOptions {
   lastKey: string | number;
@@ -10,6 +10,7 @@ export interface UseStickToBottomOptions {
   headKey?: string | number;
   canLoadOlder: boolean;
   onLoadOlder: () => void;
+  onLoadNewer?: (() => void) | undefined;
   onNavigate?: () => void;
   startAtTop?: boolean;
   topRegionRef?: RefObject<HTMLElement | null>;
@@ -24,7 +25,7 @@ function isViewingTopRegion(el: HTMLElement, topEl: HTMLElement | null): boolean
   return el.scrollTop <= 0;
 }
 
-export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder, onNavigate, startAtTop = false, topRegionRef }: UseStickToBottomOptions) {
+export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder, onLoadNewer, onNavigate, startAtTop = false, topRegionRef }: UseStickToBottomOptions) {
   const ref = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(!startAtTop);
@@ -74,7 +75,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
       following: stick.current,
       userScrolledUp: (intent.current === "up" || intent.current === "drag") && scrollTop < lastTop.current,
       userScrolledDown: intent.current === "down" || intent.current === "drag",
-      navigating: navigating.current,
+      navigating: navigating.current || !!onLoadNewer,
       streaming: streamingRef.current,
       stickDistancePx: NEAR_BOTTOM_DISTANCE_PX,
     });
@@ -84,7 +85,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     lastTop.current = el.scrollTop;
     const suppressAway = isViewingTopRegion(el, topRegionRef?.current ?? null);
     setPosition(following ? "following" : nearBottom || suppressAway ? "near" : "away");
-  }, [topRegionRef]);
+  }, [topRegionRef, onLoadNewer]);
 
   useLayoutEffect(() => {
     const own = ownCount > prevOwnCount.current;
@@ -93,12 +94,16 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     else pinIfFollowing();
   }, [lastKey, ownCount, pinIfFollowing, scrollToBottom]);
 
+  const advanceAtEnd = useEffectEvent((el: HTMLElement) => {
+    if (onLoadNewer && el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight) onLoadNewer();
+  });
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     return observeScrollIntent(el, (direction) => {
       if (direction) onNavigate?.();
       intent.current = direction;
+      if (direction === "down") advanceAtEnd(el);
       if (direction === "up" && el.scrollTop > 0 && el.scrollHeight > el.clientHeight) disengage();
       else if (direction === "down" || direction === "drag") navigating.current = false;
     });
@@ -142,7 +147,8 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     if (!el) return;
     pinIfFollowing();
     if (canLoadOlder && el.scrollTop < LOAD_OLDER_DISTANCE_PX) loadOlder();
-  }, [canLoadOlder, loadOlder, pinIfFollowing]);
+    if (onLoadNewer && !navigating.current && el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight) onLoadNewer();
+  }, [canLoadOlder, loadOlder, onLoadNewer, pinIfFollowing]);
 
   return { ref, contentRef, following: position === "following", away: position === "away", disengage, scrollToBottom, loadOlder, onScroll };
 }

@@ -82,6 +82,9 @@ export const MessageList = memo(function MessageList({
   hasMore,
   older,
   onLoadOlder,
+  onLoadNewer,
+  onReturnToLive,
+  onCancelJump,
   onRetry,
   actions,
   focus,
@@ -103,6 +106,9 @@ export const MessageList = memo(function MessageList({
   hasMore: boolean;
   older: OlderState | undefined;
   onLoadOlder: () => void;
+  onLoadNewer?: (() => void) | undefined;
+  onReturnToLive?: (() => void) | undefined;
+  onCancelJump?: (() => void) | undefined;
   onRetry: (clientId: string) => void;
   actions: MessageActions;
   focus?: { id: MessageId; n: number } | null;
@@ -127,7 +133,10 @@ export const MessageList = memo(function MessageList({
   const lastKey = `${messages.findLast((m) => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0))?.id ?? 0}:${pending.length}:${busy}:${footer != null}`;
 
   const [seeking, setSeeking] = useState<MessageId | null>(null);
-  const cancelSeek = useCallback(() => setSeeking(null), []);
+  const cancelSeek = useCallback(() => {
+    setSeeking(null);
+    onCancelJump?.();
+  }, [onCancelJump]);
   const { ref, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
     streaming,
@@ -135,6 +144,7 @@ export const MessageList = memo(function MessageList({
     ownCount: pending.length,
     canLoadOlder: hasMore,
     onLoadOlder,
+    onLoadNewer,
   });
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -226,9 +236,9 @@ export const MessageList = memo(function MessageList({
           {streaming && <div data-stream-anchor aria-hidden="true" />}
         </div>
       </div>
-      {away && (
+      {(away || onLoadNewer) && (
         <div className="messages pointer-events-none absolute inset-x-0 bottom-9 flex justify-center" data-back-to-bottom>
-          <Button variant="outline" size="icon" className="pointer-events-auto" aria-label="Scroll to bottom" title="Scroll to bottom" onClick={scrollToBottom}>
+          <Button variant="outline" size="icon" className="pointer-events-auto" aria-label="Scroll to bottom" title="Scroll to bottom" onClick={onReturnToLive ?? scrollToBottom}>
             <ChevronDown aria-hidden="true" />
           </Button>
         </div>

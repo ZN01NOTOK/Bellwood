@@ -713,3 +713,44 @@ void it("keeps the file reader's header icon group clear of the title and Close 
   const dialogFindings = await runMachineChecks(page, { touch: false });
   assert.deepEqual(dialogFindings.filter((f) => ["machine:overlap", "machine:clipped", "machine:truncated-no-title", "machine:header-button-uniformity"].includes(f.rule)), []);
 });
+
+void it("checks desktop roles in the workbench and locates regressions despite legal individual tokens", async () => {
+  const { runDesktopScan } = await import("../ui-polish/scan.ts");
+  const { scanPlan } = await import("../ui-polish/scan-spec.ts");
+  const jobs = scanPlan(["worker", "new-pm", "settings", "pm", "memory"], false)
+    .filter(job => !job.touch || job.id === "pm").map(job => ({ ...job, scale: "md" as const }));
+  const results = await runDesktopScan(browser, jobs, async (page, { id, theme }) => {
+    if (theme === "light") return;
+    await page.addStyleTag({ content: `
+      aside [data-multiline] { border-radius: 12px !important }
+      aside button[aria-label="Send"] { border-radius: 4px !important }
+      [role=dialog] textarea[aria-label="Memory"] { border-radius: 9999px !important }
+      input[aria-label="Name"]:focus { outline: 4px solid black !important }
+      input[placeholder="Optional"]:focus { outline: none !important }
+      [role=dialog] input[aria-invalid]:not([aria-label]):focus { outline: none !important }
+      [role=switch][aria-checked=true] { background: black !important }
+      main .markdown p { font: 400 13.5px/20px system-ui !important }
+    ` });
+    if (id === "pm") await page.getByRole("searchbox").evaluate(el => el.remove());
+    if (id === "memory") await page.addStyleTag({ content: "textarea { padding-left: 0 !important; padding-block: 0 !important }" });
+  });
+  const clean = results.filter(r => r.theme === "light");
+  const broken = results.filter(r => r.theme === "dark");
+  assert.ok(broken.every(r => r.issues.length && r.issues.every(issue => issue.screenshot)));
+  const memory = broken.find(r => r.id === "memory")!;
+  for (const property of ["first line", "last line"]) assert.ok(memory.issues.some(i => i.property === property && i.actual.startsWith("clipped")), property);
+  const hits = broken.flatMap(result => result.issues.map(issue => [result.id, issue.control, issue.property, issue.actual, issue.expected]));
+  for (const expected of [
+    ["worker", "Worker frame", "radius", "12px", "28px"],
+    ["worker", "Worker Send", "radius", "4px", "9999px"],
+    ["new-pm", "Memory", "radius", "9999px", "12px"],
+    ["new-pm", "Name", "outline", "4px solid rgb(0, 0, 0)", "none"],
+    ["new-pm", "Main folder", "outline", "none", "2px solid rgb(146, 146, 146)"],
+    ["new-pm", "Model name", "outline", "none", "2px solid rgb(146, 146, 146)"],
+    ["settings", "Notifications", "fill", "rgb(0, 0, 0)", "rgb(56, 131, 250)"],
+    ["settings", "Also delete branch", "fill", "rgb(0, 0, 0)", "rgb(56, 131, 250)"],
+    ["pm", "Markdown paragraph", "fontSize", "13.5px", "15px"],
+    ["pm", "Search conversations", "coverage", "missing", "visible"],
+  ]) assert.ok(hits.some(hit => JSON.stringify(hit) === JSON.stringify(expected)), JSON.stringify({ expected, hits }));
+  assert.deepEqual(clean.flatMap(result => result.issues), []);
+});

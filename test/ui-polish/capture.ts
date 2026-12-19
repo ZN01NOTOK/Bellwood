@@ -71,7 +71,7 @@ export interface CaptureManifest {
   shots: CapturedShot[];
 }
 
-interface Backend {
+export interface Backend {
   daemon: IsolatedDaemon;
   seed: SeedResult;
   /** 登录一次拿到的 cookie：每张图的浏览器上下文都带它，不再各走一次登录链接（不然守护进程里“已登录的浏览器”条数随截图先后变）。 */
@@ -149,7 +149,7 @@ export function diffManifests(a: CaptureManifest, b: CaptureManifest): string[] 
   return keys.filter((key) => left.get(key) !== right.get(key));
 }
 
-async function startBackend(scenario: Scenario, repoRoot: string, workDir: string): Promise<Backend> {
+export async function startBackend(scenario: Scenario, repoRoot: string, workDir: string): Promise<Backend> {
   const home = join(workDir, scenario, "home");
   const seed = await seedScenario({ home, projectsDir: join(workDir, "projects"), scenario });
   if (scenario !== "two-devices") {
@@ -187,7 +187,7 @@ async function startBackend(scenario: Scenario, repoRoot: string, workDir: strin
 }
 
 /** 用一个桌面上下文走一次登录链接，存下 cookie（同 Playwright 文档里用 storageState 复用登录的做法）。 */
-async function signIn(browser: Browser, daemon: IsolatedDaemon): Promise<Cookie[]> {
+export async function signIn(browser: Browser, daemon: IsolatedDaemon): Promise<Cookie[]> {
   const context = await browser.newContext({ locale: SHOT_LOCALE, timezoneId: SHOT_TIMEZONE });
   try {
     const page = await context.newPage();
@@ -218,28 +218,7 @@ async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutati
     const network = trackRequests(page);
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    const steps = stepsOf(shot.screen.id, backend.seed);
-    await page.clock.setFixedTime(new Date(BROWSER_NOW_ISO));
-    const now = Date.parse(BROWSER_NOW_ISO);
-    const storage: Record<string, string> = {
-      "agent-hub:lastSeen": JSON.stringify(Object.fromEntries(Array.from({ length: SHOT_SEEN_CONVERSATIONS }, (_, i) => [i + 2, now]))),
-      ...Object.assign({}, ...steps.flatMap((s) => ("storage" in s ? [s.storage] : []))),
-    };
-    await context.addInitScript((items: Record<string, string>) => {
-      if (sessionStorage.getItem("ui-polish:seeded") === "1") return;
-      sessionStorage.setItem("ui-polish:seeded", "1");
-      for (const [k, v] of Object.entries(items)) localStorage.setItem(k, v);
-    }, storage);
-    await blockWrites(page);
-    for (const step of steps) if ("patch" in step) await applyPatch(page, step.patch);
-    await context.addCookies(backend.cookies);
-    await page.goto(`${backend.daemon.origin}/`);
-    await page.waitForLoadState("domcontentloaded");
-    let crop: string | undefined;
-    if (!steps.some((s) => "goto" in s)) await page.waitForSelector("#root > *", { timeout: SHOT_READY_TIMEOUT_MS });
-    for (const step of steps) crop = (await runStep(page, step, backend.daemon.origin)) ?? crop;
-    await page.evaluate(inPage.fontsReady);
-    if (!steps.some((s) => "hover" in s || "hold" in s)) await page.mouse.move(view.width - 1, view.height - 1);
+    const crop = await openScreen(page, backend, shot.screen.id);
     if (mutation !== undefined) await applyMutation(page, mutation);
     const key = `${shot.key}${mutation === undefined ? "" : `!${mutation}`}`;
     await network.quiet();
@@ -272,6 +251,35 @@ async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutati
   } finally {
     await context.close();
   }
+}
+
+export async function openScreen(page: Page, backend: Backend, id: string, overrides: Record<string, string> = {}) {
+  const context = page.context();
+  const steps = stepsOf(id, backend.seed);
+  await page.clock.setFixedTime(new Date(BROWSER_NOW_ISO));
+  const now = Date.parse(BROWSER_NOW_ISO);
+  const storage: Record<string, string> = {
+    "agent-hub:lastSeen": JSON.stringify(Object.fromEntries(Array.from({ length: SHOT_SEEN_CONVERSATIONS }, (_, i) => [i + 2, now]))),
+    ...Object.assign({}, ...steps.flatMap((s) => ("storage" in s ? [s.storage] : []))),
+    ...overrides,
+  };
+  await context.addInitScript((items: Record<string, string>) => {
+    if (sessionStorage.getItem("ui-polish:seeded") === "1") return;
+    sessionStorage.setItem("ui-polish:seeded", "1");
+    for (const [k, v] of Object.entries(items)) localStorage.setItem(k, v);
+  }, storage);
+  await blockWrites(page);
+  for (const step of steps) if ("patch" in step) await applyPatch(page, step.patch);
+  await context.addCookies(backend.cookies);
+  await page.goto(`${backend.daemon.origin}/`);
+  await page.waitForLoadState("domcontentloaded");
+  let crop: string | undefined;
+  if (!steps.some((s) => "goto" in s)) await page.waitForSelector("#root > *", { timeout: SHOT_READY_TIMEOUT_MS });
+  for (const step of steps) crop = (await runStep(page, step, backend.daemon.origin)) ?? crop;
+  await page.evaluate(inPage.fontsReady);
+  const view = page.viewportSize();
+  if (view && !steps.some((s) => "hover" in s || "hold" in s)) await page.mouse.move(view.width - 1, view.height - 1);
+  return crop;
 }
 
 function stepsOf(screenId: string, seed: SeedResult): ScreenStep[] {

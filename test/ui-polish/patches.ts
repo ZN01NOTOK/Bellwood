@@ -93,7 +93,7 @@ async function fixedJson(page: Page, url: RegExp, body: unknown, options: { meth
 /** 补丁故意挂着不回的请求：截图等“网络静下来”时不算它们。 */
 export const heldRequests = new WeakSet<Request>();
 
-async function hang(page: Page, url: RegExp, method = "GET"): Promise<void> {
+export async function hang(page: Page, url: RegExp, method = "GET"): Promise<void> {
   await page.route(url, (route) => {
     if (route.request().method() !== method) return route.fallback();
     heldRequests.add(route.request());

@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { chromium, type Browser, type Page } from "playwright";
+import { resolveShortTempRoot } from "../blind-walkthrough/isolated-app.ts";
 import { openScreen, signIn, startBackend, type Backend } from "./capture.ts";
-import { assertIsolated } from "./isolation.ts";
+import { assertIsolated, realPathOf } from "./isolation.ts";
 import { applyPatch } from "./patches.ts";
 import { DEVICE_SCALE_FACTOR, SHOT_LOCALE, SHOT_PARALLEL, SHOT_TIMEZONE, VIEWPORTS } from "./limits.ts";
 import { probe, type Result } from "./scan-probe.ts";
@@ -64,9 +65,13 @@ async function sample(browser: Browser, backend: Backend, job: Job, dir: string,
   return result;
 }
 
+export function scanTempPrefix() {
+  return join(resolveShortTempRoot({ envTmpDir: realPathOf(tmpdir()) }), "bellwood-scan-");
+}
+
 export async function runDesktopScan(browser: Browser, jobs: Job[], inject?: Injection): Promise<Result[]> {
   if (jobs.length === 0) throw new Error("No desktop scenarios");
-  const prefix = join(tmpdir(), "bellwood-scan-");
+  const prefix = scanTempPrefix();
   assertIsolated(prefix);
   const dir = mkdtempSync(prefix);
   const work = join(dir, "work");

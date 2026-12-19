@@ -1,5 +1,53 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { assertDaemonSocketPathsFit, MAX_UNIX_SOCKET_PATH_BYTES, resolveHubPaths } from "../../src/shared/paths.ts";
+import { leakedChildren, trackedChildren } from "../spawn-guard.ts";
+import { scanTempPrefix } from "./scan.ts";
 import { desktopSpec, scanPlan } from "./scan-spec.ts";
+import { startIsolatedDaemon } from "./seed.ts";
+
+describe("desktop scan startup", () => {
+  it.skipIf(process.platform === "win32")("fits both sockets under a long temporary path", () => {
+    const paths = (prefix: string) => resolveHubPaths({}, tmpdir(), { home: join(prefix + "XXXXXX", "work", "standard", "home") });
+    vi.stubEnv("TMPDIR", join("/tmp", "界".repeat(18)));
+    try {
+      expect(() => assertDaemonSocketPathsFit(paths(join(tmpdir(), "bellwood-scan-")))).toThrow(/hub\.sock/);
+      expect(() => assertDaemonSocketPathsFit(paths(scanTempPrefix()))).not.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reaps the scan daemon before reporting a startup timeout", async () => {
+    const dir = mkdtempSync(scanTempPrefix());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const startup = startIsolatedDaemon({ home: join(dir, "home"), repoRoot: process.cwd() });
+      expect(leakedChildren()).toHaveLength(1);
+      vi.advanceTimersByTime(15_000);
+      await expect(startup).rejects.toThrow(/15 秒/);
+      expect(leakedChildren()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("rejects an oversized admin socket before spawning", async () => {
+    const dir = mkdtempSync(scanTempPrefix());
+    try {
+      const hub = join(realpathSync.native(dir), "run", "hub.sock");
+      const home = join(dir, "a".repeat(MAX_UNIX_SOCKET_PATH_BYTES - Buffer.byteLength(hub) - 1));
+      const before = trackedChildren().length;
+      await expect(startIsolatedDaemon({ home, repoRoot: process.cwd() })).rejects.toThrow(/admin\.sock/);
+      expect(trackedChildren()).toHaveLength(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("desktop design decisions", () => {
   it("pins the approved reading roles and geometry independently of token changes", () => {

@@ -1919,6 +1919,12 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
 .work-panel .chat-column {
   --chat-gutter: var(--panel-pad-x);
 }
+.composer-upload ~ .composer-actions {
+  max-width: 100%;
+}
+.composer-upload ~ .composer-actions .send-button {
+  flex-shrink: 0;
+}
 .shell-group:has(.chat-main .composer-recipient):has([data-worker-detail] .composer-recipient) {
   container: paired-replies / inline-size;
 }
@@ -1926,9 +1932,14 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
   .composer-recipient {
     display: block;
   }
-  .composer-recipient ~ :is([role="alert"], [role="status"]) {
+  .composer-recipient ~ [role="alert"] {
     grid-column: 1 / -1;
     grid-row: 3;
+  }
+  @container (max-width: 26rem) {
+    .composer-upload ~ .composer-actions .agent-pick > span {
+      display: none;
+    }
   }
   .composer-frame:focus-within .composer-recipient {
     color: var(--foreground);

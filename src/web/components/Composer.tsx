@@ -12,6 +12,7 @@ import { NATIVE_MULTILINE_SIZING, useComposerSoftWrap } from "../composer-layout
 import { byteLength, errorLine, errorTitle } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { COMPOSER_MAX_HEIGHT_PX } from "../limits.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { formatBytes, readDropped, useNoticeAutoHide, type ComposerNotice, type DraftSlot, type StagedFiles } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
 import type { StopControl } from "../useStop.ts";
@@ -66,7 +67,7 @@ const TEXT_CELL = "col-start-1 col-end-4 row-start-1 row-end-2";
 const COMMAND_MIRROR_CLASS = `${TEXT_METRICS} ${TEXT_CELL}`;
 const SINGLE_ROW_HEIGHT_CLASS = "h-10 pointer-coarse:h-11";
 const ATTACH_CLASS = "col-start-1 row-start-2 size-8 text-foreground";
-const ACTIONS_CLASS = "flex min-w-0 items-center gap-2 justify-self-end col-start-3 row-start-2";
+const ACTIONS_CLASS = "composer-actions flex min-w-0 items-center gap-2 justify-self-end col-start-3 row-start-2";
 const SEND_SIZE = "size-8";
 
 function StopButton({ stop }: { stop: StopControl }) {
@@ -407,6 +408,8 @@ export const Composer = memo(function Composer({
   const showStop = stop !== undefined && stop.busy && !hasContent;
   const blockingMessage = tooLong ? "Message too long" : showStop && stop.failed ? "Couldn't stop" : null;
   const status: ComposerNotice | null = blockingMessage ? { kind: "failed", message: blockingMessage } : notice;
+  const uploading = busy && files.length > 0 && !status;
+  const mobile = useMobileShell();
   const [bounce, setBounce] = useState(false);
   const hadContent = useRef(hasContent);
   useEffect(() => {
@@ -616,11 +619,15 @@ export const Composer = memo(function Composer({
               submit();
             }}
           />
-          <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />
+          {(!uploading || mobile) && <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />}
+          {uploading && (
+            <span role="status" className={cn("flex items-center text-minor text-muted-foreground", mobile ? STATUS_CLASS : "composer-upload col-start-1 row-start-2 pl-3")}>
+              <StatusShimmer text="Uploading…" />
+            </span>
+          )}
           {recipient && !disabled && (
             <span id={`${menuId}-recipient`} title={recipient} className="composer-recipient type-meta col-start-2 row-start-2 hidden min-w-0 truncate px-2 text-muted-foreground">{recipient}</span>
           )}
-          {busy && files.length > 0 && !status && <span role="status" className={cn(STATUS_CLASS, "flex items-center gap-2 text-minor text-muted-foreground")}><StatusShimmer text="Uploading…" /></span>}
           {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
             trailingAction={trailingAction}

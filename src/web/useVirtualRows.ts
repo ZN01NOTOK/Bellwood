@@ -1,4 +1,4 @@
-import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { LOAD_OLDER_DISTANCE_PX } from "./limits.ts";
 import type { OlderState } from "./state.ts";
@@ -76,6 +76,11 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     overscan: OVERSCAN_ROWS,
     scrollMargin,
     anchorTo: "end",
+    measureElement(node, entry, instance) {
+      // Refresh row starts between synchronous ref measurements so resizeItem compares against the already adjusted offset.
+      if (prepending && !entry) instance.getTotalSize();
+      return measureElement(node, entry, instance);
+    },
     // Footer padding puts the virtual end above the physical bottom of the scroller.
     scrollEndThreshold: following ? undefined : -1,
     initialOffset: Number.MAX_SAFE_INTEGER,
@@ -84,23 +89,6 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     useAnimationFrameWithResizeObserver: true,
     observeElementRect: observeRect,
     rangeExtractor,
-  });
-
-  const prependAnchor = useRef<{ key: string; index: number; top: number } | null>(null);
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    const anchor = prependAnchor.current;
-    prependAnchor.current = null;
-    if (!el || following || seekIndex >= 0) return;
-    if (anchor) {
-      // Synchronous measurements during a sliding prepend can leave the estimated offset one row off.
-      const row = virtualizer.getVirtualItems().find(item => item.key === anchor.key);
-      if (row && row.index > anchor.index) el.scrollTop = row.start - anchor.top;
-    }
-    if (prepending) {
-      const row = virtualizer.getVirtualItems().find(item => item.end > el.scrollTop);
-      if (row) prependAnchor.current = { key: getItemKey(row.index), index: row.index, top: row.start - el.scrollTop };
-    }
   });
 
   const marginRef = useRef<number | null>(null);

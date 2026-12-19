@@ -6,7 +6,7 @@ import { after, before, it, type TestContext } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
-import { API_PATHS, bundledModelCatalog, type StateSnapshot } from "../../src/shared/index.ts";
+import { API_PATHS, bundledModelCatalog, MESSAGE_PAGE_SIZE, type StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
@@ -817,4 +817,64 @@ void it("keeps the covered memory guard across a shell switch", async t => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("Back to profile").click();
   assert.equal(await memory.inputValue(), "- [rule] Before resize");
+});
+
+void it("keeps the latest reading position inside a tall message when earlier history arrives", async t => {
+  const home = join(dir, "reading");
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "reading-projects"), scenario(s) {
+    const pm = s.pm("reader", "Reader", s.repo("reader"));
+    for (let i = 0; i < 180; i++) s.post(pm, "Earlier " + i);
+    s.post(pm, Array.from({ length: 90 }, (_, i) => "Reading line " + i).join("\n"));
+    for (let i = 1; i < MESSAGE_PAGE_SIZE / 2; i++) s.post(pm, "Context " + i);
+    s.ledger.hubCall(pm.sessionId, "ask", { text: "Review changes?", options: ["Accept", "Reject"] });
+    for (let i = 0; i < 300; i++) s.post(pm, "Later " + i);
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  for (const move of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, serviceWorkers: "block" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto(server.loginUrl);
+    await page.goto(server.origin + "/#/c/" + ids["c.reader"]);
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    await page.getByRole("region", { name: "Needs you" }).getByRole("button", { name: /Review changes/ }).click();
+    const log = page.locator("main [role=log]");
+    await log.locator("[data-highlighted]").waitFor();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    t.after(release);
+    await page.route(/messages\?before=/, async route => {
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
+    await log.hover();
+    await page.mouse.wheel(0, -50000);
+    await log.getByText("Loading…", { exact: true }).waitFor();
+    const row = log.locator("[data-index]").filter({ hasText: "Reading line 0" });
+    const top = () => row.evaluate(el => el.getBoundingClientRect().top - el.closest('[role="log"]')!.getBoundingClientRect().top);
+    const range = () => log.locator("[data-index]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-index")));
+    // Let scrolling go idle so the stationary prepend measures mounted rows synchronously.
+    await page.waitForTimeout(300);
+    const initial = await top();
+    assert.ok(initial >= 0 && initial < await log.evaluate(el => el.clientHeight));
+    const indexes = await range();
+    if (move) {
+      const element = await log.elementHandle();
+      await page.mouse.wheel(0, 10);
+      await page.waitForFunction(el => el.scrollTop > 0, element);
+      await page.mouse.wheel(0, 500);
+      await page.waitForFunction(el => el.scrollTop >= 500, element);
+      assert.deepEqual(await range(), indexes);
+    }
+    const before = await top();
+    if (move) assert.ok(before < 0 && before < initial - 450);
+    release();
+    await log.getByText("Load earlier messages", { exact: true }).waitFor();
+    assert.notDeepEqual(await range(), indexes);
+    await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    const after = await top();
+    assert.ok(Math.abs(after - before) <= 1, JSON.stringify({ move, before, after }));
+  }
 });

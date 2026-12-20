@@ -1795,6 +1795,14 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
   display: none;
 }
 @media (hover: hover) {
+  @media (prefers-reduced-motion: no-preference) {
+    :is([data-shell="desktop"], [data-page="drawer"]) .project-row:not(.row-selected) {
+      transition-property: box-shadow;
+    }
+  }
+  [data-shell="desktop"] .work-item-row {
+    transition-property: color, border-color, outline-color, text-decoration-color, fill, stroke;
+  }
   .project-row:hover .row-shortcuts,
   .project-row:focus-within .row-shortcuts {
     display: flex;

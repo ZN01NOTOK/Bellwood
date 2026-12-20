@@ -97,6 +97,45 @@ void it("keeps project list labels and group icons still while hovering a pinned
   }
 });
 
+void it("applies desktop project and Work row fills on the first frame of pointer entry and exit", async (t) => {
+  let hash = "";
+  const workbench = await startWorkbench({ async seed({ home, dir }) {
+    await seedScenario({ home, projectsDir: resolve(dir, "projects"), scenario(s) {
+      s.pm("other", "Other", s.repo("other"));
+      const pm = s.pm("owner", "Owner", s.repo("owner"));
+      hash = "#/c/" + pm.conversationId;
+      s.ledger.hubCall(pm.sessionId, "ask", { text: "Proceed?", options: ["Yes", "No"] });
+    } });
+  } });
+  t.after(() => workbench.close());
+  const page = await workbench.openPage({ hash });
+  await page.getByRole("button", { name: "Show work panel" }).click();
+  for (const selector of [".project-row:not(.row-selected)", ".work-item-row"]) {
+    const row = page.locator(selector);
+    const firstFrames = await row.evaluateHandle(el => {
+      const win = el.ownerDocument.defaultView;
+      const colors: string[] = [];
+      const sample = () => win.requestAnimationFrame(() => colors.push(win.getComputedStyle(el).backgroundColor));
+      el.addEventListener("pointerenter", sample, { once: true });
+      el.addEventListener("pointerleave", sample, { once: true });
+      return colors;
+    });
+    const settledFill = () => row.evaluate(async el => {
+      const win = el.ownerDocument.defaultView;
+      await new Promise(resolve => win.requestAnimationFrame(resolve));
+      await Promise.all(el.getAnimations().map((animation: { finished: Promise<unknown> }) => animation.finished));
+      return win.getComputedStyle(el).backgroundColor;
+    });
+    const rest = await settledFill();
+    await row.hover();
+    const hover = await settledFill();
+    assert.notEqual(hover, rest, selector);
+    await page.mouse.move(0, 0);
+    assert.equal(await settledFill(), rest, selector);
+    assert.deepEqual(await firstFrames.jsonValue(), [hover, rest], selector);
+  }
+});
+
 void it("insets the Worker report dot like the chevron on desktop and keeps the phone dot flush", async (t) => {
   let hash = "";
   const workbench = await startWorkbench({ async seed({ home, dir }) {

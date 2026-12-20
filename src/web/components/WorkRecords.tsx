@@ -69,10 +69,8 @@ function WorkerRecord({ worker, props, time, group, prUrl, nested }: {
   group?: TaskGroup; prUrl?: string | null; nested?: boolean;
 }) {
   const report = worker.latestReport;
-  const ended = !("status" in worker) || worker.status === "ended";
-  const live = props.workers.find(w => w.workerId === worker.workerId);
-  const current = live?.taskGroup ? live : "status" in worker ? worker : undefined;
-  const active = !ended && current ? activityFact(current, report, worker.failure) : null;
+  const active = "status" in worker && worker.status !== "ended"
+    ? activityFact(props.workers.find(w => w.workerId === worker.workerId) ?? worker, worker) : null;
   const status = active?.status ?? reportStatus(report, worker.failure, "outcome" in worker ? worker.outcome : "ended");
   const sub = active?.label ?? outcomeLabel(status, report, worker.failure);
   const label = prLabelOf(prUrl ?? null);

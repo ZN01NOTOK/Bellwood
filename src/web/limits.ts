@@ -37,6 +37,7 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 export const COMPLETED_WORK_MAX_PAGES = 8;
 // The desktop work panel lists this many finished items under Recent before View all history.
 export const RECENT_WORK_ROWS = 3;
+export const MAX_CACHED_PM_WORKERS = 64;
 // Worker group titles are display labels; longer names from a misbehaving daemon are cut here.
 export const WORKER_GROUP_MAX_CHARS = 120;
 export const GRAPH_CONTEXT_STEP_LIMIT = 6;

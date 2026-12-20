@@ -27,19 +27,23 @@ export function sourceLabel(report: GroupReport) {
     source.kind === "unknown" ? "Group unknown" : "Ungrouped";
 }
 
-export function activityFact(worker: WorkerEntry | GroupMember, report?: GroupReport | null, failure?: WorkerFailure): WorkerFact {
-  if (worker.sandboxApprovalPending) return { label: "Waiting on you", status: "waiting" };
-  if (worker.preparing) return { label: "Preparing", status: "running" };
-  if (!worker.activity || ("activityUnknown" in worker && worker.activityUnknown)) return { label: "Active", status: "running", activityUnknown: true };
-  if (worker.activity === "idle") {
+export function activityFact(worker: WorkerEntry | GroupMember, member?: GroupMember | null): WorkerFact {
+  const record = "latestReport" in worker ? worker : member;
+  if (worker.sandboxApprovalPending || record?.sandboxApprovalPending) return { label: "Waiting on you", status: "waiting" };
+  const activity = "activityUnknown" in worker && worker.activityUnknown ? record?.activity : worker.activity;
+  if (worker.preparing || (record?.preparing && (!activity || activity === "idle"))) return { label: "Preparing", status: "running" };
+  if (!activity) return { label: "Active", status: "running", activityUnknown: true };
+  if (activity === "idle") {
+    const report = record?.latestReport;
+    const failure = record?.failure;
     const status = reportStatus(report, failure);
     if (status) return { label: reportLabel(report, failure), status };
     if ("tone" in worker && (worker.reviewFailed || worker.tone === "danger")) return { label: "Failed", status: "failed" };
     if ("tone" in worker && worker.tone === "flagged") return { label: "Flagged for PM", status: "flagged" };
     return { label: "Waiting for PM", status: "waiting_pm" };
   }
-  const label = worker.activity === "background" ? "In background" : worker.activity === "stopping" ? "Stopping" :
-    worker.activity === "preparing" ? "Preparing" : "Working";
+  const label = activity === "background" ? "In background" : activity === "stopping" ? "Stopping" :
+    activity === "preparing" ? "Preparing" : "Working";
   return { label, status: "running" };
 }
 

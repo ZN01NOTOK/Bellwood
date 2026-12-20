@@ -12,6 +12,7 @@ import type { DecisionItem, GraphWorkItem, GroupWorkItem } from "../work-overvie
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
 import { GraphBody, type OpenStepCard } from "./GraphCard.tsx";
+import { FactIcon } from "./WorkRecords.tsx";
 import { listStatusInText, workStatusData, WorkGroupIcon, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNode; fullTitle?: string }) {
@@ -80,7 +81,7 @@ export const WorkerRow = memo(function WorkerRow({
   onOpenWorker: (id: ConversationId) => void;
 }) {
   const title = cleanWorkerTitle(worker.title);
-  const { status, label } = activityFact(worker);
+  const { status, label, activityUnknown } = activityFact(worker);
   return (
     <li
       className="work-item"
@@ -93,13 +94,13 @@ export const WorkerRow = memo(function WorkerRow({
         density="standard"
         bleed="none"
         className="work-item-row"
-        aria-label={`${title}, ${status === "waiting_pm" ? label : WORK_STATUS_META[status].ariaLabel}`}
+        aria-label={`${title}, ${activityUnknown || status === "waiting_pm" ? label : WORK_STATUS_META[status].ariaLabel}`}
         title={worker.title}
         onClick={() => onOpenWorker(worker.conversationId)}
       >
-        <StatusLead status={status} workerId={worker.workerId} />
+        {activityUnknown ? <span className="work-item-lead"><FactIcon /></span> : <StatusLead status={status} workerId={worker.workerId} />}
         <span className="work-item-title min-w-0 flex-1 truncate text-left" title={worker.title}>{title}</span>
-        {status !== "running" && <span className="work-item-meta type-meta shrink-0"
+        {(activityUnknown || status !== "running") && <span className="work-item-meta type-meta shrink-0"
           {...(listStatusInText(status) && workStatusData(status, worker.workerId, "row"))}>{label}</span>}
         <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
       </PanelRow>

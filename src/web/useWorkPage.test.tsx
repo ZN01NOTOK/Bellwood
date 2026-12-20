@@ -12,7 +12,7 @@ import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnaps
 import { workItemsOf } from "./work-overview-model.ts";
 import { useWorkPage } from "./useWorkPage.ts";
 import { WorkVisit, type WorkAccess } from "./work-visit.ts";
-import { groupSummary, reportLabel, reportStatus, sourceLabel } from "./worker-facts.ts";
+import { activityFact, groupSummary, reportLabel, reportStatus, sourceLabel } from "./worker-facts.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -25,28 +25,80 @@ it("keeps an earlier failed review distinct from a successful turn in the origin
   expect(screen.getByRole("button").getAttribute("aria-label")).toContain("Reported review failure");
 });
 
-it("distinguishes a pending user approval from an idle failed review and PM wait", () => {
-  const taskGroup = { id: 12, name: "Review" };
+const taskGroup = { id: 12, name: "Review" };
+function reviewState(group: "standalone" | "legacy" | "stable", windows = true) {
+  const membership = group === "stable" ? { taskGroup } : group === "legacy" ? { workerGroup: "Review" } : {};
   const report = makeWorkerLine({ id: 3, conversationId: 1, line: {
-    event: "report", reportedVerdict: "FAIL", status: "done", taskGroupAtReport: taskGroup,
+    event: "report", reportedVerdict: "FAIL", status: "done", taskGroupAtReport: membership.taskGroup ?? null,
   } });
-  const state = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
-    pms: [makePm({ id: 1 })], workCapabilities: { ...WORK_CAPABILITIES, windows: true },
+  return reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+    pms: [makePm({ id: 1 })], ...(windows && { workCapabilities: { ...WORK_CAPABILITIES, windows: true } }),
     conversations: [makeConvSnapshot([report], { conversation: { id: 1, pmId: 1 } }),
-      ...[3, 4].map(workerId => ({ taskGroup, ...makeConvSnapshot([], { workerId, conversation: { kind: "worker", id: workerId * 10, pmId: 1 } }) }))],
+      ...[3, 4, 5].map(workerId => ({ ...membership, ...makeConvSnapshot([], { workerId, conversation: { kind: "worker", id: workerId * 10, pmId: 1 } }) }))],
     sessions: [3, 4].map(id => makeSession({ sessionId: id, conversationId: id * 10, pmId: 1, activity: "idle" })),
   }) });
+}
+
+it.each(["standalone", "legacy", "stable"] as const)("counts and ranks live %s Workers from the same evidence", group => {
+  const state = reviewState(group, group !== "legacy");
   const ask = makeMessage({ id: 4, conversationId: 1, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 11, workerId: 4 } } });
   const waiting = applyChange(state, changeOf(state.seq + 1, "message.created", { message: ask }));
   const workers = workersOf(waiting, 1);
-  expect(groupSummary(workers)).toEqual(["1 waiting on you", "1 failed"]);
-  expect(groupSummary([...workers, { ...workers[0]!, conversationId: 60, workerId: 6, activityUnknown: true, sandboxApprovalPending: false },
-    { ...workers[0]!, conversationId: 70, workerId: 7, activity: "working", sandboxApprovalPending: false }]))
-    .toEqual(["1 waiting on you", "1 failed", "1 working", "1 active"]);
-  expect(workItemsOf([], workers)).toMatchObject([{ groupId: 12, status: "waiting" }]);
+  expect(groupSummary(workers)).toEqual(["1 waiting on you", "1 failed", "1 active"]);
+  expect(workItemsOf([], workers)).toMatchObject(group === "standalone" ?
+    [{ key: "worker:40", status: "waiting" }, { key: "worker:30", status: "failed" }, { key: "worker:50", status: "running" }] :
+    [{ key: group === "stable" ? "task:12" : "group:Review", status: "waiting" }]);
   const resolved = applyChange(waiting, changeOf(waiting.seq + 1, "message.updated", { message: { ...ask, meta: { ...ask.meta, answered: true } } }));
-  expect(groupSummary(workersOf(resolved, 1))).toEqual(["1 failed", "1 waiting for PM"]);
-  expect(resolved.workRevision?.[1]).toBe(resolved.seq);
+  expect(groupSummary(workersOf(resolved, 1))).toEqual(["1 failed", "1 waiting for PM", "1 active"]);
+  if (state.groupsEnabled) expect(resolved.workRevision?.[1]).toBe(resolved.seq);
+  const retry = applyChange(resolved, changeOf(resolved.seq + 1, "session.status", {
+    session: { ...resolved.sessions[0]!, activity: "working", status: "running" },
+  }));
+  expect(groupSummary(workersOf(retry, 1))).toEqual(["1 working", "1 waiting for PM", "1 active"]);
+});
+
+it("refreshes approval facts outside the loaded conversation window without invalidating unrelated rows", () => {
+  const state = reviewState("stable");
+  const before = workersOf(state, 1);
+  const ask = makeMessage({ id: 5, conversationId: 99, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 11, workerId: 4 } } });
+  const waiting = applyChange(state, changeOf(state.seq + 1, "message.updated", { message: ask }));
+  expect(waiting.conversations).toBe(state.conversations);
+  expect(waiting.sessions).toBe(state.sessions);
+  expect(waiting.pendingSandboxCards).toMatchObject([{ workerId: 4 }]);
+  const rows = workersOf(waiting, 1);
+  expect(rows[0]).toBe(before[0]);
+  expect(activityFact(before[1]!).status).toBe("waiting_pm");
+  expect(activityFact(rows[1]!).status).toBe("waiting");
+  expect(workersOf({ ...waiting, pendingSandboxCards: [...waiting.pendingSandboxCards!] }, 1)).toBe(rows);
+  const closed = applyChange(waiting, changeOf(waiting.seq + 1, "message.updated", { message: { ...ask, meta: { ...ask.meta, closed: true } } }));
+  expect(closed.pendingSandboxCards).toEqual([]);
+  expect(closed.conversations).toBe(state.conversations);
+  expect(closed.sessions).toBe(state.sessions);
+  expect(workersOf(closed, 1)).toEqual(before);
+  expect(workersOf(waiting, 1)).toBe(rows);
+});
+
+it("toggles only group identity when capabilities change with the same conversations and sessions", () => {
+  const state = reviewState("stable");
+  const workers = workersOf(state, 1);
+  const legacy = workersOf({ ...state, groupsEnabled: false }, 1);
+  expect(legacy[0]!.taskGroup).toBeUndefined();
+  expect(groupSummary(legacy)).toEqual(["1 failed", "1 waiting for PM", "1 active"]);
+  expect(workersOf(state, 1)).toBe(workers);
+});
+
+it("distinguishes a queued first task from missing activity and excludes side chats and ended Workers", () => {
+  const state = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+    conversations: [1, 2, 3, 4].map(id => ({
+      ...makeConvSnapshot([makeMessage({ id, sender: "pm", conversationId: id, status: "queued" })],
+        { workerId: id, conversation: { id, kind: "worker", pmId: 1 }, hasMore: id === 2, workerEnded: id === 3 }),
+      ...(id === 4 && { workerKind: "side_chat" as const }),
+    })),
+  }) });
+  const workers = workersOf(state, 1);
+  expect(workItemsOf([], workers).map(w => w.key)).toEqual(["worker:1", "worker:2"]);
+  expect(groupSummary(workers.slice(0, 2))).toEqual(["1 preparing", "1 active"]);
+  expect(workers.slice(2).every(w => w.preparing === undefined && w.activityUnknown === undefined)).toBe(true);
 });
 
 it("keeps failures, unverified reviews and bare endings separate from reported success", () => {

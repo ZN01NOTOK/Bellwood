@@ -11,7 +11,7 @@ import {
 import { stripMarkdown } from "./plainText.ts";
 import type { WorkerEntry } from "./selectors.ts";
 import { activeWorkOf, showStepUserCard, type CompletedDay } from "./work-panel-model.ts";
-import { graphDeliveryOf, nodeWorkStatusOf, stepStatusDetailLabelOf, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
+import { graphDeliveryOf, nodeWorkStatusOf, stepStatusDetailLabelOf, type WorkStatus } from "./work-status.ts";
 import { workerGroupOf } from "./worker-group.ts";
 import { activityFact } from "./worker-facts.ts";
 
@@ -160,7 +160,7 @@ function graphItemOf(graph: TaskGraph): GraphWorkItem {
 function groupStatusOf(workers: readonly WorkerEntry[]): WorkStatus {
   let status: WorkStatus = "waiting_pm";
   for (const worker of workers) {
-    const next = worker.taskGroup ? activityFact(worker).status : workerWorkStatusOf(worker);
+    const next = activityFact(worker).status;
     if (STATUS_RANK[next] < STATUS_RANK[status]) status = next;
   }
   return status;
@@ -194,7 +194,7 @@ export function workItemsOf(graphs: readonly TaskGraph[], workers: readonly Work
     const name = worker.taskGroup?.id ?? workerGroupOf(worker);
     const members = name === undefined ? undefined : groups.get(name);
     if (name === undefined || members === undefined || (!worker.taskGroup && members.length < 2)) {
-      items.push({ kind: "worker", key: `worker:${worker.conversationId}`, worker, status: workerWorkStatusOf(worker) });
+      items.push({ kind: "worker", key: `worker:${worker.conversationId}`, worker, status: activityFact(worker).status });
     } else if (members[0] === worker) {
       const identity = worker.taskGroup ? { key: "task:" + name, groupId: worker.taskGroup.id, name: worker.taskGroup.name } : { key: "group:" + name, name: String(name) };
       items.push({ kind: "group", ...identity, workers: members, status: groupStatusOf(members) });

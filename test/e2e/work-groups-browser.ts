@@ -5,7 +5,9 @@ import type { Browser, Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import { WORKER_RETENTION_MS } from "../../src/shared/limits.ts";
+import type { StateSnapshot } from "../../src/shared/api.ts";
 import { workerReportHeader } from "../../src/shared/worker.ts";
+import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../sandbox-approval-fixture.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
@@ -162,6 +164,7 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   void it("desktop group touch original return", t => originalReturn(t, browser(), join(root, "touch"), true));
   void it("desktop group bounded report window", t => reportWindow(t, browser(), join(root, "window")));
   void it("desktop group legacy evidence", t => legacyEvidence(t, browser(), join(root, "legacy")));
+  void it("desktop Work keeps approvals and failures across grouping and search", t => liveEvidence(t, browser(), join(root, "live")));
   void it("desktop Work shows distinct waits, neutral groups and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
   void it("desktop group coexists with graphs and user decisions", async t => coexist(t, browser(), join(root, "coexist")));
   void it("desktop group retained evidence and empty roster", async t => retained(t, browser(), join(root, "retained")));
@@ -197,6 +200,103 @@ async function checkTextStatus(item: ReturnType<typeof row>, status: "failed" | 
   assert.ok(await text.evaluate(el => el.scrollWidth <= el.clientWidth), label);
   assert.match(await item.ariaSnapshot(), new RegExp(label));
   assert.equal(await item.locator("svg:not(.work-row-chevron)").count(), 0);
+}
+
+async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
+  const home = join(dir, "home");
+  const group = "Invoice checks";
+  const task = { task: "Check the export", noWorktree: true };
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
+    const pm = s.pm("primary", "Data tools", s.repo("primary"), { vendor: "codex" });
+    s.ids.session = pm.sessionId;
+    s.ledger.patchCapabilities({ kind: "pm", pmId: pm.pmId }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
+    const report = "=== 汇报 ===\n状态: 做完了\n摘要: Quotes missing\n结论: FAIL\n=== 汇报结束 ===";
+    const single = s.worker(pm, undefined, "Check quoting", task.task, report);
+    s.ids.single = single.id;
+    s.ids.retrySession = s.sessionOf(single.workerConversationId);
+    const { worker } = s.ledger.hubCall(pm.sessionId, "worker.start", { ...task, group, title: "Check totals" }).data;
+    s.ids.failed = worker.id;
+    const view = s.ledger.snapshot().conversations.find(c => c.conversation.id === worker.workerConversationId)!;
+    s.reply({ sessionId: s.sessionOf(worker.workerConversationId) }, view.messages.find(m => m.sender === "pm")!.id, [report]);
+  } });
+  const server = await startSideChatServer(home, "darwin");
+  t.after(() => server.stop());
+  const { ledger } = server;
+  const start = (title: string, group?: string) => ledger.hubCall(ids.session!, "worker.start", {
+    ...task, title, group, vendor: "codex", noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE],
+  }, { capabilityInventory: COMPUTER_USE_INVENTORY }).data.worker.id;
+  const single = start("Check workbook");
+  const running = ledger.hubCall(ids.session!, "worker.start", { ...task, group, title: "Check dates" }).data.worker;
+  const snapshot = ledger.snapshot();
+  const session = snapshot.sessions.find(s => s.conversationId === running.workerConversationId)!;
+  const messageIds = [snapshot.conversations.find(c => c.conversation.id === running.workerConversationId)!.messages.find(m => m.sender === "pm")!.id];
+  for (const type of ["message.delivered", "message.processing"] as const) {
+    ledger.applyDriverEvent(session.sessionId, { type, messageIds, at: Date.now() });
+  }
+  const page = await open(t, browser, { ids, server }, 1440);
+  const worker = (id: number) => row(page, "worker:" + id);
+  const status = (id: number, value: string) => worker(id).locator('[data-status="' + value + '"]').waitFor();
+  await status(single, "waiting");
+  await status(ids.single!, "failed");
+  const approval = start("Check preview", group);
+  const summary = "1 waiting on you, 1 failed, 1 working";
+  const legacy = panel(page).getByRole("button", { name: group + ", 3 Workers, " + summary });
+  await legacy.waitFor();
+  assert.equal(await legacy.getAttribute("aria-expanded"), "false");
+  await scan(page, "live-collapsed");
+  await legacy.click();
+  const members = () => Promise.all([status(approval, "waiting"), status(ids.failed!, "failed"), status(running.id, "running")]);
+  await members();
+  await scan(page, "live-expanded");
+  const old = await open(t, browser, { ids, server }, 960, "xl", "dark");
+  await old.route("**/api/state", async route => {
+    const state: StateSnapshot = await (await route.fetch()).json();
+    delete state.workCapabilities;
+    state.sessions = state.sessions.filter(s => s.sessionId !== session.sessionId);
+    const pm = state.conversations.find(c => c.conversation.id === ids["c.primary"])!;
+    pm.messages = pm.messages.filter(m => m.kind !== "worker");
+    await route.fulfill({ json: state });
+  });
+  await old.reload();
+  await panel(old).getByRole("button", { name: group + ", 3 Workers, 1 waiting on you, 1 failed, 1 active" }).click();
+  const active = row(old, "worker:" + running.id);
+  assert.match(await active.innerText(), /Active/);
+  assert.equal(await active.locator(".loading-ring").count(), 0);
+  await row(old, "worker:" + approval).locator('[data-status="waiting"]').waitFor();
+  await row(old, "worker:" + ids.failed).locator('[data-status="failed"]').waitFor();
+  await scan(old, "live-legacy");
+  await row(old, "worker:" + ids.failed).click();
+  await panel(old).locator('header [data-status="failed"]').waitFor();
+  await old.close();
+  await worker(approval).click();
+  await panel(page).locator('header [data-status="waiting"]').waitFor();
+  await back(page);
+  await page.getByRole("button", { name: "View all history" }).click();
+  await search(page).fill("Check");
+  await members();
+  await status(single, "waiting");
+  await status(ids.single!, "failed");
+  await scan(page, "live-search");
+  const retry = ledger.hubCall(ids.session!, "worker.send", { workerId: ids.single!, text: "Check again" }).data.messageId;
+  for (const type of ["message.delivered", "message.processing"] as const) {
+    ledger.applyDriverEvent(ids.retrySession!, { type, messageIds: [retry], at: Date.now() });
+  }
+  await status(ids.single!, "running");
+  await status(ids.failed!, "failed");
+  await scan(page, "live-retry");
+  await back(page);
+  await legacy.waitFor();
+  ledger.hubCall(ids.session!, "group.set", { newGroup: "Stable", requestId: "stable", add: [ids.failed!, approval, running.id] });
+  await panel(page).getByRole("button", { name: new RegExp("Stable G[0-9]+, " + summary) }).click();
+  await members();
+  await scan(page, "live-regrouped");
+  const card = ledger.snapshot().pendingSandboxApprovals!.find(a => a.workerId === approval)!;
+  ledger.decideSandboxApproval!(card.id, { decision: "approve", clientId: "approved" });
+  await status(approval, "running");
+  await status(ids.failed!, "failed");
+  await back(page);
+  await status(single, "waiting");
+  await scan(page, "live-resolved");
 }
 
 async function listStates(t: TestContext, browser: Browser, dir: string) {

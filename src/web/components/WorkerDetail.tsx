@@ -61,7 +61,7 @@ export interface WorkerDetailHeaderProps {
   workerId?: WorkerId | null | undefined;
   sideChat?: boolean;
   renameConversationId?: number;
-  status: WorkStatus;
+  status: WorkStatus | null;
   facts: WorkerMenuFacts;
   /** Null hides Stop (nothing running). */
   onStop: (() => void) | null;
@@ -169,12 +169,13 @@ export function WorkerDetailHeader({
           data-worker-id={workerId != null ? String(workerId) : undefined}
           data-worker-status-source={workerId != null ? "header" : undefined}
         >
-          {outcome ? <FactIcon report={worker?.latestReport} failure={worker?.failure} /> : <WorkStatusIcon status={status} workerId={workerId} statusSource="header" />}
+          {outcome ? <FactIcon report={worker?.latestReport} failure={worker?.failure} /> :
+            status === null ? <FactIcon /> : <WorkStatusIcon status={status} workerId={workerId} statusSource="header" />}
           {group && <span className="type-row shrink-0 tabular-nums">#{worker.workerId}</span>}
           <h1 title={title} className="type-panel-title min-w-0 truncate text-foreground">
             {title}
           </h1>
-          <span className="sr-only">{outcome ? reportLabel(worker?.latestReport, worker?.failure) : WORK_STATUS_LABEL[status]}</span>
+          <span className="sr-only">{outcome ? reportLabel(worker?.latestReport, worker?.failure) : status === null ? "Active" : WORK_STATUS_LABEL[status]}</span>
         </div>
       }
       closeLabel={sideChat ? "Hide work panel" : undefined}

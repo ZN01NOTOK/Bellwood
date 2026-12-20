@@ -231,7 +231,7 @@ function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }
   const selfReload = context.selfReload !== undefined && describeSelfReload(context.selfReload) !== "" ? context.selfReload : undefined;
   const reloadNote = selfReload === undefined ? "" : `\n${describeSelfReload(selfReload)}`;
   return {
-    text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}\n独立派工可加 --new-group 或 --group-id，查组和整理用 ${HUB_COMMAND} help group。`,
+    text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
     data: {
       role: "pm",
       workCapabilities: WORK_CAPABILITIES,

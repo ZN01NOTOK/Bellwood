@@ -1,3 +1,4 @@
+import { currentGroup } from "./task-groups.ts";
 import type { ConversationSnapshot, ConversationsLookup } from "../../shared/api.ts";
 import type { AgentSessionRow, ConversationId, MessageKind, PmId, SessionState, TaskGraph, WorkerId, WorkerWorkspace } from "../../shared/domain.ts";
 import { CONVERSATION_LOOKUP_MAX_IDS, MESSAGE_PAGE_SIZE, SNAPSHOT_ENDED_WORKERS_PER_PM } from "../../shared/limits.ts";
@@ -78,11 +79,13 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
       const conversation = toConversation(row);
       const workerLine = row.kind === "worker" ? workerLines.get(row.id) : undefined;
       const meta = row.kind === "worker" ? workerMeta.get(row.id) : undefined;
+      const taskGroup = meta ? currentGroup(db, meta.workerId) : undefined;
       const summary = {
         ...(meta !== undefined ? { workerId: meta.workerId } : {}),
         ...(ended.has(row.id) ? { workerEnded: true } : {}),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
         ...(meta?.group ? { workerGroup: meta.group } : {}),
+        ...(taskGroup ? { taskGroup } : {}),
         ...(workerLine !== undefined ? { workerLine } : {}),
         ...(meta !== undefined ? { workerBranch: meta.branch, workerWorkspace: meta.workspace } : {}),
       };

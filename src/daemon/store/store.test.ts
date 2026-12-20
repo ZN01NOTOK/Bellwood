@@ -132,6 +132,9 @@ describe("打开存储和迁移", () => {
       expect(
         planOf("SELECT id, text, created_at FROM messages WHERE worker_id = 1 AND kind = 'worker' AND json_extract(meta, '$.event') = 'report' ORDER BY id"),
       ).toContain("USING INDEX messages_worker");
+      expect(
+        planOf("SELECT id,text FROM messages WHERE worker_id=1 AND kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report' ORDER BY id DESC LIMIT 1"),
+      ).toContain("USING INDEX task_group_reports");
       expect(planOf("SELECT id FROM agent_sessions WHERE worker_id = 1 AND status != 'ended'")).toContain("USING INDEX agent_sessions_worker");
       expect(planOf("SELECT id FROM workers WHERE project_id = 1 LIMIT 1")).toContain("workers_project");
       expect(planOf("SELECT id, kind, meta, created_at FROM messages WHERE kind = 'worker' ORDER BY id")).toContain("USING INDEX messages_worker_lines");

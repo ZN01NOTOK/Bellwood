@@ -1,3 +1,4 @@
+import { groupStartFields } from "./parse-group.ts";
 import { validateAskOptions } from "../shared/domain.ts";
 import { checkWorkerGroup } from "../shared/worker-group.ts";
 import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
@@ -25,7 +26,7 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
   if (group === "worker" && action === "start") {
     allowOnly(
       values,
-      ["title", "group", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+      ["title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
       "worker start",
     );
     expectPositionals(rest, 0, "worker start");
@@ -44,6 +45,7 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
       throw new UsageError(`${hub} worker start 传 --graph 时要同时传 --node <节点>`);
     }
     const body: Record<string, unknown> = values.title === undefined ? {} : { title: values.title };
+    Object.assign(body, groupStartFields(values));
     if (values.group !== undefined) {
       const error = checkWorkerGroup(values.group, takeover);
       if (error !== null) throw new UsageError(error);

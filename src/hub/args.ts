@@ -6,7 +6,7 @@ import { parseHubFileArg, type HubFileArg } from "../shared/deliverables.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { parseWorkerMaxTime } from "../shared/schedule.ts";
 import { ALL_EFFORTS, isAgentVendor, normalizeEffortInput } from "../shared/vendors.ts";
-import { findRegistryEntry, formatPositionalCountError, suggestFlags } from "./registry.ts";
+import { GROUP_PAGE_OPTIONS, findRegistryEntry, formatPositionalCountError, suggestFlags } from "./registry.ts";
 
 const hub = HUB_COMMAND;
 
@@ -34,6 +34,15 @@ export type Options = {
   name?: string;
   role?: string;
   group?: string;
+  "new-group"?: string;
+  "group-id"?: string;
+  "request-id"?: string;
+  include?: string[];
+  add?: string[];
+  remove?: string[];
+  from?: string;
+  history?: boolean;
+  cursor?: string;
   folder?: string;
   description?: string;
   text?: string;
@@ -111,6 +120,14 @@ export const HUB_ARG_OPTIONS = {
   name: { type: "string" },
   role: { type: "string" },
   group: { type: "string" },
+  "new-group": { type: "string" },
+  "group-id": { type: "string" },
+  "request-id": { type: "string" },
+  include: { type: "string", multiple: true },
+  add: { type: "string", multiple: true },
+  remove: { type: "string", multiple: true },
+  from: { type: "string" },
+  ...GROUP_PAGE_OPTIONS,
   folder: { type: "string" },
   description: { type: "string" },
   text: { type: "string" },

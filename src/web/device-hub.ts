@@ -95,6 +95,7 @@ export class DeviceHub {
   private loading: AbortController | null = null;
   private readonly olderInFlight = new Set<ConversationId>();
   private lookupGeneration = 0;
+  private readonly lastGroupChange = new Map<PmId, number>();
   private readonly requestedWorkers = new Set<WorkerId>();
   private readonly inFlightWorkerLookups = new Map<WorkerId, Promise<void>>();
   private readonly inFlightPosts = new Map<string, { conversationId: ConversationId; after: "none" | "stop" | "rewind" }>();
@@ -156,6 +157,7 @@ export class DeviceHub {
   private dispatch(action: Action): void {
     if (action.type === "loaded") {
       this.lookupGeneration++;
+      this.lastGroupChange.clear();
       this.requestedWorkers.clear();
       this.inFlightWorkerLookups.clear();
     }
@@ -271,6 +273,7 @@ export class DeviceHub {
   dispose(): void {
     this.alive = false;
     this.lookupGeneration++;
+    this.lastGroupChange.clear();
     this.streams.clearAll();
     this.loading?.abort();
     this.loading = null;
@@ -292,6 +295,10 @@ export class DeviceHub {
   private applyChange(change: Change): void {
     if (!this.cursor || change.seq <= this.cursor.seq) return;
     this.cursor = { bootId: this.cursor.bootId, seq: change.seq };
+    if (change.type === "project.updated" && change.data.taskGroupsChanged) {
+      this.lastGroupChange.set(change.data.project.pmId, change.seq);
+    }
+    if (change.type === "pm.removed") this.lastGroupChange.delete(change.data.pmId);
     const pmId = this.completedWorkPmOf(change);
     if (change.type === "message.created") {
       const message = change.data.message;
@@ -328,6 +335,7 @@ export class DeviceHub {
   }
 
   private completedWorkPmOf(change: Change): PmId | null {
+    if (change.type === "project.updated" && change.data.taskGroupsChanged) return change.data.project.pmId;
     if (change.type === "task_graph.updated" && change.data.graph.status !== "active") return change.data.graph.pmId;
     if (change.type === "worker.ended") {
       const view = this.state.conversations[change.data.conversationId];
@@ -680,8 +688,16 @@ export class DeviceHub {
     const current = () => this.alive && this.state.phase === "ready" && this.lookupGeneration === generation;
     if (ids.length > 0) this.dispatch({ type: "lookupStart", ids });
     try {
-      const lookup = await this.client.fetchConversationsLookup({ ids, workerIds });
-      if (current()) this.dispatch({ type: "lookupDone", ids, lookup });
+      while (current()) {
+        const since = this.state.seq;
+        const lookup = await this.client.fetchConversationsLookup({ ids, workerIds });
+        if (!current()) return;
+        // A group change can affect a Worker that wasn't loaded when the event arrived.
+        if (lookup.conversations.some(({ conversation }) =>
+          conversation.pmId != null && (this.lastGroupChange.get(conversation.pmId) ?? 0) > since)) continue;
+        this.dispatch({ type: "lookupDone", ids, lookup });
+        return;
+      }
     } catch {
       if (!current()) return;
       if (ids.length > 0) this.dispatch({ type: "lookupFailed", ids });

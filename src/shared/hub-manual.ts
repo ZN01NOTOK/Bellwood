@@ -44,6 +44,13 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     visible: "工作台多一张 Worker 卡片；每轮干完你收到 `【Worker #编号（标题）的汇报】`，不再需要就 `end` 收工。用户可直接和 Worker 聊，你会收到直聊摘要，指示冲突以用户最后一条为准。",
   },
   {
+    id: "group", title: "独立任务组", commands: ["group.show", "group.set"], seats: ["pm"],
+    usage: () => `派工加 --new-group <名称> [--include <已收工编号>] 或 --group-id <组号>。用 ${HUB} group show [组号] 查历史，${HUB} group set 整理（详见 ${HUB} help group）。`,
+    what: "把独立 Worker 按同一件事归组，不共享上下文、目录或权限。",
+    when: "接着同一件事派人时按组号继续。重名先查，不自动合并。",
+    visible: "归组不重新发送汇报，收工不代表审查通过。",
+  },
+  {
     id: "graph",
     title: "任务图",
     commands: ["graph.create", "graph.show", "graph.list", "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.cancel", "graph.finish"],

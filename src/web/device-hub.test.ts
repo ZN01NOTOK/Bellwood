@@ -24,6 +24,7 @@ import {
   makeHealth,
   makeMessage,
   makePm,
+  makeProject,
   makeSession,
   makeSnapshot,
   makeUserMessage,
@@ -500,6 +501,33 @@ describe("DeviceHub 按需拉取", () => {
     await vi.waitFor(() => expect(hub.state.phase).toBe("ready"));
     return { api, hub };
   };
+
+  it("reconciles delayed lookups across group changes and invalidates only this project's history", async () => {
+    const row = { ...makeConvSnapshot([], { conversation: makeWorkerConversation(), workerId: 3 }), workerGroup: "Docs" };
+    const { hub } = await bootHub({ conversations: [row] });
+    onTestFinished(() => hub.dispose());
+    const key = completedWorkKey(LOCAL_DEVICE, 1);
+    const other = completedWorkKey(LOCAL_DEVICE, 2);
+    for (const query of [key, other]) queryClient.setQueryData(query, []);
+    onTestFinished(() => queryClient.clear());
+    const socket = socketsFor(null).at(-1)!;
+    socket.open();
+    const current = { id: 8, name: "New" };
+    const updated = { ...row, workerGroup: undefined, taskGroup: current };
+    let finish!: () => void;
+    vi.spyOn(hub.client, "fetchConversationsLookup")
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ conversations: [row], sessions: [] }); }))
+      .mockResolvedValue({ conversations: [updated], sessions: [] });
+    const pending = hub.ensureWorkers([3]);
+    const taskGroupsChanged = { revision: 2, workerIds: [3], groupIds: [8], current };
+    socket.push(changeOf(2, "project.updated", { project: makeProject({ pmId: 1 }), taskGroupsChanged }));
+    finish();
+    await pending;
+    expect(hub.state.conversations[30]).not.toHaveProperty("workerGroup");
+    expect(hub.state.conversations[30]).toMatchObject({ taskGroup: current });
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+  });
 
   it("does not merge a conversation lookup from before snapshot replacement", async () => {
     const { api, hub } = await bootHub();

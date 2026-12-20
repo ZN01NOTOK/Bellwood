@@ -41,7 +41,7 @@ import type { WorkerPr, WorkerPrProbeResult } from "../../shared/hub.ts";
 import type { SelfReloadStatus } from "../../shared/api.ts";
 import type { HubCallContext, WorkspaceProbe } from "../../shared/ledger.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
-import { HUB_SHUTDOWN_PREPARE_GRACE_MS } from "../../shared/limits.ts";
+import { HUB_SHUTDOWN_PREPARE_GRACE_MS, TASK_GROUP_BATCH_MAX, TASK_GROUP_REQUEST_MAX, TASK_GROUP_CURSOR_MAX } from "../../shared/limits.ts";
 import { AGENT_VENDORS, isAgentVendor, type AgentVendor, type ModelCatalog } from "../../shared/vendors.ts";
 import { prepareModelQuotas, type AgentApiQuotaOptions } from "./model-quotas.ts";
 import { vendorTranscriptPath } from "../driver/transcript.ts";
@@ -101,6 +101,8 @@ const noArgs = { type: "object", additionalProperties: false, properties: {} };
 
 const folderOnly = { type: "object", additionalProperties: false, required: ["folder"], properties: { folder: pathField } };
 const workerIdField = { type: "integer", minimum: 1 };
+const groupIds = { type: "array", minItems: 1, maxItems: TASK_GROUP_BATCH_MAX, items: workerIdField };
+const groupTarget = { groupId: workerIdField, newGroup: nameField, requestId: { type: "string", minLength: 1, maxLength: TASK_GROUP_REQUEST_MAX } };
 const taskField = { type: "string", minLength: 1 };
 const fileArgsField = {
   type: "array",
@@ -163,6 +165,13 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
   "role.show": { type: "object", additionalProperties: false, required: ["name"], properties: { name: nameField } },
   "role.set": { type: "object", additionalProperties: false, required: ["name", "text", "reason"], properties: { name: nameField, summary: { type: "string" }, text: { type: "string" }, reason: { type: "string" } } },
   "role.remove": { type: "object", additionalProperties: false, required: ["name", "reason"], properties: { name: nameField, reason: { type: "string" } } },
+  "group.set": { type: "object", additionalProperties: false, properties: {
+    ...groupTarget, add: groupIds, remove: groupIds, fromGroupId: workerIdField, name: nameField,
+  } },
+  "group.show": { type: "object", additionalProperties: false, properties: {
+    groupId: workerIdField, workerId: workerIdField, messageId: workerIdField, history: { type: "boolean" },
+    name: nameField, limit: workerIdField, cursor: { type: "string", maxLength: TASK_GROUP_CURSOR_MAX },
+  } },
   "worker.start": {
     type: "object",
     additionalProperties: false,
@@ -171,6 +180,7 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
       title: { type: "string", minLength: 1 },
       task: taskField,
       group: nameField,
+      ...groupTarget, include: groupIds,
       role: nameField,
       vendor: { type: "string", minLength: 1, maxLength: MAX_MODEL_CHARS },
       model: { type: "string", minLength: 1 },
@@ -419,7 +429,9 @@ const STRING_LIMITS: Partial<Record<HubCommand, Readonly<Record<string, HubLimit
   "role.show": { name: "role.name" },
   "role.set": { name: "role.name", summary: "role.summary", text: "memory.text", reason: "memory.reason" },
   "role.remove": { name: "role.name", reason: "memory.reason" },
-  "worker.start": { title: "worker.title", group: "worker.group", task: "worker.task", role: "role.name", model: "worker.model", node: "step.key" },
+  "worker.start": { title: "worker.title", group: "worker.group", newGroup: "worker.group", task: "worker.task", role: "role.name", model: "worker.model", node: "step.key" },
+  "group.set": { name: "worker.group", newGroup: "worker.group" },
+  "group.show": { name: "worker.group" },
   "worker.list": { role: "role.name" },
   "worker.send": { text: "worker.task" },
   ask: { node: "step.key" },

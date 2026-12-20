@@ -1,3 +1,4 @@
+import type { GroupStart, GroupEdit, GroupQuery, GroupReceipt, GroupPage, WORK_CAPABILITIES } from "./task-groups.ts";
 import type {
   AgentRole,
   ConversationId,
@@ -57,6 +58,7 @@ export const HUB_COMMANDS = [
   "role.show",
   "role.set",
   "role.remove",
+  "group.set", "group.show",
   "worker.start",
   "worker.send",
   "worker.max-time",
@@ -111,6 +113,7 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
   "role.show": ["pm"],
   "role.set": ["pm"],
   "role.remove": ["pm"],
+  "group.set": ["pm"], "group.show": ["pm"],
   "worker.start": ["pm"],
   "worker.send": ["pm"],
   "worker.max-time": ["pm"],
@@ -192,7 +195,9 @@ export interface HubArgsMap {
   "role.show": { name: string };
   "role.set": { name: string; summary?: string; text: string; reason: string };
   "role.remove": { name: string; reason: string };
-  "worker.start": {
+  "group.set": GroupEdit;
+  "group.show": GroupQuery;
+  "worker.start": GroupStart & {
     group?: string;
     title?: string;
     task?: string;
@@ -417,6 +422,7 @@ export interface PmActiveGraphSummary {
 }
 
 interface PmHubStatus {
+  workCapabilities?: typeof WORK_CAPABILITIES;
   role: "pm";
   pm: { id: PmId; name: string };
   sessionId: SessionId;
@@ -573,7 +579,9 @@ interface HubDataMap {
   "role.show": { role: WorkerRoleDetail };
   "role.set": SetWorkerRoleResult;
   "role.remove": RemoveWorkerRoleResult;
-  "worker.start": { worker: WorkerRecord };
+  "group.set": GroupReceipt;
+  "group.show": GroupPage;
+  "worker.start": { worker: WorkerRecord; dispatch?: { groupId: number; workerId: number; included: number[]; requestId: string; replayed: boolean } };
   "worker.send": { worker: WorkerRecord; messageId: MessageId };
   "worker.max-time": { worker: WorkerRecord; maxTimeMs: number };
   "worker.end": { worker: WorkerRecord };

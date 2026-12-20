@@ -7,6 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { RELEASE_DB_DIR, RELEASE_SAMPLE, captureSampleLedger, headerUserVersion } from "../../scripts/release-db-fixture.ts";
 import { installTriggerLinkClose } from "../../src/daemon/ledger/trigger-store.ts";
+import { installGraphEvidence } from "../../src/daemon/ledger/task-groups.ts";
 import { installSlotAdmission } from "../../src/daemon/ledger/task-graphs/slots.ts";
 import { installWorkerKindGuards } from "../../src/daemon/ledger/workers/kind.ts";
 import { loadMigrations, openStore } from "../../src/daemon/store/index.ts";
@@ -58,6 +59,7 @@ function freshSchema(): unknown[] {
   installSlotAdmission(db);
   installTriggerLinkClose(db);
   installWorkerKindGuards(db);
+  installGraphEvidence(db);
   db.close();
   return inspect(paths.dbFile, schemaOf);
 }

@@ -420,6 +420,45 @@ describe("M2 新的变化类型", () => {
     expect(looked.conversations[34]?.workerGroup).toBe("Ops");
   });
 
+  it("replaces both group fields on lookup, including when neither field remains", () => {
+    const row = makeConvSnapshot([], { conversation: { id: 30, kind: "worker", pmId: 1 }, workerId: 3 });
+    const taskGroup = { id: 7, name: "Docs" };
+    const old = loaded({ conversations: [{ ...row, workerGroup: "Docs" }] });
+    const refresh = (state: HubState, fields: Partial<typeof row>) => reducer(state, {
+      type: "lookupDone", ids: [30], lookup: { conversations: [{ ...row, ...fields }], sessions: [] },
+    });
+    const joined = refresh(old, { taskGroup });
+    expect(joined.conversations[30]).not.toHaveProperty("workerGroup");
+    expect(joined.conversations[30]).toMatchObject({ taskGroup });
+    expect(refresh(joined, { taskGroup: { ...taskGroup } }).conversations).toBe(joined.conversations);
+    expect(refresh(joined, {}).conversations[30]).not.toHaveProperty("taskGroup");
+    expect(refresh(old, {}).conversations[30]).not.toHaveProperty("workerGroup");
+  });
+
+  it("updates the old fold and tracks moves, rename and removal only on the owning PM", () => {
+    const row = (id: number, pmId: number) => ({
+      ...makeConvSnapshot([], { conversation: { id, kind: "worker", pmId }, workerId: id }), workerGroup: "Docs",
+    });
+    const initial = loaded({ conversations: [row(30, 1), row(31, 1), row(32, 2)] });
+    const a = { id: 1, name: "A" }, b = { id: 2, name: "B" };
+    const change = (state: HubState, workerIds: number[], current: typeof a | null) => {
+      const taskGroupsChanged = { revision: state.seq, groupIds: [1, 2], workerIds, current };
+      return applyChange(state, changeOf(state.seq + 1, "project.updated", { project: makeProject({ pmId: 1 }), taskGroupsChanged }));
+    };
+    const added = change(initial, [30, 32], a);
+    expect(workersOf(added, 1).filter(w => w.workerGroup)).toHaveLength(1);
+    expect(added.conversations[30]).toMatchObject({ taskGroup: a });
+    expect(added.conversations[31]).toBe(initial.conversations[31]);
+    expect(added.conversations[32]).toBe(initial.conversations[32]);
+    const moved = change(added, [30], b);
+    expect(moved.conversations[30]).toMatchObject({ taskGroup: b });
+    const renamed = change(moved, [], { ...b, name: "C" });
+    expect(renamed.conversations[30]).toMatchObject({ taskGroup: { id: 2, name: "C" } });
+    const removed = change(renamed, [30], null);
+    expect(removed.conversations[30]).not.toHaveProperty("taskGroup");
+    expect(removed.conversations[30]).not.toHaveProperty("workerGroup");
+  });
+
   it("conversation.purged：Worker 对话的消息清空、打上 purgedAt、没有更早的；不认识的对话只推进 seq；别的对话不动", () => {
     const worker = { ...makeConvSnapshot([]).conversation, id: 30, kind: "worker" as const, pmId: 1, title: "修 X" };
     const s0 = loaded({

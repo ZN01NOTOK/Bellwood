@@ -12,6 +12,7 @@ import { directChatSummary } from "./direct-chat.ts";
 import type { WorkersCtx } from "./types.ts";
 
 export type WorkerLine = {
+  reportMeta?: import("../../../shared/task-groups.ts").GroupReportMeta;
   event: Exclude<WorkerEvent, "user_message">;
   status: WorkerLineStatus | null;
   summary: string | null;
@@ -28,6 +29,7 @@ export type WorkerLine = {
 export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line: WorkerLine): MessageId | undefined {
   if (isSideChatWorkerRow(w.db, worker.id) && line.event !== "side_chat_returned") return;
   const meta: WorkerMessageMeta = {
+    ...line.reportMeta,
     ...(line.event === "side_chat_returned" ? { workerKind: "side_chat" } : {}),
     workerId: worker.id,
     workerConversationId: worker.worker_conversation_id,
@@ -61,6 +63,10 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     t,
   );
   if (row === undefined) return;
+  if (meta.taskGroupAtReport) {
+    w.db.run("INSERT INTO task_group_events(group_id,kind,at,worker_id,message_id) VALUES(?,'report',?,?,?)",
+      meta.taskGroupAtReport.id, t, worker.id, row.id);
+  }
   if (line.event === "side_chat_returned") {
     meta.returnId = row.id;
     meta.endAfterSend = line.endAfterSend;

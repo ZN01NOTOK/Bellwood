@@ -1,3 +1,4 @@
+import type { TaskGroup, GroupQuery, WORK_CAPABILITIES } from "./task-groups.ts";
 import type {
   Conversation,
   ConversationId,
@@ -76,6 +77,11 @@ export const API_PATHS = {
   renameConversation: (conversationId: ConversationId) => `/api/conversations/${conversationId}/title`,
   pms: "/api/pms",
   pendingCards: (pmId: PmId) => `/api/pms/${pmId}/pending-cards`,
+  taskGroups: (pmId: PmId, query: GroupQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return `/api/pms/${pmId}/task-groups${params.size ? "?" + params.toString() : ""}`;
+  },
   completedWork: (pmId: PmId, cursor: CompletedCursor | null) =>
     `/api/pms/${pmId}/completed${cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
   persona: (pmId: PmId) => `/api/pms/${pmId}/persona`,
@@ -240,9 +246,11 @@ export interface ConversationSnapshot {
   workerWorkspace?: WorkerWorkspace;
   workerKind?: WorkerKind;
   workerGroup?: string;
+  taskGroup?: TaskGroup;
 }
 
 export interface StateSnapshot {
+  workCapabilities?: typeof WORK_CAPABILITIES;
   seq: number;
   pms: Pm[];
   projects: Project[];
@@ -585,9 +593,9 @@ export interface ChangeDataMap {
   "pm.updated": { pm: Pm };
   "pm.removed": { pmId: PmId };
   "project.created": { project: Project };
-  "project.updated": { project: Project };
+  "project.updated": { project: Project; taskGroupsChanged?: { current: TaskGroup | null; revision: number; groupIds: number[]; workerIds: number[] } };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
-  "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerGroup?: string; workerWorkspace?: WorkerWorkspace };
+  "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerGroup?: string; taskGroup?: TaskGroup; workerWorkspace?: WorkerWorkspace };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };
   "session.created": { session: SessionState };
   "trigger.updated": { trigger: TriggerRecord };
@@ -850,6 +858,7 @@ export type CompletedWorkItem =
       workerId: WorkerId;
       workerKind?: WorkerKind;
       workerGroup?: string;
+      taskGroup?: TaskGroup;
       title: string;
       outcome: "done" | "cancelled";
       finishedAt: number;

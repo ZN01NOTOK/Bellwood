@@ -1229,6 +1229,7 @@ describe("0011_message_cancelled：从 0010 的库升级", () => {
       { name: "messages_unanswered_input" },
       { name: "messages_worker" },
       { name: "messages_worker_lines" },
+      { name: "task_group_reports" },
     ]);
     expect(db.get("SELECT seq FROM sqlite_sequence WHERE name = 'messages'")).toEqual({ seq });
     expect(db.get("SELECT count(*) AS n FROM sqlite_sequence WHERE name = 'messages_new'")).toEqual({ n: 0 });

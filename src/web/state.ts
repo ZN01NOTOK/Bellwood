@@ -49,7 +49,7 @@ import {
 import type { ErrorInfo } from "./format.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 import type { ConnectionStatus } from "./connection.ts";
-import { workerGroupField } from "./worker-group.ts";
+import { updateWorkerGroups, withWorkerGroup, workerGroupField, type WithWorkerGroup } from "./worker-group.ts";
 
 export interface PendingMessage {
   clientId: string;
@@ -67,7 +67,7 @@ export type OlderState = "loading" | "error";
 
 export type RetryPhase = "retrying" | "error";
 
-export interface ConversationView {
+export interface ConversationView extends WithWorkerGroup {
   conversation: ConversationSnapshot["conversation"];
   messages: Message[];
   hasMore: boolean;
@@ -77,7 +77,6 @@ export interface ConversationView {
   workerBranch?: string | null;
   workerWorkspace?: ConversationSnapshot["workerWorkspace"];
   workerKind?: ConversationSnapshot["workerKind"];
-  workerGroup?: string;
   outsideRev?: number;
   /** Summaries of the turns behind the loaded messages, merged by turn id; absent when the daemon predates the turn ledger. */
   turns?: readonly TurnSummary[];
@@ -499,6 +498,7 @@ export function applyChange(state: HubState, change: Change): HubState {
     }
     case "project.created":
     case "project.updated":
+      if (change.type === "project.updated") next.conversations = updateWorkerGroups(state.conversations, change.data);
       return { ...next, projects: upsertBy(state.projects, change.data.project, (a, b) => a.id === b.id) };
     case "folders.updated": {
       const { projectId, folders } = change.data;
@@ -518,10 +518,11 @@ export function applyChange(state: HubState, change: Change): HubState {
         return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], hasMore: false, ...prev, conversation, ...extra } } };
       }
       if (prev) {
+        const patchGroup = !prev.taskGroup && !prev.workerGroup && (group.taskGroup || group.workerGroup);
         if (
           (workerId !== undefined && prev.workerId === undefined) ||
           (workerWorkspace !== undefined && prev.workerWorkspace === undefined) ||
-          (group.workerGroup !== undefined && prev.workerGroup === undefined)
+          patchGroup
         ) {
           return {
             ...next,
@@ -531,7 +532,7 @@ export function applyChange(state: HubState, change: Change): HubState {
                 ...prev,
                 ...(workerId !== undefined ? { workerId } : {}),
                 ...(workerWorkspace !== undefined ? { workerWorkspace } : {}),
-                ...(prev.workerGroup === undefined ? group : {}),
+                ...(patchGroup ? group : {}),
               },
             },
           };
@@ -693,14 +694,13 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
     if (existing !== undefined) {
       const patchId = c.workerId !== undefined && existing.workerId === undefined;
       const patchEnded = c.workerEnded === true && existing.workerEnded !== true;
-      const group = existing.workerGroup === undefined ? workerGroupField(c) : {};
-      if (patchId || patchEnded || group.workerGroup !== undefined) {
+      const grouped = withWorkerGroup(existing, workerGroupField(c));
+      if (patchId || patchEnded || grouped !== existing) {
         if (conversations === state.conversations) conversations = { ...state.conversations };
         conversations[c.conversation.id] = {
-          ...existing,
+          ...grouped,
           ...(patchId ? { workerId: c.workerId } : {}),
           ...(patchEnded ? { workerEnded: true } : {}),
-          ...group,
         };
       }
       continue;

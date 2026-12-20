@@ -58,3 +58,30 @@ node scripts/release-db-fixture.ts vX.Y.Z
 ```
 
 Commit the new `test/fixtures/release-db/vX.Y.Z.sqlite.gz` without changing older samples.
+
+## Standalone task groups
+
+A task group belongs to one PM on one device. Names can repeat. Use the returned numeric ID to continue work. Each start below takes its own task description on standard input.
+
+```text
+hub worker start --title "Implement" --new-group "Export" --include 78 --request-id export-01 --stdin
+hub worker start --title "Check" --group-id 12 --stdin
+hub group show --name "Export"
+hub group show 12
+hub group show 12 --history
+hub group show 12 --worker 78
+hub group show 12 --message 501
+hub group set 19 --add 85 --from 12
+hub group set 12 --name "Export v2"
+hub group set 19 --remove 85
+```
+
+The CLI generates a request ID for grouped starts and group creation. For a retry after a lost response, repeat the same request with the original ID. Reusing an ID with different arguments fails. Receipts retain the original IDs with their owning records. The returned Worker can have a different current group by the time a request is replayed. Separate starts with fresh IDs are separate jobs.
+
+Graph Workers cannot join a group. Upgrade preserves evidence from retained steps, linked sandbox approvals, graph-specific actions, PM completion reports and Worker handoff or decision messages. Later graph cleanup keeps this evidence. When all evidence was lost before upgrade, the PM can still explicitly select a visible task in the same project by Worker ID. Its past membership stays unknown.
+
+An old label such as `--group 12` remains a string. Explicitly adding that Worker to a numbered group records its old label in the join event and retires the label. Removing the Worker leaves it ungrouped. Neither operation changes roles, execution, permissions, completion times or workspaces.
+
+An open join interval is the current membership. Reports link to the original PM message and distinguish unknown historical membership from an explicitly ungrouped report. A reviewer's reported verdict and commit are claims about that version. Finishing a Worker does not verify a review or deliver a group. Worker conversation cleanup can remove the underlying working transcript while leaving the PM report readable.
+
+Use the target device's `workCapabilities.groups` and authenticated `GET /api/pms/:id/task-groups`. Search with `name` or open a numeric `groupId`. With an ID, choose at most one of `section=active`, `section=history`, `history=true` (events), `workerId` (a current member's reports) or `messageId` (a report's original text). Former members' reports are accessible by ID only when recorded in that group. Follow `next` as `cursor` with the same filters until null, even after an empty page. Concatenate original text chunks in order. A changed membership or ending invalidates section cursors with HTTP 409. Restart that section from its first page. Invalid cursors, including those from an earlier daemon process, return HTTP 400. Invalidate both groups and refresh current membership on `project.updated` carrying `taskGroupsChanged`.

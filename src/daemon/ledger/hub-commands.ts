@@ -2,7 +2,7 @@ import { checkWorkerInput } from "../worker-input.ts";
 import { assertWorkCaller } from "./work-requests.ts";
 import { groupView } from "./task-group-view.ts";
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
-import { inspectWorkStart, isGroupStart } from "./task-groups.ts";
+import { inspectWorkStart, needsStartReceipt } from "./task-groups.ts";
 import { formatPmAgenda } from "../../shared/pm-agenda.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { formatModelQuotaStatus, formatVendorQuotaStatus } from "../quota/observed-quota.ts";
@@ -572,7 +572,7 @@ export function createLedgerHubCommands(
     }
     const caller = pmSession(session.id);
     if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");
-    const access = command === "worker.start" && isGroupStart(args as HubArgs<"worker.start">) ? "group.set" : command;
+    const access = command === "worker.start" && needsStartReceipt(args as HubArgs<"worker.start">) ? "group.set" : command;
     const guestBlock = guestTurnBlockReason(session, access);
     if (guestBlock !== null) throw fail("forbidden", guestBlock);
     if (access === "group.set") assertWorkCaller(db, caller);
@@ -619,6 +619,6 @@ export function createLedgerHubCommands(
     resolvePmTerminalTarget({ pmSession, guestTurnBlockReason, resolveTerminalFolderId: projects.resolveTerminalFolderId }, sessionId, command, folder);
 
   const inspectDispatch = (id: SessionId, args: HubArgs<"worker.start">) =>
-    isGroupStart(args) ? inspectWorkStart({ db, persona, projects }, guestTurnBlockReason, id, args) : undefined;
+    needsStartReceipt(args) ? inspectWorkStart({ db, persona, projects }, guestTurnBlockReason, id, args) : undefined;
   return { hubCall, resolveTerminalHubTarget, inspectDispatch };
 }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SessionId, WorkerId } from "../../../shared/domain.ts";
 import { MAX_PENDING_LAUNCHES, MAX_PENDING_WORKER_LAUNCHES } from "../../../shared/limits.ts";
 import type { Db } from "../../store/index.ts";
+import { requiresWorkerResources } from "./resource-schema.ts";
 
 type Target = {
   workerId: WorkerId;
@@ -72,7 +73,9 @@ function currentExecution(db: Db, workerId: WorkerId) {
 export function blocksWorkerCleanup(db: Db, workerId: WorkerId, sessionId?: SessionId): boolean {
   const e = currentExecution(db, workerId);
   if (!e) return !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", workerId);
-  return (sessionId !== undefined && sessionId !== e.sessionId) || verdict(observe(db, e)).state !== "confirmed";
+  if (sessionId !== undefined && sessionId !== e.sessionId) return true;
+  if (verdict(observe(db, e)).state !== "confirmed") return true;
+  return requiresWorkerResources(db) && !!db.get("SELECT 1 FROM worker_resource_holds WHERE worker_id=?", workerId);
 }
 
 // One instance per open ledger. A restart has no live monitors for the previous owner's pending rows.

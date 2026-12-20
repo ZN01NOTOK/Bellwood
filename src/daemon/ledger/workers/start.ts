@@ -1,4 +1,4 @@
-import { isGroupStart, prepareGroupStart } from "../task-groups.ts";
+import { needsStartReceipt, prepareWorkStart } from "../task-groups.ts";
 import { normalizeName, normalizeWorkerTitle } from "../../../shared/domain.ts";
 import { checkWorkerGroup } from "../../../shared/worker-group.ts";
 import { HUB_LIMITS } from "../../../shared/hub-limits.ts";
@@ -382,6 +382,22 @@ function firstMessageOf(
 export function startIn(
   w: WorkersCtx, p: Pending, caller: PmCaller, args: StartArgs, context: HubCallContext,
 ): HubResult<"worker.start"> | WorkerStartQueuedResult {
+  if (args.slot === undefined) return dispatchIn(w, p, caller, args, context);
+  if (w.ctx.activePending() !== p) throw new Error("Resource dispatch outside a ledger write");
+  // A caller may catch a busy resource and commit other work in the same transaction.
+  const staged: Pending = { changes: [], actions: [], stops: [], after: [], pushed: new Map() };
+  const result = w.db.transaction(() => dispatchIn(w, staged, caller, args, context));
+  p.changes.push(...staged.changes);
+  p.actions.push(...staged.actions);
+  p.stops.push(...staged.stops);
+  p.after.push(...staged.after);
+  for (const [id, key] of staged.pushed) p.pushed.set(id, key);
+  return result;
+}
+
+function dispatchIn(
+  w: WorkersCtx, p: Pending, caller: PmCaller, args: StartArgs, context: HubCallContext,
+): HubResult<"worker.start"> | WorkerStartQueuedResult {
   w.persona.assertPmNotArchived(caller.pmId);
   if (args.group !== undefined) {
     const error = checkWorkerGroup(args.group, args.node !== undefined || args.graphId !== undefined);
@@ -392,8 +408,8 @@ export function startIn(
   const scope = context.dispatchScope;
   if (scope && (scope.pmId !== caller.pmId || scope.projectId !== project.id || scope.updatedAt !== project.updated_at ||
       scope.folder !== w.projects.projectCard(project).mainFolder)) throw fail("conflict", "预检期间项目已变化，请核对后再试");
-  const grouping = isGroupStart(args) ? prepareGroupStart(w, p, project, args) : undefined;
-  if (grouping?.replay) return grouping.replay;
+  const dispatchPlan = needsStartReceipt(args) ? prepareWorkStart(w, p, project, args) : undefined;
+  if (dispatchPlan?.replay) return dispatchPlan.replay;
   if (scope?.replayOnly) throw fail("conflict", "原回执已不存在，请核对已有 Worker");
   const bindTarget =
     args.node !== undefined && args.node.trim() !== "" ? w.options.taskGraphs?.prepareWorkerBind(caller.pmId, args.node, args.graphId) : undefined;
@@ -438,7 +454,7 @@ export function startIn(
       project,
       title: brief.title,
       group: args.group?.trim(),
-      taskGroup: grouping?.group,
+      taskGroup: dispatchPlan?.group,
       task: brief.task,
       ...agent.setting.overrides,
       readonly: agent.readonly,
@@ -450,7 +466,7 @@ export function startIn(
       reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
       role: resolvedRole,
     });
-    const dispatch = grouping?.attach(worker.id);
+    const dispatch = dispatchPlan?.attach(worker.id);
     const session = insertWorkerSessionIn(
       w,
       p,
@@ -462,13 +478,14 @@ export function startIn(
   };
   const enroll = w.ctx.workerExit?.enroll;
   const protect = enroll && !bindTarget && space.workspace === "worktree" && !space.effectiveInherit;
+  if (args.slot !== undefined && (!protect || args.review || args.takeover)) throw fail("invalid", "无法核实资源监护条件");
   if (protect && sandboxRequest) throw fail("invalid", "受保护启动需要系统沙箱");
   if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
-  const { worker, session, dispatch } = protect ? enroll(create) : create();
+  const { worker, session, dispatch } = protect ? enroll(create, args.slot) : create();
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {
-    taskGroup: !!dispatch,
+    deferTimer: !!dispatchPlan,
     worker,
     session,
     firstMessageText,
@@ -485,10 +502,10 @@ export function startIn(
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;
   const baseWorkerRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseWorkerRecord : { ...baseWorkerRecord, roleName: resolvedRole.name };
-  if (dispatch && grouping?.group) {
+  if (dispatch && dispatchPlan?.group) {
     const included = dispatch.included.length ? `，已纳入 #${dispatch.included.join("、#")}` : "";
-    return { text: `${finalText}\n任务组 G${dispatch.groupId} ${grouping.group.name}${included}，请求号 ${dispatch.requestId}`,
-      data: { worker: { ...workerRecord, taskGroup: grouping.group }, dispatch } };
+    return { text: `${finalText}\n任务组 G${dispatch.groupId} ${dispatchPlan.group.name}${included}，请求号 ${dispatch.requestId}`,
+      data: { worker: { ...workerRecord, taskGroup: dispatchPlan.group }, dispatch } };
   }
   return { text: finalText, data: { worker: workerRecord } };
 }

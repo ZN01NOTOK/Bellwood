@@ -257,7 +257,7 @@ export function kickOffWorkerIn(
     firstMessageText: string;
     maxTimeMs: number;
     sandbox?: { capabilities: readonly CapabilityKey[]; stepId: number | null };
-    taskGroup?: boolean;
+    deferTimer?: boolean;
     afterStartedLine?: () => void;
   },
 ): void {
@@ -275,5 +275,5 @@ export function kickOffWorkerIn(
   } else {
     enqueueFirstTurn(w, p, worker);
   }
-  startMaxTime(w, worker, launch.maxTimeMs, launch.taskGroup ? p : undefined);
+  startMaxTime(w, worker, launch.maxTimeMs, launch.deferTimer ? p : undefined);
 }

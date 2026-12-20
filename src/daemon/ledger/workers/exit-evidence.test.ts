@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MAX_PENDING_LAUNCHES, MAX_PENDING_WORKER_LAUNCHES, WORKER_RETENTION_MS } from "../../../shared/limits.ts";
 import { workerSetupLogPath } from "../../../shared/paths.ts";
 import { migrate, openStore } from "../../store/index.ts";
@@ -9,6 +9,8 @@ import { createLedgerContext } from "../context.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
 import { createLedgerWorkerRetention } from "../worker-retention.ts";
 import { createExitEvidence, type Execution } from "./exit-evidence.ts";
+import * as readiness from "./resource-readiness.ts";
+import { enrollResourceIn } from "./resources.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
 let evidence: ReturnType<typeof createExitEvidence>;
@@ -42,6 +44,25 @@ function launch(e: Execution) {
   expect(ticket.go()).toBe(true);
   return ticket;
 }
+
+it("rolls back only the failed enrollment when a direct caller catches a resource conflict", () => {
+  using _coverage = vi.spyOn(readiness, "historyCovered").mockReturnValue(true);
+  const { db } = f;
+  const enroll = (slot: string) => enrollResourceIn(db, evidence, slot, createWorker);
+  const snapshot = () => ["conversations", "workers", "agent_sessions", "worker_launch_guards", "worker_executions",
+    "worker_resource_requests", "worker_resource_holds"].map(table => db.all(`SELECT * FROM ${table} ORDER BY rowid`));
+  const committed = db.transaction(() => {
+    const winner = enroll("lab");
+    expect(evidence.current(winner.workerId)).toEqual(winner);
+    const before = snapshot();
+    expect(() => enroll("lab")).toThrow(/正忙/);
+    db.exec(`CREATE TEMP TRIGGER reject_hold BEFORE INSERT ON worker_resource_holds
+      BEGIN SELECT RAISE(ABORT,'hold rejected'); END`);
+    expect(() => enroll("other")).toThrow(/hold rejected/);
+    return before;
+  });
+  expect(snapshot()).toEqual(committed);
+});
 
 it("requires creation coverage for a zero-launch seal and never backfills an ordinary Worker", () => {
   const { id } = f.hub("worker.start", { task: "Run", title: "Old", noWorktree: true }).data.worker;

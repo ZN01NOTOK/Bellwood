@@ -1,4 +1,5 @@
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
+import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
 import { createPmDelivery } from "./pm-delivery.ts";
 import { enqueueDueAgendaReminders } from "./pm-agenda-reminders.ts";
@@ -478,8 +479,16 @@ function failedExitMessageIds(
   return [...ids];
 }
 
+export function installLedgerGuards(db: Db) {
+  installSlotAdmission(db);
+  installTriggerLinkClose(db);
+  installWorkerKindGuards(db);
+  installGraphEvidence(db);
+  installResourceGuard(db);
+}
+
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
-  installSlotAdmission(db); installTriggerLinkClose(db); installWorkerKindGuards(db); installGraphEvidence(db);
+  installLedgerGuards(db);
   const ctx = createLedgerContext(db, options);
   const { log, write, subscribe, reportHealthIn, changeListeners, actionListeners, stopListeners } = ctx;
   const userHome = options.userHome ?? homedir();

@@ -137,7 +137,7 @@ describe("PaneHandle", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("shows the bar and grip on keyboard focus as well as hover", () => {
+  it("uses a hairline for pointer feedback and a distinct keyboard focus line", () => {
     mockHorizontalLayout();
     render(
       <PaneGroup id="test-focus">
@@ -151,18 +151,17 @@ describe("PaneHandle", () => {
       </PaneGroup>,
     );
     const sep = screen.getByRole("separator", { name: "Resize project list" });
-    expect(sep.querySelector(".pane-handle-bar")).not.toBeNull();
-    expect(sep.querySelector(".pane-handle-grip")).not.toBeNull();
+    expect(sep).toBeEmptyDOMElement();
     expect(sep).toHaveAttribute("data-separator", "inactive");
 
     fireEvent.focus(sep);
     expect(sep).toHaveAttribute("data-separator", "focus");
 
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toContain('.pane-handle[data-separator="hover"] .pane-handle-bar');
-    expect(css).toContain('.pane-handle[data-separator="focus"] .pane-handle-bar');
-    expect(css).toContain('.pane-handle:focus-visible .pane-handle-bar');
-    expect(css).toContain('.pane-handle[data-separator="active"] .pane-handle-bar');
+    expect(css).toMatch(/\.pane-handle::after \{[^}]*width: 1px;[^}]*pointer-events: none;/);
+    expect(css).toMatch(/\.pane-handle\[data-separator="hover"\]::after \{\s*background: var\(--border-strong\);/);
+    expect(css).toMatch(/\.pane-handle\[data-separator="active"\]::after \{\s*background: var\(--border-hover\);/);
+    expect(css).toMatch(/\.pane-handle:focus-visible:not\(\[data-separator="active"\]\)::after \{[^}]*width: 2px;[^}]*background: var\(--border-focus\);/);
   });
 
   it("joins the list to the conversation with a zero-width joint and parts the side panel with a 1px divider", () => {

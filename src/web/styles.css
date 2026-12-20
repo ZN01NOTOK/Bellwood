@@ -370,8 +370,6 @@ html[data-ui-scale="xl"] {
   --rail-selected-strong: var(--hover-strong);
   --rail-hover-solid: var(--hover);
   --rail-selected-strong-solid: var(--hover-strong);
-  --rail-shade: var(--border);
-  --rail-drag: var(--foreground-soft);
   --list: var(--sidebar);
   --list-hover: var(--row-hover);
   --primary: var(--brand-ink);
@@ -1763,59 +1761,33 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
     position: absolute;
     inset: 0 -0.25rem;
   }
-  .pane-handle-bar,
-  .pane-handle-grip {
-    display: none;
-    pointer-events: none;
+  .pane-handle::after {
+    content: "";
     position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 1px;
+    pointer-events: none;
   }
-  .pane-handle-bar {
-    top: 6px;
-    bottom: 6px;
+  .pane-handle[data-seam="joint"]::after {
+    left: 50%;
+  }
+  .pane-handle[data-separator="focus"]::after,
+  .pane-handle[data-separator="hover"]::after {
+    background: var(--border-strong);
+  }
+  .pane-handle[data-separator="active"]::after {
+    background: var(--border-hover);
+  }
+  .pane-handle:focus-visible:not([data-separator="active"])::after {
     left: calc(50% - 1px);
     width: 2px;
-    border-radius: 9999px;
-    background: var(--rail-shade);
+    background: var(--border-focus);
   }
-  .pane-handle-grip {
-    top: 50%;
-    left: calc(50% - 5.5px);
-    width: 11px;
-    height: 32px;
-    margin-top: -16px;
-    border-radius: var(--radius-xs);
-    background: var(--rail-ink);
-  }
-  .pane-handle-dot {
-    position: absolute;
-    left: 2px;
-    width: 2px;
-    height: 2px;
-    border-radius: 9999px;
-    background: var(--rail);
-    box-shadow: 3px 0 0 var(--rail);
-  }
-  .pane-handle-dot:nth-child(1) {
-    top: 9px;
-  }
-  .pane-handle-dot:nth-child(2) {
-    top: 15px;
-  }
-  .pane-handle-dot:nth-child(3) {
-    top: 21px;
-  }
-  .pane-handle[data-separator="hover"] .pane-handle-bar,
-  .pane-handle[data-separator="hover"] .pane-handle-grip,
-  .pane-handle[data-separator="focus"] .pane-handle-bar,
-  .pane-handle[data-separator="focus"] .pane-handle-grip,
-  .pane-handle:focus-visible .pane-handle-bar,
-  .pane-handle:focus-visible .pane-handle-grip,
-  .pane-handle[data-separator="active"] .pane-handle-bar,
-  .pane-handle[data-separator="active"] .pane-handle-grip {
-    display: block;
-  }
-  .pane-handle[data-separator="active"] .pane-handle-bar {
-    background: var(--rail-drag);
+  @media (forced-colors: active) {
+    .pane-handle:focus-visible {
+      outline: 2px solid Highlight;
+    }
   }
 }
 

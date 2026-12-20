@@ -3,13 +3,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { workerOpsFixture } from "../ledger/test-helpers.ts";
 import { TURN_INTERRUPTED, TURN_STOPPED } from "../ledger/workers/text.ts";
+import * as processes from "./process.ts";
 import { makeHarness, realSleep, type Harness } from "./test-helpers.ts";
 
-const SELF_TURN_AFTER_MS = 80;
-// Longer than SELF_TURN_AFTER_MS so the first close escalation already finds the vendor turn running.
+const IDLE_MS = 10;
 const INTERRUPT_GRACE_MS = 300;
 const SHUTDOWN_GRACE_MS = 3_000;
 const TURN_CAP_MS = 1_200;
@@ -19,22 +19,25 @@ const SELF_TEXT = "self turn finished";
 let h: Harness | undefined;
 const dirs: string[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   await h?.cleanup();
   h = undefined;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function gate(): { path: string; open: () => void } {
+function gate() {
   const dir = mkdtempSync(join(tmpdir(), "agent-hub-soft-close-cap-"));
   dirs.push(dir);
-  const path = join(dir, "open");
-  return { path, open: () => writeFileSync(path, "") };
+  const startFile = join(dir, "start");
+  const waitFile = join(dir, "finish");
+  return { startFile, waitFile, start: () => writeFileSync(startFile, ""), open: () => writeFileSync(waitFile, "") };
 }
 
 async function until(pred: () => boolean, timeoutMs = 3_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   while (!pred()) {
-    if (Date.now() > deadline) throw new Error("condition not reached");
+    if (performance.now() > deadline) throw new Error("condition not reached");
     await realSleep(5);
   }
 }
@@ -47,13 +50,13 @@ const signals = (t: Harness) => t.log().filter((e) => e.kind === "signal").map((
 const texts = (t: Harness) => t.of("agent.text").map((e) => e.text);
 
 /** Turn 1 leaves a background task that drains; stdin is soft-closed for idleness; the vendor then starts its own turn and sticks on a gate. */
-function stuckSelfTurnScript(selfGatePath: string, firstText = "turn one") {
+function stuckSelfTurnScript({ startFile, waitFile }: ReturnType<typeof gate>, firstText = "turn one") {
   return {
     ignoreStdinEnd: true,
     turns: [{
       steps: [{ backgroundTasks: ["a"] }, { text: firstText }],
-      backgroundTasksAfter: [{ afterMs: 20, tasks: [] }],
-      selfTurn: { steps: [{ waitFile: selfGatePath }, { text: SELF_TEXT }], afterMs: SELF_TURN_AFTER_MS },
+      backgroundTasksAfter: [{ afterMs: 0, tasks: [] }],
+      selfTurn: { startFile, steps: [{ waitFile }, { text: SELF_TEXT }], afterMs: 0 },
     }],
     defaultTurn: { steps: [{ text: "second reply" }] },
   };
@@ -61,13 +64,21 @@ function stuckSelfTurnScript(selfGatePath: string, firstText = "turn one") {
 
 type Trigger = "idle" | "auth_refresh";
 
-/** Soft-closes stdin by `trigger` once the background task drained; with `waitSelfTurn` false it returns before the vendor turn starts. */
+async function softClose(t: Harness, trigger: Trigger) {
+  await t.waitFor("turn.ended");
+  await t.waitFor("background.changed", (e) => e.count === 0);
+  if (trigger === "auth_refresh") t.driver.invalidateAuth();
+  else vi.advanceTimersByTime(IDLE_MS);
+  await until(() => t.log().some((e) => e.kind === "stdin_closed"));
+  expect(t.of("turn.started")).toHaveLength(0);
+}
+
 async function stuckAfterSoftClose(turnCapMs: number, trigger: Trigger = "idle", waitSelfTurn = true) {
   const selfGate = gate();
   const t = makeHarness({
-    script: stuckSelfTurnScript(selfGate.path),
+    script: stuckSelfTurnScript(selfGate),
     driver: {
-      idleCloseMs: trigger === "idle" ? 10 : 60_000,
+      idleCloseMs: trigger === "idle" ? IDLE_MS : 60_000,
       backgroundHoldMaxMs: 60_000,
       interruptGraceMs: INTERRUPT_GRACE_MS,
       shutdownGraceMs: SHUTDOWN_GRACE_MS,
@@ -76,23 +87,27 @@ async function stuckAfterSoftClose(turnCapMs: number, trigger: Trigger = "idle",
   });
   h = t;
   const s = t.addSession();
+  // The cap uses Date.now() while escalation uses timeouts. Advance both only after observing the child.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const signalChild = vi.spyOn(processes, "signalChild");
   await t.driver.send(s.id, { messageIds: [1], source: "user", text: "x" });
-  await t.waitFor("turn.ended");
-  if (trigger === "auth_refresh") {
-    await t.waitFor("background.changed", (e) => e.count === 0);
-    t.driver.invalidateAuth();
+  await softClose(t, trigger);
+  if (waitSelfTurn) {
+    selfGate.start();
+    await t.waitFor("turn.started");
   }
-  await until(() => t.log().some((e) => e.kind === "stdin_closed"));
-  if (waitSelfTurn) await t.waitFor("turn.started");
-  return { t, s, selfGate };
+  return { t, s, selfGate, signalChild };
 }
 
 describe("a stuck vendor turn after a soft close", () => {
   it.each<Trigger>(["idle", "auth_refresh"])("soft close by %s: interrupted once the turn cap runs out, SIGINT, exit as interrupt, no SIGKILL", async (trigger) => {
-    const { t, selfGate } = await stuckAfterSoftClose(TURN_CAP_MS, trigger);
+    const { t, selfGate, signalChild } = await stuckAfterSoftClose(TURN_CAP_MS, trigger);
     try {
-      await realSleep(TURN_CAP_MS / 2);
+      vi.advanceTimersByTime(TURN_CAP_MS - 1);
+      expect(signalChild).not.toHaveBeenCalled();
       expect(signals(t)).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(signalChild).toHaveBeenCalledExactlyOnceWith(expect.anything(), "SIGINT");
       const exited = await race(t.waitFor("session.exited"), TURN_CAP_MS + 4 * INTERRUPT_GRACE_MS + 1_000);
       expect(exited).not.toBe("hung");
       expect(signals(t)).toEqual(["SIGINT"]);
@@ -105,8 +120,9 @@ describe("a stuck vendor turn after a soft close", () => {
   });
 
   it("is not interrupted before the cap: the turn still finishes on its own", async () => {
-    const { t, selfGate } = await stuckAfterSoftClose(60_000);
-    await realSleep(TURN_CAP_MS + 2 * INTERRUPT_GRACE_MS);
+    const { t, selfGate, signalChild } = await stuckAfterSoftClose(60_000);
+    vi.advanceTimersByTime(TURN_CAP_MS + 2 * INTERRUPT_GRACE_MS);
+    expect(signalChild).not.toHaveBeenCalled();
     expect(signals(t)).toEqual([]);
     selfGate.open();
     await t.waitFor("turn.ended", () => true, 2);
@@ -126,14 +142,24 @@ describe("a stuck vendor turn after a soft close", () => {
     }
   });
 
-  it("does not hold end called before the vendor turn starts: the close escalation no longer defers for an ended session", async () => {
-    const { t, s, selfGate } = await stuckAfterSoftClose(60_000, "idle", false);
+  it("keeps the original soft-close deadline when end is called before the vendor turn starts", async () => {
+    const { t, s, selfGate, signalChild } = await stuckAfterSoftClose(60_000, "idle", false);
     try {
-      expect(t.of("turn.started")).toHaveLength(0);
-      expect(await race(t.driver.end(s.id))).not.toBe("hung");
+      const deadline = Date.now() + INTERRUPT_GRACE_MS;
+      vi.advanceTimersByTime(100);
+      const ending = t.driver.end(s.id);
+      expect(signalChild).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(100);
+      selfGate.start();
+      await t.waitFor("turn.started");
+      vi.advanceTimersByTime(deadline - Date.now() - 1);
+      expect(signalChild).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(signalChild).toHaveBeenCalledExactlyOnceWith(expect.anything(), "SIGINT");
+      expect(await race(ending)).not.toBe("hung");
       expect(t.of("turn.started")).toHaveLength(1);
       expect(signals(t)).toEqual(["SIGINT"]);
-      expect(t.of("session.exited")[0]).toMatchObject({ signal: null });
+      expect(t.of("session.exited")[0]).toMatchObject({ exitCode: 0, signal: null });
       expect(texts(t)).not.toContain(SELF_TEXT);
     } finally {
       selfGate.open();
@@ -144,6 +170,7 @@ describe("a stuck vendor turn after a soft close", () => {
     const { t, s, selfGate } = await stuckAfterSoftClose(TURN_CAP_MS);
     try {
       const sent = t.driver.send(s.id, { messageIds: [2], source: "user", text: "next" });
+      vi.advanceTimersByTime(TURN_CAP_MS);
       expect(await race(sent)).not.toBe("hung");
       const ended = await race(t.waitFor("turn.ended", (e) => e.messageIds.includes(2)));
       expect(ended).toMatchObject({ ok: true });
@@ -161,8 +188,8 @@ describe("the ledger sees the cap interrupt as the system's, not the user's", ()
     const f = workerOpsFixture();
     const selfGate = gate();
     const t = makeHarness({
-      script: stuckSelfTurnScript(selfGate.path, "=== 汇报 ===\n状态: 做完了\n摘要: turn one\n=== 汇报结束 ==="),
-      driver: { idleCloseMs: 10, backgroundHoldMaxMs: 60_000, interruptGraceMs: INTERRUPT_GRACE_MS, shutdownGraceMs: SHUTDOWN_GRACE_MS, softCloseTurnMaxMs: TURN_CAP_MS },
+      script: stuckSelfTurnScript(selfGate, "=== 汇报 ===\n状态: 做完了\n摘要: turn one\n=== 汇报结束 ==="),
+      driver: { idleCloseMs: IDLE_MS, backgroundHoldMaxMs: 60_000, interruptGraceMs: INTERRUPT_GRACE_MS, shutdownGraceMs: SHUTDOWN_GRACE_MS, softCloseTurnMaxMs: TURN_CAP_MS },
     });
     h = t;
     try {
@@ -171,9 +198,12 @@ describe("the ledger sees the cap interrupt as the system's, not the user's", ()
       const brief = f.db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? AND sender = 'pm' ORDER BY id DESC LIMIT 1", workerConversationId)!.id;
       const s = t.addSession();
       t.driver.onEvent((_sid, ev) => f.ledger.applyDriverEvent(sessionId, ev));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       await t.driver.send(s.id, { messageIds: [brief], source: "user", text: "x" });
-      await t.waitFor("turn.ended");
+      await softClose(t, "idle");
+      selfGate.start();
       await t.waitFor("turn.started");
+      vi.advanceTimersByTime(TURN_CAP_MS);
       expect(await race(t.waitFor("session.exited"), TURN_CAP_MS + 4 * INTERRUPT_GRACE_MS + 1_000)).toMatchObject({ reason: "interrupt" });
       await f.ledger.settleDriverEvents();
       const turns = f.db.all<{ outcome: string; stop_source: string | null }>(
@@ -185,6 +215,7 @@ describe("the ledger sees the cap interrupt as the system's, not the user's", ()
       expect(bodies.some((b) => b.includes(TURN_INTERRUPTED))).toBe(true);
       expect(bodies.some((b) => b.includes(TURN_STOPPED))).toBe(false);
     } finally {
+      vi.useRealTimers();
       selfGate.open();
       await f.close();
     }

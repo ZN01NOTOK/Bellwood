@@ -356,7 +356,7 @@ export interface Driver {
   send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult>;
   interrupt(sessionId: SessionId): Promise<void>;
   // end() marks the session ending synchronously before its first await, so later start/send throw session_ended.
-  end(sessionId: SessionId): Promise<void>;
+  end(sessionId: SessionId, stale?: () => boolean): Promise<void>;
   shutdown(): Promise<void>;
   cleanupStale(): Promise<void>;
   queryCommands(sessionId: SessionId): Promise<ComposerCommand[] | null>;

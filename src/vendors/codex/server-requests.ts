@@ -50,7 +50,9 @@ export function answerServerRequest(
         if (request !== null) {
           if (st.executionId) request.executionId = st.executionId;
           void answerCodexAppApproval({ gate, state, request, valid: () => !st.executionId || host.canLaunch(st), requestId: id, write: (line) => {
-            if (!proc.child.stdin.destroyed) proc.child.stdin.write(line + "\n");
+            if (!proc.child.stdin.writable) return false;
+            proc.child.stdin.write(line + "\n");
+            return true;
           } }).catch((error: unknown) => host.log(`App approval response failed: ${String(error)}`));
           return;
         }

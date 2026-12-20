@@ -63,12 +63,15 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
       await Promise.all(registeredDrivers().map((d) => d.interrupt(sessionId).catch(() => {})));
     },
 
-    async end(sessionId: SessionId): Promise<void> {
+    async end(sessionId: SessionId, stale?: () => boolean): Promise<void> {
       const row = store.get(sessionId);
+      if (stale?.()) return;
+      if (!row && stale) throw new DriverSessionError("session_not_found", sessionId);
       if (row) {
         const driver = drivers[row.vendor as AgentVendor];
         if (driver) {
-          await driver.end(sessionId);
+          if (stale) await driver.end(sessionId, stale);
+          else await driver.end(sessionId);
           return;
         }
         store.update(sessionId, { status: "ended", pid: null });

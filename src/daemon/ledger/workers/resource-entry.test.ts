@@ -5,13 +5,15 @@ import { join } from "node:path";
 import { createSessionStore, openStore } from "../../store/index.ts";
 import { createLedger } from "../ledger.ts";
 import { ClaudeDriver } from "../../../vendors/claude/driver.ts";
+import { answerCodexAppApproval, createCodexAppApprovalState } from "../../../vendors/codex/app-approval.ts";
 import { createLocalTargetPort } from "../../router/target-port.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HubArgs } from "../../../shared/hub.ts";
 import type { ActionRow } from "../../../shared/actions.ts";
 import * as protection from "../../../shared/worker-protection.ts";
 import { listActions } from "../../actions/queue.ts";
-import { createSessionSendHandler, createWorktreeCreateHandler, type HandlerDeps, type WorktreeHandlerDeps } from "../../handlers.ts";
+import { createMultiVendorDriver } from "../../driver/multi-driver.ts";
+import { createSessionEndHandler, createSessionSendHandler, createWorktreeCreateHandler, type HandlerDeps, type WorktreeHandlerDeps } from "../../handlers.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createWorkerExit } from "../../worker-exit.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
@@ -91,6 +93,117 @@ function entries(e: exits.Execution) {
   };
 }
 
+function endFixture(complete = true) {
+  const e = ready(start("first", { vendor: "claude" }));
+  const { sessionId, workerId } = e;
+  const store = createSessionStore(f.db);
+  const prepareLaunch = async () => { throw new Error("Unexpected launch"); };
+  const options = { workerExit: exit, store, executablePath: "unused", prepareLaunch };
+  class Driver extends ClaudeDriver {
+    closing() {
+      const st = this.state(sessionId);
+      let finish!: () => void;
+      const exited = new Promise<void>(resolve => { finish = resolve; });
+      st.proc = { closing: "idle", exited } as NonNullable<typeof st.proc>;
+      return () => { st.proc = null; finish(); };
+    }
+  }
+  const vendor = new Driver(options);
+  const driver = createMultiVendorDriver({ store, drivers: { claude: vendor } });
+  const deliver = (executionId = e.executionId, id = f.messageOf(workerId)) =>
+    driver.send(sessionId, { messageIds: [id], executionId, source: "system", rider: true, text: "reminder" });
+  const revoke = vi.fn();
+  const reap = vi.fn(async () => ({ complete }));
+  const remove = vi.fn(async () => true);
+  const ended = vi.fn();
+  const handle = createSessionEndHandler({
+    driver, ledger: f.ledger, workerExit: exit, tokens: { revoke }, reapSessionProcesses: reap,
+    sessionTmp: { remove }, onSessionEnded: ended,
+  });
+  const action = () => listActions(f.db).find((a): a is ActionRow<"session.end"> =>
+    a.type === "session.end" && a.params.sessionId === sessionId)!;
+  const stop = () => {
+    f.hub("worker.end", { workerId });
+    return action();
+  };
+  store.update(sessionId, { status: "running", pid: 9999999 });
+  return { e, store, vendor, deliver, handle, action, stop, revoke, reap, remove, ended };
+}
+
+it.each(["released", "renewed", "held", "never delivered", "unverified"])("persists the end action after %s", async mode => {
+  const { e, store, deliver, handle, stop, revoke, reap, ended, remove } = endFixture(mode !== "unverified");
+  if (mode !== "never delivered") expect(await deliver()).toEqual({ kind: "queued" });
+  if (mode === "released" || mode === "renewed") release(e);
+  if (mode === "renewed") entries(e).pm();
+  const current = exit.current(e.workerId)!;
+  expect(current.executionId === e.executionId).toBe(mode !== "renewed");
+  const holds = () => f.db.all("SELECT * FROM worker_resource_holds");
+  const before = holds();
+  const action = stop();
+  expect(action.params.executionId).toBe(current.executionId);
+  expect(f.ledger.isWorkerCleanable(e.workerId)).toBe(false);
+  expect(await handle(action)).toEqual({ kind: "done" });
+  expect(store.get(e.sessionId)).toMatchObject({ status: "ended", pid: null });
+  expect(revoke).toHaveBeenCalledWith(e.sessionId);
+  expect(reap).toHaveBeenCalledWith(e.sessionId, true);
+  expect(ended).toHaveBeenCalledOnce();
+  expect(holds()).toEqual(before);
+  expect(exit.read(current).state).toBe(mode === "unverified" ? "unknown" : "confirmed");
+  expect(f.ledger.isWorkerCleanable(e.workerId)).toBe(mode === "released");
+  expect(remove).toHaveBeenCalledTimes(mode === "released" || mode === "unverified" ? 0 : 1);
+});
+
+it.each(["throw", "noop"])("retries a failed terminal write (%s) before reporting completion", async mode => {
+  const { e, store, deliver, handle, stop, revoke, reap, ended } = endFixture();
+  await deliver();
+  const action = stop();
+  vi.spyOn(store, "update").mockImplementationOnce(id => {
+    if (mode === "throw") throw new Error("write failed");
+    return store.get(id)!;
+  });
+  await expect(handle(action)).rejects.toThrow(mode === "throw" ? "write failed" : "not ended");
+  for (const effect of [revoke, reap, ended]) expect(effect).not.toHaveBeenCalled();
+  expect(await handle(action)).toEqual({ kind: "done" });
+  expect(store.get(e.sessionId)).toMatchObject({ status: "ended", pid: null });
+});
+
+it("rejects a missing or stale end identity before marking an undelivered session", async () => {
+  const { e, store, vendor, stop, handle, revoke } = endFixture();
+  const mark = vi.spyOn(vendor, "markEnding");
+  const action = stop();
+  for (const params of [{ executionId: undefined }, { executionId: "old" }, { generation: e.generation + 1 }]) {
+    expect(await handle({ ...action, params: { ...action.params, ...params } })).toEqual({ kind: "done", skipped: true });
+  }
+  expect(store.get(e.sessionId)).toMatchObject({ status: "running", pid: 9999999 });
+  expect(mark).not.toHaveBeenCalled();
+  expect(revoke).not.toHaveBeenCalled();
+  expect(await handle(action)).toEqual({ kind: "done" });
+  expect(mark).toHaveBeenCalledOnce();
+  expect(revoke).toHaveBeenCalledOnce();
+});
+
+it.each(["exclusive", "exit"])("discards an end superseded during the driver's %s wait and on replay", async wait => {
+  const { e, store, vendor, deliver, handle, action, revoke, reap, remove, ended } = endFixture();
+  const { sessionId, generation } = e;
+  const unlock = wait === "exclusive" ? await vendor.acquireSessionExclusive(sessionId) : vendor.closing();
+  expect(unlock).toBeTypeOf("function");
+  w.write(p => w.enqueue(p, { type: "session.end", params: { sessionId, generation } }));
+  const old = action();
+  const mark = vi.spyOn(vendor, "markEnding");
+  const pending = handle(old);
+  expect(mark).toHaveBeenCalledOnce();
+  release(e);
+  const id = entries(e).post();
+  const next = exit.current(e.workerId)!;
+  unlock!();
+  expect(await pending).toEqual({ kind: "done", skipped: true });
+  expect(await handle(old)).toEqual({ kind: "done", skipped: true });
+  expect(mark).toHaveBeenCalledOnce();
+  expect(store.get(sessionId)).toMatchObject({ status: "running", pid: 9999999 });
+  for (const effect of [revoke, reap, remove, ended]) expect(effect).not.toHaveBeenCalled();
+  expect(await deliver(next.executionId, id)).toEqual({ kind: "queued" });
+});
+
 it("does not let an old send resume after a probe even when the same input is retried", async () => {
   const e = ready();
   const id = entries(e).post();
@@ -143,10 +256,10 @@ it.each(["post", "pm", "router", "wake"] as const)("rejects busy %s and requires
   expect(sendAction(sent).params.executionId).toBe(exit.current(e.workerId)!.executionId);
 });
 
-function sandbox() {
+function sandbox(pm = f.pm) {
   vi.spyOn(readiness, "observesUnsandboxed").mockReturnValue(true);
-  f.ledger.patchCapabilities({ kind: "pm", pmId: f.pm.pm.id }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
-  const e = start("approval", { vendor: "codex", noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE] });
+  f.ledger.patchCapabilities({ kind: "pm", pmId: pm.pm.id }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
+  const e = start(`approval-${pm.sessionId}`, { vendor: "codex", noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE] }, pm.sessionId);
   const card = f.ledger.snapshot().pendingSandboxApprovals![0]!;
   return { e, card, approve: () => f.ledger.decideSandboxApproval!(card.id, { clientId: "click", decision: "approve" }) };
 }
@@ -172,27 +285,151 @@ it("holds an inert brief until approval commits with the claim", () => {
   ready(e);
 });
 
-it.each(["live", "ended"])("keeps a lawful app decision with a %s request but no execution", async mode => {
-  const { e, approve } = sandbox();
+function appFixture(pm = f.pm) {
+  const { e, approve } = sandbox(pm);
   approve();
   ready(e);
-  const controller = new AbortController();
-  const native = f.ledger.appApprovals.request({
-    sessionId: e.sessionId, executionId: e.executionId, vendor: "codex", processKey: "process", requestKey: "request",
+  const state = createCodexAppApprovalState();
+  const request = (requestKey: string, executionId = e.executionId) => ({
+    sessionId: e.sessionId, executionId, vendor: "codex", processKey: state.processKey, requestKey,
     capability: COMPUTER_USE, appId: "com.apple.calculator", appName: "Calculator", riskLevel: "low", warning: null,
-  }, controller.signal);
+  } as const);
+  const ask = (key: string, controller = new AbortController(), executionId?: string) =>
+    f.ledger.appApprovals.request(request(key, executionId), controller.signal);
+  const notices = () => f.db.all("SELECT conversation_id,session_id,status,text FROM messages WHERE text LIKE '%手动续发%'");
+  const queued = () => f.db.all<{ id: number }>("SELECT id FROM messages WHERE session_id=? AND status='queued'", e.sessionId);
+  const allow = (id: number) => f.ledger.decideAppApproval!(id, { decision: "allow", clientId: "click" });
+  const checkNotice = (id: number) => expect(notices()).toEqual([{
+    conversation_id: pm.conversation.id, session_id: null, status: null, text: expect.stringContaining(`Worker #${e.workerId} 未恢复（app:${id}）`),
+  }]);
+  return { e, state, request, ask, allow, notices, queued, checkNotice };
+}
+
+it.each(["live", "ended"])("keeps a lawful app decision with a %s request but no execution", async mode => {
+  const { e, ask, allow, queued, checkNotice } = appFixture();
+  const controller = new AbortController();
+  const native = ask("first", controller);
   const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
   if (mode === "ended") controller.abort();
   release(e);
   const other = ready(start("second"));
-  const allow = () => w.appApprovals.store.decide(id, { decision: "allow", clientId: "click" });
-  expect(allow().approval.status).toBe("allowed");
-  allow();
+  expect(allow(id).approval.status).toBe("allowed");
+  allow(id);
   expect(await native).toBe(mode === "live" ? "decline" : "cancel");
-  expect(f.db.all("SELECT * FROM messages WHERE session_id=? AND status='queued'", e.sessionId)).toEqual([]);
-  if (mode === "ended") expect(f.db.all("SELECT * FROM messages WHERE text LIKE '%手动续发%' AND status IS NULL")).toHaveLength(1);
+  expect(queued()).toEqual([]);
+  checkNotice(id);
   release(other);
   expect(exit.current(e.workerId)).toEqual(e);
+});
+
+it.each(["stale", "mixed", "cancelled", "ended"])("settles %s app waits once without stealing a free slot", async mode => {
+  const { e, ask, allow, queued, notices, checkNotice } = appFixture();
+  const first = new AbortController();
+  const second = new AbortController();
+  const a = ask("one", first);
+  const b = ask("two", second);
+  const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
+  release(e);
+  if (mode === "ended") { first.abort(); second.abort(); }
+  if (mode === "mixed" || mode === "cancelled") {
+    const post = entries(e).post();
+    f.db.run("UPDATE messages SET status='stopped' WHERE id=?", post);
+  }
+  const current = exit.current(e.workerId)!;
+  const last = new AbortController();
+  const c = current.executionId !== e.executionId ? ask("three", last, current.executionId) : undefined;
+  if (mode === "cancelled") last.abort();
+  const actions = listActions(f.db);
+  expect(allow(id).approval.status).toBe("allowed");
+  allow(id);
+  const answer = mode === "ended" ? "cancel" : "decline";
+  expect(await Promise.all([a, b])).toEqual([answer, answer]);
+  if (mode === "mixed" || mode === "cancelled") expect(await c).toBe(mode === "mixed" ? "accept" : "cancel");
+  if (mode === "ended") {
+    expect(queued()).toHaveLength(1);
+    const next = exit.current(e.workerId)!;
+    expect(next.executionId).not.toBe(e.executionId);
+    expect(sendAction(queued()[0]!.id).params.executionId).toBe(next.executionId);
+  } else {
+    expect(listActions(f.db)).toEqual(actions);
+    expect(exit.current(e.workerId)).toEqual(current);
+    expect(queued()).toEqual([]);
+  }
+  if (mode === "stale" || mode === "cancelled") checkNotice(id);
+  else expect(notices()).toEqual([]);
+});
+
+it.each(["accept", "decline", "closed"])("tracks the last native permission check (%s)", async mode => {
+  const { state, request, allow, queued, notices, checkNotice } = appFixture();
+  const written: string[] = [];
+  const answer = answerCodexAppApproval({ state, request: request("1"), requestId: 1,
+    gate: f.ledger.appApprovals, valid: () => mode !== "decline", write: line => {
+      if (mode === "closed") return false;
+      written.push(JSON.parse(line).result.action);
+      return true;
+    } });
+  const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
+  expect(allow(id).approval.status).toBe("allowed");
+  await answer;
+  expect(written).toEqual(mode === "closed" ? [] : [mode]);
+  expect(queued()).toEqual([]);
+  if (mode === "accept") expect(notices()).toEqual([]);
+  else checkNotice(id);
+});
+
+it("keeps same-app decisions and manual notices in the originating PM conversation", async () => {
+  const pm = f.ledger.createPm({ name: "Other", persona: "", vendor: "claude" });
+  const folder = join(f.root, "other");
+  mkdirSync(folder);
+  f.ledger.hubCall(pm.sessionId, "project.create", { folder });
+  const other = appFixture(pm);
+  const old = other.ask("same");
+  const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
+  release(other.e);
+  const local = appFixture();
+  const live = local.ask("same");
+  const localId = w.appApprovals.store.listPendingSummaries()[0]!.id;
+  expect(other.allow(id).approval.pmId).toBe(pm.pm.id);
+  expect(await old).toBe("decline");
+  expect(w.appApprovals.store.getById(localId)?.status).toBe("pending");
+  expect(local.allow(localId).approval.pmId).toBe(f.pm.pm.id);
+  expect(await live).toBe("accept");
+  other.checkNotice(id);
+  expect([...local.queued(), ...other.queued()]).toEqual([]);
+});
+
+it("handles cancellation between the decision and delivery without waking a Worker", async () => {
+  const { ask, allow, checkNotice, queued } = appFixture();
+  const controller = new AbortController();
+  const native = ask("cancel", controller);
+  const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
+  const settle = w.messages.settleAskIn;
+  vi.spyOn(w.messages, "settleAskIn").mockImplementationOnce((p, message, result) => {
+    settle(p, message, result);
+    p.after.push(() => controller.abort());
+  });
+  allow(id);
+  expect(await native).toBe("cancel");
+  expect(queued()).toEqual([]);
+  checkNotice(id);
+});
+
+it("does not publish approval side effects before commit or on a late decision", async () => {
+  const { e, ask, allow, notices, queued } = appFixture();
+  const native = ask("rollback");
+  const { store, broker } = w.appApprovals;
+  const id = store.listPendingSummaries()[0]!.id;
+  release(e);
+  vi.spyOn(w.messages, "settleAskIn").mockImplementationOnce(() => { throw new Error("rollback"); });
+  expect(() => allow(id)).toThrow("rollback");
+  expect(store.getById(id)?.status).toBe("pending");
+  expect(broker.hasLiveRequests(id)).toBe(true);
+  expect(notices()).toEqual([]);
+  broker.processEnded(e.sessionId, store.getById(id)!.processKey);
+  expect(await native).toBe("decline");
+  expect(() => allow(id)).toThrow(/already ended/);
+  expect(queued()).toEqual([]);
+  expect(notices()).toEqual([]);
 });
 
 it("resumes shared failures in Worker order and records the losing original input", () => {

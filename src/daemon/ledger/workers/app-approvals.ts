@@ -1,4 +1,4 @@
-import { tryAutomatic } from "./manual-resume.ts";
+import { manualResumeIn, tryAutomatic } from "./manual-resume.ts";
 import { createAppApprovalBroker } from "../../app-approvals/broker.ts";
 import { createAppApprovalStore } from "../app-approvals.ts";
 import { enqueueSystemWakeupIn } from "../system-wakeups.ts";
@@ -6,11 +6,17 @@ import { workerRow, workerSession } from "./ctx.ts";
 import type { WorkersCtx } from "./types.ts";
 
 export function createWorkerAppApprovals(getWorkers: () => WorkersCtx, ctx: WorkersCtx["ctx"]) {
-  let listener: ((id: number) => void) | undefined;
+  let listener: ((id: number) => boolean) | undefined;
   const store = createAppApprovalStore({
     ctx,
     hasLiveRequests: (id) => broker.hasLiveRequests(id),
-    onRowChangedIn: (p, id) => p.after.push(() => listener?.(id)),
+    onRowChanged: id => listener?.(id) ?? false,
+    onUndeliveredIn(p, grant) {
+      const workers = getWorkers();
+      const worker = workerRow(workers, grant.workerId);
+      if (worker?.pm_id !== grant.pmId || worker.pm_conversation_id !== grant.conversationId) return;
+      manualResumeIn(workers, p, worker, `app:${grant.id}`, "用户已允许应用控制，但原申请未收到许可");
+    },
     insertCardMessageIn(p, input) {
       const { sessions, messages } = getWorkers();
       const session = sessions.currentSession(input.conversationId);

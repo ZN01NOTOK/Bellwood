@@ -83,6 +83,11 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
       lookup(sessionId)?.executionId !== e?.executionId;
     return {
       stale,
+      assertEnded() {
+        if (!db.get("SELECT 1 FROM agent_sessions WHERE id=? AND generation=? AND status='ended' AND pid IS NULL", sessionId, generation)) {
+          throw new Error(`Worker session ${sessionId} not ended`);
+        }
+      },
       finish(complete: boolean, remove: () => Promise<void>) {
         if (!e || stale() || stopping || evidence.read(e).state !== "busy") return;
         if (!complete) return evidence.unavailable(e);

@@ -470,7 +470,7 @@ describe("M2：动作", () => {
   it("LaunchFiles 带每次启动的环境变量和指纹", () => {
     expectTypeOf<LaunchFiles["env"]>().toEqualTypeOf<Record<string, string>>();
     expectTypeOf<LaunchFiles["fingerprint"]>().toEqualTypeOf<string>();
-    expectTypeOf<Driver["end"]>().toEqualTypeOf<(sessionId: SessionId) => Promise<void>>();
+    expectTypeOf<Driver["end"]>().toEqualTypeOf<(sessionId: SessionId, stale?: () => boolean) => Promise<void>>();
   });
 });
 

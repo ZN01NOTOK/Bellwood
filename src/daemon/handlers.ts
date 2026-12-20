@@ -341,8 +341,10 @@ export function createSessionEndHandler(
     else deps.setup?.cancel(sessionId);
     if (protectedEnd?.stale()) return { kind: "done", skipped: true };
     // Wait for the current turn because the agent may still call hub; the token is revoked only after the session ends.
-    await deps.driver.end(sessionId);
+    if (protectedEnd) await deps.driver.end(sessionId, protectedEnd.stale);
+    else await deps.driver.end(sessionId);
     if (protectedEnd?.stale()) return { kind: "done", skipped: true };
+    protectedEnd?.assertEnded();
     deps.tokens.revoke(sessionId);
     const removeTmp = () => deps.sessionTmp?.remove(sessionId).catch(() => {});
     const removeMemory = () => deps.sideChatMemory?.remove(sessionId).catch(() => {});

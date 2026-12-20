@@ -29,7 +29,8 @@ import type { LedgerContext, Pending } from "./context.ts";
 export interface AppApprovalsDeps {
   ctx: LedgerContext;
   hasLiveRequests?: (id: AppApprovalId) => boolean;
-  onRowChangedIn?: (p: Pending, id: AppApprovalId) => void;
+  onRowChanged?: (id: AppApprovalId) => boolean;
+  onUndeliveredIn?: (p: Pending, row: AppApprovalRecord) => void;
   insertCardMessageIn: (
     p: Pending,
     input: { pmId: PmId; conversationId: ConversationId; ref: AppApprovalRef; text: string },
@@ -66,7 +67,7 @@ export interface AppApprovalStore {
    * Precondition: called only from the authenticated ui-server route.
    * Postcondition: pending -> allowed or denied with decided_by 'user' in one write transaction, settling the card.
    * Repeating the same clientId returns the stored result; a different decision on a decided row throws conflict;
-   * an expired or revoked row throws conflict; allow on a row whose native requests all ended queues a Worker note.
+   * an expired or revoked row throws conflict. Allow without waits attempts a wakeup. Undelivered live grants need manual follow-up.
    */
   decide(id: AppApprovalId, input: DecideAppApprovalRequest): DecideAppApprovalResponse;
 
@@ -134,7 +135,7 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
       db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = COALESCE(decided_by, 'system'),
               ended_at = ?, updated_at = ? WHERE id = ?`, status, at, at, row.id);
       if (row.messageId !== null) deps.settleCardMessageIn(p, row.messageId, { by: "close" });
-      deps.onRowChangedIn?.(p, row.id);
+      p.after.push(() => deps.onRowChanged?.(row.id));
       if (deps.ctx.workerExit) p.after.push(() => deps.ctx.workerExit?.recheck(row.sessionId));
     }
   };
@@ -200,10 +201,18 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = 'user', decision_client_id = ?,
           decided_at = ?, updated_at = ? WHERE id = ?`, status, input.clientId, at, at, id);
         if (row.messageId !== null) deps.settleCardMessageIn(p, row.messageId, { by: "answer", chosenOption: APP_APPROVAL_SETTLED_LABELS[status] });
-        if (status === "allowed" && deps.hasLiveRequests?.(id) !== true) {
+        const waiting = status === "allowed" && deps.hasLiveRequests?.(id) === true;
+        if (status === "allowed" && !waiting) {
           deps.notifyWorkerIn(p, row.workerId, `【系统】用户已允许 Computer Use 控制 ${row.appName}（${row.appId}），本次运行内有效，可以重试。`, id);
         }
-        deps.onRowChangedIn?.(p, id);
+        p.after.push(() => {
+          const accepted = deps.onRowChanged?.(id);
+          if (!waiting || accepted) return;
+          write(pending => {
+            const grant = byId(id);
+            if (grant?.status === "allowed" && grant.workerStatus === "open") deps.onUndeliveredIn?.(pending, grant);
+          });
+        });
         return { approval: recordOf(byId(id)!), workerStatus: row.workerStatus };
       });
     },

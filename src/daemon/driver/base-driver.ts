@@ -104,12 +104,7 @@ export abstract class BaseSessionDriver<
 
   protected abstract createSessionState(id: SessionId): TState;
   protected abstract takeBatch(st: TState): TBatch | null;
-  protected abstract startup(
-    st: TState,
-    batch: TBatch,
-    existing: TProc | null,
-    files: LaunchFiles | null,
-  ): Promise<void>;
+  protected abstract startup(st: TState, batch: TBatch, existing: TProc | null, files: LaunchFiles | null): Promise<void>;
   protected abstract writeBatch(st: TState, proc: TProc, batch: TBatch): Promise<void>;
   protected abstract spawnIdleProcess(st: TState, resume: boolean): Promise<TProc>;
   protected abstract resumeFor(st: TState): boolean;
@@ -230,16 +225,22 @@ export abstract class BaseSessionDriver<
     }
   }
 
-  end(sessionId: SessionId): Promise<void> {
+  end(sessionId: SessionId, stale?: () => boolean): Promise<void> {
+    if (stale?.()) return Promise.resolve();
     const st = this.state(sessionId);
     if (st.ending) return st.ending;
     this.markEnding(sessionId);
-    st.ending = this.#finishEnd(st);
+    st.ending = this.#finishEnd(st, stale);
+    if (stale) st.ending = st.ending.finally(() => {
+      st.ending = null;
+      if (stale()) st.ended = false;
+    });
     return st.ending;
   }
 
-  async #finishEnd(st: TState): Promise<void> {
+  async #finishEnd(st: TState, stale?: () => boolean): Promise<void> {
     for (;;) {
+      if (stale?.()) return;
       if (st.starting) { await st.starting.catch(() => {}); continue; }
       if (st.exclusiveHeld && !this.shuttingDown) { await new Promise<void>((r) => st.settleWaiters.push(r)); continue; }
       const proc = st.proc;
@@ -253,7 +254,9 @@ export abstract class BaseSessionDriver<
       else if (runsTurnWhileClosing(proc.closing, this.busy(st))) this.sigintForInterrupt(st, proc);
       await proc.exited;
     }
-    this.update(st, { status: "ended", pid: null });
+    // A protected end belongs to its action, even after release or before the first delivery.
+    if (!stale) this.update(st, { status: "ended", pid: null });
+    else if (!stale()) this.opts.store.update(st.id, { status: "ended", pid: null });
   }
 
   queryCommands(_sessionId: SessionId): Promise<ComposerCommand[] | null> {

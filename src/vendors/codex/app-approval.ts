@@ -67,7 +67,7 @@ export async function answerCodexAppApproval(input: {
   state: CodexAppApprovalState;
   request: AppApprovalRequest;
   requestId: number | string;
-  write: (line: string) => void;
+  write: (line: string) => void | boolean;
   valid?: () => boolean;
 }): Promise<void> {
   const { gate, state, request, requestId, write } = input;
@@ -80,8 +80,17 @@ export async function answerCodexAppApproval(input: {
   const controller = new AbortController();
   state.waits.set(key, controller);
   try {
-    const answer = await gate.request(request, controller.signal);
-    if (!controller.signal.aborted) write(buildCodexAppApprovalResponse(requestId, answer === "accept" && input.valid?.() === false ? "decline" : answer));
+    let sent = false;
+    const respond = (answer: AppApprovalAnswer) => {
+      if (controller.signal.aborted) return false;
+      if (answer === "accept" && input.valid?.() === false) answer = "decline";
+      sent = true;
+      return write(buildCodexAppApprovalResponse(requestId, answer)) !== false && answer === "accept";
+    };
+    const answer = request.executionId
+      ? await gate.request(request, controller.signal, () => respond("accept"))
+      : await gate.request(request, controller.signal);
+    if (!sent) respond(answer);
   } finally {
     state.waits.delete(key);
   }

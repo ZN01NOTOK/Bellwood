@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { WORKTREE_INSPECTION_MAX_BYTES } from "../../shared/limits.ts";
+import { MAX_WORKSPACE_FILES, WORKTREE_INSPECTION_MAX_BYTES } from "../../shared/limits.ts";
 import { workerOpsFixture } from "../ledger/test-helpers.ts";
 import * as gitModule from "./git.ts";
 import { createRepoLock } from "./repo-lock.ts";
@@ -77,6 +77,59 @@ it.each(["darwin", "win32"])("rejects unverified platform %s before probing", as
 });
 
 describe.runIf(process.platform === "linux")("managed worktree", () => {
+  it("counts an ignored dependency directory once and still checks individual ignored and untracked files", async () => {
+    const f = await repository();
+    const modules = join(f.path, "node_modules");
+    const deep = join(f.path, "mixed", "src", "deep");
+    mkdirSync(join(modules, "pkg"), { recursive: true });
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(f.path, ".gitignore"), "ignored\nnode_modules/\nmixed/*\n!mixed/src/\n");
+    git(f.path, "commit", "-qam", "ignore dependencies");
+    const files = ["node_modules/pkg/a", "node_modules/pkg/b", "ignored", "mixed/cache", "mixed/src/deep/code"];
+    for (const file of files) writeFileSync(join(f.path, file), "one");
+    const original = await f.freeze();
+    expect(original.status).toMatchObject({ ignored: 3, untracked: 1, staged: 0, unstaged: 0 });
+    expect((await f.recheck(original)).state).toBe("verified");
+    expect(files.map(file => readFileSync(join(f.path, file), "utf8"))).toEqual(files.map(() => "one"));
+    for (const file of files.slice(2)) {
+      const before = await f.freeze();
+      writeFileSync(join(f.path, file), "two");
+      expect((await f.recheck(before)).state).toBe("unknown");
+    }
+    const before = await f.freeze();
+    renameSync(modules, join(f.root, "saved"));
+    cpSync(join(f.root, "saved"), modules, { recursive: true });
+    expect((await f.recheck(before)).state).toBe("unknown");
+  });
+
+  it.each(["link", "parent", "replaced"])("refuses a concurrent change to an ignored directory: %s", async change => {
+    const f = await repository();
+    const parent = join(f.path, "nested");
+    const dir = join(parent, "ignored");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "file"), "dependency");
+    const run = gitModule.runGitBackground;
+    let statuses = 0;
+    vi.spyOn(gitModule, "runGitBackground").mockImplementation(async (folder, args, options) => {
+      const result = await run(folder, args, options);
+      if (args.includes("status") && ++statuses === (change === "replaced" ? 2 : 1)) {
+        const target = change === "parent" ? parent : dir;
+        const saved = join(f.root, "saved");
+        renameSync(target, saved);
+        if (change === "replaced") cpSync(saved, target, { recursive: true });
+        else symlinkSync(saved, target);
+      }
+      return result;
+    });
+    expect((await f.check()).state).toBe("unknown");
+    expect(statuses).toBe(change === "replaced" ? 2 : 1);
+  });
+
+  it("rejects excess status records even when the final entry is complete", () => {
+    const raw = "# branch.oid a\0# branch.head b\0" + "? untracked\0".repeat(MAX_WORKSPACE_FILES);
+    expect(() => parseWorktreeStatus(raw, "b", "a")).toThrow("Too many status records");
+  });
+
   it("recognizes normal commits and subsequent edits after worker end and preserves the entire scene", async () => {
     const f = await repository();
     const { path, admin, branch, base } = f;

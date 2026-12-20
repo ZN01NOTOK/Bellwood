@@ -6,6 +6,7 @@ import { MAX_WORKSPACE_FILES } from "../../shared/limits.ts";
 import { IN_PROGRESS_GIT_PATHS, parsePorcelainV2Path } from "./git.ts";
 
 export type ReadGit = (folder: string, args: string[]) => Promise<string>;
+interface StatusPath { parts: string[]; directory: boolean; tracked: boolean }
 
 export function parseWorktreeStatus(raw: string, branch: string, head: string) {
   if (!raw.endsWith("\0")) throw new Error("Incomplete status");
@@ -13,13 +14,17 @@ export function parseWorktreeStatus(raw: string, branch: string, head: string) {
   if (entries.length > MAX_WORKSPACE_FILES) throw new Error("Too many status records");
   if (entries[0] !== "# branch.oid " + head || entries[1] !== "# branch.head " + branch) throw new Error("Changed HEAD");
   let staged = 0, unstaged = 0, untracked = 0, ignored = 0, conflicts = 0;
-  const paths: string[] = [];
+  const paths: StatusPath[] = [];
   for (let i = 2; i < entries.length; i++) {
     const entry = entries[i]!;
     if (entry.startsWith("# branch.")) continue;
     const path = entry.startsWith("! ") ? entry.slice(2) : parsePorcelainV2Path(entry, true);
-    if (!path || path.startsWith("/") || path.split("/").includes("..")) throw new Error("Unexpected status path");
-    paths.push(path);
+    if (!path) throw new Error("Missing status path");
+    // A trailing slash makes lstat follow a replacement symlink.
+    const directory = path.endsWith("/");
+    const parts = (directory ? path.slice(0, -1) : path).split("/");
+    if (parts.some(part => !part || part === "." || part === "..")) throw new Error("Unexpected status path");
+    paths.push({ parts, directory, tracked: entry[0] !== "!" && entry[0] !== "?" });
     if (entry.startsWith("? ")) { untracked++; continue; }
     if (entry.startsWith("! ")) { ignored++; continue; }
     if (!/^[12u] [ADMRCTU.]{2} N\.\.\. /u.test(entry)) throw new Error("Unexpected status record");
@@ -65,6 +70,22 @@ function configStamp(common: string, admin: string) {
   }).join("/");
 }
 
+async function pathStamp(root: string, { parts, directory, tracked }: StatusPath, signal: AbortSignal) {
+  let path = root;
+  for (let i = 0; i < parts.length; i++) {
+    signal.throwIfAborted();
+    path = join(path, parts[i]!);
+    const info = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT" || !tracked) throw error;
+      return null;
+    });
+    if (!info) return "-";
+    if ((i < parts.length - 1 || directory) && !info.isDirectory()) throw new Error("Changed status directory");
+    if (i === parts.length - 1) return [info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].join(":");
+  }
+  throw new Error("Missing status path");
+}
+
 export async function worktreeStatus(
   git: ReadGit, { path, common, admin }: { path: string; common: string; admin: string },
   branch: string, head: string, operations: ReturnType<typeof operationState>, signal: AbortSignal,
@@ -78,18 +99,11 @@ export async function worktreeStatus(
   if (/(?:^|\0)160000 /u.test(index)) throw new Error("Submodule");
   if (configStamp(common, admin) !== stamp) throw new Error("Configuration changed");
   const raw = await git(path, ["status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind",
-    "--untracked-files=all", "--ignored=traditional", "--ignore-submodules=none"]);
+    "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"]);
   const { paths, ...counts } = parseWorktreeStatus(raw, branch, head);
   // Porcelain alone cannot distinguish successive edits to an already dirty file.
   const digest = createHash("sha256").update(index).update(raw).update(JSON.stringify(operations));
-  for (const name of paths) {
-    signal.throwIfAborted();
-    const info = await lstat(join(path, name), { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return null;
-    });
-    digest.update(info ? [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":") + "\0" : "-\0");
-  }
+  for (const entry of paths) digest.update(await pathStamp(path, entry, signal) + "\0");
   return {
     ...counts, inProgress: operations.length > 0 || counts.conflicts > 0,
     operations: operations.map(op => op.name), digest: digest.digest("hex"),

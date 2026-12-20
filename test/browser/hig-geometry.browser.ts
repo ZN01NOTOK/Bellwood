@@ -4,9 +4,11 @@ import { resolve } from "node:path";
 import { after, before, it } from "node:test";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { API_PATHS } from "../../src/shared/api.ts";
+import { SPACE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
+import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import {
   concentricRadiusHits,
   headerButtonUniformityHits,
@@ -92,6 +94,38 @@ void it("keeps project list labels and group icons still while hovering a pinned
     assert.ok(await list.locator('[aria-label="Pinned"] .project-identity > span:hover').isVisible());
     assert.ok(await list.getByRole("button", { name: "Unpin Pinned example" }).isVisible());
     assert.deepEqual(await sample(), before);
+  }
+});
+
+void it("insets the Worker report dot like the chevron on desktop and keeps the phone dot flush", async (t) => {
+  let hash = "";
+  const workbench = await startWorkbench({ async seed({ home, dir }) {
+    await seedScenario({ home, projectsDir: resolve(dir, "projects"), scenario(s) {
+      const pm = s.pm("owner", "Reports", s.repo("owner"));
+      hash = "#/c/" + pm.conversationId;
+      s.worker(pm, undefined, "Check layout", "Inspect", workerReport("有问题", "Blocked"));
+    } });
+  } });
+  t.after(() => workbench.close());
+  for (const mobile of [true, false]) {
+    const page = await workbench.browser.newPage({ hasTouch: mobile, viewport: { width: mobile ? 390 : 1440, height: 844 } });
+    await page.context().addCookies([authCookieForContext(workbench.origin, workbench.client.cookie)]);
+    await page.goto(workbench.origin + "/" + hash);
+    const row = page.locator("article[data-worker-report] > button[data-bubble]");
+    const inset = SPACE_REM.px14 * UI_SCALE_ROOT_PX.md;
+    const measure = () => row.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const dot = button.querySelector("[data-dot]")!.getBoundingClientRect();
+      const arrow = button.querySelector("svg")!.getBoundingClientRect();
+      return [dot.left - bounds.left, bounds.right - arrow.right];
+    });
+    assert.deepEqual(await measure(), [mobile ? 0 : inset, inset]);
+    if (mobile) continue;
+    await row.hover();
+    assert.deepEqual(await measure(), [inset, inset]);
+    await row.click();
+    await page.locator(".work-panel [data-worker-report]").waitFor();
+    assert.deepEqual(await measure(), [inset, inset]);
   }
 });
 

@@ -179,6 +179,11 @@ export abstract class BaseSessionDriver<
     }
   }
 
+  workerSessionClosed(id: SessionId, ended: boolean): boolean {
+    const st = this.sessions.get(id);
+    return !!st && !this.shuttingDown && st.ended === ended && st.exclusiveHeld === !ended && !st.ending && !st.proc &&
+      !st.starting && !st.stopRequested && !st.deliveringCount && !this.busy(st) && !st.background.active && !this.hasPendingTurn(st);
+  }
   isSessionExclusiveHeld(sessionId: SessionId): boolean { return this.sessions.get(sessionId)?.exclusiveHeld === true; }
   acquireSessionExclusive(sessionId: SessionId): Promise<(() => void) | null> {
     if (this.shuttingDown) return Promise.resolve(null);
@@ -259,9 +264,7 @@ export abstract class BaseSessionDriver<
     else if (!stale()) this.opts.store.update(st.id, { status: "ended", pid: null });
   }
 
-  queryCommands(_sessionId: SessionId): Promise<ComposerCommand[] | null> {
-    return Promise.resolve(null);
-  }
+  queryCommands(_sessionId: SessionId): Promise<ComposerCommand[] | null> { return Promise.resolve(null); }
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
@@ -595,7 +598,7 @@ export abstract class BaseSessionDriver<
   }
 
   #notifyIfQuiescent(st: TState): void {
-    if (this.shuttingDown || st.ended || st.exclusiveHeld || this.isBusy(st.id)) return;
+    if (this.shuttingDown || st.ended || st.exclusiveHeld || this.sessions.get(st.id) !== st || this.isBusy(st.id)) return;
     try {
       this.opts.onSessionQuiescent?.(st.id);
     } catch (error) {
@@ -859,9 +862,7 @@ export abstract class BaseSessionDriver<
     return at;
   }
 
-  protected redactText(text: string): string {
-    return this.opts.redact ? this.opts.redact(text) : text;
-  }
+  protected redactText(text: string): string { return this.opts.redact ? this.opts.redact(text) : text; }
 
   protected reportError(
     source: SessionId | TState,

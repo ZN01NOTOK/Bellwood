@@ -1,4 +1,4 @@
-import { retirePreviousInputs } from "./stale-input.ts";
+import { retireActions, retirePreviousInputs } from "./stale-input.ts";
 import type { NewAction } from "../../../shared/actions.ts";
 import { LedgerRequestError } from "../../../shared/ledger.ts";
 import type { Db } from "../../store/index.ts";
@@ -95,7 +95,13 @@ export function createExecutionGate(db: Db, evidence: Evidence, lookup: Lookup, 
 
   function stamp(action: NewAction) {
     if (action.type === "session.end" && declared(action.params.sessionId)) {
-      action.params.executionId ??= lookup(action.params.sessionId)?.executionId;
+      const e = lookup(action.params.sessionId);
+      action.params.executionId ??= e?.executionId;
+      if (e && action.params.executionId === e.executionId && action.params.generation === e.generation &&
+          db.get("SELECT 1 FROM workers WHERE id=? AND status='ended'", e.workerId)) {
+        evidence.beginEnd(e);
+        retireActions(db, e);
+      }
     }
     if (!checkAction(action)) throw blocked();
   }

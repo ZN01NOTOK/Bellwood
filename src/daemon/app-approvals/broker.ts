@@ -8,6 +8,7 @@ import type { AppApprovalStore, AppApprovalsDeps, GrantCompletion, GrantRecipien
 
 export interface AppApprovalBrokerOptions {
   valid?: (input: AppApprovalRequest) => boolean;
+  onSettled?: (sessionId: number) => void;
   store: AppApprovalStore;
   onRowChanged: (listener: NonNullable<AppApprovalsDeps["onRowChanged"]>) => () => void;
   workerIdOf?: (request: AppApprovalRequest) => WorkerId | null;
@@ -21,6 +22,7 @@ export interface AppApprovalBroker extends AppApprovalGate {
   close(): void;
   recipients(id: AppApprovalId): GrantRecipients;
   delivering(id: AppApprovalId): boolean;
+  busy(workerId: WorkerId): boolean;
 }
 
 type Wait = (answer: AppApprovalAnswer, report?: GrantCompletion) => void;
@@ -117,7 +119,10 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
       counts.set(workerId, count + 1);
       release = () => {
         const remaining = (counts.get(workerId) ?? 1) - 1;
-        if (remaining === 0) counts.delete(workerId);
+        if (remaining === 0) {
+          counts.delete(workerId);
+          if (!closed && input.executionId) options.onSettled?.(input.sessionId);
+        }
         else counts.set(workerId, remaining);
       };
       const lookup = store.openOrAttach(input);
@@ -180,6 +185,7 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
 
   return {
     request,
+    busy: id => closed || counts.has(id),
     delivering: id => !!rows.get(id)?.requests.size,
     recipients(id) {
       const requests = rows.get(id)?.requests;

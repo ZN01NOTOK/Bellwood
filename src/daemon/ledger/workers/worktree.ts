@@ -214,7 +214,10 @@ export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit:
     if (setup !== undefined) {
       appendTaskNoteIn(w, p, workerId, setupNote(setup));
     }
-    if (launch && (activity === "stopping" || setup?.kind === "stopped")) return stopQueued(w, p, worker);
+    if (launch && (activity === "stopping" || setup?.kind === "stopped")) {
+      p.after.push(() => w.ctx.workerExit?.recheck(sessionId));
+      return stopQueued(w, p, worker);
+    }
     enqueueFirstTurn(w, p, worker);
     const maxTimeMs = turnTimeoutOf(w, worker.id)?.max_time_ms ?? DEFAULT_WORKER_MAX_TIME_MS;
     startMaxTime(w, worker, maxTimeMs, executionId ? p : undefined);
@@ -304,6 +307,7 @@ function worktreeCreateFailedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, e
   });
   const task = w.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", taskDedupeKey(worker.id));
   if (task !== undefined) w.messages.transition(p, task.id, "failed", error);
+  if (w.ctx.workerExit?.gate.slotOf(workerId)) stopQueued(w, p, worker);
 }
 
 export function actionFailedIn(w: WorkersCtx, p: Pending, action: AnyActionRow, error: string): void {

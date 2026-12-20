@@ -1,3 +1,4 @@
+import { createResourceRelease } from "./ledger/workers/resource-release.ts";
 import { requiresWorkerResources } from "./ledger/workers/resource-schema.ts";
 import { fail, type Pending } from "./ledger/context.ts";
 import { enrollResourceIn } from "./ledger/workers/resources.ts";
@@ -33,15 +34,18 @@ function endedAndIdle(db: Db, e: Execution) {
 
 export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId: number) => boolean = () => true) {
   const evidence = createExitEvidence(db);
-  const active = new Map<Observer, { executionId: string; done: Promise<void> }>();
+  const active = new Set<Observer>();
   type Drain = NonNullable<ReturnType<typeof evidence.drain>>;
-  const waiting = new Map<number, { drain: Drain; remove: () => Promise<void> }>();
+  const waiting = new Map<number, { drain: Drain; slot: string | undefined; remove: () => Promise<void> }>();
   const removing = new Set<Promise<void>>();
   let pendingEvents: ((id: number) => boolean) | undefined;
   let closed = false;
   let stopping = false;
 
   const gate = createExecutionGate(db, evidence, lookup, () => !closed && !stopping && !!observe);
+  const observers = new Map<string, Set<Promise<void>>>();
+  const resources = createResourceRelease(db, evidence, { lookup, slotOf: gate.slotOf,
+    pending: id => closed || stopping || !canStart(id) || pendingEvents?.(id) !== false, observing: id => observers.has(id) });
   const required = (id: number) => !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", id) || !!gate.slotOf(id);
   function lookup(sessionId: number) {
     if (closed) return null;
@@ -57,19 +61,23 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
 
   function recheck(sessionId: number) {
     const entry = waiting.get(sessionId);
-    if (closed || stopping || !entry || db.inTransaction) return;
-    const { drain, remove } = entry;
+    if (closed || stopping || db.inTransaction) return;
+    if (!entry) return resources.recheck(sessionId);
+    const { drain, remove, slot } = entry;
     try {
       if (!evidence.draining(drain)) {
         waiting.delete(sessionId);
         return;
       }
-      if (pendingEvents?.(sessionId) || !evidence.seal(drain, () => endedAndIdle(db, drain.execution))) return;
+      if (pendingEvents?.(sessionId)) return;
+      const ended = () => endedAndIdle(db, drain.execution);
+      if (!(slot ? resources.finishEnd(slot, drain, ended) : evidence.seal(drain, ended))) return;
       waiting.delete(sessionId);
       const cleanup = remove().catch((error: unknown) => console.error("Worker directory cleanup failed", error))
         .finally(() => removing.delete(cleanup));
       removing.add(cleanup);
     } catch (error) {
+      if (slot) waiting.delete(sessionId);
       console.error("Worker seal failed", error);
     }
   }
@@ -93,11 +101,12 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
         if (!complete) return evidence.unavailable(e);
         const drain = evidence.drain(e);
         if (!drain) return;
-        const launches = [...active.values()].filter((entry) => entry.executionId === e.executionId);
-        void Promise.all(launches.map((entry) => entry.done)).then(() => {
+        const slot = gate.slotOf(e.workerId);
+        const launches = observers.get(e.executionId) ?? new Set<Promise<void>>();
+        void Promise.all(launches).then(() => {
           if (closed || stopping || !evidence.draining(drain)) return;
           if (waiting.size + removing.size >= MAX_PENDING_WORKER_EXITS) return evidence.unavailable(e);
-          waiting.set(sessionId, { drain, remove });
+          waiting.set(sessionId, { drain, remove, slot });
           recheck(sessionId);
         }).catch((error: unknown) => console.error("Worker seal failed", error));
       },
@@ -114,6 +123,7 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
 
   function admit(p: Pending, sessionId: number, approval = false) {
     if (!canStart(sessionId) && lookup(sessionId) !== undefined) throw fail("conflict", "Worker 正在停止");
+    resources.resumeIn(p, sessionId);
     return gate.admit(p, sessionId, approval);
   }
 
@@ -145,8 +155,16 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
           console.error("Worker evidence commit failed", error);
           if (!closed) evidence.unavailable(e);
         });
-        const done = Promise.all([settled, watcher.closed]).then(() => { active.delete(watcher); });
-        active.set(watcher, { executionId: e.executionId, done });
+        const launches = observers.get(e.executionId) ?? new Set<Promise<void>>();
+        observers.set(e.executionId, launches);
+        const finished = Promise.all([settled, watcher.closed]).then(() => {
+          active.delete(watcher);
+          launches.delete(finished);
+          if (!launches.size) observers.delete(e.executionId);
+          if (!closed && !stopping) resources.recheck(e.sessionId);
+        });
+        launches.add(finished);
+        active.add(watcher);
         try {
           if (!await watcher.ready || !valid() || !check()) throw new Error("Worker observation cancelled");
           if (verify && !await verify()) throw new Error("Worker credentials changed or unavailable");
@@ -193,7 +211,7 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
         "SELECT 1 FROM messages WHERE session_id=? AND dedupe_key=? AND status='queued'", sessionId, taskDedupeKey(e.workerId));
     },
     blocksCleanup: (id: number) => blocksWorkerCleanup(db, id),
-    recheck,
+    recheck, setDriver: resources.setDriver, setLedger: resources.setLedger,
     setPendingEvents(pending: (sessionId: number) => boolean) {
       pendingEvents = pending;
     },
@@ -204,14 +222,16 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
     drain: evidence.drain, seal: evidence.seal, resume: evidence.resume,
     stopLaunching() {
       stopping = true;
+      resources.close();
       evidence.stopLaunching();
     },
     async shutdown() {
-      for (const watcher of active.keys()) watcher.signal("SIGKILL");
-      await Promise.all(Array.from(active.values(), (entry) => entry.done));
+      for (const watcher of active) watcher.signal("SIGKILL");
+      await Promise.all(Array.from(observers.values(), tasks => Promise.all(tasks)));
     },
     async close() {
       closed = true;
+      resources.close();
       waiting.clear();
       pendingEvents = undefined;
       await Promise.all(removing);

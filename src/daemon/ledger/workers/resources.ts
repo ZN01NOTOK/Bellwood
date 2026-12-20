@@ -4,7 +4,7 @@ import { CODE_TRIGGER_PREFIX } from "../../store/migrate.ts";
 import { fail } from "../context.ts";
 import { slotHolderOf, slotWaitersOf } from "../task-graphs/slots.ts";
 import type { createExitEvidence, Execution } from "./exit-evidence.ts";
-import { historyCovered, idleAndExclusive, observesUnsandboxed } from "./resource-readiness.ts";
+import { historyCovered, observesUnsandboxed } from "./resource-readiness.ts";
 import { requiresWorkerResources } from "./resource-schema.ts";
 
 type Evidence = ReturnType<typeof createExitEvidence>;
@@ -70,11 +70,11 @@ export function assertExecutionIn(db: Db, evidence: Evidence, slot: string, e: E
   if (!owns(db, slot, e) || !evidence.canLaunch(e)) throw fail("conflict", "无法核实原执行");
 }
 
-export function tryReleaseIn(db: Db, evidence: Evidence, slot: string, drain: Drain) {
+export function tryReleaseIn(db: Db, evidence: Evidence, slot: string, drain: Drain, idleAndExclusive: () => boolean) {
   requireTransaction(db);
-  const { execution: e, fence } = drain;
+  const { execution: e } = drain;
   return db.transaction(() => {
-    if (!owns(db, slot, e) || !evidence.seal(drain, () => idleAndExclusive(db, slot, e, fence))) return false;
+    if (!owns(db, slot, e) || !evidence.seal(drain, idleAndExclusive)) return false;
     if (evidence.read(e).state !== "confirmed" || db.run(
       "DELETE FROM worker_resource_holds WHERE slot=? AND worker_id=? AND execution_id=?", slot, e.workerId, e.executionId,
     ).changes !== 1) throw fail("conflict", "无法核实资源释放");

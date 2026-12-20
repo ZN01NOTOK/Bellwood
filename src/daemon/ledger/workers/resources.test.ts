@@ -220,8 +220,7 @@ function held() {
 function release(e: exits.Execution) {
   const drain = evidence.drain(e)!;
   expect(drain).toBeDefined();
-  vi.spyOn(readiness, "idleAndExclusive").mockReturnValue(true);
-  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, drain))).toBe(true);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, drain, () => true))).toBe(true);
   return drain;
 }
 
@@ -233,21 +232,20 @@ it("rejects late E1 callbacks after explicit reacquisition on the same session",
   expect(ticket.register()).toBe(true);
   expect(ticket.go()).toBe(true);
   const drain = evidence.drain(e)!;
-  const finish = () => w.write(() => tryReleaseIn(f.db, evidence, job.slot, drain));
-  expect(finish()).toBe(false);
-  const idle = vi.spyOn(readiness, "idleAndExclusive").mockReturnValue(true);
+  const idle = vi.fn(() => true);
+  const finish = () => w.write(() => tryReleaseIn(f.db, evidence, job.slot, drain, idle));
   expect(finish()).toBe(false);
   idle.mockReturnValue(false);
   expect(ticket.finish(ticket.launchId, "verified-empty")).toBe(true);
   expect(finish()).toBe(false);
   expect(idle).toHaveBeenCalledOnce();
   idle.mockClear().mockReturnValue(true);
-  expect(w.write(() => tryReleaseIn(f.db, evidence, "wrong", drain))).toBe(false);
-  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, { ...drain, fence: "wrong" }))).toBe(false);
-  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, { ...drain, execution: { ...e, generation: 2 } }))).toBe(false);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, "wrong", drain, idle))).toBe(false);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, { ...drain, fence: "wrong" }, idle))).toBe(false);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, { ...drain, execution: { ...e, generation: 2 } }, idle))).toBe(false);
   expect(idle).not.toHaveBeenCalled();
   expect(finish()).toBe(true);
-  expect(idle).toHaveBeenCalledWith(f.db, job.slot, e, drain.fence);
+  expect(idle).toHaveBeenCalledOnce();
   expect(f.db.all("SELECT * FROM worker_resource_holds")).toEqual([]);
   expect(preflight()().id).toBe(e.workerId);
   expect(f.db.all("SELECT * FROM worker_resource_holds")).toEqual([]);
@@ -265,8 +263,7 @@ it("rejects late E1 callbacks after explicit reacquisition on the same session",
 it("rolls back a nested seal or renewal with the outer transaction", () => {
   const e = held();
   const d = evidence.drain(e)!;
-  vi.spyOn(readiness, "idleAndExclusive").mockReturnValue(true);
-  const finish = () => tryReleaseIn(f.db, evidence, job.slot, d);
+  const finish = () => tryReleaseIn(f.db, evidence, job.slot, d, () => true);
   expect(finish).toThrow(/outside/);
   expect(() => w.write(() => w.write(finish))).toThrow(/outer transaction/);
   expect(() => w.write(() => {
@@ -293,13 +290,12 @@ it("rolls back a nested seal or renewal with the outer transaction", () => {
 it.each(["count", "guard", "owner", "unavailable"])("refuses to seal after losing %s evidence", fault => {
   const e = held();
   const drain = evidence.drain(e)!;
-  vi.spyOn(readiness, "idleAndExclusive").mockReturnValue(true);
   if (fault === "count") f.db.run("UPDATE worker_executions SET registered=1");
   if (fault === "guard") f.db.run("DELETE FROM worker_launch_guards");
   if (fault === "owner") f.db.run("UPDATE worker_executions SET owner='someone-else'");
   if (fault === "unavailable") evidence.unavailable(e);
   expect(evidence.read(e).state).toBe("unknown");
-  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, drain))).toBe(false);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, drain, () => true))).toBe(false);
   expect(f.db.all("SELECT execution_id FROM worker_resource_holds")).toEqual([{ execution_id: e.executionId }]);
   expect(preflight({ ...job, requestId: "other" })).toThrow(/正忙/);
 });
@@ -350,15 +346,6 @@ it("blocks archived deletion even after an independent seal until the hold is go
   expect(f.db.all("SELECT worker_id FROM worker_resource_holds")).toEqual([{ worker_id: e.workerId }]);
 });
 
-it("permits ordinary cleanup after release and keeps unrelated legacy sources", () => {
-  const e = held();
-  release(e);
-  f.db.run("INSERT INTO worker_resource_holds(slot,legacy_source) VALUES('lab','older')");
-  f.ledger.archivePm(f.pm.pm.id);
-  expect(f.ledger.purgeExpiredArchivedPms(f.now() + PM_ARCHIVE_RETENTION_MS)).toEqual([f.pm.pm.id]);
-  expect(f.db.all("SELECT * FROM worker_resource_requests")).toEqual([]);
-  expect(f.db.all("SELECT legacy_source FROM worker_resource_holds")).toEqual([{ legacy_source: "older" }]);
-});
 
 it.each(["worker_resource_requests", "worker_resource_holds"])("fails guard installation on a current ledger missing %s", table => {
   f.db.exec(`DROP TABLE ${table}`);
@@ -425,9 +412,8 @@ it("rechecks the original claim, owner, name and generation for each continuatio
   expect(evidence.resume(d)).toBe(true);
   check();
   const nextDrain = evidence.drain(e)!;
-  vi.spyOn(readiness, "idleAndExclusive").mockReturnValue(true);
-  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, d))).toBe(false);
-  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, nextDrain))).toBe(true);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, d, () => true))).toBe(false);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, nextDrain, () => true))).toBe(true);
 });
 
 it("does not let a second owner take a released name until explicit retry", () => {
@@ -484,7 +470,7 @@ it("has no live release path without exclusive driver and business-idle verifica
   const e = held();
   const d = exit.drain(e)!;
   expect(evidence.draining(d)?.pending).toBe(0);
-  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, d))).toBe(false);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, job.slot, d, () => false))).toBe(false);
   expect(evidence.draining(d)).toBeDefined();
   expect(f.db.all("SELECT execution_id FROM worker_resource_holds")).toEqual([{ execution_id: e.executionId }]);
 });

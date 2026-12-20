@@ -583,20 +583,17 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   subscribe(ctx.commitListeners, taskGraphs.drainSlotsAfterCommit);
   const activityOf = createWorkerActivity(steps, turns, tools);
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
-    turns,
-    workerRoles,
+    turns, workerRoles,
     worktreesDir: files.worktreesDir, sideChatHomeDir: files.sideChatHomeDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
-    taskGraphs,
-    userBlockers,
+    taskGraphs, userBlockers,
     takeover: createLedgerTakeover(ctx, activityOf, { findTranscript: options.findTranscript }),
     reconcileWorkerGraph: (workerId) => branches.reconcileWorkerGraph(workerId),
     log: options.log,
   });
   const loadedSkills = createLedgerLoadedSkills(ctx, options.skillFiles ?? createSkillFiles({ launchDir: files.launchDir, userHome }));
   const handover = createLedgerHandover(ctx, sessions, messages, persona, loadedSkills, {
-    findTranscript: options.findTranscript,
-    autoRenew: options.autoRenew,
+    findTranscript: options.findTranscript, autoRenew: options.autoRenew,
     log: options.log,
     onHandoverClaimable: options.onHandoverClaimable, onHandoverAbort: options.onHandoverAbort,
     isSessionBusy: options.isSessionBusy, isSessionExclusiveHeld: options.isSessionExclusiveHeld,
@@ -674,6 +671,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (scoped.type === "session.exited" || scoped.type === "driver.error") fallback.maybeFallbackIn(p, session.id, failedExitMessageIds(exited, scoped));
       triggers.afterDriverEvent(p, session, scoped);
       projectCatalog.afterDriverEvent(p, session, scoped);
+      if (ctx.workerExit && (scoped.type === "session.exited" || scoped.type === "driver.error" || scoped.type === "background.changed")) p.after.push(() => ctx.workerExit?.recheck(session.id));
     });
   };
 
@@ -693,6 +691,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     onQueueEmpty: (id) => { if (!closing.signal.aborted) { stopSettlement.onSessionDrained(id); ctx.workerExit?.recheck(id); } },
   });
   ctx.workerExit?.setPendingEvents(id => closing.signal.aborted || driverEvents.hasPending(id));
+  ctx.workerExit?.setLedger({ write, busy: (e, ended) => workers.appApprovals.busy(e.workerId) || sessions.liveOf(e.sessionId).activity === "stopping" ||
+    completions.blocksSend(e.sessionId) || (!ended && workers.isWorkerInFlight(e.workerId)) });
   return {
     postUserMessage: messages.postUserMessage,
     postedUserMessageId: messages.postedUserMessageId,
@@ -803,9 +803,9 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (closing.signal.aborted) return;
       handover.onSessionQuiescent(sessionId);
       triggers.sessionIdle(sessionId);
+      ctx.workerExit?.recheck(sessionId);
     },
-    stopMessage: messages.stopMessage,
-    turnsLostOnShutdown: messages.turnsLostOnShutdown,
+    stopMessage: messages.stopMessage, turnsLostOnShutdown: messages.turnsLostOnShutdown,
 
     reportHealth(module, error, vendor) {
       write((p) => reportHealthIn(p, module, error, vendor));

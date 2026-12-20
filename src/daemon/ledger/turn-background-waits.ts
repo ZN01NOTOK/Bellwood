@@ -157,6 +157,7 @@ export function createLedgerTurnBackgroundWaits(ctx: LedgerContext, deps: TurnBa
     const wait = waitOf(sessionId);
     if (wait === null) return null;
     db.run("DELETE FROM turn_background_waits WHERE turn_id = ?", wait.turnId);
+    if (ctx.workerExit) p.after.push(() => ctx.workerExit?.recheck(sessionId));
     deps.publishTurnIn(p, wait.turnId);
     if (release.kind !== "continued" && release.kind !== "worker_ended") deps.deliverHeldReportIn(p, wait, release);
     return wait;

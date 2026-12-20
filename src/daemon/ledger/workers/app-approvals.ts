@@ -36,6 +36,7 @@ export function createWorkerAppApprovals(getWorkers: () => WorkersCtx, ctx: Work
   });
   const broker = createAppApprovalBroker({
     store,
+    onSettled: ctx.workerExit?.recheck,
     valid: input => ctx.workerExit?.allowed(input.sessionId, "model", input.executionId) !== false,
     now: ctx.now,
     workerIdOf: ({ sessionId }) => ctx.db.get<{ workerId: number }>(

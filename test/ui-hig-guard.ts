@@ -89,7 +89,6 @@ const SIZE_PIXEL_TOKEN_RE = /^size-pixel(?:-(?:sm|md|lg))?$/;
 const RAW_DURATION_TOKEN_RE = /^duration-(?:[1-9]\d*|\[(?!var\(--motion-)(?!0m?s\])[^\]]+\])$/;
 const HAIRLINE_PREFIXES = new Set(["w", "h", "top", "right", "bottom", "left", "inset", "inset-x", "inset-y"]);
 
-const PANE_HANDLE_SELECTOR_RE = /^(?:\.pane-handle(?:[:[][^\s>+~]*)?\s+)?\.pane-handle(?:-(?:bar|grip|dot))?(?:[:[][^\s>+~]*)?$/;
 const SCROLLBAR_SELECTOR_RE = /^[^,]+::-webkit-scrollbar(?:-(?:track|thumb))?(?::(?:hover|active))?$/;
 const TURN_PROGRESS_ITEM_SELECTOR_RE = /^(?:\.turn-progress-list(?:[:[][^\s>+~]*)?\s+)?\.turn-progress-item(?:[:[][^\s>+~]*)*$/;
 
@@ -156,13 +155,15 @@ function walkCssBlocks(
   }
 }
 
-function isAllowedPhysicalPxContext(header: string, ancestors: readonly string[], prop: string, pxAbs: number): boolean {
+function isAllowedPhysicalPxContext(header: string, ancestors: readonly string[], prop: string, value: string, pxAbs: number): boolean {
   if (pxAbs === 0) return true;
   if (header === ":root" || header === "@theme" || header === "@theme inline") return true;
   if (ancestors.some((a) => a === ":root" || a === "@theme" || a === "@theme inline")) return true;
   if (ancestors.some((a) => /pointer\s*:\s*coarse/i.test(a))) return true;
   if (ancestors.some((a) => /^@(?:-\w+-)?keyframes\b/i.test(a.trim()))) return true;
-  if (allSelectorsMatch(header, PANE_HANDLE_SELECTOR_RE)) return true;
+  if (header === '.pane-handle[data-seam="joint"]') {
+    return (prop === "width" && value === "6px") || (prop === "margin-inline" && value === "-3px");
+  }
   if (allSelectorsMatch(header, SCROLLBAR_SELECTOR_RE)) return true;
   // Hairlines, focus/tab indicators, checklist rail, and 1-2px optical offsets on pseudo-elements or inset lines.
   if ((pxAbs === 1 || pxAbs === 2) && (prop === "top" || prop === "right" || prop === "bottom" || prop === "left" || prop === "height" || prop === "width")) {
@@ -188,7 +189,7 @@ export function findCssPhysicalPxViolations(file: string, rawCss: string): HigGu
       let match: RegExpExecArray | null;
       while ((match = CSS_PX_TOKEN_RE.exec(valueWithoutSafeEnv)) !== null) {
         const pxAbs = Math.abs(Number(match[1]));
-        if (!isAllowedPhysicalPxContext(header, ancestors, decl.prop, pxAbs)) {
+        if (!isAllowedPhysicalPxContext(header, ancestors, decl.prop, decl.value, pxAbs)) {
           offending.push(match[0]);
         }
       }

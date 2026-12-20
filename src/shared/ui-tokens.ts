@@ -103,8 +103,8 @@ export const PHYSICAL_PX_ALLOWLIST: readonly PhysicalPxAllowlistEntry[] = [
   },
   {
     id: "pane-resize-handle",
-    description: "Zero-width optical drag handle hitbox, bar, and grip dots between shell columns.",
-    examples: ['.pane-handle[data-seam="joint"]', "6px", "-3px", "11px", "32px"],
+    description: "Resize hit area at the zero-width joint between the project list and conversation.",
+    examples: ['.pane-handle[data-seam="joint"]', "6px", "-3px"],
   },
   {
     id: "viewport-and-coarse-floor",

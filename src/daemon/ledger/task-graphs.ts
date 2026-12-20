@@ -17,6 +17,7 @@ import {
   purgeExpiredBatch,
 } from "./task-graphs/overview.ts";
 import { patchIn } from "./task-graphs/patch.ts";
+import { publishReconciledDeliveryIn } from "./task-graphs/progress.ts";
 import { drainSlotsIn, graphsQueuedOn, queueWorkerStartIn, slotQueueLinesOf } from "./task-graphs/slot-queue.ts";
 import { freeSlotsWithWaiters } from "./task-graphs/slots.ts";
 import { onWorkerTurnReportIn } from "./task-graphs/turn-report.ts";
@@ -102,6 +103,7 @@ export function createLedgerTaskGraphs(
       fn(g.db, ...args);
   return {
     publishBranchChange: bind(pushSlimGraphIn),
+    publishReconciledDelivery: bind(publishReconciledDeliveryIn),
     createIn: bind(createIn),
     show: bind(show),
     list: bind(list),

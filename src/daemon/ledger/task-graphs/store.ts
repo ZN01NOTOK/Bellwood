@@ -39,13 +39,17 @@ export const stepOfActiveWorker = (db: Db, workerId: number): TaskNodeDbRow | un
 export const listStepRows = (db: Db, graphId: TaskGraphId): TaskNodeDbRow[] =>
   db.all<TaskNodeDbRow>(`${SELECT_STEP_WITH_ROLE} WHERE s.graph_id = ? ORDER BY s.sort_order ASC, s.id ASC`, graphId);
 
-function pendingAsk(ask: AskMeta | null): boolean {
+export function pendingAsk(ask: AskMeta | null): boolean {
   return ask?.gateRef !== undefined && ask.answered !== true && ask.closed !== true;
 }
 
-export function pendingStepAskOf(g: TaskGraphCtx, node: TaskNodeDbRow): AskMeta | null {
+export function stepAskOf(g: TaskGraphCtx, node: TaskNodeDbRow): AskMeta | null {
   const message = node.gate_ask_message_id === null ? null : g.messages.getMessage(node.gate_ask_message_id);
-  const ask = message === null ? null : askOf(message);
+  return message === null ? null : askOf(message);
+}
+
+export function pendingStepAskOf(g: TaskGraphCtx, node: TaskNodeDbRow): AskMeta | null {
+  const ask = stepAskOf(g, node);
   return pendingAsk(ask) ? ask : null;
 }
 

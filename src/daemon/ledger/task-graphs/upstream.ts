@@ -111,7 +111,7 @@ function buildUpstreamSourceInfo(db: Db, graphRow: TaskGraphDbRow, node: TaskNod
   if (lastWid !== null) {
     const w = db.get<{ title: string; branch: string | null }>("SELECT title, branch FROM workers WHERE id = ?", lastWid);
     workerBranch = w?.branch ?? null;
-    report = lastWorkerReport(db, graphRow, lastWid, w?.title ?? node.title);
+    if (!artifact?.reviewEvidenceInvalidated) report = lastWorkerReport(db, graphRow, lastWid, w?.title ?? node.title);
   }
   const summary = artifact?.summary?.trim() || report.summary;
   return {

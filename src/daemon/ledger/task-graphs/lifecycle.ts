@@ -25,12 +25,14 @@ import { assertHubLimit, fail, type Pending } from "../context.ts";
 import { wakeGraphPmIn, wakePmForSettledLeafIn } from "../pm-notices.ts";
 import { sandboxApprovalPendingForStep } from "../sandbox-approvals.ts";
 import { collectGraphBranches, collectGraphPrUrls, stopQueuedDeliveryNotesIn, syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
-import { recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
+import { invalidateStaleReviewIn, recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
+import { reviewDeliveryProblem, reviewTargetOfStep } from "./review-evidence.ts";
 import { isStoredCheckpoint, readStoredArtifact, serializeArtifact, toTaskNode, lastWorkerIdOf, workerIdsOf } from "./rows.ts";
 import { charLen, validateNodeKey } from "./spec.ts";
-import { getGraphRow, hasPendingStepAsk, hydrateGraphs, hydrateNodes, isGraphAllSettled, listStepRows, loadGraph, publishGraphIn, requireStepRow, resolveGraphForPm } from "./store.ts";
+import { buildGraphMaps, getGraphRow, hasPendingStepAsk, hydrateGraphs, hydrateNodes, isGraphAllSettled, listStepRows, loadGraph, publishGraphIn, requireStepRow, resolveGraphForPm } from "./store.ts";
 import { collapseOneLine, formatGraphText, unlockedNoteOf, workerIdList } from "./text.ts";
 import { emptyProgress, type PmCaller, type ProgressResult, type TaskGraphCtx, type TaskGraphDbRow, type TaskNodeDbRow } from "./types.ts";
+import { assertUpstreamsDone, downstreamStepKeys, findActiveDownstream, parseDeliveredCommit, resolveImplicitReviewTarget, resolveReviewPlan } from "./workspace.ts";
 
 export function show(g: TaskGraphCtx, caller: PmCaller, args: HubArgs<"graph.show">): HubResult<"graph.show"> {
   const row = resolveGraphForPm(g.db, caller.pmId, { graphId: args.graphId, requireActive: false });
@@ -69,11 +71,14 @@ function doneArtifact(args: HubArgs<"graph.done">, node: TaskNodeDbRow): { artif
   const note = args.note?.trim();
   if (note !== undefined) assertHubLimit("step.doneNote", note);
   const existing = readStoredArtifact(node.artifact_json).artifact ?? {};
+  const commit = args.commit?.trim();
+  const commitRecordedByPm = commit ? true as const : node.status === "done" ? existing.commitRecordedByPm : undefined;
   const derivedSummary = summary || existing.summary || (note ? collapseOneLine(note, MAX_NODE_ARTIFACT_SUMMARY_CHARS) : undefined);
-  const artifact: TaskArtifact = {
+  const artifact = {
     ...existing,
+    commitRecordedByPm,
     ...(args.prUrl?.trim() ? { prUrl: args.prUrl.trim() } : {}),
-    ...(args.commit?.trim() ? { commit: args.commit.trim() } : {}),
+    ...(commit ? { commit } : {}),
     ...(args.branch?.trim() ? { branch: args.branch.trim() } : {}),
     ...(derivedSummary ? { summary: derivedSummary } : {}),
   };
@@ -92,6 +97,17 @@ function assertNotRunning(node: TaskNodeDbRow, nodeKey: TaskNodeKey, graphId: Ta
 
 export function markStepDoneIn(g: TaskGraphCtx, p: Pending, node: TaskNodeDbRow, args: HubArgs<"graph.done">): void {
   assertNotRunning(node, node.node_key, node.graph_id);
+  if (node.status !== "done") {
+    const maps = buildGraphMaps(g.db, node.graph_id);
+    assertUpstreamsDone(node.node_key, maps.byKey, maps.incoming, "提前放行下游步骤");
+    if (node.review === 1) {
+      const { artifact } = readStoredArtifact(node.artifact_json);
+      const graphRow = getGraphRow(g.db, node.graph_id)!;
+      if (artifact?.reviewVerdict && reviewDeliveryProblem(g.db, { graphRow, step: node, ...maps }, reviewTargetOfStep(g.db, node)) !== null) {
+        invalidateStaleReviewIn(g, p, node, g.now(), "reconcile");
+      }
+    }
+  }
   if (sandboxApprovalPendingForStep(g.db, node.id)) {
     throw fail("conflict", `步骤「${node.node_key}」在等用户确认 Worker 沙箱。请等用户确认，或先收工这个 Worker`);
   }
@@ -121,6 +137,45 @@ export function markStepDoneIn(g: TaskGraphCtx, p: Pending, node: TaskNodeDbRow,
   if (openWorker !== null) workers?.stopWorkersIn(p, [openWorker]);
 }
 
+function invalidateEditedDeliveryIn(
+  g: TaskGraphCtx, p: Pending, graphRow: TaskGraphDbRow, node: TaskNodeDbRow, args: HubArgs<"graph.done">,
+): void {
+  if (node.status !== "done") return;
+  const { artifact } = readStoredArtifact(node.artifact_json);
+  const commit = args.commit?.trim();
+  const branch = args.branch?.trim();
+  if ((!commit || commit === artifact?.commit) && (!branch || branch === artifact?.branch)) return;
+
+  const maps = buildGraphMaps(g.db, graphRow.id);
+  const reviews = [...downstreamStepKeys(node.node_key, maps.outgoing)].flatMap((key) => {
+    const step = maps.byKey.get(key);
+    return step?.review === 1 && step.skipped === 0 ? [step] : [];
+  });
+  if (reviews.length === 0) return;
+  if (graphRow.status !== "active") {
+    throw fail("conflict", `任务图 #${graphRow.id} 已结束，不能修改已审查上游步骤的提交或分支。`);
+  }
+  const busy = findActiveDownstream(node.node_key, maps.byKey, maps.outgoing);
+  if (busy !== null) {
+    throw fail("conflict", `下游步骤「${busy}」还有 Worker，不能修改「${node.node_key}」已交付的提交或分支。请先收工下游 Worker。`);
+  }
+  if (commit && parseDeliveredCommit(commit) === null) throw fail("invalid", "补记已审查上游步骤的提交时，请填写 Git 提交号。");
+  const declaredBranch = branch || artifact?.branch?.trim();
+  if (declaredBranch) {
+    for (const review of reviews) {
+      if (review.base !== null) continue;
+      const target = resolveImplicitReviewTarget(review.node_key, maps);
+      if (target.kind !== "step" || target.stepKey !== node.node_key) continue;
+      const reviewedBranch = resolveReviewPlan(g.db, { graphRow, step: review, ...maps }).branch;
+      if (declaredBranch !== reviewedBranch) {
+        throw fail("conflict", `审查步骤「${review.node_key}」默认审查分支 ${reviewedBranch}，本次交付写的是 ${declaredBranch}。请先明确指定被审分支（base），再更新交付。`);
+      }
+    }
+  }
+  const t = g.now();
+  for (const review of reviews) invalidateStaleReviewIn(g, p, review, t, "delivery");
+}
+
 export function doneIn(g: TaskGraphCtx, p: Pending, caller: PmCaller, args: HubArgs<"graph.done">, context?: HubCallContext): HubResult<"graph.done"> {
   g.persona.assertPmNotArchived(caller.pmId);
   const nodeKey = validateNodeKey(args.nodeKey);
@@ -131,9 +186,14 @@ export function doneIn(g: TaskGraphCtx, p: Pending, caller: PmCaller, args: HubA
   }
   const active = graphRow.status === "active";
   const wasAllSettled = active && isGraphAllSettled(g.db, graphRow.id);
+  const wasNodeDone = node.status === "done";
+  invalidateEditedDeliveryIn(g, p, graphRow, node, args);
   markStepDoneIn(g, p, node, args);
   const progress: ProgressResult = active
-    ? recomputeGraphProgressIn(g, p, graphRow, caller, context, { retractBlockedWaiting: false })
+    ? recomputeGraphProgressIn(g, p, graphRow, caller, context, {
+        retractBlockedWaiting: false,
+        ...(wasNodeDone ? {} : { unblockedBy: new Set([nodeKey]) }),
+      })
     : emptyProgress();
   if (active) syncDeliveryNoteAfterProgressIn(g, p, graphRow, wasAllSettled);
   const graph = publishGraphIn(g, p, graphRow.id);
@@ -169,7 +229,10 @@ function skipNodeInternalIn(
     t,
     node.id,
   );
-  const progress = recomputeGraphProgressIn(g, p, graphRow, callerSession, context, { retractBlockedWaiting: false });
+  const progress = recomputeGraphProgressIn(g, p, graphRow, callerSession, context, {
+    retractBlockedWaiting: false,
+    unblockedBy: new Set([nodeKey]),
+  });
   syncDeliveryNoteAfterProgressIn(g, p, graphRow, wasAllSettled);
   let messageId: MessageId | null = null;
   if (byUser) {

@@ -615,7 +615,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       return { ...created, project };
     });
 
-  const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
+  const branches = createLedgerBranchSync(ctx, taskGraphs.publishReconciledDelivery, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
     if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") {

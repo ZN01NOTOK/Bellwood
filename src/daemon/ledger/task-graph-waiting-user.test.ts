@@ -432,7 +432,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
       buildReportBlock({
         status: "做完了",
         summary: "已完成同步流导出与 30s 超时清理",
-        commit: "a1b2c3d",
+        commit: reviewedShaOf(wImpl),
         pr: "https://github.com/org/repo/pull/320",
         handoff: "实现位于 src/export.ts",
       }),
@@ -742,7 +742,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
       buildReportBlock({
         status: "做完了",
         summary: "五家常驻通道已修好",
-        commit: "777aaaa",
+        commit: reviewedShaOf(wImpl),
         handoff: "改动在 vendors/ 下",
         questions: "cursor 压缩后仍会丢首条提示词，这次顺手做兜底还是保持现状？",
       }),

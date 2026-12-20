@@ -10,7 +10,9 @@ import { createLedger } from "../index.ts";
 import { assertReviewStepsHaveTarget } from "./spec.ts";
 import type { TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 import {
+  assertUpstreamsDone,
   collectAncestorWorkerIds,
+  findIncompleteUpstream,
   graphStillUsesStepWorktree,
   isStepWorktreeContested,
   resolveStepLineage,
@@ -975,5 +977,31 @@ describe("Unchanged workspace boundaries (regression baseline, passes before and
         ],
       ),
     ).toThrow(/被审分支/);
+  });
+
+  it("findIncompleteUpstream and assertUpstreamsDone inspect direct then transitive ancestors safely", () => {
+    const chain = makeStepMaps([
+      { key: "root", status: "running" },
+      { key: "mid", status: "done", deps: ["root"] },
+      { key: "opt", status: "done", skipped: true, deps: ["mid"] },
+      { key: "leaf", status: "waiting", deps: ["opt"] },
+    ]);
+    expect(findIncompleteUpstream("root", chain.byKey, chain.incoming)).toBeNull();
+    expect(findIncompleteUpstream("leaf", chain.byKey, chain.incoming)?.node_key).toBe("root");
+    expect(() => assertUpstreamsDone("leaf", chain.byKey, chain.incoming, "提前派发")).toThrow(/前置步骤「root」尚未完成/);
+
+    const directBlocked = makeStepMaps([
+      { key: "root", status: "running" },
+      { key: "rev", status: "waiting", deps: ["root"] },
+      { key: "docs", status: "pending", deps: ["rev"] },
+    ]);
+    expect(findIncompleteUpstream("docs", directBlocked.byKey, directBlocked.incoming)?.node_key).toBe("rev");
+
+    const cyclic = makeStepMaps([
+      { key: "a", status: "done", deps: ["b", "ghost"] },
+      { key: "b", status: "done", deps: ["a"] },
+    ]);
+    expect(findIncompleteUpstream("a", cyclic.byKey, cyclic.incoming)).toBeNull();
+    expect(() => assertUpstreamsDone("a", cyclic.byKey, cyclic.incoming, "提前派发")).not.toThrow();
   });
 });

@@ -6,7 +6,7 @@ Use these past failures as reference when reading the diff. The general checklis
 
 These two have no `Trigger:`, so the match script does not print them.
 
-- **A guard detects changes to the behavior it protects.** Reintroduce the historical bug in a fixture and see each guarded branch fail on its own: guards passed because a sibling branch or a fallback caught the sample. Legacy waivers need shrinking per-file counts, since file-level allowlists hid new violations. Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665, #693, #694, #699, #704
+- **A guard detects changes to the behavior it protects.** Reintroduce each failure in isolation. Sibling checks masked missing branches, computed styles hid clipped controls, and identical timestamps hid restarted timers. Keep shrinking per-file counts for legacy waivers. Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636, #649, #654, #664, #665, #693, #694, #699, #704, #763, #766, #769
 - **Tests wait for events, not for time.** Wait for the event or drive fake timers, and keep each timeout at twice the slowest CI run seen. The mesh lease test ran on the real clock and failed on slow CI, and a Feishu retry test slept, which `src/wall-clock-guard.test.ts` does not catch. Seen in: `12633961`, `d82bae28`, #397, `d5b74cfd`, `0164074a`, #536
 
 ## Read this file from main
@@ -33,7 +33,7 @@ A PR that edits `REVIEW.md` cannot change the rules it is reviewed against. If `
 
 ## Grade every finding
 
-Report findings only, plus the real runs behind the verdict and anything left unverified. Do not list matched rules or checks that found nothing. Start each finding in "问题" with one tag. Only an `[Important]` finding can make the verdict `FAIL`. Report `[Nit]` and `[Pre-existing]` findings as notes on an otherwise passing verdict.
+Report the runs behind the [independent verdict](docs/review-and-merge.md#independent-verdict), unverified work and findings. Omit matched rules and clean checks. Start each finding in "问题" with one tag. Only `[Important]` warrants `FAIL`. Other findings are notes.
 
 - `[Important]`: a defect the diff adds or an unfixed same-root-cause variant in a diff-touched function or its direct callers, proven by a run or by reading the code. A proof by reading must state the sequence that triggers the defect and its consequence. When you are unsure, run the smallest check that settles that one point and grade by the result. Also flag newly added guards, defensive code, or tests beyond what the PR needs, and any new violation of `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line.
 - `[Nit]`: anything else, such as naming, style, structure, or a risk that is still unproven. Include same-root-cause variants beyond the changed functions and their direct callers here or track them as follow-up.
@@ -43,7 +43,7 @@ Do not issue a product `FAIL` for red CI, merge conflicts, or unavailable-vendor
 
 ## Add or remove a rule
 
-Follow [updating tests and `REVIEW.md`](docs/review-and-merge.md#updating-tests-and-reviewmd). `Trigger:` lists the changed paths that bring the rule up, and may cover a whole layer when the mechanism is spread across it. A reminder that would match almost every PR belongs in [reminders for every change](#reminders-for-every-change) instead. `Check:` says in one or two sentences what to look at and what went wrong, without repeating what a test or lint rule already enforces. `Seen in:` lists the incidents.
+Follow the [maintenance policy](docs/review-and-merge.md#updating-tests-and-reviewmd). Scope `Trigger:` to the mechanism. Put near-universal checks in [reminders](#reminders-for-every-change). In one or two sentences, use `Check:` to describe the failure and what still needs human judgment. Cite incidents under `Seen in:`.
 
 ## Paths that require a review stamp
 
@@ -136,25 +136,25 @@ Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, 
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`, `src/web/stick-scroll.ts`, `src/web/useStickToBottom.ts`, `src/web/useVirtualRows.ts`, `src/web/useMediaQuery.ts`
 
-Check: In the [browser comparison](docs/review-and-merge.md#verify-on-the-real-surface), try long unbreakable names at `Default` and `XL` for clipping, then check visible Tab focus and clicks near row edges or floating controls. Streaming, paging and closing a drawer have all undone the reader's last scroll.
+Check: In the [browser comparison](docs/review-and-merge.md#verify-on-the-real-surface), check long names for clipping at `Default` and `XL`, keyboard focus after menu selection, and clicks and hover on re-entry at the edges of actual hit areas. Streaming, paging and closing a drawer have all undone the reader's last scroll.
 
-Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689, #747, #757, #758, #760
+Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689, #747, #757, #758, #760, #762, #766
 
 ### A rewrite keeps what the old code guaranteed
 
 Trigger: `src/web/**`
 
-Check: Compare drawers, expanded dialogs and mobile through loading, disconnect and recovery, tracing where typing goes and what Back restores on separate visits to the same URL. Confirm intended removals in the PR body, since rewrites lost drafts, documents, sender identity, read-only and archived states, and fallbacks for unknown values.
+Check: On desktop and mobile, trace typing and Back through drafts, read-only views and paged reports on repeat visits, after reconnect and on direct links to older services. Compare the same Worker across search, grouped rows and totals, since rewrites lost approvals and reported failures.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752, #757
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752, #757, #771, #773
 
-### Feishu replay and transient-error paths settle cleanly
+### Input checks respect the operation and record type
 
-Trigger: `src/daemon/feishu/**`
+Trigger: `src/daemon/store/db.ts`, `migrations/**`, `src/daemon/ledger/triggers.ts`, `src/shared/trigger.ts`, `src/shared/hub-limits.ts`, `src/daemon/git/worktree-status.ts`
 
-Check: The catch-up cursor may advance only after a message is handled, because advancing it early lost messages on reconnect. Recovery must clear its own `lastError` without clearing a newer one, and a failed turn must leave its reason on the card.
+Check: Try a valid boundary case from each caller when tightening validation. Write limits rejected read cursors, a rename revalidated a command enlarged by migration, and a Git status parser mistook a stash header for a file.
 
-Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
+Seen in: #694, #737, #775
 
 ### Child processes are tracked and gone before cleanup
 
@@ -208,9 +208,9 @@ Seen in: #449, #453, #514, #549, #581, #583, #592, #640, #643, #705
 
 Trigger: `src/daemon/ledger/**`, `src/daemon/handlers.ts`, `src/daemon/router/single-turn.ts`, `src/shared/pm-agenda.ts`, `src/daemon/first-run-pm.ts`, `src/daemon/agent-api/server.ts`, `test/eval/facts.ts`, `src/daemon/store/**`
 
-Check: Trace transitions through sibling writers, readers and wakeups, including manual releases, early returns and nested transaction rollbacks. Look for stale verdicts after reopening steps, work sent to archived PMs, slots still held after teardown and runners missing shutdown after commit even though the ledger already disabled their triggers.
+Check: Trace sibling writers, readers and wakeups through early returns, nested rollbacks, manual releases and reopening to catch stale verdicts and unreleased slots. Compare live updates with reloads and follow surviving evidence through migration, since labels survived enrollment and purged steps hid graph membership.
 
-Seen in: #34, #369, `59358e6e`, #491, #494, #497, #502, #509, #541, #573, #600, #601, #607, #652, #689, #737, #743, #746
+Seen in: #34, #369, `59358e6e`, #491, #494, #497, #502, #509, #541, #573, #600, #601, #607, #652, #689, #737, #743, #746, #767
 
 ### Later events never overwrite an earlier stop, failure, or source classification
 

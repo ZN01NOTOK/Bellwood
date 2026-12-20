@@ -7,6 +7,7 @@ import { openStore } from "../../store/index.ts";
 import { PM_ARCHIVE_RETENTION_MS } from "../../../shared/limits.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createWorkerExit } from "../../worker-exit.ts";
+import { installLedgerGuards } from "../ledger.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
 import * as exits from "./exit-evidence.ts";
 import * as readiness from "./resource-readiness.ts";
@@ -359,6 +360,11 @@ it("permits ordinary cleanup after release and keeps unrelated legacy sources", 
   expect(f.db.all("SELECT legacy_source FROM worker_resource_holds")).toEqual([{ legacy_source: "older" }]);
 });
 
+it.each(["worker_resource_requests", "worker_resource_holds"])("fails guard installation on a current ledger missing %s", table => {
+  f.db.exec(`DROP TABLE ${table}`);
+  expect(() => installLedgerGuards(f.db)).toThrow(new RegExp(`no such table: (main\\.)?${table}`));
+});
+
 it("keeps holds, interrupted evidence, old inputs and receipts through two store reopens", () => {
   const e = held();
   const ticket = evidence.prepare(e)!;
@@ -369,11 +375,15 @@ it("keeps holds, interrupted evidence, old inputs and receipts through two store
     "worker_executions", "worker_pending_launches", "messages", "actions", "task_group_requests"]
     .map(table => db.all(`SELECT * FROM ${table} ORDER BY rowid`));
   const before = snapshot(f.db);
+  f.db.exec("DROP TRIGGER IF EXISTS code_worker_resource_lifetime");
   f.db.run("VACUUM INTO ?", paths.dbFile);
   for (let i = 0; i < 2; i++) {
     const { db, migration } = openStore(paths);
     try {
       expect(migration.applied).toEqual([]);
+      installLedgerGuards(db);
+      expect(() => db.run("DELETE FROM worker_resource_requests WHERE worker_id=?", e.workerId)).toThrow(/fixed_resource/);
+      expect(() => db.run("DELETE FROM worker_resource_holds WHERE worker_id=?", e.workerId)).toThrow(/execution_not_sealed/);
       const restarted = exits.createExitEvidence(db);
       expect(restarted.read(e)).toEqual({ state: "unknown", reason: "interrupted" });
       expect(restarted.drain(e)).toBeUndefined();

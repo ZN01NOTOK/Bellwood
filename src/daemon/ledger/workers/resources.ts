@@ -1,5 +1,6 @@
 import { slotName } from "../../../shared/worker-protection.ts";
-import { CODE_TRIGGER_PREFIX, type Db } from "../../store/index.ts";
+import type { Db } from "../../store/index.ts";
+import { CODE_TRIGGER_PREFIX, userVersion } from "../../store/migrate.ts";
 import { fail } from "../context.ts";
 import { slotHolderOf, slotWaitersOf } from "../task-graphs/slots.ts";
 import type { createExitEvidence, Execution } from "./exit-evidence.ts";
@@ -8,9 +9,14 @@ import { historyCovered, idleAndExclusive } from "./resource-readiness.ts";
 type Evidence = ReturnType<typeof createExitEvidence>;
 type Drain = NonNullable<ReturnType<Evidence["drain"]>>;
 
+const RESOURCE_SCHEMA_VERSION = 80;
+
 export function installResourceGuard(db: Db) {
+  const version = userVersion(db);
+  if (version > 0 && version < RESOURCE_SCHEMA_VERSION) return;
   const name = CODE_TRIGGER_PREFIX + "worker_resource_lifetime";
-  db.exec(`DROP TRIGGER IF EXISTS ${name};
+  db.exec(`SELECT 1 FROM worker_resource_holds LIMIT 0;
+    DROP TRIGGER IF EXISTS ${name};
     CREATE TRIGGER ${name} BEFORE DELETE ON worker_resource_requests
     WHEN EXISTS (SELECT 1 FROM workers WHERE id=OLD.worker_id)
     BEGIN SELECT RAISE(ABORT, 'fixed_resource'); END;`);
@@ -52,10 +58,12 @@ function hold(db: Db, evidence: Evidence, slot: string, e: Execution) {
 
 export function enrollResourceIn(db: Db, evidence: Evidence, slot: string, create: Parameters<Evidence["enroll"]>[0]) {
   requireTransaction(db);
-  const e = evidence.enroll(create);
-  checkFree(db, slot, e);
-  db.run("INSERT INTO worker_resource_requests(worker_id,slot) VALUES(?,?)", e.workerId, slot);
-  return hold(db, evidence, slot, e);
+  return db.transaction(() => {
+    const e = evidence.enroll(create);
+    checkFree(db, slot, e);
+    db.run("INSERT INTO worker_resource_requests(worker_id,slot) VALUES(?,?)", e.workerId, slot);
+    return hold(db, evidence, slot, e);
+  });
 }
 
 export function assertExecutionIn(db: Db, evidence: Evidence, slot: string, e: Execution) {

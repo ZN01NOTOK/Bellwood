@@ -142,14 +142,17 @@ describe("a stuck vendor turn after a soft close", () => {
     }
   });
 
-  it("does not hold end called before the vendor turn starts: the close escalation no longer defers for an ended session", async () => {
+  it("keeps the original soft-close deadline when end is called before the vendor turn starts", async () => {
     const { t, s, selfGate, signalChild } = await stuckAfterSoftClose(60_000, "idle", false);
     try {
+      const deadline = Date.now() + INTERRUPT_GRACE_MS;
+      vi.advanceTimersByTime(100);
       const ending = t.driver.end(s.id);
       expect(signalChild).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(100);
       selfGate.start();
       await t.waitFor("turn.started");
-      vi.advanceTimersByTime(INTERRUPT_GRACE_MS - 1);
+      vi.advanceTimersByTime(deadline - Date.now() - 1);
       expect(signalChild).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
       expect(signalChild).toHaveBeenCalledExactlyOnceWith(expect.anything(), "SIGINT");

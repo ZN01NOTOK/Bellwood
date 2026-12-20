@@ -1,6 +1,7 @@
 pub mod acl;
 pub mod awake;
 pub mod cred;
+mod evidence;
 pub mod inspect;
 pub mod job;
 pub mod locks;

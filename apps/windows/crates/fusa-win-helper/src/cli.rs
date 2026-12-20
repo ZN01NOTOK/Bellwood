@@ -24,6 +24,7 @@ pub enum FusaRunCommand {
         ctrl_state_dir: Option<PathBuf>,
         terminal: bool,
         ctrl_pipe: Option<String>,
+        exit_ticket: Option<String>,
         cwd: Option<PathBuf>,
         raw_tail: Option<String>,
         program: String,
@@ -268,6 +269,7 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
     let mut reader: Option<String> = None;
     let mut terminal = false;
     let mut ctrl_pipe: Option<String> = None;
+    let mut exit_ticket = None;
     let mut cwd: Option<PathBuf> = None;
     let mut raw_tail: Option<String> = None;
 
@@ -280,6 +282,9 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
             "--reader" => reader = Some(next_val(&mut it, "--reader")?),
             "--terminal" => terminal = true,
             "--ctrl-pipe" => ctrl_pipe = Some(next_val(&mut it, "--ctrl-pipe")?),
+            "--exit-ticket" if exit_ticket.is_none() => {
+                exit_ticket = Some(next_val(&mut it, "--exit-ticket")?);
+            }
             "--cwd" => cwd = Some(PathBuf::from(next_val(&mut it, "--cwd")?)),
             "--raw-tail" => raw_tail = Some(next_val(&mut it, "--raw-tail")?),
             other => return Err(format!("unknown run option: {other}")),
@@ -305,11 +310,32 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
         other => return Err(format!("unsupported --sandbox mode: {other}")),
     };
 
+    if let Some(ticket) = &exit_ticket {
+        let binary = program.rsplit(['/', '\\']).next().unwrap_or_default();
+        if ticket.is_empty()
+            || ticket.len() > 192
+            || !ticket
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || terminal
+            || sandbox != SandboxMode::None
+            || ctrl_pipe.is_some()
+            || raw_tail.is_some()
+            || !binary.to_ascii_lowercase().ends_with(".exe")
+            || binary.eq_ignore_ascii_case("fusa-run.exe")
+            || args
+                .iter()
+                .any(|arg| arg.to_ascii_lowercase().contains("mxc-runner."))
+        {
+            return Err("unsupported protected run".into());
+        }
+    }
     Ok(FusaRunCommand::Run {
         sandbox,
         ctrl_state_dir,
         terminal,
         ctrl_pipe,
+        exit_ticket,
         cwd,
         raw_tail,
         program,
@@ -323,6 +349,34 @@ mod tests {
 
     fn vec_s(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn protected_run_is_explicit_and_excludes_unverified_routes() {
+        let target = ["--", r"C:\bin\target.exe"];
+        let parse = |flags: &[&str]| parse_fusa_run_args(&vec_s(&[flags, &target].concat()));
+        assert!(parse(&["--exit-ticket", "YWJj"]).is_ok());
+        for extra in [
+            vec!["--terminal"],
+            vec!["--ctrl-pipe", "x"],
+            vec!["--exit-ticket", "again"],
+            vec!["--sandbox", "worker", "--state-dir", "s", "--worker", "1"],
+            vec!["--raw-tail", "tail"],
+        ] {
+            assert!(parse(&[&["--exit-ticket", "YWJj"][..], &extra].concat()).is_err());
+        }
+        for bad in ["", "a\nb", &"x".repeat(193)] {
+            assert!(parse(&["--exit-ticket", bad]).is_err());
+        }
+        for (program, arg) in [
+            (r"C:\bin\fusa-run.exe", "probe"),
+            (r"C:\node.exe", r"C:\mxc-runner.ts"),
+        ] {
+            assert!(
+                parse_fusa_run_args(&vec_s(&["--exit-ticket", "YWJj", "--", program, arg]))
+                    .is_err()
+            );
+        }
     }
 
     #[test]
@@ -355,6 +409,7 @@ mod tests {
                 ctrl_state_dir: None,
                 terminal: false,
                 ctrl_pipe: Some("\\\\.\\pipe\\fusa-ctrl-1".to_string()),
+                exit_ticket: None,
                 cwd: None,
                 raw_tail: None,
                 program: "C:\\Program Files\\nodejs\\node.exe".to_string(),

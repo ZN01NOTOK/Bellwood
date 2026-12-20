@@ -133,6 +133,7 @@ pub fn run_sandbox_probe(custom_state_dir: Option<&Path>) -> io::Result<()> {
         ctrl_state_dir: None,
         terminal: false,
         ctrl_pipe: None,
+        exit_ticket: None,
         cwd: Some(&allowed_dir),
         raw_tail: None,
         program: &exe_str,

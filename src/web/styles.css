@@ -1800,8 +1800,11 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
       transition-property: box-shadow;
     }
   }
-  [data-shell="desktop"] .work-item-row {
+  [data-shell="desktop"] :is(.work-item-list, .work-recent-list) [data-panel-row] {
     transition-property: color, border-color, outline-color, text-decoration-color, fill, stroke;
+  }
+  [data-shell="desktop"] .work-completed-row {
+    transition-property: none;
   }
   .project-row:hover .row-shortcuts,
   .project-row:focus-within .row-shortcuts {

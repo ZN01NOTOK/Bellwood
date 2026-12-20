@@ -97,6 +97,32 @@ void it("keeps project list labels and group icons still while hovering a pinned
   }
 });
 
+async function checkRowHover(page: Page, row: Locator) {
+  await page.mouse.move(0, 0);
+  const firstFrames = await row.evaluateHandle(el => {
+    const win = el.ownerDocument.defaultView;
+    const colors: string[] = [];
+    const sample = () => win.requestAnimationFrame(() => colors.push(win.getComputedStyle(el).backgroundColor));
+    el.addEventListener("pointerenter", sample, { once: true });
+    el.addEventListener("pointerleave", sample, { once: true });
+    return colors;
+  });
+  const settledFill = () => row.evaluate(async el => {
+    const win = el.ownerDocument.defaultView;
+    await new Promise(resolve => win.requestAnimationFrame(resolve));
+    await Promise.all(el.getAnimations().map((animation: { finished: Promise<unknown> }) => animation.finished));
+    return win.getComputedStyle(el).backgroundColor;
+  });
+  const rest = await settledFill();
+  await row.hover();
+  const hover = await settledFill();
+  assert.notEqual(hover, rest, row.toString());
+  await page.mouse.move(0, 0);
+  assert.equal(await settledFill(), rest, row.toString());
+  assert.deepEqual(await firstFrames.jsonValue(), [hover, rest], row.toString());
+  return hover;
+}
+
 void it("applies desktop project and Work row fills on the first frame of pointer entry and exit", async (t) => {
   let hash = "";
   const workbench = await startWorkbench({ async seed({ home, dir }) {
@@ -104,35 +130,38 @@ void it("applies desktop project and Work row fills on the first frame of pointe
       s.pm("other", "Other", s.repo("other"));
       const pm = s.pm("owner", "Owner", s.repo("owner"));
       hash = "#/c/" + pm.conversationId;
+      for (const title of ["Summary", "First check", "Second check"]) {
+        const { worker } = s.ledger.hubCall(pm.sessionId, "worker.start", {
+          title, task: "Inspect", noWorktree: true, ...(title === "Summary" ? {} : { group: "Checks" }),
+        }).data;
+        s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: worker.id });
+      }
       s.ledger.hubCall(pm.sessionId, "ask", { text: "Proceed?", options: ["Yes", "No"] });
     } });
   } });
   t.after(() => workbench.close());
   const page = await workbench.openPage({ hash });
   await page.getByRole("button", { name: "Show work panel" }).click();
-  for (const selector of [".project-row:not(.row-selected)", ".work-item-row"]) {
-    const row = page.locator(selector);
-    const firstFrames = await row.evaluateHandle(el => {
-      const win = el.ownerDocument.defaultView;
-      const colors: string[] = [];
-      const sample = () => win.requestAnimationFrame(() => colors.push(win.getComputedStyle(el).backgroundColor));
-      el.addEventListener("pointerenter", sample, { once: true });
-      el.addEventListener("pointerleave", sample, { once: true });
-      return colors;
+  await checkRowHover(page, page.locator(".project-row:not(.row-selected)"));
+  await checkRowHover(page, page.locator(".work-item-row"));
+  for (const view of ["Recent", "History"]) {
+    if (view === "History") {
+      await page.getByRole("button", { name: "View all history" }).click();
+      await page.getByRole("heading", { name: "History" }).waitFor();
+    }
+    await t.test(view, async () => {
+      const rows = page.locator(".work-completed-row, [data-panel-row]").filter({ visible: true });
+      await checkRowHover(page, rows.filter({ hasText: "Summary" }));
+      const group = rows.filter({ hasText: "Checks" });
+      const fill = await checkRowHover(page, group);
+      const toggle = group.getByRole("button");
+      await toggle.click();
+      await checkRowHover(page, rows.filter({ hasText: "First check" }));
+      assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+      assert.equal(await group.evaluate(el => el.ownerDocument.defaultView.getComputedStyle(el).backgroundColor), fill);
+      await toggle.click();
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
     });
-    const settledFill = () => row.evaluate(async el => {
-      const win = el.ownerDocument.defaultView;
-      await new Promise(resolve => win.requestAnimationFrame(resolve));
-      await Promise.all(el.getAnimations().map((animation: { finished: Promise<unknown> }) => animation.finished));
-      return win.getComputedStyle(el).backgroundColor;
-    });
-    const rest = await settledFill();
-    await row.hover();
-    const hover = await settledFill();
-    assert.notEqual(hover, rest, selector);
-    await page.mouse.move(0, 0);
-    assert.equal(await settledFill(), rest, selector);
-    assert.deepEqual(await firstFrames.jsonValue(), [hover, rest], selector);
   }
 });
 

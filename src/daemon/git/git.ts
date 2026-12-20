@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { WorkspaceProbe } from "../../shared/ledger.ts";
-import { GIT_MAX_BUFFER_BYTES, GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS, RESOURCES_SAMPLE_PATHS_MAX } from "../../shared/limits.ts";
+import { GIT_MAX_BUFFER_BYTES, GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS, RESOURCES_SAMPLE_PATHS_MAX, WORKTREE_INSPECTION_MAX_BYTES } from "../../shared/limits.ts";
 import { findExecutable } from "../../shared/paths.ts";
 import { firstEnvKey, normalizePathForComparison, renameWithWindowsRetry, resolveSpawn } from "../platform/index.ts";
 
@@ -92,6 +92,7 @@ export function runGit(
   extraEnv: Record<string, string> = {},
   stdin?: string,
   signal?: AbortSignal,
+  isolated = false,
 ): Promise<GitRun> {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) return reject(new DOMException("Git operation aborted", "AbortError"));
@@ -99,7 +100,15 @@ export function runGit(
       process.platform === "win32"
         ? ["-c", "core.longpaths=true", "-C", folder]
         : ["-C", folder];
-    const fullEnv: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", ...extraEnv };
+    const fullEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (isolated) {
+      for (const key of Object.keys(fullEnv)) if (/^GIT_/iu.test(key)) delete fullEnv[key];
+      Object.assign(fullEnv, {
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: "1",
+        GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1",
+      });
+    }
+    Object.assign(fullEnv, { GIT_TERMINAL_PROMPT: "0" }, extraEnv);
     const invocation = resolveGitInvocation([...prefixArgs, ...args], fullEnv);
     const child = execFile(
       invocation.file,
@@ -110,7 +119,7 @@ export function runGit(
         ...(process.platform === "win32"
           ? { windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments }
           : { killSignal: "SIGKILL" as const }),
-        maxBuffer: GIT_MAX_BUFFER_BYTES,
+        maxBuffer: isolated ? WORKTREE_INSPECTION_MAX_BYTES : GIT_MAX_BUFFER_BYTES,
         encoding: "utf8",
         env: fullEnv,
       },
@@ -152,9 +161,9 @@ export function backgroundGitOptions(options?: GitOptions, shutdownSignal?: Abor
 export function runGitBackground(
   folder: string,
   args: readonly string[],
-  options: GitOptions & { extraEnv?: Readonly<Record<string, string>>; stdin?: string } = {},
+  options: GitOptions & { extraEnv?: Readonly<Record<string, string>>; stdin?: string; isolated?: boolean } = {},
 ): Promise<GitRun> {
-  return runGit(folder, [...GIT_READONLY_ARGS, ...args], options.timeoutMs ?? GIT_TIMEOUT_MS, { ...options.extraEnv, ...GIT_READONLY_ENV, LC_ALL: "C" }, options.stdin, options.signal);
+  return runGit(folder, [...GIT_READONLY_ARGS, ...args], options.timeoutMs ?? GIT_TIMEOUT_MS, { ...options.extraEnv, ...GIT_READONLY_ENV, LC_ALL: "C" }, options.stdin, options.signal, options.isolated);
 }
 
 /**
@@ -340,7 +349,7 @@ export type WorktreeRemovalProbe =
 
 const MISSING_TRACKED_FILE = "1 .D N... ";
 
-const IN_PROGRESS_GIT_PATHS = [
+export const IN_PROGRESS_GIT_PATHS = [
   "rebase-merge",
   "rebase-apply",
   "MERGE_HEAD",
@@ -350,11 +359,11 @@ const IN_PROGRESS_GIT_PATHS = [
   "BISECT_LOG",
 ] as const;
 
-function parsePorcelainV2Path(line: string): string | null {
+export function parsePorcelainV2Path(line: string, nulTerminated = false): string | null {
   if (line.startsWith("? ")) return line.slice(2) || null;
   if (line.startsWith("1 ")) return parsePorcelainV2OrdinaryPath(line);
   if (line.startsWith("2 ")) {
-    const tab = line.indexOf("\t");
+    const tab = nulTerminated ? -1 : line.indexOf("\t");
     const head = tab === -1 ? line : line.slice(0, tab);
     let pos = 0;
     for (let i = 0; i < 9; i++) {

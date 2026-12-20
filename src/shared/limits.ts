@@ -9,6 +9,7 @@ export const SNAPSHOT_DELIVERABLES_WORST_MAX_BYTES = 2 * 1024 * 1024;
 export const GIT_REASON_MAX_CHARS = 200;
 export const GIT_TIMEOUT_MS = 30_000;
 export const GIT_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+export const WORKTREE_INSPECTION_MAX_BYTES = 8 * 1024 * 1024;
 export const GH_MAX_BUFFER_BYTES = 1024 * 1024;
 
 export const SESSION_STEPS_KEEP = 1_000;

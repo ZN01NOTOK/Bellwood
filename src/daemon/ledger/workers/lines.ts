@@ -86,19 +86,21 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
   return row.id;
 }
 
-export function insertPmMessage(w: WorkersCtx, p: Pending, worker: WorkerDbRow, session: AgentSessionRow, text: string, dedupeKey: string): MessageDbRow {
+export function insertPmMessage(w: WorkersCtx, p: Pending, worker: WorkerDbRow, session: AgentSessionRow, text: string, dedupeKey: string, executionId?: string, held = false): MessageDbRow {
   const t = w.now();
   const row = w.db.get<MessageDbRow>(
     `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
-     VALUES (?, ?, ?, 'pm', 'text', ?, ?, 'queued', ?, ?) RETURNING *`,
+     VALUES (?, ?, ?, 'pm', 'text', ?, ?, ?, ?, ?) RETURNING *`,
     worker.worker_conversation_id,
     session.id,
     worker.id,
     text,
     dedupeKey,
+    held ? "stopped" : "queued",
     t,
     t,
   )!;
+  w.ctx.workerExit?.gate.tagInput(session.id, row.id, executionId);
   p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
   return row;
 }
@@ -116,9 +118,10 @@ export function enqueueFirstTurn(w: WorkersCtx, p: Pending, worker: WorkerDbRow)
     "SELECT id FROM messages WHERE conversation_id = ? AND sender = 'pm' AND status = 'queued' ORDER BY id ASC",
     worker.worker_conversation_id,
   );
-  w.enqueue(p, { type: "session.start", params: { sessionId: session.id, generation: session.generation } });
+  const executionId = w.ctx.workerExit?.gate.briefId(worker.id);
+  w.enqueue(p, { type: "session.start", params: { sessionId: session.id, generation: session.generation, executionId } });
   for (const row of queued) {
-    w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "user" } });
+    w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "user", executionId } });
   }
 }
 

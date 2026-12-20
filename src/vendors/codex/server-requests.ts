@@ -48,9 +48,12 @@ export function answerServerRequest(
           sessionId: st.id, requestId: id, processKey: state.processKey, computerUseServers,
         });
         if (request !== null) {
-          void answerCodexAppApproval({ gate, state, request, requestId: id, write: (line) => {
-            if (!proc.child.stdin.destroyed) proc.child.stdin.write(line + "\n");
-          } }).catch((error: unknown) => host.log(`App approval response failed: ${String(error)}`));
+          if (st.executionId) request.executionId = st.executionId;
+          void answerCodexAppApproval({
+            gate, state, request, requestId: id, stdin: proc.child.stdin,
+            valid: () => !request.executionId || (request.executionId === st.executionId &&
+              st.proc === proc && !st.ended && !proc.closing && host.canLaunch(st)),
+          }).catch((error: unknown) => host.log(`App approval response failed: ${String(error)}`));
           return;
         }
       }

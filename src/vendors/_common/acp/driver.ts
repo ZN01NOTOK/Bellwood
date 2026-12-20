@@ -196,7 +196,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
 
   async send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult> {
     this.assertRunning();
-    const st = this.state(sessionId);
+    const st = this.deliveryState(sessionId, input.executionId, input.messageIds);
     this.assertNotEnded(st);
     const ids = input.messageIds;
     if (ids.length === 0) {
@@ -677,7 +677,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
 
     this.attachChildProcess(st, proc, resolveExited);
     guardAcpFrameSize(child, () => {
-      this.reportError(st.id, "bad_output_line", "ACP protocol frame exceeds message limit");
+      this.reportError(st, "bad_output_line", "ACP protocol frame exceeds message limit");
       this.forceKillProc(st, proc);
     });
     void runAcpHandshake(this.#host, st, proc, launchCtx);
@@ -693,7 +693,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
   ): void {
     if (proc.streamEnded) return;
     if (obj.jsonrpc !== "2.0") {
-      this.reportError(st.id, "bad_output_line", `bad_output_line: ${rawLine.slice(0, 200)}`);
+      this.reportError(st, "bad_output_line", `bad_output_line: ${rawLine.slice(0, 200)}`);
       return;
     }
 
@@ -714,7 +714,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     if (proc.acpReadableController) {
       try {
         if ((proc.acpReadableController.desiredSize ?? 0) <= -SESSION_STEPS_KEEP) {
-          this.reportError(st.id, "bad_output_line", "ACP incoming queue limit exceeded");
+          this.reportError(st, "bad_output_line", "ACP incoming queue limit exceeded");
           this.#closeAcpTransport(proc);
           this.forceKillProc(st, proc);
           return;
@@ -782,7 +782,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
             stderr: proc.stderr,
             timedOut: proc.startTimedOut,
           });
-          this.emit(st.id, {
+          this.emit(st, {
             type: "session.exited",
             reason: "startup_failed",
             exitCode: code,
@@ -824,7 +824,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       }
       shouldRespawnForSteer = isSteer;
 
-      this.emit(st.id, {
+      this.emit(st, {
         type: "session.exited",
         reason,
         exitCode: code,

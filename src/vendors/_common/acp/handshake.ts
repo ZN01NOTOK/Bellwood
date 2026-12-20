@@ -643,7 +643,7 @@ function markHandshakeReady(
   const at = Date.now();
   host.update(st, { vendorSessionId: opened.sessionId, status: "running", lastEventAt: at });
   const activeModel = activeModelFromConfigOptions(proc.configOptions, host.config.configOptions) ?? appliedModel;
-  host.emit(st.id, {
+  host.emit(st, {
     type: "session.started",
     resumed: opened.resumed,
     model: activeModel,

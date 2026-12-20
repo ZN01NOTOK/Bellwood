@@ -107,7 +107,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
 
   async send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult> {
     this.assertRunning();
-    const st = this.state(sessionId);
+    const st = this.deliveryState(sessionId, input.executionId, input.messageIds);
     this.assertNotEnded(st);
     const ids = input.messageIds;
     if (ids.length === 0) {
@@ -184,7 +184,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         }
         this.dropBatch(st, batch);
         if (batch.stopped && batch.source === "user") {
-          this.emit(st.id, { type: "message.cancelled", messageIds: batch.messageIds, reason: "stop", at: Date.now() });
+          this.emit(st, { type: "message.cancelled", messageIds: batch.messageIds, reason: "stop", at: Date.now() });
           return resolve("cancelled");
         }
         resolve("retry");
@@ -473,16 +473,16 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
               const toolUseResult = result.toolUseIds.length === 1 ? obj.tool_use_result : undefined;
               for (const toolUseId of result.toolUseIds) {
                 const update = claudeChecklistFromToolResult(proc.checklist, toolUseId, toolUseResult);
-                if (update) this.emit(st.id, { type: "agent.checklist", uuid: `${lineUuid(obj, line)}:${toolUseId}`, update, at });
+                if (update) this.emit(st, { type: "agent.checklist", uuid: `${lineUuid(obj, line)}:${toolUseId}`, update, at });
               }
             }
-            this.emit(st.id, result);
+            this.emit(st, result);
           }
         }
         return;
       case "stream_event": {
         const delta = parseStreamEvent(obj, at, proc.toolPreviews);
-        if (delta) this.emit(st.id, delta);
+        if (delta) this.emit(st, delta);
         return;
       }
       case "assistant": {
@@ -493,9 +493,9 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         for (const ev of parseAssistant(obj, line, at)) {
           if (ev.type === "agent.tool" && ev.parentToolUseId === undefined) {
             const update = claudeChecklistFromToolUse(proc.checklist, ev);
-            if (update) this.emit(st.id, { type: "agent.checklist", uuid: `${ev.uuid}:${ev.toolUseId}`, update, at });
+            if (update) this.emit(st, { type: "agent.checklist", uuid: `${ev.uuid}:${ev.toolUseId}`, update, at });
           }
-          this.emit(st.id, ev);
+          this.emit(st, ev);
         }
         return;
       }
@@ -503,7 +503,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         const info = parseRateLimit(obj.rate_limit_info);
         if (!info) return;
         this.update(st, { rateLimit: info });
-        this.emit(st.id, { type: "rate_limit", info, at });
+        this.emit(st, { type: "rate_limit", info, at });
         return;
       }
       case "control_request":
@@ -551,7 +551,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
 
   #onCommandsChanged(st: SessionState, obj: Record<string, unknown>, at: number): void {
     const commands = this.composer.parseCommands(obj.commands);
-    if (commands) this.emit(st.id, { type: "commands.changed", commands, at });
+    if (commands) this.emit(st, { type: "commands.changed", commands, at });
   }
 
   #onCompactBoundary(st: SessionState, obj: Record<string, unknown>, rawLine: string, at: number): void {
@@ -559,7 +559,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       typeof obj.compact_metadata === "object" && obj.compact_metadata !== null ? obj.compact_metadata : {}
     ) as Record<string, unknown>;
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
-    this.emit(st.id, {
+    this.emit(st, {
       type: "context.compacted",
       uuid: lineUuid(obj, rawLine),
       trigger: typeof meta.trigger === "string" ? meta.trigger : null,
@@ -571,7 +571,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
 
   #onApiRetry(st: SessionState, obj: Record<string, unknown>, at: number): void {
     const info = parseApiRetry(obj, at);
-    if (info) this.emit(st.id, { type: "api_retry", info, at });
+    if (info) this.emit(st, { type: "api_retry", info, at });
   }
 
   #onLifecycle(st: SessionState, proc: Proc, obj: Record<string, unknown>, at: number): void {
@@ -606,7 +606,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       if (st.inFlight.length === 0 && !st.selfTurn && st.proc === proc) {
         st.selfTurn = true;
         this.clearTimer(st, "idleTimer");
-        this.emit(st.id, { type: "turn.started", at });
+        this.emit(st, { type: "turn.started", at });
       }
       return;
     }
@@ -626,7 +626,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     if (row && row.hasCompletedTurn !== proc.resume) patch.hasCompletedTurn = proc.resume;
     st.resumeHint = null;
     this.update(st, patch);
-    this.emit(st.id, { type: "session.started", resumed: proc.resume, model, tools, at });
+    this.emit(st, { type: "session.started", resumed: proc.resume, model, tools, at });
     for (const batch of st.inFlight) {
       this.markDelivered(st, batch);
       if (batch.started) this.markProcessing(st, batch, at);
@@ -673,7 +673,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     }
     this.update(st, patch);
     this.clearTimer(st, "interruptTimer");
-    this.emit(st.id, event);
+    this.emit(st, event);
     this.resolveInterrupt(st);
     this.afterTurn(st, proc, { afterUserStop: wasUserStop });
     this.settled(st);
@@ -710,7 +710,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
             conflict,
             timedOut: proc.startTimedOut,
           });
-          this.emit(st.id, {
+          this.emit(st, {
             type: "session.exited",
             reason: "startup_failed",
             exitCode: code,
@@ -737,7 +737,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const cause = untakenReleaseCause(reason, st.stopRequested);
       st.interruptRequestId = null;
       st.stopRequested = false;
-      this.emit(st.id, {
+      this.emit(st, {
         type: "session.exited",
         reason,
         exitCode: code,

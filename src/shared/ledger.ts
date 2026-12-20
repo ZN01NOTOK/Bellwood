@@ -465,11 +465,11 @@ export interface Ledger extends LedgerHandoverWork {
   personaUpdate(sessionId: SessionId, sinceRevision: number): PersonaUpdate | null;
 
   getWorktreeTask(workerId: WorkerId): WorktreeTask | null;
-  onSetupStarted(workerId: WorkerId): boolean;
+  onSetupStarted(workerId: WorkerId, executionId?: string): boolean;
   waitsForTurnCompletion(sessionId: SessionId): boolean;
   waitsForFirstTurn(sessionId: SessionId, messageId: MessageId): boolean;
   waitsForStop?(sessionId: SessionId): boolean;
-  onWorktreeCreated(workerId: WorkerId, baseCommit: string, setup?: SetupOutcome): void;
+  onWorktreeCreated(workerId: WorkerId, baseCommit: string, setup?: SetupOutcome, executionId?: string): void;
   recordReviewSnapshot(workerId: WorkerId, snapshot: ReviewSnapshot): void;
   noteWorkspaceCheckout(workerId: WorkerId, note: WorkspaceCheckoutNote): void;
   getWorktreeSyncTask(workerId: WorkerId): WorktreeSyncTask | null;

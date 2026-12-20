@@ -25,7 +25,7 @@ function scopedUuid(st: SessionState, suffix: string): string {
 function emitThinkingOnce(host: PiDriverHost, st: SessionState, key: string, at: number): void {
   if (st.emittedThinkingKeys.has(key)) return;
   st.emittedThinkingKeys.add(key);
-  host.emit(st.id, { type: "agent.thinking", uuid: scopedUuid(st, `think-${key}`), at });
+  host.emit(st, { type: "agent.thinking", uuid: scopedUuid(st, `think-${key}`), at });
 }
 
 function scopedToolId(st: SessionState, id: string): string {
@@ -35,11 +35,11 @@ function scopedToolId(st: SessionState, id: string): string {
 function emitToolOnce(host: PiDriverHost, st: SessionState, toolId: string, name: string, input: unknown, at: number, pending = true): void {
   const toolUseId = scopedToolId(st, toolId);
   if (st.emittedToolIds.has(toolId)) {
-    if (!pending) host.emit(st.id, { type: "agent.tool_running", toolUseId, at });
+    if (!pending) host.emit(st, { type: "agent.tool_running", toolUseId, at });
     return;
   }
   st.emittedToolIds.add(toolId);
-  host.emit(st.id, {
+  host.emit(st, {
     type: "agent.tool",
     uuid: toolUseId,
     toolUseId,
@@ -117,7 +117,7 @@ export function onMessageUpdate(host: PiDriverHost, st: SessionState, obj: Recor
       if (delta !== "") {
         const isNewBlock = st.lastTextBlockKey !== blockKey;
         st.lastTextBlockKey = blockKey;
-        host.emit(st.id, {
+        host.emit(st, {
           type: "agent.text_delta",
           delta,
           ...(isNewBlock ? { reset: true } : {}),
@@ -160,7 +160,7 @@ function onToolcallStart(
     initialInput: block?.arguments,
     at,
   });
-  if (preview) host.emit(st.id, preview);
+  if (preview) host.emit(st, preview);
 }
 
 function onToolcallDelta(
@@ -183,11 +183,11 @@ function onToolcallDelta(
       },
       at,
     );
-    if (objPreview) host.emit(st.id, objPreview);
+    if (objPreview) host.emit(st, objPreview);
   }
   if (typeof ev.delta === "string" && ev.delta !== "") {
     const jsonPreview = st.toolPreviews.appendJsonDelta(blockKey, ev.delta, at);
-    if (jsonPreview) host.emit(st.id, jsonPreview);
+    if (jsonPreview) host.emit(st, jsonPreview);
   }
 }
 
@@ -222,7 +222,7 @@ export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<s
   for (const block of blocks.output) {
     if (block.type === "text") {
       const uuid = scopedUuid(st, `text-${msgSeq}:${block.index}`);
-      host.emit(st.id, { type: "agent.text", uuid, text: block.text, at });
+      host.emit(st, { type: "agent.text", uuid, text: block.text, at });
     } else if (message.stopReason !== "aborted") {
       emitToolOnce(host, st, block.id, block.name, block.arguments, at);
     }
@@ -247,7 +247,7 @@ export function onToolExecutionEnd(host: PiDriverHost, st: SessionState, obj: Re
   if (!toolId || !st.emittedToolIds.has(toolId) || st.completedToolIds.has(toolId)) return;
   st.completedToolIds.add(toolId);
   const toolUseId = scopedToolId(st, toolId);
-  host.emit(st.id, { type: "agent.tool_result", toolUseIds: [toolUseId], ...toolResultOutputs(host.vendor, [[toolUseId, obj]]), at });
+  host.emit(st, { type: "agent.tool_result", toolUseIds: [toolUseId], ...toolResultOutputs(host.vendor, [[toolUseId, obj]]), at });
 }
 
 export function onCompactionEnd(
@@ -262,7 +262,7 @@ export function onCompactionEnd(
   const res = asObject(obj.result);
   const reason = typeof obj.reason === "string" ? obj.reason : null;
   st.compactedInTurn = true;
-  host.emit(st.id, {
+  host.emit(st, {
     type: "context.compacted",
     uuid: lineUuid(obj, rawLine),
     trigger: reason === "manual" ? "manual" : reason !== null ? "auto" : null,
@@ -273,7 +273,7 @@ export function onCompactionEnd(
 }
 
 export function emitManualCompaction(host: PiDriverHost, st: SessionState, data: Record<string, unknown>, at: number): void {
-  host.emit(st.id, {
+  host.emit(st, {
     type: "context.compacted",
     uuid: scopedUuid(st, `compact-${++st.eventSeq}`),
     trigger: "manual",

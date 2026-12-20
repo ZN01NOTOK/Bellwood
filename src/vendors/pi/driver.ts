@@ -127,7 +127,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
 
   async send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult> {
     this.assertRunning();
-    const st = this.state(sessionId);
+    const st = this.deliveryState(sessionId, input.executionId, input.messageIds);
     this.assertNotEnded(st);
     const ids = input.messageIds;
     if (ids.length === 0) {
@@ -208,7 +208,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
     }
     this.dropBatch(st, batch);
     if (batch.stopped && batch.source === "user") {
-      this.emit(st.id, { type: "message.cancelled", messageIds: batch.messageIds, reason: "stop", at: Date.now() });
+      this.emit(st, { type: "message.cancelled", messageIds: batch.messageIds, reason: "stop", at: Date.now() });
       steer.resolve("cancelled");
       return;
     }
@@ -482,7 +482,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
           st.selfTurn = true;
           st.turnSeq += 1;
           this.clearTimer(st, "idleTimer");
-          this.emit(st.id, { type: "turn.started", at });
+          this.emit(st, { type: "turn.started", at });
         }
         return;
       case "message_start":
@@ -502,7 +502,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
         return;
       case "auto_retry_start": {
         const info = parsePiAutoRetry(obj, at);
-        if (info) this.emit(st.id, { type: "api_retry", info, at });
+        if (info) this.emit(st, { type: "api_retry", info, at });
         return;
       }
       case "compaction_end":
@@ -555,7 +555,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
     if (row && row.hasCompletedTurn !== proc.resume) patch.hasCompletedTurn = proc.resume;
     st.resumeHint = null;
     this.update(st, patch);
-    this.emit(st.id, { type: "session.started", resumed: proc.resume, model, tools: [], at });
+    this.emit(st, { type: "session.started", resumed: proc.resume, model, tools: [], at });
     proc.resolveReady({ kind: "ok" });
   }
 
@@ -672,7 +672,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
             conflict: null,
             timedOut: proc.startTimedOut,
           });
-          this.emit(st.id, {
+          this.emit(st, {
             type: "session.exited",
             reason: "startup_failed",
             exitCode: code,
@@ -702,7 +702,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
       const cause = untakenReleaseCause(reason, st.stopRequested);
       st.stopRequested = false;
       st.turnInterrupted = false;
-      this.emit(st.id, {
+      this.emit(st, {
         type: "session.exited",
         reason,
         exitCode: code,

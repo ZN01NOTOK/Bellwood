@@ -117,7 +117,13 @@ function onMaxTimeExceeded(
 function armTimer(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number, deadline: number): void {
   stopTimer(w, worker.worker_conversation_id);
   const startedAt = deadline - maxTimeMs;
+  const exit = w.ctx.workerExit;
+  const original = exit?.gate.slotOf(worker.id) ? exit.current(worker.id) : undefined;
   const timer = setTimeout(() => {
+    if (original && !exit?.gate.original(original.sessionId, original.executionId)) {
+      if (w.maxTimeTimers.get(worker.worker_conversation_id)?.timer === timer) stopTimer(w, worker.worker_conversation_id);
+      return;
+    }
     onMaxTimeExceeded(w, worker.id, worker.worker_conversation_id, timer, maxTimeMs, deadline);
   }, Math.max(0, deadline - w.now()));
   timer.unref?.();

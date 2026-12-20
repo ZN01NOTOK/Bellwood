@@ -1,3 +1,5 @@
+import { stageResourceWork } from "./manual-resume.ts";
+import { observesUnsandboxed } from "./resource-readiness.ts";
 import { needsStartReceipt, prepareWorkStart } from "../task-groups.ts";
 import { normalizeName, normalizeWorkerTitle } from "../../../shared/domain.ts";
 import { checkWorkerGroup } from "../../../shared/worker-group.ts";
@@ -385,14 +387,7 @@ export function startIn(
   if (args.slot === undefined) return dispatchIn(w, p, caller, args, context);
   if (w.ctx.activePending() !== p) throw new Error("Resource dispatch outside a ledger write");
   // A caller may catch a busy resource and commit other work in the same transaction.
-  const staged: Pending = { changes: [], actions: [], stops: [], after: [], pushed: new Map() };
-  const result = w.db.transaction(() => dispatchIn(w, staged, caller, args, context));
-  p.changes.push(...staged.changes);
-  p.actions.push(...staged.actions);
-  p.stops.push(...staged.stops);
-  p.after.push(...staged.after);
-  for (const [id, key] of staged.pushed) p.pushed.set(id, key);
-  return result;
+  return stageResourceWork(w.db, p, staged => dispatchIn(w, staged, caller, args, context));
 }
 
 function dispatchIn(
@@ -479,9 +474,9 @@ function dispatchIn(
   const enroll = w.ctx.workerExit?.enroll;
   const protect = enroll && !bindTarget && space.workspace === "worktree" && !space.effectiveInherit;
   if (args.slot !== undefined && (!protect || args.review || args.takeover)) throw fail("invalid", "无法核实资源监护条件");
-  if (protect && sandboxRequest) throw fail("invalid", "受保护启动需要系统沙箱");
+  if (protect && sandboxRequest && !(args.slot && observesUnsandboxed())) throw fail("invalid", "受保护启动需要系统沙箱");
   if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
-  const { worker, session, dispatch } = protect ? enroll(create, args.slot) : create();
+  const { worker, session, dispatch } = protect ? enroll(create, args.slot, !!sandboxRequest) : create();
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {

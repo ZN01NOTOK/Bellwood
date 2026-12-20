@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import { EMPTY_TOKEN_USAGE, workerWriteScope, type AgentSessionRow, type LaunchFiles } from "../../shared/index.ts";
 import { createCodexDriver } from "./driver.ts";
@@ -54,11 +55,12 @@ describe("buildCodexAppApprovalResponse", () => {
 
 function pendingAnswer() {
   const state = createCodexAppApprovalState();
-  const write = vi.fn();
+  const stdin = new PassThrough();
+  const write = vi.spyOn(stdin, "write");
   let resolve: (answer: AppApprovalAnswer) => void = () => {};
   const answer = new Promise<AppApprovalAnswer>((done) => { resolve = done; });
   const request = vi.fn<AppApprovalGate["request"]>().mockReturnValue(answer);
-  const run = answerCodexAppApproval({ state, write, request: { ...appRequest, processKey: state.processKey },
+  const run = answerCodexAppApproval({ state, stdin, request: { ...appRequest, processKey: state.processKey },
     requestId: 9, gate: { request, processEnded: vi.fn() } });
   return { state, write, request, run, resolve };
 }
@@ -69,7 +71,7 @@ describe("answerCodexAppApproval", () => {
     expect(pending.write).not.toHaveBeenCalled();
     pending.resolve("accept");
     await pending.run;
-    expect(pending.write).toHaveBeenCalledExactlyOnceWith(buildCodexAppApprovalResponse(9, "accept"));
+    expect(pending.write).toHaveBeenCalledExactlyOnceWith(buildCodexAppApprovalResponse(9, "accept") + "\n");
     expect(pending.state.waits.size).toBe(0);
   });
   it("writes nothing when serverRequest/resolved aborts the wait first", async () => {

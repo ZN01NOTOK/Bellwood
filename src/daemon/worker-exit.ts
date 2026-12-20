@@ -1,4 +1,8 @@
+import { requiresWorkerResources } from "./ledger/workers/resource-schema.ts";
+import { fail, type Pending } from "./ledger/context.ts";
 import { enrollResourceIn } from "./ledger/workers/resources.ts";
+import { createExecutionGate } from "./ledger/workers/execution.ts";
+import { observesUnsandboxed } from "./ledger/workers/resource-readiness.ts";
 import { MAX_PENDING_LAUNCHES, MAX_PENDING_WORKER_EXITS } from "../shared/limits.ts";
 import { blocksWorkerCleanup, createExitEvidence, type Execution } from "./ledger/workers/exit-evidence.ts";
 import { taskDedupeKey } from "./ledger/workers/text.ts";
@@ -10,7 +14,8 @@ export type BoundLaunch = NonNullable<ReturnType<WorkerExit["bind"]>>;
 
 export function openWorkerExit(db: Db, observe: Observe | undefined, canStart: (sessionId: number) => boolean) {
   if (observe && (process.platform !== "linux" || process.arch !== "x64")) throw new Error("Worker observation requires Linux x86_64");
-  if (!observe && !db.get("SELECT 1 FROM worker_executions UNION ALL SELECT 1 FROM worker_launch_guards LIMIT 1")) return;
+  if (!observe && !db.get("SELECT 1 FROM worker_executions UNION ALL SELECT 1 FROM worker_launch_guards LIMIT 1") &&
+      !(requiresWorkerResources(db) && db.get("SELECT 1 FROM worker_resource_requests LIMIT 1"))) return;
   return createWorkerExit(db, observe, canStart);
 }
 
@@ -36,7 +41,8 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
   let closed = false;
   let stopping = false;
 
-  const required = (id: number) => !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", id);
+  const gate = createExecutionGate(db, evidence, lookup, () => !closed && !stopping && !!observe);
+  const required = (id: number) => !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", id) || !!gate.slotOf(id);
   function lookup(sessionId: number) {
     if (closed) return null;
     const row = db.get<{ worker_id: number | null; mismatch: number }>(
@@ -68,14 +74,20 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
     }
   }
 
-  function bindEnd({ sessionId, generation }: { sessionId: number; generation: number }) {
+  function bindEnd({ sessionId, generation, executionId }: { sessionId: number; generation: number; executionId?: string }) {
     const e = lookup(sessionId);
     if (e === undefined) return;
     const stale = () => closed || (e !== null && (e.sessionId !== sessionId || e.generation !== generation)) ||
+      (gate.declared(sessionId) && (!e || e.executionId !== executionId)) ||
       !db.get("SELECT 1 FROM agent_sessions WHERE id=? AND generation=?", sessionId, generation) ||
       lookup(sessionId)?.executionId !== e?.executionId;
     return {
       stale,
+      assertEnded() {
+        if (!db.get("SELECT 1 FROM agent_sessions WHERE id=? AND generation=? AND status='ended' AND pid IS NULL", sessionId, generation)) {
+          throw new Error(`Worker session ${sessionId} not ended`);
+        }
+      },
       finish(complete: boolean, remove: () => Promise<void>) {
         if (!e || stale() || stopping || evidence.read(e).state !== "busy") return;
         if (!complete) return evidence.unavailable(e);
@@ -92,19 +104,24 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
     };
   }
 
-  const owned = (e: Execution) => !closed && !stopping && !!observe && evidence.canLaunch(e) &&
-    !db.get("SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=? AND status IN ('pending','approved')", e.workerId);
+  const owned = (e: Execution, expected?: string) => !closed && !stopping && !!observe && evidence.canLaunch(e) && gate.matches(e, expected) &&
+    (observesUnsandboxed() || !db.get("SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=? AND status IN ('pending','approved')", e.workerId));
   const prepared = (e: Execution) => !!db.get("SELECT 1 FROM workers WHERE id=? AND base_commit IS NOT NULL", e.workerId);
-  function allowed(sessionId: number, phase?: "model") {
+  function allowed(sessionId: number, phase?: "model", expected?: string) {
     const e = lookup(sessionId);
-    return e === undefined || (e !== null && e.sessionId === sessionId && owned(e) && canStart(sessionId) && (!phase || prepared(e)));
+    return e === undefined ? expected === undefined : !!e && e.sessionId === sessionId && owned(e, expected) && canStart(sessionId) && (!phase || prepared(e));
   }
 
-  function bind(sessionId: number, phase?: "checkout" | "model") {
+  function admit(p: Pending, sessionId: number, approval = false) {
+    if (!canStart(sessionId) && lookup(sessionId) !== undefined) throw fail("conflict", "Worker 正在停止");
+    return gate.admit(p, sessionId, approval);
+  }
+
+  function bind(sessionId: number, phase?: "checkout" | "model", expected?: string) {
     const e = lookup(sessionId);
-    if (e === null) throw new Error("Missing protected execution");
+    if (e === null || (!e && expected !== undefined)) throw new Error("Missing protected execution");
     if (!e) return;
-    const matches = () => e.sessionId === sessionId && owned(e) && (!phase || prepared(e) === (phase === "model"));
+    const matches = () => e.sessionId === sessionId && owned(e, expected) && (!phase || prepared(e) === (phase === "model"));
     const valid = () => matches() && canStart(sessionId);
     return {
       execution: e, valid, matches,
@@ -134,7 +151,7 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
           if (!await watcher.ready || !valid() || !check()) throw new Error("Worker observation cancelled");
           if (verify && !await verify()) throw new Error("Worker credentials changed or unavailable");
           if (!valid() || !check() || !ticket.register()) throw new Error("Worker registration denied");
-          if (!valid() || !check() || !ticket.go() || !watcher.go()) throw new Error("Worker launch denied");
+          if (!check() || !valid() || !ticket.go() || !watcher.go()) throw new Error("Worker launch denied");
           sent = true;
           const target = await startedTarget(watcher);
           if (phase === "model" && (!valid() || !check())) {
@@ -154,24 +171,25 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
   }
 
   return {
-    current: evidence.current, read: evidence.read,
-    enroll: observe && function enroll<T extends { worker: { id: number }; session: { id: number } }>(create: () => T, slot?: string): T {
+    gate, admit, current: evidence.current, read: evidence.read,
+    enroll: observe && function enroll<T extends { worker: { id: number }; session: { id: number } }>(create: () => T, slot?: string, deferred = false): T {
       let rows!: T;
       const insert = () => {
         rows = create();
         return { workerId: rows.worker.id, sessionId: rows.session.id, generation: 1, workspaceRevision: null };
       };
       if (slot === undefined) evidence.enroll(insert);
-      else enrollResourceIn(db, evidence, slot, insert);
+      else enrollResourceIn(db, evidence, slot, insert, deferred);
       return rows;
     },
     bind, allowed, protectedSession: (id: number) => lookup(id) !== undefined,
     protectedWorker: (id: number) => required(id) || !!evidence.current(id),
     bindEnd,
-    canStartBrief({ sessionId, generation }: { sessionId: number; generation: number }) {
+    canStartBrief({ sessionId, generation, executionId }: { sessionId: number; generation: number; executionId?: string }) {
       const e = lookup(sessionId);
-      if (e === undefined) return true;
-      return e !== null && e.generation === generation && allowed(sessionId, "model") && !!db.get(
+      if (e === undefined) return executionId === undefined;
+      if (executionId && e && gate.briefId(e.workerId) !== executionId) return false;
+      return e !== null && e.generation === generation && allowed(sessionId, "model", executionId) && !!db.get(
         "SELECT 1 FROM messages WHERE session_id=? AND dedupe_key=? AND status='queued'", sessionId, taskDedupeKey(e.workerId));
     },
     blocksCleanup: (id: number) => blocksWorkerCleanup(db, id),

@@ -92,7 +92,7 @@ export function finalizeTurn(
   clearTurnBuffers(st);
 
   host.clearTimer(st, "interruptTimer");
-  host.emit(st.id, event);
+  host.emit(st, event);
   host.releaseUntaken(st, missed, cause, at);
   if (!host.busy(st)) {
     host.resolveInterrupt(st);

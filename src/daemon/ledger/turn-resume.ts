@@ -107,14 +107,16 @@ export function createLedgerTurnResume(ctx: LedgerContext, deps: TurnResumeDeps)
   };
 
   const requeueMessageIn = (p: Pending, sessionId: SessionId, messageId: MessageId, source: "user" | "system"): void => {
+    const executionId = ctx.workerExit?.admit(p, sessionId);
     db.run(
       "UPDATE messages SET status = 'queued', failure_reason = NULL, meta = json_remove(meta, '$.deliveryConfirmed'), session_id = ?, updated_at = ? WHERE id = ?",
       sessionId,
       now(),
       messageId,
     );
+    ctx.workerExit?.gate.tagInput(sessionId, messageId, executionId);
     sessions.dropRateLimitRejection(p, sessionId);
-    enqueue(p, { type: "session.send", params: { sessionId, messageId, source } });
+    enqueue(p, { type: "session.send", params: { sessionId, messageId, source, executionId } });
     p.changes.push({ type: "message.updated", data: { message: messages.getMessage(messageId)! } });
   };
 

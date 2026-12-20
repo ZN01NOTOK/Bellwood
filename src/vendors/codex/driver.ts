@@ -120,7 +120,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
 
   async send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult> {
     this.assertRunning();
-    const st = this.state(sessionId);
+    const st = this.deliveryState(sessionId, input.executionId, input.messageIds);
     this.assertNotEnded(st);
     const ids = input.messageIds;
     if (ids.length === 0) {
@@ -205,7 +205,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
     }
     this.dropBatch(st, batch);
     if (batch.stopped && batch.source === "user") {
-      this.emit(st.id, { type: "message.cancelled", messageIds: batch.messageIds, reason: "stop", at: Date.now() });
+      this.emit(st, { type: "message.cancelled", messageIds: batch.messageIds, reason: "stop", at: Date.now() });
       steer.resolve("cancelled");
       return;
     }
@@ -575,7 +575,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
     this.clearTimer(st, "interruptTimer");
     st.stopRequested = false;
     st.turnInterrupted = false;
-    this.emit(st.id, {
+    this.emit(st, {
       type: "turn.ended",
       ok: false,
       interrupted: false,
@@ -624,7 +624,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
             stderr: proc.stderr,
             timedOut: proc.startTimedOut,
           });
-          this.emit(st.id, {
+          this.emit(st, {
             type: "session.exited",
             reason: "startup_failed",
             exitCode: code,
@@ -652,7 +652,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       const cause = untakenReleaseCause(reason, st.stopRequested);
       st.interruptRequestId = null;
       st.stopRequested = false;
-      this.emit(st.id, {
+      this.emit(st, {
         type: "session.exited",
         reason,
         exitCode: code,

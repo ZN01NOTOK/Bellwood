@@ -200,7 +200,7 @@ function finishAcpTurn(
   host.update(st, patch);
 
   host.clearTimer(st, "interruptTimer");
-  host.emit(st.id, event);
+  host.emit(st, event);
   host.resolveInterrupt(st);
   host.afterTurn(st, proc, { afterUserStop: wasUserStop });
   host.settled(st);

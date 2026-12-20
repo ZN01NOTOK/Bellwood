@@ -84,6 +84,7 @@ WHERE pa.pm_id IS NULL
       WHERE a.type = 'session.send' AND a.status IN ('pending', 'running')
         AND (
           a.dedupe_key = (CAST(m.session_id AS TEXT) || ':' || CAST(m.id AS TEXT))
+          OR a.dedupe_key = (m.session_id || ':' || m.id || ':' || CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.workerExecution') END)
           OR (a.dedupe_key = CAST(m.id AS TEXT) AND json_extract(a.params, '$.sessionId') = m.session_id)
         )
     ))
@@ -542,7 +543,8 @@ export function createLedgerSessions(
     // Resume the oldest interrupted message first.
     const recoveredSessionIds: SessionId[] = [];
     for (const row of rows) {
-      if (ctx.workerExit?.allowed(row.session_id) === false) continue;
+      const executionId = ctx.workerExit?.gate.inputId(row.session_id, row.id);
+      if (ctx.workerExit?.allowed(row.session_id, undefined, executionId) === false) continue;
       const resend = row.status !== "queued";
       (resend ? resentMessageIds : requeuedMessageIds).push(row.id);
       const recovery = resend && row.rider === 0 && !recoveredSessionIds.includes(row.session_id);
@@ -552,7 +554,7 @@ export function createLedgerSessions(
       enqueue(p, {
         type: "session.send",
         params: {
-          sessionId: row.session_id, messageId: row.id, source,
+          sessionId: row.session_id, messageId: row.id, source, executionId,
           ...(resend ? { resend: true } : {}), ...(recovery ? { recovery: true } : {}), ...(row.rider ? { rider: true } : {}),
         },
       });

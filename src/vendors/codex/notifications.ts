@@ -56,7 +56,7 @@ export function onNotification(
       if (typeof params.threadId === "string" && params.threadId !== proc.threadId) return;
       if (typeof params.turnId === "string" && params.turnId !== st.activeTurnId) return;
       const update = codexChecklistFromPlanUpdated(params);
-      if (update) host.emit(st.id, { type: "agent.checklist", uuid: randomUUID(), update, at });
+      if (update) host.emit(st, { type: "agent.checklist", uuid: randomUUID(), update, at });
       return;
     }
     case "item/started":
@@ -84,7 +84,7 @@ export function onNotification(
       const info = parseCodexRateLimits(params.rateLimits);
       if (!info) return;
       host.update(st, { rateLimit: info });
-      host.emit(st.id, { type: "rate_limit", info, at });
+      host.emit(st, { type: "rate_limit", info, at });
       return;
     }
     case "turn/completed":
@@ -96,7 +96,7 @@ export function onNotification(
 function emitThinkingOnce(host: CodexDriverHost, st: SessionState, itemId: string, at: number): void {
   if (st.emittedThinkingIds.has(itemId)) return;
   st.emittedThinkingIds.add(itemId);
-  host.emit(st.id, { type: "agent.thinking", uuid: scopedUuid(st, itemId), at });
+  host.emit(st, { type: "agent.thinking", uuid: scopedUuid(st, itemId), at });
 }
 
 function onTurnStarted(host: CodexDriverHost, st: SessionState, proc: Proc, params: Record<string, unknown>, at: number): void {
@@ -112,7 +112,7 @@ function onTurnStarted(host: CodexDriverHost, st: SessionState, proc: Proc, para
     st.lastTurnResultUsage = null;
     st.lastTurnContext = null;
     host.clearTimer(st, "idleTimer");
-    host.emit(st.id, { type: "turn.started", at });
+    host.emit(st, { type: "turn.started", at });
   }
 }
 
@@ -155,7 +155,7 @@ function onItemStarted(
     if (!st.agentMessageBuffers.has(itemId)) {
       st.agentMessageBuffers.set(itemId, "");
       const startedAt = codexItemStartedAt(item);
-      if (startedAt !== undefined) host.emit(st.id, { type: "agent.text_delta", delta: "", reset: true, startedAt, at });
+      if (startedAt !== undefined) host.emit(st, { type: "agent.text_delta", delta: "", reset: true, startedAt, at });
     }
     return;
   }
@@ -168,7 +168,7 @@ function onItemStarted(
     }
     const toolUseId = rawId ? codexToolUseId(st, params, rawId) : null;
     const toolEv = toolUseId ? parseCodexToolStarted(item, at) : null;
-    if (toolEv && toolUseId) host.emit(st.id, { ...toolEv, uuid: toolUseId, toolUseId });
+    if (toolEv && toolUseId) host.emit(st, { ...toolEv, uuid: toolUseId, toolUseId });
   }
 }
 
@@ -179,7 +179,7 @@ function onAgentMessageDelta(host: CodexDriverHost, st: SessionState, params: Re
   const prev = st.agentMessageBuffers.get(itemId) ?? "";
   const isFirstChunk = prev === "";
   st.agentMessageBuffers.set(itemId, prev + delta);
-  host.emit(st.id, {
+  host.emit(st, {
     type: "agent.text_delta",
     delta,
     ...(isFirstChunk ? { reset: true } : {}),
@@ -195,7 +195,7 @@ function onPatchUpdated(host: CodexDriverHost, st: SessionState, proc: Proc, par
   const firstPath = extractFileChangePaths({ changes: params.changes })[0];
   if (firstPath === undefined || proc.fileChangePreviewPaths.get(itemId) === firstPath) return;
   rememberPreviewPath(proc, itemId, firstPath);
-  host.emit(st.id, {
+  host.emit(st, {
     type: "agent.tool_preview",
     toolUseId,
     name: "fileChange",
@@ -218,14 +218,14 @@ function onItemCompleted(host: CodexDriverHost, st: SessionState, proc: Proc, pa
     const fullText = typeof item.text === "string" && item.text !== "" ? item.text : buffered;
     if (fullText.trim() !== "" && !st.emittedMessageIds.has(itemId)) {
       st.emittedMessageIds.add(itemId);
-      host.emit(st.id, { type: "agent.text", uuid: scopedUuid(st, itemId), text: fullText, at });
+      host.emit(st, { type: "agent.text", uuid: scopedUuid(st, itemId), text: fullText, at });
     }
     return;
   }
   if (isCodexToolItemType(item.type)) {
     const id = nonEmptyString(item.id);
     const toolUseId = id ? codexToolUseId(st, params, id) : null;
-    if (toolUseId) host.emit(st.id, { type: "agent.tool_result", toolUseIds: [toolUseId], ...toolResultOutputs(host.vendor, [[toolUseId, item]]), at });
+    if (toolUseId) host.emit(st, { type: "agent.tool_result", toolUseIds: [toolUseId], ...toolResultOutputs(host.vendor, [[toolUseId, item]]), at });
   }
 }
 

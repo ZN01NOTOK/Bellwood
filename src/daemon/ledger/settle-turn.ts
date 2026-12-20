@@ -13,6 +13,7 @@ import type { LedgerTurns } from "./turns.ts";
 import type { LedgerWorkers } from "./workers.ts";
 
 interface SettlementDeps {
+  workerExit?: LedgerContext["workerExit"];
   reportHealthIn: LedgerContext["reportHealthIn"];
   turns: LedgerTurns;
   messages: LedgerMessages;
@@ -27,6 +28,7 @@ interface SettlementDeps {
 export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnCompletionEffects["apply"] {
   const { turns, messages, reminders, workers, handover, triggers, projectCatalog } = deps;
   return (p, receipt, facts, previousRun) => {
+    if (deps.workerExit?.gate.original(receipt.sessionId, receipt.event.executionId) === false) return;
     const session = getAgentSession(db, receipt.sessionId);
     if (session === null || session.role === "assistant" || session.conversationId === null) return;
     if (!previousRun && receipt.event.ok && !receipt.event.interrupted && isAgentVendor(session.vendor)) deps.reportHealthIn(p, "driver", null, session.vendor);

@@ -121,6 +121,7 @@ export interface BaseProc<TOutcome = StartupOutcome> {
 }
 
 export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends BaseBatch> {
+  executionId?: string;
   id: SessionId;
   proc: TProc | null;
   inFlight: TBatch[];

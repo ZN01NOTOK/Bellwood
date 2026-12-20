@@ -1778,7 +1778,7 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
   .pane-handle[data-seam="joint"]::after {
     left: 50%;
   }
-  .pane-handle:hover::after,
+  .pane-handle[data-separator="focus"]::after,
   .pane-handle[data-separator="hover"]::after {
     background: var(--border-strong);
   }

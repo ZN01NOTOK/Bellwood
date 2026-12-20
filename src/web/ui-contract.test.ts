@@ -1463,6 +1463,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(findCssMotionViolations("ok.css", okCss)).toEqual([]);
 
       expect(findCssPhysicalPxViolations("bad.css", ".pane-handle-grip { width: 11px; height: 32px; }")).toHaveLength(2);
+      const overrides = `.pane-handle[data-seam="joint"] { margin-inline: 3px; width: calc(6px + 6px); }`;
+      expect(findCssPhysicalPxViolations("bad.css", okCss + overrides)).toHaveLength(2);
       const badCss = `
         [data-shell="desktop"] .chat-text { --text-body: var(--text-minor); }
         [data-router-turn] { --text-body: var(--text-minor); }

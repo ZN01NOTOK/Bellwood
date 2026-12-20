@@ -95,6 +95,53 @@ void it("keeps project list labels and group icons still while hovering a pinned
   }
 });
 
+void it("restores the divider hairline on pointer re-entry after a click or drag", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const { conversationId } = await workbench.client.createPm({ name: "Dividers", persona: "" });
+  const page = await workbench.openPage({ hash: "#/c/" + conversationId, viewport: { width: 1440, height: 900 } });
+  await page.getByRole("button", { name: "Show work panel" }).click();
+  await page.locator('[data-seam="gap"]').waitFor();
+  for (const [seam, edge] of [["joint", 2], ["gap", -3]] as const) {
+    const divider = page.locator(`[data-seam="${seam}"]`);
+    const line = () => divider.evaluate(el => {
+      const { getComputedStyle } = globalThis as unknown as {
+        getComputedStyle(element: unknown, pseudo: string): { width: string; backgroundColor: string };
+      };
+      const style = getComputedStyle(el, "::after");
+      return { width: style.width, color: style.backgroundColor };
+    });
+    const box = await divider.boundingBox();
+    assert.ok(box);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const away = () => page.mouse.move(720, y);
+    await away();
+    const rest = await line();
+    await page.mouse.move(x, y);
+    const hover = await line();
+    assert.equal(hover.width, "1px");
+    assert.notEqual(hover.color, rest.color);
+    await page.mouse.click(x, y);
+    await away();
+    assert.deepEqual(await line(), rest);
+    await page.mouse.move(x + edge, y);
+    assert.deepEqual(await line(), hover, seam + " after click");
+    await page.mouse.down();
+    await page.mouse.move(x + edge + 24, y, { steps: 3 });
+    const drag = await line();
+    assert.equal(drag.width, "1px");
+    assert.notEqual(drag.color, rest.color);
+    assert.notEqual(drag.color, hover.color);
+    await page.mouse.up();
+    assert.deepEqual(await line(), hover, seam + " on release");
+    await away();
+    assert.deepEqual(await line(), rest);
+    await page.mouse.move(x + 24, y);
+    assert.deepEqual(await line(), hover, seam + " after drag");
+  }
+});
+
 void it("keeps the PM name and every touch action visible on a narrow phone at XL", async (t) => {
   const workbench = await startWorkbench();
   t.after(() => workbench.close());

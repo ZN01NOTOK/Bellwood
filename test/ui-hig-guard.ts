@@ -155,14 +155,14 @@ function walkCssBlocks(
   }
 }
 
-function isAllowedPhysicalPxContext(header: string, ancestors: readonly string[], prop: string, pxAbs: number): boolean {
+function isAllowedPhysicalPxContext(header: string, ancestors: readonly string[], prop: string, value: string, pxAbs: number): boolean {
   if (pxAbs === 0) return true;
   if (header === ":root" || header === "@theme" || header === "@theme inline") return true;
   if (ancestors.some((a) => a === ":root" || a === "@theme" || a === "@theme inline")) return true;
   if (ancestors.some((a) => /pointer\s*:\s*coarse/i.test(a))) return true;
   if (ancestors.some((a) => /^@(?:-\w+-)?keyframes\b/i.test(a.trim()))) return true;
   if (header === '.pane-handle[data-seam="joint"]') {
-    return (prop === "width" && pxAbs === 6) || (prop === "margin-inline" && pxAbs === 3);
+    return (prop === "width" && value === "6px") || (prop === "margin-inline" && value === "-3px");
   }
   if (allSelectorsMatch(header, SCROLLBAR_SELECTOR_RE)) return true;
   // Hairlines, focus/tab indicators, checklist rail, and 1-2px optical offsets on pseudo-elements or inset lines.
@@ -189,7 +189,7 @@ export function findCssPhysicalPxViolations(file: string, rawCss: string): HigGu
       let match: RegExpExecArray | null;
       while ((match = CSS_PX_TOKEN_RE.exec(valueWithoutSafeEnv)) !== null) {
         const pxAbs = Math.abs(Number(match[1]));
-        if (!isAllowedPhysicalPxContext(header, ancestors, decl.prop, pxAbs)) {
+        if (!isAllowedPhysicalPxContext(header, ancestors, decl.prop, decl.value, pxAbs)) {
           offending.push(match[0]);
         }
       }

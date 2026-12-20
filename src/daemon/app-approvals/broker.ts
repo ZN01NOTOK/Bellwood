@@ -4,13 +4,13 @@ import {
   APP_APPROVAL_NATIVE_WAITS_PER_WORKER_MAX, type AppApprovalAnswer, type AppApprovalGate, type AppApprovalId,
   type AppApprovalRequest, type WorkerId,
 } from "../../shared/index.ts";
-import type { AppApprovalStore } from "../ledger/app-approvals.ts";
+import type { AppApprovalStore, GrantOutcome, GrantRecipients } from "../ledger/app-approvals.ts";
 
 export interface AppApprovalBrokerOptions {
   valid?: (input: AppApprovalRequest) => boolean;
   store: AppApprovalStore;
   /** After commit the listener reports whether any native request accepted the grant. */
-  onRowChanged: (listener: (id: AppApprovalId) => boolean) => () => void;
+  onRowChanged: (listener: (id: AppApprovalId, recipients?: GrantRecipients) => GrantOutcome) => () => void;
   workerIdOf?: (request: AppApprovalRequest) => WorkerId | null;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
@@ -20,14 +20,14 @@ export interface AppApprovalBrokerOptions {
 export interface AppApprovalBroker extends AppApprovalGate {
   /** Postcondition: resolves every open wait with "cancel", cancels timers, and unsubscribes; later requests resolve "decline". */
   close(): void;
-  hasLiveRequests(id: AppApprovalId): boolean;
+  recipients(id: AppApprovalId): GrantRecipients;
 }
 
-type Wait = (answer: AppApprovalAnswer) => boolean;
+type Wait = (answer: AppApprovalAnswer) => GrantOutcome;
 
 interface RowWaits {
   timer: { cancel(): void };
-  requests: Set<Wait>;
+  requests: Map<Wait, AppApprovalRequest>;
 }
 
 /**
@@ -46,20 +46,24 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
   const counts = new Map<WorkerId, number>();
   let closed = false;
 
-  function finishRow(id: AppApprovalId, answer: AppApprovalAnswer): boolean {
+  function finishRow(id: AppApprovalId, answer: AppApprovalAnswer): GrantOutcome {
     const row = rows.get(id);
-    if (row === undefined) return false;
+    if (row === undefined) return "declined";
     rows.delete(id);
     row.timer.cancel();
-    let accepted = false;
-    for (const finish of row.requests) if (finish(answer)) accepted = true;
-    return accepted;
+    let result: GrantOutcome = "declined";
+    for (const finish of row.requests.keys()) {
+      const outcome = finish(answer);
+      if (result === "declined" || outcome === "accepted") result = outcome;
+    }
+    return result;
   }
 
-  const unsubscribe = options.onRowChanged((id) => {
-    if (closed || !rows.has(id)) return false;
+  const unsubscribe = options.onRowChanged((id, recipients = "waiting") => {
+    if (closed || !rows.has(id)) return "declined";
     const status = store.getById(id)?.status;
-    return status !== "pending" && finishRow(id, status === "allowed" ? "accept" : "decline");
+    if (status === "pending") return "unknown";
+    return finishRow(id, recipients === "waiting" && status === "allowed" ? "accept" : "decline");
   });
 
   function arm(id: AppApprovalId, expiresAt: number): { cancel(): void } {
@@ -103,7 +107,7 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
       const id = lookup.approvalId;
       let row = rows.get(id);
       if (row === undefined) {
-        row = { timer: arm(id, lookup.expiresAt), requests: new Set() };
+        row = { timer: arm(id, lookup.expiresAt), requests: new Map() };
         rows.set(id, row);
       }
       const requests = row.requests;
@@ -111,7 +115,7 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
       return new Promise<AppApprovalAnswer>((resolve) => {
         const abort = () => finish("cancel");
         const finish: Wait = (answer) => {
-          if (!requests.delete(finish)) return false;
+          if (!requests.delete(finish)) return "declined";
           signal.removeEventListener("abort", abort);
           release?.();
           if (answer === "accept") {
@@ -119,13 +123,14 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
               if (options.valid?.(input) === false || signal.aborted || deliverGrant?.() === false) answer = "decline";
             } catch (error) {
               log?.(`App approval delivery failed: ${String(error)}`);
-              answer = "decline";
+              resolve("decline");
+              return "unknown";
             }
           }
           resolve(answer);
-          return answer === "accept";
+          return answer === "accept" ? "accepted" : "declined";
         };
-        requests.add(finish);
+        requests.set(finish, input);
         signal.addEventListener("abort", abort, { once: true });
         if (signal.aborted || closed) finish("cancel");
       });
@@ -139,7 +144,12 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
 
   return {
     request,
-    hasLiveRequests: (id) => (rows.get(id)?.requests.size ?? 0) > 0,
+    recipients(id) {
+      const requests = rows.get(id)?.requests;
+      if (!requests?.size) return "none";
+      for (const input of requests.values()) if (!input.executionId || options.valid?.(input) !== false) return "waiting";
+      return "ineligible";
+    },
     processEnded(sessionId, processKey) {
       if (closed) return;
       try {

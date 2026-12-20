@@ -416,20 +416,166 @@ it("handles cancellation between the decision and delivery without waking a Work
 
 it("does not publish approval side effects before commit or on a late decision", async () => {
   const { e, ask, allow, notices, queued } = appFixture();
-  const native = ask("rollback");
+  const controller = new AbortController();
+  const native = ask("rollback", controller);
   const { store, broker } = w.appApprovals;
   const id = store.listPendingSummaries()[0]!.id;
   release(e);
   vi.spyOn(w.messages, "settleAskIn").mockImplementationOnce(() => { throw new Error("rollback"); });
   expect(() => allow(id)).toThrow("rollback");
   expect(store.getById(id)?.status).toBe("pending");
-  expect(broker.hasLiveRequests(id)).toBe(true);
+  controller.abort();
+  expect(await native).toBe("cancel");
   expect(notices()).toEqual([]);
   broker.processEnded(e.sessionId, store.getById(id)!.processKey);
-  expect(await native).toBe("decline");
   expect(() => allow(id)).toThrow(/already ended/);
   expect(queued()).toEqual([]);
   expect(notices()).toEqual([]);
+});
+
+function failManualNotice() {
+  f.db.exec(`CREATE TEMP TRIGGER fail_notice BEFORE INSERT ON messages WHEN NEW.text LIKE '%手动续发%'
+    BEGIN SELECT RAISE(ABORT,'injected_notice_write_failure'); END;`);
+  return () => f.db.exec("DROP TRIGGER fail_notice");
+}
+
+it("rolls back an ineligible grant with its manual notice and settles only on retry", async () => {
+  const { e, ask, allow, queued, notices, checkNotice } = appFixture();
+  const native = ask("first");
+  const { store, broker } = w.appApprovals;
+  const card = store.listPendingSummaries()[0]!;
+  release(e);
+  const other = ready(start("second"));
+  const restore = failManualNotice();
+  expect(() => allow(card.id)).toThrow("injected_notice_write_failure");
+  expect(store.getById(card.id)?.status).toBe("pending");
+  expect(f.ledger.getMessage(card.messageId!)?.meta).not.toHaveProperty("answered");
+  expect(broker.recipients(card.id)).toBe("ineligible");
+  expect(notices()).toEqual([]);
+  restore();
+  expect(allow(card.id).approval.status).toBe("allowed");
+  expect(await native).toBe("decline");
+  allow(card.id);
+  checkNotice(card.id);
+  expect(queued()).toEqual([]);
+  expect(exit.current(other.workerId)).toEqual(other);
+});
+
+it("never writes a native grant until its recovery marker commits", async () => {
+  const { state, request, allow, notices } = appFixture();
+  const writes: Array<[string, boolean]> = [];
+  const native = answerCodexAppApproval({
+    gate: f.ledger.appApprovals, state, request: request("1"), requestId: 1,
+    write(line) { writes.push([JSON.parse(line).result.action, f.db.inTransaction]); },
+  });
+  const { store } = w.appApprovals;
+  const card = store.listPendingSummaries()[0]!;
+  f.db.exec(`CREATE TEMP TRIGGER fail_marker BEFORE UPDATE OF meta ON messages
+    WHEN json_extract(NEW.meta,'$.unconfirmedAppGrant') IS NOT NULL
+    BEGIN SELECT RAISE(ABORT,'injected_marker_failure'); END;`);
+  expect(() => allow(card.id)).toThrow("injected_marker_failure");
+  expect(store.getById(card.id)?.status).toBe("pending");
+  expect(writes).toEqual([]);
+  f.db.exec("DROP TRIGGER fail_marker");
+  allow(card.id);
+  await native;
+  allow(card.id);
+  expect(writes).toEqual([["accept", false]]);
+  expect(notices()).toEqual([]);
+});
+
+function checkUnknown(id: number, workerId: number, rows: unknown[]) {
+  expect(rows).toEqual([{
+    conversation_id: f.pm.conversation.id, session_id: null, status: null,
+    text: expect.stringMatching(new RegExp(`Worker #${workerId}.*app:${id}.*无法核实.*手动续发`)),
+  }]);
+  expect(JSON.stringify(rows)).not.toMatch(/未恢复|未收到|无人收到/);
+}
+
+function restartGrantTwice(e: exits.Execution, id: number, unknown: boolean) {
+  const paths = { stateDir: f.root, dbFile: join(f.root, "grant.sqlite") };
+  f.db.run("VACUUM INTO ?", paths.dbFile);
+  for (let boot = 1; boot <= 2; boot++) {
+    const { db } = openStore(paths);
+    const ledger = createLedger(db, { pmHomeRoot: join(f.root, "pm"), userHome: f.root });
+    try {
+      ledger.recoverAfterRestart();
+      expect(db.get("SELECT status FROM worker_app_approvals WHERE id=?", id)).toEqual({ status: "revoked" });
+      expect(() => ledger.decideAppApproval!(id, { decision: "allow", clientId: "click" })).toThrow(/ended/);
+      const rows = db.all("SELECT conversation_id,session_id,status,text FROM messages WHERE text LIKE '%手动续发%'");
+      if (unknown) checkUnknown(id, e.workerId, rows);
+      else expect(rows).toEqual([]);
+      expect(db.all("SELECT id FROM messages WHERE session_id=? AND status='queued'", e.sessionId)).toEqual([]);
+      expect(db.get("SELECT execution_id FROM worker_resource_holds")).toEqual({ execution_id: e.executionId });
+    } finally {
+      ledger.close();
+      db.close();
+    }
+  }
+}
+
+it.each(["retry", "restart", "sent", "mixed"])("recovers a committed native grant once after %s", async mode => {
+  const { e, state, request, allow, queued, notices } = appFixture();
+  const writes: string[] = [];
+  const send = (key: string, valid: boolean) => answerCodexAppApproval({
+    gate: f.ledger.appApprovals, state, request: request(key), requestId: key, valid: () => valid,
+    write(line) {
+      writes.push(JSON.parse(line).result.action);
+      if (mode === "sent") {
+        f.db.exec(`CREATE TEMP TRIGGER fail_ack BEFORE UPDATE OF meta ON messages
+          BEGIN SELECT RAISE(ABORT,'injected_ack_failure'); END;`);
+      }
+    },
+  });
+  const first = send("one", mode === "sent" || mode === "mixed");
+  const second = mode === "mixed" ? send("two", false) : undefined;
+  const card = w.appApprovals.store.listPendingSummaries()[0]!;
+  const restore = failManualNotice();
+  const actions = listActions(f.db);
+  expect(allow(card.id).approval.status).toBe("allowed");
+  await Promise.all([first, second]);
+  const expected = mode === "mixed" ? ["accept", "decline"] : [mode === "sent" ? "accept" : "decline"];
+  expect(writes).toEqual(expected);
+  expect(notices()).toEqual([]);
+  expect(f.ledger.getMessage(card.messageId!)?.meta).not.toHaveProperty("unconfirmedAppGrant");
+  if (mode === "retry") {
+    expect(() => allow(card.id)).toThrow("injected_notice_write_failure");
+    expect(w.appApprovals.store.getById(card.id)?.status).toBe("allowed");
+    expect(notices()).toEqual([]);
+  }
+  restore();
+  if (mode === "sent") f.db.exec("DROP TRIGGER fail_ack");
+  if (mode === "retry" || mode === "mixed") {
+    expect(allow(card.id).approval.status).toBe("allowed");
+    allow(card.id);
+    if (mode === "retry") checkUnknown(card.id, e.workerId, notices());
+    else expect(notices()).toEqual([]);
+  }
+  expect(writes).toEqual(expected);
+  expect(queued()).toEqual([]);
+  expect(listActions(f.db)).toEqual(actions);
+  restartGrantTwice(e, card.id, mode !== "mixed");
+});
+
+it.each([true, false])("handles an uncertain native write with a second recipient, accepted=%s", async accepted => {
+  const { e, state, request, allow, notices, queued } = appFixture();
+  const writes: string[] = [];
+  const answer = (key: string, valid: boolean) => answerCodexAppApproval({
+    gate: f.ledger.appApprovals, state, request: request(key), requestId: key, valid: () => valid,
+    write(line) {
+      writes.push(JSON.parse(line).result.action);
+      if (key === "1") throw new Error("uncertain write");
+    },
+  });
+  const pending = [answer("1", true), answer("2", accepted)];
+  const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
+  expect(allow(id).approval.status).toBe("allowed");
+  await Promise.all(pending);
+  allow(id);
+  expect(writes).toEqual(["accept", accepted ? "accept" : "decline"]);
+  expect(queued()).toEqual([]);
+  if (accepted) expect(notices()).toEqual([]);
+  else checkUnknown(id, e.workerId, notices());
 });
 
 it("resumes shared failures in Worker order and records the losing original input", () => {

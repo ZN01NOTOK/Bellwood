@@ -15,12 +15,13 @@ export function tryAutomatic(w: WorkersCtx, p: Pending, worker: WorkerDbRow, ref
   }
 }
 
-export function manualResumeIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, ref: string, reason: string, ids: readonly number[] = []) {
+export function manualResumeIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, ref: string, reason: string | null, ids: readonly number[] = []) {
   const uuid = `manual-resume:${worker.id}:${ref}`;
   const meta = { event: "driver.warning", sessionId: workerSession(w, worker).id, uuid } as const;
   const original = ids.length ? `，原消息 #${ids.join("、#")}` : "";
-  w.messages.insertSystemMessage(p, worker.pm_conversation_id, meta,
-    `Worker #${worker.id} 未恢复（${ref}${original}）。${reason}，请由项目经理手动续发。`);
+  w.messages.insertSystemMessage(p, worker.pm_conversation_id, meta, reason === null
+    ? `Worker #${worker.id}（${ref}）的应用许可无法核实是否送达，请项目经理核对后再决定是否手动续发。`
+    : `Worker #${worker.id} 未恢复（${ref}${original}）。${reason}，请由项目经理手动续发。`);
 }
 
 export function stageResourceWork<T>(db: Db, p: Pending, run: (staged: Pending) => T): T {

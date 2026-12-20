@@ -26,11 +26,14 @@ import type {
 } from "../../shared/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 
+export type GrantRecipients = "none" | "ineligible" | "waiting";
+export type GrantOutcome = "accepted" | "declined" | "unknown";
+
 export interface AppApprovalsDeps {
   ctx: LedgerContext;
-  hasLiveRequests?: (id: AppApprovalId) => boolean;
-  onRowChanged?: (id: AppApprovalId) => boolean;
-  onUndeliveredIn?: (p: Pending, row: AppApprovalRecord) => void;
+  recipients?: (id: AppApprovalId) => GrantRecipients;
+  onRowChanged?: (id: AppApprovalId, recipients?: GrantRecipients) => GrantOutcome;
+  onUndeliveredIn?: (p: Pending, row: AppApprovalRecord, outcome: "declined" | "unknown") => void;
   insertCardMessageIn: (
     p: Pending,
     input: { pmId: PmId; conversationId: ConversationId; ref: AppApprovalRef; text: string },
@@ -129,8 +132,53 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
   const { db, now, write } = deps.ctx;
   const byId = (id: AppApprovalId) => db.get<ApprovalRow>(`${SELECT} WHERE a.id = ?`, id);
 
-  const endIn = (p: Pending, rows: readonly Pick<ApprovalRow, "id" | "status" | "messageId" | "sessionId">[], at: number) => {
+  const clearMarker = (row: ApprovalRow) => db.run(
+    `UPDATE messages SET meta=json_remove(meta,'$.unconfirmedAppGrant')
+     WHERE id=? AND conversation_id=? AND json_valid(meta) AND json_extract(meta,'$.unconfirmedAppGrant')=?`,
+    row.messageId, row.conversationId, row.id,
+  ).changes;
+
+  function recoverGrantIn(p: Pending, row: ApprovalRow) {
+    if (row.status === "allowed" && row.workerStatus === "open" && clearMarker(row)) {
+      deps.onUndeliveredIn?.(p, row, "unknown");
+    }
+  }
+
+  function routeGrantIn(p: Pending, row: ApprovalRow) {
+    const { id, workerId } = row;
+    const recipients = deps.recipients?.(id) ?? "none";
+    const tracked = recipients === "waiting" && !!deps.ctx.workerExit?.gate.slotOf(workerId);
+    if (recipients === "none") {
+      deps.notifyWorkerIn(p, workerId, `【系统】用户已允许 Computer Use 控制 ${row.appName}（${row.appId}），本次运行内有效，可以重试。`, id);
+    } else if (recipients === "ineligible") {
+      deps.onUndeliveredIn?.(p, row, "declined");
+    } else if (tracked) {
+      // Commit the marker before native I/O so a lost receipt can never cause an automatic resend.
+      const marked = db.run(
+        `UPDATE messages SET meta=json_set(meta,'$.unconfirmedAppGrant',?)
+         WHERE id=? AND conversation_id=? AND json_extract(meta,'$.appApprovalRef.approvalId')=?`,
+        id, row.messageId, row.conversationId, id,
+      );
+      if (!marked.changes) throw fail("conflict", "App approval card not found");
+    }
+    p.after.push(() => {
+      const outcome = deps.onRowChanged?.(id, recipients) ?? "unknown";
+      if (recipients !== "waiting") return;
+      if (outcome === "accepted") {
+        if (tracked) clearMarker(row);
+        return;
+      }
+      write(pending => {
+        const grant = byId(id);
+        if (grant?.status !== "allowed" || grant.workerStatus !== "open") return;
+        if (!tracked || clearMarker(grant)) deps.onUndeliveredIn?.(pending, grant, outcome);
+      });
+    });
+  }
+
+  const endIn = (p: Pending, rows: readonly ApprovalRow[], at: number) => {
     for (const row of rows) {
+      recoverGrantIn(p, row);
       const status = row.status === "pending" ? "expired" : "revoked";
       db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = COALESCE(decided_by, 'system'),
               ended_at = ?, updated_at = ? WHERE id = ?`, status, at, at, row.id);
@@ -191,6 +239,7 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         if (row === undefined) throw fail("not_found", "App approval card not found");
         const status = input.decision === "allow" ? "allowed" : "denied";
         if (row.status === status && row.decisionClientId === input.clientId) {
+          recoverGrantIn(p, row);
           return { approval: recordOf(row), workerStatus: row.workerStatus };
         }
         const at = now();
@@ -201,19 +250,10 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = 'user', decision_client_id = ?,
           decided_at = ?, updated_at = ? WHERE id = ?`, status, input.clientId, at, at, id);
         if (row.messageId !== null) deps.settleCardMessageIn(p, row.messageId, { by: "answer", chosenOption: APP_APPROVAL_SETTLED_LABELS[status] });
-        const waiting = status === "allowed" && deps.hasLiveRequests?.(id) === true;
-        if (status === "allowed" && !waiting) {
-          deps.notifyWorkerIn(p, row.workerId, `【系统】用户已允许 Computer Use 控制 ${row.appName}（${row.appId}），本次运行内有效，可以重试。`, id);
-        }
-        p.after.push(() => {
-          const accepted = deps.onRowChanged?.(id);
-          if (!waiting || accepted) return;
-          write(pending => {
-            const grant = byId(id);
-            if (grant?.status === "allowed" && grant.workerStatus === "open") deps.onUndeliveredIn?.(pending, grant);
-          });
-        });
-        return { approval: recordOf(byId(id)!), workerStatus: row.workerStatus };
+        const decided = byId(id)!;
+        if (status === "allowed") routeGrantIn(p, decided);
+        else p.after.push(() => deps.onRowChanged?.(id));
+        return { approval: recordOf(decided), workerStatus: row.workerStatus };
       });
     },
     endProcess(sessionId, processKey, _reason) {

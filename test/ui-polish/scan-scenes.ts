@@ -1,7 +1,7 @@
 import type { Locator } from "playwright";
 import { hang } from "./patches.ts";
 import { spinnerPaint } from "./scan-paint.ts";
-import { memoryEdge, type Probe } from "./scan-probe.ts";
+import { memoryEdge, settleAnimations, type Probe } from "./scan-probe.ts";
 import type { Scene } from "./scan-spec.ts";
 
 const button = (area: Locator, name: string) => area.getByRole("button", { name, exact: true });
@@ -199,12 +199,14 @@ async function switches(p: Probe, settings: boolean) {
     await page.mouse.move(0, 0);
     start("General notifications off");
     await inspect("Notifications", notifications, { ...pill, fill: spec.off, checked: "false", disabled: false, hit: "yes" });
+    start("Resources confirmation off");
     await page.getByRole("tab", { name: "Resources" }).click();
     await page.getByText("#42 Fix auth flow", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Delete…", exact: true }).first().click();
-    await track.waitFor();
+    await settleAnimations(page.getByRole("dialog", { name: "Delete workspace?", exact: true }));
+  } else {
+    start("Triggers off");
   }
-  start(settings ? "Resources confirmation off" : "Triggers off");
   await inspect(settings ? label : "周五汇总 enabled", settings ? track : page.getByRole("switch", { name: "周五汇总 enabled" }),
     { ...pill, fill: spec.off, checked: "false", disabled: false, hit: "yes" }, true);
   if (settings) await track.click();

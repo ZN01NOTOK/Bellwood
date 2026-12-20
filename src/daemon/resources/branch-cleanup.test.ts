@@ -66,7 +66,7 @@ afterEach(() => {
 function makeLedger(workers: ManagedBranchWorkerRef[], projects?: ManagedBranchProject[]): BranchCleanupLedger {
   const activeProjects = projects ?? [{ projectId: 1, projectName: "demo", repoFolder: repo }];
   return {
-    listActiveProjectRepos: () => activeProjects,
+    listBranchProjects: () => [...activeProjects],
     listManagedBranchWorkers: (projectId) => workers.filter((w) => w.projectId === projectId),
   };
 }
@@ -199,6 +199,23 @@ describe("createBranchCleanup", () => {
     expect(branchExists("hub/30-discard")).toBe(false);
   });
 
+  it.each(["manual", "automatic"])("preserves a new owner during %s Git checks", async (mode) => {
+    const branch = "hub/late";
+    git(repo, "branch", branch);
+    const folder = join(repo, "sub");
+    mkdirSync(folder);
+    const projects = [{ projectId: 1, projectName: "main", repoFolder: repo }];
+    const ledger = makeLedger([
+      { workerId: 1, projectId: 2, branch, baseCommit: null, status: "ended", inActiveGraph: false, exitBlocked: true, endedAt: T0 },
+    ], projects);
+    const cleanup = createBranchCleanup({ ledger, log: () => {} });
+    const discard = mode === "manual" ? cleanup.discardBranch(repo, branch) : cleanup.runOnce();
+    projects.push({ projectId: 2, projectName: "peer", repoFolder: folder });
+    if (mode === "manual") await expect(discard).rejects.toThrow(/still used/);
+    else await expect(discard).resolves.toMatchObject({ deleted: [] });
+    expect(branchExists(branch)).toBe(true);
+  });
+
   it("rejects discardBranch for protected or non-managed branches", async () => {
     const base = git(repo, "rev-parse", "HEAD");
     createCommitOnBranch("feature/not-hub", "n.txt", "n\n");
@@ -221,7 +238,7 @@ describe("createBranchCleanup", () => {
     const controller = new AbortController();
     let ledgerCallsAfterAbort = 0;
     const ledger: BranchCleanupLedger = {
-      listActiveProjectRepos: () => [{ projectId: 1, projectName: "demo", repoFolder: repo }],
+      listBranchProjects: () => [{ projectId: 1, projectName: "demo", repoFolder: repo }],
       listManagedBranchWorkers: () => {
         if (controller.signal.aborted) ledgerCallsAfterAbort++;
         return [];

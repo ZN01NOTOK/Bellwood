@@ -44,6 +44,7 @@ const TRASH_REPO_FILE = ".repo";
 const OUT_OF_QUOTA = Symbol("out-of-quota");
 
 export interface WorktreeCleanupLedger {
+  readonly branchOwners: import("./resources/branch-cleanup.ts").BranchCleanupLedger;
   listEndedWorktreeWorkers(): EndedWorktreeCandidate[];
   isWorkerCleanable(workerId: WorkerId): boolean;
 }
@@ -600,6 +601,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
   };
 
   const holdDeps = {
+    branchOwners: ledger.branchOwners,
     repoLock,
     mergeVerdicts,
     listEndedWorktreeWorkers: () => ledger.listEndedWorktreeWorkers(),

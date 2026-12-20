@@ -219,8 +219,9 @@ export function createDriverEventDrain(options: DriverEventDrainOptions) {
     },
     onSettled(receipt: TurnCompletionReceipt) {
       const queue = queues.get(receipt.sessionId);
-      const head = queue?.items[0];
-      if (queue === undefined || head === undefined || !("receipt" in head) || head.receipt.sequence !== receipt.sequence) return;
+      if (!queue) return options.onQueueEmpty?.(receipt.sessionId);
+      const head = queue.items[0];
+      if (head === undefined || !("receipt" in head) || head.receipt.sequence !== receipt.sequence) return;
       queue.waiting = false;
       queue.items.shift();
       drain(receipt.sessionId, queue, true);

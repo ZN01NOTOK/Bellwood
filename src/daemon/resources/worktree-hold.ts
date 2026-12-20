@@ -18,9 +18,12 @@ import {
 } from "../git/index.ts";
 import { roundSnapshots } from "../git/merge-verdict-cache.ts";
 import type { EndedWorktreeCandidate } from "../ledger/index.ts";
+import type { BranchCleanupLedger } from "./branch-cleanup.ts";
+import { branchGroupFor } from "./branch-owners.ts";
 import { measureDirectoryUsage } from "./inspector.ts";
 
 export interface WorktreeHoldDeps {
+  readonly branchOwners: BranchCleanupLedger;
   readonly listEndedWorktreeWorkers: () => EndedWorktreeCandidate[];
   readonly isWorkerCleanable: (workerId: WorkerId) => boolean;
   readonly isManagedPath: (worktreePath: string) => boolean;
@@ -155,6 +158,8 @@ export async function discardWorktreeFor(
   await deps.emptyTrash();
   deps.git.signal?.throwIfAborted();
   if (options?.deleteBranch && !candidate.review && candidate.branch.startsWith("hub/")) {
+    const group = await branchGroupFor(deps.branchOwners, deps.repoLock, deps.git, { folder: candidate.repoFolder, branch: candidate.branch }, true);
+    if (!group) return { removedBytes: disk.bytes };
     await deps.repoLock.run(candidate.repoFolder, async () => {
       if (!deps.isWorkerCleanable(workerId)) return;
       let existing;
@@ -167,7 +172,10 @@ export async function discardWorktreeFor(
         throw error;
       }
       const branch = existing.find((b) => b.name === candidate.branch && b.checkedOutPath === null);
-      if (branch !== undefined) await deleteLocalBranch(candidate.repoFolder, branch.name, branch.commit, deps.git);
+      if (branch !== undefined) {
+        await deleteLocalBranch(candidate.repoFolder, branch.name, branch.commit, deps.git,
+          () => deps.isWorkerCleanable(workerId) && group.canDelete(branch.name));
+      }
     }, deps.git.signal);
   }
   return { removedBytes: disk.bytes };

@@ -1247,7 +1247,7 @@ describe("worktree cleanup deduplication, timeout containment, and abort accepta
       paths: resolveHubPaths({ AGENT_HUB_HOME: dataHome }, root),
       decisions,
       worktrees: createWorktreeCleanup({ ledger, worktreesDir, log }),
-      branches: createBranchCleanup({ ledger: { listActiveProjectRepos: () => [], listManagedBranchWorkers: () => [] }, log }),
+      branches: createBranchCleanup({ ledger: { listBranchProjects: () => [], listManagedBranchWorkers: () => [] }, log }),
       sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "session-tmp.json"), tmpRoot: join(root, "tmp") }),
       processes: { trackedCount: 0, listLeakedTaggedProcesses: async () => [], reapTaggedProcess: async () => false },
       runDbRetention: async () => ({ rows: 0, pages: 0 }),
@@ -2011,6 +2011,7 @@ describe("review detached worktree cleanup regressions", () => {
     let callsAfterStop = 0;
     let stopped = false;
     const stubLedger = {
+      branchOwners: ledger.branchOwners,
       listEndedWorktreeWorkers: () => {
         if (stopped) callsAfterStop++;
         return [];

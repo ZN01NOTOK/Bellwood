@@ -84,6 +84,7 @@ export interface SqliteLedger extends Ledger {
   purgeExpiredRouterAndGraphRecords(nowMs?: number, maxRows?: number): { rows: number; more: boolean };
   purgeGrowingTables(nowMs?: number, maxRows?: number): TableRetentionBatch;
   trimEndedWorkerSteps(sessionId: SessionId): number;
+  readonly branchOwners: ReturnType<typeof createLedgerWorkers>["cleanup"]["branchOwners"];
   listEndedWorktreeWorkers(): EndedWorktreeCandidate[];
   isReviewWorktreeSession(sessionId: SessionId): boolean;
   isWorkerCleanable(workerId: WorkerId): boolean;
@@ -679,7 +680,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     onSessionDrained: (id) => { if (!closing.signal.aborted) handover.onSessionQuiescent(id); },
     onQueueEmpty: (id) => { if (!closing.signal.aborted) { stopSettlement.onSessionDrained(id); ctx.workerExit?.recheck(id); } },
   });
-  if (ctx.workerExit) subscribe(ctx.commitListeners, ctx.workerExit.watchLedger(id => closing.signal.aborted || driverEvents.hasPending(id)));
+  ctx.workerExit?.setPendingEvents(id => closing.signal.aborted || driverEvents.hasPending(id));
   return {
     postUserMessage: messages.postUserMessage,
     postedUserMessageId: messages.postedUserMessageId,
@@ -780,6 +781,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         failSessionSendIn(db, p, action, error, { turns, messages }); workers.actionFailedIn(p, action, error); handover.actionFailedIn(p, action);
         if (action.type === "session.send") fallback.maybeFallbackIn(p, action.params.sessionId, [action.params.messageId]);
         triggers.actionFailedIn(p, action);
+        if (action.type === "session.send") p.after.push(() => ctx.workerExit?.recheck(action.params.sessionId));
       });
     },
     onSessionQuiescent(sessionId) {
@@ -854,9 +856,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     onReviewVerified: workers.onReviewVerified,
 
     syncPersonaFiles: persona.syncPersonaFiles,
-    listEndedWorktreeWorkers: workers.listEndedWorktreeWorkers,
-    isReviewWorktreeSession: workers.isReviewWorktreeSession,
-    isWorkerCleanable: workers.isWorkerCleanable,
+    ...workers.cleanup,
     getRouterDigest: router.getDigest,
     getRouterSettings: router.getSettings,
     exportRouterConfig: router.exportConfig,

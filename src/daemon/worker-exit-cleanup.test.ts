@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ENV_SESSION_OWNER_TAG, PM_ARCHIVE_RETENTION_MS, TURN_COMPLETION_RETRY_MAX_MS } from "../shared/limits.ts";
-import { resolveHubPaths } from "../shared/paths.ts";
+import { resolveHubPaths, workerSetupLogPath } from "../shared/paths.ts";
 import { listActions } from "./actions/index.ts";
 import { createMultiVendorDriver } from "./driver/multi-driver.ts";
 import { createSessionEndHandler } from "./handlers.ts";
@@ -55,7 +56,17 @@ function fixture() {
     scope.sideChatMemory.cleanupEmptyRoot();
     await f.close();
   };
-  return { db, f, runtime, id, sid, e, paths, reopen, scope, dirs, platform, processes, revoke, end, stop, close };
+  const resourcesFor = () => {
+    const sessionScope = reopen();
+    return startDaemonResources({
+      db, paths, ledger: f.ledger, sessionScope, sessionProcesses: processes, runningTriggerIds: () => new Set(),
+      worktrees: { runOnce: async () => [], scheduleReviewCleanup() {}, inspectHeldWorktrees: async () => [],
+        discardWorktree: async () => ({ removedBytes: 0 }), stop: async () => {} },
+      processLedger: { size: 0 } as ProcessLedger, feishuPosts: { prunePosts: () => 0 }, feishuOfflineInbox: { expire: () => [] },
+      uploadsDir: paths.uploadsDir, sentFilesDir: paths.sentFilesDir, extraWorktreeRoots: () => [], log() {},
+    });
+  };
+  return { resourcesFor, db, f, runtime, id, sid, e, paths, reopen, scope, dirs, platform, processes, revoke, end, stop, close };
 }
 
 it.each(["scan", "cwd", "survivor", "missing result", "missing adapter", "legacy"] as const)("retains protected files and worktree on incomplete reap (%s)", async (failure) => {
@@ -149,7 +160,7 @@ it("does not block a protected peer or promote a lost summary on restart", async
 });
 
 it("protects ended directories across restart, resource cleanup and discard while leaving unrelated sessions cleanable", async () => {
-  const { db, f, sid, paths, reopen, scope, dirs, processes, stop, close } = fixture();
+  const { resourcesFor, db, f, id, paths, sid, reopen, scope, dirs, stop, close } = fixture();
   try {
     const other = f.hub("worker.start", { title: "Other", task: "Test", noWorktree: true }).data.worker;
     const peer = f.sessionOf(other.id);
@@ -158,14 +169,11 @@ it("protects ended directories across restart, resource cleanup and discard whil
     stop();
     const store = createSessionStore(db);
     for (const id of [sid, peer]) store.update(id, { status: "ended", pid: null });
-    const sessionScope = reopen();
-    const resources = startDaemonResources({
-      db, paths, ledger: f.ledger, sessionScope, sessionProcesses: processes, runningTriggerIds: () => new Set(),
-      worktrees: { runOnce: async () => [], scheduleReviewCleanup() {}, inspectHeldWorktrees: async () => [],
-        discardWorktree: async () => ({ removedBytes: 0 }), stop: async () => {} },
-      processLedger: { size: 0 } as ProcessLedger, feishuPosts: { prunePosts: () => 0 }, feishuOfflineInbox: { expire: () => [] },
-      uploadsDir: paths.uploadsDir, sentFilesDir: paths.sentFilesDir, extraWorktreeRoots: () => [], log() {},
-    });
+    mkdirSync(paths.setupLogsDir, { recursive: true });
+    const log = workerSetupLogPath(paths.setupLogsDir, id);
+    writeFileSync(log, "setup");
+    utimesSync(log, 1, 1);
+    const resources = resourcesFor();
     try {
       const inspector = resources.inspector;
       const held = (await inspector.inspect()).held.filter((item) => item.kind === "temp_dir");
@@ -175,6 +183,7 @@ it("protects ended directories across restart, resource cleanup and discard whil
         await expect.soft(inspector.decide({ kind: "temp_dir", action: "discard", targetKey })).rejects.toThrow();
       }
       await inspector.runCleanup();
+      expect.soft(existsSync(log)).toBe(true);
       expect(existsSync(clean)).toBe(false);
       expect.soft(dirs.map(existsSync)).toEqual([true, true]);
     } finally {
@@ -251,7 +260,12 @@ it.each(["before", "after", "unpersisted", "background", "closed", "stale", "res
       if (order === "background") {
         expect(runtime.read(e).state).toBe("busy");
         expect(dirs.every(existsSync)).toBe(true);
+        const reads = vi.spyOn(db, "get");
+        const exitReads = () => reads.mock.calls.filter((call) => call.includes(e.executionId));
+        f.ledger.refreshSessionState(f.pm.sessionId);
+        expect.soft(exitReads()).toHaveLength(0);
         f.ledger.refreshSessionState(sid);
+        expect(exitReads().length).toBeGreaterThan(0);
       }
     }
     expect(runtime.read(e).state).toBe("confirmed");
@@ -260,6 +274,64 @@ it.each(["before", "after", "unpersisted", "background", "closed", "stale", "res
     f.ledger.refreshSessionState(sid);
     expect(remove).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(dirs.map(existsSync)).toEqual([false, false]));
+  } finally {
+    await close();
+  }
+});
+
+it("keeps a detached branch through another project until its archived owner seals", async () => {
+  const { resourcesFor, db, f, id, stop, end, close } = fixture();
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com",
+    "-c", "commit.gpgsign=false", ...args], {
+      cwd: f.folder, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(f.root, "empty") },
+    }).trim();
+  try {
+    const { branch } = db.get<{ branch: string }>("SELECT branch FROM workers WHERE id=?", id)!;
+    git("init", "-q", "-b", "main");
+    git("commit", "-qm", "base", "--allow-empty");
+    const folder = join(f.root, "linked");
+    git("worktree", "add", "-q", "-b", branch, folder);
+    git("-C", folder, "checkout", "-q", "--detach");
+    f.ledger.createPm({ name: "Linked", folder, persona: "" });
+    stop();
+    f.ledger.archivePm(f.pm.pm.id);
+    db.run("UPDATE workers SET updated_at=1 WHERE id=?", id);
+    const resources = resourcesFor();
+    try {
+      await resources.inspector.runCleanup();
+      expect.soft(git("branch", "--list", branch)).toBe(branch);
+      await end();
+      await resources.inspector.runCleanup();
+      expect(git("branch", "--list", branch)).toBe("");
+    } finally {
+      await resources.stop();
+    }
+  } finally {
+    await close();
+  }
+});
+
+it.each(["receipt", "approval"] as const)("releases once after a late %s without a driver queue", async (blocker) => {
+  const { db, f, runtime, id, sid, e, scope, stop, end, close } = fixture();
+  try {
+    stop();
+    if (blocker === "receipt") {
+      db.run("INSERT INTO turn_completions(session_id,event,facts,next_attempt_at) VALUES(?, '{}', '{}', 0)", sid);
+      db.run("INSERT INTO turn_completion_watermarks(session_id,sequence) VALUES(?,1)", sid);
+    } else {
+      db.run(`INSERT INTO worker_sandbox_approvals(worker_id,pm_id,conversation_id,vendor,capabilities_json,task_summary,max_time_ms,status,created_at,updated_at)
+        VALUES(?,?,?,'claude','[]','',1,'revoked',0,0)`, id, f.pm.pm.id, f.pm.conversation.id);
+      db.run(`INSERT INTO worker_app_approvals(worker_id,session_id,sandbox_approval_id,pm_id,conversation_id,vendor,process_key,app_id,app_name,status,created_at,expires_at,updated_at)
+        VALUES(?,?,1,?,?,'claude','late','test','test','pending',0,1,0)`, id, sid, f.pm.pm.id, f.pm.conversation.id);
+    }
+    const remove = vi.spyOn(scope.tmp, "remove");
+    await end();
+    expect(runtime.read(e).state).toBe("busy");
+    if (blocker === "receipt") f.ledger.recoverAfterRestart();
+    else f.ledger.appApprovals.processEnded(sid, "late");
+    expect(runtime.read(e).state).toBe("confirmed");
+    f.ledger.refreshSessionState(sid);
+    expect(remove).toHaveBeenCalledTimes(1);
   } finally {
     await close();
   }

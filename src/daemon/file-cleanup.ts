@@ -12,6 +12,8 @@ import {
   SETUP_LOGS_RETENTION_DAYS,
   UPLOADS_DISK_MAX_BYTES,
 } from "../shared/index.ts";
+import type { Db } from "./store/index.ts";
+import { blocksWorkerCleanup, HAS_WORKER_EXIT_EVIDENCE } from "./ledger/workers/exit-evidence.ts";
 import { UPLOAD_ID } from "./uploads.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -24,7 +26,7 @@ export interface ManagedFileCleanupOptions {
   readonly uploadsMaxBytes?: number;
   readonly sentFilesMaxBytes?: number;
   readonly setupLogsMaxFiles?: number;
-  readonly isWorkerOpen?: (workerId: number) => boolean;
+  readonly setupLogPolicy?: SetupLogPolicy;
   readonly now?: () => number;
 }
 
@@ -124,9 +126,22 @@ function cleanupUploadLikeDir(
   return { removedFiles, removedBytes };
 }
 
+type SetupLogPolicy = (workerId: number) => "protected" | "purged" | "ordinary";
+
+export function setupLogPolicy(db: Db): SetupLogPolicy {
+  return (id) => {
+    const row = db.get<{ status: string; purged: number; tracked: number }>(
+      `SELECT status, EXISTS(SELECT 1 FROM conversation_purges WHERE conversation_id=w.worker_conversation_id) purged,
+         (${HAS_WORKER_EXIT_EVIDENCE}) tracked
+       FROM workers w WHERE id=?`, id);
+    if (row?.status === "open" || (row?.tracked && blocksWorkerCleanup(db, id))) return "protected";
+    return row?.purged ? "purged" : "ordinary";
+  };
+}
+
 export function cleanupSetupLogs(
   setupLogsDir: string,
-  options: { now?: () => number; maxFiles?: number; retentionDays?: number; isWorkerOpen?: (workerId: number) => boolean } = {},
+  options: { now?: () => number; maxFiles?: number; retentionDays?: number; purgedOnly?: boolean; setupLogPolicy?: SetupLogPolicy } = {},
   log: (line: string) => void = () => {},
 ): FileCleanupStats {
   let names: string[];
@@ -139,7 +154,6 @@ export function cleanupSetupLogs(
   const nowMs = (options.now ?? Date.now)();
   const maxFiles = Math.max(0, options.maxFiles ?? SETUP_LOGS_MAX_FILES);
   const cutoff = nowMs - (options.retentionDays ?? SETUP_LOGS_RETENTION_DAYS) * DAY_MS;
-  const isOpen = options.isWorkerOpen ?? (() => false);
 
   const retained: Array<{ path: string; mtimeMs: number; bytes: number }> = [];
   let removedFiles = 0;
@@ -149,12 +163,13 @@ export function cleanupSetupLogs(
     const match = SETUP_LOG_NAME.exec(name);
     if (match === null) continue;
     const workerId = Number(match[1]);
-    if (isOpen(workerId)) continue;
+    const policy = options.setupLogPolicy?.(workerId);
+    if (policy === "protected" || (options.purgedOnly && policy !== "purged")) continue;
     const path = join(setupLogsDir, name);
     try {
       const st = lstatSync(path);
       if (!st.isFile()) continue;
-      if (st.mtimeMs < cutoff) {
+      if (policy === "purged" || st.mtimeMs < cutoff) {
         rmSync(path, { force: true });
         removedFiles += 1;
         removedBytes += st.size;
@@ -201,7 +216,7 @@ export function cleanupManagedFiles(options: ManagedFileCleanupOptions, log: (li
   if (options.setupLogsDir !== undefined) {
     const r = cleanupSetupLogs(
       options.setupLogsDir,
-      { now: () => nowMs, maxFiles: options.setupLogsMaxFiles, isWorkerOpen: options.isWorkerOpen },
+      { now: () => nowMs, maxFiles: options.setupLogsMaxFiles, setupLogPolicy: options.setupLogPolicy },
       log,
     );
     removedFiles += r.removedFiles;

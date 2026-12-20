@@ -1,24 +1,18 @@
 // Invariant: wires daemon-level resource cleanup and inspection outside daemon.ts so startup and shutdown stay bounded and testable.
-import type { ProjectId } from "../../shared/domain.ts";
 import { WORKTREE_CLEANUP_INTERVAL_MS } from "../../shared/limits.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import type { HubPaths } from "../../shared/paths.ts";
 import { runRetentionRound } from "../db-retention.ts";
 import type { FeishuOfflineInbox } from "../feishu/account-bot.ts";
 import type { FeishuStore } from "../feishu/store.ts";
-import { cleanupManagedFiles } from "../file-cleanup.ts";
+import { cleanupManagedFiles, setupLogPolicy } from "../file-cleanup.ts";
 import type { MergeVerdictCache, RepoLock } from "../git/index.ts";
 import type { SqliteLedger } from "../ledger/index.ts";
 import type { ProcessLedger } from "../process-ledger.ts";
 import { activeResourceSessions, type DaemonSessionScope } from "../session-tmp.ts";
 import type { Db } from "../store/index.ts";
 import type { WorktreeCleanup } from "../worktree-cleanup.ts";
-import {
-  createBranchCleanup,
-  type BranchCleanupLedger,
-  type ManagedBranchProject,
-  type ManagedBranchWorkerRef,
-} from "./branch-cleanup.ts";
+import { createBranchCleanup } from "./branch-cleanup.ts";
 import { createResourceDecisionsStore } from "./decisions.ts";
 import { createResourceInspector, reapEndedSessionProcesses, type ProcessResourcePort, type ResourceInspector } from "./inspector.ts";
 import type { SessionProcessReaper } from "./session-processes.ts";
@@ -48,52 +42,6 @@ export interface DaemonResourcesHandle {
   stop(): Promise<void>;
 }
 
-function createBranchLedgerAdapter(db: Db): BranchCleanupLedger {
-  return {
-    listActiveProjectRepos(): ManagedBranchProject[] {
-      return db
-        .all<{ id: number; name: string; path: string }>(
-          `SELECT p.id, p.name, f.path
-             FROM projects p
-             JOIN project_folders f ON f.project_id = p.id AND f.is_main = 1 AND f.removed_at IS NULL
-            WHERE p.status = 'active'
-            ORDER BY p.id`,
-        )
-        .map((r) => ({ projectId: r.id, projectName: r.name, repoFolder: r.path }));
-    },
-    listManagedBranchWorkers(projectId: ProjectId): ManagedBranchWorkerRef[] {
-      const rows = db.all<{
-        id: number;
-        project_id: number;
-        branch: string;
-        base_commit: string | null;
-        status: "open" | "ended";
-        updated_at: number;
-        in_active_graph: number;
-      }>(
-        `SELECT w.id, w.project_id, w.branch, w.base_commit, w.status, w.updated_at,
-                EXISTS (
-                  SELECT 1 FROM task_graphs g
-                  JOIN task_graph_steps n ON n.graph_id = g.id, json_each(n.worker_ids_json) j
-                 WHERE g.status = 'active' AND j.value = w.id
-                ) AS in_active_graph
-           FROM workers w
-          WHERE w.project_id = ? AND w.branch IS NOT NULL AND w.branch != ''`,
-        projectId,
-      );
-      return rows.map((r) => ({
-        workerId: r.id,
-        projectId: r.project_id,
-        branch: r.branch,
-        baseCommit: r.base_commit,
-        status: r.status,
-        inActiveGraph: r.in_active_graph === 1,
-        endedAt: r.status === "ended" ? r.updated_at : null,
-      }));
-    },
-  };
-}
-
 export function startDaemonResources(options: DaemonResourcesOptions): DaemonResourcesHandle {
   const { db, paths, ledger, worktrees, sessionScope, sessionProcesses, processLedger, feishuPosts, feishuOfflineInbox, uploadsDir, sentFilesDir, extraWorktreeRoots, log } = options;
   let stopped = false;
@@ -113,7 +61,7 @@ export function startDaemonResources(options: DaemonResourcesOptions): DaemonRes
   const activeSessionIds = () => activeResourceSessions(db);
 
   const decisions = createResourceDecisionsStore(db);
-  const branches = createBranchCleanup({ repoLock: options.repoLock, mergeVerdicts: options.mergeVerdicts, ledger: createBranchLedgerAdapter(db), log, signal: stopController.signal });
+  const branches = createBranchCleanup({ repoLock: options.repoLock, mergeVerdicts: options.mergeVerdicts, ledger: ledger.branchOwners, log, signal: stopController.signal });
 
   const processes: ProcessResourcePort = {
     get trackedCount() {
@@ -150,7 +98,7 @@ export function startDaemonResources(options: DaemonResourcesOptions): DaemonRes
           uploadsDir,
           sentFilesDir,
           setupLogsDir: paths.setupLogsDir,
-          isWorkerOpen: (id) => db.get("SELECT 1 FROM workers WHERE id = ? AND status = 'open'", id) !== undefined,
+          setupLogPolicy: setupLogPolicy(db),
         },
         log,
       );

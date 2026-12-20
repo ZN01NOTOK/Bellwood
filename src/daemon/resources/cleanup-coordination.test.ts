@@ -187,7 +187,7 @@ if (claimed) {
     });
     const branches = createBranchCleanup({
       ledger: {
-        listActiveProjectRepos: () => [
+        listBranchProjects: () => [
           { projectId: pmA.project!.id, projectName: "A", repoFolder: repoA },
           { projectId: pmB.project!.id, projectName: "B", repoFolder: repoB },
         ],
@@ -200,7 +200,7 @@ if (claimed) {
     });
     const branchesRepoBOnly = createBranchCleanup({
       ledger: {
-        listActiveProjectRepos: () => [{ projectId: pmB.project!.id, projectName: "B", repoFolder: repoB }],
+        listBranchProjects: () => [{ projectId: pmB.project!.id, projectName: "B", repoFolder: repoB }],
         listManagedBranchWorkers: () => [],
       },
       log: () => {},

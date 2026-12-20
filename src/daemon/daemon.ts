@@ -22,7 +22,7 @@ import { LOG_PREFIX } from "../shared/names.ts";
 import { startWorkerRetention } from "./db-retention.ts";
 import { createBusySessions, createSelfReload, createStagedWebBuild, handleSelfReloadCall, type SelfReloadController } from "./self-reload.ts";
 import { describeBusySessionsForReload } from "./self-reload-busy.ts";
-import { startFileCleanup } from "./file-cleanup.ts";
+import { startFileCleanup, setupLogPolicy } from "./file-cleanup.ts";
 import { createDaemonSessionScope } from "./session-tmp.ts";
 import { createHandoverRunner, type HandoverRunner } from "./handover/runner.ts";
 import { startWorktreeCleanup, type WorktreeCleanup } from "./worktree-cleanup.ts";
@@ -391,7 +391,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const uploadsDir = realpathSync.native(paths.uploadsDir);
     prepareSentFilesDir(paths.sentFilesDir);
     const sentFilesDir = realpathSync.native(paths.sentFilesDir);
-    parts.stopFileCleanup = startFileCleanup({ uploadsDir, sentFilesDir, setupLogsDir: paths.setupLogsDir, isWorkerOpen: (id) => db.get("SELECT 1 FROM workers WHERE id = ? AND status = 'open'", id) !== undefined }, log);
+    parts.stopFileCleanup = startFileCleanup({ uploadsDir, sentFilesDir, setupLogsDir: paths.setupLogsDir, setupLogPolicy: setupLogPolicy(db) }, log);
     const sessionScope = createDaemonSessionScope({ ledgerFile: paths.sessionTmpFile, sideChatMemoryLedgerFile: paths.sideChatMemoryFile, env, log });
     const dataDir = realpathSync.native(paths.home);
     const stateDir = realpathSync.native(paths.stateDir);

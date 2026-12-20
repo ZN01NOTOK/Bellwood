@@ -573,6 +573,12 @@ function parsePorcelainV2OrdinaryPath(record: string): string | null {
   return pos < record.length ? record.slice(pos) : null;
 }
 
+export async function gitCommonDir(repoFolder: string, options: GitOptions): Promise<string> {
+  const common = await runGitBackground(repoFolder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], options);
+  if (common.code !== 0) throw failed("git rev-parse --git-common-dir", common);
+  return common.stdout.replace(/\r?\n$/, "");
+}
+
 export async function probeOrphanContent(
   repoFolder: string,
   orphanPath: string,
@@ -582,9 +588,7 @@ export async function probeOrphanContent(
   options = { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS };
   let tmp: string | null = null;
   try {
-    const common = await runGitBackground(repoFolder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], options);
-    if (common.code !== 0) throw failed("git rev-parse --git-common-dir", common);
-    const gitDir = common.stdout.trim();
+    const gitDir = await gitCommonDir(repoFolder, options);
 
     const commits: string[] = [];
     const seenCommits = new Set<string>();

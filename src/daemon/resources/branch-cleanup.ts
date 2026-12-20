@@ -20,11 +20,12 @@ import {
   type MergeVerdictCache,
   type RepoLock,
 } from "../git/index.ts";
-import { normalizedRepo } from "../git/repo-lock.ts";
+import { branchGroups, branchGroupFor, protectsBranch, type BranchGroup } from "./branch-owners.ts";
 
 export interface ManagedBranchProject {
   readonly projectId: ProjectId;
   readonly projectName: string;
+  readonly inactive?: number;
   readonly repoFolder: string;
 }
 
@@ -35,12 +36,13 @@ export interface ManagedBranchWorkerRef {
   readonly baseCommit: string | null;
   readonly status: "open" | "ended";
   readonly inActiveGraph: boolean;
+  readonly exitBlocked?: boolean;
   readonly endedAt: number | null;
 }
 
 export interface BranchCleanupLedger {
-  listActiveProjectRepos(): ManagedBranchProject[];
-  listManagedBranchWorkers(projectId: ProjectId): ManagedBranchWorkerRef[];
+  listBranchProjects(target?: "active" | { folder: string; branch: string }): ManagedBranchProject[];
+  listManagedBranchWorkers(projectId: ProjectId, branch?: string): ManagedBranchWorkerRef[];
 }
 
 export interface BranchCleanupOptions {
@@ -124,10 +126,6 @@ function groupWorkersByBranch(workers: readonly ManagedBranchWorkerRef[]): Map<s
   return byBranch;
 }
 
-function isProtectedWorkerSet(refs: readonly ManagedBranchWorkerRef[]): boolean {
-  return refs.some((w) => w.status === "open" || w.inActiveGraph);
-}
-
 function latestEndedWorker(refs: readonly ManagedBranchWorkerRef[]): ManagedBranchWorkerRef | null {
   let latest: ManagedBranchWorkerRef | null = null;
   for (const w of refs) {
@@ -154,9 +152,8 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
   } = options;
   const git = backgroundGitOptions(options.git, options.signal);
   const { signal } = git;
-  const workersFor = (projects: ManagedBranchProject[]) => projects.flatMap((p) => ledger.listManagedBranchWorkers(p.projectId));
 
-  const scanRepo = async (project: ManagedBranchProject, projects: ManagedBranchProject[]): Promise<RepoScan | { kind: "not_git_repo" | "failed" }> => {
+  const scanRepo = async (project: ManagedBranchProject, group: BranchGroup): Promise<RepoScan | { kind: "not_git_repo" | "failed" }> => {
     let branches;
     let snapshot;
     try {
@@ -173,7 +170,7 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
       return { kind: "failed" };
     }
     signal?.throwIfAborted();
-    const workersByBranch = groupWorkersByBranch(workersFor(projects));
+    const workersByBranch = groupWorkersByBranch(group.refs());
     let complete = true;
     const nowMs = now();
     let activeCount = 0;
@@ -184,7 +181,7 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
     for (const branch of branches) {
       signal?.throwIfAborted();
       const refs = workersByBranch.get(branch.name) ?? [];
-      if (branch.checkedOutPath !== null || isProtectedWorkerSet(refs)) {
+      if (branch.checkedOutPath !== null || refs.some(protectsBranch)) {
         activeCount++;
         continue;
       }
@@ -252,21 +249,17 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
 
   const collect = async (quota: number): Promise<BranchCleanupResult> => {
     signal?.throwIfAborted();
-    const groups = new Map<string, ManagedBranchProject[]>();
-    for (const project of ledger.listActiveProjectRepos()) {
-      const key = normalizedRepo(project.repoFolder);
-      const projects = groups.get(key);
-      if (projects) projects.push(project);
-      else groups.set(key, [project]);
-    }
+    const groups = await branchGroups(ledger, repoLock, git);
     const incomplete = new Set<ProjectId>();
     const deleted: Array<{ repoFolder: string; branch: string }> = [];
     const held: HeldBranchResource[] = [];
     const repos: BranchRepoUsage[] = [];
-    for (const projects of groups.values()) {
-      const project = projects[0]!;
+    for (const group of groups) {
+      const projects = group.members.filter(p => !p.inactive);
+      const project = projects[0];
+      if (!project) continue;
       await repoLock.run(project.repoFolder, async () => {
-        const scan = await scanRepo(project, projects);
+        const scan = await scanRepo(project, group);
         if (scan.kind === "not_git_repo") return;
         if (scan.kind === "failed" || (scan.kind === "scanned" && !scan.complete)) {
           for (const p of projects) incomplete.add(p.projectId);
@@ -276,11 +269,9 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
         for (const item of scan.mergedEligible) {
           if (quota <= 0) break;
           signal?.throwIfAborted();
-          // Re-verify worker activity immediately before removing the branch.
-          const currentRefs = workersFor(projects).filter((w) => w.branch === item.branch);
-          if (isProtectedWorkerSet(currentRefs)) continue;
           try {
-            await deleteLocalBranch(project.repoFolder, item.branch, item.commit, git);
+            const removed = await deleteLocalBranch(project.repoFolder, item.branch, item.commit, git, () => group.canDelete(item.branch));
+            if (!removed) continue;
             deleted.push({ repoFolder: project.repoFolder, branch: item.branch });
             removedInRepo++;
             quota--;
@@ -310,28 +301,23 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
       return { held, repos, complete, incompleteProjectIds };
     },
     runOnce: () => collect(batchLimit),
-    discardBranch: (repoFolder, branch) => repoLock.run(repoFolder, async () => {
-      if (!branch.startsWith(MANAGED_BRANCH_PREFIX) || branch === "main" || branch === "master" || branch === "HEAD") {
+    async discardBranch(repoFolder, branch) {
+      if (!branch.startsWith(MANAGED_BRANCH_PREFIX)) {
         throw new LedgerRequestError("invalid", `Refusing to delete non-managed or protected branch: ${branch}`);
       }
-      const normTarget = normalizedRepo(repoFolder);
-      const projects = ledger.listActiveProjectRepos().filter((p) => normalizedRepo(p.repoFolder) === normTarget);
-      if (!projects.length) {
-        throw new LedgerRequestError("invalid", `Repository is not managed by an active project: ${repoFolder}`);
-      }
-      const refs = workersFor(projects).filter((w) => w.branch === branch);
-      if (isProtectedWorkerSet(refs)) {
-        throw new LedgerRequestError("conflict", `Branch ${branch} is still used by an active Worker or Task Graph`);
-      }
-      const listed = await listLocalBranches(repoFolder, MANAGED_BRANCH_PREFIX, git);
-      const found = listed.find((b) => b.name === branch);
-      if (found === undefined) {
-        throw new LedgerRequestError("not_found", `Managed branch ${branch} was not found`);
-      }
-      if (found.checkedOutPath !== null) {
-        throw new LedgerRequestError("conflict", `Branch ${branch} is currently checked out in a worktree`);
-      }
-      await deleteLocalBranch(repoFolder, branch, found.commit, git);
-    }, signal),
+      const group = await branchGroupFor(ledger, repoLock, git, { folder: repoFolder, branch });
+      if (!group) throw new LedgerRequestError("invalid", `Repository is not managed by an active project: ${repoFolder}`);
+      await repoLock.run(repoFolder, async () => {
+        const listed = await listLocalBranches(repoFolder, MANAGED_BRANCH_PREFIX, git);
+        const found = listed.find((b) => b.name === branch);
+        if (!found) throw new LedgerRequestError("not_found", `Managed branch ${branch} was not found`);
+        if (found.checkedOutPath !== null) {
+          throw new LedgerRequestError("conflict", `Branch ${branch} is currently checked out in a worktree`);
+        }
+        if (!await deleteLocalBranch(repoFolder, branch, found.commit, git, () => group.canDelete(branch))) {
+          throw new LedgerRequestError("conflict", `Branch ${branch} is still used by a Worker or Task Graph`);
+        }
+      }, signal);
+    },
   };
 }

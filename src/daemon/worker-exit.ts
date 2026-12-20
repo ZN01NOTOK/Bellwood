@@ -173,9 +173,8 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
     },
     blocksCleanup: (id: number) => blocksWorkerCleanup(db, id),
     recheck,
-    watchLedger(pending: (sessionId: number) => boolean) {
+    setPendingEvents(pending: (sessionId: number) => boolean) {
       pendingEvents = pending;
-      return () => { for (const id of waiting.keys()) recheck(id); };
     },
     unavailable(sessionId: number) {
       const e = lookup(sessionId);

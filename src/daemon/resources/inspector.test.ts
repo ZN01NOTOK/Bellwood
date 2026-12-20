@@ -434,7 +434,7 @@ describe("createResourceInspector", () => {
     const logs: string[] = [];
     const branches = createBranchCleanup({
       ledger: {
-        listActiveProjectRepos: () => [
+        listBranchProjects: () => [
           { projectId: 1, projectName: "git-app", repoFolder: gitRepo },
           { projectId: 2, projectName: "plain-notes", repoFolder: nonGitDir },
         ],

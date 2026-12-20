@@ -159,7 +159,10 @@ function markBackground(w: WorkersCtx, p: Pending, sessionId: SessionId): void {
 }
 
 export function clearEndedSessionIn(w: WorkersCtx, p: Pending, session: AgentSessionRow): void {
-  p.after.push(() => { w.turnStarts.delete(session.id); });
+  p.after.push(() => {
+    w.turnStarts.delete(session.id);
+    w.ctx.workerExit?.recheck(session.id);
+  });
   w.backgroundWaits.releaseIn(p, session.id, { kind: "worker_ended" });
   if (session.conversationId !== null) clearMaxTimeIn(w, p, session.conversationId);
   w.db.run("DELETE FROM session_background_tasks WHERE session_id = ?", session.id);

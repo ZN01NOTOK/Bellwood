@@ -28,6 +28,8 @@ export type ExitEvidence =
   | { state: "busy"; reason: "pending" | "open" | "draining" }
   | { state: "confirmed" };
 
+export const HAS_WORKER_EXIT_EVIDENCE = `EXISTS (SELECT 1 FROM worker_launch_guards WHERE worker_id=w.id)
+  OR EXISTS (SELECT 1 FROM worker_executions WHERE worker_id=w.id)`;
 const LATEST = "s.generation=(SELECT MAX(generation) FROM agent_sessions WHERE conversation_id=w.worker_conversation_id)";
 const RUNNABLE = "w.status='open' AND s.status IN ('idle','running')";
 const SESSION = `FROM workers w JOIN agent_sessions s ON s.worker_id=w.id AND s.conversation_id=w.worker_conversation_id

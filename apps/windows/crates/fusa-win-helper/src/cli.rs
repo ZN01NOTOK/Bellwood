@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SandboxMode {
@@ -87,6 +87,41 @@ fn next_val<'a>(iter: &mut impl Iterator<Item = &'a str>, flag: &str) -> Result<
     iter.next()
         .map(|s| s.to_string())
         .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn is_job_drive_path(path: &str) -> bool {
+    let [drive, b':', b'/' | b'\\', ..] = path.as_bytes() else {
+        return false;
+    };
+    if !drive.is_ascii_alphabetic()
+        || path[3..].contains([':', '<', '>', '"', '|', '?', '*'])
+        || path.bytes().any(|b| b < 32)
+    {
+        return false;
+    }
+    !path[3..].split(['/', '\\']).any(|part| {
+        let name = part
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(' ')
+            .to_ascii_uppercase();
+        matches!(
+            name.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CLOCK$" | "CONIN$" | "CONOUT$"
+        ) || matches!(
+            name.strip_suffix(|c| matches!(c, '1'..='9' | '¹' | '²' | '³')),
+            Some("COM" | "LPT")
+        )
+    })
+}
+
+pub(crate) fn is_job_target(program: &str, cwd: Option<&Path>) -> bool {
+    let binary = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    is_job_drive_path(program)
+        && binary.to_ascii_lowercase().ends_with(".exe")
+        && !binary.eq_ignore_ascii_case("fusa-run.exe")
+        && cwd.and_then(Path::to_str).is_some_and(is_job_drive_path)
 }
 
 pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String> {
@@ -311,7 +346,6 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
     };
 
     if let Some(ticket) = &exit_ticket {
-        let binary = program.rsplit(['/', '\\']).next().unwrap_or_default();
         if ticket.is_empty()
             || ticket.len() > 192
             || !ticket
@@ -321,8 +355,7 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
             || sandbox != SandboxMode::None
             || ctrl_pipe.is_some()
             || raw_tail.is_some()
-            || !binary.to_ascii_lowercase().ends_with(".exe")
-            || binary.eq_ignore_ascii_case("fusa-run.exe")
+            || !is_job_target(&program, cwd.as_deref())
             || args
                 .iter()
                 .any(|arg| arg.to_ascii_lowercase().contains("mxc-runner."))
@@ -353,7 +386,7 @@ mod tests {
 
     #[test]
     fn protected_run_is_explicit_and_excludes_unverified_routes() {
-        let target = ["--", r"C:\bin\target.exe"];
+        let target = ["--cwd", r"C:\work", "--", r"C:\bin\target.exe"];
         let parse = |flags: &[&str]| parse_fusa_run_args(&vec_s(&[flags, &target].concat()));
         assert!(parse(&["--exit-ticket", "YWJj"]).is_ok());
         for extra in [
@@ -372,10 +405,44 @@ mod tests {
             (r"C:\bin\fusa-run.exe", "probe"),
             (r"C:\node.exe", r"C:\mxc-runner.ts"),
         ] {
-            assert!(
-                parse_fusa_run_args(&vec_s(&["--exit-ticket", "YWJj", "--", program, arg]))
-                    .is_err()
-            );
+            let args = ["--exit-ticket", "YWJj", "--cwd", r"C:\", "--", program, arg];
+            assert!(parse_fusa_run_args(&vec_s(&args)).is_err());
+        }
+    }
+
+    #[test]
+    fn protected_run_requires_drive_rooted_program_and_explicit_cwd() {
+        let program = r"C:\工具 列表\run.EXE";
+        let cwd = "d:/工作 区";
+        let parse = |exe: &str, dir: &str| {
+            parse_fusa_run_args(&vec_s(&["--exit-ticket", "YWJj", "--cwd", dir, "--", exe]))
+        };
+        assert!(parse(program, cwd).is_ok());
+        assert!(parse("e:/tools/run.exe", r"C:\").is_ok());
+        assert!(parse_fusa_run_args(&vec_s(&["--", "run.exe"])).is_ok());
+        assert!(parse_fusa_run_args(&vec_s(&["--exit-ticket", "YWJj", "--", program])).is_err());
+        assert!(parse(program, "").is_err());
+        assert!(parse("C:/tools/run.cmd", cwd).is_err());
+        for path in [
+            "run.exe",
+            "C:run.exe",
+            r"\run.exe",
+            "/run.exe",
+            r"\\server\share\run.exe",
+            "//server/share/run.exe",
+            r"\\?\C:\run.exe",
+            "//?/C:/run.exe",
+            r"\\?\UNC\server\share\run.exe",
+            r"\\.\C:\run.exe",
+            "//./C:/run.exe",
+            r"1:\run.exe",
+            r"C:\run:stream.exe",
+            r"C:\NUL.exe",
+            "c:/COM¹.exe",
+            "C:/bad\0name.exe",
+        ] {
+            assert!(parse(path, cwd).is_err(), "accepted program {path}");
+            assert!(parse(program, path).is_err(), "accepted cwd {path}");
         }
     }
 

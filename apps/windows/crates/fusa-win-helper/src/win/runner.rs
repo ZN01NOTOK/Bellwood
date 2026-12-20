@@ -1,4 +1,4 @@
-use crate::cli::SandboxMode;
+use crate::cli::{is_job_target, SandboxMode};
 use crate::cmdline::build_windows_command_line;
 use crate::sids::sids_file_path;
 use crate::win::acl::{build_worker_denied_pipe_security, PipeSecurity};
@@ -336,13 +336,13 @@ impl RunSessionSpec<'_> {
 }
 
 pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
-    let mut evidence = spec.exit_ticket.map(Evidence::connect).transpose()?;
-    if evidence.is_some() && !Path::new(spec.program).is_absolute() {
+    if spec.exit_ticket.is_some() && !is_job_target(spec.program, spec.cwd) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "expected absolute target",
+            "expected drive-rooted executable and working directory",
         ));
     }
+    let mut evidence = spec.exit_ticket.map(Evidence::connect).transpose()?;
     // Save the inherited stdio handles before switching to the private hidden console.
     let stdin_h = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
     let stdout_h = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };

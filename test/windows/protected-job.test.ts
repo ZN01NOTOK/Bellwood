@@ -87,7 +87,7 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
     const t = ticket();
     const input = request(cwd, marker);
     const runner = spawn(helpers.requireWinHelperBinary("fusa-run.exe"),
-      ["--exit-ticket", "YWJj", "--", input.command, ...input.args],
+      ["--exit-ticket", "YWJj", "--cwd", cwd, "--", input.command, ...input.args],
       { cwd, env: input.env, stdio: ["ignore", "ignore", "ignore", "pipe"], windowsHide: true, timeout: 10_000 });
     const closed = once(runner, "close");
     const pipe = runner.stdio[3] as Duplex;
@@ -158,7 +158,7 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
     const input = request(cwd, writer);
     let runner!: ChildProcess;
     const s = track(watchWindowsJob(ticket(), (id) => {
-      runner = spawn(helpers.requireWinHelperBinary("fusa-run.exe"), ["--exit-ticket", id, "--", input.command, ...input.args], {
+      runner = spawn(helpers.requireWinHelperBinary("fusa-run.exe"), ["--exit-ticket", id, "--cwd", cwd, "--", input.command, ...input.args], {
         cwd, env: input.env, stdio: ["pipe", "pipe", "pipe", "pipe"], windowsHide: true,
       });
       return runner;

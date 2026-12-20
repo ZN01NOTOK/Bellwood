@@ -51,6 +51,14 @@ export interface SpawnOwnedOptions {
   allowMissingHelperFallback?: boolean;
 }
 
+function isJobDrivePath(path: string): boolean {
+  if (typeof path !== "string" || !/^[A-Za-z]:[\\/]/.test(path)) return false;
+  const tail = path.slice(3);
+  if (/[:<>"|?*\x00-\x1f]/.test(tail)) return false;
+  return !tail.split(/[\\/]/).some((part) =>
+    /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(part));
+}
+
 export function observeWindowsJob(ticket: JobTicket, request: {
   mode: "direct";
   command: string;
@@ -59,8 +67,8 @@ export function observeWindowsJob(ticket: JobTicket, request: {
   env: NodeJS.ProcessEnv;
 }) {
   const { command, args, cwd, env } = request;
-  if (process.platform !== "win32" || request.mode !== "direct" || !win32.isAbsolute(cwd)
-      || !win32.isAbsolute(command) || !/\.exe$/i.test(command) || isFusaRunBinary(command)
+  if (process.platform !== "win32" || request.mode !== "direct" || !isJobDrivePath(cwd)
+      || !isJobDrivePath(command) || !/\.exe$/i.test(command) || isFusaRunBinary(command)
       || args.some((arg) => /mxc-runner\./i.test(arg)) || !statSync(command).isFile()) {
     throw new Error("Unsupported Windows Job target");
   }

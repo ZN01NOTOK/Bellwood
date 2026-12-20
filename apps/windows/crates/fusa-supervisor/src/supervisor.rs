@@ -119,7 +119,7 @@ impl OwnedProcessHandle for StdOwnedProcessHandle {
         #[cfg(windows)]
         {
             if let Some(job) = self.job.lock().unwrap().take() {
-                job.terminate(1);
+                let _ = job.terminate(1);
             }
         }
         if let Some(mut child) = self.child.lock().unwrap().take() {
@@ -426,7 +426,7 @@ impl DaemonRuntime for NativeDaemonRuntime {
             Ok(waiter) => waiter,
             Err(source) => {
                 if let Some(job) = job_arc.lock().unwrap().take() {
-                    job.terminate(1);
+                    let _ = job.terminate(1);
                 }
                 let _ = child.kill();
                 let _ = child.wait();
@@ -641,7 +641,7 @@ impl DaemonRuntime for NativeDaemonRuntime {
                 #[cfg(windows)]
                 {
                     if let Some(job) = slot.job.lock().unwrap().take() {
-                        job.terminate(1);
+                        let _ = job.terminate(1);
                     }
                 }
                 if let Some(mut child) = slot.child.lock().unwrap().take() {

@@ -61,7 +61,7 @@ describe("migration set integrity", () => {
     expect(tableExists(db, "router_capability_policies")).toBe(true);
   });
 
-  it("0068 upgrades v67 workers, backfills kind, allows project-less side chats, enforces CHECK constraints, and rebuilds all 4 indexes", () => {
+  it("upgrades v67 workers, backfills kind, allows project-less side chats, enforces CHECK constraints, and installs all Worker indexes", () => {
     db = openDatabase(join(dir, "hub-0068.sqlite"));
     expect(migrate(db, releasedMigrations(67)).to).toBe(67);
     const now = 1_700_000_000_000;
@@ -138,7 +138,7 @@ describe("migration set integrity", () => {
     const indexes = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'workers' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .map((r) => r.name);
-    expect(indexes).toEqual(["workers_pm", "workers_pm_open", "workers_project", "workers_worktree_path"]);
+    expect(indexes).toEqual(["workers_branch", "workers_pm", "workers_pm_open", "workers_project", "workers_worktree_path"]);
     expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });

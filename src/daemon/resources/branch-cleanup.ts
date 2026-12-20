@@ -41,8 +41,8 @@ export interface ManagedBranchWorkerRef {
 }
 
 export interface BranchCleanupLedger {
-  listBranchProjects(target?: "active" | { folder: string; branch: string }): ManagedBranchProject[];
-  listManagedBranchWorkers(projectId: ProjectId, branch?: string): ManagedBranchWorkerRef[];
+  listBranchProjects(target?: { folder: string; branch: string }): ManagedBranchProject[];
+  listManagedBranchWorkers(scope: ProjectId | { branch: string }): (ManagedBranchWorkerRef & { repoFolder: string | null })[];
 }
 
 export interface BranchCleanupOptions {

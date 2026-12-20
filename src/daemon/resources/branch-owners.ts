@@ -1,3 +1,4 @@
+import type { ProjectId } from "../../shared/domain.ts";
 import { gitCommonDir, type GitOptions } from "../git/git.ts";
 import { normalizedRepo, type RepoLock } from "../git/repo-lock.ts";
 import type { BranchCleanupLedger, ManagedBranchProject, ManagedBranchWorkerRef } from "./branch-cleanup.ts";
@@ -11,43 +12,39 @@ type Target = { folder: string; branch: string };
 export async function branchGroups(ledger: BranchCleanupLedger, lock: RepoLock, git: GitOptions, target?: Target) {
   git.signal?.throwIfAborted();
   const projects = ledger.listBranchProjects(target);
-  const groups = new Map<string, ManagedBranchProject[]>();
-  const uncertain = new Set<ManagedBranchProject>();
+  const groups = new Map<string | ProjectId, ManagedBranchProject[]>();
+  const identities = new Map<ProjectId, { folder: string; common: string }>();
   for (const project of projects) {
-    const path = project.repoFolder;
-    let key = normalizedRepo(path);
+    const { projectId, repoFolder } = project;
     if (projects.length > 1) {
       try {
-        const common = await lock.run(path, () => gitCommonDir(path, git), git.signal);
-        key = normalizedRepo(common);
+        const common = await lock.run(repoFolder, () => gitCommonDir(repoFolder, git), git.signal);
+        identities.set(projectId, { folder: repoFolder, common: normalizedRepo(common) });
       } catch {
         git.signal?.throwIfAborted();
-        uncertain.add(project);
       }
     }
+    const key = identities.get(projectId)?.common ?? projectId;
     const group = groups.get(key);
     if (group) group.push(project);
     else groups.set(key, [project]);
   }
 
   git.signal?.throwIfAborted();
-  const known = new Map(projects.map(p => [p.projectId, p.repoFolder]));
-  const unknownOwners = [...uncertain].filter(p => ledger.listManagedBranchWorkers(p.projectId, target?.branch).length > 0);
-  return [...groups.values()].map((members) => {
-    // An unreadable entry point cannot rule out a shared ref. Only conflicting names need protection.
-    const owners = members.some(p => uncertain.has(p)) ? projects : [...members, ...unknownOwners];
-    const refs = () => owners.flatMap(p => {
-      const rows = ledger.listManagedBranchWorkers(p.projectId);
-      return p.inactive || !members.includes(p) ? rows.filter(protectsBranch) : rows;
-    });
+  return [...groups].map(([key, members]) => {
+    const mayShare = ({ projectId, repoFolder }: { projectId: ProjectId; repoFolder: string | null }) => {
+      const identity = identities.get(projectId);
+      return typeof key !== "string" || !identity || identity.folder !== repoFolder || identity.common === key;
+    };
     return {
       members,
-      refs,
+      refs: () => projects.filter(mayShare).flatMap(p => {
+        const rows = ledger.listManagedBranchWorkers(p.projectId);
+        return p.inactive || !members.includes(p) ? rows.filter(protectsBranch) : rows;
+      }),
       canDelete(branch: string) {
-        // New project paths lack a verified repository identity until the next scan.
-        const added = ledger.listBranchProjects(target ?? "active").filter(p => known.get(p.projectId) !== p.repoFolder);
-        return ![...owners, ...added].some(p => ledger.listManagedBranchWorkers(p.projectId, branch)
-          .some(ref => ref.branch === branch && protectsBranch(ref)));
+        // Ownership can change during Git checks. Reuse only confirmed identities at unchanged paths.
+        return !ledger.listManagedBranchWorkers({ branch }).some(ref => protectsBranch(ref) && mayShare(ref));
       },
     };
   });

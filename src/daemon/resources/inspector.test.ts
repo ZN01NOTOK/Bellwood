@@ -440,7 +440,7 @@ describe("createResourceInspector", () => {
         ],
         listManagedBranchWorkers: (projectId) =>
           projectId === 1
-            ? [{ workerId: 70, projectId: 1, branch: "hub/70-live", baseCommit: base, status: "ended", inActiveGraph: false, endedAt: nowMs - 8 * dayMs }]
+            ? [{ workerId: 70, projectId: 1, repoFolder: gitRepo, branch: "hub/70-live", baseCommit: base, status: "ended", inActiveGraph: false, endedAt: nowMs - 8 * dayMs }]
             : [],
       },
       log: (line) => logs.push(line),

@@ -1,19 +1,17 @@
 import { slotName } from "../../../shared/worker-protection.ts";
 import type { Db } from "../../store/index.ts";
-import { CODE_TRIGGER_PREFIX, userVersion } from "../../store/migrate.ts";
+import { CODE_TRIGGER_PREFIX } from "../../store/migrate.ts";
 import { fail } from "../context.ts";
 import { slotHolderOf, slotWaitersOf } from "../task-graphs/slots.ts";
 import type { createExitEvidence, Execution } from "./exit-evidence.ts";
 import { historyCovered, idleAndExclusive } from "./resource-readiness.ts";
+import { requiresWorkerResources } from "./resource-schema.ts";
 
 type Evidence = ReturnType<typeof createExitEvidence>;
 type Drain = NonNullable<ReturnType<Evidence["drain"]>>;
 
-const RESOURCE_SCHEMA_VERSION = 80;
-
 export function installResourceGuard(db: Db) {
-  const version = userVersion(db);
-  if (version > 0 && version < RESOURCE_SCHEMA_VERSION) return;
+  if (!requiresWorkerResources(db)) return;
   const name = CODE_TRIGGER_PREFIX + "worker_resource_lifetime";
   db.exec(`SELECT 1 FROM worker_resource_holds LIMIT 0;
     DROP TRIGGER IF EXISTS ${name};

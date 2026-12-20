@@ -1,3 +1,4 @@
+import { workWindow } from "./work-window.ts";
 import { taskGroupPage } from "./task-group-pages.ts";
 import { setGroupIn } from "./task-groups.ts";
 import type { PmId } from "../../shared/index.ts";
@@ -89,7 +90,7 @@ export function createLedgerWorkers(
     },
     startIn: bind(startIn),
     setGroupIn: bind(setGroupIn),
-    taskGroupPage: bind(taskGroupPage),
+    taskGroupPage: bind(taskGroupPage), workWindow: bind(workWindow),
     dispatchStepWorkerIn: bind(dispatchStepWorkerIn),
     bareRoleDispatchReminderIn: bind(bareRoleDispatchReminderIn),
     forgetRoleDispatchReminder: bind(forgetRoleDispatchReminder),

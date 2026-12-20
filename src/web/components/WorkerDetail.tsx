@@ -1,5 +1,9 @@
 import { SideChatRenameForm } from "./SideChatRenameForm.tsx";
-import { useState } from "react";
+import { useWorkAccess } from "../work-visit.ts";
+import { WorkerFacts } from "./WorkerEvidence.tsx";
+import { FactIcon } from "./WorkRecords.tsx";
+import { reportLabel, reportStatus } from "../worker-facts.ts";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { isAgentVendor, type ModelCatalog, type ReadonlySandboxFallbackInfo, type SessionState, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
 import { HEADER_ICON, MINUTE_TICK_MS } from "../limits.ts";
@@ -141,8 +145,21 @@ export function WorkerDetailHeader({
 }: WorkerDetailHeaderProps): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const hasFacts = facts.model !== null || facts.duration !== null || facts.branch !== null || facts.readonly === true;
-  const hasActions = renameConversationId !== undefined || onStop !== null || onEnd !== null;
+  const worker = useContext(WorkerFacts);
+  const access = useWorkAccess();
+  const group = worker?.taskGroup;
+  const ended = worker?.status === "ended" || (worker === null && status === "done");
+  const outcome = ended || (status === "waiting_pm" && reportStatus(worker?.latestReport, worker?.failure));
+  const menu = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (access?.visit.focusAction === "menu" && access.visible && menu.current) {
+      access.visit.focus();
+      menu.current?.focus({ preventScroll: true });
+    }
+  }, [access]);
+  const role = group && worker.roleName ? worker.roleName + (worker.roleRevision == null ? "" : " r" + worker.roleRevision) : null;
+  const hasFacts = role !== null || facts.model !== null || facts.duration !== null || facts.branch !== null || facts.readonly === true;
+  const hasActions = !!group || renameConversationId !== undefined || onStop !== null || onEnd !== null;
 
   const header = (
     <WorkPanelDetailHeader
@@ -152,11 +169,12 @@ export function WorkerDetailHeader({
           data-worker-id={workerId != null ? String(workerId) : undefined}
           data-worker-status-source={workerId != null ? "header" : undefined}
         >
-          <WorkStatusIcon status={status} workerId={workerId} statusSource="header" />
+          {outcome ? <FactIcon report={worker?.latestReport} failure={worker?.failure} /> : <WorkStatusIcon status={status} workerId={workerId} statusSource="header" />}
+          {group && <span className="type-row shrink-0 tabular-nums">#{worker.workerId}</span>}
           <h1 title={title} className="type-panel-title min-w-0 truncate text-foreground">
             {title}
           </h1>
-          <span className="sr-only">{WORK_STATUS_LABEL[status]}</span>
+          <span className="sr-only">{outcome ? reportLabel(worker?.latestReport, worker?.failure) : WORK_STATUS_LABEL[status]}</span>
         </div>
       }
       closeLabel={sideChat ? "Hide work panel" : undefined}
@@ -181,6 +199,7 @@ export function WorkerDetailHeader({
 
                 className="shrink-0"
                 {...(sideChat && { "aria-haspopup": false })}
+                ref={menu}
                 aria-label="More worker actions"
                 title="More worker actions"
               >
@@ -190,6 +209,10 @@ export function WorkerDetailHeader({
             <PopoverContent variant="menu" {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">
               {hasFacts && (
                 <dl className="type-meta grid grid-cols-1 gap-2 px-3 py-3">
+                  {role && <div className="flex items-baseline justify-between gap-3">
+                    <dt className="shrink-0 text-muted-foreground">Role</dt>
+                    <dd title={role} className="min-w-0 truncate text-foreground">{role}</dd>
+                  </div>}
                   {facts.model !== null && (
                     <div className="flex items-baseline justify-between gap-3">
                       <dt className="shrink-0 text-muted-foreground">Model</dt>
@@ -234,6 +257,11 @@ export function WorkerDetailHeader({
               )}
               {hasActions && (
                 <div className={cn("p-1", hasFacts && "border-t border-border")}>
+                  {group && access && <button type="button" className={cn(menuRow, "text-foreground")} onClick={() => {
+                    setOpen(false);
+                    access.visit.focus("menu");
+                    access.open({ view: "group", groupId: group.id });
+                  }}>View group G{group.id}</button>}
                   {renameConversationId !== undefined && (
                     <button type="button" className={cn(menuRow, "text-foreground")} onClick={() => { setOpen(false); setRenaming(true); }}>
                       Rename

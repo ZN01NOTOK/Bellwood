@@ -22,7 +22,7 @@ it("serves the same scoped pages through authenticated GET and rejects mixed, st
     const login = await app.inject({ method: "GET", url: "/auth?token=" + token, headers: { host } });
     const cookie = String(login.headers["set-cookie"]).split(";")[0]!;
     const get = (path: string) => app.inject({ method: "GET", url: path, headers: { host, cookie } });
-    expect((await get(API_PATHS.state)).json().workCapabilities.groups).toBe(true);
+    expect((await get(API_PATHS.state)).json().workCapabilities).toMatchObject({ groups: true, windows: true });
     const page = (await get(url)).json();
     expect(page).toEqual(f.ledger.taskGroupPage(pmId, { groupId, section: "active", limit: 1 }));
     expect((await get(url + "&cursor=" + page.next)).json().items[0].workerId).toBe(first.id);
@@ -34,6 +34,13 @@ it("serves the same scoped pages through authenticated GET and rejects mixed, st
     expect((await get(url + "&cursor=" + page.next)).statusCode).toBe(409);
     const byName = API_PATHS.taskGroups(pmId, { name: "Export" });
     expect((await get(byName)).json()).toEqual(f.hub("group.show", { name: "Export" }).data);
+    const members = { window: "members", groupId, section: "history", around: "worker:" + first.id } as const;
+    const anchored = API_PATHS.taskGroups(pmId, members);
+    expect((await app.inject({ method: "GET", url: anchored, headers: { host } })).statusCode).toBe(401);
+    expect((await get(anchored)).json().items).toMatchObject([{ workerId: first.id }]);
+    expect((await get(API_PATHS.taskGroups(other.pm.id, members))).statusCode).toBe(404);
+    expect((await get(anchored + "&messageId=1")).statusCode).toBe(400);
+    expect((await get(API_PATHS.taskGroups(other.pm.id, { window: "workers", search: "#" + first.id }))).json().items).toEqual([]);
   } finally {
     await app.close();
     await f.close();

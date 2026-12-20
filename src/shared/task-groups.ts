@@ -50,13 +50,16 @@ export interface GroupReport extends Omit<GroupReportMeta, "taskGroupAtReport"> 
   source: { kind: "unknown" | "ungrouped" } | { kind: "group"; group: TaskGroup };
   workerId: number;
   pmConversationId: number;
+  workerConversationId?: number;
   messageId: number;
   createdAt: number;
   summary: string | null;
   status: WorkerLineStatus | null;
   beforeJoin?: boolean;
 }
+export type WorkerFailure = "worktree_failed" | "turn_failed";
 export interface GroupMember {
+  failure?: WorkerFailure;
   workerId: number;
   conversationId: number;
   title: string;
@@ -92,3 +95,17 @@ export type GroupPage =
   | (Page<GroupEvent> & { kind: "history"; group: TaskGroup })
   | (Page<GroupReport> & { kind: "reports"; group: TaskGroup; workerId: number })
   | (Page<GroupReport & { text: string }> & { kind: "original"; group: TaskGroup });
+
+export interface WorkQuery extends GroupQuery {
+  window?: "completed" | "recent" | "workers" | "groups" | "members" | "activity" | "reports";
+  search?: string;
+  around?: string;
+}
+
+export type HistoryItem = import("./api.ts").CompletedWorkItem & { latestReport?: GroupReport | null; failure?: WorkerFailure };
+export type WorkerMatch = GroupMember & { taskGroup?: TaskGroup; workerGroup?: string };
+export type WorkPage = (
+  | GroupPage
+  | (Page<HistoryItem> & { kind: "completed" })
+  | (Page<WorkerMatch> & { kind: "workers" })
+) & { previous?: string | null; total?: number };

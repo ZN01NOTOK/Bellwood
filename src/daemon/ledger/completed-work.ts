@@ -32,7 +32,7 @@ interface ParsedCursor {
   id: number;
 }
 
-interface FeedRow {
+export interface FeedRow {
   finished_at: number;
   kind: FeedKind;
   id: number;
@@ -204,7 +204,7 @@ function workerDetailsOf(db: Db, workerIds: readonly WorkerId[]): Map<WorkerId, 
   return result;
 }
 
-const FEED_CTE = `
+export const FEED_CTE = `
   WITH bound_workers(worker_id) AS (
     SELECT s.active_worker_id
       FROM task_graph_steps s
@@ -279,6 +279,13 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
 
   const hasMore = rows.length > pageLimit;
   const shown = rows.slice(0, pageLimit);
+  const items = feedItems(db, shown);
+  const last = shown.at(-1);
+  const next = hasMore && last !== undefined ? encodeCursor({ finishedAt: last.finished_at, kind: last.kind, id: last.id }) : null;
+  return { items, total, next };
+}
+
+export function feedItems(db: Db, shown: FeedRow[]) {
   const graphIds = shown.filter((r) => r.kind === "graph").map((r) => r.id);
   const workerIds = shown.filter((r) => r.kind === "worker").map((r) => r.id);
   const graphDetails = graphDetailsOf(db, graphIds);
@@ -314,9 +321,7 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
     };
   });
 
-  const last = shown.at(-1);
-  const next = hasMore && last !== undefined ? encodeCursor({ finishedAt: last.finished_at, kind: last.kind, id: last.id }) : null;
-  return { items, total, next };
+  return items;
 }
 
 /**

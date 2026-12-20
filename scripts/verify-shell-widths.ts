@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright";
 import { API_PATHS, type CreatePmResponse, type QuotaResponse } from "../src/shared/api.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
-import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
+import type { WorkPage } from "../src/shared/task-groups.ts";
+import { RECENT_WORK_ROWS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
 
 // Copies of UI_SCALES and UI_SCALE_KEY: src/web/ui-scale.ts needs the DOM lib, which scripts/ compile without.
 const SCALES = ["sm", "md", "lg", "xl"] as const;
@@ -124,8 +125,7 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
 
 const HEADER_WIDTHS = [320, 375, 390, 600, 839];
 const CLICK_WIDTHS = { xl: [320, 375, 390], lg: [320, 390], md: [320], sm: [320] };
-const COMPLETED_FIXTURE = "**/api/pms/*/completed*";
-const SMOKE_DELIVERY = "Smoke delivery";
+const SMOKE_DELIVERY = { workerId: 1, conversationId: 1001, title: "Smoke delivery" };
 const HEADER_BUTTONS = [/^Side chat/, "Browse project files", /^(Show|Hide) work panel/];
 
 interface HeaderProbe {
@@ -228,15 +228,8 @@ async function verifyMacHeader(page: Page, pmName: string): Promise<void> {
   }
 }
 
-async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string, folder: string): Promise<void> {
+async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string, pmId: number): Promise<void> {
   const origin = new URL(page.url()).origin;
-  const response = await page.request.post(origin + API_PATHS.pms, {
-    headers: { origin },
-    data: { name: pmName, persona: "", folder },
-  });
-  assert.equal(response.status(), 201);
-  const { pmId, conversationId } = await response.json() as CreatePmResponse;
-  await page.goto(`${origin}/#/c/${conversationId}`);
   const profile = page.getByRole("button", { name: `View ${pmName}'s profile` });
   await page.getByRole("button", { name: "Browse project files" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   for (const width of [...HEADER_WIDTHS, MIN_WIDTH[scale]]) {
@@ -262,17 +255,41 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
 }
 
 async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number], outDir: string, folder: string): Promise<void> {
-  // Header checks can open the panel and cache the first completed-work response.
-  await page.route(COMPLETED_FIXTURE, (route) => route.fulfill({ json: {
-    items: [{ kind: "worker", workerId: 1, conversationId: 1, title: SMOKE_DELIVERY, outcome: "done", finishedAt: Date.now(), prUrl: null }],
-    total: 1,
-    next: null,
-  } }));
+  const origin = new URL(page.url()).origin;
+  const name = `Fern ${scale}`;
+  const response = await page.request.post(origin + API_PATHS.pms, {
+    headers: { origin },
+    data: { name, persona: "", folder },
+  });
+  assert.equal(response.status(), 201);
+  const { pmId, conversationId } = await response.json() as CreatePmResponse;
+  const recent = origin + API_PATHS.taskGroups(pmId, { window: "recent", limit: RECENT_WORK_ROWS });
+  const history = origin + API_PATHS.taskGroups(pmId, { window: "completed" });
+  const matches = (url: URL) => url.href === recent || url.href === history;
+  const finishedAt = Date.now();
+  const delivery = {
+    kind: "completed", pmId, revision: 0, total: 1, next: null, previous: null,
+    items: [{
+      kind: "worker", ...SMOKE_DELIVERY, outcome: "done", finishedAt, prUrl: null,
+      latestReport: {
+        workerId: SMOKE_DELIVERY.workerId, pmConversationId: conversationId, messageId: 1, createdAt: finishedAt,
+        source: { kind: "ungrouped" }, status: "done", summary: "All checks passed",
+      },
+    }],
+  } satisfies WorkPage;
+  const served = new Set<string>();
+  await page.route(matches, (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    served.add(route.request().url());
+    return route.fulfill({ json: delivery });
+  });
   try {
-    await verifyHeaderClicks(page, scale, `Fern ${scale}`, folder);
+    await page.goto(`${origin}/#/c/${conversationId}`);
+    await verifyHeaderClicks(page, scale, name, pmId);
     await verifyWorkPanelWidths(page, scale, outDir);
+    assert.deepEqual(served, new Set([recent, history]), `${scale}: expected both work windows`);
   } finally {
-    await page.unroute(COMPLETED_FIXTURE);
+    await page.unroute(matches);
   }
 }
 
@@ -298,6 +315,15 @@ async function assertUsable(controls: Locator, expected: readonly (string | RegE
       control.left >= within.x - 0.5 && control.right <= within.x + within.width + 0.5,
     `${label} clips or covers a control: ${JSON.stringify(control)}`);
   }
+}
+
+async function assertDelivery(scope: Locator, bounds: Rect, label: string): Promise<void> {
+  const { workerId, title } = SMOKE_DELIVERY;
+  const text = `#${workerId} ${title}`;
+  const row = scope.locator(`[data-work-row="worker:${workerId}"]`).getByRole("button");
+  const heading = row.getByText(text, { exact: true });
+  await heading.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+  await assertUsable(row.or(heading), [/^#\d+ /, text], bounds, label);
 }
 
 async function verifyWorkPanelWidths(page: Page, scale: typeof SCALES[number], outDir: string): Promise<void> {
@@ -340,13 +366,16 @@ async function verifyWorkPanelWidths(page: Page, scale: typeof SCALES[number], o
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 0.5);
     const label = `${scale} at ${width}px`;
     await assertUsable(panel.locator(".work-panel-header h2, .work-panel-header button"), ["Work", "Close work panel"], bounds, `${label} Work header`);
-    const historyLink = panel.getByRole("button", { name: "View all history", exact: true });
+    const recent = panel.getByRole("region", { name: "Recent", exact: true });
+    await assertDelivery(recent, bounds, `${label} Recent delivery`);
+    const historyLink = recent.getByRole("button", { name: "View all history", exact: true });
     await assertUsable(historyLink, ["View all history"], bounds, `${label} Recent`);
     await historyLink.click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await assertUsable(panel.locator(".work-panel-header h2, .work-panel-header button"), ["Back to work", "History", "Close work panel"], bounds, `${label} History header`);
-    await panel.getByText(SMOKE_DELIVERY, { exact: true }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await assertDelivery(panel, bounds, `${label} History delivery`);
     await panel.getByRole("button", { name: "Back to work", exact: true }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await historyLink.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await assertDelivery(recent, bounds, `${label} returned delivery`);
     if (widths.layout === "side") {
       const chatHeader = page.locator("#chat header").first();
       const header = await chatHeader.boundingBox();

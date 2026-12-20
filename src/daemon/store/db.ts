@@ -32,6 +32,7 @@ export function openDatabase(file: string, options: OpenDatabaseOptions = {}): D
   const maxStatements = options.maxStatements ?? MAX_CACHED_STATEMENTS;
   const raw = new DatabaseSync(file, { enableForeignKeyConstraints: true, timeout: DB_BUSY_TIMEOUT_MS });
   try {
+    raw.function("casefold", { deterministic: true }, value => String(value).toLowerCase());
     // node:sqlite waits for a lock synchronously on the event loop, so a foreign write lock would freeze every request; with WAL this has to precede the first access to keep the wal-index out of shared memory.
     if (options.exclusive === true) raw.exec("PRAGMA locking_mode = EXCLUSIVE");
     // auto_vacuum only takes effect before the first table (and before WAL); older databases are rebuilt by ensureIncrementalVacuum.

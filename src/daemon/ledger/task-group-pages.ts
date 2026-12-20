@@ -12,9 +12,9 @@ import type { WorkersCtx } from "./workers/types.ts";
 
 const secret = randomBytes(32);
 const MAX = Number.MAX_SAFE_INTEGER;
-const REPORT = "kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'";
+export const REPORT = "kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'";
 
-function pagination(db: Db, pmId: number, q: GroupQuery) {
+export function pagination(db: Db, pmId: number, q: GroupQuery) {
   const { cursor, limit = TASK_GROUP_PAGE_SIZE, ...scope } = q;
   const sign = (body: string) => createHmac("sha256", secret).update(JSON.stringify([pmId, scope, body])).digest("base64url");
   let revision = groupRevision(db);
@@ -78,10 +78,10 @@ function search(db: Db, page: Window, name?: string): GroupPage {
   return { kind: "groups", pmId, revision, items, next: more ? next(bound) : null };
 }
 
-interface ReportRow { id: number; worker_id: number; conversation_id: number; created_at: number; meta: string }
-const reportColumns = "id,worker_id,conversation_id,created_at,meta";
+export interface ReportRow { id: number; worker_id: number; conversation_id: number; created_at: number; meta: string }
+export const reportColumns = "id,worker_id,conversation_id,created_at,meta";
 
-function reference(row: ReportRow, prior?: number | null): GroupReport {
+export function reference(row: ReportRow, prior?: number | null): GroupReport {
   const m = JSON.parse(row.meta) as WorkerMessageMeta;
   const group = m.taskGroupAtReport;
   return {
@@ -104,12 +104,18 @@ function original(db: Db, group: TaskGroup, messageId: number, page: Window): Gr
          OR EXISTS(SELECT 1 FROM task_group_events e WHERE e.group_id=? AND e.kind='joined' AND e.worker_id=m.worker_id AND e.left_id IS NULL))`,
     start, TASK_GROUP_REPORT_CHARS + 1, messageId, pmId, group.id, group.id);
   if (!row) throw fail("not_found", "未找到本组可见的原汇报，可能已清理");
+  const origin = db.get<{ conversationId: number; prior: number | null; joined: number | null }>(
+    `SELECT w.worker_conversation_id conversationId,e.message_id prior,e.id joined FROM workers w LEFT JOIN task_group_events e
+       ON e.worker_id=w.id AND e.group_id=? AND e.kind='joined' AND e.left_id IS NULL WHERE w.id=? AND w.pm_id=?`, group.id, row.worker_id, pmId)!;
   const chars = [...row.body];
-  return { kind: "original", group, pmId, revision, items: [{ ...reference(row), text: chars.slice(0, TASK_GROUP_REPORT_CHARS).join("") }],
+  return { kind: "original", group, pmId, revision,
+    ...(start > 1 ? { previous: page.next(Math.max(1, start - TASK_GROUP_REPORT_CHARS)) } : {}),
+    items: [{ ...reference(row, origin.joined ? origin.prior : undefined),
+      workerConversationId: origin.conversationId, text: chars.slice(0, TASK_GROUP_REPORT_CHARS).join("") }],
     next: chars.length > TASK_GROUP_REPORT_CHARS ? page.next(start + TASK_GROUP_REPORT_CHARS) : null };
 }
 
-function reports(db: Db, group: TaskGroup, workerId: number, page: Window): GroupPage {
+export function reports(db: Db, group: TaskGroup, workerId: number, page: Window): GroupPage {
   const { pmId, revision, before, limit } = page;
   const joined = db.get<{ prior: number | null; conv: number; id: number }>(
     `SELECT e.id,e.message_id prior,w.pm_conversation_id conv FROM task_group_events e JOIN workers w ON w.id=e.worker_id
@@ -121,7 +127,7 @@ function reports(db: Db, group: TaskGroup, workerId: number, page: Window): Grou
     next: rows.length > limit ? page.next(rows[limit - 1]!.id) : null };
 }
 
-function history(db: Db, group: TaskGroup, page: Window): GroupPage {
+export function history(db: Db, group: TaskGroup, page: Window): GroupPage {
   const { pmId, revision, before, limit } = page;
   const rows = db.all<GroupEvent>(`SELECT id eventId,group_id groupId,kind,at,worker_id workerId,other_group_id otherGroupId,
     previous_name previousName,name,legacy_label legacyLabel,CASE WHEN kind='report' THEN message_id END messageId FROM task_group_events
@@ -138,7 +144,7 @@ function history(db: Db, group: TaskGroup, page: Window): GroupPage {
 
 interface MemberKey { workerId: number; joinedEventId: number; prior: number | null; endedAt: number | null }
 
-function member(w: WorkersCtx, row: MemberKey, groupId: number, revision: number): GroupMember {
+export function member(w: WorkersCtx, row: MemberKey, groupId: number, revision: number): GroupMember {
   const { workerId, joinedEventId, endedAt, prior } = row;
   const worker = workerRow(w, workerId)!;
   const session = worker.status === "ended" ? null : w.sessions.currentSession(worker.worker_conversation_id);

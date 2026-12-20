@@ -1,5 +1,6 @@
 import type { LiveStreamStore } from "../stream-store.ts";
-import { memo, useCallback, useMemo } from "react";
+import { WorkerEvidence, WorkerFacts } from "./WorkerEvidence.tsx";
+import { memo, useContext, useCallback, useMemo } from "react";
 import {
   isAgentVendor,
   REPORT_START,
@@ -181,6 +182,7 @@ export const WorkerConversation = memo(function WorkerConversation({
     if (id !== undefined) onLoadOlder(id);
   }, [onLoadOlder, id]);
   const handleSend = useCallback((text: string, files: File[]) => (id === undefined ? undefined : onSend(id, text, files)), [onSend, id]);
+  const facts = useContext(WorkerFacts);
   const statusNode = useAgentStatusNode(phase === "ended" ? null : session);
   const trailingFailure = useMemo(() => {
     if (view === undefined || view.conversation.purgedAt !== undefined) return null;
@@ -241,7 +243,8 @@ export const WorkerConversation = memo(function WorkerConversation({
             </div>
           )}
           <div className="chat-column pointer-events-none relative z-10 -mt-6 w-full shrink-0 composer-dock *:pointer-events-auto empty:hidden">
-            {phase === "ended" && view.conversation.purgedAt === undefined && trailingFailure?.line.event !== "worktree_failed" && (
+            {facts !== undefined && <WorkerEvidence worker={facts} draft={draft} staging={staging} ended={phase === "ended"} />}
+            {facts === undefined && phase === "ended" && view.conversation.purgedAt === undefined && trailingFailure?.line.event !== "worktree_failed" && (
               <div role="status" className="type-row rounded-panel border border-border bg-panel px-4 py-3 text-foreground">
                 Completed
               </div>

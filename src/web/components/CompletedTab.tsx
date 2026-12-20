@@ -48,12 +48,12 @@ const UNSIZED_VIEWPORT_ROWS = 200;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-function DayLabel({ dayStart }: { dayStart: number }) {
+export function DayLabel({ dayStart }: { dayStart: number }) {
   return completedDayLabel(dayStart, useNow(MINUTE_TICK_MS));
 }
 
 /** Clock time today; otherwise the day, since Recent mixes days without day headers. */
-function FinishedLabel({ finishedAt }: { finishedAt: number }) {
+export function FinishedLabel({ finishedAt }: { finishedAt: number }) {
   const now = useNow(MINUTE_TICK_MS);
   const day = new Date(finishedAt);
   const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
@@ -61,7 +61,7 @@ function FinishedLabel({ finishedAt }: { finishedAt: number }) {
   return label === "Today" ? formatClockTime(finishedAt) : label;
 }
 
-function formatClockTime(ms: number): string {
+export function formatClockTime(ms: number): string {
   const d = new Date(ms);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }

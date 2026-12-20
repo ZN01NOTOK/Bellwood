@@ -4,12 +4,14 @@ import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 
 export function SearchField({
+  inputProps,
   label,
   value,
   onChange,
   tone = "default",
   className,
 }: {
+  inputProps?: Pick<React.ComponentPropsWithRef<"input">, "ref" | "onKeyDown" | "onCompositionStart" | "onCompositionEnd" | "maxLength">;
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -28,6 +30,7 @@ export function SearchField({
     >
       <Search className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
       <Input
+        {...inputProps}
         type="search"
         aria-label={label}
         placeholder="Search"

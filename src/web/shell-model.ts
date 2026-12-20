@@ -183,7 +183,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   }, [showSettings]);
   const [providersGuided, setProvidersGuided] = useState(loadProvidersGuided);
   const [railClosed, setRailClosed] = useState(loadRailClosed);
-  const [railPeek, setRailPeek] = useState<PmId | null>(null);
+  const [railPeek, setRailPeek] = useState<string | null>(null);
   const [workTab, setWorkTabState] = useState<RememberedWorkTab>(loadWorkTab);
   const setWorkTab = useCallback((tab: RememberedWorkTab) => {
     setWorkTabState(tab);
@@ -408,16 +408,17 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const profileEntry = profile ? entries.find((e) => e.pm?.id === profile.id) : undefined;
   const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
   const railAttention = (mobile ? railAsks.length : railPendingCards.cards.length) > 0 || railGraphNeedsYou;
-  const railPeeking = railPeek !== null && railPeek === railPm;
+  const peekKey = railPm === null ? null : conversationKey(current.key, railPm);
+  const railPeeking = railPeek !== null && railPeek === peekKey;
   const railOpen = active !== null && !railClosed && (railNeedsYou || railPeeking);
   const toggleRail = useCallback(
     (forceOpen?: boolean) => {
       const closed = forceOpen === undefined ? railOpen : !forceOpen;
       setRailClosed(closed);
       saveRailClosed(closed);
-      setRailPeek(closed ? null : railPm);
+      setRailPeek(closed ? null : peekKey);
     },
-    [railOpen, railPm],
+    [railOpen, peekKey],
   );
   const openAsk = useCallback(
     (messageId: MessageId) => {

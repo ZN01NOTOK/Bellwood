@@ -1,4 +1,4 @@
-import type { TaskGroup, GroupQuery, WORK_CAPABILITIES } from "./task-groups.ts";
+import type { TaskGroup, WorkQuery, WORK_CAPABILITIES } from "./task-groups.ts";
 import type {
   Conversation,
   ConversationId,
@@ -77,7 +77,7 @@ export const API_PATHS = {
   renameConversation: (conversationId: ConversationId) => `/api/conversations/${conversationId}/title`,
   pms: "/api/pms",
   pendingCards: (pmId: PmId) => `/api/pms/${pmId}/pending-cards`,
-  taskGroups: (pmId: PmId, query: GroupQuery = {}) => {
+  taskGroups: (pmId: PmId, query: WorkQuery = {}) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return `/api/pms/${pmId}/task-groups${params.size ? "?" + params.toString() : ""}`;
@@ -250,7 +250,7 @@ export interface ConversationSnapshot {
 }
 
 export interface StateSnapshot {
-  workCapabilities?: typeof WORK_CAPABILITIES;
+  workCapabilities?: typeof WORK_CAPABILITIES & { windows?: boolean };
   seq: number;
   pms: Pm[];
   projects: Project[];

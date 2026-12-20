@@ -1,3 +1,5 @@
+import { useWorkAccess } from "../work-visit.ts";
+import { groupSummary } from "../worker-facts.ts";
 import { memo, useCallback, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
@@ -83,6 +85,7 @@ export const WorkerRow = memo(function WorkerRow({
   return (
     <li
       className="work-item"
+      data-work-row={"worker:" + worker.workerId}
       data-nested={nested || undefined}
       data-worker-id={worker.workerId != null ? String(worker.workerId) : undefined}
       data-worker-status-source={worker.workerId != null ? "row" : undefined}
@@ -113,7 +116,22 @@ export const GroupRow = memo(function GroupRow({
 }) {
   const [open, setOpen] = useState(false);
   const toggle = useCallback(() => setOpen((v) => !v), []);
+  const access = useWorkAccess();
   const label = WORK_STATUS_META[item.status].detailLabel;
+  const groupId = item.groupId;
+  if (groupId && access) {
+    const summary = groupSummary(item.workers);
+    return <li className="work-item" data-work-row={"group:" + groupId}>
+      <PanelRow density="comfortable" bleed="none" className="work-item-row" title={item.name}
+        aria-label={item.name + " G" + groupId + ", " + summary.join(", ")}
+        onClick={() => access.open({ view: "group", groupId })}>
+        <StatusLead status={item.status} />
+        <RowText title={item.name} sub={<span className="flex gap-3">{summary.slice(0, 2).map(s => <span key={s}>{s}</span>)}</span>} />
+        <span className="work-item-meta type-meta shrink-0 tabular-nums">G{groupId}</span>
+        <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
+      </PanelRow>
+    </li>;
+  }
   return (
     <li className="work-item" data-group={item.name}>
       <PanelRow

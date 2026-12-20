@@ -1,3 +1,4 @@
+import { registerGroupTests } from "./work-groups-browser.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,6 +122,9 @@ for (const scale of ["md", "xl"] as const) void it("matches both desktop convers
   await page.locator(".work-panel [data-worker-report] .markdown p").first().waitFor();
   const frames = page.locator(".composer-frame");
   await frames.nth(1).waitFor();
+  await page.locator(".work-panel").evaluate(async panel => {
+    for (const animation of panel.getAnimations()) await animation.finished;
+  });
   const root = UI_SCALE_ROOT_PX[scale];
   const action = [`${RADII_PX.pill}px`, 2 * root, 2 * root];
   assert.deepEqual(await frames.evaluateAll(nodes => nodes.map(el => {
@@ -970,3 +974,4 @@ void it("keeps the latest reading position inside a tall message when earlier hi
     assert.ok(Math.abs(after - before) <= 1, JSON.stringify({ move, before, after }));
   }
 });
+registerGroupTests(() => browser, dir);

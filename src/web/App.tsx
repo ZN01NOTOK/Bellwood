@@ -1,3 +1,4 @@
+import { WorkContext } from "./work-visit.ts";
 import { FilePreviewHostProvider, useWorkPanelPreview } from "./file-preview-host.tsx";
 import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
 import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
@@ -261,7 +262,7 @@ function Workbench({
   }, [reader, sideDraft, backToPreview, returnLabel]);
   const host = sideDraft || draftPreview.activePreview ? draftPreview : panelPreview;
   const { activePreview, closePreview } = host;
-  const { open, files, remember } = usePanelVisits(model, c, panelPreview, mobile ? { drawerOpen, showMobileList } : null);
+  const { open, files, remember, work } = usePanelVisits(model, c, panelPreview, mobile ? { drawerOpen, showMobileList } : null);
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
     if (activePmId === undefined) return;
@@ -355,9 +356,9 @@ function Workbench({
         c.select({ device: current.key, id: c.activeId! });
       });
     } else {
-      guard(() => c.toggleRail());
+      guard(() => { work?.reset(); c.toggleRail(); });
     }
-  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, guard, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
+  }, [work, sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, guard, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
 
   const leading = useMemo(() => mobile ? (
     <Button variant="slot" size="icon" className="touch-slot shrink-0" aria-label="Back" onClick={back}>
@@ -450,7 +451,7 @@ function Workbench({
           />
         </FleetLooks>
       )}
-      <WorkbenchSurfaces
+      <WorkContext.Provider value={work}><WorkbenchSurfaces
         model={model}
         content={c}
         mobile={mobile}
@@ -477,6 +478,7 @@ function Workbench({
           },
         }}
       />
+    </WorkContext.Provider>
     </SurfaceScope></FilePreviewHostProvider>
   );
 }

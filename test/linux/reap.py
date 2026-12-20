@@ -1,4 +1,5 @@
 import ctypes
+import json
 import os
 import signal
 import subprocess
@@ -63,8 +64,13 @@ if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
 signal.signal(signal.SIGTERM, interrupt)
 signal.signal(signal.SIGALRM, interrupt)
 signal.alarm(90)
+exit_code = 0
 try:
-    if sys.argv[1] == "dispatch":
+    if sys.argv[1] == "probe":
+        exit_code = subprocess.run(["/bin/sh", "-c", 'exec bwrap "$@"', "probe", *sys.argv[3:]]).returncode
+        children = collect("probe")
+        Path(sys.argv[2]).write_text(json.dumps({"exit": exit_code, "children": children}))
+    elif sys.argv[1] == "dispatch":
         subprocess.run(sys.argv[2:], start_new_session=True, check=True)
         if collect("dispatch"):
             raise RuntimeError("unexpected child from dispatch")
@@ -80,3 +86,4 @@ try:
 except BaseException:
     clean_up()
     raise
+sys.exit(exit_code)

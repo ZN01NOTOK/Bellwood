@@ -8,6 +8,7 @@ import { Client, makeEnv, waitForStatus, waitUntil } from "../test/e2e/harness.t
 import { listActions } from "../src/daemon/actions/index.ts";
 import { createSessionTokens } from "../src/daemon/agent-api/tokens.ts";
 import { attachChildStdio, spawnDetachedChild } from "../src/daemon/driver/child-io.ts";
+import { createMultiVendorDriver } from "../src/daemon/driver/multi-driver.ts";
 import { forceKill } from "../src/daemon/driver/process.ts";
 import { addWorktree, resolveBranchTip } from "../src/daemon/git/index.ts";
 import { runGit } from "../src/daemon/git/git.ts";
@@ -244,20 +245,21 @@ async function interrupt() {
 }
 
 async function restart() {
-  await faults();
+  const peerSession = await faults();
   const e = await interrupt();
   await setup.shutdown();
   f.ledger.close();
   db.close();
   env.setScript({ defaultTurn: { steps: [{ text: "peer completed" }] } });
   for (let boot = 1; boot <= 2; boot++) {
-    const daemon = await env.start(boot === 1 ? {} : { main: observedMain(env.dir) });
+    const daemon = await env.start({ main: daemonMain(env.dir, boot === 2) });
     try {
       const client = await Client.login(daemon);
       const pm = await client.createPm({ name: "peer" + boot, persona: "" });
       await waitForStatus(client, await client.post(pm.conversationId, "ordinary-" + boot), "replied");
       assert(env.stdinTexts().some((t) => t.includes("ordinary-" + boot)));
       assert.equal(env.procsOf(e.sessionId).length, 0);
+      assert.equal(env.procsOf(peerSession).length, 0);
       assert.equal(pending(e.workerId), 1);
       assert(reader.get("SELECT 1 FROM session_background_tasks WHERE session_id=?", e.sessionId));
       assert(!reader.get("SELECT 1 FROM workers WHERE id=? AND base_commit IS NOT NULL", e.workerId));
@@ -308,9 +310,12 @@ async function faults() {
   assert.equal(pending(id), 1);
   log({ disconnect: runtime.read(e), id });
   const peer = f.hub("worker.start", { title: "Independent", task: "Other", noWorktree: true }).data.worker;
-  assert(runtime.allowed(f.sessionOf(peer.id)));
-  assert.equal(runtime.bind(f.sessionOf(peer.id)), undefined);
+  const peerSession = f.sessionOf(peer.id);
+  assert(runtime.allowed(peerSession));
+  assert.equal(runtime.bind(peerSession), undefined);
   f.hub("worker.end", { workerId: peer.id });
+  // This fixture has no executor to finish session.end before restart replays session.start.
+  await createMultiVendorDriver({ store: createSessionStore(db), drivers: {} }).end(peerSession);
 
   const bad = await work("negative");
   const orphan = writer("negative");
@@ -324,22 +329,41 @@ async function faults() {
   assert.throws(() => assert(!early, "released while locked"), /released while locked/);
   log({ negative: "main instead of tree", early, lock: "held" });
   await orphan.release();
+  return peerSession;
 }
 
-function observedMain(dir: string) {
+function daemonMain(dir: string, observed = true) {
   const main = join(dir, "entry.mjs");
   const source = (path: string) => JSON.stringify(new URL("../src/daemon/" + path, import.meta.url).href);
+  // Only the synchronous availability probe gets its own subreaper. Restore PATH before any dispatch.
+  writeFileSync(join(dir, "bwrap"), `#!/bin/sh
+    export PATH="\${PATH#*:}"
+    exec python3 -I test/linux/reap.py probe "${dir}/probe-$PPID.json" "$@"
+  `, { mode: 0o700 });
   writeFileSync(main, `import { spawn } from "node:child_process";
+    import { readFileSync } from "node:fs";
     import { homedir } from "node:os";
     import { runDaemonProcess } from ${source("entry.ts")};
+    import { osSandboxAvailable } from ${source("driver/write-scope.ts")};
     import { observeLinux } from ${source("platform/linux/observer.ts")};
-    await runDaemonProcess({ userHome: homedir(), observeWorker: request => observeLinux(spawn, ${JSON.stringify(build)}, request) });`);
+    const path = process.env.PATH;
+    process.env.PATH = "${dir}:" + path;
+    const available = osSandboxAvailable();
+    process.env.PATH = path;
+    const probe = JSON.parse(readFileSync("${dir}/probe-" + process.pid + ".json", "utf8"));
+    if (probe.exit < 0 || probe.children.some(([, status]) => status !== 0) ||
+        (probe.exit === 0) !== available || (${mode === "host"} && !available)) {
+      throw new Error("Sandbox probe failed: " + JSON.stringify(probe));
+    }
+    if (${observed}) {
+      await runDaemonProcess({ userHome: homedir(), observeWorker: request => observeLinux(spawn, ${JSON.stringify(build)}, request) });
+    } else await import(${source("main.ts")});`);
   return main;
 }
 
 async function dispatch(withModel: boolean) {
   const hostEnv = makeEnv({ root, isolateUserHome: true });
-  const main = observedMain(hostEnv.dir);
+  const main = daemonMain(hostEnv.dir);
   const folder = join(hostEnv.dir, "repo");
   mkdirSync(folder);
   const hook = writer("host-hook-" + withModel);

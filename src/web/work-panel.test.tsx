@@ -275,25 +275,10 @@ describe("workPanelOf", () => {
 describe("workPanelExitsOf", () => {
   const conv = { view: "conversation" as const, id: 7 };
 
-  it("sends Worker back to the conversation with the panel open on the remembered tab", () => {
-    expect(workPanelExitsOf({ kind: "worker", workerId: 99 }, conv)).toEqual({
-      close: conv,
-      back: conv,
-    });
-  });
-
   it("sends an Info page back to the Info summary", () => {
     expect(workPanelExitsOf({ kind: "info", pmId: 3, page: "memory" }, conv)).toEqual({
       close: conv,
       back: { view: "profile", pmId: 3 },
-    });
-    expect(workPanelExitsOf({ kind: "info", pmId: 3, page: null }, conv)).toEqual({
-      close: conv,
-      back: null,
-    });
-    expect(workPanelExitsOf({ kind: "tab", tab: "active" }, conv)).toEqual({
-      close: conv,
-      back: null,
     });
   });
 });

@@ -86,6 +86,7 @@ type Phase = "loading" | "ready" | "error" | "unauthorized";
 
 interface PendingSandboxCard {
   id: number;
+  workerId?: number;
   conversationId: ConversationId;
   text: string;
 }
@@ -93,6 +94,8 @@ interface PendingSandboxCard {
 type PendingAppCard = AppApprovalRef & { conversationId: ConversationId; text: string };
 
 export interface HubState {
+  groupsEnabled?: boolean;
+  workRevision?: Record<PmId, number | undefined>;
   phase: Phase;
   loadError?: ErrorInfo;
   connection: ConnectionStatus;
@@ -273,8 +276,8 @@ function withSandboxCard(state: HubState, message: Message): HubState {
   if (id === undefined) return state;
   const cards = state.pendingSandboxCards ?? [];
   const remaining = cards.filter((card) => card.id !== id);
-  if (ask?.answered === true) return remaining.length === cards.length ? state : { ...state, pendingSandboxCards: remaining };
-  const card = { id, conversationId: message.conversationId, text: message.text };
+  if (ask?.answered || ask?.closed) return remaining.length === cards.length ? state : { ...state, pendingSandboxCards: remaining };
+  const card = { id, workerId: ask?.sandboxApprovalRef?.workerId, conversationId: message.conversationId, text: message.text };
   return { ...state, pendingSandboxCards: [card, ...remaining].slice(0, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX) };
 }
 
@@ -445,9 +448,32 @@ function invalidateCards(next: HubState, pmId: PmId | null | undefined, settled?
   if (settled != null) next.settledCards = [...next.settledCards, { id: settled, seq: next.seq }].slice(-MAX_PENDING_CARDS_PER_PM);
 }
 
+function workChangePm(state: HubState, change: Change) {
+  switch (change.type) {
+    case "project.updated": return change.data.taskGroupsChanged && change.data.project.pmId;
+    case "worker.ended": return change.data.pmId;
+    case "conversation.created": return change.data.conversation.pmId;
+    case "task_graph.updated": return change.data.graph.pmId;
+    case "conversation.purged": return state.conversations[change.data.conversationId]?.conversation.pmId;
+    case "message.updated":
+    case "message.created": return change.data.message.kind === "worker" || askOf(change.data.message)?.sandboxApprovalRef ?
+      state.conversations[change.data.message.conversationId]?.conversation.pmId : null;
+    case "session.status": {
+      const { conversationId, status } = change.data.session;
+      const view = conversationId && state.conversations[conversationId];
+      return view && view.workerKind === "side_chat" && status === "ended" ? view.conversation.pmId : null;
+    }
+    default: return null;
+  }
+}
+
 export function applyChange(state: HubState, change: Change): HubState {
   if (change.seq <= state.seq) return state;
   const next = { ...state, seq: change.seq };
+  if (state.groupsEnabled) {
+    const pm = workChangePm(state, change);
+    if (pm && state.pms.some(p => p.id === pm)) next.workRevision = { ...state.workRevision, [pm]: change.seq };
+  }
   switch (change.type) {
     case "message.created":
     case "message.updated": {
@@ -477,6 +503,7 @@ export function applyChange(state: HubState, change: Change): HubState {
     case "pm.removed": {
       const { pmId } = change.data;
       const { [pmId]: _removed, ...pendingCardsRev } = state.pendingCardsRev;
+      const { [pmId]: _work, ...workRevision } = state.workRevision ?? {};
       const removedProjectIds = new Set(state.projects.filter((p) => p.pmId === pmId).map((p) => p.id));
       const conversations = Object.fromEntries(
         Object.entries(state.conversations).filter(([, view]) => view.conversation.pmId !== pmId),
@@ -487,7 +514,7 @@ export function applyChange(state: HubState, change: Change): HubState {
       return {
         ...next,
         pms: state.pms.filter((p) => p.id !== pmId),
-        pendingCardsRev,
+        pendingCardsRev, workRevision,
         projects: state.projects.filter((p) => p.pmId !== pmId),
         folders: state.folders.filter((f) => !removedProjectIds.has(f.projectId)),
         conversations,
@@ -801,6 +828,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     ...base,
     phase: "ready",
     seq: snapshot.seq,
+    groupsEnabled: snapshot.workCapabilities?.groups === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},
     settledCards: [],
@@ -817,7 +845,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
       ...approval, approvalId: approval.id, text: formatAppApprovalCardText(approval),
     })),
     pendingSandboxCards: snapshot.pendingSandboxApprovals?.map((approval) => ({
-      id: approval.id, conversationId: approval.conversationId, text: formatSandboxApprovalCardText(approval),
+      id: approval.id, workerId: approval.workerId, conversationId: approval.conversationId, text: formatSandboxApprovalCardText(approval),
     })),
     activeTaskGraphs: normalizeTaskGraphs(snapshot.activeTaskGraphs),
     lookups: {},

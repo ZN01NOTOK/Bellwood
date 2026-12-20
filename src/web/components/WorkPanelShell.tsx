@@ -13,6 +13,11 @@ import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import { InfoTab } from "./InfoTab.tsx";
+import { useWorkAccess } from "../work-visit.ts";
+import { useWorkPage } from "../useWorkPage.ts";
+import { WorkerFacts } from "./WorkerEvidence.tsx";
+import { activityFact } from "../worker-facts.ts";
+import { Button } from "../ui/button.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
 import { WorkerDetailHeader, readonlyFallbackNoticeOf, workerMenuFactsOf } from "./WorkerDetail.tsx";
@@ -120,7 +125,9 @@ export function WorkerHeaderSlot({
   const rawVendor = meta?.vendor ?? session?.vendor;
   const knownVendor = isAgentVendor(rawVendor);
   const catalog = useModelCatalog(knownVendor ? rawVendor : DEFAULT_AGENT_VENDOR);
-  const status = resolveWorkerHeaderStatus({ worker: meta, boundNode, graphStatus, session, ended });
+  const work = useWorkAccess();
+  const status = work && !boundNode && meta?.taskGroup && !ended ? activityFact(meta).status :
+    resolveWorkerHeaderStatus({ worker: meta, boundNode, graphStatus, session, ended });
   const running = !ended && !readOnly && (session?.status === "running" || session?.activity === "working" || session?.activity === "preparing");
   const isolation = workerReadonly ? readonlyFallbackNoticeOf(server.readonlySandbox, workerWorkspace) : null;
   const facts = workerMenuFactsOf({
@@ -244,12 +251,16 @@ export function PmWorkPanel({
     });
   }
 
+  const work = useWorkAccess();
   const { openAsk: focusAsk, openWorkerConversation, toggleRail } = c;
   const openAsk = useCallback((id: number) => {
     if (layout === "page") onCloseMobile();
-    if (layout === "sheet") toggleRail(false);
+    if (layout === "sheet") {
+      if (work?.visit.target.view === "original") work.reveal?.();
+      toggleRail(false);
+    }
     focusAsk(id);
-  }, [layout, onCloseMobile, toggleRail, focusAsk]);
+  }, [layout, onCloseMobile, toggleRail, focusAsk, work]);
   const openWorker = useCallback(
     (id: number) => guard(() => {
       if (!mobile) toggleRail(true);
@@ -368,6 +379,10 @@ export function WorkerWorkPanel({
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
   const sideChat = (c.workerView?.workerKind ?? meta?.workerKind) === "side_chat";
+  const access = useWorkAccess();
+  const lookup = useWorkPage(access, !mobile && workerEntityId && !sideChat && !bound ?
+    { window: "workers", search: "#" + workerEntityId } : null);
+  const worker = lookup.first?.kind === "workers" ? lookup.first.items.find(w => w.conversationId === workerId) : undefined;
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   // Back leaves the panel as it was before the Worker opened; Close also closes the work panel.
   const origin = mobile ? null : model.navigation.previousPage;
@@ -382,7 +397,7 @@ export function WorkerWorkPanel({
   }
 
   return (
-    <WorkPanel
+    <WorkerFacts.Provider value={worker ?? (access && !bound && !sideChat ? null : undefined)}><WorkPanel
       layout={layout}
       label={title}
       header={
@@ -414,8 +429,12 @@ export function WorkerWorkPanel({
           <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
             onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={() => { if (isCurrent()) exit(); }} />
         )}
-        <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
+        <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId}
+          top={lookup.failed && <div role="alert" className="flex items-center justify-between gap-2 py-2 type-row">
+            Couldn’t load Worker records
+            <Button variant="ghost" size="sm" onClick={lookup.retry}>Retry</Button>
+          </div>} />
       </PanelBody>
-    </WorkPanel>
+    </WorkPanel></WorkerFacts.Provider>
   );
 }

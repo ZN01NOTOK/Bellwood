@@ -13,6 +13,7 @@ import type { WorkerEntry } from "./selectors.ts";
 import { activeWorkOf, showStepUserCard, type CompletedDay } from "./work-panel-model.ts";
 import { graphDeliveryOf, nodeWorkStatusOf, stepStatusDetailLabelOf, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
 import { workerGroupOf } from "./worker-group.ts";
+import { activityFact } from "./worker-facts.ts";
 
 // Invariant: every selector here returns the same object for the same input objects so memoized rows skip rerenders.
 
@@ -63,6 +64,7 @@ export interface GroupWorkItem {
   kind: "group";
   key: string;
   name: string;
+  groupId?: number;
   workers: readonly WorkerEntry[];
   status: WorkStatus;
 }
@@ -158,15 +160,15 @@ function graphItemOf(graph: TaskGraph): GraphWorkItem {
 function groupStatusOf(workers: readonly WorkerEntry[]): WorkStatus {
   let status: WorkStatus = "waiting_pm";
   for (const worker of workers) {
-    const next = workerWorkStatusOf(worker);
+    const next = worker.taskGroup ? activityFact(worker).status : workerWorkStatusOf(worker);
     if (STATUS_RANK[next] < STATUS_RANK[status]) status = next;
   }
   return status;
 }
 
 /**
- * Live work as one row per thing: each active graph, each explicit Worker group with two or more live members, and each
- * remaining Worker. Side chats and graph-bound Workers stay out. Groups match on the exact name only, never on titles.
+ * Live work as one row per thing: each active graph, stable group, legacy label with two or more live members, and each
+ * remaining Worker. Side chats and graph-bound Workers stay out. Legacy labels match by name, stable groups by ID.
  */
 export function workItemsOf(graphs: readonly TaskGraph[], workers: readonly WorkerEntry[]): readonly WorkItem[] {
   let byWorkers = workItemsCache.get(graphs);
@@ -179,9 +181,9 @@ export function workItemsOf(graphs: readonly TaskGraph[], workers: readonly Work
 
   const active = activeWorkOf(graphs, workers);
   const live = active.workers.filter((worker) => worker.workerKind !== "side_chat");
-  const groups = new Map<string, WorkerEntry[]>();
+  const groups = new Map<string | number, WorkerEntry[]>();
   for (const worker of live) {
-    const name = workerGroupOf(worker);
+    const name = worker.taskGroup?.id ?? workerGroupOf(worker);
     if (name === undefined) continue;
     const members = groups.get(name);
     if (members === undefined) groups.set(name, [worker]);
@@ -189,12 +191,13 @@ export function workItemsOf(graphs: readonly TaskGraph[], workers: readonly Work
   }
   const items: WorkItem[] = active.graphs.map(graphItemOf);
   for (const worker of live) {
-    const name = workerGroupOf(worker);
+    const name = worker.taskGroup?.id ?? workerGroupOf(worker);
     const members = name === undefined ? undefined : groups.get(name);
-    if (name === undefined || members === undefined || members.length < 2) {
+    if (name === undefined || members === undefined || (!worker.taskGroup && members.length < 2)) {
       items.push({ kind: "worker", key: `worker:${worker.conversationId}`, worker, status: workerWorkStatusOf(worker) });
     } else if (members[0] === worker) {
-      items.push({ kind: "group", key: `group:${name}`, name, workers: members, status: groupStatusOf(members) });
+      const identity = worker.taskGroup ? { key: "task:" + name, groupId: worker.taskGroup.id, name: worker.taskGroup.name } : { key: "group:" + name, name: String(name) };
+      items.push({ kind: "group", ...identity, workers: members, status: groupStatusOf(members) });
     }
   }
   const order = new Map(items.map((item, index) => [item, index]));

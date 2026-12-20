@@ -314,6 +314,8 @@ export function createClient(device: DeviceId | null) {
     fetchConversationsLookup: (query: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>
       request<ConversationsLookup>(at(API_PATHS.conversationsLookup(query))),
     fetchPendingCards: (pmId: PmId, signal: AbortSignal) => request<PendingCard[]>(at(API_PATHS.pendingCards(pmId)), { signal }),
+    fetchWorkPage: (pmId: PmId, query: import("../shared/task-groups.ts").WorkQuery, signal: AbortSignal) =>
+      request<import("../shared/task-groups.ts").WorkPage>(at(API_PATHS.taskGroups(pmId, query)), { signal }),
     fetchCompletedWork: (pmId: PmId, cursor: CompletedCursor | null, signal?: AbortSignal) =>
       request<CompletedWorkPage>(at(API_PATHS.completedWork(pmId, cursor)), signal ? { signal } : undefined),
     fetchTurnReply: (messageId: MessageId) => request<TurnReplyView>(at(API_PATHS.messageTurnReply(messageId))),

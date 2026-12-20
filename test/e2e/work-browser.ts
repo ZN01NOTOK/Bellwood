@@ -1,3 +1,4 @@
+import { registerGroupTests } from "./work-groups-browser.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -970,3 +971,4 @@ void it("keeps the latest reading position inside a tall message when earlier hi
     assert.ok(Math.abs(after - before) <= 1, JSON.stringify({ move, before, after }));
   }
 });
+registerGroupTests(() => browser, dir);

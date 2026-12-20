@@ -1,4 +1,4 @@
-import type { GroupPage, GroupQuery } from "./task-groups.ts";
+import type { WorkPage, WorkQuery } from "./task-groups.ts";
 import type {
   ArchiveAllReportsResponse,
   RecheckUserBlockerResponse,
@@ -351,7 +351,7 @@ export interface Ledger extends LedgerHandoverWork {
   messagesBefore(conversationId: ConversationId, before: MessageId): MessagesPage;
   lookupConversations(query: { ids: readonly ConversationId[]; workerIds: readonly WorkerId[] }): ConversationsLookup;
   pendingCards(pmId: PmId): PendingCard[];
-  taskGroupPage(pmId: PmId, query: GroupQuery): GroupPage;
+  taskGroupPage(pmId: PmId, query: WorkQuery): WorkPage;
   completedWork(pmId: PmId, cursor: CompletedCursor | null, limit: number): CompletedWorkPage;
   changesSince(seq: number): ChangesSince;
   onStream(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;

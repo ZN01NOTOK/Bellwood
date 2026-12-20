@@ -1,0 +1,49 @@
+import type { GroupMember, GroupReport, WorkerFailure } from "../shared/task-groups.ts";
+import type { WorkerEntry } from "./selectors.ts";
+import type { WorkStatus } from "./work-status.ts";
+
+export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure) {
+  if (failure === "turn_failed") return "Turn failed";
+  if (failure === "worktree_failed") return "Worktree setup failed";
+  if (report?.reportedVerdict === "FAIL") return "Reported review failure";
+  if (report?.status === "gave_up") return "Gave up";
+  if (report?.status === "problem") return "Flagged for PM";
+  if (report?.reportedVerdict === "PASS") return "Review not verified";
+  return report ? "Reported" : "Worker ended";
+}
+
+export function reportStatus(report?: GroupReport | null, failure?: WorkerFailure): WorkStatus | null {
+  if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
+  return report?.status === "problem" ? "flagged" : null;
+}
+
+export function sourceLabel(report: GroupReport) {
+  const source = report.source;
+  return source.kind === "group" ? source.group.name + " G" + source.group.id :
+    source.kind === "unknown" ? "Group unknown" : "Ungrouped";
+}
+
+export function activityFact(worker: WorkerEntry | GroupMember, report?: GroupReport | null, failure?: WorkerFailure): { label: string; status: WorkStatus } {
+  if (worker.sandboxApprovalPending) return { label: "Waiting on you", status: "waiting" };
+  if (worker.preparing) return { label: "Preparing", status: "running" };
+  if (!worker.activity || ("activityUnknown" in worker && worker.activityUnknown)) return { label: "Active", status: "running" };
+  if (worker.activity === "idle") {
+    const status = reportStatus(report, failure);
+    if (status) return { label: reportLabel(report, failure), status };
+    if ("tone" in worker && (worker.reviewFailed || worker.tone === "danger")) return { label: "Failed", status: "failed" };
+    if ("tone" in worker && worker.tone === "flagged") return { label: "Flagged for PM", status: "flagged" };
+    return { label: "Waiting for PM", status: "waiting_pm" };
+  }
+  const label = worker.activity === "background" ? "In background" : worker.activity === "stopping" ? "Stopping" :
+    worker.activity === "preparing" ? "Preparing" : "Working";
+  return { label, status: "running" };
+}
+
+export function groupSummary(workers: readonly WorkerEntry[]) {
+  const labels = workers.map(w => activityFact(w).label);
+  const order = ["Waiting on you", "Failed", "Flagged for PM", "Stopping", "Working", "Preparing", "In background", "Waiting for PM", "Active"];
+  return order.flatMap(label => {
+    const count = labels.filter(value => value === label).length;
+    return !count ? [] : workers.length === 1 ? [label] : [count + " " + label.charAt(0).toLowerCase() + label.slice(1)];
+  });
+}

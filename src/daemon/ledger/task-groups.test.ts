@@ -187,6 +187,22 @@ it("pages 421 ended members by real end time, pins the CLI roster and invalidate
   };
   const expected = seed.sort((a, b) => b.at - a.at || b.id - a.id).map(r => r.id);
   const done = read("history");
+  const window = (cursor?: string, around?: string) => f.ledger.taskGroupPage(f.pm.pm.id, { window: "completed", cursor, around });
+  const desktop: number[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = window(cursor);
+    if (page.kind !== "completed") throw Error("missing feed");
+    desktop.push(...page.items.map(item => item.kind === "worker" ? item.workerId : -1));
+    cursor = page.next ?? undefined;
+  } while (cursor);
+  expect(desktop).toEqual(expected);
+  const last = window(undefined, "worker:" + expected[410]);
+  expect(last.items).toContainEqual(expect.objectContaining({ workerId: expected[410] }));
+  expect(last.previous).toBeTruthy();
+  const previous = window(last.previous!);
+  expect(window(previous.next!).items).toEqual(last.items);
+  expect(() => f.ledger.taskGroupPage(f.pm.pm.id, { window: "workers", search: "Item", cursor: previous.next! })).toThrow();
   expect(all(done)).toEqual(expected);
   const initial = read();
   expect(() => read(undefined, done.next!)).toThrow(/游标/);
@@ -284,4 +300,31 @@ it("rejects the full batch if its last worker belongs to another PM", () => {
   expect(() => f.hub("group.set", { groupId, add: [valid.id, foreign.workerId] })).toThrow(/找不到/);
   expect(f.hub("worker.show", { workerId: valid.id }).data.worker.workerGroup).toBe("12");
   expect(f.hub("group.show", { groupId }).data.items).toHaveLength(1);
+});
+
+it("anchors desktop name, alias and Worker searches without widening a group or PM", () => {
+  const pmId = f.pm.pm.id;
+  const one = start("one", "Éxport");
+  const two = start("two", "Éxport");
+  const legacy = f.hub("worker.start", { ...job, group: "12" }).data.worker;
+  const first = f.ledger.taskGroupPage(pmId, { window: "groups", search: "éxport", limit: 1 });
+  expect(first.items).toMatchObject([{ id: two.groupId }]);
+  expect(first.total).toBe(2);
+  expect(first.next).toBeTruthy();
+  f.hub("group.set", { groupId: one.groupId, name: "CSV" });
+  expect(() => f.ledger.taskGroupPage(pmId, { window: "groups", search: "éxport", cursor: first.next! })).toThrow(/更新/);
+  expect(f.ledger.taskGroupPage(pmId, { window: "groups", search: "Éxport" }).items).toMatchObject([
+    { id: one.groupId, matchedName: "Éxport" }, { id: two.groupId },
+  ]);
+  expect(f.ledger.taskGroupPage(pmId, { window: "groups", search: "g" + one.groupId }).items).toMatchObject([{ id: one.groupId }]);
+  expect(f.ledger.taskGroupPage(pmId, { window: "workers", search: "12" }).items).toMatchObject([{ workerId: legacy.id, workerGroup: "12" }]);
+  expect(f.ledger.taskGroupPage(pmId, { window: "workers", search: "#" + one.workerId }).items).toMatchObject([{ workerId: one.workerId }]);
+  const other = f.ledger.createPm({ name: "Invisible", persona: "" }).pm.id;
+  expect(f.ledger.taskGroupPage(other, { window: "workers", search: "#" + one.workerId }).items).toEqual([]);
+  for (const window of ["members", "activity", "reports"] as const) {
+    const query = { window, groupId: one.groupId, section: window === "members" ? "active" as const : undefined,
+      workerId: window === "reports" ? one.workerId : undefined };
+    expect(() => f.ledger.taskGroupPage(other, query)).toThrow(/项目/);
+    expect(f.ledger.taskGroupPage(pmId, query)).toMatchObject({ group: { id: one.groupId } });
+  }
 });

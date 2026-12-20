@@ -34,6 +34,13 @@ it("serves the same scoped pages through authenticated GET and rejects mixed, st
     expect((await get(url + "&cursor=" + page.next)).statusCode).toBe(409);
     const byName = API_PATHS.taskGroups(pmId, { name: "Export" });
     expect((await get(byName)).json()).toEqual(f.hub("group.show", { name: "Export" }).data);
+    const members = { window: "members", groupId, section: "history", around: "worker:" + first.id } as const;
+    const anchored = API_PATHS.taskGroups(pmId, members);
+    expect((await app.inject({ method: "GET", url: anchored, headers: { host } })).statusCode).toBe(401);
+    expect((await get(anchored)).json().items).toMatchObject([{ workerId: first.id }]);
+    expect((await get(API_PATHS.taskGroups(other.pm.id, members))).statusCode).toBe(404);
+    expect((await get(anchored + "&messageId=1")).statusCode).toBe(400);
+    expect((await get(API_PATHS.taskGroups(other.pm.id, { window: "workers", search: "#" + first.id }))).json().items).toEqual([]);
   } finally {
     await app.close();
     await f.close();

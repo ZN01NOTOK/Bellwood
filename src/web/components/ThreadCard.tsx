@@ -1,3 +1,4 @@
+import { useMobileShell } from "../shell-layout.ts";
 import type * as React from "react";
 import type { AgentVendor, ConversationId, WorkerMessageMeta } from "../../shared/index.ts";
 import { describeFailure } from "../../shared/errors.ts";
@@ -7,6 +8,8 @@ import { cn } from "../lib/utils.ts";
 import { workerStatusOf, type WorkerTone } from "../worker-status.ts";
 
 export interface ThreadCardProps {
+  messageId?: number;
+  highlighted?: boolean;
   /** A report, turn_failed, or worktree_failed Worker event. */
   line: WorkerMessageMeta;
   /** The Worker is open in the side panel. */
@@ -25,8 +28,11 @@ const TONE_SQUARE: Record<Exclude<WorkerTone, "neutral">, string> = {
   danger: "bg-danger",
 };
 
-export function ThreadCard({ line, open, createdAt, vendor, joined = false, onOpen }: ThreadCardProps): React.ReactElement {
-  const { tone, label } = workerStatusOf(line);
+export function ThreadCard({ messageId, highlighted, line, open, createdAt, vendor, joined = false, onOpen }: ThreadCardProps): React.ReactElement {
+  const mobile = useMobileShell();
+  const verdict = !mobile && line.event === "report" && line.reportedVerdict;
+  const { tone, label } = verdict === "FAIL" ? { tone: "danger" as const, label: "Reported review failure" }
+    : verdict === "PASS" && line.status === "done" ? { tone: "neutral" as const, label: "Review not verified" } : workerStatusOf(line);
   const failed = line.event === "turn_failed" || line.event === "worktree_failed";
   const summary = line.summary?.trim() ?? "";
   const body = failed && summary !== "" ? describeFailure(summary, { unknown: "raw", vendor: line.vendor ?? vendor }) : null;
@@ -37,7 +43,9 @@ export function ThreadCard({ line, open, createdAt, vendor, joined = false, onOp
 
   return (
     <article
-      className={cn("flex flex-col items-start", joined ? "border-t border-border" : "mt-4")}
+      data-message-id={messageId}
+      data-highlighted={highlighted || undefined}
+      className={cn("flex flex-col items-start", highlighted && "rounded-sm outline-2 outline-offset-4 outline-border-focus", joined ? "border-t border-border" : "mt-4")}
       data-side="left"
       data-worker-report
       data-joined={joined ? "" : undefined}

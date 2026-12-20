@@ -93,7 +93,7 @@ export interface WorkbenchNavApi {
   nav: WorkbenchNav;
   previousPage: PageRoute | null;
   backToPreviousPage: () => boolean;
-  openPage: (page: PageRoute, sibling?: boolean, filesVisit?: string) => void;
+  openPage: (page: PageRoute, sibling?: boolean, filesVisit?: string, workVisit?: string) => void;
   replacePage: (page: PageRoute | null) => void;
   repairPage: (page: PageRoute | null) => void;
   openSettings: (overlay?: SettingsOverlay) => void;
@@ -118,7 +118,7 @@ function currentEntry() {
 
 function previousPage(): PageRoute | null {
   const entry = currentEntry();
-  if (typeof entry?.previous !== "string" || parseRoute(entry.destination)?.view !== "worker") return null;
+  if (typeof entry?.previous !== "string" || (!entry.workVisit && parseRoute(entry.destination)?.view !== "worker")) return null;
   const page = entry.previous === "" ? { view: "router" } as const : parseRoute(entry.previous);
   return page?.view === "settings" ? null : page;
 }
@@ -165,14 +165,14 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     };
   }, [sync]);
 
-  const openPage = useCallback((page: PageRoute, sibling = false, filesVisit?: string) => {
+  const openPage = useCallback((page: PageRoute, sibling = false, filesVisit?: string, workVisit?: string) => {
     const hash = routeHash(page);
     const same = hash === window.location.hash;
-    if (same && !filesVisit) return;
+    if (same && !filesVisit && !workVisit) return;
     const entry = sibling ? currentEntry() : { hub: true, previous: window.location.hash };
-    const pageId = filesVisit ?? newClientId();
+    const pageId = workVisit ?? filesVisit ?? newClientId();
     const source = page.view === "worker" ? currentEntry()?.filesVisit : page.view === "files" ? pageId : undefined;
-    writeHistory(hash, { ...entry, visit, destination: hash, pageId, filesVisit: source }, sibling);
+    writeHistory(hash, { ...entry, visit, destination: hash, pageId, workVisit, filesVisit: source }, sibling);
     sync();
   }, [sync]);
 

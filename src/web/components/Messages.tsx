@@ -255,7 +255,7 @@ export const TurnView = memo(
             m.sender === "agent" ? (
               <AgentText key={m.id} message={m} highlighted={m.id === highlightId} onAnswerAsk={actions.onAnswerAsk} leanReports={leanReports} />
             ) : (
-              <TurnNotice key={m.id} message={m} actions={actions} revertedChanges={reverted} />
+              <TurnNotice key={m.id} message={m} highlighted={m.id === highlightId} actions={actions} revertedChanges={reverted} />
             ),
           )}
           {streamSource ? <StreamingReply source={streamSource} legacy={streamingText} /> : hasLiveText && (
@@ -601,11 +601,12 @@ export const EventGroupView = memo(
 );
 
 function WorkerItem({
-  line,
+  messageId, highlighted, line,
   createdAt,
   head,
   actions,
 }: {
+  messageId: number; highlighted: boolean;
   line: WorkerMessageMeta;
   createdAt: number;
   head: boolean;
@@ -614,7 +615,7 @@ function WorkerItem({
   const onOpen = actions.onOpenWorker;
   if (line.event === "side_chat_returned" || line.event === "report" || line.event === "turn_failed" || line.event === "worktree_failed") {
     return (
-      <ThreadCard
+      <ThreadCard messageId={messageId} highlighted={highlighted}
         line={line}
         open={actions.openWorkerId === line.workerConversationId}
         createdAt={createdAt}
@@ -631,7 +632,8 @@ function WorkerItem({
   );
 }
 
-function TurnNotice({ message, actions, revertedChanges }: {
+function TurnNotice({ message, actions, revertedChanges, highlighted }: {
+  highlighted: boolean;
   message: Message;
   actions: MessageActions;
   revertedChanges: ReadonlySet<PersonaChangeId>;
@@ -641,7 +643,7 @@ function TurnNotice({ message, actions, revertedChanges }: {
   const line = workerEventOf(message);
   return line === null
     ? <SystemNotice message={message} actions={actions} revertedChanges={revertedChanges} inTurn />
-    : <WorkerItem line={line} createdAt={message.createdAt} head={false} actions={actions} />;
+    : <WorkerItem messageId={message.id} highlighted={highlighted} line={line} createdAt={message.createdAt} head={false} actions={actions} />;
 }
 
 export const MessageBubble = memo(
@@ -660,7 +662,7 @@ export const MessageBubble = memo(
     revertedChanges?: ReadonlySet<PersonaChangeId>;
   }) {
     const workerLine = workerEventOf(message);
-    if (workerLine) return <WorkerItem line={workerLine} createdAt={message.createdAt} head={head} actions={actions} />;
+    if (workerLine) return <WorkerItem messageId={message.id} highlighted={highlighted} line={workerLine} createdAt={message.createdAt} head={head} actions={actions} />;
     if (message.sender === "system") return <SystemNotice message={message} actions={actions} revertedChanges={revertedChanges} />;
     if (message.sender === "user") return <UserBubble message={message} actions={actions} />;
     return (

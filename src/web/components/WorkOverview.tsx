@@ -1,3 +1,8 @@
+import { useWorkAccess } from "../work-visit.ts";
+import { useWorkAnchor } from "../useWorkAnchor.ts";
+import { CompletedRecords, type DesktopProps } from "./WorkRecords.tsx";
+import { useWorkPage } from "../useWorkPage.ts";
+import { DesktopWork } from "./DesktopWork.tsx";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
@@ -34,7 +39,27 @@ export interface WorkOverviewProps {
 
 /** The desktop work panel: one list of what needs the user, live work, and recent deliveries, with full history one level down. */
 export function WorkOverview(props: WorkOverviewProps): React.ReactElement {
+  const access = useWorkAccess();
+  if (access && access.pmId === props.pmId) return <DesktopWork key={access.pageId} access={access} {...props}>
+    <Home access={access} {...props} />
+  </DesktopWork>;
+  return <LegacyWork {...props} />;
+}
+
+function Home(props: DesktopProps) {
+  const list = useWorkPage(props.access, { window: "recent", limit: RECENT_WORK_ROWS });
+  const history = () => props.access.open({ view: "history" });
+  return <OverviewBody {...props} completed={null} onViewHistory={history} ready={!!list.first || list.failed} recentSlot={
+    <PanelSection density="lg" aria-label="Recent">
+      {!!list.first?.items.length && <PanelSectionHeader label="Recent" />}
+      <CompletedRecords list={list} props={props} recent />
+      <div data-work-row="history"><Button variant="ghost" size="sm" disabled={!props.access.online} className="work-history-link" onClick={history}>View all history</Button></div>
+    </PanelSection>} />;
+}
+
+function LegacyWork(props: WorkOverviewProps) {
   const { layout, pmId } = props;
+  const workers = useMemo(() => props.workers.map(w => w.taskGroup ? { ...w, taskGroup: undefined } : w), [props.workers]);
   const [view, setView] = useState<"overview" | "history">("overview");
   const onClose = () => {
     setView("overview");
@@ -59,7 +84,7 @@ export function WorkOverview(props: WorkOverviewProps): React.ReactElement {
       {history ? (
         <CompletedTab
           query={completed}
-          workers={props.workers}
+          workers={workers}
           {...(props.routeKey !== undefined ? { routeKey: props.routeKey } : {})}
           onOpenWorker={props.onOpenWorker}
           {...(props.onOpenGraphWorker !== undefined ? { onOpenGraphWorker: props.onOpenGraphWorker } : {})}
@@ -68,7 +93,7 @@ export function WorkOverview(props: WorkOverviewProps): React.ReactElement {
       ) : (
         <OverviewBody
           graphs={props.graphs}
-          workers={props.workers}
+          workers={workers}
           pendingCards={props.pendingCards}
           readOnly={props.readOnly}
           {...(props.routeKey !== undefined ? { routeKey: props.routeKey } : {})}
@@ -95,13 +120,13 @@ export const OverviewBody = memo(function OverviewBody({
   onOpenGraphWorker,
   onOpenAsk,
   onNeedWorkers,
-  onViewHistory,
-}: Omit<WorkOverviewProps, "layout" | "pmId" | "onClose"> & { completed: CompletedWorkQuery; onViewHistory: () => void }) {
+  onViewHistory, recentSlot, ready,
+}: Omit<WorkOverviewProps, "layout" | "pmId" | "onClose"> & { completed: CompletedWorkQuery | null; ready?: boolean; recentSlot?: React.ReactNode; onViewHistory: () => void }) {
   const [skipError, setSkipError] = useState("");
   const { skip, pending: skipPending } = useSkipStep(setSkipError);
   const decisions = decisionsOf(pendingCards.cards, graphs);
   const items = workItemsOf(graphs, workers);
-  const recent = recentEntriesOf(completed.days, RECENT_WORK_ROWS);
+  const recent = completed ? recentEntriesOf(completed.days, RECENT_WORK_ROWS) : [];
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
 
   useEffect(() => {
@@ -124,14 +149,15 @@ export const OverviewBody = memo(function OverviewBody({
     else toggleStepCard(item.target.graphId, item.target.nodeKey);
   }, [openAsk, toggleStepCard]);
 
-  const hasHistory = completed.days.length > 0;
+  const anchor = useWorkAnchor(useWorkAccess(), ready ?? true);
+  const hasHistory = !completed || completed.days.length > 0;
   if (decisions.length === 0 && items.length === 0 && recent.length === 0 && !hasHistory && !pendingCards.retry) {
     if (pendingCards.loading || completed.status === "loading") return <PanelState variant="loading" />;
     if (completed.status !== "error") return <PanelState variant="empty" message="Nothing running" />;
   }
 
   return (
-    <PanelBody mode="scroll">
+    <PanelBody mode="scroll" {...anchor}>
       {skipError && <div role="alert" className="py-2 type-row text-danger">{skipError}</div>}
       {pendingCards.retry && (
         <div className="flex items-center justify-between gap-3">
@@ -176,14 +202,14 @@ export const OverviewBody = memo(function OverviewBody({
           </ul>
         </PanelSection>
       )}
-      <RecentSection
+      {!completed ? recentSlot : <RecentSection
         completed={completed}
         entries={recent}
         workerByKey={workerByKey}
         onOpenWorker={onOpenWorker}
         onOpenWorkerById={openWorkerById}
         onViewHistory={onViewHistory}
-      />
+      />}
     </PanelBody>
   );
 });

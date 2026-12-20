@@ -95,3 +95,6 @@ export const LIGHTBOX_ZOOM = { min: 0.05, max: 8, step: 1.25, wheelPerPx: 0.002,
 export const LIGHTBOX_FIT = { widthRatio: 0.84, heightRatio: 0.82, gutterXRem: 3, gutterYRem: 4 } as const;
 // A press on the scrim that travels farther than this before release is a pan, not a dismiss.
 export const LIGHTBOX_CLICK_SLOP_PX = 4;
+export const WORK_SEARCH_DELAY_MS = 200;
+export const WORK_PAGE_EDGE_PX = 160;
+export const WORK_GROUP_PREVIEW = 3;

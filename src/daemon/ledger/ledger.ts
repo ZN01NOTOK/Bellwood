@@ -711,7 +711,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
     messagesAfter: messages.messagesAfter,
     lookupConversations: snapshotQueries.lookupConversations,
-    pendingCards: workers.pendingCards, taskGroupPage: workers.taskGroupPage,
+    pendingCards: workers.pendingCards, taskGroupPage: (id, q) => q.window === undefined ? workers.taskGroupPage(id, q) : workers.workWindow(id, q),
     completedWork: (pmId, cursor, limit) => completedWorkPage(db, pmId, cursor, limit),
     changesSince: (seq) => log.since(seq),
     onStream: sessions.channel.subscribe,

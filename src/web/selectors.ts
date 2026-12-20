@@ -521,6 +521,11 @@ export interface WorkerEntry {
   workerKind?: "task" | "side_chat";
   /** Explicit group name from the daemon; the caller's state already scopes it to one device and PM. */
   workerGroup?: string;
+  taskGroup?: import("../shared/task-groups.ts").TaskGroup;
+  activityUnknown?: boolean;
+  sandboxApprovalPending?: boolean;
+  preparing?: boolean;
+  reviewFailed?: boolean;
   conversationId: ConversationId;
   workerId?: WorkerId;
   title: string;
@@ -570,7 +575,8 @@ function sameWorkerSessionFields(a: SessionState | null, b: SessionState | null)
 function sameWorkerEntry(a: WorkerEntry, b: WorkerEntry): boolean {
   return (
     a.conversationId === b.conversationId &&
-    a.workerKind === b.workerKind && a.workerId === b.workerId && a.workerGroup === b.workerGroup &&
+    a.sandboxApprovalPending === b.sandboxApprovalPending && a.preparing === b.preparing && a.reviewFailed === b.reviewFailed &&
+    a.workerKind === b.workerKind && a.workerId === b.workerId && a.workerGroup === b.workerGroup && a.taskGroup === b.taskGroup && a.activityUnknown === b.activityUnknown &&
     a.title === b.title &&
     a.activity === b.activity &&
     a.ended === b.ended &&
@@ -644,20 +650,27 @@ function workerConvsForPm(conversations: HubState["conversations"], pmId: PmId):
 }
 function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
   const { latest, endedAt: endedLines } = workerLinesOf(state, pmId);
+  const approvals = new Set(state.pendingSandboxCards?.map(card => card.workerId));
   return workerConvsForPm(state.conversations, pmId)
-    .map(({ conversation, messages, workerId: snapshotWorkerId, workerBranch, workerKind, workerGroup }) => {
+    .map(({ conversation, messages, workerId: snapshotWorkerId, workerBranch, workerKind, workerGroup, taskGroup }) => {
       const session = sessionOf(state, conversation.id);
       const latestEntry = latest.get(conversation.id);
       const workerId = snapshotWorkerId ?? latestEntry?.line.workerId ?? messages[0]?.workerId ?? undefined;
       const branch = workerBranch ?? latestEntry?.line.branch ?? null;
+      const phase = phaseOf(state, conversation.id, endedLines, session);
       return {
         conversationId: conversation.id,
         ...(workerKind ? { workerKind } : {}),
+        ...(taskGroup && state.groupsEnabled ? {
+          taskGroup, activityUnknown: !session, preparing: phase === "preparing",
+          sandboxApprovalPending: workerId !== undefined && approvals.has(workerId),
+          reviewFailed: latestEntry?.line.reportedVerdict === "FAIL",
+        } : {}),
         ...(workerGroup !== undefined && workerKind !== "side_chat" ? { workerGroup } : {}),
         ...(workerId !== undefined ? { workerId } : {}),
         title: conversation.title,
         activity: session?.activity ?? "idle",
-        ended: phaseOf(state, conversation.id, endedLines, session) === "ended",
+        ended: phase === "ended",
         vendor: session?.vendor,
         model: session?.model,
         effort: session?.effort,

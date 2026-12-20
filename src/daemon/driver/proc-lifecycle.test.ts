@@ -1,9 +1,6 @@
-import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import {
@@ -39,6 +36,7 @@ import {
   type ProcPhase,
 } from "./proc-lifecycle.ts";
 import { makeSessionRow } from "./fake-stop-vendors-fixture.ts";
+import { fakeDriverTarget } from "./fake-driver-target.ts";
 import { MemorySessionStore } from "./test-helpers.ts";
 
 interface TestBatch extends BaseBatch {
@@ -49,38 +47,15 @@ type TestState = BaseSessionState<TestProc, TestBatch>;
 
 let pidSeq = 9100;
 
-function makeFakeChild(): {
-  child: ChildProcessWithoutNullStreams;
-  killCalls: Array<NodeJS.Signals | undefined>;
-} {
-  const emitter = new EventEmitter();
-  const stdin = new PassThrough();
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const killCalls: Array<NodeJS.Signals | undefined> = [];
-  let exited = false;
-  const finish = (code: number | null, signal: NodeJS.Signals | null) => {
-    if (exited) return;
-    exited = true;
-    (emitter as unknown as { exitCode: number | null }).exitCode = code;
-    (emitter as unknown as { signalCode: NodeJS.Signals | null }).signalCode = signal;
-    stdout.end();
-    stderr.end();
-    emitter.emit("exit", code, signal);
+function makeFakeChild() {
+  const child = fakeDriverTarget(pidSeq++);
+  const killCalls: NodeJS.Signals[] = [];
+  const signal = child.signal;
+  child.signal = (sig) => {
+    killCalls.push(sig);
+    if (sig === "SIGINT" || sig === "SIGKILL") signal(sig);
+    return true;
   };
-  const child = Object.assign(emitter, {
-    pid: pidSeq++,
-    stdin,
-    stdout,
-    stderr,
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
-    kill: vi.fn((sig?: NodeJS.Signals) => {
-      killCalls.push(sig);
-      if (sig === "SIGINT" || sig === "SIGKILL") finish(null, sig);
-      return true;
-    }),
-  }) as unknown as ChildProcessWithoutNullStreams;
   return { child, killCalls };
 }
 
@@ -102,6 +77,7 @@ class PreInitStopDriver extends BaseSessionDriver<TestProc, TestBatch, TestState
   protected async spawnIdleProcess(st: TestState, resume: boolean): Promise<TestProc> {
     const { row, files } = await this.resolveLaunchFiles(st, null);
     this.lastChild = makeFakeChild();
+    expect(this.lastChild.child).toHaveProperty("main", expect.any(Promise));
     const { baseProc, resolveExited } = this.createBaseProc(this.lastChild.child, resume, row, files);
     this.attachChildProcess(st, baseProc, resolveExited);
     return baseProc;
@@ -404,11 +380,14 @@ describe("regression: consumeStoppedBatch on uninitialized proc hard-closes imme
       shutdownGraceMs: 5_000,
     });
     try {
-      const { consumed } = await driver.spawnUninitAndConsumeStop(row.id);
+      const { consumed, proc } = await driver.spawnUninitAndConsumeStop(row.id);
       expect(consumed).toBe(true);
+      expect(proc.initSeen).toBe(false);
       expect(driver.lastChild?.killCalls).toEqual(["SIGINT"]);
       await driver.shutdown();
       expect(driver.lastChild?.killCalls).toEqual(["SIGINT"]);
+      expect(procPhase(proc).kind).toBe("exited");
+      expect(proc.child.signalCode).toBe("SIGINT");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

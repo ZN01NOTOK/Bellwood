@@ -1,9 +1,6 @@
-import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_VENDORS,
@@ -11,6 +8,7 @@ import {
   DriverError,
   type AgentSessionRow,
   type AgentVendor,
+  type DriverEvent,
   type DriverSendInput,
   type DriverSendResult,
   type LaunchFiles,
@@ -32,6 +30,7 @@ import {
   type BaseProc,
   type BaseSessionState,
 } from "./driver/base-driver.ts";
+import { fakeDriverTarget } from "./driver/fake-driver-target.ts";
 import { createSessionEndHandler, createSessionSendHandler, createSessionStartHandler } from "./handlers.ts";
 import { createLedger } from "./ledger/index.ts";
 import { createSessionStore } from "./store/index.ts";
@@ -66,36 +65,6 @@ interface TestBatch extends BaseBatch {
 
 type TestProc = BaseProc;
 type TestState = BaseSessionState<TestProc, TestBatch>;
-
-function fakeChild(pid: number): ChildProcessWithoutNullStreams {
-  const emitter = new EventEmitter();
-  const stdin = new PassThrough();
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  let exited = false;
-  const finishExit = (code: number | null, signal: NodeJS.Signals | null) => {
-    if (exited) return;
-    exited = true;
-    (emitter as unknown as { exitCode: number | null }).exitCode = code;
-    (emitter as unknown as { signalCode: NodeJS.Signals | null }).signalCode = signal;
-    stdout.end();
-    stderr.end();
-    emitter.emit("exit", code, signal);
-  };
-  stdin.on("finish", () => finishExit(0, null));
-  return Object.assign(emitter, {
-    pid,
-    stdin,
-    stdout,
-    stderr,
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
-    kill: vi.fn((sig?: NodeJS.Signals) => {
-      finishExit(null, sig ?? "SIGTERM");
-      return true;
-    }),
-  }) as unknown as ChildProcessWithoutNullStreams;
-}
 
 interface StartupHandle {
   sessionId: SessionId;
@@ -190,7 +159,8 @@ class ControllableDriver extends BaseSessionDriver<TestProc, TestBatch, TestStat
 
   protected async spawnIdleProcess(st: TestState, resume: boolean): Promise<TestProc> {
     const { row, files } = await this.resolveLaunchFiles(st, null);
-    const child = fakeChild(++this.#nextPid);
+    const child = fakeDriverTarget(++this.#nextPid, { autoExitOnStdinEnd: true });
+    expect(child).toHaveProperty("main", expect.any(Promise));
     const { baseProc, resolveExited } = this.createBaseProc(child, resume, row, files);
     this.attachChildProcess(st, baseProc, resolveExited);
     return baseProc;
@@ -417,6 +387,21 @@ function startBackgroundHandover(h: Harness): number {
 }
 
 describe("handover vs driver startup concurrency races", () => {
+  it("drains an interrupted pre-handshake process once without starting a turn", async () => {
+    const { driver, s1 } = createHarness();
+    const events: DriverEvent[] = [];
+    driver.onEvent((id, event) => { if (id === s1) events.push(event); });
+    await driver.start(s1);
+    await driver.interrupt(s1);
+    await driver.shutdown();
+
+    expect(events.filter((e) => e.type === "session.started")).toEqual([]);
+    expect(events.filter((e) => e.type === "session.exited")).toMatchObject([
+      { reason: "interrupt", exitCode: null, signal: "SIGINT", messageIds: [] },
+    ]);
+    expect(driver.startedBatches).toEqual([]);
+  });
+
   it("incident timeline: handoverWritten during slow cold startup defers switch until M1 finishes, then moves M2 to s2 without split-brain or stuck processing", async () => {
     const h = createHarness();
     const handoverId = startBackgroundHandover(h);

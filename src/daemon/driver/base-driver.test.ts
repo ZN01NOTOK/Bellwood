@@ -1,7 +1,5 @@
-import { PassThrough } from "node:stream";
-import { EventEmitter } from "node:events";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
+import { fakeDriverTarget } from "./fake-driver-target.ts";
 import {
   CRASH_RECOVERY_NOTE,
   EMPTY_TOKEN_USAGE,
@@ -52,38 +50,6 @@ type DummyProc = BaseProc;
 type DummyState = BaseSessionState<DummyProc, DummyBatch>;
 
 let fakePidSeq = 4242;
-
-function fakeChild(autoExitOnStdinEnd = false): ChildProcessWithoutNullStreams {
-  const emitter = new EventEmitter();
-  const stdin = new PassThrough();
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const pid = fakePidSeq++;
-  const child = Object.assign(emitter, {
-    pid,
-    stdin,
-    stdout,
-    stderr,
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
-    kill: vi.fn((sig?: NodeJS.Signals) => {
-      (emitter as unknown as { signalCode: NodeJS.Signals | null }).signalCode = sig ?? "SIGTERM";
-      stdout.end();
-      stderr.end();
-      emitter.emit("exit", null, sig ?? "SIGTERM");
-      return true;
-    }),
-  }) as unknown as ChildProcessWithoutNullStreams;
-  if (autoExitOnStdinEnd) {
-    stdin.once("finish", () => {
-      (emitter as unknown as { exitCode: number | null }).exitCode = 0;
-      stdout.end();
-      stderr.end();
-      emitter.emit("exit", 0, null);
-    });
-  }
-  return child;
-}
 
 class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   readonly writtenBatches: DummyBatch[] = [];
@@ -142,7 +108,9 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
 
   protected async spawnIdleProcess(st: DummyState, resume: boolean): Promise<DummyProc> {
     const { row, files } = await this.resolveLaunchFiles(st, null);
-    const child = fakeChild(this.autoExitOnStdinEnd);
+    const child = fakeDriverTarget(fakePidSeq++, { autoExitOnStdinEnd: this.autoExitOnStdinEnd });
+    // A plain ChildProcess would route the synthetic PID to OS process-group and tree cleanup.
+    expect(child).toHaveProperty("main", expect.any(Promise));
     const { baseProc, resolveExited } = this.createBaseProc(child, resume, row, files);
     this.attachChildProcess(st, baseProc, resolveExited);
     if (this.completeHandshake(st, baseProc)) {
@@ -375,6 +343,34 @@ describe("base-driver 纯函数与队列合并", () => {
 });
 
 describe("BaseSessionDriver 公共状态机", () => {
+  it.each([
+    { trigger: "stdin", reason: "crash", exitCode: 0, signal: null },
+    { trigger: "signal", reason: "crash", exitCode: null, signal: "SIGTERM" },
+    { trigger: "shutdown", reason: "shutdown", exitCode: 0, signal: null },
+    { trigger: "timeout", reason: "shutdown", exitCode: null, signal: "SIGKILL" },
+  ])("settles fake exits in memory on $trigger", async ({ trigger, reason, exitCode, signal }) => {
+    const { store, rows } = makeMemoryStore();
+    const events: DriverEvent[] = [];
+    const driver = new DummyDriver({ store, prepareLaunch: dummyLaunchFiles, autoExitOnStdinEnd: trigger !== "timeout", shutdownGraceMs: 0 });
+    driver.onEvent((_id, event) => events.push(event));
+    await driver.start(1);
+    const { child, exited } = driver.exposeState(1).proc!;
+    expect(rows.get(1)?.pid).toBe(child.pid);
+
+    if (trigger === "stdin" || trigger === "signal") {
+      assert("main" in child);
+      if (trigger === "signal") child.signal("SIGTERM");
+      child.stdin.end();
+      await exited;
+    }
+    await driver.shutdown();
+
+    expect(child.stdin.writableEnded).toBe(true);
+    expect(events.filter((e) => e.type === "session.exited")).toMatchObject([{ reason, exitCode, signal }]);
+    expect(driver.exposeState(1).proc).toBeNull();
+    expect(rows.get(1)?.pid).toBeNull();
+  });
+
   it("首次轮次前缀组装与 dropBatch 回退：恢复、崩溃、重启、后台任务被杀、换代开场与性格设定说明", () => {
     let preambleRestored = false;
     let personaRestored = false;
@@ -888,6 +884,7 @@ describe("BaseSessionDriver 公共状态机", () => {
     const driver = new DummyDriver({
       store,
       prepareLaunch: dummyLaunchFiles,
+      shutdownGraceMs: 0,
     });
     driver.onEvent((_id, ev) => events.push(ev));
 

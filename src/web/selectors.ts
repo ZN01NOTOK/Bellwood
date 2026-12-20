@@ -1,3 +1,5 @@
+import { LRUCache } from "lru-cache";
+import { MAX_CACHED_PM_WORKERS } from "./limits.ts";
 import { failingHealth, filterHealth } from "./health-selectors.ts";
 import { placeSystemInputs, systemInputPlacement } from "./turn-boundaries.ts";
 import { takenInputOf } from "../shared/taken-input.ts";
@@ -538,15 +540,14 @@ export interface WorkerEntry {
   usage: TokenUsage;
   tone: WorkerTone;
 }
-interface CachedPmWorkers {
+interface CachedPmWorkers extends Pick<HubState, "pendingSandboxCards" | "groupsEnabled"> {
   conversations: HubState["conversations"];
   sessionsByWorker: (SessionState | null)[];
   entries: WorkerEntry[];
 }
 
-const workersCache = new WeakMap<HubState["conversations"], WeakMap<HubState["sessions"], Map<PmId, WorkerEntry[]>>>();
-const MAX_CACHED_PM_WORKERS = 64;
-const lastWorkersByPm = new Map<PmId, CachedPmWorkers>();
+const workersCache = new WeakMap<HubState, LRUCache<PmId, WorkerEntry[]>>();
+const lastWorkersByPm = new LRUCache<PmId, CachedPmWorkers>({ max: MAX_CACHED_PM_WORKERS });
 
 function sameUsage(a: TokenUsage, b: TokenUsage): boolean {
   return (
@@ -590,24 +591,22 @@ function sameWorkerEntry(a: WorkerEntry, b: WorkerEntry): boolean {
 }
 
 export function workersOf(state: HubState, pmId: PmId): WorkerEntry[] {
-  let bySessions = workersCache.get(state.conversations);
-  if (bySessions === undefined) {
-    bySessions = new WeakMap();
-    workersCache.set(state.conversations, bySessions);
-  }
-  let byPm = bySessions.get(state.sessions);
+  let byPm = workersCache.get(state);
   if (byPm === undefined) {
-    byPm = new Map();
-    bySessions.set(state.sessions, byPm);
+    byPm = new LRUCache({ max: MAX_CACHED_PM_WORKERS });
+    workersCache.set(state, byPm);
   }
   let entries = byPm.get(pmId);
   if (entries === undefined) {
     const workerConvs = workerConvsForPm(state.conversations, pmId);
     const sessionsByWorker = workerConvs.map((v) => sessionOf(state, v.conversation.id));
     const prev = lastWorkersByPm.get(pmId);
+    const { conversations, pendingSandboxCards, groupsEnabled } = state;
     if (
       prev !== undefined &&
-      prev.conversations === state.conversations &&
+      prev.conversations === conversations &&
+      prev.pendingSandboxCards === pendingSandboxCards &&
+      prev.groupsEnabled === groupsEnabled &&
       prev.sessionsByWorker.length === sessionsByWorker.length &&
       sessionsByWorker.every((s, i) => sameWorkerSessionFields(s, prev.sessionsByWorker[i]!))
     ) {
@@ -616,14 +615,14 @@ export function workersOf(state: HubState, pmId: PmId): WorkerEntry[] {
       return entries;
     }
     const computed = computeWorkers(state, pmId);
-    entries = prev !== undefined && prev.entries.length === computed.length && computed.every((w, i) => sameWorkerEntry(w, prev.entries[i]!))
-      ? prev.entries
-      : computed;
-    if (!lastWorkersByPm.has(pmId) && lastWorkersByPm.size >= MAX_CACHED_PM_WORKERS) {
-      const oldest = lastWorkersByPm.keys().next().value;
-      if (oldest !== undefined) lastWorkersByPm.delete(oldest);
-    }
-    lastWorkersByPm.set(pmId, { conversations: state.conversations, sessionsByWorker, entries });
+    let unchanged = prev?.entries.length === computed.length;
+    computed.forEach((worker, i) => {
+      const prior = prev?.entries[i];
+      if (prior && sameWorkerEntry(worker, prior)) computed[i] = prior;
+      else unchanged = false;
+    });
+    entries = unchanged ? prev!.entries : computed;
+    lastWorkersByPm.set(pmId, { conversations, pendingSandboxCards, groupsEnabled, sessionsByWorker, entries });
     byPm.set(pmId, entries);
   }
   return entries;
@@ -661,8 +660,9 @@ function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
       return {
         conversationId: conversation.id,
         ...(workerKind ? { workerKind } : {}),
-        ...(taskGroup && state.groupsEnabled ? {
-          taskGroup, activityUnknown: !session, preparing: phase === "preparing",
+        ...(taskGroup && state.groupsEnabled ? { taskGroup } : {}),
+        ...(phase !== "ended" && workerKind !== "side_chat" ? {
+          activityUnknown: !session, preparing: phase === "preparing",
           sandboxApprovalPending: workerId !== undefined && approvals.has(workerId),
           reviewFailed: latestEntry?.line.reportedVerdict === "FAIL",
         } : {}),

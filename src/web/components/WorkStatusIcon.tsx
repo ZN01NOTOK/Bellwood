@@ -8,6 +8,19 @@ import type { WorkStatus } from "../work-status.ts";
 
 export type WorkStatusSource = "header" | "card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
 
+export function listStatusInText(status?: WorkStatus | null) {
+  return status === "failed" || status === "cancelled";
+}
+
+export function workStatusData(status: WorkStatus, workerId?: WorkerId | null, source?: WorkStatusSource) {
+  return {
+    "data-status": status,
+    "data-work-status": status,
+    "data-worker-id": workerId != null ? String(workerId) : undefined,
+    "data-worker-status-source": workerId != null ? source : undefined,
+  };
+}
+
 const GRAPH_MARKS: Partial<Record<WorkStatus, Icon>> = {
   done: CircleCheck, waiting: Clock, waiting_pm: MessageCircleMore, running: Loader2, pending: Circle,
 };
@@ -17,6 +30,13 @@ const MARK = { strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round"
 
 function Ring({ fill, stroke }: { fill: string; stroke: string }): React.ReactElement {
   return <circle {...RING} fill={fill} stroke={stroke} />;
+}
+
+export function WorkGroupIcon() {
+  return <svg aria-hidden="true" viewBox="0 0 16 16" className="work-group-icon size-4 shrink-0 text-muted-foreground"
+    stroke="currentColor" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m8 1.5 6.5 3.4L8 8.3 1.5 4.9Zm-6.5 6L8 11l6.5-3.5m-13 3L8 14l6.5-3.5" />
+  </svg>;
 }
 
 function StatusMark({ status, waitingInk }: { status: WorkStatus; waitingInk: string }): React.ReactElement | null {
@@ -96,7 +116,7 @@ export function WorkStatusIcon({
   className,
 }: {
   status: WorkStatus;
-  tone?: "mineral" | "accent" | "graph";
+  tone?: "mineral" | "accent" | "graph" | "list";
   workerId?: WorkerId | null | undefined;
   statusSource?: WorkStatusSource | undefined;
   className?: string;
@@ -104,12 +124,20 @@ export function WorkStatusIcon({
   const dark = useResolvedTheme() === "dark";
   const props = {
     "aria-hidden": true,
-    "data-status": status,
-    "data-work-status": status,
-    "data-worker-id": workerId != null ? String(workerId) : undefined,
-    "data-worker-status-source": workerId != null ? statusSource : undefined,
+    ...workStatusData(status, workerId, statusSource),
     className: cn("work-status-icon", className),
   } as const;
+  if (tone === "list") {
+    if (status === "running") return <Loader2 {...props} />;
+    if (status === "waiting" || status === "waiting_pm") {
+      const pm = status === "waiting_pm";
+      const stroke = pm ? "var(--graph-pm-ink)" : "var(--attention)";
+      return <svg viewBox="0 0 16 16" {...props}>
+        <Ring fill={pm ? "var(--graph-pm-bg)" : "var(--graph-running-bg)"} stroke={stroke} />
+        <path d="M8 4.65v3.6l2.4 1.4" stroke={stroke} {...MARK} />
+      </svg>;
+    }
+  }
   const GraphMark = tone === "graph" ? GRAPH_MARKS[status] : undefined;
   if (GraphMark) return <GraphMark {...props} data-graph-mark strokeWidth={1.75} />;
   const accent = tone === "accent" && status === "waiting";

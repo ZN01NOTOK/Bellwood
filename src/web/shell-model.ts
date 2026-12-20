@@ -371,7 +371,8 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const quotaFetchable = useMemo(() => hasFetchedQuotaSession(state), [state.sessions]);
   const workerLine = useMemo(() => (openWorker === null ? null : workerLineOf(state, openWorker)), [state.conversations, openWorker]);
   const railPm = active?.pm?.id ?? null;
-  const railWorkers = useMemo(() => (railPm === null ? EMPTY_WORKERS : workersOf(state, railPm)), [state.conversations, state.sessions, railPm]);
+  const railWorkers = useMemo(() => railPm === null ? EMPTY_WORKERS : workersOf(state, railPm),
+    [state.conversations, state.sessions, state.pendingSandboxCards, state.groupsEnabled, railPm]);
   const ensureWorkers = useCallback((ids: WorkerId[]) => hub.ensureWorkers(ids), [hub]);
   const railAsks = useMemo(() => (mobile && active ? pendingAsks(state, active.id) : EMPTY_ASKS), [mobile, state.conversations, state.pms, state.pending, active?.id]);
   const railPendingCards = usePendingCards(hub.client, state,

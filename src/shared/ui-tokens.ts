@@ -122,6 +122,7 @@ export const FONT_WEIGHTS = [400, 500, 600, 700] as const;
 
 export const ALLOWED_LINE_HEIGHTS = {
   tight: "1rem",
+  workMeta: "1.125rem",
   single: "1.25rem",
   body: "1.375rem",
   pageTitle: "1.5rem",
@@ -175,6 +176,12 @@ export const TYPE_ROLES = {
     weight: 400,
     lineHeight: ALLOWED_LINE_HEIGHTS.single,
   },
+  workTitle: { utility: "type-work-title", tier: "body", weight: 400, lineHeight: ALLOWED_LINE_HEIGHTS.single },
+  workSection: { utility: "type-work-section", tier: "nav", weight: 600, lineHeight: ALLOWED_LINE_HEIGHTS.single },
+  workCount: { utility: "type-work-count", tier: "nav", weight: 400, lineHeight: ALLOWED_LINE_HEIGHTS.single },
+  workLink: { utility: "type-work-link", tier: "nav", weight: 500, lineHeight: ALLOWED_LINE_HEIGHTS.single },
+  workMeta: { utility: "type-work-meta", tier: "label", weight: 400, lineHeight: ALLOWED_LINE_HEIGHTS.workMeta, tabularNums: true },
+  workReference: { utility: "type-work-reference", tier: "label", weight: 500, lineHeight: ALLOWED_LINE_HEIGHTS.workMeta },
   sectionLabel: {
     utility: "type-section-label",
     tier: "minor",

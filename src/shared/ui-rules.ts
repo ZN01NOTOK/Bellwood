@@ -231,7 +231,7 @@ export const UI_RULES = [
   {
     id: "ui:semantic-type-roles",
     category: "foundations",
-    rule: "Shell text binds to TYPE_ROLES (@utility type-*). The document body supplies --text-body to chat, Router and portals. Desktop user messages, assistant prose, lists, reports and drafts read at 0.9375rem with regular weight, message code at 0.875rem and secondary text at --text-minor or --text-xs. Phone type-prose retains --text-minor. Never override --text-body.",
+    rule: "Shell text binds to TYPE_ROLES (@utility type-*). The document body supplies --text-body to chat, Router and portals. Desktop user messages, assistant prose, lists, reports and drafts read at 0.9375rem with regular weight, message code at 0.875rem and secondary text at --text-minor or --text-xs. Desktop Work lists use body for titles, nav for sections and label for times and states. Phone type-prose retains --text-minor. Never override --text-body.",
     whenToUse: ["Every page title, panel title, prose block, control, list row, section label, meta caption, and code surface."],
     neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Hard-coding text-body on chat or Settings text that should inherit the reading size", "Section actions larger than their sectionLabel", "Vertically centering sibling texts of different type roles in one row instead of aligning their baselines"],
     enforcedBy: [
@@ -297,7 +297,7 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. Task Graph rows use 16px fine-line symbols and a neutral activity ring. Overview uses emerald done, cobalt running, plum flagged, amber user and PM waits, brick failed, and gray pending, skipped and cancelled. Distinguish PM waits from user decisions by clock outline and accessible text. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip.",
+    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. Task Graph rows use 16px fine-line symbols and a neutral activity ring. Overview uses emerald done, cobalt running, plum flagged, amber user and PM waits, brick failed, and gray pending, skipped and cancelled. Distinguish PM waits from user decisions by clock outline and accessible text. Keep Overview nodes static and expose live step status through the leading icon, accessible name and tooltip. Desktop Work lists use a neutral motion-safe ring, blue user and purple PM clocks with accessible labels, and green checks only for success. Show failures and cancellations as aligned text without an icon. Groups use neutral layers and factual counts.",
     whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
     neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas"],
     enforcedBy: [

@@ -1194,12 +1194,24 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
   it("a standalone Worker row shows its icon and title, and names its status only when it is not simply running", async () => {
     await boot(crowd());
     expect(rail()!).not.toHaveTextContent(/Working…|Idle|online/i);
-    expect(within(workerGroup()).getByRole("button", { name: /修 X/ })).not.toHaveTextContent("Waiting on PM");
-    expect(within(workerGroup()).getByRole("button", { name: /写文档/ })).toHaveTextContent("Waiting on PM");
+    expect(within(workerGroup()).getByRole("button", { name: /修 X/ })).not.toHaveTextContent("Waiting for PM");
+    expect(within(workerGroup()).getByRole("button", { name: /写文档, Waiting for PM/ })).toHaveTextContent("Waiting for PM");
     expect(rows()).toEqual(["修 X", "写文档"]);
     expect(within(rail()!).queryByRole("button", { name: /查日志/ })).not.toBeInTheDocument();
     const rowBtn = within(workerGroup()).getByRole("button", { name: /修 X/ });
     expect(rowBtn.querySelector("[data-status='running']")).not.toBeNull();
+  });
+
+  it("updates desktop Work when only the sandbox cards change on a legacy device", async () => {
+    const ws = await boot(crowd());
+    const row = () => within(workerGroup()).getByRole("button", { name: /修 X/ });
+    expect(row().querySelector('[data-status="running"]')).not.toBeNull();
+    const message = makeMessage({ id: 41, conversationId: 99, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 7, workerId: 3 } } });
+    push(ws, messageChange(11, "message.updated", message));
+    expect(row()).toHaveTextContent("Waiting on you");
+    expect(within(workerGroup()).getByRole("button", { name: /写文档/ })).toHaveTextContent("Waiting for PM");
+    push(ws, messageChange(12, "message.updated", { ...message, meta: { ...message.meta, answered: true } }));
+    expect(row().querySelector('[data-status="running"]')).not.toBeNull();
   });
 
   it("fetches /api/pms/:id/completed once and lists the newest delivery under Recent", async () => {

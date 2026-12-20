@@ -1066,8 +1066,10 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(spaceKeys.length).toBe(13);
     expect(Object.keys(SEMANTIC_SPACING_REM).length).toBe(12);
     expect(PHYSICAL_PX_ALLOWLIST.length).toBe(6);
-    expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(8);
-    expect(typeRoleKeys.length).toBe(13);
+    expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(9);
+    expect(typeRoleKeys.length).toBe(19);
+    expect([TYPE_ROLES.workTitle, TYPE_ROLES.workSection, TYPE_ROLES.workCount, TYPE_ROLES.workLink, TYPE_ROLES.workMeta, TYPE_ROLES.workReference]
+      .map(role => [16 * TYPE_SCALE_REM[role.tier], role.weight])).toEqual([[15, 400], [14, 600], [14, 400], [14, 500], [13, 400], [13, 500]]);
     expect(CONTROL_HEIGHT_REM.header).toBe(2.75);
     expect(ICON_SIZE_REM).toEqual({ micro: 0.75, standard: 1, rail: 1.25, hero: 2 });
 

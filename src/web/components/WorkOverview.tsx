@@ -157,7 +157,7 @@ export const OverviewBody = memo(function OverviewBody({
   }
 
   return (
-    <PanelBody mode="scroll" {...anchor}>
+    <PanelBody mode="scroll" className="work-list" {...anchor}>
       {skipError && <div role="alert" className="py-2 type-row text-danger">{skipError}</div>}
       {pendingCards.retry && (
         <div className="flex items-center justify-between gap-3">
@@ -316,7 +316,7 @@ function RecentSection({
           const open = expanded.has(entry.key);
           return (
             <div key={entry.key}>
-              <CompletedGroupRow groupKey={entry.key} name={entry.name} items={entry.items} finishedAt={entry.finishedAt} isExpanded={open} onToggle={toggle} dayTime />
+              <CompletedGroupRow desktop partial={completed.hasMore} groupKey={entry.key} name={entry.name} items={entry.items} finishedAt={entry.finishedAt} isExpanded={open} onToggle={toggle} dayTime />
               {open && entry.items.map((item) => (
                 <CompletedItemRow
                   desktop

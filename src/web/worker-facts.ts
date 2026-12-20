@@ -12,10 +12,14 @@ export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure
   return report ? "Reported" : "Worker ended";
 }
 
-export function reportStatus(report?: GroupReport | null, failure?: WorkerFailure): WorkStatus | null {
+export function reportStatus(report?: GroupReport | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {
   if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
-  return report?.status === "problem" ? "flagged" : null;
+  if (report?.status === "problem") return "flagged";
+  if (completion === "cancelled") return "cancelled";
+  return completion && report?.status === "done" && !report.reportedVerdict && !report.reportedCommit ? "done" : null;
 }
+
+type WorkerFact = { label: string; status: WorkStatus; activityUnknown?: boolean };
 
 export function sourceLabel(report: GroupReport) {
   const source = report.source;
@@ -23,19 +27,23 @@ export function sourceLabel(report: GroupReport) {
     source.kind === "unknown" ? "Group unknown" : "Ungrouped";
 }
 
-export function activityFact(worker: WorkerEntry | GroupMember, report?: GroupReport | null, failure?: WorkerFailure): { label: string; status: WorkStatus } {
-  if (worker.sandboxApprovalPending) return { label: "Waiting on you", status: "waiting" };
-  if (worker.preparing) return { label: "Preparing", status: "running" };
-  if (!worker.activity || ("activityUnknown" in worker && worker.activityUnknown)) return { label: "Active", status: "running" };
-  if (worker.activity === "idle") {
+export function activityFact(worker: WorkerEntry | GroupMember, member?: GroupMember | null): WorkerFact {
+  const record = "latestReport" in worker ? worker : member;
+  if (worker.sandboxApprovalPending || record?.sandboxApprovalPending) return { label: "Waiting on you", status: "waiting" };
+  const activity = "activityUnknown" in worker && worker.activityUnknown ? record?.activity : worker.activity;
+  if (worker.preparing || (record?.preparing && (!activity || activity === "idle"))) return { label: "Preparing", status: "running" };
+  if (!activity) return { label: "Active", status: "running", activityUnknown: true };
+  if (activity === "idle") {
+    const report = record?.latestReport;
+    const failure = record?.failure;
     const status = reportStatus(report, failure);
     if (status) return { label: reportLabel(report, failure), status };
     if ("tone" in worker && (worker.reviewFailed || worker.tone === "danger")) return { label: "Failed", status: "failed" };
     if ("tone" in worker && worker.tone === "flagged") return { label: "Flagged for PM", status: "flagged" };
     return { label: "Waiting for PM", status: "waiting_pm" };
   }
-  const label = worker.activity === "background" ? "In background" : worker.activity === "stopping" ? "Stopping" :
-    worker.activity === "preparing" ? "Preparing" : "Working";
+  const label = activity === "background" ? "In background" : activity === "stopping" ? "Stopping" :
+    activity === "preparing" ? "Preparing" : "Working";
   return { label, status: "running" };
 }
 
@@ -44,6 +52,6 @@ export function groupSummary(workers: readonly WorkerEntry[]) {
   const order = ["Waiting on you", "Failed", "Flagged for PM", "Stopping", "Working", "Preparing", "In background", "Waiting for PM", "Active"];
   return order.flatMap(label => {
     const count = labels.filter(value => value === label).length;
-    return !count ? [] : workers.length === 1 ? [label] : [count + " " + label.charAt(0).toLowerCase() + label.slice(1)];
+    return !count ? [] : [count + " " + label.charAt(0).toLowerCase() + label.slice(1)];
   });
 }

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useContext } from "react";
 import type * as React from "react";
 import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
 import { isDeviceWritable, isReadOnly, routeDeviceOf } from "../devices.ts";
@@ -81,6 +81,7 @@ export function WorkerPane({
 }
 
 export function WorkerHeaderSlot({
+  mobile,
   title,
   workerId,
   meta,
@@ -101,6 +102,7 @@ export function WorkerHeaderSlot({
   onStop,
   onEnd,
 }: {
+  mobile: boolean;
   title: string;
   workerId?: WorkerId | null | undefined;
   meta: WorkerEntry | undefined;
@@ -125,8 +127,9 @@ export function WorkerHeaderSlot({
   const rawVendor = meta?.vendor ?? session?.vendor;
   const knownVendor = isAgentVendor(rawVendor);
   const catalog = useModelCatalog(knownVendor ? rawVendor : DEFAULT_AGENT_VENDOR);
-  const work = useWorkAccess();
-  const status = work && !boundNode && meta?.taskGroup && !ended ? activityFact(meta).status :
+  const record = useContext(WorkerFacts);
+  const active = !mobile && !boundNode && !sideChatPm && meta && !ended ? activityFact(meta, record) : null;
+  const status = active?.activityUnknown ? null : active?.status ??
     resolveWorkerHeaderStatus({ worker: meta, boundNode, graphStatus, session, ended });
   const running = !ended && !readOnly && (session?.status === "running" || session?.activity === "working" || session?.activity === "preparing");
   const isolation = workerReadonly ? readonlyFallbackNoticeOf(server.readonlySandbox, workerWorkspace) : null;
@@ -402,6 +405,7 @@ export function WorkerWorkPanel({
       label={title}
       header={
         <WorkerHeaderSlot
+          mobile={mobile}
           title={title}
           workerId={workerEntityId}
           meta={meta}

@@ -11,12 +11,13 @@ import type { WorkResult } from "../useWorkPage.ts";
 import { completedDaysOf, prLabelOf } from "../work-panel-model.ts";
 import { completedEntriesOf, recentEntriesOf } from "../work-overview-model.ts";
 import type { WorkAccess } from "../work-visit.ts";
+import type { WorkStatus } from "../work-status.ts";
 import { activityFact, reportLabel, reportStatus } from "../worker-facts.ts";
 import { CompletedGroupRow, CompletedItemRow, DayLabel, FinishedLabel, formatClockTime } from "./CompletedTab.tsx";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import type { WorkOverviewProps } from "./WorkOverview.tsx";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { listStatusInText, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export type DesktopProps = WorkOverviewProps & { access: WorkAccess };
 
@@ -36,15 +37,19 @@ export function FactIcon({ report, failure }: { report?: GroupReport | null; fai
   return status ? <WorkStatusIcon status={status} /> : <Circle aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />;
 }
 
-export function RecordRow({ title, sub, action, icon, time, extra }: {
+export function RecordRow({ title, sub, action, icon, status, statusInTitle, time, extra }: {
   title: string; sub?: string; action?: () => void; icon?: React.ReactNode; time?: React.ReactNode; extra?: React.ReactNode;
+  status?: WorkStatus | null; statusInTitle?: boolean;
 }) {
-  const text = <span className="flex min-w-0 flex-1 flex-col text-left">
-    <span className="type-row truncate" title={title}>{title}</span>
-    {sub && <span className="type-meta truncate text-muted-foreground" title={sub}>{sub}</span>}
+  const data = listStatusInText(status) ? workStatusData(status) : undefined;
+  const lead = status === undefined ? icon : status === null ? <FactIcon /> : <WorkStatusIcon tone="list" status={status} />;
+  const text = <span className="work-record-text flex min-w-0 flex-1 flex-col text-left">
+    <span className="type-work-title truncate" title={title} {...(statusInTitle && data)}>{title}</span>
+    {sub && <span className="type-work-meta truncate text-muted-foreground" title={sub} {...(!statusInTitle && data)}>{sub}</span>}
   </span>;
-  const content = <>{icon}{text}{time != null && <span className="type-meta shrink-0 tabular-nums text-muted-foreground">{time}</span>}</>;
-  return <div className="flex min-w-0 items-center gap-1">
+  const content = <>{lead && <span className={sub ? "work-item-lead self-start" : "work-item-lead"}>{!data && lead}</span>}{text}
+    {time != null && <span className="type-work-meta shrink-0 text-muted-foreground">{time}</span>}</>;
+  return <div className="work-record flex min-w-0 items-center gap-1">
     {action ? <PanelRow density="comfortable" bleed="none" className="min-w-0 flex-1 gap-2 py-1" onClick={action}>
       {content}{!extra && !time && <ChevronRight aria-hidden="true" className="work-row-chevron size-4 shrink-0" />}
     </PanelRow> : <div className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-[var(--row-bleed-x)] py-1">{content}</div>}
@@ -52,20 +57,26 @@ export function RecordRow({ title, sub, action, icon, time, extra }: {
   </div>;
 }
 
+function outcomeLabel(status: WorkStatus | null, report?: GroupReport | null, failure?: WorkerFailure) {
+  if (status === "done") return "Reported done";
+  if (status === "cancelled") return "Cancelled";
+  if (!status && report?.reportedCommit && !report.reportedVerdict) return "Commit not verified";
+  return reportLabel(report, failure);
+}
+
 function WorkerRecord({ worker, props, time, group, prUrl, nested }: {
   worker: GroupMember | Extract<HistoryItem, { kind: "worker" }>; props: DesktopProps; time?: React.ReactNode;
   group?: TaskGroup; prUrl?: string | null; nested?: boolean;
 }) {
   const report = worker.latestReport;
-  const ended = !("status" in worker) || worker.status === "ended";
-  const live = props.workers.find(w => w.workerId === worker.workerId);
-  const current = live?.taskGroup ? live : "status" in worker ? worker : undefined;
-  const active = !ended && current ? activityFact(current, report, worker.failure) : null;
-  const sub = active?.label ?? reportLabel(report, worker.failure);
+  const active = "status" in worker && worker.status !== "ended"
+    ? activityFact(props.workers.find(w => w.workerId === worker.workerId) ?? worker, worker) : null;
+  const status = active?.status ?? reportStatus(report, worker.failure, "outcome" in worker ? worker.outcome : "ended");
+  const sub = active?.label ?? outcomeLabel(status, report, worker.failure);
   const label = prLabelOf(prUrl ?? null);
   return <div data-work-row={"worker:" + worker.workerId} className={nested ? "pl-6" : undefined}>
     <RecordRow title={"#" + worker.workerId + " " + cleanWorkerTitle(worker.title)} time={time} sub={sub}
-      icon={active ? <WorkStatusIcon status={active.status} /> : <FactIcon report={report} failure={worker.failure} />}
+      status={active?.activityUnknown ? null : status}
       action={() => props.onOpenWorker(worker.conversationId)}
       extra={group || label ? <>
         {group && <Button data-control="group" title={group.name} size="sm" variant="ghost" className="shrink-0 tabular-nums"
@@ -134,7 +145,8 @@ export function CompletedRecords({ props, list, recent }: { props: DesktopProps;
           if (entry.kind === "item") return record(entry.item);
           const key = dayStart + ":" + entry.key;
           return <div key={key}>
-            <CompletedGroupRow {...entry} groupKey={key} dayTime={!!recent} isExpanded={expanded === key} onToggle={toggle} />
+            <CompletedGroupRow {...entry} desktop partial={list.first?.total == null || list.more || list.newer}
+              groupKey={key} dayTime={!!recent} isExpanded={expanded === key} onToggle={toggle} />
             {expanded === key && entry.items.map(item => record(item, true))}
           </div>;
         })}

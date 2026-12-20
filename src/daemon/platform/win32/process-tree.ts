@@ -6,12 +6,14 @@ import {
   type ChildProcessWithoutNullStreams,
   type SpawnOptions,
 } from "node:child_process";
+import { statSync } from "node:fs";
 import { createConnection } from "node:net";
 import { basename, win32 } from "node:path";
 import { PS_TIMEOUT_MS, WIN_HELPER_PROBE_TIMEOUT_MS } from "../../../shared/limits.ts";
 import { findExecutable } from "../../../shared/paths.ts";
 import { findWinHelperBinary, requireWinHelperBinary } from "./helper-bins.ts";
 import { createWin32ControlPipeName } from "./ipc-endpoint.ts";
+import { watchWindowsJob, type JobTicket } from "./protected-job.ts";
 import { resolveSpawn, type ProcessSpawnSpec } from "./spawn-resolution.ts";
 import { firstEnvKey } from "./windows-cmd-shim-resolution.ts";
 
@@ -47,6 +49,40 @@ export interface SpawnOwnedOptions {
   stdio?: SpawnOptions["stdio"];
   platform?: NodeJS.Platform;
   allowMissingHelperFallback?: boolean;
+}
+
+function isJobDrivePath(path: string): boolean {
+  if (typeof path !== "string" || !/^[A-Za-z]:[\\/]/.test(path)) return false;
+  const tail = path.slice(3);
+  if (/[:<>"|?*\x00-\x1f]/.test(tail)) return false;
+  return !tail.split(/[\\/]/).some((part) =>
+    /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(part));
+}
+
+export function observeWindowsJob(ticket: JobTicket, request: {
+  mode: "direct";
+  command: string;
+  args: readonly string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}) {
+  const { command, args, cwd, env } = request;
+  if (process.platform !== "win32" || request.mode !== "direct" || !isJobDrivePath(cwd)
+      || !isJobDrivePath(command) || !/\.exe$/i.test(command) || isFusaRunBinary(command)
+      || args.some((arg) => /mxc-runner\./i.test(arg)) || !statSync(command).isFile()) {
+    throw new Error("Unsupported Windows Job target");
+  }
+  // Target environment overrides must never select the observer.
+  const helper = requireWinHelperBinary("fusa-run.exe", { env: {} });
+  if (!win32.isAbsolute(helper) || !statSync(helper).isFile()) throw new Error("Invalid Windows Job helper");
+  return watchWindowsJob(ticket, (id) => spawn(helper, ["--exit-ticket", id, "--cwd", cwd, "--", command, ...args], {
+    cwd: win32.dirname(helper),
+    env,
+    stdio: ["pipe", "pipe", "pipe", "pipe"],
+    detached: false,
+    windowsHide: true,
+    shell: false,
+  }));
 }
 
 export interface SpawnedOwnedChild<T extends ChildProcess = ChildProcess> {

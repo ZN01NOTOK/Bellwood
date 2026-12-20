@@ -3,8 +3,9 @@ use std::ffi::c_void;
 use std::io;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicUIRestrictions,
-    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+    JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+    SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES,
@@ -66,7 +67,7 @@ impl SessionJob {
     }
 
     /// # Safety
-    /// `process` must be a valid open process handle with `PROCESS_SET_QUOTA` and `PROCESS_TERMINATE` rights.
+    /// `process` must be a valid open process handle. Assignment requires quota and termination rights.
     pub unsafe fn assign(&self, process: HANDLE) -> io::Result<()> {
         let ok = unsafe { AssignProcessToJobObject(self.handle.0, process) };
         if ok == 0 {
@@ -75,10 +76,30 @@ impl SessionJob {
         Ok(())
     }
 
-    pub fn terminate(&self, exit_code: u32) {
-        unsafe {
-            let _ = TerminateJobObject(self.handle.0, exit_code);
+    pub fn terminate(&self, exit_code: u32) -> io::Result<()> {
+        if unsafe { TerminateJobObject(self.handle.0, exit_code) } == 0 {
+            return Err(last_os_error("TerminateJobObject"));
         }
+        Ok(())
+    }
+
+    pub fn active_processes(&self) -> io::Result<u32> {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let size = std::mem::size_of_val(&info) as u32;
+        let mut written = 0;
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.handle.0,
+                JobObjectBasicAccountingInformation,
+                &mut info as *mut _ as *mut c_void,
+                size,
+                &mut written,
+            )
+        };
+        if ok == 0 || written != size {
+            return Err(last_os_error("QueryInformationJobObject(accounting)"));
+        }
+        Ok(info.ActiveProcesses)
     }
 }
 

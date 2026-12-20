@@ -1,7 +1,8 @@
-use crate::cli::SandboxMode;
+use crate::cli::{is_job_target, SandboxMode};
 use crate::cmdline::build_windows_command_line;
 use crate::sids::sids_file_path;
 use crate::win::acl::{build_worker_denied_pipe_security, PipeSecurity};
+use crate::win::evidence::Evidence;
 use crate::win::job::SessionJob;
 use crate::win::token::create_worker_restricted_token;
 use crate::win::util::{last_os_error, to_wide, OwnedHandle};
@@ -47,10 +48,10 @@ unsafe extern "system" fn swallow_ctrl_handler(ctrl_type: u32) -> i32 {
     }
 }
 
-fn setup_private_console(stdin_h: HANDLE, stdout_h: HANDLE, stderr_h: HANDLE) {
+fn setup_private_console(stdin_h: HANDLE, stdout_h: HANDLE, stderr_h: HANDLE) -> bool {
     unsafe {
         let _ = FreeConsole();
-        let _ = AllocConsole();
+        let isolated = AllocConsole() != 0;
         if !stdin_h.is_null() && stdin_h != INVALID_HANDLE_VALUE {
             let _ = SetStdHandle(STD_INPUT_HANDLE, stdin_h);
         }
@@ -60,11 +61,18 @@ fn setup_private_console(stdin_h: HANDLE, stdout_h: HANDLE, stderr_h: HANDLE) {
         if !stderr_h.is_null() && stderr_h != INVALID_HANDLE_VALUE {
             let _ = SetStdHandle(STD_ERROR_HANDLE, stderr_h);
         }
-        let _ = SetConsoleCtrlHandler(Some(swallow_ctrl_handler), 1);
+        SetConsoleCtrlHandler(Some(swallow_ctrl_handler), 1) != 0 && isolated
     }
 }
 
 const CTRL_MAX_LINE_BYTES: usize = 256;
+
+pub(super) fn interrupt() -> io::Result<()> {
+    if unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } == 0 {
+        return Err(last_os_error("GenerateConsoleCtrlEvent"));
+    }
+    Ok(())
+}
 
 fn handle_ctrl_command(raw_line: &[u8], job: Option<&Arc<SessionJob>>) -> bool {
     let Ok(text) = std::str::from_utf8(raw_line) else {
@@ -72,14 +80,12 @@ fn handle_ctrl_command(raw_line: &[u8], job: Option<&Arc<SessionJob>>) -> bool {
     };
     match text.trim() {
         "interrupt" => {
-            unsafe {
-                let _ = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
-            }
+            let _ = interrupt();
             false
         }
         "kill" => {
             if let Some(j) = job {
-                j.terminate(1);
+                let _ = j.terminate(1);
             }
             true
         }
@@ -282,6 +288,7 @@ pub struct RunSessionSpec<'a> {
     pub ctrl_state_dir: Option<&'a Path>,
     pub terminal: bool,
     pub ctrl_pipe: Option<&'a str>,
+    pub exit_ticket: Option<&'a str>,
     pub cwd: Option<&'a Path>,
     pub raw_tail: Option<&'a str>,
     pub program: &'a str,
@@ -304,7 +311,38 @@ fn resolve_ctrl_pipe_state_dir(spec: &RunSessionSpec<'_>) -> Option<PathBuf> {
     .find(|env_dir| sids_file_path(env_dir).is_file())
 }
 
+impl RunSessionSpec<'_> {
+    fn requires_job(&self) -> bool {
+        self.exit_ticket.is_some()
+            || self.terminal
+            || matches!(self.sandbox, SandboxMode::Worker { .. })
+    }
+
+    fn session_job(&self, result: io::Result<SessionJob>) -> io::Result<Option<Arc<SessionJob>>> {
+        match result {
+            Ok(j) => Ok(Some(Arc::new(j))),
+            Err(err) if self.requires_job() => Err(io::Error::new(
+                err.kind(),
+                format!("failed to create required Job Object: {err}"),
+            )),
+            Err(err) => {
+                eprintln!(
+                    "[fusa-run] warning: SessionJob::create failed in non-sandbox mode: {err}"
+                );
+                Ok(None)
+            }
+        }
+    }
+}
+
 pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
+    if spec.exit_ticket.is_some() && !is_job_target(spec.program, spec.cwd) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected drive-rooted executable and working directory",
+        ));
+    }
+    let mut evidence = spec.exit_ticket.map(Evidence::connect).transpose()?;
     // Save the inherited stdio handles before switching to the private hidden console.
     let stdin_h = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
     let stdout_h = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
@@ -312,8 +350,8 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
 
     if spec.terminal {
         unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_handler), 1) };
-    } else {
-        setup_private_console(stdin_h, stdout_h, stderr_h);
+    } else if !setup_private_console(stdin_h, stdout_h, stderr_h) && evidence.is_some() {
+        return Err(io::Error::other("private console unavailable"));
     }
 
     let mut unique_handles: Vec<HANDLE> = Vec::with_capacity(3);
@@ -321,6 +359,9 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
         if !spec.terminal && !h.is_null() && h != INVALID_HANDLE_VALUE {
             let ok = unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
             if ok == 0 {
+                if evidence.is_some() {
+                    return Err(last_os_error("SetHandleInformation"));
+                }
                 eprintln!(
                     "[fusa-run] warning: SetHandleInformation(HANDLE_FLAG_INHERIT) failed: {}",
                     io::Error::last_os_error()
@@ -334,20 +375,7 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     }
 
     let is_worker_sandbox = matches!(spec.sandbox, SandboxMode::Worker { .. });
-    let requires_job = is_worker_sandbox || spec.terminal;
-    let job = match SessionJob::create(is_worker_sandbox) {
-        Ok(j) => Some(Arc::new(j)),
-        Err(err) if requires_job => {
-            return Err(io::Error::new(
-                err.kind(),
-                format!("failed to create required Job Object: {err}"),
-            ));
-        }
-        Err(err) => {
-            eprintln!("[fusa-run] warning: SessionJob::create failed in non-sandbox mode: {err}");
-            None
-        }
-    };
+    let job = spec.session_job(SessionJob::create(is_worker_sandbox))?;
 
     if let Some(pipe_name) = spec.ctrl_pipe {
         let ctrl_state_dir = resolve_ctrl_pipe_state_dir(&spec);
@@ -396,6 +424,12 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     let inherit = if unique_handles.is_empty() { 0 } else { 1 };
     let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
+    if let Some(channel) = &mut evidence {
+        if !channel.authorize()? {
+            return Ok(0);
+        }
+    }
+
     let created = unsafe {
         if let Some(ref tok) = restricted_token {
             CreateProcessAsUserW(
@@ -427,6 +461,13 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
         }
     };
     if created == 0 {
+        if let Some(channel) = &mut evidence {
+            let err = io::Error::last_os_error();
+            if let Some(code) = err.raw_os_error() {
+                channel.failed(code)?;
+            }
+            return Err(err);
+        }
         return Err(last_os_error(&format!(
             "CreateProcess failed for `{}`",
             spec.program
@@ -436,28 +477,23 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     let proc_handle = OwnedHandle(pi.hProcess);
     let thread_handle = OwnedHandle(pi.hThread);
 
-    if let Some(ref job_ref) = job {
-        if let Err(assign_err) = unsafe { job_ref.assign(proc_handle.0) } {
-            if requires_job {
-                unsafe {
-                    let _ = TerminateProcess(proc_handle.0, 1);
-                }
-                return Err(assign_err);
-            }
-            eprintln!(
-                "[fusa-run] warning: AssignProcessToJobObject failed in non-sandbox mode, continuing without job nesting: {assign_err}"
-            );
+    let assignment = job.as_ref().map_or(Ok(()), |j| {
+        unsafe { j.assign(proc_handle.0) }?;
+        if evidence.is_some() && j.active_processes()? != 1 {
+            return Err(io::Error::other("suspended target missing from Job"));
         }
-    }
-
-    let resumed = unsafe { ResumeThread(thread_handle.0) };
-    if resumed == u32::MAX {
-        unsafe {
-            let _ = TerminateProcess(proc_handle.0, 1);
-        }
-        return Err(last_os_error("ResumeThread"));
-    }
+        Ok(())
+    });
+    resume_target(&spec, &proc_handle, &thread_handle, assignment)?;
     drop(thread_handle);
+
+    if let Some(mut channel) = evidence {
+        return channel.observe(
+            job.as_deref().expect("required job"),
+            proc_handle,
+            pi.dwProcessId,
+        );
+    }
 
     unsafe {
         let _ = WaitForSingleObject(proc_handle.0, INFINITE);
@@ -468,8 +504,32 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     }
 
     if let Some(ref job_ref) = job {
-        job_ref.terminate(1);
+        let _ = job_ref.terminate(1);
     }
 
     Ok(exit_code as i32)
 }
+
+fn resume_target(
+    spec: &RunSessionSpec<'_>,
+    process: &OwnedHandle,
+    thread: &OwnedHandle,
+    assignment: io::Result<()>,
+) -> io::Result<()> {
+    if let Err(err) = assignment {
+        if spec.requires_job() {
+            unsafe { TerminateProcess(process.0, 1) };
+            return Err(err);
+        }
+        eprintln!("[fusa-run] warning: AssignProcessToJobObject failed in non-sandbox mode, continuing without job nesting: {err}");
+    }
+    if unsafe { ResumeThread(thread.0) } == u32::MAX {
+        let err = last_os_error("ResumeThread");
+        unsafe { TerminateProcess(process.0, 1) };
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,4 @@
-import { LINUX_OBSERVER_FRAME_BYTES, LINUX_OBSERVER_ID_BYTES } from "../../../shared/limits.ts";
+import { OBSERVER_FRAME_BYTES, OBSERVER_LAUNCH_ID_BYTES } from "../../../shared/limits.ts";
 
 type Result =
   | { kind: "exit"; status: number; code: number | null; signal: number | null }
@@ -22,7 +22,7 @@ export class Receipts {
   private line = "";
 
   constructor(launchId: string) {
-    if (!launchId || Buffer.byteLength(launchId) > LINUX_OBSERVER_ID_BYTES || Buffer.from(launchId).toString() !== launchId) {
+    if (!launchId || Buffer.byteLength(launchId) > OBSERVER_LAUNCH_ID_BYTES || Buffer.from(launchId).toString() !== launchId) {
       throw new Error("Invalid launch id");
     }
     this.ticket = Buffer.from(launchId).toString("base64url");
@@ -38,7 +38,7 @@ export class Receipts {
     for (const byte of data) {
       if (byte === 10 && this.accept()) {
         this.line = "";
-      } else if (byte >= 32 && byte <= 126 && this.line.length < LINUX_OBSERVER_FRAME_BYTES - 1) {
+      } else if (byte >= 32 && byte <= 126 && this.line.length < OBSERVER_FRAME_BYTES - 1) {
         this.line += String.fromCharCode(byte);
       } else {
         this.phase = "invalid";

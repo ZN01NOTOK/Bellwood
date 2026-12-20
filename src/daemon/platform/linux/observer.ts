@@ -7,8 +7,8 @@ import {
   LINUX_OBSERVER_BINARY_BYTES,
   LINUX_OBSERVER_ENV_BYTES,
   LINUX_OBSERVER_ENV_ENTRIES,
-  LINUX_OBSERVER_FRAME_BYTES,
   LINUX_OBSERVER_HANDSHAKE_MS,
+  OBSERVER_FRAME_BYTES,
 } from "../../../shared/limits.ts";
 import { signalTarget } from "../../driver/process.ts";
 import { Receipts } from "./receipts.ts";
@@ -160,7 +160,7 @@ export function observeLinux(start: typeof spawn, build: string, request: Reques
     if (sig !== "SIGINT" && sig !== "SIGTERM" && sig !== "SIGKILL") return false;
     if (settled || code !== undefined || control.destroyed || receipts.result ||
         (receipts.phase !== "go" && receipts.phase !== "started") ||
-        control.writableLength > LINUX_OBSERVER_ENV_BYTES + LINUX_OBSERVER_FRAME_BYTES) return false;
+        control.writableLength > LINUX_OBSERVER_ENV_BYTES + OBSERVER_FRAME_BYTES) return false;
     let inner = 0;
     if (mode === "bwrap" && sig !== "SIGKILL") {
       if (!receipts.pid) return false;

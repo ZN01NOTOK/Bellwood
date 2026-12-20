@@ -15,7 +15,7 @@ import {
 } from "../../shared/limits.ts";
 import { personaFilePath, projectWorktreesDir, sessionLaunchDir, workerSetupLogPath, workerWorktreePath } from "../../shared/paths.ts";
 import { enqueueAction, listActions } from "../actions/index.ts";
-import { createSessionStore, migrate } from "../store/index.ts";
+import { createSessionStore, migrate, openStore } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import type { StopEvent } from "./context.ts";
@@ -23,6 +23,7 @@ import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
 import { fireDueTriggers } from "./trigger-fixture.ts";
+import { createExitEvidence } from "./workers/exit-evidence.ts";
 
 let db: Db;
 let root: string;
@@ -351,6 +352,123 @@ describe("archivePm 与 unarchivePm", () => {
 
     const resumedTrigger = ledger.setTriggerEnabled(trigger.id, true);
     expect(resumedTrigger.enabled).toBe(true);
+  });
+});
+
+function pendingLaunch(owner: typeof lin) {
+  const project = ledger.hubCall(owner.sessionId, "project.create", { folder: folder("held") }).data.project;
+  const evidence = createExitEvidence(db);
+  const execution = evidence.enroll(() => {
+    const conversationId = db.run(
+      "INSERT INTO conversations(kind,pm_id,project_id,title,created_at) VALUES('worker',?,?,'Held',?)",
+      owner.pmId, project.id, now,
+    ).lastInsertRowid;
+    const workerId = db.run(
+      `INSERT INTO workers(project_id,pm_id,pm_conversation_id,worker_conversation_id,title,task,workspace,created_at,updated_at)
+       VALUES(?,?,?,?,'Held','Task','main',?,?)`, project.id, owner.pmId, owner.conversationId, conversationId, now, now,
+    ).lastInsertRowid;
+    const sessionId = db.run(
+      `INSERT INTO agent_sessions(role,conversation_id,worker_id,vendor_session_id,cwd,created_at,updated_at)
+       VALUES('worker',?,?,'held','.',?,?)`, conversationId, workerId, now, now,
+    ).lastInsertRowid;
+    return { workerId, sessionId, generation: 1, workspaceRevision: null };
+  });
+  const ticket = evidence.prepare(execution)!;
+  expect(ticket.register()).toBe(true);
+  expect(ticket.go()).toBe(true);
+  return { evidence, execution, ticket };
+}
+
+describe("archive retention with outstanding launches", () => {
+  it.each(["first", "last"])("defers only the held PM visited %s and retries after settlement", (order) => {
+    const held = order === "first" ? lin : zhou;
+    const free = order === "first" ? zhou : lin;
+    const { evidence, execution, ticket } = pendingLaunch(held);
+    ledger.hubCall(free.sessionId, "project.create", { folder: folder("free") });
+    const ordinary = ledger.hubCall(free.sessionId, "worker.start", { title: "Free", task: "Task", noWorktree: true }).data.worker;
+    expect(evidence.current(ordinary.id)).toBeUndefined();
+    for (const pm of [held, free]) ledger.archivePm(pm.pmId);
+    const snapshot = () => [
+      db.get("SELECT * FROM pm_archives WHERE pm_id=?", held.pmId),
+      db.get("SELECT * FROM projects WHERE pm_id=?", held.pmId),
+      db.get("SELECT * FROM workers WHERE id=?", execution.workerId),
+      db.get("SELECT * FROM agent_sessions WHERE id=?", execution.sessionId),
+      db.all("SELECT * FROM worker_executions"), db.all("SELECT * FROM worker_launch_guards"), db.all("SELECT * FROM worker_pending_launches"),
+    ];
+    const before = snapshot();
+    const purge = () => ledger.purgeExpiredArchivedPms(now + PM_ARCHIVE_RETENTION_MS);
+    const removed = () => changes.filter(c => c.type === "pm.removed").map(c => c.data.pmId);
+    const home = (id: number) => existsSync(join(pmHomeRoot, String(id)));
+    expect(home(free.pmId)).toBe(true);
+    changes = [];
+    expect(purge()).toEqual([free.pmId]);
+    expect(purge()).toEqual([]);
+    expect(removed()).toEqual([free.pmId]);
+    expect(home(free.pmId)).toBe(false);
+    expect(home(held.pmId)).toBe(true);
+    expect(db.all("SELECT id FROM pms")).toEqual([{ id: held.pmId }]);
+    expect(db.all("SELECT id FROM workers")).toEqual([{ id: execution.workerId }]);
+    expect(snapshot()).toEqual(before);
+    expect(ticket.finish(ticket.launchId, "verified-empty")).toBe(true);
+    expect(purge()).toEqual([held.pmId]);
+    expect(removed()).toEqual([free.pmId, held.pmId]);
+    expect(home(held.pmId)).toBe(false);
+    for (const table of ["pms", "workers", "worker_executions", "worker_launch_guards", "worker_pending_launches"]) expect(count(table)).toBe(0);
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+
+  it.each(["missing ticket", "missing count"])("retains incomplete evidence with a %s", (fault) => {
+    const { evidence, execution } = pendingLaunch(lin);
+    if (fault === "missing ticket") db.run("DELETE FROM worker_pending_launches");
+    else db.run("UPDATE worker_executions SET registered=0");
+    ledger.archivePm(lin.pmId);
+    ledger.archivePm(zhou.pmId);
+    expect(ledger.purgeExpiredArchivedPms(now + PM_ARCHIVE_RETENTION_MS)).toEqual([zhou.pmId]);
+    expect(evidence.read(execution)).toEqual({ state: "unknown", reason: "incomplete" });
+  });
+
+  it.each(["interrupted", "lost"])("keeps %s evidence after reopening the ledger", (reason) => {
+    const { execution, ticket } = pendingLaunch(lin);
+    if (reason === "lost") expect(ticket.finish(ticket.launchId, "lost")).toBe(false);
+    ledger.archivePm(lin.pmId);
+    ledger.archivePm(zhou.pmId);
+    const paths = { stateDir: root, dbFile: join(root, "archive.sqlite") };
+    db.run("VACUUM INTO ?", paths.dbFile);
+    const reopened = openStore(paths);
+    try {
+      const current = createLedger(reopened.db, options());
+      try {
+        expect(current.purgeExpiredArchivedPms(now + PM_ARCHIVE_RETENTION_MS)).toEqual([zhou.pmId]);
+        expect(createExitEvidence(reopened.db).read(execution)).toEqual({ state: "unknown", reason });
+        expect(reopened.db.all("SELECT * FROM worker_pending_launches")).toEqual(db.all("SELECT * FROM worker_pending_launches"));
+      } finally { current.close(); }
+    } finally { reopened.db.close(); }
+  });
+
+  it.each(["project", "PM conversation", "Worker conversation", "session"])("checks the %s even with a different Worker owner", (link) => {
+    const { execution, ticket } = pendingLaunch(lin);
+    const other = ledger.createPm({ name: "Other", persona: "" });
+    if (link === "project") {
+      const project = ledger.hubCall(zhou.sessionId, "project.create", { folder: folder("linked") }).data.project;
+      db.run("UPDATE workers SET project_id=? WHERE id=?", project.id, execution.workerId);
+    } else if (link === "PM conversation") {
+      db.run("UPDATE workers SET pm_conversation_id=? WHERE id=?", zhou.conversationId, execution.workerId);
+    } else if (link === "Worker conversation") {
+      db.run("UPDATE conversations SET pm_id=? WHERE kind='worker'", zhou.pmId);
+    } else {
+      db.run("UPDATE agent_sessions SET pm_id=? WHERE id=?", zhou.pmId, execution.sessionId);
+    }
+    ledger.archivePm(zhou.pmId);
+    ledger.archivePm(other.pm.id);
+    const purge = () => ledger.purgeExpiredArchivedPms(now + PM_ARCHIVE_RETENTION_MS);
+    expect(purge()).toEqual([other.pm.id]);
+    expect(db.all("SELECT launch_id FROM worker_pending_launches")).toEqual([{ launch_id: ticket.launchId }]);
+    if (link === "session") {
+      expect(ticket.finish(ticket.launchId, "verified-empty")).toBe(true);
+      expect(purge()).toEqual([]);
+      db.run("UPDATE agent_sessions SET pm_id=NULL WHERE id=?", execution.sessionId);
+      expect(purge()).toEqual([zhou.pmId]);
+    }
   });
 });
 

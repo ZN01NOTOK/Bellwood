@@ -265,7 +265,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("task_groups", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
   table("graph_worker_evidence", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
   table("task_group_events", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
-  table("task_group_requests", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
+  table("task_group_requests", "retained_metadata", "src/daemon/ledger/work-requests.ts", "migrations/0076_task_groups.sql", "automatic"),
   table("worker_role_assignments", "retained_metadata", "src/daemon/ledger/workers/create.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("router_items", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_item_deliverables", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),

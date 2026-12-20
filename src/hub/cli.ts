@@ -12,6 +12,8 @@ import { HUB_USAGE, commandUsageFor } from "./usage.ts";
 import { TIMEOUT_REASON, readAllStdin, parseHubEndpoint, post } from "./transport.ts";
 import { parseCommand } from "./parse.ts";
 import { commandNotice } from "./parse-core.ts";
+import { missingProtections, workerProtections } from "../shared/worker-protection.ts";
+import type { WorkCapabilities } from "../shared/task-groups.ts";
 
 export { HUB_COMMAND_SPECS, HUB_USAGE, commandUsageFor, type HubCommandSpec } from "./usage.ts";
 export { parseHubEndpoint, parseLoopbackTcpEndpoint, type HubEndpointTarget } from "./transport.ts";
@@ -39,6 +41,10 @@ const MAYBE_EXECUTED_HINT = `请求可能已经执行，请先用 \`${hub} statu
 
 function line(text: string): string {
   return text.endsWith("\n") ? text : `${text}\n`;
+}
+
+function retryHint(io: HubIo, id: unknown) {
+  if (id) io.stderr.write(`请先查询任务组，同一次操作重试请保留原参数和 --request-id ${id}\n`);
 }
 
 function memoryStdout(text: string): string {
@@ -88,6 +94,8 @@ export async function runHub(io: HubIo): Promise<number> {
     throw err;
   }
 
+  const required = workerProtections(parsed.command, parsed.body);
+  if (typeof required === "string") return usage(required);
   const rawToken = io.env[ENV_HUB_TOKEN];
   const useFallbackGrant = rawToken === undefined || rawToken === "";
   const tokenSource = useFallbackGrant ? ENV_HUB_SESSION_GRANT : ENV_HUB_TOKEN;
@@ -101,6 +109,29 @@ export async function runHub(io: HubIo): Promise<number> {
     return usage(`${ENV_HUB_SOCK} 不是合法的本机守护进程地址（只允许本机 socket / 命名管道或 tcp://127.0.0.1:<端口>）`, false);
   }
 
+  if (required.length) {
+    const reply = await post(endpointTarget, hubPath("status"), token, "{}", io.timeoutMs ?? HUB_CLI_TIMEOUT_MS);
+    if (reply.kind !== "response") {
+      io.stderr.write("无法确认目标设备能力，未发送操作请求。\n");
+      return HUB_EXIT.unreachable;
+    }
+    let capabilities: WorkCapabilities | undefined;
+    try {
+      const status = JSON.parse(reply.body);
+      if (status?.ok === false && typeof status.message === "string") {
+        io.stderr.write(line(status.message));
+        return HUB_EXIT.rejected;
+      }
+      if (status?.ok === true && status.data?.role === "pm") capabilities = status.data.workCapabilities;
+    } catch {
+      // Missing or unreadable device capabilities must keep the operation disabled.
+    }
+    const missing = missingProtections(required, capabilities);
+    io.stderr.write(missing.length
+      ? `目标设备不支持所需保护（${missing.join("、")}），请升级后重试。未发送操作请求。\n`
+      : "当前客户端不支持所需保护，请升级后重试。未发送操作请求。\n");
+    return HUB_EXIT.rejected;
+  }
   const body: Record<string, unknown> = { ...parsed.body };
   if (parsed.textSource !== null && parsed.textField !== undefined) {
     let text: string;
@@ -129,7 +160,7 @@ export async function runHub(io: HubIo): Promise<number> {
     return HUB_EXIT.unreachable;
   }
   if (outcome.kind === "no-answer") {
-    if (body.requestId) io.stderr.write(`请先查询任务组，同一次操作重试请保留原参数和 --request-id ${body.requestId}\n`);
+    retryHint(io, body.requestId);
     io.stderr.write(`${NO_ANSWER_MESSAGE}${outcome.reason === TIMEOUT_REASON ? `（${TIMEOUT_REASON}）` : ""}。${MAYBE_EXECUTED_HINT}\n`);
     return HUB_EXIT.unreachable;
   }
@@ -161,6 +192,7 @@ export async function runHub(io: HubIo): Promise<number> {
     return HUB_EXIT.rejected;
   }
   io.stderr.write(`${PRODUCT_ID} 的回答看不懂（HTTP ${outcome.status}）\n`);
+  retryHint(io, body.requestId);
   return HUB_EXIT.rejected;
 }
 

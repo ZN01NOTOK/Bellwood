@@ -288,6 +288,7 @@ export type TerminalHubOutcome =
   | { readonly ok: false; readonly code: LedgerErrorCode; readonly message: string };
 
 export interface HubCallContext {
+  dispatchScope?: { pmId: number; projectId: number; folder: string; updatedAt: number; replayOnly: boolean };
   routerDeliveryId?: string;
   capabilityInventory?: import("./pm-capabilities.ts").CapabilityInventory;
   workspace?: WorkspaceProbe;
@@ -425,6 +426,7 @@ export interface Ledger extends LedgerHandoverWork {
   resolveTerminalHubTarget?(sessionId: SessionId, command: HubCommand, folder?: string): ResolvedTerminalHubTarget;
   sessionWorkerKind?(sessionId: SessionId): import("./domain.ts").WorkerKind;
   sessionRole(sessionId: SessionId): AgentRole | null;
+  inspectDispatch?(sessionId: SessionId, args: HubArgs<"worker.start">): HubCallContext["dispatchScope"];
   workerStartFolder(sessionId: SessionId): string | null;
   workerPrTarget(sessionId: SessionId, workerId: WorkerId): { cwd: string; branch: string } | null;
   workerTranscriptTarget(sessionId: SessionId, workerId: WorkerId): { vendor: string; vendorSessionId: string; cwd: string } | null;

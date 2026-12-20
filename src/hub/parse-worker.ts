@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { protectionFields, startProtectionFlags } from "./parse-protection.ts";
 import { groupStartFields } from "./parse-group.ts";
 import { validateAskOptions } from "../shared/domain.ts";
 import { checkWorkerGroup } from "../shared/worker-group.ts";
@@ -26,7 +28,7 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
   if (group === "worker" && action === "start") {
     allowOnly(
       values,
-      ["title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+      [...startProtectionFlags, "title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
       "worker start",
     );
     expectPositionals(rest, 0, "worker start");
@@ -45,7 +47,8 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
       throw new UsageError(`${hub} worker start 传 --graph 时要同时传 --node <节点>`);
     }
     const body: Record<string, unknown> = values.title === undefined ? {} : { title: values.title };
-    Object.assign(body, groupStartFields(values));
+    const protection = protectionFields(values);
+    Object.assign(body, groupStartFields(values, protection.requestId), protection);
     if (values.group !== undefined) {
       const error = checkWorkerGroup(values.group, takeover);
       if (error !== null) throw new UsageError(error);
@@ -92,9 +95,11 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
     return { command: "worker.max-time", body: { workerId, maxTimeMs }, textSource: null };
   }
   if (group === "worker" && action === "end") {
-    allowOnly(values, [], "worker end");
+    allowOnly(values, ["keep-worktree", "request-id"], "worker end");
     expectPositionals(rest, 1, "worker end");
     const body: Record<string, unknown> = { workerId: workerIdOf(rest[0], "worker end") };
+    if (values["keep-worktree"]) Object.assign(body, { keepWorktree: true, requestId: values["request-id"] ?? randomUUID() });
+    else if (values["request-id"] !== undefined) throw new UsageError("--request-id 需要和 --keep-worktree 一起使用");
     return { command: "worker.end", body, textSource: null };
   }
   if (group === "worker" && action === "list") {
@@ -112,10 +117,11 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
     return { command: "worker.list", body, textSource: null };
   }
   if (group === "worker" && action === "show") {
-    allowOnly(values, ["task", "report"], "worker show");
+    allowOnly(values, ["workspace", "task", "report"], "worker show");
     if (values.task === true && values.report === true) throw new UsageError("--task 和 --report 只能用一个");
     expectPositionals(rest, values.report === true && rest.length === 2 ? 2 : 1, "worker show");
     const body: Record<string, unknown> = { workerId: workerIdOf(rest[0], "worker show") };
+    if (values.workspace) body.workspace = true;
     if (values.task === true) body.task = true;
     if (values.report === true) {
       if (rest[1] !== undefined && (!/^[1-9][0-9]*$/.test(rest[1]) || !Number.isSafeInteger(Number(rest[1])))) {

@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import { groupEditSchema, groupQuerySchema, groupStartSchema } from "../shared/task-group-input.ts";
 import { allowOnly, idOf, UsageError, type GroupArgs, type Options, type Parsed } from "./args.ts";
 
-export function groupStartFields(v: Options) {
-  if ([v["group-id"], v["new-group"], v.include, v["request-id"]].every(x => x === undefined)) return {};
+export function groupStartFields(v: Options, protectionId?: string) {
+  if ([v["group-id"], v["new-group"], v.include].every(x => x === undefined) && (protectionId || v["request-id"] === undefined)) return {};
   if (v.group !== undefined || v.node !== undefined || v.graph !== undefined) throw new UsageError("任务组不能和 --group、--node 或 --graph 同用");
   const result = groupStartSchema.safeParse({
-    newGroup: v["new-group"], requestId: v["request-id"] ?? randomUUID(),
+    newGroup: v["new-group"], requestId: protectionId ?? v["request-id"] ?? randomUUID(),
     groupId: v["group-id"] === undefined ? undefined : idOf(v["group-id"], "worker start", "任务组"),
     include: v.include?.map(x => idOf(x, "worker start", "Worker")),
   });

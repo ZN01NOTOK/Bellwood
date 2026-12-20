@@ -1,4 +1,5 @@
 import { createLedger } from "../ledger/ledger.ts";
+import { createHash } from "node:crypto";
 import { COMPLETED_GRAPH_RETENTION_MS } from "../../shared/limits.ts";
 import { appendFileSync, mkdirSync, cpSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,6 +61,52 @@ it("upgrades a v75 ledger after rollback without relabeling messages, changing g
     expect(db.all("SELECT * FROM task_groups")).toEqual([]);
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
     expect(migrate(db).applied).toEqual([]);
+  });
+});
+
+it("upgrades a v76 copy atomically and still recognizes the original flat receipt", () => {
+  withV75((original, dir, root) => {
+    const stage = (file: string, broken = false) => {
+      cpSync(join(DEFAULT_MIGRATIONS_DIR, file), join(dir, file));
+      if (broken) appendFileSync(join(dir, file), "\nSELECT * FROM deliberately_missing;");
+      writeMigrationManifest(dir);
+    };
+    stage("0076_task_groups.sql");
+    migrate(original, dir);
+    const args = { title: "W", task: "Task", requestId: "v76", newGroup: "Export", noWorktree: true };
+    const digest = createHash("sha256").update("worker.start").update(JSON.stringify(args, Object.keys(args).sort())).digest("hex");
+    original.exec(`INSERT INTO agent_sessions(id,role,conversation_id,pm_id,vendor_session_id,cwd,created_at,updated_at)
+        VALUES(1,'pm',1,1,'vs','.',1,1);
+      INSERT INTO task_groups(id,pm_id,name) VALUES(1,1,'Export');
+      INSERT INTO task_group_events(group_id,kind,at,worker_id,name) VALUES(1,'joined',1,2,'Export');`);
+    original.run("INSERT INTO task_group_requests VALUES(1,'v76',?,1,2)", digest);
+    const path = join(root, "copy.sqlite");
+    original.run("VACUUM INTO ?", path);
+    const db = openDatabase(path);
+    const snapshot = (store: typeof db) => ["task_group_requests", "task_group_events", "task_graphs", "task_graph_steps", "workers", "messages", "actions"]
+      .map(t => store.all(`SELECT * FROM ${t} ORDER BY rowid`));
+    try {
+      stage("0077_work_requests.sql", true);
+      expect(() => migrate(db, dir)).toThrow(/deliberately_missing/);
+      expect(userVersion(db)).toBe(76);
+      expect(snapshot(db)).toEqual(snapshot(original));
+      const upgraded = migrate(db);
+      expect(upgraded.applied).toContain(77);
+      const backup = openDatabase(upgraded.backupFile!);
+      try {
+        expect(userVersion(backup)).toBe(76);
+        expect(snapshot(backup)).toEqual(snapshot(original));
+      } finally { backup.close(); }
+      expect(migrate(db).applied).toEqual([]);
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+      expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+      expect(() => db.run("INSERT INTO task_group_requests VALUES(1,'bad','digest',NULL,NULL)")).toThrow(/CHECK/);
+      const ledger = createLedger(db, { dataHome: root, pmHomeRoot: join(root, "pms"), osSandboxed: () => true });
+      try {
+        expect(ledger.hubCall(1, "worker.start", args).data.dispatch).toMatchObject({ workerId: 2, groupId: 1, replayed: true });
+        expect(snapshot(db)).toEqual(snapshot(original));
+      } finally { ledger.close(); }
+    } finally { db.close(); }
   });
 });
 

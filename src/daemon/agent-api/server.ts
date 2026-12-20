@@ -1,3 +1,4 @@
+import { checkWorkerInput, groupIds, groupTarget, nameField, taskField, workerIdField, workerSchemas } from "../worker-input.ts";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -17,7 +18,6 @@ import {
   SELF_RELOAD_AGENT_PATH,
   SELF_RELOAD_UNSUPPORTED_MESSAGE,
   TASK_GRAPH_STATUSES,
-  WORKER_CAPABILITY_MODES,
   hubCommandAllowed,
   hubPath,
   type HubCommand,
@@ -41,7 +41,7 @@ import type { WorkerPr, WorkerPrProbeResult } from "../../shared/hub.ts";
 import type { SelfReloadStatus } from "../../shared/api.ts";
 import type { HubCallContext, WorkspaceProbe } from "../../shared/ledger.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
-import { HUB_SHUTDOWN_PREPARE_GRACE_MS, TASK_GROUP_BATCH_MAX, TASK_GROUP_REQUEST_MAX, TASK_GROUP_CURSOR_MAX } from "../../shared/limits.ts";
+import { HUB_SHUTDOWN_PREPARE_GRACE_MS, TASK_GROUP_CURSOR_MAX } from "../../shared/limits.ts";
 import { AGENT_VENDORS, isAgentVendor, type AgentVendor, type ModelCatalog } from "../../shared/vendors.ts";
 import { prepareModelQuotas, type AgentApiQuotaOptions } from "./model-quotas.ts";
 import { vendorTranscriptPath } from "../driver/transcript.ts";
@@ -59,6 +59,7 @@ export interface AgentApiOptions {
     | "sessionRole"
     | "sessionWorkerKind"
     | "reportHealth"
+    | "inspectDispatch"
     | "workerStartFolder"
     | "workerPrTarget"
     | "graphPrTargets"
@@ -95,15 +96,10 @@ export interface AgentApiOptions {
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]+)$/;
 
-const nameField = { type: "string", minLength: 1 };
 const pathField = { type: "string", minLength: 1 };
 const noArgs = { type: "object", additionalProperties: false, properties: {} };
 
 const folderOnly = { type: "object", additionalProperties: false, required: ["folder"], properties: { folder: pathField } };
-const workerIdField = { type: "integer", minimum: 1 };
-const groupIds = { type: "array", minItems: 1, maxItems: TASK_GROUP_BATCH_MAX, items: workerIdField };
-const groupTarget = { groupId: workerIdField, newGroup: nameField, requestId: { type: "string", minLength: 1, maxLength: TASK_GROUP_REQUEST_MAX } };
-const taskField = { type: "string", minLength: 1 };
 const fileArgsField = {
   type: "array",
   items: {
@@ -172,60 +168,7 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
     groupId: workerIdField, workerId: workerIdField, messageId: workerIdField, history: { type: "boolean" },
     name: nameField, limit: workerIdField, cursor: { type: "string", maxLength: TASK_GROUP_CURSOR_MAX },
   } },
-  "worker.start": {
-    type: "object",
-    additionalProperties: false,
-    anyOf: [{ required: ["title", "task"] }, { required: ["node"] }],
-    properties: {
-      title: { type: "string", minLength: 1 },
-      task: taskField,
-      group: nameField,
-      ...groupTarget, include: groupIds,
-      role: nameField,
-      vendor: { type: "string", minLength: 1, maxLength: MAX_MODEL_CHARS },
-      model: { type: "string", minLength: 1 },
-      effort: { type: ["string", "null"], minLength: 1, maxLength: MAX_MODEL_CHARS },
-      maxTimeMs: { type: "integer" },
-      readonly: { type: "boolean" },
-      caps: { type: "string", enum: [...WORKER_CAPABILITY_MODES] },
-      allow: { type: "array", items: { type: "string", minLength: 1 } },
-      noOuterSandbox: { type: "boolean" },
-      noWorktree: { type: "boolean" },
-      node: { type: "string", minLength: 1 },
-      graphId: workerIdField,
-    },
-  },
-  "worker.send": {
-    type: "object",
-    additionalProperties: false,
-    required: ["workerId", "text"],
-    properties: { workerId: workerIdField, text: taskField, maxTimeMs: { type: "integer" } },
-  },
-  "worker.max-time": {
-    type: "object",
-    additionalProperties: false,
-    required: ["workerId", "maxTimeMs"],
-    properties: { workerId: workerIdField, maxTimeMs: { type: "integer" } },
-  },
-  "worker.end": {
-    type: "object",
-    additionalProperties: false,
-    required: ["workerId"],
-    properties: { workerId: workerIdField },
-  },
-  "worker.list": { type: "object", additionalProperties: false, properties: { vendor: { type: "string", enum: [...AGENT_VENDORS] }, role: nameField } },
-  "worker.show": {
-    type: "object",
-    additionalProperties: false,
-    required: ["workerId"],
-    properties: { workerId: workerIdField, task: { type: "boolean" }, report: { oneOf: [{ type: "integer" }, { const: "latest" }] } },
-  },
-  "worker.log": {
-    type: "object",
-    additionalProperties: false,
-    required: ["workerId"],
-    properties: { workerId: workerIdField, last: { type: "integer" }, stats: { type: "boolean" } },
-  },
+  ...workerSchemas,
   models: {
     type: "object",
     additionalProperties: false,
@@ -568,18 +511,20 @@ async function prepareWorkerStart(
   sessionId: SessionId,
   body: Record<string, unknown>,
   signal: AbortSignal,
+  stillAuthorized: () => boolean,
+  scope?: HubCallContext["dispatchScope"],
 ): Promise<HubCallContext> {
-  const context: HubCallContext = {};
+  const context: HubCallContext = scope ? { dispatchScope: scope } : {};
   if (opts.refreshVendor && isAgentVendor(body.vendor)) await opts.refreshVendor(body.vendor);
   const { capabilityInventory } = opts;
   const needsInventory = capabilityInventory !== undefined &&
     (body.noOuterSandbox === true || body.caps === "custom" || (typeof body.node === "string" && body.node.trim() !== ""));
-  if (signal.aborted || (body.noWorktree === true && !needsInventory)) return context;
-  const folder = opts.ledger.workerStartFolder(sessionId);
+  if (signal.aborted || !stillAuthorized() || (body.noWorktree === true && !needsInventory)) return context;
+  const folder = scope?.folder ?? opts.ledger.workerStartFolder(sessionId);
   if (needsInventory) {
     context.capabilityInventory = await capabilityInventory.get({ projectDir: folder });
   }
-  if (!signal.aborted && body.noWorktree !== true && folder !== null) context.workspace = await probeWorkspace(folder);
+  if (!signal.aborted && stillAuthorized() && body.noWorktree !== true && folder !== null) context.workspace = await probeWorkspace(folder);
   return context;
 }
 
@@ -599,6 +544,12 @@ function createPreparation(opts: AgentApiOptions) {
   ): Promise<HubCallContext> => {
     const role = ledger.sessionRole(sessionId);
     if (role === null || !hubCommandAllowed(role, command, role === "worker" ? ledger.sessionWorkerKind?.(sessionId) : undefined)) return {};
+    checkWorkerInput(command, body);
+    if (command === "worker.start") {
+      const scope = ledger.inspectDispatch?.(sessionId, body);
+      if (scope?.replayOnly) return { dispatchScope: scope };
+      if (scope) return prepareWorkerStart(opts, probeWorkspace, sessionId, body, signal, stillAuthorized, scope);
+    }
     if (isTerminalHubCommand(command)) {
       return prepareTerminalHubCommand({ ledger, terminals: opts.terminals, stillAuthorized }, sessionId, command, body, signal);
     }
@@ -675,7 +626,7 @@ function createPreparation(opts: AgentApiOptions) {
       }
       return context;
     }
-    return command === "worker.start" ? prepareWorkerStart(opts, probeWorkspace, sessionId, body, signal) : {};
+    return command === "worker.start" ? prepareWorkerStart(opts, probeWorkspace, sessionId, body, signal, stillAuthorized) : {};
   };
 }
 
@@ -792,7 +743,8 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
   app.setNotFoundHandler((req, reply) => fail(reply, "invalid", `未知命令：${req.method} ${req.url.split("?", 1)[0]}`));
 
   for (const command of HUB_COMMANDS) {
-    app.post(hubPath(command), { schema: { body: BODY_SCHEMAS[command] } }, tracked(async (req, reply) => {
+    const schema = { body: BODY_SCHEMAS[command], ...(command.startsWith("worker.") ? { querystring: noArgs } : {}) };
+    app.post(hubPath(command), { schema }, tracked(async (req, reply) => {
       const auth = authOf.get(req);
       if (auth === undefined) throw new Error("agent-api: request reached a route without a session");
       const role = ledger.sessionRole(auth.sessionId);
@@ -872,7 +824,7 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
     },
   };
 
-  app.post(ROUTER_DISPATCH_AGENT_PATH, { schema: { body: routerDispatchSchema } }, tracked(async (req, reply) => {
+  app.post(ROUTER_DISPATCH_AGENT_PATH, { schema: { body: routerDispatchSchema, querystring: noArgs } }, tracked(async (req, reply) => {
     const auth = authOf.get(req);
     if (auth === undefined) throw new Error("agent-api: request reached router.dispatch without a session");
     const role = ledger.sessionRole(auth.sessionId);
@@ -924,7 +876,7 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
     },
   };
 
-  app.post("/hub/cli", { bodyLimit: HUB_LIMITS.cliRequest.max, schema: { body: hubCliPipeSchema } }, tracked(async (req, reply) => {
+  app.post("/hub/cli", { bodyLimit: HUB_LIMITS.cliRequest.max, schema: { body: hubCliPipeSchema, querystring: noArgs } }, tracked(async (req, reply) => {
     const auth = authOf.get(req);
     if (auth === undefined) throw new Error("agent-api: request reached /hub/cli without a session");
     const sock = opts.boundSocketPath?.() ?? "";

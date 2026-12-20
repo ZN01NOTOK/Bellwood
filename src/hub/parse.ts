@@ -1,3 +1,4 @@
+import { startProtectionFlags } from "./parse-protection.ts";
 import { parseGroupCommand } from "./parse-group.ts";
 import { parseArgs } from "node:util";
 import { parseHubChecklistArgs } from "../shared/hub-checklist.ts";
@@ -106,7 +107,8 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
     throw new UsageError(describeParseError(err, allowedFlagsHintFor(argv)));
   }
   const values = parsed.values as Options;
-  if (parsed.positionals[0] === "group" || values["group-id"] !== undefined || values["new-group"] !== undefined) {
+  if (parsed.positionals[0] === "group" || values["group-id"] !== undefined || values["new-group"] !== undefined ||
+      startProtectionFlags.some(key => values[key] !== undefined) || values.workspace || values["keep-worktree"]) {
     const seen = new Set<string>();
     for (const token of parsed.tokens) {
       if (token.kind !== "option" || ["add", "remove", "include", "allow"].includes(token.name)) continue;

@@ -1,6 +1,8 @@
+import { checkWorkerInput } from "../worker-input.ts";
+import { assertWorkCaller } from "./work-requests.ts";
 import { groupView } from "./task-group-view.ts";
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
-import { isGroupStart } from "./task-groups.ts";
+import { inspectWorkStart, isGroupStart } from "./task-groups.ts";
 import { formatPmAgenda } from "../../shared/pm-agenda.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { formatModelQuotaStatus, formatVendorQuotaStatus } from "../quota/observed-quota.ts";
@@ -551,6 +553,7 @@ export function createLedgerHubCommands(
       if (sideChat) throw fail("forbidden", `侧聊分身只有只读权限，不能用 ${commandLine(command)}`);
       throw fail("forbidden", `Worker 只能用 ${commandLine("status")} 和 ${HUB_CHECKLIST_COMMAND}，不能用 ${commandLine(command)}：要做的事写进汇报，交给项目经理`);
     }
+    checkWorkerInput(command, args);
     if (session.role === "worker" && session.workerId === null) {
       throw fail("forbidden", "这个 Worker 会话没有对应的 Worker，不能用 hub");
     }
@@ -569,8 +572,10 @@ export function createLedgerHubCommands(
     }
     const caller = pmSession(session.id);
     if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");
-    const guestBlock = guestTurnBlockReason(session, command === "worker.start" && isGroupStart(args as HubArgs<"worker.start">) ? "group.set" : command);
+    const access = command === "worker.start" && isGroupStart(args as HubArgs<"worker.start">) ? "group.set" : command;
+    const guestBlock = guestTurnBlockReason(session, access);
     if (guestBlock !== null) throw fail("forbidden", guestBlock);
+    if (access === "group.set") assertWorkCaller(db, caller);
     return runHub(p, caller, command, args, context);
   };
 
@@ -613,5 +618,7 @@ export function createLedgerHubCommands(
   const resolveTerminalHubTarget = (sessionId: SessionId, command: HubCommand, folder?: string): ResolvedTerminalHubTarget =>
     resolvePmTerminalTarget({ pmSession, guestTurnBlockReason, resolveTerminalFolderId: projects.resolveTerminalFolderId }, sessionId, command, folder);
 
-  return { hubCall, resolveTerminalHubTarget };
+  const inspectDispatch = (id: SessionId, args: HubArgs<"worker.start">) =>
+    isGroupStart(args) ? inspectWorkStart({ db, persona, projects }, guestTurnBlockReason, id, args) : undefined;
+  return { hubCall, resolveTerminalHubTarget, inspectDispatch };
 }

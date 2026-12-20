@@ -5,7 +5,7 @@ import { checkWorkerGroup } from "./worker-group.ts";
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const name = z.string().refine(s => checkWorkerGroup(s, false) === null, "任务组名须为有效的单行事项名").transform(s => s.trim());
 const ids = z.array(id).min(1).max(TASK_GROUP_BATCH_MAX).transform(list => [...new Set(list)].sort((a, b) => a - b));
-const requestId = z.string().min(1).max(TASK_GROUP_REQUEST_MAX).regex(/^[a-zA-Z0-9._-]+$/);
+export const requestId = z.string().min(1).max(TASK_GROUP_REQUEST_MAX).regex(/^[a-zA-Z0-9._-]+$/);
 const target = { groupId: id.optional(), newGroup: name.optional() };
 export const groupStartSchema = z.object({ ...target, include: ids.optional(), requestId })
   .refine(a => (a.groupId === undefined) !== (a.newGroup === undefined) && (!a.include || a.newGroup !== undefined),

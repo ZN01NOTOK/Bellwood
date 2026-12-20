@@ -58,4 +58,19 @@ INSERT OR IGNORE INTO graph_worker_evidence(worker_id)
 SELECT w.id FROM task_graph_steps s JOIN workers w ON w.id=s.active_worker_id
 UNION ALL
 SELECT w.id FROM task_graph_steps s, json_each(CASE WHEN json_valid(s.worker_ids_json) THEN s.worker_ids_json ELSE '[]' END) j
-JOIN workers w ON w.id=j.value;
+JOIN workers w ON w.id=j.value
+UNION ALL
+SELECT worker_id FROM worker_sandbox_approvals WHERE step_id IS NOT NULL
+UNION ALL
+SELECT w.id FROM actions a JOIN workers w ON w.id=json_extract(CASE WHEN json_valid(a.params) THEN a.params END,'$.workerId')
+WHERE a.type IN ('review.verify','worktree.sync')
+UNION ALL
+SELECT w.id FROM messages m JOIN workers w ON w.id=m.worker_id
+WHERE m.sender='system' AND m.kind='worker' AND m.conversation_id=w.pm_conversation_id
+  AND json_valid(m.meta) AND json_extract(m.meta,'$.event')='report' AND json_type(m.meta,'$.completedStep')='true'
+UNION ALL
+SELECT w.id FROM messages m JOIN workers w ON w.id=m.worker_id
+WHERE m.sender='pm' AND m.kind='text' AND m.conversation_id=w.worker_conversation_id AND (
+  m.dedupe_key GLOB 'pm:worker:' || w.id || ':gate-decide:[1-9]*:*:*'
+  OR (m.dedupe_key='pm:worker:' || w.id || ':task' AND json_valid(m.meta) AND json_type(m.meta,'$.navEnriched')='true')
+);

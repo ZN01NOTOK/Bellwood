@@ -109,7 +109,8 @@ function publish(w: WorkersCtx, p: Pending, plan: ChangePlan, workerId?: number)
   const { request, group, project, from, changed } = plan;
   if (request) w.db.run("INSERT INTO task_group_requests(pm_id,request_id,digest,group_id,worker_id) VALUES(?,?,?,?,?)",
     project.pm_id, request.id, request.digest, group.id, workerId ?? null);
-  const taskGroupsChanged = { revision: groupRevision(w.db), groupIds: from ? [from, group.id] : [group.id], workerIds: changed };
+  const current = changed.length ? currentGroup(w.db, changed[0]!) ?? null : group;
+  const taskGroupsChanged = { current, revision: groupRevision(w.db), groupIds: from ? [from, group.id] : [group.id], workerIds: changed };
   p.changes.push({ type: "project.updated", data: { project: toProject(project), taskGroupsChanged } });
 }
 

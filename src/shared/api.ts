@@ -593,7 +593,7 @@ export interface ChangeDataMap {
   "pm.updated": { pm: Pm };
   "pm.removed": { pmId: PmId };
   "project.created": { project: Project };
-  "project.updated": { project: Project; taskGroupsChanged?: { revision: number; groupIds: number[]; workerIds: number[] } };
+  "project.updated": { project: Project; taskGroupsChanged?: { current: TaskGroup | null; revision: number; groupIds: number[]; workerIds: number[] } };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
   "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerGroup?: string; taskGroup?: TaskGroup; workerWorkspace?: WorkerWorkspace };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };

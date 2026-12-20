@@ -51,7 +51,9 @@ it("separates a reported FAIL from completion, scopes originals after a move, an
   expect(() => f.hub("group.set", { groupId: other.groupId, add: [workerId] })).toThrow(/--from/);
   f.hub("group.set", move);
   f.hub("group.set", move);
-  expect(events).toMatchObject([{ type: "project.updated", data: { taskGroupsChanged: { groupIds: [groupId, other.groupId], workerIds: [workerId] } } }]);
+  expect(events).toMatchObject([{ type: "project.updated", data: { taskGroupsChanged: {
+    groupIds: [groupId, other.groupId], workerIds: [workerId], current: { id: other.groupId, name: "Export" },
+  } } }]);
   expect(f.db.all("SELECT * FROM workers")).toEqual(before);
   expect(f.hub("group.show", { groupId }).data.items).toEqual([]);
   expect(() => f.hub("group.show", { groupId, workerId })).toThrow(/归属/);
@@ -81,14 +83,22 @@ it("keeps ungrouped distinct from unknown and never restores a retired label", (
   const initial = f.db.all("SELECT * FROM worker_endings");
   f.advance(200);
   const args = { newGroup: "12", add: [a.id, a.id], requestId: "organize" };
+  const updates: unknown[] = [];
+  f.ledger.onChange(e => { if (e.type === "project.updated") updates.push(e.data.taskGroupsChanged); });
   const groupId = f.hub("group.set", args).data.group.id;
   expect(f.hub("group.set", args).data.replayed).toBe(true);
   const query = { groupId, workerId: a.id };
   expect(f.hub("group.show", query).data.items).toMatchObject([{ source: { kind: "ungrouped" }, beforeJoin: true }]);
   f.db.run("UPDATE messages SET meta=json_remove(meta,'$.taskGroupAtReport') WHERE id=?", msg.id);
   expect(f.hub("group.show", query).data.items).toMatchObject([{ source: { kind: "unknown" } }]);
+  f.hub("group.set", { groupId, name: "New" });
   f.hub("group.set", { groupId, remove: [a.id] });
-  expect(f.hub("group.show", { groupId, history: true }).data.items).toMatchObject([{ kind: "left" }, { kind: "joined", legacyLabel: "12" }]);
+  expect(updates).toMatchObject([
+    { workerIds: [a.id], current: { id: groupId, name: "12" } },
+    { workerIds: [], current: { id: groupId, name: "New" } },
+    { workerIds: [a.id], current: null },
+  ]);
+  expect(f.hub("group.show", { groupId, history: true }).data.items).toMatchObject([{ kind: "left" }, { kind: "renamed" }, { kind: "joined", legacyLabel: "12" }]);
   const current = f.ledger.lookupConversations({ ids: [], workerIds: [a.id] }).conversations[0]!;
   expect(current.workerGroup).toBeUndefined();
   expect(current.taskGroup).toBeUndefined();

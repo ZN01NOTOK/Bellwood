@@ -78,7 +78,9 @@ hub group set 19 --remove 85
 
 The CLI generates a request ID for grouped starts and group creation. For a retry after a lost response, repeat the same request with the original ID. Reusing an ID with different arguments fails. Receipts retain the original IDs with their owning records. The returned Worker can have a different current group by the time a request is replayed. Separate starts with fresh IDs are separate jobs.
 
-Only explicitly selected standalone tasks are eligible. Graph membership evidence survives graph cleanup. An old label such as `--group 12` remains a string. Explicitly adding that Worker to a numbered group records its old label in the join event and retires the label. Removing the Worker leaves it ungrouped. Neither operation changes roles, execution, permissions, completion times or workspaces.
+Graph Workers cannot join a group. Upgrade preserves evidence from retained steps, linked sandbox approvals, graph-specific actions, PM completion reports and Worker handoff or decision messages. Later graph cleanup keeps this evidence. When all evidence was lost before upgrade, the PM can still explicitly select a visible task in the same project by Worker ID. Its past membership stays unknown.
+
+An old label such as `--group 12` remains a string. Explicitly adding that Worker to a numbered group records its old label in the join event and retires the label. Removing the Worker leaves it ungrouped. Neither operation changes roles, execution, permissions, completion times or workspaces.
 
 An open join interval is the current membership. Reports link to the original PM message and distinguish unknown historical membership from an explicitly ungrouped report. A reviewer's reported verdict and commit are claims about that version. Finishing a Worker does not verify a review or deliver a group. Worker conversation cleanup can remove the underlying working transcript while leaving the PM report readable.
 

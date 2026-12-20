@@ -2,7 +2,7 @@ import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts"
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
 import type { HubArgs, HubResult } from "../../shared/hub.ts";
-import { groupEditSchema, groupStartSchema } from "../../shared/task-group-input.ts";
+import { groupEditSchema, groupStartSchema, requestId } from "../../shared/task-group-input.ts";
 import { CODE_TRIGGER_PREFIX, type Db } from "../store/index.ts";
 import { fail, type Pending } from "./context.ts";
 import { toProject, toWorkerRecord, type ProjectDbRow } from "./rows.ts";
@@ -37,8 +37,12 @@ export function groupRevision(db: Db): number {
   return db.get<{ r: number }>("SELECT coalesce(max(id),0) r FROM task_group_events")!.r;
 }
 
-export function isGroupStart(a: HubArgs<"worker.start">) {
-  return a.newGroup !== undefined || a.groupId !== undefined || a.include !== undefined || a.requestId !== undefined;
+function isGroupStart(a: HubArgs<"worker.start">) {
+  return a.newGroup !== undefined || a.groupId !== undefined || a.include !== undefined;
+}
+
+export function needsStartReceipt(a: HubArgs<"worker.start">) {
+  return isGroupStart(a) || a.requestId !== undefined || a.slot !== undefined;
 }
 
 interface ChangePlan {
@@ -133,21 +137,23 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
   return { data, text: `G${group.id} ${group.name}：${note}` };
 }
 
-export function prepareGroupStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
-  const a = parseGroupStart(args);
+export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
+  const a = parseWorkStart(args);
   const request = loadRequest(w.db, project.pm_id, "worker.start", { ...args, ...a });
   const included = a.include ?? [];
   if (request.prior) {
     const { worker_id: workerId, group_id: groupId } = request.prior;
-    if (workerId === null || groupId === null) throw fail("conflict", "请核对 --request-id");
-    requireGroup(w.db, project.pm_id, groupId);
+    if (workerId === null || (groupId !== null) !== isGroupStart(a)) throw fail("conflict", "请核对 --request-id");
+    if (groupId !== null) requireGroup(w.db, project.pm_id, groupId);
     const worker = workerRow(w, workerId);
     if (worker?.kind !== "task" || worker.project_id !== project.id || worker.pm_id !== project.pm_id) throw fail("not_found", "原派工已不存在");
-    const dispatch = { groupId, workerId, included, requestId: request.id, replayed: true };
     const taskGroup = currentGroup(w.db, workerId);
     const record = { ...toWorkerRecord(worker), ...(taskGroup ? { taskGroup } : {}) };
+    if (groupId === null) return { replay: { text: `此前已派 #${workerId}，没有重复派工`, data: { worker: record } } };
+    const dispatch = { groupId, workerId, included, requestId: request.id, replayed: true };
     return { replay: { text: `此前已派 #${workerId} 到 G${groupId}，没有重复派工`, data: { worker: record, dispatch } } };
   }
+  if (!isGroupStart(a)) return { attach(workerId: number) { request.commit(null, workerId); return undefined; } };
   const group = targetGroup(w.db, project.pm_id, a);
   const plan: ChangePlan = { group, project, changed: [], request };
   organize(w, plan, included, false, true);
@@ -162,8 +168,11 @@ export function prepareGroupStart(w: WorkersCtx, p: Pending, project: ProjectDbR
   };
 }
 
-function parseGroupStart(args: HubArgs<"worker.start">) {
+function parseWorkStart(args: HubArgs<"worker.start">) {
   if (args.node !== undefined || args.graphId !== undefined || args.group !== undefined) throw fail("invalid", "任务组不能与 --group、--node 或 --graph 同用");
+  if (!isGroupStart(args) && args.slot !== undefined && requestId.safeParse(args.requestId).success) {
+    return { requestId: args.requestId! };
+  }
   const parsed = groupStartSchema.safeParse(args);
   if (!parsed.success) throw fail("invalid", "任务组派工参数无效，请核对 --new-group、--include、--group-id 和 --request-id");
   return parsed.data;
@@ -182,7 +191,7 @@ export function inspectWorkStart(
   if (reason) throw fail("forbidden", reason);
   const pmId = caller.pmId;
   const project = requireProject(w, pmId);
-  const { requestId, groupId, include } = parseGroupStart(args);
+  const { requestId, groupId, include } = parseWorkStart(args);
   const replayOnly = !!priorReceipt(db, pmId, requestId);
   if (!replayOnly) {
     if (groupId) requireGroup(db, pmId, groupId);

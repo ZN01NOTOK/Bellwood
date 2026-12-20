@@ -1,3 +1,4 @@
+import { enrollResourceIn } from "./ledger/workers/resources.ts";
 import { MAX_PENDING_LAUNCHES, MAX_PENDING_WORKER_EXITS } from "../shared/limits.ts";
 import { blocksWorkerCleanup, createExitEvidence, type Execution } from "./ledger/workers/exit-evidence.ts";
 import { taskDedupeKey } from "./ledger/workers/text.ts";
@@ -154,12 +155,14 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
 
   return {
     current: evidence.current, read: evidence.read,
-    enroll: observe && function enroll<T extends { worker: { id: number }; session: { id: number } }>(create: () => T): T {
+    enroll: observe && function enroll<T extends { worker: { id: number }; session: { id: number } }>(create: () => T, slot?: string): T {
       let rows!: T;
-      evidence.enroll(() => {
+      const insert = () => {
         rows = create();
         return { workerId: rows.worker.id, sessionId: rows.session.id, generation: 1, workspaceRevision: null };
-      });
+      };
+      if (slot === undefined) evidence.enroll(insert);
+      else enrollResourceIn(db, evidence, slot, insert);
       return rows;
     },
     bind, allowed, protectedSession: (id: number) => lookup(id) !== undefined,

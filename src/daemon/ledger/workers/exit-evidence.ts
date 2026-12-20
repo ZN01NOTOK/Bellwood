@@ -72,7 +72,8 @@ function currentExecution(db: Db, workerId: WorkerId) {
 export function blocksWorkerCleanup(db: Db, workerId: WorkerId, sessionId?: SessionId): boolean {
   const e = currentExecution(db, workerId);
   if (!e) return !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", workerId);
-  return (sessionId !== undefined && sessionId !== e.sessionId) || verdict(observe(db, e)).state !== "confirmed";
+  return (sessionId !== undefined && sessionId !== e.sessionId) || verdict(observe(db, e)).state !== "confirmed" ||
+    !!db.get("SELECT 1 FROM worker_resource_holds WHERE worker_id=?", workerId);
 }
 
 // One instance per open ledger. A restart has no live monitors for the previous owner's pending rows.

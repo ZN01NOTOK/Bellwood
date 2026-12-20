@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -310,8 +310,12 @@ async function writer(kind: string) {
   if (kind === "malformed") (monitor.child.stdio[3] as Socket).write(Buffer.alloc(5));
   const fault = ["kill", "disconnect", "malformed"].includes(kind);
   if (kind === "negative" || fault) assert.equal((await o.tree).kind, fault ? "unknown" : "empty");
+  if (kind === "kill") await o.closed;
   const info = await write();
-  if (!["bwrap", "negative", "kill"].includes(kind)) assert.equal(info.parent, o.observerPid);
+  if (kind !== "bwrap") {
+    assert.equal(info.pid, hostPid);
+    assert.equal(info.parent, kind === "negative" || kind === "kill" ? process.ppid : o.observerPid);
+  }
   const early = released;
   log({ kind, main: result, observer: o.observerPid, hostPid, info, early, lock: "held", writes: readFileSync(file, "utf8") });
   socket.end("X");
@@ -325,8 +329,6 @@ async function writer(kind: string) {
   assert(!early, "release while writer owns lock");
 }
 
-execFileSync("git", ["init", "-q"], { env });
-execFileSync("git", ["-c", "user.name=Lab", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "lab"], { env });
 symlinkSync(actor, ".git/hooks/post-checkout");
 await gate();
 await interruptions();

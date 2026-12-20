@@ -136,7 +136,7 @@ Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, 
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`, `src/web/stick-scroll.ts`, `src/web/useStickToBottom.ts`, `src/web/useVirtualRows.ts`, `src/web/useMediaQuery.ts`
 
-Check: In the [browser comparison](docs/review-and-merge.md#verify-on-the-real-surface), check long names for clipping at `Default` and `XL`, keyboard focus after menu selection, and clicks and hover on re-entry at the edges of actual hit areas. Streaming, paging and closing a drawer have all undone the reader's last scroll.
+Check: In the [browser comparison](docs/review-and-merge.md#verify-on-the-real-surface), try long unbreakable names at `Default` and `XL` for clipping, verify visible focus after Tab and keyboard menu selection, and test clicks and hover on re-entry at row edges, near floating controls and across the full drag target. Streaming, paging and closing a drawer have all undone the reader's last scroll.
 
 Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635, #647, #649, #664, #689, #747, #757, #758, #760, #762, #766
 
@@ -144,7 +144,7 @@ Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552,
 
 Trigger: `src/web/**`
 
-Check: On desktop and mobile, trace typing and Back through drafts, read-only views and paged reports on repeat visits, after reconnect and on direct links to older services. Compare the same Worker across search, grouped rows and totals, since rewrites lost approvals and reported failures.
+Check: Trace typing and Back in drawers, expanded dialogs and mobile views through loading, disconnect and recovery, repeat visits to the same URL and direct links to older services. Verify intentional removals in the PR body and compare drafts, documents, loaded report pages, sender identity, read-only and archived states, unknown-value fallbacks and the same Worker's approvals and failures across search, grouped rows and totals.
 
 Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752, #757, #771, #773
 
@@ -208,7 +208,7 @@ Seen in: #449, #453, #514, #549, #581, #583, #592, #640, #643, #705
 
 Trigger: `src/daemon/ledger/**`, `src/daemon/handlers.ts`, `src/daemon/router/single-turn.ts`, `src/shared/pm-agenda.ts`, `src/daemon/first-run-pm.ts`, `src/daemon/agent-api/server.ts`, `test/eval/facts.ts`, `src/daemon/store/**`
 
-Check: Trace sibling writers, readers and wakeups through early returns, nested rollbacks, manual releases and reopening to catch stale verdicts and unreleased slots. Compare live updates with reloads and follow surviving evidence through migration, since labels survived enrollment and purged steps hid graph membership.
+Check: Trace sibling writers, readers and wakeups through early returns, nested rollbacks, manual releases and reopening to catch stale verdicts, slots held after teardown, work sent to archived PMs and runners that fail to stop after the ledger commits a disabled trigger. Compare live updates with reloads and trace evidence through migration, since stale labels survived enrollment and purged steps hid graph membership.
 
 Seen in: #34, #369, `59358e6e`, #491, #494, #497, #502, #509, #541, #573, #600, #601, #607, #652, #689, #737, #743, #746, #767
 

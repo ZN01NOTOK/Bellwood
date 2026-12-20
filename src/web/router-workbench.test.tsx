@@ -401,6 +401,7 @@ describe("最左栏嫩芽铃入口与项目列表去重", () => {
     });
 
     const { localApi } = installFleet({ local: localSnap, tokyo: tokyoSnap });
+    localApi.resources = () => ({ status: 200, body: { attentionCount: 1, held: [], totalDiskBytes: 0 } });
     renderWithQuery(<App />);
     await waitFor(() => expect(localApi.callsTo("GET", /^\/api\/state$/).length).toBeGreaterThan(0));
     act(openSockets);
@@ -411,6 +412,9 @@ describe("最左栏嫩芽铃入口与项目列表去重", () => {
     expect(routerBtn.querySelector("[data-slot='router-avatar']")).toBeNull();
     expect(routerBtn.className).not.toContain("jelly");
     await waitFor(() => expect(screen.getByTestId("rail-router-badge")).toHaveTextContent("2"));
+    expect(routerBtn.querySelector("span.rounded-full")).toHaveClass("bg-attention");
+    const settings = await within(rail).findByRole("button", { name: "Settings (1 to review)" });
+    expect(settings.querySelector("span")).toHaveClass("bg-attention");
 
     await userEvent.click(within(rail).getByRole("button", { name: /MacBook/ }));
     const projectsRegion = await screen.findByRole("region", { name: "Project managers" });

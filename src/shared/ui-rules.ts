@@ -80,7 +80,7 @@ export const UI_RULES = [
   {
     id: "ui:no-accent-side-bar",
     category: "invariants",
-    rule: "Never mark a card, row, list, or callout with a colored left or right bar in any hue; signal attention with a count pill, a status word, or the solid cobalt/emerald/amber accent fills instead.",
+    rule: "Never mark a card, row, list, or callout with a colored left or right bar. Use counts or status words for context. Desktop notification dots use the same blue --attention fill at rest, on hover, on focus and when selected.",
     whenToUse: ["Attention cards, needs-review groups, selected rows, warnings, and notices."],
     neverUse: ["inset Npx 0 0 side shadows wider than a 1px hairline", "border-left/border-right accents wider than 1px", "Tinted callout boxes with a thick leading stripe"],
     enforcedBy: [

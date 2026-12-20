@@ -148,6 +148,22 @@ describe("焦点", () => {
 });
 
 describe("ProjectList", () => {
+  it("indents only project names under the desktop sidebar headings", async () => {
+    const snapshot = three();
+    snapshot.pms[0]!.pinnedAt = 1;
+    snapshot.pms[2]!.archivedAt = Date.now();
+    await boot(snapshot);
+    const sidebar = within(screen.getByRole("navigation", { name: "Workspace" }));
+    for (const label of ["Pinned", "Archived"]) {
+      expect(sidebar.getByText(label)).toHaveClass("font-semibold", "text-muted-foreground");
+    }
+    expect(nav().querySelector("header span[title]")).toHaveClass("font-semibold", "text-list-ink", "truncate");
+    await userEvent.click(sidebar.getByRole("button", { name: "Archived" }));
+    for (const name of ["小林", "老马", "新来的"]) {
+      expect(sidebar.getByText(name)).toHaveClass("ml-2", "text-minor", "truncate");
+    }
+  });
+
   it("选中的对话：胶囊选中底带柔影，没有描边，选中的名字用深色", async () => {
     await boot();
     const activeRow = row("小林").closest(".project-row")!;

@@ -20,8 +20,7 @@
   --color-list-ink: var(--list-ink);
   --color-list-ink-soft: var(--list-ink-soft);
   --color-list-ink-disabled: var(--list-ink-disabled);
-  --color-list-ask: var(--list-ask);
-  --color-list-reply: var(--list-reply);
+  --color-attention: var(--attention);
   --color-select-line: var(--select-line);
   --color-brand-ink: var(--brand-ink);
   --color-panel: var(--panel);
@@ -218,14 +217,13 @@ html[data-ui-scale="xl"] {
   --list-ink: #171717;
   --list-ink-soft: #505050;
   --list-ink-disabled: #777777;
-  --list-reply: #2868a6;
+  --attention: #2868a6;
   --list-field: #eeeeee;
   --list-field-line: #eeeeee;
   --row-hover: #f2f2f2;
   --row-selected: #ededed;
   --row-selected-ink: #171717;
   --row-selected-ink-soft: #505050;
-  --row-selected-ask: #996000;
   --brand-ink: #171717;
   --select-line: #171717;
   --background: #ffffff;
@@ -376,7 +374,6 @@ html[data-ui-scale="xl"] {
   --rail-drag: var(--foreground-soft);
   --list: var(--sidebar);
   --list-hover: var(--row-hover);
-  --list-ask: var(--rail-warn);
   --primary: var(--brand-ink);
   --secondary: var(--panel);
   --secondary-foreground: var(--foreground);
@@ -429,14 +426,13 @@ html[data-ui-scale="xl"] {
     --list-ink: #ececec;
     --list-ink-soft: #b4b4b4;
     --list-ink-disabled: #989898;
-    --list-reply: #70afff;
+    --attention: #70afff;
     --list-field: #262626;
     --list-field-line: #262626;
     --row-hover: #222222;
     --row-selected: #2a2a2a;
     --row-selected-ink: #ececec;
     --row-selected-ink-soft: #b4b4b4;
-    --row-selected-ask: #e2a336;
     --brand-ink: #ececec;
     --select-line: #ececec;
     --background: #212121;
@@ -1025,8 +1021,6 @@ input[type="search"]::-webkit-search-cancel-button {
   --list-ink: var(--row-selected-ink);
   --list-ink-soft: var(--row-selected-ink-soft);
   --list-ink-disabled: var(--disabled-foreground);
-  --list-ask: var(--row-selected-ask);
-  --list-reply: var(--control-selected);
   --list-hover: var(--hover-strong);
   --border-focus: var(--row-selected-ink);
   background-color: var(--row-selected);

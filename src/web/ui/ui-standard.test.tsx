@@ -30,6 +30,7 @@ describe("界面标准：共用组件", () => {
     for (const selector of ["@utility row-selected", '[data-shell="desktop"] .work-panel-tab[data-state="active"]', '  .settings-cat[data-state="active"]']) {
       const block = css.slice(css.indexOf(`${selector} {`), css.indexOf("}", css.indexOf(`${selector} {`)));
       expect(block, selector).toContain("box-shadow: var(--shadow-selected);");
+      expect(block, selector).not.toContain("--attention:");
     }
     expect(css).not.toMatch(/\.work-panel-tab \{\s*border-radius: var\(--radius-sm\)/);
   });

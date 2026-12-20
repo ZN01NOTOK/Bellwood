@@ -72,7 +72,7 @@ export function SidebarFooter(props: FooterProps) {
     <button className={cn(ITEM, "relative")} data-settings-trigger title="Settings" aria-label={resources.attention ? `Settings (${resources.heldCount} to review)` : "Settings"}
       data-state={props.settingsOpen ? "open" : "closed"} onClick={props.onOpenSettings}>
       <Settings className="size-4" />
-      {resources.attention && <span className="absolute top-1 right-1 size-2 rounded-full bg-list-ask" />}
+      {resources.attention && <span className="absolute top-1 right-1 size-2 rounded-full bg-attention" />}
     </button>
   </div>;
 }

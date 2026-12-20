@@ -10,7 +10,7 @@ Bellwood's UI standard is a typed, machine-checked contract in TypeScript coveri
 
 ## Desktop workbench
 
-The sidebar groups projects by computer on Router and conversation pages. It defaults to 16.25rem, with a 25rem work panel and a 1px divider. Compact windows open the same navigation in a drawer. The macOS shell reserves a 44px drag region above the sidebar and matches the resolved page theme.
+The sidebar groups projects by computer on Router and conversation pages. At Default, 12px semibold headings use `--list-ink` for computer names and `--muted-foreground` for Pinned and Archived. Indent only the 13.5px regular project names by 0.5rem. The sidebar defaults to 16.25rem, with a 25rem work panel and a 1px divider. Compact windows open the same navigation in a drawer. The macOS shell reserves a 44px drag region above the sidebar and matches the resolved page theme.
 
 The 16px Default root gives desktop chat, Router, Worker reports, and drafts 15px regular text, with 1.625 line height for bubbles and 1.65 for Markdown. Message code uses 14px, secondary labels 13.5px and metadata 12px. All scale with the root. Coarse pointers retain the 16px input floor.
 
@@ -34,7 +34,7 @@ App-level Settings uses a bounded dialog over the inactive workbench on roomy vi
 
 The four scale roots are 14.5, 16 (Default), 17.5 and 19px. Use system UI and monospace stacks. Use neutral pill buttons, 32px option rows inside a 20px menu with 4px padding, and a checkmark for selection. Use a 16px radius for wrapping options. Reserve color for status, data, vendor marks and link text, which is `--link` blue with a thin `currentColor` underline and no external-link icon.
 
-Use a thin vector ring for activity without text and a shimmer for progress labels. Respect reduced motion. Keep graph Overview nodes static and expose step status through the leading icon, tooltip and accessible name.
+Desktop notification dots for Router, projects, the work panel, Settings and Resources use `--attention` across themes, hover, focus and selection. Warnings, errors, connection and activity indicators keep their status colors. Use a thin vector ring for activity without text and a shimmer for progress labels. Respect reduced motion. Keep graph Overview nodes static and expose step status through the leading icon, tooltip and accessible name.
 
 For managed images, check fast and slow loads, retry after a network failure, and a confirmed missing stored copy. A failed retry must stay in the current view. Project files and external URLs never receive a stored-copy probe.
 

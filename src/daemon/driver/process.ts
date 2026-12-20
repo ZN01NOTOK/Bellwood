@@ -1,3 +1,4 @@
+import type { Target } from "../platform/owned-execution.ts";
 import { ChildProcess, execFile } from "node:child_process";
 import { readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +32,8 @@ export function streamClosed(stream: Readable): Promise<void> {
 const killing = new WeakMap<ChildProcess, Promise<void>>();
 
 /** Already exited processes are left alone because their pid may be reused. */
-export function forceKill(child: ChildProcess): Promise<void> {
+export function forceKill(child: ChildProcess | Target): Promise<void> {
+  if ("main" in child) { child.signal("SIGKILL"); return Promise.resolve(); }
   const running = killing.get(child);
   if (running) return running;
   // A failed spawn has no PID. Signaling its native handle can target the caller's process group.
@@ -122,11 +124,15 @@ export function signalTarget(pid: number, platform: NodeJS.Platform = process.pl
 }
 
 export function signalChild(
-  child: Pick<ChildProcess, "pid" | "kill">,
+  child: Pick<ChildProcess, "pid" | "kill"> | Target,
   signal: NodeJS.Signals,
   platform: NodeJS.Platform = process.platform,
   procRoot = "/proc",
 ): void {
+  if ("main" in child) {
+    if (signal === "SIGINT" || signal === "SIGTERM" || signal === "SIGKILL") child.signal(signal);
+    return;
+  }
   if (platform === "win32") {
     if (signal === "SIGINT" && sendWin32Interrupt(child)) return;
     child.kill(signal);

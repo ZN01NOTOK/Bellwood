@@ -37,6 +37,7 @@ import type { SetupRunner } from "./setup/index.ts";
 
 
 export interface HandlerDeps {
+  workerExit?: import("./worker-exit.ts").WorkerExit;
   driver: Pick<Driver, "start" | "send" | "end" | "isBusy">;
   ledger: Pick<
     Ledger,
@@ -71,10 +72,11 @@ export interface HandlerDeps {
 
 const isSessionEnded = (error: unknown): error is DriverError => error instanceof DriverError && error.code === "session_ended";
 
-export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver">): ActionHandler<"session.start"> {
+export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "workerExit">): ActionHandler<"session.start"> {
   return async (action) => {
     const { sessionId } = action.params;
     try {
+      if (deps.workerExit?.canStartBrief(action.params) === false) return { kind: "done", skipped: true };
       await deps.driver.start(sessionId);
     } catch (error) {
       if (isSessionEnded(error)) return { kind: "done", skipped: true };
@@ -199,6 +201,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     if (deps.ledger.waitsForStop?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" };
+    if (deps.workerExit?.allowed(sessionId) === false) return { kind: "done", skipped: true };
     if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
     // Hold until the Worker has started and its brief is written, so the session does not start early.
     if (deps.ledger.waitsForFirstTurn(sessionId, messageId)) return { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worker_not_started" };
@@ -276,6 +279,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     const interruptIfBusy = source === "user" && message.sender !== "system" && !resend && !recovery && !rider;
     const { prefixes, text } = deps.ledger.deliveryOf(message);
     try {
+      if (deps.workerExit?.allowed(sessionId) === false) return { kind: "done", skipped: true };
       result = await deps.driver.send(sessionId, {
         messageIds: [messageId],
         source,
@@ -304,7 +308,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
 }
 
 export function createSessionEndHandler(
-  deps: Pick<HandlerDeps, "driver" | "tokens"> & {
+  deps: Pick<HandlerDeps, "driver" | "tokens" | "workerExit"> & {
     ledger: Pick<Ledger, "refreshSessionState"> & Partial<Pick<SqliteLedger, "trimEndedWorkerSteps">>;
     setup?: Pick<SetupRunner, "cancel" | "cancelAndWait">;
     sessionTmp?: Pick<SessionTmpStore, "remove">;
@@ -315,12 +319,14 @@ export function createSessionEndHandler(
 ): ActionHandler<"session.end"> {
   return async (action) => {
     const { sessionId } = action.params;
+    if (deps.workerExit?.stale(action.params)) return { kind: "done", skipped: true };
     if (deps.setup?.cancelAndWait) await deps.setup.cancelAndWait(sessionId);
     else deps.setup?.cancel(sessionId);
     // Wait for the current turn because the agent may still call hub; the token is revoked only after the session ends.
     await deps.driver.end(sessionId);
     deps.tokens.revoke(sessionId);
-    await deps.reapSessionProcesses?.(sessionId).catch(() => {});
+    let reapFailed = false;
+    await deps.reapSessionProcesses?.(sessionId).catch(() => { reapFailed = true; });
     if (deps.sessionTmp !== undefined) {
       await deps.sessionTmp.remove(sessionId).catch(() => {});
     }
@@ -330,6 +336,7 @@ export function createSessionEndHandler(
     deps.ledger.trimEndedWorkerSteps?.(sessionId);
     // The driver writes ended directly with no event, so push it for the UI.
     deps.ledger.refreshSessionState(sessionId);
+    deps.workerExit?.ended(sessionId, reapFailed);
     deps.onSessionEnded?.(sessionId);
     return { kind: "done" };
   };
@@ -354,6 +361,8 @@ export function createReviewObserver(deps: {
 }
 
 export interface WorktreeHandlerDeps {
+  workerExit?: import("./worker-exit.ts").WorkerExit;
+  shutdownSignal?: AbortSignal;
   ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeTask" | "onSetupStarted" | "onWorktreeCreated" | "recordReviewSnapshot" | "noteWorkspaceCheckout">;
   resolveTip: ResolveBranchTip;
   probePr: (cwd: string, branch: string) => Promise<WorkerPrProbeResult>;
@@ -411,6 +420,8 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       const task = deps.ledger.getWorktreeTask(workerId);
       initialTask = task;
       if (task === null || task.status === "ended") return { kind: "done" };
+      const launch = deps.workerExit?.bind(task.sessionId, "checkout");
+      if (launch && (!launch.valid() || launch.execution.workerId !== workerId)) return { kind: "done", skipped: true };
       const placement = deps.resolveWorktreePlacement
         ? await deps.resolveWorktreePlacement({
             workerId,
@@ -421,8 +432,10 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
         : { worktreePath: task.worktreePath };
       const effectiveWorktreePath = placement.worktreePath;
       const { checkout } = task;
+      if (launch && (checkout.kind !== "branch" || checkout.base)) throw new Error("Unsupported protected checkout");
       const start = await startingTip(deps, task.repo, checkout);
       const { baseCommit } = await deps.addWorktree({
+        ...(launch ? { launch, signal: deps.shutdownSignal } : {}),
         repoFolder: task.repo,
         worktreePath: effectiveWorktreePath,
         branch: checkout.kind === "branch" ? checkout.branch : null,
@@ -433,6 +446,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
         if (checkout.kind === "review") await recordReviewStart(deps, workerId, task.repo, start.branch, baseCommit, start.tip);
         deps.ledger.noteWorkspaceCheckout(workerId, { branch: start.branch, commit: baseCommit, findings: start.tip.findings });
       }
+      if (launch && !launch.valid()) return { kind: "done", skipped: true };
       if (task.setupCommand === null) {
         deps.ledger.onWorktreeCreated(workerId, baseCommit);
         return { kind: "done" };
@@ -448,6 +462,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       const tmpDir = deps.sessionTmp?.allocate(task.sessionId);
       const sessionTagEnv = deps.sessionTagEnv?.(task.sessionId);
       const started = deps.setup.start({
+        ...(launch ? { launch } : {}),
         workerId,
         sessionId: task.sessionId,
         command: task.setupCommand,
@@ -458,7 +473,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
         ...(sessionTagEnv === undefined ? {} : { sessionTagEnv }),
         onDone: (outcome) => {
           try {
-            deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
+            if (!launch || launch.matches()) deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
           } finally {
             notifyEndedDisposable();
           }

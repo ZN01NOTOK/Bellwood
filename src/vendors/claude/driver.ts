@@ -413,6 +413,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     this.assertRunning();
     this.assertNotEnded(st);
     const child = await this.spawnDetachedChild(
+      row,
       this.#resolveClaudePath(),
       launch.command,
       launch.args,

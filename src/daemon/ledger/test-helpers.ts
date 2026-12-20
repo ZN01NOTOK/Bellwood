@@ -11,13 +11,12 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type LedgerOptions } from "./index.ts";
 
-export function workerOpsFixture(extra: Partial<LedgerOptions> = {}) {
+export function workerOpsFixture(extra: Partial<LedgerOptions> = {}, db = openTestDb()) {
   let now = Date.parse("2026-11-25T09:00:00Z");
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "bellwood-worker-ops-")));
   const folder = join(root, "repo");
   const dataHome = join(root, "state");
   mkdirSync(folder);
-  const db = openTestDb();
   const ledger = createLedger(db, {
     now: () => now, dataHome,
     pmHomeRoot: join(dataHome, "pm-home"), worktreesDir: join(dataHome, "worktrees"),

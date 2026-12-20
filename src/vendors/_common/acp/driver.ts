@@ -613,6 +613,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     this.assertNotEnded(st);
 
     const child = await this.spawnDetachedChild(
+      row,
       exePath,
       spawnCmd,
       spawnArgs,

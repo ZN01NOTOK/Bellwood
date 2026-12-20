@@ -420,7 +420,7 @@ export interface DriverOptions {
   /** Called when a session finishes an in-progress startup, delivery, or turn and becomes idle in the driver. */
   onSessionQuiescent?: (sessionId: SessionId) => void;
   /** Secret-free credential revision snapshot checked on demand before reusing an idle process. */
-  credentialRevision?: () => Promise<string | null>;
+  credentialRevision?: (force?: boolean) => Promise<string | null>;
   /** Called when an idle process detects an external credential revision change. */
   onCredentialChanged?: () => void;
   /** Receives vendor app-permission requests from processes launched with outerSandbox "vendor_only"; absent means decline. */

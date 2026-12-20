@@ -125,6 +125,7 @@ export interface SqliteLedger extends Ledger {
 }
 
 export interface LedgerOptions {
+  workerExit?: LedgerContextOptions["workerExit"];
   worktreeBranchProbe?: WorktreeBranchProbe;
   now?: () => number;
   deviceId?: LedgerContextOptions["deviceId"];
@@ -501,7 +502,12 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     userHome,
     tmpDirs: options.shareTmpDirs ?? ["/tmp", tmpdir()],
   });
-  const assertUserCanPost = (id: ConversationId) => { persona.assertConversationNotArchived(id); assertWorkerOpenForUser(db, id); };
+  const assertUserCanPost = (id: ConversationId) => {
+    persona.assertConversationNotArchived(id);
+    assertWorkerOpenForUser(db, id);
+    const session = ctx.workerExit && sessions.currentSession(id);
+    if (session && ctx.workerExit?.allowed(session.id) === false) throw fail("conflict", "Worker 已停止启动或执行状态无法核实");
+  };
   const messages = createLedgerMessages(ctx, sessions, {
     assertUserCanPost,
     afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },

@@ -107,6 +107,7 @@ export function isWorkerCleanable(w: WorkersCtx, workerId: WorkerId): boolean {
   );
   const busy = sharing.some((x) => {
     if (x.status !== "ended" || isWorkerInFlight(w, x)) return true;
+    if (w.ctx.workerExit?.blocksCleanup(x.id)) return true;
     const s = w.sessions.currentSession(x.worker_conversation_id);
     return s !== null && (s.pid !== null || w.sessions.liveOf(s.id).activity === "stopping");
   });

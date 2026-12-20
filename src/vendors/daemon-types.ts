@@ -15,6 +15,7 @@ import type { SessionForker } from "../daemon/handover/forker.ts";
 import type { VendorCatalogProbe, VendorCatalogSourceOptions, VendorComposer, VendorComposerBase } from "../daemon/vendors/types.ts";
 
 export interface VendorDriverDeps extends DriverOptions {
+  workerExit?: import("../daemon/worker-exit.ts").WorkerExit;
   composer?: VendorComposerBase;
   defaultModel?: () => Promise<string | null>;
   homeDir?: string;

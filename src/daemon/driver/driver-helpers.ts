@@ -1,7 +1,7 @@
 import { MACOS_NESTED_SANDBOX_MESSAGE, isNestedMacOsSandboxError } from "../../shared/errors.ts";
 import { DriverError, type DeliveredMemoryReminderOwner, type WrittenAgendaFooter } from "../../shared/driver.ts";
 import { vendorFailureOf, type AgentVendor } from "../../shared/vendors.ts";
-import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { DriverChild } from "../platform/owned-execution.ts";
 import {
   RESEND_NOTE,
   type AgentSessionRow,
@@ -100,7 +100,7 @@ export interface BaseBatch {
 
 export interface BaseProc<TOutcome = StartupOutcome> {
   outerSandbox?: import("../../shared/sandbox-approval.ts").WorkerOuterSandboxMode;
-  child: ChildProcessWithoutNullStreams;
+  child: DriverChild;
   resume: boolean;
   launched: LaunchSnapshot;
   capabilityCheck?: LaunchCapabilityCheck;

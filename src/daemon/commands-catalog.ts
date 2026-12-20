@@ -31,6 +31,7 @@ export interface CommandsRequest {
 }
 
 export interface CommandCatalogsOptions {
+  protectedSession?: (sessionId: SessionId) => boolean;
   vendors: Readonly<Partial<Record<AgentVendor, VendorComposer>>>;
   queryRunning: (sessionId: SessionId) => Promise<ComposerCommand[] | null>;
   resolveCapabilities?: (
@@ -242,6 +243,7 @@ export function createCommandCatalogs(options: CommandCatalogsOptions): CommandC
         store(key, entry, running);
         return visible(vendor, request, running);
       }
+      if (closed || options.protectedSession?.(request.sessionId)) return visible(vendor, request, entry.commands);
       const retryOk = entry.failedAt === null || now() - entry.failedAt >= COMMANDS_RETRY_MS;
       if (entry.commands === null) {
         if (entry.inflight || retryOk) await ask(vendor, request, key, entry);

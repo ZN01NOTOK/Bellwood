@@ -133,19 +133,26 @@ function finishAbortedHandshake(host: AcpDriverHost, st: AcpSessionState, proc: 
 
 async function sleepHandshakeRetry(delayMs: number, proc: AcpProc): Promise<void> {
   if (delayMs <= 0) return;
+  const { child } = proc;
+  if ("main" in child) {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([child.main, new Promise<void>((resolve) => { timer = setTimeout(resolve, delayMs); })]);
+    clearTimeout(timer);
+    return;
+  }
   await new Promise<void>((resolve) => {
     const cleanup = () => {
       clearTimeout(timer);
-      proc.child.off("exit", onDone);
-      proc.child.off("close", onDone);
+      child.off("exit", onDone);
+      child.off("close", onDone);
     };
     const onDone = () => {
       cleanup();
       resolve();
     };
     const timer = setTimeout(onDone, delayMs);
-    proc.child.once("exit", onDone);
-    proc.child.once("close", onDone);
+    child.once("exit", onDone);
+    child.once("close", onDone);
   });
 }
 

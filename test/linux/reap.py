@@ -64,14 +64,19 @@ signal.signal(signal.SIGTERM, interrupt)
 signal.signal(signal.SIGALRM, interrupt)
 signal.alarm(90)
 try:
-    prepare_repository()
-    subprocess.run(sys.argv[1:], start_new_session=True, check=True)
-    # The socket peer and each recorded writer PID were matched while the writer held its lock.
-    writers = {kind: int(Path(f"{kind}.file").read_text().removeprefix("writer "))
-               for kind in ("negative", "kill")}
-    actual = collect("outer")
-    if len(set(writers.values())) != 2 or sorted(actual) != sorted((pid, 0) for pid in writers.values()):
-        raise RuntimeError(f"expected only successful exits from {writers}")
+    if sys.argv[1] == "dispatch":
+        subprocess.run(sys.argv[2:], start_new_session=True, check=True)
+        if collect("dispatch"):
+            raise RuntimeError("unexpected child from dispatch")
+    else:
+        prepare_repository()
+        subprocess.run(sys.argv[1:], start_new_session=True, check=True)
+        # The socket peer and each recorded writer PID were matched while the writer held its lock.
+        writers = {kind: int(Path(f"{kind}.file").read_text().removeprefix("writer "))
+                   for kind in ("negative", "kill")}
+        actual = collect("outer")
+        if len(set(writers.values())) != 2 or sorted(actual) != sorted((pid, 0) for pid in writers.values()):
+            raise RuntimeError(f"expected only successful exits from {writers}")
 except BaseException:
     clean_up()
     raise

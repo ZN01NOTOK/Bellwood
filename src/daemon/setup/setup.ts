@@ -177,6 +177,7 @@ export function outputTail(output: Buffer, maxLines: number, maxBytes: number): 
 }
 
 export interface RunSetupOptions {
+  launch?: import("../worker-exit.ts").BoundLaunch;
   command: string;
   cwd: string;
   rootPath: string;
@@ -281,22 +282,23 @@ export async function runSetupCommand(options: RunSetupOptions): Promise<SetupOu
   try {
     return await runChild();
   } catch (error) {
+    if (options.launch && options.signal?.aborted) return finish({ kind: "stopped", exitCode: null, signal: null, error: null });
     return finish({ kind: "failed", exitCode: null, signal: null, error: `准备命令出错：${errorMessage(error)}` });
   }
 
   async function runChild(): Promise<SetupOutcome> {
-    const spawned = spawnOwnedProcess(resolvedShell.program, resolvedShell.args, {
-      cwd: options.cwd,
-      env: buildSetupEnv(baseEnv, {
-        rootPath: options.rootPath,
-        worktreePath: options.cwd,
-        tmpDir: options.tmpDir,
-        sessionTagEnv: options.sessionTagEnv,
-      }),
-      stdio: ["ignore", "pipe", "pipe"],
+    const env = buildSetupEnv(baseEnv, {
+      rootPath: options.rootPath, worktreePath: options.cwd, tmpDir: options.tmpDir, sessionTagEnv: options.sessionTagEnv,
     });
-    const child = spawned.child as ChildProcessWithoutNullStreams;
-    trackChild(child, "setup:worktree-command", { detached: spawned.detached });
+    const spawnShell = () => {
+      const spawned = spawnOwnedProcess(resolvedShell.program, resolvedShell.args, { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawned.child as ChildProcessWithoutNullStreams;
+      trackChild(child, "setup:worktree-command", { detached: spawned.detached });
+      return child;
+    };
+    const child = options.launch ? await options.launch.start({
+      command: resolvedShell.program, args: resolvedShell.args, cwd: options.cwd, env, mode: "session", ignoreStdin: true, cleanupGroup: true,
+    }, () => !options.signal?.aborted) : spawnShell();
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
 
@@ -305,13 +307,15 @@ export async function runSetupCommand(options: RunSetupOptions): Promise<SetupOu
     const kill = (why: "timeout" | "stopped") => {
       if (killedFor !== null || child.pid === undefined) return;
       killedFor = why;
-      killing = forceKillTree(child.pid, true);
+      if ("main" in child) child.signal("SIGKILL");
+      else killing = forceKillTree(child.pid, true);
     };
     const timer = setTimeout(() => kill("timeout"), timeoutMs);
     const onAbort = () => kill("stopped");
+    if (options.signal?.aborted) onAbort();
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
-    const exited = await new Promise<{ code: number | null; signal: NodeJS.Signals | null } | { error: Error }>((resolve) => {
+    const exited = "main" in child ? await child.main : await new Promise<{ code: number | null; signal: NodeJS.Signals | null } | { error: Error }>((resolve) => {
       child.once("error", (error) => resolve({ error }));
       child.once("exit", (code, signal) => {
         termGroupAfterExit(child);
@@ -339,6 +343,7 @@ export async function runSetupCommand(options: RunSetupOptions): Promise<SetupOu
 }
 
 export interface SetupJob {
+  launch?: import("../worker-exit.ts").BoundLaunch;
   workerId: WorkerId;
   sessionId: SessionId;
   command: string;
@@ -401,6 +406,7 @@ export function createSetupRunner(options: SetupRunnerOptions = {}): SetupRunner
       if (closed || running.has(job.workerId)) return false;
       const controller = new AbortController();
       const done = runSetupCommand({
+        launch: job.launch,
         command: job.command,
         cwd: job.cwd,
         rootPath: job.rootPath,

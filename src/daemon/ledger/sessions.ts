@@ -524,8 +524,11 @@ export function createLedgerSessions(
   };
 
   const recoverAfterRestart = (recoverTurns: (p: Pending) => RecoveryResend[], afterResends: (p: Pending) => void) => write((p) => {
-    // Background commands died with the previous daemon, so no session still holds a step slot through them.
-    db.run("DELETE FROM session_background_tasks");
+    if (ctx.workerExit) {
+      db.run(`DELETE FROM session_background_tasks WHERE session_id NOT IN (
+        SELECT id FROM agent_sessions WHERE worker_id IN (
+          SELECT worker_id FROM worker_launch_guards UNION SELECT worker_id FROM worker_executions))`);
+    } else db.run("DELETE FROM session_background_tasks");
     type Recoverable = { id: MessageId; session_id: SessionId; sender: string; status: string; rider: number };
     const taken = recoverTurns(p).flatMap(({ messageId }) => {
       const row = db.get<Recoverable>(
@@ -539,6 +542,7 @@ export function createLedgerSessions(
     // Resume the oldest interrupted message first.
     const recoveredSessionIds: SessionId[] = [];
     for (const row of rows) {
+      if (ctx.workerExit?.allowed(row.session_id) === false) continue;
       const resend = row.status !== "queued";
       (resend ? resentMessageIds : requeuedMessageIds).push(row.id);
       const recovery = resend && row.rider === 0 && !recoveredSessionIds.includes(row.session_id);

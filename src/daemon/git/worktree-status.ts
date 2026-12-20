@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, opendirSync } from "node:fs";
 import { lstat } from "node:fs/promises";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { MAX_WORKSPACE_FILES } from "../../shared/limits.ts";
 import { IN_PROGRESS_GIT_PATHS, parsePorcelainV2Path } from "./git.ts";
@@ -8,20 +9,40 @@ import { IN_PROGRESS_GIT_PATHS, parsePorcelainV2Path } from "./git.ts";
 export type ReadGit = (folder: string, args: string[]) => Promise<string>;
 interface StatusPath { parts: string[]; directory: boolean; tracked: boolean }
 
+function statusHeaders(entries: string[], branch: string, head: string) {
+  let oidSeen = false, branchSeen = false, count = 0, length = 0;
+  for (const entry of entries) {
+    if (!entry.startsWith("# ")) break;
+    const key = entry.split(" ", 2)[1];
+    if (key === "branch.oid") {
+      if (oidSeen || entry !== "# branch.oid " + head) throw new Error("Changed HEAD");
+      oidSeen = true;
+    }
+    if (key === "branch.head") {
+      if (branchSeen || entry !== "# branch.head " + branch) throw new Error("Changed branch");
+      branchSeen = true;
+    }
+    count++;
+    length += entry.length + 1;
+  }
+  if (!oidSeen || !branchSeen) throw new Error("Missing branch headers");
+  return { count, length };
+}
+
 export function parseWorktreeStatus(raw: string, branch: string, head: string) {
   if (!raw.endsWith("\0")) throw new Error("Incomplete status");
   const entries = raw.slice(0, -1).split("\0", MAX_WORKSPACE_FILES + 1);
   if (entries.length > MAX_WORKSPACE_FILES) throw new Error("Too many status records");
-  if (entries[0] !== "# branch.oid " + head || entries[1] !== "# branch.head " + branch) throw new Error("Changed HEAD");
+  const headers = statusHeaders(entries, branch, head);
   let staged = 0, unstaged = 0, untracked = 0, ignored = 0, conflicts = 0;
   const paths: StatusPath[] = [];
-  for (let i = 2; i < entries.length; i++) {
+  for (let i = headers.count; i < entries.length; i++) {
     const entry = entries[i]!;
-    if (entry.startsWith("# branch.")) continue;
     const path = entry.startsWith("! ") ? entry.slice(2) : parsePorcelainV2Path(entry, true);
     if (!path) throw new Error("Missing status path");
     // A trailing slash makes lstat follow a replacement symlink.
     const directory = path.endsWith("/");
+    if (directory && !entry.startsWith("! ")) throw new Error("Aggregate status path");
     const parts = (directory ? path.slice(0, -1) : path).split("/");
     if (parts.some(part => !part || part === "." || part === "..")) throw new Error("Unexpected status path");
     paths.push({ parts, directory, tracked: entry[0] !== "!" && entry[0] !== "?" });
@@ -31,9 +52,12 @@ export function parseWorktreeStatus(raw: string, branch: string, head: string) {
     if (entry[0] === "u") { conflicts++; continue; }
     if (entry[2] !== ".") staged++;
     if (entry[3] !== ".") unstaged++;
-    if (entry[0] === "2" && !entries[++i]) throw new Error("Missing rename source");
+    if (entry[0] === "2") {
+      const source = entries[++i];
+      if (!source || source.endsWith("/")) throw new Error("Invalid rename source");
+    }
   }
-  return { paths, staged, unstaged, untracked, ignored, conflicts };
+  return { records: raw.slice(headers.length), paths, staged, unstaged, untracked, ignored, conflicts };
 }
 
 export function operationState(admin: string) {
@@ -80,8 +104,12 @@ async function pathStamp(root: string, { parts, directory, tracked }: StatusPath
       return null;
     });
     if (!info) return "-";
-    if ((i < parts.length - 1 || directory) && !info.isDirectory()) throw new Error("Changed status directory");
-    if (i === parts.length - 1) return [info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].join(":");
+    if (i < parts.length - 1) {
+      if (!info.isDirectory()) throw new Error("Changed status directory");
+      continue;
+    }
+    if (!tracked && info.isDirectory() !== directory) throw new Error("Changed status path type");
+    return [info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].join(":");
   }
   throw new Error("Missing status path");
 }
@@ -98,11 +126,13 @@ export async function worktreeStatus(
   const index = await git(path, ["ls-files", "--stage", "-z"]);
   if (/(?:^|\0)160000 /u.test(index)) throw new Error("Submodule");
   if (configStamp(common, admin) !== stamp) throw new Error("Configuration changed");
-  const raw = await git(path, ["status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind",
+  // Use Git's default rename limit and prevent a configured order file from redirecting reads.
+  const raw = await git(path, ["-c", "diff.orderFile=" + devNull, "-c", "status.renameLimit=-1",
+    "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--no-show-stash", "--renames",
     "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"]);
-  const { paths, ...counts } = parseWorktreeStatus(raw, branch, head);
+  const { paths, records, ...counts } = parseWorktreeStatus(raw, branch, head);
   // Porcelain alone cannot distinguish successive edits to an already dirty file.
-  const digest = createHash("sha256").update(index).update(raw).update(JSON.stringify(operations));
+  const digest = createHash("sha256").update(index).update(records).update(JSON.stringify(operations));
   for (const entry of paths) digest.update(await pathStamp(path, entry, signal) + "\0");
   return {
     ...counts, inProgress: operations.length > 0 || counts.conflicts > 0,

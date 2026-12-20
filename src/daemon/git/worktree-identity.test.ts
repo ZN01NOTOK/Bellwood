@@ -76,6 +76,97 @@ it.each(["darwin", "win32"])("rejects unverified platform %s before probing", as
   }
 });
 
+it("requires unique matching branch headers and keeps header-like rename sources in the records", () => {
+  const oid = "# branch.oid a\0", branch = "# branch.head b\0";
+  const rename = "2 R. N... 100644 100644 100644 a a R100 new\0";
+  const parse = (raw: string) => parseWorktreeStatus(raw, "b", "a");
+  const records = rename + "# branch.head other\0? # stash 1\0";
+  expect(parse(branch + "# stash 1\0" + oid + records)).toMatchObject({ records, staged: 1, untracked: 1 });
+  for (const headers of [oid, branch, oid + oid + branch, oid + branch + branch, oid + "# branch.head c\0", "# branch.oid d\0" + branch]) {
+    expect(() => parse(headers + records)).toThrow();
+  }
+  for (const tail of [rename, rename + "dir/\0", "? dir/\0", "? file\0# branch.head b\0"]) {
+    expect(() => parse(oid + branch + tail)).toThrow();
+  }
+});
+
+describe.runIf(process.platform === "linux")("managed status", () => {
+  it("keeps a saved stash out of the snapshot when stash display is enabled", async () => {
+    const f = await repository();
+    writeFileSync(join(f.path, "tracked"), "saved");
+    git(f.path, "stash", "push", "-q");
+    const snapshot = await f.freeze();
+    git(f.path, "config", "status.showStash", "true");
+    const scene = () => ({
+      status: git(f.path, "status", "--porcelain=v2", "-z", "--branch"),
+      stash: git(f.path, "rev-parse", "refs/stash"), index: readFileSync(join(f.admin, "index")),
+      file: readFileSync(join(f.path, "tracked")),
+    });
+    const before = scene();
+    expect(before.status).toContain("# stash 1\0");
+    expect(await f.recheck(snapshot)).toEqual({ state: "verified", snapshot });
+    expect(scene()).toEqual(before);
+  });
+
+  it("refuses an aggregate untracked checkout without changing either index", async () => {
+    const f = await repository();
+    const dir = join(f.path, "nested");
+    git(f.path, "init", "-q", dir);
+    writeFileSync(join(dir, "file"), "staged");
+    git(dir, "add", "file");
+    writeFileSync(join(dir, "file"), "dirty");
+    const scene = () => ({
+      status: git(f.path, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=matching"),
+      index: readFileSync(join(f.admin, "index")), nested: readFileSync(join(dir, ".git", "index")),
+      file: readFileSync(join(dir, "file")),
+    });
+    const before = scene();
+    expect(before.status).toBe("? nested/\0");
+    expect(await f.check()).toEqual({ state: "unknown", reason: "status" });
+    expect(scene()).toEqual(before);
+  });
+
+  it.each(["untracked", "ignored"])("rejects a directory replacing an %s file before the next probe", async name => {
+    const f = await repository();
+    const file = join(f.path, name);
+    writeFileSync(file, "original");
+    const run = gitModule.runGitBackground;
+    let statuses = 0;
+    vi.spyOn(gitModule, "runGitBackground").mockImplementation(async (folder, args, options) => {
+      const result = await run(folder, args, options);
+      if (args.includes("status") && ++statuses === 1) {
+        renameSync(file, join(f.root, "saved"));
+        mkdirSync(file);
+      }
+      return result;
+    });
+    expect(await f.check()).toEqual({ state: "unknown", reason: "status" });
+    expect(statuses).toBe(1);
+  });
+
+  it.each([
+    ["branch", "--set-upstream-to=main"],
+    ["config", "status.renames", "false"],
+    ["config", "status.renameLimit", "1"],
+    ["config", "diff.orderFile", "missing"],
+  ])("preserves the snapshot across git %s %s", async (...args) => {
+    const f = await repository();
+    const sources = ["# stash 1", "# branch.head other"];
+    for (const name of sources) writeFileSync(join(f.path, name), (name + "\n").repeat(5));
+    git(f.path, "add", ".");
+    git(f.path, "commit", "-qm", "header-like paths");
+    for (const name of sources) {
+      git(f.path, "mv", name, name + " new");
+      writeFileSync(join(f.path, name + " new"), (name + "\n").repeat(4));
+    }
+    git(f.path, "add", ".");
+    const snapshot = await f.freeze();
+    expect(snapshot.status.staged).toBe(2);
+    git(f.path, ...args);
+    expect(await f.recheck(snapshot)).toEqual({ state: "verified", snapshot });
+  });
+});
+
 describe.runIf(process.platform === "linux")("managed worktree", () => {
   it("counts an ignored dependency directory once and still checks individual ignored and untracked files", async () => {
     const f = await repository();

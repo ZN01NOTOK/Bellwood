@@ -77,7 +77,7 @@ export abstract class BaseSessionDriver<
   readonly #health = new Map<SessionId, DriverHealthSnapshot>();
   #authEpoch = 0;
   readonly #pendingLaunchAuth = new Map<SessionId, {
-    authEpoch: number; credentialRevision: string | null;
+    authEpoch: number; credentialRevision: string | null; row?: AgentSessionRow;
     launch?: import("../worker-exit.ts").BoundLaunch; stopEpoch?: number;
   }>();
   protected shuttingDown = false;
@@ -195,14 +195,14 @@ export abstract class BaseSessionDriver<
   }
   invalidateVendorAuth(vendor: AgentVendor): void { if (vendor === this.vendor) this.invalidateAuth(); }
 
-  async start(sessionId: SessionId): Promise<void> {
+  async start(sessionId: SessionId, executionId?: string): Promise<void> {
     this.assertRunning();
-    const st = this.state(sessionId);
+    const st = this.deliveryState(sessionId, executionId);
     this.assertNotEnded(st);
     for (;;) {
       if (st.starting) return st.starting;
       this.assertNotEnded(st);
-      if (this.opts.workerExit?.allowed(sessionId, "model") === false) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
+      if (this.opts.workerExit?.allowed(sessionId, "model", executionId) === false) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
       if (st.exclusiveHeld) { await new Promise<void>((r) => st.settleWaiters.push(r)); this.assertRunning(); continue; }
       const proc = st.proc;
       if (proc?.closing) {
@@ -302,6 +302,21 @@ export abstract class BaseSessionDriver<
     this.update(this.state(row.id), { pid: null, status: row.status === "ended" ? "ended" : "idle" });
   }
 
+  protected deliveryState(id: SessionId, executionId?: string, ids: number[] = []): TState {
+    const exit = this.opts.workerExit;
+    if (executionId ? !exit?.allowed(id, "model", executionId) || ids.some(mid => exit.gate.inputId(id, mid) !== executionId)
+        : exit?.gate.declared(id)) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
+    const st = this.state(id);
+    if (!executionId || st.executionId === executionId) return st;
+    if (st.proc || st.starting || st.ended || st.ending || st.exclusiveHeld || st.deliveringCount || this.busy(st)) {
+      throw new DriverError("session_ended", "Previous Worker execution has not settled", this.vendor);
+    }
+    const next = this.createSessionState(id);
+    next.executionId = executionId;
+    this.sessions.set(id, next);
+    return next;
+  }
+
   protected state(id: SessionId): TState {
     let st = this.sessions.get(id);
     if (!st) {
@@ -330,6 +345,7 @@ export abstract class BaseSessionDriver<
   }
 
   private systemBatchCurrent(st: TState, batch: Pick<BaseBatch, "source" | "messageIds">): boolean {
+    if (st.executionId && !this.opts.workerExit?.allowed(st.id, "model", st.executionId)) return false;
     const validate = this.opts.canDeliverSystemMessage;
     return batch.source !== "system" || validate === undefined || batch.messageIds.every((id) => validate(st.id, id));
   }
@@ -364,7 +380,7 @@ export abstract class BaseSessionDriver<
     const { kept, dropped } = dropUserEntries(st.pending, keepAfterStopEpoch);
     st.pending = kept;
     if (dropped.length > 0) {
-      this.emit(st.id, { type: "message.cancelled", messageIds: dropped, reason: "stop", at: Date.now() });
+      this.emit(st, { type: "message.cancelled", messageIds: dropped, reason: "stop", at: Date.now() });
     }
   }
 
@@ -397,7 +413,7 @@ export abstract class BaseSessionDriver<
     send: () => Promise<T>,
   ): Promise<T | null> {
     const check = proc.capabilityCheck;
-    if (this.opts.workerExit?.allowed(st.id, "model") === false) return null;
+    if (this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return null;
     if (!check) return this.systemBatchCurrent(st, entry) ? send() : null;
     st.pending.push(entry);
     try {
@@ -409,7 +425,7 @@ export abstract class BaseSessionDriver<
     if (st.ended || st.proc !== proc || st.pending.length !== 1 || st.pending[0] !== entry) return null;
     st.pending.shift();
     if (!this.systemBatchCurrent(st, entry)) return null;
-    if (this.opts.workerExit?.allowed(st.id, "model") !== false && canSteer()) return send();
+    if (this.opts.workerExit?.allowed(st.id, "model", st.executionId) !== false && canSteer()) return send();
     st.pending.unshift(entry);
     return null;
   }
@@ -421,7 +437,7 @@ export abstract class BaseSessionDriver<
         this.assertRunning();
         this.assertNotEnded(st);
         if (st.starting || st.exclusiveHeld) return;
-        if (this.opts.workerExit?.allowed(st.id, "model") === false) return;
+        if (this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return;
         const proc = st.proc;
         if (proc?.closing) {
           await proc.exited;
@@ -458,7 +474,7 @@ export abstract class BaseSessionDriver<
     opts.onClosed?.();
     await proc.exited;
     this.assertRunning();
-    if (st.ended || this.opts.workerExit?.allowed(st.id, "model") === false) return;
+    if (st.ended || this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return;
     if (opts.relaunchNote !== undefined) st.relaunchNote = opts.relaunchNote;
     const batch = this.takeBatch(st);
     if (batch) await this.startup(st, batch, null, opts.files);
@@ -501,7 +517,7 @@ export abstract class BaseSessionDriver<
         authStale = revChanged;
       }
       this.assertRunning();
-      if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model") === false) return;
+      if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return;
       if (authStale || this.#isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
@@ -519,7 +535,7 @@ export abstract class BaseSessionDriver<
         }
       }
       this.assertRunning();
-      if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model") === false) return;
+      if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return;
       if (this.#isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
@@ -551,10 +567,10 @@ export abstract class BaseSessionDriver<
   protected runStartup(st: TState, batch: TBatch, existing: TProc | null): Promise<void> { return this.#trackStarting(st, () => this.startup(st, batch, existing, null)); }
   protected takeDeliverySuffix(st: TState, batch: TBatch): string { return takeBatchDeliverySuffix(st, batch, this.opts.deliverySuffix); }
   protected withDeliverySuffix(st: TState, batch: TBatch, text: string): string { return appendDeliverySuffix(text, this.takeDeliverySuffix(st, batch)); }
-  protected markDelivered(st: TState, batch: TBatch): void { markBatchDelivered(st, batch, (id, event) => this.emit(id, event)); }
-  protected markProcessing(st: TState, batch: TBatch, at: number, midTurn = batch.midTurn): void { markBatchProcessing(st, batch, at, (id, event) => this.emit(id, event), midTurn); }
+  protected markDelivered(st: TState, batch: TBatch): void { markBatchDelivered(st, batch, (_id, event) => this.emit(st, event)); }
+  protected markProcessing(st: TState, batch: TBatch, at: number, midTurn = batch.midTurn): void { markBatchProcessing(st, batch, at, (_id, event) => this.emit(st, event), midTurn); }
   protected forgetWritten(st: TState, batches: Iterable<TBatch | null | undefined>): void { forgetBatchWritten(st, batches); }
-  protected releaseUntaken(st: TState, batches: TBatch[], cause: UntakenReleaseCause, at: number): void { releaseUntakenBatches(st, batches, cause, at, (id, event) => this.emit(id, event)); }
+  protected releaseUntaken(st: TState, batches: TBatch[], cause: UntakenReleaseCause, at: number): void { releaseUntakenBatches(st, batches, cause, at, (_id, event) => this.emit(st, event)); }
 
   protected afterTurn(st: TState, proc: TProc, options?: { afterUserStop?: boolean }): void {
     if (options?.afterUserStop) this.dropPendingUsers(st, st.stopEpoch);
@@ -589,7 +605,7 @@ export abstract class BaseSessionDriver<
     const wasActive = st.background.active;
     const at = Date.now();
     if (!st.background.replace(rawTasks, at)) return;
-    this.emit(st.id, { type: "background.changed", count: st.background.count, tasks: st.background.snapshot(), at });
+    this.emit(st, { type: "background.changed", count: st.background.count, tasks: st.background.snapshot(), at });
     if (st.background.active === wasActive || st.idleTimer === null) return;
     // Vendors report the drain right before they start a turn of their own, so a stale process retires in afterTurn instead.
     if (!proc.closing && !this.busy(st) && !st.ended) this.armIdle(st, proc);
@@ -689,7 +705,7 @@ export abstract class BaseSessionDriver<
     st: TState,
     prepared: LaunchFiles | null,
   ): Promise<{ row: AgentSessionRow; files: LaunchFiles }> {
-    const launch = this.opts.workerExit?.bind(st.id, "model");
+    const launch = this.opts.workerExit?.bind(st.id, "model", st.executionId);
     const stopEpoch = st.stopEpoch;
     const initialAuth = this.#authEpoch;
     if (launch && !launch.valid()) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
@@ -709,11 +725,14 @@ export abstract class BaseSessionDriver<
     if (!existsSync(row.cwd)) {
       throw new DriverError("spawn_failed", `working directory does not exist: ${row.cwd}`, this.vendor);
     }
+    if (launch && !launch.valid()) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
     const authEpoch = launch ? initialAuth : this.#authEpoch;
     const credentialRevision = await this.#readCredentialRevision(!!launch);
     this.assertRunning();
     this.assertNotEnded(st);
-    this.#pendingLaunchAuth.set(st.id, launch ? { authEpoch, credentialRevision, launch, stopEpoch } : { authEpoch, credentialRevision });
+    if (launch && !launch.valid()) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
+    if (st.executionId) row = { ...row };
+    this.#pendingLaunchAuth.set(st.id, launch ? { authEpoch, credentialRevision, launch, stopEpoch, row } : { authEpoch, credentialRevision });
     return { row, files };
   }
 
@@ -727,6 +746,10 @@ export abstract class BaseSessionDriver<
     onCleanup?: () => void,
   ): Promise<DriverChild> {
     const pending = this.opts.workerExit && this.#pendingLaunchAuth.get(row.id);
+    if (this.opts.workerExit?.gate.declared(row.id) && pending?.row !== row) {
+      onCleanup?.();
+      throw new DriverError("session_ended", "Worker launch superseded", this.vendor);
+    }
     const launch = pending?.launch ?? this.opts.workerExit?.bind(row.id, "model");
     if (launch && (command !== "bwrap" || !args.includes("--unshare-pid"))) {
       onCleanup?.();
@@ -806,12 +829,13 @@ export abstract class BaseSessionDriver<
   }
 
   protected handleOutputLine(st: TState, proc: TProc, rawLine: string): void {
+    if (st.executionId && !this.opts.workerExit?.gate.original(st.id, st.executionId)) return;
     parseOutputLine(rawLine, {
       onParsed: (obj, line, at) => {
         this.touch(st, at);
         this.onParsedLine(st, proc, obj, line, at);
       },
-      onBadLine: (line) => this.reportError(st.id, "bad_output_line", `bad_output_line: ${line.slice(0, 200)}`),
+      onBadLine: (line) => this.reportError(st, "bad_output_line", `bad_output_line: ${line.slice(0, 200)}`),
       onError: (error) => this.internalError(st.id, `handling output line failed: ${errorMessage(error)}`),
     });
   }
@@ -837,11 +861,12 @@ export abstract class BaseSessionDriver<
   }
 
   protected reportError(
-    sessionId: SessionId,
+    source: SessionId | TState,
     code: DriverErrorCode,
     message: string,
     messageIds?: MessageId[],
   ): void {
+    const sessionId = typeof source === "number" ? source : source.id;
     const cleanMessage = this.redactText(message);
     const event: Extract<DriverEvent, { type: "driver.error" }> = {
       type: "driver.error",
@@ -851,7 +876,7 @@ export abstract class BaseSessionDriver<
       at: Date.now(),
     };
     this.#health.set(sessionId, { healthy: false, lastError: event });
-    this.emit(sessionId, event);
+    this.emit(source, event);
   }
 
   protected markHealthy(sessionId: SessionId): void {
@@ -863,7 +888,7 @@ export abstract class BaseSessionDriver<
   protected log(line: string): void { this.opts.log(this.redactText(line)); }
   protected logSession(sessionId: SessionId, detail: string): void { this.opts.log(`[driver] session ${sessionId}: ${this.redactText(detail)}`); }
   protected resolveInterrupt(st: TState): void { for (const w of st.interruptWaiters.splice(0)) w(); }
-  protected invalidInput(st: TState, problem: string, messageIds: MessageId[]): void { this.reportError(st.id, "invalid_input", `invalid_input: ${problem}`, messageIds); }
+  protected invalidInput(st: TState, problem: string, messageIds: MessageId[]): void { this.reportError(st, "invalid_input", `invalid_input: ${problem}`, messageIds); }
   protected forceKillProc(st: TState, proc: TProc): void {
     forceKill(proc.child).catch((error: unknown) => this.internalError(st.id, `force kill failed: ${errorMessage(error)}`));
   }
@@ -894,6 +919,7 @@ export abstract class BaseSessionDriver<
   }
 
   protected update(st: TState, patch: AgentSessionPatch): void {
+    if (st.executionId && !this.opts.workerExit?.gate.original(st.id, st.executionId)) return;
     if (patch.lastEventAt !== undefined && patch.lastEventAt !== null) st.lastEventWrite = patch.lastEventAt;
     try {
       this.opts.store.update(st.id, patch);
@@ -916,7 +942,12 @@ export abstract class BaseSessionDriver<
     st[key] = null;
   }
 
-  protected emit(sessionId: SessionId, event: DriverEvent): void {
+  protected emit(source: SessionId | TState, event: DriverEvent): void {
+    const sessionId = typeof source === "number" ? source : source.id;
+    if (typeof source !== "number" && source.executionId) {
+      if (!this.opts.workerExit?.gate.original(sessionId, source.executionId)) return;
+      event = { ...event, executionId: source.executionId };
+    }
     const st = this.sessions.get(sessionId);
     const proc = st?.proc;
     if (st && proc && event.type === "turn.ended" && !event.ok && !event.interrupted && !proc.closing) {

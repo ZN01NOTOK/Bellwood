@@ -773,7 +773,7 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       // Status can run repository filters. Only probe after the Worker and its execution have committed.
       if (opts.workerExit?.enroll && command === "worker.start" && context.workspace?.kind === "ok" &&
           result.data && "worker" in result.data && result.data.worker) {
-        const execution = opts.workerExit.current(result.data.worker.id);
+        const execution = !opts.workerExit.gate.slotOf(result.data.worker.id) && opts.workerExit.current(result.data.worker.id);
         const folder = execution && ledger.workerStartFolder(auth.sessionId);
         if (folder && execution) {
           const launch = opts.workerExit.bind(execution.sessionId);

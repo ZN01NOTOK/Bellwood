@@ -27,10 +27,11 @@ export interface SessionDriverHost<
   readonly vendor: AgentVendor;
   readonly composer: VendorComposerBase;
   isShuttingDown(): boolean;
+  canLaunch(st: TState): boolean;
   nextRequestSeq(): number;
   log(line: string): void;
   logSession(sessionId: SessionId, detail: string): void;
-  emit(sessionId: SessionId, event: DriverEvent): void;
+  emit(sessionId: TState, event: DriverEvent): void;
   reportError(sessionId: SessionId, code: DriverErrorCode, message: string, messageIds?: MessageId[]): void;
   update(st: TState, patch: AgentSessionPatch): void;
   row(st: TState): AgentSessionRow | null;
@@ -65,6 +66,7 @@ export abstract class VendorSessionDriver<
       vendor: this.vendor,
       composer: this.composer,
       isShuttingDown: () => this.shuttingDown,
+      canLaunch: st => this.opts.workerExit?.allowed(st.id, "model", st.executionId) !== false,
       nextRequestSeq: () => ++this.requestSeq,
       log: (line) => this.log(line),
       logSession: (sessionId, detail) => this.logSession(sessionId, detail),

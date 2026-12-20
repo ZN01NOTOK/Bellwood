@@ -7,6 +7,7 @@ import {
 import type { AppApprovalStore } from "../ledger/app-approvals.ts";
 
 export interface AppApprovalBrokerOptions {
+  valid?: (input: AppApprovalRequest) => boolean;
   store: AppApprovalStore;
   /** Fires after a ledger write that changed an app approval row, so waits can settle without polling. */
   onRowChanged: (listener: (id: AppApprovalId) => void) => () => void;
@@ -80,6 +81,7 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
 
   async function request(input: AppApprovalRequest, signal: AbortSignal): Promise<AppApprovalAnswer> {
     if (closed) return "decline";
+    if (options.valid?.(input) === false) return "decline";
     if (signal.aborted) return "cancel";
     let release: (() => void) | undefined;
     let waiting = false;
@@ -110,7 +112,7 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
           if (!requests.delete(finish)) return;
           signal.removeEventListener("abort", abort);
           release?.();
-          resolve(answer);
+          resolve(answer === "accept" && options.valid?.(input) === false ? "decline" : answer);
         };
         requests.add(finish);
         signal.addEventListener("abort", abort, { once: true });

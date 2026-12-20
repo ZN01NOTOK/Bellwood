@@ -77,7 +77,8 @@ export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "wo
     const { sessionId } = action.params;
     try {
       if (deps.workerExit?.canStartBrief(action.params) === false) return { kind: "done", skipped: true };
-      await deps.driver.start(sessionId);
+      if (action.params.executionId) await deps.driver.start(sessionId, action.params.executionId);
+      else await deps.driver.start(sessionId);
     } catch (error) {
       if (isSessionEnded(error)) return { kind: "done", skipped: true };
       throw error;
@@ -166,6 +167,7 @@ async function maybeEnrichWorkerHandoffNav(
   sessionId: number,
   messageId: number,
   current: Message,
+  stale: () => boolean,
 ): Promise<{ ok: true; message: Message } | { ok: false; result: ActionResult }> {
   if (deps.shutdownSignal?.aborted) return { ok: false, result: SHUTTING_DOWN_RESULT };
   let navTarget = deps.ledger.workerHandoffNavTarget?.(messageId) ?? null;
@@ -173,6 +175,7 @@ async function maybeEnrichWorkerHandoffNav(
   const reconcile = deps.ledger.reconcileWorktreeBranches?.({ graphId: navTarget.graphId });
   if (reconcile) {
     await reconcile;
+    if (stale()) return { ok: false, result: { kind: "done", skipped: true } };
     const afterReconcile = recheckAfterAwait(deps, sessionId, messageId);
     if (!afterReconcile.ok) return afterReconcile;
     current = afterReconcile.message;
@@ -189,6 +192,7 @@ async function maybeEnrichWorkerHandoffNav(
     );
     if (deps.shutdownSignal?.aborted) return { ok: false, result: SHUTTING_DOWN_RESULT };
   }
+  if (stale()) return { ok: false, result: { kind: "done", skipped: true } };
   deps.ledger.enrichWorkerHandoffNav?.(messageId, { gitByKey });
   return recheckAfterAwait(deps, sessionId, messageId);
 }
@@ -197,11 +201,17 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
   return async (action): Promise<ActionResult> => {
     if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
     const { sessionId, messageId, source, resend, recovery } = action.params;
+    const stale = () => {
+      if (deps.workerExit?.gate.checkAction(action) !== false) return false;
+      deps.ledger.onActionFailed(action, "原执行已失效");
+      return true;
+    };
+    if (stale()) return { kind: "done", skipped: true };
     let message = deps.ledger.getMessage(messageId);
     if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     if (deps.ledger.waitsForStop?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" };
-    if (deps.workerExit?.allowed(sessionId) === false) return { kind: "done", skipped: true };
+    if (deps.workerExit?.allowed(sessionId, undefined, action.params.executionId) === false) return { kind: "done", skipped: true };
     if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
     // Hold until the Worker has started and its brief is written, so the session does not start early.
     if (deps.ledger.waitsForFirstTurn(sessionId, messageId)) return { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worker_not_started" };
@@ -217,6 +227,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     let probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
     if (probeTarget !== null && deps.ledger.reconcileWorktreeBranches) {
       await deps.ledger.reconcileWorktreeBranches({ graphId: probeTarget.graphId });
+      if (stale()) return { kind: "done", skipped: true };
       const checked = recheckAfterAwait(deps, sessionId, messageId);
       if (!checked.ok) return checked.result;
       message = checked.message;
@@ -258,6 +269,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         }),
       );
       if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
+      if (stale()) return { kind: "done", skipped: true };
       deps.ledger.enrichDeliveryNoteMessage?.(messageId, {
         ...(probedAnyDiff ? { files: [...fileMap.values()] } : {}),
         prs,
@@ -266,7 +278,8 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       if (!checked.ok) return checked.result;
       message = checked.message;
     }
-    const navChecked = await maybeEnrichWorkerHandoffNav(deps, sessionId, messageId, message);
+    const navChecked = await maybeEnrichWorkerHandoffNav(deps, sessionId, messageId, message, stale);
+    if (stale()) return { kind: "done", skipped: true };
     if (!navChecked.ok) return navChecked.result;
     message = navChecked.message;
     if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
@@ -279,8 +292,9 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     const interruptIfBusy = source === "user" && message.sender !== "system" && !resend && !recovery && !rider;
     const { prefixes, text } = deps.ledger.deliveryOf(message);
     try {
-      if (deps.workerExit?.allowed(sessionId) === false) return { kind: "done", skipped: true };
+      if (deps.workerExit?.allowed(sessionId, undefined, action.params.executionId) === false) return { kind: "done", skipped: true };
       result = await deps.driver.send(sessionId, {
+        ...(action.params.executionId ? { executionId: action.params.executionId } : {}),
         messageIds: [messageId],
         source,
         text,
@@ -291,6 +305,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         ...(interruptIfBusy ? { interruptIfBusy: true } : {}),
       });
     } catch (error) {
+      if (stale()) return { kind: "done", skipped: true };
       if (!isSessionEnded(error)) throw error;
       const now = deps.ledger.getMessage(messageId);
       if (now === null || now.sessionId !== sessionId) return { kind: "done", skipped: true };
@@ -298,6 +313,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       else deps.ledger.stopMessage(messageId, sessionId);
       return { kind: "done", skipped: true };
     }
+    if (stale()) return { kind: "done", skipped: true };
     if (result.kind === "queued") return rider ? { kind: "done", skipped: true } : { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_busy" };
     // The message was reclaimed while send was in flight, so its result is ignored.
     if (result.kind !== "written") return { kind: "done", skipped: true };
@@ -374,7 +390,7 @@ export function createReviewObserver(deps: {
 export interface WorktreeHandlerDeps {
   workerExit?: import("./worker-exit.ts").WorkerExit;
   shutdownSignal?: AbortSignal;
-  ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeTask" | "onSetupStarted" | "onWorktreeCreated" | "recordReviewSnapshot" | "noteWorkspaceCheckout">;
+  ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeTask" | "onSetupStarted" | "onWorktreeCreated" | "recordReviewSnapshot" | "noteWorkspaceCheckout"> & Partial<Pick<Ledger, "onActionFailed">>;
   resolveTip: ResolveBranchTip;
   probePr: (cwd: string, branch: string) => Promise<WorkerPrProbeResult>;
   addWorktree: (options: AddWorktreeOptions) => Promise<AddWorktreeResult>;
@@ -414,6 +430,12 @@ const isDisposableCheckout = (kind: WorktreeTask["checkout"]["kind"]): boolean =
 export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHandler<"worktree.create"> {
   return async (action) => {
     const { workerId } = action.params;
+    const stale = () => {
+      if (deps.workerExit?.gate.checkAction(action) !== false) return false;
+      deps.ledger.onActionFailed?.(action, "原执行已失效");
+      return true;
+    };
+    if (stale()) return { kind: "done", skipped: true };
     let initialTask: WorktreeTask | null = null;
     let notifyOnExit = true;
     let threw = false;
@@ -428,10 +450,11 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
     };
     try {
       await deps.ledger.reconcileWorkerGraph?.(workerId);
+      if (stale()) return { kind: "done", skipped: true };
       const task = deps.ledger.getWorktreeTask(workerId);
       initialTask = task;
       if (task === null || task.status === "ended") return { kind: "done" };
-      const launch = deps.workerExit?.bind(task.sessionId, "checkout");
+      const launch = deps.workerExit?.bind(task.sessionId, "checkout", action.params.executionId);
       if (launch && (!launch.valid() || launch.execution.workerId !== workerId)) return { kind: "done", skipped: true };
       const placement = deps.resolveWorktreePlacement
         ? await deps.resolveWorktreePlacement({
@@ -441,10 +464,12 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
             worktreePath: task.worktreePath,
           })
         : { worktreePath: task.worktreePath };
+      if (stale() || (launch && !launch.valid())) return { kind: "done", skipped: true };
       const effectiveWorktreePath = placement.worktreePath;
       const { checkout } = task;
       if (launch && (checkout.kind !== "branch" || checkout.base)) throw new Error("Unsupported protected checkout");
       const start = await startingTip(deps, task.repo, checkout);
+      if (stale() || (launch && !launch.valid())) return { kind: "done", skipped: true };
       const { baseCommit } = await deps.addWorktree({
         ...(launch ? { launch, signal: deps.shutdownSignal } : {}),
         repoFolder: task.repo,
@@ -457,13 +482,15 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
         if (checkout.kind === "review") await recordReviewStart(deps, workerId, task.repo, start.branch, baseCommit, start.tip);
         deps.ledger.noteWorkspaceCheckout(workerId, { branch: start.branch, commit: baseCommit, findings: start.tip.findings });
       }
-      if (launch && !launch.valid()) return { kind: "done", skipped: true };
+      if (stale() || (launch && !launch.valid())) return { kind: "done", skipped: true };
       if (task.setupCommand === null) {
-        deps.ledger.onWorktreeCreated(workerId, baseCommit);
+        if (action.params.executionId) deps.ledger.onWorktreeCreated(workerId, baseCommit, undefined, action.params.executionId);
+        else deps.ledger.onWorktreeCreated(workerId, baseCommit);
         return { kind: "done" };
       }
       // The Worker may have ended while the worktree was being created; onSetupStarted checks again.
-      if (!deps.ledger.onSetupStarted(workerId)) {
+      const preparing = action.params.executionId ? deps.ledger.onSetupStarted(workerId, action.params.executionId) : deps.ledger.onSetupStarted(workerId);
+      if (!preparing) {
         if (isDisposableCheckout(checkout.kind)) {
           (deps.onDisposableWorktreeEnded ?? deps.onReviewWorktreeEnded)?.(workerId);
           notifyOnExit = false;
@@ -484,7 +511,9 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
         ...(sessionTagEnv === undefined ? {} : { sessionTagEnv }),
         onDone: (outcome) => {
           try {
-            if (!launch || launch.matches()) deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
+            if (stale() || (launch && !launch.matches())) return;
+            if (action.params.executionId) deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome, action.params.executionId);
+            else deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
           } finally {
             notifyEndedDisposable();
           }
@@ -493,6 +522,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       if (started) notifyOnExit = false;
       return { kind: "done" };
     } catch (error) {
+      if (stale()) return { kind: "done", skipped: true };
       threw = true;
       throw error;
     } finally {
@@ -510,6 +540,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
 }
 
 export interface WorktreeSyncHandlerDeps {
+  workerExit?: HandlerDeps["workerExit"];
   ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeSyncTask" | "onWorktreeSynced">;
   syncWorktree: (repo: string, worktreePath: string, branch: string, expected: string | null) => Promise<WorktreeSyncResult>;
 }
@@ -517,6 +548,7 @@ export interface WorktreeSyncHandlerDeps {
 export function createWorktreeSyncHandler(deps: WorktreeSyncHandlerDeps): ActionHandler<"worktree.sync"> {
   return async (action) => {
     const { workerId } = action.params;
+    if (deps.workerExit?.gate.checkAction(action) === false) return { kind: "done", skipped: true };
     await deps.ledger.reconcileWorkerGraph?.(workerId);
     const task = deps.ledger.getWorktreeSyncTask(workerId);
     if (task?.kind === "wait") return { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worktree_busy" };

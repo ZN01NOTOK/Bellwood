@@ -627,7 +627,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (synced.recordedPmIds.length > 0) log(`${LOG_PREFIX} 发现 ${synced.recordedPmIds.length} 个手改过的性格设定文件，已记下修改`);
     await ensureFirstRunPm({ ledger, models, hasAnyPm: () => db.get("SELECT 1 AS x FROM pms LIMIT 1") !== undefined, defaultModel: env[ENV_DEFAULT_MODEL], log });
 
-    const executor = createActionExecutor(db, ledger);
+    const executor = createActionExecutor(db, ledger, { checkAction: workerExit?.gate.checkAction });
     const setup = createSetupRunner({ log });
     parts.setup = setup;
     const terminals = await startProjectTerminals(db, ledger, processLedger, sessionScope.tagNonce, log, options.userHome);
@@ -644,7 +644,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     executor.register("session.end", createSessionEndHandler(deps));
     const observeReview = createReviewObserver({ resolveCommit, remoteBranchHead, probePr });
     executor.register("review.verify", createReviewVerifyHandler({ ledger, observeReview }));
-    executor.register("worktree.sync", createWorktreeSyncHandler({ ledger, syncWorktree: syncWorktreeBranch }));
+    executor.register("worktree.sync", createWorktreeSyncHandler({ workerExit, ledger, syncWorktree: syncWorktreeBranch }));
     executor.register("worktree.create", createWorktreeCreateHandler({
         workerExit, shutdownSignal: closingController.signal, ledger, resolveTip: resolveBranchTip, probePr, addWorktree, setup,
         setupLogPath: (workerId) => workerSetupLogPath(paths.setupLogsDir, workerId),

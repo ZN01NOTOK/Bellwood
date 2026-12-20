@@ -82,7 +82,7 @@ function scopedUuid(proc: AcpProc, suffix: string): string {
 
 export function emitAcpChecklist(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, update: ChecklistUpdate, at: number): void {
   flushTextBuffer(host, st, proc, at);
-  host.emit(st.id, { type: "agent.checklist", uuid: scopedUuid(proc, `checklist:${++proc.checklistSeq}`), update, at });
+  host.emit(st, { type: "agent.checklist", uuid: scopedUuid(proc, `checklist:${++proc.checklistSeq}`), update, at });
 }
 
 export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, at: number): void {
@@ -105,7 +105,7 @@ export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: 
     }
   }
   proc.textSegmentSeq += 1;
-  host.emit(st.id, {
+  host.emit(st, {
     type: "agent.text",
     uuid: scopedUuid(proc, `m${proc.textSegmentSeq}`),
     text: clean,
@@ -166,7 +166,7 @@ function appendTextDelta(
     if (proc.textBufferBytes >= MAX_MESSAGE_BYTES) {
       flushTextBuffer(host, st, proc, at);
     } else {
-      host.emit(st.id, { type: "agent.text_delta", delta: chunk, ...(isFirst ? { reset: true } : {}), at });
+      host.emit(st, { type: "agent.text_delta", delta: chunk, ...(isFirst ? { reset: true } : {}), at });
     }
   }
   if (st.background.active && proc.textBuffer !== "") {
@@ -223,7 +223,7 @@ export function clearAcpBackgroundTasks(
 ): void {
   if (st.proc !== proc || !st.background.active) return;
   st.background.clear();
-  host.emit(st.id, { type: "background.changed", count: 0, tasks: [], at });
+  host.emit(st, { type: "background.changed", count: 0, tasks: [], at });
 }
 
 function backgroundTaskIdOf(toolCallId: string): string {
@@ -266,7 +266,7 @@ function promoteOpenBackgroundCommands(
     promoted.push({ id: backgroundTaskIdOf(tool.toolCallId), label });
   }
   if (promoted.length === 0) return;
-  host.emit(st.id, { type: "agent.tool_result", toolUseIds: closedIds, at });
+  host.emit(st, { type: "agent.tool_result", toolUseIds: closedIds, at });
   const promotedIds = new Set(promoted.map((t) => t.id));
   const next = [
     ...st.background
@@ -288,7 +288,7 @@ export function closeOpenTools(host: AcpDriverHost, st: AcpSessionState, proc: A
   }
   proc.activeTools.clear();
   if (unclosed.length > 0) {
-    host.emit(st.id, { type: "agent.tool_result", toolUseIds: unclosed, at });
+    host.emit(st, { type: "agent.tool_result", toolUseIds: unclosed, at });
   }
 }
 
@@ -347,7 +347,7 @@ function handleToolUpdate(
       ...(nextChecklistJson !== undefined ? { lastChecklistJson: nextChecklistJson } : {}),
     };
     trackToolBounded(proc, tracked);
-    host.emit(st.id, {
+    host.emit(st, {
       type: "agent.tool",
       uuid: toolUseId,
       toolUseId,
@@ -365,7 +365,7 @@ function handleToolUpdate(
     if (toolCall.kind !== undefined) tracked.kind = toolCall.kind;
     const isTerminal = toolCall.status === "completed" || toolCall.status === "failed";
     if (!tracked.resultEmitted && !isTerminal && toolStepSignature(name, input) !== prevSig) {
-      host.emit(st.id, {
+      host.emit(st, {
         type: "agent.tool_preview",
         toolUseId,
         name,
@@ -377,7 +377,7 @@ function handleToolUpdate(
 
   if (tracked.pending && !tracked.resultEmitted && toolCall.status === "in_progress") {
     tracked.pending = false;
-    host.emit(st.id, { type: "agent.tool_running", toolUseId, at });
+    host.emit(st, { type: "agent.tool_running", toolUseId, at });
   }
 
   if (tracked.backgrounded && (toolCall.status === "completed" || toolCall.status === "failed")) {
@@ -416,7 +416,7 @@ function handleToolUpdate(
     const resultPayload = emptyCompletedReadByPath
       ? { ...toolCall, [signals.outputField]: "completed" }
       : toolCall;
-    host.emit(st.id, {
+    host.emit(st, {
       type: "agent.tool_result",
       toolUseIds: [toolUseId],
       ...toolResultOutputs(host.vendor, [[toolUseId, resultPayload]]),
@@ -454,7 +454,7 @@ export function handleSessionUpdate(
     case "available_commands_update": {
       const commands = parseAcpAvailableCommands(update.availableCommands);
       st.cachedCommands = commands;
-      host.emit(st.id, { type: "commands.changed", commands, at });
+      host.emit(st, { type: "commands.changed", commands, at });
       return;
     }
     case "config_option_update": {
@@ -484,7 +484,7 @@ export function handleSessionUpdate(
       }
       if (proc.inThinkingRun && st.background.active) {
         proc.inThinkingRun = false;
-        host.emit(st.id, { type: "agent.thinking_done", at });
+        host.emit(st, { type: "agent.thinking_done", at });
       }
       const measured = positiveContextTokens(update.used);
       if (measured !== null) {
@@ -502,7 +502,7 @@ export function handleSessionUpdate(
       if (!proc.inThinkingRun) {
         proc.inThinkingRun = true;
         proc.thinkingSeq += 1;
-        host.emit(st.id, {
+        host.emit(st, {
           type: "agent.thinking",
           uuid: scopedUuid(proc, `th${proc.thinkingSeq}`),
           at,
@@ -536,7 +536,7 @@ export function handleSessionUpdate(
       if ("status" in update && update.status === "completed") {
         host.reinjectAfterCompaction(st, proc);
         flushTextBuffer(host, st, proc, at);
-        host.emit(st.id, {
+        host.emit(st, {
           type: "context.compacted",
           uuid: scopedUuid(proc, `compact:${at}`),
           trigger: null,

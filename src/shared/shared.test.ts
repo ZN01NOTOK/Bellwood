@@ -841,7 +841,7 @@ describe("M3：动作", () => {
     expect(ACTION_TYPES).toContain("worktree.create");
     expect(actionDedupeKey({ type: "worktree.create", params: { workerId: 3 } })).toBe("3");
     expect(ACTION_RETRY["worktree.create"].maxAttempts).toBe(3);
-    expectTypeOf<WorktreeCreateParams>().toEqualTypeOf<{ workerId: number }>();
+    expectTypeOf<WorktreeCreateParams>().toEqualTypeOf<{ workerId: number; executionId?: string }>();
   });
 
   it("账本给处理函数的“要建什么”", () => {
@@ -858,11 +858,11 @@ describe("M3：动作", () => {
       setupCommand: string | null;
     }>();
     expectTypeOf<Ledger["getWorktreeTask"]>().toEqualTypeOf<(workerId: number) => WorktreeTask | null>();
-    expectTypeOf<Ledger["onSetupStarted"]>().toEqualTypeOf<(workerId: number) => boolean>();
+    expectTypeOf<Ledger["onSetupStarted"]>().toEqualTypeOf<(workerId: number, executionId?: string) => boolean>();
     expectTypeOf<Ledger["waitsForFirstTurn"]>().toEqualTypeOf<(sessionId: number, messageId: number) => boolean>();
     expectTypeOf<Ledger["renewSession"]>().toEqualTypeOf<(pmId: number) => { handoverId: number }>();
     expectTypeOf<Ledger["waitsForHandover"]>().toEqualTypeOf<(messageId: number) => boolean>();
-    expectTypeOf<Ledger["onWorktreeCreated"]>().toEqualTypeOf<(workerId: number, baseCommit: string, setup?: SetupOutcome) => void>();
+    expectTypeOf<Ledger["onWorktreeCreated"]>().toEqualTypeOf<(workerId: number, baseCommit: string, setup?: SetupOutcome, executionId?: string) => void>();
   });
 });
 

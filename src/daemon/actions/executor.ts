@@ -20,6 +20,7 @@ import type { ActionDbRow } from "./queue.ts";
 export type ActionExecutorDeps = Pick<Ledger, "reportHealth" | "onActionFailed" | "onSessionQuiescent">;
 
 interface ActionExecutorOptions {
+  checkAction?: (row: AnyActionRow) => boolean;
   now?: () => number;
   pollIntervalMs?: number;
   concurrency?: number;
@@ -194,12 +195,24 @@ export function createActionExecutor(db: Db, deps: ActionExecutorDeps, options: 
     notifySessionSettled(row);
   };
 
+  const retire = (row: AnyActionRow, params: string): boolean => {
+    if (options.checkAction?.(row) !== false) return false;
+    if (reclaimIfSuperseded(row.id, params, now()) === "same") {
+      deps.onActionFailed(row, "原执行已失效");
+      setActionStatus(db, row.id, { status: "done", lastError: "Original execution unavailable" }, now());
+    }
+    notifySessionSettled(row);
+    return true;
+  };
+
   const execute = async (row: AnyActionRow, startedParams: string, handler: ActionHandler): Promise<void> => {
     let result: ActionResult;
     try {
+      if (retire(row, startedParams)) return;
       result = await handler(row);
+      if (result.kind === "later" && retire(row, startedParams)) return;
     } catch (error) {
-      safely(() => fail(row, startedParams, error));
+      safely(() => { if (!retire(row, startedParams)) fail(row, startedParams, error); });
       return;
     }
     safely(() => finish(row, startedParams, result));

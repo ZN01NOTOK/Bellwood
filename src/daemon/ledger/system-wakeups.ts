@@ -17,7 +17,7 @@ export function systemWakeupKey(conversationId: ConversationId, source: PmWakeup
 }
 
 export function enqueueSystemWakeupIn(
-  { db, now, enqueue }: Pick<LedgerContext, "db" | "now" | "enqueue">,
+  { db, now, enqueue, workerExit }: Pick<LedgerContext, "db" | "now" | "enqueue" | "workerExit">,
   p: Pending,
   session: { id: SessionId },
   input: SystemWakeupInput | TaskGraphWakeupInput,
@@ -26,6 +26,7 @@ export function enqueueSystemWakeupIn(
   const key = systemWakeupKey(conversationId, source, ref);
   const existing = db.get<MessageDbRow>("SELECT * FROM messages WHERE dedupe_key = ?", key);
   if (existing !== undefined) return toMessage(existing);
+  const executionId = workerExit?.admit(p, session.id);
   const at = now();
   const meta = {
     event: "pm.wakeup", source, ref, ...(source === "task_graph" ? { subject: input.subject } : {}),
@@ -35,8 +36,9 @@ export function enqueueSystemWakeupIn(
      VALUES (?, ?, 'system', 'text', ?, ?, ?, 'queued', ?, ?) RETURNING *`,
     conversationId, session.id, text, JSON.stringify(meta), key, at, at,
   )!;
+  workerExit?.gate.tagInput(session.id, row.id, executionId);
   const message = toMessage(row);
-  enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "system" } });
+  enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "system", executionId } });
   p.changes.push({ type: "message.created", data: { message } });
   return message;
 }

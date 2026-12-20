@@ -4,7 +4,7 @@ import { CODE_TRIGGER_PREFIX } from "../../store/migrate.ts";
 import { fail } from "../context.ts";
 import { slotHolderOf, slotWaitersOf } from "../task-graphs/slots.ts";
 import type { createExitEvidence, Execution } from "./exit-evidence.ts";
-import { historyCovered, idleAndExclusive } from "./resource-readiness.ts";
+import { historyCovered, idleAndExclusive, observesUnsandboxed } from "./resource-readiness.ts";
 import { requiresWorkerResources } from "./resource-schema.ts";
 
 type Evidence = ReturnType<typeof createExitEvidence>;
@@ -34,7 +34,7 @@ function checkAccess(db: Db, slot: string, e: Execution) {
   if (!historyCovered(db, slot) || !db.get(`SELECT 1 FROM workers w JOIN projects p ON p.id=w.project_id AND p.pm_id=w.pm_id
     WHERE w.id=? AND w.kind='task' AND p.status='active'
       AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id=w.pm_id)
-      AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=w.id AND status IN ('pending','approved'))`, e.workerId)) {
+      AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=w.id AND (status='pending' OR (status='approved' AND ?=0)))`, e.workerId, Number(observesUnsandboxed()))) {
     throw fail("conflict", "无法核实资源使用条件");
   }
   if (slotHolderOf(db, slot)) throw busy();
@@ -54,13 +54,13 @@ function hold(db: Db, evidence: Evidence, slot: string, e: Execution) {
   return e;
 }
 
-export function enrollResourceIn(db: Db, evidence: Evidence, slot: string, create: Parameters<Evidence["enroll"]>[0]) {
+export function enrollResourceIn(db: Db, evidence: Evidence, slot: string, create: Parameters<Evidence["enroll"]>[0], deferred = false) {
   requireTransaction(db);
   return db.transaction(() => {
     const e = evidence.enroll(create);
-    checkFree(db, slot, e);
+    if (!deferred) checkFree(db, slot, e);
     db.run("INSERT INTO worker_resource_requests(worker_id,slot) VALUES(?,?)", e.workerId, slot);
-    return hold(db, evidence, slot, e);
+    return deferred ? e : hold(db, evidence, slot, e);
   });
 }
 
@@ -92,4 +92,13 @@ export function reacquireIn(db: Db, evidence: Evidence, slot: string, previous: 
     if (!next) throw fail("conflict", "无法重新取得资源");
     return hold(db, evidence, slot, next);
   });
+}
+
+export function claimApprovedIn(db: Db, evidence: Evidence, slot: string, e: Execution) {
+  requireTransaction(db);
+  checkFree(db, slot, e);
+  if (!db.get("SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=? AND status='approved' AND decided_by='user'", e.workerId)) {
+    throw fail("conflict", "未批准取消外层沙箱");
+  }
+  return hold(db, evidence, slot, e);
 }

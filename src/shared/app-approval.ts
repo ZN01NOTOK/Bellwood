@@ -27,6 +27,7 @@ export type AppApprovalEndReason = "timeout" | "process_exit" | "worker_end" | "
 
 /** Vendor-neutral request a driver builds from its vendor's native app-permission request. */
 export interface AppApprovalRequest {
+  executionId?: string;
   sessionId: SessionId;
   vendor: AgentVendor;
   /** Random per spawned vendor process; a relaunch gets a new key, so live requests never carry over. */

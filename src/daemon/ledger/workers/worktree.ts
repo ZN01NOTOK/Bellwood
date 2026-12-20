@@ -121,7 +121,7 @@ export function enqueueWorkspacePrepIn(w: WorkersCtx, p: Pending, worker: Worker
     w.enqueue(p, { type: "worktree.sync", params: { workerId: worker.id } });
     return;
   }
-  w.enqueue(p, { type: "worktree.create", params: { workerId: worker.id } });
+  w.enqueue(p, { type: "worktree.create", params: { workerId: worker.id, executionId: w.ctx.workerExit?.gate.briefId(worker.id) } });
   w.projects.syncSessionFolders(projectRow(w, requireWorkerProjectId(worker)));
 }
 
@@ -143,6 +143,7 @@ export function getWorktreeSyncTask(w: WorkersCtx, workerId: WorkerId): Worktree
 type SyncNote = WorkspaceCheckoutNote | { branch: string; error: string } | null;
 
 function worktreeSyncedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, note: SyncNote): void {
+  if (w.ctx.workerExit?.gate.slotOf(workerId)) return;
   const worker = workerRow(w, workerId);
   if (worker === null || worker.status === "ended" || worker.base_commit !== null) return;
   const baseCommit = inheritedBaseCommit(w, worker) ?? (note !== null && "commit" in note ? note.commit : null);
@@ -160,10 +161,11 @@ function worktreeSyncedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, note: S
 export const onWorktreeSynced = (w: WorkersCtx, workerId: WorkerId, note: SyncNote): void =>
   w.write((p) => worktreeSyncedIn(w, p, workerId, note));
 
-export const onSetupStarted = (w: WorkersCtx, workerId: WorkerId): boolean =>
+export const onSetupStarted = (w: WorkersCtx, workerId: WorkerId, executionId?: string): boolean =>
   w.write((p) => {
     const worker = workerRow(w, workerId);
     if (worker === null || worker.workspace !== "worktree" || worker.status === "ended" || worker.base_commit !== null) return false;
+    if (w.ctx.workerExit?.allowed(workerSession(w, workerId).id, undefined, executionId) === false) return false;
     w.sessions.updateLive(p, workerSession(w, workerId).id, (l) => {
       l.activity = "preparing";
       l.currentTool = null;
@@ -198,13 +200,13 @@ export function waitsForFirstTurn(w: WorkersCtx, sessionId: SessionId, messageId
 }
 
 /** Commit the checkout and settle its queued brief in one transaction. */
-export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit: string, setup?: SetupOutcome): void {
+export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit: string, setup?: SetupOutcome, executionId?: string): void {
   w.write((p) => {
     const worker = workerRow(w, workerId);
     if (worker === null || worker.workspace !== "worktree" || worker.base_commit !== null) return;
     const sessionId = workerSession(w, workerId).id;
     const activity = w.sessions.liveOf(sessionId).activity;
-    const launch = w.ctx.workerExit?.bind(sessionId, "checkout");
+    const launch = w.ctx.workerExit?.bind(sessionId, "checkout", executionId);
     if (launch && !launch.matches()) return;
     if (activity === "preparing" || activity === "stopping") w.sessions.updateLive(p, sessionId, idle);
     if (worker.status === "ended") return;
@@ -215,7 +217,7 @@ export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit:
     if (launch && (activity === "stopping" || setup?.kind === "stopped")) return stopQueued(w, p, worker);
     enqueueFirstTurn(w, p, worker);
     const maxTimeMs = turnTimeoutOf(w, worker.id)?.max_time_ms ?? DEFAULT_WORKER_MAX_TIME_MS;
-    startMaxTime(w, worker, maxTimeMs);
+    startMaxTime(w, worker, maxTimeMs, executionId ? p : undefined);
   });
 }
 

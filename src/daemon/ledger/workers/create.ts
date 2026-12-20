@@ -262,7 +262,9 @@ export function kickOffWorkerIn(
   },
 ): void {
   const { worker, session } = launch;
-  insertPmMessage(w, p, worker, session, launch.firstMessageText, taskDedupeKey(worker.id));
+  const guarded = w.ctx.workerExit?.gate.slotOf(worker.id);
+  const executionId = guarded && !launch.sandbox ? w.ctx.workerExit?.admit(p, session.id) : undefined;
+  insertPmMessage(w, p, worker, session, launch.firstMessageText, taskDedupeKey(worker.id), executionId, !!guarded && !!launch.sandbox);
   if (launch.sandbox !== undefined) {
     holdWorkerForSandboxIn(w, p, { worker, session, ...launch.sandbox, maxTimeMs: launch.maxTimeMs });
     launch.afterStartedLine?.();

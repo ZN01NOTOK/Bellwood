@@ -110,7 +110,8 @@ export function deletePendingSessionSend(db: Db, sessionId: SessionId, messageId
   db.run(
     `DELETE FROM actions
      WHERE type = 'session.send' AND status = 'pending'
-       AND (dedupe_key = ? OR (dedupe_key = ? AND json_extract(params, '$.sessionId') = ?))`,
+       AND (dedupe_key = ? OR dedupe_key = (? || ':' || json_extract(params, '$.executionId')) OR (dedupe_key = ? AND json_extract(params, '$.sessionId') = ?))`,
+    `${sessionId}:${messageId}`,
     `${sessionId}:${messageId}`,
     String(messageId),
     sessionId,

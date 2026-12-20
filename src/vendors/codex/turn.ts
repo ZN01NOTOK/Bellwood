@@ -15,7 +15,7 @@ function flushAgentMessages(host: CodexDriverHost, st: SessionState, proc: Proc,
   for (const [itemId, bufferedText] of st.agentMessageBuffers.entries()) {
     if (bufferedText.trim() !== "" && !st.emittedMessageIds.has(itemId)) {
       st.emittedMessageIds.add(itemId);
-      host.emit(st.id, { type: "agent.text", uuid: scopedUuid(st, itemId), text: bufferedText, at });
+      host.emit(st, { type: "agent.text", uuid: scopedUuid(st, itemId), text: bufferedText, at });
     }
   }
   st.agentMessageBuffers.clear();
@@ -52,7 +52,7 @@ function settleTurnUsage(
   if (exhaustedRateLimit !== null) patch.rateLimit = exhaustedRateLimit;
   if (Object.keys(patch).length > 0) host.update(st, patch);
   if (exhaustedRateLimit !== null) {
-    host.emit(st.id, { type: "rate_limit", info: exhaustedRateLimit, at });
+    host.emit(st, { type: "rate_limit", info: exhaustedRateLimit, at });
   }
 }
 
@@ -118,7 +118,7 @@ export function onTurnCompleted(
   settleTurnUsage(host, st, row, exhaustedRateLimit, poisoned, at);
 
   host.clearTimer(st, "interruptTimer");
-  host.emit(st.id, event);
+  host.emit(st, event);
   host.releaseUntaken(st, missed, cause, at);
   host.resolveInterrupt(st);
   host.afterTurn(st, proc, { afterUserStop: wasUserStop });

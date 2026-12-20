@@ -28,6 +28,7 @@ export type { AgentStep } from "./domain.ts";
 export type MessageSource = "user" | "system";
 
 export interface DriverSendInput {
+  executionId?: string;
   messageIds: MessageId[];
   source: MessageSource;
   text: string;
@@ -77,6 +78,7 @@ export function steerInterruptNote(interruptedTools?: readonly string[]): string
 }
 
 interface DriverEventBase {
+  executionId?: string;
   uuid?: string;
   at: number;
 }
@@ -350,7 +352,7 @@ export type DriverEvent =
 export type DriverEventListener = (sessionId: SessionId, event: DriverEvent) => void;
 
 export interface Driver {
-  start(sessionId: SessionId): Promise<void>;
+  start(sessionId: SessionId, executionId?: string): Promise<void>;
   send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult>;
   interrupt(sessionId: SessionId): Promise<void>;
   // end() marks the session ending synchronously before its first await, so later start/send throw session_ended.

@@ -33,10 +33,10 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
   };
 
   return {
-    async start(sessionId: SessionId): Promise<void> {
+    async start(sessionId: SessionId, executionId?: string): Promise<void> {
       try {
         const driver = requireDriverForSession(sessionId);
-        return await driver.start(sessionId);
+        return executionId ? await driver.start(sessionId, executionId) : await driver.start(sessionId);
       } catch (error) {
         onCallError?.(sessionId, error);
         throw error;

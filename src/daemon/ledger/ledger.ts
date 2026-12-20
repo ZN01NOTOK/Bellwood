@@ -1,3 +1,6 @@
+import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
+import { openWorkerExit } from "../worker-exit.ts";
+import { requiresWorkerResources } from "./workers/resource-schema.ts";
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
@@ -489,6 +492,7 @@ export function installLedgerGuards(db: Db) {
 
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   installLedgerGuards(db);
+  if (!options.workerExit && requiresWorkerResources(db) && db.get("SELECT 1 FROM worker_resource_requests LIMIT 1")) options = { ...options, workerExit: openWorkerExit(db, undefined, () => false) };
   const ctx = createLedgerContext(db, options);
   const { log, write, subscribe, reportHealthIn, changeListeners, actionListeners, stopListeners } = ctx;
   const userHome = options.userHome ?? homedir();
@@ -516,8 +520,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const assertUserCanPost = (id: ConversationId) => {
     persona.assertConversationNotArchived(id);
     assertWorkerOpenForUser(db, id);
-    const session = ctx.workerExit && sessions.currentSession(id);
-    if (session && ctx.workerExit?.allowed(session.id) === false) throw fail("conflict", "Worker 已停止启动或执行状态无法核实");
   };
   const messages = createLedgerMessages(ctx, sessions, {
     assertUserCanPost,
@@ -635,6 +637,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
+    if (ctx.workerExit?.gate.original(sessionId, event.executionId) === false) return;
     if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") {
       if (event.parentToolUseId !== undefined) return;
       if (event.type === "agent.tool_preview" && isChecklistToolCall(event.name)) return;
@@ -675,7 +678,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   };
 
   const completions = createTurnCompletionLedger(ctx, {
-    apply: createTurnReceiptSettlement(db, { reportHealthIn, turns, messages, reminders, workers, handover, triggers, projectCatalog, maybeFallbackIn: fallback.maybeFallbackIn }),
+    apply: createTurnReceiptSettlement(db, { workerExit: ctx.workerExit, reportHealthIn, turns, messages, reminders, workers, handover, triggers, projectCatalog, maybeFallbackIn: fallback.maybeFallbackIn }),
     onSettled: (receipt) => { driverEvents.onSettled(receipt); if (!closing.signal.aborted) stopSettlement.onSessionDrained(receipt.sessionId); },
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
   });
@@ -743,6 +746,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         console.error(`${LOG_PREFIX} driver event ${event.type} (session ${sessionId}) after ledger close: dropped`);
         return;
       }
+      if (ctx.workerExit?.gate.original(sessionId, event.executionId) === false) return;
       if (event.type === "turn.ended" && !recordsTurnCompletion(db, sessionId)) return;
       driverEvents.push(sessionId, sanitizeDriverEvent(event));
     },
@@ -754,6 +758,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     refreshSessionState: createSessionStateRefresh(ctx, { messages, reminders, sessions, turns, workers }),
     recoverAfterRestart() {
       completions.recover();
+      if (ctx.workerExit) write(p => retireInterrupted(ctx, p));
       const recovered = sessions.recoverAfterRestart(turns.recoverAfterRestartIn, (p) => {
         rollbackRestartMemoryRemindersIn(db, ctx.now());
         settleEndedWorkersAfterRestartIn({ db, now: ctx.now, messages, turns }, p);
@@ -787,6 +792,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
     onActionFailed(action, error) {
       write((p) => {
+        if (retireObsolete(ctx, p, messages, action)) return;
         failSessionSendIn(db, p, action, error, { turns, messages }); workers.actionFailedIn(p, action, error); handover.actionFailedIn(p, action);
         if (action.type === "session.send") fallback.maybeFallbackIn(p, action.params.sessionId, [action.params.messageId]);
         triggers.actionFailedIn(p, action);

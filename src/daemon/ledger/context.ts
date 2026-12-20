@@ -192,6 +192,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
   };
 
   const enqueue = (p: Pending, action: NewAction) => {
+    options.workerExit?.gate.stamp(action);
     const { row, enqueued } = enqueueAction(db, action, now());
     if (enqueued) p.actions.push(row);
   };

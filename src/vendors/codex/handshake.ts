@@ -212,7 +212,7 @@ function completeThreadHandshake(
   if (row && row.hasCompletedTurn !== resumed) patch.hasCompletedTurn = resumed;
   st.resumeHint = null;
   host.update(st, patch);
-  host.emit(st.id, {
+  host.emit(st, {
     type: "session.started",
     resumed,
     model,

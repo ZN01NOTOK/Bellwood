@@ -7,11 +7,13 @@ export const ACTION_STATUSES = ["pending", "running", "done", "failed", "abandon
 export type ActionStatus = (typeof ACTION_STATUSES)[number];
 
 export interface SessionStartParams {
+  executionId?: string;
   sessionId: SessionId;
   generation: number;
 }
 
 export interface SessionSendParams {
+  executionId?: string;
   sessionId: SessionId;
   messageId: MessageId;
   source: "user" | "system";
@@ -21,11 +23,13 @@ export interface SessionSendParams {
 }
 
 export interface SessionEndParams {
+  executionId?: string;
   sessionId: SessionId;
   generation: number;
 }
 
 export interface WorktreeCreateParams {
+  executionId?: string;
   workerId: WorkerId;
 }
 
@@ -64,16 +68,17 @@ export type NewAction = {
 }[ActionType];
 
 export function actionDedupeKey(action: NewAction): string {
+  const suffix = "executionId" in action.params && action.params.executionId ? `:${action.params.executionId}` : "";
   switch (action.type) {
     case "session.start":
-      return `${action.params.sessionId}:${action.params.generation}`;
+      return `${action.params.sessionId}:${action.params.generation}` + suffix;
     case "session.send":
-      return `${action.params.sessionId}:${action.params.messageId}`;
+      return `${action.params.sessionId}:${action.params.messageId}` + suffix;
     case "session.end":
       return `${action.params.sessionId}:${action.params.generation}`;
     case "worktree.create":
     case "worktree.sync":
-      return String(action.params.workerId);
+      return String(action.params.workerId) + suffix;
     case "review.verify":
       return `${action.params.workerId}:${action.params.reportMessageId}`;
   }

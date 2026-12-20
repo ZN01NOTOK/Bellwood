@@ -452,14 +452,14 @@ export function createLedgerMessages(
         for (const id of event.messageIds) {
           const message = getMessage(id);
           if (message?.status !== "delivered" || message.sessionId !== sessionId) continue;
-          if (session.status === "ended") {
+          if (session.status === "ended" || (ctx.workerExit?.gate.declared(sessionId) && (!ctx.workerExit.allowed(sessionId, undefined, event.executionId) || ctx.workerExit.gate.inputId(sessionId, id) !== event.executionId))) {
             transition(p, id, "stopped", null, sessionId);
             continue;
           }
           transition(p, id, "queued", null, sessionId);
           enqueue(p, {
             type: "session.send",
-            params: { sessionId, messageId: id, source: message.sender === "system" ? "system" : "user", ...(isChecklistReminder(message) ? { rider: true } : {}) },
+            params: { sessionId, messageId: id, executionId: event.executionId, source: message.sender === "system" ? "system" : "user", ...(isChecklistReminder(message) ? { rider: true } : {}) },
           });
         }
         return;
@@ -648,6 +648,7 @@ export function createLedgerMessages(
     // Hidden vendor commands such as /clear and /model are not sent to the agent.
     const blocked = ctx.commandBlockReason(session, input.text);
     if (blocked !== null) throw fail("invalid", blocked);
+    const executionId = ctx.workerExit?.admit(p, session.id);
     const t = now();
     const activity = liveOf(session.id).activity;
     const sentWhileBusy = session.role === "pm" && (activity === "working" || activity === "background");
@@ -664,8 +665,9 @@ export function createLedgerMessages(
       t,
       t,
     )!;
+    ctx.workerExit?.gate.tagInput(session.id, row.id, executionId);
     dropRateLimitRejection(p, session.id);
-    enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "user" } });
+    enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "user", executionId } });
     p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
     afterUserPost(p, input.conversationId, input.text);
     return { messageId: row.id };

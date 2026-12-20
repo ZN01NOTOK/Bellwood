@@ -1,3 +1,4 @@
+import { taskDedupeKey } from "./text.ts";
 import type { AgentSessionRow, PmId } from "../../../shared/domain.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS } from "../../../shared/limits.ts";
 import type { CapabilityInventory, CapabilityKey, WorkerCapabilities } from "../../../shared/pm-capabilities.ts";
@@ -8,7 +9,7 @@ import { fail, type Pending } from "../context.ts";
 import { readPmCapabilityPolicy } from "../pm-capabilities.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { createSandboxApprovalStore } from "../sandbox-approvals.ts";
-import { workerRow } from "./ctx.ts";
+import { workerRow, workerSession } from "./ctx.ts";
 import { enqueueFirstTurn, insertLine } from "./lines.ts";
 import { endWorkerIn } from "./lifecycle.ts";
 import { startMaxTime } from "./timers.ts";
@@ -77,6 +78,14 @@ export function createWorkerSandboxApprovals(getWorkers: () => WorkersCtx, ctx: 
     onApprovedIn(p, approval) {
       const w = getWorkers();
       const worker = workerRow(w, approval.workerId)!;
+      const session = workerSession(w, worker);
+      const executionId = w.ctx.workerExit?.admit(p, session.id, true);
+      if (executionId) {
+        const brief = w.db.get<{ id: number }>("UPDATE messages SET status='queued' WHERE session_id=? AND dedupe_key=? AND status='stopped' RETURNING id", session.id, taskDedupeKey(worker.id));
+        if (!brief) throw fail("conflict", "无法核实待批准简报");
+        w.ctx.workerExit!.gate.tagInput(session.id, brief.id, executionId);
+        p.changes.push({ type: "message.updated", data: { message: w.messages.getMessage(brief.id)! } });
+      }
       insertLine(w, p, worker, { event: "started", status: null, summary: null, turnMessageId: null, deliver: null });
       w.options.taskGraphs?.onWorkerResumedIn(p, worker.id);
       if (worker.workspace === "worktree") {
@@ -85,7 +94,7 @@ export function createWorkerSandboxApprovals(getWorkers: () => WorkersCtx, ctx: 
         enqueueFirstTurn(w, p, worker);
       }
       const max = w.db.get<{ max_time_ms: number }>("SELECT max_time_ms FROM worker_sandbox_approvals WHERE id = ?", approval.id);
-      startMaxTime(w, worker, max?.max_time_ms ?? DEFAULT_WORKER_MAX_TIME_MS);
+      startMaxTime(w, worker, max?.max_time_ms ?? DEFAULT_WORKER_MAX_TIME_MS, executionId ? p : undefined);
     },
     onRejectedIn(p, approval) {
       const w = getWorkers();

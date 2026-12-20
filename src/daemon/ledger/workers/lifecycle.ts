@@ -1,3 +1,4 @@
+import { tryAutomatic } from "./manual-resume.ts";
 import type { ConversationId, MessageId, PmId, WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../../shared/hub.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS, WORKTREE_RETENTION_DAYS } from "../../../shared/limits.ts";
@@ -78,11 +79,11 @@ export function deliverToWorkerIn(w: WorkersCtx, p: Pending, input: DeliverInput
   const worker = workerRow(w, input.workerId);
   if (worker === null || worker.status === "ended" || w.sandboxApprovals.isPendingForWorker(input.workerId)) return null;
   const session = workerSession(w, worker);
-  if (w.ctx.workerExit?.allowed(session.id) === false) return null;
-  const message = insertPmMessage(w, p, worker, session, input.text, input.dedupeKey);
+  const executionId = w.ctx.workerExit?.admit(p, session.id);
+  const message = insertPmMessage(w, p, worker, session, input.text, input.dedupeKey, executionId);
   if (!notStarted(worker)) {
-    w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: message.id, source: "user" } });
-    startMaxTime(w, worker, input.maxTimeMs ?? DEFAULT_WORKER_MAX_TIME_MS);
+    w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: message.id, source: "user", executionId } });
+    startMaxTime(w, worker, input.maxTimeMs ?? DEFAULT_WORKER_MAX_TIME_MS, executionId ? p : undefined);
   }
   return message.id;
 }
@@ -93,8 +94,14 @@ export function resumeUserBlockedWorkerIn(w: WorkersCtx, p: Pending, workerId: W
   // Its step went to the PM because another step holds the slot; the PM resumes it once the slot frees.
   if (w.options.taskGraphs?.isWorkerSlotHeldElsewhere(workerId) === true) return;
   const session = workerSession(w, worker);
-  if (w.ctx.workerExit?.allowed(session.id) === false) return;
-  const failed = messageIds.filter((id) => w.db.get<{ status: string | null }>("SELECT status FROM messages WHERE id = ?", id)?.status === "failed");
+  if (w.ctx.workerExit && !w.ctx.workerExit.gate.declared(session.id) && !w.ctx.workerExit.allowed(session.id)) return;
+  tryAutomatic(w, p, worker, `blocker:${blocker.id}`, messageIds, staged => resumeMessages(w, staged, worker, messageIds, blocker));
+}
+
+function resumeMessages(w: WorkersCtx, p: Pending, worker: WorkerDbRow, messageIds: readonly MessageId[], blocker: UserBlocker) {
+  const workerId = worker.id;
+  const session = workerSession(w, worker);
+  const failed = messageIds.filter((id) => w.db.get<{ status: string | null }>("SELECT status FROM messages WHERE id = ? AND session_id=?", id, session.id)?.status === "failed");
   if (failed.length === 0) {
     const inFlight = w.db.get(
       "SELECT 1 AS x FROM messages WHERE conversation_id = ? AND sender IN ('pm', 'user') AND status IN ('queued', 'delivered', 'processing') LIMIT 1",
@@ -106,6 +113,7 @@ export function resumeUserBlockedWorkerIn(w: WorkersCtx, p: Pending, workerId: W
     return;
   }
   const t = w.now();
+  const executionId = w.ctx.workerExit?.admit(p, session.id);
   for (const id of failed) {
     w.db.run(
       "UPDATE messages SET status = 'queued', failure_reason = NULL, meta = json_remove(meta, '$.deliveryConfirmed'), session_id = ?, updated_at = ? WHERE id = ?",
@@ -113,11 +121,12 @@ export function resumeUserBlockedWorkerIn(w: WorkersCtx, p: Pending, workerId: W
       t,
       id,
     );
-    w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: id, source: "user" } });
+    w.ctx.workerExit?.gate.tagInput(session.id, id, executionId);
+    w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: id, source: "user", executionId } });
     const message = w.messages.getMessage(id);
     if (message !== null) p.changes.push({ type: "message.updated", data: { message } });
   }
-  startMaxTime(w, worker);
+  startMaxTime(w, worker, undefined, executionId ? p : undefined);
 }
 
 export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs<"worker.send">, routerDeliveryId?: string): HubResult<"worker.send"> {
@@ -136,17 +145,17 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   if (notStarted(worker)) throw fail("conflict", notStartedConflict(worker.id));
   const text = validTask(args.text, "要发给 Worker 的话");
   const session = workerSession(w, worker);
-  if (w.ctx.workerExit?.allowed(session.id) === false) throw fail("conflict", "Worker 已停止启动或执行状态无法核实");
   // Hidden commands like /clear would swap the session id and later resumes would reattach the old conversation.
   const blocked = w.ctx.commandBlockReason(session, text);
   if (blocked !== null) throw fail("invalid", blocked);
+  const executionId = w.ctx.workerExit?.admit(p, session.id);
   cancelQueuedWorkerPmNoticesIn(w, p, worker);
   w.options.taskGraphs?.onWorkerResumedIn(p, worker.id);
   w.sessions.dropRateLimitRejection(p, session.id);
-  const message = insertPmMessage(w, p, worker, session, text, dedupeKey);
-  w.enqueue(p, { type: "session.send", params: { sessionId: message.session_id!, messageId: message.id, source: "user" } });
+  const message = insertPmMessage(w, p, worker, session, text, dedupeKey, executionId);
+  w.enqueue(p, { type: "session.send", params: { sessionId: message.session_id!, messageId: message.id, source: "user", executionId } });
   const compactOnly = composerBaseOf(session.vendor)?.isCompactCommand(text) === true;
-  startMaxTime(w, worker, maxTimeMs);
+  startMaxTime(w, worker, maxTimeMs, executionId ? p : undefined);
   const confirmed = compactOnly
     ? `已发给 Worker #${worker.id}“${worker.title}”：这一轮只压缩上下文，不会有汇报，压缩完它就空闲了，不用等。`
     : `已发给 Worker #${worker.id}“${worker.title}”，它会接着做，做完一轮汇报会自动发给你。`;

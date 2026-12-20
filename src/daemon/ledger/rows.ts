@@ -222,6 +222,7 @@ export function parseMessageMeta(kind: string, raw: string | null): Record<strin
     return null;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  if ("workerExecution" in parsed) { delete parsed.workerExecution; if (!Object.keys(parsed).length) return null; }
   if (kind === "tool" && "input" in parsed) {
     const { input: _input, ...rest } = parsed;
     return rest;

@@ -1,3 +1,4 @@
+import { tryAutomatic } from "./manual-resume.ts";
 import { createAppApprovalBroker } from "../../app-approvals/broker.ts";
 import { createAppApprovalStore } from "../app-approvals.ts";
 import { enqueueSystemWakeupIn } from "../system-wakeups.ts";
@@ -21,13 +22,14 @@ export function createWorkerAppApprovals(getWorkers: () => WorkersCtx, ctx: Work
       const workers = getWorkers();
       const worker = workerRow(workers, workerId);
       if (worker === null || worker.status !== "open") return;
-      enqueueSystemWakeupIn(ctx, p, workerSession(workers, worker), {
+      tryAutomatic(workers, p, worker, `app:${approvalId}`, [], staged => enqueueSystemWakeupIn(ctx, staged, workerSession(workers, worker), {
         conversationId: worker.worker_conversation_id, source: "app_approval", ref: String(approvalId), text,
-      });
+      }));
     },
   });
   const broker = createAppApprovalBroker({
     store,
+    valid: input => ctx.workerExit?.allowed(input.sessionId, "model", input.executionId) !== false,
     now: ctx.now,
     workerIdOf: ({ sessionId }) => ctx.db.get<{ workerId: number }>(
       "SELECT worker_id AS workerId FROM agent_sessions WHERE id = ? AND role = 'worker' AND worker_id IS NOT NULL", sessionId,

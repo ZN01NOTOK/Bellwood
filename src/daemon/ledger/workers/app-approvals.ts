@@ -10,7 +10,8 @@ export function createWorkerAppApprovals(getWorkers: () => WorkersCtx, ctx: Work
   const store = createAppApprovalStore({
     ctx,
     recipients: id => broker.recipients(id),
-    onRowChanged: (id, recipients) => listener?.(id, recipients) ?? "declined",
+    delivering: id => broker.delivering(id),
+    onRowChanged: (...args) => listener?.(...args),
     onUndeliveredIn(p, grant, outcome) {
       const workers = getWorkers();
       const worker = workerRow(workers, grant.workerId);

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import type { Writable } from "node:stream";
 import {
   APP_APPROVAL_NATIVE_WAITS_PER_WORKER_MAX, APP_APPROVAL_RISK_LEVELS, APP_APPROVAL_WARNING_MAX_CHARS,
-  normalizeAppId, normalizeAppName, type AppApprovalAnswer, type AppApprovalGate, type AppApprovalRequest, type SessionId,
+  normalizeAppId, normalizeAppName, type AppApprovalAnswer, type AppApprovalGate, type AppApprovalGrant, type AppApprovalRequest, type SessionId,
 } from "../../shared/index.ts";
 import { asObject } from "./driver-state.ts";
 import { buildJsonRpcResponse } from "./protocol.ts";
@@ -12,6 +13,8 @@ export interface CodexAppApprovalState {
   processKey: string;
   /** Live native requests keyed by JSON-RPC id; aborted on serverRequest/resolved or process exit. */
   waits: Map<string, AbortController>;
+  writes: Set<AppApprovalGrant>;
+  onClose(): void;
 }
 
 export interface CodexAppApprovalContext {
@@ -24,7 +27,11 @@ export interface CodexAppApprovalContext {
 
 /** Postcondition: returns a fresh random processKey and an empty wait map for one spawned codex app-server. */
 export function createCodexAppApprovalState(): CodexAppApprovalState {
-  return { processKey: randomUUID(), waits: new Map() };
+  const writes = new Set<AppApprovalGrant>();
+  return {
+    processKey: randomUUID(), waits: new Map(), writes,
+    onClose() { for (const grant of writes) grant.complete("unknown"); },
+  };
 }
 
 /**
@@ -57,6 +64,21 @@ export function buildCodexAppApprovalResponse(requestId: number | string, answer
   return buildJsonRpcResponse(requestId, { action: answer, content: null, _meta: null });
 }
 
+function writeGrant(state: CodexAppApprovalState, stdin: Writable, grant: AppApprovalGrant, line: string) {
+  return new Promise<void>(resolve => {
+    if (!state.writes.size) stdin.once("close", state.onClose);
+    state.writes.add(grant);
+    const finish = () => {
+      grant.signal.removeEventListener("abort", finish);
+      state.writes.delete(grant);
+      if (!state.writes.size) stdin.off("close", state.onClose);
+      resolve();
+    };
+    grant.signal.addEventListener("abort", finish, { once: true });
+    stdin.write(line, error => grant.complete(error ? "unknown" : "written"));
+  });
+}
+
 /**
  * Precondition: request came from parseCodexAppApprovalRequest on this process.
  * Postcondition: registers a wait under requestId, asks the gate, and writes exactly one response line unless the wait
@@ -67,30 +89,38 @@ export async function answerCodexAppApproval(input: {
   state: CodexAppApprovalState;
   request: AppApprovalRequest;
   requestId: number | string;
-  write: (line: string) => void | boolean;
+  stdin: Writable;
   valid?: () => boolean;
 }): Promise<void> {
-  const { gate, state, request, requestId, write } = input;
+  const { gate, state, request, requestId, stdin } = input;
   const key = nativeKey(requestId);
   if (state.waits.has(key)) return;
+  const line = (answer: AppApprovalAnswer) => buildCodexAppApprovalResponse(requestId, answer) + "\n";
   if (state.waits.size >= APP_APPROVAL_NATIVE_WAITS_PER_WORKER_MAX) {
-    write(buildCodexAppApprovalResponse(requestId, "decline"));
+    if (stdin.writable) stdin.write(line("decline"));
     return;
   }
   const controller = new AbortController();
   state.waits.set(key, controller);
+  let grant: AppApprovalGrant | undefined;
   try {
-    let sent = false;
-    const respond = (answer: AppApprovalAnswer) => {
-      if (controller.signal.aborted) return false;
-      if (answer === "accept" && input.valid?.() === false) answer = "decline";
-      sent = true;
-      return write(buildCodexAppApprovalResponse(requestId, answer)) !== false && answer === "accept";
-    };
-    const answer = request.executionId
-      ? await gate.request(request, controller.signal, () => respond("accept"))
-      : await gate.request(request, controller.signal);
-    if (!sent) respond(answer);
+    const result = await gate.request(request, controller.signal);
+    let answer: AppApprovalAnswer = "accept";
+    if (typeof result === "string") answer = result;
+    else grant = result;
+    if (controller.signal.aborted || grant?.signal.aborted) return;
+    if (!stdin.writable) return grant?.complete("unknown");
+    if (answer === "accept" && input.valid?.() === false) answer = "decline";
+    if (controller.signal.aborted || grant?.signal.aborted) return;
+    if (answer === "accept" && grant) {
+      await writeGrant(state, stdin, grant, line(answer));
+    } else {
+      stdin.write(line(answer));
+      grant?.complete("declined");
+    }
+  } catch (error) {
+    if (!grant) throw error;
+    grant.complete("unknown");
   } finally {
     state.waits.delete(key);
   }

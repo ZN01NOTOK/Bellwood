@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { APP_APPROVAL_NATIVE_WAITS_PER_WORKER_MAX, type AppApprovalRecord, type AppApprovalRequest } from "../../shared/index.ts";
-import type { AppApprovalLookup, AppApprovalStore } from "../ledger/app-approvals.ts";
+import { APP_APPROVAL_NATIVE_WAITS_PER_WORKER_MAX, APP_APPROVAL_WAIT_MAX_MS, type AppApprovalRecord, type AppApprovalRequest } from "../../shared/index.ts";
+import type { AppApprovalLookup, AppApprovalsDeps, AppApprovalStore, GrantCompletion } from "../ledger/app-approvals.ts";
 import { createAppApprovalBroker } from "./broker.ts";
 
 const request: AppApprovalRequest = { sessionId: 1, vendor: "codex", processKey: "p1", requestKey: "1",
@@ -17,9 +17,12 @@ afterEach(() => { for (const dispose of close.splice(0)) dispose(); vi.useRealTi
 function fixture(lookup: AppApprovalLookup = { kind: "pending", approvalId: 1, expiresAt: 100 }) {
   vi.useFakeTimers();
   vi.setSystemTime(0);
-  let changed: (id: number) => void = () => {};
+  let changed: NonNullable<AppApprovalsDeps["onRowChanged"]> = () => {};
   let current = row;
-  const set = (status: AppApprovalRecord["status"]) => { current = { ...row, status }; changed(1); };
+  const set = (status: AppApprovalRecord["status"], complete?: GrantCompletion) => {
+    current = { ...row, status };
+    changed(1, "waiting", complete);
+  };
   const store = {
     openOrAttach: vi.fn<AppApprovalStore["openOrAttach"]>().mockReturnValue(lookup),
     getById: () => current,
@@ -105,6 +108,24 @@ describe("app approval broker", () => {
     f.fill();
     await expect(f.ask(undefined, "overflow")).resolves.toBe("decline");
     expect(f.store.openOrAttach).toHaveBeenCalledTimes(APP_APPROVAL_NATIVE_WAITS_PER_WORKER_MAX);
+  });
+  it("bounds unconfirmed grants until cancellation or the card's write deadline", async () => {
+    const f = fixture();
+    const waits = f.fill();
+    const complete = vi.fn();
+    f.set("allowed", complete);
+    const grants = await Promise.all(waits.map(wait => wait.answer));
+    f.store.openOrAttach.mockReturnValue({ kind: "allowed", approvalId: 1 });
+    expect(await f.ask()).toBe("decline");
+    expect(vi.getTimerCount()).toBe(1);
+    waits[0]!.controller.abort();
+    expect(await f.ask()).toBe("accept");
+    expect(complete).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(APP_APPROVAL_WAIT_MAX_MS);
+    expect(complete).toHaveBeenCalledExactlyOnceWith("unknown");
+    expect(grants.every(grant => typeof grant !== "string" && grant.signal.aborted)).toBe(true);
+    expect(f.broker.delivering(1)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
   it.each(["allow", "deny", "abort", "expire", "process exit"])("returns a wait slot on %s", async (reason) => {
     const f = fixture();

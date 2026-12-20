@@ -15,6 +15,7 @@ import type {
   AppApprovalRef,
   AppApprovalRequest,
   AppApprovalSummary,
+  AppGrantOutcome,
   ConversationId,
   DecideAppApprovalRequest,
   DecideAppApprovalResponse,
@@ -27,12 +28,13 @@ import type {
 import type { LedgerContext, Pending } from "./context.ts";
 
 export type GrantRecipients = "none" | "ineligible" | "waiting";
-export type GrantOutcome = "accepted" | "declined" | "unknown";
+export type GrantCompletion = (outcome: AppGrantOutcome) => void;
 
 export interface AppApprovalsDeps {
   ctx: LedgerContext;
   recipients?: (id: AppApprovalId) => GrantRecipients;
-  onRowChanged?: (id: AppApprovalId, recipients?: GrantRecipients) => GrantOutcome;
+  delivering?: (id: AppApprovalId) => boolean;
+  onRowChanged?: (id: AppApprovalId, recipients?: GrantRecipients, complete?: GrantCompletion) => void;
   onUndeliveredIn?: (p: Pending, row: AppApprovalRecord, outcome: "declined" | "unknown") => void;
   insertCardMessageIn: (
     p: Pending,
@@ -138,10 +140,9 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
     row.messageId, row.conversationId, row.id,
   ).changes;
 
-  function recoverGrantIn(p: Pending, row: ApprovalRow) {
-    if (row.status === "allowed" && row.workerStatus === "open" && clearMarker(row)) {
-      deps.onUndeliveredIn?.(p, row, "unknown");
-    }
+  function settleGrantIn(p: Pending, row: ApprovalRow, outcome: AppGrantOutcome) {
+    if (row.status !== "allowed" || !clearMarker(row)) return;
+    if (row.workerStatus === "open" && outcome !== "written") deps.onUndeliveredIn?.(p, row, outcome);
   }
 
   function routeGrantIn(p: Pending, row: ApprovalRow) {
@@ -161,24 +162,16 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
       );
       if (!marked.changes) throw fail("conflict", "App approval card not found");
     }
-    p.after.push(() => {
-      const outcome = deps.onRowChanged?.(id, recipients) ?? "unknown";
-      if (recipients !== "waiting") return;
-      if (outcome === "accepted") {
-        if (tracked) clearMarker(row);
-        return;
-      }
-      write(pending => {
-        const grant = byId(id);
-        if (grant?.status !== "allowed" || grant.workerStatus !== "open") return;
-        if (!tracked || clearMarker(grant)) deps.onUndeliveredIn?.(pending, grant, outcome);
-      });
+    const complete: GrantCompletion = outcome => write(pending => {
+      const grant = byId(id);
+      if (grant) settleGrantIn(pending, grant, outcome);
     });
+    p.after.push(() => deps.onRowChanged?.(id, recipients, tracked ? complete : undefined));
   }
 
   const endIn = (p: Pending, rows: readonly ApprovalRow[], at: number) => {
     for (const row of rows) {
-      recoverGrantIn(p, row);
+      settleGrantIn(p, row, "unknown");
       const status = row.status === "pending" ? "expired" : "revoked";
       db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = COALESCE(decided_by, 'system'),
               ended_at = ?, updated_at = ? WHERE id = ?`, status, at, at, row.id);
@@ -239,7 +232,7 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         if (row === undefined) throw fail("not_found", "App approval card not found");
         const status = input.decision === "allow" ? "allowed" : "denied";
         if (row.status === status && row.decisionClientId === input.clientId) {
-          recoverGrantIn(p, row);
+          if (!deps.delivering?.(id)) settleGrantIn(p, row, "unknown");
           return { approval: recordOf(row), workerStatus: row.workerStatus };
         }
         const at = now();

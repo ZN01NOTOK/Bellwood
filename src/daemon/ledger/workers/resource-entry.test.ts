@@ -1,11 +1,14 @@
 import { createActionExecutor } from "../../actions/executor.ts";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createSessionStore, openStore } from "../../store/index.ts";
 import { createLedger } from "../ledger.ts";
 import { ClaudeDriver } from "../../../vendors/claude/driver.ts";
 import { answerCodexAppApproval, createCodexAppApprovalState } from "../../../vendors/codex/app-approval.ts";
+import { answerServerRequest } from "../../../vendors/codex/server-requests.ts";
+import type { CodexDriverHost, Proc, SessionState } from "../../../vendors/codex/driver-state.ts";
+import { APP_APPROVAL_WAIT_MAX_MS } from "../../../shared/limits.ts";
 import { createLocalTargetPort } from "../../router/target-port.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HubArgs } from "../../../shared/hub.ts";
@@ -50,6 +53,7 @@ beforeEach(() => {
   vi.spyOn(readiness, "idleAndExclusive").mockReturnValue(true);
 });
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await exit.close();
   await f.close();
@@ -285,6 +289,12 @@ it("holds an inert brief until approval commits with the claim", () => {
   ready(e);
 });
 
+function grantMarker(id: number, db = f.db) {
+  return db.get<{ marker: number | null }>(
+    "SELECT json_extract(meta,'$.unconfirmedAppGrant') marker FROM messages WHERE id=(SELECT message_id FROM worker_app_approvals WHERE id=?)", id,
+  )!.marker;
+}
+
 function appFixture(pm = f.pm) {
   const { e, approve } = sandbox(pm);
   approve();
@@ -296,13 +306,18 @@ function appFixture(pm = f.pm) {
   } as const);
   const ask = (key: string, controller = new AbortController(), executionId?: string) =>
     f.ledger.appApprovals.request(request(key, executionId), controller.signal);
+  const receive = async (key: string, executionId = e.executionId) => {
+    const stdin = new PassThrough();
+    await answerCodexAppApproval({ gate: f.ledger.appApprovals, state, request: request(key, executionId), requestId: key, stdin });
+    return JSON.parse(stdin.read().toString()).result.action;
+  };
   const notices = () => f.db.all("SELECT conversation_id,session_id,status,text FROM messages WHERE text LIKE '%手动续发%'");
   const queued = () => f.db.all<{ id: number }>("SELECT id FROM messages WHERE session_id=? AND status='queued'", e.sessionId);
   const allow = (id: number) => f.ledger.decideAppApproval!(id, { decision: "allow", clientId: "click" });
   const checkNotice = (id: number) => expect(notices()).toEqual([{
     conversation_id: pm.conversation.id, session_id: null, status: null, text: expect.stringContaining(`Worker #${e.workerId} 未恢复（app:${id}）`),
   }]);
-  return { e, state, request, ask, allow, notices, queued, checkNotice };
+  return { e, state, request, ask, receive, allow, notices, queued, checkNotice };
 }
 
 it.each(["live", "ended"])("keeps a lawful app decision with a %s request but no execution", async mode => {
@@ -323,7 +338,7 @@ it.each(["live", "ended"])("keeps a lawful app decision with a %s request but no
 });
 
 it.each(["stale", "mixed", "cancelled", "ended"])("settles %s app waits once without stealing a free slot", async mode => {
-  const { e, ask, allow, queued, notices, checkNotice } = appFixture();
+  const { e, ask, receive, allow, queued, notices, checkNotice } = appFixture();
   const first = new AbortController();
   const second = new AbortController();
   const a = ask("one", first);
@@ -337,7 +352,8 @@ it.each(["stale", "mixed", "cancelled", "ended"])("settles %s app waits once wit
   }
   const current = exit.current(e.workerId)!;
   const last = new AbortController();
-  const c = current.executionId !== e.executionId ? ask("three", last, current.executionId) : undefined;
+  const c = mode === "mixed" ? receive("three", current.executionId) :
+    mode === "cancelled" ? ask("three", last, current.executionId) : undefined;
   if (mode === "cancelled") last.abort();
   const actions = listActions(f.db);
   expect(allow(id).approval.status).toBe("allowed");
@@ -360,21 +376,135 @@ it.each(["stale", "mixed", "cancelled", "ended"])("settles %s app waits once wit
 });
 
 it.each(["accept", "decline", "closed"])("tracks the last native permission check (%s)", async mode => {
-  const { state, request, allow, queued, notices, checkNotice } = appFixture();
+  const { e, state, request, allow, queued, notices, checkNotice } = appFixture();
   const written: string[] = [];
+  const stdin = new PassThrough();
+  stdin.on("data", line => written.push(JSON.parse(line).result.action));
+  if (mode === "closed") stdin.destroy();
   const answer = answerCodexAppApproval({ state, request: request("1"), requestId: 1,
-    gate: f.ledger.appApprovals, valid: () => mode !== "decline", write: line => {
-      if (mode === "closed") return false;
-      written.push(JSON.parse(line).result.action);
-      return true;
-    } });
+    gate: f.ledger.appApprovals, valid: () => mode !== "decline", stdin });
   const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
   expect(allow(id).approval.status).toBe("allowed");
   await answer;
   expect(written).toEqual(mode === "closed" ? [] : [mode]);
   expect(queued()).toEqual([]);
   if (mode === "accept") expect(notices()).toEqual([]);
+  else if (mode === "closed") checkUnknown(id, e.workerId, notices());
   else checkNotice(id);
+});
+
+function blockedGrant() {
+  const { state, e, allow, queued, notices } = appFixture();
+  let finish!: (error?: Error) => void;
+  let started!: () => void;
+  const writing = new Promise<void>(resolve => { started = resolve; });
+  const stdin = new Writable({ write(_chunk, _encoding, callback) { finish = callback; started(); } });
+  stdin.on("error", () => {});
+  const write = vi.spyOn(stdin, "write");
+  const host = {
+    row: () => ({ cwd: f.folder }), log: vi.fn(),
+    canLaunch: (session: SessionState) => exit.allowed(session.id, "model", session.executionId),
+  } as unknown as CodexDriverHost;
+  const appApprovals = { state, gate: f.ledger.appApprovals, computerUseServers: ["cua_repl"] };
+  const proc = { child: { stdin }, appApprovals, threadId: "t" } as unknown as Proc;
+  const st = { id: e.sessionId, executionId: e.executionId, proc } as SessionState;
+  const send = (id: number) => answerServerRequest(host, st, proc, id, "mcpServer/elicitation/request", {
+    threadId: "t", serverName: "cua_repl", mode: "form",
+    _meta: { connector_id: "computer-use", codex_approval_kind: "mcp_tool_call", tool_params: { app: "com.apple.calculator" } },
+  });
+  send(1);
+  const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
+  const lines = () => write.mock.calls.map(([line]) => {
+    const { id, result } = JSON.parse(String(line));
+    return [id, result.action];
+  });
+  return { state, st, e, stdin, send, id, lines, writing, finish: (err?: Error) => finish(err), click: () => allow(id), queued, notices };
+}
+
+it.each(["success", "error", "close", "cancel", "exit", "timeout", "shutdown"])("keeps a blocked grant through replay until %s", async mode => {
+  if (mode === "timeout") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { e, state, stdin, send, id, lines, writing, finish, click, queued, notices } = blockedGrant();
+  const actions = listActions(f.db);
+  expect(click().approval.status).toBe("allowed");
+  click();
+  await writing;
+  expect(f.db.inTransaction).toBe(false);
+  expect(grantMarker(id)).toBe(id);
+  send(1);
+  click();
+  expect(grantMarker(id)).toBe(id);
+  expect(notices()).toEqual([]);
+  expect(lines()).toEqual([[1, "accept"]]);
+  if (mode === "close") stdin.destroy();
+  if (mode === "cancel") state.waits.get("1")!.abort();
+  if (mode === "exit") f.ledger.appApprovals.processEnded(e.sessionId, state.processKey);
+  if (mode === "timeout") vi.advanceTimersByTime(APP_APPROVAL_WAIT_MAX_MS);
+  if (mode === "shutdown") f.ledger.close();
+  if (mode === "success" || mode === "error") finish(mode === "error" ? new Error("late write error") : undefined);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(state.waits.size).toBe(0);
+  expect(stdin.listenerCount("close")).toBe(0);
+  expect(grantMarker(id)).toBe(mode === "shutdown" ? id : null);
+  if (mode !== "success" && mode !== "error") finish();
+  if (mode !== "shutdown") click();
+  if (mode === "success" || mode === "shutdown") expect(notices()).toEqual([]);
+  else checkUnknown(id, e.workerId, notices());
+  expect(lines()).toEqual([[1, "accept"]]);
+  expect(queued()).toEqual([]);
+  expect(listActions(f.db)).toEqual(actions);
+  expect(exit.current(e.workerId)).toEqual(e);
+  if (mode === "shutdown") restartGrantTwice(e, id, true);
+});
+
+it.each(["first", "second", "neither"])("aggregates two writes when %s confirms the grant", async confirmed => {
+  const { e, state, id, send, click, lines, notices, finish, writing, queued } = blockedGrant();
+  send(2);
+  click();
+  await writing;
+  expect(lines()).toEqual([[1, "accept"], [2, "accept"]]);
+  if (confirmed !== "first") state.waits.get("1")!.abort();
+  finish();
+  click();
+  expect(grantMarker(id)).toBe(confirmed === "first" ? null : id);
+  expect(notices()).toEqual([]);
+  finish(confirmed === "second" ? undefined : new Error("late error"));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  click();
+  expect(grantMarker(id)).toBeNull();
+  expect(state.waits.size).toBe(0);
+  expect(queued()).toEqual([]);
+  if (confirmed === "neither") checkUnknown(id, e.workerId, notices());
+  else expect(notices()).toEqual([]);
+  expect(lines()).toEqual([[1, "accept"], [2, "accept"]]);
+});
+
+it("drops a revoked grant when the Worker ends before the write callback", async () => {
+  const { e, id, click, finish, writing, notices, lines } = blockedGrant();
+  click();
+  await writing;
+  expect(grantMarker(id)).toBe(id);
+  f.hub("worker.end", { workerId: e.workerId });
+  expect(w.appApprovals.store.getById(id)?.status).toBe("revoked");
+  expect(grantMarker(id)).toBeNull();
+  finish(new Error("late error"));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(notices()).toEqual([]);
+  expect(lines()).toEqual([[1, "accept"]]);
+});
+
+it("checks the original execution after commit even if its replacement can launch", async () => {
+  const { st, e, id, click, lines, notices, finish, writing } = blockedGrant();
+  click();
+  release(e);
+  entries(e).post();
+  st.executionId = exit.current(e.workerId)!.executionId;
+  expect(st.executionId).not.toBe(e.executionId);
+  expect(exit.allowed(st.id, "model", st.executionId)).toBe(true);
+  await writing;
+  finish();
+  expect(lines()).toEqual([[1, "decline"]]);
+  expect(grantMarker(id)).toBeNull();
+  expect(notices()).toHaveLength(1);
 });
 
 it("keeps same-app decisions and manual notices in the originating PM conversation", async () => {
@@ -387,7 +517,7 @@ it("keeps same-app decisions and manual notices in the originating PM conversati
   const id = w.appApprovals.store.listPendingSummaries()[0]!.id;
   release(other.e);
   const local = appFixture();
-  const live = local.ask("same");
+  const live = local.receive("same");
   const localId = w.appApprovals.store.listPendingSummaries()[0]!.id;
   expect(other.allow(id).approval.pmId).toBe(pm.pm.id);
   expect(await old).toBe("decline");
@@ -464,9 +594,10 @@ it("rolls back an ineligible grant with its manual notice and settles only on re
 it("never writes a native grant until its recovery marker commits", async () => {
   const { state, request, allow, notices } = appFixture();
   const writes: Array<[string, boolean]> = [];
+  const stdin = new PassThrough();
+  stdin.on("data", line => writes.push([JSON.parse(line).result.action, f.db.inTransaction]));
   const native = answerCodexAppApproval({
-    gate: f.ledger.appApprovals, state, request: request("1"), requestId: 1,
-    write(line) { writes.push([JSON.parse(line).result.action, f.db.inTransaction]); },
+    gate: f.ledger.appApprovals, state, request: request("1"), requestId: 1, stdin,
   });
   const { store } = w.appApprovals;
   const card = store.listPendingSummaries()[0]!;
@@ -500,6 +631,7 @@ function restartGrantTwice(e: exits.Execution, id: number, unknown: boolean) {
     const ledger = createLedger(db, { pmHomeRoot: join(f.root, "pm"), userHome: f.root });
     try {
       ledger.recoverAfterRestart();
+      expect(grantMarker(id, db)).toBeNull();
       expect(db.get("SELECT status FROM worker_app_approvals WHERE id=?", id)).toEqual({ status: "revoked" });
       expect(() => ledger.decideAppApproval!(id, { decision: "allow", clientId: "click" })).toThrow(/ended/);
       const rows = db.all("SELECT conversation_id,session_id,status,text FROM messages WHERE text LIKE '%手动续发%'");
@@ -517,15 +649,16 @@ function restartGrantTwice(e: exits.Execution, id: number, unknown: boolean) {
 it.each(["retry", "restart", "sent", "mixed"])("recovers a committed native grant once after %s", async mode => {
   const { e, state, request, allow, queued, notices } = appFixture();
   const writes: string[] = [];
+  const stdin = new PassThrough();
+  stdin.on("data", line => {
+    writes.push(JSON.parse(line).result.action);
+    if (mode === "sent") {
+      f.db.exec(`CREATE TEMP TRIGGER fail_ack BEFORE UPDATE OF meta ON messages
+        BEGIN SELECT RAISE(ABORT,'injected_ack_failure'); END;`);
+    }
+  });
   const send = (key: string, valid: boolean) => answerCodexAppApproval({
-    gate: f.ledger.appApprovals, state, request: request(key), requestId: key, valid: () => valid,
-    write(line) {
-      writes.push(JSON.parse(line).result.action);
-      if (mode === "sent") {
-        f.db.exec(`CREATE TEMP TRIGGER fail_ack BEFORE UPDATE OF meta ON messages
-          BEGIN SELECT RAISE(ABORT,'injected_ack_failure'); END;`);
-      }
-    },
+    gate: f.ledger.appApprovals, state, request: request(key), requestId: key, valid: () => valid, stdin,
   });
   const first = send("one", mode === "sent" || mode === "mixed");
   const second = mode === "mixed" ? send("two", false) : undefined;
@@ -538,6 +671,7 @@ it.each(["retry", "restart", "sent", "mixed"])("recovers a committed native gran
   expect(writes).toEqual(expected);
   expect(notices()).toEqual([]);
   expect(f.ledger.getMessage(card.messageId!)?.meta).not.toHaveProperty("unconfirmedAppGrant");
+  expect(grantMarker(card.id)).toBe(mode === "mixed" ? null : card.id);
   if (mode === "retry") {
     expect(() => allow(card.id)).toThrow("injected_notice_write_failure");
     expect(w.appApprovals.store.getById(card.id)?.status).toBe("allowed");
@@ -560,12 +694,14 @@ it.each(["retry", "restart", "sent", "mixed"])("recovers a committed native gran
 it.each([true, false])("handles an uncertain native write with a second recipient, accepted=%s", async accepted => {
   const { e, state, request, allow, notices, queued } = appFixture();
   const writes: string[] = [];
+  const stdin = new PassThrough();
+  stdin.on("data", line => writes.push(JSON.parse(line).result.action));
+  vi.spyOn(stdin, "write").mockImplementationOnce(line => {
+    writes.push(JSON.parse(String(line)).result.action);
+    throw new Error("uncertain write");
+  });
   const answer = (key: string, valid: boolean) => answerCodexAppApproval({
-    gate: f.ledger.appApprovals, state, request: request(key), requestId: key, valid: () => valid,
-    write(line) {
-      writes.push(JSON.parse(line).result.action);
-      if (key === "1") throw new Error("uncertain write");
-    },
+    gate: f.ledger.appApprovals, state, request: request(key), requestId: key, valid: () => valid, stdin,
   });
   const pending = [answer("1", true), answer("2", accepted)];
   const id = w.appApprovals.store.listPendingSummaries()[0]!.id;

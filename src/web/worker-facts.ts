@@ -12,10 +12,14 @@ export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure
   return report ? "Reported" : "Worker ended";
 }
 
-export function reportStatus(report?: GroupReport | null, failure?: WorkerFailure): WorkStatus | null {
+export function reportStatus(report?: GroupReport | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {
   if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
-  return report?.status === "problem" ? "flagged" : null;
+  if (report?.status === "problem") return "flagged";
+  if (completion === "cancelled") return "cancelled";
+  return completion && report?.status === "done" && !report.reportedVerdict && !report.reportedCommit ? "done" : null;
 }
+
+type WorkerFact = { label: string; status: WorkStatus; activityUnknown?: boolean };
 
 export function sourceLabel(report: GroupReport) {
   const source = report.source;
@@ -23,10 +27,10 @@ export function sourceLabel(report: GroupReport) {
     source.kind === "unknown" ? "Group unknown" : "Ungrouped";
 }
 
-export function activityFact(worker: WorkerEntry | GroupMember, report?: GroupReport | null, failure?: WorkerFailure): { label: string; status: WorkStatus } {
+export function activityFact(worker: WorkerEntry | GroupMember, report?: GroupReport | null, failure?: WorkerFailure): WorkerFact {
   if (worker.sandboxApprovalPending) return { label: "Waiting on you", status: "waiting" };
   if (worker.preparing) return { label: "Preparing", status: "running" };
-  if (!worker.activity || ("activityUnknown" in worker && worker.activityUnknown)) return { label: "Active", status: "running" };
+  if (!worker.activity || ("activityUnknown" in worker && worker.activityUnknown)) return { label: "Active", status: "running", activityUnknown: true };
   if (worker.activity === "idle") {
     const status = reportStatus(report, failure);
     if (status) return { label: reportLabel(report, failure), status };
@@ -44,6 +48,6 @@ export function groupSummary(workers: readonly WorkerEntry[]) {
   const order = ["Waiting on you", "Failed", "Flagged for PM", "Stopping", "Working", "Preparing", "In background", "Waiting for PM", "Active"];
   return order.flatMap(label => {
     const count = labels.filter(value => value === label).length;
-    return !count ? [] : workers.length === 1 ? [label] : [count + " " + label.charAt(0).toLowerCase() + label.slice(1)];
+    return !count ? [] : [count + " " + label.charAt(0).toLowerCase() + label.slice(1)];
   });
 }

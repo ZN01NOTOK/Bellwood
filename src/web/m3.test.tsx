@@ -1194,8 +1194,8 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
   it("a standalone Worker row shows its icon and title, and names its status only when it is not simply running", async () => {
     await boot(crowd());
     expect(rail()!).not.toHaveTextContent(/Working…|Idle|online/i);
-    expect(within(workerGroup()).getByRole("button", { name: /修 X/ })).not.toHaveTextContent("Waiting on PM");
-    expect(within(workerGroup()).getByRole("button", { name: /写文档/ })).toHaveTextContent("Waiting on PM");
+    expect(within(workerGroup()).getByRole("button", { name: /修 X/ })).not.toHaveTextContent("Waiting for PM");
+    expect(within(workerGroup()).getByRole("button", { name: /写文档, Waiting for PM/ })).toHaveTextContent("Waiting for PM");
     expect(rows()).toEqual(["修 X", "写文档"]);
     expect(within(rail()!).queryByRole("button", { name: /查日志/ })).not.toBeInTheDocument();
     const rowBtn = within(workerGroup()).getByRole("button", { name: /修 X/ });

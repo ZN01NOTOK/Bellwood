@@ -1,8 +1,9 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { WORK_CAPABILITIES, type GroupReport, type WorkPage } from "../shared/task-groups.ts";
+import { WORK_CAPABILITIES, type GroupReport, type HistoryItem, type WorkPage } from "../shared/task-groups.ts";
 import { createClient, type HubClient } from "./client.ts";
 import { ThreadCard } from "./components/ThreadCard.tsx";
+import { CompletedGroupRow } from "./components/CompletedTab.tsx";
 import { workerEventOf } from "../shared/domain.ts";
 import { DeviceScope } from "./device-scope.tsx";
 import { workersOf } from "./selectors.ts";
@@ -39,10 +40,45 @@ it("distinguishes a pending user approval from an idle failed review and PM wait
   const waiting = applyChange(state, changeOf(state.seq + 1, "message.created", { message: ask }));
   const workers = workersOf(waiting, 1);
   expect(groupSummary(workers)).toEqual(["1 waiting on you", "1 failed"]);
+  expect(groupSummary([...workers, { ...workers[0]!, conversationId: 60, workerId: 6, activityUnknown: true, sandboxApprovalPending: false },
+    { ...workers[0]!, conversationId: 70, workerId: 7, activity: "working", sandboxApprovalPending: false }]))
+    .toEqual(["1 waiting on you", "1 failed", "1 working", "1 active"]);
   expect(workItemsOf([], workers)).toMatchObject([{ groupId: 12, status: "waiting" }]);
   const resolved = applyChange(waiting, changeOf(waiting.seq + 1, "message.updated", { message: { ...ask, meta: { ...ask.meta, answered: true } } }));
   expect(groupSummary(workersOf(resolved, 1))).toEqual(["1 failed", "1 waiting for PM"]);
   expect(resolved.workRevision?.[1]).toBe(resolved.seq);
+});
+
+it("keeps failures, unverified reviews and bare endings separate from reported success", () => {
+  const report: GroupReport = { workerId: 2, pmConversationId: 1, messageId: 9, createdAt: 10,
+    summary: null, status: "done", source: { kind: "ungrouped" } };
+  expect(reportStatus(report, undefined, "done")).toBe("done");
+  expect(reportStatus(report, undefined, "ended")).toBe("done");
+  expect(reportStatus(report)).toBeNull();
+  expect(reportStatus(null, undefined, "ended")).toBeNull();
+  expect(reportStatus(null, undefined, "done")).toBeNull();
+  expect(reportStatus(report, undefined, "cancelled")).toBe("cancelled");
+  expect(reportStatus(report, "turn_failed", "done")).toBe("failed");
+  expect(reportStatus(report, "worktree_failed", "cancelled")).toBe("failed");
+  const withReport = (patch: Partial<GroupReport>) => reportStatus({ ...report, ...patch }, undefined, "done");
+  expect(withReport({ reportedVerdict: "FAIL" })).toBe("failed");
+  expect(withReport({ reportedVerdict: "PASS" })).toBeNull();
+  expect(withReport({ reportedCommit: "a".repeat(40) })).toBeNull();
+  expect(withReport({ status: "gave_up" })).toBe("failed");
+  expect(withReport({ status: "problem" })).toBe("flagged");
+  expect(withReport({ status: "unformatted" })).toBeNull();
+});
+
+it("qualifies partial legacy history counts and keeps the phone group unchanged", () => {
+  const item: HistoryItem = { kind: "worker", conversationId: 3, workerId: 2, title: "Export", finishedAt: 10, outcome: "done", prUrl: null };
+  const group = (desktop: boolean) => <CompletedGroupRow desktop={desktop} partial groupKey="checks" name="Checks"
+    items={[item, { ...item, conversationId: 4, workerId: 3, outcome: "cancelled" }]} finishedAt={10} isExpanded={false} onToggle={vi.fn()} />;
+  const { rerender } = render(group(false));
+  expect(screen.getByRole("button", { name: "Checks, 2 Workers" }).querySelector('[data-status="done"]')).not.toBeNull();
+  rerender(group(true));
+  const row = screen.getByRole("button", { name: "Checks, 2 Workers shown" });
+  expect(row.querySelector(".work-group-icon")).not.toBeNull();
+  expect(row.querySelector("[data-status]")).toBeNull();
 });
 
 function access(pmId: number, online = true): WorkAccess {

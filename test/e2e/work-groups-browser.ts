@@ -71,9 +71,9 @@ async function seed(t: TestContext, dir: string, options: { reportSize?: number;
   return { ids, server };
 }
 
-async function open(t: TestContext, browser: Browser, f: Awaited<ReturnType<typeof seed>>, width = 960, scale = "md", theme = "light") {
-  const page = await browser.newPage({ viewport: { width, height: width === 960 ? 560 : width === 600 ? 800 : 900 },
-    deviceScaleFactor: 2, serviceWorkers: "block", reducedMotion: "reduce", colorScheme: theme === "light" ? "light" : "dark" });
+async function open(t: TestContext, browser: Browser, f: Awaited<ReturnType<typeof seed>>, width = 960, scale = "md", theme = "light", hasTouch = false) {
+  const page = await browser.newPage({ viewport: { width, height: hasTouch ? 720 : width === 960 ? 560 : width === 600 ? 800 : 900 },
+    deviceScaleFactor: 2, hasTouch, serviceWorkers: "block", reducedMotion: "reduce", colorScheme: theme === "light" ? "light" : "dark" });
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("request", r => { if (r.method() !== "GET" && /\/(messages|end|task-groups|graph)$/.test(r.url())) errors.push(r.url()); });
@@ -159,13 +159,17 @@ async function checkPath(page: Page, ids: Record<string, number>, path: string[]
 export function registerGroupTests(browser: () => Browser, root: string) {
   void it("desktop group cold Worker entry", t => coldWorker(t, browser(), join(root, "cold")));
   void it("desktop group original return", t => originalReturn(t, browser(), join(root, "original")));
+  void it("desktop group touch original return", t => originalReturn(t, browser(), join(root, "touch"), true));
   void it("desktop group bounded report window", t => reportWindow(t, browser(), join(root, "window")));
   void it("desktop group legacy evidence", t => legacyEvidence(t, browser(), join(root, "legacy")));
+  void it("desktop Work shows distinct waits, neutral groups and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
   void it("desktop group coexists with graphs and user decisions", async t => coexist(t, browser(), join(root, "coexist")));
   void it("desktop group retained evidence and empty roster", async t => retained(t, browser(), join(root, "retained")));
   void it("desktop group devices and disconnect", { timeout: 30000 }, async t => devices(t, browser(), join(root, "devices")));
   void it("desktop group long history", { timeout: 60000 }, async t => longHistory(t, browser(), join(root, "long")));
-  void it("desktop group paging recovery", async t => recover(t, browser(), join(root, "recover")));
+  for (const input of ["keyboard", "mouse"] as const) {
+    void it("desktop group paging recovery " + input, t => recover(t, browser(), join(root, "recover-" + input), input));
+  }
   void it("desktop group overflow injection", async t => inject(t, browser(), join(root, "inject")));
   void it("desktop group changes", { timeout: 30000 }, async t => changes(t, browser(), join(root, "changes")));
   void it("desktop group stale and denied", { timeout: 30000 }, async t => races(t, browser(), join(root, "races")));
@@ -183,6 +187,98 @@ export function registerGroupTests(browser: () => Browser, root: string) {
       }
     }
   });
+}
+
+async function checkTextStatus(item: ReturnType<typeof row>, status: "failed" | "cancelled", label: string) {
+  const text = item.locator(`[data-work-status="${status}"][data-status="${status}"]`);
+  assert.equal(await text.count(), 1);
+  assert.equal(await text.innerText(), label);
+  assert.ok(await text.isVisible());
+  assert.ok(await text.evaluate(el => el.scrollWidth <= el.clientWidth), label);
+  assert.match(await item.ariaSnapshot(), new RegExp(label));
+  assert.equal(await item.locator("svg:not(.work-row-chevron)").count(), 0);
+}
+
+async function listStates(t: TestContext, browser: Browser, dir: string) {
+  const f = await seed(t, dir);
+  const { ids, server: { ledger } } = f;
+  const owner = ids.session!;
+  const task = { task: "Validate input", noWorktree: true };
+  ledger.hubCall(owner, "ask", { text: "保留多少天的历史记录？" });
+  const start = (title: string, groupId?: number) => {
+    const { worker } = ledger.hubCall(owner, "worker.start", { ...task, title, ...(groupId && { groupId, requestId: "running" }) }).data;
+    const snapshot = ledger.snapshot();
+    const sessionId = snapshot.sessions.find(s => s.conversationId === worker.workerConversationId)!.sessionId;
+    const messageIds = [snapshot.conversations.find(c => c.conversation.id === worker.workerConversationId)!.messages.find(m => m.sender === "pm")!.id];
+    ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds, at: Date.now() });
+    ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds, at: Date.now() });
+    return worker.id;
+  };
+  const running = start("校验导出文件与原始账单的一致性", ids.group);
+  const single = start("检查分栏拖动反馈");
+  const cancelled = ledger.hubCall(owner, "worker.start", { ...task, title: "Retired check" }).data.worker;
+  ledger.hubCall(owner, "worker.end", { workerId: cancelled.id });
+  for (const [width, scale, theme, touch] of [[1440, "md", "light", false], [1440, "md", "dark", false], [960, "xl", "dark", true]] as const) {
+    const page = await open(t, browser, f, width, scale, theme, touch);
+    const name = ["states", width, scale, theme].join("-");
+    const root = scale === "md" ? 16 : 19;
+    const group = row(page, "group:" + ids.group);
+    const other = row(page, "group:" + ids.second);
+    await group.waitFor();
+    await row(page, "worker:" + ids.a).waitFor();
+    assert.match(await group.innerText(), /1 working\s+1 waiting for PM/);
+    assert.match(await other.innerText(), /1 waiting for PM/);
+    for (const entry of [group, other, panel(page).locator('[data-group="Legacy checks"] > button')]) {
+      assert.equal(await entry.locator(".work-group-icon").count(), 1);
+      assert.equal(await entry.locator("[data-status]").count(), 0);
+    }
+    const ask = panel(page).locator('[data-decision-key] [data-status="waiting"]');
+    const wait = panel(page).getByRole("button", { name: /Translate column names/ });
+    const pm = wait.locator('[data-status="waiting_pm"]');
+    assert.match(await wait.innerText(), /Waiting for PM/);
+    assert.equal(await ask.locator("path").getAttribute("d"), await pm.locator("path").getAttribute("d"));
+    const ink = (el: typeof ask) => el.locator("circle").evaluate(c => c.ownerDocument.defaultView.getComputedStyle(c).stroke);
+    const colors = [await ink(ask), await ink(pm)];
+    assert.deepEqual(colors, theme === "light" ? ["rgb(40, 104, 166)", "rgb(94, 61, 134)"] : ["rgb(112, 175, 255)", "rgb(200, 173, 255)"]);
+    const spinner = row(page, "worker:" + single).locator(".loading-ring");
+    assert.equal(await spinner.evaluate(el => el.getAnimations().length), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction('document.querySelector(".work-panel .loading-ring")?.getAnimations().some(a => Number(a.currentTime) > 0)');
+    const animation = await spinner.evaluate(el => {
+      const css = el.ownerDocument.defaultView.getComputedStyle(el);
+      return [css.animationName, css.animationDuration, css.animationTimingFunction, css.animationIterationCount, css.width];
+    });
+    assert.deepEqual(animation, ["spin", "1s", "linear", "infinite", scale === "md" ? "16px" : "19px"]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction('document.querySelector(".work-panel .loading-ring")?.getAnimations().length === 0');
+    assert.equal(await row(page, "worker:" + ids.a).locator('[data-status="done"]').count(), 1);
+    await checkTextStatus(row(page, "worker:" + cancelled.id), "cancelled", "Cancelled");
+    await checkTextStatus(row(page, "worker:" + ids.c), "failed", "Reported review failure");
+    const sizes = await group.evaluate(el => {
+      const font = (node: typeof el) => parseFloat(node.ownerDocument.defaultView.getComputedStyle(node).fontSize);
+      return [".work-item-title", ".type-section-label", ".work-item-meta", ".work-item-sub"].map(selector =>
+        font(el.closest("section")!.querySelector(selector)!));
+    });
+    assert.deepEqual(sizes, [15, 14, 13, 13].map(n => n * root / 16));
+    const height = (await group.boundingBox())!.height;
+    if (touch) assert.ok(height >= 44);
+    console.log(JSON.stringify({ name, touch, height, sizes, colors, animation, reduced: await spinner.evaluate(el => el.getAnimations().length) }));
+    await scan(page, name);
+    if (touch) await group.tap();
+    else await group.click();
+    const member = row(page, "worker:" + running);
+    await member.waitFor();
+    assert.equal(await member.locator(".loading-ring").count(), 1);
+    assert.equal(await row(page, "worker:" + ids.b).locator('[data-status="waiting_pm"]').count(), 1);
+    assert.equal(await row(page, "worker:" + ids.a).locator('[data-status="done"]').count(), 1);
+    await checkTextStatus(row(page, "worker:" + ids.c), "failed", "Reported review failure");
+    const memberSizes = await row(page, "worker:" + ids.c).locator("span[title], .type-work-meta:not([title])")
+      .evaluateAll(nodes => nodes.map(n => parseFloat(n.ownerDocument.defaultView.getComputedStyle(n).fontSize)));
+    assert.deepEqual(memberSizes, [15, 13, 13].map(n => n * root / 16));
+    console.log(JSON.stringify({ name, memberSizes }));
+    await scan(page, "members-" + name);
+    await page.close();
+  }
 }
 
 async function scan(page: Page, name: string) {
@@ -221,7 +317,7 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
   const f = await seed(t, dir);
   const { ids, server } = f;
   const groupId = ids.group!;
-  const long = "Invoice export for emergency dispatches";
+  const long = "Invoice export " + "Unbroken".repeat(3);
   server.ledger.hubCall(ids.session!, "group.set", { groupId, name: long });
   for (let i = 1; i <= 24; i++) {
     const { worker } = server.ledger.hubCall(ids.session!, "worker.start", {
@@ -258,7 +354,7 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
     await review.waitFor();
     await review.scrollIntoViewIfNeeded();
     const before = await offset(page, "worker:" + ids.c);
-    assert.equal(await review.locator('[data-status="failed"]').count(), 1);
+    await checkTextStatus(review, "failed", "Reported review failure");
     await scan(page, "deep-" + suffix);
     await review.click();
     await panel(page).getByRole("button", { name: "View reports" }).waitFor();
@@ -378,6 +474,9 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   await page.getByRole("button", { name: "View all history" }).click();
   await legacy(2).click();
   const old = row(page, "worker:" + (ids.legacy! - 1));
+  assert.equal(await legacy(2).locator(".work-group-icon").count(), 1);
+  await checkTextStatus(old, "cancelled", "Cancelled");
+  await shot(page, "legacy-history");
   await old.click();
   await panel(page).getByRole("status").getByText("Worker ended", { exact: true }).waitFor();
   await back(page);
@@ -445,6 +544,11 @@ async function races(t: TestContext, browser: Browser, dir: string) {
   await panel(page).getByRole("heading", { name: "History" }).waitFor();
   assert.equal(await search(page).count(), 0);
   assert.equal(calls.length, 0);
+  const fallbackReview = panel(page).getByRole("button", { name: /Review CSV escaping/ });
+  await fallbackReview.waitFor();
+  await shot(page, "legacy-service");
+  assert.equal(await fallbackReview.locator("svg[data-status=done]").count(), 0);
+  assert.match(await fallbackReview.innerText(), /Reported/);
   await page.unroute("**/api/state");
   for (const status of [501, 400]) {
     calls.length = 0;
@@ -460,7 +564,7 @@ async function races(t: TestContext, browser: Browser, dir: string) {
   }
 }
 
-async function recover(t: TestContext, browser: Browser, dir: string) {
+async function recover(t: TestContext, browser: Browser, dir: string, input: "keyboard" | "mouse") {
   const f = await seed(t, dir);
   const { ids, server } = f;
   const groupId = ids.group!;
@@ -481,13 +585,31 @@ async function recover(t: TestContext, browser: Browser, dir: string) {
   await active.getByRole("button", { name: "Show more" }).click();
   await active.getByRole("alert").waitFor();
   assert.equal(await visible.count(), 20);
-  await shot(page, "next-error");
+  await shot(page, "next-error-" + input);
   await active.getByRole("button", { name: "Retry" }).click();
   await row(page, "worker:" + ids.b).waitFor();
   assert.equal(await visible.count(), 24);
   await page.getByRole("button", { name: "Group activity" }).click();
-  await panel(page).getByRole("button", { name: "Show more" }).click();
-  await panel(page).getByRole("button", { name: /Reported review failure/ }).click();
+  const more = panel(page).getByRole("button", { name: "Show more" });
+  const review = panel(page).getByRole("button", { name: /Reported review failure/ });
+  await more.waitFor();
+  assert.equal(await review.count(), 0);
+  const cursors: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.searchParams.get("window") === "activity" && url.searchParams.has("cursor")) cursors.push(request.url());
+  });
+  if (input === "mouse") {
+    // Scrolling to the last button triggers edge paging before a click can land.
+    const body = panel(page).locator("[data-panel-body]");
+    await body.hover();
+    await page.mouse.wheel(0, await body.evaluate(el => el.scrollHeight));
+  } else {
+    await more.evaluate(el => el.focus({ preventScroll: true }));
+    await more.and(page.locator(":focus")).press("Enter");
+  }
+  await review.click();
+  assert.equal(cursors.length, 1);
   await page.getByRole("button", { name: "View original message" }).click();
   await page.locator("main [data-highlighted=true]").waitFor();
   assert.equal(await panel(page).count(), 0);
@@ -533,6 +655,7 @@ async function coexist(t: TestContext, browser: Browser, dir: string) {
   await back(page);
   await page.getByRole("button", { name: "View all history" }).click();
   const prior = row(page, "graph:" + graphId);
+  await prior.locator('[data-status="done"]').waitFor();
   await prior.click();
   assert.equal(await prior.getAttribute("aria-expanded"), "true");
   await search(page).fill("release");
@@ -755,12 +878,13 @@ async function coldWorker(t: TestContext, browser: Browser, dir: string) {
   await panel(page).getByRole("button", { name: "View reports" }).waitFor();
 }
 
-async function originalReturn(t: TestContext, browser: Browser, dir: string) {
+async function originalReturn(t: TestContext, browser: Browser, dir: string, touch = false) {
   const f = await seed(t, dir, { reportSize: 8025 });
-  const page = await open(t, browser, f);
-  await row(page, "group:" + f.ids.group).click();
-  await panel(page).getByRole("button", { name: "Group activity" }).click();
-  await panel(page).getByRole("button", { name: "#" + f.ids.c + " Reported" }).click();
+  const page = await open(t, browser, f, 960, touch ? "xl" : "md", touch ? "dark" : "light", touch);
+  const activate = (target: ReturnType<typeof row>) => touch ? target.tap() : target.click();
+  await activate(row(page, "group:" + f.ids.group));
+  await activate(panel(page).getByRole("button", { name: "Group activity" }));
+  await activate(panel(page).getByRole("button", { name: "#" + f.ids.c + " Reported" }));
   const openWorker = panel(page).getByRole("button", { name: "Open Worker" });
   const more = panel(page).getByRole("button", { name: "Show more" });
   const text = panel(page).locator(".whitespace-pre-wrap");
@@ -770,23 +894,26 @@ async function originalReturn(t: TestContext, browser: Browser, dir: string) {
   await more.waitFor();
   assert.equal((await read()).length, 4000);
   for (const size of [8000, 8025]) {
-    await more.click();
+    await activate(more);
     await page.waitForFunction("document.querySelector('.work-panel .whitespace-pre-wrap')?.textContent?.length === " + size);
     await openWorker.focus();
-    await body.evaluate(el => { el.scrollTop = 104; });
+    await body.evaluate((el, top) => { el.scrollTop = top; }, touch ? 40 : 104);
     const before = await read();
-    await openWorker.press("Enter");
+    if (touch) await openWorker.tap();
+    else await openWorker.press("Enter");
     await panel(page).getByRole("button", { name: "View reports" }).waitFor();
-    await back(page);
+    if (touch) await panel(page).getByRole("button", { name: /^Back/ }).first().tap();
+    else await back(page);
     await openWorker.waitFor();
     await openWorker.and(page.locator(":focus")).waitFor();
-    await shot(page, "report-" + size);
+    await shot(page, (touch ? "touch-report-" : "report-") + size);
     if (process.env.WORK_SCREENSHOTS) console.log("report", before, await read());
     assert.deepEqual(await read(), before);
   }
   const source = panel(page).getByRole("button", { name: "View original message" });
   await page.setViewportSize({ width: 600, height: 800 });
-  await source.press("Enter");
+  if (touch) await source.tap();
+  else await source.press("Enter");
   await page.locator("main [data-highlighted=true]").waitFor();
   assert.equal(await panel(page).count(), 0);
   await page.goBack();
@@ -824,8 +951,10 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   const page = await open(t, browser, f);
   const group = panel(page).getByRole("button", { name: "Legacy checks, 3 Workers" });
   const legacy = (index: number) => row(page, "worker:" + (f.ids.legacy! - 2 + index));
-  async function check() {
-    for (const [index, fact] of ["Reported review failure", "Review not verified", "Worker ended"].entries()) {
+  async function check(last: "Cancelled" | "Worker ended") {
+    await checkTextStatus(legacy(0), "failed", "Reported review failure");
+    if (last === "Cancelled") await checkTextStatus(legacy(2), "cancelled", last);
+    for (const [index, fact] of ["Reported review failure", "Review not verified", last].entries()) {
       const item = legacy(index);
       assert.match(await item.ariaSnapshot(), new RegExp(fact));
       assert.equal(await item.locator("[data-work-status=done]").count(), 0);
@@ -835,13 +964,19 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   await group.click();
   await legacy(0).waitFor();
   await shot(page, "legacy");
+  await page.setViewportSize({ width: 320, height: 800 });
+  await checkTextStatus(legacy(0), "failed", "Reported review failure");
+  await shot(page, "legacy-narrow");
+  await page.setViewportSize({ width: 960, height: 560 });
   if (process.env.WORK_SCREENSHOTS) console.log("legacy", await legacy(0).ariaSnapshot());
-  await check();
+  await check("Cancelled");
   assert.equal(await panel(page).getByRole("button", { name: /Side discussion/ }).count(), 0);
   await page.getByRole("button", { name: "View all history" }).click();
-  await panel(page).getByRole("button", { name: "Side discussion, done" }).waitFor();
+  const chatRow = panel(page).getByRole("button", { name: "Side discussion, side chat ended", exact: true });
+  await chatRow.waitFor();
+  assert.equal(await chatRow.locator("[data-work-status=done]").count(), 0);
   await group.click();
-  await check();
+  await check("Cancelled");
   assert.equal(await legacy(0).locator("..").getByRole("link").getAttribute("href"), "https://github.com/example/project/pull/123");
   assert.ok((await legacy(0).boundingBox())!.x > (await group.boundingBox())!.x);
   await legacy(0).click();
@@ -850,7 +985,7 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   await legacy(0).and(page.locator(":focus")).waitFor();
   await search(page).fill("Validate totals");
   await panel(page).getByRole("region", { name: "Workers" }).waitFor();
-  await check();
+  await check("Worker ended");
 }
 
 async function reportWindow(t: TestContext, browser: Browser, dir: string) {

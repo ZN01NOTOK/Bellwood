@@ -109,6 +109,37 @@
   font-weight: 400;
   line-height: 1.25rem;
 }
+@utility type-work-title {
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: 1.25rem;
+}
+@utility type-work-section {
+  font-size: var(--text-nav);
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+@utility type-work-count {
+  font-size: var(--text-nav);
+  font-weight: 400;
+  line-height: 1.25rem;
+}
+@utility type-work-link {
+  font-size: var(--text-nav);
+  font-weight: 500;
+  line-height: 1.25rem;
+}
+@utility type-work-meta {
+  font-size: var(--text-label);
+  font-weight: 400;
+  line-height: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+@utility type-work-reference {
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: 1.125rem;
+}
 @utility type-section-label {
   font-size: var(--text-minor);
   font-weight: 600;
@@ -2686,6 +2717,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 }
 .work-item-lead {
   display: flex;
+  width: 1rem;
   height: 1.25rem;
   flex-shrink: 0;
   align-items: center;
@@ -2721,6 +2753,52 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   grid-column: -3;
   grid-row: 1;
   color: var(--muted-foreground);
+}
+.work-list [data-panel-section-header] > .type-section-label,
+.work-list .work-day-header {
+  @apply type-work-section;
+}
+.work-list [data-panel-section-header] > .type-row {
+  @apply type-work-count;
+}
+.work-list .work-history-link {
+  @apply type-work-link;
+}
+.work-list .work-item-title,
+.work-list .work-completed-trigger > .type-row {
+  @apply type-work-title;
+}
+.work-list :is(.work-item-meta, .work-item-sub, .work-completed-time) {
+  @apply type-work-meta;
+}
+.work-list :is(.work-completed-pr, [data-control="group"]) {
+  @apply type-work-reference;
+}
+.work-list .work-item-row:has(.work-item-sub),
+.work-record > [data-panel-row] {
+  padding-inline: var(--row-bleed-x);
+}
+.work-list .work-item-row:has(.work-item-sub),
+.work-record > [data-panel-row],
+.work-completed-trigger > .work-record-text {
+  padding-block: 0.375rem;
+}
+.work-list .work-item-row:has(.work-item-sub),
+.work-record-text {
+  row-gap: 0.125rem;
+}
+.work-record span[data-work-status] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.work-item-sub > .work-group-summary {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  max-width: 100%;
+}
+.work-completed-trigger > .work-group-icon {
+  align-self: center;
 }
 .work-item-split:has([data-work-graph-menu]) {
   display: grid;

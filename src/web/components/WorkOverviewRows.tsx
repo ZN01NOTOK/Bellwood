@@ -1,5 +1,5 @@
 import { useWorkAccess } from "../work-visit.ts";
-import { groupSummary } from "../worker-facts.ts";
+import { activityFact, groupSummary } from "../worker-facts.ts";
 import { memo, useCallback, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
@@ -9,10 +9,10 @@ import type { WorkerEntry } from "../selectors.ts";
 import { ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { PanelRow } from "../ui/panel.tsx";
 import type { DecisionItem, GraphWorkItem, GroupWorkItem } from "../work-overview-model.ts";
-import { WORK_STATUS_META, workerWorkStatusOf, type WorkStatus } from "../work-status.ts";
+import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
 import { GraphBody, type OpenStepCard } from "./GraphCard.tsx";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { listStatusInText, workStatusData, WorkGroupIcon, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNode; fullTitle?: string }) {
   return (
@@ -26,7 +26,7 @@ function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNo
 function StatusLead({ status, workerId }: { status: WorkStatus; workerId?: WorkerId | null }) {
   return (
     <span className="work-item-lead">
-      <WorkStatusIcon status={status} workerId={workerId ?? null} statusSource="row" />
+      {!listStatusInText(status) && <WorkStatusIcon tone="list" status={status} workerId={workerId ?? null} statusSource="row" />}
     </span>
   );
 }
@@ -80,8 +80,7 @@ export const WorkerRow = memo(function WorkerRow({
   onOpenWorker: (id: ConversationId) => void;
 }) {
   const title = cleanWorkerTitle(worker.title);
-  const status = workerWorkStatusOf(worker);
-  const label = WORK_STATUS_META[status].detailLabel;
+  const { status, label } = activityFact(worker);
   return (
     <li
       className="work-item"
@@ -94,13 +93,14 @@ export const WorkerRow = memo(function WorkerRow({
         density="standard"
         bleed="none"
         className="work-item-row"
-        aria-label={`${title}, ${WORK_STATUS_META[status].ariaLabel}`}
+        aria-label={`${title}, ${status === "waiting_pm" ? label : WORK_STATUS_META[status].ariaLabel}`}
         title={worker.title}
         onClick={() => onOpenWorker(worker.conversationId)}
       >
         <StatusLead status={status} workerId={worker.workerId} />
         <span className="work-item-title min-w-0 flex-1 truncate text-left" title={worker.title}>{title}</span>
-        {status !== "running" && <span className="work-item-meta type-meta shrink-0">{label}</span>}
+        {status !== "running" && <span className="work-item-meta type-meta shrink-0"
+          {...(listStatusInText(status) && workStatusData(status, worker.workerId, "row"))}>{label}</span>}
         <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
       </PanelRow>
     </li>
@@ -117,37 +117,28 @@ export const GroupRow = memo(function GroupRow({
   const [open, setOpen] = useState(false);
   const toggle = useCallback(() => setOpen((v) => !v), []);
   const access = useWorkAccess();
-  const label = WORK_STATUS_META[item.status].detailLabel;
   const groupId = item.groupId;
-  if (groupId && access) {
-    const summary = groupSummary(item.workers);
-    return <li className="work-item" data-work-row={"group:" + groupId}>
-      <PanelRow density="comfortable" bleed="none" className="work-item-row" title={item.name}
-        aria-label={item.name + " G" + groupId + ", " + summary.join(", ")}
-        onClick={() => access.open({ view: "group", groupId })}>
-        <StatusLead status={item.status} />
-        <RowText title={item.name} sub={<span className="flex gap-3">{summary.slice(0, 2).map(s => <span key={s}>{s}</span>)}</span>} />
-        <span className="work-item-meta type-meta shrink-0 tabular-nums">G{groupId}</span>
-        <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
-      </PanelRow>
-    </li>;
-  }
+  const enter = groupId && access ? () => access.open({ view: "group", groupId }) : undefined;
+  const summary = groupSummary(item.workers);
+  const name = enter ? `${item.name} G${groupId}` : `${item.name}, ${item.workers.length} Workers`;
   return (
-    <li className="work-item" data-group={item.name}>
+    <li className="work-item" data-group={enter ? undefined : item.name} data-work-row={enter ? "group:" + groupId : undefined}>
       <PanelRow
         density="comfortable"
         bleed="none"
         className="work-item-row"
-        aria-expanded={open}
-        aria-label={`${item.name}, ${item.workers.length} Workers, ${WORK_STATUS_META[item.status].ariaLabel}`}
-        onClick={toggle}
+        title={item.name}
+        aria-expanded={enter ? undefined : open}
+        aria-label={name + ", " + summary.join(", ")}
+        onClick={enter ?? toggle}
       >
-        <StatusLead status={item.status} />
-        <RowText title={item.name} sub={`${item.workers.length} Workers`} />
-        {item.status !== "running" && <span className="work-item-meta type-meta shrink-0">{label}</span>}
-        <ChevronDown className={cn("work-row-chevron size-4 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />
+        <span className="work-item-lead"><WorkGroupIcon /></span>
+        <RowText title={item.name} sub={<span className="work-group-summary">{summary.map(s => <span key={s}>{s}</span>)}</span>} />
+        {enter && <span className="work-item-meta type-meta shrink-0 tabular-nums">G{groupId}</span>}
+        {enter ? <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" /> :
+          <ChevronDown className={cn("work-row-chevron size-4 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />}
       </PanelRow>
-      {open && (
+      {!enter && open && (
         <ul aria-label={`${item.name} Workers`}>
           {item.workers.map((worker) => (
             <WorkerRow key={worker.conversationId} worker={worker} nested onOpenWorker={onOpenWorker} />
@@ -181,7 +172,9 @@ export const GraphRow = memo(function GraphRow({
   const { graph, focus } = item;
   const sub = focus === null ? null : (
     <>
-      <span>{focus.label}</span>
+      <span {...(listStatusInText(item.status) && workStatusData(item.status))}>
+        {focus.label === WORK_STATUS_META.waiting_pm.detailLabel ? "Waiting for PM" : focus.label}
+      </span>
       {focus.title !== "" && <span className="work-item-sub-step">{focus.title}</span>}
     </>
   );

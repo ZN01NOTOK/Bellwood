@@ -7,11 +7,12 @@ import { Clock } from "../ui/icons.ts";
 import { PanelBody, PanelHeader, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { useWorkAnchor } from "../useWorkAnchor.ts";
 import { useWorkPage, type WorkResult } from "../useWorkPage.ts";
-import { reportLabel, sourceLabel } from "../worker-facts.ts";
+import { reportLabel, reportStatus, sourceLabel } from "../worker-facts.ts";
 import { FinishedLabel } from "./CompletedTab.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { WorkPanel } from "./WorkPanel.tsx";
-import { CompletedRecords, FactIcon, Members, RecordRow, WorkPaging, type DesktopProps } from "./WorkRecords.tsx";
+import { WorkGroupIcon } from "./WorkStatusIcon.tsx";
+import { CompletedRecords, Members, RecordRow, WorkPaging, type DesktopProps } from "./WorkRecords.tsx";
 
 export function DesktopWork(props: DesktopProps & { children: React.ReactNode }) {
   const { access } = props;
@@ -101,7 +102,7 @@ function Results({ props, search }: { props: DesktopProps; search: string }) {
   const ready = !!list.first && (!search || !!groups.first);
   const anchor = useWorkAnchor(access, ready, list);
   const empty = ready && !list.first?.total && !groups.first?.total;
-  return <PanelBody mode="virtual" {...anchor}>
+  return <PanelBody mode="virtual" className="work-list" {...anchor}>
     <div className="px-[var(--row-bleed-x)]">
       {empty ? <PanelState variant="empty" message={search ? "No matches" : "No work history"} /> :
         !search ? <CompletedRecords props={props} list={list} /> : <>
@@ -112,7 +113,7 @@ function Results({ props, search }: { props: DesktopProps; search: string }) {
               {groups.pages.map(page => page.kind === "groups" && page.items.map(group => {
                 const recent = group.recentMember;
                 return <div key={group.id} data-work-row={"group:" + group.id}>
-                  <RecordRow title={group.name} time={"G" + group.id}
+                  <RecordRow title={group.name} icon={<WorkGroupIcon />} time={"G" + group.id}
                     sub={group.matchedName ? "Previously " + group.matchedName : recent ? "#" + recent.workerId + " " + recent.title : undefined}
                     action={() => access.open({ view: "group", groupId: group.id })} />
                 </div>;
@@ -139,7 +140,7 @@ function Roster({ props, active, groupId }: { props: DesktopProps; active: WorkR
   if (!active.first?.total && !history.first?.total) return <PanelBody mode="edge" {...anchor}>
     <PanelState variant="empty" message="No current members" />
   </PanelBody>;
-  return <PanelBody mode="scroll" {...anchor}>
+  return <PanelBody mode="scroll" className="work-list" {...anchor}>
     <Members props={props} list={active} label="Active" />
     <Members props={props} list={history} label="History" />
   </PanelBody>;
@@ -163,7 +164,7 @@ function EvidenceRow({ props, report }: { props: DesktopProps; report: GroupRepo
   const { groupId } = target;
   return <RecordRow title={"#" + report.workerId + "  " + reportLabel(report)}
     sub={(report.beforeJoin ? "Before joining G" + groupId + "   " : "") + sourceLabel(report)}
-    icon={<FactIcon report={report} />} time={<FinishedLabel finishedAt={report.createdAt} />}
+    status={reportStatus(report)} statusInTitle time={<FinishedLabel finishedAt={report.createdAt} />}
     action={() => props.access.open({ view: "original", groupId, messageId: report.messageId, workerId: report.workerId })} />;
 }
 
@@ -175,8 +176,8 @@ function Activity(props: DesktopProps) {
     : target.view === "original" ? { groupId: target.groupId, messageId: target.messageId } : null);
   const anchor = useWorkAnchor(access, !!list.first, target.view !== "original" ? list : undefined);
   if (target.view === "original") return <Original list={list} props={props} anchor={anchor} />;
-  return <PanelBody mode="scroll" {...anchor} paddedTop>
-    {list.first?.kind === "history" && <p className="type-row wrap-anywhere">{list.first.group.name}</p>}
+  return <PanelBody mode="scroll" className="work-list" {...anchor} paddedTop>
+    {list.first?.kind === "history" && <p className="type-work-title wrap-anywhere">{list.first.group.name}</p>}
     <WorkPaging list={list} before />
     <div className="work-item-list">
       {list.pages.map(page => page.kind === "history" ? page.items.map(event =>

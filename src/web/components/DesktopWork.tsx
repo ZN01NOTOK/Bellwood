@@ -174,7 +174,7 @@ function Activity(props: DesktopProps) {
     : target.view === "reports" ? { window: "reports", groupId: target.groupId, workerId: target.workerId }
     : target.view === "original" ? { groupId: target.groupId, messageId: target.messageId } : null);
   const anchor = useWorkAnchor(access, !!list.first, target.view !== "original" ? list : undefined);
-  if (target.view === "original") return <Original list={list} props={props} />;
+  if (target.view === "original") return <Original list={list} props={props} anchor={anchor} />;
   return <PanelBody mode="scroll" {...anchor} paddedTop>
     {list.first?.kind === "history" && <p className="type-row wrap-anywhere">{list.first.group.name}</p>}
     <WorkPaging list={list} before />
@@ -193,21 +193,20 @@ function Activity(props: DesktopProps) {
   </PanelBody>;
 }
 
-function Original({ props, list }: { props: DesktopProps; list: WorkResult }) {
+function Original({ props, list, anchor }: { props: DesktopProps; list: WorkResult; anchor: ReturnType<typeof useWorkAnchor> }) {
   const report = list.first?.kind === "original" && list.first.items[0];
   const target = props.access.visit.target;
-  if (target.view !== "original" || !report || report.workerId !== target.workerId || report.messageId !== target.messageId) {
+  if (target.view !== "original" || !report) {
     return list.loading ? <PanelState variant="loading" /> : <PanelState variant="error" message="Original message unavailable" onRetry={list.retry} />;
   }
-  return <PanelBody mode="scroll" paddedTop>
-    <div className="flex flex-col gap-2 wrap-anywhere">
+  return <PanelBody mode="scroll" paddedTop {...anchor}>
+    <div data-work-row={"report:" + report.messageId} className="flex flex-col gap-2 wrap-anywhere">
       <p className="type-row">#{report.workerId} {reportLabel(report)}</p>
       <p className="type-meta flex flex-wrap gap-3 tabular-nums text-muted-foreground"><span>M{report.messageId}</span><time>{new Date(report.createdAt).toLocaleString()}</time></p>
       <p className="type-row flex flex-wrap gap-3">{report.beforeJoin && <span>Before joining G{target.groupId}</span>}<span>{sourceLabel(report)}</span></p>
       {report.reportedCommit && <p className="type-row">Reported commit (unverified) {report.reportedCommit}</p>}
-      {report.workerConversationId && <Button variant="ghost" className="self-start" onClick={() => props.onOpenWorker(report.workerConversationId!)}>Open Worker</Button>}
-      {report.pmConversationId === props.access.pmConversationId &&
-        <Button variant="ghost" className="self-start" onClick={() => props.onOpenAsk(report.messageId)}>View original message</Button>}
+      {report.workerConversationId && <Button data-control="worker" variant="ghost" className="self-start" onClick={() => props.onOpenWorker(report.workerConversationId!)}>Open Worker</Button>}
+      <Button data-control="message" variant="ghost" className="self-start" onClick={() => props.onOpenAsk(report.messageId)}>View original message</Button>
       <WorkPaging list={list} before />
       <div className="whitespace-pre-wrap">{list.pages.map(p => p.kind === "original" ? p.items[0]?.text : "").join("")}</div>
       <WorkPaging list={list} />

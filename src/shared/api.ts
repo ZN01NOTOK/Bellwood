@@ -250,7 +250,7 @@ export interface ConversationSnapshot {
 }
 
 export interface StateSnapshot {
-  workCapabilities?: typeof WORK_CAPABILITIES;
+  workCapabilities?: typeof WORK_CAPABILITIES & { windows?: boolean };
   seq: number;
   pms: Pm[];
   projects: Project[];

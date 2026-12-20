@@ -22,7 +22,7 @@ it("serves the same scoped pages through authenticated GET and rejects mixed, st
     const login = await app.inject({ method: "GET", url: "/auth?token=" + token, headers: { host } });
     const cookie = String(login.headers["set-cookie"]).split(";")[0]!;
     const get = (path: string) => app.inject({ method: "GET", url: path, headers: { host, cookie } });
-    expect((await get(API_PATHS.state)).json().workCapabilities.groups).toBe(true);
+    expect((await get(API_PATHS.state)).json().workCapabilities).toMatchObject({ groups: true, windows: true });
     const page = (await get(url)).json();
     expect(page).toEqual(f.ledger.taskGroupPage(pmId, { groupId, section: "active", limit: 1 }));
     expect((await get(url + "&cursor=" + page.next)).json().items[0].workerId).toBe(first.id);

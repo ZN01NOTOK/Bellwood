@@ -27,6 +27,7 @@ export class WorkVisit {
     delete this.anchor;
     delete this.expanded;
     delete this.focusAction;
+    delete this.original;
   }
   search(text: string) {
     this.target = { view: "history", search: text };
@@ -34,12 +35,18 @@ export class WorkVisit {
     delete this.expanded;
   }
   remember(anchor?: WorkAnchor) { this.anchor = anchor; }
+  rememberOriginal(pageParams?: readonly unknown[]) {
+    const cursor = pageParams?.[0];
+    if (pageParams?.length) this.original = { cursor: typeof cursor === "string" ? cursor : null, count: pageParams.length };
+    else delete this.original;
+  }
   focus(action?: "menu" | "activity" | "reports") {
     if (this.anchor && action) this.anchor.control = "";
     this.focusAction = action;
   }
   expand(key?: string) { this.expanded = key; }
   anchor?: WorkAnchor;
+  original?: { cursor: string | null; count: number };
   expanded?: string;
   focusAction?: "menu" | "activity" | "reports";
 }

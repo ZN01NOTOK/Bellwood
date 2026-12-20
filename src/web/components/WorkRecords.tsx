@@ -52,9 +52,9 @@ export function RecordRow({ title, sub, action, icon, time, extra }: {
   </div>;
 }
 
-function WorkerRecord({ worker, props, time, group, prUrl }: {
+function WorkerRecord({ worker, props, time, group, prUrl, nested }: {
   worker: GroupMember | Extract<HistoryItem, { kind: "worker" }>; props: DesktopProps; time?: React.ReactNode;
-  group?: TaskGroup; prUrl?: string | null;
+  group?: TaskGroup; prUrl?: string | null; nested?: boolean;
 }) {
   const report = worker.latestReport;
   const ended = !("status" in worker) || worker.status === "ended";
@@ -63,7 +63,7 @@ function WorkerRecord({ worker, props, time, group, prUrl }: {
   const active = !ended && current ? activityFact(current, report, worker.failure) : null;
   const sub = active?.label ?? reportLabel(report, worker.failure);
   const label = prLabelOf(prUrl ?? null);
-  return <div data-work-row={"worker:" + worker.workerId}>
+  return <div data-work-row={"worker:" + worker.workerId} className={nested ? "pl-6" : undefined}>
     <RecordRow title={"#" + worker.workerId + " " + cleanWorkerTitle(worker.title)} time={time} sub={sub}
       icon={active ? <WorkStatusIcon status={active.status} /> : <FactIcon report={report} failure={worker.failure} />}
       action={() => props.onOpenWorker(worker.conversationId)}
@@ -108,8 +108,8 @@ export function CompletedRecords({ props, list, recent }: { props: DesktopProps;
   };
   function record(item: HistoryItem, nested = false) {
     const key = item.kind === "graph" ? "graph:" + item.graphId : "worker:" + item.workerId;
-    if (item.kind === "worker" && !nested && item.workerKind !== "side_chat") {
-      return <WorkerRecord key={key} worker={item} group={item.taskGroup} props={props} prUrl={item.prUrl}
+    if (item.kind === "worker" && item.workerKind !== "side_chat") {
+      return <WorkerRecord key={key} worker={item} group={item.taskGroup} props={props} prUrl={item.prUrl} nested={nested}
         time={recent ? <FinishedLabel finishedAt={item.finishedAt} /> : formatClockTime(item.finishedAt)} />;
     }
     return <div key={key} data-work-row={key}>

@@ -30,7 +30,7 @@ it("distinguishes a pending user approval from an idle failed review and PM wait
     event: "report", reportedVerdict: "FAIL", status: "done", taskGroupAtReport: taskGroup,
   } });
   const state = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
-    pms: [makePm({ id: 1 })], workCapabilities: WORK_CAPABILITIES,
+    pms: [makePm({ id: 1 })], workCapabilities: { ...WORK_CAPABILITIES, windows: true },
     conversations: [makeConvSnapshot([report], { conversation: { id: 1, pmId: 1 } }),
       ...[3, 4].map(workerId => ({ taskGroup, ...makeConvSnapshot([], { workerId, conversation: { kind: "worker", id: workerId * 10, pmId: 1 } }) }))],
     sessions: [3, 4].map(id => makeSession({ sessionId: id, conversationId: id * 10, pmId: 1, activity: "idle" })),

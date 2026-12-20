@@ -828,7 +828,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     ...base,
     phase: "ready",
     seq: snapshot.seq,
-    groupsEnabled: snapshot.workCapabilities?.groups === true, workRevision: {},
+    groupsEnabled: snapshot.workCapabilities?.groups === true && snapshot.workCapabilities.windows === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},
     settledCards: [],

@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import type { Duplex } from "node:stream";
-import { WIN_HELPER_PROBE_TIMEOUT_MS, WIN_JOB_FRAME_BYTES, WIN_JOB_ID_BYTES } from "../../../shared/limits.ts";
+import { OBSERVER_FRAME_BYTES, OBSERVER_LAUNCH_ID_BYTES, WIN_HELPER_PROBE_TIMEOUT_MS } from "../../../shared/limits.ts";
 
 export interface JobTicket {
   launchId: string;
@@ -21,7 +21,7 @@ function deferred<T>() {
 export function watchWindowsJob(ticket: JobTicket, launch: (id: string) => ChildProcess) {
   const { launchId } = ticket;
   const bytes = Buffer.from(launchId);
-  if (!bytes.length || bytes.length > WIN_JOB_ID_BYTES || bytes.toString() !== launchId) throw new Error("Invalid launch id");
+  if (!bytes.length || bytes.length > OBSERVER_LAUNCH_ID_BYTES || bytes.toString() !== launchId) throw new Error("Invalid launch id");
   const id = bytes.toString("base64url");
   const prefix = `1 ${id} `;
   const observer = launch(id);
@@ -109,7 +109,7 @@ export function watchWindowsJob(ticket: JobTicket, launch: (id: string) => Child
     for (const byte of chunk) {
       if (settled) return;
       if (byte === 10 && accept(line)) line = "";
-      else if (byte >= 32 && byte <= 126 && line.length < WIN_JOB_FRAME_BYTES - 1) line += String.fromCharCode(byte);
+      else if (byte >= 32 && byte <= 126 && line.length < OBSERVER_FRAME_BYTES - 1) line += String.fromCharCode(byte);
       else return fail("invalid Job receipt");
     }
   });
@@ -139,7 +139,7 @@ export function watchWindowsJob(ticket: JobTicket, launch: (id: string) => Child
 
   function signal(sig: "SIGINT" | "SIGKILL"): boolean {
     if (settled || exited !== undefined || stopping || (phase !== "go" && phase !== "started") || !control?.writable ||
-        control.writableLength > WIN_JOB_FRAME_BYTES || (sig !== "SIGINT" && sig !== "SIGKILL")) return false;
+        control.writableLength > OBSERVER_FRAME_BYTES || (sig !== "SIGINT" && sig !== "SIGKILL")) return false;
     if (sig === "SIGKILL") {
       stopping = true;
       bound();

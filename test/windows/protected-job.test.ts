@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -12,11 +12,16 @@ import * as helpers from "../../src/daemon/platform/win32/helper-bins.ts";
 import { observeWindowsJob } from "../../src/daemon/platform/win32/process-tree.ts";
 import { watchWindowsJob } from "../../src/daemon/platform/win32/protected-job.ts";
 import { writeDiagLog } from "./diag-helper.ts";
+import { bounded, cleanupHolder, holder, startLocked, traced, waitLocked, writer, type Session } from "./job-lock.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
   vi.restoreAllMocks();
-  while (cleanup.length) await cleanup.pop()!();
+  const errors = [];
+  while (cleanup.length) {
+    try { await cleanup.pop()!(); } catch (err) { errors.push(err); }
+  }
+  if (errors.length) throw new AggregateError(errors, "Job cleanup failed");
 });
 
 function directory() {
@@ -39,46 +44,38 @@ function ticket() {
   return { launchId: randomUUID(), register: vi.fn(() => true), go: vi.fn(() => true) };
 }
 
-type Session = ReturnType<typeof observeWindowsJob>;
-
 function track(s: Session) {
   cleanup.push(async () => {
     if (!s.cancel()) s.signal("SIGKILL");
-    await s.closed;
+    await bounded("cleanup close", s.closed);
   });
   s.stderr.on("data", (data) => writeDiagLog("protected-job", data.toString()));
   return s;
 }
 
 const marker = 'require("node:fs").writeFileSync("ran", String(process.pid));';
-const writer = marker + `
-  const { spawn } = require("node:child_process");
-  const ps = require("node:path").join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
-  const leaf = spawn(ps, ["-NoProfile", "-NonInteractive", "-Command",
-    "$ErrorActionPreference='Stop'; $f=[IO.File]::Open('held', 'Create', 'Write', 'None'); [Console]::WriteLine($PID); [void][Threading.ManualResetEvent]::new($false).WaitOne(60000); $f.Dispose()"
-  ], { detached: true, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-  require("node:readline").createInterface({ input: leaf.stdout }).once("line", line => {
-    if (Number(line) !== leaf.pid) process.exit(99);
-    require("node:fs").writeFileSync("leaf", line);
-    console.log("locked");
-  });
-  process.stdin.once("data", () => process.exit(23));
-`;
 
-async function startLocked(s: Session, cwd: string) {
-  const locked = once(createInterface({ input: s.stdout }), "line");
-  expect(await s.ready).toBe(true);
-  expect(existsSync(join(cwd, "ran"))).toBe(false);
-  expect(s.go(() => true)).toBe(true);
-  expect(String((await locked)[0])).toBe("locked");
-  const target = Number(readFileSync(join(cwd, "ran"), "utf8"));
-  const leaf = Number(readFileSync(join(cwd, "leaf"), "utf8"));
-  expect(await s.started).toBe(target);
-  expect(leaf).toBeGreaterThan(1);
-  const file = join(cwd, "held");
-  expect(() => readFileSync(file)).toThrow(expect.objectContaining({ code: "EBUSY" }));
-  writeDiagLog("protected-job", JSON.stringify({ launchId: s.launchId, target, leaf, locked: true }));
-  return file;
+function lockRequest() {
+  const cwd = directory();
+  writeFileSync(join(cwd, "held.dll"), "locked-bytes");
+  cleanup.push(() => cleanupHolder(cwd));
+  const input = request(cwd, writer);
+  input.args.push(...holder);
+  return input;
+}
+
+async function finish(job: Awaited<ReturnType<typeof startLocked>>, action: string, note: (event: string) => void) {
+  const { s } = job;
+  job.busy();
+  note(`${action} ${s.launchId}`);
+  if (action === "main") s.stdin.end("exit");
+  else expect(s.signal("SIGKILL")).toBe(true);
+  const empty = s.tree.then(proof => {
+    expect(proof).toEqual({ launchId: s.launchId, kind: "empty" });
+    job.released();
+  });
+  const [main] = await bounded("main and empty", Promise.all([s.main, empty]));
+  expect(main).toEqual({ kind: "exit", code: action === "main" ? 23 : 1 });
 }
 
 describe.runIf(process.platform === "win32")("protected fusa-run on Windows", () => {
@@ -132,30 +129,59 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
     expect(output).toBe(legacy.stdout);
   }, 30_000);
 
-  it.each(["main", "kill"])("releases the background lock on %s and leaves another Job running", async (action) => {
-    const cwd = directory();
-    const a = track(observeWindowsJob(ticket(), request(cwd, writer)));
-    const file = await startLocked(a, cwd);
-    const other = directory();
-    const b = track(observeWindowsJob(ticket(), request(other, writer)));
-    const otherFile = await startLocked(b, other);
-    if (action === "main") a.stdin.end("exit");
-    else expect(a.signal("SIGKILL")).toBe(true);
-    expect(await a.main).toEqual({ kind: "exit", code: action === "main" ? 23 : 1 });
-    const proof = await a.tree;
-    expect(proof.kind).toBe("empty");
-    expect(readFileSync(file)).toHaveLength(0);
-    expect(() => readFileSync(otherFile)).toThrow(expect.objectContaining({ code: "EBUSY" }));
-    writeDiagLog("protected-job", JSON.stringify({ action, proof, unlocked: true, otherLocked: true }));
-    b.stdin.end("exit");
-    expect(await b.main).toEqual({ kind: "exit", code: 23 });
-    expect((await b.tree).kind).toBe("empty");
-    expect(readFileSync(otherFile)).toHaveLength(0);
-  }, 45_000);
+  it("verifies the detached lock holder independently of the runner", () => traced(async note => {
+    const { cwd, env } = lockRequest();
+    const child = spawn(holder[0], holder.slice(1), {
+      cwd, env, detached: true, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
+    });
+    note(`standalone pid=${child.pid}`);
+    let failure: string | undefined;
+    child.once("error", err => { failure = String(err); });
+    child.stderr.on("data", chunk => note(String(chunk).slice(0, 512)));
+    const closed = new Promise<number | null>(resolve => child.once("close", (code, signal) => {
+      failure ??= `exit ${code} signal ${signal}`;
+      note(failure);
+      resolve(code);
+    }));
+    cleanup.push(async () => {
+      if (child.pid && child.exitCode === null && !child.signalCode) child.kill();
+      await bounded("standalone close", closed);
+    });
+    const lock = await waitLocked(cwd, note, () => failure, child.pid);
+    writeFileSync(join(cwd, "release"), "1");
+    expect(await bounded("standalone exit", closed)).toBe(0);
+    lock.released();
+  }), 20_000);
 
-  it.each(["runner", "pipe"])("keeps the launch unknown after loss of the %s", async (loss) => {
-    const cwd = directory();
-    const input = request(cwd, writer);
+  it("reports a silent holder exit 7 before readiness", () => traced(async note => {
+    const input = lockRequest();
+    input.args[input.args.length - 1] = "exit 7";
+    const s = track(observeWindowsJob(ticket(), input));
+    await expect(startLocked(s, input.cwd, note)).rejects.toThrow("holder exit 7 ");
+    expect(await bounded("early main", s.main)).toEqual({ kind: "exit", code: 7 });
+    expect(existsSync(join(input.cwd, "ready"))).toBe(false);
+  }), 20_000);
+
+  it.each(["main", "kill"])("releases the background lock on %s and leaves another Job running", action => traced(async note => {
+    const launch = (name: string) => {
+      const input = lockRequest();
+      return startLocked(track(observeWindowsJob(ticket(), input)), input.cwd, event => note(name + " " + event));
+    };
+    const a = await launch("A");
+    const b = await launch("B");
+    expect(b.s.launchId).not.toBe(a.s.launchId);
+    expect(b.s.observerPid).not.toBe(a.s.observerPid);
+    expect(b.leaf).not.toBe(a.leaf);
+    await finish(a, action, note);
+    expect(process.kill(b.target, 0)).toBe(true);
+    note("verify B after A empty");
+    await finish(b, "main", note);
+    await bounded("both closed", Promise.all([a.s.closed, b.s.closed]));
+  }), 45_000);
+
+  it.each(["runner", "pipe"])("keeps the launch unknown after loss of the %s", loss => traced(async note => {
+    const input = lockRequest();
+    const { cwd } = input;
     let runner!: ChildProcess;
     const s = track(watchWindowsJob(ticket(), (id) => {
       runner = spawn(helpers.requireWinHelperBinary("fusa-run.exe"), ["--exit-ticket", id, "--cwd", cwd, "--", input.command, ...input.args], {
@@ -163,13 +189,17 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
       });
       return runner;
     }));
-    const file = await startLocked(s, cwd);
+    const job = await startLocked(s, cwd, note);
+    job.busy();
+    expect(runner.stdio[3]!.destroyed).toBe(false);
+    note("lose " + loss);
     if (loss === "runner") expect(runner.kill("SIGKILL")).toBe(true);
     else runner.stdio[3]!.destroy();
+    expect((await bounded("lost tree", s.tree)).kind).toBe("unknown");
+    await bounded("lost close", s.closed);
+    await vi.waitFor(job.released, { timeout: 8_000 });
     expect((await s.tree).kind).toBe("unknown");
-    await s.closed;
-    await vi.waitFor(() => expect(readFileSync(file)).toHaveLength(0), { timeout: 8_000 });
-  }, 30_000);
+  }), 30_000);
 
   it("refuses missing helpers, missing targets, nested runners, MXC and cancelled registration", async () => {
     const cwd = directory();

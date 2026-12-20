@@ -45,7 +45,7 @@ it("rolls back the exit schema, preserves the v77 backup and reinstalls the slot
       expect(() => migrate(db, dir)).toThrow(/injected_failure/);
       expect(userVersion(db)).toBe(77);
       expect(db.all(`SELECT name FROM sqlite_master WHERE name IN
-        ('worker_executions','worker_pending_launches','worker_launch_guards','worker_launches_by_execution')`)).toEqual([]);
+        ('worker_executions','worker_pending_launches','worker_launch_guards','worker_launches_by_execution','worker_executions_by_session')`)).toEqual([]);
       expect(db.get("PRAGMA foreign_keys")).toEqual({ foreign_keys: 1 });
       expect(snapshot(db)).toEqual(before);
       const original = openDatabase(readMigrationAnchor(paths.dbFile)!.backupFile);
@@ -72,6 +72,7 @@ it("rolls back the exit schema, preserves the v77 backup and reinstalls the slot
         expect(upgraded.db.all("SELECT * FROM worker_executions")).toEqual([]);
         expect(upgraded.db.all("SELECT * FROM worker_launch_guards")).toEqual([]);
         expect(upgraded.db.all("SELECT * FROM worker_pending_launches")).toEqual([]);
+        expect(upgraded.db.all("SELECT name FROM pragma_index_info('worker_executions_by_session')")).toEqual([{ name: "session_id" }]);
         expect(upgraded.db.all("SELECT name FROM pragma_index_info('worker_launches_by_execution') ORDER BY seqno"))
           .toEqual([{ name: "execution_id" }, { name: "lost" }]);
         expect(upgraded.db.all("PRAGMA foreign_key_check")).toEqual([]);

@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS worker_executions (
   CHECK (phase != 'sealed' OR settled = registered)
 ) STRICT;
 
+CREATE INDEX IF NOT EXISTS worker_executions_by_session ON worker_executions(session_id);
+
 CREATE TABLE IF NOT EXISTS worker_pending_launches (
   launch_id TEXT PRIMARY KEY,
   execution_id TEXT NOT NULL REFERENCES worker_executions(execution_id),

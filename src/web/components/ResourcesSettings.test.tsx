@@ -389,7 +389,7 @@ describe("ResourcesSettings", () => {
     expect(await screen.findByRole("alert")).toBeVisible();
   });
 
-  it("uses rail-danger on dark wood for the Settings Resources attention dot and danger only on desktop selected light pill", () => {
+  it("keeps the Resources attention color when the tab is selected", () => {
     const api = new FakeApi(makeSnapshot({}));
     api.resources = () => ({ status: 200, body: makeResources([HELD_WORKTREE]) });
     api.install();
@@ -399,16 +399,12 @@ describe("ResourcesSettings", () => {
     const { rerender } = render(
       <SettingsDialogFixture open section="general" onOpenChange={() => {}} notify={notify} />,
     );
-    const unselectedDot = screen.getByTestId("resources-tab-attention");
-    expect(unselectedDot).toHaveClass("bg-rail-danger");
-    expect(unselectedDot).not.toHaveClass("bg-danger");
-    expect(unselectedDot).not.toHaveClass("min-[720px]:bg-danger");
+    const fills = () => [...screen.getByTestId("resources-tab-attention").classList].filter(c => c.includes("bg-"));
+    expect(fills()).toEqual(["bg-attention"]);
 
     rerender(
       <SettingsDialogFixture open section="resources" onOpenChange={() => {}} notify={notify} />,
     );
-    const selectedDot = screen.getByTestId("resources-tab-attention");
-    expect(selectedDot).toHaveClass("bg-rail-danger", "min-[720px]:bg-danger");
-    expect(selectedDot).not.toHaveClass("bg-danger");
+    expect(fills()).toEqual(["bg-attention"]);
   });
 });

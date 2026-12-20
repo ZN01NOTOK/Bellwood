@@ -51,7 +51,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
       <button aria-label={router.pendingCount ? `Router (${router.pendingCount} waiting)` : "Router"} aria-current={router.active ? "page" : undefined}
         className={cn("flex h-9 min-w-0 flex-1 items-center gap-2 rounded-pill px-3 text-minor hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus", router.active && "row-selected")} onClick={onRouter}>
         <Bell className="size-4" />Router
-        {router.pendingCount > 0 && <span aria-hidden="true" className="ml-auto size-2 rounded-full bg-list-ask" />}
+        {router.pendingCount > 0 && <span aria-hidden="true" className="ml-auto size-2 rounded-full bg-attention" />}
         {router.working && <Loader2 className="size-4" />}
         {router.pendingCount > 0 && <span data-testid="rail-router-badge" className="min-w-4 text-center text-minor tabular-nums">{router.pendingCount}</span>}
       </button>
@@ -59,7 +59,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
     </div>
     <SearchField label="Search conversations" tone="list" className="mt-2 h-9 flex-none border-0" value={query} onChange={setQuery} />
     <div className="sidebar-list page-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
-      {pinned.some(matches) && <section aria-label="Pinned"><h2 className={heading}>Pinned</h2>{pinned.filter(matches).map(row)}</section>}
+      {pinned.some(matches) && <section aria-label="Pinned"><h2 className={cn(heading, "font-semibold text-muted-foreground")}>Pinned</h2>{pinned.filter(matches).map(row)}</section>}
       <section aria-label="Project managers">
         {groups.map(g => {
           const offline = isReadOnly(g.status);
@@ -72,7 +72,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
             <header className={heading}>
               <button className={toggle} aria-label={label} title={label} aria-expanded={open && g.snapshot} disabled={!g.snapshot || !!needle}
                 onClick={() => setExpanded(prev => new Map(prev).set(g.key, !open))}>
-                <span className="min-w-0 truncate" title={g.name}>{g.name}</span>
+                <span className="min-w-0 truncate font-semibold text-list-ink" title={g.name}>{g.name}</span>
                 {g.snapshot && <Chevron className="size-3 shrink-0" />}
               </button>
               {g.writable ? <button className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-list-hover" aria-label="New project manager" title={`New project manager on ${g.name}`} onClick={() => c.openNewPm(g.key)}><Plus className="size-4" /></button>
@@ -84,8 +84,9 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
       </section>
       {needle && ![...pinned, ...archived, ...groups.flatMap(g => g.active)].some(matches) && <p className="p-3 text-minor text-list-ink-soft">No matching conversations</p>}
       {archived.some(matches) && <section aria-label="Archived">
-        <div className={heading}><button className={toggle} aria-expanded={showArchive} disabled={!!needle} onClick={() => setArchiveOpen(!archiveOpen)}>
-          Archived{showArchive ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+        <div className={heading}><button className={cn(toggle, "group")} aria-expanded={showArchive} disabled={!!needle} onClick={() => setArchiveOpen(!archiveOpen)}>
+          <span className="font-semibold text-muted-foreground group-hover:text-list-ink">Archived</span>
+          {showArchive ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         </button></div>
         {archived.filter(item => matches(item) && (showArchive || isActive(item))).map(row)}
       </section>}

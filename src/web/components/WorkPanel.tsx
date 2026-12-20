@@ -148,7 +148,7 @@ export function WorkPanelToggle({
         <span
           aria-hidden="true"
           data-testid="work-panel-attention"
-          className="absolute top-1 right-1 size-2 rounded-full bg-status-active shadow-[0_0_0_2px_var(--background)]"
+          className="absolute top-1 right-1 size-2 rounded-full bg-status-active in-[[data-shell=desktop]]:bg-attention shadow-[0_0_0_2px_var(--background)]"
         />
       )}
     </Button>

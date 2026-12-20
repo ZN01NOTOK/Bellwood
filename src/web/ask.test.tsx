@@ -132,7 +132,7 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
 
-describe("独立提问（对话卡与面板入口红点）", () => {
+describe("独立提问（对话卡与面板入口提醒点）", () => {
   it("有独立提问时不自动展开工作面板，工作面板入口亮提醒点；回答后提醒点消失", async () => {
     await boot(twoPms([makeUserMessage({ id: 1, text: "普通的话" })]));
     expect(rail()).not.toBeInTheDocument();
@@ -141,7 +141,7 @@ describe("独立提问（对话卡与面板入口红点）", () => {
     unmountApp();
 
     const ws = await boot(twoPms([ask({ id: 1, text: QUESTION }), ask({ id: 2, text: "再问一个" })]));
-    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(await screen.findByTestId("work-panel-attention")).toHaveClass("in-[[data-shell=desktop]]:bg-attention");
     expect(rail()).not.toBeInTheDocument();
     expect(toggleButton()).toHaveAccessibleName("Show work panel (needs you)");
     expect(document.querySelector('[data-message-id="1"] [data-ask-card]')).toBeInTheDocument();

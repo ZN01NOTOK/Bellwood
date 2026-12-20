@@ -91,7 +91,7 @@ export const ProjectRow = memo(function ProjectRow({
         <span className="project-identity contents">
           <span
             title={entry.name}
-            className={cn("min-w-0 flex-1 truncate text-list-ink", pageLayout ? "text-body" : "text-minor")}
+            className={cn("min-w-0 flex-1 truncate text-list-ink", pageLayout ? "text-body" : "ml-2 text-minor")}
           >
             {entry.name}
           </span>
@@ -105,7 +105,7 @@ export const ProjectRow = memo(function ProjectRow({
               data-testid="project-row-attention"
               data-attention={asking ? "asking" : "waiting"}
               title={waitsOnYou}
-              className={cn("mx-1 size-2 shrink-0 rounded-full", asking ? "bg-list-ask" : "bg-list-reply")}
+              className={cn("mx-1 size-2 shrink-0 rounded-full", pageLayout && asking ? "bg-rail-warn" : "bg-attention")}
             />
             <span className="sr-only">{waitsOnYou}</span>
           </>

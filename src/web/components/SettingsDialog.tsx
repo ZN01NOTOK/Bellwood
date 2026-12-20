@@ -164,10 +164,7 @@ export function SettingsDialog({
                     <span
                       data-testid="resources-tab-attention"
                       aria-hidden="true"
-                      className={cn(
-                        "ml-auto size-2 shrink-0 rounded-full bg-rail-danger",
-                        effectiveSection === "resources" && "min-[720px]:bg-danger",
-                      )}
+                      className="ml-auto size-2 shrink-0 rounded-full bg-attention"
                     />
                   )}
                 </TabsTrigger>

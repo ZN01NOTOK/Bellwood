@@ -134,7 +134,15 @@ describe("ProjectList", () => {
     expect(chevron?.getAttribute("class") ?? "").not.toMatch(/transition|animate/);
   });
 
-  it("keeps every name at one weight, and shows an amber ask dot and a cobalt reply dot", () => {
+  it.each(["asking", "waiting"])("uses the shared desktop attention color for %s", (state) => {
+    render(<ProjectRow entry={entry(1)} deviceKey={LOCAL_DEVICE} pageLayout={false} active
+      waiting={state === "waiting"} asking={state === "asking"} readOnly={false} onTogglePin={vi.fn()} onSelect={vi.fn()} />);
+    const dot = screen.getByTestId("project-row-attention");
+    expect(dot).toHaveAttribute("data-attention", state);
+    expect(dot).toHaveClass("bg-attention");
+  });
+
+  it("keeps page names at one weight and preserves the amber ask and blue reply dots", () => {
     renderList({
       entries: [entry(1, { name: "Ask PM" }), entry(2, { name: "Wait PM" }), entry(3, { name: "Read PM", text: "Done." })],
       asking: new Set(["1"]),
@@ -150,9 +158,9 @@ describe("ProjectList", () => {
     expect(within(readBtn).queryByText("Done.")).toBeNull();
 
     expect(within(activeBtn).getByTestId("project-row-attention")).toHaveAttribute("data-attention", "asking");
-    expect(within(activeBtn).getByTestId("project-row-attention")).toHaveClass("bg-list-ask");
+    expect(within(activeBtn).getByTestId("project-row-attention")).toHaveClass("bg-rail-warn");
     const waitBtn = screen.getByRole("button", { name: /^Wait PM\s+Your turn$/ });
-    expect(within(waitBtn).getByTestId("project-row-attention")).toHaveClass("bg-list-reply");
+    expect(within(waitBtn).getByTestId("project-row-attention")).toHaveClass("bg-attention");
     expect(within(readBtn).queryByTestId("project-row-attention")).toBeNull();
   });
 

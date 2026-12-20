@@ -1,3 +1,5 @@
+import { taskGroupPage } from "./task-group-pages.ts";
+import { setGroupIn } from "./task-groups.ts";
 import type { PmId } from "../../shared/index.ts";
 import { pendingCardsOfPm } from "./pending-cards.ts";
 import { createSideChatOperations } from "./workers/side-chat.ts";
@@ -86,6 +88,8 @@ export function createLedgerWorkers(
       sessions.clearAllStreaming();
     },
     startIn: bind(startIn),
+    setGroupIn: bind(setGroupIn),
+    taskGroupPage: bind(taskGroupPage),
     dispatchStepWorkerIn: bind(dispatchStepWorkerIn),
     bareRoleDispatchReminderIn: bind(bareRoleDispatchReminderIn),
     forgetRoleDispatchReminder: bind(forgetRoleDispatchReminder),

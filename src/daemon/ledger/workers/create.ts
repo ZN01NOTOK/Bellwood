@@ -126,6 +126,7 @@ export type NewWorkerRows =
   | {
       kind: "task";
       group?: string | undefined;
+      taskGroup?: import("../../../shared/task-groups.ts").TaskGroup;
       pmId: PmId;
       project: ProjectDbRow;
       title: string;
@@ -202,6 +203,7 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
       workerId: id,
       workerWorkspace: workspace,
       ...(group !== undefined ? { workerGroup: group } : {}),
+      ...(n.kind === "task" && n.taskGroup ? { taskGroup: n.taskGroup } : {}),
       ...(n.kind === "side_chat" ? { workerKind: "side_chat" as const } : {}),
     },
   });
@@ -255,6 +257,7 @@ export function kickOffWorkerIn(
     firstMessageText: string;
     maxTimeMs: number;
     sandbox?: { capabilities: readonly CapabilityKey[]; stepId: number | null };
+    taskGroup?: boolean;
     afterStartedLine?: () => void;
   },
 ): void {
@@ -272,5 +275,5 @@ export function kickOffWorkerIn(
   } else {
     enqueueFirstTurn(w, p, worker);
   }
-  startMaxTime(w, worker, launch.maxTimeMs);
+  startMaxTime(w, worker, launch.maxTimeMs, launch.taskGroup ? p : undefined);
 }

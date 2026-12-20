@@ -561,6 +561,7 @@ describe("M2：agent 接口", () => {
       "role.show",
       "role.set",
       "role.remove",
+      "group.set", "group.show",
       "worker.start",
       "worker.send",
       "worker.max-time",
@@ -788,6 +789,7 @@ describe("M3：Worker 的记录", () => {
       | "workerConversationId"
       | "kind"
       | "workerGroup"
+      | "taskGroup"
       | "title"
       | "task"
       | "model"
@@ -880,6 +882,7 @@ describe("M3：hub 命令按角色放行", () => {
       "role.show": ["pm"],
       "role.set": ["pm"],
       "role.remove": ["pm"],
+      "group.set": ["pm"], "group.show": ["pm"],
       "worker.start": ["pm"],
       "worker.send": ["pm"],
       "worker.max-time": ["pm"],
@@ -929,7 +932,7 @@ describe("M3：hub 命令按角色放行", () => {
   });
 
   it("worker.* 的参数", () => {
-    expectTypeOf<HubData<"worker.start">>().toEqualTypeOf<{ worker: WorkerRecord }>();
+    expectTypeOf<HubData<"worker.start">>().toEqualTypeOf<{ worker: WorkerRecord; dispatch?: { groupId: number; workerId: number; included: number[]; requestId: string; replayed: boolean } }>();
     expectTypeOf<HubData<"worker.list">>().toEqualTypeOf<{ workers: WorkerRecord[] }>();
   });
 });

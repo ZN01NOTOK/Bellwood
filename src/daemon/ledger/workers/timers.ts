@@ -124,7 +124,7 @@ function armTimer(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number, deadlin
   w.maxTimeTimers.set(worker.worker_conversation_id, { timer, maxTimeMs, startedAt });
 }
 
-export function startMaxTime(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number = DEFAULT_WORKER_MAX_TIME_MS): void {
+export function startMaxTime(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number = DEFAULT_WORKER_MAX_TIME_MS, pending?: Pending): void {
   if (isSideChatWorkerRow(w.db, worker.id)) return;
   const deadline = w.now() + maxTimeMs;
   w.db.run(
@@ -134,7 +134,8 @@ export function startMaxTime(w: WorkersCtx, worker: TimedWorker, maxTimeMs: numb
     maxTimeMs,
     deadline,
   );
-  armTimer(w, worker, maxTimeMs, deadline);
+  if (pending) pending.after.push(() => armTimer(w, worker, maxTimeMs, deadline));
+  else armTimer(w, worker, maxTimeMs, deadline);
 }
 
 export function turnMaxTimeOf(w: WorkersCtx, workerConversationId: ConversationId): { maxTimeMs: number; startedAt: number } | null {

@@ -1,3 +1,6 @@
+import { groupView } from "./task-group-view.ts";
+import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
+import { isGroupStart } from "./task-groups.ts";
 import { formatPmAgenda } from "../../shared/pm-agenda.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { formatModelQuotaStatus, formatVendorQuotaStatus } from "../quota/observed-quota.ts";
@@ -228,9 +231,10 @@ function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }
   const selfReload = context.selfReload !== undefined && describeSelfReload(context.selfReload) !== "" ? context.selfReload : undefined;
   const reloadNote = selfReload === undefined ? "" : `\n${describeSelfReload(selfReload)}`;
   return {
-    text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
+    text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}\n独立派工可加 --new-group 或 --group-id，查组和整理用 ${HUB_COMMAND} help group。`,
     data: {
       role: "pm",
+      workCapabilities: WORK_CAPABILITIES,
       pm: { id: pm.id, name: pm.name },
       sessionId: caller.id,
       conversationId: caller.conversationId ?? -1,
@@ -393,6 +397,8 @@ export function createLedgerHubCommands(
       }
       case "role.list": case "role.show": case "role.set": case "role.remove":
         return runRoleHubCommand({ projects, workerRoles }, p, caller, command, args);
+      case "group.set": return workers.setGroupIn(p, caller.pmId, args as HubArgs<"group.set">);
+      case "group.show": return groupView(workers.taskGroupPage(caller.pmId, args as HubArgs<"group.show">));
       case "worker.start":
         return workers.startIn(p, caller, args as HubArgs<"worker.start">, context);
       case "worker.send":
@@ -402,9 +408,9 @@ export function createLedgerHubCommands(
       case "worker.end":
         return workers.endIn(p, caller, args as HubArgs<"worker.end">);
       case "worker.list":
-        return workers.list(caller, args as HubArgs<"worker.list">);
+        return workers.list(caller, args as HubArgs<"worker.list">, caller.role === "pm" && !guestTurnBlockReason(caller, "group.show"));
       case "worker.show":
-        return workerView.show(caller, args as HubArgs<"worker.show">, context);
+        return workerView.show(caller, args as HubArgs<"worker.show">, context, caller.role === "pm" && !guestTurnBlockReason(caller, "group.show"));
       case "worker.log":
         return workerView.log(caller, args as HubArgs<"worker.log">);
       case "models": {
@@ -563,7 +569,7 @@ export function createLedgerHubCommands(
     }
     const caller = pmSession(session.id);
     if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");
-    const guestBlock = guestTurnBlockReason(session, command);
+    const guestBlock = guestTurnBlockReason(session, command === "worker.start" && isGroupStart(args as HubArgs<"worker.start">) ? "group.set" : command);
     if (guestBlock !== null) throw fail("forbidden", guestBlock);
     return runHub(p, caller, command, args, context);
   };

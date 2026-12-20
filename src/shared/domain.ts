@@ -146,6 +146,7 @@ export interface WorkerRecord {
   workerConversationId: ConversationId;
   kind?: WorkerKind;
   workerGroup?: string;
+  taskGroup?: import("./task-groups.ts").TaskGroup;
   title: string;
   task: string;
   model: string | null;
@@ -568,7 +569,7 @@ export type WorkerEvent = (typeof WORKER_EVENTS)[number];
 
 export type WorkerLineStatus = WorkerReportStatus | "unformatted";
 
-export type WorkerMessageMeta = SideChatMessageMeta & {
+export type WorkerMessageMeta = SideChatMessageMeta & import("./task-groups.ts").GroupReportMeta & {
   completedStep?: true;
   workerId: WorkerId;
   workerConversationId: ConversationId;

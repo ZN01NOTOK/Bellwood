@@ -1,3 +1,4 @@
+import { isGroupStart, prepareGroupStart } from "../task-groups.ts";
 import { normalizeName, normalizeWorkerTitle } from "../../../shared/domain.ts";
 import { checkWorkerGroup } from "../../../shared/worker-group.ts";
 import { HUB_LIMITS } from "../../../shared/hub-limits.ts";
@@ -388,6 +389,8 @@ export function startIn(
   }
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
+  const grouping = isGroupStart(args) ? prepareGroupStart(w, p, project, args) : undefined;
+  if (grouping?.replay) return grouping.replay;
   const bindTarget =
     args.node !== undefined && args.node.trim() !== "" ? w.options.taskGraphs?.prepareWorkerBind(caller.pmId, args.node, args.graphId) : undefined;
   const queued = bindTarget === undefined ? null : w.options.taskGraphs?.queueWorkerStartIn(p, bindTarget, args) ?? null;
@@ -430,6 +433,7 @@ export function startIn(
     project,
     title: brief.title,
     group: args.group?.trim(),
+    taskGroup: grouping?.group,
     task: brief.task,
     ...agent.setting.overrides,
     readonly: agent.readonly,
@@ -441,6 +445,7 @@ export function startIn(
     reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
     role: resolvedRole,
   });
+  const dispatch = grouping?.attach(worker.id);
   const session = insertWorkerSessionIn(
     w,
     p,
@@ -451,6 +456,7 @@ export function startIn(
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {
+    taskGroup: !!dispatch,
     worker,
     session,
     firstMessageText,
@@ -467,5 +473,10 @@ export function startIn(
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;
   const baseWorkerRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseWorkerRecord : { ...baseWorkerRecord, roleName: resolvedRole.name };
+  if (dispatch && grouping?.group) {
+    const included = dispatch.included.length ? `，已纳入 #${dispatch.included.join("、#")}` : "";
+    return { text: `${finalText}\n任务组 G${dispatch.groupId} ${grouping.group.name}${included}，请求号 ${dispatch.requestId}`,
+      data: { worker: { ...workerRecord, taskGroup: grouping.group }, dispatch } };
+  }
   return { text: finalText, data: { worker: workerRecord } };
 }

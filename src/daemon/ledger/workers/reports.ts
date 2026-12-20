@@ -1,5 +1,7 @@
 import type { AgentSessionRow, MessageId, SessionId, WorkerLineStatus } from "../../../shared/domain.ts";
 import type { TurnId } from "../../../shared/turn.ts";
+import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
+import { currentGroup } from "../task-groups.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
 import { userBlockerKindOfFailure } from "../../../shared/user-blockers.ts";
@@ -137,7 +139,15 @@ export function insertReport(
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
     const offGraphDone = status === "done" && graphHandling?.graphStep !== true;
-    insertLine(w, p, worker, { ...report, deliver: offGraphDone ? `${deliver}\n\n${offGraphDoneTail(worker.id)}` : deliver });
+    const evidence = parsed.kind === "ok" ? parsed.report : null;
+    const commit = evidence?.verifiedCommit;
+    insertLine(w, p, worker, {
+      ...report, deliver: offGraphDone ? `${deliver}\n\n${offGraphDoneTail(worker.id)}` : deliver,
+      reportMeta: graphHandling?.graphStep ? undefined : {
+        taskGroupAtReport: currentGroup(w.db, worker.id) ?? null, turnMessageId, sourceMessageId: reportMessage?.id ?? null,
+        reportedVerdict: evidence?.verdict ?? null, reportedCommit: commit && commit.length <= MAX_NODE_ARTIFACT_COMMIT_CHARS ? commit : null,
+      },
+    });
     return;
   }
   if (graphHandling.outcome === "verify") {

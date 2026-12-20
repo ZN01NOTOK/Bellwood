@@ -47,6 +47,8 @@ import { DISPATCH_CLI_ENTRIES } from "./registry-dispatch.ts";
 import { TERMINAL_CLI_ENTRIES } from "./terminal.ts";
 
 const hub = HUB_COMMAND;
+export const GROUP_PAGE_OPTIONS = { history: { type: "boolean" }, cursor: { type: "string" } } as const;
+export const GROUP_SHOW_FLAGS = ["name", "worker", "message", "limit", ...Object.keys(GROUP_PAGE_OPTIONS) as (keyof typeof GROUP_PAGE_OPTIONS)[]] as const;
 const FILE_ARG_PATH_HINT = "标签含斜杠时，用绝对路径或以 ./ 开头的相对路径；不带标签的相对路径若含 =，可在路径前加 ./";
 
 export type HubCommandCategory = "core" | "project" | "memory" | "worker" | "ask" | "trigger" | "graph" | "router" | "dispatch";
@@ -294,6 +296,20 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
   }),
   cmdEntry({
+    id: "group.show", category: "worker", group: "group", action: "show", cli: "group show", summary: "查任务组、历史和汇报",
+    usage: `  ${hub} group show [--name <名称或旧名>]
+  ${hub} group show <编号> [--history | --worker <成员编号> | --message <原汇报消息号>]
+  可加 --limit <条数>、--cursor <游标> 翻页。汇报结论和版本为当时自述，收工不代表通过。`,
+    allowedFlags: GROUP_SHOW_FLAGS, minPositionals: 0, maxPositionals: 1,
+  }),
+  cmdEntry({
+    id: "group.set", category: "worker", group: "group", action: "set", cli: "group set", summary: "整理独立任务组",
+    usage: `  ${hub} group set --new-group <名称> --add <Worker编号>... [--request-id <重试号>]
+  ${hub} group set <编号> (--add <Worker编号>... [--from <原组号>] | --remove <Worker编号>... | --name <新名称>)
+  多人重复写 --add 或 --remove。移动须核对原组。归组退出旧标签聚合，移出不自动恢复标签。`,
+    allowedFlags: ["new-group", "add", "remove", "from", "name", "request-id"], minPositionals: 0, maxPositionals: 1,
+  }),
+  cmdEntry({
     id: "worker.start",
     category: "worker",
     group: "worker",
@@ -305,6 +321,8 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           --caps 外接能力：inherit 照项目能力设置挂（默认），none 一个不带，custom 只挂 --allow 点名的
                                                           skill:<名>、mcp:<名>、connector:<厂商>:<编号>（项目里关掉的点名了也挂不上，可用 ${hub} caps 查看）；读写文件、终端和 hub 永远都在；
                                                           --node 绑到任务图里的节点上，不带就是不绑图的临时 Worker）；
+                                                          --new-group <名称> [--include <已收工编号>...] 建组（多人重复 --include），或 --group-id <编号> 续派。与 --group 互斥，不共享目录、权限或对话。
+                                                          任务组派工或建组可指定 --request-id <重试号，仅英文字母、数字、点、下划线或短横线>，超时用原号原参数重试。查组和整理用 ${hub} help group。
                                                           --group <事项名> 只给独立 Worker 记录事项名，可用 ${hub} worker list 或 ${hub} worker show <编号> 查看。同名不传递上下文，也不影响执行。
                                                           需要隔离检出与防篡改核对的独立审查，可在任务图中使用审查步骤（"review": true）
   --clear-effort：不继承思考程度，不能与 --effort 同时用。
@@ -313,7 +331,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           手动开工或换人接手。节点已有 brief 或有 Worker 经手时，可省略 --title 和 --stdin，正文可补充说明。
                                                           节点上还挂着没收工的旧 Worker 会先按“没做完”收工，新 Worker 接着用前任的 worktree 和分支，
                                                           第一条消息自动带最近几个前任的汇报、最后的文字、最后几步操作和原始记录路径`,
-    allowedFlags: ["title", "group", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),

@@ -1,3 +1,4 @@
+import { currentGroup } from "./task-groups.ts";
 import type { AgentSessionRow, ConversationId, SessionId, WorkerRecord } from "../../shared/domain.ts";
 import { formatCount } from "../../shared/count-format.ts";
 import type { HubArgs, HubResult, WorkerPrProbeResult } from "../../shared/hub.ts";
@@ -56,13 +57,14 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
 
   const reportText = (worker: WorkerDbRow, n: number | "latest"): string => {
     if (n !== "latest" && (!Number.isSafeInteger(n) || n < 1)) throw fail("invalid", "--report 的 N 要写正整数（第几轮汇报，和 search 里的“汇报 #N”一致）");
-    const reports = db.all<{ id: number; text: string }>(
-      `SELECT id, text FROM messages WHERE worker_id = ? AND kind = 'worker' AND json_extract(meta, '$.event') = 'report' ORDER BY id`,
-      worker.id,
-    );
-    if (reports.length === 0) throw fail("invalid", `Worker #${worker.id}“${worker.title}”还没有汇报过`);
-    const row = reports[n === "latest" ? reports.length - 1 : n - 1];
-    if (row === undefined) throw fail("invalid", `Worker #${worker.id}“${worker.title}”只汇报过 ${reports.length} 次，没有第 ${n} 轮`);
+    const where = "FROM messages WHERE worker_id=? AND kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'";
+    const row = db.get<{ id: number; text: string }>(
+      `SELECT id,text ${where} ORDER BY id ${n === "latest" ? "DESC" : "ASC"} LIMIT 1 OFFSET ?`, worker.id, n === "latest" ? 0 : n - 1);
+    if (!row) {
+      const count = db.get<{ n: number }>(`SELECT count(*) n ${where}`, worker.id)!.n;
+      if (!count) throw fail("invalid", `Worker #${worker.id}“${worker.title}”还没有汇报过`);
+      throw fail("invalid", `Worker #${worker.id}“${worker.title}”只汇报过 ${count} 次，没有第 ${n} 轮`);
+    }
     const summary = db.get<{ summary: string | null }>("SELECT json_extract(meta, '$.directChatSummary') AS summary FROM messages WHERE id = ?", row.id)?.summary;
     const body = unwrapWorkerReportText(worker, row.text);
     return summary == null ? body : `${summary}\n\n${body}`;
@@ -128,13 +130,15 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     );
   };
 
-  const show = (caller: { pmId: number }, args: HubArgs<"worker.show">, context: HubCallContext): HubResult<"worker.show"> => {
+  const show = (caller: { pmId: number }, args: HubArgs<"worker.show">, context: HubCallContext, showGroups = false): HubResult<"worker.show"> => {
     const worker = ownWorker(caller.pmId, args.workerId);
     const roleName =
       worker.role_id === null
         ? undefined
         : db.get<{ name: string }>("SELECT name FROM worker_roles WHERE id = ?", worker.role_id)?.name;
     const baseRecord = toWorkerRecord(worker) as WorkerRecord;
+    const group = showGroups ? currentGroup(db, worker.id) : undefined;
+    if (group) baseRecord.taskGroup = group;
     const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
     if (args.task === true) return { text: worker.task, data: { worker: workerRecord } };
@@ -157,6 +161,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const lines: string[] = [];
     lines.push(`Worker #${worker.id}“${worker.title}”：${state}${worker.readonly === 1 ? "，只读" : ""}`);
     if (roleName !== undefined) lines.push(`角色：${roleName} r${worker.role_revision ?? 0}`);
+    if (group) lines.push(`任务组 G${group.id} ${group.name}`);
     if (worker.worker_group) lines.push(`事项：${worker.worker_group}`);
     lines.push(`厂商 ${vendorLabel(session.vendor)}，模型 ${setting.model}，思考程度 ${setting.effort}`);
 

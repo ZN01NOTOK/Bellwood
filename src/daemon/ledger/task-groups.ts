@@ -1,0 +1,166 @@
+import { createHash } from "node:crypto";
+import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
+import type { HubArgs, HubResult } from "../../shared/hub.ts";
+import { groupEditSchema, groupStartSchema } from "../../shared/task-group-input.ts";
+import { CODE_TRIGGER_PREFIX, type Db } from "../store/index.ts";
+import { fail, type Pending } from "./context.ts";
+import { toProject, toWorkerRecord, type ProjectDbRow } from "./rows.ts";
+import { workerRow } from "./workers/ctx.ts";
+import type { WorkersCtx } from "./workers/types.ts";
+
+// A graph can age out while its Workers still exist.
+export function installGraphEvidence(db: Db) {
+  for (const [key, event] of [["insert", "INSERT"], ["update", "UPDATE OF active_worker_id,worker_ids_json"]] as const) {
+    const name = CODE_TRIGGER_PREFIX + "graph_evidence_" + key;
+    db.exec(`DROP TRIGGER IF EXISTS ${name};
+      CREATE TRIGGER ${name} AFTER ${event} ON task_graph_steps BEGIN
+        INSERT OR IGNORE INTO graph_worker_evidence(worker_id)
+        SELECT id FROM workers WHERE id=NEW.active_worker_id OR id IN
+          (SELECT value FROM json_each(CASE WHEN json_valid(NEW.worker_ids_json) THEN NEW.worker_ids_json ELSE '[]' END));
+      END;`);
+  }
+}
+
+export function requireGroup(db: Db, pmId: number, id: number) {
+  const row = db.get<TaskGroup>("SELECT id,name FROM task_groups WHERE pm_id=? AND id=?", pmId, id);
+  if (!row) throw fail("not_found", `当前项目没有任务组 G${id}`);
+  return row;
+}
+
+export function currentGroup(db: Db, workerId: number): TaskGroup | undefined {
+  return db.get<TaskGroup>(`SELECT g.id,g.name FROM task_group_events e JOIN task_groups g ON g.id=e.group_id
+    JOIN workers w ON w.id=e.worker_id AND w.pm_id=g.pm_id WHERE e.worker_id=? AND e.kind='joined' AND e.left_id IS NULL`, workerId);
+}
+
+export function groupRevision(db: Db): number {
+  return db.get<{ r: number }>("SELECT coalesce(max(id),0) r FROM task_group_events")!.r;
+}
+
+export function isGroupStart(a: HubArgs<"worker.start">) {
+  return a.newGroup !== undefined || a.groupId !== undefined || a.include !== undefined || a.requestId !== undefined;
+}
+
+interface ChangePlan {
+  group: TaskGroup;
+  project: ProjectDbRow;
+  changed: number[];
+  request?: { id: string; digest: string };
+  from?: number;
+}
+
+function loadRequest(db: Db, pmId: number, id: string, command: "group.set" | "worker.start", input: object) {
+  const digest = createHash("sha256").update(command).update(JSON.stringify(input, Object.keys(input).sort())).digest("hex");
+  const prior = db.get<{ digest: string; group_id: number; worker_id: number | null }>(
+    "SELECT digest,group_id,worker_id FROM task_group_requests WHERE pm_id=? AND request_id=?", pmId, id);
+  if (prior && prior.digest !== digest) throw fail("conflict", "同一 --request-id 已用于不同请求");
+  return { id, digest, prior };
+}
+
+function requireProject(w: WorkersCtx, pmId: number) {
+  w.persona.assertPmNotArchived(pmId);
+  const project = w.projects.activeProjectOf(pmId);
+  if (!project) throw fail("not_found", "当前项目不存在");
+  return project;
+}
+
+function targetGroup(db: Db, pmId: number, args: GroupEdit) {
+  if (args.groupId !== undefined) return requireGroup(db, pmId, args.groupId);
+  const id = db.run("INSERT INTO task_groups(pm_id,name) VALUES(?,?)", pmId, args.newGroup!).lastInsertRowid;
+  return { id, name: args.newGroup! };
+}
+
+function join(db: Db, group: TaskGroup, workerId: number, at: number, from?: number) {
+  db.run(`INSERT INTO task_group_events(group_id,kind,at,worker_id,other_group_id,name,legacy_label,message_id)
+    VALUES(?,'joined',?,?,?,?,(SELECT worker_group FROM worker_group_labels WHERE worker_id=?),
+     (SELECT id FROM messages WHERE worker_id=? AND kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report' ORDER BY id DESC LIMIT 1))`,
+    group.id, at, workerId, from ?? null, group.name, workerId, workerId);
+  db.run("DELETE FROM worker_group_labels WHERE worker_id=?", workerId);
+}
+
+function organize(w: WorkersCtx, plan: ChangePlan, ids: number[], remove: boolean, endedOnly: boolean) {
+  const { db } = w;
+  const { group, from, project } = plan;
+  if (from) requireGroup(db, project.pm_id, from);
+  const at = w.now();
+  for (const id of ids) {
+    const worker = db.get<{ kind: string; status: string; graph: number }>(
+      `SELECT kind,status,(review_json IS NOT NULL OR EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=w.id)) graph
+       FROM workers w WHERE id=? AND pm_id=? AND project_id=?`, id, project.pm_id, project.id);
+    if (!worker) throw fail("not_found", `当前项目找不到 Worker #${id}`);
+    if (worker.kind !== "task" || worker.graph) throw fail("conflict", `#${id} 是侧聊或有任务图记录，不能归组`);
+    if (endedOnly && worker.status !== "ended") throw fail("conflict", `--include 只能纳入已收工者，#${id} 还没收工`);
+    const current = currentGroup(db, id)?.id;
+    if (remove ? !current : current === group.id) continue;
+    if (current !== (remove ? group.id : from)) {
+      throw fail("conflict", `#${id} 当前${current ? "在 G" + current : "未分组"}，请核对原组后再操作（移组用 --from）`);
+    }
+    if (current) {
+      const left = db.run("INSERT INTO task_group_events(group_id,kind,at,worker_id,other_group_id) VALUES(?,'left',?,?,?)",
+        current, at, id, remove ? null : group.id).lastInsertRowid;
+      if (db.run("UPDATE task_group_events SET left_id=? WHERE group_id=? AND worker_id=? AND kind='joined' AND left_id IS NULL",
+        left, current, id).changes !== 1) throw fail("conflict", "原归属已变，请刷新");
+    }
+    if (!remove) join(db, group, id, at, from);
+    plan.changed.push(id);
+  }
+}
+
+function publish(w: WorkersCtx, p: Pending, plan: ChangePlan, workerId?: number) {
+  const { request, group, project, from, changed } = plan;
+  if (request) w.db.run("INSERT INTO task_group_requests(pm_id,request_id,digest,group_id,worker_id) VALUES(?,?,?,?,?)",
+    project.pm_id, request.id, request.digest, group.id, workerId ?? null);
+  const taskGroupsChanged = { revision: groupRevision(w.db), groupIds: from ? [from, group.id] : [group.id], workerIds: changed };
+  p.changes.push({ type: "project.updated", data: { project: toProject(project), taskGroupsChanged } });
+}
+
+export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEdit): HubResult<"group.set"> {
+  const parsed = groupEditSchema.safeParse(raw);
+  if (!parsed.success) throw fail("invalid", parsed.error.issues[0]!.message);
+  const args = parsed.data;
+  const project = requireProject(w, pmId);
+  const request = args.requestId ? loadRequest(w.db, pmId, args.requestId, "group.set", args) : undefined;
+  const group = request?.prior ? requireGroup(w.db, pmId, request.prior.group_id) : targetGroup(w.db, pmId, args);
+  const plan: ChangePlan = { group, project, changed: [], from: args.fromGroupId, request };
+  const renamed = args.name !== undefined && args.name !== group.name;
+  if (renamed) {
+    w.db.run("INSERT INTO task_group_events(group_id,kind,at,previous_name,name) VALUES(?,'renamed',?,?,?)", group.id, w.now(), group.name, args.name!);
+    group.name = args.name!;
+    w.db.run("UPDATE task_groups SET name=? WHERE id=? AND pm_id=?", group.name, group.id, pmId);
+  } else if (!request?.prior) organize(w, plan, args.add ?? args.remove ?? [], !!args.remove, false);
+  const changed = renamed || plan.changed.length > 0;
+  if (changed) publish(w, p, plan);
+  const data: GroupReceipt = { group, changed, workerIds: plan.changed, replayed: !!request?.prior, requestId: args.requestId };
+  const note = changed ? renamed ? "已改名" : `${args.remove ? "已移出" : "已纳入"} #${plan.changed.join("、#")}` : "未重复变更";
+  return { data, text: `G${group.id} ${group.name}：${note}` };
+}
+
+export function prepareGroupStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
+  if (args.node !== undefined || args.graphId !== undefined || args.group !== undefined) throw fail("invalid", "任务组不能与 --group、--node 或 --graph 同用");
+  const parsed = groupStartSchema.safeParse(args);
+  if (!parsed.success) throw fail("invalid", "任务组派工参数无效，请核对 --new-group、--include、--group-id 和 --request-id");
+  const a = parsed.data;
+  const request = loadRequest(w.db, project.pm_id, a.requestId, "worker.start", { ...args, ...a });
+  const included = a.include ?? [];
+  if (request.prior) {
+    const { worker_id: workerId, group_id: groupId } = request.prior;
+    if (workerId === null) throw fail("conflict", "请核对 --request-id");
+    const worker = workerRow(w, workerId);
+    if (worker?.project_id !== project.id || worker.pm_id !== project.pm_id) throw fail("not_found", "原派工已不存在");
+    const dispatch = { groupId, workerId, included, requestId: request.id, replayed: true };
+    const taskGroup = currentGroup(w.db, workerId);
+    const record = { ...toWorkerRecord(worker), ...(taskGroup ? { taskGroup } : {}) };
+    return { replay: { text: `此前已派 #${workerId} 到 G${groupId}，没有重复派工`, data: { worker: record, dispatch } } };
+  }
+  const group = targetGroup(w.db, project.pm_id, a);
+  const plan: ChangePlan = { group, project, changed: [], request };
+  organize(w, plan, included, false, true);
+  return {
+    group,
+    attach(workerId: number) {
+      join(w.db, group, workerId, w.now());
+      plan.changed.push(workerId);
+      publish(w, p, plan, workerId);
+      return { groupId: group.id, workerId, included, requestId: request.id, replayed: false };
+    },
+  };
+}

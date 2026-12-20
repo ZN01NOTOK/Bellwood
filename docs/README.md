@@ -21,7 +21,7 @@ User guides, active engineering standards, architecture manuals, and release run
 ## Architecture and operations
 
 - [Bellwood architecture](architecture.md): Core subsystem reference for Task Graph orchestration, Router, vendor plugins, external capabilities, account mesh and E2EE relay, and Feishu integration.
-- [Ledger database](ledger-database.md): Exclusive SQLite file lock, the `migrations/manifest.sha256` completeness check, and upgrade tests on ledgers written by released versions.
+- [Ledger database](ledger-database.md): Standalone task groups, the exclusive SQLite file lock, the `migrations/manifest.sha256` completeness check, and upgrade tests on ledgers written by released versions.
 - [Packaging, releasing, and relay operations](releasing.md): macOS and Windows desktop packaging, release candidate verification and promotion, rollback procedures, and Cloudflare relay staging/production operations.
 
 ## Naming lineage

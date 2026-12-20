@@ -1,3 +1,4 @@
+import { parseGroupCommand } from "./parse-group.ts";
 import { parseArgs } from "node:util";
 import { parseHubChecklistArgs } from "../shared/hub-checklist.ts";
 import {
@@ -30,6 +31,7 @@ const GROUP_PARSERS: readonly ((args: GroupArgs) => Parsed | undefined)[] = [
   parseCoreCommand,
   parseTerminalCommand,
   parseWorkerCommand,
+  parseGroupCommand,
   parseAskCommand,
   parseTriggerCommand,
   parseRouterCommand,
@@ -95,6 +97,7 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
   try {
     parsed = parseArgs({
       args: argv,
+      tokens: true,
       allowPositionals: true,
       strict: true,
       options: HUB_ARG_OPTIONS,
@@ -103,6 +106,14 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
     throw new UsageError(describeParseError(err, allowedFlagsHintFor(argv)));
   }
   const values = parsed.values as Options;
+  if (parsed.positionals[0] === "group" || values["group-id"] !== undefined || values["new-group"] !== undefined) {
+    const seen = new Set<string>();
+    for (const token of parsed.tokens) {
+      if (token.kind !== "option" || ["add", "remove", "include", "allow"].includes(token.name)) continue;
+      if (seen.has(token.name)) throw new UsageError(`--${token.name} 不能重复指定`);
+      seen.add(token.name);
+    }
+  }
   const [group, action, ...rest] = parsed.positionals;
   if (group === undefined) throw new UsageError("缺子命令");
 

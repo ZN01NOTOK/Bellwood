@@ -1,3 +1,4 @@
+import { currentGroup } from "./task-groups.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   COMPLETED_WORK_PAGE_SIZE,
@@ -298,12 +299,14 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
       };
     }
     const detail = workerDetails.get(row.id) ?? { outcome: "cancelled" as const, prUrl: null };
+    const taskGroup = currentGroup(db, row.id);
     return {
       kind: "worker",
       conversationId: row.conversation_id,
       workerId: row.id,
       ...(row.raw_status === "side_chat" ? { workerKind: "side_chat" as const } : {}),
       ...(row.worker_group ? { workerGroup: row.worker_group } : {}),
+      ...(taskGroup ? { taskGroup } : {}),
       title: row.title,
       outcome: row.raw_status === "side_chat" ? "done" : detail.outcome,
       finishedAt: row.finished_at,
@@ -321,5 +324,7 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
  * Postcondition: records the Worker's end time once in worker_endings; a second call for the same Worker keeps the first.
  */
 export function recordWorkerEnded(db: Db, worker: { id: WorkerId; pmId: PmId }, endedAt: number): void {
-  db.run("INSERT OR IGNORE INTO worker_endings (worker_id, pm_id, ended_at) VALUES (?, ?, ?)", worker.id, worker.pmId, endedAt);
+  const result = db.run("INSERT OR IGNORE INTO worker_endings (worker_id, pm_id, ended_at) VALUES (?, ?, ?)", worker.id, worker.pmId, endedAt);
+  if (result.changes) db.run(`INSERT INTO task_group_events(group_id,kind,worker_id,at)
+    SELECT group_id,'ended',worker_id,? FROM task_group_events WHERE kind='joined' AND worker_id=? AND left_id IS NULL`, endedAt, worker.id);
 }

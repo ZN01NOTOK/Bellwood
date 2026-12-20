@@ -107,6 +107,15 @@ export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): v
 
   routes.get("/api/pms/:id/pending-cards", async (req) => ledger.pendingCards(idParam(req.params, "pm id")));
 
+  routes.get("/api/pms/:id/task-groups", async (req) => {
+    const query = { ...(req.query as Record<string, unknown>) };
+    for (const key of ["groupId", "workerId", "messageId", "limit"]) {
+      if (query[key] !== undefined) query[key] = parseId(query[key], key);
+    }
+    if (query.history === "true") query.history = true;
+    return ledger.taskGroupPage(idParam(req.params, "pm id"), query);
+  });
+
   routes.get("/api/pms/:id/completed", async (req): Promise<CompletedWorkPage> => {
     const pmId = idParam(req.params, "pm id");
     const { cursor, limit } = req.query as { cursor?: unknown; limit?: unknown };

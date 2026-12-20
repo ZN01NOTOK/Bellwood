@@ -129,6 +129,7 @@ export async function runHub(io: HubIo): Promise<number> {
     return HUB_EXIT.unreachable;
   }
   if (outcome.kind === "no-answer") {
+    if (body.requestId) io.stderr.write(`请先查询任务组，同一次操作重试请保留原参数和 --request-id ${body.requestId}\n`);
     io.stderr.write(`${NO_ANSWER_MESSAGE}${outcome.reason === TIMEOUT_REASON ? `（${TIMEOUT_REASON}）` : ""}。${MAYBE_EXECUTED_HINT}\n`);
     return HUB_EXIT.unreachable;
   }
@@ -153,6 +154,9 @@ export async function runHub(io: HubIo): Promise<number> {
     return HUB_EXIT.ok;
   }
   if (r !== null && typeof r === "object" && r.ok === false && typeof r.message === "string") {
+    if ((parsed.command.startsWith("group.") || body.requestId) && /未知命令|多了 (newGroup|groupId|include|requestId)/u.test(r.message)) {
+      io.stderr.write("当前服务不支持任务组，请升级后重试。\n");
+    }
     io.stderr.write(line(r.message));
     return HUB_EXIT.rejected;
   }

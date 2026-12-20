@@ -1,3 +1,4 @@
+import { currentGroup } from "../task-groups.ts";
 import type { AgentSessionRow, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult, WorkerHubStatus } from "../../../shared/hub.ts";
 import type { LaunchContext } from "../../../shared/ledger.ts";
@@ -17,7 +18,7 @@ import { describeWorkspace, notStarted, worktreeLabel } from "./text.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
 /** Ended Workers are capped at WORKER_LIST_RECENT_ENDED so hundreds of entries do not flood the PM context; recency uses updated_at, not id. */
-export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.list">): HubResult<"worker.list"> {
+export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.list">, showGroups = false): HubResult<"worker.list"> {
   const vendor = args?.vendor;
   if (vendor !== undefined && !isAgentVendor(vendor)) throw fail("invalid", "厂商名称无效");
   let roleFilter: string | undefined;
@@ -79,6 +80,7 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
   const sessions = rows.map((worker) => workerSession(w, worker));
   const turns = latestTurnsBySession(w.db, sessions.flatMap((session, i) => rows[i]?.status === "ended" ? [] : [session.id]));
   const now = w.now();
+  const groups = rows.map(row => showGroups ? currentGroup(w.db, row.id) : undefined);
   const lines = rows.map((x, index) => {
     const session = sessions[index]!;
     const where = x.workspace === "worktree" ? worktreeLabel(x) : x.project_id === null ? "未绑定项目（只读侧聊）" : "主文件夹";
@@ -91,14 +93,16 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     const setting = `厂商 ${vendorLabel(session.vendor)}，模型 ${shown.model}，思考程度 ${shown.effort}`;
     const roleName = x.role_id === null ? undefined : roleNames.get(x.role_id);
     const roleTag = roleName === undefined ? "" : `，角色：${roleName} r${x.role_revision ?? 0}`;
-    const groupTag = x.worker_group ? `，事项：${x.worker_group}` : "";
+    const group = groups[index];
+    const groupTag = group ? `，任务组 G${group.id} ${group.name}` : x.worker_group ? `，事项：${x.worker_group}` : "";
     return `#${x.id} ${x.title}${roleTag}${groupTag}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
   });
   if (hidden > 0) {
     lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} search <关键词> --scope workers\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);
   }
-  const records = rows.map((row) => {
+  const records = rows.map((row, index) => {
     const rec = toWorkerRecord(row);
+    if (groups[index]) rec.taskGroup = groups[index];
     const name = row.role_id === null ? undefined : roleNames.get(row.role_id);
     return name === undefined ? rec : { ...rec, roleName: name };
   });

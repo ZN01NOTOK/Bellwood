@@ -1,6 +1,5 @@
-import { PassThrough } from "node:stream";
 import { assert, describe, expect, it, vi } from "vitest";
-import type { Target } from "../platform/owned-execution.ts";
+import { fakeDriverTarget } from "./fake-driver-target.ts";
 import {
   CRASH_RECOVERY_NOTE,
   EMPTY_TOKEN_USAGE,
@@ -51,31 +50,6 @@ type DummyProc = BaseProc;
 type DummyState = BaseSessionState<DummyProc, DummyBatch>;
 
 let fakePidSeq = 4242;
-
-function fakeChild(autoExitOnStdinEnd: boolean) {
-  let resolveExit!: (result: Awaited<Target["main"]>) => void;
-  const child = {
-    pid: fakePidSeq++,
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
-    main: new Promise((resolve) => (resolveExit = resolve)),
-    signal: (sig) => finish(null, sig),
-  } satisfies Target;
-  function finish(code: number | null, signal: NodeJS.Signals | null): boolean {
-    if (child.exitCode !== null || child.signalCode !== null) return false;
-    child.exitCode = code;
-    child.signalCode = signal;
-    child.stdout.end();
-    child.stderr.end();
-    resolveExit({ code, signal });
-    return true;
-  }
-  if (autoExitOnStdinEnd) child.stdin.once("finish", () => finish(0, null));
-  return child;
-}
 
 class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   readonly writtenBatches: DummyBatch[] = [];
@@ -134,7 +108,7 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
 
   protected async spawnIdleProcess(st: DummyState, resume: boolean): Promise<DummyProc> {
     const { row, files } = await this.resolveLaunchFiles(st, null);
-    const child = fakeChild(this.autoExitOnStdinEnd);
+    const child = fakeDriverTarget(fakePidSeq++, { autoExitOnStdinEnd: this.autoExitOnStdinEnd });
     // A plain ChildProcess would route the synthetic PID to OS process-group and tree cleanup.
     expect(child).toHaveProperty("main", expect.any(Promise));
     const { baseProc, resolveExited } = this.createBaseProc(child, resume, row, files);

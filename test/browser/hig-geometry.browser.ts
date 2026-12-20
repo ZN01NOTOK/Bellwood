@@ -842,6 +842,21 @@ void it("checks desktop roles in the workbench and locates regressions despite l
   assert.deepEqual(clean.flatMap(result => result.issues), []);
 });
 
+void it("distinguishes a resource dialog entrance from a transparent branch switch", async () => {
+  const { runDesktopScan } = await import("../ui-polish/scan.ts");
+  const { scanPlan } = await import("../ui-polish/scan-spec.ts");
+  const results = await runDesktopScan(browser, scanPlan(["settings"], false), async (page, { theme }) => {
+    await page.addStyleTag({ content: `
+      @keyframes enter-confirmation { from { opacity: 0 } to { opacity: 1 } }
+      [role=dialog]:has([aria-label^="Also delete branch"]) { animation: enter-confirmation 600ms step-end !important }
+      ${theme === "dark" ? '[aria-label^="Also delete branch"][aria-checked=false] { opacity: 0 }' : ""}
+    ` });
+  });
+  assert.deepEqual(results.flatMap(r => r.issues.map(i => [r.theme, i.state, i.control, i.property, i.actual, i.expected])), [
+    ["dark", "Resources confirmation off", "Also delete branch", "coverage", "transparent", "visible"],
+  ]);
+});
+
 void it("requires painted pending indicators and keyboard outlines even when control styles and semantics pass", async () => {
   const { runDesktopScan } = await import("../ui-polish/scan.ts");
   const { scanPlan } = await import("../ui-polish/scan-spec.ts");

@@ -8,7 +8,7 @@ import { openScreen, signIn, startBackend, type Backend } from "./capture.ts";
 import { assertIsolated, realPathOf } from "./isolation.ts";
 import { applyPatch } from "./patches.ts";
 import { DEVICE_SCALE_FACTOR, SHOT_LOCALE, SHOT_PARALLEL, SHOT_TIMEZONE, VIEWPORTS } from "./limits.ts";
-import { probe, type Result } from "./scan-probe.ts";
+import { probe, settleAnimations, type Result } from "./scan-probe.ts";
 import { measureScene } from "./scan-scenes.ts";
 import { scanPlan, screens, type Job } from "./scan-spec.ts";
 import { SCREEN_INVENTORY } from "./screens.ts";
@@ -36,11 +36,7 @@ async function sample(browser: Browser, backend: Backend, job: Job, dir: string,
       });
     }
     await openScreen(page, backend, screens[id], { "agent-hub.uiScale": scale });
-    await page.locator("html").evaluate(async el => {
-      const animations: { effect?: { getTiming(): { iterations: number } }; finished: Promise<unknown> }[] = el.getAnimations({ subtree: true });
-      const settled = Promise.allSettled(animations.filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished));
-      await Promise.race([settled, new Promise((_, reject) => el.ownerDocument.defaultView.setTimeout(() => reject(new Error("Animation did not settle")), 3500))]);
-    });
+    await settleAnimations(page.locator("html"));
     await inject?.(page, job);
     p.start("environment");
     const root = page.locator("html");

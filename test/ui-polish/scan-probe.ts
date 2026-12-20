@@ -17,6 +17,14 @@ export interface Result extends Job {
   issues: Finding[];
 }
 
+export async function settleAnimations(target: Locator) {
+  await target.evaluate(async el => {
+    const animations: { effect?: { getTiming(): { iterations: number } }; finished: Promise<unknown> }[] = el.getAnimations({ subtree: true });
+    const settled = Promise.allSettled(animations.filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished));
+    await Promise.race([settled, new Promise((_, reject) => el.ownerDocument.defaultView.setTimeout(() => reject(new Error("Animation did not settle")), 3500))]);
+  });
+}
+
 async function readBox(target: Locator) {
   return target.evaluate(el => {
     const doc = el.ownerDocument;

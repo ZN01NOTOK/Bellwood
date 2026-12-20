@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -160,6 +160,48 @@ async function concurrent() {
   await Promise.all(runs.map(empty));
   for (const o of runs) assert.deepEqual(await o.main, { kind: "exit", code: 0, signal: null, status: 0 });
   log({ concurrent: runs.length });
+}
+
+async function lateStops() {
+  for (const sig of ["SIGINT", "SIGTERM", "SIGKILL"] as const) {
+    const monitor = capture();
+    const o = prepare({ command: "/bin/true", args: [] }, build, monitor.start);
+    await go(o);
+    // Block JS receipt delivery until the kernel has closed the observer's sockets.
+    execFileSync(actor, ["wait-exit", String(o.observerPid)]);
+    assert(o.signal(sig));
+    await o.closed;
+    const error = monitor.child.stdio[3]!.errored as NodeJS.ErrnoException;
+    log({ late: sig, error: error?.code, result: await o.tree });
+    assert.equal(error?.code, "EPIPE");
+    await empty(o);
+    assert.deepEqual(await o.main, { kind: "exit", code: 0, signal: null, status: 0 });
+  }
+}
+
+async function unreadStop() {
+  const gate = join(cwd, "exit");
+  execFileSync("mkfifo", [gate]);
+  for (const fault of ["none", "disconnect", "trailing", "abnormal"]) {
+    const monitor = capture();
+    // Keep both sockets open past ECHILD, then exit with an unread stop packet.
+    const tail = fault === "abnormal" ? "exit 99" : fault === "trailing" ? "echo bad >&4" : "exit 0";
+    const start = ((...[file, args, options]: Parameters<typeof spawn>) =>
+      monitor.start("/bin/sh", ["-c", '"$@" || exit 1; echo done >"$0"; read x; ' + tail, gate, file, ...args], options)) as typeof spawn;
+    const o = prepare({ command: "/bin/true", args: [] }, build, start);
+    await go(o);
+    assert.equal(readFileSync(gate, "utf8"), "done\n");
+    assert(o.signal("SIGKILL"));
+    if (fault === "disconnect") monitor.child.stdio[4]!.destroy();
+    o.stdin!.end("release\n");
+    await o.closed;
+    const error = monitor.child.stdio[3]!.errored as NodeJS.ErrnoException;
+    log({ unread: fault, error: error?.code, result: await o.tree });
+    if (fault === "none") {
+      assert.equal(error?.code, "ECONNRESET");
+      await empty(o);
+    } else assert.equal((await o.tree).kind, "unknown");
+  }
 }
 
 function capture() {
@@ -334,6 +376,8 @@ await gate();
 await interruptions();
 await stdio();
 await stops();
+await lateStops();
+await unreadStop();
 await concurrent();
 await assert.rejects(writer("negative"), /release while writer owns lock/);
 await assert.rejects(writer("main-only"), /release while writer owns lock/);

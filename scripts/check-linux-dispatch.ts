@@ -18,10 +18,11 @@ import { observeLinux } from "../src/daemon/platform/linux/observer.ts";
 import { createSetupRunner, runSetupCommand } from "../src/daemon/setup/setup.ts";
 import { createSessionStore, openStore } from "../src/daemon/store/index.ts";
 import { createClaudeDriver } from "../src/vendors/claude/driver.ts";
-import { createWorkerExit } from "../src/daemon/worker-exit.ts";
+import { createWorkerExit, type BoundLaunch } from "../src/daemon/worker-exit.ts";
 import { createProcessLedger } from "../src/daemon/process-ledger.ts";
 import { createDaemonSessionScope } from "../src/daemon/session-tmp.ts";
 import { createSessionProcessReaper } from "../src/daemon/resources/session-processes.ts";
+import { GIT_MAX_BUFFER_BYTES, WORKTREE_INSPECTION_MAX_BYTES } from "../src/shared/limits.ts";
 
 const [root, build, mode] = process.argv.slice(2);
 assert(root && /^\/tmp\/dispatch\.\w+$/.test(root) && build && process.env.HOME === root);
@@ -289,6 +290,7 @@ async function restart() {
 
 async function commandResults() {
   const { launch, id } = await work("commands");
+  await lateGitStops(launch);
   for (const args of [["rev-parse", "HEAD"], ["rev-parse", "--verify", "missing"]]) {
     const direct = await runGit(f.folder, args, 5000);
     const observed = await runGit(f.folder, args, 5000, undefined, undefined, undefined, false, launch);
@@ -308,6 +310,49 @@ async function commandResults() {
   writeFileSync(fifo, "release\n");
   await waitPending(id, 0);
   log({ gitAbort: true, helperReleased: true });
+}
+
+async function lateGitStops(launch: BoundLaunch) {
+  await waitPending(launch.execution.workerId, 0);
+  const fifo = join(root!, "git-exit");
+  execFileSync("mkfifo", [fifo]);
+  const head = git(f.folder, "rev-parse", "HEAD");
+  for (const isolated of [true, false]) {
+    const limit = isolated ? WORKTREE_INSPECTION_MAX_BYTES : GIT_MAX_BUFFER_BYTES;
+    for (const fd of [1, 2]) {
+      const args = ["-c", `alias.bound=!head -c ${limit + 1} /dev/zero >&${fd}; read x <${fifo}`, "bound"];
+      let closed: Promise<void> | undefined;
+      const result = runGit(f.folder, args, 15_000, {}, undefined, undefined, isolated, {
+        ...launch,
+        async start(...params) {
+          const target = await launch.start(...params);
+          const observer = lastMonitor!;
+          return { ...target, signal(sig) {
+            assert.equal(sig, "SIGKILL");
+            assert(!closed);
+            closed = once(observer, "close").then(([code]) => {
+              assert.equal(code, 0);
+              assert.equal((observer.stdio[3]!.errored as NodeJS.ErrnoException)?.code, "EPIPE");
+            });
+            // Let Git finish naturally, then queue the stop before JS can read main.
+            writeFileSync(fifo, "release\n");
+            execFileSync(actor, ["wait-exit", String(observer.pid)]);
+            return target.signal(sig);
+          } };
+        },
+      });
+      await assert.rejects(result, { kind: "git_failed", message: "git 输出超过上限" });
+      assert(closed);
+      await closed;
+      const state = runtime.read(launch.execution);
+      log({ limit, fd, lateStop: state });
+      assert.deepEqual(state, { state: "busy", reason: "open" });
+      const next = await runGit(f.folder, ["rev-parse", "HEAD"], 5000, {}, undefined, undefined, isolated, launch);
+      assert.equal(next.code, 0);
+      assert.equal(next.stdout.trim(), head);
+      await waitPending(launch.execution.workerId, 0);
+    }
+  }
 }
 
 async function faults() {

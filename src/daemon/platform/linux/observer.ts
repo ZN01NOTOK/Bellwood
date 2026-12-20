@@ -53,11 +53,11 @@ function launch(start: typeof spawn, build: string, request: Request, ticket: st
     }
     // Inherit the measured inode rather than reopening a replaceable path.
     const policy = request.cleanupGroup ? "cleanup" : "wait";
-    return start("/proc/self/fd/4", [ticket, request.mode, policy, request.cwd, request.command, ...request.args], {
+    return start("/proc/self/fd/5", [ticket, request.mode, policy, request.cwd, request.command, ...request.args], {
       cwd: "/",
       detached: request.mode !== "inherit",
       env: {},
-      stdio: [request.ignoreStdin ? "ignore" : "pipe", "pipe", "pipe", "pipe", fd],
+      stdio: [request.ignoreStdin ? "ignore" : "pipe", "pipe", "pipe", "pipe", "pipe", fd],
     });
   } finally {
     closeSync(fd);
@@ -79,13 +79,16 @@ export function observeLinux(start: typeof spawn, build: string, request: Reques
   let environment = encodeEnvironment(request.env);
   const observer = launch(start, build, request, receipts.ticket);
   const control = observer.stdio[3] as Duplex;
+  const reports = observer.stdio[4] as Duplex;
   const ready = deferred<boolean>();
   const started = deferred<number | null>();
   const main = deferred<NonNullable<Receipts["result"]>>();
   const tree = deferred<{ launchId: string; kind: ReturnType<Receipts["finish"]>; reason?: string }>();
   const closed = deferred<void>();
   let code: number | null | undefined;
-  let clean = false;
+  let stopQueued = false;
+  let controlClosed = false;
+  let cleanEof = false;
   let settled = false;
   let deadline = setTimeout(() => fail("handshake timed out"), LINUX_OBSERVER_HANDSHAKE_MS);
 
@@ -94,6 +97,7 @@ export function observeLinux(start: typeof spawn, build: string, request: Reques
     settled = true;
     clearTimeout(deadline);
     control.destroy();
+    reports.destroy();
     ready.resolve(false);
     started.resolve(null);
     main.resolve({ kind: "unknown" });
@@ -101,8 +105,8 @@ export function observeLinux(start: typeof spawn, build: string, request: Reques
   }
 
   function finish() {
-    if (settled || code === undefined || !clean) return;
-    const kind = receipts.finish(clean, code);
+    if (settled || code === undefined || !controlClosed || !cleanEof) return;
+    const kind = receipts.finish(cleanEof, code);
     if (kind === "unknown") return fail("incomplete observation");
     settled = true;
     clearTimeout(deadline);
@@ -123,34 +127,49 @@ export function observeLinux(start: typeof spawn, build: string, request: Reques
   });
   observer.once("close", () => closed.resolve());
   observer.stdin?.on("error", () => {});
-  control.on("error", () => fail("control error"));
-  control.on("data", (chunk: Buffer) => {
+  control.on("data", () => fail("unexpected control data"));
+  control.on("error", (error: NodeJS.ErrnoException) => {
+    // A stop can race peer exit on write (EPIPE) or be left unread at close (ECONNRESET).
+    const peerClosed = (error.syscall === "write" && (error.code === "EPIPE" || error.code === "ECONNRESET")) ||
+      (error.syscall === "read" && error.code === "ECONNRESET");
+    if (!stopQueued || !peerClosed || control.errored !== error) fail("control error");
+  });
+  control.once("close", () => {
+    if (settled) return;
+    if (!control.readableEnded && !control.errored) return fail("control disconnected");
+    controlClosed = true;
+    expectClose();
+    finish();
+  });
+  reports.on("error", () => fail("receipt error"));
+  reports.on("data", (chunk: Buffer) => {
     if (settled) return;
     receipts.push(chunk);
     if (receipts.phase === "invalid") return fail("invalid receipt");
     if (receipts.phase === "ready") ready.resolve(true);
     if (receipts.pid || receipts.result) {
-      if (code === undefined) clearTimeout(deadline);
+      if (code === undefined && !controlClosed) clearTimeout(deadline);
       started.resolve(receipts.pid);
       if (receipts.result) main.resolve(receipts.result);
     }
     if (receipts.phase === "empty" || receipts.phase === "cancelled") expectClose();
   });
-  control.once("end", () => {
+  reports.once("end", () => {
     if (receipts.finish(true, 0) === "unknown") fail("unexpected EOF");
   });
-  control.once("close", () => {
+  reports.once("close", () => {
     if (settled) return;
-    if (!control.readableEnded || control.errored) return fail("control disconnected");
-    clean = true;
+    cleanEof = reports.readableEnded && !reports.errored;
+    if (!cleanEof) return fail("receipt disconnected");
     finish();
   });
 
   function decide(action: "go" | "cancel"): boolean {
-    if (settled || code !== undefined || control.destroyed || !receipts.decide(action)) return false;
+    if (settled || code !== undefined || !control.writable || !receipts.decide(action)) return false;
     const header = `1 ${receipts.ticket} ${action === "go" ? "go " + environment.length : "cancel"}\n`;
-    control.write(header);
-    if (action === "go" && environment.length) control.write(environment);
+    const written = (error?: Error | null) => { if (error) fail("admission write failed"); };
+    control.write(header, written);
+    if (action === "go" && environment.length) control.write(environment, written);
     environment = Buffer.alloc(0);
     return true;
   }
@@ -158,7 +177,7 @@ export function observeLinux(start: typeof spawn, build: string, request: Reques
   // A queued request is not an acknowledgement of delivery or exit.
   function signal(sig: "SIGINT" | "SIGTERM" | "SIGKILL"): boolean {
     if (sig !== "SIGINT" && sig !== "SIGTERM" && sig !== "SIGKILL") return false;
-    if (settled || code !== undefined || control.destroyed || receipts.result ||
+    if (settled || code !== undefined || !control.writable || receipts.result ||
         (receipts.phase !== "go" && receipts.phase !== "started") ||
         control.writableLength > LINUX_OBSERVER_ENV_BYTES + OBSERVER_FRAME_BYTES) return false;
     let inner = 0;
@@ -171,6 +190,7 @@ export function observeLinux(start: typeof spawn, build: string, request: Reques
     const packet = Buffer.alloc(5);
     packet.write(sig === "SIGINT" ? "i" : sig === "SIGTERM" ? "t" : "k");
     packet.writeUInt32BE(inner, 1);
+    stopQueued = true;
     control.write(packet);
     return true;
   }

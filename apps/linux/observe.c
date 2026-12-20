@@ -12,7 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-enum { CONTROL = 3, MAX_ENV = 2 * 1024 * 1024, MAX_KEYS = 16384, MAX_FRAME = 256 };
+enum { CONTROL = 3, RECEIPTS = 4, MAX_ENV = 2 * 1024 * 1024, MAX_KEYS = 16384, MAX_FRAME = 256 };
 static const char *ticket;
 static pid_t leader;
 static int handle;
@@ -76,6 +76,7 @@ static int admit(char ***env) {
 
 static void target(int gate, int errors, char **argv, char **env) {
     close(CONTROL);
+    close(RECEIPTS);
     char go;
     if (read_exact(gate, &go, 1) || go != 'G') _exit(126);
     close(gate);
@@ -171,9 +172,9 @@ static int report_start(int errors) {
     ssize_t n;
     do n = read(errors, &err, sizeof err); while (n < 0 && errno == EINTR);
     close(errors);
-    if (!n) return dprintf(CONTROL, "1 %s started %d\n", ticket, leader) > 0 ? 1 : -1;
+    if (!n) return dprintf(RECEIPTS, "1 %s started %d\n", ticket, leader) > 0 ? 1 : -1;
     if (n != sizeof err || err <= 0) return -1;
-    return dprintf(CONTROL, "1 %s failed %d\n", ticket, err) > 0 ? 0 : -1;
+    return dprintf(RECEIPTS, "1 %s failed %d\n", ticket, err) > 0 ? 0 : -1;
 }
 
 static int reap(int started, int *lost) {
@@ -194,7 +195,7 @@ static int reap(int started, int *lost) {
         if (pid != leader || (!WIFEXITED(status) && !WIFSIGNALED(status))) continue;
         leader = 0;
         close(handle);
-        if (started && !*lost && dprintf(CONTROL, "1 %s main %d\n", ticket, status) < 0) *lost = 1;
+        if (started && !*lost && dprintf(RECEIPTS, "1 %s main %d\n", ticket, status) < 0) *lost = 1;
     }
 }
 
@@ -203,14 +204,19 @@ static void wake(int sig) { (void)sig; }
 static int observe(int errors) {
     sigset_t mask;
     sigemptyset(&mask);
-    int lost = 0, started = 0;
+    int lost = 0, started = 0, control = CONTROL;
     for (;;) {
         if (errors < 0) {
             int state = reap(started, &lost);
             if (state < 0) return 95;
-            if (state > 0) return !lost && !used && dprintf(CONTROL, "1 %s empty\n", ticket) > 0 ? 0 : 96;
+            if (state > 0) return !lost && !used && dprintf(RECEIPTS, "1 %s empty\n", ticket) > 0 ? 0 : 96;
         }
-        struct pollfd fds[] = {{lost ? -1 : CONTROL, POLLIN, 0}, {errors, POLLIN, 0}};
+        if (lost && control >= 0) {
+            close(control);
+            close(RECEIPTS);
+            control = -1;
+        }
+        struct pollfd fds[] = {{control, POLLIN, 0}, {errors, POLLIN, 0}};
         // Clone children may have no SIGCHLD. Only ECHILD proves completion.
         struct timespec retry = {.tv_nsec = 500000000};
         int n = ppoll(fds, 2, &retry, &mask);
@@ -222,12 +228,11 @@ static int observe(int errors) {
             errors = -1;
             if (started < 0) lost = 1;
         }
-        if (lost) close(CONTROL);
     }
 }
 
 int main(int argc, char **argv) {
-    if (argc < 6 || !*argv[1] || strlen(argv[1]) > 192 || close_range(4, ~0U, 0)) return 90;
+    if (argc < 6 || !*argv[1] || strlen(argv[1]) > 192 || close_range(5, ~0U, 0)) return 90;
     ticket = argv[1];
     sandbox = !strcmp(argv[2], "bwrap");
     session = sandbox || !strcmp(argv[2], "session");
@@ -246,11 +251,11 @@ int main(int argc, char **argv) {
     siginfo_t info = {0};
     if (waitid(P_ALL, 0, &info, __WALL | WNOHANG | WNOWAIT | WEXITED) != -1 || errno != ECHILD ||
         waitpid(-1, NULL, __WALL | WNOHANG) != -1 || errno != ECHILD) return 92;
-    if (dprintf(CONTROL, "1 %s ready\n", ticket) < 0) return 93;
+    if (dprintf(RECEIPTS, "1 %s ready\n", ticket) < 0) return 93;
     char **env = NULL;
     int go = admit(&env);
     if (go < 0) return 93;
-    if (!go) return dprintf(CONTROL, "1 %s cancelled\n", ticket) > 0 ? 0 : 93;
+    if (!go) return dprintf(RECEIPTS, "1 %s cancelled\n", ticket) > 0 ? 0 : 93;
     int errors = launch(argv, env);
     return errors < 0 ? 94 : observe(errors);
 }

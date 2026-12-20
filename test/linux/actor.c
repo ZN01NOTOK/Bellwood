@@ -63,6 +63,13 @@ static char stack[65536] __attribute__((aligned(16)));
 int main(int argc, char **argv) {
     alarm(20);
     check(argc > 1);
+    if (!strcmp(argv[1], "wait-exit")) {
+        check(argc == 3);
+        int fd = syscall(SYS_pidfd_open, atoi(argv[2]), 0);
+        struct pollfd item = {fd, POLLIN, 0};
+        check(fd >= 0 && poll(&item, 1, -1) == 1 && item.revents & POLLIN);
+        return 0;
+    }
     if (!strcmp(argv[1], "probe")) {
         int file = open(argv[2], O_WRONLY | O_APPEND);
         check(file >= 0);

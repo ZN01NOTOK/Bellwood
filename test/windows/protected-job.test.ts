@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -55,13 +55,41 @@ function track(s: Session) {
 
 const marker = 'require("node:fs").writeFileSync("ran", String(process.pid));';
 
-function lockRequest() {
+function lockDirectory() {
   const cwd = directory();
-  writeFileSync(join(cwd, "held.dll"), "locked-bytes");
+  const file = join(cwd, "held.dll");
+  writeFileSync(file, "locked-bytes");
+  expect(readFileSync(file, "utf8")).toBe("locked-bytes");
+  return cwd;
+}
+
+function lockRequest(mode: "hold" | "exit-7" = "hold") {
+  const cwd = lockDirectory();
   cleanup.push(() => cleanupHolder(cwd));
   const input = request(cwd, writer);
-  input.args.push(...holder);
+  input.args.push(holder(), mode);
   return input;
+}
+
+function standalone(mode: "hold" | "exit-7", note: (event: string) => void) {
+  const cwd = lockDirectory();
+  const child = spawn(holder(), [mode], {
+    cwd, detached: true, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
+  });
+  note(`standalone ${mode} pid=${child.pid}`);
+  let failure: string | undefined;
+  child.once("error", err => { failure = String(err); });
+  child.stderr.on("data", chunk => note(String(chunk).slice(0, 512)));
+  const closed = new Promise<number | null>(resolve => child.once("close", (code, signal) => {
+    failure ??= `exit ${code} signal ${signal}`;
+    note(failure);
+    resolve(code);
+  }));
+  cleanup.push(async () => {
+    if (child.pid && child.exitCode === null && !child.signalCode) child.kill();
+    await bounded("standalone close", closed);
+  });
+  return { cwd, closed, locked: waitLocked(cwd, note, () => failure, child.pid) };
 }
 
 async function finish(job: Awaited<ReturnType<typeof startLocked>>, action: string, note: (event: string) => void) {
@@ -130,32 +158,24 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
   }, 30_000);
 
   it("verifies the detached lock holder independently of the runner", () => traced(async note => {
-    const { cwd, env } = lockRequest();
-    const child = spawn(holder[0], holder.slice(1), {
-      cwd, env, detached: true, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
-    });
-    note(`standalone pid=${child.pid}`);
-    let failure: string | undefined;
-    child.once("error", err => { failure = String(err); });
-    child.stderr.on("data", chunk => note(String(chunk).slice(0, 512)));
-    const closed = new Promise<number | null>(resolve => child.once("close", (code, signal) => {
-      failure ??= `exit ${code} signal ${signal}`;
-      note(failure);
-      resolve(code);
-    }));
-    cleanup.push(async () => {
-      if (child.pid && child.exitCode === null && !child.signalCode) child.kill();
-      await bounded("standalone close", closed);
-    });
-    const lock = await waitLocked(cwd, note, () => failure, child.pid);
+    const { cwd, closed, locked } = standalone("hold", note);
+    const lock = await locked;
+    note("release");
     writeFileSync(join(cwd, "release"), "1");
     expect(await bounded("standalone exit", closed)).toBe(0);
     lock.released();
   }), 20_000);
 
+  it("observes detached exit 7 without a lock or runner", () => traced(async note => {
+    const { cwd, closed, locked } = standalone("exit-7", note);
+    await expect(locked).rejects.toThrow("before lock readiness exit 7 ");
+    expect(await bounded("standalone early exit", closed)).toBe(7);
+    expect(existsSync(join(cwd, "ready"))).toBe(false);
+    expect(readFileSync(join(cwd, "held.dll"), "utf8")).toBe("locked-bytes");
+  }), 20_000);
+
   it("reports a silent holder exit 7 before readiness", () => traced(async note => {
-    const input = lockRequest();
-    input.args[input.args.length - 1] = "exit 7";
+    const input = lockRequest("exit-7");
     const s = track(observeWindowsJob(ticket(), input));
     await expect(startLocked(s, input.cwd, note)).rejects.toThrow("holder exit 7 ");
     expect(await bounded("early main", s.main)).toEqual({ kind: "exit", code: 7 });
@@ -171,6 +191,7 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
     const b = await launch("B");
     expect(b.s.launchId).not.toBe(a.s.launchId);
     expect(b.s.observerPid).not.toBe(a.s.observerPid);
+    expect(b.target).not.toBe(a.target);
     expect(b.leaf).not.toBe(a.leaf);
     await finish(a, action, note);
     expect(process.kill(b.target, 0)).toBe(true);

@@ -208,6 +208,11 @@ jobs:
           cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-win-helper --locked
           cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-supervisor --example supervisor-runner --locked
 
+      - name: Build the detached lock holder for Windows integration tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-win-helper --example job-lock --locked
+
       - name: Lint Rust workspace with Clippy
         run: cargo clippy --manifest-path apps/windows/Cargo.toml --workspace --all-targets --locked -- -D warnings
 

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, vi } from "vitest";
 import { queryWin32WhoLocks } from "../../src/daemon/platform/index.ts";
 import type { watchWindowsJob } from "../../src/daemon/platform/win32/protected-job.ts";
@@ -9,19 +10,14 @@ import { writeDiagLog } from "./diag-helper.ts";
 export type Session = ReturnType<typeof watchWindowsJob>;
 type Note = (event: string) => void;
 
-export const holder = ["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", `
-  $ErrorActionPreference = 'Stop'
-  $root = $env:AGENT_HUB_HOME
-  $f = [IO.File]::Open((Join-Path $root 'held.dll'), 'Open', 'ReadWrite', 'None')
-  try {
-    [IO.File]::WriteAllText((Join-Path $root 'tmp'), [string]$PID)
-    [IO.File]::Move((Join-Path $root 'tmp'), (Join-Path $root 'ready'))
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($timer.Elapsed.TotalSeconds -lt 60 -and -not [IO.File]::Exists((Join-Path $root 'release'))) {
-      Start-Sleep -Milliseconds 50
-    }
-  } finally { $f.Dispose() }
-`] as const;
+export function holder() {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const exe = join(root, "apps", "windows", "target", "release", "examples", "job-lock.exe");
+  if (!existsSync(exe)) {
+    throw new Error("Run cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-win-helper --example job-lock --locked");
+  }
+  return exe;
+}
 
 export const writer = `
   const fs = require("node:fs");
@@ -74,12 +70,12 @@ function pid(cwd: string, name: string) {
 }
 
 function busy(file: string, leaf: number) {
-  expect(() => readFileSync(file)).toThrow(expect.objectContaining({ code: "EBUSY" }));
+  expect(() => readFileSync(file), `expected EBUSY from holder ${leaf}`).toThrow(expect.objectContaining({ code: "EBUSY" }));
   expect(process.kill(leaf, 0)).toBe(true);
 }
 
-function exited(leaf: number) {
-  expect(() => process.kill(leaf, 0), `holder ${leaf} still alive`).toThrow(expect.objectContaining({ code: "ESRCH" }));
+function exited(pid: number) {
+  expect(() => process.kill(pid, 0), `PID ${pid} still alive`).toThrow(expect.objectContaining({ code: "ESRCH" }));
 }
 
 export async function cleanupHolder(cwd: string) {
@@ -108,7 +104,7 @@ export async function waitLocked(cwd: string, note: Note, failure: () => string 
     if (existsSync(failed)) throw new Error("holder " + readFileSync(failed, "utf8"));
     const reason = failure();
     if (reason) throw new Error("before lock readiness " + reason);
-    return existsSync(ready) && spawned;
+    return existsSync(ready) && spawned !== undefined && (directPid !== undefined || ran !== undefined);
   }, { timeout: WIN_HELPER_PROBE_TIMEOUT_MS });
   const leaf = pid(cwd, "ready");
   note(`holder ready=${leaf}`);
@@ -123,6 +119,7 @@ export async function waitLocked(cwd: string, note: Note, failure: () => string 
     released() {
       expect(readFileSync(file, "utf8")).toBe("locked-bytes");
       exited(leaf);
+      if (ran) exited(ran);
       note(`readable and exited ${leaf}`);
     },
   };
@@ -152,5 +149,8 @@ export async function startLocked(s: Session, cwd: string, note: Note) {
   const lock = await waitLocked(cwd, note, () => ended);
   expect(lock.ran).toBe(target);
   expect(lock.leaf).not.toBe(target);
+  expect(s.observerPid).not.toBe(target);
+  expect(s.observerPid).not.toBe(lock.leaf);
+  expect(process.kill(target!, 0)).toBe(true);
   return { s, ...lock, target: target! };
 }

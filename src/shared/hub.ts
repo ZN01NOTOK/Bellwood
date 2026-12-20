@@ -1,4 +1,5 @@
-import type { GroupStart, GroupEdit, GroupQuery, GroupReceipt, GroupPage, WORK_CAPABILITIES } from "./task-groups.ts";
+import type { StartProtection, EndProtection } from "./worker-protection.ts";
+import type { GroupStart, GroupEdit, GroupQuery, GroupReceipt, GroupPage, WorkCapabilities } from "./task-groups.ts";
 import type {
   AgentRole,
   ConversationId,
@@ -197,7 +198,7 @@ export interface HubArgsMap {
   "role.remove": { name: string; reason: string };
   "group.set": GroupEdit;
   "group.show": GroupQuery;
-  "worker.start": GroupStart & {
+  "worker.start": GroupStart & StartProtection & {
     group?: string;
     title?: string;
     task?: string;
@@ -216,9 +217,9 @@ export interface HubArgsMap {
   };
   "worker.send": { workerId: WorkerId; text: string; maxTimeMs?: number };
   "worker.max-time": { workerId: WorkerId; maxTimeMs: number };
-  "worker.end": { workerId: WorkerId };
+  "worker.end": EndProtection & { workerId: WorkerId };
   "worker.list": { vendor?: AgentVendor; role?: string };
-  "worker.show": { workerId: WorkerId; task?: boolean; report?: number | "latest" };
+  "worker.show": { workerId: WorkerId; workspace?: true; task?: boolean; report?: number | "latest" };
   "worker.log": { workerId: WorkerId; last?: number; stats?: boolean };
   models: { vendor?: AgentVendor; refresh?: boolean };
   caps: HubCapsArgs;
@@ -422,7 +423,7 @@ export interface PmActiveGraphSummary {
 }
 
 interface PmHubStatus {
-  workCapabilities?: typeof WORK_CAPABILITIES;
+  workCapabilities?: WorkCapabilities;
   role: "pm";
   pm: { id: PmId; name: string };
   sessionId: SessionId;

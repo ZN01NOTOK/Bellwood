@@ -1,7 +1,17 @@
 import type { SessionActivity, WorkerLineStatus, WorkerStatus } from "./domain.ts";
 import type { ReviewVerdict } from "./review.ts";
 
-export const WORK_CAPABILITIES = { version: 1, groups: true, taskGraphs: "full" } as const;
+export interface WorkCapabilities {
+  version: 1;
+  groups: boolean;
+  taskGraphs: "full";
+  review?: boolean;
+  takeover?: boolean;
+  resourceClaims?: boolean;
+}
+export const WORK_CAPABILITIES = {
+  version: 1, groups: true, taskGraphs: "full", review: false, takeover: false, resourceClaims: false,
+} as const satisfies WorkCapabilities;
 export interface TaskGroup { id: number; name: string }
 export interface GroupCandidate extends TaskGroup {
   matchedName?: string;

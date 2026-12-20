@@ -1,4 +1,4 @@
-import type { TaskGroup, WorkQuery, WORK_CAPABILITIES } from "./task-groups.ts";
+import type { TaskGroup, WorkQuery, WorkCapabilities } from "./task-groups.ts";
 import type {
   Conversation,
   ConversationId,
@@ -250,7 +250,7 @@ export interface ConversationSnapshot {
 }
 
 export interface StateSnapshot {
-  workCapabilities?: typeof WORK_CAPABILITIES & { windows?: boolean };
+  workCapabilities?: WorkCapabilities & { windows?: boolean };
   seq: number;
   pms: Pm[];
   projects: Project[];

@@ -389,8 +389,12 @@ export function startIn(
   }
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
+  const scope = context.dispatchScope;
+  if (scope && (scope.pmId !== caller.pmId || scope.projectId !== project.id || scope.updatedAt !== project.updated_at ||
+      scope.folder !== w.projects.projectCard(project).mainFolder)) throw fail("conflict", "预检期间项目已变化，请核对后再试");
   const grouping = isGroupStart(args) ? prepareGroupStart(w, p, project, args) : undefined;
   if (grouping?.replay) return grouping.replay;
+  if (scope?.replayOnly) throw fail("conflict", "原回执已不存在，请核对已有 Worker");
   const bindTarget =
     args.node !== undefined && args.node.trim() !== "" ? w.options.taskGraphs?.prepareWorkerBind(caller.pmId, args.node, args.graphId) : undefined;
   const queued = bindTarget === undefined ? null : w.options.taskGraphs?.queueWorkerStartIn(p, bindTarget, args) ?? null;

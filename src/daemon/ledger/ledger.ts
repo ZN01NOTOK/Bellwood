@@ -808,7 +808,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     handoverCleaned: handover.handoverCleaned,
     uncleanedHandovers: handover.uncleanedHandovers,
 
-    hubCall: hub.hubCall, resolveTerminalHubTarget: hub.resolveTerminalHubTarget,
+    ...hub,
     sessionRole: (sessionId) => sessionRoleOf(db, sessionId),
     workerStartFolder: (sessionId) => workers.workerStartFolder(getAgentSession(db, sessionId)),
     workerPrTarget: (sessionId, workerId) => workers.workerPrTarget(getAgentSession(db, sessionId), workerId),

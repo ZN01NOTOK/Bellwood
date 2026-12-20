@@ -37,6 +37,16 @@ export type Options = {
   "new-group"?: string;
   "group-id"?: string;
   "request-id"?: string;
+  "review-branch"?: string;
+  "expect-commit"?: string;
+  "review-local"?: boolean;
+  "review-remote"?: string;
+  "review-pr"?: string;
+  takeover?: string;
+  "workspace-revision"?: string;
+  slot?: string;
+  "keep-worktree"?: boolean;
+  workspace?: boolean;
   include?: string[];
   add?: string[];
   remove?: string[];
@@ -123,6 +133,16 @@ export const HUB_ARG_OPTIONS = {
   "new-group": { type: "string" },
   "group-id": { type: "string" },
   "request-id": { type: "string" },
+  "review-branch": { type: "string" },
+  "expect-commit": { type: "string" },
+  "review-local": { type: "boolean" },
+  "review-remote": { type: "string" },
+  "review-pr": { type: "string" },
+  takeover: { type: "string" },
+  "workspace-revision": { type: "string" },
+  slot: { type: "string" },
+  "keep-worktree": { type: "boolean" },
+  workspace: { type: "boolean" },
   include: { type: "string", multiple: true },
   add: { type: "string", multiple: true },
   remove: { type: "string", multiple: true },

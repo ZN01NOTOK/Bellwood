@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
+import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
 import type { HubArgs, HubResult } from "../../shared/hub.ts";
 import { groupEditSchema, groupStartSchema } from "../../shared/task-group-input.ts";
@@ -44,19 +45,11 @@ interface ChangePlan {
   group: TaskGroup;
   project: ProjectDbRow;
   changed: number[];
-  request?: { id: string; digest: string };
+  request?: ReturnType<typeof loadRequest>;
   from?: number;
 }
 
-function loadRequest(db: Db, pmId: number, id: string, command: "group.set" | "worker.start", input: object) {
-  const digest = createHash("sha256").update(command).update(JSON.stringify(input, Object.keys(input).sort())).digest("hex");
-  const prior = db.get<{ digest: string; group_id: number; worker_id: number | null }>(
-    "SELECT digest,group_id,worker_id FROM task_group_requests WHERE pm_id=? AND request_id=?", pmId, id);
-  if (prior && prior.digest !== digest) throw fail("conflict", "同一 --request-id 已用于不同请求");
-  return { id, digest, prior };
-}
-
-function requireProject(w: WorkersCtx, pmId: number) {
+function requireProject(w: Pick<WorkersCtx, "persona" | "projects">, pmId: number) {
   w.persona.assertPmNotArchived(pmId);
   const project = w.projects.activeProjectOf(pmId);
   if (!project) throw fail("not_found", "当前项目不存在");
@@ -77,18 +70,22 @@ function join(db: Db, group: TaskGroup, workerId: number, at: number, from?: num
   db.run("DELETE FROM worker_group_labels WHERE worker_id=?", workerId);
 }
 
+function requireMember(db: Db, project: ProjectDbRow, id: number, endedOnly: boolean) {
+  const worker = db.get<{ kind: string; status: string; graph: number }>(
+    `SELECT kind,status,(review_json IS NOT NULL OR EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=w.id)) graph
+     FROM workers w WHERE id=? AND pm_id=? AND project_id=?`, id, project.pm_id, project.id);
+  if (!worker) throw fail("not_found", `当前项目找不到 Worker #${id}`);
+  if (worker.kind !== "task" || worker.graph) throw fail("conflict", `#${id} 是侧聊或有任务图记录，不能归组`);
+  if (endedOnly && worker.status !== "ended") throw fail("conflict", `--include 只能纳入已收工者，#${id} 还没收工`);
+}
+
 function organize(w: WorkersCtx, plan: ChangePlan, ids: number[], remove: boolean, endedOnly: boolean) {
   const { db } = w;
   const { group, from, project } = plan;
   if (from) requireGroup(db, project.pm_id, from);
   const at = w.now();
   for (const id of ids) {
-    const worker = db.get<{ kind: string; status: string; graph: number }>(
-      `SELECT kind,status,(review_json IS NOT NULL OR EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=w.id)) graph
-       FROM workers w WHERE id=? AND pm_id=? AND project_id=?`, id, project.pm_id, project.id);
-    if (!worker) throw fail("not_found", `当前项目找不到 Worker #${id}`);
-    if (worker.kind !== "task" || worker.graph) throw fail("conflict", `#${id} 是侧聊或有任务图记录，不能归组`);
-    if (endedOnly && worker.status !== "ended") throw fail("conflict", `--include 只能纳入已收工者，#${id} 还没收工`);
+    requireMember(db, project, id, endedOnly);
     const current = currentGroup(db, id)?.id;
     if (remove ? !current : current === group.id) continue;
     if (current !== (remove ? group.id : from)) {
@@ -107,8 +104,7 @@ function organize(w: WorkersCtx, plan: ChangePlan, ids: number[], remove: boolea
 
 function publish(w: WorkersCtx, p: Pending, plan: ChangePlan, workerId?: number) {
   const { request, group, project, from, changed } = plan;
-  if (request) w.db.run("INSERT INTO task_group_requests(pm_id,request_id,digest,group_id,worker_id) VALUES(?,?,?,?,?)",
-    project.pm_id, request.id, request.digest, group.id, workerId ?? null);
+  request?.commit(group.id, workerId ?? null);
   const current = changed.length ? currentGroup(w.db, changed[0]!) ?? null : group;
   const taskGroupsChanged = { current, revision: groupRevision(w.db), groupIds: from ? [from, group.id] : [group.id], workerIds: changed };
   p.changes.push({ type: "project.updated", data: { project: toProject(project), taskGroupsChanged } });
@@ -119,8 +115,10 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
   if (!parsed.success) throw fail("invalid", parsed.error.issues[0]!.message);
   const args = parsed.data;
   const project = requireProject(w, pmId);
-  const request = args.requestId ? loadRequest(w.db, pmId, args.requestId, "group.set", args) : undefined;
-  const group = request?.prior ? requireGroup(w.db, pmId, request.prior.group_id) : targetGroup(w.db, pmId, args);
+  const request = args.requestId ? loadRequest(w.db, pmId, "group.set", { ...args, requestId: args.requestId }) : undefined;
+  const priorId = request?.prior?.group_id;
+  if (priorId === null) throw fail("conflict", "请核对 --request-id");
+  const group = priorId === undefined ? targetGroup(w.db, pmId, args) : requireGroup(w.db, pmId, priorId);
   const plan: ChangePlan = { group, project, changed: [], from: args.fromGroupId, request };
   const renamed = args.name !== undefined && args.name !== group.name;
   if (renamed) {
@@ -136,17 +134,15 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
 }
 
 export function prepareGroupStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
-  if (args.node !== undefined || args.graphId !== undefined || args.group !== undefined) throw fail("invalid", "任务组不能与 --group、--node 或 --graph 同用");
-  const parsed = groupStartSchema.safeParse(args);
-  if (!parsed.success) throw fail("invalid", "任务组派工参数无效，请核对 --new-group、--include、--group-id 和 --request-id");
-  const a = parsed.data;
-  const request = loadRequest(w.db, project.pm_id, a.requestId, "worker.start", { ...args, ...a });
+  const a = parseGroupStart(args);
+  const request = loadRequest(w.db, project.pm_id, "worker.start", { ...args, ...a });
   const included = a.include ?? [];
   if (request.prior) {
     const { worker_id: workerId, group_id: groupId } = request.prior;
-    if (workerId === null) throw fail("conflict", "请核对 --request-id");
+    if (workerId === null || groupId === null) throw fail("conflict", "请核对 --request-id");
+    requireGroup(w.db, project.pm_id, groupId);
     const worker = workerRow(w, workerId);
-    if (worker?.project_id !== project.id || worker.pm_id !== project.pm_id) throw fail("not_found", "原派工已不存在");
+    if (worker?.kind !== "task" || worker.project_id !== project.id || worker.pm_id !== project.pm_id) throw fail("not_found", "原派工已不存在");
     const dispatch = { groupId, workerId, included, requestId: request.id, replayed: true };
     const taskGroup = currentGroup(w.db, workerId);
     const record = { ...toWorkerRecord(worker), ...(taskGroup ? { taskGroup } : {}) };
@@ -164,4 +160,33 @@ export function prepareGroupStart(w: WorkersCtx, p: Pending, project: ProjectDbR
       return { groupId: group.id, workerId, included, requestId: request.id, replayed: false };
     },
   };
+}
+
+function parseGroupStart(args: HubArgs<"worker.start">) {
+  if (args.node !== undefined || args.graphId !== undefined || args.group !== undefined) throw fail("invalid", "任务组不能与 --group、--node 或 --graph 同用");
+  const parsed = groupStartSchema.safeParse(args);
+  if (!parsed.success) throw fail("invalid", "任务组派工参数无效，请核对 --new-group、--include、--group-id 和 --request-id");
+  return parsed.data;
+}
+
+export function inspectWorkStart(
+  w: Pick<WorkersCtx, "db" | "persona" | "projects">,
+  guestBlock: (session: AgentSessionRow, command: "group.set") => string | null,
+  sessionId: number, args: HubArgs<"worker.start">,
+) {
+  const { db, persona, projects } = w;
+  const caller = persona.pmSession(sessionId);
+  if (!caller) throw fail("forbidden", "请在当前项目经理会话中操作");
+  assertWorkCaller(db, caller);
+  const reason = guestBlock(caller, "group.set");
+  if (reason) throw fail("forbidden", reason);
+  const pmId = caller.pmId;
+  const project = requireProject(w, pmId);
+  const { requestId, groupId, include } = parseGroupStart(args);
+  const replayOnly = !!priorReceipt(db, pmId, requestId);
+  if (!replayOnly) {
+    if (groupId) requireGroup(db, pmId, groupId);
+    for (const id of include ?? []) requireMember(db, project, id, true);
+  }
+  return { pmId, projectId: project.id, folder: projects.projectCard(project).mainFolder, updatedAt: project.updated_at, replayOnly };
 }

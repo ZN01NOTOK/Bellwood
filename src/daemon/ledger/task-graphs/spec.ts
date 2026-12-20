@@ -1,3 +1,4 @@
+import { BRANCH_NAME_RE, slotName } from "../../../shared/worker-protection.ts";
 import { z } from "zod";
 import { validateAskOptions } from "../../../shared/domain.ts";
 import type { TaskEdge, TaskNodeKey } from "../../../shared/domain.ts";
@@ -23,9 +24,6 @@ import { formatGraphSpecIssues, type GraphSpecKind } from "./spec-errors.ts";
 import { resolveImplicitReviewTarget, type LineageMaps, type LineageNode } from "./workspace.ts";
 
 const NODE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const SLOT_NAME_RE = /^[a-z0-9-]+$/;
-/** Mirrors `git check-ref-format`. */
-const BRANCH_NAME_RE = /^(?![-./])(?!.*(?:\.\.|\/\/|@\{|\/\.))(?!.*(?:[/.]|\.lock)$)[^\s\p{Cc}~^:?*[\\]+$/u;
 
 export const charLen = (s: string): number => [...s].length;
 
@@ -84,7 +82,7 @@ export function validateStepSlot(raw: string | null | undefined, key: TaskNodeKe
   if (raw === undefined || raw === null) return null;
   const slot = raw.trim();
   if (slot === "") return null;
-  if (slot.length > STEP_SLOT_NAME_MAX_CHARS || !SLOT_NAME_RE.test(slot)) {
+  if (!slotName.safeParse(slot).success) {
     throw fail("invalid", `步骤「${key}」的名额「${raw}」不合法：只能用 1～${STEP_SLOT_NAME_MAX_CHARS} 个小写字母、数字或 -`);
   }
   return slot;

@@ -96,3 +96,11 @@ Keep `AGENT_HUB_HOME` (`~/.agent-hub` by default) short enough that `<AGENT_HUB_
 | Agent IPC | `run/hub.sock` (`<= 103` bytes) | Named pipe (`\\.\pipe\...`) | `run/hub.sock` (`<= 103` bytes) |
 | Folder picker & reveal | `NSOpenPanel` / `osascript` / `open` | `tauri-plugin-dialog` / `explorer.exe` | Hidden in UI; enter absolute path and download files |
 | Sleep inhibition | `/usr/bin/caffeinate -i -w <pid>` | `SetThreadExecutionState` | None (always-on server) |
+
+## Developer check for process exit
+
+On a trusted Linux x86_64 checkout with project dependencies, run `sh test/linux/run.sh host` as an ordinary user. The check uses the existing Ubuntu sandbox setup, system C compiler and headers, Python 3, Git, an executable `/tmp`, and a kernel with pidfds, `close_range` and readable procfs. The Ubuntu check runs it once on shard 2/4. Inside a restricted Worker, `sh test/linux/run.sh` covers only the cases without nested bubblewrap.
+
+The test builds a one-launch observer and a negative control in separate ignored directories under `apps/linux/build/`. For a standalone development build, `sh apps/linux/build.sh` prints the build ID and SHA-256. The caller must supply this identity from the trusted build. The observer resolves it relative to the application source and executes the checked file descriptor. Ordinary launches have no build or installation step for this helper. Release packaging and platform support remain separate work.
+
+The printed evidence directory contains a temporary Git repository, synthetic process output and `replay.log`. Both negative controls must detect release while a writer holds the lock. In the host case the wrapped command returns 42, its writer can still write a second time, and the observer waits for the writer to exit. A lost channel or observer leaves the result unknown. Even a verified empty tree covers only that launch and grants no permission to reuse a worktree or release a resource.

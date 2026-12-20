@@ -763,12 +763,12 @@ export function createLedgerPersona(
 
     return write((p) => {
       const purged: PmId[] = [];
-      const inList = (ids: number[]) => (ids.length === 0 ? "(NULL)" : `(${ids.join(",")})`);
+      // SQLite accepts an empty list. NOT IN (NULL) would miss a session-only reference.
+      const inList = (ids: number[]) => `(${ids.join(",")})`;
 
       for (const pmId of expired) {
         const arch = db.get<{ pm_id: number }>("SELECT pm_id FROM pm_archives WHERE pm_id = ? AND archived_at <= ?", pmId, cutoff);
         if (arch === undefined) continue;
-        purged.push(pmId);
 
         const projectIds = db
           .all<{ id: number }>(
@@ -793,14 +793,22 @@ export function createLedgerPersona(
         }
         const conversationIds = [...convSet];
 
-        const sessionSet = new Set<number>();
-        for (const r of db.all<{ id: number }>(
+        const sessionIds = db.all<{ id: number }>(
           `SELECT id FROM agent_sessions WHERE pm_id = ? OR conversation_id IN ${inList(conversationIds)} OR worker_id IN ${inList(workerIds)}`,
           pmId,
-        )) {
-          sessionSet.add(r.id);
-        }
-        const sessionIds = [...sessionSet];
+        ).map(r => r.id);
+
+        const deletingWorkers = inList(db.all<{ id: number }>(
+          `SELECT id FROM workers WHERE pm_id = ? OR project_id IN ${inList(projectIds)} OR pm_conversation_id IN ${inList(conversationIds)} OR worker_conversation_id IN ${inList(conversationIds)}`,
+          pmId,
+        ).map(r => r.id));
+        // An execution cascades with its Worker, but a surviving execution still needs its session.
+        if (db.get(`SELECT 1 FROM worker_executions e WHERE worker_id IN ${deletingWorkers}
+          AND (registered > settled OR EXISTS (SELECT 1 FROM worker_pending_launches l WHERE l.execution_id = e.execution_id))
+          UNION ALL
+          SELECT 1 FROM worker_executions WHERE session_id IN ${inList(sessionIds)} AND worker_id NOT IN ${deletingWorkers}
+          LIMIT 1`)) continue;
+        purged.push(pmId);
 
         const messageSet = new Set<number>();
         for (const r of db.all<{ id: number }>(
@@ -855,10 +863,7 @@ export function createLedgerPersona(
           );
         }
 
-        db.run(
-          `DELETE FROM workers WHERE pm_id = ? OR project_id IN ${inList(projectIds)} OR pm_conversation_id IN ${inList(conversationIds)} OR worker_conversation_id IN ${inList(conversationIds)}`,
-          pmId,
-        );
+        db.run(`DELETE FROM workers WHERE id IN ${deletingWorkers}`);
         if (conversationIds.length > 0 || sessionIds.length > 0 || workerIds.length > 0) {
           db.run(
             `DELETE FROM messages WHERE conversation_id IN ${inList(conversationIds)} OR session_id IN ${inList(sessionIds)} OR worker_id IN ${inList(workerIds)}`,

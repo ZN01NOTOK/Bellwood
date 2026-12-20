@@ -393,6 +393,19 @@ describe(".github/workflows", () => {
     for (const name of verifyArtifacts) expect(releaseSmokeArtifacts).not.toContain(name);
   });
 
+  it("runs the host observer checks once after configuring the Linux sandbox", () => {
+    const check = workflow("check.yml").jobs.check!;
+    const steps = check.steps!;
+    const setup = steps.findIndex((step) => step.run === "sudo bash scripts/linux-sandbox-setup.sh");
+    expect(setup).toBeGreaterThanOrEqual(0);
+    const runs = steps.filter((step) => step.run?.includes("test/linux/run.sh"));
+    expect(runs).toHaveLength(1);
+    expect(steps.indexOf(runs[0]!)).toBeGreaterThan(setup);
+    expect(check.strategy?.matrix?.shard).toContain("2/4");
+    expect(runs[0]).toMatchObject({ run: "sh test/linux/run.sh host", if: "matrix.shard == '2/4'" });
+    expect(runs[0]).not.toHaveProperty("continue-on-error");
+  });
+
   it("run TypeScript lint in check.yml and Rust fmt + clippy across the workspace in windows.yml", () => {
     const checkSteps = workflow("check.yml").jobs.check!.steps ?? [];
     expect(checkSteps.some((step) => step.run === "pnpm lint")).toBe(true);

@@ -1453,7 +1453,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       const okCss = `
         :root { --topbar-height: 44px; --motion-press: 120ms; }
         .window-controls-space { height: var(--topbar-height); }
-        .pane-handle { width: 6px; margin-inline: -3px; }
+        .pane-handle[data-seam="joint"] { width: 6px; margin-inline: -3px; }
         .panel { padding: var(--panel-pad-top) var(--panel-pad-x); transition: color var(--motion-press) ease-out; }
         @media (pointer: coarse) { .touch-target::after { min-width: 44px; min-height: 44px; } }
         body { font-size: var(--text-minor); }
@@ -1462,6 +1462,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(findCssPhysicalPxViolations("ok.css", okCss)).toEqual([]);
       expect(findCssMotionViolations("ok.css", okCss)).toEqual([]);
 
+      expect(findCssPhysicalPxViolations("bad.css", ".pane-handle-grip { width: 11px; height: 32px; }")).toHaveLength(2);
       const badCss = `
         [data-shell="desktop"] .chat-text { --text-body: var(--text-minor); }
         [data-router-turn] { --text-body: var(--text-minor); }

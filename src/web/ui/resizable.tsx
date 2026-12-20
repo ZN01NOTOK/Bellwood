@@ -228,10 +228,6 @@ export function Pane({ id, defaultRem, minRem, maxRem, onCommit, className, chil
   );
 }
 
-/**
- * Postcondition: renders a joint or a gap that shows a 2px bar and a grip on hover or keyboard focus,
- * brightens while dragging, moves with the arrow keys, and calls onReset on double-click instead of the library's own reset.
- */
 export function PaneHandle({ seam, label, onReset }: PaneHandleProps): React.ReactElement {
   return (
     <Separator
@@ -243,13 +239,6 @@ export function PaneHandle({ seam, label, onReset }: PaneHandleProps): React.Rea
         e.preventDefault();
         onReset();
       }}
-    >
-      <span aria-hidden="true" className="pane-handle-bar" />
-      <span aria-hidden="true" className="pane-handle-grip">
-        <i className="pane-handle-dot" />
-        <i className="pane-handle-dot" />
-        <i className="pane-handle-dot" />
-      </span>
-    </Separator>
+    />
   );
 }

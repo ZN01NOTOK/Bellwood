@@ -85,12 +85,12 @@ export interface FakeTurn {
    * 先发 system/task_notification，再 system/init、按它自己的步骤回，result 带 origin task-notification。不占剧本里的轮数。
    * 到点时手上有一轮在跑就等它跑完。标准输入关了也等这一轮开过、跑完再退出。
    */
-  selfTurn?: FakeTurn & { afterMs?: number };
+  selfTurn?: FakeTurn & { afterMs?: number; startFile?: string };
   /**
    * result 发出去之后，每隔 afterMs（从 result 起算）发一条 system/background_tasks_changed（不管那时忙不忙，像真 claude 在轮外报任务结束）。
    * tasks 给 "malformed" 就发一条没有 tasks 数组的。
    */
-  backgroundTasksAfter?: Array<{ afterMs: number; tasks: BackgroundTaskSpec[] | "malformed" }>;
+  backgroundTasksAfter?: Array<{ afterMs: number; waitFile?: string; tasks: BackgroundTaskSpec[] | "malformed" }>;
 }
 
 export interface FakeScript {
@@ -721,13 +721,18 @@ async function runTurn(content: UserContent[] | null, preselectedTurn?: FakeTurn
   const r = turn.result ?? {};
   result(r.subtype ?? "success", r.isError ?? false, r.result ?? lastText, startedAt, turn.usage, content === null, r.apiErrorStatus);
   for (const uuid of turnCommands.splice(0)) emitLifecycle(uuid, "completed");
-  for (const ev of turn.backgroundTasksAfter ?? []) setTimeout(() => emitBackgroundTasks(ev.tasks), ev.afterMs);
+  for (const ev of turn.backgroundTasksAfter ?? []) schedule(ev.afterMs, ev.waitFile, () => emitBackgroundTasks(ev.tasks));
   const self = turn.selfTurn;
   finishTurn(self !== undefined);
-  if (self !== undefined) {
-    const fire = () => (busy ? setTimeout(fire, 20) : void runTurn(null, self));
-    setTimeout(fire, self.afterMs ?? 50);
-  }
+  if (self !== undefined) schedule(self.afterMs ?? 50, self.startFile, () => void runTurn(null, self), true);
+}
+
+function schedule(afterMs: number, waitFile: string | undefined, run: () => void, waitForIdle = false): void {
+  const fire = () => {
+    if ((waitForIdle && busy) || (waitFile && !existsSync(waitFile))) setTimeout(fire, 20);
+    else run();
+  };
+    setTimeout(fire, afterMs);
 }
 
 function emitBackgroundTasks(tasks: BackgroundTaskSpec[] | "malformed"): void {

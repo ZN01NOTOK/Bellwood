@@ -25,8 +25,10 @@ def collect(stage):
         pid = child.si_pid
         name = Path(f"/proc/{pid}/comm").read_bytes().strip()
         role = name.decode() if name in (b"git", b"actor", b"observe", b"bwrap", b"sh") else "other"
-        print(stage, "adopted", pid, role, "session", os.getsid(pid))
-        results.append(os.waitpid(pid, WALL))
+        sid = os.getsid(pid)
+        print(stage, "adopted", pid, role, "session", sid)
+        result = os.waitpid(pid, WALL)
+        results.append((*result, role, sid) if stage == "probe" else result)
 
 
 def prepare_repository():
@@ -67,9 +69,11 @@ signal.alarm(90)
 exit_code = 0
 try:
     if sys.argv[1] == "probe":
-        exit_code = subprocess.run(["/bin/sh", "-c", 'exec bwrap "$@"', "probe", *sys.argv[3:]]).returncode
+        args = sys.argv[3:]
+        with subprocess.Popen(["/bin/sh", "-c", 'exec bwrap "$@"', "probe", *args], start_new_session=True) as probe:
+            exit_code = probe.wait()
         children = collect("probe")
-        Path(sys.argv[2]).write_text(json.dumps({"exit": exit_code, "children": children}))
+        Path(sys.argv[2]).write_text(json.dumps({"args": args, "session": probe.pid, "exit": exit_code, "children": children}))
     elif sys.argv[1] == "dispatch":
         subprocess.run(sys.argv[2:], start_new_session=True, check=True)
         if collect("dispatch"):

@@ -1,3 +1,4 @@
+import { startLinuxDaemon } from "./linux-daemon-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -87,7 +88,7 @@ async function restart(env: ReturnType<typeof makeEnv>, saved: ReturnType<Return
   env.setScript({ defaultTurn: { steps: [{ text: "Ordinary PM reply" }] } });
   try {
     for (const boot of [1, 2]) {
-      const daemon = await env.start(boot === 1 ? {} : { main: daemonMain(env.dir) });
+      const daemon = await startLinuxDaemon(env, { requireSandbox: false, build: boot === 2 ? build : undefined, resources: boot === 2 });
       try {
         const client = await Client.login(daemon);
         const pm = await client.createPm({ name: "Control " + boot, persona: "" });
@@ -250,8 +251,7 @@ async function host() {
     { role: "pm", script: { defaultTurn: { steps: [{ text: "Ready" }] } } },
     { role: "worker", script: { defaultTurn: { steps: [{ bash: "echo use >> uses" }, { text: "done" }] } } },
   ] });
-  const main = daemonMain(env.dir);
-  const daemon = await env.start({ main });
+  const daemon = await startLinuxDaemon(env, { requireSandbox: true, build, resources: true });
   const stateDir = join(env.home, "state");
   const { db } = openStore({ stateDir, dbFile: join(stateDir, "hub.sqlite") }, { sharedAccess: true });
   try {
@@ -296,15 +296,3 @@ async function host() {
 }
 
 if (mode === "host") await host();
-
-function daemonMain(dir: string) {
-  const main = join(dir, "entry.mjs");
-  const path = (name: string) => JSON.stringify(new URL("../" + name, import.meta.url).href);
-  writeFileSync(main, `import ${path("scripts/linux-resource-fixture.ts")};
-    import { spawn } from "node:child_process";
-    import { homedir } from "node:os";
-    const { runDaemonProcess } = await import(${path("src/daemon/entry.ts")});
-    const { observeLinux } = await import(${path("src/daemon/platform/linux/observer.ts")});
-    await runDaemonProcess({ userHome: homedir(), observeWorker: request => observeLinux(spawn, ${JSON.stringify(build)}, request) });`);
-  return main;
-}

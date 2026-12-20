@@ -260,11 +260,12 @@ async function driverTextMeta(
   return sentFiles.metaFor(session, links, signal);
 }
 
-function onTurnCompletionOverflow({ db, write, reportHealthIn }: LedgerContext, sessionId: SessionId): void {
+function onTurnCompletionOverflow({ db, write, reportHealthIn, workerExit }: LedgerContext, sessionId: SessionId): void {
   const error = `Turn completion queue is full for session ${sessionId}`;
   console.error(`${LOG_PREFIX} ${error}`);
   try {
     write((p) => {
+      workerExit?.unavailable(sessionId);
       reportHealthIn(p, "store", error);
       const session = getAgentSession(db, sessionId);
       if (session?.conversationId != null) p.stops.push({ sessionId, conversationId: session.conversationId });
@@ -673,12 +674,12 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     beforeTurn: (id, signal) => reconcileTurnWorktree(db, id, options.worktreeBranchProbe, branches, signal),
     factsFor(sessionId, event) { return { worker: workers.turnFactsOf(getAgentSession(db, sessionId)!, event) }; },
     apply: applyDriverEventNow,
-    localLinks: sentFiles.localLinks,
-    textMetaFor: (id, event, links, signal) => driverTextMeta(db, sentFiles, id, event, links, signal),
+    localLinks: sentFiles.localLinks, textMetaFor: (id, event, links, signal) => driverTextMeta(db, sentFiles, id, event, links, signal),
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
     onSessionDrained: (id) => { if (!closing.signal.aborted) handover.onSessionQuiescent(id); },
-    onQueueEmpty: (id) => { if (!closing.signal.aborted) stopSettlement.onSessionDrained(id); },
+    onQueueEmpty: (id) => { if (!closing.signal.aborted) { stopSettlement.onSessionDrained(id); ctx.workerExit?.recheck(id); } },
   });
+  if (ctx.workerExit) subscribe(ctx.commitListeners, ctx.workerExit.watchLedger(id => closing.signal.aborted || driverEvents.hasPending(id)));
   return {
     postUserMessage: messages.postUserMessage,
     postedUserMessageId: messages.postedUserMessageId,

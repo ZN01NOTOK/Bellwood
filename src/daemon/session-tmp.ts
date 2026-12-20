@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import type { SessionId } from "../shared/domain.ts";
 import { ENV_SESSION_OWNER_TAG, SESSION_TMP_DIR_PREFIX, SESSION_TMP_ORPHAN_RETENTION_MS } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
+import { blocksWorkerCleanup } from "./ledger/workers/exit-evidence.ts";
 import { isDirectCanonicalChildPath, isPathInsideOrEqual, makeSessionOwnerTag, normalizePathForComparison, removeTreeWithRetry } from "./platform/index.ts";
 import { dataDirOwnerId, realpathOrSelf, shortOsTmpRoot } from "./session-tmp-paths.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -199,7 +200,7 @@ export function createSessionTmpStore(options: SessionTmpStoreOptions): SessionT
       if (entry === undefined) return false;
       try {
         await removeManagedSessionDir(entry.path, tmpRoot, ownerPrefix, signal);
-        entries.delete(sessionId);
+        if (entries.get(sessionId) === entry) entries.delete(sessionId);
         persist();
         return true;
       } catch (error) {
@@ -219,7 +220,7 @@ export function createSessionTmpStore(options: SessionTmpStoreOptions): SessionT
         }
         try {
           const existed = await removeManagedSessionDir(entry.path, tmpRoot, ownerPrefix, signal);
-          entries.delete(sid);
+          if (entries.get(sid) === entry) entries.delete(sid);
           if (existed) removedPaths.push(entry.path);
         } catch {
           failedPaths.push(entry.path);
@@ -270,6 +271,18 @@ export function createSessionTmpStore(options: SessionTmpStoreOptions): SessionT
   };
 }
 
+export function activeResourceSessions(db: Db): ReadonlySet<SessionId> {
+  const active = new Set(db.all<{ id: number }>("SELECT id FROM agent_sessions WHERE status != 'ended' OR pid IS NOT NULL").map((r) => r.id));
+  const protectedSessions = db.all<{ id: number; worker_id: number }>(
+    `SELECT session_id AS id,worker_id FROM worker_executions
+     UNION SELECT s.id,g.worker_id FROM worker_launch_guards g JOIN workers w ON w.id=g.worker_id
+       JOIN agent_sessions s ON s.worker_id=g.worker_id OR s.conversation_id=w.worker_conversation_id`);
+  for (const { id, worker_id } of protectedSessions) {
+    if (!active.has(id) && blocksWorkerCleanup(db, worker_id, id)) active.add(id);
+  }
+  return active;
+}
+
 export interface DaemonSessionScope {
   readonly tmp: SessionTmpStore;
   readonly sideChatMemory: SideChatMemoryStore;
@@ -302,9 +315,7 @@ export function createDaemonSessionScope(options: {
     ownerTag: (sessionId) => `s${sessionId}:${tagNonce}`,
     ownerEnv: (sessionId) => makeSessionOwnerTag(sessionId, tagNonce, parentTag),
     sweepStartupOrphans: async (db) => {
-      const active = new Set(
-        db.all<{ id: number }>("SELECT id FROM agent_sessions WHERE status != 'ended' OR pid IS NOT NULL").map((r) => r.id),
-      );
+      const active = activeResourceSessions(db);
       const [tmpRes, memRes] = await Promise.all([tmp.sweepOrphans(active), sideChatMemory.sweepOrphans(active)]);
       return {
         removedPaths: [...tmpRes.removedPaths, ...memRes.removedPaths],

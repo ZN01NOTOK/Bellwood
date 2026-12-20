@@ -10,7 +10,7 @@ import { cleanupManagedFiles } from "../file-cleanup.ts";
 import type { MergeVerdictCache, RepoLock } from "../git/index.ts";
 import type { SqliteLedger } from "../ledger/index.ts";
 import type { ProcessLedger } from "../process-ledger.ts";
-import type { DaemonSessionScope } from "../session-tmp.ts";
+import { activeResourceSessions, type DaemonSessionScope } from "../session-tmp.ts";
 import type { Db } from "../store/index.ts";
 import type { WorktreeCleanup } from "../worktree-cleanup.ts";
 import {
@@ -110,10 +110,7 @@ export function startDaemonResources(options: DaemonResourcesOptions): DaemonRes
     return task;
   };
 
-  const activeSessionIds = (): ReadonlySet<number> =>
-    new Set(
-      db.all<{ id: number }>("SELECT id FROM agent_sessions WHERE status != 'ended' OR pid IS NOT NULL").map((r) => r.id),
-    );
+  const activeSessionIds = () => activeResourceSessions(db);
 
   const decisions = createResourceDecisionsStore(db);
   const branches = createBranchCleanup({ repoLock: options.repoLock, mergeVerdicts: options.mergeVerdicts, ledger: createBranchLedgerAdapter(db), log, signal: stopController.signal });

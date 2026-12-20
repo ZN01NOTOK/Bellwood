@@ -313,30 +313,41 @@ export function createSessionEndHandler(
     setup?: Pick<SetupRunner, "cancel" | "cancelAndWait">;
     sessionTmp?: Pick<SessionTmpStore, "remove">;
     sideChatMemory?: Pick<SideChatMemoryStore, "remove">;
-    reapSessionProcesses?: (sessionId: number) => Promise<unknown>;
+    reapSessionProcesses?: (sessionId: number, verify?: boolean) => Promise<import("./resources/session-processes.ts").SessionReapCheck | number[] | void>;
     onSessionEnded?: (sessionId: number) => void;
   },
 ): ActionHandler<"session.end"> {
   return async (action) => {
     const { sessionId } = action.params;
-    if (deps.workerExit?.stale(action.params)) return { kind: "done", skipped: true };
+    const protectedEnd = deps.workerExit?.bindEnd(action.params);
+    if (protectedEnd?.stale()) return { kind: "done", skipped: true };
     if (deps.setup?.cancelAndWait) await deps.setup.cancelAndWait(sessionId);
     else deps.setup?.cancel(sessionId);
+    if (protectedEnd?.stale()) return { kind: "done", skipped: true };
     // Wait for the current turn because the agent may still call hub; the token is revoked only after the session ends.
     await deps.driver.end(sessionId);
+    if (protectedEnd?.stale()) return { kind: "done", skipped: true };
     deps.tokens.revoke(sessionId);
-    let reapFailed = false;
-    await deps.reapSessionProcesses?.(sessionId).catch(() => { reapFailed = true; });
-    if (deps.sessionTmp !== undefined) {
-      await deps.sessionTmp.remove(sessionId).catch(() => {});
+    const removeTmp = () => deps.sessionTmp?.remove(sessionId).catch(() => {});
+    const removeMemory = () => deps.sideChatMemory?.remove(sessionId).catch(() => {});
+    let complete = false;
+    try {
+      if (protectedEnd) {
+        const result = await deps.reapSessionProcesses?.(sessionId, true);
+        complete = !!result && !Array.isArray(result) && result.complete === true;
+      } else await deps.reapSessionProcesses?.(sessionId);
+    } catch {
+      // Ordinary cleanup is best effort. Protected cleanup requires a positive result.
     }
-    if (deps.sideChatMemory !== undefined) {
-      await deps.sideChatMemory.remove(sessionId).catch(() => {});
+    if (protectedEnd?.stale()) return { kind: "done", skipped: true };
+    if (!protectedEnd) {
+      await removeTmp();
+      await removeMemory();
     }
     deps.ledger.trimEndedWorkerSteps?.(sessionId);
     // The driver writes ended directly with no event, so push it for the UI.
     deps.ledger.refreshSessionState(sessionId);
-    deps.workerExit?.ended(sessionId, reapFailed);
+    protectedEnd?.finish(complete, async () => { await Promise.all([removeTmp(), removeMemory()]); });
     deps.onSessionEnded?.(sessionId);
     return { kind: "done" };
   };

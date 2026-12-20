@@ -21,12 +21,16 @@ export interface SessionProcess {
   readonly sessionPrivate: boolean;
 }
 
+export interface SessionReapCheck {
+  readonly complete: boolean;
+}
+
 export interface SessionProcessReaper {
   /**
    * Precondition: sessionId has ended or is ending and its agent process has exited.
    * Postcondition: stops the session's tagged descendants that run inside its working directory or a temp dir of this daemon; leaves the rest running.
    */
-  reapSession(sessionId: SessionId): Promise<number[]>;
+  reapSession(sessionId: SessionId, verify?: boolean): Promise<number[] | SessionReapCheck>;
 
   listEnded(activeSessionIds: ReadonlySet<number>, runningTriggerIds: ReadonlySet<number>): Promise<SessionProcess[] | null>;
 
@@ -69,8 +73,24 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
     proc.cwd !== null && (sessionTmp.isSessionTmpPath(proc.cwd) || runsInsideRoots(proc, roots));
 
   return {
-    async reapSession(sessionId) {
+    async reapSession(sessionId, verify) {
       const roots = sessionRoots(sessionId);
+      if (verify) {
+        const tag = ownerTag(sessionId);
+        if (!tagNonce || tag !== `s${sessionId}:${tagNonce}` || (options.platform?.platform ?? process.platform) !== "linux") return { complete: false };
+        let uncertain = false;
+        const result = await reapTaggedProcesses(tag, {
+          ...options.platform, individualPids: true,
+          select(proc) {
+            if (proc.cwd === null) uncertain = true;
+            return runsInsideRoots(proc, roots);
+          },
+          onUnreadableEnvironment(_pid, cwd) {
+            if (runsInsideRoots({ cwd }, roots)) uncertain = true;
+          },
+        });
+        return { complete: !uncertain && !result.scanFailed && !result.uncheckedCwd && result.survivingPids.length === 0 };
+      }
       const result = await reapTaggedProcesses(ownerTag(sessionId), { ...options.platform, select: (proc) => isSessionPrivate(proc, roots) });
       return [...result.reapedPids];
     },

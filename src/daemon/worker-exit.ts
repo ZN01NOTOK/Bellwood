@@ -1,5 +1,5 @@
-import { MAX_PENDING_LAUNCHES } from "../shared/limits.ts";
-import { createExitEvidence, type Execution } from "./ledger/workers/exit-evidence.ts";
+import { MAX_PENDING_LAUNCHES, MAX_PENDING_WORKER_EXITS } from "../shared/limits.ts";
+import { blocksWorkerCleanup, createExitEvidence, type Execution } from "./ledger/workers/exit-evidence.ts";
 import { taskDedupeKey } from "./ledger/workers/text.ts";
 import { startedTarget, type Observe, type Observer, type TargetRequest } from "./platform/owned-execution.ts";
 import type { Db } from "./store/index.ts";
@@ -13,9 +13,25 @@ export function openWorkerExit(db: Db, observe: Observe | undefined, canStart: (
   return createWorkerExit(db, observe, canStart);
 }
 
+function endedAndIdle(db: Db, e: Execution) {
+  return !!db.get(
+    `SELECT 1 FROM workers w JOIN agent_sessions s ON s.worker_id=w.id
+     WHERE w.id=? AND s.id=? AND w.status='ended' AND s.status='ended' AND s.pid IS NULL
+       AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id=s.id AND status='running')
+       AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=w.worker_conversation_id AND status IN ('queued','processing','delivered'))
+       AND NOT EXISTS (SELECT 1 FROM turn_completions WHERE session_id=s.id)
+       AND NOT EXISTS (SELECT 1 FROM session_background_tasks WHERE session_id=s.id)
+       AND NOT EXISTS (SELECT 1 FROM worker_app_approvals WHERE worker_id=w.id AND status IN ('pending','allowed'))
+       AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=w.id AND status IN ('pending','approved'))`, e.workerId, e.sessionId);
+}
+
 export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId: number) => boolean = () => true) {
   const evidence = createExitEvidence(db);
   const active = new Map<Observer, { executionId: string; done: Promise<void> }>();
+  type Drain = NonNullable<ReturnType<typeof evidence.drain>>;
+  const waiting = new Map<number, { drain: Drain; remove: () => Promise<void> }>();
+  const removing = new Set<Promise<void>>();
+  let pendingEvents: ((id: number) => boolean) | undefined;
   let closed = false;
   let stopping = false;
 
@@ -30,6 +46,49 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
     if (!row || row.mismatch) return null;
     if (row.worker_id === null) return;
     return evidence.current(row.worker_id) ?? (required(row.worker_id) ? null : undefined);
+  }
+
+  function recheck(sessionId: number) {
+    const entry = waiting.get(sessionId);
+    if (closed || stopping || !entry || db.inTransaction) return;
+    const { drain, remove } = entry;
+    try {
+      if (!evidence.draining(drain)) {
+        waiting.delete(sessionId);
+        return;
+      }
+      if (pendingEvents?.(sessionId) || !evidence.seal(drain, () => endedAndIdle(db, drain.execution))) return;
+      waiting.delete(sessionId);
+      const cleanup = remove().catch((error: unknown) => console.error("Worker directory cleanup failed", error))
+        .finally(() => removing.delete(cleanup));
+      removing.add(cleanup);
+    } catch (error) {
+      console.error("Worker seal failed", error);
+    }
+  }
+
+  function bindEnd({ sessionId, generation }: { sessionId: number; generation: number }) {
+    const e = lookup(sessionId);
+    if (e === undefined) return;
+    const stale = () => closed || (e !== null && (e.sessionId !== sessionId || e.generation !== generation)) ||
+      !db.get("SELECT 1 FROM agent_sessions WHERE id=? AND generation=?", sessionId, generation) ||
+      lookup(sessionId)?.executionId !== e?.executionId;
+    return {
+      stale,
+      finish(complete: boolean, remove: () => Promise<void>) {
+        if (!e || stale() || stopping || evidence.read(e).state !== "busy") return;
+        if (!complete) return evidence.unavailable(e);
+        const drain = evidence.drain(e);
+        if (!drain) return;
+        const launches = [...active.values()].filter((entry) => entry.executionId === e.executionId);
+        void Promise.all(launches.map((entry) => entry.done)).then(() => {
+          if (closed || stopping || !evidence.draining(drain)) return;
+          if (waiting.size + removing.size >= MAX_PENDING_WORKER_EXITS) return evidence.unavailable(e);
+          waiting.set(sessionId, { drain, remove });
+          recheck(sessionId);
+        }).catch((error: unknown) => console.error("Worker seal failed", error));
+      },
+    };
   }
 
   const owned = (e: Execution) => !closed && !stopping && !!observe && evidence.canLaunch(e) &&
@@ -105,43 +164,24 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
     },
     bind, allowed, protectedSession: (id: number) => lookup(id) !== undefined,
     protectedWorker: (id: number) => required(id) || !!evidence.current(id),
-    stale({ sessionId, generation }: { sessionId: number; generation: number }) {
-      return closed || (lookup(sessionId) !== undefined &&
-        !db.get("SELECT 1 FROM agent_sessions WHERE id=? AND generation=?", sessionId, generation));
-    },
+    bindEnd,
     canStartBrief({ sessionId, generation }: { sessionId: number; generation: number }) {
       const e = lookup(sessionId);
       if (e === undefined) return true;
       return e !== null && e.generation === generation && allowed(sessionId, "model") && !!db.get(
         "SELECT 1 FROM messages WHERE session_id=? AND dedupe_key=? AND status='queued'", sessionId, taskDedupeKey(e.workerId));
     },
-    blocksCleanup(id: number) {
-      const e = evidence.current(id);
-      return e ? evidence.read(e).state !== "confirmed" : required(id);
+    blocksCleanup: (id: number) => blocksWorkerCleanup(db, id),
+    recheck,
+    watchLedger(pending: (sessionId: number) => boolean) {
+      pendingEvents = pending;
+      return () => { for (const id of waiting.keys()) recheck(id); };
+    },
+    unavailable(sessionId: number) {
+      const e = lookup(sessionId);
+      if (e?.sessionId === sessionId) evidence.unavailable(e);
     },
     drain: evidence.drain, seal: evidence.seal, resume: evidence.resume,
-    ended(sessionId: number, reapFailed: boolean) {
-      const e = lookup(sessionId);
-      if (!e || sessionId !== e.sessionId) return;
-      if (reapFailed) {
-        evidence.unavailable(e);
-        return;
-      }
-      const drain = evidence.drain(e);
-      if (!drain) return;
-      const launches = [...active.values()].filter((entry) => entry.executionId === e.executionId);
-      void Promise.all(launches.map((entry) => entry.done)).then(() => {
-        if (!closed) evidence.seal(drain, () => !!db.get(
-          `SELECT 1 FROM workers w JOIN agent_sessions s ON s.worker_id=w.id
-           WHERE w.id=? AND s.id=? AND w.status='ended' AND s.status='ended' AND s.pid IS NULL
-             AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id=s.id AND status='running')
-             AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=w.worker_conversation_id AND status IN ('queued','processing','delivered'))
-             AND NOT EXISTS (SELECT 1 FROM turn_completions WHERE session_id=s.id)
-             AND NOT EXISTS (SELECT 1 FROM session_background_tasks WHERE session_id=s.id)
-             AND NOT EXISTS (SELECT 1 FROM worker_app_approvals WHERE worker_id=w.id AND status IN ('pending','allowed'))
-             AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=w.id AND status IN ('pending','approved'))`, e.workerId, sessionId));
-      }).catch((error: unknown) => console.error("Worker seal failed", error));
-    },
     stopLaunching() {
       stopping = true;
       evidence.stopLaunching();
@@ -150,6 +190,11 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
       for (const watcher of active.keys()) watcher.signal("SIGKILL");
       await Promise.all(Array.from(active.values(), (entry) => entry.done));
     },
-    close() { closed = true; },
+    async close() {
+      closed = true;
+      waiting.clear();
+      pendingEvents = undefined;
+      await Promise.all(removing);
+    },
   };
 }

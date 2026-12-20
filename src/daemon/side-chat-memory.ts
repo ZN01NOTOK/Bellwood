@@ -372,7 +372,7 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
       if (entry === undefined) return false;
       try {
         await removeManagedChild(root, entry.path, platform, lockFn, log, signal);
-        entries.delete(sessionId);
+        if (entries.get(sessionId) === entry) entries.delete(sessionId);
         persist();
         return true;
       } catch (error) {
@@ -392,7 +392,7 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
         }
         try {
           const existed = await removeManagedChild(root, entry.path, platform, lockFn, log, signal);
-          entries.delete(sid);
+          if (entries.get(sid) === entry) entries.delete(sid);
           if (existed) removedPaths.push(entry.path);
         } catch {
           failedPaths.push(entry.path);

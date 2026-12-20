@@ -597,15 +597,15 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
     assertOpen();
     const brRes = await deps.branches.runOnce();
     assertOpen();
-    const active = deps.activeSessionIds();
-    const tmpRes = await deps.sessionTmp.sweepOrphans(active, closeController.signal);
+    const tmpRes = await deps.sessionTmp.sweepOrphans(deps.activeSessionIds(), closeController.signal);
+    assertOpen();
     const memRes = deps.sideChatMemory
-      ? await deps.sideChatMemory.sweepOrphans(active, closeController.signal)
+      ? await deps.sideChatMemory.sweepOrphans(deps.activeSessionIds(), closeController.signal)
       : { removedPaths: [], failedPaths: [] };
     assertOpen();
 
     const keptKeys = new Set(deps.decisions.list().map((row) => `${row.kind}:${row.targetKey}`));
-    const reapedProcesses = await reapEndedSessionProcesses(deps.processes, keptKeys, active, closeController.signal);
+    const reapedProcesses = await reapEndedSessionProcesses(deps.processes, keptKeys, deps.activeSessionIds(), closeController.signal);
     assertOpen();
 
     invalidate();

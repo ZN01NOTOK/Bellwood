@@ -345,7 +345,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (closingQuota) await closingQuota;
     if (closingCredentials) await closingCredentials;
     if (parts.processLedger) await step("子进程记录", () => parts.processLedger!.shutdown({ timeoutMs: PROCESS_LEDGER_SHUTDOWN_WAIT_MS, observed: parts.workerExit }));
-    parts.workerExit?.close();
+    await parts.workerExit?.close();
     if (db) await step("数据库", () => db.close());
     parts.uninstallProcessLedger?.();
     parts.uninstallDaemonProxy?.();
@@ -656,7 +656,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     );
     parts.unsubscribe.push(
       ledger.onActionEnqueued((action) => {
-        if (action.type === "session.end" && !workerExit?.stale(action.params)) driver.markEnding?.(action.params.sessionId);
+        if (action.type === "session.end" && !workerExit?.bindEnd(action.params)?.stale()) driver.markEnding?.(action.params.sessionId);
         executor.wake();
       }),
       wireSessionStopHandler({ ledger, driver, setup, isClosing: () => closing, log }),

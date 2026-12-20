@@ -52,13 +52,25 @@ function observe(db: Db, e: Execution) {
     e.workerId, e.sessionId, e.generation, e.workspaceRevision, e.executionId);
 }
 
-function verdict(row: Observation | undefined, owner: string): ExitEvidence {
+function verdict(row: Observation | undefined, owner?: string): ExitEvidence {
   if (!row?.latest) return { state: "unknown", reason: "identity" };
   if (row.pending !== row.outstanding) return { state: "unknown", reason: "incomplete" };
   if (row.lost) return { state: "unknown", reason: "lost" };
-  if (row.phase === "sealed") return { state: "confirmed" };
+  if (row.phase === "sealed") return row.pending === 0 ? { state: "confirmed" } : { state: "unknown", reason: "incomplete" };
   if (row.owner !== owner) return { state: "unknown", reason: "interrupted" };
   return { state: "busy", reason: row.pending ? "pending" : row.phase };
+}
+
+function currentExecution(db: Db, workerId: WorkerId) {
+  return db.get<Execution>(
+    `SELECT worker_id AS workerId,session_id AS sessionId,generation,workspace_revision AS workspaceRevision,
+       execution_id AS executionId FROM worker_executions WHERE worker_id=?`, workerId);
+}
+
+export function blocksWorkerCleanup(db: Db, workerId: WorkerId, sessionId?: SessionId): boolean {
+  const e = currentExecution(db, workerId);
+  if (!e) return !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", workerId);
+  return (sessionId !== undefined && sessionId !== e.sessionId) || verdict(observe(db, e)).state !== "confirmed";
 }
 
 // One instance per open ledger. A restart has no live monitors for the previous owner's pending rows.
@@ -66,9 +78,7 @@ export function createExitEvidence(db: Db) {
   const owner = randomUUID();
   let stopping = false;
 
-  const current = (workerId: WorkerId) => db.get<Execution>(
-    `SELECT worker_id AS workerId,session_id AS sessionId,generation,workspace_revision AS workspaceRevision,
-       execution_id AS executionId FROM worker_executions WHERE worker_id=?`, workerId);
+  const current = (workerId: WorkerId) => currentExecution(db, workerId);
 
   const read = (e: Execution | undefined) => verdict(e && observe(db, e), owner);
 
@@ -184,5 +194,5 @@ export function createExitEvidence(db: Db) {
     return true;
   });
 
-  return { canLaunch: (e: Execution) => !!open(e), unavailable, current, read, enroll, renew, prepare, drain, resume, seal, stopLaunching() { stopping = true; } };
+  return { canLaunch: (e: Execution) => !!open(e), unavailable, current, read, enroll, renew, prepare, drain, draining, resume, seal, stopLaunching() { stopping = true; } };
 }

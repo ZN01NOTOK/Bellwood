@@ -20,6 +20,8 @@ import { createSessionStore, openStore } from "../src/daemon/store/index.ts";
 import { createClaudeDriver } from "../src/vendors/claude/driver.ts";
 import { createWorkerExit } from "../src/daemon/worker-exit.ts";
 import { createProcessLedger } from "../src/daemon/process-ledger.ts";
+import { createDaemonSessionScope } from "../src/daemon/session-tmp.ts";
+import { createSessionProcessReaper } from "../src/daemon/resources/session-processes.ts";
 
 const [root, build, mode] = process.argv.slice(2);
 assert(root && /^\/tmp\/dispatch\.\w+$/.test(root) && build && process.env.HOME === root);
@@ -32,7 +34,7 @@ const { db } = openStore(paths, { sharedAccess: true });
 const { db: reader } = openStore(paths, { sharedAccess: true });
 const log = (data: object) => console.log(JSON.stringify(data));
 
-function writer(name: string) {
+function writer(name: string, useTmp = false) {
   const path = join(root!, name);
   const file = path + ".lock";
   const server = createServer();
@@ -41,7 +43,7 @@ function writer(name: string) {
   const connected = once(server, "connection", { signal: AbortSignal.timeout(20_000) }).then(([socket]) => socket as Socket);
   const lock = () => spawnSync(actor, ["probe", file]).status;
   return {
-    command: [actor, "fork", path, file].join(" "),
+    command: [actor, "fork", path, file].join(" ") + (useTmp ? ' "$TMPDIR/writes"' : ""),
     async write() {
       const socket = await connected;
       const line = once(socket, "data");
@@ -87,6 +89,12 @@ const runtime = createWorkerExit(db, (request) => {
   } };
 });
 const f = workerOpsFixture({ workerExit: runtime }, db);
+const scopeOf = (state: string) => createDaemonSessionScope({ ledgerFile: join(state, "session-tmp.json") });
+const scope = scopeOf(stateDir);
+const sessionFiles = {
+  sessionTmp: scope.tmp, sideChatMemory: scope.sideChatMemory,
+  reapSessionProcesses: createSessionProcessReaper({ db, sessionTmp: scope.tmp, ownerTag: scope.ownerTag, tagNonce: scope.tagNonce }).reapSession,
+};
 const api = f.api({ workerExit: runtime });
 const setup = createSetupRunner({ shell: "/bin/sh" });
 const pending = (id: number) => reader.get<{ n: number }>("SELECT registered-settled n FROM worker_executions WHERE worker_id=?", id)!.n;
@@ -104,7 +112,7 @@ async function work(title: string) {
 
 async function local() {
   const hook = writer("git");
-  const prep = writer("setup");
+  const prep = writer("setup", true);
   const cli = writer("model");
   init(f.folder, hook.command);
   f.hub("project.setup", { command: prep.command + "; echo SETUP; exit 17" });
@@ -113,7 +121,7 @@ async function local() {
   assert(action?.type === "worktree.create");
   const handler = createWorktreeCreateHandler({
     addWorktree, workerExit: runtime, ledger: f.ledger, setup, setupLogPath: () => join(root!, "setup.log"),
-    resolveTip: resolveBranchTip, probePr: async () => null,
+    resolveTip: resolveBranchTip, probePr: async () => null, sessionTmp: scope.tmp, sessionTagEnv: scope.ownerEnv,
   });
   assert.deepEqual(await handler(action), { kind: "done" });
   await waitUntil("first turn", () => db.get("SELECT 1 FROM workers WHERE id=? AND base_commit IS NOT NULL", id));
@@ -176,17 +184,23 @@ async function local() {
   assert(end?.type === "session.end");
   const tokens = createSessionTokens();
   const token = tokens.issue(e.sessionId);
-  await createSessionEndHandler({ ledger: f.ledger, driver, setup, tokens, workerExit: runtime })(end);
+  const tmp = scope.tmp.get(e.sessionId)!;
+  const memory = scope.sideChatMemory.allocate(e.sessionId).path;
+  await createSessionEndHandler({ ledger: f.ledger, driver, setup, tokens, workerExit: runtime, ...sessionFiles })(end);
   assert.equal(tokens.resolve(token), null);
   assert.equal(driverOptions.store.get(e.sessionId)?.status, "ended");
   for (const [i, w] of [hook, prep, cli].entries()) {
     assert.deepEqual(runtime.read(e), { state: "busy", reason: "pending" });
     assert(!f.ledger.isWorkerCleanable(id));
+    assert(existsSync(tmp) && existsSync(memory) && existsSync(cwd));
     await w.write();
+    if (w === prep) assert.equal(readFileSync(join(tmp, "writes"), "utf8").trim().split("\n").length, 2);
     await w.release();
     await waitPending(id, 2 - i);
   }
   await waitUntil("sealed", () => runtime.read(e).state === "confirmed" ? true : undefined);
+  await waitUntil("session files removed", () => !existsSync(tmp) && !existsSync(memory) || undefined);
+  log({ id, tmp, memory, writableAfterEnd: true, removed: true });
   assert(f.ledger.isWorkerCleanable(id));
   await driver.shutdown();
   assert.equal(peer.exitCode, null);
@@ -235,7 +249,7 @@ async function interrupt() {
   assert.deepEqual(await target.main, { code: null, signal: "SIGKILL" });
   assert.equal(pending(id), 1);
   await survivor.write();
-  runtime.close();
+  await runtime.close();
   await survivor.release();
   await runtime.shutdown();
   assert.equal(pending(id), 1);
@@ -245,7 +259,7 @@ async function interrupt() {
 }
 
 async function restart() {
-  const peerSession = await faults();
+  const { peerSession, retained } = await faults();
   const e = await interrupt();
   await setup.shutdown();
   f.ledger.close();
@@ -265,7 +279,8 @@ async function restart() {
       assert(!reader.get("SELECT 1 FROM workers WHERE id=? AND base_commit IS NOT NULL", e.workerId));
       assert(!reader.get("SELECT 1 FROM actions WHERE type='worktree.create' AND status IN ('pending','running') AND json_extract(params,'$.workerId')=?", e.workerId));
       assert.deepEqual(createWorkerExit(reader).read(e), { state: "unknown", reason: "interrupted" });
-      log({ boot, observerInstalled: boot === 2, peerReplied: pm.pmId, pending: pending(e.workerId), replay: 0 });
+      assert(retained.every(existsSync));
+      log({ boot, observerInstalled: boot === 2, peerReplied: pm.pmId, pending: pending(e.workerId), replay: 0, retained });
     } finally {
       assert.equal((await daemon.terminate()).code, 0);
     }
@@ -309,6 +324,13 @@ async function faults() {
   await assert.rejects(launch.start(args));
   assert.equal(pending(id), 1);
   log({ disconnect: runtime.read(e), id });
+  const retained = [scope.tmp.allocate(e.sessionId), scope.sideChatMemory.allocate(e.sessionId).path];
+  f.hub("worker.end", { workerId: id });
+  const end = listActions(db).find((a) => a.type === "session.end" && a.params.sessionId === e.sessionId);
+  assert(end?.type === "session.end");
+  await createSessionEndHandler({ ledger: f.ledger, driver: createMultiVendorDriver({ store: createSessionStore(db), drivers: {} }),
+    tokens: createSessionTokens(), workerExit: runtime, ...sessionFiles })(end);
+  assert(retained.every(existsSync) && !f.ledger.isWorkerCleanable(id));
   const peer = f.hub("worker.start", { title: "Independent", task: "Other", noWorktree: true }).data.worker;
   const peerSession = f.sessionOf(peer.id);
   assert(runtime.allowed(peerSession));
@@ -329,7 +351,7 @@ async function faults() {
   assert.throws(() => assert(!early, "released while locked"), /released while locked/);
   log({ negative: "main instead of tree", early, lock: "held" });
   await orphan.release();
-  return peerSession;
+  return { peerSession, retained };
 }
 
 function daemonMain(dir: string, observed = true) {
@@ -367,7 +389,7 @@ async function dispatch(withModel: boolean) {
   const folder = join(hostEnv.dir, "repo");
   mkdirSync(folder);
   const hook = writer("host-hook-" + withModel);
-  const prep = writer("host-setup-" + withModel);
+  const prep = writer("host-setup-" + withModel, true);
   init(folder, hook.command);
   hostEnv.setScript({ sessions: [
     { role: "pm", script: { defaultTurn: { steps: [{ text: "Ready" }] } } },
@@ -404,22 +426,29 @@ async function dispatch(withModel: boolean) {
     }
     await hook.write();
     await prep.write();
+    const tmp = scopeOf(stateDir).tmp.get(row.sid)!;
+    const writes = () => readFileSync(join(tmp, "writes"), "utf8").trim().split("\n").length;
+    assert.equal(writes(), 1);
     await hub(["worker", "end", String(row.id)]);
     await waitUntil("draining", () => counts().phase === "draining" && counts().registered - counts().settled === 2 || undefined);
     assert.equal(counts().registered, withModel ? 7 : 6);
     assert.equal(hostEnv.procsOf(row.sid).length, withModel ? 1 : 0);
-    log({ dispatch: row, withModel, ...counts() });
+    assert(existsSync(tmp) && existsSync(row.path));
+    log({ dispatch: row, withModel, ...counts(), tmp });
     await hook.write();
     await hook.release();
     await waitUntil("hook exited", () => counts().registered - counts().settled === 1 || undefined);
     await prep.write();
+    assert.equal(writes(), 2);
     assert.equal(counts().phase, "draining");
     await prep.release();
     await waitUntil("sealed", () => counts().phase === "sealed" || undefined);
+    await waitUntil("temporary directory removed", () => !existsSync(tmp) || undefined);
+    assert(existsSync(row.path));
     assert.equal(counts().registered, counts().settled);
     assert.equal(readFileSync(join(folder, "pm.txt"), "utf8"), "uncommitted\n");
     assert(!existsSync(join(row.path, "pm.txt")));
-    log({ dispatch: row, withModel, ...counts() });
+    log({ dispatch: row, withModel, ...counts(), tmp, writableAfterEnd: true, removed: true });
   } finally {
     db.close();
     assert.equal((await daemon.terminate()).code, 0);

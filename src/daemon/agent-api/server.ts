@@ -41,16 +41,19 @@ import type { WorkerPr, WorkerPrProbeResult } from "../../shared/hub.ts";
 import type { SelfReloadStatus } from "../../shared/api.ts";
 import type { HubCallContext, WorkspaceProbe } from "../../shared/ledger.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
-import { HUB_SHUTDOWN_PREPARE_GRACE_MS, TASK_GROUP_CURSOR_MAX } from "../../shared/limits.ts";
+import { GIT_PROBE_TIMEOUT_MS, HUB_SHUTDOWN_PREPARE_GRACE_MS, TASK_GROUP_CURSOR_MAX } from "../../shared/limits.ts";
 import { AGENT_VENDORS, isAgentVendor, type AgentVendor, type ModelCatalog } from "../../shared/vendors.ts";
 import { prepareModelQuotas, type AgentApiQuotaOptions } from "./model-quotas.ts";
 import { vendorTranscriptPath } from "../driver/transcript.ts";
 import type { TranscriptRef } from "../driver/transcript.ts";
-import { probePr as defaultProbePr, probePrByUrl as defaultProbePrByUrl, probeWorkspace as defaultProbeWorkspace } from "../git/index.ts";
+import { hasUncommittedChanges, probePr as defaultProbePr, probePrByUrl as defaultProbePrByUrl, probeWorkspace as defaultProbeWorkspace } from "../git/index.ts";
+import { WORKTREE_DIRTY_NOTE } from "../ledger/workers/text.ts";
+import type { WorkerExit } from "../worker-exit.ts";
 import type { TerminalManager } from "../terminal/manager.ts";
 import { TERMINAL_BODY_SCHEMAS, isTerminalHubCommand, prepareTerminalHubCommand } from "./terminal.ts";
 
 export interface AgentApiOptions {
+  workerExit?: WorkerExit;
   ledger: Pick<
     Ledger,
     | "hubCall"
@@ -524,7 +527,11 @@ async function prepareWorkerStart(
   if (needsInventory) {
     context.capabilityInventory = await capabilityInventory.get({ projectDir: folder });
   }
-  if (!signal.aborted && stillAuthorized() && body.noWorktree !== true && folder !== null) context.workspace = await probeWorkspace(folder);
+  if (!signal.aborted && stillAuthorized() && body.noWorktree !== true && folder !== null) {
+    const graph = typeof body.node === "string" && body.node.trim() !== "";
+    context.workspace = opts.workerExit?.enroll && !graph
+      ? await defaultProbeWorkspace(folder, { metadataOnly: true, signal }) : await probeWorkspace(folder);
+  }
   return context;
 }
 
@@ -763,6 +770,22 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       // Prepares (large copies, git probes) take time, so check the token again before calling the ledger.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
       const result = ledger.hubCall(auth.sessionId, command, body as never, context);
+      // Status can run repository filters. Only probe after the Worker and its execution have committed.
+      if (opts.workerExit?.enroll && command === "worker.start" && context.workspace?.kind === "ok" &&
+          result.data && "worker" in result.data && result.data.worker) {
+        const execution = opts.workerExit.current(result.data.worker.id);
+        const folder = execution && ledger.workerStartFolder(auth.sessionId);
+        if (folder && execution) {
+          const launch = opts.workerExit.bind(execution.sessionId);
+          const dirty = launch && await hasUncommittedChanges(folder, {
+            launch, timeoutMs: GIT_PROBE_TIMEOUT_MS, signal: closing.signal,
+          }).catch(() => null);
+          if (closing.signal.aborted) return shuttingDown(reply);
+          if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
+          if (dirty) result.text += WORKTREE_DIRTY_NOTE;
+          else if (dirty == null) result.text += "未能核对主文件夹的未提交改动，Worker 只能看到已提交的内容。";
+        }
+      }
       reportHealth(null);
       return send(reply, { ok: true, text: result.text, data: result.data });
     }));

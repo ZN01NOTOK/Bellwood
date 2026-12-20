@@ -431,32 +431,40 @@ export function startIn(
   const space = resolveStartWorkspace(w, project, card, args, context, bindTarget, takeover, useDetachedReadonly);
   const { predecessors, endedOld } = endPredecessorsIn(w, p, takeover, bindTarget);
   if (space.effectiveInherit !== null) assertWorktreeFree(w, space.effectiveInherit.worktreePath);
-  const worker = insertWorkerRowsIn(w, p, {
-    kind: "task",
-    pmId: caller.pmId,
-    project,
-    title: brief.title,
-    group: args.group?.trim(),
-    taskGroup: grouping?.group,
-    task: brief.task,
-    ...agent.setting.overrides,
-    readonly: agent.readonly,
-    capabilities: agent.capabilities,
-    workspace: space.workspace,
-    inherit: space.effectiveInherit,
-    review: space.reviewPlan !== null,
-    detachedReadonly: space.detachedReadonly,
-    reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
-    role: resolvedRole,
-  });
-  const dispatch = grouping?.attach(worker.id);
-  const session = insertWorkerSessionIn(
-    w,
-    p,
-    worker,
-    { cwd: worker.worktree_path ?? card.mainFolder, addDirs: worker.workspace === "worktree" ? [] : card.otherFolders },
-    { vendor: agent.vendor, ...agent.setting.effective },
-  );
+  const create = () => {
+    const worker = insertWorkerRowsIn(w, p, {
+      kind: "task",
+      pmId: caller.pmId,
+      project,
+      title: brief.title,
+      group: args.group?.trim(),
+      taskGroup: grouping?.group,
+      task: brief.task,
+      ...agent.setting.overrides,
+      readonly: agent.readonly,
+      capabilities: agent.capabilities,
+      workspace: space.workspace,
+      inherit: space.effectiveInherit,
+      review: space.reviewPlan !== null,
+      detachedReadonly: space.detachedReadonly,
+      reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
+      role: resolvedRole,
+    });
+    const dispatch = grouping?.attach(worker.id);
+    const session = insertWorkerSessionIn(
+      w,
+      p,
+      worker,
+      { cwd: worker.worktree_path ?? card.mainFolder, addDirs: worker.workspace === "worktree" ? [] : card.otherFolders },
+      { vendor: agent.vendor, ...agent.setting.effective },
+    );
+    return { worker, session, dispatch };
+  };
+  const enroll = w.ctx.workerExit?.enroll;
+  const protect = enroll && !bindTarget && space.workspace === "worktree" && !space.effectiveInherit;
+  if (protect && sandboxRequest) throw fail("invalid", "受保护启动需要系统沙箱");
+  if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
+  const { worker, session, dispatch } = protect ? enroll(create) : create();
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {

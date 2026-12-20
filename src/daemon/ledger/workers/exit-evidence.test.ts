@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { MAX_PENDING_LAUNCHES, MAX_PENDING_WORKER_LAUNCHES, WORKER_RETENTION_MS } from "../../../shared/limits.ts";
+import { workerSetupLogPath } from "../../../shared/paths.ts";
 import { migrate, openStore } from "../../store/index.ts";
+import { createLedgerContext } from "../context.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
+import { createLedgerWorkerRetention } from "../worker-retention.ts";
 import { createExitEvidence, type Execution } from "./exit-evidence.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -453,4 +457,29 @@ it("reopens twice without replaying, forgetting or auto-sealing interrupted work
       expect(state(complete)).toBe("confirmed");
     } finally { reopened.db.close(); }
   }
+});
+
+it("reclaims purged launch files and logs only after the pending launch seals", () => {
+  const e = evidence.enroll(createWorker);
+  const ticket = launch(e);
+  f.hub("worker.end", { workerId: e.workerId });
+  f.db.run("UPDATE actions SET status='done'");
+  f.db.run("UPDATE agent_sessions SET status='ended' WHERE id=?", e.sessionId);
+  const launchDir = join(f.root, "launch");
+  const setupLogsDir = join(f.root, "setup");
+  const dir = join(launchDir, String(e.sessionId));
+  const log = workerSetupLogPath(setupLogsDir, e.workerId);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(setupLogsDir);
+  writeFileSync(log, "test");
+  const sweep = () => createLedgerWorkerRetention(createLedgerContext(f.db, {}), { launchDir, setupLogsDir })
+    .purgeBatch(f.now() + WORKER_RETENTION_MS).purged;
+  expect(sweep()).toEqual([e.workerId]);
+  expect.soft([dir, log].map(existsSync)).toEqual([true, true]);
+  expect(sweep()).toEqual([]);
+  expect.soft([dir, log].map(existsSync)).toEqual([true, true]);
+  expect(ticket.finish(ticket.launchId, "verified-empty")).toBe(true);
+  expect(evidence.seal(evidence.drain(e)!, ready)).toBe(true);
+  expect(sweep()).toEqual([]);
+  expect([dir, log].map(existsSync)).toEqual([false, false]);
 });

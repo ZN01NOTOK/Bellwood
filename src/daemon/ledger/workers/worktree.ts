@@ -14,7 +14,7 @@ import { refreshHandoffBranch } from "../task-graph-handoff.ts";
 import { getAgentSession } from "../../store/index.ts";
 import { mainFolderOf, projectRow, workerRow, workerSession } from "./ctx.ts";
 import { settleOrphanedSteeredPmTurnIn } from "./driver-events.ts";
-import { enqueueFirstTurn, insertLine } from "./lines.ts";
+import { enqueueFirstTurn, insertLine, stopQueued } from "./lines.ts";
 import { insertReport, insertTurnFailed } from "./reports.ts";
 import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
 import { notStarted, taskDedupeKey, toReportMessage } from "./text.ts";
@@ -197,19 +197,22 @@ export function waitsForFirstTurn(w: WorkersCtx, sessionId: SessionId, messageId
   return task !== undefined && task.status === "queued" && task.id !== messageId;
 }
 
-/** base_commit and the first-turn actions are written in one transaction, so a set base_commit means this already ran. */
+/** Commit the checkout and settle its queued brief in one transaction. */
 export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit: string, setup?: SetupOutcome): void {
   w.write((p) => {
     const worker = workerRow(w, workerId);
     if (worker === null || worker.workspace !== "worktree" || worker.base_commit !== null) return;
     const sessionId = workerSession(w, workerId).id;
     const activity = w.sessions.liveOf(sessionId).activity;
+    const launch = w.ctx.workerExit?.bind(sessionId, "checkout");
+    if (launch && !launch.matches()) return;
     if (activity === "preparing" || activity === "stopping") w.sessions.updateLive(p, sessionId, idle);
     if (worker.status === "ended") return;
     w.db.run("UPDATE workers SET base_commit = ?, updated_at = ? WHERE id = ?", baseCommit, w.now(), workerId);
     if (setup !== undefined) {
       appendTaskNoteIn(w, p, workerId, setupNote(setup));
     }
+    if (launch && (activity === "stopping" || setup?.kind === "stopped")) return stopQueued(w, p, worker);
     enqueueFirstTurn(w, p, worker);
     const maxTimeMs = turnTimeoutOf(w, worker.id)?.max_time_ms ?? DEFAULT_WORKER_MAX_TIME_MS;
     startMaxTime(w, worker, maxTimeMs);
@@ -221,6 +224,7 @@ export const recoverWorktrees = (w: WorkersCtx): WorkerId[] =>
     const ids = w.db
       .all<{ id: number }>(`SELECT w.id FROM workers w WHERE w.status = 'open' AND w.workspace = 'worktree' AND w.base_commit IS NULL
         AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending') ORDER BY w.id`)
+      .filter((r) => !w.ctx.workerExit?.protectedWorker(r.id))
       .map((r) => r.id);
     for (const id of ids) enqueueWorkspacePrepIn(w, p, workerRow(w, id)!);
     return ids;

@@ -1,3 +1,5 @@
+import { observedGit } from "./observed-git.ts";
+import type { BoundLaunch } from "../worker-exit.ts";
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -18,6 +20,7 @@ export interface GitOptions {
 }
 
 export interface AddWorktreeOptions extends GitOptions {
+  launch?: BoundLaunch;
   repoFolder: string;
   worktreePath: string;
   branch: string | null;
@@ -93,6 +96,7 @@ export function runGit(
   stdin?: string,
   signal?: AbortSignal,
   isolated = false,
+  launch?: BoundLaunch,
 ): Promise<GitRun> {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) return reject(new DOMException("Git operation aborted", "AbortError"));
@@ -110,6 +114,8 @@ export function runGit(
     }
     Object.assign(fullEnv, { GIT_TERMINAL_PROMPT: "0" }, extraEnv);
     const invocation = resolveGitInvocation([...prefixArgs, ...args], fullEnv);
+    if (launch) return resolvePromise(observedGit(launch, invocation.file, invocation.args, fullEnv, timeoutMs,
+      isolated ? WORKTREE_INSPECTION_MAX_BYTES : GIT_MAX_BUFFER_BYTES, stdin, signal));
     const child = execFile(
       invocation.file,
       invocation.args,
@@ -181,25 +187,29 @@ export function isPlainNonGitDirectory(folder: string, run: Pick<GitRun, "code" 
 
 const failed = failedGit;
 
-export async function isRepoWithCommit(folder: string, options: GitOptions = {}): Promise<boolean> {
-  const run = await runGit(folder, ["rev-parse", "--verify", "--quiet", "HEAD"], options.timeoutMs ?? GIT_TIMEOUT_MS, { LC_ALL: "C" });
+export async function isRepoWithCommit(folder: string, options: GitOptions & { metadataOnly?: boolean } = {}): Promise<boolean> {
+  const args = ["rev-parse", "--verify", "--quiet", "HEAD"];
+  const run = options.metadataOnly
+    ? await runGitBackground(folder, args, { ...options, isolated: true })
+    : await runGit(folder, args, options.timeoutMs ?? GIT_TIMEOUT_MS, { LC_ALL: "C" });
   if (run.code === 0) return true;
   if (run.code === 1 && run.stderr.trim() === "") return false;
-  if (run.code === 128 && /not a git repository/i.test(run.stderr)) return false;
+  if (options.metadataOnly ? isPlainNonGitDirectory(folder, run) : run.code === 128 && /not a git repository/i.test(run.stderr)) return false;
   throw failed("git rev-parse", run);
 }
 
-export async function hasUncommittedChanges(folder: string, options: GitOptions = {}): Promise<boolean> {
-  const run = await runGit(folder, ["--no-optional-locks", "status", "--porcelain"], options.timeoutMs ?? GIT_TIMEOUT_MS);
+export async function hasUncommittedChanges(folder: string, options: GitOptions & { launch?: BoundLaunch } = {}): Promise<boolean> {
+  const run = await runGit(folder, ["--no-optional-locks", "status", "--porcelain"], options.timeoutMs ?? GIT_TIMEOUT_MS,
+    undefined, undefined, options.signal, false, options.launch);
   if (run.code !== 0) throw failed("git status", run);
   return run.stdout.trim().length > 0;
 }
 
-export async function probeWorkspace(folder: string, options: GitOptions = {}): Promise<WorkspaceProbe> {
+export async function probeWorkspace(folder: string, options: GitOptions & { metadataOnly?: boolean } = {}): Promise<WorkspaceProbe> {
   const timeoutMs = options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS;
   try {
-    const isRepo = await isRepoWithCommit(folder, { timeoutMs });
-    const dirty = isRepo ? await hasUncommittedChanges(folder, { timeoutMs }) : false;
+    const isRepo = await isRepoWithCommit(folder, { ...options, timeoutMs });
+    const dirty = isRepo && !options.metadataOnly ? await hasUncommittedChanges(folder, { timeoutMs }) : false;
     return { kind: "ok", isRepoWithCommit: isRepo, hasUncommittedChanges: dirty };
   } catch (error) {
     return { kind: "failed", error: error instanceof Error ? error.message : String(error) };
@@ -212,7 +222,8 @@ const INITIALIZING_LOCK = "initializing";
 export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorktreeResult> {
   const { repoFolder, worktreePath, branch, base = "HEAD" } = options;
   const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
-  const git = (args: string[]) => runGit(repoFolder, args, timeoutMs);
+  const git = (args: string[], env?: Record<string, string>) =>
+    runGit(repoFolder, args, timeoutMs, env, undefined, options.launch ? options.signal : undefined, false, options.launch);
 
   const baseRun = await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
   if (baseRun.code !== 0) throw new GitError("git_failed", `${repoFolder} 里找不到基准“${base}”（要是仓库里的一个提交）。`);
@@ -221,6 +232,7 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   const listRun = await git(["-c", "core.quotePath=false", "worktree", "list", "--porcelain"]);
   if (listRun.code !== 0) throw failed("git worktree list", listRun);
   let existing = findWorktree(parseWorktreeList(listRun.stdout), worktreePath);
+  if (existing && options.launch) throw new GitError("path_taken", "无法确认原工作树已停稳。");
   if (existing?.locked === INITIALIZING_LOCK) {
     // A locked worktree needs two -f flags to be removed.
     const removeRun = await git(["worktree", "remove", "-f", "-f", existing.path]);
@@ -250,10 +262,11 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
     if (branchRun.code === 0) throw new GitError("branch_taken", `分支 ${branch} 已经存在（可能是别的 Worker 占着），没法再建。`);
   }
 
+  if (options.launch && !options.launch.valid()) throw new GitError("git_failed", "工作树启动已取消。");
   await options.prepareDir?.(worktreePath);
 
   const checkout = branch === null ? ["--detach", worktreePath, baseCommit] : ["-b", branch, worktreePath, baseCommit];
-  const addRun = await runGit(repoFolder, ["worktree", "add", ...checkout], timeoutMs, { LC_ALL: "C" });
+  const addRun = await git(["worktree", "add", ...checkout], { LC_ALL: "C" });
   if (addRun.code !== 0) throw failed("git worktree add", addRun);
   return { created: true, baseCommit };
 }
@@ -560,6 +573,12 @@ function parsePorcelainV2OrdinaryPath(record: string): string | null {
   return pos < record.length ? record.slice(pos) : null;
 }
 
+export async function gitCommonDir(repoFolder: string, options: GitOptions): Promise<string> {
+  const common = await runGitBackground(repoFolder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], options);
+  if (common.code !== 0) throw failed("git rev-parse --git-common-dir", common);
+  return common.stdout.replace(/\r?\n$/, "");
+}
+
 export async function probeOrphanContent(
   repoFolder: string,
   orphanPath: string,
@@ -569,9 +588,7 @@ export async function probeOrphanContent(
   options = { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS };
   let tmp: string | null = null;
   try {
-    const common = await runGitBackground(repoFolder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], options);
-    if (common.code !== 0) throw failed("git rev-parse --git-common-dir", common);
-    const gitDir = common.stdout.trim();
+    const gitDir = await gitCommonDir(repoFolder, options);
 
     const commits: string[] = [];
     const seenCommits = new Set<string>();

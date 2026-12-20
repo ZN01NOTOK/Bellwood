@@ -1,4 +1,5 @@
 // Startup and shutdown order lives only in this file; shutdown unwinds exactly as far as startup got.
+import { openWorkerExit, type WorkerExit } from "./worker-exit.ts";
 import { createReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import { createDaemonProxy, installDaemonProxy } from "./proxy.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -21,7 +22,7 @@ import { LOG_PREFIX } from "../shared/names.ts";
 import { startWorkerRetention } from "./db-retention.ts";
 import { createBusySessions, createSelfReload, createStagedWebBuild, handleSelfReloadCall, type SelfReloadController } from "./self-reload.ts";
 import { describeBusySessionsForReload } from "./self-reload-busy.ts";
-import { startFileCleanup } from "./file-cleanup.ts";
+import { startFileCleanup, setupLogPolicy } from "./file-cleanup.ts";
 import { createDaemonSessionScope } from "./session-tmp.ts";
 import { createHandoverRunner, type HandoverRunner } from "./handover/runner.ts";
 import { startWorktreeCleanup, type WorktreeCleanup } from "./worktree-cleanup.ts";
@@ -47,7 +48,7 @@ import { createWorkspaceFiles } from "./workspace-files.ts";
 import { createSessionTokens, installHubShim, startAgentApi, type RunningAgentApi } from "./agent-api/index.ts";
 import { createModelCatalogs, createMultiVendorDriver, type ModelCatalogs } from "./driver/index.ts";
 import { applyWin32DeniedRootAcl, formatWin32MxcLogLine, getWin32MxcSupportStatus } from "./driver/write-scope.ts";
-import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probeHandoffGitNav, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
+import { createRepoLock, createMergeVerdictCache, addWorktree, probeWorkspace, probeDiffNumstat, probeHandoffGitNav, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
 import { createObservedQuotaStore, loadPersistedSessionRateLimits } from "./quota/observed-quota.ts";
@@ -129,6 +130,7 @@ const REPO_DIR = fileURLToPath(new URL("../..", import.meta.url));
 const SELF_RELOAD_BUILD_LOG = "self-reload-build.log";
 
 export interface DaemonOptions {
+  observeWorker?: import("./platform/owned-execution.ts").Observe;
   env?: Record<string, string | undefined>;
   userHome: string;
   staticDir?: string;
@@ -236,6 +238,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     db?: Db;
     lock?: DirLock;
     processLedger?: ProcessLedger;
+    workerExit?: WorkerExit;
     uninstallProcessLedger?: () => void;
     uninstallDaemonProxy?: () => void;
     stopFileCleanup?: () => void;
@@ -259,6 +262,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const closingController = new AbortController();
   const shutdown = async () => {
     closing = true;
+    parts.workerExit?.stopLaunching();
     closingController.abort();
     const { backgroundWaits, autoRenew, archiveCleanup, worktreeCleanup, handoverRunner, setup, executor, driver, models, commands, ui, peers, mesh, admin, agentApi, db, lock } = parts;
     const closingReload = parts.selfReload ? step("热重启", () => within(parts.selfReload!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
@@ -340,7 +344,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (closingReload) await closingReload;
     if (closingQuota) await closingQuota;
     if (closingCredentials) await closingCredentials;
-    if (parts.processLedger) await step("子进程记录", () => parts.processLedger!.shutdown({ timeoutMs: PROCESS_LEDGER_SHUTDOWN_WAIT_MS }));
+    if (parts.processLedger) await step("子进程记录", () => parts.processLedger!.shutdown({ timeoutMs: PROCESS_LEDGER_SHUTDOWN_WAIT_MS, observed: parts.workerExit }));
+    await parts.workerExit?.close();
     if (db) await step("数据库", () => db.close());
     parts.uninstallProcessLedger?.();
     parts.uninstallDaemonProxy?.();
@@ -367,6 +372,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.uninstallProcessLedger = installProcessLedger(processLedger);
     const { db, migration, autoVacuum } = openStore(paths, { sharedAccess: env[ENV_DB_SHARED_ACCESS] === "1" });
     parts.db = db;
+    const workerExit = parts.workerExit = openWorkerExit(db, options.observeWorker,
+      (id) => !closing && parts.ledger?.waitsForStop?.(id) !== true);
     const backupFile = autoVacuum.backupFile ?? migration.backupFile;
     if (autoVacuum.converted) {
       log(`${LOG_PREFIX} 账本数据库已改成增量回收模式（整库重建了一次${backupFile ? `，重建前的备份：${backupFile}` : ""}）`);
@@ -384,7 +391,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const uploadsDir = realpathSync.native(paths.uploadsDir);
     prepareSentFilesDir(paths.sentFilesDir);
     const sentFilesDir = realpathSync.native(paths.sentFilesDir);
-    parts.stopFileCleanup = startFileCleanup({ uploadsDir, sentFilesDir, setupLogsDir: paths.setupLogsDir, isWorkerOpen: (id) => db.get("SELECT 1 FROM workers WHERE id = ? AND status = 'open'", id) !== undefined }, log);
+    parts.stopFileCleanup = startFileCleanup({ uploadsDir, sentFilesDir, setupLogsDir: paths.setupLogsDir, setupLogPolicy: setupLogPolicy(db) }, log);
     const sessionScope = createDaemonSessionScope({ ledgerFile: paths.sessionTmpFile, sideChatMemoryLedgerFile: paths.sideChatMemoryFile, env, log });
     const dataDir = realpathSync.native(paths.home);
     const stateDir = realpathSync.native(paths.stateDir);
@@ -452,7 +459,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.providerManager = providerManager;
     const device = loadOrCreateDevice(paths.deviceFile, defaultDeviceName(hostname()));
     const ledger = createLedger(db, {
-      models, observedQuota, worktreeBranchProbe: createWorktreeBranchProbe(),
+      workerExit, models, observedQuota, worktreeBranchProbe: createWorktreeBranchProbe(),
       deviceId: device.id, deviceName: () => device.name,
       onRouterConfigChanged: () => { if (!closing) parts.routerConfigSync?.onLocalConfigChanged(); },
       knownCommands: (session) => parts.commands?.cached(session) ?? null,
@@ -500,6 +507,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const routerTurnPurposes = createRouterTurnPurposes();
     const capabilityInventory = createCapabilityInventory({ ctx: { userHome: options.userHome ?? homedir(), env } });
     const agentApi = await startAgentApi({
+      workerExit,
       ledger,
       tokens,
       runDir: paths.runDir,
@@ -566,9 +574,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
             vendor,
             {
               executablePath: () => vendorRuntime.resolveExecutablePath(vendor),
+              workerExit,
               env: () => vendorRuntime.resolveManagedDriverEnv(vendor),
               homeDir: options.userHome,
-              credentialRevision: () => (closing ? Promise.resolve(null) : credentialRevisions.read(vendor)),
+              credentialRevision: (force) => closing ? Promise.resolve(null) : credentialRevisions.read(vendor, { force }),
               onCredentialChanged: () => { if (!closing) credentials.onVendorCredentialsChanged(vendor, { refreshQuota: true, refreshModels: true }); },
               ...launch,
               ...(vendorSpec(vendor).capabilities.explicitDefaultModel
@@ -584,6 +593,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.driver = driver;
     parts.unsubscribe.push(driver.onEvent((sessionId, event) => ledger.applyDriverEvent(sessionId, event)));
     const commands = createCommandCatalogs({
+      protectedSession: workerExit?.protectedSession,
       vendors: Object.fromEntries(
         AGENT_VENDORS.map((vendor) => [
           vendor,
@@ -624,7 +634,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.terminals = terminals;
     const sessionProcesses = createSessionProcessReaper({ db, activeTerminalTags: terminals.activeTagIds, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
     const deps = {
-      driver, ledger, sessions, observedQuota, defaultModelId: (v: AgentVendor) => models.current(v)?.defaultModelId ?? null, tokens, setup, probeDiffNumstat, probeHandoffGitNav, probePr,
+      workerExit, driver, ledger, sessions, observedQuota, defaultModelId: (v: AgentVendor) => models.current(v)?.defaultModelId ?? null, tokens, setup, probeDiffNumstat, probeHandoffGitNav, probePr,
       shutdownSignal: closingController.signal,
       sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, reapSessionProcesses: sessionProcesses.reapSession,
       onSessionEnded: (sessionId: number) => { if (!closing && ledger.isReviewWorktreeSession(sessionId)) parts.worktreeCleanup?.scheduleReviewCleanup(); },
@@ -636,7 +646,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     executor.register("review.verify", createReviewVerifyHandler({ ledger, observeReview }));
     executor.register("worktree.sync", createWorktreeSyncHandler({ ledger, syncWorktree: syncWorktreeBranch }));
     executor.register("worktree.create", createWorktreeCreateHandler({
-        ledger, resolveTip: resolveBranchTip, probePr, addWorktree, setup,
+        workerExit, shutdownSignal: closingController.signal, ledger, resolveTip: resolveBranchTip, probePr, addWorktree, setup,
         setupLogPath: (workerId) => workerSetupLogPath(paths.setupLogsDir, workerId),
         sessionTmp: sessionScope.tmp,
         sessionTagEnv: sessionScope.ownerEnv,
@@ -646,7 +656,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     );
     parts.unsubscribe.push(
       ledger.onActionEnqueued((action) => {
-        if (action.type === "session.end") driver.markEnding?.(action.params.sessionId);
+        if (action.type === "session.end" && !workerExit?.bindEnd(action.params)?.stale()) driver.markEnding?.(action.params.sessionId);
         executor.wake();
       }),
       wireSessionStopHandler({ ledger, driver, setup, isClosing: () => closing, log }),
@@ -706,7 +716,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     runAutoRenew();
     parts.autoRenew = setInterval(runAutoRenew, AUTO_RENEW_TICK_MS);
     const handoverRunner = createHandoverRunner({
-      ledger, prepareLaunch, executablePaths: dynamicExecutablePaths, pmMemoryDir, roleMemoryDir,
+      ledger, executablePaths: dynamicExecutablePaths, pmMemoryDir, roleMemoryDir,
+      prepareLaunch: (session) => {
+        if (workerExit?.protectedSession(session.id)) throw new Error("Protected Worker handover unavailable");
+        return prepareLaunch(session);
+      },
       activeRoleIdsForPm: ledger.activeRoleIdsForPm, canTouchLedger: () => !ledgerClosed, log,
       acquireSessionExclusive: (id) => driver.acquireSessionExclusive?.(id) ?? Promise.resolve(() => {}),
       onSessionExclusiveReleased: (id) => { if (!closing) { parts.executor?.wake(); ledger.onSessionQuiescent?.(id); } },
@@ -827,6 +841,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       }
     }
     const routerLocalPort = createLocalTargetPort({
+      ...(options.observeWorker ? { probeWorkspace: (folder: string) => probeWorkspace(folder, { metadataOnly: true }) } : {}),
       deviceId: device.id,
       deviceName: () => device.name,
       ledger,

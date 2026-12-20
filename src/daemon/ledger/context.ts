@@ -67,6 +67,7 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
 export const fail = (code: LedgerErrorCode, message: string) => new LedgerRequestError(code, message);
 
 export interface LedgerContext {
+  workerExit?: import("../worker-exit.ts").WorkerExit;
   db: Db;
   now: () => number;
   log: ChangeLog;
@@ -121,6 +122,7 @@ export interface LedgerFiles {
 }
 
 export interface LedgerContextOptions {
+  workerExit?: import("../worker-exit.ts").WorkerExit;
   now?: () => number;
   models?: Pick<ModelCatalogs, "current" | "availability">;
   observedQuota?: ActiveQuotaReader;
@@ -240,6 +242,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
     db,
     now,
     log,
+    workerExit: options.workerExit,
     changeListeners,
     actionListeners,
     stopListeners,

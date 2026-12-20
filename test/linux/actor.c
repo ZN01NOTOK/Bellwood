@@ -36,6 +36,10 @@ static int writer(void *arg) {
     while (read(s, &c, 1) == 1) {
         if (c == 'X') return 0;
         check(c == 'W' && dprintf(file, "writer %d\n", getpid()) > 0);
+        if (argv[4]) {
+            int tmp = open(argv[4], O_APPEND | O_CREAT | O_WRONLY, 0600);
+            check(tmp >= 0 && dprintf(tmp, "writer %d\n", getpid()) > 0 && close(tmp) == 0);
+        }
         check(dprintf(s, "%d %d %d %d\n", getpid(), getppid(), getsid(0), !environ || !environ[0]) > 0);
     }
     return 0;
@@ -48,7 +52,7 @@ static int orphan(void *arg) {
         check(clearenv() == 0);
         return writer(arg);
     }
-    char *args[] = {argv[0], "writer", argv[2], argv[3], NULL};
+    char *args[] = {argv[0], "writer", argv[2], argv[3], argv[4], NULL};
     char *env[] = {NULL};
     execve(args[0], args, env);
     _exit(89);

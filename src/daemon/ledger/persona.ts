@@ -798,15 +798,15 @@ export function createLedgerPersona(
           pmId,
         ).map(r => r.id);
 
-        const deletingWorkers = inList(db.all<{ id: number }>(
+        const deletingIds = db.all<{ id: number }>(
           `SELECT id FROM workers WHERE pm_id = ? OR project_id IN ${inList(projectIds)} OR pm_conversation_id IN ${inList(conversationIds)} OR worker_conversation_id IN ${inList(conversationIds)}`,
-          pmId,
-        ).map(r => r.id));
+          pmId).map(r => r.id);
+        if (ctx.workerExit && deletingIds.some(ctx.workerExit.blocksCleanup)) continue;
+        const deletingWorkers = inList(deletingIds);
         // An execution cascades with its Worker, but a surviving execution still needs its session.
         if (db.get(`SELECT 1 FROM worker_executions e WHERE worker_id IN ${deletingWorkers}
           AND (registered > settled OR EXISTS (SELECT 1 FROM worker_pending_launches l WHERE l.execution_id = e.execution_id))
-          UNION ALL
-          SELECT 1 FROM worker_executions WHERE session_id IN ${inList(sessionIds)} AND worker_id NOT IN ${deletingWorkers}
+          UNION ALL SELECT 1 FROM worker_executions WHERE session_id IN ${inList(sessionIds)} AND worker_id NOT IN ${deletingWorkers}
           LIMIT 1`)) continue;
         purged.push(pmId);
 

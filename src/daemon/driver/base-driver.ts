@@ -1,6 +1,6 @@
 import { appendDeliverySuffix } from "../../shared/pm-agenda.ts";
 // Shared session state machine for vendor drivers in src/vendors/<vendor>/driver.ts.
-import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { DriverChild } from "../platform/owned-execution.ts";
 import { existsSync } from "node:fs";
 import {
   BACKGROUND_TASKS_HOLD_MAX_MS,
@@ -54,6 +54,7 @@ export type { BaseBatch, BaseProc, BaseSessionState, BatchNotes, DriverHealthSna
 export { USAGE_THROTTLE_MS } from "./usage.ts";
 
 export type BaseDriverOptions = Omit<DriverOptions, "executablePath"> & {
+  workerExit?: import("../worker-exit.ts").WorkerExit;
   composer: VendorComposerBase;
 };
 
@@ -75,7 +76,10 @@ export abstract class BaseSessionDriver<
   readonly #listeners = new Set<DriverEventListener>();
   readonly #health = new Map<SessionId, DriverHealthSnapshot>();
   #authEpoch = 0;
-  readonly #pendingLaunchAuth = new Map<SessionId, { authEpoch: number; credentialRevision: string | null }>();
+  readonly #pendingLaunchAuth = new Map<SessionId, {
+    authEpoch: number; credentialRevision: string | null;
+    launch?: import("../worker-exit.ts").BoundLaunch; stopEpoch?: number;
+  }>();
   protected shuttingDown = false;
   protected requestSeq = 0;
   /** Listener errors raised while reporting a listener error go to stderr only, to avoid infinite recursion. */
@@ -198,6 +202,7 @@ export abstract class BaseSessionDriver<
     for (;;) {
       if (st.starting) return st.starting;
       this.assertNotEnded(st);
+      if (this.opts.workerExit?.allowed(sessionId, "model") === false) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
       if (st.exclusiveHeld) { await new Promise<void>((r) => st.settleWaiters.push(r)); this.assertRunning(); continue; }
       const proc = st.proc;
       if (proc?.closing) {
@@ -291,6 +296,7 @@ export abstract class BaseSessionDriver<
     const pid = row.pid;
     if (pid === null) return;
     if (this.sessions.get(row.id)?.proc?.child.pid === pid) return;
+    if (this.opts.workerExit?.protectedSession(row.id)) return;
     const pgid = await this.identifyStaleProcess(pid, row);
     if (pgid !== null) await reapStaleProcess(pid, pgid, this.opts.interruptGraceMs);
     this.update(this.state(row.id), { pid: null, status: row.status === "ended" ? "ended" : "idle" });
@@ -391,6 +397,7 @@ export abstract class BaseSessionDriver<
     send: () => Promise<T>,
   ): Promise<T | null> {
     const check = proc.capabilityCheck;
+    if (this.opts.workerExit?.allowed(st.id, "model") === false) return null;
     if (!check) return this.systemBatchCurrent(st, entry) ? send() : null;
     st.pending.push(entry);
     try {
@@ -402,7 +409,7 @@ export abstract class BaseSessionDriver<
     if (st.ended || st.proc !== proc || st.pending.length !== 1 || st.pending[0] !== entry) return null;
     st.pending.shift();
     if (!this.systemBatchCurrent(st, entry)) return null;
-    if (canSteer()) return send();
+    if (this.opts.workerExit?.allowed(st.id, "model") !== false && canSteer()) return send();
     st.pending.unshift(entry);
     return null;
   }
@@ -414,6 +421,7 @@ export abstract class BaseSessionDriver<
         this.assertRunning();
         this.assertNotEnded(st);
         if (st.starting || st.exclusiveHeld) return;
+        if (this.opts.workerExit?.allowed(st.id, "model") === false) return;
         const proc = st.proc;
         if (proc?.closing) {
           await proc.exited;
@@ -435,9 +443,9 @@ export abstract class BaseSessionDriver<
     }
   }
 
-  async #readCredentialRevision(): Promise<string | null> {
+  async #readCredentialRevision(force = false): Promise<string | null> {
     if (this.opts.credentialRevision === undefined) return null;
-    try { return await this.opts.credentialRevision(); } catch { return null; }
+    try { return await this.opts.credentialRevision(force); } catch { return null; }
   }
 
   async #relaunchForDelivery(
@@ -450,7 +458,7 @@ export abstract class BaseSessionDriver<
     opts.onClosed?.();
     await proc.exited;
     this.assertRunning();
-    if (st.ended) return;
+    if (st.ended || this.opts.workerExit?.allowed(st.id, "model") === false) return;
     if (opts.relaunchNote !== undefined) st.relaunchNote = opts.relaunchNote;
     const batch = this.takeBatch(st);
     if (batch) await this.startup(st, batch, null, opts.files);
@@ -472,7 +480,10 @@ export abstract class BaseSessionDriver<
     }
     const promise: Promise<void> = task.finally(() => {
       st.deliveringCount--;
-      if (st.starting === promise) st.starting = null;
+      if (st.starting === promise) {
+        st.starting = null;
+        this.#pendingLaunchAuth.delete(st.id);
+      }
       this.#notifyIfQuiescent(st);
     });
     st.starting = promise;
@@ -490,7 +501,7 @@ export abstract class BaseSessionDriver<
         authStale = revChanged;
       }
       this.assertRunning();
-      if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
+      if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model") === false) return;
       if (authStale || this.#isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
@@ -508,7 +519,7 @@ export abstract class BaseSessionDriver<
         }
       }
       this.assertRunning();
-      if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
+      if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model") === false) return;
       if (this.#isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
@@ -678,6 +689,10 @@ export abstract class BaseSessionDriver<
     st: TState,
     prepared: LaunchFiles | null,
   ): Promise<{ row: AgentSessionRow; files: LaunchFiles }> {
+    const launch = this.opts.workerExit?.bind(st.id, "model");
+    const stopEpoch = st.stopEpoch;
+    const initialAuth = this.#authEpoch;
+    if (launch && !launch.valid()) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
     let row = this.store(st);
     let files = prepared;
     if (!files) {
@@ -694,23 +709,38 @@ export abstract class BaseSessionDriver<
     if (!existsSync(row.cwd)) {
       throw new DriverError("spawn_failed", `working directory does not exist: ${row.cwd}`, this.vendor);
     }
-    const authEpoch = this.#authEpoch;
-    const credentialRevision = await this.#readCredentialRevision();
+    const authEpoch = launch ? initialAuth : this.#authEpoch;
+    const credentialRevision = await this.#readCredentialRevision(!!launch);
     this.assertRunning();
     this.assertNotEnded(st);
-    this.#pendingLaunchAuth.set(st.id, { authEpoch, credentialRevision });
+    this.#pendingLaunchAuth.set(st.id, launch ? { authEpoch, credentialRevision, launch, stopEpoch } : { authEpoch, credentialRevision });
     return { row, files };
   }
 
   protected spawnDetachedChild(
+    row: AgentSessionRow,
     binaryPath: string,
     command: string,
     args: string[],
     cwd: string,
     extraEnv: Record<string, string>,
     onCleanup?: () => void,
-  ): Promise<ChildProcessWithoutNullStreams> {
+  ): Promise<DriverChild> {
+    const pending = this.opts.workerExit && this.#pendingLaunchAuth.get(row.id);
+    const launch = pending?.launch ?? this.opts.workerExit?.bind(row.id, "model");
+    if (launch && (command !== "bwrap" || !args.includes("--unshare-pid"))) {
+      onCleanup?.();
+      throw new DriverError("spawn_failed", "Protected Workers require the Linux PID sandbox", this.vendor);
+    }
     return spawnDetachedChild({
+      verifyCredentials: launch && (async () => pending?.credentialRevision != null &&
+        await this.#readCredentialRevision(true) === pending.credentialRevision),
+      launch, valid: launch && (() => {
+        const st = this.state(row.id);
+        return !this.shuttingDown && !st.ended && !st.stopRequested && !st.exclusiveHeld && pending?.stopEpoch === st.stopEpoch &&
+          pending === this.#pendingLaunchAuth.get(row.id) && pending.authEpoch === this.#authEpoch &&
+          row.generation === launch.execution.generation && row.workerId === launch.execution.workerId;
+      }),
       vendor: this.vendor, binaryPath, command, args, cwd, driverEnv: this.opts.env, extraEnv,
       isShuttingDown: () => this.shuttingDown, assertRunning: () => this.assertRunning(),
       ...(onCleanup ? { onCleanup } : {}),
@@ -718,7 +748,7 @@ export abstract class BaseSessionDriver<
   }
 
   protected createBaseProc<TOutcome = StartupOutcome>(
-    child: ChildProcessWithoutNullStreams,
+    child: DriverChild,
     resume: boolean,
     row: AgentSessionRow,
     files: LaunchFiles,

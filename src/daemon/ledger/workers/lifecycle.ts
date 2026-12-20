@@ -78,6 +78,7 @@ export function deliverToWorkerIn(w: WorkersCtx, p: Pending, input: DeliverInput
   const worker = workerRow(w, input.workerId);
   if (worker === null || worker.status === "ended" || w.sandboxApprovals.isPendingForWorker(input.workerId)) return null;
   const session = workerSession(w, worker);
+  if (w.ctx.workerExit?.allowed(session.id) === false) return null;
   const message = insertPmMessage(w, p, worker, session, input.text, input.dedupeKey);
   if (!notStarted(worker)) {
     w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: message.id, source: "user" } });
@@ -92,6 +93,7 @@ export function resumeUserBlockedWorkerIn(w: WorkersCtx, p: Pending, workerId: W
   // Its step went to the PM because another step holds the slot; the PM resumes it once the slot frees.
   if (w.options.taskGraphs?.isWorkerSlotHeldElsewhere(workerId) === true) return;
   const session = workerSession(w, worker);
+  if (w.ctx.workerExit?.allowed(session.id) === false) return;
   const failed = messageIds.filter((id) => w.db.get<{ status: string | null }>("SELECT status FROM messages WHERE id = ?", id)?.status === "failed");
   if (failed.length === 0) {
     const inFlight = w.db.get(
@@ -134,6 +136,7 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   if (notStarted(worker)) throw fail("conflict", notStartedConflict(worker.id));
   const text = validTask(args.text, "要发给 Worker 的话");
   const session = workerSession(w, worker);
+  if (w.ctx.workerExit?.allowed(session.id) === false) throw fail("conflict", "Worker 已停止启动或执行状态无法核实");
   // Hidden commands like /clear would swap the session id and later resumes would reattach the old conversation.
   const blocked = w.ctx.commandBlockReason(session, text);
   if (blocked !== null) throw fail("invalid", blocked);

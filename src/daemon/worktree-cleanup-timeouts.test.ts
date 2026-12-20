@@ -162,7 +162,7 @@ describe("background cleanup timeout defaults", () => {
 
     const defaultBr = createBranchCleanup({
       ledger: {
-        listActiveProjectRepos: () => [{ projectId: pm.project!.id, projectName: "demo", repoFolder: repo }],
+        listBranchProjects: () => [{ projectId: pm.project!.id, projectName: "demo", repoFolder: repo }],
         listManagedBranchWorkers: () => [],
       },
       log: () => {},
@@ -190,7 +190,7 @@ describe("background cleanup timeout defaults", () => {
     await customWt.runOnce();
     const customBr = createBranchCleanup({
       ledger: {
-        listActiveProjectRepos: () => [{ projectId: pm.project!.id, projectName: "demo", repoFolder: repo }],
+        listBranchProjects: () => [{ projectId: pm.project!.id, projectName: "demo", repoFolder: repo }],
         listManagedBranchWorkers: () => [],
       },
       log: () => {},

@@ -178,7 +178,7 @@ describe("cleanupManagedFiles and cleanupSetupLogs", () => {
 
     const stats = cleanupSetupLogs(
       setupDir,
-      { now: () => nowMs, maxFiles: 2, isWorkerOpen: (id) => id === 2 },
+      { now: () => nowMs, maxFiles: 2, setupLogPolicy: (id) => id === 2 ? "protected" : "ordinary" },
       () => {},
     );
     expect(stats.removedFiles).toBe(2);

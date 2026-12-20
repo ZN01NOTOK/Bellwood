@@ -1,3 +1,4 @@
+import { createBranchOwners } from "./branch-owners.ts";
 import { workWindow } from "./work-window.ts";
 import { taskGroupPage } from "./task-group-pages.ts";
 import { setGroupIn } from "./task-groups.ts";
@@ -136,8 +137,11 @@ export function createLedgerWorkers(
     turnMaxTimeOf: bind(turnMaxTimeOf),
     maxTimeTimers: w.maxTimeTimers,
     isWorktreeCleaned: bind(isWorktreeCleaned),
-    listEndedWorktreeWorkers: bind(listEndedWorktreeWorkers),
-    isReviewWorktreeSession: bind(isReviewWorktreeSession),
-    isWorkerCleanable: bind(isWorkerCleanable),
+    cleanup: {
+      branchOwners: createBranchOwners(w.db),
+      listEndedWorktreeWorkers: bind(listEndedWorktreeWorkers),
+      isReviewWorktreeSession: bind(isReviewWorktreeSession),
+      isWorkerCleanable: bind(isWorkerCleanable),
+    },
   };
 }

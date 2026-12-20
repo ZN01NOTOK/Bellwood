@@ -1,3 +1,4 @@
+import type { DriverChild, Target } from "../platform/owned-execution.ts";
 // Pure child-process spawn, stdio line framing, exit draining, and stale-process reaping with no session state decisions.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
@@ -26,6 +27,9 @@ import {
 import { buildChildEnv } from "./protocol.ts";
 
 interface SpawnDetachedChildInput {
+  launch?: import("../worker-exit.ts").BoundLaunch;
+  valid?: () => boolean;
+  verifyCredentials?: () => Promise<boolean>;
   vendor: AgentVendor;
   binaryPath: string;
   command: string;
@@ -38,17 +42,30 @@ interface SpawnDetachedChildInput {
   onCleanup?: () => void;
 }
 
-export async function spawnDetachedChild(input: SpawnDetachedChildInput): Promise<ChildProcessWithoutNullStreams> {
+export async function spawnDetachedChild(input: SpawnDetachedChildInput): Promise<DriverChild> {
   let spawned: { child: ChildProcessWithoutNullStreams; detached: boolean };
   try {
     const resolvedDriverEnv = typeof input.driverEnv === "function" ? input.driverEnv() : input.driverEnv;
+    const env = withChecklistEnv(vendorSpec(input.vendor), buildChildEnv(process.env, { ...resolvedDriverEnv, ...input.extraEnv }));
+    if (input.launch) {
+      const target = await input.launch.start({
+        command: input.command, args: input.args, cwd: input.cwd, env,
+        mode: input.command === "bwrap" ? "bwrap" : "session", cleanupGroup: true,
+      }, input.valid, input.verifyCredentials);
+      requireStdin(target);
+      if (input.isShuttingDown()) { target.signal("SIGKILL"); input.assertRunning(); }
+      return target;
+    }
     spawned = spawnOwnedProcess(input.command, input.args, {
       cwd: input.cwd,
-      env: withChecklistEnv(vendorSpec(input.vendor), buildChildEnv(process.env, { ...resolvedDriverEnv, ...input.extraEnv })),
+      env,
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (error) {
     input.onCleanup?.();
+    if (input.launch && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new DriverError(notFoundCode(input.vendor), `${input.binaryPath}: ${errorMessage(error)}`, input.vendor);
+    }
     throw new DriverError("spawn_failed", `${input.binaryPath}: ${errorMessage(error)}`, input.vendor);
   }
   const { child, detached } = spawned;
@@ -74,6 +91,10 @@ export async function spawnDetachedChild(input: SpawnDetachedChildInput): Promis
   return child;
 }
 
+function requireStdin(target: Target): asserts target is Target & { stdin: NonNullable<Target["stdin"]> } {
+  if (!target.stdin) throw new Error("Missing target input");
+}
+
 interface AttachChildStdioCallbacks {
   redactText: (text: string) => string;
   onLine: (rawLine: string) => void;
@@ -82,11 +103,11 @@ interface AttachChildStdioCallbacks {
 }
 
 export function attachChildStdio(
-  child: ChildProcessWithoutNullStreams,
+  child: DriverChild,
   stderrTarget: { stderr: string },
   callbacks: AttachChildStdioCallbacks,
 ): void {
-  child.on("error", () => {});
+  if (!("main" in child)) child.on("error", () => {});
   child.stdin.on("error", () => {});
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => {
@@ -105,10 +126,10 @@ export function attachChildStdio(
   });
   // Use exit, not close; grandchildren may hold stdout open and close would wait forever.
   const drained = Promise.all([streamClosed(child.stdout), streamClosed(child.stderr)]);
-  child.once("exit", (code, signal) => {
+  const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
     callbacks.onExitCleanup?.();
     // Whatever the exit reason, signal the original process group once more to reap orphaned children.
-    termGroupAfterExit(child);
+    if (!("main" in child)) termGroupAfterExit(child);
     const timer = setTimeout(() => {
       child.stdout.destroy();
       child.stderr.destroy();
@@ -119,7 +140,9 @@ export function attachChildStdio(
       buffered = "";
       callbacks.onExitDrained(code, signal);
     });
-  });
+  };
+  if ("main" in child) void child.main.then(({ code, signal }) => onExit(code, signal));
+  else child.once("exit", onExit);
 }
 
 interface ParseOutputLineCallbacks {

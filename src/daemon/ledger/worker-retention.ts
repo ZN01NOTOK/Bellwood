@@ -7,7 +7,8 @@ import {
   WORKER_RETENTION_MAX_ENDED,
   WORKER_RETENTION_MS,
 } from "../../shared/limits.ts";
-import { removeSessionLaunchDir, workerSetupLogPath } from "../../shared/paths.ts";
+import { cleanupSetupLogs, setupLogPolicy } from "../file-cleanup.ts";
+import { activeResourceSessions } from "../session-tmp.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
 
 export interface WorkerPurgeBatch {
@@ -153,14 +154,13 @@ export function createLedgerWorkerRetention(ctx: LedgerContext, files: Pick<Ledg
     }
     db.run("INSERT INTO conversation_purges (conversation_id, purged_at) VALUES (?, ?)", c.conv, purgedAt);
     p.changes.push({ type: "conversation.purged", data: { conversationId: c.conv, purgedAt } });
-    p.after.push(() => {
-      if (files.launchDir !== undefined) for (const sid of sessionIds) removeSessionLaunchDir(files.launchDir, sid);
-      if (files.setupLogsDir !== undefined) rmSync(workerSetupLogPath(files.setupLogsDir, c.id), { force: true });
-    });
     return { rows, finished: true };
   };
 
-  const sweepRetiredLaunchDirs = (): void => {
+  const sweepRetiredFiles = (): void => {
+    if (files.setupLogsDir !== undefined) {
+      cleanupSetupLogs(files.setupLogsDir, { setupLogPolicy: setupLogPolicy(db), purgedOnly: true }, console.error);
+    }
     const launchDir = files.launchDir;
     if (launchDir === undefined || !existsSync(launchDir)) return;
     let entries: string[];
@@ -176,12 +176,10 @@ export function createLedgerWorkerRetention(ctx: LedgerContext, files: Pick<Ledg
     }
     if (parsed.length === 0) return;
 
-    const keep = new Set<number>();
+    const keep = new Set(activeResourceSessions(db));
     for (const { id } of db.all<{ id: number }>(
       `SELECT s.id FROM agent_sessions s
-        WHERE s.status != 'ended'
-           OR s.pid IS NOT NULL
-           OR (s.role = 'worker' AND (s.conversation_id IS NULL OR NOT EXISTS (
+        WHERE (s.role = 'worker' AND (s.conversation_id IS NULL OR NOT EXISTS (
                  SELECT 1 FROM conversation_purges cp WHERE cp.conversation_id = s.conversation_id
                )))
            OR (s.role = 'pm' AND EXISTS (
@@ -208,7 +206,7 @@ export function createLedgerWorkerRetention(ctx: LedgerContext, files: Pick<Ledg
     const cutoff = nowMs - WORKER_RETENTION_MS;
     const anchor = overflowAnchor();
     if (!hasExpiredCandidate(cutoff, anchor)) {
-      sweepRetiredLaunchDirs();
+      sweepRetiredFiles();
       return { rows: 0, purged: [], more: false };
     }
     const budget = Math.max(1, Math.floor(maxRows));
@@ -224,7 +222,7 @@ export function createLedgerWorkerRetention(ctx: LedgerContext, files: Pick<Ledg
       }
       return { rows: batchRows, purged: batchPurged, candidatesCount: candidates.length };
     });
-    sweepRetiredLaunchDirs();
+    sweepRetiredFiles();
     const more =
       candidatesCount === 0
         ? false

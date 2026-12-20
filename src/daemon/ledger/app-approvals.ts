@@ -128,13 +128,14 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
   const { db, now, write } = deps.ctx;
   const byId = (id: AppApprovalId) => db.get<ApprovalRow>(`${SELECT} WHERE a.id = ?`, id);
 
-  const endIn = (p: Pending, rows: readonly Pick<ApprovalRow, "id" | "status" | "messageId">[], at: number) => {
+  const endIn = (p: Pending, rows: readonly Pick<ApprovalRow, "id" | "status" | "messageId" | "sessionId">[], at: number) => {
     for (const row of rows) {
       const status = row.status === "pending" ? "expired" : "revoked";
       db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = COALESCE(decided_by, 'system'),
               ended_at = ?, updated_at = ? WHERE id = ?`, status, at, at, row.id);
       if (row.messageId !== null) deps.settleCardMessageIn(p, row.messageId, { by: "close" });
       deps.onRowChangedIn?.(p, row.id);
+      if (deps.ctx.workerExit) p.after.push(() => deps.ctx.workerExit?.recheck(row.sessionId));
     }
   };
 

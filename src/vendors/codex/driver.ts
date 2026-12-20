@@ -451,6 +451,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
     this.assertRunning();
     this.assertNotEnded(st);
     const child = await this.spawnDetachedChild(
+      row,
       exePath,
       launch.command,
       launch.args,

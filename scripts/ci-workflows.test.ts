@@ -398,12 +398,14 @@ describe(".github/workflows", () => {
     const steps = check.steps!;
     const setup = steps.findIndex((step) => step.run === "sudo bash scripts/linux-sandbox-setup.sh");
     expect(setup).toBeGreaterThanOrEqual(0);
-    const runs = steps.filter((step) => step.run?.includes("test/linux/run.sh"));
-    expect(runs).toHaveLength(1);
-    expect(steps.indexOf(runs[0]!)).toBeGreaterThan(setup);
-    expect(check.strategy?.matrix?.shard).toContain("2/4");
-    expect(runs[0]).toMatchObject({ run: "sh test/linux/run.sh host", if: "matrix.shard == '2/4'" });
-    expect(runs[0]).not.toHaveProperty("continue-on-error");
+    for (const script of ["run", "dispatch"]) {
+      const runs = steps.filter((step) => step.run?.includes(`test/linux/${script}.sh`));
+      expect(runs).toHaveLength(1);
+      expect(steps.indexOf(runs[0]!)).toBeGreaterThan(setup);
+      expect(check.strategy?.matrix?.shard).toContain("2/4");
+      expect(runs[0]).toMatchObject({ run: `sh test/linux/${script}.sh host`, if: "matrix.shard == '2/4'" });
+      expect(runs[0]).not.toHaveProperty("continue-on-error");
+    }
   });
 
   it("run TypeScript lint in check.yml and Rust fmt + clippy across the workspace in windows.yml", () => {

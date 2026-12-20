@@ -348,14 +348,15 @@ export async function listLocalBranches(
 
 /**
  * Precondition: repoFolder is a git repository and branch is a managed non-protected local branch not checked out in any worktree.
- * Postcondition: deletes refs/heads/<branch> only while it still points at expectedCommit (an atomic compare-and-delete, so a commit added after the merge check survives) and drops its branch config; throws GitError("git_failed") if branch is main, master, HEAD, checked out by a worktree, or moved.
+ * Postcondition: deletes refs/heads/<branch> only while it still points at expectedCommit (an atomic compare-and-delete, so a commit added after the merge check survives) and drops its branch config; returns false if the final ownership check vetoes deletion; throws GitError("git_failed") if branch is main, master, HEAD, checked out by a worktree, or moved.
  */
 export async function deleteLocalBranch(
   repoFolder: string,
   branch: string,
   expectedCommit: string,
   options: GitOptions = {},
-): Promise<void> {
+  canDelete?: () => boolean,
+): Promise<boolean> {
   const trimmed = branch.trim();
   if (trimmed === "" || trimmed !== branch || trimmed.startsWith("-") || PROTECTED_BRANCH_NAMES.has(trimmed)) {
     throw new GitError("git_failed", `Refusing to delete protected or invalid branch: ${branch}`);
@@ -375,8 +376,11 @@ export async function deleteLocalBranch(
   if (!/^[0-9a-f]{40,64}$/.test(expectedCommit)) {
     throw new GitError("git_failed", `Refusing to delete ${trimmed} without the verified commit`);
   }
+  options.signal?.throwIfAborted();
+  if (canDelete && !canDelete()) return false;
   const delRun = await runGitBackground(repoFolder, ["update-ref", "-d", fullRef, expectedCommit], options);
   if (delRun.code !== 0) throw failedGit("git update-ref -d", delRun);
   // The ref is gone either way; a branch with no config section makes this exit non-zero, which is fine.
   await runGitBackground(repoFolder, ["config", "--remove-section", `branch.${trimmed}`], options);
+  return true;
 }

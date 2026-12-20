@@ -84,6 +84,7 @@ export interface SqliteLedger extends Ledger {
   purgeExpiredRouterAndGraphRecords(nowMs?: number, maxRows?: number): { rows: number; more: boolean };
   purgeGrowingTables(nowMs?: number, maxRows?: number): TableRetentionBatch;
   trimEndedWorkerSteps(sessionId: SessionId): number;
+  readonly branchOwners: ReturnType<typeof createLedgerWorkers>["cleanup"]["branchOwners"];
   listEndedWorktreeWorkers(): EndedWorktreeCandidate[];
   isReviewWorktreeSession(sessionId: SessionId): boolean;
   isWorkerCleanable(workerId: WorkerId): boolean;
@@ -125,6 +126,7 @@ export interface SqliteLedger extends Ledger {
 }
 
 export interface LedgerOptions {
+  workerExit?: LedgerContextOptions["workerExit"];
   worktreeBranchProbe?: WorktreeBranchProbe;
   now?: () => number;
   deviceId?: LedgerContextOptions["deviceId"];
@@ -259,11 +261,12 @@ async function driverTextMeta(
   return sentFiles.metaFor(session, links, signal);
 }
 
-function onTurnCompletionOverflow({ db, write, reportHealthIn }: LedgerContext, sessionId: SessionId): void {
+function onTurnCompletionOverflow({ db, write, reportHealthIn, workerExit }: LedgerContext, sessionId: SessionId): void {
   const error = `Turn completion queue is full for session ${sessionId}`;
   console.error(`${LOG_PREFIX} ${error}`);
   try {
     write((p) => {
+      workerExit?.unavailable(sessionId);
       reportHealthIn(p, "store", error);
       const session = getAgentSession(db, sessionId);
       if (session?.conversationId != null) p.stops.push({ sessionId, conversationId: session.conversationId });
@@ -501,7 +504,12 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     userHome,
     tmpDirs: options.shareTmpDirs ?? ["/tmp", tmpdir()],
   });
-  const assertUserCanPost = (id: ConversationId) => { persona.assertConversationNotArchived(id); assertWorkerOpenForUser(db, id); };
+  const assertUserCanPost = (id: ConversationId) => {
+    persona.assertConversationNotArchived(id);
+    assertWorkerOpenForUser(db, id);
+    const session = ctx.workerExit && sessions.currentSession(id);
+    if (session && ctx.workerExit?.allowed(session.id) === false) throw fail("conflict", "Worker 已停止启动或执行状态无法核实");
+  };
   const messages = createLedgerMessages(ctx, sessions, {
     assertUserCanPost,
     afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
@@ -667,12 +675,12 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     beforeTurn: (id, signal) => reconcileTurnWorktree(db, id, options.worktreeBranchProbe, branches, signal),
     factsFor(sessionId, event) { return { worker: workers.turnFactsOf(getAgentSession(db, sessionId)!, event) }; },
     apply: applyDriverEventNow,
-    localLinks: sentFiles.localLinks,
-    textMetaFor: (id, event, links, signal) => driverTextMeta(db, sentFiles, id, event, links, signal),
+    localLinks: sentFiles.localLinks, textMetaFor: (id, event, links, signal) => driverTextMeta(db, sentFiles, id, event, links, signal),
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
     onSessionDrained: (id) => { if (!closing.signal.aborted) handover.onSessionQuiescent(id); },
-    onQueueEmpty: (id) => { if (!closing.signal.aborted) stopSettlement.onSessionDrained(id); },
+    onQueueEmpty: (id) => { if (!closing.signal.aborted) { stopSettlement.onSessionDrained(id); ctx.workerExit?.recheck(id); } },
   });
+  ctx.workerExit?.setPendingEvents(id => closing.signal.aborted || driverEvents.hasPending(id));
   return {
     postUserMessage: messages.postUserMessage,
     postedUserMessageId: messages.postedUserMessageId,
@@ -773,6 +781,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         failSessionSendIn(db, p, action, error, { turns, messages }); workers.actionFailedIn(p, action, error); handover.actionFailedIn(p, action);
         if (action.type === "session.send") fallback.maybeFallbackIn(p, action.params.sessionId, [action.params.messageId]);
         triggers.actionFailedIn(p, action);
+        if (action.type === "session.send") p.after.push(() => ctx.workerExit?.recheck(action.params.sessionId));
       });
     },
     onSessionQuiescent(sessionId) {
@@ -847,9 +856,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     onReviewVerified: workers.onReviewVerified,
 
     syncPersonaFiles: persona.syncPersonaFiles,
-    listEndedWorktreeWorkers: workers.listEndedWorktreeWorkers,
-    isReviewWorktreeSession: workers.isReviewWorktreeSession,
-    isWorkerCleanable: workers.isWorkerCleanable,
+    ...workers.cleanup,
     getRouterDigest: router.getDigest,
     getRouterSettings: router.getSettings,
     exportRouterConfig: router.exportConfig,

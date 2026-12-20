@@ -1,0 +1,199 @@
+import { MAX_PENDING_LAUNCHES, MAX_PENDING_WORKER_EXITS } from "../shared/limits.ts";
+import { blocksWorkerCleanup, createExitEvidence, type Execution } from "./ledger/workers/exit-evidence.ts";
+import { taskDedupeKey } from "./ledger/workers/text.ts";
+import { startedTarget, type Observe, type Observer, type TargetRequest } from "./platform/owned-execution.ts";
+import type { Db } from "./store/index.ts";
+
+export type WorkerExit = ReturnType<typeof createWorkerExit>;
+export type BoundLaunch = NonNullable<ReturnType<WorkerExit["bind"]>>;
+
+export function openWorkerExit(db: Db, observe: Observe | undefined, canStart: (sessionId: number) => boolean) {
+  if (observe && (process.platform !== "linux" || process.arch !== "x64")) throw new Error("Worker observation requires Linux x86_64");
+  if (!observe && !db.get("SELECT 1 FROM worker_executions UNION ALL SELECT 1 FROM worker_launch_guards LIMIT 1")) return;
+  return createWorkerExit(db, observe, canStart);
+}
+
+function endedAndIdle(db: Db, e: Execution) {
+  return !!db.get(
+    `SELECT 1 FROM workers w JOIN agent_sessions s ON s.worker_id=w.id
+     WHERE w.id=? AND s.id=? AND w.status='ended' AND s.status='ended' AND s.pid IS NULL
+       AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id=s.id AND status='running')
+       AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=w.worker_conversation_id AND status IN ('queued','processing','delivered'))
+       AND NOT EXISTS (SELECT 1 FROM turn_completions WHERE session_id=s.id)
+       AND NOT EXISTS (SELECT 1 FROM session_background_tasks WHERE session_id=s.id)
+       AND NOT EXISTS (SELECT 1 FROM worker_app_approvals WHERE worker_id=w.id AND status IN ('pending','allowed'))
+       AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=w.id AND status IN ('pending','approved'))`, e.workerId, e.sessionId);
+}
+
+export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId: number) => boolean = () => true) {
+  const evidence = createExitEvidence(db);
+  const active = new Map<Observer, { executionId: string; done: Promise<void> }>();
+  type Drain = NonNullable<ReturnType<typeof evidence.drain>>;
+  const waiting = new Map<number, { drain: Drain; remove: () => Promise<void> }>();
+  const removing = new Set<Promise<void>>();
+  let pendingEvents: ((id: number) => boolean) | undefined;
+  let closed = false;
+  let stopping = false;
+
+  const required = (id: number) => !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", id);
+  function lookup(sessionId: number) {
+    if (closed) return null;
+    const row = db.get<{ worker_id: number | null; mismatch: number }>(
+      `SELECT s.worker_id, EXISTS(SELECT 1 FROM worker_executions WHERE session_id=s.id AND worker_id IS NOT s.worker_id)
+        OR EXISTS(SELECT 1 FROM workers w JOIN worker_launch_guards g ON g.worker_id=w.id
+          WHERE w.worker_conversation_id=s.conversation_id AND w.id IS NOT s.worker_id) AS mismatch
+       FROM agent_sessions s WHERE s.id=?`, sessionId);
+    if (!row || row.mismatch) return null;
+    if (row.worker_id === null) return;
+    return evidence.current(row.worker_id) ?? (required(row.worker_id) ? null : undefined);
+  }
+
+  function recheck(sessionId: number) {
+    const entry = waiting.get(sessionId);
+    if (closed || stopping || !entry || db.inTransaction) return;
+    const { drain, remove } = entry;
+    try {
+      if (!evidence.draining(drain)) {
+        waiting.delete(sessionId);
+        return;
+      }
+      if (pendingEvents?.(sessionId) || !evidence.seal(drain, () => endedAndIdle(db, drain.execution))) return;
+      waiting.delete(sessionId);
+      const cleanup = remove().catch((error: unknown) => console.error("Worker directory cleanup failed", error))
+        .finally(() => removing.delete(cleanup));
+      removing.add(cleanup);
+    } catch (error) {
+      console.error("Worker seal failed", error);
+    }
+  }
+
+  function bindEnd({ sessionId, generation }: { sessionId: number; generation: number }) {
+    const e = lookup(sessionId);
+    if (e === undefined) return;
+    const stale = () => closed || (e !== null && (e.sessionId !== sessionId || e.generation !== generation)) ||
+      !db.get("SELECT 1 FROM agent_sessions WHERE id=? AND generation=?", sessionId, generation) ||
+      lookup(sessionId)?.executionId !== e?.executionId;
+    return {
+      stale,
+      finish(complete: boolean, remove: () => Promise<void>) {
+        if (!e || stale() || stopping || evidence.read(e).state !== "busy") return;
+        if (!complete) return evidence.unavailable(e);
+        const drain = evidence.drain(e);
+        if (!drain) return;
+        const launches = [...active.values()].filter((entry) => entry.executionId === e.executionId);
+        void Promise.all(launches.map((entry) => entry.done)).then(() => {
+          if (closed || stopping || !evidence.draining(drain)) return;
+          if (waiting.size + removing.size >= MAX_PENDING_WORKER_EXITS) return evidence.unavailable(e);
+          waiting.set(sessionId, { drain, remove });
+          recheck(sessionId);
+        }).catch((error: unknown) => console.error("Worker seal failed", error));
+      },
+    };
+  }
+
+  const owned = (e: Execution) => !closed && !stopping && !!observe && evidence.canLaunch(e) &&
+    !db.get("SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=? AND status IN ('pending','approved')", e.workerId);
+  const prepared = (e: Execution) => !!db.get("SELECT 1 FROM workers WHERE id=? AND base_commit IS NOT NULL", e.workerId);
+  function allowed(sessionId: number, phase?: "model") {
+    const e = lookup(sessionId);
+    return e === undefined || (e !== null && e.sessionId === sessionId && owned(e) && canStart(sessionId) && (!phase || prepared(e)));
+  }
+
+  function bind(sessionId: number, phase?: "checkout" | "model") {
+    const e = lookup(sessionId);
+    if (e === null) throw new Error("Missing protected execution");
+    if (!e) return;
+    const matches = () => e.sessionId === sessionId && owned(e) && (!phase || prepared(e) === (phase === "model"));
+    const valid = () => matches() && canStart(sessionId);
+    return {
+      execution: e, valid, matches,
+      async start(request: TargetRequest, check = () => true, verify?: () => Promise<boolean>) {
+        if (!observe || !valid() || !check() || active.size >= MAX_PENDING_LAUNCHES) throw new Error("Worker launch blocked");
+        const ticket = evidence.prepare(e);
+        if (!ticket) throw new Error("Worker execution unavailable");
+        let watcher: Observer;
+        try {
+          watcher = observe({ ...request, launchId: ticket.launchId });
+        } catch (error) {
+          evidence.unavailable(e);
+          throw error;
+        }
+        let sent = false;
+        const settled = watcher.tree.then(({ launchId, kind }) => {
+          if (closed) return;
+          if (kind === "unknown" && !sent) evidence.unavailable(e);
+          ticket.finish(launchId, kind === "empty" ? "verified-empty" : kind === "cancelled" ? "not-started" : "lost");
+        }).catch((error: unknown) => {
+          console.error("Worker evidence commit failed", error);
+          if (!closed) evidence.unavailable(e);
+        });
+        const done = Promise.all([settled, watcher.closed]).then(() => { active.delete(watcher); });
+        active.set(watcher, { executionId: e.executionId, done });
+        try {
+          if (!await watcher.ready || !valid() || !check()) throw new Error("Worker observation cancelled");
+          if (verify && !await verify()) throw new Error("Worker credentials changed or unavailable");
+          if (!valid() || !check() || !ticket.register()) throw new Error("Worker registration denied");
+          if (!valid() || !check() || !ticket.go() || !watcher.go()) throw new Error("Worker launch denied");
+          sent = true;
+          const target = await startedTarget(watcher);
+          if (phase === "model" && (!valid() || !check())) {
+            watcher.signal("SIGKILL");
+            throw new Error("Worker launch superseded");
+          }
+          return target;
+        } catch (error) {
+          if (!sent) watcher.cancel();
+          watcher.stdin?.destroy();
+          watcher.stdout.destroy();
+          watcher.stderr.destroy();
+          throw error;
+        }
+      },
+    };
+  }
+
+  return {
+    current: evidence.current, read: evidence.read,
+    enroll: observe && function enroll<T extends { worker: { id: number }; session: { id: number } }>(create: () => T): T {
+      let rows!: T;
+      evidence.enroll(() => {
+        rows = create();
+        return { workerId: rows.worker.id, sessionId: rows.session.id, generation: 1, workspaceRevision: null };
+      });
+      return rows;
+    },
+    bind, allowed, protectedSession: (id: number) => lookup(id) !== undefined,
+    protectedWorker: (id: number) => required(id) || !!evidence.current(id),
+    bindEnd,
+    canStartBrief({ sessionId, generation }: { sessionId: number; generation: number }) {
+      const e = lookup(sessionId);
+      if (e === undefined) return true;
+      return e !== null && e.generation === generation && allowed(sessionId, "model") && !!db.get(
+        "SELECT 1 FROM messages WHERE session_id=? AND dedupe_key=? AND status='queued'", sessionId, taskDedupeKey(e.workerId));
+    },
+    blocksCleanup: (id: number) => blocksWorkerCleanup(db, id),
+    recheck,
+    setPendingEvents(pending: (sessionId: number) => boolean) {
+      pendingEvents = pending;
+    },
+    unavailable(sessionId: number) {
+      const e = lookup(sessionId);
+      if (e?.sessionId === sessionId) evidence.unavailable(e);
+    },
+    drain: evidence.drain, seal: evidence.seal, resume: evidence.resume,
+    stopLaunching() {
+      stopping = true;
+      evidence.stopLaunching();
+    },
+    async shutdown() {
+      for (const watcher of active.keys()) watcher.signal("SIGKILL");
+      await Promise.all(Array.from(active.values(), (entry) => entry.done));
+    },
+    async close() {
+      closed = true;
+      waiting.clear();
+      pendingEvents = undefined;
+      await Promise.all(removing);
+    },
+  };
+}

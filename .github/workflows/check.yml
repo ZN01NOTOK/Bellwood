@@ -99,6 +99,11 @@ jobs:
         timeout-minutes: 3
         run: sh test/linux/run.sh host
 
+      - name: Verify Linux Worker dispatch with bubblewrap
+        if: matrix.shard == '2/4'
+        timeout-minutes: 3
+        run: sh test/linux/dispatch.sh host
+
   migration-claims:
     name: migration-claims
     runs-on: ubuntu-latest

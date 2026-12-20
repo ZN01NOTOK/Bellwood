@@ -1,4 +1,4 @@
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type { DriverChild } from "../../../daemon/platform/owned-execution.ts";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { writableStandardCaches } from "../../../daemon/driver/sandbox-runtime.ts";
@@ -51,7 +51,7 @@ export function buildAcpReadonlySandboxInput(
 }
 
 export function createAcpStdioStream(
-  child: ChildProcessWithoutNullStreams,
+  child: DriverChild,
   handlers: { onWriteFailure(): void; onPromptWritten(): void },
 ): { stream: Stream; readableController: ReadableStreamDefaultController<AnyMessage> | null } {
   let readableController: ReadableStreamDefaultController<AnyMessage> | null = null;
@@ -175,7 +175,7 @@ export function createAcpClientApp(
 }
 
 // JSON escaping can inflate text up to 6x; reserve extra room for the envelope.
-export function guardAcpFrameSize(child: ChildProcessWithoutNullStreams, onOverflow: () => void): void {
+export function guardAcpFrameSize(child: DriverChild, onOverflow: () => void): void {
   let partialLineBytes = 0;
   let overflowed = false;
   child.stdout.prependListener("data", (chunk: string) => {

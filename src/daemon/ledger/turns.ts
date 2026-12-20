@@ -436,6 +436,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
     );
     const resends: RecoveryResend[] = [];
     for (const { attempts, ...input } of candidates) {
+      if (ctx.workerExit?.allowed(input.sessionId) === false) continue;
       if (attempts >= TURN_RECOVERY_MAX_ATTEMPTS) {
         db.run("UPDATE turn_inputs SET outcome = 'stopped' WHERE turn_id = ? AND message_id = ?", input.interruptedTurnId, input.messageId);
         deps.projectInputStatus(p, input.messageId, "stopped", null);

@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
-import { addWorktree, isBranchSquashMergedToMain } from "../git/index.ts";
+import { addWorktree, createMergeVerdictCache, isBranchSquashMergedToMain } from "../git/index.ts";
+import { workerOpsFixture } from "../ledger/test-helpers.ts";
 import {
   branchDecisionProjectId,
   createBranchCleanup,
@@ -66,8 +67,10 @@ afterEach(() => {
 function makeLedger(workers: ManagedBranchWorkerRef[], projects?: ManagedBranchProject[]): BranchCleanupLedger {
   const activeProjects = projects ?? [{ projectId: 1, projectName: "demo", repoFolder: repo }];
   return {
-    listActiveProjectRepos: () => activeProjects,
-    listManagedBranchWorkers: (projectId) => workers.filter((w) => w.projectId === projectId),
+    listBranchProjects: () => [...activeProjects],
+    listManagedBranchWorkers: (scope) => workers
+      .filter(w => typeof scope === "number" ? w.projectId === scope : w.branch === scope.branch)
+      .map(w => ({ ...w, repoFolder: activeProjects.find(p => p.projectId === w.projectId)?.repoFolder ?? null })),
   };
 }
 
@@ -199,6 +202,51 @@ describe("createBranchCleanup", () => {
     expect(branchExists("hub/30-discard")).toBe(false);
   });
 
+  it.each(["manual", "automatic"])("preserves a new owner during %s Git checks", async (mode) => {
+    const branch = "hub/late";
+    git(repo, "branch", branch);
+    const folder = join(repo, "sub");
+    mkdirSync(folder);
+    const projects = [{ projectId: 1, projectName: "main", repoFolder: repo }];
+    const workers: ManagedBranchWorkerRef[] = [];
+    const ledger = makeLedger(workers, projects);
+    const cleanup = createBranchCleanup({ ledger, log: () => {} });
+    const discard = mode === "manual" ? cleanup.discardBranch(repo, branch) : cleanup.runOnce();
+    projects.push({ projectId: 2, projectName: "peer", repoFolder: folder });
+    workers.push({ workerId: 1, projectId: 2, branch, baseCommit: null, status: "ended", inActiveGraph: false, exitBlocked: true, endedAt: T0 });
+    if (mode === "manual") await expect(discard).rejects.toThrow(/still used/);
+    else await expect(discard).resolves.toMatchObject({ deleted: [] });
+    expect(branchExists(branch)).toBe(true);
+  });
+
+  it("rechecks a project that was unreachable and owned no branches during discovery", async () => {
+    const f = workerOpsFixture();
+    try {
+      const folder = join(repo, "sub");
+      mkdirSync(folder);
+      f.ledger.createPm({ name: "Main", folder: repo, persona: "" });
+      const peer = f.ledger.createPm({ name: "Peer", folder, persona: "" });
+      renameSync(folder, join(root, "away"));
+      git(repo, "branch", "hub/late");
+      git(repo, "branch", "hub/free");
+      const mergeVerdicts = createMergeVerdictCache();
+      const resolve = mergeVerdicts.resolveBranchVerdict;
+      vi.spyOn(mergeVerdicts, "resolveBranchVerdict").mockImplementationOnce(async (...args) => {
+        renameSync(join(root, "away"), folder);
+        const { worker } = f.ledger.hubCall(peer.sessionId, "worker.start", { title: "Late", task: "Work" },
+          { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } }).data;
+        f.db.run("UPDATE workers SET status='ended', branch='hub/late', updated_at=1 WHERE id=?", worker.id);
+        f.db.run("INSERT INTO worker_launch_guards(worker_id) VALUES(?)", worker.id);
+        return resolve(...args);
+      });
+      const result = await createBranchCleanup({ ledger: f.ledger.branchOwners, mergeVerdicts, log: () => {} }).runOnce();
+      expect(result.complete).toBe(true);
+      expect(git(repo, "branch", "--list", "hub/*")).toBe("hub/late");
+    } finally {
+      await f.close();
+    }
+  });
+
   it("rejects discardBranch for protected or non-managed branches", async () => {
     const base = git(repo, "rev-parse", "HEAD");
     createCommitOnBranch("feature/not-hub", "n.txt", "n\n");
@@ -221,7 +269,7 @@ describe("createBranchCleanup", () => {
     const controller = new AbortController();
     let ledgerCallsAfterAbort = 0;
     const ledger: BranchCleanupLedger = {
-      listActiveProjectRepos: () => [{ projectId: 1, projectName: "demo", repoFolder: repo }],
+      listBranchProjects: () => [{ projectId: 1, projectName: "demo", repoFolder: repo }],
       listManagedBranchWorkers: () => {
         if (controller.signal.aborted) ledgerCallsAfterAbort++;
         return [];

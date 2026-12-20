@@ -39,6 +39,7 @@ export interface TrackOptions {
 }
 
 export interface ProcessLedgerShutdownOptions {
+  readonly observed?: { shutdown(): Promise<void> };
   readonly timeoutMs?: number;
 }
 
@@ -232,6 +233,11 @@ export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedge
     shutdown(shutdownOptions?: ProcessLedgerShutdownOptions): Promise<ReapedEntry[]> {
       if (shutdownPromise !== null) return shutdownPromise;
       closing = true;
+      // Observers own the signal channel. Their durable records live in the execution ledger.
+      if (shutdownOptions?.observed) {
+        const drain = shutdownOptions.observed.shutdown().finally(() => pending.delete(drain));
+        pending.add(drain);
+      }
       const timeoutMs = shutdownOptions?.timeoutMs ?? PROCESS_LEDGER_SHUTDOWN_WAIT_MS;
       shutdownPromise = (async () => {
         const snapshot = [...liveChildren.entries()];

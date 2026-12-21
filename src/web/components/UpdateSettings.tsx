@@ -13,6 +13,7 @@ import {
   useDismissedUpdate,
   useUpdateStatus,
 } from "../update-model.ts";
+import { INLINE_LINK_CLASS } from "./Deliverables.tsx";
 import { INFO_ROW, InfoAction, ReadonlyValue, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const INLINE_ACTION = "info-action touch-target";
@@ -27,7 +28,7 @@ function InlineLink({ href, children }: { href: string; children: ReactNode }) {
 
 function ReleaseNotes({ href }: { href: string }) {
   if (!useMobileShell()) {
-    return <a className="touch-target text-link underline decoration-1 underline-offset-[3px]" href={href} target="_blank" rel="noreferrer">Release notes</a>;
+    return <a className={INLINE_LINK_CLASS} href={href} target="_blank" rel="noreferrer">Release notes</a>;
   }
   return (
     <InlineLink href={href}>

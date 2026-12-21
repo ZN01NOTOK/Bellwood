@@ -221,22 +221,27 @@ it.each(["network", "timeout", "server", "malformed", "partial", "boot"])("unloc
   pins.dispose();
 });
 
-it.each([true, false])("uses live placement for legacy success (echo first %s)", async early => {
+it.each(["delayed", "reflected", "superseded"])("uses live placement for a %s legacy pin", async scenario => {
   const { hub, put, toggle, view, snapshot, pins } = setup();
   const pm = makePm({ pinnedAt: 10 });
   put.mockResolvedValue({ pm });
   toggle(true);
-  if (early) hub.state = { ...hub.state, seq: 1, pms: [pm] };
+  const frame = (seq: number, pinnedAt: number | null) => {
+    hub.state = { ...hub.state, seq, pms: [makePm({ pinnedAt })] };
+    return view();
+  };
+  if (scenario !== "delayed") expect(frame(1, 10)).toBe(true);
+  if (scenario === "superseded") expect(frame(2, null)).toBe(true);
   await Promise.resolve();
-  expect(view()).toBe(early);
+  expect(view()).toBe(scenario === "reflected");
   expect(pins.store.getState().pins.size).toBe(0);
-  if (early) expect(pins.store.getState().notice).toBeNull();
-  else expect(pins.store.getState().notice?.text).toMatch(/saved.*sync/);
-  hub.state = { ...hub.state, seq: 1, pms: [pm] };
-  expect(view()).toBe(true);
+  const saved = scenario === "reflected" ? null : { id: "/1", text: `Pin change saved for ${pm.name}.` };
+  expect(pins.store.getState().notice).toEqual(saved);
+  if (scenario === "delayed") expect(frame(1, 10)).toBe(true);
+  expect(frame(hub.state.seq + 1, null)).toBe(false);
+  expect(pins.store.getState().notice).toEqual(saved);
+  pins.dismiss();
   expect(pins.store.getState().notice).toBeNull();
-  hub.state = { ...hub.state, seq: 2, pms: [makePm({ pinnedAt: null })] };
-  expect(view()).toBe(false);
   expect(snapshot).not.toHaveBeenCalled();
 });
 

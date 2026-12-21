@@ -26,7 +26,7 @@ interface Pin {
 
 interface PinState {
   pins: ReadonlyMap<string, Pin>;
-  notice: { id: string; text: string; waiting?: Pick<Pin, "hub" | "bootId" | "pmId" | "placement"> } | null;
+  notice: { id: string; text: string } | null;
 }
 
 function activePm(state: HubState, id: PmId) {
@@ -124,8 +124,7 @@ export class DesktopPins {
     if (response.bootId === undefined && response.seq === undefined) {
       const reflected = (activePm(hub.state, pmId)?.pinnedAt != null) === pinned;
       this.replace(pin, null, reflected ? undefined : {
-        id: pin.id, text: `Pin change saved for ${pin.label}. Waiting for sync.`,
-        waiting: { hub, pmId, bootId: pin.bootId, placement: pin.placement },
+        id: pin.id, text: `Pin change saved for ${pin.label}.`,
       });
       return;
     }
@@ -138,13 +137,6 @@ export class DesktopPins {
     for (const pin of this.store.getState().pins.values()) {
       const state = devices.find(d => d.key === pin.hub.key)?.state;
       if (!state || !this.owns(pin) || !valid(pin, state) || caughtUp(pin, state)) this.replace(pin, null);
-    }
-    const waiting = this.store.getState().notice?.waiting;
-    if (waiting) {
-      const { hub, pmId, placement } = waiting;
-      const state = devices.find(d => d.key === hub.key)?.state;
-      if (!state || this.lookup(hub.key) !== hub || !valid(waiting, state) ||
-        (activePm(state, pmId)?.pinnedAt != null) === placement.pinned) this.dismiss();
     }
   }
 

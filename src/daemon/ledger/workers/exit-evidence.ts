@@ -181,6 +181,16 @@ export function createExitEvidence(db: Db) {
     return { execution, fence };
   });
 
+  // A device seal does not certify token revocation or directory cleanup at a later end.
+  const beginEnd = (e: Execution) => {
+    const row = observe(db, e);
+    if (!row || row.phase === "open" || verdict(row, owner).state === "unknown") return;
+    db.run(`UPDATE worker_executions SET phase='open',owner=?,fence=? WHERE execution_id=?
+      AND EXISTS (SELECT 1 FROM workers WHERE id=? AND status='ended')
+      AND (phase='draining' OR NOT EXISTS (SELECT 1 FROM worker_resource_holds WHERE worker_id=?))`,
+      owner, randomUUID(), e.executionId, e.workerId, e.workerId);
+  };
+
   const draining = ({ execution, fence }: Drain) => {
     const row = observe(db, execution);
     if (row?.phase === "draining" && row.fence === fence && verdict(row, owner).state === "busy") return row;
@@ -199,5 +209,5 @@ export function createExitEvidence(db: Db) {
     return true;
   });
 
-  return { canLaunch: (e: Execution) => !!open(e), unavailable, current, read, enroll, renew, prepare, drain, draining, resume, seal, stopLaunching() { stopping = true; } };
+  return { beginEnd, canLaunch: (e: Execution) => !!open(e), unavailable, current, read, enroll, renew, prepare, drain, draining, resume, seal, stopLaunching() { stopping = true; } };
 }

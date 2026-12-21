@@ -37,6 +37,10 @@ export function retirePreviousInputs(db: Db, p: Pending, previous: { sessionId: 
     const message = toMessage(row);
     if (!isChecklistReminder(message)) p.changes.push({ type: "message.updated", data: { message } });
   }
+  retireActions(db, previous, restart);
+}
+
+export function retireActions(db: Db, previous: { sessionId: number; workerId: number }, restart = false) {
   db.run(`UPDATE actions SET status='done',last_error='Original execution closed'
     WHERE (status='pending' OR (status='running' AND ?)) AND json_valid(params) AND
       ((type IN ('session.send','session.start') AND json_extract(params,'$.sessionId')=?)

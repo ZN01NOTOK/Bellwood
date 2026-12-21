@@ -119,6 +119,11 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
       return driver.acquireSessionExclusive(sessionId);
     },
 
+    workerSessionClosed(sessionId, ended) {
+      const row = store.get(sessionId);
+      return !!row && drivers[row.vendor as AgentVendor]?.workerSessionClosed?.(sessionId, ended) === true;
+    },
+
     isSessionExclusiveHeld(sessionId: SessionId): boolean {
       const row = store.get(sessionId);
       if (row) {

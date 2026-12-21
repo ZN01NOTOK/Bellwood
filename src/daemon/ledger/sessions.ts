@@ -296,6 +296,7 @@ export function createLedgerSessions(
       if (!keepsHold) cancelToolHoldTimer(sessionId);
       live.set(sessionId, next);
       if (stopSettled) onStopSettled?.(sessionId);
+      if (stopSettled) ctx.workerExit?.recheck(sessionId);
     });
     const after = sessionState(row, next);
     const key = JSON.stringify({ ...after, lastEventAt: null });

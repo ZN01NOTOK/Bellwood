@@ -1,3 +1,4 @@
+import { startLinuxDaemon } from "./linux-daemon-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -267,7 +268,7 @@ async function restart() {
   db.close();
   env.setScript({ defaultTurn: { steps: [{ text: "peer completed" }] } });
   for (let boot = 1; boot <= 2; boot++) {
-    const daemon = await env.start({ main: daemonMain(env.dir, boot === 2) });
+    const daemon = await startLinuxDaemon(env, { requireSandbox: mode === "host", build: boot === 2 ? build : undefined });
     try {
       const client = await Client.login(daemon);
       const pm = await client.createPm({ name: "peer" + boot, persona: "" });
@@ -399,38 +400,8 @@ async function faults() {
   return { peerSession, retained };
 }
 
-function daemonMain(dir: string, observed = true) {
-  const main = join(dir, "entry.mjs");
-  const source = (path: string) => JSON.stringify(new URL("../src/daemon/" + path, import.meta.url).href);
-  // Only the synchronous availability probe gets its own subreaper. Restore PATH before any dispatch.
-  writeFileSync(join(dir, "bwrap"), `#!/bin/sh
-    export PATH="\${PATH#*:}"
-    exec python3 -I test/linux/reap.py probe "${dir}/probe-$PPID.json" "$@"
-  `, { mode: 0o700 });
-  writeFileSync(main, `import { spawn } from "node:child_process";
-    import { readFileSync } from "node:fs";
-    import { homedir } from "node:os";
-    import { runDaemonProcess } from ${source("entry.ts")};
-    import { osSandboxAvailable } from ${source("driver/write-scope.ts")};
-    import { observeLinux } from ${source("platform/linux/observer.ts")};
-    const path = process.env.PATH;
-    process.env.PATH = "${dir}:" + path;
-    const available = osSandboxAvailable();
-    process.env.PATH = path;
-    const probe = JSON.parse(readFileSync("${dir}/probe-" + process.pid + ".json", "utf8"));
-    if (probe.exit < 0 || probe.children.some(([, status]) => status !== 0) ||
-        (probe.exit === 0) !== available || (${mode === "host"} && !available)) {
-      throw new Error("Sandbox probe failed: " + JSON.stringify(probe));
-    }
-    if (${observed}) {
-      await runDaemonProcess({ userHome: homedir(), observeWorker: request => observeLinux(spawn, ${JSON.stringify(build)}, request) });
-    } else await import(${source("main.ts")});`);
-  return main;
-}
-
 async function dispatch(withModel: boolean) {
   const hostEnv = makeEnv({ root, isolateUserHome: true });
-  const main = daemonMain(hostEnv.dir);
   const folder = join(hostEnv.dir, "repo");
   mkdirSync(folder);
   const hook = writer("host-hook-" + withModel);
@@ -440,7 +411,7 @@ async function dispatch(withModel: boolean) {
     { role: "pm", script: { defaultTurn: { steps: [{ text: "Ready" }] } } },
     { role: "worker", script: { defaultTurn: { steps: [{ bash: "echo worker > output" }, { text: "Done" }] } } },
   ] });
-  const daemon = await hostEnv.start({ main });
+  const daemon = await startLinuxDaemon(hostEnv, { requireSandbox: true, build });
   const stateDir = join(hostEnv.home, "state");
   const { db } = openStore({ stateDir, dbFile: join(stateDir, "hub.sqlite") }, { sharedAccess: true });
   try {

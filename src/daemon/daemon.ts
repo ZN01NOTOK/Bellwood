@@ -590,7 +590,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         ) as Record<AgentVendor, VendorDriverDeps>,
       ),
     });
-    parts.driver = driver;
+    parts.driver = driver; workerExit?.setDriver(driver);
     parts.unsubscribe.push(driver.onEvent((sessionId, event) => ledger.applyDriverEvent(sessionId, event)));
     const commands = createCommandCatalogs({
       protectedSession: workerExit?.protectedSession,

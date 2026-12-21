@@ -371,6 +371,7 @@ export interface Driver {
   acquireSessionExclusive?(sessionId: SessionId): Promise<(() => void) | null>;
   /** True while an exclusive handover lease is held (or being acquired) for `sessionId`. */
   isSessionExclusiveHeld?(sessionId: SessionId): boolean;
+  workerSessionClosed?(sessionId: SessionId, ended: boolean): boolean;
   onEvent(listener: DriverEventListener): Unsubscribe;
 }
 

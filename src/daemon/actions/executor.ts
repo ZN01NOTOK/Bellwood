@@ -121,6 +121,10 @@ export function createActionExecutor(db: Db, deps: ActionExecutorDeps, options: 
 
   const notifySessionSettled = (row: AnyActionRow) => {
     if (stopping) return;
+    if ((row.type === "worktree.create" || row.type === "worktree.sync") && row.params.executionId) {
+      const session = db.get<{ id: number }>("SELECT session_id id FROM worker_executions WHERE worker_id=? AND execution_id=?", row.params.workerId, row.params.executionId);
+      if (session) safely(() => deps.onSessionQuiescent?.(session.id));
+    }
     if (row.type === "session.send" || row.type === "session.start") {
       safely(() => deps.onSessionQuiescent?.(row.params.sessionId));
     }

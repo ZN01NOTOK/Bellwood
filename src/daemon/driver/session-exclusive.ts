@@ -27,6 +27,7 @@ export async function acquireDriverSessionExclusive<
     callbacks.isShuttingDown() ||
     st.ended ||
     st.exclusiveHeld ||
+    st.starting || st.stopRequested ||
     st.deliveringCount > 0 ||
     callbacks.isBusy(st) ||
     st.background.active ||
@@ -48,14 +49,17 @@ export async function acquireDriverSessionExclusive<
     }
   };
 
-  const proc = st.proc;
-  if (proc) {
-    if (!proc.closing) callbacks.closeStdin(st, proc, "idle");
-    await proc.exited;
-  }
-  if (callbacks.isShuttingDown() || st.ended || st.proc !== null) {
+  try {
+    const proc = st.proc;
+    if (proc) {
+      if (!proc.closing) callbacks.closeStdin(st, proc, "idle");
+      await proc.exited;
+    }
+    if (!callbacks.isShuttingDown() && !st.ended && st.proc === null) return release;
     release();
     return null;
+  } catch (error) {
+    release();
+    throw error;
   }
-  return release;
 }

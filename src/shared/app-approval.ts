@@ -59,7 +59,7 @@ export interface AppApprovalGate {
    * Precondition: request came from a vendor process launched with outerSandbox "vendor_only".
    * Postcondition: resolves "accept" only when the user allowed this appId for this Worker run;
    * resolves "decline" for denied, ineligible, rate-limited, or ended requests, and "cancel" when signal aborts first.
-   * A newly allowed protected request returns a grant to complete after writing. Never rejects.
+   * Each allowed protected request returns a grant to complete after writing, including cached approvals. Never rejects.
    */
   request(request: AppApprovalRequest, signal: AbortSignal): Promise<AppApprovalAnswer | AppApprovalGrant>;
   /** Postcondition: every pending card raised by (sessionId, processKey) expires with reason "process_exit"; grants for the Worker stay. */

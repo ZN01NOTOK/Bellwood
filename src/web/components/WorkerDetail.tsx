@@ -1,7 +1,6 @@
 import { SideChatRenameForm } from "./SideChatRenameForm.tsx";
 import { useWorkAccess } from "../work-visit.ts";
 import { WorkerFacts } from "./WorkerEvidence.tsx";
-import { FactIcon } from "./WorkRecords.tsx";
 import { reportLabel, reportStatus } from "../worker-facts.ts";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type * as React from "react";
@@ -13,10 +12,11 @@ import { Button } from "../ui/button.tsx";
 import { MoreHorizontal } from "../ui/icons.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { useNow } from "../useNow.ts";
-import { WORK_STATUS_LABEL, type WorkStatus } from "../work-status.ts";
+import { WORK_STATUS_LABEL, WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { desktopWorkMark, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { useMobileShell } from "../shell-layout.ts";
 
 const menuRow = "flex h-8 min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
 
@@ -62,6 +62,7 @@ export interface WorkerDetailHeaderProps {
   sideChat?: boolean;
   renameConversationId?: number;
   status: WorkStatus | null;
+  endedWithoutStep?: boolean;
   facts: WorkerMenuFacts;
   /** Null hides Stop (nothing running). */
   onStop: (() => void) | null;
@@ -136,6 +137,7 @@ export function WorkerDetailHeader({
   sideChat,
   renameConversationId,
   status,
+  endedWithoutStep,
   facts,
   onStop,
   onEnd,
@@ -148,8 +150,15 @@ export function WorkerDetailHeader({
   const worker = useContext(WorkerFacts);
   const access = useWorkAccess();
   const group = worker?.taskGroup;
-  const ended = worker?.status === "ended" || (worker === null && status === "done");
-  const outcome = ended || (status === "waiting_pm" && reportStatus(worker?.latestReport, worker?.failure));
+  const mobile = useMobileShell();
+  const ended = !mobile && (endedWithoutStep === true || worker?.status === "ended" || (worker === null && status === "done"));
+  const result = reportStatus(worker?.latestReport, worker?.failure, ended ? "ended" : undefined);
+  const outcome = ended || (status === "waiting_pm" && result !== null);
+  const display = outcome ? result : status;
+  const label = outcome ? sideChat ? "Side chat ended" : reportLabel(worker?.latestReport, worker?.failure)
+    : status === null ? "Active" : WORK_STATUS_META[status].detailLabel;
+  const textOnly = ended && display !== "done";
+  const showLabel = !mobile && (!desktopWorkMark(display, textOnly) || display === "flagged" || display === "pending");
   const menu = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (access?.visit.focusAction === "menu" && access.visible && menu.current) {
@@ -169,13 +178,14 @@ export function WorkerDetailHeader({
           data-worker-id={workerId != null ? String(workerId) : undefined}
           data-worker-status-source={workerId != null ? "header" : undefined}
         >
-          {outcome ? <FactIcon report={worker?.latestReport} failure={worker?.failure} /> :
-            status === null ? <FactIcon /> : <WorkStatusIcon status={status} workerId={workerId} statusSource="header" />}
+          {display !== null && <WorkStatusIcon status={display} textOnly={textOnly} workerId={workerId} statusSource="header" />}
           {group && <span className="type-row shrink-0 tabular-nums">#{worker.workerId}</span>}
           <h1 title={title} className="type-panel-title min-w-0 truncate text-foreground">
             {title}
           </h1>
-          <span className="sr-only">{outcome ? reportLabel(worker?.latestReport, worker?.failure) : status === null ? "Active" : WORK_STATUS_LABEL[status]}</span>
+          <span className={showLabel ? "type-work-meta max-w-[50%] shrink-0 truncate text-muted-foreground" : "sr-only"} title={label}>
+            {showLabel || outcome || status === null ? label : WORK_STATUS_LABEL[status]}
+          </span>
         </div>
       }
       closeLabel={sideChat ? "Hide work panel" : undefined}

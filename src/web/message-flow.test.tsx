@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import type { Message } from "../shared/index.ts";
@@ -213,7 +213,7 @@ describe("Worker 线程卡（ThreadCard）", () => {
   const report = (over: Parameters<typeof makeWorkerLine>[0]["line"] = {}) =>
     makeWorkerLine({ id: 5, line: { event: "report", status: "done", summary: "按钮统一成 36px，开了 PR #128", ...over } });
 
-  it("汇报是一行：标题、时间和箭头，状态词和第一行摘要只给读屏，没有常驻边框，整行可点开 Worker 对话", async () => {
+  it("shows a report on one clickable row and keeps the summary in its accessible name", async () => {
     const onOpenWorker = vi.fn();
     const { container } = list([report()], { actions: actions({ onOpenWorker }) });
     const row = container.querySelector("[data-worker-report]") as HTMLElement;
@@ -225,7 +225,9 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(bubble).not.toHaveTextContent("Done");
     expect(bubble).not.toHaveTextContent("按钮统一成 36px");
     const userBubble = list([makeUserMessage({ id: 1 })]).container.querySelector("[data-bubble]") as HTMLElement;
-    expect(bubble).toHaveClass("rounded-pill", "text-minor", "hover:bg-hover");
+    expect(bubble).toHaveClass("rounded-pill", "type-work-title", "hover:bg-hover");
+    expect(bubble.querySelector("span.tabular-nums")).toHaveClass("type-work-meta");
+    expect(bubble.querySelector("svg")).toHaveClass("size-4");
     expect(bubble).not.toHaveClass("border", "bg-background");
     expect(userBubble).toHaveClass("rounded-bubble");
     expect(row.innerHTML).not.toContain("Piece「");
@@ -233,7 +235,7 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(30);
   });
 
-  it("状态词 Done / Flagged / Gave up / Error 和写成人话的失败原因只在读屏名字里，行内只看得到标题", () => {
+  it("shows historical report states in text and keeps the full accessible labels", () => {
     const { container } = list([
       report(),
       report({ status: "problem", summary: "缺一个 key" }),
@@ -244,8 +246,9 @@ describe("Worker 线程卡（ThreadCard）", () => {
     const rows = Array.from(container.querySelectorAll("[data-worker-report]")) as HTMLElement[];
     expect(rows.map((r) => r.getAttribute("data-tone"))).toEqual(["success", "flagged", "danger", "danger", "danger"]);
     const buttons = rows.map((r) => within(r).getByRole("button"));
-    for (const [i, label] of ["Done", "Flagged", "Gave up", "Error", "Error"].entries()) {
-      expect(buttons[i]!).not.toHaveTextContent(label);
+    for (const [i, label] of ["Reported", "Flagged", "Gave up", "Error", "Error"].entries()) {
+      expect(buttons[i]!).toHaveTextContent(label);
+      expect(buttons[i]!.querySelector("[data-dot], .work-status-icon")).toBeNull();
     }
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "修 X, Done, 按钮统一成 36px，开了 PR #128",
@@ -257,7 +260,9 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(rows[3]).not.toHaveTextContent("服务繁忙");
   });
 
-  it("卡片内部状态点按 tone 着色（bg-success / bg-flagged / bg-danger），无状态时无点", () => {
+  it("keeps the phone report dots and omits the neutral dot", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const { container } = list([report({ status: "problem" })]);
     const dot = container.querySelector("[data-dot]") as HTMLElement;
     expect(dot).toHaveAttribute("data-dot", "flagged");

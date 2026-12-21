@@ -1,13 +1,13 @@
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatTime } from "../format.ts";
 import { ThreadCard } from "./ThreadCard.tsx";
 
 const ts = Date.UTC(2026, 10, 23, 4, 15, 0);
 
 describe("ThreadCard", () => {
-  it("shows only the cleaned title and the time, and names the status word and first report line for screen readers", () => {
+  it("shows the cleaned title, report and time with the original accessible name", () => {
     const { container } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "修复: Fix login bug", readonly: false, event: "report", status: "done", summary: "Patched token refresh\nSecond line" }}
@@ -17,27 +17,35 @@ describe("ThreadCard", () => {
       />,
     );
     const button = screen.getByRole("button", { name: "Fix login bug, Done, Patched token refresh" });
-    expect(button).toHaveTextContent(`Fix login bug${formatTime(ts)}`, { normalizeWhitespace: true });
+    expect(button).toHaveTextContent(`Fix login bugReported${formatTime(ts)}`, { normalizeWhitespace: true });
     expect(button).not.toHaveTextContent("修复:");
     expect(button).not.toHaveTextContent("Done");
     expect(button).not.toHaveTextContent("Patched token refresh");
     expect(container.querySelector("[data-slot='avatar']")).toBeNull();
   });
 
-  it("is a ProjectList-sized row: h-6.5, an inline 8px dot, and a hairline when joined", () => {
+  it("uses the Work title and metadata scales and keeps a hairline when joined", () => {
     const line = { workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "report", status: "done", summary: "ok" } as const;
     const { container, rerender } = render(<ThreadCard line={line} open={false} onOpen={vi.fn()} />);
     const article = container.querySelector("article[data-worker-report]");
     expect(article).toHaveClass("mt-4");
     expect(article).not.toHaveClass("border-t");
-    expect(screen.getByRole("button")).toHaveClass("h-6.5", "text-minor");
+    expect(screen.getByRole("button")).toHaveClass("h-6.5", "type-work-title");
     expect(container.querySelector("[data-slot='avatar']")).toBeNull();
-    expect(container.querySelector("[data-dot]")).toHaveClass("size-2");
+    expect(screen.getByText("Reported")).toHaveClass("type-work-meta", "shrink-0");
+    expect(container.querySelector("[data-dot]")).toBeNull();
 
     rerender(<ThreadCard line={line} open={false} joined onOpen={vi.fn()} />);
     expect(article).toHaveClass("border-t", "border-border");
     expect(article).not.toHaveClass("mt-4");
     expect(article).toHaveAttribute("data-joined");
+
+    rerender(<ThreadCard line={{ ...line, completedStep: true }} open={false} onOpen={vi.fn()} />);
+    expect(container.querySelector('svg[data-status="done"] path')).toHaveAttribute("stroke", "#2a6a50");
+    expect(screen.queryByText("Reported")).toBeNull();
+    rerender(<ThreadCard line={{ ...line, completedStep: true, reportedVerdict: "FAIL" }} open={false} onOpen={vi.fn()} />);
+    expect(container.querySelector(".work-status-icon")).toBeNull();
+    expect(screen.getByText("Reported review failure")).toBeVisible();
   });
 
   it("truncates a long title on one line and keeps the full title in title", () => {
@@ -54,7 +62,7 @@ describe("ThreadCard", () => {
     expect(label).toHaveAttribute("title", title);
   });
 
-  it("names the described failure for turn_failed and worktree_failed events and marks them with the red dot", () => {
+  it("names the described failure and shows the error label for turn_failed and worktree_failed", () => {
     const raw = "error_during_execution: API Error: 529 Overloaded";
     const { container, rerender } = render(
       <ThreadCard
@@ -63,8 +71,8 @@ describe("ThreadCard", () => {
         onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: "Build, Error, 服务繁忙，稍后重试" })).not.toHaveTextContent("Error");
-    expect(container.querySelector("[data-dot]")).toHaveClass("bg-danger");
+    expect(screen.getByRole("button", { name: "Build, Error, 服务繁忙，稍后重试" })).toHaveTextContent("Error");
+    expect(container.querySelector("[data-dot]")).toBeNull();
 
     rerender(
       <ThreadCard
@@ -74,10 +82,13 @@ describe("ThreadCard", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Build, Error, branch conflict" })).not.toHaveTextContent("branch conflict");
-    expect(container.querySelector("[data-dot]")).toHaveClass("bg-danger");
+    expect(screen.getByText("Error")).toBeVisible();
+    expect(container.querySelector("[data-dot]")).toBeNull();
   });
 
-  it("colors the status dot by tone: done green, problem slate-blue flagged, failed red", () => {
+  it("keeps phone status dots and compact typography", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const { container, rerender } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Step", readonly: false, event: "report", status: "done", summary: "ok" }}
@@ -85,7 +96,9 @@ describe("ThreadCard", () => {
         onOpen={vi.fn()}
       />,
     );
-    expect(container.querySelector("[data-dot]")).toHaveClass("bg-success", "rounded-full");
+    expect(container.querySelector("[data-dot]")).toHaveClass("bg-success", "rounded-full", "size-2", "shrink-0");
+    expect(screen.getByRole("button")).toHaveClass("text-minor");
+    expect(container.querySelector("svg")).toHaveClass("size-3");
 
     rerender(
       <ThreadCard
@@ -149,7 +162,7 @@ describe("ThreadCard", () => {
     const closedBtn = screen.getByRole("button");
     expect(closedBtn).toHaveClass("rounded-pill", "hover:bg-hover");
     expect(closedBtn).not.toHaveClass("border", "bg-open");
-    expect(closedBtn.querySelector("[data-dot]")).toHaveClass("shrink-0");
+    expect(closedBtn.querySelector(".type-work-meta")).toHaveClass("shrink-0");
 
     rerender(
       <ThreadCard
@@ -160,7 +173,7 @@ describe("ThreadCard", () => {
     );
     const openBtn = screen.getByRole("button");
     expect(openBtn).toHaveClass("bg-open");
-    expect(openBtn.querySelector("[data-dot]")).toHaveClass("shrink-0");
+    expect(openBtn.querySelector(".type-work-meta")).toHaveClass("shrink-0");
     expect(openBtn).not.toHaveClass("border");
     expect(openBtn.closest("[data-open]")).not.toBeNull();
   });

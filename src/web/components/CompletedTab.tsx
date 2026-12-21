@@ -10,7 +10,7 @@ import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight, Circle } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
@@ -109,7 +109,7 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   const closedChat = desktop && item.kind === "worker" && item.workerKind === "side_chat";
   // Legacy Worker outcomes omit the review verdict, even for a failed review reported as done.
   const reported = desktop && item.kind === "worker" && !closedChat && !cancelled;
-  const statusText = reported ? "Reported done" : desktop && cancelled ? "Cancelled" : null;
+  const statusText = closedChat ? "Side chat ended" : reported ? "Reported done" : desktop && cancelled ? "Cancelled" : null;
   const displayTitle = item.kind === "worker" ? cleanWorkerTitle(item.title) : item.title;
   const title = <span className={cn(statusText ? "type-work-title" : "type-row", "min-w-0 flex-1 truncate text-left",
     cancelled ? "work-completed-title-cancelled" : "work-completed-title")} title={item.title}>{displayTitle}</span>;
@@ -162,11 +162,10 @@ export const CompletedItemRow = memo(function CompletedItemRow({
           onClick={handleActivate}
           className="work-completed-trigger"
         >
-          {closedChat ? <Circle aria-hidden="true" className="size-4 shrink-0 self-center text-muted-foreground" /> :
-            !statusText && <WorkStatusIcon status={status} workerId={rowWorkerId} statusSource="completed-row" />}
+          {!statusText && <WorkStatusIcon status={status} workerId={rowWorkerId} statusSource="completed-row" />}
           {statusText ? <span className="work-record-text ml-6 flex min-w-0 flex-1 flex-col text-left">
             {title}
-            <span className="type-work-meta text-muted-foreground" {...workStatusData(status, rowWorkerId, "completed-row")}>{statusText}</span>
+            <span className="type-work-meta text-muted-foreground" {...(!closedChat && workStatusData(status, rowWorkerId, "completed-row"))}>{statusText}</span>
           </span> : title}
         </button>
         {prLabel !== null && item.prUrl !== null && (

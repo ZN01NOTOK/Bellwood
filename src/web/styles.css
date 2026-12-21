@@ -359,6 +359,8 @@ html[data-ui-scale="xl"] {
   --control-positive-border: #d4d4d4;
   --tag-plum-surface: #f1ecf7;
   --tag-plum-ink: #5e3d86;
+  --work-pr-surface: #f1ecf7;
+  --work-pr-ink: #5e3d86;
   --switch-off: #d8d8d8;
   --switch-thumb: #ffffff;
   --switch-off-hover: #bbbbbb;
@@ -566,6 +568,8 @@ html[data-ui-scale="xl"] {
     --control-positive-border: #444444;
     --tag-plum-surface: #302442;
     --tag-plum-ink: #debaff;
+    --work-pr-surface: #b99bea;
+    --work-pr-ink: #341951;
     --switch-off: #3a3a3a;
     --switch-thumb: #b4b4b4;
     --switch-off-hover: #494949;
@@ -2765,14 +2769,19 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   @apply type-work-link;
 }
 .work-list .work-item-title,
+.work-list .work-live-card-title,
 .work-list .work-completed-trigger > .type-row {
   @apply type-work-title;
 }
-.work-list :is(.work-item-meta, .work-item-sub, .work-completed-time) {
+.work-list :is(.work-item-meta, .work-item-sub, .work-completed-time, .work-step-state, .work-step-subtitle, .work-live-card-wait) {
   @apply type-work-meta;
 }
 .work-list :is(.work-completed-pr, [data-control="group"]) {
   @apply type-work-reference;
+}
+.work-list .work-completed-pr {
+  background: var(--work-pr-surface);
+  color: var(--work-pr-ink);
 }
 .work-list .work-item-row:has(.work-item-sub),
 .work-record > [data-panel-row] {

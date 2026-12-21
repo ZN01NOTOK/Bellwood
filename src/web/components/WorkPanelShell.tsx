@@ -150,6 +150,7 @@ export function WorkerHeaderSlot({
       workerId={workerId ?? meta?.workerId ?? null}
       title={title}
       status={status}
+      endedWithoutStep={ended && !boundNode}
       facts={facts}
       onStop={running ? onStop : null}
       onEnd={!sideChatPm && !ended && !readOnly ? onEnd : null}

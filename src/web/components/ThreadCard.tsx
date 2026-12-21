@@ -6,6 +6,7 @@ import { ChevronRight } from "../ui/icons.ts";
 import { cleanWorkerTitle, formatTime } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { workerStatusOf, type WorkerTone } from "../worker-status.ts";
+import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export interface ThreadCardProps {
   messageId?: number;
@@ -22,7 +23,7 @@ export interface ThreadCardProps {
   onOpen: (workerConversationId: ConversationId) => void;
 }
 
-const TONE_SQUARE: Record<Exclude<WorkerTone, "neutral">, string> = {
+const PHONE_DOT: Record<Exclude<WorkerTone, "neutral">, string> = {
   success: "bg-success",
   flagged: "bg-flagged",
   danger: "bg-danger",
@@ -40,6 +41,9 @@ export function ThreadCard({ messageId, highlighted, line, open, createdAt, vend
   const firstLine = fullText.split(/\r?\n/, 1)[0] ?? "";
   const cleanTitle = cleanWorkerTitle(line.title);
   const ariaLabel = [cleanTitle, label, firstLine].filter(Boolean).join(", ");
+  const completed = !mobile && line.completedStep && tone === "success";
+  const report = line.event === "report" && (label === null || tone === "success") ? "Reported" : label;
+  const showReport = !mobile && !completed && report !== null;
 
   return (
     <article
@@ -57,19 +61,22 @@ export function ThreadCard({ messageId, highlighted, line, open, createdAt, vend
         data-bubble
         aria-label={ariaLabel}
         className={cn(
-          "group touch-target flex h-6.5 w-full cursor-pointer items-center gap-2 rounded-pill px-3.5 in-[[data-shell=mobile]]:pl-0 text-left text-minor transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 motion-reduce:transition-none pointer-coarse:h-11",
+          "group touch-target flex h-6.5 w-full cursor-pointer items-center gap-2 rounded-pill px-3.5 in-[[data-shell=mobile]]:pl-0 text-left transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 motion-reduce:transition-none pointer-coarse:h-11",
+          mobile ? "text-minor" : "type-work-title",
           open ? "bg-open" : "hover:bg-hover",
         )}
         onClick={() => onOpen(line.workerConversationId)}
       >
-        {tone !== "neutral" && <span data-dot={tone} aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", TONE_SQUARE[tone])} />}
+        {mobile && tone !== "neutral" && <span data-dot={tone} aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", PHONE_DOT[tone])} />}
+        {completed && <WorkStatusIcon status="done" />}
         <div className="flex min-w-0 flex-1 items-baseline gap-2.5 leading-5">
           <span className="min-w-0 truncate text-foreground" title={cleanTitle}>
             {cleanTitle}
           </span>
-          {createdAt !== undefined && <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{formatTime(createdAt)}</span>}
+          {showReport && <span className="ml-auto max-w-[50%] shrink-0 truncate type-work-meta text-muted-foreground" title={report}>{report}</span>}
+          {createdAt !== undefined && <span className={cn("shrink-0 text-muted-foreground tabular-nums", mobile ? "text-xs" : "type-work-meta", !showReport && "ml-auto")}>{formatTime(createdAt)}</span>}
         </div>
-        <ChevronRight className="size-3 shrink-0 self-center text-muted-foreground" aria-hidden="true" />
+        <ChevronRight className={cn("shrink-0 self-center text-muted-foreground", mobile ? "size-3" : "size-4")} aria-hidden="true" />
       </button>
     </article>
   );

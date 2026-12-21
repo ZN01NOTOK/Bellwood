@@ -165,6 +165,9 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   void it("desktop group bounded report window", t => reportWindow(t, browser(), join(root, "window")));
   void it("desktop group legacy evidence", t => legacyEvidence(t, browser(), join(root, "legacy")));
   void it("desktop Work keeps approvals and failures across grouping and search", t => liveEvidence(t, browser(), join(root, "live")));
+  for (const theme of ["dark", "light"] as const) {
+    void it("desktop Work distinguishes live flags from history in " + theme, t => flags(t, browser(), join(root, theme), theme));
+  }
   void it("desktop Work shows distinct waits, neutral groups and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
   void it("desktop group coexists with graphs and user decisions", async t => coexist(t, browser(), join(root, "coexist")));
   void it("desktop group retained evidence and empty roster", async t => retained(t, browser(), join(root, "retained")));
@@ -192,7 +195,7 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   });
 }
 
-async function checkTextStatus(item: ReturnType<typeof row>, status: "failed" | "cancelled", label: string) {
+async function checkTextStatus(item: ReturnType<typeof row>, status: "failed" | "cancelled" | "flagged", label: string) {
   const text = item.locator(`[data-work-status="${status}"][data-status="${status}"]`);
   assert.equal(await text.count(), 1);
   assert.equal(await text.innerText(), label);
@@ -200,6 +203,89 @@ async function checkTextStatus(item: ReturnType<typeof row>, status: "failed" | 
   assert.ok(await text.evaluate(el => el.scrollWidth <= el.clientWidth), label);
   assert.match(await item.ariaSnapshot(), new RegExp(label));
   assert.equal(await item.locator("svg:not(.work-row-chevron)").count(), 0);
+}
+
+async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark" | "light") {
+  const home = join(dir, "home");
+  const title = "Blind browser trial: creator assistant";
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
+    const pm = s.pm("primary", "Browser trials", s.repo("primary"));
+    s.ids.session = pm.sessionId;
+    const issue = workerReport("有问题", "Needs a test profile", { question: "Which profile?" });
+    const prior = s.worker(pm, undefined, "Earlier trial", "Check the browser", issue);
+    s.ids.prior = prior.id;
+    s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: prior.id });
+    const done = s.worker(pm, undefined, "Update browser tests", "Add coverage",
+      "=== 汇报 ===\n状态: 做完了\n摘要: Tested\nPR: https://github.com/example/project/pull/790\n=== 汇报结束 ===");
+    s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: done.id });
+    const worker = s.worker(pm, undefined, title, "Check the browser", issue);
+    s.ids.live = worker.id;
+    s.ids.conversation = worker.workerConversationId;
+    s.ledger.hubCall(pm.sessionId, "graph.create", { specJson: JSON.stringify({
+      title: "Backend leak", steps: [{ key: "review", title: "Review the backend leak fix" }],
+    }) });
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  const page = await open(t, browser, { ids, server }, 1440, "md", theme);
+  await page.addInitScript(() => localStorage.setItem("agent-hub.paneWidths", JSON.stringify({ panel: 36.5 })));
+  await page.route("**/api/state", async route => {
+    const state: StateSnapshot = await (await route.fetch()).json();
+    Object.assign(state.activeTaskGraphs[0]!.nodes[0]!, { status: "waiting", waitingFor: "pm", waitReason: "review_failed" });
+    await route.fulfill({ json: state });
+  });
+  await page.reload();
+  const live = row(page, "worker:" + ids.live);
+  const prior = row(page, "worker:" + ids.prior);
+  const review = panel(page).getByRole("button", { name: /Backend leak,/ });
+  await review.getByText("Review failed").waitFor();
+  await prior.waitFor();
+  await live.hover();
+  await scan(page, "flags-" + theme);
+  const pr = panel(page).getByRole("link", { name: "#790" });
+  assert.deepEqual(await pr.evaluate(el => {
+    const css = el.ownerDocument.defaultView.getComputedStyle(el);
+    return [css.backgroundColor, css.color, css.padding, css.borderRadius];
+  }), [...(theme === "dark" ? ["rgb(185, 155, 234)", "rgb(52, 25, 81)"] : ["rgb(241, 236, 247)", "rgb(94, 61, 134)"]), "0px 6px", "4px"]);
+  assert.equal(await review.locator("svg:not(.work-row-chevron)").count(), 0);
+  assert.equal(await live.getAttribute("aria-label"), title + ", flagged for PM");
+  assert.match(await live.innerText(), /Flagged for PM/);
+  const checkFlag = async () => {
+    const icon = live.locator('svg[data-work-status="flagged"][data-status="flagged"]');
+    assert.equal(await icon.locator("path").getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
+    const ink = theme === "dark" ? "rgb(200, 173, 255)" : "rgb(94, 61, 134)";
+    assert.deepEqual(await icon.locator("circle, path").evaluateAll(nodes =>
+      nodes.map(n => n.ownerDocument.defaultView.getComputedStyle(n).stroke)), [ink, ink]);
+    await checkTextStatus(prior, "flagged", "Flagged for PM");
+  };
+  await checkFlag();
+  await live.press("Enter");
+  await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
+  const header = panel(page).locator("header");
+  assert.equal(await header.locator('[data-status="flagged"] path').getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
+  await back(page);
+  await live.and(page.locator(":focus")).waitFor();
+  const group = server.ledger.hubCall(ids.session!, "group.set", {
+    newGroup: "Browser trials", requestId: "group", add: [ids.live!, ids.prior!],
+  }).data.group;
+  await row(page, "group:" + group.id).click();
+  await live.waitFor();
+  await checkFlag();
+  await scan(page, "flags-members-" + theme);
+  await prior.click();
+  await panel(page).getByRole("button", { name: "View reports" }).click();
+  const reports = panel(page).getByRole("button", { name: /Flagged for PM/ });
+  await reports.first().waitFor();
+  assert.equal(await reports.locator("svg:not(.work-row-chevron)").count(), 0);
+  await back(page);
+  await back(page);
+  await back(page);
+  await page.getByRole("button", { name: "View all history" }).click();
+  await prior.waitFor();
+  await checkTextStatus(prior, "flagged", "Flagged for PM");
+  await search(page).fill("trial");
+  await live.waitFor();
+  await checkFlag();
 }
 
 async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
@@ -261,7 +347,7 @@ async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
   await panel(old).getByRole("button", { name: group + ", 3 Workers, 1 waiting on you, 1 failed, 1 active" }).click();
   const active = row(old, "worker:" + running.id);
   assert.match(await active.innerText(), /Active/);
-  assert.equal(await active.locator(".loading-ring").count(), 0);
+  assert.equal(await active.locator("svg:not(.work-row-chevron)").count(), 0);
   await row(old, "worker:" + approval).locator('[data-status="waiting"]').waitFor();
   await row(old, "worker:" + ids.failed).locator('[data-status="failed"]').waitFor();
   await scan(old, "live-legacy");
@@ -351,7 +437,12 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     assert.deepEqual(animation, ["spin", "1s", "linear", "infinite", scale === "md" ? "16px" : "19px"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.waitForFunction('document.querySelector(".work-panel .loading-ring")?.getAnimations().length === 0');
-    assert.equal(await row(page, "worker:" + ids.a).locator('[data-status="done"]').count(), 1);
+    const check = row(page, "worker:" + ids.a).locator('svg[data-status="done"] path');
+    assert.equal(await check.getAttribute("d"), theme === "light" ? "M5.3 8.2 7.2 10 10.7 6.2" : "m4.9 8.1 2.05 2.1 4.25-4.4");
+    assert.equal(await check.evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
+      theme === "light" ? "rgb(42, 106, 80)" : "rgb(121, 217, 177)");
+    assert.deepEqual(await spinner.locator("circle").evaluateAll(nodes => nodes.map(c => c.ownerDocument.defaultView.getComputedStyle(c).stroke)),
+      theme === "light" ? ["rgb(212, 212, 212)", "rgb(23, 23, 23)"] : ["rgb(68, 68, 68)", "rgb(236, 236, 236)"]);
     await checkTextStatus(row(page, "worker:" + cancelled.id), "cancelled", "Cancelled");
     await checkTextStatus(row(page, "worker:" + ids.c), "failed", "Reported review failure");
     const sizes = await group.evaluate(el => {
@@ -1074,6 +1165,7 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   await page.getByRole("button", { name: "View all history" }).click();
   const chatRow = panel(page).getByRole("button", { name: "Side discussion, side chat ended", exact: true });
   await chatRow.waitFor();
+  assert.equal(await chatRow.locator("svg").count(), 0);
   assert.equal(await chatRow.locator("[data-work-status=done]").count(), 0);
   await group.click();
   await check("Cancelled");

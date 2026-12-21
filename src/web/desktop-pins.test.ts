@@ -112,22 +112,18 @@ it.each([true, false])("reverses before the first frame arrives (second request 
   expect(pins.store.getState().pins.size).toBe(0);
 });
 
-it.each(["network", "malformed", "boot", "legacy", "lag"])("bounds verification after %s without retrying the PUT", async kind => {
+it.each(["network", "malformed", "boot", "legacy"])("bounds verification after %s without retrying the PUT", async kind => {
   vi.useFakeTimers();
   const { put, toggle, view, snapshot, pins } = setup();
   const pm = makePm({ pinnedAt: 10 });
   if (kind === "network") put.mockRejectedValue(new Error("lost"));
   else if (kind === "malformed") put.mockResolvedValue({ pm: makePm({ id: 2 }) });
   else if (kind === "legacy") put.mockResolvedValue({ pm });
-  else put.mockResolvedValue({ pm, seq: 1, bootId: kind === "boot" ? OTHER_BOOT_ID : TEST_BOOT_ID });
+  else put.mockResolvedValue({ pm, seq: 1, bootId: OTHER_BOOT_ID });
   toggle(true);
   await Promise.resolve();
   expect(view()).toBe(true);
-  if (kind === "lag") {
-    expect(snapshot).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(PIN_SYNC_DELAY_MS);
-    view();
-  } else expect(toggle(false)).toBe(false);
+  expect(toggle(false)).toBe(false);
   expect(snapshot).toHaveBeenCalledOnce();
   vi.advanceTimersByTime(SLOW_API_REQUEST_TIMEOUT_MS);
   expect(view()).toBe(false);
@@ -172,4 +168,63 @@ it("never sends a removed peer request to the local fallback or applies a reply 
   pins.reconcile([device]);
   expect(pins.store.getState().pins.size).toBe(0);
   pins.dispose();
+});
+
+it.each([11, 12])("retains ACK 11 past the verification deadline until displayed sequence %i", async seq => {
+  vi.useFakeTimers();
+  const { hub, put, toggle, view, snapshot, pins } = setup();
+  hub.state = { ...hub.state, seq: 10 };
+  put.mockResolvedValueOnce(response(11, 20));
+  expect(toggle(true)).toBe(true);
+  await Promise.resolve();
+  expect(view()).toBe(true);
+  expect(snapshot).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(PIN_SYNC_DELAY_MS);
+  expect(view()).toBe(true);
+  expect(snapshot).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(SLOW_API_REQUEST_TIMEOUT_MS);
+  expect(view()).toBe(true);
+  expect(pins.store.getState().notice?.text).toContain("sync");
+  expect(vi.getTimerCount()).toBe(0);
+  expect(snapshot).toHaveBeenCalledOnce();
+  hub.state = { ...hub.state, seq, pms: [makePm({ pinnedAt: seq === 11 ? 20 : null })] };
+  expect(view()).toBe(seq === 11);
+  expect(pins.store.getState().notice).toBeNull();
+  expect(pins.store.getState().pins.size).toBe(0);
+});
+
+it.each(["rejected", "unknown"])("falls back to a delayed receipt after a %s reversal and clears the error on retry", async kind => {
+  vi.useFakeTimers();
+  const { hub, put, toggle, view, snapshot, pins } = setup();
+  hub.state = { ...hub.state, seq: 10 };
+  put.mockResolvedValueOnce(response(11, 20));
+  expect(toggle(true)).toBe(true);
+  await Promise.resolve();
+  vi.advanceTimersByTime(PIN_SYNC_DELAY_MS);
+  expect(view()).toBe(true);
+  vi.advanceTimersByTime(SLOW_API_REQUEST_TIMEOUT_MS);
+  expect(view()).toBe(true);
+  put.mockRejectedValueOnce(kind === "unknown" ? new Error("lost") : new ApiError(409, { code: "conflict", text: "", raw: "" }));
+  expect(toggle(false)).toBe(true);
+  expect(pins.store.getState().notice).toBeNull();
+  expect(view()).toBe(false);
+  await Promise.resolve();
+  if (kind === "unknown") {
+    expect(view()).toBe(false);
+    vi.advanceTimersByTime(SLOW_API_REQUEST_TIMEOUT_MS);
+  }
+  expect(view()).toBe(true);
+  expect(pins.store.getState().notice?.text).toContain(kind === "unknown" ? "confirm" : "unpin");
+  expect(vi.getTimerCount()).toBe(0);
+  expect(snapshot).toHaveBeenCalledTimes(kind === "unknown" ? 2 : 1);
+  put.mockResolvedValueOnce(response(12, null));
+  expect(toggle(false)).toBe(true);
+  expect(pins.store.getState().notice).toBeNull();
+  await Promise.resolve();
+  hub.state = { ...hub.state, seq: 11, pms: [makePm({ pinnedAt: 20 })] };
+  expect(view()).toBe(false);
+  hub.state = { ...hub.state, seq: 12, pms: [makePm({ pinnedAt: null })] };
+  expect(view()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(pins.store.getState().pins.size).toBe(0);
 });

@@ -56,6 +56,8 @@ function messageBody(clientId: string, text: string, attachmentIds: string[], wo
 
 type Action = Parameters<typeof reducer>[1];
 
+export interface SnapshotCheck { readonly request: number }
+
 interface StreamRecovery {
   connection: ChangeStreamConnection;
   buffered: Change[] | null;
@@ -112,6 +114,9 @@ export class DeviceHub {
   private closeStream: (() => void) | null = null;
   private loadAttempt = 0;
   private snapshotRequests = 0;
+  private readonly checks = new Set<SnapshotCheck>();
+  private verification: { controller: AbortController; streamed: boolean } | null = null;
+  private lastCheck = 0;
   private offUnauthorized: (() => void) | null = null;
   private offVisibility: (() => void) | null = null;
 
@@ -273,6 +278,7 @@ export class DeviceHub {
 
   dispose(): void {
     this.alive = false;
+    this.checks.clear();
     this.lookupGeneration++;
     this.lastGroupChange.clear();
     this.streams.clearAll();
@@ -401,14 +407,62 @@ export class DeviceHub {
     return this.snapshotRequests + 1;
   }
 
-  ensureSnapshot(request: number): void {
-    if (this.connection && this.state.snapshotRequest < request) void this.resync(this.connection);
+  ensureSnapshot(check: SnapshotCheck): void {
+    if (!this.alive || this.state.snapshotRequest >= check.request || this.checks.has(check)) return;
+    this.checks.add(check);
+    void this.verifyPending();
+  }
+
+  cancelSnapshotCheck(check: SnapshotCheck): void {
+    if (!this.checks.delete(check) || !this.verification) return;
+    if ([...this.checks].some(item => item.request <= this.lastCheck)) return;
+    this.cancelVerification();
+    void this.verifyPending();
+  }
+
+  private cancelVerification(): void {
+    this.verification?.controller.abort();
+    this.verification = null;
+  }
+
+  private async verifyPending(): Promise<void> {
+    if (!this.connection || this.recovery || this.verification) return;
+    const covered = Math.max(this.lastCheck, this.state.snapshotRequest);
+    if (![...this.checks].some(item => item.request > covered)) return;
+    const check = { controller: new AbortController(), streamed: false };
+    this.verification = check;
+    const { signal } = check.controller;
+    const request = ++this.snapshotRequests;
+    this.lastCheck = request;
+    try {
+      const snapshot = await this.client.fetchState(signal);
+      if (signal.aborted || !this.cursor) return;
+      const cursor = requireCursor(snapshot);
+      const restart = cursor.bootId !== this.cursor.bootId;
+      if (!restart && cursor.seq <= this.cursor.seq) {
+        // Live changes already cover this post-write read, including any later edits.
+        this.dispatch({ type: "verified", request });
+        return;
+      }
+      const reconnect = restart || check.streamed || this.streams.hasActiveDeltaStream();
+      if (reconnect) this.stopStream();
+      this.installSnapshot(snapshot, cursor, request);
+      if (reconnect) this.openStream();
+    } catch (err) {
+      if (!signal.aborted && err instanceof ApiError && err.status === 401) this.dispatch({ type: "loadFailed", unauthorized: true });
+    } finally {
+      if (this.verification === check) {
+        this.verification = null;
+        void this.verifyPending();
+      }
+    }
   }
 
   reload = (): Promise<void> => this.connection ? this.resync(this.connection) : this.load();
 
   private resync(connection: ChangeStreamConnection, first?: Change): Promise<void> {
     if (this.recovery?.connection === connection) return this.recovery.done;
+    this.cancelVerification();
     const recovery: StreamRecovery = {
       connection,
       buffered: first === undefined ? [] : [first],
@@ -437,6 +491,7 @@ export class DeviceHub {
         else {
           for (const change of plan.changes) this.applyChange(change);
           this.dispatch({ type: "connection", status: "open" });
+          void this.verifyPending();
         }
         return;
       } catch (err) {
@@ -468,6 +523,7 @@ export class DeviceHub {
     } else if (message.type === "session.stream") {
       // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
       if (this.recovery?.connection === connection) this.recovery.buffered = null;
+      if (this.verification) this.verification.streamed = true;
       this.streams.applyStreamEvent(message);
     } else if (message.type === "resync") {
       if (!this.remote) void invalidateAccount(this.qc);
@@ -494,11 +550,14 @@ export class DeviceHub {
       reportPresence: !this.remote,
       getCursor: () => this.cursor!,
       onStatus: (status, connection) => {
+        this.cancelVerification();
+        this.lastCheck = 0;
         const reconnected = status === "open" && this.state.phase === "ready" && this.state.connection === "reconnecting";
         if (status === "reconnecting") this.streams.clearAll();
         this.connection = connection;
         this.recovery = null;
         this.dispatch({ type: "connection", status });
+        if (connection) void this.verifyPending();
         if (reconnected) {
           if (!this.remote) {
             void invalidateAccount(this.qc);
@@ -527,6 +586,7 @@ export class DeviceHub {
   }
 
   private stopStream(): void {
+    this.cancelVerification();
     const close = this.closeStream;
     this.closeStream = null;
     this.connection = null;

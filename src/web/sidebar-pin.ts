@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
+import { conversationKey } from "./devices.ts";
 import { PIN_REPEAT_MS } from "./limits.ts";
+import type { SidebarRow } from "./sidebar.ts";
 
 interface Guard {
   row: string;
@@ -8,7 +10,7 @@ interface Guard {
   until: number;
 }
 
-export function useSidebarPin() {
+export function useSidebarPin(groups: readonly { key: string; active: SidebarRow[] }[]) {
   const ref = useRef<HTMLElement>(null);
   const focus = useRef<{ key: string; device: string; previous?: HTMLButtonElement } | null>(null);
   const guard = useRef<Guard | null>(null);
@@ -24,7 +26,12 @@ export function useSidebarPin() {
     const toggle = ref.current.querySelector<HTMLButtonElement>(`[data-device-toggle="${device}"]`);
     const target = row?.querySelector("button") ?? toggle;
     target?.focus();
-    if (target && row?.querySelector(".row-shortcuts button:disabled")) focus.current = { key, device, previous: target };
+    const shortcut = row?.querySelector<HTMLButtonElement>(".row-shortcuts button");
+    if (toggle && previous === toggle && row?.closest('[aria-label="Pinned"]')) shortcut?.focus();
+    const pending = row ? shortcut?.disabled : groups.find(g => g.key === device)?.active.some(
+      item => item.pinLocked && conversationKey(device, item.entry.id) === key,
+    );
+    if (target && pending) focus.current = { key, device, previous: target };
   });
 
   function onPointerDownCapture(event: PointerEvent<HTMLElement>) {
@@ -64,6 +71,9 @@ export function useSidebarPin() {
 
   return {
     ref, onPointerDownCapture, onClickCapture, onScrollCapture: clear,
+    onBlurCapture: (event: FocusEvent) => {
+      if (event.relatedTarget && focus.current?.previous === event.target) focus.current = null;
+    },
     onPointerLeave: (event: PointerEvent) => { if (event.pointerType !== "touch") clear(); },
   };
 }

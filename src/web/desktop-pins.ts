@@ -3,7 +3,7 @@ import { createStore, useStore } from "zustand";
 import { changeCursorFromSnapshot, type ChangeCursor } from "../shared/change-stream.ts";
 import { SLOW_API_REQUEST_TIMEOUT_MS, type PmId, type PmPinResponse } from "../shared/index.ts";
 import { ApiError, type HubClient } from "./client.ts";
-import type { DeviceHub, useDevices } from "./device-hub.ts";
+import type { DeviceHub, SnapshotCheck, useDevices } from "./device-hub.ts";
 import { isDeviceWritable, projectDeviceLabel, type DeviceKey, type DeviceView } from "./devices.ts";
 import { PIN_SYNC_DELAY_MS } from "./limits.ts";
 import type { PinPlacement } from "./project-list.ts";
@@ -11,18 +11,19 @@ import { togglePmPin } from "./shell-actions.ts";
 import { sidebarOf } from "./sidebar.ts";
 import type { HubState } from "./state.ts";
 
-type PinHub = Pick<DeviceHub, "key" | "state" | "client" | "subscribe" | "nextSnapshotRequest" | "ensureSnapshot">;
+type PinHub = Pick<DeviceHub, "key" | "state" | "client" | "subscribe" | "nextSnapshotRequest" | "ensureSnapshot" | "cancelSnapshotCheck">;
 type Lookup = (key: DeviceKey) => PinHub;
 
 interface Saved {
   cursor: ChangeCursor;
   pinnedAt: number | null;
+  delayed?: boolean;
 }
 
 type Operation =
   | { kind: "saving" }
-  | { kind: "saved"; result: Saved; request?: number }
-  | { kind: "checking"; request: number; uncertain: boolean };
+  | { kind: "saved"; result: Saved; check?: SnapshotCheck }
+  | { kind: "checking"; check: SnapshotCheck; uncertain: boolean };
 
 interface Pin {
   id: string;
@@ -37,7 +38,7 @@ interface Pin {
 
 interface PinState {
   pins: ReadonlyMap<string, Pin>;
-  notice: { id: string; text: string } | null;
+  notice: { id: string; text: string; delayed?: boolean } | null;
 }
 
 function activePm(state: HubState, id: PmId) {
@@ -50,7 +51,7 @@ function valid(pin: Pin, state: HubState) {
 
 function caughtUp({ operation }: Pin, state: HubState) {
   if (state.phase !== "ready") return false;
-  if (operation.kind === "checking") return state.snapshotRequest >= operation.request;
+  if (operation.kind === "checking") return state.snapshotRequest >= operation.check.request;
   if (operation.kind !== "saved") return false;
   const { cursor } = operation.result;
   return state.bootId === cursor.bootId && state.seq >= cursor.seq;
@@ -73,9 +74,10 @@ export class DesktopPins {
   dismiss = () => this.store.setState({ notice: null });
 
   dispose = () => {
-    for (const pin of this.store.getState().pins.values()) pin.unsubscribe();
-    for (const timer of this.timers.values()) clearTimeout(timer);
-    this.timers.clear();
+    for (const pin of this.store.getState().pins.values()) {
+      this.cancel(pin);
+      pin.unsubscribe();
+    }
     this.store.setState({ pins: new Map(), notice: null });
   };
 
@@ -83,18 +85,29 @@ export class DesktopPins {
     return this.store.getState().pins.get(pin.id) === pin && this.lookup(pin.hub.key) === pin.hub && valid(pin, pin.hub.state);
   }
 
+  private cancel(pin: Pin) {
+    clearTimeout(this.timers.get(pin.id));
+    this.timers.delete(pin.id);
+    if (pin.operation.kind !== "saving" && pin.operation.check) pin.hub.cancelSnapshotCheck(pin.operation.check);
+  }
+
   private replace(pin: Pin, next: Pin | null, error?: string) {
     const state = this.store.getState();
     if (state.pins.get(pin.id) !== pin) return;
     const pins = new Map(state.pins);
-    clearTimeout(this.timers.get(pin.id));
-    this.timers.delete(pin.id);
+    this.cancel(pin);
     if (next) pins.set(pin.id, next);
     else {
       pin.unsubscribe();
       pins.delete(pin.id);
     }
-    this.store.setState({ pins, notice: error ? { id: pin.id, text: error } : state.notice });
+    let notice = state.notice;
+    if (notice?.id === pin.id && notice.delayed) notice = null;
+    if (error) notice = { id: pin.id, text: error };
+    else if (!notice && next?.operation.kind === "saved" && next.operation.result.delayed) {
+      notice = { id: pin.id, text: `Pin change saved for ${pin.label}. Waiting for sync.`, delayed: true };
+    }
+    this.store.setState({ pins, notice });
   }
 
   toggle(devices: readonly DeviceView[], key: DeviceKey, pmId: PmId, pinned: boolean): boolean {
@@ -107,9 +120,10 @@ export class DesktopPins {
     const prior = pins.get(id);
     if (prior && prior.hub === hub && prior.placement.locked) return false;
     const previous = prior?.hub === hub && prior.operation.kind === "saved" ? prior.operation.result : null;
-    prior?.unsubscribe();
-    clearTimeout(this.timers.get(id));
-    this.timers.delete(id);
+    if (prior) {
+      this.cancel(prior);
+      prior.unsubscribe();
+    }
     const duplicate = devices.some(d => d.key !== key && d.state.pms.some(other => other.name === pm.name));
     const pin: Pin = {
       id, hub, pmId, bootId: hub.state.bootId,
@@ -137,18 +151,18 @@ export class DesktopPins {
       if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
         if (previous) this.saved(pin, previous, failure(pin));
         else this.replace(pin, null, failure(pin));
-      } else this.check(pin, true);
+      } else this.check(pin, true, null, previous);
       return;
     }
     if (!this.owns(pin)) return;
     const at = response?.pm?.pinnedAt;
     if (response?.pm?.id !== pmId || !(pinned ? Number.isFinite(at) : at === null)) {
-      this.check(pin, true);
+      this.check(pin, true, null, previous);
       return;
     }
     const cursor = changeCursorFromSnapshot({ bootId: response.bootId, seq: response.seq ?? -1 });
     if (cursor && cursor.bootId === pin.bootId) this.saved(pin, { cursor, pinnedAt: at ?? null });
-    else this.check(pin, false, at ?? null);
+    else this.check(pin, false, at ?? null, previous);
   }
 
   private saved(pin: Pin, result: Saved, error?: string) {
@@ -158,20 +172,27 @@ export class DesktopPins {
       placement: { pinned: pinnedAt != null, pinnedAt, order: 0, locked: false },
     };
     this.replace(pin, next, error);
+    if (result.delayed) return;
     this.timers.set(pin.id, setTimeout(() => {
       if (this.owns(next) && !caughtUp(next, next.hub.state)) this.check(next, false, pinnedAt);
     }, PIN_SYNC_DELAY_MS));
   }
 
-  private check(pin: Pin, uncertain: boolean, pinnedAt: number | null = null) {
-    const request = pin.hub.nextSnapshotRequest;
+  private check(pin: Pin, uncertain: boolean, pinnedAt: number | null, previous: Saved | null = null) {
+    const check = { request: pin.hub.nextSnapshotRequest };
     const next: Pin = {
       ...pin, placement: { ...pin.placement, pinnedAt },
-      operation: pin.operation.kind === "saved" ? { ...pin.operation, request } : { kind: "checking", request, uncertain },
+      operation: pin.operation.kind === "saved" ? { ...pin.operation, check } : { kind: "checking", check, uncertain },
     };
     this.replace(pin, next);
     this.timers.set(pin.id, setTimeout(() => {
-      if (this.owns(next) && !caughtUp(next, next.hub.state)) this.replace(next, null, `Couldn't confirm the pin change for ${pin.label}.`);
+      if (!this.owns(next) || caughtUp(next, next.hub.state)) return;
+      if (next.operation.kind === "saved") this.saved(next, { ...next.operation.result, delayed: true });
+      else {
+        const error = `Couldn't confirm the pin change for ${pin.label}.`;
+        if (previous) this.saved(next, { ...previous, delayed: true }, error);
+        else this.replace(next, null, error);
+      }
     }, SLOW_API_REQUEST_TIMEOUT_MS));
   }
 
@@ -184,8 +205,8 @@ export class DesktopPins {
         const mismatch = operation.kind === "checking" && operation.uncertain &&
           (activePm(state, pin.pmId)?.pinnedAt != null) !== pin.placement.pinned;
         this.replace(pin, null, mismatch ? failure(pin) : undefined);
-      } else if (pin.operation.kind !== "saving" && pin.operation.request !== undefined) {
-        pin.hub.ensureSnapshot(pin.operation.request);
+      } else if (pin.operation.kind !== "saving" && pin.operation.check) {
+        pin.hub.ensureSnapshot(pin.operation.check);
       }
     }
   }

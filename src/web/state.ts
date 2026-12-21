@@ -158,6 +158,7 @@ export const initialState: HubState = {
 export type HubAction =
   | { type: "loading" }
   | { type: "loaded"; snapshot: StateSnapshot; request?: number }
+  | { type: "verified"; request: number }
   | { type: "loadFailed"; unauthorized: boolean; error?: ErrorInfo }
   | { type: "change"; change: Change }
   | { type: "connection"; status: ConnectionStatus }
@@ -869,6 +870,8 @@ export function reducer(state: HubState, action: HubAction): HubState {
       return { ...state, phase: "loading" };
     case "loaded":
       return fromSnapshot(state, action.snapshot, action.request);
+    case "verified":
+      return { ...state, snapshotRequest: action.request };
     case "loadFailed": {
       const { loadError: _old, ...rest } = state;
       const phase = action.unauthorized ? "unauthorized" : state.phase === "ready" ? "ready" : "error";

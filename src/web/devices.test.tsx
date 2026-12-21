@@ -1069,3 +1069,24 @@ it("keeps keyboard focus on the same row when saving fails after the move", asyn
   await act(async () => reject());
   expect(within(nav()).getByRole("button", { name: "Here" })).toHaveFocus();
 });
+
+it.each(["stay", "move", "return"] as const)("restores a rejected keyboard Unpin from a collapsed device unless focus moved (%s)", async action => {
+  history.replaceState(null, "", "/#/pm/1");
+  const local = onePm("Here");
+  local.pms = [makePm({ name: "Here", pinnedAt: 30 })];
+  const fleet = new Fleet(local, onePm("Away"));
+  let reject!: () => void;
+  fleet.local.putPmPin = () => new Promise(resolve => { reject = () => resolve({ status: 409, body: { code: "conflict" } }); });
+  await boot(fleet);
+  const shortcut = () => within(rail()).getByRole("button", { name: "Unpin Here" });
+  await userEvent.click(railDevice("Mac"));
+  shortcut().focus();
+  await userEvent.keyboard("{Enter}");
+  expect(railDevice("Mac")).toHaveFocus();
+  if (action !== "stay") composer().focus();
+  if (action === "return") railDevice("Mac").focus();
+  await act(async () => reject());
+  expect(shortcut()).toBeEnabled();
+  const target = { stay: shortcut(), move: composer(), return: railDevice("Mac") };
+  expect(target[action]).toHaveFocus();
+});

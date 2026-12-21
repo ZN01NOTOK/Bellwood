@@ -970,9 +970,8 @@ it("verifies two legacy writes with one snapshot started after both replies, eve
   expect(pins.store.getState().pins.size).toBe(2);
   expect(pins.toggle(devices(), "", 1, false)).toBe(false);
   expect(requests).toHaveLength(3);
-  const verification = hub.reload();
   requests[2]!.resolve({ ...base, seq: 12, pms: base.pms.map(pm => ({ ...pm, pinnedAt: pm.id })) });
-  await verification;
+  await Promise.resolve();
   pins.reconcile(devices());
   expect(pins.store.getState().pins.size).toBe(0);
   expect(requests).toHaveLength(3);

@@ -21,8 +21,8 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
   children: ReactNode;
 }) {
   const { fleet } = model;
-  const interaction = useSidebarPin();
   const { groups, pinned, archived, sharedNames } = c.pins.sidebar!;
+  const interaction = useSidebarPin(groups);
   const { projectSearch: query, setProjectSearch: setQuery } = c;
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
   const [archiveOpen, setArchiveOpen] = useState(false);

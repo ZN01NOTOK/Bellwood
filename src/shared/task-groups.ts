@@ -82,6 +82,8 @@ export interface GroupMember {
   purgedAt: number | null;
   activity: SessionActivity | null;
   preparing: boolean;
+  /** Waiting in a worker queue: nothing has been created or run for it yet. */
+  queued?: true;
   sandboxApprovalPending: boolean;
   joinedEventId: number;
   latestReport: GroupReport | null;

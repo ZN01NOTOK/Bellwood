@@ -17,7 +17,7 @@ export function groupView(data: GroupPage) {
       break;
     case "members":
       for (const m of data.items) {
-        const state = m.status === "ended" ? `已收工 ${m.endedAt}` : m.sandboxApprovalPending ? "等待沙箱确认" : m.preparing ? "准备中" : m.activity ?? "未知";
+        const state = m.status === "ended" ? `已收工 ${m.endedAt}` : m.sandboxApprovalPending ? "等待沙箱确认" : m.queued ? "排队中（未开工）" : m.preparing ? "准备中" : m.activity ?? "未知";
         const role = m.roleName ? `，${m.roleName} r${m.roleRevision}` : "";
         lines.push(`#${m.workerId} ${m.title}${role}，${state}${m.purgedAt !== null ? "（对话已清理）" : ""}`);
         if (m.latestReport) lines.push(evidence(m.latestReport));

@@ -4,6 +4,9 @@ import { join } from "node:path";
 import type { HubArgs, HubCallContext } from "../../shared/index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
+import { createWorkerExit } from "../worker-exit.ts";
+import { createResolveFolder } from "./files.ts";
+import { createLedger, type LedgerOptions } from "./index.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
 beforeEach(() => { f = workerOpsFixture(); });
@@ -15,6 +18,20 @@ const job = (title: string, extra: Partial<HubArgs<"worker.start">> = {}): HubAr
 const start = (args: HubArgs<"worker.start">, context: HubCallContext = worktree, sessionId = f.pm.sessionId) =>
   f.ledger.hubCall(sessionId, "worker.start", args, context);
 const sessionOf = (id: number) => f.sessionOf(id);
+const workerConversation = (id: number) => f.db.get<{ c: number }>("SELECT worker_conversation_id c FROM workers WHERE id=?", id)!.c;
+/** Queue notices queued for the PM, and whether a delivery to the PM session was enqueued for each. */
+const queueNotices = () => f.db.all<{ id: number; text: string; status: string | null; sent: number }>(
+  `SELECT m.id, m.text, m.status, (SELECT count(*) FROM actions a WHERE a.type='session.send' AND json_extract(a.params,'$.messageId')=m.id
+     AND json_extract(a.params,'$.sessionId')=?) sent
+     FROM messages m WHERE m.sender='system' AND json_extract(m.meta,'$.source')='worker_queue' ORDER BY m.id`, f.pm.sessionId,
+);
+const reopen = (extra: Partial<LedgerOptions>) => {
+  const dataHome = join(f.root, "state");
+  return createLedger(f.db, {
+    now: f.now, dataHome, pmHomeRoot: join(dataHome, "pm-home"), worktreesDir: join(dataHome, "worktrees"),
+    resolveFolder: createResolveFolder({ dataHome, userHome: f.root }), osSandboxed: () => true, ...extra,
+  });
+};
 
 /** Everything that would make a Worker run: brief, actions, timer, started line. */
 function trace(id: number) {
@@ -38,8 +55,8 @@ describe("explicit worker queue", () => {
     const a = start(job("A"));
     const b = start(job("B"));
     const c = start(job("C"));
-    expect(a.data.queue).toEqual({ name: "lab", waiting: false, headWorkerId: a.data.worker.id, ahead: 0 });
-    expect(b.data.queue).toEqual({ name: "lab", waiting: true, headWorkerId: a.data.worker.id, ahead: 1 });
+    expect(a.data.queue).toEqual({ name: "lab", waiting: false, headWorkerId: a.data.worker.id, ahead: 0, blocked: null });
+    expect(b.data.queue).toEqual({ name: "lab", waiting: true, headWorkerId: a.data.worker.id, ahead: 1, blocked: null });
     expect(c.data.queue).toMatchObject({ waiting: true, headWorkerId: a.data.worker.id, ahead: 2 });
     expect(b.text).toMatch(new RegExp(`等 #${a.data.worker.id} 收工.*尚未开工`, "s"));
     const [ia, ib, ic] = [a.data.worker.id, b.data.worker.id, c.data.worker.id];
@@ -141,6 +158,10 @@ describe("explicit worker queue", () => {
     expect(b.data.worker.taskGroup).toMatchObject({ name: "Lab work" });
     expect(b.data.queue).toMatchObject({ waiting: true, ahead: 1 });
     expect(b.text).toContain("任务组 G");
+    const members = f.ledger.hubCall(f.pm.sessionId, "group.show", { groupId: b.data.worker.taskGroup!.id });
+    expect(members.data.items).toMatchObject([{ workerId: b.data.worker.id, preparing: false, queued: true }]);
+    expect(members.text).toContain(`#${b.data.worker.id} B，排队中（未开工）`);
+    expect(members.text).not.toContain("准备中");
     const c = start(job("C", { group: "legacy" }));
     expect(c.data.queue).toMatchObject({ waiting: true, ahead: 2 });
     expect(c.data.worker.workerGroup).toBe("legacy");
@@ -184,19 +205,47 @@ describe("explicit worker queue", () => {
     expect(trace(ib)).toEqual(launched);
   });
 
-  it("lets the head end even when the next Worker cannot be started, and tells the PM", () => {
-    const ia = start(job("A")).data.worker.id;
-    const ib = start(job("B")).data.worker.id;
+  it("lets the head end when the next Worker cannot start, delivers the reason to the PM, and holds the queue until the PM acts", () => {
+    const [ia, ib, ic, id] = ["A", "B", "C", "D"].map(t => start(job(t)).data.worker.id) as [number, number, number, number];
     f.db.exec(`CREATE TEMP TRIGGER fail_b BEFORE INSERT ON messages WHEN NEW.worker_id=${ib} BEGIN SELECT RAISE(ABORT,'project folder gone'); END`);
-    const ended = f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: ia });
+    f.ledger.endWorkerConversation(workerConversation(ia));
     f.db.exec("DROP TRIGGER fail_b");
-    expect(ended.text).toContain(`#${ib} 轮到时开工出错（project folder gone）`);
     expect(f.db.get<{ status: string }>("SELECT status FROM workers WHERE id=?", ia)!.status).toBe("ended");
     expect(trace(ib)).toEqual(idle);
-    expect(f.ledger.hubCall(f.pm.sessionId, "worker.show", { workerId: ib }).text).toContain("排队中");
-    expect(f.db.get<{ n: number }>("SELECT count(*) n FROM messages WHERE json_extract(meta,'$.uuid') LIKE 'queue-handoff:%'")!.n).toBe(1);
-    f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: ib });
+    const [notice, ...extra] = queueNotices();
+    expect(extra).toEqual([]);
+    expect(notice).toMatchObject({ status: "queued", sent: 1 });
+    for (const part of [`Worker #${ib}`, "project folder gone", "需要处理", `worker end ${ib}`]) expect(notice!.text).toContain(part);
+    const shown = f.ledger.hubCall(f.pm.sessionId, "worker.show", { workerId: ib });
+    expect(shown.data.queue).toMatchObject({ waiting: true, headWorkerId: ib, blocked: expect.stringContaining("project folder gone") });
+    expect(shown.text).toContain("需要处理");
+    expect(shown.text).not.toContain("自动开工");
+    expect(shown.text).not.toContain(`等 #${ib}`);
+    expect(f.ledger.hubCall(f.pm.sessionId, "worker.list", {}).text).toMatch(new RegExp(`#${ib} B，排队中（队列 lab，开工受阻，需要处理，未开工）`));
+    expect(() => f.ledger.hubCall(f.pm.sessionId, "worker.send", { workerId: ib, text: "go" })).toThrow(/需要处理|没能开工/);
+
+    f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: ic });
     expect(trace(ib)).toEqual(idle);
+    expect(queueNotices()).toHaveLength(1);
+    expect(f.ledger.isSystemMessageCurrent!(notice!.id)).toBe(true);
+    f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: ib });
+    expect(f.ledger.isSystemMessageCurrent!(notice!.id)).toBe(false);
+    expect(trace(ib)).toEqual(idle);
+    expect(trace(id)).toEqual(launched);
+  });
+
+  it("re-checks start compatibility when a persisted waiting Worker reaches the front after a restart", () => {
+    const ia = start(job("A")).data.worker.id;
+    const ib = start(job("B")).data.worker.id;
+    const restarted = reopen({ workerExit: createWorkerExit(f.db, () => { throw new Error("no launch"); }) });
+    expect(() => restarted.hubCall(f.pm.sessionId, "worker.start", job("Z"), worktree)).toThrow(/受保护启动/);
+    const ended = restarted.hubCall(f.pm.sessionId, "worker.end", { workerId: ia });
+    expect(ended.text).toContain("受保护启动");
+    expect(f.db.get<{ status: string }>("SELECT status FROM workers WHERE id=?", ia)!.status).toBe("ended");
+    expect(trace(ib)).toEqual(idle);
+    expect(f.db.get<{ p: string | null }>("SELECT pending_start p FROM worker_queue_entries WHERE worker_id=?", ib)!.p).not.toBeNull();
+    expect(queueNotices().map(n => n.text)).toEqual([expect.stringContaining("受保护启动")]);
+    expect(restarted.hubCall(f.pm.sessionId, "worker.show", { workerId: ib }).text).toContain("需要处理");
   });
 
   it("refuses combinations it cannot gate before writing anything", () => {

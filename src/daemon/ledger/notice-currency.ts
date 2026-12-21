@@ -45,6 +45,11 @@ export function isSystemMessageCurrent(
     return db.get(`SELECT 1 FROM worker_app_approvals a JOIN workers w ON w.id = a.worker_id
       WHERE a.id = ? AND a.status = 'allowed' AND w.status = 'open' AND w.worker_conversation_id = ?`, notice.ref, notice.conversation_id) !== undefined;
   }
+  if (notice.event === "pm.wakeup" && notice.source === "worker_queue") {
+    return db.get(`SELECT 1 FROM worker_queue_entries q JOIN workers w ON w.id = q.worker_id
+      WHERE q.worker_id = ? AND w.status = 'open' AND w.pm_conversation_id = ?`,
+    Number(notice.ref), notice.conversation_id) !== undefined;
+  }
   if (notice.event === "pm.wakeup" && notice.source === "task_graph" && notice.subject_json !== null) return false;
   if (notice.event === "worker.max_time_exceeded") {
     return notice.worker_id !== null && isTimeoutCurrent(db, notice, now) && isInFlight(notice.worker_id);

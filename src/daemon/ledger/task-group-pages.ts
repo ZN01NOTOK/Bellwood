@@ -7,6 +7,7 @@ import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import { groupRevision, requireGroup } from "./task-groups.ts";
 import { workerRow } from "./workers/ctx.ts";
+import { queueWaiting } from "./workers/queue-state.ts";
 import { notStarted } from "./workers/text.ts";
 import type { WorkersCtx } from "./workers/types.ts";
 
@@ -148,6 +149,7 @@ export function member(w: WorkersCtx, row: MemberKey, groupId: number, revision:
   const { workerId, joinedEventId, endedAt, prior } = row;
   const worker = workerRow(w, workerId)!;
   const session = worker.status === "ended" ? null : w.sessions.currentSession(worker.worker_conversation_id);
+  const queued = worker.status === "open" && queueWaiting(w.db, workerId);
   // A later page can still contain a member who has since reported in another group.
   const latest = w.db.get<ReportRow>(`SELECT ${reportColumns} FROM messages
     WHERE id=coalesce((SELECT message_id FROM task_group_events WHERE group_id=? AND worker_id=? AND kind='report'
@@ -159,7 +161,8 @@ export function member(w: WorkersCtx, row: MemberKey, groupId: number, revision:
     roleId: worker.role_id, roleRevision: worker.role_revision,
     roleName: worker.role_id ? w.db.get<{ name: string }>("SELECT name FROM worker_roles WHERE id=?", worker.role_id)?.name ?? null : null,
     activity: session ? w.sessions.liveOf(session.id).activity : null,
-    preparing: worker.status === "open" && notStarted(worker),
+    preparing: worker.status === "open" && notStarted(worker) && !queued,
+    ...(queued ? { queued: true as const } : {}),
     sandboxApprovalPending: worker.status === "open" && w.sandboxApprovals.isPendingForWorker(workerId),
     purgedAt: w.db.get<{ purged_at: number }>("SELECT purged_at FROM conversation_purges WHERE conversation_id=?", worker.worker_conversation_id)?.purged_at ?? null,
     latestReport: latest ? reference(latest, prior) : null,

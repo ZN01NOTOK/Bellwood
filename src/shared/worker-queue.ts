@@ -9,6 +9,8 @@ export interface WorkerQueueState {
   waiting: boolean;
   headWorkerId: number | null;
   ahead: number;
+  /** Why the start failed when this Worker reached the front; it stays unstarted until the PM ends it. */
+  blocked: string | null;
 }
 
 const QUEUE_EXCLUSIVE = ["node", "graphId", "slot", "review", "takeover", "noOuterSandbox"] as const;

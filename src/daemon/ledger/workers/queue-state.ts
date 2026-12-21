@@ -25,12 +25,21 @@ export function queueWaiting(db: Db, workerId: number): boolean {
 export const QUEUE_WAITING_SQL = (worker: string) =>
   `EXISTS (SELECT 1 FROM worker_queue_entries q WHERE q.worker_id = ${worker} AND q.pending_start IS NOT NULL)`;
 
+export type PendingStart = { maxTimeMs?: unknown; blocked?: unknown };
+export const pendingStartOf = (raw: string): PendingStart => JSON.parse(raw) as PendingStart;
+
+export function queueBlockedReason(entry: Pick<QueueEntry, "pending_start">): string | null {
+  const blocked = entry.pending_start === null ? undefined : pendingStartOf(entry.pending_start).blocked;
+  return typeof blocked === "string" ? blocked : null;
+}
+
 export function queueStateOf(db: Db, workerId: number): WorkerQueueState | null {
   const entry = queueEntryOf(db, workerId);
   if (entry === undefined) return null;
   const head = queueHeadOf(db, entry)?.worker_id ?? null;
   const ahead = db.get<{ n: number }>(`SELECT count(*) AS n ${OPEN_IN_SCOPE} AND q.worker_id < ?`, entry.project_id, entry.pm_id, entry.name, workerId)!.n;
-  return { name: entry.name, waiting: queueWaiting(db, workerId), headWorkerId: head, ahead };
+  const waiting = queueWaiting(db, workerId);
+  return { name: entry.name, waiting, headWorkerId: head, ahead, blocked: waiting ? queueBlockedReason(entry) : null };
 }
 
 export function queueStatesOf(db: Db, workerIds: readonly number[]): Map<number, WorkerQueueState> {
@@ -44,11 +53,24 @@ export function queueStatesOf(db: Db, workerIds: readonly number[]): Map<number,
   }));
 }
 
+const waitsFor = (state: WorkerQueueState, workerId: number) =>
+  state.headWorkerId === null || state.headWorkerId === workerId ? null : state.headWorkerId;
+
 export function queueWaitingConflict(db: Db, workerId: number): string | null {
-  if (!queueWaiting(db, workerId)) return null;
-  const head = queueStateOf(db, workerId)?.headWorkerId;
-  const wait = head === null || head === undefined || head === workerId ? "" : `，等 #${head} 收工后才轮到它`;
-  return `Worker #${workerId} 还在排队${wait}，尚未开工，现在不能发消息或改时限；不需要了用 ${HUB_COMMAND} worker end ${workerId} 取消`;
+  const state = queueWaiting(db, workerId) ? queueStateOf(db, workerId) : null;
+  if (state === null) return null;
+  const head = waitsFor(state, workerId);
+  const why = state.blocked !== null ? `轮到它时没能开工（${state.blocked}），需要处理` : head === null ? "" : `，等 #${head} 收工后才轮到它`;
+  return `Worker #${workerId} 还在排队${why}，尚未开工，现在不能发消息或改时限；不需要了用 ${HUB_COMMAND} worker end ${workerId} 取消`;
+}
+
+/** The state column of `worker list` / `worker show` for a Worker that has not started yet. */
+export function queueWaitingLabel(state: WorkerQueueState | undefined | null, workerId: number, showName: boolean): string {
+  const blocked = state?.blocked != null;
+  if (!showName || !state) return blocked ? "排队中（开工受阻，需要处理）" : "排队中（未开工）";
+  const head = waitsFor(state, workerId);
+  const detail = blocked ? "开工受阻，需要处理" : head === null ? "" : `等 #${head} 收工`;
+  return `排队中（队列 ${state.name}，${detail === "" ? "" : `${detail}，`}未开工）`;
 }
 
 export function queueStateText(state: WorkerQueueState, workerId: number): string {
@@ -57,8 +79,12 @@ export function queueStateText(state: WorkerQueueState, workerId: number): strin
       ? `队列 ${state.name}：它在队首，已按原流程开工；同队后派的 Worker 等它收工后依次开工。`
       : `队列 ${state.name}：已轮到它并按原流程开工。`;
   }
+  if (state.blocked !== null) {
+    return `队列 ${state.name}：轮到它时没能开工（${state.blocked}），仍未开工，需要处理：` +
+      `解决后用 ${HUB_COMMAND} worker end ${workerId} 取消它，同队下一个会接着开工；需要的话重新派。`;
+  }
   const ahead = state.ahead > 1 ? `，前面还有 ${state.ahead} 个` : "";
-  const head = state.headWorkerId === null ? "" : `，等 #${state.headWorkerId} 收工`;
-  return `队列 ${state.name}：已排队${head}${ahead}，尚未开工（没建目录、没跑准备命令、没发任务、不计时）。` +
+  const head = waitsFor(state, workerId);
+  return `队列 ${state.name}：已排队${head === null ? "" : `，等 #${head} 收工`}${ahead}，尚未开工（没建目录、没跑准备命令、没发任务、不计时）。` +
     `轮到它时自动开工，不需要了用 ${HUB_COMMAND} worker end ${workerId} 取消。`;
 }

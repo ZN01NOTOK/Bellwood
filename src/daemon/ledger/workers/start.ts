@@ -54,7 +54,7 @@ import { isWorkerInFlight } from "./lines.ts";
 import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
 import { WORKTREE_DIRTY_NOTE, describeWorkspace, newReviewJson, notStarted, validMaxTimeMs, validTask } from "./text.ts";
 import { requireSandboxRequest } from "./sandbox.ts";
-import { admitQueueHeadIn, enqueueWorkerIn } from "./queue.ts";
+import { admitQueueHeadIn, enqueueWorkerIn, queueStartRefusal } from "./queue.ts";
 import { queueStateOf, queueStateText } from "./queue-state.ts";
 import { workerQueueConflict } from "../../../shared/worker-queue.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
@@ -407,7 +407,8 @@ function dispatchIn(
   }
   const queueError = workerQueueConflict({ ...args });
   if (queueError !== null) throw fail("invalid", queueError);
-  if (args.queue !== undefined && w.ctx.workerExit?.enroll) throw fail("invalid", "本机已启用受保护启动，暂不支持排队派工");
+  const queueRefusal = args.queue === undefined ? null : queueStartRefusal(w);
+  if (queueRefusal !== null) throw fail("invalid", queueRefusal);
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
   const scope = context.dispatchScope;

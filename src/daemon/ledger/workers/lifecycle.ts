@@ -214,7 +214,7 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
   const interruptNote = interrupted ? "已打断正在跑的那一轮。" : "";
   const queueNote = queueNext === null ? "" : queueNext.error === null
     ? ` 同队的 Worker #${queueNext.workerId} 已轮到，按原流程开工。`
-    : ` 同队的 Worker #${queueNext.workerId} 轮到时开工出错（${queueNext.error}），它仍在排队、没有开工；处理后可收工取消并重派。`;
+    : ` 同队的 Worker #${queueNext.workerId} 轮到时没能开工（${queueNext.error}），它仍在排队、没有开工，需要处理：解决后用 ${HUB_COMMAND} worker end ${queueNext.workerId} 取消，同队下一个会接着开工。`;
   return {
     text: `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}${queueNote}`,
     data: { worker: toWorkerRecord(ended) },

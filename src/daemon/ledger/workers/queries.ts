@@ -16,7 +16,7 @@ import { isWorktreeCleaned } from "./cleanup.ts";
 import { mainFolderOf, projectRow, SELECT_WORKER_WITH_ROLE, workerRow, workerSession } from "./ctx.ts";
 import { describeWorkspace, notStarted, worktreeLabel } from "./text.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
-import { queueStatesOf } from "./queue-state.ts";
+import { queueStatesOf, queueWaitingLabel } from "./queue-state.ts";
 
 /** Ended Workers are capped at WORKER_LIST_RECENT_ENDED so hundreds of entries do not flood the PM context; recency uses updated_at, not id. */
 export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.list">, showGroups = false): HubResult<"worker.list"> {
@@ -87,8 +87,7 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     const session = sessions[index]!;
     const where = x.workspace === "worktree" ? worktreeLabel(x) : x.project_id === null ? "未绑定项目（只读侧聊）" : "主文件夹";
     const queue = queues.get(x.id);
-    const waitingText = showGroups && queue ? `排队中（队列 ${queue.name}，等 #${queue.headWorkerId} 收工，未开工）` : "排队中（未开工）";
-    const state = queue?.waiting ? waitingText : formatWorkerState({
+    const state = queue?.waiting ? queueWaitingLabel(queue, x.id, showGroups) : formatWorkerState({
       status: x.status, notStarted: notStarted(x), live: w.sessions.liveOf(session.id),
       sandboxApprovalPending: x.status !== "ended" && w.sandboxApprovals.isPendingForWorker(x.id),
       lastTurnOutcome: turns.get(session.id)?.outcome ?? null, runningTurn: turns.get(session.id)?.status === "running", lastEventAt: session.lastEventAt, now,

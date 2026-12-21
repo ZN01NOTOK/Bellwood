@@ -44,7 +44,13 @@ const reports = (state: StateSnapshot, conversationId: number) =>
   });
 const waitReport = (client: Client, conversationId: number, workerId: number) =>
   waitUntil(`report from #${workerId}`, async () => (reports(await client.state(), conversationId).includes(workerId) ? true : undefined), 30_000);
-const outputs = () => env.bashRuns().map((r) => r.output);
+/** Outputs of the PM's hub commands whose text contains `needle`, once `count` of them have finished and been logged. */
+const runsOf = (needle: string, count = 1) =>
+  waitUntil(`${count} finished run(s) of ${needle}`, () => {
+    const found = env.bashRuns().filter((r) => r.command.includes(needle)).map((r) => r.output);
+    return found.length >= count ? found : undefined;
+  }, 20_000);
+const title = (t: string) => `--title "${t}"`;
 
 describe("worker queue end to end", { timeout: 120_000 }, () => {
   it.skipIf(!sandboxAllowsNestedSandbox())("runs A, B, C one after another across a restart, cancels the middle one, and leaves plain and other-project dispatch alone", async () => {
@@ -75,7 +81,7 @@ describe("worker queue end to end", { timeout: 120_000 }, () => {
     await client.post(pm.conversationId, "QUEUE-GO");
     await waitReport(client, pm.conversationId, 1);
     await waitReport(client, pm.conversationId, 4);
-    const [, a, b, c, e] = outputs();
+    const [a, b, c, e] = await Promise.all(["A", "B", "C", "E"].map(async (t) => (await runsOf(title(t)))[0]!));
     expect(a).toContain("队列 lab：它在队首");
     expect(b).toMatch(/等 #1 收工[\s\S]*尚未开工/);
     expect(c).toMatch(/前面还有 2 个/);
@@ -86,7 +92,7 @@ describe("worker queue end to end", { timeout: 120_000 }, () => {
     const second = await client.createPm({ name: "乙", persona: "队列乙的习惯", folder: other });
     await client.post(second.conversationId, "QUEUE-X");
     await waitReport(client, second.conversationId, 5);
-    expect(outputs().at(-1)).toContain("它在队首");
+    expect((await runsOf(title("X")))[0]).toContain("它在队首");
 
     await daemon.terminate();
     daemon = await env.start();
@@ -97,7 +103,7 @@ describe("worker queue end to end", { timeout: 120_000 }, () => {
 
     await client.post(pm.conversationId, "QUEUE-CANCEL");
     await waitUntil("B cancelled", () => (query<{ status: string }>("SELECT status FROM workers WHERE id=2")[0]!.status === "ended" ? true : undefined), 20_000);
-    const [list, send, end] = outputs().slice(-3);
+    const [list, send, end] = await Promise.all([`${hub} worker list`, "worker send 2", "worker end 2"].map(async (c) => (await runsOf(c))[0]!));
     expect(list).toMatch(/#2 B，排队中（队列 lab，等 #1 收工，未开工）/);
     expect(send).toContain("还在排队");
     expect(end).toContain("从没开工");
@@ -106,7 +112,7 @@ describe("worker queue end to end", { timeout: 120_000 }, () => {
 
     await client.post(pm.conversationId, "QUEUE-END");
     await waitReport(client, pm.conversationId, 3);
-    const [handoff, repeat] = outputs().slice(-2);
+    const [handoff, repeat] = await runsOf("worker end 1", 2);
     expect(handoff).toContain("同队的 Worker #3 已轮到");
     expect(repeat).toContain("什么也没做");
     expect(procs(2)).toEqual([]);
@@ -115,6 +121,11 @@ describe("worker queue end to end", { timeout: 120_000 }, () => {
     expect(env.stdinTextsOf(procs(3)[0]!.pid)[0]).toMatch(/^你是 Worker #3（C）。[\s\S]*# 你的任务\n\nTask C/);
     expect(markers(marks).filter((m) => m === "2")).toEqual([]);
     expect(markers(marks).filter((m) => m === "3")).toEqual(["3"]);
+    expect(markers(marks).filter((m) => ["1", "2", "3"].includes(m))).toEqual(["1", "3"]);
+    expect(query<{ w: number }>("SELECT worker_id w FROM messages WHERE sender='pm' AND worker_id IN (1, 2, 3) ORDER BY id").map((r) => r.w)).toEqual([1, 3]);
+    expect(query<{ id: number; status: string }>("SELECT id, status FROM workers WHERE id IN (1, 2, 3) ORDER BY id")).toEqual([
+      { id: 1, status: "ended" }, { id: 2, status: "ended" }, { id: 3, status: "open" },
+    ]);
     await daemon.terminate();
   });
 });

@@ -1,5 +1,5 @@
 import { currentGroup } from "./task-groups.ts";
-import { queueEntryOf, queueStateOf, queueStateText } from "./workers/queue-state.ts";
+import { queueEntryOf, queueStateOf, queueStateText, queueWaitingLabel } from "./workers/queue-state.ts";
 import type { AgentSessionRow, ConversationId, SessionId, WorkerRecord } from "../../shared/domain.ts";
 import { formatCount } from "../../shared/count-format.ts";
 import type { HubArgs, HubResult, WorkerPrProbeResult } from "../../shared/hub.ts";
@@ -154,8 +154,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
 
     const awaitingSandbox = worker.status !== "ended" && sandboxApprovalPending(db, worker.id);
     const queue = queueStateOf(db, worker.id);
-    const waitingText = showGroups && queue ? `排队中（队列 ${queue.name}，等 #${queue.headWorkerId} 收工，未开工）` : "排队中（未开工）";
-    const state = queue?.waiting ? waitingText : formatWorkerState({
+    const state = queue?.waiting ? queueWaitingLabel(queue, worker.id, showGroups) : formatWorkerState({
       status: worker.status, sandboxApprovalPending: awaitingSandbox, notStarted: notStarted(worker), live,
       lastTurnOutcome: lastEnded?.outcome ?? null, runningTurn: current !== null,
       lastEventAt: session.lastEventAt, now: t,

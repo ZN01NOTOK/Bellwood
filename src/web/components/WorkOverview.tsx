@@ -187,7 +187,7 @@ export const OverviewBody = memo(function OverviewBody({
           <ul className="work-item-list">
             {items.map((item) => (
               <WorkItemRow
-                key={item.key}
+                key={item.kind === "group" ? routeKey + "/" + item.key : item.key}
                 item={item}
                 readOnly={readOnly}
                 workerByKey={workerByKey}

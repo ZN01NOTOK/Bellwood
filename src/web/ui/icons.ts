@@ -23,6 +23,7 @@ import {
   CirclePlay as LucideCirclePlay,
   CircleX as LucideCircleX,
   Clock as LucideClock,
+  Clock3 as LucideClock3,
   Code as LucideCode,
   Copy as LucideCopy,
   Download as LucideDownload,
@@ -38,6 +39,7 @@ import {
   ImageOff as LucideImageOff,
   Info as LucideInfo,
   Laptop as LucideLaptop,
+  LoaderCircle as LucideLoaderCircle,
   Maximize2 as LucideMaximize2,
   Minimize2 as LucideMinimize2,
   Minus as LucideMinus,
@@ -243,6 +245,7 @@ export const CircleCheck = smooth(LucideCircleCheck, "CircleCheck");
 export const CirclePlay = smooth(LucideCirclePlay, "CirclePlay");
 export const CircleX = smooth(LucideCircleX, "CircleX");
 export const Clock = smooth(LucideClock, "Clock");
+export const Clock3 = smooth(LucideClock3, "Clock3");
 export const Code = smooth(LucideCode, "Code");
 export const Copy = smooth(LucideCopy, "Copy");
 export const Download = smooth(LucideDownload, "Download");
@@ -258,6 +261,7 @@ export const Globe = smooth(LucideGlobe, "Globe");
 export const ImageOff = smooth(LucideImageOff, "ImageOff");
 export const Info = smooth(LucideInfo, "Info");
 export const Laptop = smooth(LucideLaptop, "Laptop");
+export const LoaderCircle = smooth(LucideLoaderCircle, "LoaderCircle");
 export const Maximize2 = smooth(LucideMaximize2, "Maximize2");
 export const Minimize2 = smooth(LucideMinimize2, "Minimize2");
 export const Minus = smooth(LucideMinus, "Minus");

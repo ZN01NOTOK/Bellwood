@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WORK_CAPABILITIES, type GroupReport, type HistoryItem, type WorkPage } from "../shared/task-groups.ts";
 import { createClient, type HubClient } from "./client.ts";
 import { ThreadCard } from "./components/ThreadCard.tsx";
 import { CompletedGroupRow } from "./components/CompletedTab.tsx";
+import { GroupRow } from "./components/WorkOverviewRows.tsx";
 import { workerEventOf } from "../shared/domain.ts";
 import { DeviceScope } from "./device-scope.tsx";
 import { workersOf } from "./selectors.ts";
@@ -11,7 +12,7 @@ import { applyChange, initialState, reducer } from "./state.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, makeWorkerLine } from "./test-utils.ts";
 import { workItemsOf } from "./work-overview-model.ts";
 import { useWorkPage } from "./useWorkPage.ts";
-import { WorkVisit, type WorkAccess } from "./work-visit.ts";
+import { WorkContext, WorkVisit, type WorkAccess } from "./work-visit.ts";
 import { activityFact, groupSummary, reportLabel, reportStatus, sourceLabel } from "./worker-facts.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -137,6 +138,37 @@ function access(pmId: number, online = true): WorkAccess {
   return { pageId: "same", pmId, pmConversationId: 3, online, revision: "1", visible: true,
     visit: new WorkVisit({ view: "history" }), open: vi.fn(), back: vi.fn(), reset: vi.fn(), revoke: vi.fn() };
 }
+
+it("separates live group disclosure, Worker navigation and group details", () => {
+  const scope = access(1);
+  scope.visit.reset();
+  const openWorker = vi.fn();
+  const [item] = workItemsOf([], workersOf(reviewState("stable"), 1));
+  if (item?.kind !== "group") throw new Error("Expected a live group");
+  const view = (group: typeof item) => <WorkContext.Provider value={scope}>
+    <ul><GroupRow item={group} onOpenWorker={openWorker} /></ul>
+  </WorkContext.Provider>;
+  const { container, rerender } = render(view(item));
+  const toggle = screen.getByRole("button", { expanded: false });
+  const details = screen.getByRole("button", { name: "View group details for Review G12" });
+  expect(container.querySelector("button button, [data-nested]")).toBeNull();
+  fireEvent.click(toggle.querySelector(".work-item-lead svg")!);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(container.querySelectorAll("[data-nested]")).toHaveLength(3);
+  expect(container.querySelector('[data-status="waiting_pm"]')).toHaveClass("lucide-clock-3");
+  expect(container.querySelector('[data-status="failed"]')).toHaveTextContent("Failed");
+  rerender(view({ ...item, workers: item.workers.map(w => w.activityUnknown ? w : { ...w, activity: "working" }) }));
+  expect(container.querySelectorAll(".lucide-loader-circle")).toHaveLength(2);
+  expect(container.querySelector('[data-worker-id="5"] .work-status-icon')).toBeNull();
+  fireEvent.click(container.querySelector('[data-nested] button')!);
+  expect(openWorker).toHaveBeenCalledWith(item.workers[0]!.conversationId);
+  expect(scope.open).not.toHaveBeenCalled();
+  fireEvent.click(details);
+  expect(scope.open).toHaveBeenCalledExactlyOnceWith({ view: "group", groupId: 12 });
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(toggle.querySelector(".work-item-title")!);
+  expect(container.querySelector("[data-nested]")).toBeNull();
+});
 
 function List({ scope }: { scope: WorkAccess }) {
   const list = useWorkPage(scope, { window: "groups", search: "Export" });

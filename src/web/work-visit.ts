@@ -9,6 +9,7 @@ export type WorkTarget =
 
 export interface WorkAnchor {
   key: string;
+  openGroup?: string;
   control: string;
   offset: number;
   next?: string;

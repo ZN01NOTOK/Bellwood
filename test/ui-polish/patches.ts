@@ -60,6 +60,7 @@ export const PATCH_NAMES = [
   "quota-max",
   "provider-installing",
   "provider-login-code",
+  "provider-claude-signed-out",
   "provider-failed",
   "vendor-sync-preview",
   "browsers-multi",
@@ -617,6 +618,8 @@ const PATCHES: Record<PatchName, (page: Page) => Promise<unknown>> = {
       ],
     }),
   "provider-installing": (page) => providers(page, (v) => (v === "agy" ? { installed: false, version: null, accountSummary: null, canInstall: true, canUpdate: false, canSignOut: false, availability: "not_installed", job: job("running", INSTALL_LOG.split("\n").slice(0, 2).join("\n")) } : {})),
+  "provider-claude-signed-out": (page) =>
+    providers(page, (vendor) => vendor === "claude" ? { availability: "signed_out", accountSummary: null, canSignOut: false } : {}),
   "provider-login-code": (page) =>
     providers(page, (v) =>
       v === "deepseek"

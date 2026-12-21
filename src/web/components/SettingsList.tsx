@@ -1,33 +1,49 @@
-import { ChevronDown } from "../ui/icons.ts";
+import { ArrowLeft, ChevronDown } from "../ui/icons.ts";
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
+import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 
 export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
 
 export const SETTINGS_CLOSE = "settings-close";
 
-/** The fixed bar over a Settings page: its lead lines up with the page column, Close sits at the sheet's right edge. */
-export function SettingsTopBar({ close, children }: { close: ReactNode; children: ReactNode }) {
-  return (
-    <header data-window-drag className="settings-topbar">
-      <div className="settings-topbar-lead">{children}</div>
-      {close}
-    </header>
-  );
+function showOverflowTitle({ currentTarget }: React.MouseEvent<HTMLElement>) {
+  if (currentTarget.scrollWidth > currentTarget.clientWidth) currentTarget.title = currentTarget.textContent ?? "";
+  else currentTarget.removeAttribute("title");
 }
 
-/** `meta` is smaller text that shares the title's baseline; `children` are controls centered in the bar. */
-export function SettingsPageHeader({ title, meta, close, children }: { title: string; meta?: ReactNode; close: ReactNode; children?: ReactNode }) {
+export function SettingsPageHeader({
+  title, meta, back, close, children,
+}: {
+  title: string;
+  meta?: ReactNode;
+  back?: { label: string; onClick: () => void } | null;
+  close: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <SettingsTopBar close={close}>
-      <div className="flex min-w-0 flex-1 items-baseline gap-3">
-        <h2 className="type-page-title min-w-0 flex-1 truncate text-foreground">{title}</h2>
-        {meta}
+    <header data-window-drag className="settings-topbar">
+      <div className="settings-topbar-lead">
+        {back && (
+          <Button type="button" data-no-drag variant="ghost" size="icon" className="-ml-2 shrink-0" aria-label={back.label} onClick={back.onClick}>
+            <ArrowLeft strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        )}
+        <div className="flex min-w-0 flex-1 items-baseline gap-3">
+          <h2
+            className="type-page-title min-w-0 truncate text-foreground"
+            onMouseEnter={showOverflowTitle}
+          >
+            {title}
+          </h2>
+          {meta}
+        </div>
+        {children}
       </div>
-      {children}
-    </SettingsTopBar>
+      {close}
+    </header>
   );
 }
 
@@ -138,7 +154,14 @@ export function SettingsRow({
 }) {
   const id = useId();
   const labelText = (
-    <label htmlFor={id} title={label} className="info-label type-row truncate text-foreground">
+    <label
+      htmlFor={id}
+      title={label}
+      onMouseEnter={(event) => {
+        if (event.currentTarget.closest(".settings-workspace")) showOverflowTitle(event);
+      }}
+      className="info-label type-row truncate text-foreground"
+    >
       {label}
     </label>
   );

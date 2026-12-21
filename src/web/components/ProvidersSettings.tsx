@@ -663,7 +663,7 @@ export function ProvidersSettings({
         ) : (
           <DesktopProvidersHeader
             drillBackLabel={drillActive && labels ? labels.drillBackLabel : null}
-            drillTitle={drillActive && labels ? labels.drillTitle : null}
+            drillTitle={drillActive && labels ? labels.ariaLabel : null}
             pageMeta={readyCount !== null && <span className="settings-head-meta">{`${readyCount} of ${model.status?.providers.length ?? 0} ready`}</span>}
             pageAction={<ProvidersRefresh model={model} />}
             action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}

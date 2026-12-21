@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronLeft, X } from "../ui/icons.ts";
+import { ChevronLeft, X } from "../ui/icons.ts";
 import type { ReactNode } from "react";
 import type { ProviderStatusItem } from "../../shared/index.ts";
 import { cn } from "../lib/utils.ts";
@@ -10,7 +10,7 @@ import {
 } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
 import { ProviderAccountBody, ProviderSignInBody } from "./ProviderDetailPanels.tsx";
-import { InfoAction, SETTINGS_CLOSE, SettingsPageHeader, SettingsTopBar } from "./SettingsList.tsx";
+import { InfoAction, SETTINGS_CLOSE, SettingsPageHeader } from "./SettingsList.tsx";
 import { VendorSyncDetailBody, VendorSyncDetailFooter, VendorSyncRescanAction } from "./VendorSyncSettings.tsx";
 
 export type ActiveDetail =
@@ -89,40 +89,15 @@ export function DesktopProvidersHeader({
   onClose?: () => void;
 }) {
   const drilled = drillBackLabel !== null && drillTitle !== null;
-  const close = onClose !== undefined && <CloseSettingsButton onClose={onClose} />;
-  if (!drilled) {
-    return (
-      <SettingsPageHeader title="Providers" meta={pageMeta} close={close}>
-        {pageAction}
-      </SettingsPageHeader>
-    );
-  }
   return (
-    <SettingsTopBar close={close}>
-      <div className="providers-header flex min-w-0 flex-1 items-center gap-2">
-        <button
-          type="button"
-          data-no-drag
-          aria-label={drillBackLabel}
-          title={drillBackLabel}
-          className="info-action touch-target inline-flex min-w-0 max-w-44 shrink items-center gap-2"
-          onClick={onDrillBack}
-        >
-          <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-          <span className="providers-header-crumb truncate">{drillBackLabel}</span>
-        </button>
-        <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-disabled-foreground">
-          /
-        </span>
-        <h2
-          title={drillTitle}
-          className={cn("type-page-title text-foreground", drillBackLabel !== "Providers" ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 truncate")}
-        >
-          {drillTitle}
-        </h2>
-      </div>
-      {action}
-    </SettingsTopBar>
+    <SettingsPageHeader
+      title={drilled ? drillTitle : "Providers"}
+      meta={drilled ? null : pageMeta}
+      back={drilled ? { label: drillBackLabel, onClick: onDrillBack } : null}
+      close={onClose && <CloseSettingsButton onClose={onClose} />}
+    >
+      {drilled ? action : pageAction}
+    </SettingsPageHeader>
   );
 }
 
@@ -192,60 +167,6 @@ export function MobileProvidersHeader({
   );
 }
 
-/** The detail column's own bar: same height and keyline as the list's bar, title on the detail column's gutter. */
-function SplitDetailHeader({
-  title,
-  backLabel,
-  action,
-  onBack,
-  onDone,
-  onClose,
-}: {
-  title: string;
-  backLabel: string | null;
-  action?: ReactNode;
-  onBack: () => void;
-  onDone: () => void;
-  onClose?: () => void;
-}) {
-  return (
-    <SettingsTopBar close={onClose !== undefined && <CloseSettingsButton onClose={onClose} />}>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {backLabel !== null && (
-          <>
-            <button
-              type="button"
-              data-no-drag
-              title={backLabel}
-              className="info-action touch-target inline-flex min-w-0 max-w-40 shrink items-center gap-2"
-              onClick={onBack}
-            >
-              <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{backLabel}</span>
-            </button>
-            <span aria-hidden="true" className="shrink-0 text-minor text-disabled-foreground">
-              /
-            </span>
-          </>
-        )}
-        <h3
-          title={title}
-          className={cn(
-            "type-page-title text-foreground",
-            backLabel !== null ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate",
-          )}
-        >
-          {title}
-        </h3>
-      </div>
-      {action}
-      <InfoAction data-no-drag className="shrink-0" onClick={onDone}>
-        Done
-      </InfoAction>
-    </SettingsTopBar>
-  );
-}
-
 export function ProvidersDetailPane({
   activeDetail,
   labels,
@@ -288,14 +209,14 @@ export function ProvidersDetailPane({
       )}
     >
       {split && (
-        <SplitDetailHeader
+        <SettingsPageHeader
           title={labels.splitTitle}
-          backLabel={labels.splitBackLabel}
-          action={activeDetail.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
-          onBack={onStepBack}
-          onDone={onCloseDetail}
-          onClose={onCloseSettings}
-        />
+          back={labels.splitBackLabel === null ? null : { label: labels.splitBackLabel, onClick: onStepBack }}
+          close={onCloseSettings && <CloseSettingsButton onClose={onCloseSettings} />}
+        >
+          {activeDetail.kind === "vendor-sync" && <VendorSyncRescanAction vendor={vendor} noDrag />}
+          <InfoAction data-no-drag className="shrink-0" onClick={onCloseDetail}>Done</InfoAction>
+        </SettingsPageHeader>
       )}
       <div
         className={cn(
@@ -324,6 +245,7 @@ export function ProvidersDetailPane({
             />
           ) : (
             <ProviderAccountBody
+              mobile={mobile}
               key={activeDetail.id}
               item={activeDetail.item}
               model={model}

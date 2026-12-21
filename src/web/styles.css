@@ -2985,16 +2985,8 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   .providers-master {
     container: providers-master / inline-size;
   }
-  .providers-header {
-    container: providers-header / inline-size;
-  }
   @container providers-master (max-width: 28rem) {
     .provider-row-version {
-      display: none;
-    }
-  }
-  @container providers-header (max-width: 24rem) {
-    .providers-header-crumb {
       display: none;
     }
   }
@@ -3154,24 +3146,19 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 }
 .settings-category-header,
 .settings-workspace .settings-topbar {
-  height: 3.625rem;
+  height: 3.5rem;
 }
 .settings-category-header {
   font-size: var(--text-title);
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.5rem;
   color: var(--foreground);
 }
 .settings-workspace .settings-topbar {
   position: relative;
-  padding-inline-end: 0.375rem;
+  column-gap: 0.5rem;
+  padding-inline-end: 0.5rem;
   border-bottom: 0;
-}
-.settings-workspace .settings-topbar h2 {
-  font-size: var(--text-body);
-  font-weight: 400;
-  line-height: 1.5rem;
-  letter-spacing: normal;
 }
 .settings-category-list {
   min-height: 2.75rem;
@@ -3187,6 +3174,8 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   color: var(--list-ink);
 }
 @media (min-width: 720px) {
+  .settings-category-list { padding-block-start: 0; }
+  .settings-cat { min-height: 2.5rem; }
   .settings-cat:hover { background: var(--list-hover); }
   .settings-cat[data-state="active"] {
     background: var(--row-selected);
@@ -3197,7 +3186,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 .settings-workspace .settings-topbar,
 .settings-workspace .settings-footer {
   --settings-gutter: max(clamp(1rem, 5cqi, 2rem), (100cqi - 34rem) / 2);
-  --settings-body-end: max(2.5rem, var(--settings-gutter));
+  --settings-body-end: max(3rem, var(--settings-gutter));
 }
 .settings-workspace .settings-col {
   margin-inline-end: var(--settings-body-end);
@@ -3205,6 +3194,10 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 }
 .settings-workspace .settings-footer {
   padding-inline-end: var(--settings-body-end);
+}
+.settings-workspace .settings-topbar-lead {
+  flex-basis: calc(var(--settings-page) - var(--settings-gutter) - var(--settings-body-end));
+  gap: 0.5rem;
 }
 .settings-workspace .settings-footer,
 .settings-subsurface .vendor-sync-drawer-footer {
@@ -3270,6 +3263,12 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 .providers-split-detail { grid-area: 1 / 2 / 3 / 3; }
 .settings-scroll.providers-master {
   container-name: settings-page providers-master;
+}
+.settings-workspace .provider-row-version {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settings-topbar {
   display: flex;
@@ -3520,16 +3519,24 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 .settings-ui .info-select .info-chevron {
   color: currentColor;
 }
-.settings-workspace .settings-ui .info-select:not(:disabled) {
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
+.settings-workspace .settings-ui :is(.info-select, button.info-action, .info-toolbar-action, .btn-primary) {
+  height: 2rem;
+  padding-inline: 0.75rem;
   font-size: var(--text-nav);
   font-weight: 400;
 }
-.settings-workspace .settings-ui .info-select:hover:not(:disabled),
-.settings-workspace .settings-ui .info-select[data-state="open"]:not(:disabled) {
-  background: var(--preferences-hover);
+.settings-workspace .settings-ui .info-tab {
+  font-size: var(--text-nav);
+  font-weight: 400;
+}
+.settings-workspace .settings-ui [data-slot="settings-row"] > .info-tabs {
+  margin-bottom: 0;
+}
+.settings-workspace :where(.settings-ui) .info-sec {
+  margin-bottom: 1rem;
+}
+.settings-workspace :where(.settings-ui) .info-card .info-row {
+  min-height: 2.5rem;
 }
 .settings-ui button.info-action-primary:not(:disabled) {
   background: var(--action-primary);
@@ -3745,9 +3752,9 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 .settings-general > .info-sec > .info-card > .info-row,
 .settings-preference {
   width: 100%;
-  min-height: 3.3125rem;
+  min-height: 2.5rem;
   margin-inline: 0;
-  padding: 0.5rem 0;
+  padding: 0.25rem 0;
 }
 .settings-preference {
   display: flex;
@@ -3768,11 +3775,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 }
 .settings-general .info-card > .info-row:has(.info-detail) { min-height: 4.125rem; }
 .settings-workspace .settings-ui .settings-value-trigger {
-  min-height: 2rem;
   flex-shrink: 0;
-  margin-inline-end: -0.75rem;
-  padding-inline: 0.75rem;
-  border-radius: var(--radius-pill);
 }
 .settings-value-trigger .info-chevron { color: var(--muted-foreground); }
 .settings-value-trigger:focus-visible {

@@ -1,15 +1,16 @@
 import { createActionExecutor } from "../../actions/executor.ts";
 import { PassThrough, Writable } from "node:stream";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createSessionStore, openStore } from "../../store/index.ts";
+import { createSessionTmpStore } from "../../session-tmp.ts";
 import { createLedger } from "../ledger.ts";
 import { ClaudeDriver } from "../../../vendors/claude/driver.ts";
 import { CodexDriver } from "../../../vendors/codex/driver.ts";
 import { answerCodexAppApproval, createCodexAppApprovalState } from "../../../vendors/codex/app-approval.ts";
 import { answerServerRequest } from "../../../vendors/codex/server-requests.ts";
 import type { CodexDriverHost, Proc, SessionState } from "../../../vendors/codex/driver-state.ts";
-import { APP_APPROVAL_WAIT_MAX_MS, PM_ARCHIVE_RETENTION_MS } from "../../../shared/limits.ts";
+import { APP_APPROVAL_WAIT_MAX_MS, PM_ARCHIVE_RETENTION_MS, WORKER_RELEASE_RETRY_MS } from "../../../shared/limits.ts";
 import { createLocalTargetPort } from "../../router/target-port.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HubArgs } from "../../../shared/hub.ts";
@@ -102,7 +103,7 @@ function endFixture(complete = true) {
   const { sessionId, workerId } = e;
   const store = createSessionStore(f.db);
   const prepareLaunch = async () => { throw new Error("Unexpected launch"); };
-  const options = { workerExit: exit, store, executablePath: "unused", prepareLaunch };
+  const options = { workerExit: exit, store, executablePath: "unused", prepareLaunch, onSessionQuiescent: exit.recheck };
   class Driver extends ClaudeDriver {
     closing() {
       const st = this.state(sessionId);
@@ -119,11 +120,12 @@ function endFixture(complete = true) {
     driver.send(sessionId, { messageIds: [id], executionId, source: "system", rider: true, text: "reminder" });
   const revoke = vi.fn();
   const reap = vi.fn(async () => ({ complete }));
-  const remove = vi.fn(async () => true);
+  const sessionTmp = createSessionTmpStore({ ledgerFile: join(f.root, "state", "session-tmp.json"), tmpRoot: f.root });
+  const remove = vi.spyOn(sessionTmp, "remove");
   const ended = vi.fn();
   const handle = createSessionEndHandler({
     driver, ledger: f.ledger, workerExit: exit, tokens: { revoke }, reapSessionProcesses: reap,
-    sessionTmp: { remove }, onSessionEnded: ended,
+    sessionTmp, onSessionEnded: ended,
   });
   const action = () => listActions(f.db).find((a): a is ActionRow<"session.end"> =>
     a.type === "session.end" && a.params.sessionId === sessionId)!;
@@ -132,7 +134,7 @@ function endFixture(complete = true) {
     return action();
   };
   store.update(sessionId, { status: "running", pid: 9999999 });
-  return { e, store, vendor, deliver, handle, action, stop, revoke, reap, remove, ended };
+  return { e, store, vendor, deliver, handle, action, stop, revoke, reap, remove, ended, sessionTmp };
 }
 
 it.each(["released", "renewed", "held", "never delivered", "unverified"])("persists the end action after %s", async mode => {
@@ -395,11 +397,11 @@ it.each(["accept", "decline", "closed"])("tracks the last native permission chec
 });
 
 function blockedGrant() {
-  const { state, e, allow, queued, notices } = appFixture();
+  const { state, e, allow, queued, notices, request } = appFixture();
   let finish!: (error?: Error) => void;
   let started!: () => void;
   const writing = new Promise<void>(resolve => { started = resolve; });
-  const stdin = new Writable({ write(_chunk, _encoding, callback) { finish = callback; started(); } });
+  const stdin = new Writable({ highWaterMark: 1, write(_chunk, _encoding, callback) { finish = callback; started(); } });
   stdin.on("error", () => {});
   const write = vi.spyOn(stdin, "write");
   const host = {
@@ -419,7 +421,7 @@ function blockedGrant() {
     const { id, result } = JSON.parse(String(line));
     return [id, result.action];
   });
-  return { state, st, e, stdin, send, id, lines, writing, finish: (err?: Error) => finish(err), click: () => allow(id), queued, notices };
+  return { state, st, e, stdin, send, id, lines, writing, finish: (err?: Error) => finish(err), click: () => allow(id), queued, notices, request };
 }
 
 it.each(["success", "error", "close", "cancel", "exit", "timeout", "shutdown"])("keeps a blocked grant through replay until %s", async mode => {
@@ -1003,6 +1005,93 @@ it("holds through the last native write even when the first clears the card", as
   expect(f.db.all("SELECT * FROM worker_resource_holds")).toEqual([]);
 });
 
+it.each(["success", "error", "close", "cancel", "exit", "revoke", "shutdown"])("holds through a cached approval write until %s", async mode => {
+  const { e, id, state, stdin, send, click, lines, writing, finish, queued, notices } = blockedGrant();
+  const driver = connectCodex();
+  const acquire = vi.spyOn(driver, "acquireSessionExclusive");
+  const actions = listActions(f.db);
+  click();
+  await writing;
+  send(2);
+  await flush();
+  expect(grantMarker(id)).toBe(id);
+  expect(lines()).toEqual([[1, "accept"], [2, "accept"]]);
+  finish();
+  await flush();
+  expect(grantMarker(id)).toBeNull();
+  expect(stdin.writableNeedDrain).toBe(true);
+  exit.recheck(e.sessionId);
+  await flush();
+  expect(exit.read(e)).toEqual({ state: "busy", reason: "open" });
+  expect(() => start("rival")).toThrow(/正忙/);
+  expect(acquire).not.toHaveBeenCalled();
+  expect(state.writes.size).toBe(1);
+  send(2);
+  if (mode === "success" || mode === "error") finish(mode === "error" ? new Error("write failed") : undefined);
+  if (mode === "close") stdin.destroy();
+  if (mode === "cancel") state.waits.get("2")!.abort();
+  if (mode === "exit") f.ledger.appApprovals.processEnded(e.sessionId, state.processKey);
+  if (mode === "revoke") f.hub("worker.end", { workerId: e.workerId });
+  if (mode === "shutdown") f.ledger.close();
+  await flush();
+  expect(state.waits.size).toBe(0);
+  expect(state.writes.size).toBe(0);
+  expect(stdin.listenerCount("close")).toBe(0);
+  if (mode !== "success" && mode !== "error") finish();
+  await flush();
+  expect(lines()).toEqual([[1, "accept"], [2, "accept"]]);
+  expect(queued()).toEqual([]);
+  expect(notices()).toEqual([]);
+  if (mode !== "revoke") expect(listActions(f.db)).toEqual(actions);
+  if (mode === "shutdown" || mode === "revoke") {
+    expect(exit.read(e).state).toBe("busy");
+  } else {
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(exit.read(e).state).toBe("confirmed");
+    expect(f.db.all("SELECT * FROM worker_resource_holds")).toEqual([]);
+  }
+});
+
+it("does not count a cached approval as the first grant receipt", async () => {
+  const { e, state, id, click, writing, finish, notices, queued, request } = blockedGrant();
+  click();
+  await writing;
+  const other = createCodexAppApprovalState();
+  const stdin = new PassThrough();
+  await answerCodexAppApproval({ gate: f.ledger.appApprovals, state: other,
+    request: { ...request("2"), processKey: other.processKey }, requestId: 2, stdin });
+  expect(JSON.parse(stdin.read().toString()).result.action).toBe("accept");
+  f.ledger.appApprovals.processEnded(e.sessionId, other.processKey);
+  click();
+  expect(state.writes.size).toBe(1);
+  expect(grantMarker(id)).toBe(id);
+  finish(new Error("first failed"));
+  await flush();
+  checkUnknown(id, e.workerId, notices());
+  expect(queued()).toEqual([]);
+});
+
+it("declines a cached approval superseded before the native write", async () => {
+  const { e, st, state, click, writing, finish, send, notices, lines } = blockedGrant();
+  click();
+  await writing;
+  finish();
+  await flush();
+  send(2);
+  expect(w.appApprovals.broker.busy(e.workerId)).toBe(true);
+  release(e);
+  const next = entries(e).pm();
+  st.executionId = exit.current(e.workerId)!.executionId;
+  await flush();
+  expect(lines()).toEqual([[1, "accept"], [2, "decline"]]);
+  finish();
+  expect(state.waits.size).toBe(0);
+  expect(w.appApprovals.broker.busy(e.workerId)).toBe(false);
+  expect(notices()).toEqual([]);
+  expect(sendAction(next).params.executionId).toBe(st.executionId);
+  expect(st.executionId).not.toBe(e.executionId);
+});
+
 it("protects an archived directory until end cleanup and keeps unrelated legacy sources", async () => {
   const { e, handle, action } = endFixture();
   exit.recheck(e.sessionId);
@@ -1035,6 +1124,13 @@ it("retains the original claim for input accepted while the driver yields its pr
   expect(() => start("rival")).toThrow(/正忙/);
 });
 
+function blockRelease() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const failure = vi.spyOn(console, "error").mockImplementation(() => {});
+  f.db.exec("CREATE TEMP TRIGGER fail_release BEFORE DELETE ON worker_resource_holds BEGIN SELECT RAISE(ABORT,'no_release'); END");
+  return { failure, restore: () => f.db.exec("DROP TRIGGER fail_release") };
+}
+
 it("rechecks the live lease inside the transaction and rolls back a rejected delete", async () => {
   const { e, vendor } = endFixture();
   const check = vendor.workerSessionClosed.bind(vendor);
@@ -1044,22 +1140,142 @@ it("rechecks the live lease inside the transaction and rolls back a rejected del
     if (held && f.db.inTransaction) checkedInTransaction = true;
     return held;
   });
-  const failure = vi.spyOn(console, "error").mockImplementation(() => {});
-  f.db.exec("CREATE TEMP TRIGGER fail_release BEFORE DELETE ON worker_resource_holds BEGIN SELECT RAISE(ABORT,'no_release'); END");
+  const { failure, restore } = blockRelease();
   exit.recheck(e.sessionId);
   await flush();
   expect(checkedInTransaction).toBe(true);
   expect(failure).toHaveBeenCalledWith("Worker release failed", expect.objectContaining({ message: expect.stringContaining("no_release") }));
   expect(exit.read(e)).toEqual({ state: "busy", reason: "draining" });
-  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(false);
+  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(true);
   expect(f.db.get("SELECT execution_id FROM worker_resource_holds")).toEqual({ execution_id: e.executionId });
+  expect(() => start("rival")).toThrow(/正忙/);
+  vi.advanceTimersByTime(WORKER_RELEASE_RETRY_MS);
+  await flush();
+  vi.advanceTimersByTime(WORKER_RELEASE_RETRY_MS);
+  await flush();
+  expect(failure).toHaveBeenCalledTimes(2);
+  expect(exit.read(e)).toEqual({ state: "busy", reason: "draining" });
   const calls = closed.mock.calls.length;
-  f.db.exec("DROP TRIGGER fail_release");
+  restore();
   exit.recheck(e.sessionId);
   await flush();
-  expect(closed).toHaveBeenCalledTimes(calls);
+  expect(closed.mock.calls.length).toBeGreaterThan(calls);
+  expect(exit.read(e).state).toBe("confirmed");
+  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(false);
+  expect(f.db.all("SELECT * FROM worker_resource_holds")).toEqual([]);
+});
+
+it.each(["idle", "ended"])("recovers a rolled-back %s release without a new event", async mode => {
+  const { e, handle, stop, remove, ended, reap, vendor, sessionTmp } = endFixture();
+  const dir = sessionTmp.allocate(e.sessionId);
+  const { failure, restore } = blockRelease();
+  if (mode === "ended") await handle(stop());
+  else exit.recheck(e.sessionId);
+  await flush();
+  expect(failure).toHaveBeenCalledOnce();
   expect(exit.read(e)).toEqual({ state: "busy", reason: "draining" });
-  expect(() => entries(e).pm()).toThrow();
+  expect(remove).not.toHaveBeenCalled();
+  expect(existsSync(dir)).toBe(true);
+  expect(f.ledger.isWorkerCleanable(e.workerId)).toBe(false);
+  expect(() => start("rival")).toThrow(/正忙/);
+  const actions = listActions(f.db);
+  restore();
+  vi.advanceTimersByTime(WORKER_RELEASE_RETRY_MS);
+  await flush();
+  expect(exit.read(e).state).toBe("confirmed");
+  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(false);
+  expect(f.db.all("SELECT * FROM worker_resource_holds")).toEqual([]);
+  exit.recheck(e.sessionId);
+  await flush();
+  for (const effect of [remove, ended, reap]) expect(effect).toHaveBeenCalledTimes(mode === "ended" ? 1 : 0);
+  await remove.mock.results[0]?.value;
+  expect(existsSync(dir)).toBe(mode === "idle");
+  expect(listActions(f.db)).toEqual(actions);
+  expect(start("rival").workerId).not.toBe(e.workerId);
+});
+
+it("retains the failed idle lease through rollback and resumes only committed input", async () => {
+  const { e, vendor } = endFixture();
+  const { restore } = blockRelease();
+  exit.recheck(e.sessionId);
+  await flush();
+  const fence = () => f.db.get("SELECT fence FROM worker_executions WHERE worker_id=?", e.workerId);
+  const before = fence();
+  const actions = listActions(f.db);
+  f.db.exec("CREATE TEMP TRIGGER fail_input BEFORE INSERT ON actions BEGIN SELECT RAISE(ABORT,'no_input'); END");
+  expect(() => entries(e).pm()).toThrow(/no_input/);
+  expect(fence()).toEqual(before);
+  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(true);
+  expect(listActions(f.db)).toEqual(actions);
+  f.db.exec("DROP TRIGGER fail_input");
+  const id = entries(e).post();
+  expect(fence()).not.toEqual(before);
+  restore();
+  vi.advanceTimersByTime(WORKER_RELEASE_RETRY_MS);
+  await flush();
+  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(false);
+  expect(exit.allowed(e.sessionId, "model", e.executionId)).toBe(true);
+  expect(sendAction(id).params.executionId).toBe(e.executionId);
+  expect(() => start("rival")).toThrow(/正忙/);
+});
+
+it("hands a failed idle lease to end and retries the terminal fence only on a later event after exhaustion", async () => {
+  const { e, vendor, handle, stop, remove, ended } = endFixture();
+  const { failure, restore } = blockRelease();
+  exit.recheck(e.sessionId);
+  await flush();
+  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(true);
+  const action = stop();
+  await flush();
+  expect(vendor.isSessionExclusiveHeld(e.sessionId)).toBe(false);
+  await handle(action);
+  const check = vendor.workerSessionClosed.bind(vendor);
+  vi.spyOn(vendor, "workerSessionClosed").mockImplementationOnce((id, terminal) => {
+    exit.recheck(id);
+    return check(id, terminal);
+  });
+  vi.advanceTimersByTime(WORKER_RELEASE_RETRY_MS);
+  await flush();
+  expect(failure).toHaveBeenCalledTimes(3);
+  expect(remove).not.toHaveBeenCalled();
+  expect(() => start("rival")).toThrow(/正忙/);
+  restore();
+  f.ledger.onSessionQuiescent!(e.sessionId);
+  f.ledger.onSessionQuiescent!(e.sessionId);
+  await flush();
+  expect(exit.read(e).state).toBe("confirmed");
+  expect(ended).toHaveBeenCalledOnce();
+  expect(remove).toHaveBeenCalledOnce();
+});
+
+it.each(["fence", "replacement", "shutdown", "close", "ledger"])("discards a release retry after %s", async mode => {
+  const { e, handle, stop, remove } = endFixture();
+  const { restore } = blockRelease();
+  if (mode === "replacement" || mode === "shutdown") exit.recheck(e.sessionId);
+  else await handle(stop());
+  await flush();
+  expect(exit.read(e)).toEqual({ state: "busy", reason: "draining" });
+  restore();
+  if (mode === "fence") f.db.run("UPDATE worker_executions SET fence='changed' WHERE worker_id=?", e.workerId);
+  if (mode === "replacement") {
+    const { fence } = f.db.get<{ fence: string }>("SELECT fence FROM worker_executions WHERE worker_id=?", e.workerId)!;
+    expect(w.write(() => tryReleaseIn(f.db, evidence, "lab", { execution: e, fence }, () => true))).toBe(true);
+    entries(e).pm();
+    expect(exit.current(e.workerId)?.executionId).not.toBe(e.executionId);
+  }
+  if (mode === "shutdown") await exit.shutdown();
+  if (mode === "close") await exit.close();
+  if (mode === "ledger") f.ledger.close();
+  const holds = () => f.db.all("SELECT * FROM worker_resource_holds");
+  const before = holds();
+  const reads = vi.spyOn(f.db, "get");
+  vi.advanceTimersByTime(WORKER_RELEASE_RETRY_MS);
+  await flush();
+  if (mode === "replacement" || mode === "fence") expect(reads).toHaveBeenCalled();
+  else expect(reads).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(holds()).toEqual(before);
+  expect(before).toHaveLength(1);
 });
 
 it("waits for competing exclusivity and a real driver before releasing", async () => {

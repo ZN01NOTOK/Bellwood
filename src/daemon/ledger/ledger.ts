@@ -912,7 +912,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     cancelTaskGraph: taskGraphs.cancelGraph,
     clearVendorRateLimitRejections: sessions.clearVendorRateLimitRejections,
     close(): void {
-      closing.abort(); stopSettlement.close(); driverEvents.close(); completions.close(); reminders.close(); workers.closeLifecycles();
+      closing.abort(); ctx.workerExit?.stopLaunching(); stopSettlement.close(); driverEvents.close(); completions.close(); reminders.close(); workers.closeLifecycles();
     },
   };
 }

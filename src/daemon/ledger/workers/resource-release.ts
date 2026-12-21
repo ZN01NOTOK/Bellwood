@@ -1,5 +1,5 @@
 import type { Driver } from "../../../shared/driver.ts";
-import { MAX_PENDING_WORKER_EXITS } from "../../../shared/limits.ts";
+import { MAX_PENDING_WORKER_EXITS, WORKER_RELEASE_RETRY_MS } from "../../../shared/limits.ts";
 import type { Db } from "../../store/index.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { LedgerContext, Pending } from "../context.ts";
@@ -8,8 +8,14 @@ import { tryReleaseIn } from "./resources.ts";
 
 type Evidence = ReturnType<typeof createExitEvidence>;
 type Drain = NonNullable<ReturnType<Evidence["drain"]>>;
-type Lease = { release: () => void; drain: Drain; slot: string };
+export type ReleaseAttempt = { drain: Drain; retry?: NodeJS.Timeout };
+type Lease = ReleaseAttempt & { release: () => void; slot: string };
 type Ledger = { write: LedgerContext["write"]; busy: (e: Execution, ended: boolean) => boolean };
+
+export function retryRelease(attempt: ReleaseAttempt, recheck: (id: number) => void) {
+  // One wake per fence. Further attempts require a session event.
+  attempt.retry ??= setTimeout(recheck, WORKER_RELEASE_RETRY_MS, attempt.drain.execution.sessionId).unref();
+}
 
 function hasWork(db: Db, e: Execution) {
   return !!db.get(`SELECT 1 FROM actions WHERE status IN ('pending','running') AND json_valid(params) AND (
@@ -58,6 +64,7 @@ export function createResourceRelease(db: Db, evidence: Evidence, deps: {
 
   function unlock(id: number) {
     const lease = leases.get(id);
+    clearTimeout(lease?.retry);
     leases.delete(id);
     lease?.release();
   }
@@ -100,7 +107,8 @@ export function createResourceRelease(db: Db, evidence: Evidence, deps: {
       release = null;
       settle(lease);
     } catch (error) {
-      unlock(id);
+      const lease = leases.get(id);
+      if (lease) retryRelease(lease, recheck);
       console.error("Worker release failed", error);
     } finally {
       release?.();

@@ -40,6 +40,8 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
     return { cancel: () => clearTimeout(timer) };
   });
   const rows = new Map<AppApprovalId, RowWaits>();
+  // Cached replies own native waits but never participate in the original card's receipt.
+  const cached = new Map<AppApprovalId, RowWaits["requests"]>();
   const counts = new Map<WorkerId, number>();
   let closed = false;
 
@@ -54,8 +56,12 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
   const unsubscribe = options.onRowChanged((id, recipients = "waiting", complete) => {
     if (closed) return;
     const row = rows.get(id);
+    const replies = cached.get(id);
+    const status = (row || replies) && store.getById(id)?.status;
+    if (replies && status !== "allowed") {
+      for (const finish of replies.keys()) finish("cancel");
+    }
     if (!row) return complete?.("declined");
-    const status = store.getById(id)?.status;
     if (status === "pending") return;
     const allow = recipients === "waiting" && status === "allowed";
     if (!allow || !complete || !row.requests.size) {
@@ -126,20 +132,25 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
         else counts.set(workerId, remaining);
       };
       const lookup = store.openOrAttach(input);
-      if (lookup.kind !== "pending") return lookup.kind === "allowed" ? "accept" : "decline";
+      if (lookup.kind !== "pending" && lookup.kind !== "allowed") return "decline";
+      if (lookup.kind === "allowed" && !input.executionId) return "accept";
       const id = lookup.approvalId;
-      let row = rows.get(id);
-      if (row === undefined) {
-        row = { timer: arm(id, lookup.expiresAt), requests: new Map() };
+      let requests: RowWaits["requests"];
+      if (lookup.kind === "allowed") {
+        requests = cached.get(id) ?? new Map();
+        cached.set(id, requests);
+      } else {
+        const row = rows.get(id) ?? { timer: arm(id, lookup.expiresAt), requests: new Map() };
         rows.set(id, row);
+        requests = row.requests;
       }
-      const requests = row.requests;
       waiting = true;
       return new Promise<AppApprovalAnswer | AppApprovalGrant>((resolve) => {
         let grant: AppApprovalGrant | undefined;
         const abort = () => finish("cancel");
         const releaseWait = () => {
           if (!requests.delete(finish)) return false;
+          if (lookup.kind === "allowed" && !requests.size) cached.delete(id);
           signal.removeEventListener("abort", abort);
           release?.();
           return true;
@@ -154,14 +165,14 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
               answer = "decline";
             }
           }
-          if (answer === "accept" && report) {
+          if (answer === "accept" && (report || lookup.kind === "allowed")) {
             const controller = new AbortController();
             grant = {
               signal: controller.signal,
               complete(outcome) {
                 if (!releaseWait()) return;
                 controller.abort();
-                report(outcome);
+                report?.(outcome);
               },
             };
             resolve(grant);
@@ -174,6 +185,7 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
         requests.set(finish, input);
         signal.addEventListener("abort", abort, { once: true });
         if (signal.aborted || closed) finish("cancel");
+        else if (lookup.kind === "allowed") finish("accept");
       });
     } catch (error) {
       log?.(`App approval request failed: ${String(error)}`);
@@ -204,12 +216,18 @@ export function createAppApprovalBroker(options: AppApprovalBrokerOptions): AppA
         const first = row.requests.values().next().value;
         if (first?.sessionId === sessionId && first.processKey === processKey) finishRow(id, "cancel");
       }
+      for (const requests of cached.values()) {
+        for (const [finish, input] of requests) {
+          if (input.sessionId === sessionId && input.processKey === processKey) finish("cancel");
+        }
+      }
     },
     close() {
       if (closed) return;
       closed = true;
       unsubscribe();
       for (const id of rows.keys()) finishRow(id, "cancel");
+      for (const requests of cached.values()) for (const finish of requests.keys()) finish("cancel");
     },
   };
 }

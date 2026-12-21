@@ -26,7 +26,7 @@ interface Pin {
 
 interface PinState {
   pins: ReadonlyMap<string, Pin>;
-  notice: { id: string; text: string } | null;
+  notice: { id: string; text: string; severity: "info" | "error" } | null;
 }
 
 function activePm(state: HubState, id: PmId) {
@@ -109,7 +109,7 @@ export class DesktopPins {
     const { hub, pmId, placement: { pinned } } = pin;
     const rollback = (text = `Couldn't confirm the pin change for ${pin.label}.`) => {
       if (!this.owns(pin)) return;
-      this.replace(pin, previous && { ...pin, cursor: previous.cursor, placement: previous.placement }, { id: pin.id, text });
+      this.replace(pin, previous && { ...pin, cursor: previous.cursor, placement: previous.placement }, { id: pin.id, text, severity: "error" });
     };
     let response: PmPinResponse;
     try {
@@ -124,7 +124,7 @@ export class DesktopPins {
     if (response.bootId === undefined && response.seq === undefined) {
       const reflected = (activePm(hub.state, pmId)?.pinnedAt != null) === pinned;
       this.replace(pin, null, reflected ? undefined : {
-        id: pin.id, text: `Pin change saved for ${pin.label}.`,
+        id: pin.id, severity: "info", text: `Pin change saved for ${pin.label}.`,
       });
       return;
     }

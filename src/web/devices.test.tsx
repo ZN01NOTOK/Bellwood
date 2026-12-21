@@ -1027,6 +1027,7 @@ it.each(["Info", "sidebar"])("moves both desktop controls from %s and restores a
   expect(button("Unpin Same")).toBeEnabled();
   expect(button("Unpin project")).toBeEnabled();
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn't unpin Same (东京).");
+  expect(screen.getByRole("alert")).toHaveAttribute("data-severity", "error");
   await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
   act(() => lastSocket("tokyo").push(changeOf(11, "pm.updated", { pm })));
@@ -1089,4 +1090,38 @@ it.each(["stay", "move", "return"] as const)("restores a rejected keyboard Unpin
   expect(shortcut()).toBeEnabled();
   const target = { stay: shortcut(), move: composer(), return: railDevice("Mac") };
   expect(target[action]).toHaveFocus();
+});
+
+it("follows the focused device's row through external pin changes without a local write", async () => {
+  const fleet = new Fleet(onePm("Same"), onePm("Same"));
+  await boot(fleet);
+  const remote = within(screen.getByRole("region", { name: "东京" }));
+  remote.getByRole("button", { name: "Pin Same" }).focus();
+  const update = (seq: number, pinnedAt: number | null) =>
+    act(() => lastSocket("tokyo").push(changeOf(seq, "pm.updated", { pm: makePm({ name: "Same", pinnedAt }) })));
+  update(11, 50);
+  expect(screen.getByRole("button", { name: "Same 东京" })).toHaveFocus();
+  update(12, null);
+  expect(remote.getByRole("button", { name: "Same" })).toHaveFocus();
+  expect(fleet.remote.callsTo("PUT", /\/pin$/)).toHaveLength(0);
+});
+
+it.each(["stay", "move", "blur"])("respects focus when the legacy pin stream arrives after save (%s)", async action => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Here"), onePm("Away"));
+  const pm = makePm({ name: "Here", pinnedAt: 50 });
+  fleet.local.putPmPin = () => ({ status: 200, body: { pm } });
+  await boot(fleet);
+  within(rail()).getByRole("button", { name: "Pin Here" }).focus();
+  await userEvent.keyboard("{Enter}");
+  const row = within(nav()).getByRole("button", { name: "Here" });
+  expect(row).toHaveFocus();
+  if (action === "move") composer().focus();
+  if (action === "blur") row.blur();
+  act(() => lastSocket("local").push(changeOf(11, "pm.updated", { pm })));
+  const pinned = within(screen.getByRole("region", { name: "Pinned" })).getByRole("button", { name: "Here" });
+  expect(action === "stay" ? pinned : action === "move" ? composer() : document.body).toHaveFocus();
+  const notice = screen.getByText(/Pin change saved/).parentElement;
+  expect(notice).toHaveAttribute("role", "status");
+  expect(notice).toHaveAttribute("data-severity", "info");
 });

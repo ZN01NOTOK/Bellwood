@@ -235,7 +235,7 @@ it.each(["delayed", "reflected", "superseded"])("uses live placement for a %s le
   await Promise.resolve();
   expect(view()).toBe(scenario === "reflected");
   expect(pins.store.getState().pins.size).toBe(0);
-  const saved = scenario === "reflected" ? null : { id: "/1", text: `Pin change saved for ${pm.name}.` };
+  const saved = scenario === "reflected" ? null : { id: "/1", severity: "info", text: `Pin change saved for ${pm.name}.` };
   expect(pins.store.getState().notice).toEqual(saved);
   if (scenario === "delayed") expect(frame(1, 10)).toBe(true);
   expect(frame(hub.state.seq + 1, null)).toBe(false);

@@ -12,7 +12,7 @@ interface Guard {
 
 export function useSidebarPin(groups: readonly { key: string; active: SidebarRow[] }[]) {
   const ref = useRef<HTMLElement>(null);
-  const focus = useRef<{ key: string; device: string; previous?: HTMLButtonElement } | null>(null);
+  const focus = useRef<{ key: string; device: string; previous: Element } | null>(null);
   const guard = useRef<Guard | null>(null);
   const pointer = useRef({ type: "", blocked: false });
   const clear = () => { guard.current = null; };
@@ -20,18 +20,22 @@ export function useSidebarPin(groups: readonly { key: string; active: SidebarRow
   useLayoutEffect(() => {
     if (!focus.current || !ref.current) return;
     const { key, device, previous } = focus.current;
+    if (previous.isConnected && !previous.hasAttribute("data-device-toggle")) return;
     focus.current = null;
-    if (previous && document.activeElement !== previous && (previous.isConnected || document.activeElement !== document.body)) return;
+    if (document.activeElement !== (previous.isConnected ? previous : document.body)) return;
     const row = ref.current.querySelector<HTMLElement>(`[data-pin-row="${key}"]`);
+    if (row) {
+      row.querySelector("button")?.focus();
+      if (previous.hasAttribute("data-device-toggle") && row.closest('[aria-label="Pinned"]')) {
+        row.querySelector<HTMLButtonElement>(".row-shortcuts button")?.focus();
+      }
+      return;
+    }
+    const hidden = groups.find(g => g.key === device)?.active.find(item => conversationKey(device, item.entry.id) === key);
+    if (!hidden) return;
     const toggle = ref.current.querySelector<HTMLButtonElement>(`[data-device-toggle="${device}"]`);
-    const target = row?.querySelector("button") ?? toggle;
-    target?.focus();
-    const shortcut = row?.querySelector<HTMLButtonElement>(".row-shortcuts button");
-    if (toggle && previous === toggle && row?.closest('[aria-label="Pinned"]')) shortcut?.focus();
-    const pending = row ? shortcut?.disabled : groups.find(g => g.key === device)?.active.some(
-      item => item.pinLocked && conversationKey(device, item.entry.id) === key,
-    );
-    if (target && pending) focus.current = { key, device, previous: target };
+    toggle?.focus();
+    if (toggle && hidden.pinLocked) focus.current = { key, device, previous: toggle };
   });
 
   function onPointerDownCapture(event: PointerEvent<HTMLElement>) {
@@ -58,11 +62,8 @@ export function useSidebarPin(groups: readonly { key: string; active: SidebarRow
     }
     const button = (event.target as Element).closest<HTMLButtonElement>(".row-shortcuts button");
     const row = button?.closest<HTMLElement>("[data-pin-row]");
-    if (!button || button.disabled || !row) return;
-    if (!event.detail) {
-      focus.current = { key: row.dataset.pinRow!, device: row.dataset.device! };
-      return;
-    }
+    if (!button || button.disabled || !row || !event.detail) return;
+    focus.current = null;
     guard.current = {
       row: row.dataset.pinRow!, rect: button.getBoundingClientRect(), type: pointer.current.type,
       until: performance.now() + PIN_REPEAT_MS,
@@ -71,8 +72,12 @@ export function useSidebarPin(groups: readonly { key: string; active: SidebarRow
 
   return {
     ref, onPointerDownCapture, onClickCapture, onScrollCapture: clear,
+    onFocusCapture: (event: FocusEvent) => {
+      const row = event.target.closest<HTMLElement>("[data-pin-row]");
+      if (row) focus.current = { key: row.dataset.pinRow!, device: row.dataset.device!, previous: event.target };
+    },
     onBlurCapture: (event: FocusEvent) => {
-      if (event.relatedTarget && focus.current?.previous === event.target) focus.current = null;
+      if (focus.current?.previous === event.target) focus.current = null;
     },
     onPointerLeave: (event: PointerEvent) => { if (event.pointerType !== "touch") clear(); },
   };

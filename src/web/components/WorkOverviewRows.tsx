@@ -130,9 +130,8 @@ export const GroupRow = memo(function GroupRow({
     </PanelRow>
   );
   return (
-    <li className="work-item" data-group={enter ? undefined : item.name} data-work-row={enter ? "group:" + groupId : undefined}
-      data-open-group={open ? item.key : undefined}>
-      {enter ? <div className="work-group-split">
+    <li className="work-item" data-group={enter ? undefined : item.name} data-open-group={open ? item.key : undefined}>
+      {enter ? <div className="work-group-split" data-work-row={"group:" + groupId}>
         {toggle}
         <PanelRow bleed="none" data-control="details" title="View group details" aria-label={"View group details for " + name} onClick={enter}>
           <span className="work-item-meta type-meta shrink-0 tabular-nums">G{groupId}</span>

@@ -163,6 +163,7 @@ async function checkPath(page: Page, ids: Record<string, number>, path: string[]
 
 export function registerGroupTests(browser: () => Browser, root: string) {
   void it("desktop group disclosure stays local through updates and Worker visits", t => disclosure(t, browser(), join(root, "disclosure")));
+  void it("desktop group keeps the visible Worker during live removals", t => readingPosition(t, browser(), join(root, "reading")));
   void it("desktop group cold Worker entry", t => coldWorker(t, browser(), join(root, "cold")));
   void it("desktop group original return", t => originalReturn(t, browser(), join(root, "original")));
   void it("desktop group touch original return", t => originalReturn(t, browser(), join(root, "touch"), true));
@@ -450,6 +451,49 @@ async function disclosure(t: TestContext, browser: Browser, dir: string) {
   await back(page);
   await entry.and(page.locator(":focus")).waitFor();
   assert.equal(await group.getAttribute("aria-expanded"), "true");
+  await page.keyboard.press("Shift+Tab");
+  ledger.hubCall(ids.session!, "group.set", { groupId: ids.group!, name: "Revised export" });
+  await group.getByText("Revised export").waitFor();
+  await row(page, "worker:" + ids.a).waitFor();
+  assert.ok(await group.evaluate(el => el.matches(":focus")));
+  await added.press("Enter");
+  await page.waitForURL(url => url.hash === "#/w/" + worker.workerConversationId);
+  await back(page);
+  await added.and(page.locator(":focus")).waitFor();
+  ledger.hubCall(ids.session!, "worker.end", { workerId: worker.id });
+  await member.and(page.locator(":focus")).waitFor();
+  await entry.press("Enter");
+  await panel(page).getByRole("button", { name: "Group activity" }).waitFor();
+  await back(page);
+  await entry.and(page.locator(":focus")).waitFor();
+  ledger.hubCall(ids.session!, "worker.end", { workerId: ids.b! });
+  await details(page, ids.second!).and(page.locator(":focus")).waitFor();
+}
+
+async function readingPosition(t: TestContext, browser: Browser, dir: string) {
+  const f = await seed(t, dir);
+  const { ids, server: { ledger } } = f;
+  const workers = Array.from({ length: 44 }, (_, i) => ledger.hubCall(ids.session!, "worker.start", {
+    groupId: ids.group!, requestId: "read" + i, title: "Invoice " + i, task: "Verify", noWorktree: true,
+  }).data.worker);
+  const page = await open(t, browser, f, 960, "xl", "dark");
+  const group = row(page, "group:" + ids.group);
+  await row(page, "worker:" + ids.a).waitFor();
+  await group.click();
+  const body = panel(page).locator("[data-panel-body]");
+  await body.hover();
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(el => el.scrollTop === 600, await body.elementHandle());
+  const key = "worker:" + workers[14]!.id;
+  const y = await offset(page, key);
+  assert.ok(y > 0 && y < await body.evaluate(el => el.clientHeight));
+  for (const { id } of workers.slice(0, 2)) {
+    ledger.hubCall(ids.session!, "worker.end", { workerId: id });
+    await panel(page).locator('[data-nested][data-worker-id="' + id + '"]').waitFor({ state: "detached" });
+    await row(page, "worker:" + id).waitFor();
+    assert.ok(Math.abs(await offset(page, key) - y) <= 1);
+    assert.ok(await group.evaluate(el => el.matches(":focus")));
+  }
 }
 
 async function listStates(t: TestContext, browser: Browser, dir: string) {

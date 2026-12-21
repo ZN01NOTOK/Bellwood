@@ -2,6 +2,7 @@ import { useState } from "react";
 import { MAX_OPEN_SIDE_CHATS_PER_PM, type ConversationId } from "../../shared/index.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import type { WorkerEntry } from "../selectors.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { MessageSquare, Plus } from "../ui/icons.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
@@ -32,6 +33,7 @@ export interface BusyDraftSideChatButtonProps {
 
 export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat, openChats = NO_OPEN_CHATS, onOpenChat }: SideChatHeaderButtonProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const mobile = useMobileShell();
   const listed = onOpenChat !== undefined && openChats.length > 0;
   const trigger = (
     <Button
@@ -73,7 +75,7 @@ export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat, 
             </li>
           ))}
         </ul>
-        <div className="side-chat-menu-sep" />
+        {mobile && <div className="side-chat-menu-sep" />}
         <button
           type="button"
           className="side-chat-menu-row"

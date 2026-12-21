@@ -809,8 +809,13 @@ await describe("side chat in the workbench", async () => {
     };
     await checkFill(menu, action);
     const chat = menu.getByRole("list").getByRole("button");
-    const resting = (await measure(chat)).backgroundColor;
-    await chat.hover();
+    const { bottom, left, backgroundColor: resting } = await measure(chat);
+    assert.equal(bottom, (await measure(action)).top);
+    await page.mouse.move(left + 1, bottom - 1);
+    await checkFill(menu, chat);
+    await page.mouse.move(left + 1, bottom);
+    await checkFill(menu, action);
+    await page.mouse.move(left + 1, bottom - 1);
     await checkFill(menu, chat);
     await page.keyboard.press("Tab");
     await checkFill(menu, action.and(page.locator(":focus-visible")));

@@ -18,7 +18,7 @@ export type DesktopPins = ReadonlyMap<string, PinView>;
 
 function livePm(hub: DeviceHub, id: PmId) {
   const pm = hub.state.pms.find(p => p.id === id);
-  return hub.state.phase === "ready" && pm?.archivedAt == null ? pm : undefined;
+  return hub.state.phase !== "unauthorized" && pm?.archivedAt == null ? pm : undefined;
 }
 
 export function displayedPm(pm: Pm, pin?: PinView): Pm {
@@ -69,26 +69,32 @@ export function usePmPins(
     const fallback = previous?.pinnedAt ?? null;
     previous?.unsubscribe();
     let confirmed = false;
+    let checking = false;
+    let hasFreshSnapshot = target.snapshotCheckpoint();
     const unsubscribe = target.subscribe((state, before) => {
       const snapshot = state.snapshotRev !== before.snapshotRev;
+      if (checking && (snapshot || (state.connection === "open" && before.connection !== "open"))) {
+        // Let recovery apply its buffered changes before judging the snapshot.
+        queueMicrotask(recheck);
+      }
       if (!snapshot && state.pms === before.pms) return;
       const active = pinsRef.current.get(key);
       if (active?.unsubscribe !== unsubscribe) return;
       const latest = livePm(target, id);
       if (!latest) return update(key);
-      const prior = before.pms.find(p => p.id === id);
-      if (!snapshot && latest === prior) return;
       const at = latest.pinnedAt ?? null;
-      const changed = at !== (prior?.pinnedAt ?? null);
+      const prior = before.pms.find(p => p.id === id);
+      if (snapshot ? !hasFreshSnapshot() : at === (prior?.pinnedAt ?? null)) return;
       // The ordered stream can lag several acknowledged toggles. Renames don't consume an echo.
       if (!snapshot && active.pendingEchoes > (active.saving ? 0 : 1)) {
-        if (changed) update(key, { ...active, pendingEchoes: active.pendingEchoes - 1 });
+        update(key, { ...active, pendingEchoes: active.pendingEchoes - 1 });
         return;
       }
       if (!active.saving) return update(key);
-      if (confirmed || changed || (snapshot && (at != null) === pinned)) {
+      if (confirmed || !snapshot || (at != null) === pinned) {
         confirmed = true;
         update(key, { ...active, pinnedAt: at, pendingEchoes: 0 });
+        if (checking && !snapshot) queueMicrotask(recheck);
       } else if (snapshot && active.pendingEchoes) {
         update(key, { ...active, pendingEchoes: 0 });
       }
@@ -112,15 +118,23 @@ export function usePmPins(
       }
       const pendingEchoes = active.pendingEchoes + (saved ? 1 : 0);
       if (confirmed || !pendingEchoes) return update(key);
+      if (saved) hasFreshSnapshot = target.snapshotCheckpoint();
       const pinnedAt = saved ? saved.pinnedAt ?? null : fallback;
       update(key, { ...active, pinnedAt, saving: false, pendingEchoes });
     };
+    const recheck = () => {
+      if (!ownedPin()?.saving) return;
+      if (confirmed || hasFreshSnapshot()) settle();
+      else if (target.state.phase === "ready" && target.state.connection === "open") void target.reload();
+    };
     void client.putPmPin(id, { pinned }).then(
       reply => settle(reply?.pm?.id === id ? reply.pm : undefined),
-      async (error: unknown) => {
+      (error: unknown) => {
         const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500;
-        if (ownedPin() && !confirmed && !rejected) await target.reload();
-        settle(undefined, rejected);
+        if (rejected || confirmed) return settle(undefined, rejected);
+        checking = true;
+        hasFreshSnapshot = target.snapshotCheckpoint();
+        recheck();
       },
     );
   }, [hub, mobile, update, writableClient]);

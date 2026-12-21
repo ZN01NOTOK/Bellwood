@@ -93,6 +93,8 @@ export class DeviceHub {
   private connection: ChangeStreamConnection | null = null;
   private recovery: StreamRecovery | null = null;
   private loading: AbortController | null = null;
+  private snapshotReads = 0;
+  private installedRead = 0;
   private readonly olderInFlight = new Set<ConversationId>();
   private lookupGeneration = 0;
   private readonly lastGroupChange = new Map<PmId, number>();
@@ -354,11 +356,18 @@ export class DeviceHub {
     return this.state.conversations[message.conversationId]?.conversation.pmId ?? null;
   }
 
-  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor): void {
+  // A reload can join an older read or finish without installing a snapshot.
+  snapshotCheckpoint(): () => boolean {
+    const started = this.snapshotReads;
+    return () => this.installedRead > started;
+  }
+
+  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, read: number): void {
     const replacing = this.cursor !== null;
     this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
+    this.installedRead = read;
     this.dispatch({ type: "loaded", snapshot });
     if (replacing) {
       const queryKey = ["completed-work", this.key];
@@ -378,11 +387,12 @@ export class DeviceHub {
     this.stopStream();
     if (!this.remote || this.state.phase === "loading") this.dispatch({ type: "loading" });
     try {
+      const read = ++this.snapshotReads;
       const snapshot = await this.client.fetchState(request.signal);
       if (request.signal.aborted) return;
       const cursor = requireCursor(snapshot);
       this.loadAttempt = 0;
-      this.installSnapshot(snapshot, cursor);
+      this.installSnapshot(snapshot, cursor, read);
       this.openStream();
     } catch (err) {
       if (request.signal.aborted) return;
@@ -412,6 +422,7 @@ export class DeviceHub {
     const { connection } = recovery;
     while (!connection.signal.aborted) {
       try {
+        const read = ++this.snapshotReads;
         const snapshot = await this.client.fetchState(connection.signal);
         if (connection.signal.aborted) return;
         const cursor = requireCursor(snapshot);
@@ -420,7 +431,7 @@ export class DeviceHub {
         const reconnect = plan.kind === "reconnect" || this.streams.hasActiveDeltaStream();
         if (reconnect) this.stopStream();
         this.recovery = null;
-        this.installSnapshot(snapshot, cursor);
+        this.installSnapshot(snapshot, cursor, read);
         if (reconnect) this.openStream();
         else {
           for (const change of plan.changes) this.applyChange(change);

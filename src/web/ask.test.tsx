@@ -475,6 +475,8 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     expect(buttons[0]).toBeDisabled();
     expect(buttons[1]).toBeDisabled();
     expect(buttons[1]).toHaveAttribute("data-chosen");
+    expect(buttons[1]).toHaveAttribute("aria-description", "Selected");
+    expect(buttons[0]).not.toHaveAttribute("aria-description");
     expect(buttons[1]).toHaveClass("bg-chat-chosen");
     expect(buttons[0]).not.toHaveAttribute("data-chosen");
     for (const b of buttons) expect(b.className).not.toMatch(/btn-raised|tile-open|shadow/);

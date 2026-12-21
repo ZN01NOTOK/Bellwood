@@ -272,6 +272,7 @@ describe("badge to Settings", () => {
     expect(within(about).getByText("v0.2.0")).toBeInTheDocument();
     expect(within(about).getByText("Source")).toHaveClass("tool-badge");
     expect(within(about).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", `${RELEASES}/tag/v0.2.0`);
+    expect(within(about).getByRole("link", { name: "Release notes" })).toHaveClass("text-link", "underline");
     expect(within(about).getByRole("button", { name: "Check for updates" })).toBeEnabled();
   });
 });

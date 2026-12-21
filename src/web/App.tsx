@@ -6,7 +6,7 @@ import { usePanelVisits } from "./panel-visits.ts";
 import { cn } from "./lib/utils.ts";
 import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pickableVendorCatalogs } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
 import { Sidebar } from "./components/Sidebar.tsx";
@@ -499,6 +499,13 @@ function FirstRunProviderCheck({ client, onDone }: { client: HubClient; onDone: 
 export function App() {
   useAutoHideScrollbars();
   const mobile = useMobileShell();
+  useLayoutEffect(() => {
+    if (mobile) return;
+    const root = document.documentElement;
+    const previous = root.lang;
+    root.lang = "en";
+    return () => { root.lang = previous; };
+  }, [mobile]);
   const model = useShellModel({ mobile });
   const { qc, current, hub, state, content } = model;
   const openManageProvidersRef = content?.openManageProviders;

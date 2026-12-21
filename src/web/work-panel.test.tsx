@@ -647,6 +647,9 @@ describe("ActiveTab", () => {
     );
     const skippedBtn = screen.getByRole("button", { name: "Skipped migration, skipped" });
     expect(skippedBtn).toHaveAttribute("data-status", "skipped");
+    expect(skippedBtn).toHaveAttribute("aria-disabled", "true");
+    expect(skippedBtn).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "User gate, waiting on you" })).not.toHaveAttribute("aria-disabled");
     expect(skippedBtn.style.backgroundColor).toBe("var(--overview-skipped)");
     expect(container.querySelector('[data-overview-step="a"]')).toHaveAttribute("aria-label", "Done step, done");
     expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("aria-label", "User gate, waiting on you");

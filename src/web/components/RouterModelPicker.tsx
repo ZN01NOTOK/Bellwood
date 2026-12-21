@@ -39,7 +39,7 @@ const AUTO_VALUE = "auto";
 const FIELD_ROW_CLASS = "composer-model-fields touch-slot min-h-8";
 
 interface RouterModelEffortFieldsProps {
-  menuClassName: string;
+  mobile: boolean;
   modelSelectId: string;
   effortSelectId: string;
   selectedVendor: AgentVendor;
@@ -47,7 +47,6 @@ interface RouterModelEffortFieldsProps {
   selectedChoice: { model: string; effort: string | null };
   explicitModel: string | null;
   loadingModels: boolean;
-  unlistedSelectedModel: boolean;
   showEffort: boolean;
   supportedEfforts: readonly string[];
   revalidateModels: () => void;
@@ -56,7 +55,7 @@ interface RouterModelEffortFieldsProps {
 }
 
 function RouterModelEffortFields({
-  menuClassName,
+  mobile,
   modelSelectId,
   effortSelectId,
   selectedVendor,
@@ -64,13 +63,16 @@ function RouterModelEffortFields({
   selectedChoice,
   explicitModel,
   loadingModels,
-  unlistedSelectedModel,
   showEffort,
   supportedEfforts,
   revalidateModels,
   onModelChange,
   onEffortChange,
 }: RouterModelEffortFieldsProps) {
+  const menuClassName = composerFieldMenu(mobile);
+  const showLoading = loadingModels && explicitModel === null;
+  const listedModel = loadingModels ? undefined : selectedCatalog.models.find((m) => m.id === selectedChoice.model);
+  const modelLabel = listedModel?.label ?? modelShortLabel(selectedVendor, selectedChoice.model, selectedCatalog);
   return (
     <>
       <div className={FIELD_ROW_CLASS}>
@@ -81,13 +83,14 @@ function RouterModelEffortFields({
           <SelectTrigger
             id={modelSelectId}
             aria-label="Model"
+            title={mobile || showLoading ? undefined : modelLabel}
             aria-busy={loadingModels || undefined}
             variant="plain"
             className="composer-model-field touch-slot"
             onPointerDown={revalidateModels}
             onFocus={revalidateModels}
           >
-            {loadingModels && explicitModel === null ? (
+            {showLoading ? (
               <span className="inline-flex min-w-0 items-center gap-2">
                 <StatusShimmer className="truncate" text="Loading models…" />
               </span>
@@ -100,7 +103,7 @@ function RouterModelEffortFields({
               <>
                 {explicitModel !== null && (
                   <SelectItem value={selectedChoice.model}>
-                    {modelShortLabel(selectedVendor, selectedChoice.model, selectedCatalog)}
+                    {modelLabel}
                   </SelectItem>
                 )}
                 <div role="status" className="flex items-center gap-2 px-2 py-2 text-minor text-muted-foreground">
@@ -114,9 +117,9 @@ function RouterModelEffortFields({
                     {m.label}
                   </SelectItem>
                 ))}
-                {unlistedSelectedModel && (
+                {listedModel === undefined && (
                   <SelectItem value={selectedChoice.model}>
-                    {modelShortLabel(selectedVendor, selectedChoice.model, selectedCatalog)}
+                    {modelLabel}
                   </SelectItem>
                 )}
               </>
@@ -449,14 +452,10 @@ export const RouterModelPicker = memo(function RouterModelPicker({
     activeResolution.fallbackFromPreferred !== undefined;
   const selectedRadioValue = isFallbackToAuto ? AUTO_VALUE : (effectiveSettings.vendor ?? AUTO_VALUE);
   const loadingSelectedModels = selectedCatalog !== null && isCatalogLoading(selectedCatalog);
-  const unlistedSelectedModel =
-    selectedCatalog !== null &&
-    selectedChoice !== null &&
-    !selectedCatalog.models.some((m) => m.id === selectedChoice.model);
 
   const fields = selectedVendor !== null && selectedCatalog !== null && selectedChoice !== null && isSelectable(selectedCatalog.availability) && (
     <RouterModelEffortFields
-      menuClassName={composerFieldMenu(mobile)}
+      mobile={mobile}
       modelSelectId={modelSelectId}
       effortSelectId={effortSelectId}
       selectedVendor={selectedVendor}
@@ -464,7 +463,6 @@ export const RouterModelPicker = memo(function RouterModelPicker({
       selectedChoice={selectedChoice}
       explicitModel={effectiveSettings.model}
       loadingModels={loadingSelectedModels}
-      unlistedSelectedModel={unlistedSelectedModel}
       showEffort={showEffort}
       supportedEfforts={supportedEfforts}
       revalidateModels={revalidateModels}
@@ -573,7 +571,7 @@ export const RouterModelPicker = memo(function RouterModelPicker({
       className={cn("min-w-0 max-w-[min(18rem,50vw)] gap-2 overflow-hidden px-3", open && "text-foreground")}
     >
       {triggerDisplay.prefix !== null && (
-        <span className={cn("shrink-0 text-muted-foreground", triggerDisplay.prefixHideClass)}>
+        <span className={cn("shrink-0", (mobile || !open) && "text-muted-foreground", triggerDisplay.prefixHideClass)}>
           {triggerDisplay.prefix}
         </span>
       )}

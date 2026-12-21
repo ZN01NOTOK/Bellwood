@@ -219,6 +219,7 @@ describe("New and changed behavior: Web Antigravity effort display labels", () =
     // Reopen, pick XHigh, verify canonical effort: "xhigh" PUT and XHigh UI text.
     await user.click(trigger);
     const popover = await screen.findByRole("dialog", { name: "Router model" });
+    expect(within(popover).getByRole("combobox", { name: "Model" })).toHaveAttribute("title", "Gemini 4 Neon");
     const effortTrigger = within(popover).getByRole("combobox", { name: "Effort" });
     await waitFor(async () => {
       expect(await readSelectOptions(user, effortTrigger)).toEqual(["Low", "Medium", "High", "XHigh"]);

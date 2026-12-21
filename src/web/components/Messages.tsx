@@ -1,6 +1,6 @@
 import { StreamingReply, type StreamSource } from "./StreamingReply.tsx";
 import { Bell, CalendarClock, Check, CircleX, Clock, Copy, FolderMinus, FolderPlus, Info, MessageSquare, RefreshCw, UserPen, type Icon } from "../ui/icons.ts";
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   askOf,
   attachmentsOf,
@@ -41,7 +41,7 @@ import { DeliverableFiles } from "./Deliverables.tsx";
 import { ThreadCard } from "./ThreadCard.tsx";
 import { TurnProgress } from "./TurnProgress.tsx";
 import { WorkerPickTag } from "./WorkerPickTag.tsx";
-import { COPIED_RESET_MS } from "./CodeBlock.tsx";
+import { CopyFailure, useCopyFeedback } from "../copy-feedback.tsx";
 import { displayText, Markdown } from "./Markdown.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
@@ -160,22 +160,14 @@ export const AgentText = memo(function AgentText({
 });
 
 export function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const copy = () => {
-    navigator.clipboard?.writeText(text).then(
-      () => setCopied(true),
-      () => {},
-    );
-  };
+  const { copied, failed, copy } = useCopyFeedback(undefined, "clipboard-only");
   return (
-    <Button variant="ghost" size="icon" className="-ml-2 size-7" aria-label={copied ? "Copied" : "Copy"} title={copied ? "Copied" : "Copy"} onClick={copy}>
-      {copied ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
-    </Button>
+    <>
+      <Button variant="ghost" size="icon" className="-ml-2 size-7" aria-label={copied ? "Copied" : "Copy"} title={copied ? "Copied" : "Copy"} onClick={() => copy(text)}>
+        {copied ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+      </Button>
+      {failed && <CopyFailure />}
+    </>
   );
 }
 

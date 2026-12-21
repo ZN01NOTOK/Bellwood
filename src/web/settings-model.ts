@@ -39,7 +39,7 @@ import {
   putCenterPriority,
   type HubClient,
 } from "./client.ts";
-import { COPIED_RESET_MS, copyText } from "./components/CodeBlock.tsx";
+import { useCopyFeedback } from "./copy-feedback.tsx";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "./devices.ts";
 import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts";
@@ -89,7 +89,7 @@ import {
 } from "./ui-scale.ts";
 import { useNow } from "./useNow.ts";
 
-export { COPIED_RESET_MS };
+export { useCopyFeedback };
 
 export interface DeviceSettings {
   devices: readonly DeviceView[];
@@ -159,36 +159,6 @@ export function describeComputersSummary(input: ComputersSummaryInput): string {
   const summary = computeComputersSummary(list);
   computersSummaryCache.set(input, { devices: list, summary });
   return summary;
-}
-
-export function useCopyFeedback(resetMs: number = COPIED_RESET_MS): {
-  copied: boolean;
-  copy: (text: string) => void;
-} {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      clearTimeout(timerRef.current);
-    };
-  }, []);
-  const copy = useCallback(
-    (text: string) => {
-      void copyText(text).then(() => {
-        if (!mountedRef.current) return;
-        setCopied(true);
-        clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => {
-          if (mountedRef.current) setCopied(false);
-        }, resetMs);
-      });
-    },
-    [resetMs],
-  );
-  return useMemo(() => ({ copied, copy }), [copied, copy]);
 }
 
 export function useDeviceRename(device: Pick<DeviceView, "info">, onChanged?: () => void, draft?: { name: string; setName: (name: string) => void }) {

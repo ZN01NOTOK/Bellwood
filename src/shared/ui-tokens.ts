@@ -320,6 +320,16 @@ export const MOTION_EASING = {
   spring: "cubic-bezier(0.3, 1.5, 0.6, 1)",
 } as const;
 
+const DESKTOP_ACTION_COLORS = {
+  "--action-ink": "#ffffff",
+  "--action-primary": "#2468d4",
+  "--action-primary-hover": "#1c59bb",
+  "--action-primary-press": "#164b9f",
+  "--action-danger": "#ce1426",
+  "--action-danger-hover": "#b51020",
+  "--action-danger-press": "#990d1a",
+} as const;
+
 // Solid opaque semantic tokens declared on :root in src/web/styles.css.
 export const SOLID_COLOR_TOKENS = {
   "--rail-ink": "#171717",
@@ -358,6 +368,7 @@ export const SOLID_COLOR_TOKENS = {
   "--disabled-foreground": "#777777",
   "--disabled-border": "#d4d4d4",
   "--link": "#0a58ca",
+  ...DESKTOP_ACTION_COLORS,
   "--send": "#171717",
   "--send-hover": "#343434",
   "--send-press": "#484848",
@@ -500,6 +511,7 @@ export const DARK_COLORS = {
   "--disabled-foreground": "#989898",
   "--disabled-border": "#444444",
   "--link": "#6aa7ff",
+  ...DESKTOP_ACTION_COLORS,
   "--send": "#ececec",
   "--send-hover": "#d4d4d4",
   "--send-press": "#c4c4c4",
@@ -670,6 +682,12 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--row-selected-ink-soft", bg: "--row-selected", minRatio: 4.5, scope: "text" },
   { fg: "--list-ink-soft", bg: "--row-hover", minRatio: 4.5, scope: "text" },
   { fg: "--brand-ink", bg: "--background", minRatio: 7.0, scope: "text" },
+  { fg: "--action-ink", bg: "--action-primary", minRatio: 4.5, scope: "text" },
+  { fg: "--action-ink", bg: "--action-primary-hover", minRatio: 4.5, scope: "text" },
+  { fg: "--action-ink", bg: "--action-primary-press", minRatio: 4.5, scope: "text" },
+  { fg: "--action-ink", bg: "--action-danger", minRatio: 4.5, scope: "text" },
+  { fg: "--action-ink", bg: "--action-danger-hover", minRatio: 4.5, scope: "text" },
+  { fg: "--action-ink", bg: "--action-danger-press", minRatio: 4.5, scope: "text" },
   { fg: "--send-ink", bg: "--send", minRatio: 8.0, scope: "text" },
   { fg: "--send-ink", bg: "--send-hover", minRatio: 7.0, scope: "text" },
   { fg: "--send-ink", bg: "--send-press", minRatio: 7.0, scope: "text" },

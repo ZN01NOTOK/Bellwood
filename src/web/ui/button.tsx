@@ -10,7 +10,7 @@ export const buttonVariants = cva(
       variant: {
         default: "btn-primary",
         destructive:
-          "bg-danger-soft text-foreground hover:bg-danger-hover active:bg-danger-press disabled:bg-disabled disabled:text-disabled-foreground",
+          "btn-destructive bg-danger-soft text-foreground hover:bg-danger-hover active:bg-danger-press disabled:bg-disabled disabled:text-disabled-foreground",
         outline: "btn-raised",
         ghost:
           "text-foreground-soft hover:bg-hover hover:text-foreground active:bg-hover-strong aria-expanded:bg-hover aria-expanded:text-foreground disabled:bg-disabled disabled:text-disabled-foreground",

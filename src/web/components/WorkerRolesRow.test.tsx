@@ -172,7 +172,6 @@ describe("WorkerRolesRow", () => {
     await user.click(within(recentList).getByRole("button", { name: /Review PR #1/ }));
     expect(onOpenWorker).toHaveBeenCalledWith(200);
 
-    // Inline archive confirmation uses text danger action, never a solid red button.
     await user.click(screen.getByRole("button", { name: "Archive role" }));
     const confirmArchiveBtn = screen.getByRole("button", { name: "Archive role" });
     expect(confirmArchiveBtn).toHaveClass("info-action-danger");

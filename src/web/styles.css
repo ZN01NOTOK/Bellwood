@@ -3810,11 +3810,6 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   align-items: baseline;
   font-size: var(--text-xs);
 }
-.settings-ui .settings-version-row a.info-action {
-  height: auto;
-  min-height: auto;
-  color: var(--muted-foreground);
-}
 .settings-ui .settings-version-row button.info-action:not(:disabled) {
   min-height: 2rem;
   padding-inline: 0.75rem;

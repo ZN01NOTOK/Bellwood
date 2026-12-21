@@ -11,6 +11,7 @@ import { pickableVendorCatalogs } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { SidebarFooter } from "./components/SidebarFooter.tsx";
+import { RowError } from "./components/SettingsList.tsx";
 import { NewPmDialog } from "./components/NewPmDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
@@ -40,7 +41,7 @@ import { workPanelOf } from "./side-panel.ts";
 import { useShellModel } from "./shell-model.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogContent } from "./ui/dialog.tsx";
-import { ArrowLeft, Folder, PanelLeftOpen } from "./ui/icons.ts";
+import { ArrowLeft, Folder, PanelLeftOpen, X } from "./ui/icons.ts";
 import { Pane, PaneGroup, PaneHandle } from "./ui/resizable.tsx";
 import { useUpdateReminder } from "./update-model.ts";
 import { UnsavedGuardProvider, useUnsavedGuard } from "./unsaved-guard.tsx";
@@ -87,6 +88,15 @@ interface LayoutProps {
   quota: ReturnType<typeof quotaUsage>;
   panel: "panel" | "worker" | "files" | "preview" | "draft" | null;
   rename: ComputerRenameApi;
+}
+
+function PinError({ content: c }: { content: ShellContent }) {
+  return c.pinError && (
+    <div className="absolute inset-x-2 top-12 z-10 mx-auto flex w-fit max-w-[calc(100%-1rem)] items-center gap-2 rounded-panel bg-[var(--popover)] py-2 pl-4 pr-2 shadow-[var(--shadow-overlay)]">
+      <RowError>{c.pinError.text}</RowError>
+      <Button variant="ghost" size="icon" className="shrink-0" aria-label="Dismiss" onClick={c.dismissPinError}><X /></Button>
+    </div>
+  );
 }
 
 function DesktopWorkbench({
@@ -418,12 +428,14 @@ function Workbench({
         onCreated={handleCreatedPm}
         onManageProviders={c.openManageProviders}
       />
+      {!mobile && !(canOpenList && listOpen) && <PinError content={c} />}
       {canOpenList && <Dialog open={listOpen} onOpenChange={setListOpen}>
         <DialogContent workspace="drawer" title="Project list" onCloseAutoFocus={(event) => {
           event.preventDefault();
           listButton.current?.focus();
         }}>
           <SurfaceOutlet id="list" />
+          <PinError content={c} />
         </DialogContent>
       </Dialog>}
       {(mobile || settings !== null) && (

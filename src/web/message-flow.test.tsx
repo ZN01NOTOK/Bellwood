@@ -158,7 +158,9 @@ describe("正在跑和跑完", () => {
     expect(workLines(container)).toHaveLength(1);
     expect(screen.queryByText("Read files")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
-    expect(screen.getByRole("button", { name: "Read files, In progress" })).toBeInTheDocument();
+    const unfinished = screen.getByText("Unfinished");
+    expect(unfinished).toBeVisible();
+    expect(unfinished.closest("button")).toHaveAccessibleName("Read files, Unfinished");
   });
 
   it("正在跑：这一轮正文下方一行英文状态，可点开看明细；没有 Worked for、没有复制", async () => {
@@ -218,7 +220,7 @@ describe("Worker 线程卡（ThreadCard）", () => {
     const { container } = list([report()], { actions: actions({ onOpenWorker }) });
     const row = container.querySelector("[data-worker-report]") as HTMLElement;
     expect(row).toHaveAttribute("data-side", "left");
-    const bubble = within(row).getByRole("button", { name: "修 X, Done, 按钮统一成 36px，开了 PR #128" });
+    const bubble = within(row).getByRole("button", { name: "修 X, Reported, 按钮统一成 36px，开了 PR #128" });
     expect(bubble).toHaveAttribute("data-bubble");
     expect(bubble.querySelector("[data-slot=avatar]")).toBeNull();
     expect(bubble).toHaveTextContent("修 X");
@@ -251,7 +253,7 @@ describe("Worker 线程卡（ThreadCard）", () => {
       expect(buttons[i]!.querySelector("[data-dot], .work-status-icon")).toBeNull();
     }
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "修 X, Done, 按钮统一成 36px，开了 PR #128",
+      "修 X, Reported, 按钮统一成 36px，开了 PR #128",
       "修 X, Flagged, 缺一个 key",
       "修 X, Gave up, 做不了",
       "修 X, Error, 服务繁忙，稍后重试",
@@ -274,12 +276,12 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(Array.from(dots).map((d) => d.getAttribute("data-dot"))).toEqual(["success", "danger"]);
   });
 
-  it("没按格式：没有状态点，读屏名字是标题加第一行", () => {
+  it("includes the report label between the title and first line of an unformatted report", () => {
     const { container } = list([report({ status: "unformatted", summary: "我改完了" })]);
     const row = container.querySelector("[data-worker-report]") as HTMLElement;
     expect(row).toHaveAttribute("data-tone", "neutral");
     expect(row.querySelector("[data-dot]")).toBeNull();
-    expect(within(row).getByRole("button")).toHaveAccessibleName("修 X, 我改完了");
+    expect(within(row).getByRole("button")).toHaveAccessibleName("修 X, Reported, 我改完了");
   });
 
   it("老数据：meta 里没有 summary、status 也能显示", () => {

@@ -105,15 +105,15 @@ function ChecklistRow({ step, running, onOpenWorker }: { step: ChecklistStepView
   const [open, setOpen] = useState(false);
   const { item, process } = step;
   const mobile = useMobileShell();
-  const showState = !mobile && (item.status === "cancelled" || item.status === "pending" || (!running && item.status === "in_progress"));
+  const unfinished = !running && item.status === "in_progress";
+  const showState = !mobile && (item.status === "cancelled" || item.status === "pending" || unfinished);
+  const stateLabel = !mobile && unfinished ? "Unfinished" : STATUS_LABEL[item.status];
   const label = running && item.status === "in_progress" ? (item.activeTitle ?? item.title) : item.title;
   const tone = item.status === "in_progress" ? "font-semibold text-foreground" : item.status === "completed" ? "turn-progress-done" : "turn-progress-muted";
   const title = (
     <span className="min-w-0 [overflow-wrap:anywhere]">
-      {label}<span className="sr-only">, {STATUS_LABEL[item.status]}</span>
-      {showState && <span aria-hidden="true" className="ml-2 type-work-meta text-muted-foreground">
-        {item.status === "in_progress" ? "Unfinished" : STATUS_LABEL[item.status]}
-      </span>}
+      {label}<span className="sr-only">, {stateLabel}</span>
+      {showState && <span aria-hidden="true" className="ml-2 type-work-meta text-muted-foreground">{stateLabel}</span>}
     </span>
   );
   const expandable = !running && process.length > 0;

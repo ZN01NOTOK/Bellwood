@@ -7,7 +7,7 @@ import { ThreadCard } from "./ThreadCard.tsx";
 const ts = Date.UTC(2026, 10, 23, 4, 15, 0);
 
 describe("ThreadCard", () => {
-  it("shows the cleaned title, report and time with the original accessible name", () => {
+  it("names an unconfirmed report with the visible label, cleaned title and first summary line", () => {
     const { container } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "修复: Fix login bug", readonly: false, event: "report", status: "done", summary: "Patched token refresh\nSecond line" }}
@@ -16,7 +16,9 @@ describe("ThreadCard", () => {
         onOpen={vi.fn()}
       />,
     );
-    const button = screen.getByRole("button", { name: "Fix login bug, Done, Patched token refresh" });
+    const button = screen.getByRole("button");
+    expect(screen.getByText("Reported")).toBeVisible();
+    expect(button).toHaveAccessibleName("Fix login bug, Reported, Patched token refresh");
     expect(button).toHaveTextContent(`Fix login bugReported${formatTime(ts)}`, { normalizeWhitespace: true });
     expect(button).not.toHaveTextContent("修复:");
     expect(button).not.toHaveTextContent("Done");
@@ -41,6 +43,7 @@ describe("ThreadCard", () => {
     expect(article).toHaveAttribute("data-joined");
 
     rerender(<ThreadCard line={{ ...line, completedStep: true }} open={false} onOpen={vi.fn()} />);
+    expect(screen.getByRole("button")).toHaveAccessibleName("Build, Done, ok");
     expect(container.querySelector('svg[data-status="done"] path')).toHaveAttribute("stroke", "#2a6a50");
     expect(screen.queryByText("Reported")).toBeNull();
     rerender(<ThreadCard line={{ ...line, completedStep: true, reportedVerdict: "FAIL" }} open={false} onOpen={vi.fn()} />);
@@ -97,6 +100,7 @@ describe("ThreadCard", () => {
       />,
     );
     expect(container.querySelector("[data-dot]")).toHaveClass("bg-success", "rounded-full", "size-2", "shrink-0");
+    expect(screen.getByRole("button")).toHaveAccessibleName("Step, Done, ok");
     expect(screen.getByRole("button")).toHaveClass("text-minor");
     expect(container.querySelector("svg")).toHaveClass("size-3");
 

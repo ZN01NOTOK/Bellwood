@@ -40,9 +40,9 @@ export function ThreadCard({ messageId, highlighted, line, open, createdAt, vend
   const fullText = body ? body.text : summary;
   const firstLine = fullText.split(/\r?\n/, 1)[0] ?? "";
   const cleanTitle = cleanWorkerTitle(line.title);
-  const ariaLabel = [cleanTitle, label, firstLine].filter(Boolean).join(", ");
   const completed = !mobile && line.completedStep && tone === "success";
-  const report = line.event === "report" && (label === null || tone === "success") ? "Reported" : label;
+  const report = !mobile && !completed && line.event === "report" && (label === null || tone === "success") ? "Reported" : label;
+  const ariaLabel = [cleanTitle, report, firstLine].filter(Boolean).join(", ");
   const showReport = !mobile && !completed && report !== null;
 
   return (

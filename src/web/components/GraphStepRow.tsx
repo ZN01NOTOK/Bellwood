@@ -171,8 +171,8 @@ export function GraphStepRow({
   }, [confirmingSkip]);
 
   const distinctTitle = summary !== undefined && step.title !== summary.title;
-  const statusLabel = WORK_STATUS_META[step.status].detailLabel;
-  const reason = !mobile && node && step.status === "failed" ? stepStatusDetailLabelOf(node, graphStatus) : statusLabel;
+  const statusLabel = !mobile && node && step.status === "failed"
+    ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[step.status].detailLabel;
   const showStatus = !mobile && (!desktopWorkMark(step.status) || step.status === "pending" || step.status === "flagged");
   const cardAria = summary === undefined ? `${step.title} ${statusLabel}`
     : [summary.title, distinctTitle ? step.title : null, statusLabel, triggerLabel].filter(Boolean).join(", ");
@@ -207,7 +207,7 @@ export function GraphStepRow({
           </span>
         )}
       </span>
-      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={reason}>{reason}</span>}
+      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel}>{statusLabel}</span>}
     </button>
   );
 

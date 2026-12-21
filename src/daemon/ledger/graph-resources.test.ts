@@ -1,5 +1,7 @@
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { probeWorkspace } from "../git/git.ts";
 import { DEFAULT_MIGRATIONS_DIR, openStore } from "../store/index.ts";
 import { openTestDb, writeMigrationManifest } from "../store/test-helpers.ts";
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
@@ -8,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
 import { createWorkerExit } from "../worker-exit.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
-import { freeSlotsWithWaiters, slotHolderOf } from "./task-graphs/slots.ts";
+import { freeSlotsWithWaiters, slotConflictOf, slotHolderOf } from "./task-graphs/slots.ts";
 import * as workers from "./workers/ctx.ts";
 import * as exits from "./workers/exit-evidence.ts";
 import { tryReleaseIn } from "./workers/resources.ts";
@@ -97,6 +99,31 @@ it("queues graphs behind an independent owner and lets only the first waiter thr
   expect(f.db.all("SELECT * FROM task_group_requests WHERE request_id='cut'")).toEqual([]);
 });
 
+it("reports unchecked local edits on fresh manual graph checkouts with and without a slot", async () => {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: f.folder });
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base");
+  const checked = async () => {
+    const target = graph("Checked", { brief: undefined, slot: undefined });
+    return f.ledger.hubCall(f.pm.sessionId, "worker.start", { graphId: target.id, node: "use", task: "Go" },
+      { workspace: await probeWorkspace(f.folder) }).text;
+  };
+  expect(await checked()).not.toMatch(/未检查|没提交的改动/);
+  writeFileSync(join(f.folder, "dirty"), "local");
+  const dirty = await checked();
+  expect(dirty).toContain("主文件夹里有没提交的改动");
+  expect(dirty).not.toContain("未检查");
+  const api = f.api({ workerExit: exit });
+  for (const extra of [{ slot: undefined }, { slot: "lab" }, { slot: undefined, review: true, base: "feature" }]) {
+    const target = graph("Manual", { brief: undefined, ...extra });
+    const response = (await api("worker.start", { graphId: target.id, node: "use", task: "Go" })).json();
+    expect(response.data.worker.workspace).toBe("worktree");
+    expect(response.text).toContain("未检查主文件夹的未提交改动");
+    expect(response.text).toContain("只包含已提交的内容");
+    expect(response.text).not.toContain("主文件夹里有没提交的改动");
+  }
+});
+
 it("binds a manual step without sandbox approval and refuses a replacement or a borrowed binding", () => {
   const a = graph("Manual", { brief: undefined });
   const args = { graphId: a.id, node: "use", task: "Go" };
@@ -115,6 +142,24 @@ it("binds a manual step without sandbox approval and refuses a replacement or a 
   expect(exit.allowed(e.sessionId, undefined, e.executionId)).toBe(false);
   expect(() => f.db.run("UPDATE task_graph_steps SET status='running',waiting_for=NULL")).toThrow(/slot_held/);
   expect(() => start()).toThrow(/正忙/);
+});
+
+it("checks other steps even for a matching live execution when a former owner's guard becomes unavailable", () => {
+  const target = graph("Manual", { brief: undefined });
+  const old = graph("Former").nodes[0]!.activeWorkerId!;
+  const e = exit.current(old)!;
+  f.ledger.onWorktreeCreated(old, "abc", undefined, e.executionId);
+  f.db.run("UPDATE task_graph_steps SET status='waiting', waiting_for='pm' WHERE active_worker_id=?", old);
+  expect(w.write(() => tryReleaseIn(f.db, evidence, "lab", evidence.drain(e)!, () => true))).toBe(true);
+  const args = { graphId: target.id, node: "use", task: "Go" };
+  const current = f.ledger.hubCall(f.pm.sessionId, "worker.start", args, { workspace }).data.worker;
+  const step = f.db.get<{ id: number }>("SELECT id FROM task_graph_steps WHERE graph_id=?", target.id)!.id;
+  expect(slotConflictOf(f.db, step, current.id)).toBeNull();
+  expect(slotConflictOf(f.db, step, old)?.holder).toMatchObject({ workerId: current.id });
+  f.db.run("UPDATE messages SET status='queued' WHERE id=?", f.messageOf(old));
+  f.db.run("UPDATE worker_launch_guards SET unavailable=1 WHERE worker_id=?", old);
+  expect(slotConflictOf(f.db, step, current.id)).not.toBeNull();
+  expect(exit.allowed(f.sessionOf(current.id), undefined, exit.current(current.id)!.executionId)).toBe(false);
 });
 
 it("reserves running without a binding and rejects unchecked combinations before creating a Worker", () => {

@@ -276,7 +276,7 @@ export interface SetupOutcome {
 }
 
 export type WorkspaceProbe =
-  | { kind: "ok"; isRepoWithCommit: boolean; hasUncommittedChanges: boolean }
+  | { kind: "ok"; isRepoWithCommit: boolean; hasUncommittedChanges: boolean | null }
   | { kind: "failed"; error: string };
 
 export type ResolvedTerminalHubTarget =

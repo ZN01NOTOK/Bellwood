@@ -134,10 +134,17 @@ export function slotWaitersOf(db: Db, slot: string): SlotStepRow[] {
     ${WAITING} AND s.slot=? ORDER BY s.queued_at,s.step_id`, slot);
 }
 
+function admissionHolderOf(db: Db, slot: string, stepId: number): HolderRow | undefined {
+  const holder = holderRowOf(db, slot);
+  if (holder === "busy" || holder?.step_id !== stepId) return holder;
+  // Approving a queued brief can make this step a holder before its running transition.
+  return otherStepHolds(db, slot, stepId) ?? holder;
+}
+
 export function slotConflictOf(db: Db, stepId: number, workerId?: number): { slot: string; holder: SlotHolder } | null {
   const slot = stepSlotOf(db, stepId);
   if (!slot) return null;
-  const row = holderRowOf(db, slot);
+  const row = admissionHolderOf(db, slot, stepId);
   if (row === "busy" && workerId && protectsSlots(db) && !otherStepHolds(db, slot, stepId) &&
     db.get(`SELECT 1 ${OWN_EXECUTION} AND o.step_id=? AND h.worker_id=? AND h.slot=? AND NOT ${UNSCOPED}`, stepId, workerId, slot)) return null;
   if (row === undefined || (row !== "busy" && row.step_id === stepId && row.active_worker_id === workerId)) return null;
@@ -163,7 +170,7 @@ export function writeStepSlot(db: Db, stepId: number, slot: string | null): void
 }
 
 function admissionOf(db: Db, step: { id: number; project_id: number }, slot: string): SlotAdmission {
-  const holder = recoveringResources(db) ? "busy" : holderRowOf(db, slot);
+  const holder = recoveringResources(db) ? "busy" : admissionHolderOf(db, slot, step.id);
   if (!protectsSlots(db) && holder !== "busy" && holder?.step_id === step.id) return { kind: "admitted" };
   const waiters = slotWaitersOf(db, slot);
   const index = waiters.findIndex((w) => w.step_id === step.id);

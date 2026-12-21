@@ -417,8 +417,9 @@ describe("worker start --node takeover after graph.patch", () => {
     hub("worker.end", { workerId: s2w2.id });
     db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", s2w2.id);
 
-    const s2w3 = hub("worker.start", { node: "s2", graphId: graph.id }, { workspace: repoProbe }).data.worker;
-    expect(s2w3.worktreePath).toBe(s2OwnDir);
+    const reused = hub("worker.start", { node: "s2", graphId: graph.id }, { workspace: { ...repoProbe, hasUncommittedChanges: null } });
+    expect(reused.data.worker.worktreePath).toBe(s2OwnDir);
+    expect(reused.text).not.toContain("只包含已提交的内容");
   });
 
   it("handles review-to-normal conversion, goal patch with attached predecessor, and clearing brief to null", () => {

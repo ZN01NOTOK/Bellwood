@@ -257,27 +257,44 @@ describe("Worker sandbox approval", () => {
     expect(resumed?.sandboxApproval).toBeUndefined();
   });
 
-  it("refuses a sandbox approval over HTTP while another step holds the slot and keeps the card pending", async () => {
-    const slotGraph = (title: string, sandboxed: boolean) => f.ledger.hubCall(f.pm.sessionId, "graph.create", { specJson: JSON.stringify({
+  it.each(["earlier", "later", "other project"])("keeps the HTTP approval pending behind a conflicting holder (%s)", async (order) => {
+    const folder = join(f.root, "other");
+    mkdirSync(folder);
+    const owner = order === "other project" ? f.ledger.createPm({ name: "Other", persona: "", folder }) : f.pm;
+    const slotGraph = (title: string, sandboxed: boolean) => f.ledger.hubCall(sandboxed ? f.pm.sessionId : owner.sessionId, "graph.create", { specJson: JSON.stringify({
       title,
-      steps: [{ key: "run", title: "Read window", vendor: "codex", brief: "Read the Calculator window", slot: "real-env",
+      steps: [{ key: "run", title: "Read window", vendor: "codex", brief: sandboxed || order !== "earlier" ? "Read the Calculator window" : undefined, slot: "real-env",
         ...(sandboxed ? { noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE] } : {}) }],
     }) }, { workspace: { kind: "ok", isRepoWithCommit: false, hasUncommittedChanges: false } }).data.graph;
+    const earlier = order === "earlier" ? slotGraph("Holder", false) : null;
     const waiting = slotGraph("Sandboxed", true);
     const waitingWorker = waiting.nodes[0]!.activeWorkerId!;
     const approval = approvalOf(waitingWorker)!;
-    const holder = slotGraph("Holder", false);
-    expect(holder.nodes[0]).toMatchObject({ status: "running" });
+    const card = f.ledger.getMessage(approval.messageId!)!;
+    const holder = earlier ?? slotGraph("Holder", false);
+    const holderId = holder.nodes[0]!.activeWorkerId ??
+      f.ledger.hubCall(owner.sessionId, "worker.start", { graphId: holder.id, node: "run", task: "Hold", noWorktree: true }).data.worker.id;
+    expect(actionsOf(holderId)).toContain("session.send");
+    const workers = f.db.all("SELECT id, status FROM workers ORDER BY id");
     const cookie = await loginCookie(f.ui, { token: TOKEN, port: PORT });
     const refused = await request(approval.id, APPROVE, cookie);
     expect(refused.statusCode).toBe(409);
     expect(refused.body).toContain("名额「real-env」");
+    if (order === "other project") {
+      expect(refused.body).toContain("本机其他任务");
+      expect(refused.body).not.toMatch(/图 #/);
+      expect(refused.body).not.toContain(`Worker #${holderId}`);
+    } else expect(refused.body).toContain(`图 #${holder.id} 的 run（Worker #${holderId}）`);
     expect(f.ledger.getSandboxApproval!(approval.id)?.status).toBe("pending");
-    expect(approvalOf(waitingWorker)?.id).toBe(approval.id);
+    expect(approvalOf(waitingWorker)).toEqual(approval);
+    expect(f.ledger.getMessage(approval.messageId!)).toEqual(card);
+    expect(f.db.all("SELECT id, status FROM workers ORDER BY id")).toEqual(workers);
     expect(actionsOf(waitingWorker)).toEqual([]);
     expect(f.ledger.snapshot().activeTaskGraphs.find((g) => g.id === waiting.id)?.nodes[0]).toMatchObject({ status: "waiting", waitingFor: "user" });
-    f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: holder.nodes[0]!.activeWorkerId! });
+    f.ledger.hubCall(owner.sessionId, "worker.end", { workerId: holderId });
     expect((await request(approval.id, { ...APPROVE, clientId: "after-free" }, cookie)).json()).toMatchObject({ approval: { status: "approved" } });
+    expect(actionsOf(waitingWorker).sort()).toEqual(["session.send", "session.start"]);
+    expect(askOf(f.ledger.getMessage(approval.messageId!)!)).toMatchObject({ answered: true, chosenOption: "Approved" });
     expect(f.ledger.snapshot().activeTaskGraphs.find((g) => g.id === waiting.id)?.nodes[0]).toMatchObject({ status: "running" });
   });
 

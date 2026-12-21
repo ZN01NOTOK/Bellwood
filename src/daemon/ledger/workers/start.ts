@@ -321,6 +321,8 @@ function capabilitiesReceiptNote(
   return `${head}${blockedNote}${skillSharedNote}`;
 }
 
+const freshWorktree = (space: StartWorkspace) => space.workspace === "worktree" && space.effectiveInherit === null;
+
 function startReceipt(
   w: WorkersCtx,
   worker: WorkerDbRow,
@@ -353,9 +355,10 @@ function startReceipt(
   if (agent.readonly) notes.push("。它是只读的，只看不改");
   notes.push(capabilitiesReceiptNote(agent.capabilities, readPmCapabilityPolicy(w.db, worker.pm_id), agent.vendor, inventory));
   notes.push(`。你交办的一轮结束后，汇报会自动发给你；打回用 ${HUB_COMMAND} worker send ${id} --stdin，收工用 ${HUB_COMMAND} worker end ${id}。`);
-  const freshWorktree = space.workspace === "worktree" && space.effectiveInherit === null;
-  if (freshWorktree && project.setup_command !== null) notes.push(SETUP_RECEIPT_NOTE);
-  if (freshWorktree && space.probe.hasUncommittedChanges) notes.push(WORKTREE_DIRTY_NOTE);
+  if (freshWorktree(space)) {
+    if (project.setup_command !== null) notes.push(SETUP_RECEIPT_NOTE);
+    if (space.probe.hasUncommittedChanges) notes.push(WORKTREE_DIRTY_NOTE);
+  }
   return notes.join("");
 }
 
@@ -496,7 +499,10 @@ function dispatchIn(
   });
   const text = startReceipt(w, worker, project, card, args, { agent, brief, space, role: resolvedRole }, { bindTarget, takeover, endedOld }, context.capabilityInventory);
   const roleReminder = resolvedRole === null ? bareRoleDispatchReminderIn(w, p, caller.id, project.id) : null;
-  const receipt = computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`;
+  let receipt = computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`;
+  if (bindTarget && freshWorktree(space) && context.workspace?.kind === "ok" && context.workspace.hasUncommittedChanges === null) {
+    receipt += "未检查主文件夹的未提交改动，新 worktree 只包含已提交的内容。";
+  }
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;
   const baseWorkerRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseWorkerRecord : { ...baseWorkerRecord, roleName: resolvedRole.name };

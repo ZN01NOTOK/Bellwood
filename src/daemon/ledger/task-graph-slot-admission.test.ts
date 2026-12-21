@@ -75,6 +75,25 @@ describe("step slots: every way a step starts or its Worker resumes passes one a
     expect(step(first.id)).toMatchObject({ status: "waiting", waitingFor: "pm", activeWorkerId: braked });
   });
 
+  it("does not let a pending input on the earlier step hide a running holder from send or takeover", async () => {
+    const { first, second, braked } = await brakeThenOtherHolds();
+    const session = f.workerSessionOf(braked);
+    f.db.run("UPDATE messages SET status='queued' WHERE session_id=? AND sender='pm'", session.id);
+    expect(slotHolderOf(f.db, "real-env")).toMatchObject({ graphId: first.id });
+    const actions = f.db.all("SELECT id FROM actions");
+    const send = () => f.ledger.hubCall(f.lin.sessionId, "worker.send", { workerId: braked, text: "Retry" });
+    const replace = () => f.ledger.hubCall(f.lin.sessionId, "worker.start", { node: "review-real", graphId: first.id, task: "Replace" });
+    const conflict = `现在被图 #${second.id} 的 review-real`;
+    expect.soft(send).toThrow(conflict);
+    expect.soft(replace).toThrow(conflict);
+    expect(f.db.all("SELECT id FROM actions")).toEqual(actions);
+    expect(step(first.id)).toMatchObject({ status: "waiting", activeWorkerId: braked });
+    expect(step(second.id).status).toBe("running");
+    f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: holderWorker(second.id) });
+    send();
+    expect(step(first.id)).toMatchObject({ status: "running", activeWorkerId: braked });
+  });
+
   it("a user's answer on a step card does not resume the Worker while another step holds the slot", async () => {
     const { first, second } = await brakeThenOtherHolds();
     const { messageId } = f.ledger.hubCall(f.lin.sessionId, "ask", { graphId: first.id, node: "review-real", text: "换个环境还是等？" , options: ["换", "等"] }).data;
@@ -232,10 +251,14 @@ describe("step slots: every way a step starts or its Worker resumes passes one a
     expect(step(first.id)).toMatchObject({ status: "done" });
     expect(step(first.id, "merge")).toMatchObject({ status: "waiting", waitingFor: "pm" });
     expect(step(second.id).status).toBe("running");
-    expect(() => f.ledger.hubCall(f.lin.sessionId, "worker.start", { node: "review-real", graphId: first.id }))
-      .toThrow(/名额「real-env」.*没有派也没有排队/);
+    const reopen = () => f.ledger.hubCall(f.lin.sessionId, "worker.start", { node: "review-real", graphId: first.id });
+    expect(reopen).toThrow(/名额「real-env」.*没有派也没有排队/);
     expect(step(first.id).status).toBe("done");
     expect(step(first.id, "merge")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+    f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: holderWorker(second.id) });
+    const replacement = reopen().data.worker;
+    expect(replacement.id).toBeGreaterThan(wid);
+    expect(step(first.id)).toMatchObject({ status: "running", activeWorkerId: replacement.id });
   });
 
   it("an archived PM's queued step neither holds a place nor gets dispatched or woken", () => {

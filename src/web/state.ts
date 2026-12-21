@@ -101,7 +101,6 @@ export interface HubState {
   connection: ConnectionStatus;
   seq: number;
   bootId: string | null;
-  snapshotRequest: number;
   pms: Pm[];
   projects: Project[];
   folders: ProjectFolder[];
@@ -134,7 +133,6 @@ export const initialState: HubState = {
   connection: "connecting",
   seq: 0,
   bootId: null,
-  snapshotRequest: 0,
   pms: [],
   projects: [],
   folders: [],
@@ -157,8 +155,7 @@ export const initialState: HubState = {
 
 export type HubAction =
   | { type: "loading" }
-  | { type: "loaded"; snapshot: StateSnapshot; request?: number }
-  | { type: "verified"; request: number }
+  | { type: "loaded"; snapshot: StateSnapshot }
   | { type: "loadFailed"; unauthorized: boolean; error?: ErrorInfo }
   | { type: "change"; change: Change }
   | { type: "connection"; status: ConnectionStatus }
@@ -804,7 +801,7 @@ function normalizeRouterSlice(router: RouterSlice): RouterSlice {
   };
 }
 
-function fromSnapshot(state: HubState, snapshot: StateSnapshot, request = state.snapshotRequest + 1): HubState {
+function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
   const conversations: Record<ConversationId, ConversationView> = {};
   for (const c of snapshot.conversations) {
     const prev = state.conversations[c.conversation.id];
@@ -834,7 +831,6 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot, request = state.
     phase: "ready",
     seq: snapshot.seq,
     bootId: snapshot.bootId ?? null,
-    snapshotRequest: request,
     groupsEnabled: snapshot.workCapabilities?.groups === true && snapshot.workCapabilities.windows === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},
@@ -869,9 +865,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "loading":
       return { ...state, phase: "loading" };
     case "loaded":
-      return fromSnapshot(state, action.snapshot, action.request);
-    case "verified":
-      return { ...state, snapshotRequest: action.request };
+      return fromSnapshot(state, action.snapshot);
     case "loadFailed": {
       const { loadError: _old, ...rest } = state;
       const phase = action.unauthorized ? "unauthorized" : state.phase === "ready" ? "ready" : "error";

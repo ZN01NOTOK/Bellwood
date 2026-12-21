@@ -8,6 +8,7 @@ import { graphStillUsesStepWorktree } from "../task-graphs/workspace.ts";
 import { workerRow } from "./ctx.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import type { EndedWorktreeCandidate, WorkersCtx } from "./types.ts";
+import { QUEUE_WAITING_SQL } from "./queue-state.ts";
 
 export function isWorktreeCleaned(w: WorkersCtx, worker: WorkerDbRow): boolean {
   if (worker.workspace !== "worktree" || worker.status !== "ended" || worker.base_commit === null || worker.worktree_path === null) {
@@ -43,7 +44,7 @@ export const listEndedWorktreeWorkers = (w: WorkersCtx): EndedWorktreeCandidate[
        JOIN projects p ON p.id = w.project_id
        JOIN project_folders f ON f.project_id = w.project_id AND f.is_main = 1 AND f.removed_at IS NULL
        WHERE w.status = 'ended' AND w.workspace = 'worktree'
-         AND w.worktree_path IS NOT NULL AND w.worktree_path != ''
+         AND w.worktree_path IS NOT NULL AND w.worktree_path != '' AND NOT ${QUEUE_WAITING_SQL("w.id")}
          AND w.id = (SELECT min(o.id) FROM workers o WHERE o.worktree_path = w.worktree_path AND o.status = 'ended')
        ORDER BY w.id`,
     )

@@ -861,7 +861,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     getWorktreeTask: workers.getWorktreeTask,
     onSetupStarted: workers.onSetupStarted,
     waitsForTurnCompletion: completions.blocksSend,
-    waitsForFirstTurn: workers.waitsForFirstTurn, waitsForStop: (id) => sessions.liveOf(id).activity === "stopping",
+    waitsForFirstTurn: workers.waitsForFirstTurn, waitsForStop: (id) => sessions.liveOf(id).activity === "stopping", queueWaitingSession: workers.queueWaitingSession,
     onWorktreeCreated: workers.onWorktreeCreated,
     recordReviewSnapshot: workers.recordReviewSnapshot,
     noteWorkspaceCheckout: workers.noteWorkspaceCheckout,

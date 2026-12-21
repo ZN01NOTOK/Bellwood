@@ -9,10 +9,10 @@ import { taskGraphSkillBody } from "../shared/task-graph-skill.ts";
 import { UsageError, type Parsed } from "./args.ts";
 import { renderHelpIndex, renderScopedHelp, resolveHelpTarget } from "./registry.ts";
 import { HUB_USAGE, commandUsageFor } from "./usage.ts";
-import { TIMEOUT_REASON, readAllStdin, parseHubEndpoint, post } from "./transport.ts";
+import { TIMEOUT_REASON, readAllStdin, parseHubEndpoint, post, type HubEndpointTarget } from "./transport.ts";
 import { parseCommand } from "./parse.ts";
 import { commandNotice } from "./parse-core.ts";
-import { missingProtections, workerProtections } from "../shared/worker-protection.ts";
+import { missingProtections, workerProtections, type Protection } from "../shared/worker-protection.ts";
 import type { WorkCapabilities } from "../shared/task-groups.ts";
 
 export { HUB_COMMAND_SPECS, HUB_USAGE, commandUsageFor, type HubCommandSpec } from "./usage.ts";
@@ -51,6 +51,35 @@ function memoryStdout(text: string): string {
   if (text === "") return "";
   // set --stdin consumes one line ending; a final CR may belong to the body.
   return text + (text.endsWith("\r") ? "\r\n" : "\n");
+}
+
+async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token: string): Promise<number | { capabilities?: WorkCapabilities }> {
+  const reply = await post(target, hubPath("status"), token, "{}", io.timeoutMs ?? HUB_CLI_TIMEOUT_MS);
+  if (reply.kind !== "response") {
+    io.stderr.write("无法确认目标设备能力，未发送操作请求。\n");
+    return HUB_EXIT.unreachable;
+  }
+  try {
+    const status = JSON.parse(reply.body);
+    if (status?.ok === false && typeof status.message === "string") {
+      io.stderr.write(line(status.message));
+      return HUB_EXIT.rejected;
+    }
+    if (status?.ok === true && status.data?.role === "pm") return { capabilities: status.data.workCapabilities };
+  } catch {
+    // Missing or unreadable device capabilities must keep the operation disabled.
+  }
+  return {};
+}
+
+function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined): string | null {
+  if (!required.length) {
+    return capabilities?.version === 1 && capabilities.workerQueue === true ? null : "目标设备不支持排队派工，请升级后重试。未发送操作请求。\n";
+  }
+  const missing = missingProtections(required, capabilities);
+  return missing.length
+    ? `目标设备不支持所需保护（${missing.join("、")}），请升级后重试。未发送操作请求。\n`
+    : "当前客户端不支持所需保护，请升级后重试。未发送操作请求。\n";
 }
 
 export async function runHub(io: HubIo): Promise<number> {
@@ -109,28 +138,14 @@ export async function runHub(io: HubIo): Promise<number> {
     return usage(`${ENV_HUB_SOCK} 不是合法的本机守护进程地址（只允许本机 socket / 命名管道或 tcp://127.0.0.1:<端口>）`, false);
   }
 
-  if (required.length) {
-    const reply = await post(endpointTarget, hubPath("status"), token, "{}", io.timeoutMs ?? HUB_CLI_TIMEOUT_MS);
-    if (reply.kind !== "response") {
-      io.stderr.write("无法确认目标设备能力，未发送操作请求。\n");
-      return HUB_EXIT.unreachable;
+  if (required.length || parsed.body.queue !== undefined) {
+    const probed = await probeWorkCapabilities(io, endpointTarget, token);
+    if (typeof probed === "number") return probed;
+    const refusal = capabilityRefusal(required, probed.capabilities);
+    if (refusal !== null) {
+      io.stderr.write(refusal);
+      return HUB_EXIT.rejected;
     }
-    let capabilities: WorkCapabilities | undefined;
-    try {
-      const status = JSON.parse(reply.body);
-      if (status?.ok === false && typeof status.message === "string") {
-        io.stderr.write(line(status.message));
-        return HUB_EXIT.rejected;
-      }
-      if (status?.ok === true && status.data?.role === "pm") capabilities = status.data.workCapabilities;
-    } catch {
-      // Missing or unreadable device capabilities must keep the operation disabled.
-    }
-    const missing = missingProtections(required, capabilities);
-    io.stderr.write(missing.length
-      ? `目标设备不支持所需保护（${missing.join("、")}），请升级后重试。未发送操作请求。\n`
-      : "当前客户端不支持所需保护，请升级后重试。未发送操作请求。\n");
-    return HUB_EXIT.rejected;
   }
   const body: Record<string, unknown> = { ...parsed.body };
   if (parsed.textSource !== null && parsed.textField !== undefined) {

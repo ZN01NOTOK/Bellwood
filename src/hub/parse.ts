@@ -108,7 +108,7 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
   }
   const values = parsed.values as Options;
   if (parsed.positionals[0] === "group" || values["group-id"] !== undefined || values["new-group"] !== undefined ||
-      startProtectionFlags.some(key => values[key] !== undefined) || values.workspace || values["keep-worktree"]) {
+      startProtectionFlags.some(key => values[key] !== undefined) || values.queue !== undefined || values.workspace || values["keep-worktree"]) {
     const seen = new Set<string>();
     for (const token of parsed.tokens) {
       if (token.kind !== "option" || ["add", "remove", "include", "allow"].includes(token.name)) continue;

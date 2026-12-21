@@ -14,6 +14,7 @@ import { lastWorkerIdOf, parseJsonOr, readStoredArtifact } from "./task-graphs/r
 import { slotViewsOf, type StepSlotView } from "./task-graphs/slots.ts";
 import { GRAPH_TRIGGER_SQL, WORKER_TRIGGER_SQL, graphTriggersOf, waitingTriggersOf, workerTriggersOf } from "./trigger-store.ts";
 import type { TriggerId } from "../../shared/trigger.ts";
+import { QUEUE_WAITING_SQL } from "./workers/queue-state.ts";
 
 const graphSteps = `SELECT s.id, s.node_key, s.title, s.status, s.waiting_for, s.active_worker_id, s.worker_ids_json, s.artifact_json, s.gate_question,
          sl.slot, coalesce(st.state_since, s.updated_at) AS since,
@@ -176,6 +177,7 @@ function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): Ag
           WHERE w.pm_id = ? AND w.status = 'open'
             AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id)
             AND NOT EXISTS (SELECT 1 FROM task_graph_steps s WHERE s.active_worker_id = w.id)
+            AND NOT ${QUEUE_WAITING_SQL("w.id")}
             ${workerId === null ? "" : "AND w.id = ?"}
        )
       WHERE running = 1 OR latest_sender = 'system'

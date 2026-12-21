@@ -50,6 +50,7 @@ export interface HandlerDeps {
     | "stopMessage"
     | "waitsForTurnCompletion"
     | "waitsForFirstTurn"
+    | "queueWaitingSession"
     | "waitsForHandover"
     | "waitsForStop"
     | "fallbackOnHold"
@@ -72,11 +73,12 @@ export interface HandlerDeps {
 
 const isSessionEnded = (error: unknown): error is DriverError => error instanceof DriverError && error.code === "session_ended";
 
-export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "workerExit">): ActionHandler<"session.start"> {
+export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "workerExit"> & { ledger?: Pick<HandlerDeps["ledger"], "queueWaitingSession"> }): ActionHandler<"session.start"> {
   return async (action) => {
     const { sessionId } = action.params;
     try {
       if (deps.workerExit?.canStartBrief(action.params) === false) return { kind: "done", skipped: true };
+      if (deps.ledger?.queueWaitingSession?.(sessionId) === true) return { kind: "done", skipped: true };
       if (action.params.executionId) await deps.driver.start(sessionId, action.params.executionId);
       else await deps.driver.start(sessionId);
     } catch (error) {

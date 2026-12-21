@@ -54,6 +54,9 @@ import { isWorkerInFlight } from "./lines.ts";
 import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
 import { WORKTREE_DIRTY_NOTE, describeWorkspace, newReviewJson, notStarted, validMaxTimeMs, validTask } from "./text.ts";
 import { requireSandboxRequest } from "./sandbox.ts";
+import { admitQueueHeadIn, enqueueWorkerIn } from "./queue.ts";
+import { queueStateOf, queueStateText } from "./queue-state.ts";
+import { workerQueueConflict } from "../../../shared/worker-queue.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
 type StartArgs = HubArgs<"worker.start">;
@@ -402,13 +405,16 @@ function dispatchIn(
     const error = checkWorkerGroup(args.group, args.node !== undefined || args.graphId !== undefined);
     if (error !== null) throw fail("invalid", error);
   }
+  const queueError = workerQueueConflict({ ...args });
+  if (queueError !== null) throw fail("invalid", queueError);
+  if (args.queue !== undefined && w.ctx.workerExit?.enroll) throw fail("invalid", "本机已启用受保护启动，暂不支持排队派工");
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
   const scope = context.dispatchScope;
   if (scope && (scope.pmId !== caller.pmId || scope.projectId !== project.id || scope.updatedAt !== project.updated_at ||
       scope.folder !== w.projects.projectCard(project).mainFolder)) throw fail("conflict", "预检期间项目已变化，请核对后再试");
   const dispatchPlan = needsStartReceipt(args) ? prepareWorkStart(w, p, project, args) : undefined;
-  if (dispatchPlan?.replay) return dispatchPlan.replay;
+  if (dispatchPlan?.replay) return withQueueState(w, dispatchPlan.replay);
   if (scope?.replayOnly) throw fail("conflict", "原回执已不存在，请核对已有 Worker");
   const bindTarget =
     args.node !== undefined && args.node.trim() !== "" ? w.options.taskGraphs?.prepareWorkerBind(caller.pmId, args.node, args.graphId) : undefined;
@@ -484,32 +490,56 @@ function dispatchIn(
   if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
   const { worker, session, dispatch } = protect ? enroll(create, slot, !!sandboxRequest, bindTarget?.stepId) : create();
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
-  const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
-  kickOffWorkerIn(w, p, {
-    deferTimer: !!dispatchPlan || !!bindTarget,
-    worker,
-    session,
-    firstMessageText,
-    maxTimeMs,
-    sandbox: computerUse === null ? undefined : { capabilities: computerUse, stepId: bindTarget?.stepId ?? null },
-    afterStartedLine:
-      bindTarget === undefined
-        ? undefined
-        : () => w.options.taskGraphs?.bindWorkerStartedIn(p, bindTarget, worker.id, { vendor: agent.vendor, model: session.model, effort: session.effort }),
-  });
-  const text = startReceipt(w, worker, project, card, args, { agent, brief, space, role: resolvedRole }, { bindTarget, takeover, endedOld }, context.capabilityInventory);
+  const queue = args.queue === undefined ? null : queueStartIn(w, p, worker, args.queue, maxTimeMs);
+  if (queue === null) {
+    kickOffWorkerIn(w, p, {
+      deferTimer: !!dispatchPlan || !!bindTarget,
+      worker,
+      session,
+      firstMessageText: firstMessageOf(w, start, bindTarget, takeover, predecessors),
+      maxTimeMs,
+      sandbox: computerUse === null ? undefined : { capabilities: computerUse, stepId: bindTarget?.stepId ?? null },
+      afterStartedLine:
+        bindTarget === undefined
+          ? undefined
+          : () => w.options.taskGraphs?.bindWorkerStartedIn(p, bindTarget, worker.id, { vendor: agent.vendor, model: session.model, effort: session.effort }),
+    });
+  }
+  const text = queue?.waiting
+    ? queuedReceipt(worker, card, resolvedRole)
+    : startReceipt(w, worker, project, card, args, { agent, brief, space, role: resolvedRole }, { bindTarget, takeover, endedOld }, context.capabilityInventory);
   const roleReminder = resolvedRole === null ? bareRoleDispatchReminderIn(w, p, caller.id, project.id) : null;
   let receipt = computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`;
   if (bindTarget && freshWorktree(space) && context.workspace?.kind === "ok" && context.workspace.hasUncommittedChanges === null) {
     receipt += "未检查主文件夹的未提交改动，新 worktree 只包含已提交的内容。";
   }
+  if (queue !== null) receipt += `\n${queueStateText(queue, worker.id)}`;
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;
   const baseWorkerRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseWorkerRecord : { ...baseWorkerRecord, roleName: resolvedRole.name };
+  const queueData = queue === null ? {} : { queue };
   if (dispatch && dispatchPlan?.group) {
     const included = dispatch.included.length ? `，已纳入 #${dispatch.included.join("、#")}` : "";
     return { text: `${finalText}\n任务组 G${dispatch.groupId} ${dispatchPlan.group.name}${included}，请求号 ${dispatch.requestId}`,
-      data: { worker: { ...workerRecord, taskGroup: dispatchPlan.group }, dispatch } };
+      data: { worker: { ...workerRecord, taskGroup: dispatchPlan.group }, ...queueData, dispatch } };
   }
-  return { text: finalText, data: { worker: workerRecord } };
+  return { text: finalText, data: { worker: workerRecord, ...queueData } };
+}
+
+function queueStartIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, name: string, maxTimeMs: number) {
+  enqueueWorkerIn(w.db, worker, name, maxTimeMs);
+  admitQueueHeadIn(w, p, { project_id: worker.project_id!, pm_id: worker.pm_id, name });
+  return queueStateOf(w.db, worker.id)!;
+}
+
+function queuedReceipt(worker: WorkerDbRow, card: ProjectCard, role: ResolvedWorkerRole | null): string {
+  const roleTag = role === null ? "" : `（角色：${role.name} r${role.revision}）`;
+  return `已登记 Worker #${worker.id}“${worker.title}”${roleTag}，开工后${describeWorkspace(worker, card.mainFolder)}${worker.readonly === 1 ? "，只读" : ""}。`;
+}
+
+function withQueueState(w: WorkersCtx, replay: HubResult<"worker.start">): HubResult<"worker.start"> {
+  const queue = queueStateOf(w.db, replay.data.worker.id);
+  if (queue === null) return replay;
+  const now = replay.data.worker.status === "ended" ? `队列 ${queue.name}：它已收工。` : queueStateText(queue, replay.data.worker.id);
+  return { text: `${replay.text}\n${now}`, data: { ...replay.data, queue } };
 }

@@ -107,6 +107,7 @@ import {
   workerEventOf,
   workerMessageDedupeKey,
 } from "./index.ts";
+import type { WorkerQueueState } from "./worker-queue.ts";
 import { launchFingerprint } from "./launch.ts";
 import { parseLocalHref, sentFileMime } from "./sent-files.ts";
 import { DATA_DIR_NAME } from "./names.ts";
@@ -932,7 +933,7 @@ describe("M3：hub 命令按角色放行", () => {
   });
 
   it("worker.* 的参数", () => {
-    expectTypeOf<HubData<"worker.start">>().toEqualTypeOf<{ worker: WorkerRecord; dispatch?: { groupId: number; workerId: number; included: number[]; requestId: string; replayed: boolean } }>();
+    expectTypeOf<HubData<"worker.start">>().toEqualTypeOf<{ worker: WorkerRecord; queue?: WorkerQueueState; dispatch?: { groupId: number; workerId: number; included: number[]; requestId: string; replayed: boolean } }>();
     expectTypeOf<HubData<"worker.list">>().toEqualTypeOf<{ workers: WorkerRecord[] }>();
   });
 });

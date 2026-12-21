@@ -4,6 +4,7 @@ import { WORKER_CAPABILITY_MODES } from "../shared/pm-capabilities.ts";
 import { AGENT_VENDORS } from "../shared/vendors.ts";
 import { WORK_CAPABILITIES } from "../shared/task-groups.ts";
 import { missingProtections, workerProtections } from "../shared/worker-protection.ts";
+import { workerQueueConflict } from "../shared/worker-queue.ts";
 import type { HubCommand } from "../shared/hub.ts";
 
 export const nameField = { type: "string", minLength: 1 };
@@ -33,7 +34,7 @@ export const workerSchemas = {
       noWorktree: { type: "boolean" },
       node: { type: "string", minLength: 1 },
       graphId: workerIdField,
-      review: {}, takeover: {}, slot: {},
+      review: {}, takeover: {}, slot: {}, queue: { type: "string", minLength: 1 },
     },
   },
   "worker.send": {
@@ -77,6 +78,8 @@ export function checkWorkerInput(command: HubCommand, args: unknown): void {
   if (extra !== undefined) throw new LedgerRequestError("invalid", `参数不对：多了 ${extra}`);
   const required = workerProtections(command, args as Record<string, unknown>);
   if (typeof required === "string") throw new LedgerRequestError("invalid", required);
+  const queueConflict = command === "worker.start" ? workerQueueConflict(args as Record<string, unknown>) : null;
+  if (queueConflict !== null) throw new LedgerRequestError("invalid", queueConflict);
   const missing = missingProtections(required, WORK_CAPABILITIES);
   if (missing.length) throw new LedgerRequestError("invalid", `本机不支持所需保护（${missing.join("、")}），请升级后重试`);
 }

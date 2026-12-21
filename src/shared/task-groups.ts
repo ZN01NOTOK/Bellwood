@@ -8,9 +8,10 @@ export interface WorkCapabilities {
   review?: boolean;
   takeover?: boolean;
   resourceClaims?: boolean;
+  workerQueue?: boolean;
 }
 export const WORK_CAPABILITIES = {
-  version: 1, groups: true, taskGraphs: "full", review: false, takeover: false, resourceClaims: false,
+  version: 1, groups: true, taskGraphs: "full", review: false, takeover: false, resourceClaims: false, workerQueue: true,
 } as const satisfies WorkCapabilities;
 export interface TaskGroup { id: number; name: string }
 export interface GroupCandidate extends TaskGroup {

@@ -40,7 +40,8 @@ describe("输入框 / 命令列表", () => {
   it("1 空输入框打 / 弹出列表，第一行高亮", async () => {
     render(<Harness src={source()} />);
     await user.type(box(), "/");
-    expect(await screen.findByRole("listbox", { name: "Commands" })).toBeInTheDocument();
+    const list = await screen.findByRole("listbox", { name: "Commands" });
+    expect(box()).toHaveAttribute("aria-controls", list.id);
     expect(options().map((o) => o.textContent)).toEqual(["/review复查改动", "/compact压缩上下文", "/context看上下文用了多少"]);
     expect(active()).toBe(options()[0]);
   });
@@ -58,6 +59,8 @@ describe("输入框 / 命令列表", () => {
     render(<Harness src={source()} />);
     await user.type(box(), "/usr");
     expect(await screen.findByText("No matching commands")).toBeInTheDocument(); // 列表开着，只是没有匹配
+    expect(box()).not.toHaveAttribute("aria-controls");
+    expect(box()).not.toHaveAttribute("aria-activedescendant");
     await user.type(box(), "/");
     expect(screen.queryByText("No matching commands")).toBeNull();
   });

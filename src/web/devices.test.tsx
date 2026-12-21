@@ -1,6 +1,6 @@
 // 联机 P3：网页同时看好几台设备（docs/multi-device-design.md 第 4 节）。真转发（P2）还没有：入口的 /d/<设备>/... 用假 fetch 分给每台的假后端。
 // 只有一台时界面和没有联机时一样；两台以上左栏按设备分组、“等你”跨设备汇总、离线变灰只读、新建项目经理选设备、设置里列设备。
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PRODUCT_NAME } from "../shared/names.ts";
@@ -21,6 +21,7 @@ import {
   makeSession,
   makeSnapshot,
   makeUserMessage,
+  type Reply,
 } from "./test-utils.ts";
 
 const MAC = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
@@ -766,7 +767,78 @@ it("keeps the draft when the destination goes offline during discard confirmatio
   act(() => lastSocket("tokyo").drop());
   await userEvent.click(discard);
   expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("Mac");
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveFocus();
   expect(screen.getByRole("textbox", { name: "Main folder" })).toHaveValue("/local");
+});
+
+async function submitThenEditMemory() {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  let finish!: (reply: Reply) => void;
+  fleet.remote.createPm = () => new Promise(resolve => { finish = resolve; });
+  await boot(fleet);
+  await userEvent.click(within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "New project manager" }));
+  const name = screen.getByRole("textbox", { name: "Name" });
+  await userEvent.type(name, "Old");
+  await userEvent.click(screen.getByRole("button", { name: "More settings" }));
+  const memory = screen.getByRole("textbox", { name: "Memory" });
+  await userEvent.type(memory, "Sent");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)[0]?.body).toMatchObject({ name: "Old", persona: "Sent" });
+  await userEvent.type(memory, " plus new");
+  return { fleet, name, memory, finish };
+}
+
+it.each(["no switch", "prompt open", "kept"])("keeps edits separate from a successful creation with %s", async (timing) => {
+  const { fleet, name, memory, finish } = await submitThenEditMemory();
+  if (timing !== "no switch") await switchPmDevice("Mac");
+  if (timing === "kept") await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  await act(async () => finish({ status: 201, body: { pmId: 50, conversationId: 50 } }));
+  expect(location.hash).toBe("");
+  if (timing === "prompt open") {
+    expect(screen.getByRole("dialog", { name: "Discard unsaved changes?" })).toHaveTextContent(/created/i);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("combobox", { name: "Device" })).toHaveFocus();
+  }
+  expect(memory).toHaveValue("Sent plus new");
+  await userEvent.type(name, "er{Enter}");
+  act(() => name.closest("form")!.requestSubmit());
+  expect(screen.getByRole("status")).toHaveTextContent(/Created “Old”.*unsent/);
+  expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)).toHaveLength(1);
+  expect(fleet.local.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
+  expect(fleet.remote.callsTo("PUT", /^\/api\/pms\//)).toHaveLength(0);
+  await switchPmDevice("Mac");
+  await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("Mac");
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+});
+
+it.each([201, 500])("leaves the next device's draft alone when the discarded form receives %i", async (status) => {
+  const { finish } = await submitThenEditMemory();
+  await switchPmDevice("Mac");
+  await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "New draft");
+  await act(async () => finish({ status, body: status === 201 ? { pmId: 50, conversationId: 50 } : { error: "Failed" } }));
+  expect(location.hash).toBe("");
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("New draft");
+  expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps the full draft available for an explicit retry when creation fails during confirmation", async () => {
+  const { fleet, memory, finish } = await submitThenEditMemory();
+  await switchPmDevice("Mac");
+  await act(async () => finish({ status: 500, body: { error: "Failed" } }));
+  expect(screen.getByRole("dialog", { name: "Discard unsaved changes?" })).toHaveTextContent(/creation failed/i);
+  await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(memory).toHaveValue("Sent plus new");
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)).toHaveLength(1);
+  fleet.remote.createPm = () => ({ status: 201, body: { pmId: 51, conversationId: 51 } });
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect(fleet.remote.callsTo("POST", /^\/api\/pms$/)[1]?.body).toMatchObject({ name: "Old", persona: "Sent plus new" });
+  expect(location.hash).toBe(`#/d/${TOKYO}/c/51`);
 });
 
 it("guards edits during creation and the original draft after failure", async () => {
@@ -781,9 +853,15 @@ it("guards edits during creation and the original draft after failure", async ()
   await userEvent.type(name, "er");
   await switchPmDevice("Mac");
   await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveFocus();
   expect(name).toHaveValue("Older");
-  await switchPmDevice("Mac");
+  await userEvent.keyboard("{Enter}{Home}");
+  const option = screen.getByRole("option", { name: "Mac" });
+  await waitFor(() => expect(option).toHaveFocus());
+  expect(fireEvent.keyDown(option, { key: "Enter" })).toBe(false);
+  expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveFocus();
   expect(name).toBeVisible();
   await userEvent.clear(name);
   await userEvent.type(name, "Old");

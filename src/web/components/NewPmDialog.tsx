@@ -59,7 +59,7 @@ function NewPmForm({
   onManageProviders,
 }: {
   mobile: boolean;
-  renderDeviceRow: (dirty: boolean) => ReactNode;
+  renderDeviceRow: (confirmSwitch: boolean) => ReactNode;
   switchConfirmation: { onKeep: () => void; onDiscard: () => void } | null;
   canWrite: () => boolean;
   onCreated: (conversationId: ConversationId) => void;
@@ -80,7 +80,10 @@ function NewPmForm({
     ? name !== submitted.name || folder !== submitted.folder || persona !== submitted.persona
     : name !== "" || folder !== "" || persona !== "" || agent.vendor !== defaultVendor ||
       agent.modelChoice !== defaultAgent.modelChoice || agent.customModel !== "" || agent.effort !== "";
-  const keepOpen = !mobile && (switchConfirmation !== null || (locked && dirty));
+  const [desktopDraft, setDesktopDraft] = useState(!mobile);
+  if (!mobile && !desktopDraft) setDesktopDraft(true);
+  const protectEdits = desktopDraft && dirty;
+  const keepOpen = switchConfirmation !== null || (locked && protectEdits);
   const successAction = useRef<"keep" | "navigate" | null>(null);
   useLayoutEffect(() => {
     successAction.current = keepOpen ? "keep" : "navigate";
@@ -165,7 +168,7 @@ function NewPmForm({
             </div>
           </div>
           <SettingsGroup label="Project manager">
-            {renderDeviceRow(dirty)}
+            {renderDeviceRow(protectEdits)}
             <SettingsRow label="Main folder" stacked={mobile} error={pickError}>
               {(id) => (
                 <div className={cn("flex items-center", mobile ? "min-w-0 flex-1 gap-4.5" : "new-pm-field gap-2")}>
@@ -317,17 +320,17 @@ function DevicePicker({
   }, [pendingDevice]);
   const device = devices.find((d) => d.key === key);
   if (!device) return <p role="status">Computer unavailable</p>;
-  const renderDeviceRow = (dirty: boolean) =>
+  const renderDeviceRow = (confirmSwitch: boolean) =>
     devices.length > 1 ? (
       <SettingsRow label="Device">
         {(id) => (
-          <Select value={device.key} onValueChange={!mobile && dirty ? setPendingDevice : setKey}>
+          <Select value={device.key} onValueChange={confirmSwitch ? setPendingDevice : setKey}>
             <SelectTrigger ref={trigger} id={id} aria-label="Device" variant="plain" title={mobile ? undefined : device.name}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent onKeyDown={(event) => {
               // Chromium can apply the option's Enter to the newly focused Keep editing button.
-              if (!mobile && dirty && event.key === "Enter") event.preventDefault();
+              if (confirmSwitch && event.key === "Enter") event.preventDefault();
             }}>
               {devices.map((d) => (
                 <SelectItem key={d.key} value={d.key} disabled={d.status !== "online"}>

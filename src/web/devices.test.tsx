@@ -7,6 +7,7 @@ import { PRODUCT_NAME } from "../shared/names.ts";
 import { bundledModelCatalog, emptyRouterSlice, type AccountStatusView, type DeviceFingerprint, type DeviceInfo, type Message, type RouterDecisionItem, type StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { OFFLINE_AFTER_MS, deviceStatus } from "./devices.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 import {
   FakeApi,
   FakeWebSocket,
@@ -812,6 +813,23 @@ it.each(["no switch", "prompt open", "kept"])("keeps edits separate from a succe
   expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("Mac");
   expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
   expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+});
+
+it.each(["before resize", "after success"])("protects desktop edits across a shell change when switching %s", async (timing) => {
+  const mobile = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", (query: string) => query === MOBILE_SHELL_QUERY ? mobile : { matches: false });
+  const { name, finish } = await submitThenEditMemory();
+  if (timing === "before resize") await switchPmDevice("Mac");
+  mobile.matches = true;
+  act(() => { mobile.dispatchEvent(new Event("change")); });
+  expect(name.closest("[role=dialog]")).toHaveAttribute("data-fullscreen");
+  await act(async () => finish({ status: 201, body: { pmId: 50, conversationId: 50 } }));
+  expect(location.hash).toBe("");
+  if (timing === "after success") await switchPmDevice("Mac");
+  expect(screen.getByRole("dialog", { name: "Discard unsaved changes?" })).toHaveTextContent(/created/i);
+  await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "Memory" })).toHaveValue("Sent plus new");
 });
 
 it.each([201, 500])("leaves the next device's draft alone when the discarded form receives %i", async (status) => {

@@ -3403,6 +3403,11 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   padding-inline-end: 1.75rem;
 }
 /* Desktop resource actions share an edge; target paths can wrap without abbreviating the object. */
+.resource-confirm-details {
+  --row-bleed-x: 0px;
+  margin-inline: -0.25rem;
+  padding-inline: 0.25rem;
+}
 .resource-item .info-row {
   width: 100%;
   margin-inline: 0;

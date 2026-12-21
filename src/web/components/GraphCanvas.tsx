@@ -24,7 +24,9 @@ import {
 import type { WorkerEntry } from "../selectors.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import { subscribeUiScale } from "../ui-scale.ts";
+import { showStepUserCard } from "../work-panel-model.ts";
 import { graphSlotQueueOf, WORK_STATUS_LABEL, WORK_STATUS_META } from "../work-status.ts";
+import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphStepRow } from "./GraphStepRow.tsx";
 
 const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
@@ -375,6 +377,9 @@ export const GraphCanvas = memo(function GraphCanvas({
               backgroundColor: node.fill,
             };
             if (interactive) {
+              const step = nodeByKey?.get(node.key);
+              const disabled = desktop && step !== undefined && graph !== undefined &&
+                !showStepUserCard(step, graph.status) && resolveBoundWorker(step, workerByKey).workerId === null;
               return (
                 <button
                   key={node.key}
@@ -384,7 +389,8 @@ export const GraphCanvas = memo(function GraphCanvas({
                   data-selected={selected ? "true" : undefined}
                   data-causal={role}
                   aria-label={label}
-                  className="work-minimap-node work-minimap-node-interactive"
+                  aria-disabled={disabled || undefined}
+                  className={disabled ? "work-minimap-node" : "work-minimap-node work-minimap-node-interactive"}
                   style={style}
                   onPointerEnter={(ev) => handleOverviewEnter(node.key, ev)}
                   onPointerLeave={clearHover}
@@ -392,7 +398,7 @@ export const GraphCanvas = memo(function GraphCanvas({
                     if (ev.currentTarget.matches(":focus-visible")) handleOverviewFocus(node.key, ev.currentTarget);
                   }}
                   onBlur={() => { clearHover(); setFocusedKey(null); }}
-                  onClick={() => handleActivateStep(node.key)}
+                  onClick={disabled ? undefined : () => handleActivateStep(node.key)}
                 />
               );
             }

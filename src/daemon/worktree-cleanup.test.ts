@@ -5,7 +5,8 @@
 // 孤儿目录（外部解绑残留）/ 审查目录收工即删（走同样的两步删除，挪到一半中断下一轮接着删）/ detached HEAD 与另开的分支 / 0 提交探索目录 / rebase 中途 / status.showUntrackedFiles=no 时未跟踪文件照样拦 / 被忽略的文件随目录删 / 相对路径不删。
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { open } from "node:fs/promises";
+import { basename, delimiter, dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PmId, SessionId, WorkerId, WorkerRecord } from "../shared/domain.ts";
 import { ACTION_RETRY, API_PATHS, ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
@@ -1034,19 +1035,41 @@ function filesUnder(dir: string): string[] {
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
-function chmodDirsUnder(dir: string, mode: number): void {
-  chmodSync(dir, mode);
-  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    if (entry.isDirectory()) chmodSync(join(entry.parentPath, entry.name), mode);
-  }
-}
-
 describe("删到一半之后下一轮能接着删完", () => {
   async function spawnWithTree(title: string): Promise<WorkerRecord> {
     const w = await spawnWorktreeWorker(title);
     mkdirSync(join(w.worktreePath!, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(w.worktreePath!, "node_modules", "pkg", "index.js"), "1\n");
     return w;
+  }
+
+  async function expectCleanupRetry(worker: WorkerRecord): Promise<void> {
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
+    const original = worker.worktreePath!;
+    const trash = join(worktreesDir, ".trash");
+    const pkg = join("node_modules", "pkg");
+    // Keep the handle across the move because recursive rm can still be deleting siblings after EACCES.
+    await using blocked = await open(join(original, pkg), "r");
+    const mode = (await blocked.stat()).mode & 0o7777;
+    await blocked.chmod(mode & ~0o222);
+    let moved: string;
+    try {
+      expect(await cleanup.runOnce()).toEqual([worker.id]);
+      expect(existsSync(original)).toBe(false);
+      const stages = readdirSync(trash).filter((name) => name.startsWith(`${worker.id}-`));
+      expect(stages).toHaveLength(1);
+      const stage = join(trash, stages[0]!);
+      moved = join(stage, basename(original));
+      expect(readFileSync(join(moved, pkg, "index.js"), "utf8")).toBe("1\n");
+      expect(logs.some((line) => line.includes(stage))).toBe(true);
+      expect(isWorktreeListed(repo, moved)).toBe(true);
+    } finally {
+      await blocked.chmod(mode);
+    }
+
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(readdirSync(trash)).toEqual([]);
+    expect(isWorktreeListed(repo, moved)).toBe(false);
   }
 
   beforeEach(() => {
@@ -1080,19 +1103,9 @@ describe("删到一半之后下一轮能接着删完", () => {
     async () => {
       const w = await spawnWithTree("删除中途失败");
       endWorker(w.id);
-      const stuck = join(w.worktreePath!, "node_modules", "pkg");
-      chmodSync(stuck, 0o555);
-
       now += WORKTREE_RETENTION_MS + 1_000;
-      const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
-      try {
-        await cleanup.runOnce();
-        expect(filesUnder(worktreesDir).some((f) => f.endsWith("index.js"))).toBe(true);
-      } finally {
-        chmodDirsUnder(worktreesDir, 0o755);
-      }
 
-      await cleanup.runOnce();
+      await expectCleanupRetry(w);
       expect(existsSync(w.worktreePath!)).toBe(false);
       expect(filesUnder(worktreesDir)).toEqual([]);
       expect(branchExists(w.branch!)).toBe(true);
@@ -1126,21 +1139,12 @@ describe("删到一半之后下一轮能接着删完", () => {
       writeFileSync(join(review.worktreePath!, "src", "a.ts"), "revert to prove the test fails\n");
       writeFileSync(join(review.worktreePath!, "scratch.log"), "notes\n");
       endWorker(review.id);
-      chmodSync(join(review.worktreePath!, "node_modules", "pkg"), 0o555);
 
-      const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
-      try {
-        expect(await cleanup.runOnce()).toEqual([review.id]);
-        expect(existsSync(review.worktreePath!)).toBe(false);
-        expect(filesUnder(worktreesDir).some((f) => f.endsWith("index.js"))).toBe(true);
-      } finally {
-        chmodDirsUnder(worktreesDir, 0o755);
-      }
-
-      expect(await cleanup.runOnce()).toEqual([]);
-      expect(filesUnder(worktreesDir).filter((f) => !f.startsWith(impl.worktreePath!))).toEqual([]);
+      await expectCleanupRetry(review);
+      expect(filesUnder(worktreesDir).filter((f) => !f.startsWith(impl.worktreePath! + sep))).toEqual([]);
       expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
-      expect(existsSync(impl.worktreePath!)).toBe(true);
+      expect(readFileSync(join(impl.worktreePath!, "node_modules", "pkg", "index.js"), "utf8")).toBe("1\n");
+      expect(isWorktreeListed(repo, impl.worktreePath!)).toBe(true);
       expect(git(repo, "rev-parse", impl.branch!)).toBe(implHead);
     },
   );

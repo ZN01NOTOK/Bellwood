@@ -44,10 +44,13 @@ describe("ledger.setPmPinned", () => {
   it("keeps the first pinnedAt when an already pinned PM is pinned again, and emits nothing", () => {
     now = 2_500;
     expect(ledger.setPmPinned(pmId, true).pinnedAt).toBe(2_500);
+    const seq = ledger.changeSeq();
+    expect(seq).toBe(changes[0]!.seq);
     changes = [];
     now = 9_999;
     const again = ledger.setPmPinned(pmId, true);
     expect(again.pinnedAt).toBe(2_500);
+    expect(ledger.changeSeq()).toBe(seq);
     expect(changes).toEqual([]);
   });
 

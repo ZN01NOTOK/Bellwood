@@ -1,15 +1,19 @@
 // 联机 P3：网页同时看好几台设备（docs/multi-device-design.md 第 4 节）。真转发（P2）还没有：入口的 /d/<设备>/... 用假 fetch 分给每台的假后端。
 // 只有一台时界面和没有联机时一样；两台以上左栏按设备分组、“等你”跨设备汇总、离线变灰只读、新建项目经理选设备、设置里列设备。
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PRODUCT_NAME } from "../shared/names.ts";
+import { WS_BURST_FRAME_LIMIT } from "../shared/limits.ts";
 import { bundledModelCatalog, emptyRouterSlice, type AccountStatusView, type DeviceFingerprint, type DeviceInfo, type Message, type RouterDecisionItem, type StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { useDevices } from "./device-hub.ts";
+import { usePmPins } from "./desktop-pins.ts";
 import { OFFLINE_AFTER_MS, deviceStatus } from "./devices.ts";
 import {
   FakeApi,
   FakeWebSocket,
+  type Reply,
   TEST_BOOT_ID,
   changeOf,
   installFakeNotification,
@@ -910,6 +914,492 @@ it("retains only the selected archived project row when the archive is collapsed
   expect(list.queryByRole("button", { name: /^Second archived/ })).toBeNull();
   await userEvent.click(list.getByRole("button", { name: "Archived" }));
   expect(list.getByRole("button", { name: /^Second archived/ })).toBeVisible();
+});
+
+function holdPin(api: FakeApi) {
+  let finish!: (reply: Reply) => void;
+  api.putPmPin = () => new Promise(resolve => { finish = resolve; });
+  return (reply: Reply) => act(async () => finish(reply));
+}
+
+const pinButton = (name: string) => screen.getByRole("button", { name });
+const pinnedList = () => within(screen.getByRole("region", { name: "Pinned" }));
+const pinReply = (seq: number, pinnedAt: number | null): Reply => ({
+  status: 200, body: { pm: makePm({ id: 1, pinnedAt }), seq, bootId: TEST_BOOT_ID },
+});
+
+it("moves desktop pins immediately from both controls and rolls back only the rejected write", async () => {
+  history.replaceState(null, "", `/#/d/${TOKYO}/pm/1`);
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  const finish = holdPin(fleet.remote);
+  await boot(fleet);
+  const user = userEvent.setup();
+  await user.click(pinButton("Pin Remote"));
+  expect(pinnedList().getByRole("button", { name: "Remote" })).toHaveAttribute("aria-current", "page");
+  expect(pinButton("Unpin project")).toBeEnabled();
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  await user.click(pinButton("Pin Local"));
+  expect(fleet.local.callsTo("PUT", /\/pin$/)).toHaveLength(1);
+  expect(fleet.remote.callsTo("PUT", /\/pin$/)).toHaveLength(1);
+  act(() => lastSocket("tokyo").push(changeOf(11, "pm.updated", { pm: makePm({ id: 1, name: "Renamed" }) })));
+  expect(pinButton("Unpin Renamed")).toBeEnabled();
+  await finish(pinReply(12, 123));
+  expect(pinButton("Unpin Renamed")).toBeEnabled();
+  expect(pinButton("Unpin project")).toBeEnabled();
+  const unpin = holdPin(fleet.remote);
+  await user.click(pinButton("Unpin project"));
+  expect(pmRow("Renamed")).toHaveAttribute("aria-current", "page");
+  expect(pinButton("Pin Renamed")).toBeEnabled();
+  expect(pinButton("Pin project")).toBeEnabled();
+  await unpin({ status: 409, body: { error: "Conflict" } });
+  expect(screen.getByRole("alert")).toHaveTextContent(/unpin.*Renamed/i);
+  expect(pinButton("Unpin project")).toBeEnabled();
+  expect(pinnedList().getByRole("button", { name: "Renamed" })).toHaveAttribute("aria-current", "page");
+  expect(pinButton("Unpin Local")).toBeEnabled();
+  expect(screen.getByText("Remote你好")).toBeVisible();
+  expect(location.hash).toBe(`#/d/${TOKYO}/pm/1`);
+  await user.click(pinButton("Unpin Renamed"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await unpin(pinReply(13, null));
+  expect(pinButton("Pin project")).toBeEnabled();
+});
+
+it.each([true, false])("keeps a saved desktop pin through a delayed rename before its echo (pin %s)", async pinned => {
+  history.replaceState(null, "", "/#/pm/1");
+  const pm = makePm({ name: "Local", pinnedAt: pinned ? null : 123 });
+  const fleet = new Fleet({ ...onePm("Local"), pms: [pm] }, onePm("Remote"));
+  fleet.local.putPmPin = () => pinReply(12, pinned ? 1000 : null);
+  await boot(fleet);
+  const action = pinned ? "Pin" : "Unpin";
+  const next = pinned ? "Unpin" : "Pin";
+  await userEvent.click(pinButton(action + " project"));
+  expect(pinButton(next + " Local")).toBeEnabled();
+  const renamed = { ...pm, name: "New" };
+  act(() => lastSocket("local").push(changeOf(11, "pm.updated", { pm: renamed })));
+  expect(pinButton(next + " New")).toBeEnabled();
+  expect(pinButton(next + " project")).toBeEnabled();
+  expect(pinButton("Pin Remote")).toBeEnabled();
+  act(() => lastSocket("local").push(changeOf(12, "pm.updated", { pm: { ...renamed, pinnedAt: pinned ? 1000 : null } })));
+  expect(pinButton(next + " New")).toBeEnabled();
+  act(() => lastSocket("local").push(changeOf(13, "pm.updated", { pm: renamed })));
+  expect(pinButton(action + " project")).toBeEnabled();
+});
+
+it("keeps newer broadcasts over a late desktop pin reply", async () => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  const finish = holdPin(fleet.local);
+  await boot(fleet);
+  await userEvent.click(pinButton("Pin project"));
+  expect(pinButton("Unpin Local")).toBeEnabled();
+  const pm = makePm({ id: 1, name: "Local", pinnedAt: 123 });
+  act(() => lastSocket("local").push(changeOf(11, "pm.updated", { pm })));
+  expect(pinButton("Unpin project")).toBeEnabled();
+  act(() => lastSocket("local").push(changeOf(12, "pm.updated", { pm: { ...pm, name: "New", pinnedAt: null } })));
+  await finish(pinReply(11, 123));
+  expect(pinButton("Pin New")).toBeEnabled();
+  expect(pinButton("Pin project")).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps an acknowledged desktop pin over another tab's delayed changes and rename", async () => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  fleet.local.putPmPin = () => pinReply(14, 1000);
+  await boot(fleet);
+  await userEvent.click(pinButton("Pin project"));
+  expect(pinButton("Unpin Local")).toBeEnabled();
+  const broadcast = (seq: number, pinnedAt: number | null, name = "Local") =>
+    act(() => lastSocket("local").push(changeOf(seq, "pm.updated", { pm: makePm({ name, pinnedAt }) })));
+  broadcast(11, 500);
+  broadcast(12, null);
+  broadcast(13, null, "Renamed");
+  expect(pinButton("Unpin Renamed")).toBeEnabled();
+  expect(pinButton("Unpin project")).toBeEnabled();
+  broadcast(14, 1000, "Renamed");
+  expect(pinButton("Unpin Renamed")).toBeEnabled();
+  broadcast(15, null, "Renamed");
+  expect(pinButton("Pin project")).toBeEnabled();
+});
+
+it.each([[12, false], [13, false], [13, true], [14, true]] as const)("retires desktop writes covered by a snapshot through seq %i (late reply %s)", async (seq, late) => {
+  history.replaceState(null, "", "/#/pm/1");
+  const local = onePm("Local");
+  const fleet = new Fleet(local, onePm("Remote"));
+  await boot(fleet);
+  const user = userEvent.setup();
+  await user.click(pinButton("Pin project"));
+  await user.click(pinButton("Unpin Local"));
+  let finish!: (reply: Reply) => void;
+  fleet.local.state = () => new Promise(resolve => { finish = resolve; });
+  const socket = lastSocket("local");
+  await act(async () => socket.push({ type: "resync" }));
+  const reply = late ? holdPin(fleet.local) : undefined;
+  await user.click(pinButton("Pin Local"));
+  expect(pinButton("Unpin project")).toBeEnabled();
+  const change = (n: number, pinnedAt: number | null) =>
+    socket.push(changeOf(n, "pm.updated", { pm: makePm({ name: "Local", pinnedAt }) }));
+  change(11, 1000);
+  change(12, null);
+  if (seq >= 13) change(13, 1000);
+  if (seq === 14) change(14, null);
+  const snapshot = { ...local, seq, pms: [makePm({ name: "Local", pinnedAt: seq === 13 ? 1000 : null })] };
+  await act(async () => finish({ status: 200, body: snapshot }));
+  if (reply) await reply(pinReply(13, 1000));
+  if (seq === 14) {
+    expect(pinButton("Pin Local")).toBeEnabled();
+    act(() => change(15, 2000));
+    expect(pinButton("Unpin project")).toBeEnabled();
+    return;
+  }
+  expect(pinButton("Unpin Local")).toBeEnabled();
+  if (seq === 12) act(() => change(13, 1000));
+  expect(pinButton("Unpin project")).toBeEnabled();
+  act(() => change(14, null));
+  expect(pinButton("Pin Local")).toBeEnabled();
+  expect(pinButton("Pin project")).toBeEnabled();
+  expect(pinButton("Pin Remote")).toBeEnabled();
+});
+
+it.each(["before", "after"])("ignores another tab's matching unpin %s our receipt", async order => {
+  history.replaceState(null, "", "/#/pm/1");
+  const pm = makePm({ name: "Local", pinnedAt: 100 });
+  const fleet = new Fleet({ ...onePm("Local"), pms: [pm] }, onePm("Remote"));
+  const finish = holdPin(fleet.local);
+  await boot(fleet);
+  await userEvent.click(pinButton("Unpin Local"));
+  const broadcast = (seq: number, pinnedAt: number | null) =>
+    act(() => lastSocket("local").push(changeOf(seq, "pm.updated", { pm: { ...pm, pinnedAt } })));
+  if (order === "after") await finish(pinReply(13, null));
+  broadcast(11, null);
+  if (order === "before") await finish(pinReply(13, null));
+  broadcast(12, 200);
+  expect(pinButton("Pin Local")).toBeEnabled();
+  expect(pinButton("Pin project")).toBeEnabled();
+  broadcast(13, null);
+  broadcast(14, 300);
+  expect(pinButton("Unpin Local")).toBeEnabled();
+  expect(pinButton("Unpin project")).toBeEnabled();
+  expect(fleet.local.callsTo("GET", /^\/api\/state$/)).toHaveLength(1);
+});
+
+it.each(["before", "after"])("keeps the latest desktop intent when the first reply arrives last, %s both broadcasts", async order => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  const pin = holdPin(fleet.local);
+  await boot(fleet);
+  await userEvent.click(pinButton("Pin Local"));
+  const unpin = holdPin(fleet.local);
+  await userEvent.click(pinButton("Unpin project"));
+  expect(fleet.local.callsTo("PUT", /\/pin$/).map(call => call.body)).toEqual([{ pinned: true }, { pinned: false }]);
+  expect(pinButton("Pin Local")).toBeEnabled();
+  await unpin(pinReply(12, null));
+  if (order === "before") await pin(pinReply(11, 100));
+  const broadcast = (seq: number, pinnedAt: number | null) =>
+    act(() => lastSocket("local").push(changeOf(seq, "pm.updated", { pm: makePm({ name: "Local", pinnedAt }) })));
+  broadcast(11, 100);
+  expect(pinButton("Pin project")).toBeEnabled();
+  broadcast(12, null);
+  expect(pinButton("Pin Local")).toBeEnabled();
+  if (order === "after") await pin(pinReply(11, 100));
+  expect(pinButton("Pin project")).toBeEnabled();
+  broadcast(13, 300);
+  expect(pinButton("Unpin Local")).toBeEnabled();
+});
+
+it("checks a legacy receipt with one fresh read and accepts a newer external change silently", async () => {
+  const remote = onePm("Remote");
+  const fleet = new Fleet(onePm("Local"), remote);
+  await boot(fleet);
+  const reads: ((reply: Reply) => void)[] = [];
+  fleet.remote.state = () => new Promise(resolve => reads.push(resolve));
+  fleet.remote.putPmPin = () => ({ status: 200, body: { pm: makePm({ pinnedAt: 100 }) } });
+  await userEvent.click(pinButton("Pin Remote"));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  expect(reads).toHaveLength(1);
+  await act(async () => reads[0]!({ status: 200, body: { ...remote, seq: 12 } }));
+  expect(pinButton("Pin Remote")).toBeEnabled();
+  expect(reads).toHaveLength(1);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each([409, 502])("ignores a stale %i after a newer no-op unpin is already rendered", async status => {
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  const pin = holdPin(fleet.remote);
+  await boot(fleet);
+  await userEvent.click(pinButton("Pin Remote"));
+  fleet.remote.putPmPin = () => pinReply(10, null);
+  await userEvent.click(pinButton("Unpin Remote"));
+  expect(pinButton("Pin Remote")).toBeEnabled();
+  await pin({ status, body: { error: "Unavailable" } });
+  expect(pinButton("Pin Remote")).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fleet.remote.callsTo("GET", /^\/api\/state$/)).toHaveLength(1);
+});
+
+it("drops outstanding desktop writes when the device denies access", async () => {
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  const finish = holdPin(fleet.remote);
+  fleet.install();
+  installFakeWebSocket();
+  const { result } = renderHook(() => {
+    const devices = useDevices();
+    return usePmPins(devices, key => devices.hub(key).client, false);
+  });
+  await waitFor(() => expect(sockets("tokyo")).toHaveLength(1));
+  act(() => lastSocket("tokyo").open());
+  await act(async () => result.current.togglePin(1, true, TOKYO));
+  expect(result.current.pins?.size).toBe(1);
+  fleet.remote.state = () => ({ status: 401, body: { code: "peer_unauthorized" } });
+  await act(async () => lastSocket("tokyo").push({ type: "resync" }));
+  expect(result.current.pins?.size).toBe(0);
+  await finish({ status: 409 });
+  expect(result.current.pinError).toBeNull();
+});
+
+it("does not compare a late receipt to the sequence of a different boot", async () => {
+  const remote = onePm("Remote");
+  const fleet = new Fleet(onePm("Local"), remote);
+  const finish = holdPin(fleet.remote);
+  await boot(fleet);
+  const reads: ((reply: Reply) => void)[] = [];
+  fleet.remote.state = () => new Promise(resolve => reads.push(resolve));
+  await userEvent.click(pinButton("Pin Remote"));
+  await act(async () => lastSocket("tokyo").push({ type: "resync" }));
+  const restarted = { ...remote, bootId: "00000000-0000-4000-8000-000000000002", seq: 20 };
+  await act(async () => reads[0]!({ status: 200, body: restarted }));
+  act(() => lastSocket("tokyo").open());
+  await finish(pinReply(11, 123));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  expect(reads).toHaveLength(2);
+  await act(async () => reads[1]!({ status: 200, body: restarted }));
+  expect(pinButton("Pin Remote")).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps both controls optimistic until the coalesced change is rendered", async () => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  const finish = holdPin(fleet.local);
+  await boot(fleet);
+  await userEvent.click(pinButton("Pin project"));
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+  const end = 11 + WS_BURST_FRAME_LIMIT;
+  act(() => {
+    for (let seq = 11; seq <= end; seq++) {
+      const pm = makePm(seq === end ? { name: "Saved", pinnedAt: 100 } : { name: "Local" });
+      lastSocket("local").push(changeOf(seq, "pm.updated", { pm }));
+    }
+  });
+  await finish(pinReply(end, 100));
+  expect(pinButton("Unpin Local")).toBeEnabled();
+  expect(pinButton("Unpin project")).toBeEnabled();
+  act(() => frames.splice(0).forEach(callback => callback(0)));
+  expect(pinButton("Unpin Saved")).toBeEnabled();
+});
+
+it.each(["pending PUT", "interrupted recovery"])("orders a lost desktop pin after other-tab updates during %s", async phase => {
+  const remote = onePm("Remote");
+  const fleet = new Fleet(onePm("Local"), remote);
+  let lose!: () => void;
+  fleet.remote.putPmPin = () => new Promise((_, reject) => { lose = () => reject(new TypeError("Connection reset")); });
+  await boot(fleet);
+  const reads: ((reply: Reply) => void)[] = [];
+  fleet.remote.state = () => new Promise(resolve => reads.push(resolve));
+  const socket = lastSocket("tokyo");
+  await userEvent.click(pinButton("Pin Remote"));
+  if (phase === "interrupted recovery") await act(async () => socket.push({ type: "resync" }));
+  act(() => {
+    socket.push(changeOf(11, "pm.updated", { pm: makePm({ name: "Remote", pinnedAt: 500 }) }));
+    socket.push(changeOf(12, "pm.updated", { pm: makePm({ name: "Remote", pinnedAt: null }) }));
+  });
+  await act(async () => lose());
+  if (phase === "interrupted recovery") {
+    await act(async () => reads.shift()!({ status: 200, body: remote }));
+    act(() => socket.drop());
+  }
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(pinButton("Unpin Remote").hasAttribute("disabled")).toBe(phase === "interrupted recovery");
+  expect(reads).toHaveLength(1);
+  if (phase === "interrupted recovery") {
+    await act(async () => reads.shift()!({ status: 200, body: remote }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await act(async () => lastSocket("tokyo").open());
+  }
+  const saved = { ...remote, seq: 13, pms: [makePm({ name: "Remote", pinnedAt: 1000 })] };
+  await act(async () => reads.shift()!({ status: 200, body: saved }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+});
+
+it("keeps a saved desktop pin over a pre-write snapshot but honors a newer snapshot", async () => {
+  const remote = onePm("Remote");
+  const fleet = new Fleet(onePm("Local"), remote);
+  await boot(fleet);
+  let finish!: (reply: Reply) => void;
+  fleet.remote.state = () => new Promise(resolve => { finish = resolve; });
+  await act(async () => lastSocket("tokyo").push({ type: "resync" }));
+  await userEvent.click(pinButton("Pin Remote"));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  await act(async () => finish({ status: 200, body: remote }));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  await act(async () => lastSocket("tokyo").push({ type: "resync" }));
+  await act(async () => finish({ status: 200, body: { ...remote, seq: 12 } }));
+  expect(pinButton("Pin Remote")).toBeEnabled();
+});
+
+it("does not flash back when broadcasts trail a burst of desktop pin changes", async () => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  await boot(fleet);
+  await userEvent.click(pinButton("Pin project"));
+  await userEvent.click(pinButton("Unpin Local"));
+  await userEvent.click(pinButton("Pin Local"));
+  await userEvent.click(pinButton("Unpin project"));
+  expect(fleet.local.callsTo("PUT", /\/pin$/).map(call => call.body)).toEqual([
+    { pinned: true }, { pinned: false }, { pinned: true }, { pinned: false },
+  ]);
+  const pm = makePm({ id: 1, name: "Local", pinnedAt: 1000 });
+  act(() => lastSocket("local").push(changeOf(11, "pm.updated", { pm })));
+  expect(pinButton("Pin project")).toBeEnabled();
+  expect(pmRow("Local")).toHaveAttribute("aria-current", "page");
+  act(() => lastSocket("local").push(changeOf(12, "pm.updated", { pm: { ...pm, pinnedAt: null } })));
+  expect(pinButton("Pin Local")).toBeEnabled();
+  act(() => lastSocket("local").push(changeOf(13, "pm.updated", { pm: { ...pm, pinnedAt: 2000 } })));
+  expect(pinButton("Pin project")).toBeEnabled();
+  act(() => lastSocket("local").push(changeOf(14, "pm.updated", { pm: { ...pm, pinnedAt: null } })));
+  expect(pinButton("Pin Local")).toBeEnabled();
+  act(() => lastSocket("local").push(changeOf(15, "pm.updated", { pm: { ...pm, pinnedAt: 3000 } })));
+  expect(pinButton("Unpin project")).toBeEnabled();
+});
+
+it.each(["archive", "remove"])("drops a desktop pin on %s and ignores the obsolete response", async action => {
+  const fleet = new Fleet(onePm("Local"), onePm("Remote"));
+  const finish = holdPin(fleet.remote);
+  await boot(fleet);
+  await userEvent.click(pinButton("Pin Remote"));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  if (action === "archive") {
+    const pm = makePm({ id: 1, name: "Remote", archivedAt: Date.now() });
+    act(() => lastSocket("tokyo").push(changeOf(11, "pm.updated", { pm })));
+    expect(screen.getByRole("region", { name: "Archived" })).toBeVisible();
+    act(() => lastSocket("tokyo").push(changeOf(12, "pm.updated", { pm: { ...pm, archivedAt: null } })));
+  } else {
+    fleet.devices = [mac];
+    act(() => lastSocket("local").push({ type: "resync" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "东京" })).toBeNull());
+    fleet.devices = [mac, tokyo];
+    act(() => lastSocket("local").push({ type: "resync" }));
+    await waitFor(() => expect(sockets("tokyo")).toHaveLength(2));
+    act(() => lastSocket("tokyo").open());
+  }
+  expect(pinButton("Pin Remote")).toBeEnabled();
+  await finish({ status: 409 });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(pinButton("Pin Remote")).toBeEnabled();
+  expect(pinButton("Pin Local")).toBeEnabled();
+});
+
+it("retains an unknown desktop pin across temporary loading and checks the replacement read", async () => {
+  const local = onePm("Local");
+  const fleet = new Fleet(local, onePm("Remote"), [mac]);
+  fleet.install();
+  installFakeWebSocket();
+  const { result } = renderHook(() => {
+    const devices = useDevices();
+    const hub = devices.hub("");
+    return { hub, ...usePmPins(devices, () => hub.client, false) };
+  });
+  await waitFor(() => expect(sockets("local")).toHaveLength(1));
+  act(() => lastSocket("local").open());
+  const reads: ((reply: Reply) => void)[] = [];
+  fleet.local.state = () => new Promise(resolve => reads.push(resolve));
+  fleet.local.putPmPin = () => { throw new TypeError("Connection reset"); };
+  await act(async () => result.current.togglePin(1, true, ""));
+  expect(reads).toHaveLength(1);
+  act(() => {
+    lastSocket("local").drop();
+    void result.current.hub.reload();
+  });
+  expect(result.current.hub.state.phase).toBe("loading");
+  expect(result.current.pins?.get("1")?.pinnedAt).toEqual(expect.any(Number));
+  await act(async () => reads[0]!({ status: 200, body: local }));
+  expect(result.current.pinError).toBeNull();
+  expect(result.current.pins?.get("1")?.pinnedAt).toEqual(expect.any(Number));
+  await act(async () => reads[1]!({ status: 200, body: local }));
+  expect(result.current.pinError?.text).toMatch(/pin Local/);
+  expect(result.current.pins?.size).toBe(0);
+});
+
+it.each(["echo", "archive", "delete"])("handles a buffered %s before judging an unknown desktop pin", async event => {
+  const remote = onePm("Remote");
+  const fleet = new Fleet(onePm("Local"), remote);
+  fleet.remote.putPmPin = () => { throw new TypeError("Connection reset"); };
+  await boot(fleet);
+  let finish!: (reply: Reply) => void;
+  fleet.remote.state = () => new Promise(resolve => { finish = resolve; });
+  await userEvent.click(pinButton("Pin Remote"));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  const pm = makePm({ name: "Remote", ...(event === "echo" ? { pinnedAt: 321 } : { archivedAt: Date.now() }) });
+  act(() => lastSocket("tokyo").push(event === "delete"
+    ? changeOf(11, "pm.removed", { pmId: 1 })
+    : changeOf(11, "pm.updated", { pm })));
+  await act(async () => finish({ status: 200, body: remote }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(pinButton("Pin Local")).toBeEnabled();
+  if (event === "echo") expect(pinButton("Unpin Remote")).toBeEnabled();
+  else expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
+});
+
+it.each(["older read", "interrupted read"])("keeps an unknown desktop pin pending after an %s", async scenario => {
+  const remote = onePm("Remote");
+  const fleet = new Fleet(onePm("Local"), remote);
+  fleet.remote.putPmPin = () => { throw new TypeError("Connection reset"); };
+  await boot(fleet);
+  const reads: ((reply: Reply) => void)[] = [];
+  fleet.remote.state = () => new Promise(resolve => reads.push(resolve));
+  if (scenario === "older read") await act(async () => lastSocket("tokyo").push({ type: "resync" }));
+  await userEvent.click(pinButton("Pin Remote"));
+  expect(reads).toHaveLength(1);
+  if (scenario === "interrupted read") act(() => lastSocket("tokyo").drop());
+  await act(async () => reads[0]!({ status: 200, body: remote }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(pinButton("Unpin Remote").hasAttribute("disabled")).toBe(scenario === "interrupted read");
+  if (scenario === "interrupted read") {
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await act(async () => lastSocket("tokyo").open());
+    act(() => lastSocket("local").open());
+  }
+  expect(reads).toHaveLength(2);
+  expect(fleet.remote.callsTo("PUT", /\/pin$/)).toHaveLength(1);
+  expect(pinButton("Pin Local")).toBeEnabled();
+  const saved = { ...remote, seq: 11, pms: [makePm({ name: "Remote", pinnedAt: 321 })] };
+  await act(async () => reads[1]!({ status: 200, body: saved }));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each([[true, 0], [false, 0], [true, 502], [false, 500]] as const)("checks a lost desktop pin response against the device snapshot (saved %s, status %i)", async (saved, status) => {
+  const remote = onePm("Remote");
+  const fleet = new Fleet(onePm("Local"), remote);
+  fleet.remote.putPmPin = () => {
+    if (status) return { status, body: { error: "Unavailable" } };
+    throw new TypeError("Connection reset");
+  };
+  await boot(fleet);
+  const snapshot = { ...remote, seq: 11, pms: [makePm({ id: 1, name: "Remote", pinnedAt: saved ? 321 : null })] };
+  let resolve!: (reply: Reply) => void;
+  fleet.remote.state = () => new Promise(done => { resolve = done; });
+  await userEvent.click(pinButton("Pin Remote"));
+  expect(pinButton("Unpin Remote")).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => resolve({ status: 200, body: snapshot }));
+  expect(pinButton(saved ? "Unpin Remote" : "Pin Remote")).toBeEnabled();
+  if (saved) expect(screen.queryByRole("alert")).toBeNull();
+  else expect(screen.getByRole("alert")).toHaveTextContent(/pin.*Remote/i);
+  expect(pinButton("Pin Local")).toBeEnabled();
 });
 
 it("disables the sidebar and Info pins during reconnect and leaves the ready snapshot readable", async () => {

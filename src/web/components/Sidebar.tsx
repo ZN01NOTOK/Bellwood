@@ -20,7 +20,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
   children: ReactNode;
 }) {
   const { fleet } = model;
-  const { groups, pinned, archived, sharedNames } = sidebarOf(fleet.devices);
+  const { groups, pinned, archived, sharedNames } = sidebarOf(fleet.devices, c.pins);
   const { projectSearch: query, setProjectSearch: setQuery } = c;
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -42,7 +42,8 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
       showDevice={sharedNames.has(entry.name) && (entry.pm?.pinnedAt != null || entry.pm?.archivedAt != null)}
       active={isActive(item)}
       working={working} waiting={c.reminders.waiting.has(id)} asking={c.reminders.asking.has(id)}
-      readOnly={!writable} onSelect={onSelect} onTogglePin={c.togglePin} />;
+      readOnly={!writable}
+      onSelect={onSelect} onTogglePin={c.togglePin} />;
   };
   const showArchive = archiveOpen || !!needle;
   return <nav aria-label="Workspace" className="flex h-full min-w-0 flex-col bg-list px-2 pb-[var(--safe-bottom)] text-list-ink">

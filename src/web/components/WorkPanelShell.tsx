@@ -1,7 +1,8 @@
 import { useCallback, useContext } from "react";
 import type * as React from "react";
 import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
-import { isDeviceWritable, isReadOnly, routeDeviceOf } from "../devices.ts";
+import { conversationKey, isDeviceWritable, isReadOnly, routeDeviceOf } from "../devices.ts";
+import { displayedPm } from "../desktop-pins.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
 import { routeHash } from "../route.ts";
@@ -172,10 +173,11 @@ function renderInfoTab(
 ) {
   const { state, current } = model;
   const entry = c.profileEntry;
+  const pin = c.pins?.get(conversationKey(current.key, pm.id));
   return (
     <InfoTab
       key={c.keyOf(pm.id)}
-      pm={pm}
+      pm={displayedPm(pm, pin)}
       project={entry?.project ?? null}
       folders={entry?.folders ?? []}
       triggers={state.triggers.filter((x) => x.pmId === pm.id)}

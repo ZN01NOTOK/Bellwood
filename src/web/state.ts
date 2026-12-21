@@ -100,6 +100,8 @@ export interface HubState {
   loadError?: ErrorInfo;
   connection: ConnectionStatus;
   seq: number;
+  bootId: string | null;
+  snapshotRead: number;
   pms: Pm[];
   projects: Project[];
   folders: ProjectFolder[];
@@ -131,6 +133,8 @@ export const initialState: HubState = {
   phase: "loading",
   connection: "connecting",
   seq: 0,
+  bootId: null,
+  snapshotRead: 0,
   pms: [],
   projects: [],
   folders: [],
@@ -153,7 +157,7 @@ export const initialState: HubState = {
 
 export type HubAction =
   | { type: "loading" }
-  | { type: "loaded"; snapshot: StateSnapshot }
+  | { type: "loaded"; snapshot: StateSnapshot; read?: number }
   | { type: "loadFailed"; unauthorized: boolean; error?: ErrorInfo }
   | { type: "change"; change: Change }
   | { type: "connection"; status: ConnectionStatus }
@@ -799,7 +803,7 @@ function normalizeRouterSlice(router: RouterSlice): RouterSlice {
   };
 }
 
-function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
+function fromSnapshot(state: HubState, snapshot: StateSnapshot, read = state.snapshotRead + 1): HubState {
   const conversations: Record<ConversationId, ConversationView> = {};
   for (const c of snapshot.conversations) {
     const prev = state.conversations[c.conversation.id];
@@ -828,6 +832,8 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     ...base,
     phase: "ready",
     seq: snapshot.seq,
+    bootId: snapshot.bootId ?? null,
+    snapshotRead: read,
     groupsEnabled: snapshot.workCapabilities?.groups === true && snapshot.workCapabilities.windows === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},
@@ -862,7 +868,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "loading":
       return { ...state, phase: "loading" };
     case "loaded":
-      return fromSnapshot(state, action.snapshot);
+      return fromSnapshot(state, action.snapshot, action.read);
     case "loadFailed": {
       const { loadError: _old, ...rest } = state;
       const phase = action.unauthorized ? "unauthorized" : state.phase === "ready" ? "ready" : "error";

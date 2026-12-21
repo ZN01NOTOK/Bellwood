@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import type { Pm, PmId } from "../shared/index.ts";
+import type { Pm } from "../shared/index.ts";
 import type { NewPmDevice } from "./components/NewPmDialog.tsx";
 import type { HubClient } from "./client.ts";
 import { LOCAL_DEVICE, conversationKey, projectDeviceLabel, type DeviceKey, type DeviceView } from "./devices.ts";
@@ -170,10 +170,6 @@ export function useStableComputerPms(devices: readonly DeviceView[]): ReadonlyMa
 export function accountSettingsTarget(devices: readonly DeviceView[], managed: boolean): "computers" | "sign-in" {
   if (!managed) return "sign-in";
   return devices.length >= 1 ? "computers" : "sign-in";
-}
-
-export function togglePmPin(client: HubClient, pmId: PmId, pinned: boolean): void {
-  void client.putPmPin(pmId, { pinned }).catch(() => {});
 }
 
 export function railComputerKeyOrFallback(key: DeviceKey, computers: readonly DeviceView[]): DeviceView {

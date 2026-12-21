@@ -1,8 +1,25 @@
-import { isDeviceWritable, projectDeviceLabel, type DeviceView } from "./devices.ts";
+import { conversationKey, isDeviceWritable, projectDeviceLabel, type DeviceView } from "./devices.ts";
+import { displayedPm, type DesktopPins, type PinView } from "./desktop-pins.ts";
 import { projectListOf } from "./project-list.ts";
 import { listConversations, visibleSessionOf, type ConversationEntry } from "./selectors.ts";
 
 const NO_ENTRIES: ConversationEntry[] = [];
+const pinEntries = new WeakMap<PinView, { source: ConversationEntry; entry: ConversationEntry }>();
+
+function withPins(key: string, entries: ConversationEntry[], pins?: DesktopPins) {
+  if (!pins?.size) return entries;
+  return entries.map(entry => {
+    if (!entry.pm) return entry;
+    const pin = pins.get(conversationKey(key, entry.pm.id));
+    if (!pin) return entry;
+    const cached = pinEntries.get(pin);
+    if (cached?.source === entry) return cached.entry;
+    const next = { ...entry, pm: displayedPm(entry.pm, pin) };
+    pinEntries.set(pin, { source: entry, entry: next });
+    return next;
+  });
+}
+
 const activityCache = new WeakMap<DeviceView["state"]["sessions"], {
   conversations: DeviceView["state"]["conversations"];
   pending: DeviceView["state"]["pending"];
@@ -21,7 +38,7 @@ function activityOf({ state }: DeviceView, entries: ConversationEntry[]) {
   return busy;
 }
 
-function groupOf(device: DeviceView, name: string) {
+function groupOf(device: DeviceView, name: string, pins?: DesktopPins) {
   const { key, state, status } = device;
   const ready = state.phase === "ready";
   const entries = ready ? listConversations(state) : NO_ENTRIES;
@@ -31,7 +48,7 @@ function groupOf(device: DeviceView, name: string) {
     key, entry, writable, name,
     working: busy?.has(entry.id) ?? false,
   });
-  const sections = projectListOf(entries);
+  const sections = projectListOf(withPins(key, entries, pins));
   return {
     key, name, status, writable, snapshot: ready,
     active: sections.active.map(row), pinned: sections.pinned.map(row), archived: sections.archived.map(row),
@@ -71,9 +88,9 @@ function aggregate(groups: Group[]) {
 }
 
 let previous = aggregate([]);
-export function sidebarOf(devices: readonly DeviceView[]) {
+export function sidebarOf(devices: readonly DeviceView[], pins?: DesktopPins) {
   const byKey = new Map(previous.groups.map(g => [g.key, g]));
-  const groups = devices.map(d => reuseGroup(groupOf(d, projectDeviceLabel(d, devices)), byKey.get(d.key)));
+  const groups = devices.map(d => reuseGroup(groupOf(d, projectDeviceLabel(d, devices), pins), byKey.get(d.key)));
   if (groups.length !== previous.groups.length || groups.some((g, i) => g !== previous.groups[i])) previous = aggregate(groups);
   return previous;
 }

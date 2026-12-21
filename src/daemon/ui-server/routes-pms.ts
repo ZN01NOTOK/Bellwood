@@ -76,7 +76,8 @@ function registerPersonaRoutes(routes: FastifyInstance, c: UiCtx): void {
 
   routes.put("/api/pms/:id/pin", async (req): Promise<PmPinResponse> => {
     const pmId = idParam(req.params, "pm id");
-    return { pm: ledger.setPmPinned(pmId, parsePmPinBody(req.body).pinned) };
+    const pm = ledger.setPmPinned(pmId, parsePmPinBody(req.body).pinned);
+    return { pm, seq: ledger.changeSeq(), bootId: c.instanceId };
   });
 
   routes.put(API_PATHS.fallback, async (req): Promise<PutFallbackResponse> => {

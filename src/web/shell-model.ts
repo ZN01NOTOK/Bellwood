@@ -12,6 +12,7 @@ import {
 } from "../shared/index.ts";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { useDevices } from "./device-hub.ts";
+import { usePmPins } from "./desktop-pins.ts";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
 import { LOCAL_DEVICE, conversationKey, deviceKeyOf, deviceNotices, isDeviceWritable, isReadOnly, routeDeviceOf, type DeviceKey } from "./devices.ts";
 import { useHubQueryClient } from "./query-client.ts";
@@ -41,7 +42,6 @@ import { liveWorkerSource, type WorkerSource } from "./worker-source.ts";
 import {
   accountSettingsTarget,
   newPmDevicesOf,
-  togglePmPin,
   useDeviceSettings,
   usePruneStaleDrafts,
   useStableComputerPms,
@@ -497,10 +497,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     const device = devicesRef.current.find(d => d.key === key);
     return target.key === key && isDeviceWritable(device?.status, target.state) ? target.client : null;
   }, [fleetHub]);
-  const togglePin = useCallback((pmId: PmId, pinned: boolean, key: DeviceKey) => {
-    const client = writableClient(key);
-    if (client) return togglePmPin(client, pmId, pinned);
-  }, [writableClient]);
+  const pinActions = usePmPins(fleet, writableClient, mobile);
   const accountTarget = accountSettingsTarget(fleet.devices, fleet.managed);
 
   const shared = { navigate, replace, navigation, qc, fleet, route, local, routedDevice, current, hub, state };
@@ -581,7 +578,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       sidebarActive,
       sidebarActiveRef,
       staging,
-      togglePin,
+      ...pinActions,
       toggleRail,
       workTab,
       setWorkTab,

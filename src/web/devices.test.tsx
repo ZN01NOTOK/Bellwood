@@ -751,6 +751,49 @@ it("preserves the remote creation draft until its computer reconnects", async ()
   expect(fleet.local.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
 });
 
+async function switchPmDevice(name: string) {
+  await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
+  await userEvent.click(screen.getByRole("option", { name }));
+}
+
+it("keeps the draft when the destination goes offline during discard confirmation", async () => {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  await boot(fleet);
+  await userEvent.click(within(screen.getByRole("region", { name: "Mac" })).getByRole("button", { name: "New project manager" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Main folder" }), "/local");
+  await switchPmDevice("东京");
+  const discard = screen.getByRole("button", { name: "Discard" });
+  act(() => lastSocket("tokyo").drop());
+  await userEvent.click(discard);
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("Mac");
+  expect(screen.getByRole("textbox", { name: "Main folder" })).toHaveValue("/local");
+});
+
+it("guards edits during creation and the original draft after failure", async () => {
+  const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
+  let fail!: () => void;
+  fleet.remote.createPm = () => new Promise(resolve => { fail = () => resolve({ status: 500, body: { error: "Failed" } }); });
+  await boot(fleet);
+  await userEvent.click(within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "New project manager" }));
+  const name = screen.getByRole("textbox", { name: "Name" });
+  await userEvent.type(name, "Old");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  await userEvent.type(name, "er");
+  await switchPmDevice("Mac");
+  await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(name).toHaveValue("Older");
+  await switchPmDevice("Mac");
+  await userEvent.keyboard("{Escape}");
+  expect(name).toBeVisible();
+  await userEvent.clear(name);
+  await userEvent.type(name, "Old");
+  await act(async () => fail());
+  await switchPmDevice("Mac");
+  await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("Mac");
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
+});
+
 it.each(["reopen remote", "open local", "switch selection"])("ignores a late creation after %s", async (action) => {
   const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
   let finish!: () => void;
@@ -761,8 +804,7 @@ it.each(["reopen remote", "open local", "switch selection"])("ignores a late cre
   await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Old");
   await userEvent.click(screen.getByRole("button", { name: "Create" }));
   if (action === "switch selection") {
-    await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
-    await userEvent.click(screen.getByRole("option", { name: "Mac" }));
+    await switchPmDevice("Mac");
   } else {
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     await openOn(action === "open local" ? "Mac" : "东京");

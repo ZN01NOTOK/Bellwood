@@ -7,7 +7,6 @@ import {
   normalizeName,
   utf8Bytes,
   type ConversationId,
-  type AgentVendor,
   type ServerInfo,
 } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
@@ -18,6 +17,7 @@ import { cn } from "../lib/utils.ts";
 import { useModelCatalog, useModelCatalogs } from "../models.tsx";
 import { useServerInfo } from "../server-info.tsx";
 import { useMobileShell } from "../shell-layout.ts";
+import { DiscardConfirmDialog } from "../unsaved-guard.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogForm } from "../ui/dialog.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
@@ -38,13 +38,13 @@ export interface NewPmDevice {
 
 function NewPmForm({
   mobile,
-  deviceRow,
+  renderDeviceRow,
   canWrite,
   onCreated,
   onManageProviders,
 }: {
   mobile: boolean;
-  deviceRow: ReactNode;
+  renderDeviceRow: (dirty: boolean) => ReactNode;
   canWrite: () => boolean;
   onCreated: (conversationId: ConversationId) => void;
   onManageProviders?: () => void;
@@ -63,7 +63,12 @@ function NewPmForm({
   const defaultAgent = useMemo(() => draftOf({ vendor: defaultVendor, model: null, effort: null }), [defaultVendor]);
   const agent = pickedAgent ?? defaultAgent;
   const [persona, setPersona] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [submitted, setSubmitted] = useState<{ name: string; folder: string; persona: string } | null>(null);
+  const busy = submitted !== null;
+  const dirty = submitted
+    ? name !== submitted.name || folder !== submitted.folder || persona !== submitted.persona
+    : name !== "" || folder !== "" || persona !== "" || agent.vendor !== defaultVendor ||
+      agent.modelChoice !== defaultAgent.modelChoice || agent.customModel !== "" || agent.effort !== "";
   const [error, setError] = useState<ErrorLike | null>(null);
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<ErrorLike | null>(null);
@@ -97,7 +102,7 @@ function NewPmForm({
   const submit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (cleanName === null || !canSubmit || !agentResult.ok || !canWrite()) return;
-    setBusy(true);
+    setSubmitted({ name, folder, persona });
     setError(null);
     try {
       const { vendor, model, effort } = agentResult.setting;
@@ -114,7 +119,7 @@ function NewPmForm({
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      setSubmitted(null);
     }
   };
 
@@ -138,7 +143,7 @@ function NewPmForm({
             </div>
           </div>
           <SettingsGroup label="Project manager">
-            {deviceRow}
+            {renderDeviceRow(dirty)}
             <SettingsRow label="Main folder" stacked={mobile} error={pickError}>
               {(id) => (
                 <div className={cn("flex items-center", mobile ? "min-w-0 flex-1 gap-4.5" : "new-pm-field gap-2")}>
@@ -272,13 +277,14 @@ function DevicePicker({
   onManageProviders?: (device: DeviceKey) => void;
 }) {
   const [key, setKey] = useState(defaultDevice);
+  const [pendingDevice, setPendingDevice] = useState<DeviceKey | null>(null);
   const device = devices.find((d) => d.key === key);
   if (!device) return <p role="status">Computer unavailable</p>;
-  const deviceRow =
+  const renderDeviceRow = (dirty: boolean) =>
     devices.length > 1 ? (
       <SettingsRow label="Device">
         {(id) => (
-          <Select value={device.key} onValueChange={setKey}>
+          <Select value={device.key} onValueChange={!mobile && dirty ? setPendingDevice : setKey}>
             <SelectTrigger id={id} aria-label="Device" variant="plain" title={mobile ? undefined : device.name}>
               <SelectValue />
             </SelectTrigger>
@@ -298,11 +304,23 @@ function DevicePicker({
       <NewPmForm
         key={device.key}
         mobile={mobile}
-        deviceRow={deviceRow}
+        renderDeviceRow={renderDeviceRow}
         canWrite={() => device.status === "online" && device.canWrite?.() !== false}
         onCreated={(conversationId) => { if (device.canReceiveCreated?.() !== false) onCreated(device.key, conversationId); }}
         {...(onManageProviders !== undefined ? { onManageProviders: () => onManageProviders(device.key) } : {})}
       />
+      {pendingDevice !== null && (
+        <DiscardConfirmDialog
+          open
+          message="Switching devices will discard your unsaved changes."
+          onKeep={() => setPendingDevice(null)}
+          onDiscard={() => {
+            setPendingDevice(null);
+            const target = devices.find((d) => d.key === pendingDevice);
+            if (target?.status === "online" && target.canWrite?.() !== false) setKey(target.key);
+          }}
+        />
+      )}
     </DeviceScope>
   );
 }

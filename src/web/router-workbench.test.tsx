@@ -468,7 +468,7 @@ describe("Needs You 托盘", () => {
       conversations: [makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 20, title: "阿青" } })],
       router: {
         ...emptyRouterSlice(),
-        items: [makeDecisionItem({ id: 901, pmId: 2, projectId: 20, conversationId: 2, question: "远端离线时的待决卡", options: ["方案甲", "方案乙"], createdAt: now - 240_000 })],
+        items: [makeDecisionItem({ id: 901, pmId: 2, projectId: 20, conversationId: 2, question: "远端离线时的待决卡", options: ["方案甲", "方案乙"], createdAt: now - 48 * 60 * 60_000 })],
       },
     });
 
@@ -487,8 +487,8 @@ describe("Needs You 托盘", () => {
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     await waitFor(() => expect(within(tray).getByText("远端离线时的待决卡")).toBeInTheDocument());
-    // 禁止出现 · / | / / 拼接分隔符
-    expect(tray.textContent).not.toMatch(/[·|/]/);
+    const dateLabel = /^(?:\d{4}\/)?\d{1,2}\/\d{1,2}$/;
+    expect(within(tray).queryAllByText((text) => /[·|/]/.test(text) && !dateLabel.test(text))).toHaveLength(0);
     // 数量在托盘标题上，顶栏不再重复
     expect(within(tray).getByRole("button", { name: /Needs You/ })).toHaveTextContent("4");
     const routerHeader = screen.getByRole("heading", { level: 1, name: "Router" }).closest("header")!;

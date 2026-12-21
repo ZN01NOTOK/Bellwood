@@ -64,6 +64,16 @@ async function remoteUrl(repo: string, name: string): Promise<string | null> {
   return run.code === 0 && url !== "" && !/\p{Cc}/u.test(url) ? url : null;
 }
 
+// Transport settings git reads by remote name, which listing a pinned address would silently drop.
+const NAMED_TRANSPORT_KEYS = new Set(["proxy", "proxyauthmethod", "uploadpack", "vcs", "serveroption"]);
+
+async function hasNamedTransport(repo: string, name: string): Promise<boolean> {
+  const run = await runGitBackground(repo, ["config", "-z", "--name-only", "--get-regexp", "^remote\\."], probe);
+  if (run.code === 1 && run.stdout === "") return false;
+  const prefix = `remote.${name}.`;
+  return run.code !== 0 || run.stdout.split("\0").some(key => key.startsWith(prefix) && NAMED_TRANSPORT_KEYS.has(key.slice(prefix.length)));
+}
+
 // Keeps the URL off argv and pins it: no other rewrite rule can match the unguessable placeholder, and git rewrites a URL at most once.
 async function pinnedBranchHead(repo: string, url: string, branch: string): Promise<string | null | undefined> {
   const placeholder = `bellwood-pin-${randomUUID()}:`;
@@ -88,7 +98,7 @@ async function checkTarget(repo: string, request: ReviewRequest): Promise<Review
   if (request.scope === "remote") {
     const name = request.remote;
     const url = await remoteUrl(repo, name);
-    if (url === null) return { state: "unavailable", reason: "remote" };
+    if (url === null || await hasNamedTransport(repo, name)) return { state: "unavailable", reason: "remote" };
     const head = await pinnedBranchHead(repo, url, branch);
     if (head === undefined) return { state: "unavailable", reason: "remote" };
     if (head !== sha) return { state: "invalid", reason: "remote", observedSha: head };

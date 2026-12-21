@@ -1,8 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { devNull, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import { diffReviewSnapshot } from "../../shared/review.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
@@ -292,6 +294,43 @@ it("keeps credentials from the recorded address off every git command line and o
   const log = readFileSync(join(root, "git.log"), "utf8");
   expect(log).toContain("ls-remote");
   expect(log).not.toContain(secret);
+});
+
+async function loopbackHttp() {
+  const lines: string[] = [];
+  const server = createServer(socket => socket.once("data", data => {
+    lines.push(data.toString().split("\r\n")[0]!);
+    socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  }));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>(resolve => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, lines };
+}
+
+it("refuses before connecting when the selected remote has transport settings a pinned address would drop", async () => {
+  bare("up");
+  const server = await loopbackHttp();
+  const origin = `${server.url}/org/repo.git`;
+  const proxied = `GET ${origin}/info/refs?service=git-upload-pack HTTP/1.1`;
+  for (const key of ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"]) vi.stubEnv(key, "");
+  vi.stubEnv("GIT_ALLOW_PROTOCOL", "file:http");
+  git("-C", repo, "remote", "set-url", "up", origin);
+  git("-C", repo, "config", "remote.up.proxy", server.url);
+  await promisify(execFile)("git", ["-C", repo, "ls-remote", "up", "refs/heads/main"]).catch(() => undefined);
+  expect(server.lines).toEqual([proxied]);
+  git("-C", repo, "config", "--unset", "remote.up.proxy");
+  const withHooks = interceptGit();
+  for (const [key, value] of [["proxy", server.url], ["proxy", ""], ["proxyAuthMethod", "basic"], ["uploadpack", "custom-upload-pack"], ["vcs", "custom"], ["serverOption", "x"]] as const) {
+    git("-C", repo, "config", `remote.up.${key}`, value);
+    expect(await withHooks({}, () => resolveReviewTarget(repo, remote())), key).toEqual({ state: "unavailable", reason: "remote" });
+    git("-C", repo, "config", "--unset", `remote.up.${key}`);
+  }
+  expect(readFileSync(join(root, "git.log"), "utf8")).not.toContain("ls-remote");
+  expect(server.lines).toEqual([proxied]);
+  git("-C", repo, "config", "remote.other.proxy", "http://127.0.0.1:9");
+  git("-C", repo, "config", "http.proxy", server.url);
+  expect(await resolveReviewTarget(repo, remote())).toEqual({ state: "unavailable", reason: "remote" });
+  expect(server.lines).toEqual([proxied, proxied]);
 });
 
 it("never falls back from an unreachable remote but still honors explicit local scope", async () => {

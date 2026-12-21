@@ -11,6 +11,7 @@ import {
 } from "../../shared/index.ts";
 import { askDecisionDraftKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { useClient } from "../device-scope.tsx";
+import { useMobileShell } from "../shell-layout.ts";
 import { errorLine, errorText, errorTitle, newClientId, type ErrorLike } from "../format.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { CardBody, CardNoteForm, UnsentDraftBanner } from "./Deliverables.tsx";
@@ -32,6 +33,7 @@ export const AskCard = memo(function AskCard({
   onAnswerAsk?: MessageActions["onAnswerAsk"];
 }) {
   const client = useClient();
+  const mobile = useMobileShell();
   const qc = useHubQueryClient();
   const gateRef = card.gateRef;
   const draftKey = askDecisionDraftKey(client.device, messageId);
@@ -117,6 +119,7 @@ export const AskCard = memo(function AskCard({
                 data-ask-option
                 disabled={disabled}
                 chosen={isChosen}
+                aria-description={!mobile && isChosen ? "Selected" : undefined}
                 recommended={isRecommended}
                 onClick={() => {
                   if (disabled) return;

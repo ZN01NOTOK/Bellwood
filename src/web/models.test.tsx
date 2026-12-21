@@ -269,4 +269,34 @@ describe("model catalog loading states and reference stability", () => {
     gate.resolve({ status: 200, body: { catalogs: liveAgyModels() } });
     await waitFor(() => expect(screen.queryAllByText("Loading…")).toHaveLength(0));
   });
+
+  it("shows full desktop Router model titles for matching names from different providers and keeps the unlisted fallback", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot());
+    const ids = ["provider-alpha/gpt-5.4", "provider-beta/gpt-5.4"];
+    const models = ids.map((id) => ({ id, label: id, description: null, efforts: null }));
+    const catalog: ModelCatalog = { ...bundledModelCatalog("opencode"), source: "vendor", availability: "available", models };
+    api.models = () => ({ status: 200, body: { catalogs: [catalog] } });
+    api.install();
+    const settings: RouterSettings = { vendor: "opencode", model: "unlisted/gpt-5.4", effort: "default", updatedAt: 1 };
+    render(
+      <ModelCatalogProvider>
+        <RouterModelPicker settings={settings} mobile={false} />
+      </ModelCatalogProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Router model:/ }));
+    const trigger = await screen.findByRole("combobox", { name: "Model" });
+    expect(trigger).toHaveTextContent("GPT-5.4");
+    expect(trigger).toHaveAttribute("title", "GPT-5.4");
+    for (const id of ids) {
+      await user.click(trigger);
+      await user.click(await screen.findByRole("option", { name: id }));
+      expect(trigger).toHaveTextContent(id);
+      expect(trigger).toHaveAttribute("title", id);
+    }
+    expect(api.callsTo("PUT", /^\/api\/router\/settings$/).map((call) => call.body)).toEqual(
+      ids.map((model) => ({ vendor: "opencode", model, effort: "default" })),
+    );
+  });
 });

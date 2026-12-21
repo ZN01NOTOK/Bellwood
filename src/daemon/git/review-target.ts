@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { GIT_PROBE_TIMEOUT_MS } from "../../shared/limits.ts";
+import { GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS } from "../../shared/limits.ts";
 import type { ReviewSnapshot } from "../../shared/review.ts";
 import { reviewRequest, reviewTarget, type StartProtection } from "../../shared/worker-protection.ts";
-import { branchRemote, isValidBranchName, remoteBranchHead } from "./branch-tip.ts";
+import { branchRemote, isValidBranchName } from "./branch-tip.ts";
 import { gitCommonDir, resolveCommit, runGitBackground } from "./git.ts";
 import { probeReviewPr, reviewPrNumber, type ReviewPr } from "./pr.ts";
 
@@ -42,11 +42,37 @@ async function localHead(repo: string, branch: string): Promise<string | null> {
   return result.stdout.split(/\r?\n/).find(line => line.endsWith("\t" + ref))?.split("\t")[0] ?? null;
 }
 
+// The forge's documented SSH-over-HTTPS endpoint for repositories it serves over HTTPS.
+const SSH_OVER_HTTPS: Readonly<Record<string, string>> = { "github.com": "ssh.github.com:443" };
+
+function sameForge(source: URL, pr: URL): boolean {
+  if (source.host === pr.host) return true;
+  return pr.protocol === "https:" && source.protocol === "ssh:" && source.username === "git" && source.password === "" &&
+    Object.hasOwn(SSH_OVER_HTTPS, pr.host) && SSH_OVER_HTTPS[pr.host] === source.host;
+}
+
 function matchesSource(remote: string, pr: ReviewPr): boolean {
   const url = URL.parse(remote.replace(/^git@([\w.-]+):/, "ssh://git@$1/"));
   if (!url || !["http:", "https:", "ssh:"].includes(url.protocol)) return false;
   const path = `/${pr.headRepositoryOwner.login}/${pr.headRepository.name}`;
-  return url.host === new URL(pr.url).host && url.pathname.replace(/(?:\.git)?\/?$/, "").toLowerCase() === path.toLowerCase();
+  return sameForge(url, new URL(pr.url)) && url.pathname.replace(/(?:\.git)?\/?$/, "").toLowerCase() === path.toLowerCase();
+}
+
+async function remoteUrl(repo: string, name: string): Promise<string | null> {
+  const run = await runGitBackground(repo, ["remote", "get-url", name], probe);
+  const url = run.stdout.replace(/\r?\n$/, "");
+  return run.code === 0 && url !== "" && !/\p{Cc}/u.test(url) ? url : null;
+}
+
+// Keeps the URL off argv and pins it: no other rewrite rule can match the unguessable placeholder, and git rewrites a URL at most once.
+async function pinnedBranchHead(repo: string, url: string, branch: string): Promise<string | null | undefined> {
+  const placeholder = `bellwood-pin-${randomUUID()}:`;
+  const index = Number(process.env.GIT_CONFIG_COUNT || 0);
+  const extraEnv = { GIT_CONFIG_COUNT: String(index + 1), [`GIT_CONFIG_KEY_${index}`]: `url.${url}.insteadOf`, [`GIT_CONFIG_VALUE_${index}`]: placeholder };
+  const ref = `refs/heads/${branch}`;
+  const run = await runGitBackground(repo, ["ls-remote", placeholder, ref], { timeoutMs: GIT_TIMEOUT_MS, extraEnv }).catch(() => null);
+  if (run?.code !== 0) return undefined;
+  return run.stdout.split(/\r?\n/).find(line => line.endsWith("\t" + ref))?.split("\t")[0] ?? null;
 }
 
 async function checkTarget(repo: string, request: ReviewRequest): Promise<ReviewCheck> {
@@ -61,17 +87,17 @@ async function checkTarget(repo: string, request: ReviewRequest): Promise<Review
   let pr: ReviewPr | null = null;
   if (request.scope === "remote") {
     const name = request.remote;
-    const url = await runGitBackground(repo, ["remote", "get-url", name], probe);
-    if (url.code !== 0 || !url.stdout.trim()) return { state: "unavailable", reason: "remote" };
-    const head = await remoteBranchHead(repo, branch, name).catch(() => undefined);
-    if (!head) return { state: "unavailable", reason: "remote" };
-    if (head.sha !== sha) return { state: "invalid", reason: "remote", observedSha: head.sha };
-    remote = { name, identity: createHash("sha256").update(url.stdout).digest("hex"), sha };
+    const url = await remoteUrl(repo, name);
+    if (url === null) return { state: "unavailable", reason: "remote" };
+    const head = await pinnedBranchHead(repo, url, branch);
+    if (head === undefined) return { state: "unavailable", reason: "remote" };
+    if (head !== sha) return { state: "invalid", reason: "remote", observedSha: head };
+    remote = { name, identity: createHash("sha256").update(url).digest("hex"), sha };
     if (request.prUrl !== undefined) {
       pr = await probeReviewPr(repo, request.prUrl);
       if (!pr) return { state: "unavailable", reason: "pr" };
       if (pr.url !== request.prUrl || pr.number !== reviewPrNumber(request.prUrl) || pr.headRefName !== branch ||
-          pr.headRefOid !== sha || !matchesSource(url.stdout.trim(), pr)) {
+          pr.headRefOid !== sha || !matchesSource(url, pr)) {
         return { state: "invalid", reason: "pr", observedSha: pr.headRefOid };
       }
     }

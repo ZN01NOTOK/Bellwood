@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -80,27 +80,50 @@ it("pins the real main branch without remotes and rejects a descendant even thou
 });
 
 const prUrl = "https://forge.invalid/org/repo/pull/7";
-function fakePr() {
+function fakePr(url = prUrl, source = "git@forge.invalid:org/repo.git") {
   const path = bare("up");
-  git("-C", repo, "remote", "set-url", "up", "git@forge.invalid:org/repo.git");
+  git("-C", repo, "remote", "set-url", "up", source);
   vi.stubEnv("GIT_ALLOW_PROTOCOL", "file:ssh");
   vi.stubEnv("GIT_SSH_VARIANT", "ssh");
   vi.stubEnv("FAKE_REMOTE", path.replaceAll("\\", "/"));
   vi.stubEnv("GIT_SSH_COMMAND", 'git upload-pack "$FAKE_REMOTE" #');
   writeExecutableNodeScript(join(root, "gh"), `
     const [command, action, url, flag, fields] = process.argv.slice(2);
-    if (command !== "pr" || action !== "view" || url !== ${JSON.stringify(prUrl)} || flag !== "--json") process.exit(2);
+    if (command !== "pr" || action !== "view" || url !== process.env.FAKE_PR_URL || flag !== "--json") process.exit(2);
     const pr = JSON.parse(process.env.FAKE_PR);
     console.log(JSON.stringify(Object.fromEntries(fields.split(",").map(key => [key, pr[key]]))));
   `);
   vi.stubEnv("PATH", root + delimiter + process.env.PATH);
   const pr = {
-    id: "PR_7", number: 7, state: "OPEN", url: prUrl, headRefName: "main", headRefOid: h1, baseRefName: "release",
+    id: "PR_7", number: 7, state: "OPEN", url, headRefName: "main", headRefOid: h1, baseRefName: "release",
     headRepository: { id: "R_1", name: "repo" }, headRepositoryOwner: { login: "org" },
   };
+  vi.stubEnv("FAKE_PR_URL", url);
   vi.stubEnv("FAKE_PR", JSON.stringify(pr));
   return pr;
 }
+
+it("accepts the documented SSH-over-HTTPS endpoint only for its forge, user, port and repository", async () => {
+  const url = "https://github.com/org/repo/pull/7";
+  const endpoint = "ssh://git@ssh.github.com:443/org/repo.git";
+  const pr = fakePr(url, endpoint);
+  const request = { ...remote(), prUrl: url };
+  expect(await start(request)).toMatchObject({ remote: { name: "up", sha: h1 }, pr: { url } });
+  for (const source of [
+    "ssh://git@ssh.github.com/org/repo.git", "ssh://git@ssh.github.com:22/org/repo.git", "git@ssh.github.com:org/repo.git",
+    "ssh://other@ssh.github.com:443/org/repo.git", "ssh://git:pw@ssh.github.com:443/org/repo.git", "ssh://git@github.com:443/org/repo.git",
+    "ssh://git@ssh.github.com:443/fork/repo.git", "ssh://git@ssh.github.com:443/org/other.git", "ssh://git@ssh.forge.invalid:443/org/repo.git",
+  ]) {
+    git("-C", repo, "remote", "set-url", "up", source);
+    expect(await resolveReviewTarget(repo, request), source).toMatchObject({ state: "invalid", reason: "pr" });
+  }
+  git("-C", repo, "remote", "set-url", "up", endpoint);
+  for (const other of [prUrl, "http://github.com/org/repo/pull/7"]) {
+    vi.stubEnv("FAKE_PR_URL", other);
+    vi.stubEnv("FAKE_PR", JSON.stringify({ ...pr, url: other }));
+    expect(await resolveReviewTarget(repo, { ...request, prUrl: other }), other).toMatchObject({ state: "invalid", reason: "pr" });
+  }
+});
 
 it("detects an OPEN PR that switched heads", async () => {
   const pr = fakePr();
@@ -178,6 +201,97 @@ it("pins a selected remote and refuses to substitute another with the same tip",
   const snapshot = await start(remote());
   git("-C", repo, "remote", "set-url", "up", path);
   expect((await verifyReviewTarget(repo, checkout, snapshot)).state).toBe("invalid");
+});
+
+function mirror(name: string, sha: string) {
+  const path = join(root, name + ".git");
+  git("init", "-q", "--bare", "-b", "main", path);
+  git("-C", repo, "push", "-q", path, `${sha}:refs/heads/main`);
+  return path;
+}
+
+// Mutates the repository config right after the observed git subcommand exits, before the daemon sees its output.
+function interceptGit() {
+  const bin = join(root, "git-bin");
+  const log = join(root, "git.log");
+  writeFileSync(log, "");
+  writeExecutableNodeScript(join(bin, "git"), `
+    const { appendFileSync } = require("node:fs");
+    const { spawnSync } = require("node:child_process");
+    const env = { ...process.env, PATH: process.env.REAL_PATH };
+    const args = process.argv.slice(2);
+    appendFileSync(process.env.SHIM_LOG, JSON.stringify(args) + "\\n");
+    const run = spawnSync("git", args, { env, stdio: "inherit" });
+    const hooks = JSON.parse(process.env.SHIM_HOOKS || "{}");
+    for (const hook of hooks[args.find(arg => arg in hooks)] ?? []) {
+      appendFileSync(process.env.SHIM_LOG, "hook " + JSON.stringify(hook) + "\\n");
+      spawnSync("git", ["-C", process.env.HOOK_REPO, ...hook], { env, stdio: "ignore" });
+    }
+    process.exit(run.status ?? 1);
+  `);
+  vi.stubEnv("REAL_PATH", process.env.PATH);
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  vi.stubEnv("SHIM_LOG", log);
+  vi.stubEnv("HOOK_REPO", repo);
+  return async (hooks: Record<string, string[][]>, run: () => Promise<unknown>) => {
+    vi.stubEnv("SHIM_HOOKS", JSON.stringify(hooks));
+    const result = await run().finally(() => vi.stubEnv("SHIM_HOOKS", ""));
+    const fired = Object.values(hooks).flat().map(hook => "hook " + JSON.stringify(hook));
+    expect(readFileSync(log, "utf8").split("\n")).toEqual(expect.arrayContaining(fired));
+    return result;
+  };
+}
+
+it("lists the branch from the exact repository whose address it recorded, through swaps, rewrites and restores", async () => {
+  const a = bare("up");
+  const h2 = commit(repo);
+  const b = mirror("b", h2);
+  const withHooks = interceptGit();
+  const request = { ...remote(), expectedCommit: h2 };
+  const pinnedToA = { state: "invalid", reason: "remote", observedSha: h1 };
+  const swap = { "get-url": [["remote", "set-url", "up", b]] };
+  expect(await withHooks(swap, () => resolveReviewTarget(repo, request))).toMatchObject(pinnedToA);
+  expect(git("-C", repo, "remote", "get-url", "up")).toBe(b);
+  git("-C", repo, "remote", "set-url", "up", a);
+  const restore = { ...swap, "ls-remote": [["remote", "set-url", "up", a]] };
+  expect(await withHooks(restore, () => resolveReviewTarget(repo, request))).toMatchObject(pinnedToA);
+  expect(git("-C", repo, "remote", "get-url", "up")).toBe(a);
+  const rewriteObserved = { "get-url": [["config", `url.${b}.insteadOf`, a]], "ls-remote": [["config", "--unset", `url.${b}.insteadOf`]] };
+  expect(await withHooks(rewriteObserved, () => resolveReviewTarget(repo, request))).toMatchObject(pinnedToA);
+
+  git("-C", repo, "remote", "set-url", "up", "mirror:");
+  git("-C", repo, "config", `url.${a}.insteadOf`, "mirror:");
+  expect((await resolveReviewTarget(repo, target())).state).toBe("matched");
+  const toB = [["config", "--unset", `url.${a}.insteadOf`], ["config", `url.${b}.insteadOf`, "mirror:"]];
+  const toA = [["config", "--unset", `url.${b}.insteadOf`], ["config", `url.${a}.insteadOf`, "mirror:"]];
+  expect(await withHooks({ "get-url": toB, "ls-remote": toA }, () => resolveReviewTarget(repo, request))).toMatchObject(pinnedToA);
+  expect(git("-C", repo, "remote", "get-url", "up")).toBe(a);
+});
+
+it("rechecks the recorded repository by the same rule instead of a substitute that kept the old tip", async () => {
+  const a = bare("up");
+  const b = mirror("b", h1);
+  const snapshot = await start(remote());
+  const other = join(root, "other");
+  git("clone", "-q", a, other);
+  const h3 = commit(other);
+  git("-C", other, "push", "-q", "origin", "main");
+  const withHooks = interceptGit();
+  const hooks = { "get-url": [["remote", "set-url", "up", b]], "ls-remote": [["remote", "set-url", "up", a]] };
+  expect(await withHooks(hooks, () => verifyReviewTarget(repo, checkout, snapshot))).toMatchObject({ state: "invalid", observedSha: h3 });
+});
+
+it("keeps credentials from the recorded address off every git command line and out of the result", async () => {
+  bare("up");
+  const secret = "s3cret-token";
+  git("-C", repo, "remote", "set-url", "up", `https://user:${secret}@forge.invalid/org/repo.git`);
+  const withHooks = interceptGit();
+  const result = await withHooks({}, () => resolveReviewTarget(repo, remote()));
+  expect(result).toMatchObject({ state: "unavailable", reason: "remote" });
+  expect(JSON.stringify(result)).not.toContain(secret);
+  const log = readFileSync(join(root, "git.log"), "utf8");
+  expect(log).toContain("ls-remote");
+  expect(log).not.toContain(secret);
 });
 
 it("never falls back from an unreachable remote but still honors explicit local scope", async () => {

@@ -356,10 +356,13 @@ export class DeviceHub {
     return this.state.conversations[message.conversationId]?.conversation.pmId ?? null;
   }
 
+  get startedSnapshotRead(): number {
+    return this.snapshotReads;
+  }
+
   // A reload can join an older read or finish without installing a snapshot.
-  snapshotCheckpoint(): () => boolean {
-    const started = this.snapshotReads;
-    return () => this.installedRead > started;
+  get installedSnapshotRead(): number {
+    return this.installedRead;
   }
 
   private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, read: number): void {

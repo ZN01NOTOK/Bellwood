@@ -4,12 +4,33 @@ import { ApiError, type HubClient } from "./client.ts";
 import type { DeviceHub, useDevices } from "./device-hub.ts";
 import { conversationKey, type DeviceKey } from "./devices.ts";
 
+interface PendingEchoes {
+  count: number;
+  pinnedAt: number | null;
+  read: number;
+  beforeRead: number;
+}
+
+function acknowledge(prior: PendingEchoes | undefined, pinnedAt: number | null, read: number): PendingEchoes {
+  const count = prior?.count ?? 0;
+  // Only the latest read can still install. Earlier reads were installed or retired.
+  return { count: count + 1, pinnedAt, read, beforeRead: prior?.read === read ? prior.beforeRead : count };
+}
+
+function afterSnapshot(echoes: PendingEchoes, installed: number, at: number | null): PendingEchoes | undefined {
+  if (installed > echoes.read) return undefined;
+  if (installed < echoes.read) return echoes;
+  const count = echoes.count - echoes.beforeRead;
+  if (count === 1 && echoes.pinnedAt === at) return undefined;
+  return { ...echoes, count, beforeRead: 0 };
+}
+
 interface Pin {
   hub: DeviceHub;
   id: PmId;
   pinnedAt: number | null;
   saving: boolean;
-  pendingEchoes: number;
+  echoes?: PendingEchoes;
   unsubscribe: () => void;
 }
 
@@ -66,14 +87,13 @@ export function usePmPins(
     if (previous?.saving) return;
     const target = hub(device);
     if (!livePm(target, id)) return;
-    const fallback = previous?.pinnedAt ?? null;
     previous?.unsubscribe();
-    let confirmed = false;
-    let checking = false;
-    let hasFreshSnapshot = target.snapshotCheckpoint();
+    const started = target.startedSnapshotRead;
+    let observed: number | null | undefined;
+    let checkAfter: number | undefined;
     const unsubscribe = target.subscribe((state, before) => {
       const snapshot = state.snapshotRev !== before.snapshotRev;
-      if (checking && (snapshot || (state.connection === "open" && before.connection !== "open"))) {
+      if (checkAfter !== undefined && (snapshot || (state.connection === "open" && before.connection !== "open"))) {
         // Let recovery apply its buffered changes before judging the snapshot.
         queueMicrotask(recheck);
       }
@@ -83,25 +103,29 @@ export function usePmPins(
       const latest = livePm(target, id);
       if (!latest) return update(key);
       const at = latest.pinnedAt ?? null;
-      const prior = before.pms.find(p => p.id === id);
-      if (snapshot ? !hasFreshSnapshot() : at === (prior?.pinnedAt ?? null)) return;
-      // The ordered stream can lag several acknowledged toggles. Renames don't consume an echo.
-      if (!snapshot && active.pendingEchoes > (active.saving ? 0 : 1)) {
-        update(key, { ...active, pendingEchoes: active.pendingEchoes - 1 });
-        return;
+      let echoes = active.echoes;
+      if (snapshot) {
+        if (echoes) echoes = afterSnapshot(echoes, target.installedSnapshotRead, at);
+      } else {
+        if (at === (before.pms.find(p => p.id === id)?.pinnedAt ?? null)) return;
+        if (echoes) {
+          if (echoes.count === 1 && at !== echoes.pinnedAt) return;
+          echoes = echoes.count === 1 ? undefined : {
+            ...echoes, count: echoes.count - 1, beforeRead: Math.max(0, echoes.beforeRead - 1),
+          };
+        }
       }
-      if (!active.saving) return update(key);
-      if (confirmed || !snapshot || (at != null) === pinned) {
-        confirmed = true;
-        update(key, { ...active, pinnedAt: at, pendingEchoes: 0 });
-        if (checking && !snapshot) queueMicrotask(recheck);
-      } else if (snapshot && active.pendingEchoes) {
-        update(key, { ...active, pendingEchoes: 0 });
+      if (echoes !== active.echoes) {
+        if (!active.saving && !echoes) return update(key);
+        update(key, { ...active, echoes });
       }
+      if (!active.saving || echoes || checkAfter !== undefined) return;
+      if (snapshot && target.installedSnapshotRead <= started) return;
+      if ((at != null) === pinned) observed = at;
     });
     update(key, {
       hub: target, id, pinnedAt: pinned ? Date.now() : null,
-      saving: true, pendingEchoes: previous?.pendingEchoes ?? 0, unsubscribe,
+      saving: true, echoes: previous?.echoes, unsubscribe,
     });
     setPinError(error => error?.key === key ? null : error);
     const ownedPin = () => {
@@ -113,28 +137,31 @@ export function usePmPins(
       if (!active) return;
       const latest = livePm(target, id);
       if (!latest) return update(key);
-      if (rejected || (!saved && (!confirmed || (latest.pinnedAt != null) !== pinned))) {
+      if (rejected || (!saved && (latest.pinnedAt != null) !== pinned)) {
         setPinError({ key, text: `Couldn't ${pinned ? "pin" : "unpin"} ${latest.name}.` });
       }
-      const pendingEchoes = active.pendingEchoes + (saved ? 1 : 0);
-      if (confirmed || !pendingEchoes) return update(key);
-      if (saved) hasFreshSnapshot = target.snapshotCheckpoint();
-      const pinnedAt = saved ? saved.pinnedAt ?? null : fallback;
-      update(key, { ...active, pinnedAt, saving: false, pendingEchoes });
+      const at = saved?.pinnedAt ?? null;
+      if (saved && (observed === at || (!active.echoes && (latest.pinnedAt ?? null) === at))) return update(key);
+      const echoes = saved ? acknowledge(active.echoes, at, target.startedSnapshotRead) : active.echoes;
+      if (!echoes) return update(key);
+      update(key, { ...active, pinnedAt: echoes.pinnedAt, saving: false, echoes });
     };
     const recheck = () => {
-      if (!ownedPin()?.saving) return;
-      if (confirmed || hasFreshSnapshot()) settle();
+      if (checkAfter === undefined || !ownedPin()?.saving) return;
+      if (target.installedSnapshotRead > checkAfter) settle();
       else if (target.state.phase === "ready" && target.state.connection === "open") void target.reload();
     };
+    const checkWrite = () => {
+      // PM updates have no mutation ID. Another tab may have changed the pin before our write.
+      checkAfter = target.startedSnapshotRead;
+      recheck();
+    };
     void client.putPmPin(id, { pinned }).then(
-      reply => settle(reply?.pm?.id === id ? reply.pm : undefined),
+      reply => reply?.pm?.id === id ? settle(reply.pm) : checkWrite(),
       (error: unknown) => {
         const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500;
-        if (rejected || confirmed) return settle(undefined, rejected);
-        checking = true;
-        hasFreshSnapshot = target.snapshotCheckpoint();
-        recheck();
+        if (rejected) settle(undefined, true);
+        else checkWrite();
       },
     );
   }, [hub, mobile, update, writableClient]);

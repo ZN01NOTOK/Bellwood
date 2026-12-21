@@ -912,7 +912,7 @@ describe("hubCall 其他命令", () => {
     const status = hub(lin.sessionId, "status", {} as never);
     expect(status.data).toEqual({
       role: "pm",
-      workCapabilities: { version: 1, groups: true, taskGraphs: "full", review: false, takeover: false, resourceClaims: false },
+      workCapabilities: { version: 1, groups: true, taskGraphs: "full", review: false, takeover: false, resourceClaims: false, workerQueue: true },
       pm: { id: lin.pmId, name: "小林" },
       sessionId: lin.sessionId,
       conversationId: lin.conversationId,

@@ -20,6 +20,8 @@ import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
 import { notStarted, taskDedupeKey, toReportMessage } from "./text.ts";
 import { clearMaxTime, startMaxTime, turnTimeoutOf } from "./timers.ts";
 import type { ReportMessageRow, WorkersCtx } from "./types.ts";
+import { advanceQueueIn } from "./queue.ts";
+import { QUEUE_WAITING_SQL, queueWaiting } from "./queue-state.ts";
 
 function requireWorkerProjectId(worker: WorkerDbRow): number {
   if (worker.project_id === null) throw new Error(`worktree worker #${worker.id} is missing project_id`);
@@ -52,7 +54,7 @@ function refreshPendingReviewBranch(w: WorkersCtx, workerId: WorkerId, path: str
 
 export function getWorktreeTask(w: WorkersCtx, workerId: WorkerId): WorktreeTask | null {
   const worker = workerRow(w, workerId);
-  if (worker === null || worker.workspace !== "worktree" || w.sandboxApprovals.isPendingForWorker(workerId)) return null;
+  if (worker === null || worker.workspace !== "worktree" || w.sandboxApprovals.isPendingForWorker(workerId) || queueWaiting(w.db, workerId)) return null;
   const review = parseReviewTarget(worker.review_json);
   const plan = worker.status !== "ended" && (review === null || review.snapshot === null)
     ? w.options.taskGraphs?.workerGraphWorkspacePlan(workerId)
@@ -128,7 +130,7 @@ export function enqueueWorkspacePrepIn(w: WorkersCtx, p: Pending, worker: Worker
 /** base_commit stays null until the sync finished, so an already-started Worker gets null and nothing runs twice. */
 export function getWorktreeSyncTask(w: WorkersCtx, workerId: WorkerId): WorktreeSyncTask | null {
   const worker = workerRow(w, workerId);
-  if (worker === null || worker.status === "ended" || worker.workspace !== "worktree" || worker.base_commit !== null) return null;
+  if (worker === null || worker.status === "ended" || worker.workspace !== "worktree" || worker.base_commit !== null || queueWaiting(w.db, workerId)) return null;
   if (worktreeBusyByOthers(w, worker)) return { kind: "wait" };
   if (!worker.branch || !worker.worktree_path) return null;
   return {
@@ -164,7 +166,7 @@ export const onWorktreeSynced = (w: WorkersCtx, workerId: WorkerId, note: SyncNo
 export const onSetupStarted = (w: WorkersCtx, workerId: WorkerId, executionId?: string): boolean =>
   w.write((p) => {
     const worker = workerRow(w, workerId);
-    if (worker === null || worker.workspace !== "worktree" || worker.status === "ended" || worker.base_commit !== null) return false;
+    if (worker === null || worker.workspace !== "worktree" || worker.status === "ended" || worker.base_commit !== null || queueWaiting(w.db, workerId)) return false;
     if (w.ctx.workerExit?.allowed(workerSession(w, workerId).id, undefined, executionId) === false) return false;
     w.sessions.updateLive(p, workerSession(w, workerId).id, (l) => {
       l.activity = "preparing";
@@ -193,7 +195,7 @@ export function waitsForFirstTurn(w: WorkersCtx, sessionId: SessionId, messageId
   const workerId = w.db.get<{ worker_id: number | null }>("SELECT worker_id FROM agent_sessions WHERE id = ?", sessionId)?.worker_id ?? null;
   const worker = workerId === null ? null : workerRow(w, workerId);
   if (worker === null || worker.status === "ended") return false;
-  if (notStarted(worker) || w.sandboxApprovals.isPendingForWorker(worker.id)) return true;
+  if (notStarted(worker) || w.sandboxApprovals.isPendingForWorker(worker.id) || queueWaiting(w.db, worker.id)) return true;
   if (worktreeBusyByOthers(w, worker)) return true;
   const task = w.db.get<{ id: number; status: string }>("SELECT id, status FROM messages WHERE dedupe_key = ?", taskDedupeKey(worker.id));
   return task !== undefined && task.status === "queued" && task.id !== messageId;
@@ -228,7 +230,8 @@ export const recoverWorktrees = (w: WorkersCtx): WorkerId[] =>
   w.write((p) => {
     const ids = w.db
       .all<{ id: number }>(`SELECT w.id FROM workers w WHERE w.status = 'open' AND w.workspace = 'worktree' AND w.base_commit IS NULL
-        AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending') ORDER BY w.id`)
+        AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending')
+        AND NOT ${QUEUE_WAITING_SQL("w.id")} ORDER BY w.id`)
       .filter((r) => !w.ctx.workerExit?.protectedWorker(r.id))
       .map((r) => r.id);
     for (const id of ids) enqueueWorkspacePrepIn(w, p, workerRow(w, id)!);
@@ -308,6 +311,7 @@ function worktreeCreateFailedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, e
   const task = w.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", taskDedupeKey(worker.id));
   if (task !== undefined) w.messages.transition(p, task.id, "failed", error);
   if (w.ctx.workerExit?.gate.slotOf(workerId)) stopQueued(w, p, worker);
+  advanceQueueIn(w, p, worker);
 }
 
 export function actionFailedIn(w: WorkersCtx, p: Pending, action: AnyActionRow, error: string): void {

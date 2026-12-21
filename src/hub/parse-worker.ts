@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { protectionFields, startProtectionFlags } from "./parse-protection.ts";
 import { groupStartFields } from "./parse-group.ts";
+import { workerQueueConflict } from "../shared/worker-queue.ts";
 import { validateAskOptions } from "../shared/domain.ts";
 import { checkWorkerGroup } from "../shared/worker-group.ts";
 import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
@@ -28,7 +29,7 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
   if (group === "worker" && action === "start") {
     allowOnly(
       values,
-      [...startProtectionFlags, "title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+      [...startProtectionFlags, "queue", "title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
       "worker start",
     );
     expectPositionals(rest, 0, "worker start");
@@ -47,8 +48,10 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
       throw new UsageError(`${hub} worker start 传 --graph 时要同时传 --node <节点>`);
     }
     const body: Record<string, unknown> = values.title === undefined ? {} : { title: values.title };
+    const queueRequestId = values.queue === undefined ? undefined : (values["request-id"] ?? randomUUID());
     const protection = protectionFields(values);
-    Object.assign(body, groupStartFields(values, protection.requestId), protection);
+    Object.assign(body, groupStartFields(values, protection.requestId ?? queueRequestId), protection);
+    if (queueRequestId !== undefined) Object.assign(body, { queue: values.queue, requestId: body.requestId ?? queueRequestId });
     if (values.group !== undefined) {
       const error = checkWorkerGroup(values.group, takeover);
       if (error !== null) throw new UsageError(error);
@@ -73,6 +76,8 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
       body.node = values.node.trim();
     }
     if (values.graph !== undefined) body.graphId = idOf(values.graph, "worker start", "任务图");
+    const queueError = workerQueueConflict(body);
+    if (queueError !== null) throw new UsageError(queueError);
     if (takeover) {
       return { command: "worker.start", body, textSource: values.stdin === true ? { kind: "stdin" } : null, textField: "task", textOptional: true };
     }

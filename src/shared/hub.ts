@@ -1,5 +1,6 @@
 import type { StartProtection, EndProtection } from "./worker-protection.ts";
 import type { GroupStart, GroupEdit, GroupQuery, GroupReceipt, GroupPage, WorkCapabilities } from "./task-groups.ts";
+import type { WorkerQueueState } from "./worker-queue.ts";
 import type {
   AgentRole,
   ConversationId,
@@ -199,6 +200,7 @@ export interface HubArgsMap {
   "group.set": GroupEdit;
   "group.show": GroupQuery;
   "worker.start": GroupStart & StartProtection & {
+    queue?: string;
     group?: string;
     title?: string;
     task?: string;
@@ -582,12 +584,12 @@ interface HubDataMap {
   "role.remove": RemoveWorkerRoleResult;
   "group.set": GroupReceipt;
   "group.show": GroupPage;
-  "worker.start": { worker: WorkerRecord; dispatch?: { groupId: number; workerId: number; included: number[]; requestId: string; replayed: boolean } };
+  "worker.start": { worker: WorkerRecord; queue?: WorkerQueueState; dispatch?: { groupId: number; workerId: number; included: number[]; requestId: string; replayed: boolean } };
   "worker.send": { worker: WorkerRecord; messageId: MessageId };
   "worker.max-time": { worker: WorkerRecord; maxTimeMs: number };
   "worker.end": { worker: WorkerRecord };
   "worker.list": { workers: WorkerRecord[] };
-  "worker.show": { worker: WorkerRecord };
+  "worker.show": { worker: WorkerRecord; queue?: WorkerQueueState };
   "worker.log": { worker: WorkerRecord; steps: WorkerLogStep[] };
   models: { vendors: HubVendorModels[] };
   caps: HubCapsData;

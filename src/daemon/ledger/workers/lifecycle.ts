@@ -21,9 +21,11 @@ import { insertLine, insertPmMessage, isWorkerInFlight, stopQueued } from "./lin
 import { cancelQueuedWorkerPmNoticesIn, type CancelWorkerPmNoticesOptions } from "./stale-notices.ts";
 import { notStarted, notStartedConflict, routerSendDedupeKey, sendDedupeKey, validMaxTimeMs, validTask, worktreeLabel } from "./text.ts";
 import { clearMaxTime, startMaxTime } from "./timers.ts";
+import { advanceQueueIn, type QueueHandoff } from "./queue.ts";
+import { queueWaiting, queueWaitingConflict } from "./queue-state.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
-export type EndedWorker = { ended: WorkerDbRow; interrupted: boolean; nodeNote: string | null };
+export type EndedWorker = { ended: WorkerDbRow; interrupted: boolean; nodeNote: string | null; queueNext: QueueHandoff | null };
 
 export function pushWorkerEndedIn(p: Pending, worker: Pick<WorkerDbRow, "id" | "worker_conversation_id" | "pm_id">, endedAt: number): void {
   p.changes.push({
@@ -48,7 +50,7 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   cancelQueuedWorkerPmNoticesIn(w, p, ended, opts);
   insertLine(w, p, ended, { event: "ended", status: null, summary: null, turnMessageId: null, deliver: opts.deliver ?? null });
   const nodeNote = opts.notifyGraph === false ? null : (w.options.taskGraphs?.onWorkerEndedIn(p, ended.id) ?? null);
-  return { ended, interrupted, nodeNote };
+  return { ended, interrupted, nodeNote, queueNext: advanceQueueIn(w, p, ended) };
 }
 
 export function assertWorktreeFree(w: WorkersCtx, worktreePath: string): void {
@@ -77,7 +79,7 @@ export function deliverToWorkerIn(w: WorkersCtx, p: Pending, input: DeliverInput
   const existing = w.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", input.dedupeKey);
   if (existing !== undefined) return existing.id;
   const worker = workerRow(w, input.workerId);
-  if (worker === null || worker.status === "ended" || w.sandboxApprovals.isPendingForWorker(input.workerId)) return null;
+  if (worker === null || worker.status === "ended" || w.sandboxApprovals.isPendingForWorker(input.workerId) || queueWaiting(w.db, worker.id)) return null;
   const session = workerSession(w, worker);
   const executionId = w.ctx.workerExit?.admit(p, session.id);
   const message = insertPmMessage(w, p, worker, session, input.text, input.dedupeKey, executionId);
@@ -145,6 +147,8 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   }
   if (worker.status === "ended") throw fail("conflict", `Worker #${worker.id} 已经收工了，要接着做请重新派一个`);
   if (w.sandboxApprovals.isPendingForWorker(worker.id)) throw fail("conflict", "Worker 还在等用户确认沙箱，不能发消息");
+  const queued = queueWaitingConflict(w.db, worker.id);
+  if (queued !== null) throw fail("conflict", queued);
   // Before work starts the first turn must be the task brief; sending now would start the session early.
   if (notStarted(worker)) throw fail("conflict", notStartedConflict(worker.id));
   const text = validTask(args.text, "要发给 Worker 的话");
@@ -177,6 +181,8 @@ export function maxTimeIn(w: WorkersCtx, _p: Pending, caller: PmCaller, args: Hu
   if (isSideChatWorkerRow(w.db, worker.id)) throw fail("forbidden", "这是用户的侧聊，不能使用任务 Worker 指令");
   if (worker.status === "ended") throw fail("conflict", `Worker #${worker.id} 已经收工了，不能再改最大时间`);
   if (w.sandboxApprovals.isPendingForWorker(worker.id)) throw fail("conflict", "Worker 还在等用户确认沙箱，尚未开始计时");
+  const queued = queueWaitingConflict(w.db, worker.id);
+  if (queued !== null) throw fail("conflict", queued);
   if (!notStarted(worker) && !isWorkerInFlight(w, worker)) {
     throw fail("conflict", `Worker #${worker.id} 当前没有正在运行的一轮，发下一条时用 --max-time 指定即可`);
   }
@@ -195,16 +201,22 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
     clearMaxTime(w, worker.worker_conversation_id);
     return { text: `Worker #${worker.id}“${worker.title}”已经收工了，什么也没做。`, data: { worker: toWorkerRecord(worker) } };
   }
-  const { ended, interrupted, nodeNote } = endWorkerIn(w, p, worker, { notifyGraph: true });
+  const neverStarted = queueWaiting(w.db, worker.id);
+  const { ended, interrupted, nodeNote, queueNext } = endWorkerIn(w, p, worker, { notifyGraph: true });
   const cleanup =
-    ended.workspace === "worktree" && (ended.review_json !== null || ended.branch === null)
+    neverStarted
+      ? " 它还在排队、从没开工：没建目录或分支，也没调用模型，已取消。"
+      : ended.workspace === "worktree" && (ended.review_json !== null || ended.branch === null)
       ? ` ${worktreeLabel(ended)}会自动删掉。`
       : ended.workspace === "worktree"
         ? ` worktree ${ended.worktree_path} 和分支 ${ended.branch} 还在：PR 合并后或收工满 ${WORKTREE_RETENTION_DAYS} 天且没有未提交改动时会自动清理 worktree，已合并的分支会在之后自动清理（还有 Worker 接着用这个目录、或它经手的任务图还没结束时不清）。`
         : "";
   const interruptNote = interrupted ? "已打断正在跑的那一轮。" : "";
+  const queueNote = queueNext === null ? "" : queueNext.error === null
+    ? ` 同队的 Worker #${queueNext.workerId} 已轮到，按原流程开工。`
+    : ` 同队的 Worker #${queueNext.workerId} 轮到时没能开工（${queueNext.error}），它仍在排队、没有开工，需要处理：解决后用 ${HUB_COMMAND} worker end ${queueNext.workerId} 取消，同队下一个会接着开工。`;
   return {
-    text: `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}`,
+    text: `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}${queueNote}`,
     data: { worker: toWorkerRecord(ended) },
   };
 }

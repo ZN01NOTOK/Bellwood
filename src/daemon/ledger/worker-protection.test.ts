@@ -18,7 +18,7 @@ const takeover = { fromWorkerId: 1, workspaceRevision: 4 };
 const unavailable = { review: false, takeover: false, resourceClaims: false };
 
 it("advertises only implemented work capabilities on both surfaces", () => {
-  const capabilities = { version: 1, groups: true, taskGraphs: "full", ...unavailable };
+  const capabilities = { version: 1, groups: true, taskGraphs: "full", workerQueue: true, ...unavailable };
   expect(f.hub("status", {}).data).toMatchObject({ workCapabilities: capabilities });
   expect(f.ledger.snapshot().workCapabilities).toEqual({ ...capabilities, windows: true });
 });

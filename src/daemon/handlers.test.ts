@@ -123,6 +123,17 @@ describe("session.start 处理函数", () => {
     expect(await createSessionStartHandler(d)(action("session.start", { sessionId: 3, generation: 1 }))).toEqual({ kind: "done", skipped: true });
   });
 
+  it("skips a late start for a Worker still waiting in its queue and starts it once released", async () => {
+    const { d, start } = deps();
+    let waiting = true;
+    const handler = createSessionStartHandler({ ...d, ledger: { queueWaitingSession: (id: number) => id === 3 && waiting } });
+    expect(await handler(action("session.start", { sessionId: 3, generation: 1 }))).toEqual({ kind: "done", skipped: true });
+    expect(start).not.toHaveBeenCalled();
+    waiting = false;
+    expect(await handler(action("session.start", { sessionId: 3, generation: 1 }))).toEqual({ kind: "done" });
+    expect(start).toHaveBeenCalledWith(3);
+  });
+
   it("起不来的 DriverError 抛给执行器退避", async () => {
     const { d, start } = deps();
     start.mockRejectedValueOnce(new DriverError("claude_not_found", "claude: ENOENT"));

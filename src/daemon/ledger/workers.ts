@@ -30,6 +30,7 @@ import { noticeUnresentShutdownTurnsIn } from "./workers/restart-recovery.ts";
 import { startIn } from "./workers/start.ts";
 import { clearAllMaxTime, clearMaxTime, recoverTurnTimeouts, turnMaxTimeOf } from "./workers/timers.ts";
 import type { LedgerWorkersOptions, WorkersCtx } from "./workers/types.ts";
+import { queueWaiting } from "./workers/queue-state.ts";
 import {
   actionFailedIn,
   getReviewVerifyTask,
@@ -118,6 +119,10 @@ export function createLedgerWorkers(
     getWorktreeTask: bind(getWorktreeTask),
     onSetupStarted: bind(onSetupStarted),
     waitsForFirstTurn: bind(waitsForFirstTurn),
+    queueWaitingSession: (sessionId: number) => {
+      const workerId = w.db.get<{ worker_id: number | null }>("SELECT worker_id FROM agent_sessions WHERE id = ?", sessionId)?.worker_id;
+      return workerId !== undefined && workerId !== null && queueWaiting(w.db, workerId);
+    },
     onWorktreeCreated: bind(onWorktreeCreated),
     recordReviewSnapshot: bind(recordReviewSnapshot),
     noteWorkspaceCheckout: bind(noteWorkspaceCheckout),

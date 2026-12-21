@@ -13,6 +13,7 @@ import { exitFailureReason } from "../messages.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import type { StepWorkspacePlan } from "../task-graphs.ts";
 import type { ReportMessage, ReportMessageRow } from "./types.ts";
+import { queueWaitingConflict } from "./queue-state.ts";
 
 export const WORKTREE_DIRTY_NOTE = "注意：主文件夹里有没提交的改动，Worker 是从最后一次提交开始的，看不到这些改动。";
 export const TURN_STOPPED = "被停止了";
@@ -79,6 +80,8 @@ export function assertWorkerOpenForUser(db: Db, conversationId: ConversationId):
   if (worker === undefined) return;
   if (worker.status === "ended") throw fail("conflict", `Worker #${worker.id} 已经收工了，不能再给它发消息`);
   if (sandboxApprovalPending(db, worker.id)) throw fail("conflict", "Worker 还在等用户确认沙箱，不能发消息");
+  const queued = queueWaitingConflict(db, worker.id);
+  if (queued !== null) throw fail("conflict", queued);
   if (notStarted(worker)) throw fail("conflict", notStartedConflict(worker.id));
 }
 

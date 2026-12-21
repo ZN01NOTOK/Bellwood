@@ -1,4 +1,5 @@
 import { currentGroup } from "./task-groups.ts";
+import { queueEntryOf, queueStateOf, queueStateText, queueWaitingLabel } from "./workers/queue-state.ts";
 import type { AgentSessionRow, ConversationId, SessionId, WorkerRecord } from "../../shared/domain.ts";
 import { formatCount } from "../../shared/count-format.ts";
 import type { HubArgs, HubResult, WorkerPrProbeResult } from "../../shared/hub.ts";
@@ -152,7 +153,8 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const t = now();
 
     const awaitingSandbox = worker.status !== "ended" && sandboxApprovalPending(db, worker.id);
-    const state = formatWorkerState({
+    const queue = queueStateOf(db, worker.id);
+    const state = queue?.waiting ? queueWaitingLabel(queue, worker.id, showGroups) : formatWorkerState({
       status: worker.status, sandboxApprovalPending: awaitingSandbox, notStarted: notStarted(worker), live,
       lastTurnOutcome: lastEnded?.outcome ?? null, runningTurn: current !== null,
       lastEventAt: session.lastEventAt, now: t,
@@ -163,13 +165,14 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     if (roleName !== undefined) lines.push(`角色：${roleName} r${worker.role_revision ?? 0}`);
     if (group) lines.push(`任务组 G${group.id} ${group.name}`);
     if (worker.worker_group) lines.push(`事项：${worker.worker_group}`);
+    if (showGroups && queue) lines.push(worker.status !== "ended" ? queueStateText(queue, worker.id) : `队列 ${queue.name}${queueEntryOf(db, worker.id)?.pending_start ? "：排队期间已取消，从没开工" : ""}`);
     lines.push(`厂商 ${vendorLabel(session.vendor)}，模型 ${setting.model}，思考程度 ${setting.effort}`);
 
     const alive = session.pid !== null;
     const quiet = session.lastEventAt === null ? "还没有过动静" : `最后一次有动静是 ${formatDuration(t - session.lastEventAt)} 前`;
     lines.push(`进程${alive ? "在跑" : "没在跑"}，${quiet}`);
 
-    const doing = awaitingSandbox ? null : doingOf({ worker, live, current, lastEnded, open });
+    const doing = awaitingSandbox || queue?.waiting ? null : doingOf({ worker, live, current, lastEnded, open });
     if (doing !== null) {
       const stalled =
         live.activity === "working" &&
@@ -212,7 +215,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
             ? `审查分支 ${parseReviewTarget(worker.review_json)!.branch}（detached）`
             : worker.branch === null
               ? "只读临时 worktree（detached，用完即毁）"
-              : `分支 ${worker.branch}`}，worktree ${worker.worktree_path}${isWorktreeCleaned?.(worker) ? "（已自动清理）" : ""}`
+              : `分支 ${worker.branch}`}，worktree ${worker.worktree_path}${queue?.waiting ? "（开工时才建）" : isWorktreeCleaned?.(worker) ? "（已自动清理）" : ""}`
         : worker.project_id === null
           ? "未绑定项目文件夹（只读侧聊隔离目录）"
           : "在项目主文件夹里干活（没有单独的分支和 worktree）",
@@ -222,7 +225,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     lines.push(`原始记录：${context.transcript ?? "找不到"}`);
     if (purged !== null) lines.push(purged);
 
-    return { text: lines.join("\n"), data: { worker: workerRecord } };
+    return { text: lines.join("\n"), data: { worker: workerRecord, ...(showGroups && queue ? { queue } : {}) } };
   };
 
   const stats = (worker: WorkerDbRow, args: HubArgs<"worker.log">): HubResult<"worker.log"> => {

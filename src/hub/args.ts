@@ -45,6 +45,7 @@ export type Options = {
   takeover?: string;
   "workspace-revision"?: string;
   slot?: string;
+  queue?: string;
   "keep-worktree"?: boolean;
   workspace?: boolean;
   include?: string[];
@@ -141,6 +142,7 @@ export const HUB_ARG_OPTIONS = {
   takeover: { type: "string" },
   "workspace-revision": { type: "string" },
   slot: { type: "string" },
+  queue: { type: "string" },
   "keep-worktree": { type: "boolean" },
   workspace: { type: "boolean" },
   include: { type: "string", multiple: true },

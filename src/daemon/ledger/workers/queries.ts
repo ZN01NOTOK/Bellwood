@@ -16,6 +16,7 @@ import { isWorktreeCleaned } from "./cleanup.ts";
 import { mainFolderOf, projectRow, SELECT_WORKER_WITH_ROLE, workerRow, workerSession } from "./ctx.ts";
 import { describeWorkspace, notStarted, worktreeLabel } from "./text.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
+import { queueStatesOf, queueWaitingLabel } from "./queue-state.ts";
 
 /** Ended Workers are capped at WORKER_LIST_RECENT_ENDED so hundreds of entries do not flood the PM context; recency uses updated_at, not id. */
 export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.list">, showGroups = false): HubResult<"worker.list"> {
@@ -81,10 +82,12 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
   const turns = latestTurnsBySession(w.db, sessions.flatMap((session, i) => rows[i]?.status === "ended" ? [] : [session.id]));
   const now = w.now();
   const groups = rows.map(row => showGroups ? currentGroup(w.db, row.id) : undefined);
+  const queues = queueStatesOf(w.db, rows.filter(row => row.status !== "ended").map(row => row.id));
   const lines = rows.map((x, index) => {
     const session = sessions[index]!;
     const where = x.workspace === "worktree" ? worktreeLabel(x) : x.project_id === null ? "未绑定项目（只读侧聊）" : "主文件夹";
-    const state = formatWorkerState({
+    const queue = queues.get(x.id);
+    const state = queue?.waiting ? queueWaitingLabel(queue, x.id, showGroups) : formatWorkerState({
       status: x.status, notStarted: notStarted(x), live: w.sessions.liveOf(session.id),
       sandboxApprovalPending: x.status !== "ended" && w.sandboxApprovals.isPendingForWorker(x.id),
       lastTurnOutcome: turns.get(session.id)?.outcome ?? null, runningTurn: turns.get(session.id)?.status === "running", lastEventAt: session.lastEventAt, now,
@@ -95,7 +98,8 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     const roleTag = roleName === undefined ? "" : `，角色：${roleName} r${x.role_revision ?? 0}`;
     const group = groups[index];
     const groupTag = group ? `，任务组 G${group.id} ${group.name}` : x.worker_group ? `，事项：${x.worker_group}` : "";
-    return `#${x.id} ${x.title}${roleTag}${groupTag}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
+    const queueTag = showGroups && queue && !queue.waiting ? `，队列 ${queue.name}` : "";
+    return `#${x.id} ${x.title}${roleTag}${groupTag}${queueTag}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
   });
   if (hidden > 0) {
     lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} search <关键词> --scope workers\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);

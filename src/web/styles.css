@@ -366,6 +366,8 @@ html[data-ui-scale="xl"] {
   --control-positive-border: #d4d4d4;
   --tag-plum-surface: #f1ecf7;
   --tag-plum-ink: #5e3d86;
+  --work-worker-running: #207050;
+  --work-worker-waiting: #7540af;
   --work-pr-surface: #f1ecf7;
   --work-pr-ink: #5e3d86;
   --switch-off: #d8d8d8;
@@ -582,6 +584,8 @@ html[data-ui-scale="xl"] {
     --control-positive-border: #444444;
     --tag-plum-surface: #302442;
     --tag-plum-ink: #debaff;
+    --work-worker-running: #89d0af;
+    --work-worker-waiting: #c6a1fe;
     --work-pr-surface: #b99bea;
     --work-pr-ink: #341951;
     --switch-off: #3a3a3a;
@@ -2897,6 +2901,34 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   flex-wrap: wrap;
   column-gap: 0.75rem;
   max-width: 100%;
+}
+.work-group-split {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  gap: 0.125rem 0.5rem;
+}
+.work-group-split > .work-item-row {
+  grid-area: 1 / 1 / -1 / -1;
+  grid-template-columns: subgrid;
+  grid-template-rows: subgrid;
+}
+.work-group-split > [data-control="details"] {
+  grid-area: 1 / 3 / 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-template-rows: subgrid;
+  width: auto;
+  height: auto;
+  margin-left: -0.5rem;
+  padding-top: 0.375rem;
+  padding-right: var(--row-bleed-x);
+}
+@media (pointer: coarse) {
+  .work-group-split > [data-control="details"]::after {
+    top: 0;
+    transform: translateX(-50%);
+  }
 }
 .work-completed-trigger > .work-group-icon {
   align-self: center;

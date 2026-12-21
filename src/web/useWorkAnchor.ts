@@ -8,12 +8,14 @@ function rowsIn(body: HTMLElement) {
 }
 
 function remember(body: HTMLElement, target?: HTMLElement): WorkAnchor | undefined {
+  if (target?.closest('[data-control="disclosure"]')) return;
   const rows = rowsIn(body);
   const top = body.getBoundingClientRect().top;
   const row = target?.closest<HTMLElement>("[data-work-row]") ?? rows.find(el => el.getBoundingClientRect().bottom > top);
   if (!row) return;
   const i = rows.indexOf(row);
   return { key: row.dataset.workRow!, control: target?.closest<HTMLElement>("[data-control]")?.dataset.control ?? (target ? "title" : ""),
+    openGroup: row.closest<HTMLElement>("[data-open-group]")?.dataset.openGroup,
     offset: row.getBoundingClientRect().top - top, next: rows[i + 1]?.dataset.workRow, prev: rows[i - 1]?.dataset.workRow };
 }
 
@@ -24,6 +26,9 @@ export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: 
   const visit = access?.visit;
   const version = list?.version ?? access?.revision;
   useLayoutEffect(() => {
+    // Restore the live group on return, but never replay its focus on a background revision.
+    const anchor = visit?.anchor;
+    if (anchor?.control && (anchor.openGroup || anchor.control === "details")) return;
     pending.current = true;
     paging.current = undefined;
   }, [version, visit]);

@@ -4,7 +4,7 @@ import { WORK_STATUS_ICON_COLORS as C } from "../../shared/ui-tokens.ts";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { cn } from "../lib/utils.ts";
-import { Circle, CircleCheck, Clock, Loader2, MessageCircleMore, type Icon } from "../ui/icons.ts";
+import { Circle, CircleCheck, Clock, Clock3, Loader2, LoaderCircle, MessageCircleMore, type Icon } from "../ui/icons.ts";
 import type { WorkStatus } from "../work-status.ts";
 
 export type WorkStatusSource = "header" | "card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
@@ -134,7 +134,7 @@ export function WorkStatusIcon({
   className,
 }: {
   status: WorkStatus;
-  tone?: "mineral" | "accent" | "graph";
+  tone?: "mineral" | "accent" | "graph" | "overview-worker";
   textOnly?: boolean;
   workerId?: WorkerId | null | undefined;
   statusSource?: WorkStatusSource | undefined;
@@ -150,6 +150,11 @@ export function WorkStatusIcon({
   if (!mobile) {
     const mark = desktopWorkMark(status, textOnly);
     if (!mark) return <span {...props} />;
+    if (tone === "overview-worker") {
+      if (status === "running") return <LoaderCircle {...props} strokeWidth={1.7} color="var(--work-worker-running)"
+        className={cn(props.className, "motion-safe:animate-spin")} />;
+      if (status === "waiting" || status === "waiting_pm") return <Clock3 {...props} strokeWidth={1.7} color="var(--work-worker-waiting)" />;
+    }
     if (mark === "ring") return <Loader2 {...props} className={cn(props.className, "text-foreground")} />;
     if (mark === "check") return <svg viewBox="0 0 16 16" {...props}><DoneMark dark={dark} /></svg>;
     const stroke = mark === "pm" ? "var(--graph-pm-ink)" : mark === "user" ? "var(--attention)" : "var(--muted-foreground)";

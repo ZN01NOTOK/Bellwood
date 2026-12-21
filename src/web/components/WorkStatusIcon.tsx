@@ -2,14 +2,24 @@ import type * as React from "react";
 import type { WorkerId } from "../../shared/index.ts";
 import { WORK_STATUS_ICON_COLORS as C } from "../../shared/ui-tokens.ts";
 import { useResolvedTheme } from "../ui-theme.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { cn } from "../lib/utils.ts";
 import { Circle, CircleCheck, Clock, Loader2, MessageCircleMore, type Icon } from "../ui/icons.ts";
 import type { WorkStatus } from "../work-status.ts";
 
 export type WorkStatusSource = "header" | "card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
 
-export function listStatusInText(status?: WorkStatus | null) {
-  return status === "failed" || status === "cancelled";
+export function desktopWorkMark(status: WorkStatus | null, textOnly = false) {
+  if (textOnly) return null;
+  switch (status) {
+    case "running": return "ring";
+    case "waiting": return "user";
+    case "waiting_pm":
+    case "flagged": return "pm";
+    case "pending": return "queue";
+    case "done": return "check";
+    default: return null;
+  }
 }
 
 export function workStatusData(status: WorkStatus, workerId?: WorkerId | null, source?: WorkStatusSource) {
@@ -21,7 +31,7 @@ export function workStatusData(status: WorkStatus, workerId?: WorkerId | null, s
   };
 }
 
-const GRAPH_MARKS: Partial<Record<WorkStatus, Icon>> = {
+const PHONE_GRAPH_MARKS: Partial<Record<WorkStatus, Icon>> = {
   done: CircleCheck, waiting: Clock, waiting_pm: MessageCircleMore, running: Loader2, pending: Circle,
 };
 
@@ -32,6 +42,17 @@ function Ring({ fill, stroke }: { fill: string; stroke: string }): React.ReactEl
   return <circle {...RING} fill={fill} stroke={stroke} />;
 }
 
+function DoneMark({ dark }: { dark: boolean }) {
+  if (dark) return <g color="var(--graph-done-ink)" fill="var(--graph-done-bg)" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="8" cy="8" r="6.25" />
+    <path d="m4.9 8.1 2.05 2.1 4.25-4.4" fill="none" strokeWidth="1.55" />
+  </g>;
+  return <>
+    <Ring fill={C.done.fill} stroke={C.done.stroke} />
+    <path d="M5.3 8.2 7.2 10 10.7 6.2" stroke={C.done.mark} {...MARK} />
+  </>;
+}
+
 export function WorkGroupIcon() {
   return <svg aria-hidden="true" viewBox="0 0 16 16" className="work-group-icon size-4 shrink-0 text-muted-foreground"
     stroke="currentColor" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -39,10 +60,8 @@ export function WorkGroupIcon() {
   </svg>;
 }
 
-function StatusMark({ status, waitingInk }: { status: WorkStatus; waitingInk: string }): React.ReactElement | null {
+function PhoneStatusMark({ status, waitingInk }: { status: Exclude<WorkStatus, "done">; waitingInk: string }): React.ReactElement | null {
   switch (status) {
-    case "done":
-      return <path d="M5.3 8.2 7.2 10 10.7 6.2" stroke={C.done.mark} {...MARK} />;
     case "running":
       return <circle cx="8" cy="8" r="2.4" fill={C.running.mark} />;
     case "waiting":
@@ -77,12 +96,10 @@ function StatusMark({ status, waitingInk }: { status: WorkStatus; waitingInk: st
   }
 }
 
-function DarkMark({ status }: { status: WorkStatus }) {
+function PhoneDarkMark({ status }: { status: Exclude<WorkStatus, "done"> }) {
   const tone = status === "waiting_pm" ? "pm" : status;
   const mark = (() => {
     switch (status) {
-      case "done":
-        return <><circle cx="8" cy="8" r="6.25" /><path d="m4.9 8.1 2.05 2.1 4.25-4.4" fill="none" strokeWidth="1.55" /></>;
       case "running":
         return <><path d="M8 1.7A6.3 6.3 0 1 1 2.55 4.84" fill="none" strokeWidth="1.5" /><circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none" /></>;
       case "waiting_pm":
@@ -111,43 +128,48 @@ function DarkMark({ status }: { status: WorkStatus }) {
 export function WorkStatusIcon({
   status,
   tone = "mineral",
+  textOnly = false,
   workerId,
   statusSource,
   className,
 }: {
   status: WorkStatus;
-  tone?: "mineral" | "accent" | "graph" | "list";
+  tone?: "mineral" | "accent" | "graph";
+  textOnly?: boolean;
   workerId?: WorkerId | null | undefined;
   statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement {
   const dark = useResolvedTheme() === "dark";
+  const mobile = useMobileShell();
   const props = {
     "aria-hidden": true,
     ...workStatusData(status, workerId, statusSource),
     className: cn("work-status-icon", className),
   } as const;
-  if (tone === "list") {
-    if (status === "running") return <Loader2 {...props} />;
-    if (status === "waiting" || status === "waiting_pm") {
-      const pm = status === "waiting_pm";
-      const stroke = pm ? "var(--graph-pm-ink)" : "var(--attention)";
-      return <svg viewBox="0 0 16 16" {...props}>
-        <Ring fill={pm ? "var(--graph-pm-bg)" : "var(--graph-running-bg)"} stroke={stroke} />
-        <path d="M8 4.65v3.6l2.4 1.4" stroke={stroke} {...MARK} />
-      </svg>;
-    }
+  if (!mobile) {
+    const mark = desktopWorkMark(status, textOnly);
+    if (!mark) return <span {...props} />;
+    if (mark === "ring") return <Loader2 {...props} className={cn(props.className, "text-foreground")} />;
+    if (mark === "check") return <svg viewBox="0 0 16 16" {...props}><DoneMark dark={dark} /></svg>;
+    const stroke = mark === "pm" ? "var(--graph-pm-ink)" : mark === "user" ? "var(--attention)" : "var(--muted-foreground)";
+    const fill = mark === "pm" ? "var(--graph-pm-bg)" : mark === "user" ? "var(--graph-running-bg)" : "none";
+    return <svg viewBox="0 0 16 16" {...props}>
+      <Ring fill={fill} stroke={stroke} />
+      <path d="M8 4.65v3.6l2.4 1.4" stroke={stroke} {...MARK} />
+    </svg>;
   }
-  const GraphMark = tone === "graph" ? GRAPH_MARKS[status] : undefined;
+  const GraphMark = tone === "graph" ? PHONE_GRAPH_MARKS[status] : undefined;
   if (GraphMark) return <GraphMark {...props} data-graph-mark strokeWidth={1.75} />;
+  if (status === "done") return <svg viewBox="0 0 16 16" fill="none" {...props}><DoneMark dark={dark} /></svg>;
   const accent = tone === "accent" && status === "waiting";
   const ring = accent ? { fill: "var(--send)", stroke: "var(--send-ink)" } : C[status];
   return (
     <svg viewBox="0 0 16 16" fill="none" {...props}>
-      {dark ? <DarkMark status={status} /> : (
+      {dark ? <PhoneDarkMark status={status} /> : (
         <>
           <Ring fill={ring.fill} stroke={ring.stroke} />
-          <StatusMark status={status} waitingInk={accent ? "var(--send-ink)" : C.waiting.mark} />
+          <PhoneStatusMark status={status} waitingInk={accent ? "var(--send-ink)" : C.waiting.mark} />
         </>
       )}
     </svg>

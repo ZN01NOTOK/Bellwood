@@ -1018,7 +1018,8 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
 
     // 2) Frontier strip ended failed row
-    const failRow = within(sidePanel()).getByRole("button", { name: /审查打回\s*Failed/ });
+    const failRow = within(sidePanel()).getByRole("button", { name: "审查打回 Review failed" });
+    expect(failRow).toHaveAttribute("title", "审查打回 Review failed");
     await user.click(failRow);
     await waitFor(() => expect(window.location.hash).toBe("#/w/503"));
     await user.click(screen.getByRole("button", { name: "Back to work" }));

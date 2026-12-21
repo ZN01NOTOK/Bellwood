@@ -4,7 +4,7 @@ import { cleanWorkerTitle } from "../format.ts";
 import { COMPLETED_WORK_MAX_PAGES, RECENT_WORK_ROWS } from "../limits.ts";
 import { workersByWorkerId } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronRight, Circle } from "../ui/icons.ts";
+import { ChevronRight } from "../ui/icons.ts";
 import { PanelRow, PanelSection, PanelSectionHeader } from "../ui/panel.tsx";
 import { usePendingWorkerNavigation } from "../usePendingWorkerNavigation.ts";
 import type { WorkResult } from "../useWorkPage.ts";
@@ -17,7 +17,7 @@ import { CompletedGroupRow, CompletedItemRow, DayLabel, FinishedLabel, formatClo
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import type { WorkOverviewProps } from "./WorkOverview.tsx";
-import { listStatusInText, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { desktopWorkMark, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export type DesktopProps = WorkOverviewProps & { access: WorkAccess };
 
@@ -32,22 +32,17 @@ export function WorkPaging({ list, before = false, label = "Show more" }: { list
     onClick={before ? list.previous : list.next}>{before ? "Show newer" : label}</Button> : null;
 }
 
-export function FactIcon({ report, failure }: { report?: GroupReport | null; failure?: WorkerFailure }) {
-  const status = reportStatus(report, failure);
-  return status ? <WorkStatusIcon status={status} /> : <Circle aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />;
-}
-
-export function RecordRow({ title, sub, action, icon, status, statusInTitle, time, extra }: {
+export function RecordRow({ title, sub, action, icon, status, live, statusInTitle, time, extra }: {
   title: string; sub?: string; action?: () => void; icon?: React.ReactNode; time?: React.ReactNode; extra?: React.ReactNode;
-  status?: WorkStatus | null; statusInTitle?: boolean;
+  status?: WorkStatus | null; live?: boolean; statusInTitle?: boolean;
 }) {
-  const data = listStatusInText(status) ? workStatusData(status) : undefined;
-  const lead = status === undefined ? icon : status === null ? <FactIcon /> : <WorkStatusIcon tone="list" status={status} />;
+  const data = status && !desktopWorkMark(status, !live && status !== "done") ? workStatusData(status) : undefined;
+  const lead = status === undefined ? icon : status && !data && <WorkStatusIcon status={status} />;
   const text = <span className="work-record-text flex min-w-0 flex-1 flex-col text-left">
     <span className="type-work-title truncate" title={title} {...(statusInTitle && data)}>{title}</span>
     {sub && <span className="type-work-meta truncate text-muted-foreground" title={sub} {...(!statusInTitle && data)}>{sub}</span>}
   </span>;
-  const content = <>{lead && <span className={sub ? "work-item-lead self-start" : "work-item-lead"}>{!data && lead}</span>}{text}
+  const content = <>{(status !== undefined || icon) && <span className={sub ? "work-item-lead self-start" : "work-item-lead"}>{lead}</span>}{text}
     {time != null && <span className="type-work-meta shrink-0 text-muted-foreground">{time}</span>}</>;
   return <div className="work-record flex min-w-0 items-center gap-1">
     {action ? <PanelRow density="comfortable" bleed="none" className="min-w-0 flex-1 gap-2 py-1" onClick={action}>
@@ -76,7 +71,7 @@ function WorkerRecord({ worker, props, time, group, prUrl, nested }: {
   const label = prLabelOf(prUrl ?? null);
   return <div data-work-row={"worker:" + worker.workerId} className={nested ? "pl-6" : undefined}>
     <RecordRow title={"#" + worker.workerId + " " + cleanWorkerTitle(worker.title)} time={time} sub={sub}
-      status={active?.activityUnknown ? null : status}
+      status={active?.activityUnknown ? null : status} live={active !== null}
       action={() => props.onOpenWorker(worker.conversationId)}
       extra={group || label ? <>
         {group && <Button data-control="group" title={group.name} size="sm" variant="ghost" className="shrink-0 tabular-nums"

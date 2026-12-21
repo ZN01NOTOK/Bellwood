@@ -122,7 +122,7 @@ afterEach(() => {
 describe("那一行", () => {
   it("Worker 的汇报是一行按钮：看得到标题，状态词和摘要在读屏名字里；“已派出”不进对话，也不进 Worked for", async () => {
     await boot();
-    const done = within(log()).getByRole("button", { name: "修 X, Done, 改好了，测试通过" });
+    const done = within(log()).getByRole("button", { name: "修 X, Reported, 改好了，测试通过" });
     const row = done.closest("[data-worker-report]");
     expect(row).toHaveTextContent("修 X");
     expect(row).not.toHaveTextContent("改好了，测试通过");
@@ -192,7 +192,7 @@ describe("那一行", () => {
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "修 X, Flagged, 缺一个 key",
       "修 X, Gave up, 做不了",
-      "修 X, 我改完了",
+      "修 X, Reported, 我改完了",
       "修 X, Error, 被停止了",
       "修 X, Error, 目录被占用",
     ]);
@@ -240,7 +240,7 @@ describe("点开 Worker", () => {
   it("点那一行：右边是 Worker 的对话，有任务、回复和折叠的操作", async () => {
     const user = userEvent.setup();
     await boot();
-    await user.click(within(log()).getByRole("button", { name: /Done/ }));
+    await user.click(within(log()).getByRole("button", { name: "修 X, Reported, 改好了，测试通过" }));
     const panel = screen.getByRole("complementary", { name: "修 X" });
     const section = screen.getByRole("region", { name: "Worker 修 X" });
     expect(within(panel).getByRole("heading", { name: "修 X" })).toBeInTheDocument();
@@ -439,7 +439,7 @@ describe("点开 Worker", () => {
       }),
     );
 
-    const row = within(log()).getByRole("button", { name: `按厂商配置换会话阈值, Done, ${summary}` });
+    const row = within(log()).getByRole("button", { name: `按厂商配置换会话阈值, Reported, ${summary}` });
     expect(row).not.toHaveTextContent(summary);
     await user.click(row);
 
@@ -594,7 +594,7 @@ describe("点开 Worker", () => {
     const snapshot = withWorker();
     await boot({ ...snapshot, conversations: snapshot.conversations.filter((c) => c.conversation.id !== 30) });
     if (source === "direct link") await showWorker();
-    else await user.click(within(log()).getByRole("button", { name: "修 X, Done, 改好了，测试通过" }));
+    else await user.click(within(log()).getByRole("button", { name: "修 X, Reported, 改好了，测试通过" }));
     expect(await screen.findByText("Worker not found")).toBeInTheDocument();
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup").map((c) => c.query.get("ids"))).toEqual(["30"]);
     await user.click(screen.getByRole("button", { name: "Close work panel" }));

@@ -4,11 +4,12 @@ import type { TaskGraph, TaskNode, TaskNodeKey, WorkerId } from "../../shared/in
 import { cleanWorkerTitle } from "../format.ts";
 import type { FlowStep } from "../graph-flow.ts";
 import type { WorkerEntry } from "../selectors.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { boundWorkerIdsOfNode, isStepSkippable, showStepUserCard } from "../work-panel-model.ts";
-import { triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
+import { stepStatusDetailLabelOf, triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
 import { WorkGraphText } from "./WorkGraphText.tsx";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { desktopWorkMark, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 function EarlierWorkersPopover({
   workerIds,
@@ -22,6 +23,7 @@ function EarlierWorkersPopover({
   onOpened: () => void;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
+  const mobile = useMobileShell();
   const count = workerIds.length;
   const plural = count === 1 ? "Worker" : "Workers";
 
@@ -57,20 +59,21 @@ function EarlierWorkersPopover({
             const entry = workerByKey.get(wid);
             const status = entry !== undefined ? workerWorkStatusOf(entry) : null;
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
-            const statusText = status !== null ? WORK_STATUS_META[status].detailLabel : null;
+            const detail = status !== null ? WORK_STATUS_META[status].detailLabel : null;
+            const statusText = mobile ? detail : entry?.ended ? "Ended" : detail ?? "Unknown";
+            const showStatus = !mobile && (entry?.ended || !desktopWorkMark(status) || status === "flagged");
             const showTitle = title.length > 0 && title !== "Worker";
             const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
             const content = (
               <>
-                {status !== null && <WorkStatusIcon status={status} workerId={wid} statusSource="popover" />}
+                {status !== null && <WorkStatusIcon status={status} textOnly={entry?.ended} workerId={wid} statusSource="popover" />}
                 <span className="shrink-0 font-medium text-foreground tabular-nums">#{wid}</span>
                 {showTitle ? (
                   <span className="min-w-0 flex-1 truncate text-muted-foreground" title={labelParts.join(" ")}>
                     {title}
                   </span>
-                ) : statusText !== null ? (
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{statusText}</span>
                 ) : null}
+                {(!showTitle || showStatus) && statusText !== null && <span className={mobile ? "min-w-0 flex-1 truncate text-muted-foreground" : "shrink-0 text-muted-foreground"}>{statusText}</span>}
               </>
             );
             return onOpenWorkerById !== undefined ? (
@@ -130,6 +133,7 @@ export function GraphStepRow({
   onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
   onSkipStep?: ((key: TaskNodeKey) => void) | undefined;
 }): React.ReactElement {
+  const mobile = useMobileShell();
   const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
   const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
   const earlierWorkerIds = workerIds.length > 1 && (summary === undefined || onOpenWorkerById !== undefined) ? workerIds.slice(0, -1).reverse() : [];
@@ -167,7 +171,9 @@ export function GraphStepRow({
   }, [confirmingSkip]);
 
   const distinctTitle = summary !== undefined && step.title !== summary.title;
-  const statusLabel = WORK_STATUS_META[step.status].detailLabel;
+  const statusLabel = !mobile && node && step.status === "failed"
+    ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[step.status].detailLabel;
+  const showStatus = !mobile && (!desktopWorkMark(step.status) || step.status === "pending" || step.status === "flagged");
   const cardAria = summary === undefined ? `${step.title} ${statusLabel}`
     : [summary.title, distinctTitle ? step.title : null, statusLabel, triggerLabel].filter(Boolean).join(", ");
   const wait = triggerLabel === null ? null : (
@@ -201,7 +207,7 @@ export function GraphStepRow({
           </span>
         )}
       </span>
-      {summary !== undefined && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel}>{statusLabel}</span>}
+      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel}>{statusLabel}</span>}
     </button>
   );
 

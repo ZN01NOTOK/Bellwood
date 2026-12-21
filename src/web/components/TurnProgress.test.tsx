@@ -245,12 +245,12 @@ describe("TurnProgress", () => {
     const statuses: [ChecklistStatus, string][] = [["completed", "done"], ["in_progress", "running"], ["pending", "pending"], ["cancelled", "cancelled"]];
     for (const [st, iconStatus] of statuses) {
       const { container: iconBox } = render(<ChecklistStatusIcon status={st} />);
-      const svg = iconBox.querySelector("svg") as SVGSVGElement;
-      expect(svg).toHaveAttribute("data-status", iconStatus);
-      expect(svg).toHaveAttribute("aria-hidden", "true");
-      expect(svg.querySelector("circle")).toHaveAttribute("r", "6.2");
-      if (st === "pending") expect(svg.querySelectorAll("path, circle")).toHaveLength(1);
-      else expect(svg.querySelectorAll("path, circle").length).toBeGreaterThan(1);
+      const mark = iconBox.querySelector(".work-status-icon")!;
+      expect(mark).toHaveAttribute("data-status", iconStatus);
+      expect(mark).toHaveAttribute("aria-hidden", "true");
+      if (st === "cancelled") expect(iconBox.querySelector("svg")).toBeNull();
+      else if (st === "in_progress") expect(mark.querySelector("circle[stroke-dasharray]")).not.toBeNull();
+      else expect(mark.querySelector("path")).toHaveAttribute("stroke", st === "pending" ? "var(--muted-foreground)" : "#2a6a50");
     }
   });
 

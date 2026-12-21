@@ -165,7 +165,7 @@ void it("applies desktop project and Work row fills on the first frame of pointe
   }
 });
 
-void it("insets the Worker report dot like the chevron on desktop and keeps the phone dot flush", async (t) => {
+void it("insets the desktop report title and chevron equally and keeps the phone dot flush", async (t) => {
   let hash = "";
   const workbench = await startWorkbench({ async seed({ home, dir }) {
     await seedScenario({ home, projectsDir: resolve(dir, "projects"), scenario(s) {
@@ -181,18 +181,20 @@ void it("insets the Worker report dot like the chevron on desktop and keeps the 
     await page.goto(workbench.origin + "/" + hash);
     const row = page.locator("article[data-worker-report] > button[data-bubble]");
     const inset = SPACE_REM.px14 * UI_SCALE_ROOT_PX.md;
-    const measure = () => row.evaluate(button => {
+    const measure = () => row.evaluate((button, phone) => {
       const bounds = button.getBoundingClientRect();
-      const dot = button.querySelector("[data-dot]")!.getBoundingClientRect();
-      const arrow = button.querySelector("svg")!.getBoundingClientRect();
-      return [dot.left - bounds.left, bounds.right - arrow.right];
-    });
+      const leading = button.querySelector(phone ? "[data-dot]" : '[title="Check layout"]')!.getBoundingClientRect();
+      const arrow = button.querySelector(":scope > svg:last-child")!.getBoundingClientRect();
+      return [leading.left - bounds.left, bounds.right - arrow.right];
+    }, mobile);
     assert.deepEqual(await measure(), [mobile ? 0 : inset, inset]);
     if (mobile) continue;
+    assert.equal(await row.locator("[data-dot]").count(), 0);
     await row.hover();
     assert.deepEqual(await measure(), [inset, inset]);
     await row.click();
-    await page.locator(".work-panel [data-worker-report]").waitFor();
+    await page.locator(".work-panel [data-worker-report]").filter({ hasText: "Blocked" }).waitFor();
+    await page.mouse.move(0, 0);
     assert.deepEqual(await measure(), [inset, inset]);
   }
 });

@@ -169,6 +169,10 @@ describe("WorkerRolesRow", () => {
 
     const recentList = screen.getByRole("list", { name: "Recent Workers" });
     expect(within(recentList).getAllByRole("listitem")).toHaveLength(5);
+    expect(recentList.querySelector("svg.loading-ring")).not.toBeNull();
+    expect(recentList.querySelectorAll("svg.work-status-icon")).toHaveLength(1);
+    expect(within(recentList).getByText("Problem")).toBeVisible();
+    expect(within(recentList).getAllByText("Reported")).toHaveLength(3);
     await user.click(within(recentList).getByRole("button", { name: /Review PR #1/ }));
     expect(onOpenWorker).toHaveBeenCalledWith(200);
 

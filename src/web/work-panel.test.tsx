@@ -167,6 +167,8 @@ describe("Card #752 Overview mineral bar and filtered live white cards", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show 1 earlier Worker" }));
     const earlierOption = await screen.findByRole("button", { name: /Open Worker #303/ });
     expect(earlierOption).toHaveTextContent("Initial audit run");
+    expect(earlierOption).toHaveTextContent("Ended");
+    expect(earlierOption.querySelector("svg")).toBeNull();
   });
 });
 
@@ -433,7 +435,7 @@ describe("ActiveTab", () => {
     expect(anchor).toHaveFocus();
   });
 
-  it("shows small active graphs in step order with distinct status icons and no redundant labels", () => {
+  it("shows small active graphs in step order with visible reasons and stable status semantics", () => {
     const branching = makeGraph(
       2,
       "Multi-branch workflow",
@@ -475,15 +477,18 @@ describe("ActiveTab", () => {
 
     const liveCards = [...container.querySelectorAll<HTMLElement>("[data-live-step]")];
     expect(liveCards.map((el) => el.dataset.liveStep)).toEqual(["a", "b", "c", "d", "e"]);
-    for (const [index, label] of ["Done", "Working", "Flagged", "Failed", "Not started"].entries()) {
+    for (const [index, label] of ["Done", "Working", "Flagged", "Review failed", "Not started"].entries()) {
       const card = liveCards[index]!;
-      expect(card).not.toHaveTextContent(label);
+      if (index < 2) expect(card).not.toHaveTextContent(label);
+      else expect(card).toHaveTextContent(label);
       expect(within(card).getByRole("button", { name: new RegExp(label) })).toHaveAttribute("title", expect.stringContaining(label));
       expect(card.querySelector(".work-status-icon")).not.toBeNull();
     }
-    expect(liveCards[0]!.querySelector("[data-graph-mark][data-status=done] path")).not.toBeNull();
-    expect(liveCards[1]!.querySelector("[data-graph-mark].loading-ring circle[stroke-dasharray]")).not.toBeNull();
-    expect(liveCards[4]!.querySelector("[data-graph-mark][data-status=pending] circle")).not.toBeNull();
+    expect(liveCards[0]!.querySelector("svg[data-status=done] path")).toHaveAttribute("stroke", "#2a6a50");
+    expect(liveCards[1]!.querySelector(".loading-ring circle[stroke-dasharray]")).not.toBeNull();
+    expect(liveCards[2]!.querySelector("svg[data-status=flagged] path")).toHaveAttribute("stroke", "var(--graph-pm-ink)");
+    expect(liveCards[3]!.querySelector(".work-live-card-main svg")).toBeNull();
+    expect(liveCards[4]!.querySelector("svg[data-status=pending] path")).toHaveAttribute("stroke", "var(--muted-foreground)");
     expect(container.querySelector('[data-live-step="a"] .work-live-card-main')).toBeDisabled();
     expect(container.querySelector('[data-live-step="e"] .work-live-card-main')).toBeDisabled();
   });
@@ -520,7 +525,7 @@ describe("ActiveTab", () => {
     const triggerEl = container.querySelector<HTMLElement>('[data-frontier-trigger="19"]')!;
     expect(triggerEl).not.toBeNull();
     expect(triggerEl).toHaveTextContent("Waiting for trigger #19: PR #592 cloud checks");
-    expect(container.querySelector('[data-graph-mark][data-status="waiting_pm"]')).not.toBeNull();
+    expect(container.querySelector('svg[data-status="waiting_pm"] path')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
     expect(screen.getByRole("button", { name: "Wait CI Waiting on PM" })).toBeInTheDocument();
     expect(container.querySelector('[data-live-step="s1"] .work-live-card-main')).toBeDisabled();
     expect(container.querySelector('[data-live-step="s3"] .work-live-card-main')).toBeDisabled();
@@ -534,7 +539,8 @@ describe("ActiveTab", () => {
     expect(onOpenAsk).not.toHaveBeenCalled();
   });
 
-  it("switches all nine status marks in dark mode and restores the light rings", () => {
+  it("switches all nine phone status marks in dark mode and restores the light rings", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(<>{statuses.map(status => <WorkStatusIcon key={status} status={status} />)}</>);
     try {
@@ -551,7 +557,8 @@ describe("ActiveTab", () => {
     expect(container.querySelector("svg > g")).toBeNull();
   });
 
-  it("draws all nine status icons on one 16px ring with the Settings palette, a dotted PM wait, an in-ring flag, and a single-chevron skip", () => {
+  it("preserves the nine phone rings, dotted PM wait, flag and single-chevron skip", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(
       <div>
@@ -644,7 +651,7 @@ describe("ActiveTab", () => {
     expect(container.querySelector('[data-overview-step="a"]')).toHaveAttribute("aria-label", "Done step, done");
     expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("aria-label", "User gate, waiting on you");
     expect([...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep)).toEqual(["a", "b", "c"]);
-    expect(container.querySelector('[data-graph-mark][data-status="waiting"]')).not.toBeNull();
+    expect(container.querySelector('svg[data-status="waiting"] path')).toHaveAttribute("stroke", "var(--attention)");
     expect(screen.getByRole("button", { name: "User gate Waiting on you" })).toBeInTheDocument();
   });
 

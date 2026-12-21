@@ -12,8 +12,7 @@ import type { DecisionItem, GraphWorkItem, GroupWorkItem } from "../work-overvie
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
 import { GraphBody, type OpenStepCard } from "./GraphCard.tsx";
-import { FactIcon } from "./WorkRecords.tsx";
-import { listStatusInText, workStatusData, WorkGroupIcon, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { desktopWorkMark, workStatusData, WorkGroupIcon, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNode; fullTitle?: string }) {
   return (
@@ -24,10 +23,10 @@ function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNo
   );
 }
 
-function StatusLead({ status, workerId }: { status: WorkStatus; workerId?: WorkerId | null }) {
+function StatusLead({ status, workerId }: { status: WorkStatus | null; workerId?: WorkerId | null }) {
   return (
     <span className="work-item-lead">
-      {!listStatusInText(status) && <WorkStatusIcon tone="list" status={status} workerId={workerId ?? null} statusSource="row" />}
+      {status && desktopWorkMark(status) && <WorkStatusIcon status={status} workerId={workerId ?? null} statusSource="row" />}
     </span>
   );
 }
@@ -98,10 +97,10 @@ export const WorkerRow = memo(function WorkerRow({
         title={worker.title}
         onClick={() => onOpenWorker(worker.conversationId)}
       >
-        {activityUnknown ? <span className="work-item-lead"><FactIcon /></span> : <StatusLead status={status} workerId={worker.workerId} />}
+        <StatusLead status={activityUnknown ? null : status} workerId={worker.workerId} />
         <span className="work-item-title min-w-0 flex-1 truncate text-left" title={worker.title}>{title}</span>
         {(activityUnknown || status !== "running") && <span className="work-item-meta type-meta shrink-0"
-          {...(listStatusInText(status) && workStatusData(status, worker.workerId, "row"))}>{label}</span>}
+          {...(!desktopWorkMark(status) && workStatusData(status, worker.workerId, "row"))}>{label}</span>}
         <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
       </PanelRow>
     </li>
@@ -171,9 +170,9 @@ export const GraphRow = memo(function GraphRow({
 }) {
   const [open, setOpen] = useState(false);
   const { graph, focus } = item;
-  const sub = focus === null ? null : (
+  const sub = focus === null ? WORK_STATUS_META[item.status].detailLabel : (
     <>
-      <span {...(listStatusInText(item.status) && workStatusData(item.status))}>
+      <span {...(!desktopWorkMark(item.status) && workStatusData(item.status))}>
         {focus.label === WORK_STATUS_META.waiting_pm.detailLabel ? "Waiting for PM" : focus.label}
       </span>
       {focus.title !== "" && <span className="work-item-sub-step">{focus.title}</span>}

@@ -51,6 +51,7 @@ import { RoleBareBaselineSection, RoleScorecardInline, RoleScorecardSection } fr
 import { CollapsibleGroup, INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { TimeAgo } from "./TimeAgo.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { useMobileShell } from "../shell-layout.ts";
 
 const EMPTY_ROLES: readonly WorkerRoleView[] = [];
 
@@ -241,6 +242,7 @@ function RecentWorkersSection({
   workers: readonly WorkerRoleRecentWorker[];
   onOpenWorker?: (conversationId: ConversationId) => void;
 }) {
+  const mobile = useMobileShell();
   return (
     <SettingsGroup
       title="Recent Workers"
@@ -253,17 +255,19 @@ function RecentWorkersSection({
         <ul aria-label="Recent Workers">
           {workers.map((worker) => {
             const view = recentWorkerStatusView(worker);
+            const reportOnly = !mobile && (view.iconStatus === "done" || worker.reportStatus === "unformatted");
             const openId = worker.conversationId ?? null;
             const content = (
               <>
-                <WorkStatusIcon status={view.iconStatus} workerId={worker.workerId} statusSource="role-row" className="shrink-0" />
+                <WorkStatusIcon status={view.iconStatus} workerId={worker.workerId} statusSource="role-row" className="shrink-0"
+                  textOnly={reportOnly || worker.status === "ended"} />
                 <span className="type-row min-w-0 flex-1 truncate text-foreground" title={worker.title}>
                   {worker.title}
                 </span>
                 <span className="type-meta ml-auto flex shrink-0 items-center gap-2 tabular-nums">
                   {view.stateText !== null && (
-                    <span className="work-status-pill" data-status={view.iconStatus}>
-                      {view.stateText}
+                    <span className={mobile ? "work-status-pill" : "text-muted-foreground"} data-status={view.iconStatus}>
+                      {reportOnly && worker.reportStatus !== null ? "Reported" : view.stateText}
                     </span>
                   )}
                   {worker.roleRevision !== null && (

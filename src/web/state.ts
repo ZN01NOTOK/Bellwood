@@ -100,6 +100,7 @@ export interface HubState {
   loadError?: ErrorInfo;
   connection: ConnectionStatus;
   seq: number;
+  bootId: string | null;
   pms: Pm[];
   projects: Project[];
   folders: ProjectFolder[];
@@ -131,6 +132,7 @@ export const initialState: HubState = {
   phase: "loading",
   connection: "connecting",
   seq: 0,
+  bootId: null,
   pms: [],
   projects: [],
   folders: [],
@@ -828,6 +830,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     ...base,
     phase: "ready",
     seq: snapshot.seq,
+    bootId: snapshot.bootId ?? null,
     groupsEnabled: snapshot.workCapabilities?.groups === true && snapshot.workCapabilities.windows === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},

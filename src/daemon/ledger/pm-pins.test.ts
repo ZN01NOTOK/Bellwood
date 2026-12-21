@@ -34,6 +34,20 @@ afterEach(() => {
 });
 
 describe("ledger.setPmPinned", () => {
+  it("reports the committed sequence even for no-op writes after unrelated changes", () => {
+    const start = ledger.snapshot().seq;
+    expect(start).toBeGreaterThan(0);
+    ledger.setPmPinned(pmId, true);
+    expect(ledger.currentChangeSeq()).toBe(start + 1);
+    ledger.createPm({ name: "Second", persona: "" });
+    const other = ledger.snapshot().seq;
+    expect(other).toBeGreaterThan(start + 1);
+    for (const [pinned, seq] of [[true, other], [false, other + 1], [false, other + 1]] as const) {
+      ledger.setPmPinned(pmId, pinned);
+      expect(ledger.currentChangeSeq()).toBe(seq);
+    }
+  });
+
   it("records pinnedAt on pin and returns the PM with it", () => {
     now = 5_000;
     const pm = ledger.setPmPinned(pmId, true);

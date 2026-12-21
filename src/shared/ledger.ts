@@ -354,6 +354,7 @@ export interface Ledger extends LedgerHandoverWork {
   pendingCards(pmId: PmId): PendingCard[];
   taskGroupPage(pmId: PmId, query: WorkQuery): WorkPage;
   completedWork(pmId: PmId, cursor: CompletedCursor | null, limit: number): CompletedWorkPage;
+  currentChangeSeq(): number;
   changesSince(seq: number): ChangesSince;
   onStream(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;
   streamPreview(sessionId: SessionId): string | undefined;

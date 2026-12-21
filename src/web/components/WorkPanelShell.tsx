@@ -172,6 +172,7 @@ function renderInfoTab(
 ) {
   const { state, current } = model;
   const entry = c.profileEntry;
+  const pin = c.pins.placements?.get(current.key)?.get(pm.id);
   return (
     <InfoTab
       key={c.keyOf(pm.id)}
@@ -187,7 +188,8 @@ function renderInfoTab(
       onBrowseFolder={openFiles}
       onOpenWorker={openWorker}
       onArchived={onArchived}
-      pinDisabled={!isDeviceWritable(current.status, state)}
+      pinned={pin?.pinned}
+      pinDisabled={!!pin?.locked || !isDeviceWritable(current.status, state)}
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned, current.key)}
       onManageProviders={() => c.openManageProviders(current.key)}
       onEditDefaults={() => c.openSettingsSection("capabilities", current.key, "default")}

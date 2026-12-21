@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type Pm } from "../shared/index.ts";
 import { defaultLookOf } from "../shared/slimes.ts";
-import { filterProjectList, isPinned, projectListOf } from "./project-list.ts";
+import { filterProjectList, isPinned, projectListOf, type PinPlacement } from "./project-list.ts";
 import type { ConversationEntry } from "./selectors.ts";
 import { makePm, makeProject } from "./test-utils.ts";
 
@@ -104,4 +104,19 @@ describe("filterProjectList", () => {
     expect(filterProjectList(sections, "")).toBe(sections);
     expect(filterProjectList(sections, "   \t ")).toBe(sections);
   });
+});
+
+it("keeps pending pins in click order after server timestamps without changing cached mobile sections", () => {
+  const entries = [makeEntry(5), makeEntry(1), makeEntry(3, { pinnedAt: 100 }), makeEntry(4, { pinnedAt: 30 }), makeEntry(2)];
+  const original = projectListOf(entries);
+  const pending = { pinned: true, pinnedAt: null, locked: true, order: 1 };
+  const overrides = new Map<number, PinPlacement>([
+    [1, pending], [5, { ...pending, order: 2 }], [4, { ...pending, pinned: false }],
+    [2, { ...pending, pinnedAt: 100, locked: false }],
+  ]);
+  const sections = projectListOf(entries, overrides);
+  expect(sections.pinned.map(e => e.id)).toEqual([2, 3, 1, 5]);
+  expect(sections.active.map(e => e.id)).toEqual([4]);
+  expect(projectListOf(entries)).toBe(original);
+  expect(original.pinned.map(e => e.id)).toEqual([4, 3]);
 });

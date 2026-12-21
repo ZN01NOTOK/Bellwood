@@ -337,6 +337,11 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       hub: {},
     } as unknown as ShellModel;
 
+    const pins: ShellContent["pins"] = {
+      placements: new Map(),
+      sidebar: { groups: [], pinned: [], archived: [], sharedNames: new Set() },
+      togglePin: vi.fn(), notice: null, dismiss: vi.fn(),
+    };
     const content = {
       profile: pm,
       profilePage: null,
@@ -353,7 +358,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       setWorkTab: vi.fn(),
       openWorkerConversation: vi.fn(),
       ensureWorkers: vi.fn(),
-      togglePin: vi.fn(),
+      pins, togglePin: pins.togglePin,
       openManageProviders: vi.fn(),
       openSettingsSection: vi.fn(),
       routerSummary: { onSelect: vi.fn() },

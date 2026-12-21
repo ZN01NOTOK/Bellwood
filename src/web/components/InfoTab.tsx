@@ -1,5 +1,5 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
   DEFAULT_AGENT_VENDOR,
@@ -68,6 +68,7 @@ export interface InfoTabProps {
   /** After Archive succeeds. */
   onArchived: () => void;
   pinDisabled?: boolean;
+  pinned?: boolean | undefined;
   onTogglePin: (pinned: boolean) => void;
   onManageProviders?: () => void;
   onEditDefaults?: () => void;
@@ -545,6 +546,7 @@ export function InfoTab({
   onNavigate,
   onArchived,
   pinDisabled = false,
+  pinned = pm.pinnedAt != null,
   onTogglePin,
   onManageProviders,
   onEditDefaults,
@@ -553,9 +555,13 @@ export function InfoTab({
 }: InfoTabProps): React.ReactElement {
   const { load, retry, set } = usePersona(pm.id, rev);
   const mobile = useMobileShell();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pinButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!mobile && !pinDisabled && document.activeElement === heading.current) pinButton.current?.focus();
+  }, [mobile, pinDisabled]);
   const archived = pm.archivedAt != null;
   const activePage = (archived && page === "capabilities") || (project === null && page === "roles") ? null : page;
-  const pinned = pm.pinnedAt != null;
   const pinLabel = pinned ? "Unpin project" : "Pin project";
 
   if (activePage !== null) {
@@ -593,7 +599,7 @@ export function InfoTab({
     <PanelBody mode="scroll" className={INFO_SHEET}>
       <div className="info-id">
         <div className="min-w-0 flex-1">
-          <h1 title={pm.name} className="type-page-title truncate text-foreground">
+          <h1 ref={heading} tabIndex={mobile ? undefined : -1} title={pm.name} className="type-page-title truncate text-foreground">
             {pm.name}
           </h1>
           {project !== null && (mobile || project.name !== pm.name) && (
@@ -607,10 +613,14 @@ export function InfoTab({
             variant="ghost"
             size="icon"
             className="-mr-2 shrink-0"
+            ref={pinButton}
             aria-label={pinLabel}
             title={pinLabel}
             disabled={readOnly || pinDisabled}
-            onClick={() => onTogglePin(!pinned)}
+            onClick={event => {
+              if (!mobile && event.detail === 0) heading.current?.focus({ preventScroll: true });
+              onTogglePin(!pinned);
+            }}
           >
             {pinned ? <PinFilled className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
           </Button>

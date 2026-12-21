@@ -713,6 +713,7 @@ export class FakeLedger {
       pendingCards: () => [],
       taskGroupPage: unused("taskGroupPage"),
       completedWork: (p, c, l) => this.completedWork(p, c, l),
+      currentChangeSeq: () => this.currentSeq,
       changesSince: (s) => this.changesSince(s),
       onStream: this.streams.subscribe,
       streamPreview: this.streams.previewOf,

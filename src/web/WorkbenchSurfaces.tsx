@@ -13,7 +13,6 @@ import { isDeviceWritable, isReadOnly, projectDeviceLabel } from "./devices.ts";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
-import { sidebarOf } from "./sidebar.ts";
 import { Surface } from "./shell-surfaces.tsx";
 import { surfaceSetOf } from "./surface-set.ts";
 import { useUnsavedGuard } from "./unsaved-guard.tsx";
@@ -149,7 +148,7 @@ function ConversationPane({
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id) : undefined}
         onOpenSideChat={selectChat}
         entry={c.active}
-        deviceLabel={!mobile && sidebarOf(model.fleet.devices).sharedNames.has(c.active.name) ? projectDeviceLabel(current, model.fleet.devices) : null}
+        deviceLabel={!mobile && c.pins.sidebar?.sharedNames.has(c.active.name) ? projectDeviceLabel(current, model.fleet.devices) : null}
         view={c.view}
         snapshotRev={state.snapshotRev}
         pending={pendingOf(state, c.active.id)}

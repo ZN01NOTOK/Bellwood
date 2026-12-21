@@ -216,7 +216,7 @@ describe("界面标准：共用组件", () => {
     );
     expect(def.className).not.toMatch(/size-pixel/);
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.btn-primary \{[^}]*background-color: var\(--send\);[^}]*color: var\(--send-ink\);/);
+    expect(css).toMatch(/\.send-button,\s*\.btn-primary \{[^}]*background-color: var\(--action-primary\);[^}]*color: var\(--action-ink\);/);
     expect(css).toMatch(/\.btn-primary:disabled \{\s*background-color: var\(--send-disabled\);/);
     expect(classOf(def)).not.toContain("outline-none");
     expect(def.className).not.toContain("border-2");
@@ -226,6 +226,12 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["size-6", "rounded-pill", "[&_svg:not([class*='size-'])]:size-3"]),
     );
     expect(classOf(screen.getByRole("button", { name: "内嵌图标" }))).toEqual(expect.arrayContaining(["size-8", "rounded-pill"]));
+  });
+
+  it("uses the desktop primary fill for user text bubbles without recoloring attachment thumbnails", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\[data-shell="desktop"\] \[data-bubble\]\.bg-bubble-me\s*\{[^}]*background-color: var\(--action-primary\);[^}]*color: var\(--action-ink\);/);
+    expect(css).toContain("--color-bubble-me: var(--panel);");
   });
 
   it("uses a 36 by 20 pill switch with a circular thumb", () => {

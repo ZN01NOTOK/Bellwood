@@ -1797,7 +1797,7 @@ describe("web-guard：src/web 代码守卫", () => {
     expect(findOutlineFocusConflicts("bad.tsx", bad).map((h) => h.line)).toEqual([2, 3, 4, 5, 6]);
   });
 
-  it("permanently bans #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons", () => {
+  it("uses the shared destructive variant and bans ad hoc scarlet, Tailwind red utilities and error fills behind white labels", () => {
     const hits: string[] = [];
     for (const file of files) {
       hits.push(...findForbiddenBrightRed(relative(WEB_DIR, file), readFileSync(file, "utf8"), false));
@@ -1808,14 +1808,9 @@ describe("web-guard：src/web 代码守卫", () => {
     expect(hits).toEqual([]);
 
     const destructiveClasses = buttonVariants({ variant: "destructive" }).split(/\s+/);
-    expect(destructiveClasses).toEqual(
-      expect.arrayContaining([
-        "bg-danger-soft",
-        "text-foreground",
-        "hover:bg-danger-hover",
-        "active:bg-danger-press",
-      ]),
-    );
+    expect(destructiveClasses).toContain("btn-destructive");
+    const css = readFileSync(join(WEB_DIR, "styles.css"), "utf8");
+    expect(css).toMatch(/\.btn-destructive,[^{}]*\.info-action-danger[^{}]*:not\(:disabled\)\s*\{[^}]*background-color: var\(--action-danger\);[^}]*color: var\(--action-ink\);/);
     expect(destructiveClasses).not.toContain("bg-danger");
     expect(destructiveClasses).not.toContain("btn-solid");
     expect(destructiveClasses).not.toContain("text-primary-foreground");

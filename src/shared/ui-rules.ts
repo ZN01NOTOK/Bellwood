@@ -57,7 +57,7 @@ export const UI_RULES = [
   {
     id: "ui:neutral-surfaces",
     category: "invariants",
-    rule: "Use opaque neutral surfaces and actions in both themes. Reserve color for data, status, vendor marks, and link text in --link blue with a thin currentColor underline. Use line icons and text shimmer for progress.",
+    rule: "Use opaque neutral surfaces in both themes except for desktop user bubbles and filled primary and destructive actions. Use color for data, status, vendor marks and link text in --link blue with a thin currentColor underline. Use line icons and text shimmer for progress.",
     whenToUse: ["All shell chrome, navigation rails, content sheets, settings cards, and icon choices."],
     neverUse: ["Pixel art", "Colored action labels"],
     enforcedBy: [
@@ -67,14 +67,14 @@ export const UI_RULES = [
     ],
   },
   {
-    id: "ui:no-scarlet-or-solid-red",
+    id: "ui:destructive-actions",
     category: "invariants",
-    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use neutral labels on a --danger-soft fill.",
+    rule: "Use solid red --action-danger with white --action-ink for enabled desktop destructive actions. Keep all enabled states at 4.5:1 contrast or higher. Reserve --danger and --danger-soft for error feedback and retain the neutral mobile button palette.",
     whenToUse: ["Destructive buttons, delete rows, error badges, and danger states."],
     neverUse: ["bg-danger with white text", "btn-solid", "Tailwind red-* classes or #d92d20"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/web-guard.test.ts" },
-      { kind: "unit-guard", guard: "src/web/lib/palette.test.ts" },
+      { kind: "unit-guard", guard: "src/web/ui-contract.test.ts" },
     ],
   },
   {
@@ -135,14 +135,14 @@ export const UI_RULES = [
     ],
   },
   {
-    id: "ui:neutral-actions",
+    id: "ui:primary-actions",
     category: "foundations",
-    rule: "Use the theme primary fill for send buttons and the Settings blue for enabled desktop switches. Keep action labels neutral. Use the same raised surface for message bubbles, composers and decisions.",
+    rule: "Use solid blue --action-primary with white --action-ink for desktop user bubbles, enabled send buttons and primary actions. Keep composers and decisions on the neutral raised surface. Use the Settings blue for enabled desktop switches.",
     whenToUse: ["PM composer send buttons, ask/gate waiting cards, and user message bubbles."],
     neverUse: ["Per-conversation action colors", "Multiple competing accent hues in one view"],
     enforcedBy: [
-      { kind: "unit-guard", guard: "src/web/ui-theme.test.tsx" },
-      { kind: "unit-guard", guard: "src/web/lib/palette.test.ts" },
+      { kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" },
+      { kind: "unit-guard", guard: "src/web/ui-contract.test.ts" },
       { kind: "visual-rubric", principleId: "S1" },
     ],
   },
@@ -384,12 +384,12 @@ export interface ActionTier {
 }
 
 export const ACTION_HIERARCHY: readonly ActionTier[] = [
-  { variant: "default", role: "Primary action", surface: "Solid --send with --send-ink" },
+  { variant: "default", role: "Primary action", surface: "Desktop primary, send and .info-action-primary use --action-primary with --action-ink" },
   { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "Solid --slot-bg fill without an outline, --slot-hover on hover" },
   { variant: "ghost", role: "Tertiary toolbar trigger or quiet icon action", surface: "Transparent rest, solid --hover on hover" },
   { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action in Info; neutral pill button in Settings cards" },
-  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Neutral foreground on --danger-soft in Settings, solid --danger-hover on hover" },
-  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill without an outline, --foreground text" },
+  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Desktop --action-danger with --action-ink" },
+  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Desktop --action-danger with --action-ink" },
 ];
 
 export interface InteractionStateSpec {
@@ -399,9 +399,9 @@ export interface InteractionStateSpec {
 
 export const INTERACTION_STATES: readonly InteractionStateSpec[] = [
   { state: "Rest", visualRule: "Opaque semantic surface and 1px border; zero resting alpha dimming." },
-  { state: "Hover", visualRule: "Shift fill one solid step (--hover, --send-hover, --danger-hover); never lift with glow." },
+  { state: "Hover", visualRule: "Shift fill one solid step (--hover, --action-primary-hover, --action-danger-hover). Never lift with glow." },
   { state: "Focus-Visible", visualRule: "2px solid --border-focus outline (offset 1px) or field-focus ring; never suppressed by outline-none." },
-  { state: "Pressed", visualRule: "Shift fill one solid darker step (--send-press, --danger-press, or subtle solid mix) at 120ms." },
+  { state: "Pressed", visualRule: "Shift fill one solid darker step (--action-primary-press, --action-danger-press, or subtle solid mix) at 120ms." },
   { state: "Selected", visualRule: "Fill the pill or circle with a neutral selection color plus --shadow-selected on rows, tabs and categories. Menu selection shows only a checkmark until hover." },
   { state: "Disabled", visualRule: "100% opaque muted fill and accessible ink (never opacity-40/50/60)." },
   { state: "Invalid", visualRule: "1px --danger border and concise inline error text in --danger." },

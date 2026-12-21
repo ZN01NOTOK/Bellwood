@@ -276,6 +276,13 @@ html[data-ui-scale="xl"] {
   --disabled-foreground: #777777;
   --disabled-border: #d4d4d4;
   --link: #0a58ca;
+  --action-ink: #ffffff;
+  --action-primary: #2468d4;
+  --action-primary-hover: #1c59bb;
+  --action-primary-press: #164b9f;
+  --action-danger: #ce1426;
+  --action-danger-hover: #b51020;
+  --action-danger-press: #990d1a;
   --send: #171717;
   --send-hover: #343434;
   --send-press: #484848;
@@ -483,6 +490,13 @@ html[data-ui-scale="xl"] {
     --disabled-foreground: #989898;
     --disabled-border: #444444;
     --link: #6aa7ff;
+    --action-ink: #ffffff;
+    --action-primary: #2468d4;
+    --action-primary-hover: #1c59bb;
+    --action-primary-press: #164b9f;
+    --action-danger: #ce1426;
+    --action-danger-hover: #b51020;
+    --action-danger-press: #990d1a;
     --send: #ececec;
     --send-hover: #d4d4d4;
     --send-press: #c4c4c4;
@@ -667,6 +681,17 @@ body {
   .type-prose {
     font-size: var(--text-minor);
   }
+  body {
+    --action-primary: var(--send);
+    --action-primary-hover: var(--send-hover);
+    --action-primary-press: var(--send-press);
+    --action-ink: var(--send-ink);
+  }
+}
+
+[data-shell="desktop"] [data-bubble].bg-bubble-me {
+  background-color: var(--action-primary);
+  color: var(--action-ink);
 }
 
 code {
@@ -1183,15 +1208,20 @@ input[type="search"]::-webkit-search-cancel-button {
   }
   .btn-primary {
     border: 1px solid transparent;
-    background-color: var(--send);
-    color: var(--send-ink);
+  }
+  .send-button,
+  .btn-primary {
+    background-color: var(--action-primary);
+    color: var(--action-ink);
     transition: background-color var(--motion-press) ease-out;
   }
+  .send-button:hover:not(:disabled),
   .btn-primary:hover:not(:disabled) {
-    background-color: var(--send-hover);
+    background-color: var(--action-primary-hover);
   }
+  .send-button:active:not(:disabled),
   .btn-primary:active:not(:disabled) {
-    background-color: var(--send-press);
+    background-color: var(--action-primary-press);
   }
   .btn-primary:disabled {
     background-color: var(--send-disabled);
@@ -1201,25 +1231,36 @@ input[type="search"]::-webkit-search-cancel-button {
     display: grid;
     place-items: center;
     border-radius: var(--radius-pill);
-    background-color: var(--send);
-    color: var(--send-ink);
-    transition: background-color var(--motion-press) ease-out;
-  }
-  .send-button:hover:not(:disabled) {
-    background-color: var(--send-hover);
-  }
-  .send-button:active:not(:disabled) {
-    background-color: var(--send-press);
   }
   .send-button:disabled {
     background-color: var(--hover-strong);
     color: var(--send-disabled-ink);
   }
 }
+/* Confirmation dialogs can be portaled outside the desktop shell. */
+body:has([data-shell="desktop"]) {
+  :is(.btn-destructive, button.info-action-danger):not(:disabled) {
+    background-color: var(--action-danger);
+    color: var(--action-ink);
+    text-decoration: none;
+  }
+  :is(.btn-destructive, button.info-action-danger):hover:not(:disabled) {
+    background-color: var(--action-danger-hover);
+    color: var(--action-ink);
+  }
+  :is(.btn-destructive, button.info-action-danger):active:not(:disabled) {
+    background-color: var(--action-danger-press);
+  }
+  .info-action.info-action-danger:where(:not(.settings-ui *)) {
+    padding-inline: 0.625rem;
+    border-radius: var(--radius-pill);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .btn-raised,
   .btn-slot,
   .send-button,
+  .btn-destructive,
   .btn-primary {
     transition: none;
   }
@@ -3382,15 +3423,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   gap: 0.5rem 0.625rem;
 }
 .settings-ui .btn-primary {
-  background-color: var(--control-positive);
-  color: var(--primary-foreground);
   font-weight: 500;
-}
-.settings-ui .btn-primary:hover:not(:disabled) {
-  background-color: var(--control-positive-hover);
-}
-.settings-ui .btn-primary:active:not(:disabled) {
-  background-color: var(--control-positive-press);
 }
 .settings-ui .btn-primary:disabled,
 .settings-ui .btn-raised:disabled {
@@ -3448,15 +3481,15 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   background: var(--preferences-hover);
 }
 .settings-ui button.info-action-primary:not(:disabled) {
-  background: var(--control-positive);
-  color: var(--primary-foreground);
+  background: var(--action-primary);
+  color: var(--action-ink);
 }
 .settings-ui button.info-action-primary:hover:not(:disabled) {
-  background: var(--control-positive-hover);
-  color: var(--primary-foreground);
+  background: var(--action-primary-hover);
+  color: var(--action-ink);
 }
 .settings-ui button.info-action-primary:active:not(:disabled) {
-  background: var(--control-positive-press);
+  background: var(--action-primary-press);
 }
 .settings-ui button.info-action:disabled,
 .settings-ui .info-select:disabled {
@@ -3753,16 +3786,6 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
 }
 :is(.settings-workspace .settings-ui, .settings-subsurface) :is(button.info-action:not(.info-action-primary, .info-action-danger), .info-toolbar-action, .info-select, .btn-raised):active:not(:disabled) {
   background-color: var(--slot-press);
-}
-:is(.settings-workspace .settings-ui, .settings-subsurface) :is(button.info-action-danger, .settings-destructive):not(:disabled) {
-  background-color: var(--danger-soft);
-  color: var(--danger);
-}
-:is(.settings-workspace .settings-ui, .settings-subsurface) :is(button.info-action-danger, .settings-destructive):hover:not(:disabled) {
-  background-color: var(--danger-hover);
-}
-:is(.settings-workspace .settings-ui, .settings-subsurface) :is(button.info-action-danger, .settings-destructive):active:not(:disabled) {
-  background-color: var(--danger-press);
 }
 :is(.settings-workspace .settings-ui, .settings-subsurface) :is(button.info-action, .info-toolbar-action, .info-select, .btn-raised, .settings-destructive):focus-visible {
   outline: 2px solid var(--border-focus);

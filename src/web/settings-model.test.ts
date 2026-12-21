@@ -1237,10 +1237,7 @@ describe("ChoiceRows 与 Button destructive", () => {
     const classes = btn.className.split(/\s+/);
     expect(classes).toEqual(
       expect.arrayContaining([
-        "bg-danger-soft",
-        "text-foreground",
-        "hover:bg-danger-hover",
-        "active:bg-danger-press",
+        "btn-destructive",
         "disabled:bg-disabled",
         "disabled:text-disabled-foreground",
       ]),

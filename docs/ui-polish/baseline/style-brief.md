@@ -12,7 +12,7 @@ This brief anchors visual DNA for `S1` through `S6` in `pnpm ui:polish`. Machine
 
 ## Review focus across S1–S6
 
-- **S1 Color** Use neutral solid surfaces. Reserve color for status, data and vendor marks.
+- **S1 Color** Use solid neutral surfaces with blue desktop user bubbles and primary actions, red desktop destructive actions, and white text on both fills. Keep semantic colors for links, status, data and vendor marks.
 - **S2 Type scale** Use the registered rem scale, native UI and monospace stacks, and weights 400, 500, 600 and 700.
 - **S3 Spacing rhythm:** Consistent padding and row heights across sibling regions, single left-edge alignment per column (or deliberate >= 12px indents), and no cramped regions compressed by more than half.
 - **S4 Shape, lines, and depth** Use pill controls, circular icon buttons, concentric menu corners, 1px hairlines, and soft shadows only on floating layers and selected pills.

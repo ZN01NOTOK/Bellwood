@@ -90,6 +90,7 @@ function notQueueableReasons(g: TaskGraphCtx, node: TaskNodeDbRow, args: StartAr
 export function queueWorkerStartIn(g: TaskGraphCtx, p: Pending, target: WorkerBindTarget, args: StartArgs): WorkerStartQueuedResult | null {
   const admission = admitStep(g.db, target.graphId, target.nodeKey);
   if (admission.kind === "admitted") return null;
+  if (admission.kind === "paused") throw fail("conflict", "暂时无法核实资源监护条件，原队列保持不变");
   const node = getStepRow(g.db, target.graphId, target.nodeKey)!;
   if (node.active_worker_id !== null) throw fail("conflict", slotHeldText(target.nodeKey, admission, { kind: "attached" }));
   const reasons = notQueueableReasons(g, node, args);

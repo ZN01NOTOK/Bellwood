@@ -107,5 +107,5 @@ export function createExecutionGate(db: Db, evidence: Evidence, lookup: Lookup, 
     if (!checkAction(action)) throw blocked();
   }
 
-  return { declared, slotOf, original, matches, admit, inputId, tagInput, briefId, stamp, checkAction };
+  return { available, declared, slotOf, original, matches, admit, inputId, tagInput, briefId, stamp, checkAction };
 }

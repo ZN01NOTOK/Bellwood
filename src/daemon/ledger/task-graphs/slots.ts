@@ -1,13 +1,14 @@
 import type { TaskGraphId, TaskNode, TaskNodeKey, WorkerId } from "../../../shared/domain.ts";
 import { CODE_TRIGGER_PREFIX, type Db } from "../../store/index.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
-import { graphResourceSchema, protectsSlots, recoveringResources } from "../workers/resource-readiness.ts";
+import { graphResourceSchema, protectsSlots, recoveringResources, slotQueuePaused } from "../workers/resource-readiness.ts";
 
 export type SlotHolder = SlotQueue["holder"];
 
 export type SlotQueue = NonNullable<TaskNode["slotQueue"]>;
 
-export type SlotAdmission = { kind: "admitted" } | ({ kind: "queued"; slot: string } & SlotQueue);
+export type SlotAdmission = { kind: "admitted" } | ({ kind: "queued"; slot: string } & SlotQueue)
+  | { kind: "paused"; slot: string; position: number; holder: null };
 
 interface SlotStepRow {
   project_id: number;
@@ -170,11 +171,15 @@ export function writeStepSlot(db: Db, stepId: number, slot: string | null): void
 }
 
 function admissionOf(db: Db, step: { id: number; project_id: number }, slot: string): SlotAdmission {
-  const holder = recoveringResources(db) ? "busy" : admissionHolderOf(db, slot, step.id);
+  const holder = admissionHolderOf(db, slot, step.id);
   if (!protectsSlots(db) && holder !== "busy" && holder?.step_id === step.id) return { kind: "admitted" };
   const waiters = slotWaitersOf(db, slot);
   const index = waiters.findIndex((w) => w.step_id === step.id);
   const ahead = index === -1 ? waiters.length : index;
+  // A free queue can outlive the observer. Leave fresh, uncontended requests to normal dispatch validation.
+  if (holder === undefined && (recoveringResources(db) || (waiters.length > 0 && slotQueuePaused(db)))) {
+    return { kind: "paused", slot, position: ahead + 1, holder: null };
+  }
   if (holder === undefined && ahead === 0) return { kind: "admitted" };
   // A free slot with older waiters is drained in the next write, so the oldest waiter stands in as the holder.
   return { kind: "queued", slot, position: ahead + 1, holder: holderOf(holder ?? waiters[0]!, step.project_id) };
@@ -182,8 +187,7 @@ function admissionOf(db: Db, step: { id: number; project_id: number }, slot: str
 
 /**
  * The single admission boundary for automatic dispatch, `worker start --node`, retries, and takeovers.
- * Postcondition: `admitted` when the step has no slot or its slot is free; otherwise `queued` with its first-in,
- * first-out position by the time it became ready.
+ * A paused queue keeps its order without reporting a holder for an unoccupied slot.
  */
 export function admitStep(db: Db, graphId: TaskGraphId, nodeKey: TaskNodeKey): SlotAdmission {
   const row = db.get<{ id: number; project_id: number; slot: string | null }>(
@@ -237,7 +241,7 @@ export function slotViewsOf(db: Db, stepIds: readonly number[]): ReadonlyMap<num
       queues.set(row.slot, queue);
     }
     const index = queue.waiters.findIndex((w) => w.step_id === row.step_id);
-    const shown = queue.holder ?? (index > 0 ? queue.waiters[0] : undefined);
+    const shown = queue.holder ?? (index > 0 && !slotQueuePaused(db) ? queue.waiters[0] : undefined);
     views.set(row.step_id, index === -1 || shown === undefined
       ? { slot: row.slot }
       : { slot: row.slot, queue: { position: index + 1, holder: holderOf(shown, row.project_id) } });
@@ -247,6 +251,7 @@ export function slotViewsOf(db: Db, stepIds: readonly number[]): ReadonlyMap<num
 
 /** Postcondition: the slots that have a waiting step and no holder; empty on the common path with one index probe. */
 export function freeSlotsWithWaiters(db: Db): string[] {
+  if (slotQueuePaused(db)) return [];
   const slots = db.all<{ slot: string }>("SELECT DISTINCT slot FROM task_graph_step_slots WHERE queued_at IS NOT NULL ORDER BY slot");
   return slots.map((s) => s.slot).filter((slot) => holderRowOf(db, slot) === undefined && firstSlotWaiter(db, slot) !== null);
 }

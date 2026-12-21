@@ -124,7 +124,9 @@ export function unlockedNoteOf(progress: ProgressResult, graph: TaskGraph): stri
   for (const b of progress.userBlocked) {
     parts.push(`步骤「${b.key}」等用户动手：${b.note}（要换别家：${HUB_COMMAND} worker start --node ${b.key} --graph ${graph.id} --vendor <别家>）`);
   }
-  for (const q of progress.queued) parts.push(slotHeldText(q.key, q, { kind: q.then }).replace(/。$/u, ""));
+  for (const q of progress.queued) parts.push(q.holder === null
+    ? `步骤「${q.key}」在名额「${q.slot}」队列第 ${q.position} 位，暂时无法核实资源监护条件`
+    : slotHeldText(q.key, { ...q, holder: q.holder }, { kind: q.then }).replace(/。$/u, ""));
   if (progress.turned.length > 0) {
     const pmKeys = progress.turned.filter((u) => u.waitingFor === "pm").map((u) => u.key);
     const dispatch = pmKeys.length > 0 ? `（给它派 Worker：${HUB_COMMAND} worker start --node ${pmKeys[0]} --graph ${graph.id}）` : "";

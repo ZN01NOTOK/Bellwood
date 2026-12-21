@@ -307,8 +307,23 @@ export function CapabilitiesPanel({
   const { data: view, error, isPending, refetch } = useCapabilitiesView(scope, true, client);
   const editor = useCapabilityEditor(scope, client);
   const [query, setQuery] = useState("");
+  // Keep the focused settings action mounted when sections appear before the toolbar.
+  const toolbar = (
+    <div key="toolbar" className={view === undefined ? "flex justify-end" : "info-toolbar flex items-center gap-3 py-2"}>
+      {view !== undefined && (
+        <>
+          <SearchField label="Search capabilities" value={query} onChange={setQuery} />
+          <Button type="button" variant="ghost" size="sm" className="info-toolbar-action" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
+            {editor.refreshing && <Loader2 className="size-4" aria-hidden="true" />}
+            Refresh
+          </Button>
+        </>
+      )}
+      {toolbarAction}
+    </div>
+  );
   if (view === undefined) return <>
-    {toolbarAction && <div className="flex justify-end">{toolbarAction}</div>}
+    {toolbarAction && toolbar}
     <PanelStatus pending={isPending} error={error} onRetry={() => void refetch()} />
   </>;
   const searching = query.trim() !== "";
@@ -336,14 +351,7 @@ export function CapabilitiesPanel({
           onReset={editor.reset}
         />
       )}
-      <div className="info-toolbar flex items-center gap-3 py-2">
-        <SearchField label="Search capabilities" value={query} onChange={setQuery} />
-        <Button type="button" variant="ghost" size="sm" className="info-toolbar-action" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
-          {editor.refreshing && <Loader2 className="size-4" aria-hidden="true" />}
-          Refresh
-        </Button>
-        {toolbarAction}
-      </div>
+      {toolbar}
       {editor.error && <RowError error={editor.error} />}
       {sections.length === 0 && <PanelState variant="empty" message={searching ? "No matches" : "No capabilities found"} />}
       {sections.map((section) => (

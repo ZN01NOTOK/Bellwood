@@ -377,6 +377,27 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
 });
 
 describe("多设备 Router 提级与顶栏入口", () => {
+  it("keeps keyboard focus on Open in Settings as Router capabilities finish loading", async () => {
+    const { api, user } = await boot();
+    const original = api.getCapabilities;
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    api.getCapabilities = (scope, refresh) => pending.then(() => original(scope, refresh));
+    const trigger = await screen.findByRole("button", { name: "Router capabilities" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const popover = within(await screen.findByRole("dialog", { name: "Router capabilities" }));
+    const action = popover.getByRole("button", { name: "Open in Settings" });
+    await waitFor(() => expect(action).toHaveFocus());
+    expect(popover.queryByRole("searchbox")).toBeNull();
+    release();
+    await popover.findByRole("searchbox", { name: "Search capabilities" });
+    expect(action).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const settings = within(await screen.findByRole("dialog", { name: "Settings" }));
+    expect(settings.getByRole("tab", { name: "Router" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("从 #/router 顶栏 Capabilities 浮层点 Open in Settings 直达 Settings → Capabilities (Router)，多设备隐藏 Computer/CLI sync 并绑定 Router Host、Change host 跳 Channels，且收 router.capabilities.updated 立即刷新", async () => {
     const LOCAL_ID = "00000000-0000-4000-8000-000000000001";
     const TOKYO_ID = "00000000-0000-4000-8000-000000000002";

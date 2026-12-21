@@ -137,6 +137,25 @@ function InfoFooterActions({
   const [archiving, setArchiving] = useState(false);
   const [actionError, setActionError] = useState<ErrorLike | null>(null);
   const renewBusy = renewing || sendingRenew;
+  const renewDisabled = readOnly || renewBusy || switchingVendor;
+  const mobile = useMobileShell();
+  const renewGroup = useRef<HTMLSpanElement>(null);
+  const enabledRenew = useRef<HTMLButtonElement>(null);
+  const trackEnabledRenew = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    enabledRenew.current = button;
+    if (document.activeElement === renewGroup.current) button.focus({ preventScroll: true });
+    // A late handoff update can disable the button again. Ref cleanup runs before the browser drops focus.
+    return () => {
+      enabledRenew.current = null;
+      if (document.activeElement === button) renewGroup.current?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const restoreRenewFocus = () => {
+    if (document.activeElement !== document.body) return;
+    (enabledRenew.current ?? renewGroup.current)?.focus({ preventScroll: true });
+  };
 
   const doRenew = async () => {
     setConfirmRenew(false);
@@ -165,17 +184,31 @@ function InfoFooterActions({
     }
   };
 
+  const renewButton = (
+    <button
+      ref={mobile || renewDisabled ? undefined : trackEnabledRenew}
+      type="button"
+      disabled={renewDisabled}
+      onClick={() => setConfirmRenew(true)}
+      className="info-action touch-target"
+    >
+      {renewBusy ? <StatusShimmer text="Handing off…" /> : "New session"}
+    </button>
+  );
   return (
     <div className="info-sec">
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={readOnly || renewBusy || switchingVendor}
-          onClick={() => setConfirmRenew(true)}
-          className="info-action touch-target"
-        >
-          {renewBusy ? <StatusShimmer text="Handing off…" /> : "New session"}
-        </button>
+        {mobile ? renewButton : (
+          <span
+            ref={renewGroup}
+            role="group"
+            aria-label="New session"
+            tabIndex={-1}
+            className="inline-flex rounded-pill focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-2"
+          >
+            {renewButton}
+          </span>
+        )}
         <button
           type="button"
           disabled={readOnly || archiving}
@@ -193,7 +226,7 @@ function InfoFooterActions({
       )}
 
       <Dialog open={confirmRenew} onOpenChange={setConfirmRenew}>
-        <DialogContent title="Start a new session?" className="max-w-110">
+        <DialogContent title="Start a new session?" className="max-w-110" onCloseAutoFocus={restoreRenewFocus}>
           <p className="type-prose">The project manager writes a handoff, then continues in a fresh session. Your chat history stays.</p>
           <DialogFooter>
             <DialogClose asChild>

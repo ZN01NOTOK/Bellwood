@@ -166,6 +166,27 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(store.has("architecture.md")).toBe(false);
   });
 
+  it("returns to the remounted Memory row after a keyboard discard", async () => {
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+    const { user, page, nav } = await openProfile(api, snapshot);
+    const memory = { name: /^Memory(?:,|$)/ };
+    within(nav).getByRole("button", memory).focus();
+    await user.keyboard("{Enter}");
+    const back = within(page).getByRole("button", { name: "Back to profile" });
+    expect(back).toHaveFocus();
+    await user.type(await within(page).findByRole("textbox", { name: "Memory" }), "draft");
+    back.focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    within(dialog).getByRole("button", { name: "Discard" }).focus();
+    await user.keyboard("{Enter}");
+    const row = await within(page).findByRole("button", memory);
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
   it("prompts before discarding unsaved Memory edits on Back and Close profile", async () => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);

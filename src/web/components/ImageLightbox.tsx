@@ -42,7 +42,7 @@ function useStage(stage: HTMLDivElement | null): Stage | null {
   return measured;
 }
 
-function useLightboxZoom(image: Size | null, stage: Stage | null) {
+function useLightboxZoom(image: Size | null, stage: Stage | null, mobile: boolean) {
   const [zoom, setZoom] = useState<Zoom>({ mode: "fit" });
   const size = stage?.size ?? null;
   const fit = image !== null && stage !== null ? fitScaleOf(image, stage.fitBox) : 1;
@@ -60,9 +60,12 @@ function useLightboxZoom(image: Size | null, stage: Stage | null) {
   const panTo = useCallback(
     (x: number, y: number) => {
       if (image === null || size === null) return;
-      setZoom({ mode: "free", view: clampView({ scale: viewRef.current.scale, x, y }, image, size) });
+      const current = viewRef.current;
+      const next = clampView({ scale: current.scale, x, y }, image, size);
+      if (!mobile && next.x === current.x && next.y === current.y) return;
+      setZoom({ mode: "free", view: next });
     },
-    [image, size],
+    [image, size, mobile],
   );
   return {
     view,
@@ -105,8 +108,8 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
   const [image, setImage] = useState<Size | null>(null);
   const [dragging, setDragging] = useState(false);
   const press = useRef<Press | null>(null);
-  const zoom = useLightboxZoom(image, useStage(stage));
   const mobile = useMobileShell();
+  const zoom = useLightboxZoom(image, useStage(stage), mobile);
   const { view, viewRef, scaleTo, panTo, fit } = zoom;
 
   const pointOf = useCallback(

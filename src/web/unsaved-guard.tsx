@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
+import { useMobileShell } from "./shell-layout.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "./ui/dialog.tsx";
 
@@ -44,6 +45,7 @@ export function DiscardConfirmDialog({
 }
 
 export function UnsavedGuardProvider({ children }: { children: React.ReactNode }): React.ReactElement {
+  const mobile = useMobileShell();
   const checkersRef = useRef(new Set<() => boolean>());
   // Re-entrant guard calls inside an already-confirmed discard transition must not prompt a second time.
   const bypassingRef = useRef(false);
@@ -86,11 +88,14 @@ export function UnsavedGuardProvider({ children }: { children: React.ReactNode }
   return (
     <UnsavedGuardContext.Provider value={value}>
       {children}
-      <DiscardConfirmDialog
-        open={pendingAction !== null}
-        onKeep={keepEditing}
-        onDiscard={confirmDiscard}
-      />
+      {/* Unmount with the desktop navigation so the destination's layout effect sees focus released. */}
+      {(pendingAction !== null || mobile) && (
+        <DiscardConfirmDialog
+          open={pendingAction !== null}
+          onKeep={keepEditing}
+          onDiscard={confirmDiscard}
+        />
+      )}
     </UnsavedGuardContext.Provider>
   );
 }

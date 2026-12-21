@@ -24,7 +24,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 // The 1000x800 window leaves an 840x656 fit box, so this image opens at exactly 50% and pans on both axes at 100%.
-function openLightbox(onOpenChange: (open: boolean) => void = () => {}) {
+function openLightbox(onOpenChange: (open: boolean) => void = () => {}, width = 1680, height = 1312) {
   render(
     <ServerInfoProvider value={serverInfoFor("darwin")}>
       <ImageLightbox file={file} open onOpenChange={onOpenChange} />
@@ -32,8 +32,8 @@ function openLightbox(onOpenChange: (open: boolean) => void = () => {}) {
   );
   const dialog = screen.getByRole("dialog", { name: "screen.png" });
   const img = within(dialog).getByRole("img", { name: "screen.png" });
-  Object.defineProperty(img, "naturalWidth", { value: 1680 });
-  Object.defineProperty(img, "naturalHeight", { value: 1312 });
+  Object.defineProperty(img, "naturalWidth", { value: width });
+  Object.defineProperty(img, "naturalHeight", { value: height });
   fireEvent.load(img);
   const level = () => within(dialog).getByRole("status", { name: "Zoom level" }).textContent;
   return { dialog, img, level, stage: dialog.querySelector<HTMLElement>("[data-image-stage]")! };
@@ -117,6 +117,32 @@ describe("ImageLightbox", () => {
     press("ArrowLeft");
     for (let i = 0; i < 10; i++) press("ArrowUp");
     expect(img.style.transform).toBe("translate(calc(-50% + 0px), calc(-50% + 256px))");
+  });
+
+  it("leaves Fit only when an arrow or drag moves the image at minimum scale", () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(960);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(560);
+    const { dialog, img, stage, level } = openLightbox(undefined, 1000, 12000);
+    const fit = within(dialog).getByRole("button", { name: "Fit" });
+    expect(level()).toBe("5%");
+    expect(stage).toHaveAttribute("data-pannable");
+    const initial = img.style.transform;
+    fireEvent.keyDown(dialog, { key: "ArrowRight" });
+    expect(img.style.transform).toBe(initial);
+    expect(fit).toHaveAttribute("aria-pressed", "true");
+    fireEvent.pointerDown(img, { pointerId: 1, button: 0, clientX: 480, clientY: 280 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 580, clientY: 280 });
+    expect(img.style.transform).toBe(initial);
+    expect(fit).toHaveAttribute("aria-pressed", "true");
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 580, clientY: 180 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 580, clientY: 180 });
+    expect(fit).toHaveAttribute("aria-pressed", "false");
+    const edge = img.style.transform;
+    expect(edge).toContain("-20px");
+    fireEvent.keyDown(dialog, { key: "0" });
+    fireEvent.keyDown(dialog, { key: "ArrowDown" });
+    expect(img.style.transform).toBe(edge);
+    expect(fit).toHaveAttribute("aria-pressed", "false");
   });
 
   it("zooms with + - 0 1 keys and closes on Escape", () => {

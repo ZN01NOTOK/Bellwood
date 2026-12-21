@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMobileShell } from "./shell-layout.ts";
 import { COPIED_RESET_MS } from "./limits.ts";
 
@@ -25,24 +25,31 @@ async function copyText(text: string, fallback: boolean): Promise<boolean> {
 }
 
 export function useCopyFeedback(resetMs = COPIED_RESET_MS, mode: "clipboard-only" | "with-fallback" = "with-fallback") {
-  const [result, setResult] = useState<boolean | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [result, setResult] = useState<{ success: boolean; expiresAt: number } | null>(null);
   const generation = useRef(0);
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     generation.current++;
-    clearTimeout(timer.current);
   }, []);
+  // Activity preserves the result while hidden but disconnects its timer.
+  useLayoutEffect(() => {
+    if (result === null) return;
+    const remaining = result.expiresAt - performance.now();
+    if (remaining <= 0) {
+      setResult(null);
+      return;
+    }
+    const timer = setTimeout(() => setResult(null), remaining);
+    return () => clearTimeout(timer);
+  }, [result]);
   const copy = useCallback((text: string) => {
     const attempt = ++generation.current;
-    clearTimeout(timer.current);
     setResult(null);
     void copyText(text, mode === "with-fallback").then((success) => {
       if (attempt !== generation.current) return;
-      setResult(success);
-      timer.current = setTimeout(() => setResult(null), resetMs);
+      setResult({ success, expiresAt: performance.now() + resetMs });
     });
   }, [resetMs, mode]);
-  return useMemo(() => ({ copied: result === true, failed: result === false, copy }), [result, copy]);
+  return useMemo(() => ({ copied: result?.success === true, failed: result?.success === false, copy }), [result, copy]);
 }
 
 export function CopyFailure() {

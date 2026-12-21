@@ -1,8 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { CopyCodeButton } from "./components/CodeBlock.tsx";
 import { CopyButton } from "./components/Messages.tsx";
+import { COPIED_RESET_MS } from "./limits.ts";
+import { Surface, SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 it.each(["Copy", "Copy code"])("%s replaces stale success with one failure and recovers on retry", async (name) => {
   const user = userEvent.setup();
@@ -33,7 +40,70 @@ it.each(["Copy", "Copy code"])("%s replaces stale success with one failure and r
     expect(button).toHaveAccessibleName("Copied");
     expect(screen.queryByRole("alert")).toBeNull();
   } finally {
-    write.mockRestore();
     Reflect.deleteProperty(document, "execCommand");
   }
+});
+
+function conversation(shown: boolean) {
+  return (
+    <SurfaceScope>
+      {shown && <SurfaceOutlet id="conversation" />}
+      <Surface id="conversation">
+        <CopyButton text="message" />
+        <CopyCodeButton code="code" />
+      </Surface>
+    </SurfaceScope>
+  );
+}
+
+it.each(["always visible", "quick return", "late return"])("keeps the original copy deadline on the same conversation (%s)", async (scenario) => {
+  vi.useFakeTimers();
+  userEvent.setup();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+  const { rerender } = render(conversation(true));
+  const message = screen.getByRole("button", { name: "Copy" });
+  const code = screen.getByRole("button", { name: "Copy code" });
+  await act(async () => {
+    message.click();
+    code.click();
+  });
+  const expectFeedback = () => {
+    expect(screen.getByRole("alert")).toHaveTextContent("Copy failed");
+    expect(code).toHaveAccessibleName("Copied");
+  };
+  expectFeedback();
+  if (scenario !== "always visible") {
+    rerender(conversation(false));
+    expect(message).not.toBeInTheDocument();
+  }
+  act(() => { vi.advanceTimersByTime(COPIED_RESET_MS - 1); });
+  if (scenario === "quick return") rerender(conversation(true));
+  if (scenario !== "late return") expectFeedback();
+  act(() => { vi.advanceTimersByTime(1); });
+  if (scenario === "late return") rerender(conversation(true));
+  expect(message).toBeInTheDocument();
+  expect(code).toBeInTheDocument();
+  expect.soft(code).toHaveAccessibleName("Copy code");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each(["hidden", "superseded"])("ignores a pending copy once it has been %s", async (scenario) => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  vi.spyOn(navigator.clipboard, "writeText")
+    .mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }))
+    .mockRejectedValueOnce(new Error("denied"));
+  const { rerender } = render(conversation(true));
+  const message = screen.getByRole("button", { name: "Copy" });
+  await user.click(message);
+  if (scenario === "hidden") {
+    rerender(conversation(false));
+    rerender(conversation(true));
+  } else {
+    await user.click(message);
+    expect(screen.getByRole("alert")).toHaveTextContent("Copy failed");
+  }
+  await act(async () => finish());
+  expect(message).toHaveAccessibleName("Copy");
+  if (scenario === "superseded") expect(screen.getByRole("alert")).toHaveTextContent("Copy failed");
 });

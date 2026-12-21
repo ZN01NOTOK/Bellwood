@@ -217,7 +217,10 @@ export function WorkerDetailHeader({
                 <MoreHorizontal {...HEADER_ICON} aria-hidden="true" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent variant="menu" {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">
+            <PopoverContent variant="menu" align="end" className="w-60 p-0"
+              {...(sideChat && { role: "group" })}
+              aria-label={sideChat ? "Side chat actions" : mobile ? undefined : "Worker actions"}
+            >
               {hasFacts && (
                 <dl className="type-meta grid grid-cols-1 gap-2 px-3 py-3">
                   {role && <div className="flex items-baseline justify-between gap-3">

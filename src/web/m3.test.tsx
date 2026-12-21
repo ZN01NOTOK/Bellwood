@@ -613,6 +613,23 @@ describe("点开 Worker", () => {
     expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
   });
 
+  it("shows a failed End once and clears it on retry", async () => {
+    const user = userEvent.setup();
+    const end = vi.fn().mockReturnValueOnce({ status: 503, body: { error: "Unavailable" } }).mockReturnValue({ status: 202 });
+    await boot(withWorker(), (fake) => { fake.endWorker = end; });
+    await showWorker();
+    const menu = screen.getByRole("button", { name: "More worker actions" });
+    await user.click(menu);
+    await user.click(screen.getByRole("button", { name: "End" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t end Worker");
+    expect(end).toHaveBeenCalledWith(30);
+    await user.click(menu);
+    const dialog = screen.getByRole("dialog", { name: "Worker actions" });
+    await user.click(within(dialog).getByRole("button", { name: "End" }));
+    expect(end).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("Worker 的标题栏 ⋯ 菜单显示只读（取自项目经理会话里的“已派出”那一行）", async () => {
     const user = userEvent.setup();
     await boot(

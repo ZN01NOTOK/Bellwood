@@ -1,7 +1,7 @@
 import { ManagedImage } from "./ManagedImage.tsx";
 import { useConversationFilePreview } from "../file-preview-host.tsx";
 import { ArrowUp, Check, Copy, FileText, Loader2, PencilLine, Play } from "../ui/icons.ts";
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { FILE_EXPIRED_TEXT, groupDeliverables, previewKindOf, sentFilesOfDeliverables, sentFileUrl, type Deliverable, type SentFile } from "../../shared/index.ts";
 import { DELIVERABLE_MEDIA_HEIGHT_REM } from "../deliverable-size.ts";
 import { layoutCardDeliverables } from "../deliverables-layout.ts";
@@ -9,7 +9,7 @@ import { useClient } from "../device-scope.tsx";
 import { cn } from "../lib/utils.ts";
 import { Button } from "../ui/button.tsx";
 import { FileCard, useFileExpired } from "./Attachments.tsx";
-import { COPIED_RESET_MS, copyText } from "./CodeBlock.tsx";
+import { useCopyFeedback } from "../copy-feedback.tsx";
 import type { PreviewFile } from "./FilePreview.tsx";
 import { Markdown } from "./Markdown.tsx";
 
@@ -271,9 +271,7 @@ export function UnsentDraftBanner({
   compact?: boolean;
   className?: string;
 }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const { copied, copy } = useCopyFeedback();
   const CopyIcon = copied ? Check : Copy;
   return (
     <div
@@ -290,13 +288,7 @@ export function UnsentDraftBanner({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => {
-              void copyText(draft).then(() => {
-                setCopied(true);
-                clearTimeout(timer.current);
-                timer.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-              });
-            }}
+            onClick={() => copy(draft)}
           >
             <CopyIcon className="size-4" aria-hidden="true" />
             {copied ? "Copied" : "Copy"}

@@ -5,9 +5,9 @@ import { memo, Children, isValidElement, useEffect, useRef, useState, type Compo
 import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
 import { cn } from "../lib/utils.ts";
+import { CopyFailure, useCopyFeedback } from "../copy-feedback.tsx";
 
 const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
-export const COPIED_RESET_MS = 1500;
 
 export function languageOf(className: string | undefined): string {
   return /(?:^|\s)language-(\S+)/.exec(className ?? "")?.[1] ?? "";
@@ -56,22 +56,6 @@ function useHighlightedHtml(code: string, language: string) {
   return done && done.dark === dark && done.language === language && code.startsWith(done.code) ? done : null;
 }
 
-export async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return;
-  } catch {
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.append(area);
-  area.select();
-  document.execCommand("copy");
-  area.remove();
-}
-
 export function BarButton({ className, ...props }: ComponentProps<"button">) {
   return (
     <button
@@ -86,23 +70,18 @@ export function BarButton({ className, ...props }: ComponentProps<"button">) {
 }
 
 export function CopyCodeButton({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const { copied, failed, copy } = useCopyFeedback();
   const Icon = copied ? Check : Copy;
   return (
-    <BarButton
-      aria-label={copied ? "Copied" : "Copy code"}
-      onClick={() => {
-        void copyText(code).then(() => {
-          setCopied(true);
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-        });
-      }}
-    >
-      <Icon className="size-3" />
-    </BarButton>
+    <>
+      {failed && <CopyFailure />}
+      <BarButton
+        aria-label={copied ? "Copied" : "Copy code"}
+        onClick={() => copy(code)}
+      >
+        <Icon className="size-3" />
+      </BarButton>
+    </>
   );
 }
 

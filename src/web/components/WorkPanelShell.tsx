@@ -1,3 +1,6 @@
+import { useMutation } from "@tanstack/react-query";
+import { useHubQueryClient } from "../query-client.ts";
+import { webErrorText } from "../format.ts";
 import { useCallback, useContext } from "react";
 import type * as React from "react";
 import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
@@ -384,6 +387,7 @@ export function WorkerWorkPanel({
   const session = sessionOf(state, workerId);
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
+  const end = useMutation({ mutationFn: () => hub.client.postEndWorker(workerId), networkMode: "always" }, useHubQueryClient());
   const sideChat = (c.workerView?.workerKind ?? meta?.workerKind) === "side_chat";
   const access = useWorkAccess();
   const lookup = useWorkPage(access, !mobile && workerEntityId && !sideChat && !bound ?
@@ -427,11 +431,14 @@ export function WorkerWorkPanel({
           onBack={mobile && !sideChat ? onBack : exit}
           {...(mobile ? {} : { onClose: close })}
           onStop={() => void hub.stop(workerId)}
-          onEnd={() => void hub.client.postEndWorker(workerId).catch(() => {})}
+          onEnd={() => end.mutate()}
         />
       }
     >
       <PanelBody mode="edge">
+        {!mobile && !ended && end.isError && (
+          <div role="alert" className="panel-col-pad py-2 type-row wrap-anywhere text-danger">Couldn’t end Worker. {webErrorText(end.error).text}</div>
+        )}
         {sideChat && !ended && !isReadOnly(current.status) && (
           <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
             onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={() => { if (isCurrent()) exit(); }} />

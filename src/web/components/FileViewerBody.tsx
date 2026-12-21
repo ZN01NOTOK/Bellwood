@@ -3,7 +3,7 @@ import { Check, Code, Copy, Eye, FileText, MoreHorizontal } from "../ui/icons.ts
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, codeLanguageOf, type PreviewKind } from "../../shared/index.ts";
 import { fetchFileBytes } from "../client.ts";
-import { HEADER_ICON } from "../limits.ts";
+import { COPIED_RESET_MS, HEADER_ICON } from "../limits.ts";
 import { parseCsv } from "../csv.ts";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
@@ -13,7 +13,6 @@ import { PanelState } from "../ui/panel.tsx";
 import { createPortal } from "react-dom";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import type { PreviewFile } from "./FilePreview.tsx";
-import { COPIED_RESET_MS } from "./CodeBlock.tsx";
 import { previewKindOfFile, resolveInlinePreviewUrl, useFileActions } from "./FileActions.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { Markdown } from "./Markdown.tsx";

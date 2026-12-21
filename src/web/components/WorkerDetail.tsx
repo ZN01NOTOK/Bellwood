@@ -267,7 +267,7 @@ export function WorkerDetailHeader({
                 </dl>
               )}
               {hasActions && (
-                <div className={cn("p-1", hasFacts && "border-t border-border")}>
+                <div className={cn("menu-actions p-1", hasFacts && "border-t border-border")}>
                   {group && access && <button type="button" className={cn(menuRow, "text-foreground")} onClick={() => {
                     setOpen(false);
                     access.visit.focus("menu");

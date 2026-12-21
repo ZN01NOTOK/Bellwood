@@ -402,7 +402,7 @@ export const INTERACTION_STATES: readonly InteractionStateSpec[] = [
   { state: "Hover", visualRule: "Shift fill one solid step (--hover, --action-primary-hover, --action-danger-hover). Never lift with glow." },
   { state: "Focus-Visible", visualRule: "2px solid --border-focus outline (offset 1px) or field-focus ring; never suppressed by outline-none." },
   { state: "Pressed", visualRule: "Shift fill one solid darker step (--action-primary-press, --action-danger-press, or subtle solid mix) at 120ms." },
-  { state: "Selected", visualRule: "Fill the pill or circle with a neutral selection color plus --shadow-selected on rows, tabs and categories. Menu selection shows only a checkmark until hover." },
+  { state: "Selected", visualRule: "Fill the pill or circle with a neutral selection color plus --shadow-selected on rows, tabs and categories. Menus mark selection with a checkmark. Desktop menu highlights fill the row edge to edge on hover or keyboard focus, clipped only by the menu corners." },
   { state: "Disabled", visualRule: "100% opaque muted fill and accessible ink (never opacity-40/50/60)." },
   { state: "Invalid", visualRule: "1px --danger border and concise inline error text in --danger." },
   { state: "Read-Only / Offline", visualRule: "Solid neutral fill and solid muted indicator token; never translucent dot." },

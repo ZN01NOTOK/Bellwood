@@ -107,6 +107,22 @@ describe("界面标准：共用组件", () => {
     expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-pill", "h-8", "pointer-coarse:h-11"]));
   });
 
+  it("keeps the full model name and description available on desktop options", async () => {
+    const name = "Long model name ".repeat(5) + "Pro";
+    const description = "Supports long conversations";
+    render(
+      <Select defaultOpen>
+        <SelectTrigger aria-label="Model"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="pro" title={description}>{name}</SelectItem>
+        </SelectContent>
+      </Select>,
+    );
+    const option = await screen.findByRole("option", { name });
+    expect(option.title).toContain(name);
+    expect(option.title).toContain(description);
+  });
+
   it("uses a 20px menu and supports empty values", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

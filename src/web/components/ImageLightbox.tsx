@@ -3,7 +3,8 @@ import { ManagedImage } from "./ManagedImage.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { clampView, fitScaleOf, isPannable, steppedScale, wheelFactorOf, zoomAt, zoomPercentOf, type Size, type ZoomView } from "../image-zoom.ts";
-import { HEADER_ICON, LIGHTBOX_CLICK_SLOP_PX, LIGHTBOX_FIT } from "../limits.ts";
+import { HEADER_ICON, LIGHTBOX_CLICK_SLOP_PX, LIGHTBOX_FIT, LIGHTBOX_PAN_STEP_PX } from "../limits.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { X } from "../ui/icons.ts";
@@ -41,7 +42,7 @@ function useStage(stage: HTMLDivElement | null): Stage | null {
   return measured;
 }
 
-function useLightboxZoom(image: Size | null, stage: Stage | null) {
+function useLightboxZoom(image: Size | null, stage: Stage | null, mobile: boolean) {
   const [zoom, setZoom] = useState<Zoom>({ mode: "fit" });
   const size = stage?.size ?? null;
   const fit = image !== null && stage !== null ? fitScaleOf(image, stage.fitBox) : 1;
@@ -59,9 +60,12 @@ function useLightboxZoom(image: Size | null, stage: Stage | null) {
   const panTo = useCallback(
     (x: number, y: number) => {
       if (image === null || size === null) return;
-      setZoom({ mode: "free", view: clampView({ scale: viewRef.current.scale, x, y }, image, size) });
+      const current = viewRef.current;
+      const next = clampView({ scale: current.scale, x, y }, image, size);
+      if (!mobile && next.x === current.x && next.y === current.y) return;
+      setZoom({ mode: "free", view: next });
     },
-    [image, size],
+    [image, size, mobile],
   );
   return {
     view,
@@ -104,7 +108,8 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
   const [image, setImage] = useState<Size | null>(null);
   const [dragging, setDragging] = useState(false);
   const press = useRef<Press | null>(null);
-  const zoom = useLightboxZoom(image, useStage(stage));
+  const mobile = useMobileShell();
+  const zoom = useLightboxZoom(image, useStage(stage), mobile);
   const { view, viewRef, scaleTo, panTo, fit } = zoom;
 
   const pointOf = useCallback(
@@ -135,6 +140,11 @@ export function ImageLightbox({ file, open, onOpenChange }: { file: PreviewFile;
     else if (event.key === "-" || event.key === "_") scaleTo(steppedScale(view.scale, -1));
     else if (event.key === "0") fit();
     else if (event.key === "1") scaleTo(1);
+    else if (mobile || !zoom.pannable || event.shiftKey) return;
+    else if (event.key === "ArrowRight") panTo(view.x - LIGHTBOX_PAN_STEP_PX, view.y);
+    else if (event.key === "ArrowLeft") panTo(view.x + LIGHTBOX_PAN_STEP_PX, view.y);
+    else if (event.key === "ArrowDown") panTo(view.x, view.y - LIGHTBOX_PAN_STEP_PX);
+    else if (event.key === "ArrowUp") panTo(view.x, view.y + LIGHTBOX_PAN_STEP_PX);
     else return;
     event.preventDefault();
   };

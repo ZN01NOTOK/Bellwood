@@ -554,6 +554,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
 
     await user.click(within(confirm).getByRole("button", { name: "Keep going" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cancel this task graph?" })).toBeNull());
+    await waitFor(() => expect(within(sidePanel()).getByRole("button", { name: "More actions for 发布流水线" })).toHaveFocus());
     expect(graphCard()).toBeInTheDocument();
     expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(0);
 

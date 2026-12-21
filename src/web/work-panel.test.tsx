@@ -13,7 +13,7 @@ import {
   type TaskGraph,
   type TaskNode,
 } from "../shared/index.ts";
-import { createClient, localClient, type HubClient } from "./client.ts";
+import { ApiError, createClient, localClient, type HubClient } from "./client.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { CompletedTab } from "./components/CompletedTab.tsx";
 import { GateDecisionCard } from "./components/GateDecisionCard.tsx";
@@ -1740,6 +1740,48 @@ describe("InfoTab", () => {
 
     rerenderInfo({ page: "persona" });
     expect(await screen.findByRole("textbox", { name: "Memory" })).toBeInTheDocument();
+  });
+
+  async function confirmNewSession(user: ReturnType<typeof userEvent.setup>) {
+    const opener = screen.getByRole("button", { name: "New session" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog", { name: "Start a new session?" });
+    within(dialog).getByRole("button", { name: "New session" }).focus();
+    await user.keyboard("{Enter}");
+    return opener;
+  }
+
+  it.each([false, true])("keeps focus during handoff and respects focus moved before failure (move=%s)", async (move) => {
+    let reject!: (error: Error) => void;
+    const postRenewSession = vi.fn<HubClient["postRenewSession"]>(() => new Promise((_, fail) => { reject = fail; }));
+    const user = userEvent.setup();
+    renderInfo({}, { postRenewSession });
+    const opener = await confirmNewSession(user);
+    expect(postRenewSession).toHaveBeenCalledTimes(1);
+    expect(opener).toBeDisabled();
+    const group = screen.getByRole("group", { name: "New session" });
+    await waitFor(() => expect(group).toHaveFocus());
+    const other = screen.getByRole("button", { name: "Archive" });
+    if (move) {
+      await user.tab();
+      expect(other).toHaveFocus();
+    }
+    reject(new ApiError(503, { code: "unavailable", text: "Handoff unavailable", raw: "" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Handoff unavailable");
+    expect(opener).toBeEnabled();
+    expect(move ? other : opener).toHaveFocus();
+  });
+
+  it("retains focus when the handoff starts after the request succeeds", async () => {
+    const { rerenderInfo } = renderInfo({}, { postRenewSession: async () => ({ handoverId: 30 }) });
+    const opener = await confirmNewSession(userEvent.setup());
+    await waitFor(() => expect(opener).toHaveFocus());
+    rerenderInfo({ renewing: true });
+    expect(opener).toBeDisabled();
+    expect(screen.getByRole("group", { name: "New session" })).toHaveFocus();
+    rerenderInfo({ renewing: false });
+    expect(opener).toHaveFocus();
   });
 
   it("shows New session and a red Archive, and the archive status group for an archived PM", async () => {

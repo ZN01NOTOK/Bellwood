@@ -91,7 +91,7 @@ function EarlierWorkersPopover({
                 {content}
               </button>
             ) : (
-              <span key={wid} className="flex h-8 items-center gap-2 px-2 type-meta">
+              <span key={wid} className="worker-history-label flex h-8 items-center gap-2 px-2 type-meta">
                 {content}
               </span>
             );

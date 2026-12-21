@@ -34,7 +34,7 @@ export function ComposerMenu({
   }, [menu.activeIndex, menu.items]);
 
   return (
-    <div className="mb-2 rounded-sm border border-border bg-background p-1.5 shadow-[var(--shadow-overlay)]">
+    <div className="composer-suggestions mb-2 rounded-sm border border-border bg-background p-1.5 shadow-[var(--shadow-overlay)]">
       {menu.items.length === 0 ? (
         <p className="flex h-9 items-center px-3 text-minor text-muted-foreground">{text.empty}</p>
       ) : (

@@ -1,6 +1,7 @@
 import * as SelectPrimitive from "@radix-ui/react-select";
-import type * as React from "react";
+import * as React from "react";
 import { cn } from "../lib/utils.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Check, ChevronDown, ChevronUp } from "./icons.ts";
 
 // Radix Select treats value="" as cleared/placeholder, so map empty option values transparently.
@@ -83,6 +84,8 @@ export function SelectScrollDownButton({ className, ...props }: React.ComponentP
   );
 }
 
+const DesktopMenu = React.createContext(false);
+
 export function SelectContent({
   className,
   children,
@@ -91,6 +94,7 @@ export function SelectContent({
   collisionPadding = 12,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const desktop = !useMobileShell();
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -99,13 +103,16 @@ export function SelectContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
+          desktop && "desktop-menu",
           "pointer-events-auto relative z-50 max-h-(--radix-select-content-available-height) min-w-[var(--radix-select-trigger-width)] max-w-[min(22.5rem,var(--radix-select-content-available-width))] wrap-anywhere overflow-x-hidden overflow-y-auto rounded-menu bg-[var(--menu)] text-foreground shadow-[var(--shadow-overlay)] outline-none",
           className,
         )}
         {...props}
       >
         <SelectScrollUpButton />
-        <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Viewport className={desktop ? undefined : "p-1"}>
+          <DesktopMenu value={desktop}>{children}</DesktopMenu>
+        </SelectPrimitive.Viewport>
         <SelectScrollDownButton />
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
@@ -113,27 +120,35 @@ export function SelectContent({
 }
 
 export function SelectSeparator({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Separator>) {
+  const desktop = React.useContext(DesktopMenu);
   return (
     <SelectPrimitive.Separator
       data-slot="select-separator"
-      className={cn("-mx-1 my-1 h-px bg-border", className)}
+      className={cn("my-1 h-px bg-border", !desktop && "-mx-1", className)}
       {...props}
     />
   );
 }
 
-export function SelectItem({ className, children, value, detail, ...props }: React.ComponentProps<typeof SelectPrimitive.Item> & { detail?: React.ReactNode }) {
+export function SelectItem({ className, children, value, detail, title, ...props }: React.ComponentProps<typeof SelectPrimitive.Item> & { detail?: React.ReactNode }) {
+  const desktop = React.useContext(DesktopMenu);
+  let itemTitle = title;
+  if (desktop && typeof children === "string" && !title?.includes(children)) {
+    itemTitle = title ? `${children}\n${title}` : children;
+  }
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
       value={encodeValue(value) ?? ""}
+      title={itemTitle}
       className={cn(
-        "relative flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-pill py-1 pr-8 pl-3 type-row select-none data-[disabled]:pointer-events-none data-[disabled]:text-disabled-foreground hover:bg-hover-strong focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] pointer-coarse:min-h-11",
+        "relative flex min-h-8 w-full cursor-pointer items-center gap-2 py-1 type-row select-none data-[disabled]:pointer-events-none data-[disabled]:text-disabled-foreground focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] pointer-coarse:min-h-11",
+        desktop ? "pr-9 pl-4 data-[highlighted]:bg-hover-strong" : "rounded-pill pr-8 pl-3 hover:bg-hover-strong",
         className,
       )}
       {...props}
     >
-      <span data-slot="select-item-indicator" className="absolute right-2 flex size-4 items-center justify-center">
+      <span data-slot="select-item-indicator" className={cn("absolute flex size-4 items-center justify-center", desktop ? "right-3" : "right-2")}>
         <SelectPrimitive.ItemIndicator>
           <Check className="size-4 text-brand-ink" aria-hidden="true" />
         </SelectPrimitive.ItemIndicator>

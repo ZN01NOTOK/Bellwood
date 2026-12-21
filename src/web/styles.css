@@ -792,6 +792,48 @@ code {
   background: var(--foreground-soft);
   box-shadow: 0 0 0 2px var(--background);
 }
+[data-shell="desktop"] .composer-suggestions:has([role="listbox"]) {
+  overflow: hidden;
+  padding: 0;
+}
+[data-shell="desktop"] .composer-suggestions [role="option"] {
+  padding-inline: 1.125rem;
+}
+.desktop-menu, .desktop-menu .menu-actions {
+  padding: 0;
+}
+.desktop-menu :is(button, a) {
+  border-radius: 0;
+  padding-inline: 1rem;
+  outline-offset: -2px;
+  transition: none;
+}
+.desktop-menu :is(button, a):focus-visible {
+  background-color: var(--hover);
+}
+.desktop-menu:has(:focus-visible) :is(button, a):hover:not(:focus-visible, :disabled) {
+  background-color: initial;
+}
+/* Carry outer corners through list wrappers, skipping the style tag Radix inserts before its viewport. */
+.desktop-menu :nth-child(1 of :not(style)):is(:focus-visible, :has(:focus-visible)) {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+.desktop-menu :last-child:is(:focus-visible, :has(:focus-visible)) {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+.desktop-menu .side-chat-menu-row,
+.desktop-menu [role="status"],
+.desktop-menu .worker-history-label {
+  padding-inline: 0.75rem;
+}
+.desktop-menu .side-chat-menu-sep {
+  margin-inline: 0.75rem;
+}
+.desktop-menu [data-slot="select-item"]:not([data-disabled]) > span:last-child {
+  @apply truncate;
+}
 .side-chat-menu-row {
   display: flex;
   width: 100%;
@@ -3744,11 +3786,12 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   box-shadow: var(--shadow-overlay-lift);
 }
 .settings-value-option {
-  border-radius: var(--radius-sm);
   font-size: var(--text-nav);
   font-weight: 400;
 }
-.settings-value-option:is(:hover, [data-highlighted]) { background: var(--preferences-hover); }
+.settings-value-menu:not(.desktop-menu) .settings-value-option { border-radius: var(--radius-sm); }
+.settings-value-menu:not(.desktop-menu) .settings-value-option:hover,
+.settings-value-option[data-highlighted] { background: var(--preferences-hover); }
 .settings-value-option [data-slot="select-item-indicator"] svg { color: var(--foreground); }
 .settings-version-row > .info-actions {
   min-width: 0;

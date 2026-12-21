@@ -782,6 +782,57 @@ await describe("side chat in the workbench", async () => {
     assert.deepEqual(unexpected, []);
   });
 
+  await it("fills desktop menus to both edges on hover and keyboard focus", async t => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    await page.goto(daemon.loginUrl);
+    await page.goto(daemon.origin + "/#/c/" + ids["c.lin"]);
+    await using cleanup = new AsyncDisposableStack();
+    await startSideChat(page, "A long title ".repeat(8), cleanup);
+    await page.getByRole("button", { name: "Side chats, 1 open" }).click();
+    const menu = page.getByRole("dialog", { name: "Side chats" });
+    const action = menu.getByRole("button", { name: "New side chat" });
+    await action.hover();
+    const measure = (target: Locator) => target.evaluate(el => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      const { borderTopLeftRadius, borderBottomLeftRadius, backgroundColor } = el.ownerDocument.defaultView.getComputedStyle(el);
+      return { left, right, top, bottom, borderTopLeftRadius, borderBottomLeftRadius, backgroundColor, keyboard: el.matches(":focus-visible") };
+    });
+    const checkFill = async (panel: Locator, item: Locator) => {
+      const [box, row] = await Promise.all([measure(panel), measure(item)]);
+      assert.equal(row.left, box.left);
+      assert.equal(row.right, box.right);
+      assert.equal(row.borderTopLeftRadius, row.keyboard && row.top === box.top ? box.borderTopLeftRadius : "0px");
+      assert.equal(row.borderBottomLeftRadius, row.keyboard && row.bottom === box.bottom ? box.borderBottomLeftRadius : "0px");
+      assert.notEqual(row.backgroundColor, "rgba(0, 0, 0, 0)");
+      assert.notEqual(row.backgroundColor, box.backgroundColor);
+    };
+    await checkFill(menu, action);
+    const chat = menu.getByRole("list").getByRole("button");
+    const resting = (await measure(chat)).backgroundColor;
+    await chat.hover();
+    await checkFill(menu, chat);
+    await page.keyboard.press("Tab");
+    await checkFill(menu, action.and(page.locator(":focus-visible")));
+    assert.ok(await chat.evaluate(el => el.matches(":hover")));
+    assert.equal((await measure(chat)).backgroundColor, resting);
+    await action.hover();
+    await page.keyboard.press("Shift+Tab");
+    await checkFill(menu, chat.and(page.locator(":focus-visible")));
+    assert.ok(await action.evaluate(el => el.matches(":hover")));
+    assert.equal((await measure(action)).backgroundColor, resting);
+    await page.keyboard.press("Escape");
+    await openSettings(page);
+    await page.getByRole("combobox", { name: "Theme" }).click();
+    const list = page.getByRole("listbox");
+    const light = list.getByRole("option", { name: "Light", exact: true });
+    await light.hover();
+    await checkFill(list, light);
+    await page.keyboard.press("Home");
+    await checkFill(list, list.getByRole("option", { name: "Dark", exact: true }).and(page.locator(":focus-visible")));
+    assert.equal((await measure(light)).backgroundColor, "rgba(0, 0, 0, 0)");
+  });
+
   await it("returns from two nested side chats to the original Worker one panel at a time", async t => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     t.after(() => page.close());

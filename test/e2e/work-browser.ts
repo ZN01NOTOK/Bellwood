@@ -164,6 +164,23 @@ for (const { input, hasTouch, folderPicker } of newPmCases) void it("checks desk
   await checkNewPmLayout(page, daemon.loginUrl, hasTouch, folderPicker);
 });
 
+void it("shows the full name of a disabled offline device in the desktop New PM menu", async t => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 560 } });
+  t.after(() => page.close());
+  const name = "DevelopmentMachine".repeat(4) + "-West";
+  const id = "0f0e0d0c-0b0a-4908-8706-050403020100";
+  await page.route("**/api/devices", route => route.fulfill({ json: { devices: [
+    { id, name, self: false, platform: "linux", online: false, link: null, fingerprint: null },
+  ] } }));
+  await page.goto(daemon.loginUrl);
+  await page.getByRole("button", { name: "New project manager" }).first().click();
+  await page.getByRole("combobox", { name: "Device" }).click();
+  const option = page.getByRole("option", { name });
+  assert.ok(await option.isDisabled());
+  const label = option.getByText(name);
+  assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+});
+
 void it("tracks keyboard and pointer focus through the desktop New PM model menu", async t => {
   const page = await browser.newPage({ viewport: { width: 960, height: 560 }, colorScheme: "light" });
   t.after(() => page.close());

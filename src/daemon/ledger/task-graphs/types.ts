@@ -104,7 +104,7 @@ export interface ProgressResult {
     key: TaskNodeKey;
     slot: string;
     position: number;
-    holder: import("./slots.ts").SlotHolder;
+    holder: import("./slots.ts").SlotHolder | null;
     then: "start" | "pm";
   }>;
 }

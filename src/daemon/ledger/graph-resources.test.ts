@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
 import { createWorkerExit } from "../worker-exit.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
-import { freeSlotsWithWaiters, slotConflictOf, slotHolderOf } from "./task-graphs/slots.ts";
+import { freeSlotsWithWaiters, slotConflictOf, slotHolderOf, slotWaitersOf } from "./task-graphs/slots.ts";
 import * as workers from "./workers/ctx.ts";
 import * as exits from "./workers/exit-evidence.ts";
 import { tryReleaseIn } from "./workers/resources.ts";
@@ -48,6 +48,145 @@ function start(requestId = "first", slot = "lab") {
   const dispatchScope = f.ledger.inspectDispatch!(f.pm.sessionId, job);
   return f.ledger.hubCall(f.pm.sessionId, "worker.start", job, { dispatchScope, workspace }).data.worker;
 }
+
+function queueRows(db = f.db) {
+  return db.all(`SELECT n.graph_id, n.status, n.waiting_for, n.active_worker_id, s.queued_at
+    FROM task_graph_steps n JOIN task_graph_step_slots s ON s.step_id=n.id
+    WHERE s.queued_at IS NOT NULL ORDER BY s.queued_at,s.step_id`);
+}
+
+function freeQueue() {
+  mkdirSync(join(f.folder, ".git"));
+  writeFileSync(join(f.folder, ".git", "HEAD"), "a".repeat(40) + "\n");
+  const owner = graph("Manual", { brief: undefined });
+  const second = graph("Second", { brief: undefined });
+  f.hub("graph.patch", { graphId: second.id, specJson: JSON.stringify({ updateSteps: [{ key: "use", brief: "Later" }] }) });
+  f.db.run("UPDATE task_graph_steps SET status='running',waiting_for=NULL WHERE graph_id=?", owner.id);
+  const first = graph("First");
+  f.advance(100);
+  f.hub("worker.start", { graphId: second.id, node: "use" });
+  f.db.run("UPDATE task_graph_steps SET status='waiting',waiting_for='pm' WHERE graph_id=?", owner.id);
+  expect(freeSlotsWithWaiters(f.db)).toEqual(["lab"]);
+  return [first.id, second.id] as const;
+}
+
+it("preserves a free FIFO across repeated observer and switch changes before dispatching only its head", async () => {
+  const queuedAt = f.now();
+  const [first, second] = freeQueue();
+  const original = queueRows();
+  const messages = (db = f.db) => db.all("SELECT id FROM messages WHERE conversation_id=?", f.pm.conversation.id);
+  expect(original).toEqual([first, second].map((graph_id, i) => ({
+    graph_id, status: "pending", waiting_for: null, active_worker_id: null, queued_at: queuedAt + i * 100,
+  })));
+  const paths = { stateDir: f.root, dbFile: join(f.root, "queued.sqlite") };
+  f.db.run("VACUUM INTO ?", paths.dbFile);
+  for (const [resourceClaims, observed] of [[false, true], [true, false], [false, false], [true, true]] as const) {
+    Object.assign(WORK_CAPABILITIES, { resourceClaims });
+    const { db } = openStore(paths);
+    const runtime = createWorkerExit(db, observed ? () => { throw Error("Unexpected launch"); } : undefined);
+    const ledger = createLedger(db, { workerExit: runtime, userHome: f.root, dataHome: join(f.root, "state"),
+      pmHomeRoot: join(f.root, "pm"), worktreesDir: join(f.root, "worktrees"), osSandboxed: () => true });
+    try {
+      const commit = (label: string) => ledger.createPm({ name: `${label}-${resourceClaims}-${observed}`, persona: "" });
+      commit("Before");
+      expect(queueRows(db)).toEqual(original);
+      const changes: number[] = [];
+      ledger.onChange(change => { if (change.type === "task_graph.updated") changes.push(change.data.graph.id); });
+      ledger.recoverAfterRestart();
+      expect(changes).toContain(second);
+      changes.length = 0;
+      commit("After");
+      commit("Again");
+      expect(changes).toEqual([]);
+      if (resourceClaims && observed) {
+        expect(queueRows(db)).toEqual([original[1]]);
+        expect(slotHolderOf(db, "lab")).toMatchObject({ graphId: first });
+        expect(db.all("SELECT * FROM workers")).toHaveLength(1);
+        expect(db.all("SELECT * FROM actions WHERE type='worktree.create'")).toHaveLength(1);
+        expect(db.all("SELECT * FROM worker_resource_holds")).toHaveLength(1);
+      } else {
+        expect(queueRows(db)).toEqual(original);
+        expect(slotHolderOf(db, "lab")).toBeNull();
+        expect(freeSlotsWithWaiters(db)).toEqual([]);
+        expect(db.all("SELECT * FROM workers")).toEqual([]);
+        expect(db.all("SELECT * FROM worker_resource_holds")).toEqual([]);
+        expect(messages(db)).toEqual(messages());
+      }
+    } finally { ledger.close(); await runtime.close(); db.close(); }
+  }
+});
+
+it.each(["disabled", "stopping"])("keeps queue positions on recompute and manual dispatch while %s", mode => {
+  const [first, second] = freeQueue();
+  const original = queueRows();
+  if (mode === "disabled") Object.assign(WORK_CAPABILITIES, { resourceClaims: false });
+  else exit.stopLaunching();
+  const patch = (spec: object) => f.ledger.hubCall(f.pm.sessionId, "graph.patch", { graphId: first, specJson: JSON.stringify(spec) }, { workspace });
+  const manual = (graphId: number) => f.ledger.hubCall(f.pm.sessionId, "worker.start", { graphId, node: "use" }, { workspace });
+  expect(patch({ title: "Edited" }).text).toContain("资源监护");
+  expect(() => manual(first)).toThrow(/资源监护/);
+  expect(() => manual(second)).toThrow(/资源监护/);
+  expect(() => f.db.run("UPDATE task_graph_steps SET status='running' WHERE graph_id=?", second)).toThrow(/slot_held/);
+  expect(queueRows()).toEqual(original);
+  f.advance(100);
+  const third = graph("Third");
+  expect(third.nodes[0]!.status).toBe("pending");
+  expect(third.nodes[0]!.slotQueue).toBeUndefined();
+  expect(slotWaitersOf(f.db, "lab").map(row => row.graph_id)).toEqual([first, second, third.id]);
+  expect(graph("Fresh", { slot: "other" }).nodes[0]).toMatchObject({ status: "waiting", waitingFor: "pm" });
+  f.ledger.archivePm(f.pm.pm.id);
+  expect(slotWaitersOf(f.db, "lab")).toEqual([]);
+  f.ledger.unarchivePm(f.pm.pm.id);
+  expect(queueRows().slice(0, 2)).toEqual(original);
+  patch({ addSteps: [{ key: "before", title: "Before", deps: [] }], addEdges: [{ from: "before", to: "use" }] });
+  f.hub("graph.cancel", { graphId: third.id });
+  expect(queueRows()).toEqual([original[1]]);
+  expect(f.db.all("SELECT * FROM workers")).toEqual([]);
+  if (mode === "disabled") {
+    Object.assign(WORK_CAPABILITIES, { resourceClaims: true });
+    w.write(() => {});
+    expect(slotHolderOf(f.db, "lab")).toMatchObject({ graphId: second });
+  }
+});
+
+it("keeps a real dispatch rejection actionable after the queue resumes", () => {
+  const [first, second] = freeQueue();
+  Object.assign(WORK_CAPABILITIES, { resourceClaims: false });
+  f.hub("graph.patch", { graphId: first, specJson: JSON.stringify({ updateSteps: [{ key: "use", readonly: true }] }) });
+  expect(queueRows()).toHaveLength(2);
+  Object.assign(WORK_CAPABILITIES, { resourceClaims: true });
+  w.write(() => {});
+  expect(f.hub("graph.show", { graphId: first }).data.graph.nodes[0]).toMatchObject({ status: "waiting", waitingFor: "pm", activeWorkerId: null });
+  expect(slotHolderOf(f.db, "lab")).toMatchObject({ graphId: second });
+  expect(queueRows()).toEqual([]);
+  expect(f.db.all("SELECT id FROM messages WHERE text LIKE '%自动开工未成功%'")).toHaveLength(1);
+});
+
+it("allows verified release after disabling new claims but refuses fresh claims and skips no waiter", () => {
+  const owner = start();
+  const e = exit.current(owner.id)!;
+  f.ledger.onWorktreeCreated(owner.id, "abc", undefined, e.executionId);
+  f.db.run("UPDATE actions SET status='done'");
+  f.db.run("UPDATE messages SET status='replied' WHERE id=?", f.messageOf(owner.id));
+  const first = graph("Next");
+  const second = graph("Last");
+  const original = queueRows();
+  Object.assign(WORK_CAPABILITIES, { resourceClaims: false });
+  expect(() => start("new", "other")).toThrow(/resourceClaims/);
+  const drain = evidence.drain(e)!;
+  expect(w.write(() => tryReleaseIn(f.db, evidence, "lab", drain, () => false))).toBe(false);
+  expect(slotHolderOf(f.db, "lab")).toEqual({ busy: true });
+  expect(w.write(() => tryReleaseIn(f.db, evidence, "lab", drain, () => true))).toBe(true);
+  expect(slotHolderOf(f.db, "lab")).toBeNull();
+  expect(() => f.hub("worker.send", { workerId: owner.id, text: "More" })).toThrow();
+  expect(queueRows()).toEqual(original);
+  Object.assign(WORK_CAPABILITIES, { resourceClaims: true });
+  expect(() => start("cut")).toThrow(/正忙/);
+  w.write(() => {});
+  expect(slotHolderOf(f.db, "lab")).toMatchObject({ graphId: first.id });
+  expect(slotWaitersOf(f.db, "lab").map(row => row.graph_id)).toEqual([second.id]);
+  expect(exit.allowed(e.sessionId, undefined, e.executionId)).toBe(false);
+});
 
 it("keeps a detached predecessor ahead of graph and independent contenders", () => {
   const a = graph("First");

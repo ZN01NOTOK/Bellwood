@@ -86,6 +86,6 @@ export function prepareResources(db: Db, exit?: WorkerExit, processes?: string) 
       quarantine(db, row.worker_id, row.slot, `step:${row.step_id}:worker:${row.worker_id}`);
     }
   });
-  beginResourceRecovery(db);
+  beginResourceRecovery(db, runtime.gate.available);
   return runtime;
 }

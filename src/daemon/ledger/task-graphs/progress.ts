@@ -246,7 +246,7 @@ function advanceReadyStepIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, node:
     return;
   }
   const admission = admitStep(g.db, node.graph_id, node.node_key);
-  if (admission.kind === "queued") {
+  if (admission.kind !== "admitted") {
     queueStep(g.db, node.id, run.t);
     const { slot, position, holder } = admission;
     run.result.queued.push({ key: node.node_key, slot, position, holder, then: outcome });

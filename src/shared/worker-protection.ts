@@ -6,15 +6,15 @@ import type { WorkCapabilities } from "./task-groups.ts";
 export const slotName = z.string().max(STEP_SLOT_NAME_MAX_CHARS).regex(/^[a-z0-9-]+$/);
 export const BRANCH_NAME_RE = /^(?![-./])(?!.*(?:\.\.|\/\/|@\{|\/\.))(?!.*(?:[/.]|\.lock)$)[^\s\p{Cc}~^:?*[\\]+$/u;
 const branch = z.string().max(MAX_STEP_BASE_CHARS).regex(BRANCH_NAME_RE);
-const target = { branch, expectedCommit: z.string().regex(/^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/) };
-const review = z.discriminatedUnion("scope", [
-  z.strictObject({ ...target, scope: z.literal("local") }),
-  z.strictObject({ ...target, scope: z.literal("remote"), remote: branch, prUrl: z.url().optional() }),
+export const reviewTarget = z.strictObject({ branch, expectedCommit: z.string().regex(/^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/) });
+export const reviewRequest = z.discriminatedUnion("scope", [
+  reviewTarget.extend({ scope: z.literal("local") }),
+  reviewTarget.extend({ scope: z.literal("remote"), remote: branch, prUrl: z.url().optional() }),
 ]);
 const id = z.number().int().positive();
 const takeover = z.strictObject({ fromWorkerId: id, workspaceRevision: id });
 export type StartProtection = {
-  review?: z.infer<typeof review>;
+  review?: z.infer<typeof reviewRequest>;
   takeover?: z.infer<typeof takeover>;
   slot?: string;
 };
@@ -40,7 +40,7 @@ export function workerProtections(command: string, body: Record<string, unknown>
   if ((has("review") || has("takeover")) && (body.noWorktree || body.noOuterSandbox)) return "审查和接手需要独立工作目录和外层沙箱";
   const required: Protection[] = [];
   if (has("review")) {
-    if (!review.safeParse(body.review).success) return "请核对审查分支、完整提交号和核验范围";
+    if (!reviewRequest.safeParse(body.review).success) return "请核对审查分支、完整提交号和核验范围";
     required.push("review");
   }
   if (has("takeover")) {

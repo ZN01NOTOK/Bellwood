@@ -46,7 +46,9 @@ async function localHead(repo: string, branch: string): Promise<string | null> {
 const SSH_OVER_HTTPS: Readonly<Record<string, string>> = { "github.com": "ssh.github.com:443" };
 
 function sameForge(source: URL, pr: URL): boolean {
-  if (source.host === pr.host) return true;
+  // URL parsing keeps an explicit port for ssh:, so the default port 22 must be dropped to match the forge's implicit endpoint.
+  const defaultSsh = source.protocol === "ssh:" && source.port === "22" && Object.hasOwn(SSH_OVER_HTTPS, source.hostname);
+  if ((defaultSsh ? source.hostname : source.host) === pr.host) return true;
   return pr.protocol === "https:" && source.protocol === "ssh:" && source.username === "git" && source.password === "" &&
     Object.hasOwn(SSH_OVER_HTTPS, pr.host) && SSH_OVER_HTTPS[pr.host] === source.host;
 }

@@ -127,6 +127,28 @@ it("accepts the documented SSH-over-HTTPS endpoint only for its forge, user, por
   }
 });
 
+it("treats an explicit default SSH port on github.com like the implicit one and nothing else", async () => {
+  const url = "https://github.com/org/repo/pull/7";
+  fakePr(url, "git@github.com:org/repo.git");
+  const request = { ...remote(), prUrl: url };
+  const implicit = await start(request);
+  git("-C", repo, "remote", "set-url", "up", "ssh://git@github.com:22/org/repo.git");
+  expect(await start(request)).toMatchObject({ remote: { name: "up", sha: h1 }, pr: implicit.pr });
+  for (const source of [
+    "ssh://git@github.com:2222/org/repo.git", "ssh://git@github.com:443/org/repo.git", "ssh://git@ssh.github.com:22/org/repo.git",
+    "ssh://git@ssh.github.com:2222/org/repo.git", "ssh://git@github.com:22/fork/repo.git", "ssh://git@github.com:22/org/other.git",
+    "ssh://git@forge.invalid:22/org/repo.git", "ssh://git@github.com.invalid:22/org/repo.git",
+  ]) {
+    git("-C", repo, "remote", "set-url", "up", source);
+    expect(await resolveReviewTarget(repo, request), source).toMatchObject({ state: "invalid", reason: "pr" });
+  }
+});
+
+it("keeps an explicit SSH port significant on other forges", async () => {
+  fakePr(prUrl, "ssh://git@forge.invalid:22/org/repo.git");
+  expect(await resolveReviewTarget(repo, { ...remote(), prUrl })).toMatchObject({ state: "invalid", reason: "pr" });
+});
+
 it("detects an OPEN PR that switched heads", async () => {
   const pr = fakePr();
   const request = { ...remote(), prUrl };
@@ -283,7 +305,8 @@ it("rechecks the recorded repository by the same rule instead of a substitute th
   expect(await withHooks(hooks, () => verifyReviewTarget(repo, checkout, snapshot))).toMatchObject({ state: "invalid", observedSha: h3 });
 });
 
-it("keeps credentials from the recorded address off every git command line and out of the result", async () => {
+it("keeps credentials from the recorded address off the initial git command lines the daemon starts and out of the result", async () => {
+  // Only the git processes the daemon launches are logged; https is refused before git would spawn a transport helper, whose argv is not observed.
   bare("up");
   const secret = "s3cret-token";
   git("-C", repo, "remote", "set-url", "up", `https://user:${secret}@forge.invalid/org/repo.git`);

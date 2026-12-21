@@ -63,6 +63,13 @@ function renderRailTools(onOpenUpdates = vi.fn()) {
 beforeEach(() => localStorage.removeItem(UPDATE_DISMISSED_KEY));
 afterEach(() => vi.useRealTimers());
 
+it("keeps icon hints without repeating the visible account label", () => {
+  serve(null);
+  renderRailTools();
+  expect(screen.getByRole("button", { name: "Account" })).not.toHaveAttribute("title");
+  for (const name of ["Usage", "Settings"]) expect(screen.getByRole("button", { name })).toHaveAttribute("title", name);
+});
+
 describe("Updates settings group", () => {
   it("offers the installer, its checksum, and release notes for a bundled install; skipping keeps the offer but hides the reminder", async () => {
     serve(bundledUpdate());

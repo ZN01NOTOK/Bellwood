@@ -1687,6 +1687,14 @@ describe("InfoTab", () => {
     };
   }
 
+  it("omits the subtitle only for an exact match of the original names", async () => {
+    const { container, rerenderInfo } = renderInfo({ project: { ...PROJECT, name: PM.name } });
+    await screen.findByRole("button", { name: /^Model\b/ });
+    expect(container.querySelector(".info-id p")).toBeNull();
+    rerenderInfo({ project: { ...PROJECT, name: PM.name + " " } });
+    expect(container.querySelector(".info-id p")).toHaveAttribute("title", PM.name + " ");
+  });
+
   it("shows name, project, and the two row groups", async () => {
     const { client } = renderInfo();
     expect(screen.queryByRole("button", { name: "Change look" })).toBeNull();

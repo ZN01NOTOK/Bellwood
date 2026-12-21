@@ -26,6 +26,7 @@ import type { HubClient } from "../client.ts";
 import { errorText } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
+import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Blocks, ChevronDown, ChevronRight, Info, Loader2 } from "../ui/icons.ts";
@@ -192,7 +193,7 @@ function UnitRow({
 
 function CompactCapabilityGroup({ section, summary, children }: {
   section: CapabilitySection;
-  summary: string;
+  summary: ReactNode;
   children: ReactNode;
 }) {
   const id = section.id.startsWith("vendor:") ? section.id.slice("vendor:".length) : null;
@@ -233,7 +234,12 @@ function SectionGroup({
   const units = section.units.map((unit) => (
     <UnitRow key={unit.id} unit={unit} view={view} expanded={searching} compact={compact} disabled={disabled} onApply={onApply} />
   ));
-  const summary = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
+  const mobile = useMobileShell();
+  const only = section.units.length === 1 ? section.units[0] : undefined;
+  const repeated = !mobile && only?.controllable && !only.single
+    && only.enabled === section.enabled && only.controllableTotal === section.controllableTotal;
+  const label = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
+  const summary = repeated ? <span className="group-data-[state=open]:hidden">{label}</span> : label;
   if (compact && !searching) return <CompactCapabilityGroup section={section} summary={summary}>{units}</CompactCapabilityGroup>;
   if (section.secondary && !searching) {
     return (
@@ -288,6 +294,7 @@ export function CapabilitiesPanel({
   compact = false,
   disabled = false,
   onEditDefaults,
+  toolbarAction,
 }: {
   scope: CapabilityScope;
   client?: HubClient;
@@ -295,11 +302,30 @@ export function CapabilitiesPanel({
   compact?: boolean;
   disabled?: boolean;
   onEditDefaults?: () => void;
+  toolbarAction?: ReactNode;
 }) {
   const { data: view, error, isPending, refetch } = useCapabilitiesView(scope, true, client);
   const editor = useCapabilityEditor(scope, client);
   const [query, setQuery] = useState("");
-  if (view === undefined) return <PanelStatus pending={isPending} error={error} onRetry={() => void refetch()} />;
+  // Keep the focused settings action mounted when sections appear before the toolbar.
+  const toolbar = (
+    <div key="toolbar" className={view === undefined ? "flex justify-end" : "info-toolbar flex items-center gap-3 py-2"}>
+      {view !== undefined && (
+        <>
+          <SearchField label="Search capabilities" value={query} onChange={setQuery} />
+          <Button type="button" variant="ghost" size="sm" className="info-toolbar-action" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
+            {editor.refreshing && <Loader2 className="size-4" aria-hidden="true" />}
+            Refresh
+          </Button>
+        </>
+      )}
+      {toolbarAction}
+    </div>
+  );
+  if (view === undefined) return <>
+    {toolbarAction && toolbar}
+    <PanelStatus pending={isPending} error={error} onRetry={() => void refetch()} />
+  </>;
   const searching = query.trim() !== "";
   const all = capabilitySections(view, lead);
   const sections = filterCapabilitySections(all, query);
@@ -325,13 +351,7 @@ export function CapabilitiesPanel({
           onReset={editor.reset}
         />
       )}
-      <div className="info-toolbar flex items-center gap-3 py-2">
-        <SearchField label="Search capabilities" value={query} onChange={setQuery} />
-        <Button type="button" variant="ghost" size="sm" className="info-toolbar-action" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
-          {editor.refreshing && <Loader2 className="size-4" aria-hidden="true" />}
-          Refresh
-        </Button>
-      </div>
+      {toolbar}
       {editor.error && <RowError error={editor.error} />}
       {sections.length === 0 && <PanelState variant="empty" message={searching ? "No matches" : "No capabilities found"} />}
       {sections.map((section) => (

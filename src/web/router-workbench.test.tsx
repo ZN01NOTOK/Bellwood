@@ -295,6 +295,41 @@ afterEach(() => {
 });
 
 describe("Router 第 2 波：路由与默认落地页", () => {
+  it("keeps Open in Settings focused when the selected Router host becomes ready", async () => {
+    const { localApi, tokyoApi } = installFleet({ tokyo: makeSnapshot({}) });
+    localApi.account = () => ({
+      status: 200,
+      body: {
+        state: "signed_in", login: { provider: "github", userId: "1", login: "alice" },
+        accountId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaa", relayUrl: "https://relay.example", relay: "connected",
+        devices: [], approvals: [], centerPriority: [TOKYO_ID, LOCAL_ID], feishuHolder: TOKYO_ID,
+      },
+    });
+    let connect = () => {};
+    const pending = new Promise<void>((resolve) => { connect = resolve; });
+    const state = tokyoApi!.state;
+    tokyoApi!.state = () => pending.then(state);
+    const user = userEvent.setup();
+    await openRouter();
+    const trigger = await screen.findByRole("button", { name: "Router capabilities" });
+    await within(trigger.closest("header")!).findByText("Connecting…");
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const popover = within(await screen.findByRole("dialog", { name: "Router capabilities" }));
+    const action = () => popover.getByRole("button", { name: "Open in Settings" });
+    await waitFor(() => expect(action()).toHaveFocus());
+    expect(tokyoApi!.callsTo("GET", /^\/api\/router\/capabilities$/)).toHaveLength(0);
+    connect();
+    await popover.findByRole("searchbox", { name: "Search capabilities" });
+    act(openSockets);
+    expect(tokyoApi!.callsTo("GET", /^\/api\/router\/capabilities$/)).toHaveLength(1);
+    expect(action()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const settings = within(await screen.findByRole("dialog", { name: "Settings" }));
+    expect(settings.getByRole("tab", { name: "Router" })).toHaveAttribute("aria-selected", "true");
+    expect(await settings.findByText("Hosted on Tokyo")).toBeVisible();
+  });
+
   it("电脑外壳空 hash 展示 Router，网址不变，呈现纯白碳黑中性调、无右栏，全空时居中展示 All clear、不渲染 Needs You 托盘", async () => {
     const { localApi } = installFleet({});
     const beforeLen = window.history.length;
@@ -452,6 +487,14 @@ describe("Needs You 托盘", () => {
   });
 
   it("第一张完整展开、其余收成一行；三合一拍板、失败回滚保留草稿、拍掉一张下一张自动展开、点一行换它展开、离线设备灰态禁用，不用拼接符", async () => {
+    const measure = new WeakMap<Element, () => void>();
+    class ResizeProbe extends ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback);
+        this.observe = (target) => measure.set(target, () => callback([], this));
+      }
+    }
+    vi.spyOn(globalThis, "ResizeObserver").mockImplementation(ResizeProbe);
     const now = Date.now();
     const d1 = makeDecisionItem({ id: 101, question: "接口节流窗口设多少？", options: ["(Recommended) 70ms", "150ms"], createdAt: now - 60_000 });
     const d2 = makeDecisionItem({ id: 102, question: "是否同步更新文档？", options: ["立即更新", "下轮再补"], createdAt: now - 120_000 });
@@ -505,10 +548,22 @@ describe("Needs You 托盘", () => {
     expect(routerScroll!.contains(timeline())).toBe(true);
     expect(timeline().className).not.toContain("overflow-y-auto");
 
-    // 只有第一张是卡片，其余是紧凑预览（问题第一行截断，全文在 title）。
     expect(tray.querySelectorAll("article")).toHaveLength(1);
     const rows = within(tray).getAllByRole("button", { expanded: false });
-    expect(rows.map((r) => r.querySelector("[title]")?.getAttribute("title"))).toEqual(["是否同步更新文档？", "保留多少天历史？", "远端离线时的待决卡"]);
+    const questions = ["是否同步更新文档？", "保留多少天历史？", "远端离线时的待决卡"];
+    const labels = rows.map((row, index) => within(row).getByText(questions[index]!));
+    expect(labels.map((label) => label.textContent)).toEqual(questions);
+    const resize = (width: number) => act(() => {
+      for (const label of labels) {
+        Object.defineProperty(label, "scrollWidth", { value: 160, configurable: true });
+        Object.defineProperty(label, "clientWidth", { value: width, configurable: true });
+        measure.get(label)!();
+      }
+    });
+    resize(120);
+    expect(labels.map((label) => label.getAttribute("title"))).toEqual(questions);
+    resize(160);
+    for (const row of rows) expect(row.querySelector("[title]")).toBeNull();
     expect(rows[0]).toHaveClass("min-h-11");
     expect(rows[0]!.querySelector(".truncate")).toHaveTextContent("是否同步更新文档？");
     expect(within(tray).queryByRole("button", { name: "Show more" })).toBeNull();

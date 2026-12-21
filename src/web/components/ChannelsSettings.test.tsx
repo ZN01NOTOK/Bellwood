@@ -63,9 +63,28 @@ it("shows the channel mark and omits group avatars", async () => {
   );
   const region = (name: string) => screen.getByRole("region", { name });
   await screen.findByText("Connected");
+  expect(region("Lark / Feishu")).toHaveTextContent("Office bot");
   expect(region("Lark / Feishu").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   expect(region("Group 5").querySelector("[data-look]")).toBeNull();
   expect(region("Group 9").querySelector("[data-look]")).toBeNull();
+});
+
+it("keeps only the channel heading when the bot has no name", async () => {
+  setup(() => Response.json({ ...app, botName: null, state: "connected" }));
+  await screen.findByText("Connected");
+  expect(screen.getAllByText("Lark / Feishu")).toHaveLength(1);
+});
+
+it("keeps the fallback name and counted disclosure on phones", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
+  try {
+    const chats = Array.from({ length: 18 }, (_, i) => group(i + 1, `Project ${i + 1}`));
+    setup(() => Response.json({ ...connected, botName: null, chats }));
+    expect(await screen.findByRole("button", { name: "Show 18" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByText("Lark / Feishu")).toHaveLength(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("shows the registration URL as a QR code, refreshes its expiry and cancels registration", async () => {
@@ -552,7 +571,8 @@ describe("Channels across computers", () => {
       },
     );
     const groups = await screen.findByRole("region", { name: "Project groups" });
-    const toggle = await within(groups).findByRole("button", { name: "Show 18" });
+    const toggle = await within(groups).findByRole("button", { name: "Show" });
+    expect(within(groups).getByText("18")).toBeVisible();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(within(groups).queryByRole("region", { name: "Billing Core" })).toBeNull();
 
@@ -569,10 +589,10 @@ describe("Channels across computers", () => {
     expect(within(groups).getByRole("status")).toHaveTextContent("No project groups match “nonexistent”.");
     await user.click(within(groups).getByRole("button", { name: "Show all" }));
     expect(search).toHaveValue("");
-    expect(within(groups).getByRole("button", { name: "Show 18" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(groups).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
 
     // Manual expand and collapse.
-    await user.click(within(groups).getByRole("button", { name: "Show 18" }));
+    await user.click(within(groups).getByRole("button", { name: "Show" }));
     expect(within(groups).getByRole("button", { name: "Hide" })).toHaveAttribute("aria-expanded", "true");
     expect(within(groups).getByRole("region", { name: "Mac Project 1" })).toBeVisible();
     await user.click(within(groups).getByRole("button", { name: "Hide" }));
@@ -673,7 +693,7 @@ describe("Channels across computers", () => {
       },
     );
     const groups = await screen.findByRole("region", { name: "Project groups" });
-    expect(await within(groups).findByRole("button", { name: "Show 18" })).toHaveAttribute("aria-expanded", "false");
+    expect(await within(groups).findByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
 
     // Collapsed auto-hide state still shows the failing computer's alert.
     await user.click(within(groups).getByRole("button", { name: "Resync all" }));
@@ -693,7 +713,7 @@ describe("Channels across computers", () => {
 
     // Expanding shows Tokyo's alert once inside its own section, without duplication.
     await user.click(within(groups).getByRole("button", { name: "Show all" }));
-    await user.click(within(groups).getByRole("button", { name: "Show 18" }));
+    await user.click(within(groups).getByRole("button", { name: "Show" }));
     expect(within(groups).getAllByRole("alert")).toHaveLength(1);
 
     // Collapsing again keeps the alert visible until a succeeding resync clears it.
@@ -716,7 +736,7 @@ describe("Channels across computers", () => {
       },
     );
     const groups = await screen.findByRole("region", { name: "Project groups" });
-    expect(await within(groups).findByRole("button", { name: "Show 7" })).toHaveAttribute("aria-expanded", "false");
+    expect(await within(groups).findByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
     await user.click(within(groups).getByRole("button", { name: "Resync groups" }));
     expect(await within(groups).findByRole("alert")).toHaveTextContent(/The request failed/);
   });

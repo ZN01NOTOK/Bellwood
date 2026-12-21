@@ -28,6 +28,7 @@ import { describeFailure } from "../../shared/errors.ts";
 import { errorLine, errorTitle, formatTime, workerLineParts } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { workedForMsOf, type TurnItem } from "../selectors.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import type { PendingMessage, RetryPhase } from "../state.ts";
 import { describeSystemEvent, type EventIconName } from "../system-events.ts";
 import { turnProgress } from "../turn-progress.ts";
@@ -440,7 +441,7 @@ function CollapsibleEvent({
   children,
 }: {
   icon: Icon;
-  tag: string;
+  tag: string | null;
   text: string;
   event: string;
   className: string;
@@ -453,7 +454,7 @@ function CollapsibleEvent({
       <CollapsibleTrigger aria-label={text} className={cn(EVENT_ROW, EVENT_TRIGGER, open && "items-start")} disabled={children === null}>
         <EventIcon icon={icon} />
         <span className={open ? "min-w-0 text-muted-foreground [overflow-wrap:anywhere]" : EVENT_TEXT} title={open ? undefined : text}>
-          <EventLabel label={tag} />
+          {tag !== null && <EventLabel label={tag} />}
           {text}
         </span>
       </CollapsibleTrigger>
@@ -484,11 +485,13 @@ function wakeupTag({ source, subject, ref }: Extract<SystemMessageMeta, { event:
 }
 
 function WakeupNotice({ text, tag, inTurn }: { text: string; tag: string; inTurn: boolean }) {
+  const mobile = useMobileShell();
   const match = /^【([^】]*)】\s*([\s\S]*)$/.exec(text);
   const title = match?.[1] ?? text;
+  const repeatsSource = !mobile && tag === "Router" && /^Router(?:\s|$)/u.test(title);
   const body = (match?.[2] ?? "").trim();
   return (
-    <CollapsibleEvent icon={Bell} tag={tag} text={title} event="pm.wakeup" className={inTurn ? "" : "mt-2"}>
+    <CollapsibleEvent icon={Bell} tag={repeatsSource ? null : tag} text={title} event="pm.wakeup" className={inTurn ? "" : "mt-2"}>
       {body === "" ? null : <p className="whitespace-pre-wrap">{body}</p>}
     </CollapsibleEvent>
   );

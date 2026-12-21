@@ -635,6 +635,18 @@ describe("system inputs and progress across turns", () => {
     expect(screen.getByText("Dispatch the next step.")).toBeInTheDocument();
   });
 
+  it.each(["Router 拍板", "RouterTools"])("only suppresses an exact Router source word in %s", async (title) => {
+    const notice = makeSystemMessage({
+      id: 1, status: "replied", text: `【${title}】\nDetails`,
+      meta: { event: "pm.wakeup", source: "router", ref: "decision:1" },
+    });
+    list([notice, makeMessage({ id: 2, text: "Started" })]);
+    const trigger = screen.getByRole("button", { name: title });
+    expect(trigger.textContent?.match(/Router/g)).toHaveLength(title === "Router 拍板" ? 1 : 2);
+    await userEvent.click(trigger);
+    expect(screen.getByText("Details")).toBeVisible();
+  });
+
   it("S5: a settled watch notice from before the upgrade is labelled as a watch, not as a task graph", () => {
     const notice = makeSystemMessage({
       id: 1, status: "replied", text: "【在盯的 #1 满足了】\n明早再看",

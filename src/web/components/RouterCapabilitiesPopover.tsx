@@ -1,5 +1,5 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { memo, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AgentVendor } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
@@ -8,7 +8,7 @@ import { Button } from "../ui/button.tsx";
 import { SlidersHorizontal } from "../ui/icons.ts";
 import { Popover, PopoverTrigger } from "../ui/popover.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
-import { ComposerPopoverContent, ComposerPopoverHeading } from "./ComposerPopoverParts.tsx";
+import { ComposerPopoverContent } from "./ComposerPopoverParts.tsx";
 
 export interface RouterCapabilitiesPopoverProps {
   routerHost: RouterHost;
@@ -24,11 +24,26 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
   onOpenSettings,
 }: RouterCapabilitiesPopoverProps) {
   const [open, setOpen] = useState(false);
+  const restoreSettingsFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) restoreSettingsFocus.current = false;
+  }, [open]);
+  const settingsRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    if (restoreSettingsFocus.current) button.focus({ preventScroll: true });
+    // Ref cleanup runs before the host-specific subtree loses its focused node.
+    return () => { restoreSettingsFocus.current = document.activeElement === button; };
+  }, []);
 
   const handleOpenSettings = () => {
     flushSync(() => setOpen(false));
     onOpenSettings?.();
   };
+  const settingsAction = onOpenSettings && (
+    <Button ref={settingsRef} type="button" variant="ghost" size="sm" className="info-toolbar-action shrink-0" onClick={handleOpenSettings}>
+      Open in Settings
+    </Button>
+  );
 
   return (
     <Popover open={open} onOpenChange={setOpen} modal={false}>
@@ -49,26 +64,14 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
         aria-label="Router capabilities"
         className="flex max-h-[min(34rem,var(--radix-popover-content-available-height))] w-104 flex-col overflow-hidden"
       >
-        <ComposerPopoverHeading
-          title="Capabilities"
-          className="mx-2 min-h-12"
-          action={onOpenSettings !== undefined && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-8 shrink-0 px-2 type-meta-action text-muted-foreground hover:text-foreground"
-              onClick={handleOpenSettings}
-            >
-              Open in Settings
-            </Button>
-          )}
-        />
-        <div className="composer-capability-body grid min-h-0 flex-1 content-start gap-2 overflow-y-auto overscroll-y-contain px-3 pb-3">
+        <div className="composer-capability-body grid min-h-0 flex-1 grid-cols-1 content-start gap-2 overflow-y-auto overscroll-y-contain p-3">
           {routerHost.resolving || !routerHost.ready ? (
-            <div role="status" className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-              <StatusShimmer text="Loading…" />
-            </div>
+            <>
+              {settingsAction && <div className="flex justify-end">{settingsAction}</div>}
+              <div role="status" className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
+                <StatusShimmer text="Loading…" />
+              </div>
+            </>
           ) : (
             <CapabilitiesPanel
               key={`${routerHost.key}:router`}
@@ -76,6 +79,7 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
               client={client}
               lead={lead}
               compact
+              toolbarAction={settingsAction}
             />
           )}
         </div>

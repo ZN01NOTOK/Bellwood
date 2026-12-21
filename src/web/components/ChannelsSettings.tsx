@@ -9,6 +9,7 @@ import { CHANNELS_GROUPS_AUTO_COLLAPSE_COUNT, SECOND_TICK_MS } from "../limits.t
 import { cn } from "../lib/utils.ts";
 import type { SettingsComputer } from "../settings-device-target.ts";
 import { promotePriority, useAccount } from "../settings-model.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown, FeishuLogo, Loader2 } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.tsx";
@@ -116,6 +117,8 @@ const retryable = (node: FeishuNode) => node.phase === "error" || node.phase ===
 
 function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; bot: FeishuBot; actions: ChannelsActions; fetching: boolean }) {
   const { status, hostKey } = bot;
+  const showName = useMobileShell() || status.botName?.trim();
+  const botName = status.botName ?? CHANNEL;
   const [manual, setManual] = useState(false);
   // A code only works on the hub that issued it, so it is shown only while that computer still holds the hub.
   const [issued, setIssued] = useState<{ hostKey: DeviceKey; code: FeishuBindCodeResponse } | null>(null);
@@ -152,7 +155,7 @@ function BotGroup({ view, bot, actions, fetching }: { view: FeishuChannelsView; 
         <div className="info-lead flex min-w-40 flex-1 items-center">
           <FeishuLogo className="size-8 shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col">
-            <span title={status.botName ?? CHANNEL} className="info-label truncate text-foreground">{status.botName ?? CHANNEL}</span>
+            {showName && <span title={botName} className="info-label truncate text-foreground">{botName}</span>}
             <span className="info-detail flex min-w-0 flex-wrap items-center gap-x-3 text-muted-foreground">
               <span className="inline-flex items-center gap-2 whitespace-nowrap">
                 <Dot className={STATE_DOT[status.state]} />
@@ -401,6 +404,7 @@ function NodeGroups({ node, groups, multi, actions }: { node: FeishuNode; groups
 }
 
 function ProjectGroups({ view, actions }: { view: FeishuChannelsView; actions: ChannelsActions }) {
+  const mobile = useMobileShell();
   const ready = view.nodes.filter((n) => n.phase === "ready").map((n) => n.key);
   const nodes = view.multiDevice ? view.nodes : [view.local];
   const totalGroups = nodes.reduce((sum, node) => sum + node.groups.length, 0);
@@ -464,7 +468,7 @@ function ProjectGroups({ view, actions }: { view: FeishuChannelsView; actions: C
               className={cn("size-4 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-180")}
               aria-hidden="true"
             />
-            {open ? "Hide" : `Show ${totalGroups}`}
+            {open ? "Hide" : mobile ? `Show ${totalGroups}` : "Show"}
           </Button>
         </div>
       )}

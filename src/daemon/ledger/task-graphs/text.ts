@@ -72,9 +72,10 @@ export function formatGraphText(graph: TaskGraph, results = true, agentContext?:
   return lines.join("\n");
 }
 
-type SlotHolderRef = { graphId: number; nodeKey: string; workerId: number | null };
+type SlotHolderRef = NonNullable<TaskNode["slotQueue"]>["holder"];
 
 const slotHolderText = (holder: SlotHolderRef): string =>
+  "busy" in holder ? "本机其他任务" :
   `图 #${holder.graphId} 的 ${holder.nodeKey}${holder.workerId === null ? "" : `（Worker #${holder.workerId}）`}`;
 
 export type SlotHeldOutcome =
@@ -104,7 +105,7 @@ export function slotHeldText(
 
 function nodeSlotNote(node: TaskNode): string {
   if (node.slotQueue !== undefined) return `，第 ${node.slotQueue.position} 位，前面是${slotHolderText(node.slotQueue.holder)}`;
-  return node.slot != null && node.status === "running" ? `，占着名额 ${node.slot}` : "";
+  return node.slot != null && node.status === "running" ? `，使用名额 ${node.slot}` : "";
 }
 
 export const turnedListText = (turned: readonly TurnedStep[]): string =>

@@ -17,7 +17,7 @@ export type AgendaStepState =
   | { kind: "running"; workerId: WorkerId | null; slot: string | null }
   | { kind: "waiting_pm"; reason: string }
   | { kind: "waiting_user"; reason: string }
-  | { kind: "queued_slot"; slot: string; position: number; holder: { graphId: TaskGraphId; nodeKey: TaskNodeKey; workerId: WorkerId | null } };
+  | { kind: "queued_slot"; slot: string; position: number; holder: NonNullable<import("./domain.ts").TaskNode["slotQueue"]>["holder"] };
 
 export interface AgendaStepLine {
   key: TaskNodeKey;
@@ -129,12 +129,13 @@ function stepText(step: AgendaStepLine): string {
   const s = step.state;
   switch (s.kind) {
     case "running":
-      return ["在跑", s.workerId === null ? "" : `Worker #${s.workerId}`, s.slot === null ? "" : `占着名额 ${s.slot}`].filter(Boolean).join("，");
+      return ["在跑", s.workerId === null ? "" : `Worker #${s.workerId}`, s.slot === null ? "" : `名额 ${s.slot}`].filter(Boolean).join("，");
     case "waiting_pm":
       return `等你处理${s.reason ? `，${agendaLabel(s.reason)}` : ""}${atSince(step.since)}`;
     case "waiting_user":
       return `等用户${s.reason ? `，${agendaLabel(s.reason)}` : ""}${atSince(step.since)}`;
     case "queued_slot":
+      if ("busy" in s.holder) return `排队等名额 ${s.slot}（第 ${s.position} 位，本机资源正忙）`;
       return `排队等名额 ${s.slot}（第 ${s.position} 位，被图 #${s.holder.graphId} 的 ${s.holder.nodeKey} 占着）`;
   }
 }

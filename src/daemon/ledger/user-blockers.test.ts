@@ -347,7 +347,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
     expect(workerSendActions(wid)).toEqual([]);
   });
 
-  it("a released step whose slot another step now holds goes to the PM and its Worker is not resumed", async () => {
+  it.each(["failed", "queued"])("a released step whose slot another step now holds goes to the PM without resuming its %s input", async (status) => {
     const slotted = (title: string, vendor?: string) => ledger.hubCall(lin.sessionId, "graph.create", {
       specJson: JSON.stringify({ title, steps: [{ key: "impl", title: "实现", brief: "写代码", slot: "real-env", ...(vendor === undefined ? {} : { vendor }) }] }),
     }).data.graph;
@@ -360,12 +360,14 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
     const blockerId = showGraph(blocked.id).nodes[0]!.userBlocker!.id;
     const other = slotted("占着名额的");
     expect(stateOf(showGraph(other.id).nodes[0]!)).toBe("running");
+    if (status === "queued") db.run("UPDATE messages SET status='queued', failure_reason=NULL WHERE id=?", send.params.messageId);
     enqueued.length = 0;
 
     expect((await recheck(blockerId)).resolved).toBe(true);
     expect(stateOf(showGraph(blocked.id).nodes[0]!)).toBe("waiting:pm");
     expect(showGraph(blocked.id).nodes[0]!.activeWorkerId).toBe(wid);
     expect(workerSendActions(wid)).toEqual([]);
+    expect(ledger.getMessage(send.params.messageId)?.status).toBe(status);
     expect(stateOf(showGraph(other.id).nodes[0]!)).toBe("running");
     const notice = db.get<{ text: string }>("SELECT text FROM messages WHERE conversation_id = ? AND sender = 'system' ORDER BY id DESC LIMIT 1", lin.conversationId)!;
     expect(notice.text).toContain("名额「real-env」");

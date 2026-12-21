@@ -28,7 +28,8 @@ import { ClaudeDriver } from "../src/vendors/claude/driver.ts";
 
 const [root, build, mode] = process.argv.slice(2);
 assert(root && /^\/tmp\/release\.\w+$/.test(root) && build && process.env.HOME === root);
-assert(mode === "local" || mode === "host");
+const graphMode = mode === "graph" || mode === "graph-host";
+assert(mode === "local" || mode === "host" || graphMode);
 const actor = join(root, "actor");
 const attempts = join(root, "attempts");
 const log = (data: object) => console.log(JSON.stringify({ at: Date.now(), ...data }));
@@ -60,11 +61,53 @@ function writer(name: string) {
 
 const hook = writer("hook");
 const prep = writer("setup");
+const successor = graphMode ? writer("next") : null;
 function init(cwd: string) {
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { cwd });
   git("init", "-q", "-b", "main");
   git("commit", "--allow-empty", "-qm", "base");
-  writeFileSync(join(cwd, ".git/hooks/post-checkout"), "#!/bin/sh\n" + hook.command + "\n", { mode: 0o700 });
+  const record = successor ? `if test -f ${attempts}; then
+    echo attempt >> ${attempts}
+    for file in ${root}/*.writes; do ${actor} probe "$file" || echo overlap >> ${attempts}; done
+    ${successor.command}
+    exit 0
+  fi\n` : "";
+  writeFileSync(join(cwd, ".git/hooks/post-checkout"), "#!/bin/sh\n" + record + hook.command + "\n", { mode: 0o700 });
+}
+
+const graph = (title: string) => ({ specJson: JSON.stringify({ title, steps: [
+  { key: "use", title, brief: "Use lab", vendor: "claude", slot: "lab", deps: [] },
+] }) });
+
+async function detached(db: Db, call: (command: "graph.create" | "worker.start" | "worker.end", args: object) => Promise<number>,
+  writers: ReturnType<typeof writer>[]) {
+  const { row, wait } = evidence(db);
+  const e = await wait("draining", writers.length);
+  assert.equal(await call("worker.end", { workerId: e.worker }), 200);
+  await waitUntil("end settled", () => db.get("SELECT 1 FROM actions WHERE type='session.end' AND status='done'"));
+  assert.deepEqual(db.get("SELECT active_worker_id FROM task_graph_steps")?.active_worker_id, null);
+  assert.equal(await call("graph.create", graph("Second")), 200);
+  const copy = makeEnv({ root, isolateUserHome: true });
+  mkdirSync(join(copy.home, "state"), { recursive: true });
+  db.run("VACUUM INTO ?", join(copy.home, "state/hub.sqlite"));
+  for (const [i, actor] of writers.entries()) {
+    await wait("draining", writers.length - i);
+    assert.equal(await call("worker.start", request("rival")), 409);
+    assert.equal(await call("worker.start", { node: "use", graphId: db.get("SELECT MIN(id) id FROM task_graphs")!.id }), 409);
+    await actor.write();
+    assert.equal(db.get("SELECT count(*) n FROM workers")!.n, 1);
+    assert(!readFileSync(attempts, "utf8").includes("attempt"));
+    await actor.release();
+  }
+  await successor!.write();
+  assert(!readFileSync(attempts, "utf8").includes("overlap"));
+  assert.equal(row().phase, "sealed");
+  assert.equal(row().held, null);
+  assert.equal(db.get("SELECT count(*) n FROM workers")!.n, 2);
+  assert.equal(await call("worker.start", request("rival")), 409);
+  log({ detached: e.exec, attempts: readFileSync(attempts, "utf8"), successor: db.get("SELECT * FROM worker_resource_holds") });
+  await successor!.release();
+  await restart(copy, e);
 }
 
 const request = (title: string) => ({ title, task: "Use lab", vendor: "claude", slot: "lab", requestId: title });
@@ -87,6 +130,20 @@ async function restart(env: ReturnType<typeof makeEnv>, saved: ReturnType<Return
   const { db } = openStore({ stateDir, dbFile: join(stateDir, "hub.sqlite") }, { sharedAccess: true });
   env.setScript({ defaultTurn: { steps: [{ text: "Ordinary PM reply" }] } });
   try {
+    if (graphMode) {
+      const main = join(env.dir, "crash.mjs");
+      const daemon = new URL("../src/daemon/daemon.ts", import.meta.url);
+      const crash = readFileSync(daemon, "utf8").replace("const processLedger = createProcessLedger",
+        'console.error("crash before reap"); process.kill(process.pid,"SIGKILL"); const processLedger = createProcessLedger');
+      assert.notEqual(crash, readFileSync(daemon, "utf8"));
+      writeFileSync(main, `import { registerHooks } from "node:module";
+        registerHooks({load(url, context, next) {
+          return url === ${JSON.stringify(daemon.href)} ? { shortCircuit:true, format:"module-typescript", source:${JSON.stringify(crash)} } : next(url,context);
+        }});
+        await import(${JSON.stringify(new URL("./main.ts", daemon).href)});`);
+      await assert.rejects(env.start({ main }), /daemon exited early \(code null\).*crash before reap/s);
+      assert.deepEqual(evidence(db).row(), saved);
+    }
     for (const boot of [1, 2]) {
       const daemon = await startLinuxDaemon(env, { requireSandbox: false, build: boot === 2 ? build : undefined, resources: boot === 2 });
       try {
@@ -94,6 +151,10 @@ async function restart(env: ReturnType<typeof makeEnv>, saved: ReturnType<Return
         const pm = await client.createPm({ name: "Control " + boot, persona: "" });
         await waitForStatus(client, await client.post(pm.conversationId, "Continue " + boot), "replied");
         assert.deepEqual(evidence(db).row(), saved);
+        if (graphMode) {
+          assert.equal(db.get("SELECT count(*) n FROM task_graph_step_slots WHERE queued_at IS NOT NULL")!.n, 1);
+          assert.equal(db.get("SELECT count(*) n FROM workers")!.n, 1);
+        }
         assert.equal(env.procsOf(saved.sid).length, 0);
         const exit = createWorkerExit(db);
         assert.deepEqual(exit.read(exit.current(saved.worker)), { state: "unknown", reason: "interrupted" });
@@ -118,11 +179,12 @@ async function local() {
   });
   const f = workerOpsFixture({ workerExit: runtime }, db);
   const { ledger, folder } = f;
+  ledger.recoverAfterRestart();
   const api = f.api({ workerExit: runtime });
   init(folder);
   f.hub("project.setup", { command: prep.command + "; exit 17" });
   const model = writer("model");
-  const last = writer("last");
+  const last = graphMode ? model : writer("last");
   const ready = join(root!, "ready");
   const script = join(root!, "script.json");
   const promptFile = join(root!, "prompt.md");
@@ -162,7 +224,7 @@ async function local() {
   executor.register("session.send", action => action.params.executionId ? createSessionSendHandler(deps)(action) : { kind: "done" });
   ledger.onActionEnqueued(() => executor.wake());
   const { wait, row } = evidence(db);
-  const first = await api("worker.start", request("first"));
+  const first = graphMode ? await api("graph.create", graph("First")) : await api("worker.start", request("first"));
   assert.equal(first.statusCode, 200, first.body);
   executor.start();
   const challenge = async () => {
@@ -171,6 +233,11 @@ async function local() {
   };
   try {
     await model.write();
+    if (graphMode) {
+      writeFileSync(ready, "ready");
+      await detached(db, async (cmd, args) => (await api(cmd, args)).statusCode, [hook, prep, model]);
+      return;
+    }
     const current = row();
     const launch = runtime.bind(current.sid, "model", current.exec)!;
     const target = await spawnDetachedChild({ launch, vendor: "claude", binaryPath: actor, command: actor, args: ["hold"],
@@ -240,7 +307,7 @@ async function local() {
   }
 }
 
-if (mode === "local") await local();
+if (mode === "local" || mode === "graph") await local();
 
 async function host() {
   const env = makeEnv({ root, isolateUserHome: true });
@@ -268,6 +335,16 @@ async function host() {
     };
     const setup = await env.runHub(pid, ["project", "setup", "--stdin"], { stdin: prep.command + "; exit 17" });
     assert.equal(setup.code, 0);
+    if (graphMode) {
+      const call = async (cmd: "graph.create" | "worker.start" | "worker.end", args: object) => {
+        const res = await post(parseHubEndpoint(vars[ENV_HUB_SOCK]!)!, hubPath(cmd), vars[ENV_HUB_TOKEN]!, JSON.stringify(args), 15_000);
+        assert(res.kind === "response");
+        return res.status;
+      };
+      assert.equal(await call("graph.create", graph("First")), 200);
+      await detached(db, call, [hook, prep]);
+      return;
+    }
     assert.equal(await start("first"), 200);
     const e = await wait("draining", 2);
     const cwd = db.get<{ cwd: string }>("SELECT cwd FROM agent_sessions WHERE id=?", e.sid)!.cwd;
@@ -295,4 +372,4 @@ async function host() {
   }
 }
 
-if (mode === "host") await host();
+if (mode === "host" || mode === "graph-host") await host();

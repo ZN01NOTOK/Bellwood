@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { AgentSessionRow, ConversationId, PmId } from "../../../shared/domain.ts";
 import type { CapabilityKey, WorkerCapabilities } from "../../../shared/pm-capabilities.ts";
-import type { HubCallContext } from "../../../shared/ledger.ts";
+import type { HubCallContext, WorkspaceProbe as ProbeResult } from "../../../shared/ledger.ts";
 import { workerWorktreePath } from "../../../shared/paths.ts";
 import { UserBlockedError, userBlockerKindOf } from "../../../shared/user-blockers.ts";
 import { AGENT_VENDORS, WILDCARD_QUOTA_BUCKET, checkEffort, checkModel, checkModelEffort, isAgentVendor, modelEffortsOf, normalizeEffortInput, splitModelEffort, vendorLabel, type AgentVendor } from "../../../shared/vendors.ts";
@@ -22,7 +22,7 @@ import { gitFailed, taskDedupeKey } from "./text.ts";
 import { startMaxTime } from "./timers.ts";
 import type { WorkersCtx } from "./types.ts";
 
-export type WorkspaceProbe = { isRepoWithCommit: boolean; hasUncommittedChanges: boolean };
+export type WorkspaceProbe = Omit<Extract<ProbeResult, { kind: "ok" }>, "kind">;
 
 export type InheritedWorkspace = { branch: string; worktreePath: string; baseCommit: string };
 

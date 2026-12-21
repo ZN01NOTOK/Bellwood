@@ -67,7 +67,7 @@ it("rolls back the exit schema, preserves the v77 backup and reinstalls the slot
       } finally { backup.close(); }
       const current = createLedger(upgraded.db, options);
       try {
-        expect(trigger(upgraded.db)).toEqual(slot);
+        expect(trigger(upgraded.db)).toMatchObject({ sql: expect.stringContaining("worker_resource_holds") });
         expect(snapshot(upgraded.db)).toEqual(before);
         expect(upgraded.db.all("SELECT * FROM worker_executions")).toEqual([]);
         expect(upgraded.db.all("SELECT * FROM worker_launch_guards")).toEqual([]);

@@ -20,6 +20,7 @@ import { slotHeldText } from "./text.ts";
 import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, toTaskNode, workerIdsOf } from "./rows.ts";
 import { assertSlotFreeForWorkerIn } from "./slot-queue.ts";
 import { slotConflictOf, stepSlotOf } from "./slots.ts";
+import { protectsSlots } from "../workers/resource-readiness.ts";
 import { validateNodeKey } from "./spec.ts";
 import {
   buildGraphMaps,
@@ -154,7 +155,7 @@ export function bindWorkerStartedIn(
   const t = g.now();
   const setAgent = agent !== undefined ? 1 : 0;
   const sandboxPending = sandboxApprovalPendingForStep(g.db, node.id);
-  g.db.run(
+  const updated = g.db.run(
     `UPDATE task_graph_steps
         SET status = ?,
             waiting_for = ?,
@@ -180,6 +181,7 @@ export function bindWorkerStartedIn(
     t,
     node.id,
   );
+  if (!updated.changes) throw fail("conflict", "步骤未能绑定到本次执行");
   const graphRow = wasDone ? getGraphRow(g.db, target.graphId) : undefined;
   if (graphRow !== undefined && graphRow.status === "active") {
     recomputeGraphProgressIn(g, p, graphRow);
@@ -251,7 +253,7 @@ export function notifyUserBlockedStepsIn(g: TaskGraphCtx, p: Pending, blockerId:
 
 /** A released step whose Worker is attached but whose slot another step now holds goes to the PM instead of resuming. */
 function slotHeldReleaseNote(g: TaskGraphCtx, row: TaskNodeDbRow): string | null {
-  const conflict = row.active_worker_id === null ? null : slotConflictOf(g.db, row.id);
+  const conflict = row.active_worker_id === null ? null : slotConflictOf(g.db, row.id, row.active_worker_id);
   if (conflict === null) return null;
   const wid = row.active_worker_id!;
   return `${slotHeldText(row.node_key, conflict, { kind: "resume", workerId: wid })}，步骤转给你。名额空出来后用 ${HUB_COMMAND} worker send ${wid} 让它接着做。`;
@@ -274,8 +276,9 @@ export function releaseUserBlockedStepsIn(g: TaskGraphCtx, p: Pending, blockerId
       const entry = held.get(row.graph_id) ?? { keys: [], notes: [] };
       held.set(row.graph_id, { keys: [...entry.keys, row.node_key], notes: [...entry.notes, note] });
     }
+    const guarded = protectsSlots(g.db) && stepSlotOf(g.db, row.id) !== null;
     const [status, waitingFor] =
-      row.active_worker_id === null ? ["pending", null] : row.worker_status === "open" && note === null ? ["running", null] : ["waiting", "pm"];
+      row.active_worker_id === null ? ["pending", null] : !guarded && row.worker_status === "open" && note === null ? ["running", null] : ["waiting", "pm"];
     g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, artifact_json = ?, updated_at = ? WHERE id = ?", status, waitingFor, artifactWithoutWaitReason(row), t, row.id);
     graphIds.add(row.graph_id);
   }
@@ -296,7 +299,7 @@ export function releaseUserBlockedStepsIn(g: TaskGraphCtx, p: Pending, blockerId
 /** True when the Worker's step names a slot that another step holds, so a blocker release must not resume it. */
 export function isWorkerSlotHeldElsewhere(g: TaskGraphCtx, workerId: WorkerId): boolean {
   const node = stepOfActiveWorker(g.db, workerId);
-  return node !== undefined && slotConflictOf(g.db, node.id) !== null;
+  return node !== undefined && slotConflictOf(g.db, node.id, workerId) !== null;
 }
 
 function reopenDoneStepIn(g: TaskGraphCtx, p: Pending, workerId: WorkerId): void {

@@ -209,7 +209,7 @@ export async function probeWorkspace(folder: string, options: GitOptions & { met
   const timeoutMs = options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS;
   try {
     const isRepo = await isRepoWithCommit(folder, { ...options, timeoutMs });
-    const dirty = isRepo && !options.metadataOnly ? await hasUncommittedChanges(folder, { timeoutMs }) : false;
+    const dirty = !isRepo ? false : options.metadataOnly ? null : await hasUncommittedChanges(folder, { timeoutMs });
     return { kind: "ok", isRepoWithCommit: isRepo, hasUncommittedChanges: dirty };
   } catch (error) {
     return { kind: "failed", error: error instanceof Error ? error.message : String(error) };

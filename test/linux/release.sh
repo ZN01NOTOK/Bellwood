@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 case $#:${1-} in
-  0:|1:local|1:host) ;;
-  *) echo "Usage: sh test/linux/release.sh [local|host]" >&2; exit 2 ;;
+  0:|1:local|1:host|1:graph|1:graph-host) ;;
+  *) echo "Usage: sh test/linux/release.sh [local|host|graph|graph-host]" >&2; exit 2 ;;
 esac
 node=$(command -v node)
 cd "$(dirname "$0")/../.."

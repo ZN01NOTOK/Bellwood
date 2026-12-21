@@ -92,10 +92,14 @@ export function resumeUserBlockedWorkerIn(w: WorkersCtx, p: Pending, workerId: W
   const worker = workerRow(w, workerId);
   if (worker === null || worker.status === "ended") return;
   // Its step went to the PM because another step holds the slot; the PM resumes it once the slot frees.
-  if (w.options.taskGraphs?.isWorkerSlotHeldElsewhere(workerId) === true) return;
+  const guarded = w.ctx.workerExit?.gate.slotOf(workerId);
+  if (!guarded && w.options.taskGraphs?.isWorkerSlotHeldElsewhere(workerId) === true) return;
   const session = workerSession(w, worker);
   if (w.ctx.workerExit && !w.ctx.workerExit.gate.declared(session.id) && !w.ctx.workerExit.allowed(session.id)) return;
-  tryAutomatic(w, p, worker, `blocker:${blocker.id}`, messageIds, staged => resumeMessages(w, staged, worker, messageIds, blocker));
+  tryAutomatic(w, p, worker, `blocker:${blocker.id}`, messageIds, staged => {
+    resumeMessages(w, staged, worker, messageIds, blocker);
+    if (guarded) w.options.taskGraphs?.onWorkerResumedIn(staged, workerId);
+  });
 }
 
 function resumeMessages(w: WorkersCtx, p: Pending, worker: WorkerDbRow, messageIds: readonly MessageId[], blocker: UserBlocker) {

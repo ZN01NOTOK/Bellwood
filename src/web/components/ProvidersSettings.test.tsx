@@ -946,8 +946,8 @@ describe("桌面端 Settings → Providers", () => {
     expect(within(accountPane).getByRole("button", { name: "Switch account" })).toBeVisible();
     expect(within(accountPane).getByRole("button", { name: "Done" })).toBeVisible();
     const signOutTrigger = within(accountPane).getByRole("button", { name: "Sign out" });
-    expect(signOutTrigger.className).toContain("info-action-danger");
-    expect(signOutTrigger.className).not.toContain("bg-danger");
+    expect(signOutTrigger).toHaveClass("info-action", "info-action-danger");
+    expect(signOutTrigger).not.toHaveClass("info-row");
     await user.click(signOutTrigger);
     expect(within(accountPane).getByText(`Sign out of ${vendorLabel(v0)}?`)).toBeVisible();
     await user.click(within(accountPane).getByRole("button", { name: "Cancel" }));
@@ -1590,7 +1590,7 @@ describe("桌面端 Settings → Providers", () => {
     }
   });
 
-  it("truncates long CLI version with tooltip while preserving Update, wraps running update actions, and shrinks SplitDetailHeader backLabel before Sign in", async () => {
+  it("preserves Update and the split navigation controls beside long labels", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -1648,8 +1648,9 @@ describe("桌面端 Settings → Providers", () => {
     const backBtn = within(signInPane).getByRole("button", { name: vendorLabel(v0) });
     const titleHeading = within(signInPane).getByRole("heading", { name: "Sign in" });
     const doneBtn = within(signInPane).getByRole("button", { name: "Done" });
-    expect(backBtn.className).toContain("min-w-0");
-    expect(titleHeading.className).toContain("shrink-0");
+    expect(backBtn).toHaveClass("size-8", "shrink-0");
+    expect(backBtn).not.toHaveAttribute("title");
+    expect(titleHeading).toHaveClass("type-page-title", "truncate");
     expect(doneBtn.className).toContain("shrink-0");
   });
 
@@ -2569,7 +2570,7 @@ describe("桌面端 Settings → Providers", () => {
     expect(within(computersFresh).queryByLabelText("Relay URL")).toBeNull();
   });
 
-  it("blind-r2 P1-4: drill header hides redundant breadcrumb via class, sign-in method tabs never truncate, Computers rename wraps, and Provider rows support narrow stacking", async () => {
+  it("keeps drill navigation compact, labels sign-in tabs and wraps narrow provider and computer rows", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v2 = AGENT_VENDORS[2]!;
@@ -2615,11 +2616,15 @@ describe("桌面端 Settings → Providers", () => {
     expect(header.className.split(/\s+/)).toContain("settings-topbar");
     const backBtn = within(header).getByRole("button", { name: "Providers" });
     expect(backBtn).toHaveAttribute("aria-label", "Providers");
-    expect(backBtn.closest(".providers-header")).not.toBeNull();
-    expect(header.querySelectorAll(".providers-header-crumb")).toHaveLength(2);
+    expect(backBtn).not.toHaveAttribute("title");
+    expect(backBtn).toHaveClass("size-8");
+    expect(header).toHaveTextContent(`Sign in to ${vendorLabel(v2)}`);
+    expect(header).not.toHaveTextContent("Providers");
 
     const methods = within(panel).getByRole("tablist", { name: "Sign-in method" });
+    expect(methods.closest('[data-slot="settings-row"]')).toHaveTextContent("Sign-in method");
     for (const tab of within(methods).getAllByRole("tab")) {
+      expect(tab).not.toHaveAttribute("title");
       expect(tab.className.split(/\s+/)).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
       expect(tab.querySelector(".truncate")).toBeNull();
     }

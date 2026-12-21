@@ -1,6 +1,6 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
-import { ChevronDown, ChevronRight } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight, Plus } from "../ui/icons.ts";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -72,7 +72,7 @@ function RouterModelEffortFields({
   onEffortChange,
 }: RouterModelEffortFieldsProps) {
   return (
-    <CollapsibleContent className="grid gap-1 px-4 pb-2 pt-1">
+    <>
       <div className={FIELD_ROW_CLASS}>
         <label htmlFor={modelSelectId} className="type-row text-muted-foreground">
           Model
@@ -143,7 +143,7 @@ function RouterModelEffortFields({
           </Select>
         </div>
       )}
-    </CollapsibleContent>
+    </>
   );
 }
 
@@ -342,8 +342,6 @@ export const RouterModelPicker = memo(function RouterModelPicker({
     [catalogs, effectiveSettings.vendor],
   );
 
-  const showAddProvider = onManageProviders !== undefined;
-
   const applyUpdate = useCallback(
     async (next: UpdateRouterSettingsRequest) => {
       const submitClient = client;
@@ -456,14 +454,47 @@ export const RouterModelPicker = memo(function RouterModelPicker({
     selectedChoice !== null &&
     !selectedCatalog.models.some((m) => m.id === selectedChoice.model);
 
+  const fields = selectedVendor !== null && selectedCatalog !== null && selectedChoice !== null && isSelectable(selectedCatalog.availability) && (
+    <RouterModelEffortFields
+      menuClassName={composerFieldMenu(mobile)}
+      modelSelectId={modelSelectId}
+      effortSelectId={effortSelectId}
+      selectedVendor={selectedVendor}
+      selectedCatalog={selectedCatalog}
+      selectedChoice={selectedChoice}
+      explicitModel={effectiveSettings.model}
+      loadingModels={loadingSelectedModels}
+      unlistedSelectedModel={unlistedSelectedModel}
+      showEffort={showEffort}
+      supportedEfforts={supportedEfforts}
+      revalidateModels={revalidateModels}
+      onModelChange={handleModelChange}
+      onEffortChange={handleEffortChange}
+    />
+  );
+  const addProvider = onManageProviders && (
+    <button
+      type="button"
+      onClick={() => {
+        flushSync(() => setOpen(false));
+        onManageProviders();
+      }}
+      className={mobile ? COMPOSER_MENU_ACTION : "touch-slot flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-3 text-nav hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus"}
+    >
+      {!mobile && <Plus className="size-4" aria-hidden="true" />}
+      <span>{ADD_PROVIDER_LABEL}</span>
+      {mobile && <ChevronRight className="info-chevron size-3 shrink-0" aria-hidden="true" />}
+    </button>
+  );
+
   const panelBody = (
-    <div className="composer-popover grid grid-cols-1 gap-2 p-2">
-      <ComposerPopoverHeading title="Router model" />
+    <div className={cn("grid grid-cols-1", mobile ? "composer-popover gap-2 p-2" : "composer-model-editor p-1")}>
+      {mobile && <ComposerPopoverHeading title="Router model" />}
       <RadioGroupPrimitive.Root
         aria-label="Router provider"
         value={selectedRadioValue}
         onValueChange={handleRadioChange}
-        className={cn("composer-provider-list grid grid-cols-1 rounded-card bg-panel p-1", !mobile && "desktop-model-choices")}
+        className={cn("composer-provider-list grid grid-cols-1", mobile ? "rounded-card bg-panel p-1" : "desktop-model-choices")}
       >
         <ComposerProviderOption
           value={AUTO_VALUE}
@@ -504,62 +535,31 @@ export const RouterModelPicker = memo(function RouterModelPicker({
         })}
       </RadioGroupPrimitive.Root>
 
-      {selectedVendor !== null &&
-        selectedCatalog !== null &&
-        selectedChoice !== null &&
-        isSelectable(selectedCatalog.availability) && (
-          <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="min-w-0">
-            <CollapsibleTrigger type="button" className={COMPOSER_MENU_ACTION}>
-              <span>{showEffort ? "Model & effort" : "Model"}</span>
-              <span className="type-meta flex min-w-0 items-center gap-2 text-muted-foreground">
-                {!detailsOpen && showEffort && selectedChoice.effort !== null && (
-                  <span className="truncate">{effortLabel(selectedChoice.effort, selectedVendor, selectedCatalog)}</span>
+      {!mobile && addProvider}
+      {fields && (mobile ? (
+        <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="min-w-0">
+          <CollapsibleTrigger type="button" className={COMPOSER_MENU_ACTION}>
+            <span>{showEffort ? "Model & effort" : "Model"}</span>
+            <span className="type-meta flex min-w-0 items-center gap-2 text-muted-foreground">
+              {!detailsOpen && showEffort && selectedChoice?.effort != null && selectedVendor && selectedCatalog && (
+                <span className="truncate">{effortLabel(selectedChoice.effort, selectedVendor, selectedCatalog)}</span>
+              )}
+              <ChevronDown
+                className={cn(
+                  "info-chevron size-3 shrink-0 transition-transform motion-reduce:transition-none",
+                  detailsOpen && "rotate-180",
                 )}
-                <ChevronDown
-                  className={cn(
-                    "info-chevron size-3 shrink-0 transition-transform motion-reduce:transition-none",
-                    detailsOpen && "rotate-180",
-                  )}
-                  aria-hidden="true"
-                />
-              </span>
-            </CollapsibleTrigger>
-            <RouterModelEffortFields
-              menuClassName={composerFieldMenu(mobile)}
-              modelSelectId={modelSelectId}
-              effortSelectId={effortSelectId}
-              selectedVendor={selectedVendor}
-              selectedCatalog={selectedCatalog}
-              selectedChoice={selectedChoice}
-              explicitModel={effectiveSettings.model}
-              loadingModels={loadingSelectedModels}
-              unlistedSelectedModel={unlistedSelectedModel}
-              showEffort={showEffort}
-              supportedEfforts={supportedEfforts}
-              revalidateModels={revalidateModels}
-              onModelChange={handleModelChange}
-              onEffortChange={handleEffortChange}
-            />
-          </Collapsible>
-        )}
-
+                aria-hidden="true"
+              />
+            </span>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="grid gap-1 px-4 pb-2 pt-1">{fields}</CollapsibleContent>
+        </Collapsible>
+      ) : (
+        <div className="grid grid-cols-1 px-3 pt-4 pb-2">{fields}</div>
+      ))}
       {saveError !== null && <div className="px-4"><RowError error={saveError} /></div>}
-
-      {showAddProvider && (
-        <div className="border-t border-border pt-1">
-          <button
-            type="button"
-            onClick={() => {
-              flushSync(() => setOpen(false));
-              onManageProviders();
-            }}
-            className={COMPOSER_MENU_ACTION}
-          >
-            <span>{ADD_PROVIDER_LABEL}</span>
-            <ChevronRight className="info-chevron size-3 shrink-0" aria-hidden="true" />
-          </button>
-        </div>
-      )}
+      {mobile && addProvider && <div className="border-t border-border pt-1">{addProvider}</div>}
     </div>
   );
 

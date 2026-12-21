@@ -11,6 +11,7 @@ export function InfoTabs<T extends string>({
   value,
   options,
   onChange,
+  setting = false,
   aside,
   className,
   children,
@@ -19,6 +20,7 @@ export function InfoTabs<T extends string>({
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
+  setting?: boolean;
   aside?: ReactNode;
   /** Layout of the tabs root and of the panel, such as the gap the surrounding grid used. */
   className?: string;
@@ -26,10 +28,14 @@ export function InfoTabs<T extends string>({
 }) {
   return (
     <Tabs value={value} onValueChange={(next) => onChange(next as T)} activationMode="manual" className={cn("grid min-w-0 grid-cols-1", className)}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+      <div
+        data-slot={setting ? "settings-row" : undefined}
+        className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2", setting && "min-h-10 justify-end py-1")}
+      >
+        {setting && <span className="info-label mr-auto text-foreground">{label}</span>}
         <TabsList aria-label={label} className="info-tabs min-w-0 flex-auto">
           {options.map((o) => (
-            <TabsTrigger key={o.value} value={o.value} title={o.label} className="info-tab touch-target shrink-0 whitespace-nowrap">
+            <TabsTrigger key={o.value} value={o.value} title={setting ? undefined : o.label} className="info-tab touch-target shrink-0 whitespace-nowrap">
               <span>{o.label}</span>
             </TabsTrigger>
           ))}

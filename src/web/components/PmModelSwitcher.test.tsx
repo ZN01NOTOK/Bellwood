@@ -118,11 +118,15 @@ describe("PmModelSwitcher", () => {
 
     await user.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "Model" });
-    const save = within(dialog).getByRole("button", { name: "Save" });
-    expect(save).toBeDisabled();
+    expect(within(dialog).queryByRole("heading")).toBeNull();
+    await user.hover(within(dialog).getByText("Provider"));
+    expect(within(dialog).getByText("Provider")).not.toHaveAttribute("title");
+    expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
 
     await pickSelectOption(user, within(dialog).getByRole("combobox", { name: "Model" }), "Haiku");
     expect(client.putPersona).not.toHaveBeenCalled();
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(save).toHaveClass("btn-primary");
     expect(save).toBeEnabled();
 
     await user.click(save);

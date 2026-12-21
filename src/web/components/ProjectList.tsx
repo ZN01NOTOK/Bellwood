@@ -47,6 +47,7 @@ export const ProjectRow = memo(function ProjectRow({
   showDevice,
   entry,
   pageLayout,
+  pinned = isPinned(entry),
   active,
   working,
   waiting,
@@ -60,6 +61,7 @@ export const ProjectRow = memo(function ProjectRow({
   showDevice?: boolean;
   entry: ConversationEntry;
   pageLayout: boolean;
+  pinned?: boolean;
   active: boolean;
   working?: boolean;
   waiting: boolean;
@@ -69,12 +71,13 @@ export const ProjectRow = memo(function ProjectRow({
   onTogglePin: (pmId: PmId, pinned: boolean, device: DeviceKey) => void;
 }) {
   const pm = entry.pm;
-  const pinned = isPinned(entry);
   const archivedAt = pm?.archivedAt ?? null;
   const waitsOnYou = asking ? NEEDS_YOU : waiting ? YOUR_TURN : null;
 
   return (
     <div
+      data-pin-row={pageLayout ? undefined : conversationKey(deviceKey, entry.id)}
+      data-device={pageLayout ? undefined : deviceKey}
       className={cn(
         "project-row flex min-w-0 items-center gap-1 rounded-pill transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
         pageLayout ? "min-h-11 pr-3 pl-2" : "pointer-coarse:h-11 h-9 px-3",

@@ -229,6 +229,7 @@ it("pins from mobile Info, then unpins from the Projects page", async () => {
   await user.click(await screen.findByRole("button", { name: "Pin project" }));
   const pinPath = /^\/api\/pms\/1\/pin$/;
   expect(api.callsTo("PUT", pinPath).map(({ body }) => body)).toEqual([{ pinned: true }]);
+  expect(screen.getByRole("button", { name: "Pin project" })).toBeEnabled();
   act(() => ws.push(changeOf(11, "pm.updated", { pm: makePm({ id: 1, name: "小林", pinnedAt: 1_000 }) })));
   expect(await screen.findByRole("button", { name: "Unpin project" })).toBeEnabled();
 
@@ -237,6 +238,7 @@ it("pins from mobile Info, then unpins from the Projects page", async () => {
   const pinned = await screen.findByRole("region", { name: "Pinned" });
   await user.click(within(pinned).getByRole("button", { name: "Unpin 小林" }));
   expect(api.callsTo("PUT", pinPath).map(({ body }) => body)).toEqual([{ pinned: true }, { pinned: false }]);
+  expect(within(pinned).getByRole("button", { name: "Unpin 小林" })).toBeEnabled();
   act(() => ws.push(changeOf(12, "pm.updated", { pm: makePm({ id: 1, name: "小林", pinnedAt: null }) })));
   expect(await screen.findByRole("button", { name: "Pin 小林" })).toBeEnabled();
   expect(screen.queryByRole("region", { name: "Pinned" })).not.toBeInTheDocument();

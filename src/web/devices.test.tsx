@@ -998,3 +998,74 @@ it("distinguishes same-name computers in project groups and the creation picker"
   await userEvent.click(within(remote).getByRole("button", { name: "New project manager" }));
   expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("Mac (3f2b8c1e)");
 });
+
+it.each(["Info", "sidebar"])("moves both desktop controls from %s and restores an unstreamed pin after rejection", async entry => {
+  history.replaceState(null, "", "/#/d/" + TOKYO + "/pm/1");
+  const fleet = new Fleet(onePm("Same"), onePm("Same"));
+  let finish!: (reply: { status: number; body: unknown }) => void;
+  fleet.remote.putPmPin = () => new Promise(resolve => { finish = resolve; });
+  await boot(fleet);
+  const local = within(screen.getByRole("region", { name: "Mac" }));
+  const remote = within(screen.getByRole("region", { name: "东京" }));
+  const button = (name: string) => screen.getByRole("button", { name });
+  const user = userEvent.setup();
+  await user.click(entry === "Info" ? button("Pin project") : remote.getByRole("button", { name: "Pin Same" }));
+  const pinned = within(screen.getByRole("region", { name: "Pinned" }));
+  expect(pinned.getByRole("button", { name: "Same 东京" })).toHaveAttribute("aria-current", "page");
+  expect(button("Unpin project")).toBeDisabled();
+  expect(button("Unpin Same")).toBeDisabled();
+  await user.click(button("Unpin project"));
+  expect(local.getByRole("button", { name: "Pin Same" })).toBeEnabled();
+  expect(fleet.remote.callsTo("PUT", /\/pin$/)).toHaveLength(1);
+  const pm = makePm({ name: "Same", pinnedAt: 50 });
+  await act(async () => finish({ status: 200, body: { pm, bootId: TEST_BOOT_ID, seq: 11 } }));
+  expect(button("Unpin project")).toBeEnabled();
+  await user.click(button(entry === "Info" ? "Unpin Same" : "Unpin project"));
+  expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
+  expect(button("Pin project")).toBeDisabled();
+  await act(async () => finish({ status: 409, body: { code: "conflict" } }));
+  expect(button("Unpin Same")).toBeEnabled();
+  expect(button("Unpin project")).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn't unpin Same (东京).");
+  await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  act(() => lastSocket("tokyo").push(changeOf(11, "pm.updated", { pm })));
+  expect(button("Unpin project")).toBeEnabled();
+  expect(fleet.remote.callsTo("GET", /\/state$/)).toHaveLength(1);
+  expect(fleet.local.callsTo("PUT", /\/pin$/)).toHaveLength(0);
+});
+
+it("keeps keyboard navigation on the moved project, collapsed device and Info control", async () => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Here"), onePm("Away"));
+  let seq = 10;
+  fleet.local.putPmPin = (_id, { pinned }) => ({
+    status: 200, body: { pm: makePm({ name: "Here", pinnedAt: pinned ? 100 : null }), bootId: TEST_BOOT_ID, seq: ++seq },
+  });
+  await boot(fleet);
+  const user = userEvent.setup();
+  const side = (name: string) => within(rail()).getByRole("button", { name });
+  side("Pin Here").focus();
+  await user.keyboard("{Enter}");
+  expect(within(screen.getByRole("region", { name: "Pinned" })).getByRole("button", { name: "Here" })).toHaveFocus();
+  await user.click(railDevice("Mac"));
+  side("Unpin Here").focus();
+  await user.keyboard(" ");
+  expect(railDevice("Mac")).toHaveFocus();
+  screen.getByRole("button", { name: "Pin project" }).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Unpin project" })).toHaveFocus();
+});
+
+it("keeps keyboard focus on the same row when saving fails after the move", async () => {
+  history.replaceState(null, "", "/#/pm/1");
+  const fleet = new Fleet(onePm("Here"), onePm("Away"));
+  let reject!: () => void;
+  fleet.local.putPmPin = () => new Promise(resolve => { reject = () => resolve({ status: 409, body: { code: "conflict" } }); });
+  await boot(fleet);
+  within(rail()).getByRole("button", { name: "Pin Here" }).focus();
+  await userEvent.keyboard("{Enter}");
+  expect(within(screen.getByRole("region", { name: "Pinned" })).getByRole("button", { name: "Here" })).toHaveFocus();
+  await act(async () => reject());
+  expect(within(nav()).getByRole("button", { name: "Here" })).toHaveFocus();
+});

@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { conversationKey, isReadOnly } from "../devices.ts";
 import { cn } from "../lib/utils.ts";
 import type { ConversationRef } from "../notify.ts";
-import { sidebarOf, type SidebarRow } from "../sidebar.ts";
+import type { SidebarRow } from "../sidebar.ts";
+import { useSidebarPin } from "../sidebar-pin.ts";
 import { Bell, ChevronDown, ChevronRight, Loader2, Plus, X } from "../ui/icons.ts";
 import { ProjectRow } from "./ProjectList.tsx";
 import { SearchField } from "./SearchField.tsx";
@@ -20,7 +21,8 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
   children: ReactNode;
 }) {
   const { fleet } = model;
-  const { groups, pinned, archived, sharedNames } = sidebarOf(fleet.devices);
+  const interaction = useSidebarPin();
+  const { groups, pinned, archived, sharedNames } = c.pins.sidebar!;
   const { projectSearch: query, setProjectSearch: setQuery } = c;
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -39,13 +41,13 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
     const { entry, key, name, working, writable } = item;
     const id = conversationKey(key, entry.id);
     return <ProjectRow key={id} deviceKey={key} deviceName={name} entry={entry} pageLayout={false}
-      showDevice={sharedNames.has(entry.name) && (entry.pm?.pinnedAt != null || entry.pm?.archivedAt != null)}
+      showDevice={sharedNames.has(entry.name) && (item.pinned || entry.pm?.archivedAt != null)}
       active={isActive(item)}
       working={working} waiting={c.reminders.waiting.has(id)} asking={c.reminders.asking.has(id)}
-      readOnly={!writable} onSelect={onSelect} onTogglePin={c.togglePin} />;
+      pinned={item.pinned} readOnly={!writable || item.pinLocked} onSelect={onSelect} onTogglePin={c.togglePin} />;
   };
   const showArchive = archiveOpen || !!needle;
-  return <nav aria-label="Workspace" className="flex h-full min-w-0 flex-col bg-list px-2 pb-[var(--safe-bottom)] text-list-ink">
+  return <nav {...interaction} aria-label="Workspace" className="flex h-full min-w-0 flex-col bg-list px-2 pb-[var(--safe-bottom)] text-list-ink">
     <div data-window-drag className="window-controls-space shrink-0" />
     <div className="mt-2 flex items-center">
       <button aria-label={router.pendingCount ? `Router (${router.pendingCount} waiting)` : "Router"} aria-current={router.active ? "page" : undefined}
@@ -70,7 +72,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
           const label = g.writable ? g.name : `${g.name}, ${status.toLowerCase()}`;
           return <section key={g.key} aria-label={g.name}>
             <header className={heading}>
-              <button className={toggle} aria-label={label} title={label} aria-expanded={open && g.snapshot} disabled={!g.snapshot || !!needle}
+              <button data-device-toggle={g.key} className={toggle} aria-label={label} title={label} aria-expanded={open && g.snapshot} disabled={!g.snapshot || !!needle}
                 onClick={() => setExpanded(prev => new Map(prev).set(g.key, !open))}>
                 <span className="min-w-0 truncate font-semibold text-list-ink" title={g.name}>{g.name}</span>
                 {g.snapshot && <Chevron className="size-3 shrink-0" />}

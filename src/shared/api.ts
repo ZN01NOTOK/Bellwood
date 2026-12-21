@@ -344,6 +344,8 @@ export interface PmPinRequest {
 }
 
 export interface PmPinResponse {
+  bootId?: string;
+  seq?: number;
   pm: Pm;
 }
 

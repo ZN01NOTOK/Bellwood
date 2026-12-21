@@ -3,10 +3,11 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClient, localClient, type HubClient } from "./client.ts";
 import { DeviceHub, DevicesStore } from "./device-hub.ts";
+import { DesktopPins } from "./desktop-pins.ts";
 import { CHANGE_BUFFER_SIZE, CONVERSATION_LOOKUP_MAX_IDS, PRODUCT_NAME, WAITING_SETTLE_MS, WS_BURST_FRAME_LIMIT, WS_FRAME_BUDGET_MS, type DeviceInfo, type StateSnapshot } from "../shared/index.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
 import { ACCOUNT_QUERY_KEY, completedWorkKey, queryClient } from "./query-client.ts";
-import { LOCAL_DEVICE } from "./devices.ts";
+import { LOCAL_DEVICE, placeholderSelf, type DeviceView } from "./devices.ts";
 import { modelsQueryKey } from "./models.tsx";
 import { useDeviceReminders } from "./notify.ts";
 import { projectTerminalKey } from "./terminal-model.ts";
@@ -946,4 +947,35 @@ describe("DevicesStore（zustand store 驱动）", () => {
 
     hub.dispose();
   });
+});
+
+it("verifies two legacy writes with one snapshot started after both replies, even during recovery", async () => {
+  installFakeWebSocket();
+  const base = makeSnapshot({ pms: [makePm(), makePm({ id: 2 })] });
+  const { hub, requests, client } = await readyHub(null, base);
+  FakeWebSocket.last.open();
+  const devices = (): DeviceView[] => [{ key: "", info: placeholderSelf("linux"), status: "online", lastOnlineAt: 1, state: hub.state }];
+  const pins = new DesktopPins(() => hub);
+  const prior = hub.reload();
+  await Promise.resolve();
+  expect(requests).toHaveLength(2);
+  client.putPmPin = async id => ({ pm: makePm({ id, pinnedAt: id }) });
+  for (const id of [1, 2]) expect(pins.toggle(devices(), "", id, true)).toBe(true);
+  await Promise.resolve();
+  pins.reconcile(devices());
+  requests[1]!.resolve(base);
+  await prior;
+  pins.reconcile(devices());
+  await Promise.resolve();
+  expect(pins.store.getState().pins.size).toBe(2);
+  expect(pins.toggle(devices(), "", 1, false)).toBe(false);
+  expect(requests).toHaveLength(3);
+  const verification = hub.reload();
+  requests[2]!.resolve({ ...base, seq: 12, pms: base.pms.map(pm => ({ ...pm, pinnedAt: pm.id })) });
+  await verification;
+  pins.reconcile(devices());
+  expect(pins.store.getState().pins.size).toBe(0);
+  expect(requests).toHaveLength(3);
+  pins.dispose();
+  hub.dispose();
 });

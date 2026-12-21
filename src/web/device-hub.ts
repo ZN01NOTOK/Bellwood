@@ -111,6 +111,7 @@ export class DeviceHub {
   private frameRenderMs = 0;
   private closeStream: (() => void) | null = null;
   private loadAttempt = 0;
+  private snapshotRequests = 0;
   private offUnauthorized: (() => void) | null = null;
   private offVisibility: (() => void) | null = null;
 
@@ -354,12 +355,12 @@ export class DeviceHub {
     return this.state.conversations[message.conversationId]?.conversation.pmId ?? null;
   }
 
-  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor): void {
+  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, request: number): void {
     const replacing = this.cursor !== null;
     this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
-    this.dispatch({ type: "loaded", snapshot });
+    this.dispatch({ type: "loaded", snapshot, request });
     if (replacing) {
       const queryKey = ["completed-work", this.key];
       void this.qc.cancelQueries({ queryKey });
@@ -378,11 +379,12 @@ export class DeviceHub {
     this.stopStream();
     if (!this.remote || this.state.phase === "loading") this.dispatch({ type: "loading" });
     try {
+      const requestId = ++this.snapshotRequests;
       const snapshot = await this.client.fetchState(request.signal);
       if (request.signal.aborted) return;
       const cursor = requireCursor(snapshot);
       this.loadAttempt = 0;
-      this.installSnapshot(snapshot, cursor);
+      this.installSnapshot(snapshot, cursor, requestId);
       this.openStream();
     } catch (err) {
       if (request.signal.aborted) return;
@@ -392,6 +394,15 @@ export class DeviceHub {
     } finally {
       if (this.loading === request) this.loading = null;
     }
+  }
+
+  // A snapshot already in flight can install after a write without containing it.
+  get nextSnapshotRequest(): number {
+    return this.snapshotRequests + 1;
+  }
+
+  ensureSnapshot(request: number): void {
+    if (this.connection && this.state.snapshotRequest < request) void this.resync(this.connection);
   }
 
   reload = (): Promise<void> => this.connection ? this.resync(this.connection) : this.load();
@@ -412,6 +423,7 @@ export class DeviceHub {
     const { connection } = recovery;
     while (!connection.signal.aborted) {
       try {
+        const requestId = ++this.snapshotRequests;
         const snapshot = await this.client.fetchState(connection.signal);
         if (connection.signal.aborted) return;
         const cursor = requireCursor(snapshot);
@@ -420,7 +432,7 @@ export class DeviceHub {
         const reconnect = plan.kind === "reconnect" || this.streams.hasActiveDeltaStream();
         if (reconnect) this.stopStream();
         this.recovery = null;
-        this.installSnapshot(snapshot, cursor);
+        this.installSnapshot(snapshot, cursor, requestId);
         if (reconnect) this.openStream();
         else {
           for (const change of plan.changes) this.applyChange(change);

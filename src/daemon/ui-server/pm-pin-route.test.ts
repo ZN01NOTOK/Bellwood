@@ -60,6 +60,16 @@ function call(url: string, body: unknown) {
 }
 
 describe("PUT /api/pms/:id/pin", () => {
+  it("returns the state cursor for changes and repeated requests", async () => {
+    const state = await app.inject({ url: API_PATHS.state, headers: { host: HOST, cookie } });
+    const { bootId, seq } = state.json();
+    expect(bootId).toBeTypeOf("string");
+    for (const [pinned, offset] of [[true, 1], [true, 1], [false, 2], [false, 2]] as const) {
+      const response = await call(API_PATHS.pmPin(3), { pinned });
+      expect(response.json()).toMatchObject({ bootId, seq: seq + offset });
+    }
+  });
+
   it("calls setPmPinned with the parsed boolean and returns { pm }", async () => {
     const pinRes = await call(API_PATHS.pmPin(3), { pinned: true });
     expect(pinRes.statusCode).toBe(200);
@@ -120,7 +130,10 @@ describe("PUT /api/pms/:id/pin", () => {
 
     const res = await a.browser(`/d/${b.id}${API_PATHS.pmPin(7)}`, { method: "PUT", body: { pinned: true } });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ pm: { id: 7, pinnedAt: 1_000 } });
+    const remote = await a.browser(`/d/${b.id}${API_PATHS.state}`);
+    const { bootId, seq } = await remote.json() as { bootId: string; seq: number };
+    expect(bootId).toBeTypeOf("string");
+    expect(await res.json()).toMatchObject({ bootId, seq, pm: { id: 7, pinnedAt: 1_000 } });
     expect(b.ledger.pinCalls).toEqual([{ pmId: 7, pinned: true }]);
   });
 });

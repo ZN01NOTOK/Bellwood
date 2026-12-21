@@ -1,0 +1,175 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { SLOW_API_REQUEST_TIMEOUT_MS, type PmPinResponse } from "../shared/index.ts";
+import { ApiError, localClient } from "./client.ts";
+import { DesktopPins } from "./desktop-pins.ts";
+import { DeviceHub } from "./device-hub.ts";
+import { placeholderSelf, type DeviceView } from "./devices.ts";
+import { PIN_SYNC_DELAY_MS } from "./limits.ts";
+import { initialState, type HubState } from "./state.ts";
+import { makePm, OTHER_BOOT_ID, TEST_BOOT_ID } from "./test-utils.ts";
+
+afterEach(() => { vi.useRealTimers(); });
+
+function setup(pinnedAt: number | null = null) {
+  const put = vi.fn<typeof localClient.putPmPin>();
+  const hub = new DeviceHub("", { ...localClient, putPmPin: put }, () => {});
+  hub.state = { ...initialState, connection: "open", phase: "ready", pms: [makePm({ pinnedAt })], bootId: TEST_BOOT_ID };
+  const snapshot = vi.spyOn(hub, "ensureSnapshot");
+  const devices = (state: HubState = hub.state): DeviceView[] => [
+    { key: "", info: placeholderSelf("linux"), lastOnlineAt: 0, status: "online", state },
+  ];
+  const pins = new DesktopPins(() => hub);
+  const toggle = (target: boolean) => pins.toggle(devices(), "", 1, target);
+  const view = (state = hub.state) => {
+    const placement = pins.placements(pins.store.getState().pins, devices(state)).get("")?.get(1);
+    pins.reconcile(devices(state));
+    return placement?.pinned ?? (state.pms[0]?.pinnedAt != null);
+  };
+  return { hub, put, snapshot, pins, toggle, view };
+}
+
+function response(seq: number, pinnedAt: number | null): PmPinResponse {
+  return { bootId: TEST_BOOT_ID, seq, pm: makePm({ pinnedAt }) };
+}
+
+function* timelines() {
+  for (const pin of [false, true]) {
+    for (let count = 0; count <= 2; count++) {
+      for (let local = 0; local <= count; local++) {
+        for (let mask = 0; mask < 2 ** count; mask++) {
+          const writes = Array.from({ length: count }, (_, i) => !!(mask & (1 << i)));
+          writes.splice(local, 0, pin);
+          const initial = pin ? null : 10;
+          let at = initial;
+          const events: PmPinResponse[] = [];
+          let ack = response(0, at);
+          writes.forEach((target, i) => {
+            if (target !== (at !== null)) {
+              at = target ? 20 + i : null;
+              events.push(response(events.length + 1, at));
+            }
+            if (i === local) ack = response(events.length, at);
+          });
+          for (let pos = 0; pos <= events.length; pos++) {
+            const order: (PmPinResponse | null)[] = [...events];
+            order.splice(pos, 0, null);
+            yield { initial, pin, ack, order, final: at !== null };
+          }
+        }
+      }
+    }
+  }
+}
+
+it("keeps the intended value through older frames and yields to subsequent writes in all 86 delivery orders", async () => {
+  let count = 0;
+  for (const { initial, pin, ack, order, final } of timelines()) {
+    const { hub, pins, put, toggle, snapshot, view } = setup(initial);
+    let resolve!: (response: PmPinResponse) => void;
+    const pending = new Promise<PmPinResponse>(done => { resolve = done; });
+    put.mockReturnValue(pending);
+    expect(toggle(pin)).toBe(true);
+    expect(toggle(!pin)).toBe(false);
+    expect(put).toHaveBeenCalledOnce();
+    expect(view()).toBe(pin);
+    let received = false;
+    for (const event of order) {
+      if (event) hub.state = { ...hub.state, seq: event.seq!, pms: [event.pm] };
+      else {
+        resolve(ack);
+        await pending;
+        received = true;
+      }
+      expect(view()).toBe(received && hub.state.seq > ack.seq! ? hub.state.pms[0]?.pinnedAt != null : pin);
+    }
+    expect(view()).toBe(final);
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(pins.store.getState().pins.size).toBe(0);
+    pins.dispose();
+    count++;
+  }
+  expect(count).toBe(86);
+});
+
+it.each([true, false])("reverses before the first frame arrives (second request rejected %s)", async rejected => {
+  const { hub, pins, put, toggle, view } = setup();
+  put.mockResolvedValueOnce(response(1, 20));
+  toggle(true);
+  await Promise.resolve();
+  const stale = hub.state;
+  expect(view()).toBe(true);
+  if (rejected) put.mockRejectedValueOnce(new ApiError(409, { code: "conflict", text: "", raw: "" }));
+  else put.mockResolvedValueOnce(response(2, null));
+  expect(toggle(false)).toBe(true);
+  expect(view()).toBe(false);
+  await Promise.resolve();
+  hub.state = { ...hub.state, seq: 1, pms: [makePm({ pinnedAt: 20 })] };
+  expect(view(stale)).toBe(rejected);
+  expect(view()).toBe(rejected);
+  if (!rejected) hub.state = { ...hub.state, seq: 2, pms: [makePm({ pinnedAt: null })] };
+  expect(view()).toBe(rejected);
+  expect(!!pins.store.getState().notice).toBe(rejected);
+  expect(pins.store.getState().pins.size).toBe(0);
+});
+
+it.each(["network", "malformed", "boot", "legacy", "lag"])("bounds verification after %s without retrying the PUT", async kind => {
+  vi.useFakeTimers();
+  const { put, toggle, view, snapshot, pins } = setup();
+  const pm = makePm({ pinnedAt: 10 });
+  if (kind === "network") put.mockRejectedValue(new Error("lost"));
+  else if (kind === "malformed") put.mockResolvedValue({ pm: makePm({ id: 2 }) });
+  else if (kind === "legacy") put.mockResolvedValue({ pm });
+  else put.mockResolvedValue({ pm, seq: 1, bootId: kind === "boot" ? OTHER_BOOT_ID : TEST_BOOT_ID });
+  toggle(true);
+  await Promise.resolve();
+  expect(view()).toBe(true);
+  if (kind === "lag") {
+    expect(snapshot).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(PIN_SYNC_DELAY_MS);
+    view();
+  } else expect(toggle(false)).toBe(false);
+  expect(snapshot).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(SLOW_API_REQUEST_TIMEOUT_MS);
+  expect(view()).toBe(false);
+  expect(pins.store.getState().notice?.text).toContain("confirm");
+  expect(put).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["restart", "archive", "delete", "unauthorized", "dispose"])("ignores a late PUT after %s", async kind => {
+  const { hub, put, toggle, view, pins } = setup();
+  const before = hub.state;
+  put.mockResolvedValue(response(12, 20));
+  toggle(true);
+  if (kind === "restart") hub.state = { ...before, bootId: OTHER_BOOT_ID };
+  if (kind === "archive") hub.state = { ...before, pms: [makePm({ archivedAt: 1 })] };
+  if (kind === "delete") hub.state = { ...before, pms: [] };
+  if (kind === "unauthorized") hub.state = { ...before, phase: "unauthorized" };
+  if (kind === "dispose") pins.dispose();
+  if (kind !== "restart") hub.state = before;
+  await Promise.resolve();
+  expect(view()).toBe(false);
+  expect(pins.store.getState().pins.size).toBe(0);
+});
+
+it("never sends a removed peer request to the local fallback or applies a reply to a replacement hub", async () => {
+  const put = vi.fn<typeof localClient.putPmPin>().mockResolvedValue(response(11, 30));
+  const create = (key: string) => {
+    const hub = new DeviceHub(key, { ...localClient, putPmPin: put }, () => {});
+    hub.state = { ...initialState, phase: "ready", connection: "open", bootId: TEST_BOOT_ID, pms: [makePm()] };
+    return hub;
+  };
+  let target = create("peer");
+  const pins = new DesktopPins(() => target);
+  const device: DeviceView = { key: "peer", info: placeholderSelf("linux"), state: target.state, status: "online", lastOnlineAt: 0 };
+  expect(pins.toggle([device], "peer", 1, true)).toBe(true);
+  target = create("");
+  expect(pins.toggle([device], "peer", 1, true)).toBe(false);
+  target = create("peer");
+  await Promise.resolve();
+  expect(put).toHaveBeenCalledOnce();
+  expect(pins.placements(pins.store.getState().pins, [device]).size).toBe(0);
+  pins.reconcile([device]);
+  expect(pins.store.getState().pins.size).toBe(0);
+  pins.dispose();
+});

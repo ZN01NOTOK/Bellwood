@@ -1,5 +1,5 @@
 import { isDeviceWritable, projectDeviceLabel, type DeviceView } from "./devices.ts";
-import { projectListOf } from "./project-list.ts";
+import { isPinned, projectListOf, type PinPlacement } from "./project-list.ts";
 import { listConversations, visibleSessionOf, type ConversationEntry } from "./selectors.ts";
 
 const NO_ENTRIES: ConversationEntry[] = [];
@@ -21,7 +21,7 @@ function activityOf({ state }: DeviceView, entries: ConversationEntry[]) {
   return busy;
 }
 
-function groupOf(device: DeviceView, name: string) {
+function groupOf(device: DeviceView, name: string, pins?: ReadonlyMap<number, PinPlacement>) {
   const { key, state, status } = device;
   const ready = state.phase === "ready";
   const entries = ready ? listConversations(state) : NO_ENTRIES;
@@ -29,9 +29,11 @@ function groupOf(device: DeviceView, name: string) {
   const busy = writable ? activityOf(device, entries) : null;
   const row = (entry: ConversationEntry) => ({
     key, entry, writable, name,
+    pinned: entry.pm ? pins?.get(entry.pm.id)?.pinned ?? isPinned(entry) : false,
+    pinLocked: entry.pm ? pins?.get(entry.pm.id)?.locked ?? false : false,
     working: busy?.has(entry.id) ?? false,
   });
-  const sections = projectListOf(entries);
+  const sections = projectListOf(entries, pins);
   return {
     key, name, status, writable, snapshot: ready,
     active: sections.active.map(row), pinned: sections.pinned.map(row), archived: sections.archived.map(row),
@@ -50,7 +52,7 @@ function reuseGroup(next: Group, prev?: Group) {
     next[section].forEach((row, i) => {
       const old = prior.get(row.entry);
       if (old !== prev[section][i]) same = false;
-      if (old?.entry === row.entry && old.working === row.working) next[section][i] = old;
+      if (old?.entry === row.entry && old.working === row.working && old.pinned === row.pinned && old.pinLocked === row.pinLocked) next[section][i] = old;
       else same = false;
     });
   }
@@ -71,9 +73,9 @@ function aggregate(groups: Group[]) {
 }
 
 let previous = aggregate([]);
-export function sidebarOf(devices: readonly DeviceView[]) {
+export function sidebarOf(devices: readonly DeviceView[], placements?: ReadonlyMap<string, ReadonlyMap<number, PinPlacement>>) {
   const byKey = new Map(previous.groups.map(g => [g.key, g]));
-  const groups = devices.map(d => reuseGroup(groupOf(d, projectDeviceLabel(d, devices)), byKey.get(d.key)));
+  const groups = devices.map(d => reuseGroup(groupOf(d, projectDeviceLabel(d, devices), placements?.get(d.key)), byKey.get(d.key)));
   if (groups.length !== previous.groups.length || groups.some((g, i) => g !== previous.groups[i])) previous = aggregate(groups);
   return previous;
 }

@@ -10,6 +10,7 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { pickableVendorCatalogs } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
 import { Sidebar } from "./components/Sidebar.tsx";
+import { PinNotice } from "./components/Notices.tsx";
 import { SidebarFooter } from "./components/SidebarFooter.tsx";
 import { NewPmDialog } from "./components/NewPmDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
@@ -399,9 +400,11 @@ function Workbench({
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} />}
+      {!mobile && !(canOpenList && listOpen) && <PinNotice {...c.pins} />}
       {!mobile && <Surface id="list">
         <Sidebar model={model} content={c} onSelect={selectFromList} onClose={listOpen ? closeList : undefined}
           onRouter={() => guard(() => { closeList(); c.routerSummary.onSelect(); })}>
+          {canOpenList && listOpen && <PinNotice {...c.pins} inline />}
           <SidebarFooter meter={quotaMeterOf(quota)} quota={quota}
             quotaFetchable={model.state.server.currentQuota === true || c.quotaFetchable}
             quotaReady={model.state.phase === "ready"} settingsOpen={settings !== null}

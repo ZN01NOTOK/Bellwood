@@ -1569,6 +1569,11 @@ it("shares fleet rows through streaming, separates pending by device and drops r
   const local: DeviceView = { key: "", status: "online", state: { ...state, phase: "ready", connection: "open" }, info: placeholderSelf("linux"), lastOnlineAt: 1 };
   const remote = { ...local, key: "peer" };
   const first = sidebarOf([local, remote]);
+  const updates = new Map([["peer", new Map([[1, { pinned: true, pinnedAt: null, locked: true, order: 1 }]])]]);
+  const moved = sidebarOf([local, remote], updates);
+  expect(moved.groups[0]).toBe(first.groups[0]);
+  expect(moved.groups[1]?.pinned.find(r => r.entry.pm?.id === 1)?.pinLocked).toBe(true);
+  expect(sidebarOf([local, remote], updates)).toBe(moved);
   const pending = { clientId: "c1", conversationId: PM_CONVERSATION, text: "hi", attachments: [], phase: "sending", createdAt: 1 } as const;
   const next = sidebarOf([local, { ...remote, state: { ...local.state, pending: [{ ...pending, attachments: [] }] } }]);
   expect(next.groups[0]).toBe(first.groups[0]);

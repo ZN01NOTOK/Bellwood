@@ -123,7 +123,7 @@ function ComposerChips({
   onRemoveFile: (key: string) => void;
 }) {
   return (
-    <ul aria-label="Files to send" className="flex flex-wrap items-center gap-2 px-5 pt-3">
+    <ul aria-label="Files to send" className="composer-chips flex flex-wrap items-center gap-2 px-5 pt-3">
       {leadingChip}
       {workerPick !== null && (
         <WorkerPickChip pick={workerPick} disabled={busy || disabled} onEdit={onEditPick} onRemove={onRemovePick} />
@@ -587,8 +587,8 @@ export const Composer = memo(function Composer({
             style={nativeSizing ? { ...TEXT_LIMIT, fieldSizing: "content", height: composing?.height ?? undefined } : undefined}
             value={value}
             aria-autocomplete={source ? "list" : undefined}
-            aria-controls={menu ? menuId : undefined}
-            aria-activedescendant={menu && menu.items.length > 0 && menu.activeIndex >= 0 ? optionId(menuId, menu.activeIndex) : undefined}
+            aria-controls={picking ? menuId : undefined}
+            aria-activedescendant={picking && menu.activeIndex >= 0 ? optionId(menuId, menu.activeIndex) : undefined}
             onChange={(e) => changeInput(e.currentTarget)}
             onScroll={(e) => {
               if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;

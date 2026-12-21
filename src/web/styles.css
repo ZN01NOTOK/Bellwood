@@ -799,6 +799,14 @@ code {
 [data-shell="desktop"] .composer-suggestions [role="option"] {
   padding-inline: 1.125rem;
 }
+@media (pointer: fine) {
+  [data-shell="desktop"] .composer-suggestions [role="listbox"] {
+    max-height: calc(8 * 2rem);
+  }
+  [data-shell="desktop"] .composer-suggestions [role="option"] {
+    height: 2rem;
+  }
+}
 .desktop-menu, .desktop-menu .menu-actions {
   padding: 0;
 }
@@ -1094,6 +1102,10 @@ input[type="search"]::-webkit-search-cancel-button {
 .composer-frame {
   border-radius: var(--radius-shell);
   background: var(--composer-surface);
+}
+[data-shell="desktop"] .composer-chips {
+  max-height: 25vh;
+  overflow-y: auto;
 }
 .composer-frame:not(:where([data-shell="desktop"] *)):has(textarea:focus-visible),
 .card-reply-row:has(textarea:focus-visible) {

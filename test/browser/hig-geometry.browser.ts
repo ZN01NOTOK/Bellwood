@@ -420,6 +420,28 @@ async function checkDesktopFocus(page: Page) {
   assert.equal(forced.color, (await focusColors(page)).highlight);
 }
 
+void it("keeps Send reachable with ten attachments and a long draft at XL", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const { conversationId } = await workbench.client.createPm({ name: "Attachments", persona: "" });
+  const page = await workbench.openPage({ hash: "#/c/" + conversationId, uiScale: "xl", viewport: { width: 960, height: 560 } });
+  const frame = page.locator(".composer-frame");
+  await frame.locator("textarea").fill("line\n".repeat(18) + "end");
+  const files = Array.from({ length: 10 }, (_, i) => ({ name: `sprint-report-revision-${i}.txt`, mimeType: "text/plain", buffer: Buffer.from("example") }));
+  await page.locator('input[type="file"]').first().setInputFiles(files);
+  const remove = frame.getByRole("button", { name: /^Remove sprint/ });
+  await remove.nth(9).waitFor();
+  const send = frame.getByRole("button", { name: "Send", exact: true });
+  for (const width of [960, 1120]) {
+    await page.setViewportSize({ width, height: 560 });
+    const box = await send.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 560);
+    await send.click({ trial: true });
+  }
+  await remove.last().click();
+  assert.equal(await remove.count(), 9);
+});
+
 void it("keeps wrapping decision options aligned and shows focus on the reply and composer", async (t) => {
   const workbench = await startWorkbench();
   t.after(() => workbench.close());

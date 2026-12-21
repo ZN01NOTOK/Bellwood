@@ -8,7 +8,7 @@ import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger } from "../ledger/index.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
-import { describeGhError, parsePrList, parsePrView, probePr, probePrByUrl } from "./pr.ts";
+import { describeGhError, parsePrList, parsePrView, probePr, probePrByUrl, probeReviewPr } from "./pr.ts";
 
 let root: string;
 beforeEach(() => {
@@ -42,6 +42,16 @@ process.exit(res.status ?? 1);
   chmodSync(join(bin, "gh"), 0o755);
   vi.stubEnv("PATH", `${bin}:/bin:/usr/bin`);
 }
+
+it("requires usable gh output for a review PR", async () => {
+  const url = "https://forge.invalid/org/repo/pull/7";
+  fakeGh("echo broken");
+  expect(await probeReviewPr(root, url)).toBeNull();
+  fakeGh("exec sleep 30");
+  expect(await probeReviewPr(root, url, 100)).toBeNull();
+  vi.stubEnv("PATH", join(root, "empty-bin"));
+  expect(await probeReviewPr(root, url)).toBeNull();
+});
 
 describe("parsePrList", () => {
   it("取第一个 PR 的编号、状态、网址，别的字段不带", () => {
@@ -95,6 +105,7 @@ describe("probePr", () => {
       const dataHome = join(root, ".agent-hub");
       const ledger = createLedger(db, {
         now: () => 1_700_000_000_000,
+        osSandboxed: () => true,
         pmHomeRoot: join(dataHome, "pm-home"),
         dataHome,
         worktreesDir: join(dataHome, "worktrees"),

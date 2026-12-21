@@ -27,7 +27,7 @@ async function configValue(repo: string, key: string): Promise<string | null> {
   return run.code === 0 && run.stdout.trim() !== "" ? run.stdout.trim() : null;
 }
 
-async function isValidBranchName(repo: string, branch: string): Promise<boolean> {
+export async function isValidBranchName(repo: string, branch: string): Promise<boolean> {
   if (branch === "" || branch.startsWith("-")) return false;
   return (await runGit(repo, ["check-ref-format", `refs/heads/${branch}`], GIT_PROBE_TIMEOUT_MS, LC)).code === 0;
 }

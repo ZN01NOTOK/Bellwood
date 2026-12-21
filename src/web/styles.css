@@ -828,9 +828,6 @@ code {
 .desktop-menu .worker-history-label {
   padding-inline: 0.75rem;
 }
-.desktop-menu .side-chat-menu-sep {
-  margin-inline: 0.75rem;
-}
 .desktop-menu [data-slot="select-item"]:not([data-disabled]) > span:last-child {
   @apply truncate;
 }

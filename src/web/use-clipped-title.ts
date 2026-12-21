@@ -6,6 +6,7 @@ function isClipped(label: HTMLSpanElement) {
   const width = label.getBoundingClientRect().width;
   if (width === 0) return false;
   const range = document.createRange();
+  if (typeof range.getBoundingClientRect !== "function") return false;
   range.selectNodeContents(label);
   return range.getBoundingClientRect().width > width;
 }

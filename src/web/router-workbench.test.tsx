@@ -295,6 +295,41 @@ afterEach(() => {
 });
 
 describe("Router 第 2 波：路由与默认落地页", () => {
+  it("keeps Open in Settings focused when the selected Router host becomes ready", async () => {
+    const { localApi, tokyoApi } = installFleet({ tokyo: makeSnapshot({}) });
+    localApi.account = () => ({
+      status: 200,
+      body: {
+        state: "signed_in", login: { provider: "github", userId: "1", login: "alice" },
+        accountId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaa", relayUrl: "https://relay.example", relay: "connected",
+        devices: [], approvals: [], centerPriority: [TOKYO_ID, LOCAL_ID], feishuHolder: TOKYO_ID,
+      },
+    });
+    let connect = () => {};
+    const pending = new Promise<void>((resolve) => { connect = resolve; });
+    const state = tokyoApi!.state;
+    tokyoApi!.state = () => pending.then(state);
+    const user = userEvent.setup();
+    await openRouter();
+    const trigger = await screen.findByRole("button", { name: "Router capabilities" });
+    await within(trigger.closest("header")!).findByText("Connecting…");
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const popover = within(await screen.findByRole("dialog", { name: "Router capabilities" }));
+    const action = () => popover.getByRole("button", { name: "Open in Settings" });
+    await waitFor(() => expect(action()).toHaveFocus());
+    expect(tokyoApi!.callsTo("GET", /^\/api\/router\/capabilities$/)).toHaveLength(0);
+    connect();
+    await popover.findByRole("searchbox", { name: "Search capabilities" });
+    act(openSockets);
+    expect(tokyoApi!.callsTo("GET", /^\/api\/router\/capabilities$/)).toHaveLength(1);
+    expect(action()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const settings = within(await screen.findByRole("dialog", { name: "Settings" }));
+    expect(settings.getByRole("tab", { name: "Router" })).toHaveAttribute("aria-selected", "true");
+    expect(await settings.findByText("Hosted on Tokyo")).toBeVisible();
+  });
+
   it("电脑外壳空 hash 展示 Router，网址不变，呈现纯白碳黑中性调、无右栏，全空时居中展示 All clear、不渲染 Needs You 托盘", async () => {
     const { localApi } = installFleet({});
     const beforeLen = window.history.length;

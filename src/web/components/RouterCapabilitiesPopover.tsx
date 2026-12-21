@@ -1,5 +1,5 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { memo, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AgentVendor } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
@@ -24,13 +24,23 @@ export const RouterCapabilitiesPopover = memo(function RouterCapabilitiesPopover
   onOpenSettings,
 }: RouterCapabilitiesPopoverProps) {
   const [open, setOpen] = useState(false);
+  const restoreSettingsFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) restoreSettingsFocus.current = false;
+  }, [open]);
+  const settingsRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    if (restoreSettingsFocus.current) button.focus({ preventScroll: true });
+    // Ref cleanup runs before the host-specific subtree loses its focused node.
+    return () => { restoreSettingsFocus.current = document.activeElement === button; };
+  }, []);
 
   const handleOpenSettings = () => {
     flushSync(() => setOpen(false));
     onOpenSettings?.();
   };
   const settingsAction = onOpenSettings && (
-    <Button type="button" variant="ghost" size="sm" className="info-toolbar-action shrink-0" onClick={handleOpenSettings}>
+    <Button ref={settingsRef} type="button" variant="ghost" size="sm" className="info-toolbar-action shrink-0" onClick={handleOpenSettings}>
       Open in Settings
     </Button>
   );

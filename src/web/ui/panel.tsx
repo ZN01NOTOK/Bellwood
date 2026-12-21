@@ -72,7 +72,7 @@ export function PanelHeader({
       className={cn("work-panel-header flex h-11 shrink-0 items-center gap-2", startPad, endPad, className)}
     >
       {hasBack && (
-        <Button variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+        <Button data-panel-back variant="ghost" size="icon" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
           <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
         </Button>
       )}

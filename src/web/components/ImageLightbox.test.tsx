@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serverInfoFor } from "../../shared/index.ts";
@@ -103,6 +103,20 @@ describe("ImageLightbox", () => {
     expect(within(dialog).getByRole("link", { name: /Download/ })).toHaveAttribute("title", "Download");
     expect(within(dialog).getByRole("button", { name: /Show in Finder/ })).toHaveAttribute("title", "Show in Finder");
     expect(within(dialog).getByRole("button", { name: /Open/ })).toHaveAttribute("title", "Open");
+  });
+
+  it("pans with unmodified arrows only when zoomed and stops at the image edges", () => {
+    const { dialog, img } = openLightbox();
+    const press = (key: string, ctrlKey = false) => fireEvent.keyDown(dialog, { key, ctrlKey });
+    expect(press("ArrowRight")).toBe(true);
+    press("1");
+    expect(press("ArrowDown", true)).toBe(true);
+    expect(press("ArrowRight")).toBe(false);
+    press("ArrowDown");
+    expect(img.style.transform).toBe("translate(calc(-50% + -48px), calc(-50% + -48px))");
+    press("ArrowLeft");
+    for (let i = 0; i < 10; i++) press("ArrowUp");
+    expect(img.style.transform).toBe("translate(calc(-50% + 0px), calc(-50% + 256px))");
   });
 
   it("zooms with + - 0 1 keys and closes on Escape", () => {
@@ -270,9 +284,15 @@ describe("ImageLightbox", () => {
     expect(document.querySelector('[data-slot="dialog-overlay"]')).toHaveClass("bg-[rgb(28_25_23_/_0.3)]");
   });
 
-  it("opens a chat image attachment in the lightbox, not a side preview", () => {
+  it("opens a chat image attachment and returns focus to it on Escape", async () => {
     render(<AttachmentList attachments={[{ id: ID, name: "screen.png", path: `/uploads/${ID}/screen.png`, size: 2048, mime: "image/png" }]} />);
-    fireEvent.click(screen.getByRole("button", { name: /screen\.png/ }));
+    const trigger = screen.getByRole("button", { name: /screen\.png/ });
+    const keyboard = user();
+    trigger.focus();
+    await keyboard.keyboard("{Enter}");
     expect(screen.getByRole("dialog", { name: "screen.png" }).querySelector("[data-image-stage]")).not.toBeNull();
+    expect(trigger).not.toHaveFocus();
+    await keyboard.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 });

@@ -234,7 +234,7 @@ function InfoSummaryRows({
   folders: ProjectFolder[];
   triggers: TriggerRecord[];
   persona: PersonaView;
-  onNavigate: (page: InfoPage) => void;
+  onNavigate: (page: InfoPage, keyboard: boolean) => void;
 }) {
   const catalog = useModelCatalog(persona.vendor);
   const archived = pm.archivedAt != null;
@@ -264,7 +264,8 @@ function InfoSummaryRows({
                 density="standard"
                 bleed="flow"
                 aria-label={row.value !== null && row.value !== "" ? `${row.label}, ${row.value}` : row.label}
-                onClick={() => onNavigate(row.page)}
+                data-info-page={row.page}
+                onClick={(event) => onNavigate(row.page, event.detail === 0)}
                 className="info-row"
               >
                 <span className="min-w-0 truncate type-control text-foreground" title={row.label}>
@@ -563,10 +564,23 @@ export function InfoTab({
   const archived = pm.archivedAt != null;
   const activePage = (archived && page === "capabilities") || (project === null && page === "roles") ? null : page;
   const pinLabel = pinned ? "Unpin project" : "Pin project";
+  const body = useRef<HTMLDivElement>(null);
+  const keyboardPage = useRef<InfoPage | null>(null);
+  useLayoutEffect(() => {
+    const origin = keyboardPage.current;
+    if (!origin) return;
+    if (mobile || activePage !== origin) keyboardPage.current = null;
+    if (mobile || document.activeElement !== document.body) return;
+    if (activePage === origin) {
+      body.current?.closest(".work-panel")?.querySelector<HTMLElement>("[data-panel-back]")?.focus();
+    } else if (activePage === null) {
+      body.current?.querySelector<HTMLElement>(`[data-info-page="${origin}"]`)?.focus();
+    }
+  }, [activePage, mobile]);
 
   if (activePage !== null) {
     return (
-      <PanelBody mode="scroll" paddedTop className={INFO_SHEET}>
+      <PanelBody ref={body} mode="scroll" paddedTop className={INFO_SHEET}>
         <div className="info-list grid w-full grid-cols-1">
           {load.phase === "loading" && <PanelState variant="loading" />}
           {load.phase === "error" && (
@@ -596,7 +610,7 @@ export function InfoTab({
   }
 
   return (
-    <PanelBody mode="scroll" className={INFO_SHEET}>
+    <PanelBody ref={body} mode="scroll" className={INFO_SHEET}>
       <div className="info-id">
         <div className="min-w-0 flex-1">
           <h1 ref={heading} tabIndex={mobile ? undefined : -1} title={pm.name} className="type-page-title truncate text-foreground">
@@ -641,7 +655,10 @@ export function InfoTab({
           folders={folders}
           triggers={triggers}
           persona={load.persona}
-          onNavigate={(next) => onNavigate(next)}
+          onNavigate={(next, keyboard) => {
+            keyboardPage.current = keyboard && !mobile ? next : null;
+            onNavigate(next);
+          }}
         />
       )}
 

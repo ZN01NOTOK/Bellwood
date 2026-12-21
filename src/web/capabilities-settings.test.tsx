@@ -283,9 +283,11 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     const page = await screen.findByRole("complementary", { name: "小林's settings" });
     const entry = await within(within(page).getByRole("navigation", { name: "Project manager settings pages" })).findByRole("button", { name: /Capabilities/ });
     await waitFor(() => expect(entry).toHaveTextContent("7/10"));
-    await user.click(entry);
+    entry.focus();
+    await user.keyboard("{Enter}");
     const caps = await screen.findByRole("complementary", { name: "小林's settings" });
     expect(window.location.hash).toBe("#/pm/1/capabilities");
+    expect(within(caps).getByRole("button", { name: "Back to profile" })).toHaveFocus();
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     expect(within(caps).getByRole("heading", { name: "Capabilities", level: 1 })).toBeInTheDocument();
     expect(within(caps).queryByRole("tablist", { name: "Scope" })).not.toBeInTheDocument();
@@ -293,8 +295,9 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     expect(within(caps).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Inheritance", "This project", "Shared", lead, other]);
     expect(within(region(caps, other)).getByRole("button", { name: new RegExp(`^${other}`) })).toHaveAttribute("aria-expanded", "false");
     expect(api.callsTo("GET", /^\/api\/pms\/1\/capabilities$/).length).toBeGreaterThanOrEqual(1);
-    await user.click(within(caps).getByRole("button", { name: "Back to profile" }));
-    await within(page).findByRole("navigation", { name: "Project manager settings pages" });
+    await user.keyboard("{Enter}");
+    const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
+    expect(within(nav).getByRole("button", { name: /Capabilities/ })).toHaveFocus();
     expect(window.location.hash).toBe("#/pm/1");
   });
 

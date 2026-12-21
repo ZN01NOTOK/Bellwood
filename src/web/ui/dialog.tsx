@@ -1,6 +1,8 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "./icons.ts";
 import type * as React from "react";
+import { useCallback, useRef } from "react";
+import { useMobileShell } from "../shell-layout.ts";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./button.tsx";
 
@@ -19,6 +21,7 @@ export function DialogContent({
   header,
   headerActions,
   workspace,
+  returnFocusRef,
   ...props
 }: Omit<React.ComponentProps<typeof DialogPrimitive.Content>, "title"> & {
   title: string;
@@ -30,10 +33,21 @@ export function DialogContent({
   /** Centered dialogs only: a compact one-row header with a truncating title, these controls, then Close. */
   headerActions?: React.ReactNode;
   workspace?: "settings" | "drawer";
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 }) {
+  const desktop = !useMobileShell();
+  const opener = useRef<HTMLElement | null>(null);
+  // The overlay mounts before a child's autoFocus can move focus ahead of Radix's open event.
+  const rememberOpener = useCallback((overlay: HTMLDivElement | null) => {
+    if (overlay && desktop && !props.onCloseAutoFocus) {
+      const active = returnFocusRef?.current ?? document.activeElement;
+      opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    }
+  }, [desktop, props.onCloseAutoFocus, returnFocusRef]);
   const content = (
     <>
       <DialogPrimitive.Overlay
+        ref={rememberOpener}
         data-slot="dialog-overlay"
         className={cn(
           "fixed inset-x-0 bottom-0 z-50",
@@ -49,6 +63,7 @@ export function DialogContent({
       </DialogPrimitive.Overlay>
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        data-desktop={desktop || undefined}
         data-fullscreen={fullScreen || undefined}
         data-lightbox={lightbox || undefined}
         data-page={workspace}
@@ -66,6 +81,11 @@ export function DialogContent({
           className,
         )}
         {...props}
+        onCloseAutoFocus={props.onCloseAutoFocus ?? (() => {
+          const target = opener.current;
+          opener.current = null;
+          if (desktop && document.activeElement === document.body && target?.isConnected) target.focus({ preventScroll: true });
+        })}
       >
         {workspace || lightbox ? (
           <>

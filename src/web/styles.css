@@ -1343,6 +1343,7 @@ body:has([data-shell="desktop"]) {
 }
 @media (prefers-reduced-motion: reduce) {
   [data-slot="dialog-overlay"][data-state="open"],
+  [data-slot="dialog-content"][data-state="open"][data-desktop],
   [data-slot="dialog-content"][data-state="open"],
   [data-slot="popover-content"][data-state="open"],
   [data-slot="select-content"][data-state="open"],

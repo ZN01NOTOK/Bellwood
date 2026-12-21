@@ -724,7 +724,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         triggers: triggers.all(), schedules: [], router: router.snapshotSlice(), fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.approvalSnapshot(),
       };
     },
-
     messagesBefore(conversationId, before) {
       const page = messages.messagesBefore(conversationId, before);
       return { ...page, turns: turns.summariesFor(conversationId, page.messages) };
@@ -733,6 +732,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     lookupConversations: snapshotQueries.lookupConversations,
     pendingCards: workers.pendingCards, taskGroupPage: (id, q) => q.window === undefined ? workers.taskGroupPage(id, q) : workers.workWindow(id, q),
     completedWork: (pmId, cursor, limit) => completedWorkPage(db, pmId, cursor, limit),
+    changeSeq: () => log.seq,
     changesSince: (seq) => log.since(seq),
     onStream: sessions.channel.subscribe,
     streamPreview: sessions.channel.previewOf,

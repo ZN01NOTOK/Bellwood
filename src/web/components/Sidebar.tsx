@@ -42,7 +42,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
       showDevice={sharedNames.has(entry.name) && (entry.pm?.pinnedAt != null || entry.pm?.archivedAt != null)}
       active={isActive(item)}
       working={working} waiting={c.reminders.waiting.has(id)} asking={c.reminders.asking.has(id)}
-      readOnly={!writable || !!(entry.pm && c.pins?.get(conversationKey(key, entry.pm.id))?.saving)}
+      readOnly={!writable}
       onSelect={onSelect} onTogglePin={c.togglePin} />;
   };
   const showArchive = archiveOpen || !!needle;

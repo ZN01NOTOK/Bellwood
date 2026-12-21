@@ -345,6 +345,8 @@ export interface PmPinRequest {
 
 export interface PmPinResponse {
   pm: Pm;
+  seq?: number;
+  bootId?: string;
 }
 
 export interface EditPersonaResponse {

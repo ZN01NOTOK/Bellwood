@@ -1,170 +1,146 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Pm, PmId } from "../shared/index.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { changeCursorFromSnapshot, type ChangeCursor } from "../shared/change-stream.ts";
+import type { Pm, PmId, PmPinResponse } from "../shared/index.ts";
 import { ApiError, type HubClient } from "./client.ts";
 import type { DeviceHub, useDevices } from "./device-hub.ts";
 import { conversationKey, type DeviceKey } from "./devices.ts";
+import type { HubState } from "./state.ts";
 
-interface PendingEchoes {
-  count: number;
+type Fleet = Pick<ReturnType<typeof useDevices>, "devices" | "hub">;
+export interface PinView {
   pinnedAt: number | null;
-  read: number;
-  beforeRead: number;
 }
-
-function acknowledge(prior: PendingEchoes | undefined, pinnedAt: number | null, read: number): PendingEchoes {
-  const count = prior?.count ?? 0;
-  // Only the latest read can still install. Earlier reads were installed or retired.
-  return { count: count + 1, pinnedAt, read, beforeRead: prior?.read === read ? prior.beforeRead : count };
-}
-
-function afterSnapshot(echoes: PendingEchoes, installed: number, at: number | null): PendingEchoes | undefined {
-  if (installed > echoes.read) return undefined;
-  if (installed < echoes.read) return echoes;
-  const count = echoes.count - echoes.beforeRead;
-  if (count === 1 && echoes.pinnedAt === at) return undefined;
-  return { ...echoes, count, beforeRead: 0 };
-}
-
-interface Pin {
-  hub: DeviceHub;
-  id: PmId;
-  pinnedAt: number | null;
-  saving: boolean;
-  echoes?: PendingEchoes;
-  unsubscribe: () => void;
-}
-
-export type PinView = Pick<Pin, "pinnedAt" | "saving">;
 export type DesktopPins = ReadonlyMap<string, PinView>;
 
-function livePm(hub: DeviceHub, id: PmId) {
-  const pm = hub.state.pms.find(p => p.id === id);
-  return hub.state.phase !== "unauthorized" && pm?.archivedAt == null ? pm : undefined;
+type Write = PinView & {
+  hub: DeviceHub;
+  key: string;
+  pmId: PmId;
+  token: symbol;
+  superseded?: boolean;
+} & (
+  | { status: "saving" }
+  | { status: "checking"; afterRead: number }
+  | { status: "confirming"; afterRead: number; at: ChangeCursor | null }
+);
+
+interface PinState {
+  writes: Write[];
+  error: { key: string; text: string } | null;
+}
+
+function livePm(state: HubState, id: PmId) {
+  const pm = state.pms.find(p => p.id === id);
+  return state.phase !== "unauthorized" && pm?.archivedAt == null ? pm : undefined;
 }
 
 export function displayedPm(pm: Pm, pin?: PinView): Pm {
   return !pin || pm.archivedAt != null || pm.pinnedAt === pin.pinnedAt ? pm : { ...pm, pinnedAt: pin.pinnedAt };
 }
 
+function covered(write: Write, state: HubState) {
+  if (write.status !== "confirming") return false;
+  const { at, afterRead } = write;
+  return (at !== null && state.bootId === at.bootId && state.seq >= at.seq) || state.snapshotRead > afterRead;
+}
+
+function failure(write: Write, pm: Pm) {
+  return { key: write.key, text: `Couldn't ${write.pinnedAt != null ? "pin" : "unpin"} ${pm.name}.` };
+}
+
+const NO_PINS: DesktopPins = new Map();
+
+function reconcile(current: PinState, { devices, hub }: Fleet) {
+  const pins = new Map<string, PinView>();
+  const reload = new Set<DeviceHub>();
+  const settled = new Set<string>();
+  const writes: Write[] = [];
+  let error = current.error;
+  // Newest first so an older, slower request cannot resurface after a newer success.
+  for (const write of current.writes) {
+    const { key, hub: target, pmId } = write;
+    const state = devices.find(d => d.key === target.key)?.state;
+    if (!state || hub(target.key) !== target) continue;
+    const pm = livePm(state, pmId);
+    if (!pm) continue;
+    if (covered(write, state)) {
+      settled.add(key);
+      continue;
+    }
+    const hidden = write.superseded || settled.has(key);
+    const at = write.status === "confirming" ? write.at : null;
+    if (hidden && !at) continue;
+    if (write.status === "checking" && state.snapshotRead > write.afterRead) {
+      if ((pm.pinnedAt != null) === (write.pinnedAt != null)) settled.add(key);
+      else if (!pins.has(key)) error = failure(write, pm);
+      continue;
+    }
+    if (!hidden && !pins.has(key)) pins.set(key, write);
+    writes.push(hidden && !write.superseded ? { ...write, superseded: true } : write);
+    if (write.status !== "saving" && at?.bootId !== state.bootId &&
+        state.phase === "ready" && state.connection === "open") reload.add(target);
+  }
+  const next = writes.length === current.writes.length ? current : { writes, error };
+  return { next, pins: pins.size ? pins : NO_PINS, reload };
+}
+
+function finishWrite(previous: PinState, token: symbol, pm: Pm | undefined, afterRead: number, reply: PmPinResponse | undefined, rejected: boolean): PinState {
+  const { writes, error } = previous;
+  const index = writes.findIndex(w => w.token === token);
+  if (index === -1) return previous;
+  const active = writes[index]!;
+  if (!pm || rejected) {
+    const report = pm && !writes.slice(0, index).some(w => w.key === active.key);
+    return { writes: writes.toSpliced(index, 1), error: report ? failure(active, pm) : error };
+  }
+  if (reply?.pm?.id !== active.pmId) {
+    return { writes: writes.with(index, { ...active, status: "checking", afterRead }), error };
+  }
+  const at = reply.seq === undefined ? null : changeCursorFromSnapshot({ ...reply, seq: reply.seq });
+  const confirmed: Write = { ...active, status: "confirming", at, afterRead, pinnedAt: reply.pm.pinnedAt ?? null };
+  return { writes: writes.with(index, confirmed), error };
+}
+
 export function usePmPins(
-  { devices, hub }: ReturnType<typeof useDevices>,
+  { devices, hub }: Fleet,
   writableClient: (key: DeviceKey) => HubClient | null,
   mobile: boolean,
 ) {
-  const pinsRef = useRef(new Map<string, Pin>());
-  const [pins, setPins] = useState<DesktopPins>(pinsRef.current);
-  const [pinError, setPinError] = useState<{ key: string; text: string } | null>(null);
-  const update = useCallback((key: string, pin?: Pin) => {
-    const next = new Map(pinsRef.current);
-    if (pin) next.set(key, pin);
-    else {
-      next.get(key)?.unsubscribe();
-      next.delete(key);
-    }
-    pinsRef.current = next;
-    setPins(next);
-  }, []);
-
+  const [current, setCurrent] = useState<PinState>({ writes: [], error: null });
+  const { next, pins, reload } = useMemo(() => reconcile(current, { devices, hub }), [current, devices, hub]);
   useEffect(() => {
-    for (const [key, pin] of pinsRef.current) {
-      if (hub(pin.hub.key) !== pin.hub || !livePm(pin.hub, pin.id)) update(key);
-    }
-  }, [devices, hub, update]);
-  useEffect(() => () => {
-    for (const pin of pinsRef.current.values()) pin.unsubscribe();
-    pinsRef.current = new Map();
-  }, []);
+    if (next !== current) setCurrent(previous => previous === current ? next : previous);
+    for (const target of reload) void target.reload();
+  }, [current, next, reload]);
 
-  const togglePin = useCallback((id: PmId, pinned: boolean, device: DeviceKey) => {
+  const togglePin = useCallback((pmId: PmId, pinned: boolean, device: DeviceKey) => {
     const client = writableClient(device);
     if (!client) return;
     if (mobile) {
-      void client.putPmPin(id, { pinned }).catch(() => {});
+      void client.putPmPin(pmId, { pinned }).catch(() => {});
       return;
     }
-    const key = conversationKey(device, id);
-    const previous = pinsRef.current.get(key);
-    if (previous?.saving) return;
     const target = hub(device);
-    if (!livePm(target, id)) return;
-    previous?.unsubscribe();
-    const started = target.startedSnapshotRead;
-    let observed: number | null | undefined;
-    let checkAfter: number | undefined;
-    const unsubscribe = target.subscribe((state, before) => {
-      const snapshot = state.snapshotRev !== before.snapshotRev;
-      if (checkAfter !== undefined && (snapshot || (state.connection === "open" && before.connection !== "open"))) {
-        // Let recovery apply its buffered changes before judging the snapshot.
-        queueMicrotask(recheck);
-      }
-      if (!snapshot && state.pms === before.pms) return;
-      const active = pinsRef.current.get(key);
-      if (active?.unsubscribe !== unsubscribe) return;
-      const latest = livePm(target, id);
-      if (!latest) return update(key);
-      const at = latest.pinnedAt ?? null;
-      let echoes = active.echoes;
-      if (snapshot) {
-        if (echoes) echoes = afterSnapshot(echoes, target.installedSnapshotRead, at);
-      } else {
-        if (at === (before.pms.find(p => p.id === id)?.pinnedAt ?? null)) return;
-        if (echoes) {
-          if (echoes.count === 1 && at !== echoes.pinnedAt) return;
-          echoes = echoes.count === 1 ? undefined : {
-            ...echoes, count: echoes.count - 1, beforeRead: Math.max(0, echoes.beforeRead - 1),
-          };
-        }
-      }
-      if (echoes !== active.echoes) {
-        if (!active.saving && !echoes) return update(key);
-        update(key, { ...active, echoes });
-      }
-      if (!active.saving || echoes || checkAfter !== undefined) return;
-      if (snapshot && target.installedSnapshotRead <= started) return;
-      if ((at != null) === pinned) observed = at;
-    });
-    update(key, {
-      hub: target, id, pinnedAt: pinned ? Date.now() : null,
-      saving: true, echoes: previous?.echoes, unsubscribe,
-    });
-    setPinError(error => error?.key === key ? null : error);
-    const ownedPin = () => {
-      const active = pinsRef.current.get(key);
-      return hub(device) === target && active?.unsubscribe === unsubscribe ? active : undefined;
-    };
-    const settle = (saved?: Pm, rejected = false) => {
-      const active = ownedPin();
-      if (!active) return;
-      const latest = livePm(target, id);
-      if (!latest) return update(key);
-      if (rejected || (!saved && (latest.pinnedAt != null) !== pinned)) {
-        setPinError({ key, text: `Couldn't ${pinned ? "pin" : "unpin"} ${latest.name}.` });
-      }
-      const at = saved?.pinnedAt ?? null;
-      if (saved && (observed === at || (!active.echoes && (latest.pinnedAt ?? null) === at))) return update(key);
-      const echoes = saved ? acknowledge(active.echoes, at, target.startedSnapshotRead) : active.echoes;
-      if (!echoes) return update(key);
-      update(key, { ...active, pinnedAt: echoes.pinnedAt, saving: false, echoes });
-    };
-    const recheck = () => {
-      if (checkAfter === undefined || !ownedPin()?.saving) return;
-      if (target.installedSnapshotRead > checkAfter) settle();
-      else if (target.state.phase === "ready" && target.state.connection === "open") void target.reload();
-    };
-    const checkWrite = () => {
-      // PM updates have no mutation ID. Another tab may have changed the pin before our write.
-      checkAfter = target.startedSnapshotRead;
-      recheck();
-    };
-    void client.putPmPin(id, { pinned }).then(
-      reply => reply?.pm?.id === id ? settle(reply.pm) : checkWrite(),
-      (error: unknown) => {
-        const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500;
-        if (rejected) settle(undefined, true);
-        else checkWrite();
-      },
-    );
-  }, [hub, mobile, update, writableClient]);
+    if (!livePm(target.state, pmId)) return;
+    const key = conversationKey(device, pmId);
+    const token = Symbol();
+    const write: Write = { key, hub: target, pmId, token, pinnedAt: pinned ? Date.now() : null, status: "saving" };
+    setCurrent(({ writes, error }) => ({ writes: [write, ...writes], error: error?.key === key ? null : error }));
 
-  return { pins: mobile ? undefined : pins, togglePin, pinError, dismissPinError: () => setPinError(null) };
+    const finish = (reply?: PmPinResponse, rejected = false) => {
+      if (hub(device) !== target) return;
+      const pm = livePm(target.state, pmId);
+      const afterRead = target.startedSnapshotRead;
+      setCurrent(previous => finishWrite(previous, token, pm, afterRead, reply, rejected));
+    };
+    void client.putPmPin(pmId, { pinned }).then(
+      reply => finish(reply),
+      (error: unknown) => finish(undefined, error instanceof ApiError && error.status >= 400 && error.status < 500),
+    );
+  }, [hub, mobile, writableClient]);
+
+  return {
+    pins: mobile ? undefined : pins, togglePin, pinError: next.error,
+    dismissPinError: () => setCurrent(previous => ({ ...previous, error: null })),
+  };
 }

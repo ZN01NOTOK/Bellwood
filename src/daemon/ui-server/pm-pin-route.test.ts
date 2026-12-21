@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { API_PATHS, LedgerRequestError } from "../../shared/index.ts";
+import { API_PATHS, LedgerRequestError, type StateSnapshot } from "../../shared/index.ts";
 import { startTestAccount, type TestDevice } from "../peers/test-helpers.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import type { Db } from "../store/index.ts";
@@ -60,19 +60,36 @@ function call(url: string, body: unknown) {
 }
 
 describe("PUT /api/pms/:id/pin", () => {
-  it("calls setPmPinned with the parsed boolean and returns { pm }", async () => {
+  it("returns the snapshot boot ID and the exact change sequence of each pin and unpin", async () => {
+    const snapshot = await app.inject({ url: API_PATHS.state, headers: { host: HOST, cookie } });
+    const { bootId } = snapshot.json();
+    expect(bootId).toEqual(expect.any(String));
+    const updates: number[] = [];
+    ledger.onChange(change => {
+      if (change.type === "pm.updated") updates.push(change.seq);
+    });
     const pinRes = await call(API_PATHS.pmPin(3), { pinned: true });
     expect(pinRes.statusCode).toBe(200);
-    expect(pinRes.json()).toMatchObject({ pm: { id: 3, pinnedAt: 1_000 } });
+    expect(pinRes.json()).toMatchObject({ pm: { id: 3, pinnedAt: 1_000 }, bootId, seq: updates[0] });
 
     const unpinRes = await call(API_PATHS.pmPin(3), { pinned: false });
     expect(unpinRes.statusCode).toBe(200);
-    expect(unpinRes.json()).toMatchObject({ pm: { id: 3, pinnedAt: null } });
+    expect(unpinRes.json()).toMatchObject({ pm: { id: 3, pinnedAt: null }, bootId, seq: updates[1] });
+    expect(updates).toHaveLength(2);
+    expect(unpinRes.json().seq).toBeGreaterThan(pinRes.json().seq);
 
     expect(ledger.pinCalls).toEqual([
       { pmId: 3, pinned: true },
       { pmId: 3, pinned: false },
     ]);
+  });
+
+  it("returns the current global sequence without emitting another update on a no-op", async () => {
+    await call(API_PATHS.pmPin(3), { pinned: true });
+    const { seq } = ledger.emitHealthChange();
+    const again = await call(API_PATHS.pmPin(3), { pinned: true });
+    expect(again.json()).toMatchObject({ pm: { pinnedAt: 1_000 }, seq, bootId: expect.any(String) });
+    expect(ledger.currentSeq).toBe(seq);
   });
 
   it.each([
@@ -120,7 +137,10 @@ describe("PUT /api/pms/:id/pin", () => {
 
     const res = await a.browser(`/d/${b.id}${API_PATHS.pmPin(7)}`, { method: "PUT", body: { pinned: true } });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ pm: { id: 7, pinnedAt: 1_000 } });
+    const snapshot = await b.browser(API_PATHS.state);
+    const { bootId } = await snapshot.json() as StateSnapshot;
+    expect(bootId).toEqual(expect.any(String));
+    expect(await res.json()).toMatchObject({ pm: { id: 7, pinnedAt: 1_000 }, seq: b.ledger.currentSeq, bootId });
     expect(b.ledger.pinCalls).toEqual([{ pmId: 7, pinned: true }]);
   });
 });

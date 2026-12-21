@@ -188,7 +188,7 @@ function renderInfoTab(
       onBrowseFolder={openFiles}
       onOpenWorker={openWorker}
       onArchived={onArchived}
-      pinDisabled={pin?.saving || !isDeviceWritable(current.status, state)}
+      pinDisabled={!isDeviceWritable(current.status, state)}
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned, current.key)}
       onManageProviders={() => c.openManageProviders(current.key)}
       onEditDefaults={() => c.openSettingsSection("capabilities", current.key, "default")}

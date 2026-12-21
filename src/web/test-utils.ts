@@ -494,10 +494,7 @@ export class FakeApi {
     status: 200,
     body: { pm: makePm({ id: pmId, avatarFruit: body.fruit, avatarColor: body.color }) },
   });
-  putPmPin: (pmId: number, body: { pinned: boolean }) => Reply | Promise<Reply> = (pmId, body) => ({
-    status: 200,
-    body: { pm: makePm({ id: pmId, pinnedAt: body.pinned ? 1_000 : null }) },
-  });
+  putPmPin: (pmId: number, body: { pinned: boolean }) => Reply | Promise<Reply>;
   revertPersona: (changeId: number) => Reply | Promise<Reply> = () => ({
     status: 200,
     body: { changed: true, persona: makePersonaView() },
@@ -1350,6 +1347,10 @@ export class FakeApi {
   }
 
   constructor(snapshot: StateSnapshot) {
+    let seq = snapshot.seq;
+    this.putPmPin = (id, { pinned }) => ({
+      status: 200, body: { pm: makePm({ id, pinnedAt: pinned ? 1_000 : null }), seq: ++seq, bootId: snapshot.bootId },
+    });
     this.pendingCards = pmId => ({ status: 200, body: snapshot.conversations.flatMap(view =>
       view.conversation.kind !== "pm" || view.conversation.pmId !== pmId ? [] : view.messages.flatMap(message => {
         const ask = askOf(message);

@@ -94,7 +94,6 @@ export class DeviceHub {
   private recovery: StreamRecovery | null = null;
   private loading: AbortController | null = null;
   private snapshotReads = 0;
-  private installedRead = 0;
   private readonly olderInFlight = new Set<ConversationId>();
   private lookupGeneration = 0;
   private readonly lastGroupChange = new Map<PmId, number>();
@@ -360,18 +359,12 @@ export class DeviceHub {
     return this.snapshotReads;
   }
 
-  // A reload can join an older read or finish without installing a snapshot.
-  get installedSnapshotRead(): number {
-    return this.installedRead;
-  }
-
   private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, read: number): void {
     const replacing = this.cursor !== null;
     this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
-    this.installedRead = read;
-    this.dispatch({ type: "loaded", snapshot });
+    this.dispatch({ type: "loaded", snapshot, read });
     if (replacing) {
       const queryKey = ["completed-work", this.key];
       void this.qc.cancelQueries({ queryKey });

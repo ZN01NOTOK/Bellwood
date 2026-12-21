@@ -1,4 +1,5 @@
 import { stageResourceWork } from "./manual-resume.ts";
+import { graphSlot } from "./resources.ts";
 import { observesUnsandboxed } from "./resource-readiness.ts";
 import { needsStartReceipt, prepareWorkStart } from "../task-groups.ts";
 import { normalizeName, normalizeWorkerTitle } from "../../../shared/domain.ts";
@@ -384,7 +385,7 @@ function firstMessageOf(
 export function startIn(
   w: WorkersCtx, p: Pending, caller: PmCaller, args: StartArgs, context: HubCallContext,
 ): HubResult<"worker.start"> | WorkerStartQueuedResult {
-  if (args.slot === undefined) return dispatchIn(w, p, caller, args, context);
+  if (args.slot === undefined && args.node === undefined) return dispatchIn(w, p, caller, args, context);
   if (w.ctx.activePending() !== p) throw new Error("Resource dispatch outside a ledger write");
   // A caller may catch a busy resource and commit other work in the same transaction.
   return stageResourceWork(w.db, p, staged => dispatchIn(w, staged, caller, args, context));
@@ -440,6 +441,9 @@ function dispatchIn(
   const computerUse = sandboxRequest ? requireSandboxRequest(w, caller.pmId, { ...agent, review: bindTarget?.review === true, inventory: context.capabilityInventory }) : null;
   const card = w.projects.projectCard(project);
   const space = resolveStartWorkspace(w, project, card, args, context, bindTarget, takeover, useDetachedReadonly);
+  const enroll = w.ctx.workerExit?.enroll;
+  const slot = bindTarget ? graphSlot(w.db, bindTarget.stepId, !!enroll && space.workspace === "worktree" &&
+    !space.effectiveInherit && !space.reviewPlan && bindTarget.workspacePlan.kind === "fresh" && !sandboxRequest && !agent.readonly) : args.slot;
   const { predecessors, endedOld } = endPredecessorsIn(w, p, takeover, bindTarget);
   if (space.effectiveInherit !== null) assertWorktreeFree(w, space.effectiveInherit.worktreePath);
   const create = () => {
@@ -471,16 +475,15 @@ function dispatchIn(
     );
     return { worker, session, dispatch };
   };
-  const enroll = w.ctx.workerExit?.enroll;
-  const protect = enroll && !bindTarget && space.workspace === "worktree" && !space.effectiveInherit;
+  const protect = enroll && (!bindTarget || slot) && space.workspace === "worktree" && !space.effectiveInherit;
   if (args.slot !== undefined && (!protect || args.review || args.takeover)) throw fail("invalid", "无法核实资源监护条件");
   if (protect && sandboxRequest && !(args.slot && observesUnsandboxed())) throw fail("invalid", "受保护启动需要系统沙箱");
   if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
-  const { worker, session, dispatch } = protect ? enroll(create, args.slot, !!sandboxRequest) : create();
+  const { worker, session, dispatch } = protect ? enroll(create, slot, !!sandboxRequest, bindTarget?.stepId) : create();
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {
-    deferTimer: !!dispatchPlan,
+    deferTimer: !!dispatchPlan || !!bindTarget,
     worker,
     session,
     firstMessageText,

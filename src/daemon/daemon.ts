@@ -1,5 +1,6 @@
 // Startup and shutdown order lives only in this file; shutdown unwinds exactly as far as startup got.
 import { openWorkerExit, type WorkerExit } from "./worker-exit.ts";
+import { prepareResources } from "./ledger/task-graphs/resource-recovery.ts";
 import { createReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import { createDaemonProxy, installDaemonProxy } from "./proxy.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -361,7 +362,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.uninstallDaemonProxy = installDaemonProxy(daemonProxy);
     const proxySummary = daemonProxy.formatSummary();
     if (proxySummary !== null) log(`${LOG_PREFIX} 已启用出站代理：${proxySummary}`);
-    // Reclaim children left by a crash, killing only recorded pids whose start time still matches.
+    const { db, migration, autoVacuum } = openStore(paths, { sharedAccess: env[ENV_DB_SHARED_ACCESS] === "1" });
+    parts.db = db;
+    const workerExit = parts.workerExit = prepareResources(db, openWorkerExit(db, options.observeWorker,
+      (id) => !closing && parts.ledger?.waitsForStop?.(id) !== true), paths.childProcessesFile);
     const processLedger = createProcessLedger({ file: paths.childProcessesFile, log });
     parts.processLedger = processLedger;
     try {
@@ -370,10 +374,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log(`${LOG_PREFIX} 回收上次残留的子进程出错：${error instanceof Error ? error.message : String(error)}`);
     }
     parts.uninstallProcessLedger = installProcessLedger(processLedger);
-    const { db, migration, autoVacuum } = openStore(paths, { sharedAccess: env[ENV_DB_SHARED_ACCESS] === "1" });
-    parts.db = db;
-    const workerExit = parts.workerExit = openWorkerExit(db, options.observeWorker,
-      (id) => !closing && parts.ledger?.waitsForStop?.(id) !== true);
     const backupFile = autoVacuum.backupFile ?? migration.backupFile;
     if (autoVacuum.converted) {
       log(`${LOG_PREFIX} 账本数据库已改成增量回收模式（整库重建了一次${backupFile ? `，重建前的备份：${backupFile}` : ""}）`);

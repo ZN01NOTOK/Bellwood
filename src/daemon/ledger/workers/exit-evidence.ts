@@ -72,7 +72,8 @@ function currentExecution(db: Db, workerId: WorkerId) {
 
 export function blocksWorkerCleanup(db: Db, workerId: WorkerId, sessionId?: SessionId): boolean {
   const e = currentExecution(db, workerId);
-  if (!e) return !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", workerId);
+  if (!e) return !!db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=?", workerId) ||
+    (requiresWorkerResources(db) && !!db.get("SELECT 1 FROM worker_resource_requests WHERE worker_id=?", workerId));
   if (sessionId !== undefined && sessionId !== e.sessionId) return true;
   if (verdict(observe(db, e)).state !== "confirmed") return true;
   return requiresWorkerResources(db) && !!db.get("SELECT 1 FROM worker_resource_holds WHERE worker_id=?", workerId);
@@ -176,6 +177,8 @@ export function createExitEvidence(db: Db) {
     const row = observe(db, execution);
     if (!row?.latest || row.phase === "sealed" || row.pending !== row.outstanding || row.lost) return;
     if (row.owner === owner ? row.phase !== "open" : row.pending !== 0) return;
+    if (row.owner !== owner && requiresWorkerResources(db) &&
+        db.get("SELECT 1 FROM worker_resource_requests WHERE worker_id=?", execution.workerId)) return;
     const fence = randomUUID();
     db.run("UPDATE worker_executions SET phase='draining',fence=?,owner=? WHERE execution_id=?", fence, owner, execution.executionId);
     return { execution, fence };

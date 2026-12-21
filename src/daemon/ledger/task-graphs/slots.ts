@@ -1,22 +1,16 @@
 import type { TaskGraphId, TaskNode, TaskNodeKey, WorkerId } from "../../../shared/domain.ts";
 import { CODE_TRIGGER_PREFIX, type Db } from "../../store/index.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
+import { graphResourceSchema, protectsSlots, recoveringResources } from "../workers/resource-readiness.ts";
 
-// Invariant: after any committed write, each slot on this daemon has at most one holder, and no slot is free while a
-// step waits for it. The SLOT_ADMIT_TRIGGER trigger refuses any write that puts a step into running while another step
-// holds its slot, and is built from HOLDS_SLOT_SQL each time the ledger opens.
-
-export interface SlotHolder {
-  graphId: TaskGraphId;
-  nodeKey: TaskNodeKey;
-  workerId: WorkerId | null;
-}
+export type SlotHolder = SlotQueue["holder"];
 
 export type SlotQueue = NonNullable<TaskNode["slotQueue"]>;
 
 export type SlotAdmission = { kind: "admitted" } | ({ kind: "queued"; slot: string } & SlotQueue);
 
 interface SlotStepRow {
+  project_id: number;
   step_id: number;
   graph_id: TaskGraphId;
   node_key: TaskNodeKey;
@@ -40,65 +34,115 @@ export const HOLDS_SLOT_SQL =
 
 export const SLOT_ADMIT_TRIGGER = `${CODE_TRIGGER_PREFIX}task_graph_step_slots_admit`;
 
-/** Postcondition: the ledger refuses any write that moves a step into running while another step holds its slot. */
-export function installSlotAdmission(db: Db): void {
-  db.exec(`DROP TRIGGER IF EXISTS ${SLOT_ADMIT_TRIGGER};
-CREATE TRIGGER ${SLOT_ADMIT_TRIGGER}
-BEFORE UPDATE OF status ON task_graph_steps
-WHEN NEW.status = 'running' AND OLD.status IS NOT 'running' AND EXISTS (
-  SELECT 1 FROM task_graph_step_slots mine
-    JOIN task_graph_step_slots s ON s.slot = mine.slot AND s.step_id != mine.step_id
-    JOIN task_graph_steps n ON n.id = s.step_id
-   WHERE mine.step_id = NEW.id AND ${HOLDS_SLOT_SQL})
-BEGIN
-  SELECT RAISE(ABORT, 'slot_held');
-END;`);
-}
-
 // A queued step of an archived PM keeps its row for unarchive but takes no place in line.
 const LIVE_PM_SQL = "NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = g.pm_id)";
+const WAITING = `FROM task_graph_step_slots s JOIN task_graph_steps n ON n.id=s.step_id JOIN task_graphs g ON g.id=n.graph_id
+  WHERE s.queued_at IS NOT NULL AND n.status='pending' AND g.status='active' AND ${LIVE_PM_SQL}`;
+const firstWaiter = (slot: string) => `(SELECT s.step_id ${WAITING} AND s.slot=${slot} ORDER BY s.queued_at,s.step_id LIMIT 1)`;
+export const firstSlotWaiter = (db: Db, slot: string) =>
+  db.get<{ id: number | null }>(`SELECT ${firstWaiter("?")} id`, slot)!.id;
+const MAPPED = `FROM worker_resource_holds h JOIN worker_resource_steps o USING(worker_id)
+  JOIN worker_executions x USING(worker_id,execution_id) JOIN worker_launch_guards l USING(worker_id)
+  JOIN agent_sessions a ON a.id=x.session_id AND a.worker_id=x.worker_id AND a.generation=x.generation`;
+const LIVE_EXECUTION = `x.phase='open' AND l.unavailable=0 AND x.registered-x.settled=(
+  SELECT count(*) FROM worker_pending_launches WHERE execution_id=x.execution_id AND lost=0)`;
+const OWN_EXECUTION = `${MAPPED} WHERE ${LIVE_EXECUTION}`;
+const UNSCOPED = "EXISTS (SELECT 1 FROM worker_resource_coverage WHERE unscoped=1)";
 
-const holderOf = (row: SlotStepRow): SlotHolder => ({ graphId: row.graph_id, nodeKey: row.node_key, workerId: row.active_worker_id });
-
-function holderRowOf(db: Db, slot: string): SlotStepRow | undefined {
-  return db.get<SlotStepRow>(
-    `SELECT s.step_id, n.graph_id, n.node_key, n.active_worker_id FROM task_graph_step_slots s JOIN task_graph_steps n ON n.id = s.step_id
-      WHERE s.slot = ? AND ${HOLDS_SLOT_SQL} ORDER BY s.step_id LIMIT 1`,
-    slot,
-  );
+function stepHolds(db: Db) {
+  if (!graphResourceSchema(db)) return HOLDS_SLOT_SQL;
+  return `${HOLDS_SLOT_SQL} AND NOT EXISTS (
+    SELECT 1 FROM worker_resource_steps o JOIN worker_resource_requests r USING(worker_id)
+    JOIN worker_executions x USING(worker_id) JOIN worker_launch_guards l USING(worker_id)
+    WHERE o.step_id=n.id AND o.worker_id=n.active_worker_id AND r.slot=s.slot AND x.phase='sealed' AND l.unavailable=0)`;
 }
 
-/** Postcondition: the step holding `slot` on this daemon, across every project, or null when it is free. */
+export function installSlotAdmission(db: Db): void {
+  const current = graphResourceSchema(db);
+  const conflict = current ? `OR ${UNSCOPED} OR (
+    (EXISTS (SELECT 1 FROM worker_resource_holds WHERE slot=mine.slot)
+      OR (EXISTS(SELECT 1 FROM worker_resource_coverage) AND
+          (NEW.active_worker_id IS NOT NULL OR ${firstWaiter("mine.slot")} != NEW.id)))
+    AND NOT EXISTS (SELECT 1 ${OWN_EXECUTION} AND h.slot=mine.slot AND o.step_id=NEW.id AND h.worker_id=NEW.active_worker_id))` : "";
+  db.exec(`DROP TRIGGER IF EXISTS ${SLOT_ADMIT_TRIGGER};
+    CREATE TRIGGER ${SLOT_ADMIT_TRIGGER} BEFORE UPDATE OF status,active_worker_id ON task_graph_steps
+    WHEN ((NEW.status='running' AND OLD.status!='running') OR
+      (NEW.active_worker_id IS NOT NULL AND NEW.active_worker_id IS NOT OLD.active_worker_id
+       AND (NEW.status='running'${current ? " OR EXISTS(SELECT 1 FROM worker_resource_coverage)" : ""})))
+    AND EXISTS (SELECT 1 FROM task_graph_step_slots mine WHERE mine.step_id=NEW.id AND (
+      EXISTS (SELECT 1 FROM task_graph_step_slots s JOIN task_graph_steps n ON n.id=s.step_id
+        WHERE s.slot=mine.slot AND s.step_id!=mine.step_id AND ${stepHolds(db)}) ${conflict}))
+    BEGIN SELECT RAISE(ABORT,'slot_held'); END;`);
+  if (!current) return;
+  const quarantine = CODE_TRIGGER_PREFIX + "slot_quarantine";
+  db.exec(`DROP TRIGGER IF EXISTS ${quarantine};
+    CREATE TRIGGER ${quarantine} BEFORE DELETE ON worker_resource_holds
+    WHEN OLD.legacy_source IS NOT NULL AND EXISTS(SELECT 1 FROM worker_resource_coverage)
+    BEGIN SELECT RAISE(ABORT,'slot_held'); END;`);
+  for (const [event, step] of [["INSERT", "NEW.step_id"], ["UPDATE OF slot,step_id", "OLD.step_id,NEW.step_id"], ["DELETE", "OLD.step_id"]] as const) {
+    const guard = CODE_TRIGGER_PREFIX + "slot_config_" + event.split(" ")[0];
+    db.exec(`DROP TRIGGER IF EXISTS ${guard};
+      CREATE TRIGGER ${guard} BEFORE ${event} ON task_graph_step_slots WHEN EXISTS (
+        SELECT 1 FROM task_graph_steps WHERE id IN (${step}) AND (status='running' OR active_worker_id IS NOT NULL))
+        AND EXISTS(SELECT 1 FROM worker_resource_coverage)
+      BEGIN SELECT RAISE(ABORT,'slot_held'); END;`);
+  }
+  const name = CODE_TRIGGER_PREFIX + "worker_slot_admit";
+  db.exec(`DROP TRIGGER IF EXISTS ${name};
+    CREATE TRIGGER ${name} BEFORE INSERT ON worker_resource_holds WHEN NEW.worker_id IS NOT NULL AND (
+      ${UNSCOPED} OR EXISTS (SELECT 1 FROM task_graph_step_slots s JOIN task_graph_steps n ON n.id=s.step_id
+        WHERE s.slot=NEW.slot AND ${stepHolds(db)} AND NOT EXISTS (
+          SELECT 1 FROM worker_resource_steps o WHERE o.worker_id=NEW.worker_id AND o.step_id=n.id AND n.active_worker_id=NEW.worker_id))
+      OR NOT EXISTS (SELECT 1 FROM worker_resource_steps WHERE worker_id=NEW.worker_id AND step_id=${firstWaiter("NEW.slot")})
+        AND ${firstWaiter("NEW.slot")} IS NOT NULL)
+    BEGIN SELECT RAISE(ABORT,'slot_held'); END;`);
+}
+
+type HolderRow = SlotStepRow | "busy";
+function holderOf(row: HolderRow, project?: number): SlotHolder {
+  return row === "busy" || (project !== undefined && project !== row.project_id)
+    ? { busy: true } : { graphId: row.graph_id, nodeKey: row.node_key, workerId: row.active_worker_id };
+}
+
+export function otherStepHolds(db: Db, slot: string, except?: number) {
+  return db.get<SlotStepRow>(
+    `SELECT g.project_id,s.step_id,n.graph_id,n.node_key,n.active_worker_id FROM task_graph_step_slots s
+     JOIN task_graph_steps n ON n.id=s.step_id JOIN task_graphs g ON g.id=n.graph_id
+     WHERE s.slot=? AND s.step_id IS NOT ? AND ${stepHolds(db)} ORDER BY s.step_id LIMIT 1`, slot, except ?? null);
+}
+
+function holderRowOf(db: Db, slot: string): HolderRow | undefined {
+  const step = otherStepHolds(db, slot);
+  if (!graphResourceSchema(db)) return step;
+  if (db.get(`SELECT 1 WHERE ${UNSCOPED}`)) return "busy";
+  if (!db.get("SELECT 1 FROM worker_resource_holds WHERE slot=?", slot)) return step;
+  const mapped = db.get<SlotStepRow>(`SELECT g.project_id,o.step_id,n.graph_id,n.node_key,n.active_worker_id
+    ${MAPPED}
+    JOIN task_graph_steps n ON n.id=o.step_id AND n.active_worker_id=h.worker_id
+    JOIN task_graphs g ON g.id=n.graph_id JOIN task_graph_step_slots s ON s.step_id=n.id AND s.slot=h.slot
+    WHERE h.slot=? AND ${LIVE_EXECUTION}`, slot);
+  return mapped && (!step || step.step_id === mapped.step_id) ? mapped : "busy";
+}
+
 export function slotHolderOf(db: Db, slot: string): SlotHolder | null {
   const row = holderRowOf(db, slot);
   return row === undefined ? null : holderOf(row);
 }
 
-/** Steps waiting for `slot`, first in, first out. */
 export function slotWaitersOf(db: Db, slot: string): SlotStepRow[] {
-  return db.all<SlotStepRow>(
-    `SELECT s.step_id, n.graph_id, n.node_key, n.active_worker_id
-       FROM task_graph_step_slots s JOIN task_graph_steps n ON n.id = s.step_id JOIN task_graphs g ON g.id = n.graph_id
-      WHERE s.slot = ? AND s.queued_at IS NOT NULL AND n.status = 'pending' AND g.status = 'active' AND ${LIVE_PM_SQL}
-      ORDER BY s.queued_at, s.step_id`,
-    slot,
-  );
+  return db.all<SlotStepRow>(`SELECT g.project_id,s.step_id,n.graph_id,n.node_key,n.active_worker_id
+    ${WAITING} AND s.slot=? ORDER BY s.queued_at,s.step_id`, slot);
 }
 
-/**
- * The check every path that starts a step or resumes its Worker shares, so it can refuse before any side effect.
- * Postcondition: null when the step has no slot or nobody else holds it; otherwise the slot and its other holder.
- */
-export function slotConflictOf(db: Db, stepId: number): { slot: string; holder: SlotHolder } | null {
-  const row = db.get<SlotStepRow & { slot: string }>(
-    `SELECT s.step_id, n.graph_id, n.node_key, n.active_worker_id, s.slot
-       FROM task_graph_step_slots mine
-       JOIN task_graph_step_slots s ON s.slot = mine.slot AND s.step_id != mine.step_id
-       JOIN task_graph_steps n ON n.id = s.step_id
-      WHERE mine.step_id = ? AND ${HOLDS_SLOT_SQL} ORDER BY s.step_id LIMIT 1`,
-    stepId,
-  );
-  return row === undefined ? null : { slot: row.slot, holder: holderOf(row) };
+export function slotConflictOf(db: Db, stepId: number, workerId?: number): { slot: string; holder: SlotHolder } | null {
+  const slot = stepSlotOf(db, stepId);
+  if (!slot) return null;
+  const row = holderRowOf(db, slot);
+  if (row === "busy" && workerId && protectsSlots(db) && !otherStepHolds(db, slot, stepId) &&
+    db.get(`SELECT 1 ${OWN_EXECUTION} AND o.step_id=? AND h.worker_id=? AND h.slot=? AND NOT ${UNSCOPED}`, stepId, workerId, slot)) return null;
+  if (row === undefined || (row !== "busy" && row.step_id === stepId && row.active_worker_id === workerId)) return null;
+  const project = db.get<{ project_id: number }>("SELECT project_id FROM task_graphs g JOIN task_graph_steps n ON n.graph_id=g.id WHERE n.id=?", stepId);
+  return { slot, holder: holderOf(row, project?.project_id) };
 }
 
 export const stepSlotOf = (db: Db, stepId: number): string | null =>
@@ -118,15 +162,15 @@ export function writeStepSlot(db: Db, stepId: number, slot: string | null): void
   );
 }
 
-function admissionOf(db: Db, step: { id: number; graphId: TaskGraphId; nodeKey: TaskNodeKey }, slot: string): SlotAdmission {
-  const holder = holderRowOf(db, slot);
-  if (holder?.step_id === step.id) return { kind: "admitted" };
+function admissionOf(db: Db, step: { id: number; project_id: number }, slot: string): SlotAdmission {
+  const holder = recoveringResources(db) ? "busy" : holderRowOf(db, slot);
+  if (!protectsSlots(db) && holder !== "busy" && holder?.step_id === step.id) return { kind: "admitted" };
   const waiters = slotWaitersOf(db, slot);
   const index = waiters.findIndex((w) => w.step_id === step.id);
   const ahead = index === -1 ? waiters.length : index;
   if (holder === undefined && ahead === 0) return { kind: "admitted" };
   // A free slot with older waiters is drained in the next write, so the oldest waiter stands in as the holder.
-  return { kind: "queued", slot, position: ahead + 1, holder: holderOf(holder ?? waiters[0]!) };
+  return { kind: "queued", slot, position: ahead + 1, holder: holderOf(holder ?? waiters[0]!, step.project_id) };
 }
 
 /**
@@ -135,14 +179,14 @@ function admissionOf(db: Db, step: { id: number; graphId: TaskGraphId; nodeKey: 
  * first-out position by the time it became ready.
  */
 export function admitStep(db: Db, graphId: TaskGraphId, nodeKey: TaskNodeKey): SlotAdmission {
-  const row = db.get<{ id: number; slot: string | null }>(
-    `SELECT n.id, s.slot FROM task_graph_steps n LEFT JOIN task_graph_step_slots s ON s.step_id = n.id
+  const row = db.get<{ id: number; project_id: number; slot: string | null }>(
+    `SELECT n.id, g.project_id, s.slot FROM task_graph_steps n JOIN task_graphs g ON g.id=n.graph_id LEFT JOIN task_graph_step_slots s ON s.step_id = n.id
       WHERE n.graph_id = ? AND n.node_key = ?`,
     graphId,
     nodeKey,
   );
   if (row === undefined || row.slot === null) return { kind: "admitted" };
-  return admissionOf(db, { id: row.id, graphId, nodeKey }, row.slot);
+  return admissionOf(db, row, row.slot);
 }
 
 /** Precondition: the step is `pending` and ready. Keeps its place when it was already queued. */
@@ -167,14 +211,14 @@ export interface StepSlotView {
 /** Postcondition: one entry per step that names a slot; `queue` is set only while the step waits for it. */
 export function slotViewsOf(db: Db, stepIds: readonly number[]): ReadonlyMap<number, StepSlotView> {
   if (stepIds.length === 0) return new Map();
-  const rows = db.all<{ step_id: number; slot: string; queued: number }>(
-    `SELECT s.step_id, s.slot, s.queued_at IS NOT NULL AND n.status = 'pending' AS queued
-       FROM task_graph_step_slots s JOIN task_graph_steps n ON n.id = s.step_id
+  const rows = db.all<{ step_id: number; slot: string; queued: number; project_id: number }>(
+    `SELECT g.project_id,s.step_id, s.slot, s.queued_at IS NOT NULL AND n.status = 'pending' AS queued
+       FROM task_graph_step_slots s JOIN task_graph_steps n ON n.id = s.step_id JOIN task_graphs g ON g.id=n.graph_id
       WHERE s.step_id IN (SELECT value FROM json_each(?))`,
     JSON.stringify(stepIds),
   );
   const views = new Map<number, StepSlotView>();
-  const queues = new Map<string, { holder: SlotStepRow | undefined; waiters: SlotStepRow[] }>();
+  const queues = new Map<string, { holder: HolderRow | undefined; waiters: SlotStepRow[] }>();
   for (const row of rows) {
     if (row.queued !== 1) {
       views.set(row.step_id, { slot: row.slot });
@@ -189,7 +233,7 @@ export function slotViewsOf(db: Db, stepIds: readonly number[]): ReadonlyMap<num
     const shown = queue.holder ?? (index > 0 ? queue.waiters[0] : undefined);
     views.set(row.step_id, index === -1 || shown === undefined
       ? { slot: row.slot }
-      : { slot: row.slot, queue: { position: index + 1, holder: holderOf(shown) } });
+      : { slot: row.slot, queue: { position: index + 1, holder: holderOf(shown, row.project_id) } });
   }
   return views;
 }
@@ -197,5 +241,5 @@ export function slotViewsOf(db: Db, stepIds: readonly number[]): ReadonlyMap<num
 /** Postcondition: the slots that have a waiting step and no holder; empty on the common path with one index probe. */
 export function freeSlotsWithWaiters(db: Db): string[] {
   const slots = db.all<{ slot: string }>("SELECT DISTINCT slot FROM task_graph_step_slots WHERE queued_at IS NOT NULL ORDER BY slot");
-  return slots.map((s) => s.slot).filter((slot) => holderRowOf(db, slot) === undefined && slotWaitersOf(db, slot).length > 0);
+  return slots.map((s) => s.slot).filter((slot) => holderRowOf(db, slot) === undefined && firstSlotWaiter(db, slot) !== null);
 }

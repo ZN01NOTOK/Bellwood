@@ -16,6 +16,7 @@ import {
   renderGraphStepTask,
 } from "../task-graph-handoff.ts";
 import { userBlockedPmNote } from "../user-blockers.ts";
+import { stageResourceWork } from "../workers/manual-resume.ts";
 import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, readyOutcomeOf, workerIdsOf } from "./rows.ts";
 import { admitStep, queueStep, unqueueSteps } from "./slots.ts";
 import { validateDagAndOrder } from "./spec.ts";
@@ -103,6 +104,7 @@ function dispatchWorkerIn(
   const { directUpstreams, renderedTask } = prep;
   const workspacePlan = resolveWorkspacePlan(g.db, { graphRow, step: node, ...maps });
   const worker = bridge.dispatchStepWorkerIn(p, {
+    stepId: node.id,
     pmId: graphRow.pm_id,
     pmVendor: (pmSession?.vendor ?? pm.vendor ?? DEFAULT_AGENT_VENDOR) as AgentVendor,
     pmModel: pmSession?.model ?? pm.default_model ?? null,
@@ -153,7 +155,7 @@ function markDispatched(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, 
   node.active_worker_id = workerId;
   node.worker_ids_json = JSON.stringify(nextIds);
   node.artifact_json = artifactJson;
-  g.db.run(
+  const updated = g.db.run(
     `UPDATE task_graph_steps
         SET status = ?,
             waiting_for = ?,
@@ -171,7 +173,7 @@ function markDispatched(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, 
     run.t,
     node.id,
   );
-  run.result.dispatched.push({ key: node.node_key, title: node.title, workerId });
+  if (!updated.changes) throw new Error("步骤未能绑定到本次执行");
 }
 
 function onDispatchErrorIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, node: TaskNodeDbRow, pos: StepPos, error: unknown): void {
@@ -212,19 +214,17 @@ function autoDispatchIn(
   pm: PmRow,
 ): void {
   const prep = prepareDispatch(g, run, node, pos);
-  const mark = { changes: p.changes.length, actions: p.actions.length, stops: p.stops.length };
-  g.db.exec("SAVEPOINT sp_auto_dispatch");
+  const stagedNode = { ...node };
   try {
-    const workerId = dispatchWorkerIn(g, p, run, node, pos, prep, bridge, pm);
-    g.db.exec("RELEASE SAVEPOINT sp_auto_dispatch");
-    markDispatched(g, run, node, workerId);
+    const workerId = stageResourceWork(g.db, p, staged => {
+      const workerId = dispatchWorkerIn(g, staged, run, stagedNode, pos, prep, bridge, pm);
+      markDispatched(g, run, stagedNode, workerId);
+      return workerId;
+    });
+    Object.assign(node, stagedNode);
+    run.result.dispatched.push({ key: node.node_key, title: node.title, workerId });
   } catch (error) {
-    // A failed dispatch must leave no rows and no queued side effects behind.
-    g.db.exec("ROLLBACK TO SAVEPOINT sp_auto_dispatch");
-    g.db.exec("RELEASE SAVEPOINT sp_auto_dispatch");
-    p.changes.length = mark.changes;
-    p.actions.length = mark.actions;
-    p.stops.length = mark.stops;
+    if (!g.db.inTransaction) throw error;
     onDispatchErrorIn(g, p, run, node, pos, error);
   }
 }

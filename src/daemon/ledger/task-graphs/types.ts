@@ -104,7 +104,7 @@ export interface ProgressResult {
     key: TaskNodeKey;
     slot: string;
     position: number;
-    holder: { graphId: TaskGraphId; nodeKey: TaskNodeKey; workerId: WorkerId | null };
+    holder: import("./slots.ts").SlotHolder;
     then: "start" | "pm";
   }>;
 }
@@ -158,6 +158,7 @@ export interface TaskGraphWorkersBridge {
   dispatchStepWorkerIn(
     p: Pending,
     input: {
+      stepId: number;
       pmId: PmId;
       pmVendor: AgentVendor;
       pmModel: string | null;

@@ -52,7 +52,7 @@ export function slotQueueLinesOf(g: TaskGraphCtx): Map<string, string> {
     const waiters = slotWaitersOf(g.db, slot);
     if (waiters.length === 0) continue;
     const holder = slotHolderOf(g.db, slot);
-    lines.set(slot, `${holder === null ? "-" : `${holder.graphId}:${holder.nodeKey}:${holder.workerId ?? "-"}`}|${waiters.map((w) => w.step_id).join(",")}`);
+    lines.set(slot, `${holder === null ? "-" : "busy" in holder ? "busy" : `${holder.graphId}:${holder.nodeKey}:${holder.workerId ?? "-"}`}|${waiters.map((w) => w.step_id).join(",")}`);
   }
   return lines;
 }
@@ -66,7 +66,7 @@ export function graphsQueuedOn(g: TaskGraphCtx, slots: readonly string[]): numbe
 
 /** Every path that hands a step back to its attached Worker refuses here while another step holds the slot. */
 export function assertSlotFreeForWorkerIn(g: TaskGraphCtx, node: Pick<TaskNodeDbRow, "id" | "node_key">, workerId: number): void {
-  const conflict = slotConflictOf(g.db, node.id);
+  const conflict = slotConflictOf(g.db, node.id, workerId);
   if (conflict !== null) throw fail("conflict", slotHeldText(node.node_key, conflict, { kind: "resume", workerId }));
 }
 

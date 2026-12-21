@@ -27,6 +27,7 @@ import {
   probeWorkspaceForStep,
 } from "./create.ts";
 import { assertWorktreeFree } from "./lifecycle.ts";
+import { graphSlot } from "./resources.ts";
 import { requireSandboxRequest } from "./sandbox.ts";
 import { newReviewJson, validMaxTimeMs, validTask } from "./text.ts";
 import type { WorkersCtx } from "./types.ts";
@@ -153,34 +154,41 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
       : probeWorkspaceForStep(w, project.id, card.mainFolder, input.context, true);
   const workspace = probe.isRepoWithCommit ? "worktree" : "main";
 
-  const worker = insertWorkerRowsIn(w, p, {
-    kind: "task",
-    pmId: input.pmId,
-    project,
-    title,
-    task,
-    ...overrides,
-    readonly: input.readonly,
-    capabilities: input.capabilities,
-    workspace,
-    inherit: inheritedPlan,
-    review: plan.kind === "review",
-    detachedReadonly: forceDetached && workspace === "worktree",
-    reviewJson: newReviewJson(plan),
-    role: resolvedRole,
-  });
-  const session = insertWorkerSessionIn(
-    w,
-    p,
-    worker,
-    { cwd: worker.worktree_path ?? card.mainFolder, addDirs: worker.workspace === "worktree" ? [] : card.otherFolders },
-    { vendor, ...effective },
-  );
+  const enroll = w.ctx.workerExit?.enroll;
+  const slot = graphSlot(w.db, input.stepId, !!enroll && workspace === "worktree" && plan.kind === "fresh" &&
+    !input.readonly && input.sandboxStepId === undefined);
+  const create = () => {
+    const worker = insertWorkerRowsIn(w, p, {
+      kind: "task",
+      pmId: input.pmId,
+      project,
+      title,
+      task,
+      ...overrides,
+      readonly: input.readonly,
+      capabilities: input.capabilities,
+      workspace,
+      inherit: inheritedPlan,
+      review: plan.kind === "review",
+      detachedReadonly: forceDetached && workspace === "worktree",
+      reviewJson: newReviewJson(plan),
+      role: resolvedRole,
+    });
+    const session = insertWorkerSessionIn(
+      w,
+      p,
+      worker,
+      { cwd: worker.worktree_path ?? card.mainFolder, addDirs: worker.workspace === "worktree" ? [] : card.otherFolders },
+      { vendor, ...effective },
+    );
 
+    return { worker, session };
+  };
+  const { worker, session } = slot ? enroll!(create, slot, false, input.stepId) : create();
   const baseRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseRecord : { ...baseRecord, roleName: resolvedRole.name };
   const firstMessageText = input.buildFirstMessage(session.id, inheritedPlan?.fromWorkerId ?? null, workerRecord, card);
-  kickOffWorkerIn(w, p, { worker, session, firstMessageText, maxTimeMs,
+  kickOffWorkerIn(w, p, { worker, session, firstMessageText, maxTimeMs, deferTimer: true,
     sandbox: capabilities === null ? undefined : { capabilities, stepId: input.sandboxStepId ?? null },
   });
   return workerRecord;

@@ -91,8 +91,8 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
   function bindEnd({ sessionId, generation, executionId }: { sessionId: number; generation: number; executionId?: string }) {
     const e = lookup(sessionId);
     if (e === undefined) return;
-    const stale = () => closed || (e !== null && (e.sessionId !== sessionId || e.generation !== generation)) ||
-      (gate.declared(sessionId) && (!e || e.executionId !== executionId)) ||
+    const stale = () => closed || !e || e.sessionId !== sessionId || e.generation !== generation ||
+      (gate.declared(sessionId) && e.executionId !== executionId) ||
       !db.get("SELECT 1 FROM agent_sessions WHERE id=? AND generation=?", sessionId, generation) ||
       lookup(sessionId)?.executionId !== e?.executionId;
     return {
@@ -204,14 +204,14 @@ export function createWorkerExit(db: Db, observe?: Observe, canStart: (sessionId
 
   return {
     gate, admit, current: evidence.current, read: evidence.read,
-    enroll: observe && function enroll<T extends { worker: { id: number }; session: { id: number } }>(create: () => T, slot?: string, deferred = false): T {
+    enroll: observe && function enroll<T extends { worker: { id: number }; session: { id: number } }>(create: () => T, slot?: string, deferred = false, stepId?: number): T {
       let rows!: T;
       const insert = () => {
         rows = create();
         return { workerId: rows.worker.id, sessionId: rows.session.id, generation: 1, workspaceRevision: null };
       };
       if (slot === undefined) evidence.enroll(insert);
-      else enrollResourceIn(db, evidence, slot, insert, deferred);
+      else enrollResourceIn(db, evidence, slot, insert, deferred, stepId);
       return rows;
     },
     bind, allowed, protectedSession: (id: number) => lookup(id) !== undefined,

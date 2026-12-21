@@ -1,6 +1,6 @@
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
-import { openWorkerExit } from "../worker-exit.ts";
-import { requiresWorkerResources } from "./workers/resource-schema.ts";
+import { finishResourceRecovery, recoveringResources } from "./workers/resource-readiness.ts";
+import { prepareResources } from "./task-graphs/resource-recovery.ts";
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
@@ -492,7 +492,7 @@ export function installLedgerGuards(db: Db) {
 
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   installLedgerGuards(db);
-  if (!options.workerExit && requiresWorkerResources(db) && db.get("SELECT 1 FROM worker_resource_requests LIMIT 1")) options = { ...options, workerExit: openWorkerExit(db, undefined, () => false) };
+  options = { ...options, workerExit: prepareResources(db, options.workerExit) };
   const ctx = createLedgerContext(db, options);
   const { log, write, subscribe, reportHealthIn, changeListeners, actionListeners, stopListeners } = ctx;
   const userHome = options.userHome ?? homedir();
@@ -580,7 +580,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     userBlockers,
     onGraphFinishedIn: (p, projectId) => projectCatalog.markForcedIn(p, projectId, "graph_finished"),
   });
-  subscribe(ctx.commitListeners, taskGraphs.drainSlotsAfterCommit);
+  subscribe(ctx.commitListeners, () => { if (!recoveringResources(db)) taskGraphs.drainSlotsAfterCommit(); });
   const activityOf = createWorkerActivity(steps, turns, tools);
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
     turns, workerRoles,
@@ -767,7 +767,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       workers.recoverLifecycles();
       handover.recoverAfterRestart();
       router.recoverAfterRestart();
-      taskGraphs.drainSlotsAfterCommit();
+      finishResourceRecovery(db, taskGraphs.drainSlotsAfterCommit);
       return recovered;
     },
 

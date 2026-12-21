@@ -528,8 +528,7 @@ async function prepareWorkerStart(
     context.capabilityInventory = await capabilityInventory.get({ projectDir: folder });
   }
   if (!signal.aborted && stillAuthorized() && body.noWorktree !== true && folder !== null) {
-    const graph = typeof body.node === "string" && body.node.trim() !== "";
-    context.workspace = opts.workerExit?.enroll && !graph
+    context.workspace = opts.workerExit?.enroll
       ? await defaultProbeWorkspace(folder, { metadataOnly: true, signal }) : await probeWorkspace(folder);
   }
   return context;
@@ -621,7 +620,8 @@ function createPreparation(opts: AgentApiOptions) {
     ) {
       const context: HubCallContext = {};
       const folder = ledger.workerStartFolder(sessionId);
-      if (folder !== null) context.workspace = await probeWorkspace(folder);
+      if (folder !== null) context.workspace = opts.workerExit?.enroll
+        ? await defaultProbeWorkspace(folder, { metadataOnly: true, signal }) : await probeWorkspace(folder);
       if (signal.aborted) return context;
       if (opts.capabilityInventory !== undefined && (ledger.graphNeedsCapabilityInventory?.(sessionId, command, body) ?? true)) {
         context.capabilityInventory = await opts.capabilityInventory.get({ projectDir: folder });

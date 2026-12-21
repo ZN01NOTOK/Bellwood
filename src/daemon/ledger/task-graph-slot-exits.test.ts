@@ -61,7 +61,7 @@ describe("step slots: every exit path frees the slot and the oldest waiter start
     await f.startWorktree(holder);
     f.workerTurn(holder, reportBlock({ status: "做完了", summary: "通过" }));
     expect(f.ledger.hubCall(wang.sessionId, "graph.show", { graphId: second.id }).data.graph.nodes[0]!.status).toBe("running");
-    expect(step(third.id)).toMatchObject({ status: "pending", slotQueue: { position: 1, holder: { graphId: second.id } } });
+    expect(step(third.id)).toMatchObject({ status: "pending", slotQueue: { position: 1, holder: { busy: true } } });
   });
 
   it("a brake while the Worker still has a background command keeps the slot until the command ends", async () => {

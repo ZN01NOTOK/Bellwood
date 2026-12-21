@@ -162,6 +162,8 @@ export function recoverTurnTimeouts(w: WorkersCtx): WorkerId[] {
   const armed: WorkerId[] = [];
   for (const row of rows) {
     const worker = workerRow(w, row.id);
+    if (w.ctx.workerExit && w.ctx.workerExit.protectedWorker(row.id) &&
+        w.ctx.workerExit.read(w.ctx.workerExit.current(row.id)).state === "unknown") continue;
     if (worker === null || (!notStarted(worker) && !isWorkerInFlight(w, worker))) {
       clearMaxTime(w, row.worker_conversation_id);
       continue;

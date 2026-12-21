@@ -1464,3 +1464,42 @@ it("does not lose a competing driver's unlock notification during acquisition", 
   expect(acquire).toHaveBeenCalledTimes(2);
   expect(exit.read(e).state).toBe("confirmed");
 });
+
+it.each(["idle", "end"])("retains the original open execution on failed first drain at %s and two restarts", async mode => {
+  const { e, handle, stop, sessionTmp, remove } = endFixture();
+  const dir = sessionTmp.allocate(e.sessionId);
+  const failure = vi.spyOn(console, "error").mockImplementation(() => {});
+  f.db.exec("CREATE TEMP TRIGGER no_drain BEFORE UPDATE OF phase ON worker_executions WHEN NEW.phase='draining' BEGIN SELECT RAISE(ABORT,'no_drain'); END");
+  const end = mode === "end" ? stop() : undefined;
+  if (end) await expect(handle(end)).rejects.toThrow(/no_drain/);
+  else {
+    exit.recheck(e.sessionId);
+    await flush();
+    expect(failure).toHaveBeenCalled();
+  }
+  expect(exit.read(e)).toEqual({ state: "busy", reason: "open" });
+  expect(remove).not.toHaveBeenCalled();
+  expect(() => start("rival")).toThrow(/正忙/);
+  const paths = { stateDir: f.root, dbFile: join(f.root, "failed-drain.sqlite") };
+  f.db.run("VACUUM INTO ?", paths.dbFile);
+  for (const boot of [1, 2]) {
+    const { db } = openStore(paths);
+    const runtime = createWorkerExit(db, () => { throw Error("no launch"); });
+    const ledger = createLedger(db, { workerExit: runtime, userHome: f.root, pmHomeRoot: join(f.root, "pm") });
+    try {
+      ledger.recoverAfterRestart();
+      expect(runtime.drain(e), String(boot)).toBeUndefined();
+      expect(runtime.blocksCleanup(e.workerId)).toBe(true);
+      expect(ledger.isWorkerCleanable(e.workerId)).toBe(false);
+      expect(runtime.current(e.workerId)).toEqual(e);
+      expect(db.get("SELECT execution_id FROM worker_resource_holds")).toEqual({ execution_id: e.executionId });
+      expect(existsSync(dir)).toBe(true);
+    } finally { ledger.close(); await runtime.close(); db.close(); }
+  }
+  f.db.exec("DROP TRIGGER no_drain");
+  if (end) await handle(end);
+  else exit.recheck(e.sessionId);
+  await flush();
+  expect(exit.read(e)).toEqual({ state: "confirmed" });
+  expect(remove).toHaveBeenCalledTimes(end ? 1 : 0);
+});

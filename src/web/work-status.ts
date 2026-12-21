@@ -205,6 +205,7 @@ const slotQueueByGraph = new WeakMap<SlotQueueGraph, readonly SlotQueueRow[]>();
 export function slotQueueTextOf(node: Pick<TaskNode, "slot" | "slotQueue">): string | null {
   if (node.slotQueue === undefined || node.slot == null) return null;
   const { position, holder } = node.slotQueue;
+  if ("busy" in holder) return `Queued for ${node.slot} (position ${position})`;
   const more = position > 1 ? ` and ${position - 1} more` : "";
   return `Queued for ${node.slot}, behind #${holder.graphId} ${holder.nodeKey}${more}`;
 }

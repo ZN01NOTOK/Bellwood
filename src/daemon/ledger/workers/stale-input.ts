@@ -52,7 +52,7 @@ export function retireInterrupted({ db, workerExit }: LedgerContext, p: Pending)
   if (!workerExit || !requiresWorkerResources(db)) return;
   for (const row of db.all<{ sessionId: number; workerId: number; executionId: string | null }>(
     `SELECT s.id AS sessionId,r.worker_id AS workerId,h.execution_id AS executionId
-       FROM worker_resource_requests r JOIN agent_sessions s ON s.worker_id=r.worker_id
+       FROM (SELECT worker_id FROM worker_resource_requests UNION SELECT worker_id FROM worker_launch_guards WHERE unavailable=1) r JOIN agent_sessions s ON s.worker_id=r.worker_id
        LEFT JOIN worker_resource_holds h ON h.worker_id=r.worker_id`)) {
     if (!row.executionId || !workerExit.allowed(row.sessionId, undefined, row.executionId)) {
       retirePreviousInputs(db, p, row, true);

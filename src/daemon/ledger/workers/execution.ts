@@ -19,7 +19,7 @@ export function createExecutionGate(db: Db, evidence: Evidence, lookup: Lookup, 
   const declared = (sessionId: number) => enabled && !!db.get(
     "SELECT 1 FROM agent_sessions s JOIN worker_resource_requests r ON r.worker_id=s.worker_id WHERE s.id=?", sessionId);
   const original = (sessionId: number, expected?: string) => {
-    if (!declared(sessionId)) return expected === undefined;
+    if (!declared(sessionId)) return expected === undefined && lookup(sessionId) !== null;
     const e = lookup(sessionId);
     return !!e && e.sessionId === sessionId && e.executionId === expected && !!db.get(
       "SELECT 1 FROM worker_resource_holds WHERE worker_id=? AND execution_id=?", e.workerId, e.executionId);
@@ -81,12 +81,13 @@ export function createExecutionGate(db: Db, evidence: Evidence, lookup: Lookup, 
     const expected = action.params.executionId;
     if (action.type === "worktree.create" || action.type === "worktree.sync") {
       const { workerId } = action.params;
-      if (!slotOf(workerId)) return expected === undefined;
+      if (!slotOf(workerId)) return expected === undefined &&
+        !db.get("SELECT 1 FROM worker_launch_guards WHERE worker_id=? AND unavailable=1", workerId);
       const e = evidence.current(workerId);
       return action.type === "worktree.create" && !!e && matches(e, expected) && briefId(workerId) === expected;
     }
     const { sessionId } = action.params;
-    if (!declared(sessionId)) return expected === undefined;
+    if (!declared(sessionId)) return expected === undefined && lookup(sessionId) !== null;
     const e = lookup(sessionId);
     if (!e || e.sessionId !== sessionId || !matches(e, expected)) return false;
     return action.type === "session.send" ? inputId(sessionId, action.params.messageId) === expected

@@ -6,10 +6,11 @@ import { platformLabel } from "../devices.ts";
 import { cn } from "../lib/utils.ts";
 import { useAccount } from "../settings-model.ts";
 import type { RelayDraftApi } from "../settings-drafts.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { PlatformIcon } from "./DeviceBadges.tsx";
-import { InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const RELAY_TEXT: Readonly<Record<RelayConnectionState, string>> = {
   connecting: "Connecting to relay…",
@@ -99,6 +100,7 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
 }
 
 function SignInRow({ account, lastError, draft }: { account: Account; lastError: string | null; draft?: RelayDraftApi }) {
+  const mobile = useMobileShell();
   const [localUrl, setLocalUrl] = useState("");
   const [localCustom, setLocalCustom] = useState(false);
   const custom = draft ? draft.open : localCustom;
@@ -115,6 +117,19 @@ function SignInRow({ account, lastError, draft }: { account: Account; lastError:
     });
   };
 
+  const actions = (
+    <span className={cn("info-actions py-0.5 pointer-coarse:gap-y-2.5", mobile ? "justify-end" : "w-full justify-between")}>
+      <InfoAction aria-expanded={custom} onClick={() => setCustom(!custom)}>
+        {custom ? "Default relay" : "Relay…"}
+      </InfoAction>
+      {!custom && (
+        <Button type="submit" size="sm" className="h-7" disabled={account.busy !== null}>
+          {account.busy === "login" && <Loader2 aria-hidden="true" />}
+          Sign in with GitHub
+        </Button>
+      )}
+    </span>
+  );
   return (
     <form
       onSubmit={(e) => {
@@ -122,21 +137,14 @@ function SignInRow({ account, lastError, draft }: { account: Account; lastError:
         submitSignIn();
       }}
     >
-      <SettingsRow label="GitHub" error={!custom ? signInError : null}>
-        {() => (
-          <span className="info-actions justify-end py-0.5 pointer-coarse:gap-y-2.5">
-            <InfoAction aria-expanded={custom} onClick={() => setCustom(!custom)}>
-              {custom ? "Default relay" : "Relay…"}
-            </InfoAction>
-            {!custom && (
-              <Button type="submit" size="sm" className="h-7" disabled={account.busy !== null}>
-                {account.busy === "login" && <Loader2 aria-hidden="true" />}
-                Sign in with GitHub
-              </Button>
-            )}
-          </span>
-        )}
-      </SettingsRow>
+      {mobile ? (
+        <SettingsRow label="GitHub" error={!custom ? signInError : null}>{() => actions}</SettingsRow>
+      ) : (
+        <>
+          <div className={INFO_ROW}>{actions}</div>
+          {!custom && signInError && <RowError error={signInError} />}
+        </>
+      )}
       {custom && (
         <div className="grid grid-cols-1 gap-3 pt-2 pb-1">
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">

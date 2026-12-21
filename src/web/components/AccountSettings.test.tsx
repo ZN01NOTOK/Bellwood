@@ -70,6 +70,8 @@ describe("AccountSettings", () => {
   it("没登录：可展开自定义中继地址，点 Sign in with GitHub 开始登录并可取消", async () => {
     const api = withAccount({ state: "signed_out", lastError: "你在 GitHub 上拒绝了授权" });
     expect(await screen.findByRole("alert")).toHaveTextContent("你在 GitHub 上拒绝了授权");
+    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
+    expect(screen.queryByText("GitHub")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Relay…" }));
     fireEvent.change(screen.getByLabelText("Relay URL"), { target: { value: "https://relay.self.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));

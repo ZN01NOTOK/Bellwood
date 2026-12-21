@@ -33,6 +33,7 @@ import {
   usePersonaText,
 } from "../pm-persona.ts";
 import { useHubQueryClient } from "../query-client.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
@@ -551,6 +552,7 @@ export function InfoTab({
   defaultFallback = "off",
 }: InfoTabProps): React.ReactElement {
   const { load, retry, set } = usePersona(pm.id, rev);
+  const mobile = useMobileShell();
   const archived = pm.archivedAt != null;
   const activePage = (archived && page === "capabilities") || (project === null && page === "roles") ? null : page;
   const pinned = pm.pinnedAt != null;
@@ -594,7 +596,7 @@ export function InfoTab({
           <h1 title={pm.name} className="type-page-title truncate text-foreground">
             {pm.name}
           </h1>
-          {project !== null && (
+          {project !== null && (mobile || project.name !== pm.name) && (
             <p title={project.name} className="work-panel-muted type-meta mt-0.5 truncate">
               {project.name}
             </p>

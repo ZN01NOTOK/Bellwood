@@ -27,6 +27,7 @@ it("emphasizes only a plain opening question and keeps literal explanation, cont
   expect(card.queryByText("Regional export")).toBeNull();
   expect(card.queryByText("Reports")).toBeNull();
   expect(card.getByRole("button", { name: "Lee" })).toBeVisible();
+  expect(card.getByText("Lee")).not.toHaveAttribute("title");
   const heading = card.getByRole("heading", { name: "Export daily?" });
   expect(heading).toHaveClass("type-panel-title");
   const literal = card.getByText("The hourly report is incomplete.");
@@ -41,6 +42,7 @@ it("emphasizes only a plain opening question and keeps literal explanation, cont
   fireEvent.click(within(choices).getByRole("button", { name: /Hourly/ }));
   expect(onSubmit).toHaveBeenCalledWith(entry, 1, "");
   view.rerender(<RouterDecisionCard {...props} desktop={false} />);
+  expect(card.getByText("Lee")).toHaveAttribute("title", "Lee");
   expect(screen.getByRole("heading", { name: entry.decision.question }).nextElementSibling).toHaveAttribute("data-card-body");
 });
 
@@ -57,6 +59,19 @@ it("leads with the gate's authored object, preserves the question and selects th
   view.rerender(<RouterDecisionPreview desktop={false} entry={entry} multiDevice={false} onSelect={onSelect} />);
   expect(screen.queryByText("Regional export")).toBeNull();
   expect(screen.getByText(entry.decision.question)).toBeVisible();
+});
+
+it("keeps preview hints for hidden lines and mobile but skips fully displayed desktop text", () => {
+  const preview = (question: string, desktop = true) => (
+    <RouterDecisionPreview desktop={desktop} entry={{ ...entry, decision: { ...entry.decision, question } }} multiDevice onSelect={vi.fn()} />
+  );
+  const view = render(preview("Proceed?\nOnly in Europe."));
+  const line = screen.getByText("Proceed?").closest(".truncate")!;
+  expect(line).toHaveAttribute("title", "Regional export\nProceed?\nOnly in Europe.");
+  view.rerender(preview("Proceed?"));
+  for (const label of [line, screen.getByText("Lee"), screen.getByText("Local")]) expect(label).not.toHaveAttribute("title");
+  view.rerender(preview("Proceed?", false));
+  for (const text of ["Proceed?", "Lee", "Local"]) expect(screen.getByText(text)).toHaveAttribute("title", text);
 });
 
 it("keeps the complete authored first line visible in collapsed router items from the same PM", () => {

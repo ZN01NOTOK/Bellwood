@@ -8,6 +8,7 @@ import { formatTime, type ErrorLike } from "../format.ts";
 import { routerDecisionText } from "../router-decision-text.ts";
 import type { FleetDecisionEntry } from "../selectors.ts";
 import { DeviceScopeOf } from "../device-scope.tsx";
+import { useClippedTitle } from "../use-clipped-title.ts";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
 import { OPTION_LIST, OptionRow } from "./OptionRow.tsx";
 import { RowError } from "./SettingsList.tsx";
@@ -24,6 +25,13 @@ export interface RouterDecisionCardProps {
   onSubmit: (entry: FleetDecisionEntry, optionIndex: number | null, note: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
 }
+
+function DecisionName({ name, desktop, className }: { name: string; desktop: boolean; className?: string }) {
+  const hint = useClippedTitle(name, !desktop);
+  return <span className={cn("truncate", className)} {...hint}>{name}</span>;
+}
+
+const SOURCE_NAME = "min-w-0 type-meta text-muted-foreground";
 
 export const RouterDecisionCard = memo(function RouterDecisionCard({
   entry,
@@ -60,9 +68,9 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
           className="touch-target inline-flex min-w-0 max-w-full cursor-pointer items-center type-meta-action text-left text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
           onClick={() => onOpenConversation(entry.deviceKey, decision.conversationId)}
         >
-          <span className="truncate" title={decision.pmName}>{decision.pmName}</span>
+          <DecisionName name={decision.pmName} desktop={desktop} />
         </button>
-        {showDevice && <span className="min-w-0 truncate type-meta text-muted-foreground" title={entry.deviceName}>{entry.deviceName}</span>}
+        {showDevice && <DecisionName name={entry.deviceName} desktop={desktop} className={SOURCE_NAME} />}
         {!online && (
           <OfflineBadge />
         )}
@@ -152,6 +160,7 @@ export function RouterDecisionPreview({
   const firstLine = decision.question.split(/\r?\n/, 1)[0]?.trim() || decision.question;
   const nodeTitle = desktop && decision.source.kind === "gate" ? decision.source.nodeTitle.trim() : "";
   const showSubject = nodeTitle !== "" && !firstLine.startsWith(nodeTitle);
+  const hint = useClippedTitle(showSubject ? `${nodeTitle}\n${decision.question}` : decision.question, !desktop || decision.question.trim() !== firstLine);
   return (
     <button
       type="button"
@@ -164,13 +173,13 @@ export function RouterDecisionPreview({
       onClick={(event) => onSelect(decision.key, event.detail === 0)}
     >
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="truncate type-section-label text-foreground" title={showSubject ? `${nodeTitle}\n${decision.question}` : decision.question}>
+        <span className="truncate type-section-label text-foreground" {...hint}>
           {showSubject ? <><span className="mr-1">{nodeTitle}</span>{" "}<span className="font-normal text-muted-foreground">{firstLine}</span></> : firstLine}
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-          <span className="min-w-0 truncate type-meta text-muted-foreground" title={decision.pmName}>{decision.pmName}</span>
+          <DecisionName name={decision.pmName} desktop={desktop} className={SOURCE_NAME} />
           {(multiDevice || !self) && (
-            <span className="min-w-0 truncate type-meta text-muted-foreground" title={deviceName}>{deviceName}</span>
+            <DecisionName name={deviceName} desktop={desktop} className={SOURCE_NAME} />
           )}
         </span>
       </span>

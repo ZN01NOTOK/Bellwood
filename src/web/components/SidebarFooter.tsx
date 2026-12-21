@@ -10,6 +10,7 @@ import type { QuotaVendor } from "../selectors.ts";
 import { useServerInfo } from "../server-info.tsx";
 import { Download, Hourglass, Settings, User } from "../ui/icons.ts";
 import { useUpdateReminder } from "../update-model.ts";
+import { useClippedTitle } from "../use-clipped-title.ts";
 import { QuotaHourglass } from "./QuotaHourglass.tsx";
 import { QuotaPopover } from "./QuotaPopover.tsx";
 
@@ -60,12 +61,13 @@ function RailUsage({ meter, quota, quotaFetchable, quotaReady }: Pick<FooterProp
 }
 
 export function SidebarFooter(props: FooterProps) {
+  const account = useClippedTitle("Account");
   const reminder = useUpdateReminder();
   const resources = useResourcesAttention();
   const update = reminder && `Update to v${reminder.latestVersion}`;
   return <div className="flex items-center gap-1 py-2">
-    <button aria-label="Account" title="Account" className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-pill pl-3 text-minor hover:bg-list-hover" onClick={props.onOpenAccount}>
-      <User className="size-4 shrink-0" /><span className="truncate">Account</span>
+    <button aria-label="Account" title={account.title} className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-pill pl-3 text-minor hover:bg-list-hover" onClick={props.onOpenAccount}>
+      <User className="size-4 shrink-0" /><span ref={account.ref} className="truncate">Account</span>
     </button>
     {update && <button className={ITEM} aria-label={update} title={update} onClick={props.onOpenUpdates}><Download className="size-4" /></button>}
     <RailUsage {...props} />

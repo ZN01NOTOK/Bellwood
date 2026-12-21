@@ -455,7 +455,10 @@ describe("多设备 Router 提级与顶栏入口", () => {
       expect(within(popover).queryByText(/Claude Code/)).toBeNull();
       const popoverLabel = within(popover).getByText("tokyo-tool");
       expect(popoverLabel).toHaveAttribute("title", "Run remote diagnostics");
-      expect(within(popover).getByRole("heading", { name: "Capabilities" })).toBeVisible();
+      expect(within(popover).queryByRole("heading", { name: "Capabilities" })).toBeNull();
+      expect(within(popover).getByRole("button", { name: "Open in Settings" }).closest(".info-toolbar")).toContainElement(
+        within(popover).getByRole("searchbox", { name: "Search capabilities" }),
+      );
       expect(within(popover).queryByText("Run remote diagnostics")).toBeNull();
 
       // Open in Settings closes popover and opens Settings -> Capabilities directly on the Router tab (showing host card, descriptions, and vendor audience).

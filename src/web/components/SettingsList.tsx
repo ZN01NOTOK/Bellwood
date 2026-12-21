@@ -158,7 +158,7 @@ export function SettingsRow({
       htmlFor={id}
       title={label}
       onMouseEnter={(event) => {
-        if (event.currentTarget.closest(".settings-workspace")) showOverflowTitle(event);
+        if (event.currentTarget.closest(".settings-workspace, .composer-model-editor")) showOverflowTitle(event);
       }}
       className="info-label type-row truncate text-foreground"
     >

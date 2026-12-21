@@ -2383,7 +2383,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     };
   }
 
-  it("桌面端 Popover：默认显示 Auto + 命中短名，切换厂商自动填入 routerDefault，细节默认收起可展开换模型与档位，支持切回 Auto、失败回滚与 Manage providers…，零 · 拼接", async () => {
+  it("desktop picker shows model controls for explicit providers and rolls back failed changes", async () => {
     const { catalogs, firstSpec, secondSpec, signedOutSpec, altModelId, altModelLabel, altEffort } = buildTestCatalogs();
     const firstCat = catalogs.find((c) => c.vendor === firstSpec.id)!;
     const secondCat = catalogs.find((c) => c.vendor === secondSpec.id)!;
@@ -2413,7 +2413,8 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
     // Keep a stable default width, but let the panel shrink below 280px when the viewport needs it.
     expect(popover).toHaveClass("w-88", "min-w-0", "max-w-(--radix-popover-content-available-width)");
-    expect(within(popover).getByRole("heading", { name: "Router model" })).toBeVisible();
+    expect(within(popover).queryByRole("heading")).toBeNull();
+    expect(group).not.toHaveClass("bg-panel");
     expect(group).toHaveClass("grid-cols-1", "desktop-model-choices");
     expect(group.parentElement).toHaveClass("grid-cols-1");
     expect(within(group).getByRole("radio", { name: new RegExp(`Auto.*${firstPresetShort}`) })).toHaveAttribute("aria-checked", "true");
@@ -2423,10 +2424,8 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
         expect(within(group).queryByRole("radio", { name: new RegExp(spec.label) })).toBeNull();
       }
     }
-    // Auto 模式下不展示模型细节折叠块
-    expect(within(popover).queryByRole("button", { name: /Model/ })).toBeNull();
+    expect(within(popover).queryByRole("combobox", { name: "Model" })).toBeNull();
 
-    // 3. 点击第二家可用厂商：乐观更新顶栏显示并立即发送该厂商的 routerDefault 预设；下方细节默认收起
     await user.click(within(group).getByRole("radio", { name: new RegExp(secondSpec.label) }));
     await waitFor(() => expect(putCalls()).toHaveLength(1));
     expect(putCalls()[0]!.body).toEqual({
@@ -2436,13 +2435,8 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     });
     expect(screen.getByRole("button", { name: new RegExp(`Router model: ${secondSpec.label} ${secondPresetShort}`) })).toBeInTheDocument();
 
-    const detailsTrigger = within(popover).getByRole("button", { name: /Model & effort/ });
-    expect(detailsTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(within(popover).queryByRole("combobox", { name: "Model" })).toBeNull();
-
-    // 4. 展开细节：切换该家其他模型与思考程度，每次变更立即调 putRouterSettings
-    await user.click(detailsTrigger);
-    expect(detailsTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(within(popover).queryByRole("button", { name: /Model & effort/ })).toBeNull();
+    expect(within(popover).getByRole("combobox", { name: "Model" })).toBeVisible();
     const pickOption = async (name: string, label: RegExp | string) => {
       await user.click(within(popover).getByRole("combobox", { name }));
       expect(await screen.findByRole("listbox")).toHaveClass("desktop-model-choices");
@@ -2487,7 +2481,6 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(putCalls()[4]!.body).toEqual({ vendor: null, model: null, effort: null });
     expect(screen.getByRole("button", { name: new RegExp(`Router model: Auto ${firstPresetShort}`) })).toBeInTheDocument();
 
-    // 7. 固定末尾带 Add provider…：点击关闭 Popover 并打开桌面 Settings → Providers
     await user.click(within(popover).getByRole("button", { name: "Add provider…" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Router model" })).toBeNull());
     const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
@@ -2525,7 +2518,6 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     await act(async () => replies[0]!(1_000));
 
     // 第二次：换模型，请求挂着时第一次的回声才到
-    await user.click(within(popover).getByRole("button", { name: /Model & effort/ }));
     await user.click(within(popover).getByRole("combobox", { name: "Model" }));
     await user.click(await screen.findByRole("option", { name: altModelLabel }));
     await waitFor(() => expect(replies).toHaveLength(2));
@@ -2806,7 +2798,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(updatedTrigger).toHaveTextContent(unknownPresetShort);
     expect(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) })).toHaveAttribute("aria-checked", "true");
     expect(within(group).getByRole("radio", { name: new RegExp(availableSpec.label) })).toHaveAttribute("aria-checked", "false");
-    expect(within(popover).getByRole("button", { name: /Model/ })).toBeInTheDocument();
+    expect(within(popover).getByRole("combobox", { name: "Model" })).toBeInTheDocument();
   });
 
   it("已保存厂商变为 signed_out 时：自动回退态下顶栏与浮层一致指向 Auto 且保留原厂商 Not signed in 说明，零分隔符且不产生静默写入", async () => {
@@ -2859,7 +2851,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     expect(within(group).getByRole("radio", { name: new RegExp(availableSpec.label) })).toHaveAttribute("aria-checked", "false");
     const signedOutRow = within(group).getByRole("radio", { name: new RegExp(`${signedOutSpec.label}.*Not signed in`) });
     expect(signedOutRow).toBeDisabled();
-    expect(within(popover).queryByRole("button", { name: /Model/ })).toBeNull();
+    expect(within(popover).queryByRole("combobox", { name: "Model" })).toBeNull();
     expect(putCalls()).toHaveLength(0);
 
     await user.click(autoRadio);
@@ -2972,7 +2964,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     const unknownRadio = within(group).getByRole("radio", { name: new RegExp(`${unknownSpec.label}.*${unknownPresetShort}`) });
     expect(unknownRadio).toBeEnabled();
     expect(unknownRadio).toHaveAttribute("aria-checked", "false");
-    expect(within(popover).queryByRole("button", { name: /Model/ })).toBeNull();
+    expect(within(popover).queryByRole("combobox", { name: "Model" })).toBeNull();
     expect(putCalls()).toHaveLength(0);
 
     await user.click(unknownRadio);
@@ -2986,7 +2978,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
       screen.getByRole("button", { name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`) }),
     ).toBeInTheDocument();
     expect(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) })).toHaveAttribute("aria-checked", "true");
-    expect(within(popover).getByRole("button", { name: /Model/ })).toBeInTheDocument();
+    expect(within(popover).getByRole("combobox", { name: "Model" })).toBeInTheDocument();
   });
 
   it("Auto with only a settled-unknown provider left: trigger and Auto row name no model the runtime would not pick", async () => {

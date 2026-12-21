@@ -216,10 +216,9 @@ describe("New and changed behavior: Web Antigravity effort display labels", () =
     await user.keyboard("{Escape}");
     expect(api.callsTo("PUT", /^\/api\/router\/settings$/)).toHaveLength(0);
 
-    // Reopen, expand Model & effort, pick XHigh, verify canonical effort: "xhigh" PUT and XHigh UI text.
+    // Reopen, pick XHigh, verify canonical effort: "xhigh" PUT and XHigh UI text.
     await user.click(trigger);
     const popover = await screen.findByRole("dialog", { name: "Router model" });
-    await user.click(within(popover).getByRole("button", { name: /Model & effort/ }));
     const effortTrigger = within(popover).getByRole("combobox", { name: "Effort" });
     await waitFor(async () => {
       expect(await readSelectOptions(user, effortTrigger)).toEqual(["Low", "Medium", "High", "XHigh"]);

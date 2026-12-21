@@ -5,7 +5,7 @@ import { Button } from "../ui/button.tsx";
 import { ChevronDown, Loader2 } from "../ui/icons.ts";
 import { Popover, PopoverTrigger } from "../ui/popover.tsx";
 import { AgentRows } from "./AgentRows.tsx";
-import { ComposerPopoverContent, ComposerPopoverHeading, composerFieldMenu } from "./ComposerPopoverParts.tsx";
+import { ComposerPopoverContent, composerFieldMenu } from "./ComposerPopoverParts.tsx";
 import { RowError } from "./SettingsList.tsx";
 import { AgentPickLabel, useWorkerPickLabels, workerPickFullLabel } from "./WorkerPickTag.tsx";
 
@@ -49,27 +49,26 @@ function PmModelEditorBody({
   };
 
   return (
-    <div className="composer-pm-editor grid gap-2 p-2">
-      <ComposerPopoverHeading title="Project model" />
-      <div className="grid gap-1 rounded-card bg-panel p-4">
-        <AgentRows
-          value={agent.draft}
-          onChange={agent.change}
-          disabled={agent.saving}
-          stacked
-          menuClassName={composerFieldMenu(false)}
-          switchingToVendor={persona.switchingToVendor}
-          onCustomSubmit={() => void handleSave()}
-          {...(onManageProviders !== undefined ? { onManageProviders } : {})}
-        />
-      </div>
-      {agent.error && <div className="px-3"><RowError error={agent.error} /></div>}
-      <div className="flex justify-end px-1 pb-1">
-        <Button type="button" size="sm" disabled={!agent.canSave} aria-busy={agent.saving || undefined} onClick={() => void handleSave()}>
-          {agent.saving && <Loader2 aria-hidden="true" />}
-          Save
-        </Button>
-      </div>
+    <div className="composer-model-editor grid grid-cols-1 p-4">
+      <AgentRows
+        value={agent.draft}
+        onChange={agent.change}
+        disabled={agent.saving}
+        stacked
+        menuClassName={composerFieldMenu(false)}
+        switchingToVendor={persona.switchingToVendor}
+        onCustomSubmit={() => void handleSave()}
+        {...(onManageProviders !== undefined ? { onManageProviders } : {})}
+      />
+      {agent.error && <RowError error={agent.error} />}
+      {(agent.canSave || agent.saving) && (
+        <div className="composer-model-fields mt-4">
+          <Button type="button" size="sm" className="col-start-2" disabled={!agent.canSave} aria-busy={agent.saving || undefined} onClick={() => void handleSave()}>
+            {agent.saving && <Loader2 aria-hidden="true" />}
+            Save
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -160,6 +159,7 @@ export const PmModelSwitcher = memo(function PmModelSwitcher({
         </Button>
       </PopoverTrigger>
       <ComposerPopoverContent
+        className="w-80"
         side="top"
         align="end"
         aria-label="Model"

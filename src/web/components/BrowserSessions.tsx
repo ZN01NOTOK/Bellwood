@@ -118,6 +118,7 @@ export function BrowserSessionsSettings({ onSignedOut }: { onSignedOut?: () => v
                 ) : (
                   <InfoAction
                     id={id}
+                    danger={!session.current}
                     aria-label={`Sign out ${name}`}
                     disabled={busy !== null}
                     onClick={() => (session.current ? setConfirmingSelf(true) : signOut(session))}

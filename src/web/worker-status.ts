@@ -26,8 +26,6 @@ export function workerStatusOf(
   if (line.event === "turn_failed" || line.event === "worktree_failed") return { tone: "danger", label: "Error" };
   const label = reviewLabel(line);
   if (label) return { tone: line.reportedVerdict === "FAIL" && line.reviewFact?.verification !== "superseded" ? "danger" : "neutral", label };
-  if (line.reportedVerdict === "FAIL") return { tone: "danger", label: "Reported review failure" };
-  if (line.reportedVerdict === "PASS" && line.status === "done") return { tone: "neutral", label: "Review not verified" };
   if (line.waitReason === "review_failed" || (line.waitReason === undefined && line.reviewVerdict === "FAIL")) {
     return { tone: "danger", label: "Review failed" };
   }

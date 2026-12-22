@@ -31,7 +31,9 @@ const PHONE_DOT: Record<Exclude<WorkerTone, "neutral">, string> = {
 
 export function ThreadCard({ messageId, highlighted, line, open, createdAt, vendor, joined = false, onOpen }: ThreadCardProps): React.ReactElement {
   const mobile = useMobileShell();
-  const { tone, label } = workerStatusOf(line);
+  const verdict = !mobile && line.event === "report" && !line.reviewFact && line.reportedVerdict;
+  const { tone, label } = verdict === "FAIL" ? { tone: "danger" as const, label: "Reported review failure" }
+    : verdict === "PASS" && line.status === "done" ? { tone: "neutral" as const, label: "Review not verified" } : workerStatusOf(line);
   const failed = line.event === "turn_failed" || line.event === "worktree_failed";
   const summary = line.summary?.trim() ?? "";
   const body = failed && summary !== "" ? describeFailure(summary, { unknown: "raw", vendor: line.vendor ?? vendor }) : null;

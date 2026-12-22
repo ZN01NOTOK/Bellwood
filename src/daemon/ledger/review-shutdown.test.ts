@@ -10,7 +10,7 @@ import { createSessionStore } from "../store/index.ts";
 import { addWorktree } from "../git/git.ts";
 import * as targets from "../git/review-target.ts";
 import * as checkoutGuard from "../git/review-checkout.ts";
-import { createSessionSendHandler, createSessionStartHandler, createWorktreeCreateHandler } from "../handlers.ts";
+import { createReviewVerifyHandler, createSessionSendHandler, createSessionStartHandler, createWorktreeCreateHandler } from "../handlers.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 vi.mock("../../shared/task-groups.ts", async original => {
@@ -65,7 +65,7 @@ async function start(review = true) {
   return response.json().data.worker.id as number;
 }
 
-type Job = "worktree.create" | "session.start" | "session.send";
+type Job = "worktree.create" | "session.start" | "session.send" | "review.verify";
 function seed(type: Job) {
   const row = jobs().find(a => a.type === type)!;
   f.db.run("UPDATE actions SET attempts=2,last_error='prior',next_attempt_at=0 WHERE id=?", row.id);
@@ -234,4 +234,43 @@ it.each(["shutdown", "interrupt", "failure"] as const)("uses the actual startup 
   expect(row).toMatchObject(reason === "shutdown" ? pending : {
     status: "failed", attempts: 3, lastError: expect.stringContaining(reason === "failure" ? "real startup failure" : "interrupt"),
   });
+});
+
+async function reported() {
+  const id = await start();
+  await run("worktree.create", checkout());
+  const turn = f.begin(id);
+  const text = `=== 汇报 ===\n状态: 做完了\n摘要: Checked\n结论: PASS\n验证提交: ${sha}\n=== 汇报结束 ===`;
+  f.emit(id, { type: "agent.text", uuid: "reply-" + turn, text, at: f.now() });
+  f.end(id);
+  seed("review.verify");
+  return id;
+}
+const verifier = () => createReviewVerifyHandler({ ledger: f.ledger, observeReview: fail, shutdownSignal: controller.signal });
+const evidence = (id: number) => f.hub("worker.show", { workerId: id }).data.review!.result!;
+const notices = (id: number) => jobs().filter(a => a.type === "session.send" && a.params.messageId === evidence(id).pmMessageId);
+
+it.each(["for-each-ref", "symbolic-ref", "--ignored"])("keeps the last verification attempt when shutdown interrupts %s, then settles the report once", async stage => {
+  const id = await reported();
+  block.command = stage;
+  block.ready = () => controller.abort();
+  const first = await run("review.verify", verifier());
+  expect(first).toMatchObject(pending);
+  expect(evidence(id).verification).toBe("pending");
+  expect(notices(id)).toEqual([]);
+  restart();
+  expect(await run("review.verify", verifier())).toMatchObject({ ...done, id: first.id });
+  expect(evidence(id)).toMatchObject({ verification: "verified", reportedVerdict: "PASS", sha });
+  expect(notices(id)).toHaveLength(1);
+});
+
+it("still records a real third verification failure during shutdown instead of deferring it", async () => {
+  const id = await reported();
+  vi.spyOn(targets, "verifyReviewTarget").mockImplementationOnce(async () => {
+    controller.abort();
+    throw new DOMException("real failure", "AbortError");
+  });
+  expect(await run("review.verify", verifier())).toMatchObject({ status: "failed", attempts: 3, lastError: "real failure" });
+  expect(evidence(id)).toMatchObject({ verification: "unavailable", reportedVerdict: "PASS" });
+  expect(notices(id)).toHaveLength(1);
 });

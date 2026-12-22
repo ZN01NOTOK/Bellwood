@@ -21,8 +21,8 @@ import { listActions } from "../actions/index.ts";
 import { createSessionStore } from "../store/index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
-vi.mock("../../shared/task-groups.ts", async importOriginal => {
-  const shared = await importOriginal<typeof import("../../shared/task-groups.ts")>();
+vi.mock("../../shared/task-groups.ts", async original => {
+  const shared = await original<typeof import("../../shared/task-groups.ts")>();
   return { ...shared, WORK_CAPABILITIES: { ...shared.WORK_CAPABILITIES, review: true } };
 });
 
@@ -461,8 +461,69 @@ it.each(["user", "pm", "session"] as const)("R9 supersedes a held verification a
     await verify();
   } else f.db.run("UPDATE agent_sessions SET generation=generation+1 WHERE id=?", f.sessionOf(id));
   release();
-  expect(result(id, 1)?.verification).toBe("superseded");
+  const first = result(id, 1)!;
+  expect(first.verification).toBe("superseded");
   if (kind === "pm") expect(result(id)).toMatchObject({ verification: "verified", reportedVerdict: "FAIL" });
+  expect(f.db.all("SELECT id FROM actions WHERE type='session.send' AND json_extract(params,'$.messageId')=?", first.pmMessageId))
+    .toHaveLength(kind === "pm" ? 0 : 1);
+  if (kind !== "pm") expect(f.ledger.getMessage(first.pmMessageId)?.text).toContain("已被后续输入或会话替代");
+});
+
+it("settles the evidence without waking a PM archived during verification", async () => {
+  const id = await start();
+  await checkout(id);
+  report(id);
+  const { pmMessageId } = result(id)!;
+  f.ledger.archivePm(f.pm.pm.id);
+  await verify();
+  expect(f.db.get("SELECT json_extract(evidence_json,'$.verification') state FROM worker_review_results")).toEqual({ state: "verified" });
+  expect(f.ledger.getMessage(pmMessageId)?.status).toBeNull();
+  expect(f.db.all("SELECT id FROM actions WHERE type='session.send' AND json_extract(params,'$.messageId')=?", pmMessageId)).toEqual([]);
+});
+
+it("accepts one report for a turn that merged several inputs and keeps the transcript in worker show", async () => {
+  const id = await start();
+  await checkout(id);
+  const first = f.begin(id);
+  const next = f.hub("worker.send", { workerId: id, text: "Also check errors" }).data.messageId;
+  const at = f.now();
+  f.emit(id, { type: "message.delivered", messageIds: [next], at });
+  f.emit(id, { type: "message.processing", messageIds: [next], at });
+  f.emit(id, { type: "agent.text", uuid: "merged", text: `=== 汇报 ===\n状态: 做完了\n摘要: Both\n结论: PASS\n验证提交: ${sha}\n=== 汇报结束 ===`, at });
+  f.end(id, { messageIds: [first, next] });
+  await verify();
+  expect(result(id)).toMatchObject({ verification: "verified", reportedVerdict: "PASS" });
+  await f.api({ findTranscript: () => "/logs/review.jsonl" })("worker.show", { workerId: id }).then(response => {
+    expect(response.json().data.review.currentVerdict).toBe("PASS");
+    expect(response.json().text).toContain("原始记录：/logs/review.jsonl");
+  });
+});
+
+it("counts only verified conclusions in the reviewer's record", async () => {
+  f.hub("role.set", { name: "auditor", summary: "Audits", text: "- [rule] Audit", reason: "Test" });
+  const rate = () => f.ledger.getWorkerRole(f.project.id, "auditor").bareBaseline.asReviewerFail;
+  const id = await start();
+  await checkout(id);
+  report(id, "FAIL");
+  expect(rate()).toEqual({ count: 0, total: 0 });
+  await verify();
+  expect(rate()).toEqual({ count: 1, total: 1 });
+  const next = await start({ requestId: "next" });
+  await checkout(next);
+  report(next);
+  commit();
+  await verify();
+  expect(result(next)?.verification).toBe("invalid");
+  expect(rate()).toEqual({ count: 1, total: 1 });
+});
+
+it("calls a checkout it cannot inspect unavailable rather than changed", async () => {
+  const id = await start();
+  await checkout(id);
+  report(id);
+  git("config", "filter.demo.clean", "cat");
+  await verify();
+  expect(result(id)).toMatchObject({ verification: "unavailable", reason: "checkout", reportedVerdict: "PASS" });
 });
 
 it.each(["before", "probed", "written"] as const)("R10 recovers one report and one notification after restart (%s)", async phase => {

@@ -613,7 +613,13 @@ export function createReviewVerifyHandler(deps: ReviewVerifyHandlerDeps): Action
     if (task === null) return { kind: "done" };
     if (task.independent) {
       if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
-      const check = await checkReviewCheckout(task.repo, task.independent, deps.shutdownSignal);
+      let check;
+      try {
+        check = await checkReviewCheckout(task.repo, task.independent, deps.shutdownSignal);
+      } catch (error) {
+        if (deps.shutdownSignal?.aborted && error === deps.shutdownSignal.reason) return SHUTTING_DOWN_RESULT;
+        throw error;
+      }
       if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
       deps.ledger.onReviewVerified(action.params, { problems: [], check });
       return { kind: "done" };

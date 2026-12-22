@@ -109,7 +109,14 @@ function replaced(w: WorkersCtx, worker: WorkerDbRow, row: ResultRow) {
     worker.worker_conversation_id, row.turn_id, worker.id, row.pm_message_id);
 }
 
-function publishReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, id: number, fact: ReviewFact) {
+/** Only a later report or PM message may leave a replaced report silent; otherwise the PM would keep waiting for it. */
+function pmMovedOn(w: WorkersCtx, worker: WorkerDbRow, row: ResultRow) {
+  return !!w.db.get(`SELECT 1 FROM messages WHERE conversation_id=? AND sender='pm' AND id>?
+    UNION ALL SELECT 1 FROM worker_review_results WHERE worker_id=? AND pm_message_id>? LIMIT 1`,
+    worker.worker_conversation_id, row.input_revision, worker.id, row.pm_message_id);
+}
+
+function publishReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, id: number, fact: ReviewFact, wake: boolean) {
   const row = w.db.get<MessageDbRow>("SELECT * FROM messages WHERE id=? AND conversation_id=? AND worker_id=?", id, worker.pm_conversation_id, worker.id);
   if (!row) return;
   const meta = JSON.parse(row.meta!) as WorkerMessageMeta;
@@ -117,7 +124,7 @@ function publishReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, id: num
   const prefix = header + "\n\n" + reviewFactText(meta.reviewFact!, meta.reportedVerdict);
   if (!row.text.startsWith(prefix)) throw new Error("待核验的原报告已变化");
   const text = header + "\n\n" + reviewFactText(fact, meta.reportedVerdict) + row.text.slice(prefix.length);
-  const session = fact.verification === "superseded" ? null : w.sessions.currentSession(worker.pm_conversation_id);
+  const session = wake && !w.persona.isPmArchived(worker.pm_id) ? w.sessions.currentSession(worker.pm_conversation_id) : null;
   const updated = w.db.get<MessageDbRow>(
     `UPDATE messages SET text=?,meta=?,session_id=?,status=?,updated_at=? WHERE id=? AND status IS NULL RETURNING *`,
     text, JSON.stringify({ ...meta, reviewFact: fact }), session?.id ?? null, session ? "queued" : null, w.now(), id);
@@ -140,5 +147,5 @@ export function settleReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, p
   const result: ReviewEvidence = { ...evidence, ...fact, check, groupAtVerification: currentGroup(w.db, worker.id)?.id ?? null };
   const changed = w.db.run(`UPDATE worker_review_results SET evidence_json=? WHERE pm_message_id=? AND ${pending}`,
     JSON.stringify(result), row.pm_message_id);
-  if (changed.changes) publishReviewIn(w, p, worker, row.pm_message_id, fact);
+  if (changed.changes) publishReviewIn(w, p, worker, row.pm_message_id, fact, !stale || !pmMovedOn(w, worker, row));
 }

@@ -599,13 +599,13 @@ function createPreparation(opts: AgentApiOptions) {
     }
     if (command === "worker.show") {
       const review = body.task || body.report ? null : ledger.reviewForShow?.(sessionId, body.workerId as number);
-      if (review) return { currentReview: await verifyReviewRefs(review.repo, review.snapshot, signal) };
+      const currentReview = review ? await verifyReviewRefs(review.repo, review.snapshot, signal) : undefined;
       const target = ledger.workerPrTarget(sessionId, body.workerId as number);
       const pr = target === null ? null : await probePr(target.cwd, target.branch);
       if (signal.aborted) return {};
       const ref = ledger.workerTranscriptTarget(sessionId, body.workerId as number);
       const transcript = ref === null ? null : findTranscript(ref);
-      return { ...(pr === null ? {} : { pr }), transcript };
+      return { ...(currentReview ? { currentReview } : {}), ...(pr === null ? {} : { pr }), transcript };
     }
     if (command === "graph.finish") {
       const targets = ledger.graphPrTargets?.(sessionId, body.graphId as number | undefined) ?? [];

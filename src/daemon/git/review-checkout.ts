@@ -3,7 +3,7 @@ import type { WorktreeTask } from "../../shared/ledger.ts";
 import type { ReviewWorkspace, ReviewCheck, ReviewVersion } from "../../shared/review.ts";
 import { GIT_PROBE_TIMEOUT_MS } from "../../shared/limits.ts";
 import type { WorktreeHandlerDeps } from "../handlers.ts";
-import { gitCommonDir, rejectReviewFilters, resolveCommit, runGitBackground } from "./git.ts";
+import { GitError, gitCommonDir, rejectReviewFilters, resolveCommit, runGitBackground } from "./git.ts";
 import { requireReviewMatch, verifyReviewRefs, verifyReviewTarget } from "./review-target.ts";
 export { reviewCheckoutIdentity };
 
@@ -63,8 +63,9 @@ export async function checkReviewCheckout(
   if (check.state !== "matched") return check;
   try {
     await assertReviewWorkspace({ path, repo, identity, sha: version.sha }, path, signal);
-  } catch {
-    return { state: "invalid", reason: "checkout" };
+  } catch (error) {
+    if (signal?.aborted && error === signal.reason) throw error;
+    return { state: error instanceof GitError ? "unavailable" : "invalid", reason: "checkout" };
   }
   return check;
 }

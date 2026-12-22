@@ -246,8 +246,9 @@ args = ["mcp-server-git"]
     // 二次扫描完全幂等：识别出 mcp-remote 桥接与原生 SSE 等价，再次 apply 零文件写入
     const preview2 = service.preview();
     const sseItem2 = preview2.mcpServers.find((m) => m.name === "linear_sse")!;
+    expect(sseItem2.usesMcpRemoteBridge).toBe(true);
     for (const badge of sseItem2.vendors) {
-      expect(["present", "mcp_remote"]).toContain(badge.status);
+      expect(badge.status).toBe("present");
     }
     const res2 = service.apply({
       selectedMcpKeys: preview2.mcpServers.map((m) => m.key),

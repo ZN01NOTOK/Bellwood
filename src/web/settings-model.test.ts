@@ -1127,6 +1127,24 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(result.current.lastSummary).toBe("2 MCP synced");
   });
 
+  it("counts a missing SSE bridge as a change only until it is installed", () => {
+    const preview: VendorSyncPreviewResponse = {
+      scannedAt: 1, truncated: false, skills: [], nonSyncable: [],
+      mcpServers: [{
+        key: "events", name: "events", transport: "sse", maskedTarget: "https://example.org/sse",
+        maskedAuth: [], usesMcpRemoteBridge: true,
+        vendors: [{ vendor: "codex", label: "Codex", status: "mcp_remote" }],
+      }],
+    };
+    const selected = new Set(["events"]);
+    const pending = preview.mcpServers[0]!;
+    expect(mcpSyncConclusion(pending, true).text).toBe("Add to Codex");
+    expect(hasVendorSyncChanges(preview, selected, new Set())).toBe(true);
+    const synced = { ...pending, vendors: [{ ...pending.vendors[0]!, status: "present" as const }] };
+    expect(mcpSyncConclusion(synced, true).text).toBe("All synced");
+    expect(hasVendorSyncChanges({ ...preview, mcpServers: [synced] }, selected, new Set())).toBe(false);
+  });
+
   it("hasVendorSyncChanges returns false when every item is already synced or non-destructive no-op, and true for adds or removals", () => {
     expect(hasVendorSyncChanges(null, new Set(), new Set())).toBe(false);
     const allSynced: VendorSyncPreviewResponse = {

@@ -89,9 +89,11 @@ function projectGroupsOf(status: FeishuStatusView | null): readonly FeishuChatVi
   return result;
 }
 
-function phaseOf(device: SettingsComputer, result: NodeResult): FeishuNodePhase {
+function phaseOf(device: SettingsComputer, result: NodeResult, keep: boolean): FeishuNodePhase {
+  if (device.key !== LOCAL_DEVICE && device.status !== "online" && (keep || result.data === undefined)) {
+    return device.status === "connecting" ? "loading" : "offline";
+  }
   if (result.data !== undefined) return "ready";
-  if (device.key !== LOCAL_DEVICE && device.status !== "online") return device.status === "connecting" ? "loading" : "offline";
   if (result.error === null || result.error === undefined) return "loading";
   if (!(result.error instanceof ApiError)) return "error";
   if (result.error.code === "device_offline") return "offline";
@@ -142,14 +144,14 @@ function routerCenterHostKey(
   return picked === null ? null : (computers.find((c) => c.info.id === picked)?.key ?? null);
 }
 
-export function channelsViewOf(computers: readonly SettingsComputer[], results: readonly NodeResult[], account: AccountStatusView | null): FeishuChannelsView {
+export function channelsViewOf(computers: readonly SettingsComputer[], results: readonly NodeResult[], account: AccountStatusView | null, keep = false): FeishuChannelsView {
   const signedIn = account?.state === "signed_in" ? account : null;
   const feishuHostKey = hostKeyOf(computers, results, signedIn?.feishuHolder);
   const draft = computers.map((device, i) => {
     const result = results[i] ?? { data: undefined, error: null };
-    const phase = phaseOf(device, result);
+    const phase = phaseOf(device, result, keep);
     const status = phase === "ready" ? result.data! : null;
-    return { device, phase, status };
+    return { device, phase, status, groups: projectGroupsOf(result.data ?? null) };
   });
   const ready = draft.flatMap((d) => (d.status === null ? [] : [{ key: d.device.key, self: d.device.key === LOCAL_DEVICE, status: d.status }]));
   const primary = primaryOf(ready, feishuHostKey);
@@ -159,7 +161,7 @@ export function channelsViewOf(computers: readonly SettingsComputer[], results: 
       : signedIn !== null && primary?.appId === null
         ? routerCenterHostKey(computers, draft, signedIn)
         : null;
-  const nodes: FeishuNode[] = draft.map(({ device, phase, status }) => ({
+  const nodes: FeishuNode[] = draft.map(({ device, phase, status, groups }) => ({
     key: device.key,
     deviceId: device.info.id,
     name: device.info.name,
@@ -169,7 +171,7 @@ export function channelsViewOf(computers: readonly SettingsComputer[], results: 
     phase,
     status,
     sync: syncOf(status, primary),
-    groups: projectGroupsOf(status),
+    groups,
   }));
   const local = nodes.find((n) => n.self)!;
   const missing = [...new Set(nodes.flatMap((n) => n.status?.missing ?? []))];
@@ -342,7 +344,7 @@ function createCombine() {
   };
 }
 
-export function useFeishuChannels(devices: readonly SettingsComputer[] | null, account: AccountStatusView | null) {
+export function useFeishuChannels(devices: readonly SettingsComputer[] | null, account: AccountStatusView | null, { keep = false }: { keep?: boolean } = {}) {
   const qc = useHubQueryClient();
   const computers = devices === null || devices.length === 0 ? LOCAL_ONLY : devices;
   const [combine] = useState(createCombine);
@@ -355,7 +357,7 @@ export function useFeishuChannels(devices: readonly SettingsComputer[] | null, a
           queryFn: guardedQueryFn(qc, generationId(device.key), queryKey, (signal) => settingsClientOf(device.key).fetchFeishuStatus(signal)),
           enabled: device.key === LOCAL_DEVICE || device.status === "online",
           retry: false,
-          gcTime: 0,
+          ...(keep ? { staleTime: 0 } : { gcTime: 0 }),
           refetchInterval: ({ state }: { state: { data: FeishuStatusView | undefined; error: unknown } }) =>
             state.error === null && feishuPending(state.data) ? FEISHU_SETUP_POLL_MS : false,
         };
@@ -370,6 +372,6 @@ export function useFeishuChannels(devices: readonly SettingsComputer[] | null, a
     if (wasPending.current && !pending) refreshAll(qc);
     wasPending.current = pending;
   }, [pending, qc]);
-  const view = useMemo(() => channelsViewOf(computers, results, account), [computers, results, account]);
+  const view = useMemo(() => channelsViewOf(computers, results, account, keep), [computers, results, account, keep]);
   return { view, fetching, actions: useChannelsActions(qc) };
 }

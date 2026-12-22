@@ -7,7 +7,7 @@ import type { AccountId, AccountStatusView, DeviceFingerprint, DeviceInfo } from
 import { channelsViewOf, feishuStatusKey, useFeishuChannels, type NodeResult } from "./channels-model.ts";
 import { ApiError, localClient } from "./client.ts";
 import { LOCAL_DEVICE, type DeviceView } from "./devices.ts";
-import { ACCOUNT_QUERY_KEY } from "./query-client.ts";
+import { ACCOUNT_QUERY_KEY, queryClient } from "./query-client.ts";
 import { initialState } from "./state.ts";
 
 const MAC = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
@@ -103,7 +103,7 @@ it("waits for a hub before offering an owner binding code", () => {
   expect(channelsViewOf(computers, [ok(pending), ok(pending)], signedIn([MAC, TOKYO], TOKYO)).bot?.hostKey).toBe(TOKYO);
 });
 
-describe("Feishu writes that a newer change superseded", () => {
+describe("Feishu status queries and writes", () => {
   const unconfigured = status({ state: "unconfigured", appId: null, botName: null, ownerOpenId: null, ownerName: null, chats: [] });
   const registering = status({ ...unconfigured, state: "registering", registration: { url: "https://example.org/r", expiresAt: Date.now() + 60_000 } });
 
@@ -128,6 +128,61 @@ describe("Feishu writes that a newer change superseded", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  function retainedQueries() {
+    const qc = new QueryClient({ defaultOptions: queryClient.getDefaultOptions() });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    return { qc, wrapper };
+  }
+
+  it("shows groups immediately, rechecks on reopening and drops them after five idle minutes", async () => {
+    const next = deferred<FeishuStatusView>();
+    const read = vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValueOnce(status()).mockReturnValue(next.promise);
+    const { qc, wrapper } = retainedQueries();
+    const open = () => renderHook(() => useFeishuChannels(null, null, { keep: true }), { wrapper });
+    const first = open();
+    await waitFor(() => expect(first.result.current.view.local.groups).toHaveLength(1));
+    first.unmount();
+    const second = open();
+    expect(second.result.current.view.local.groups).toHaveLength(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    next.resolve(status({ chats: [] }));
+    await waitFor(() => expect(second.result.current.view.local.groups).toHaveLength(0));
+    vi.useFakeTimers();
+    try {
+      second.unmount();
+      vi.advanceTimersByTime(5 * 60_000 - 1);
+      expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeDefined();
+      vi.advanceTimersByTime(1);
+      expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains groups without treating an offline computer as ready, including after reopening", async () => {
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
+    const remoteRead = vi.fn(async () => Response.json(status()));
+    vi.stubGlobal("fetch", remoteRead);
+    const { qc, wrapper } = retainedQueries();
+    const local = computer(MAC, "Mac", "online");
+    const offline = computer(TOKYO, "Tokyo", "offline");
+    const open = (initialProps: DeviceView) => renderHook((remote) => useFeishuChannels([local, remote], null, { keep: true }), { wrapper, initialProps });
+    const first = open(computer(TOKYO, "Tokyo", "online"));
+    await waitFor(() => expect(first.result.current.view.nodes[1]?.phase).toBe("ready"));
+    first.rerender(offline);
+    const cached = { phase: "offline", status: null, sync: "unknown", groups: [{ chatId: "oc_a" }] };
+    expect(first.result.current.view.nodes[1]).toMatchObject(cached);
+    first.unmount();
+    const second = open(offline);
+    expect(second.result.current.view.nodes[1]).toMatchObject(cached);
+    expect(remoteRead).toHaveBeenCalledTimes(1);
+    second.rerender(computer(TOKYO, "Tokyo", "online"));
+    await waitFor(() => expect(remoteRead).toHaveBeenCalledTimes(2));
+    expect(second.result.current.view.nodes[1]?.phase).toBe("ready");
+    second.unmount();
+    qc.clear();
   });
 
   it("keeps a disconnect when a resync sent before it answers late", async () => {

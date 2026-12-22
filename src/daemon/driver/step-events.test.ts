@@ -51,41 +51,6 @@ describe("thinking、工具调用、工具结果", () => {
     expect(h.of("driver.error")).toEqual([]);
   });
 
-  const create = (id: string) => ({ raw: JSON.stringify({
-    type: "assistant", uuid: `use-${id}`, parent_tool_use_id: null,
-    message: { content: [{ type: "tool_use", id, name: "TaskCreate", input: { subject: id } }] },
-  }) });
-  const answer = (ids: string[], output: unknown) => ({ raw: JSON.stringify({
-    type: "user", uuid: `result-${ids.join("-")}`, parent_tool_use_id: null, tool_use_result: output,
-    message: { role: "user", content: ids.map((id) => ({ type: "tool_result", tool_use_id: id, content: "" })) },
-  }) });
-
-  it.each([
-    { how: "这一轮结束", last: { text: "好了" }, until: "turn.ended" as const },
-    { how: "进程中途退出", last: { exit: 1 }, until: "session.exited" as const },
-  ])("前一项一直没回包，$how 前先交出已确认的清单项", async ({ last, until }) => {
-    h = makeHarness({ script: { defaultTurn: { steps: [create("A"), create("B"), answer(["B"], { task: { id: "2" } }), last] } } });
-    const s = h.addSession();
-    await h.driver.send(s.id, user(1, "hi"));
-    await h.waitFor(until);
-    const types = h.events.map((e) => e.event.type);
-    expect(h.of("agent.checklist")).toEqual([expect.objectContaining({
-      uuid: "result-B:B", update: { kind: "merge", items: [{ id: "2", title: "B", activeTitle: null, status: "pending" }] },
-    })]);
-    expect(types.indexOf("agent.checklist")).toBeLessThan(types.indexOf(until));
-  });
-
-  it("一条消息带多个创建结果时没法对应编号：不编造清单项，也不挡住后面的", async () => {
-    h = makeHarness({ script: { defaultTurn: { steps: [
-      create("A"), create("B"), create("C"), answer(["C"], { task: { id: "3" } }), answer(["A", "B"], { task: { id: "1" } }), { text: "好了" },
-    ] } } });
-    const s = h.addSession();
-    await h.driver.send(s.id, user(1, "hi"));
-    await h.waitFor("agent.text");
-    expect(h.of("agent.checklist").map((e) => e.uuid)).toEqual(["result-C:C"]);
-    await h.waitFor("turn.ended");
-  });
-
   it("子任务里的 assistant、tool_result 带 parentToolUseId", async () => {
     h = makeHarness({
       script: {

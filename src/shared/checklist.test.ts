@@ -25,6 +25,19 @@ describe("checklist snapshots", () => {
     expect(checklistOf({ kind: "checklist", meta: { checklist: items } })).toEqual(items);
   });
 
+  it("places new items ahead of the first listed id without moving or dropping known ones", () => {
+    const prev = replace(input("A", "a"), input("B", "b"), input("C", "c"));
+    const place = (before: string[] | undefined, ...ids: string[]) =>
+      applyChecklistUpdate(prev, { kind: "merge", items: ids.map((id) => ({ id, title: id, status: "pending" })), before }).map((x) => x.id).join("");
+    expect(place(["c", "b"], "x", "y")).toBe("axybc");
+    expect(place(["gone", "c"], "x")).toBe("abxc");
+    expect(place(["gone"], "x")).toBe("abcx");
+    expect(place(undefined, "x")).toBe("abcx");
+    expect(place(["a"], "c")).toBe("abc");
+    const full = replace(...Array.from({ length: CHECKLIST_MAX_ITEMS }, (_, i) => input(String(i), String(i))));
+    expect(applyChecklistUpdate(full, { kind: "merge", items: [{ id: "x", title: "X", status: "pending" }], before: ["0"] })).toEqual(full);
+  });
+
   it("merges and removes by id, dropping incomplete additions", () => {
     const prev = replace(input("A", "a"), input("B", "b"));
     const next = applyChecklistUpdate(prev, { kind: "merge", items: [

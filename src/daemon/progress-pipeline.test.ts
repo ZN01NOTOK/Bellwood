@@ -6,6 +6,7 @@ import { progressFrame, progressFrames, progressJsonLines } from "../../test/fix
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
 import { API_PATHS, checklistOf, type AgentVendor, type DriverEvent, type MessagesPage, type WsServerMessage } from "../shared/index.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
+import { turnProgress } from "../web/turn-progress.ts";
 import { createLedger } from "./ledger/index.ts";
 import { createSessionStore } from "./store/index.ts";
 import { openTestDb } from "./store/test-helpers.ts";
@@ -209,35 +210,73 @@ describe("progress pipeline across two turns", () => {
     expect(steps(page.messages.slice(start))).toEqual(["Check symbol", "Confirm symbol", "Report symbol"].map((title) => [title, "completed"]));
   }, 10_000);
 
-  it("claude: parallel creates keep call order in the ledger when a later one is confirmed first", async () => {
-    const recorded = progressFrames<{ type: string }>("claude-task-tools.live.jsonl");
+  describe("claude: parallel creates confirmed out of order", () => {
     const call = (id: string, name: string, input: object) => ({
       type: "assistant", uuid: `use-${id}`, parent_tool_use_id: null, message: { content: [{ type: "tool_use", id, name, input }] },
     });
-    const confirm = (id: string, taskId: string) => ({
-      type: "user", uuid: `result-${id}`, parent_tool_use_id: null, tool_use_result: { task: { id: taskId } },
-      message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+    const create = (id: string) => call(id, "TaskCreate", { subject: id });
+    const update = (id: string, taskId: string, status: string) => call(id, "TaskUpdate", { taskId, status });
+    const answer = (id: string, output: unknown) => ({
+      type: "user", uuid: `result-${id}`, parent_tool_use_id: null, tool_use_result: output,
+      message: { content: [{ type: "tool_result", tool_use_id: id, content: "done" }] },
     });
-    const ended = recorded.filter((frame) => frame.type === "result");
-    const frames = [
-      ...["A", "B", "C"].map((subject) => call(subject, "TaskCreate", { subject })),
-      confirm("B", "2"),
-      call("start-B", "TaskUpdate", { taskId: "2", status: "in_progress" }),
-      confirm("A", "1"),
-      confirm("C", "3"),
-      ...ended,
-    ];
-    const next = [call("done-C", "TaskUpdate", { taskId: "3", status: "completed" }), ...ended];
-    const { page } = await replayVendor("claude", { ...cases.claude, frames }, next);
-    const snapshots = page.messages.map(checklistOf).filter((items) => items !== null);
-    expect(snapshots.map((items) => items.map(({ title, status }) => `${title}:${status}`))).toEqual([
-      ["A:pending"],
-      ["A:pending", "B:pending"],
-      ["A:pending", "B:in_progress"],
-      ["A:pending", "B:in_progress", "C:pending"],
-      ["A:pending", "B:in_progress", "C:completed"],
-    ]);
-  }, 10_000);
+    const confirm = (id: string, taskId: string) => answer(id, { task: { id: taskId } });
+    const read = (id: string) => call(id, "Read", { file_path: `${id}.txt` });
+    const ended = progressFrames<{ type: string }>("claude-task-tools.live.jsonl").filter((frame) => frame.type === "result");
+
+    const stored = (messages: MessagesPage["messages"]) =>
+      messages.map(checklistOf).filter((items) => items !== null).map((items) => items.map(({ title, status }) => `${title}:${status}`));
+    const shown = (messages: MessagesPage["messages"]) =>
+      turnProgress(messages.filter(({ kind }) => kind === "tool"), messages.filter(({ kind }) => kind === "checklist"))
+        .steps?.map(({ item, process }) => [item.title, item.status, process.map(({ meta }) => meta?.toolUseId)]);
+
+    it.each([
+      {
+        name: "work done before the earlier confirmation stays with its step",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), confirm("A", "1")],
+        ledger: ["A:pending", "B:in_progress"],
+        page: [["A", "pending", []], ["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "a step that also finished before the earlier confirmation keeps its work",
+        frames: [
+          create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), update("finish", "2", "completed"),
+          confirm("A", "1"), update("next", "1", "in_progress"), read("later"),
+        ],
+        ledger: ["A:in_progress", "B:completed"],
+        page: [["B", "completed", ["work"]], ["A", "in_progress", ["later"]]],
+      },
+      {
+        name: "an earlier create that fails leaves the confirmed step and its work alone",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), answer("A", "Error: denied")],
+        ledger: ["B:in_progress"],
+        page: [["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "deleting an unknown task does not delete one created afterwards",
+        frames: [create("A"), update("stray", "2", "deleted"), create("B"), confirm("A", "1"), confirm("B", "2")],
+        ledger: ["A:pending", "B:pending"],
+        page: [["A", "pending", []], ["B", "pending", []]],
+      },
+    ])("$name", async ({ frames, ledger, page: expected }) => {
+      const { page } = await replayVendor("claude", { ...cases.claude, frames: [...frames, ...ended] });
+      expect(stored(page.messages).at(-1)).toEqual(ledger);
+      expect(shown(page.messages)).toEqual(expected);
+    }, 10_000);
+
+    it("keeps creation order across turns and ignores a confirmation from an ended turn", async () => {
+      const frames = [create("A"), create("lost"), create("B"), create("C"), confirm("C", "4"), confirm("B", "3"), confirm("A", "1"), ...ended];
+      const next = [confirm("lost", "2"), update("finish", "4", "completed"), ...ended];
+      const { page } = await replayVendor("claude", { ...cases.claude, frames }, next);
+      expect(stored(page.messages)).toEqual([
+        ["C:pending"],
+        ["B:pending", "C:pending"],
+        ["A:pending", "B:pending", "C:pending"],
+        ["A:pending", "B:pending", "C:completed"],
+      ]);
+      expect(shown(page.messages.slice(page.messages.findLastIndex(({ sender }) => sender === "user")))?.map(([title]) => title)).toEqual(["C", "A", "B"]);
+    }, 10_000);
+  });
 
   it("codex: a repeated checklist title remains visible after completion", async () => {
     const frames = progressFrames<unknown>("codex-repeat-1.live.jsonl");

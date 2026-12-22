@@ -30,7 +30,8 @@ export interface ChecklistItemPatch {
 
 export type ChecklistUpdate =
   | { kind: "replace"; items: ChecklistItemInput[] }
-  | { kind: "merge"; items: ChecklistItemPatch[] }
+  /** Items not in the list yet go ahead of the first `before` id that is, or last without one. */
+  | { kind: "merge"; items: ChecklistItemPatch[]; before?: string[] }
   | { kind: "remove"; ids: string[] };
 
 export function normalizeChecklistStatus(raw: unknown): ChecklistStatus | null {
@@ -96,7 +97,13 @@ export function applyChecklistUpdate(prev: readonly ChecklistItem[], update: Che
           next.set(patch.id, { id: patch.id, title, status, activeTitle });
         }
       }
-      return [...next.values()];
+      const items = [...next.values()];
+      const { before } = update;
+      if (before === undefined) return items;
+      const listed = new Set(prev.map((item) => item.id));
+      const kept = items.filter((item) => listed.has(item.id));
+      const at = kept.findIndex((item) => before.includes(item.id));
+      return at === -1 ? items : [...kept.slice(0, at), ...items.filter((item) => !listed.has(item.id)), ...kept.slice(at)];
     }
   }
 }

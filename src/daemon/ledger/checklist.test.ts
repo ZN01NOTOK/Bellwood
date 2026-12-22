@@ -140,8 +140,10 @@ describe("ledger checklists", () => {
   it.each(["age", "count"])("applies a status-only update after PM history is pruned by %s", (limit) => {
     const retention = createDbTableRetention(createLedgerContext(db, { now: () => now }));
     const claude = createClaudeChecklistState();
-    claudeChecklistFromToolUse(claude, { uuid: "use", toolUseId: "create", name: "TaskCreate", input: { subject: "Read probe" }, at: now });
-    claudeChecklistFromToolResult(claude, { uuid: "result", toolUseId: "create", output: { task: { id: "1" } }, at: now }).forEach(emit);
+    claudeChecklistFromToolUse(claude, { toolUseId: "create", name: "TaskCreate", input: { subject: "Read probe" } });
+    const created = claudeChecklistFromToolResult(claude, "create", { task: { id: "1" } });
+    if (created === null) throw new Error("Missing TaskCreate update");
+    setChecklist("create", created);
     expect(checklistRows().map(checklistOf)).toMatchObject([[{ id: "1", title: "Read probe", status: "pending" }]]);
 
     if (limit === "age") {
@@ -152,7 +154,9 @@ describe("ledger checklists", () => {
     expect(retention.purgePmToolMessagesBatch(now, 10)).toEqual({ rows: 1, more: false });
     expect(checklistRows()).toEqual([]);
 
-    claudeChecklistFromToolUse(claude, { uuid: "use", toolUseId: "start", name: "TaskUpdate", input: { taskId: "1", status: "in_progress" }, at: now }).forEach(emit);
+    const started = claudeChecklistFromToolUse(claude, { toolUseId: "start", name: "TaskUpdate", input: { taskId: "1", status: "in_progress" } });
+    if (started === null) throw new Error("Missing TaskUpdate update");
+    setChecklist("start", started);
     expect(checklistRows().map(checklistOf)).toMatchObject([[{ id: "1", title: "Read probe", status: "in_progress" }]]);
   });
 

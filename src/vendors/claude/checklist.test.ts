@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { progressFrames } from "../../../test/fixtures/progress/load.ts";
-import { applyChecklistUpdate, type ChecklistItem } from "../../shared/checklist.ts";
-import type { AgentChecklistEvent } from "../../shared/driver.ts";
+import { applyChecklistUpdate, type ChecklistItem, type ChecklistUpdate } from "../../shared/checklist.ts";
 import { CHECKLIST_MAX_ITEMS, CHECKLIST_PENDING_CALLS_MAX } from "../../shared/limits.ts";
-import { claudeChecklistFromToolResult, claudeChecklistFromToolUse, createClaudeChecklistState, endClaudeChecklistTurn } from "./checklist.ts";
+import { claudeChecklistFromToolResult, claudeChecklistFromToolUse, createClaudeChecklistState } from "./checklist.ts";
 import { parseAssistant, parseToolResults } from "./protocol.ts";
 
 type Frame = Record<string, unknown>;
@@ -11,23 +10,19 @@ type Frame = Record<string, unknown>;
 function session(items: ChecklistItem[] = []) {
   const state = createClaudeChecklistState();
   let list = items;
-  let clock = 0;
-  const record = (events: AgentChecklistEvent[]) => {
-    for (const { update } of events) list = applyChecklistUpdate(list, update);
-    return events;
+  const record = (update: ChecklistUpdate | null) => {
+    if (update !== null) list = applyChecklistUpdate(list, update);
+    return update;
   };
-  const call = (id: string, name: string, input: object) =>
-    record(claudeChecklistFromToolUse(state, { uuid: `use-${id}`, toolUseId: id, name, input, at: ++clock }));
-  const answer = (id: string, output: unknown) =>
-    record(claudeChecklistFromToolResult(state, { uuid: `result-${id}`, toolUseId: id, output, at: ++clock }));
+  const call = (toolUseId: string, name: string, input: object) => record(claudeChecklistFromToolUse(state, { toolUseId, name, input }));
+  const answer = (id: string, output: unknown) => record(claudeChecklistFromToolResult(state, id, output));
   return {
     state,
-    create: (id: string, subject = id) => call(id, "TaskCreate", { subject }),
-    update: (id: string, taskId: string, input: object) => call(id, "TaskUpdate", { taskId, ...input }),
-    todos: (id: string, ...titles: string[]) => call(id, "TodoWrite", { todos: titles.map((content) => ({ content, status: "pending" })) }),
-    confirm: (id: string, taskId: string) => answer(id, { task: { id: taskId } }),
     answer,
-    end: () => record(endClaudeChecklistTurn(state)),
+    create: (...ids: string[]) => ids.forEach((id) => call(id, "TaskCreate", { subject: id })),
+    confirm: (id: string, taskId: string) => answer(id, { task: { id: taskId } }),
+    update: (taskId: string, input: object) => call("update", "TaskUpdate", { taskId, ...input }),
+    todos: (id: string, ...titles: string[]) => call(id, "TodoWrite", { todos: titles.map((content) => ({ content, status: "pending" })) }),
     shown: () => list.map(({ id, title, status }) => `${id}:${title}:${status}`),
   };
 }
@@ -40,11 +35,11 @@ describe("Claude checklist", () => {
     const frames = progressFrames<Frame>("claude-todowrite.live.jsonl");
     const updates = frames.flatMap((frame) => {
       if (frame.type === "assistant") {
-        return parseAssistant(frame, "", 0).flatMap((event) => event.type === "agent.tool" ? claudeChecklistFromToolUse(state, event) : []);
+        return parseAssistant(frame, "", 0).flatMap((event) => event.type === "agent.tool" ? [claudeChecklistFromToolUse(state, event)] : []);
       }
-      return parseToolResults(frame, 0)?.toolUseIds.flatMap((toolUseId) =>
-        claudeChecklistFromToolResult(state, { uuid: "result", toolUseId, output: frame.tool_use_result, at: 0 })) ?? [];
-    }).map((event) => event.update);
+      const result = parseToolResults(frame, 0);
+      return result?.toolUseIds.map((id) => claudeChecklistFromToolResult(state, id, frame.tool_use_result)) ?? [];
+    }).filter((update) => update !== null);
     expect(updates).toHaveLength(6);
     expect(updates[0]).toMatchObject({
       kind: "replace",
@@ -52,142 +47,147 @@ describe("Claude checklist", () => {
     });
     expect(updates[1]).toEqual(updates[0]);
     expect(updates[5]).toEqual(updates[4]);
-    expect(claudeChecklistFromToolResult(state, {
-      uuid: "result", toolUseId: "unknown", output: { newTodos: [{ content: "Other tool", status: "pending" }] }, at: 0,
-    })).toEqual([]);
+    expect(claudeChecklistFromToolResult(state, "unknown", { newTodos: [{ content: "Other tool", status: "pending" }] })).toBeNull();
   });
 
   it("uses the confirmed task id, applies partial changes, and removes deleted tasks", () => {
-    const s = session();
-    expect(s.create("call", "Read")).toEqual([]);
-    expect(s.confirm("different", "7")).toEqual([]);
-    expect(s.confirm("call", "1")).toEqual([{ type: "agent.checklist", uuid: "result-call:call", at: 3, update: {
-      kind: "merge", items: [{ id: "1", title: "Read", activeTitle: null, status: "pending" }],
-    } }]);
-    expect(s.state.calls.size).toBe(0);
-    expect(s.update("start", "1", { status: "in_progress" })).toEqual([{ type: "agent.checklist", uuid: "use-start:start", at: 4, update: {
-      kind: "merge", items: [{ id: "1", status: "in_progress" }],
-    } }]);
-    expect(s.update("drop", "1", { status: "deleted" }).map((event) => event.update)).toEqual([{ kind: "remove", ids: ["1"] }]);
+    const state = createClaudeChecklistState();
+    const create = { name: "TaskCreate", input: { subject: "Read", activeForm: "Reading" }, toolUseId: "call" };
+    expect(claudeChecklistFromToolUse(state, create)).toBeNull();
+    expect(claudeChecklistFromToolResult(state, "different", { task: { id: "7" } })).toBeNull();
+    expect(claudeChecklistFromToolResult(state, "call", { task: { id: "1" } })).toEqual({
+      kind: "merge", items: [{ id: "1", title: "Read", activeTitle: "Reading", status: "pending" }],
+    });
+    expect(state.pending.size).toBe(0);
+    const update = { name: "TaskUpdate", toolUseId: "update", input: { taskId: "1", status: "in_progress" } };
+    expect(claudeChecklistFromToolUse(state, update)).toEqual({ kind: "merge", items: [{ id: "1", status: "in_progress" }] });
+    expect(claudeChecklistFromToolUse(state, { ...update, input: { ...update.input, status: "deleted" } }))
+      .toEqual({ kind: "remove", ids: ["1"] });
   });
 
-  it("releases confirmations in call order with their own uuid and time", () => {
-    const s = session();
-    for (const id of ["A", "B", "C"]) s.create(id);
-    expect(s.confirm("C", "3")).toEqual([]);
-    expect(s.confirm("B", "2")).toEqual([]);
-    expect(s.confirm("A", "1").map(({ uuid, at }) => [uuid, at])).toEqual([["result-A:A", 6], ["result-B:B", 5], ["result-C:C", 4]]);
-    expect(s.shown()).toEqual(["1:A:pending", "2:B:pending", "3:C:pending"]);
-    expect(s.confirm("B", "2")).toEqual([]);
+  it("shows each confirmed create at once and places earlier calls ahead of later ones", () => {
+    const s = session([known("9")]);
+    s.create("A", "B", "C");
+    s.confirm("C", "3");
+    expect(s.shown()).toEqual(["9:Old:pending", "3:C:pending"]);
+    s.confirm("B", "2");
+    s.confirm("A", "1");
+    expect(s.shown()).toEqual(["9:Old:pending", "1:A:pending", "2:B:pending", "3:C:pending"]);
+    expect(s.state.pending.size).toBe(0);
   });
 
   it("keeps two creates with the same title apart", () => {
     const s = session();
-    s.create("first", "Same");
-    s.create("second", "Same");
-    s.confirm("second", "2");
-    s.confirm("first", "1");
-    expect(s.shown()).toEqual(["1:Same:pending", "2:Same:pending"]);
-  });
-
-  it.each([["an error text", "Error: denied"], ["no result data", undefined]])("a create that ends with %s releases the ones behind it", (_, output) => {
-    const s = session();
-    s.create("A");
-    s.create("B");
+    s.create("A", "B");
     s.confirm("B", "2");
-    expect(s.answer("A", output)).toHaveLength(1);
-    expect(s.shown()).toEqual(["2:B:pending"]);
-  });
-
-  it("releases confirmed creates at the end of a turn and ignores results that arrive later", () => {
-    const s = session();
-    for (const id of ["A", "B", "C"]) s.create(id);
-    s.confirm("B", "2");
-    s.update("start", "2", { status: "in_progress" });
-    expect(s.end()).toHaveLength(2);
-    expect(s.shown()).toEqual(["2:B:in_progress"]);
-    expect(s.confirm("A", "1")).toEqual([]);
-    s.create("D");
-    s.confirm("D", "4");
-    expect(s.shown()).toEqual(["2:B:in_progress", "4:D:pending"]);
-    expect(s.state.patches.size).toBe(0);
-  });
-
-  it("applies updates sent before a create is released right after it", () => {
-    const s = session();
-    s.create("A");
-    s.create("B");
-    s.update("early", "1", { status: "in_progress" });
-    s.confirm("B", "2");
-    expect(s.update("rename", "2", { subject: "B2", status: "in_progress" })).toEqual([]);
-    expect(s.update("finish", "2", { status: "completed" })).toEqual([]);
+    s.update("2", { subject: "A" });
     s.confirm("A", "1");
-    expect(s.shown()).toEqual(["1:A:in_progress", "2:B2:completed"]);
+    expect(s.shown()).toEqual(["1:A:pending", "2:A:pending"]);
   });
 
-  it("does not bring back a task deleted before its create is released", () => {
+  it("places an earlier create correctly after the step behind it was deleted", () => {
+    const s = session();
+    s.create("A", "B", "C");
+    s.confirm("B", "2");
+    s.confirm("C", "3");
+    s.update("2", { status: "deleted" });
+    s.confirm("A", "1");
+    expect(s.shown()).toEqual(["1:A:pending", "3:C:pending"]);
+  });
+
+  it.each([["an error text", "Error: denied"], ["no result data", undefined]])("a create that ends with %s adds nothing and is forgotten", (_, output) => {
+    const s = session();
+    s.create("A", "B");
+    s.confirm("B", "2");
+    s.update("2", { status: "in_progress" });
+    expect(s.answer("A", output)).toBeNull();
+    expect(s.shown()).toEqual(["2:B:in_progress"]);
+    expect(s.state.pending.size).toBe(0);
+    expect(s.confirm("A", "1")).toBeNull();
+  });
+
+  it("applies interleaved updates sent between a create and its confirmation to the task each one names", () => {
+    const s = session();
+    s.create("A", "B");
+    s.update("2", { status: "in_progress" });
+    s.update("1", { subject: "A2" });
+    s.update("2", { subject: "B2" });
+    s.update("1", { status: "in_progress" });
+    s.update("2", { status: "completed" });
+    expect(s.shown()).toEqual([]);
+    s.confirm("B", "2");
+    s.confirm("A", "1");
+    expect(s.shown()).toEqual(["1:A2:in_progress", "2:B2:completed"]);
+  });
+
+  it("binds an update only to creates already sent when it arrived", () => {
     const s = session();
     s.create("A");
-    s.create("B");
+    s.update("2", { status: "deleted" });
+    s.update("3", { status: "completed" });
+    s.create("B", "C");
+    s.update("2", { status: "in_progress" });
+    s.confirm("A", "1");
+    s.confirm("C", "3");
     s.confirm("B", "2");
-    s.update("drop", "2", { status: "deleted" });
-    s.update("late", "2", { subject: "B2", status: "pending" });
+    expect(s.shown()).toEqual(["1:A:pending", "2:B:in_progress", "3:C:pending"]);
+  });
+
+  it("does not add a task deleted between its create and its confirmation", () => {
+    const s = session();
+    s.create("A", "B");
+    s.update("2", { status: "deleted" });
+    s.update("2", { subject: "B2", status: "pending" });
+    expect(s.confirm("B", "2")).toBeNull();
     s.confirm("A", "1");
     expect(s.shown()).toEqual(["1:A:pending"]);
   });
 
-  it("updates earlier tasks at once while creates are outstanding, without inventing unknown ones", () => {
+  it("updates earlier tasks at once while a create is unconfirmed, without inventing unknown ones", () => {
     const s = session([known("9")]);
     s.create("A");
-    s.update("old", "9", { subject: "Old renamed", status: "in_progress" });
-    expect(s.shown()).toEqual(["9:Old renamed:in_progress"]);
-    s.update("unknown", "1", { subject: "A2", status: "in_progress" });
-    expect(s.shown()).toEqual(["9:Old renamed:in_progress"]);
+    s.update("9", { subject: "Renamed", status: "in_progress" });
+    s.update("1", { subject: "A2", status: "in_progress" });
+    expect(s.shown()).toEqual(["9:Renamed:in_progress"]);
     s.confirm("A", "1");
-    expect(s.shown()).toEqual(["9:Old renamed:in_progress", "1:A2:in_progress"]);
+    expect(s.shown()).toEqual(["9:Renamed:in_progress", "1:A2:in_progress"]);
   });
 
-  it("drops remembered updates with their batch", () => {
+  it("a whole-list update cuts off earlier creates, and its confirmation does not wipe later ones", () => {
     const s = session();
-    s.create("A");
-    s.update("stray", "2", { status: "completed" });
-    s.confirm("A", "1");
-    s.create("B");
-    s.confirm("B", "2");
-    expect(s.shown()).toEqual(["1:A:pending", "2:B:pending"]);
-  });
-
-  it("a whole-list update cuts off earlier creates and leads later ones", () => {
-    const s = session();
-    s.create("A");
-    s.create("B");
+    s.create("A", "B");
     s.confirm("B", "2");
     s.todos("list", "X", "Y");
-    s.confirm("A", "1");
-    expect(s.shown()).toEqual(["t:X:X:pending", "t:Y:Y:pending"]);
+    expect(s.confirm("A", "1")).toBeNull();
     s.create("C");
     s.confirm("C", "3");
-    s.answer("list", { newTodos: [{ content: "Y", status: "pending" }, { content: "X", status: "pending" }] });
-    expect(s.shown()).toEqual(["t:Y:Y:pending", "t:X:X:pending", "3:C:pending"]);
+    expect(s.answer("list", { newTodos: [{ content: "X", status: "pending" }] })).toBeNull();
+    expect(s.shown()).toEqual(["t:X:X:pending", "t:Y:Y:pending", "3:C:pending"]);
+    expect(s.state.pending.size).toBe(0);
   });
 
-  it("gives up on the oldest unresolved create at the limit and releases what it held back", () => {
+  it("forgets the oldest unresolved create and the oldest early update at their limits", () => {
     const s = session();
-    for (let i = 0; i < CHECKLIST_PENDING_CALLS_MAX; i++) s.create(String(i));
-    s.confirm("1", "held");
-    for (let i = 0; i <= CHECKLIST_MAX_ITEMS; i++) s.update(`patch-${i}`, `unknown-${i}`, { status: "completed" });
-    expect(s.state.patches.size).toBe(CHECKLIST_MAX_ITEMS);
-    expect(s.shown()).toEqual([]);
-    expect(s.create("next")).toHaveLength(1);
-    expect(s.shown()).toEqual(["held:1:pending"]);
-    expect(s.state.calls.size).toBeLessThanOrEqual(CHECKLIST_PENDING_CALLS_MAX);
-    expect(s.confirm("0", "lost")).toEqual([]);
+    const ids = Array.from({ length: CHECKLIST_PENDING_CALLS_MAX }, (_, i) => `c${i}`);
+    s.create(...ids);
+    s.confirm("c1", "1");
+    for (let i = 0; i <= CHECKLIST_MAX_ITEMS; i++) s.update(`unknown-${i}`, { status: "completed" });
+    for (const call of s.state.pending.values()) expect(call.kind === "create" ? call.early.size : 0).toBeLessThanOrEqual(CHECKLIST_MAX_ITEMS);
+    s.create("next");
+    expect([...s.state.pending.keys()]).toEqual([...ids.slice(2), "next"]);
+    expect(s.confirm("c0", "lost")).toBeNull();
+    expect(s.shown()).toEqual(["1:c1:pending"]);
   });
 
   it("ignores whitespace-only TaskUpdate subjects and clears activeTitle on explicit null", () => {
-    const s = session([{ id: "1", title: "Read", activeTitle: "Reading", status: "in_progress" }]);
-    const [event] = s.update("u1", "1", { subject: "   ", activeForm: null, status: "completed" });
-    expect(event?.update).toEqual({ kind: "merge", items: [{ id: "1", activeTitle: null, status: "completed" }] });
-    expect(s.shown()).toEqual(["1:Read:completed"]);
+    const state = createClaudeChecklistState();
+    const prev = [{ id: "1", title: "Read", activeTitle: "Reading", status: "in_progress" as const }];
+    const blankSubject = claudeChecklistFromToolUse(state, {
+      name: "TaskUpdate",
+      toolUseId: "u1",
+      input: { taskId: "1", subject: "   ", activeForm: null, status: "completed" },
+    });
+    expect(blankSubject).toEqual({ kind: "merge", items: [{ id: "1", activeTitle: null, status: "completed" }] });
+    expect(applyChecklistUpdate(prev, blankSubject!)).toEqual([{ id: "1", title: "Read", activeTitle: null, status: "completed" }]);
   });
 });

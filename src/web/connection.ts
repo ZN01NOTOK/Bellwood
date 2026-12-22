@@ -19,8 +19,6 @@ export type ConnectionStatus = "connecting" | "open" | "reconnecting";
 export interface ChangeStreamConnection {
   readonly requestedCursor: ChangeCursor;
   readonly signal: AbortSignal;
-  /** True when an earlier socket of this stream was lost, so the shown state may have fallen behind. */
-  readonly resumed: boolean;
   /** Records proof that this socket reaches its device. Returns true only for the first proof on a live socket. */
   confirm(): boolean;
 }
@@ -121,7 +119,6 @@ export function openChangeStream(handlers: ChangeStreamHandlers): ChangeStream {
   let lostAt = Date.now();
   let wokeAt = Number.NEGATIVE_INFINITY;
   let attempt = 0;
-  let resumed = false;
   let confirmed = false;
   let closed = false;
   let stopPresence: (() => void) | undefined;
@@ -175,7 +172,6 @@ export function openChangeStream(handlers: ChangeStreamHandlers): ChangeStream {
     const connection: ChangeStreamConnection = {
       requestedCursor,
       signal,
-      resumed,
       confirm: () => {
         if (signal.aborted || confirmed) return false;
         confirmed = true;
@@ -183,7 +179,6 @@ export function openChangeStream(handlers: ChangeStreamHandlers): ChangeStream {
         return true;
       },
     };
-    resumed = true;
     socket = ws;
     lastSeenAt = Date.now();
     armWatchdog(WS_STALE_MS);

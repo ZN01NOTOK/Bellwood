@@ -295,7 +295,6 @@ describe("remote devices are confirmed by the far side only", () => {
     expect(unconfirmed[0]!.confirm()).toBe(false);
     expect(statuses).toEqual(["connecting", "reconnecting"]);
     expect(unconfirmed[1]!.confirm()).toBe(true);
-    expect(unconfirmed.map((c) => c.resumed)).toEqual([false, true]);
   });
 
   it("retries every 1, 2, 2… seconds for 30 seconds, then backs off, and only a confirmation starts over", () => {

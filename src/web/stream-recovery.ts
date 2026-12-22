@@ -58,9 +58,15 @@ export class LossHints {
   }
 }
 
-export function holdFrame(recovery: StreamRecovery, frame: RecoveryFrame): void {
-  if (recovery.buffered?.length === CHANGE_BUFFER_SIZE) recovery.buffered = null;
-  else recovery.buffered?.push(frame);
+/** Keeps a frame until the snapshot answers. `show` applies kept frames and returns the sequence reached, or null if it cannot. */
+export function holdFrame(recovery: StreamRecovery, frame: RecoveryFrame, show: (frames: readonly RecoveryFrame[]) => number | null): void {
+  if (recovery.buffered?.length === CHANGE_BUFFER_SIZE) {
+    // While nothing is missing, a full buffer can be shown early. Dropping it would make a busy device start over every time.
+    const reached = recovery.replayFrom === null ? null : show(recovery.buffered);
+    recovery.buffered = reached === null ? null : [];
+    recovery.replayFrom = reached;
+  }
+  recovery.buffered?.push(frame);
 }
 
 export function requireCursor(snapshot: StateSnapshot): ChangeCursor {

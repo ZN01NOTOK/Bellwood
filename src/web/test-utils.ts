@@ -1449,6 +1449,12 @@ export class FakeWebSocket {
   send(): void {}
 }
 
+/** Reaches a remote computer and lets it answer the check that comes before the page may write to it. */
+export async function reachRemote(socket: FakeWebSocket): Promise<void> {
+  socket.open();
+  await new Promise((resolve) => setTimeout(resolve));
+}
+
 /** Stands in for a running DevicesStore in every test of the file. Without one, no remote computer takes writes. */
 export function followComputers(...ids: string[]): void {
   beforeEach(() => {

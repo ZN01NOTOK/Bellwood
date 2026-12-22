@@ -893,7 +893,7 @@
   "src/web/components/RouterTurnRow.tsx#legacy-mobile:appearance:\"flex items-start gap-2 text-minor leading-5\"": 1,
   "src/web/components/RouterTurnRow.tsx#legacy-mobile:appearance:\"mt-0.75 size-3 shrink-0 text-danger\"": 1,
   "src/web/components/RouterTurnRow.tsx#legacy-mobile:dynamic-class:className={cn(TEXT_BUTTON, \"px-1 text-minor font-medium text-muted-foreground\")}": 1,
-  "src/web/components/RouterTurnRow.tsx#legacy-mobile:button:onClick={() => onRetryCommand(command.id, runRetryIdOf(command))}": 1,
+  "src/web/components/RouterTurnRow.tsx#legacy-mobile:button:onClick={() => onRetryCommand(command)}": 1,
   "src/web/components/RouterTurnRow.tsx#legacy-mobile:appearance:\"flex items-center gap-1 text-xs text-muted-foreground tabular-nums\"": 1,
   "src/web/components/RouterWorkbench.tsx#legacy-mobile:appearance:\"touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus\"": 1,
   "src/web/components/RouterWorkbench.tsx#legacy-mobile:spread:{...card}": 1,

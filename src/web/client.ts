@@ -183,10 +183,17 @@ export function registerDeviceLink(device: DeviceId, link: DeviceLink): () => vo
 // Nothing here can tell whether a computer this page does not follow is still there or still paired.
 const UNFOLLOWED: DeviceLink = { writable: () => false, suspect: () => {} };
 
+const linkOf = (device: DeviceId): DeviceLink => deviceLinks.get(device) ?? UNFOLLOWED;
+
 /** Null for this computer. */
-function deviceLinkOf(path: string): DeviceLink | null {
+function deviceOf(path: string): DeviceId | null {
   const [, prefix, device] = path.split("/", 3);
-  return device !== undefined && `/${prefix}` === DEVICE_PROXY_PREFIX ? deviceLinks.get(device) ?? UNFOLLOWED : null;
+  return device !== undefined && `/${prefix}` === DEVICE_PROXY_PREFIX ? device : null;
+}
+
+/** Status 0 with this code means the write never left the page. */
+function requireWritable(device: DeviceId): void {
+  if (!linkOf(device).writable()) throw new ApiError(0, { code: "device_offline", ...API_ERRORS.device_offline, raw: "" });
 }
 
 function networkError(err: unknown): ApiError {
@@ -215,9 +222,8 @@ async function failure(res: Response): Promise<ApiError> {
 }
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs: number | null = API_REQUEST_TIMEOUT_MS): Promise<T> {
-  const link = deviceLinkOf(path);
-  // Status 0 with this code means the write never left the page.
-  if (init?.method !== undefined && link?.writable() === false) throw new ApiError(0, { code: "device_offline", ...API_ERRORS.device_offline, raw: "" });
+  const device = deviceOf(path);
+  if (init?.method !== undefined && device !== null) requireWritable(device);
   return watched(path, () => send<T>(path, init, timeoutMs));
 }
 
@@ -225,7 +231,8 @@ async function watched<T>(path: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (err) {
-    if (err instanceof ApiError && (err.code === "device_offline" || err.code === "timeout")) deviceLinkOf(path)?.suspect();
+    const device = deviceOf(path);
+    if (device !== null && err instanceof ApiError && (err.code === "device_offline" || err.code === "timeout")) linkOf(device).suspect();
     throw err;
   }
 }
@@ -491,10 +498,15 @@ export function createClient(device: DeviceId | null) {
     postArchiveAllRouterReports: () => postJson<ArchiveAllReportsResponse>(at(API_PATHS.routerReportsArchiveAll), {}),
     putRouterSettings: (body: UpdateRouterSettingsRequest) =>
       putJson<UpdateRouterSettingsResponse>(at(API_PATHS.routerSettings), body),
-    postRouterCommand: (body: PostRouterCommandRequest) =>
-      postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommands), body),
-    postRetryRouterCommand: (id: RouterCommandId, body: RetryRouterCommandRequest) =>
-      postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommandRetry(id)), body),
+    /** Router passes the write on to the other computers in `via`, so each of them must take writes too. */
+    postRouterCommand: async (body: PostRouterCommandRequest, via: readonly DeviceId[]) => {
+      via.forEach(requireWritable);
+      return postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommands), body);
+    },
+    postRetryRouterCommand: async (id: RouterCommandId, body: RetryRouterCommandRequest, via: readonly DeviceId[]) => {
+      via.forEach(requireWritable);
+      return postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommandRetry(id)), body);
+    },
     postTaskGraphDecide: (graphId: TaskGraphId, nodeKey: TaskNodeKey, body: DecideTaskNodeRequest) =>
       postJson<DecideTaskNodeResponse>(at(API_PATHS.taskGraphDecide(graphId, nodeKey)), body),
     postTaskGraphSkip: (graphId: TaskGraphId, nodeKey: TaskNodeKey, body: SkipTaskNodeRequest = {}) =>

@@ -325,6 +325,12 @@ function TargetChip({
   );
 }
 
+/** A draft kept across a reload can name a project whose computer has not loaded yet. */
+function unloadedTarget(targetKey: string, devices: readonly DeviceView[]) {
+  const device = devices.find((d) => targetKey.startsWith(`${d.key || "local"}:`));
+  return { label: "Selected project", deviceName: device?.info.name ?? null, self: device?.key === LOCAL_DEVICE };
+}
+
 function useRouterDecisions(
   decisions: readonly FleetDecisionEntry[],
   clientForDevice: (deviceKey: string) => HubClient,
@@ -634,6 +640,9 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       const submitClient = clientForDevice(submitHostKey);
       const targetKey = selectedTargetKey;
       const targetSnap = selectedTarget;
+      if (targetKey !== null && targetSnap === null) {
+        return Promise.reject(new Error("The selected project isn't available right now. Wait for it or pick another one."));
+      }
       let targetPayload: PostRouterCommandTarget | undefined;
       if (targetSnap !== null) {
         targetPayload = {
@@ -668,17 +677,11 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     [selectedTargetKey, selectedTarget, draft, staging, sendCommand, clientForDevice],
   );
 
-  const targetChip = useMemo(
-    () =>
-      selectedTarget ? (
-        <TargetChip
-          label={selectedTarget.label}
-          deviceName={view.multiDevice || !selectedTarget.self ? selectedTarget.deviceName : null}
-          onRemove={() => draft.setTarget(null)}
-        />
-      ) : null,
-    [selectedTarget, view.multiDevice, draft],
-  );
+  const targetChip = useMemo(() => {
+    if (selectedTargetKey === null) return null;
+    const { label, deviceName, self } = selectedTarget ?? unloadedTarget(selectedTargetKey, devices);
+    return <TargetChip label={label} deviceName={view.multiDevice || !self ? deviceName : null} onRemove={() => draft.setTarget(null)} />;
+  }, [selectedTargetKey, selectedTarget, devices, view.multiDevice, draft]);
 
   const hasDecisions = visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
   const hostReconnecting = !activeHost.self && activeHost.status !== "online";

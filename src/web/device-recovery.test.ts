@@ -1,13 +1,15 @@
 import { onlineManager } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient, fetchFileBytes } from "./client.ts";
 import { conversationSource } from "./composer-suggest.ts";
 import { DevicesStore } from "./device-hub.ts";
 import { DEVICE_VERIFY_SPACING_MS } from "./limits.ts";
 import { queryClient } from "./query-client.ts";
+import { useRouterCommands } from "./router-commands.ts";
 import { sidebarOf } from "./sidebar.ts";
 import { LOCAL_DEVICE, OFFLINE_AFTER_MS, isDeviceWritable, type DeviceStatus } from "./devices.ts";
-import { WS_HEARTBEAT_MS, WS_HEARTBEAT_TEXT, WS_UPSTREAM_OPEN_TEXT, type DeviceInfo, type StateSnapshot } from "../shared/index.ts";
+import { CHANGE_BUFFER_SIZE, WS_HEARTBEAT_MS, WS_HEARTBEAT_TEXT, WS_UPSTREAM_OPEN_TEXT, type DeviceInfo, type StateSnapshot } from "../shared/index.ts";
 import {
   FakeWebSocket,
   OTHER_BOOT_ID,
@@ -81,6 +83,10 @@ async function boot({ proxyConfirms = true, open = true } = {}): Promise<void> {
   socketsOf(OSAKA)[0]!.open();
   if (open) socketsOf(TOKYO)[0]!.open();
   await flush();
+  // The check each first connection makes has its own tests, so later counts leave it out.
+  const checks = [TOKYO, OSAKA].flatMap((id) => statesOf(id).slice(1));
+  for (const check of checks) await check.reply(200, snapshot(10));
+  calls = calls.filter((c) => !checks.includes(c));
   seen = watch(TOKYO);
 }
 
@@ -93,6 +99,16 @@ async function reconnected(): Promise<FakeWebSocket> {
   await flush();
   return socket;
 }
+
+const posts = (device: string) => callsTo(device || null, "POST").length;
+/** Returns how many requests one message sent. */
+const write = async (device = TOKYO) => {
+  const before = posts(device);
+  store.hub(device).send(1, "probe");
+  await flush();
+  return posts(device) - before;
+};
+const lastCheck = () => statesOf(TOKYO).at(-1)!;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -182,6 +198,9 @@ describe("a remote computer that drops off the network", () => {
     expect(seen).toEqual(["connecting"]);
     expect(statesOf(TOKYO)).toHaveLength(1);
     socketsOf(TOKYO)[0]!.push(WS_UPSTREAM_OPEN_TEXT);
+    await flush();
+    expect(seen).toEqual(["connecting"]);
+    await lastCheck().reply(200, snapshot(10));
     expect(seen).toEqual(["connecting", "online"]);
   });
 
@@ -196,6 +215,142 @@ describe("a remote computer that drops off the network", () => {
     store.setDevices([info(TOKYO), info(OSAKA)]);
     expect(socketsOf(TOKYO)).toHaveLength(2);
     expect(statusOf(TOKYO)).toBe("reconnecting");
+  });
+});
+
+describe("a remote computer's first connection", () => {
+  const restarted = (seq: number, id: number, bootId = OTHER_BOOT_ID) => snapshot(seq, [id], { bootId });
+  const live = { type: "session.stream", sessionId: 1, conversationId: 1 } as const;
+  const counts = () => ({ reads: statesOf(TOKYO).length, sockets: socketsOf(TOKYO).length });
+
+  it.each([true, false])("opens for writing only after one check of the state on screen (entry reports reaching it: %s)", async (proxyConfirms) => {
+    await boot({ proxyConfirms, open: false });
+    const shown = store.hub(TOKYO).state.conversations;
+    socketsOf(TOKYO)[0]!.accept();
+    if (proxyConfirms) socketsOf(TOKYO)[0]!.push(WS_UPSTREAM_OPEN_TEXT);
+    await flush();
+    expect([await write(), await write(OSAKA), await write(LOCAL_DEVICE)]).toEqual([0, 1, 1]);
+    expect(seen).toEqual(["connecting"]);
+    await lastCheck().reply(200, snapshot(10));
+    expect(seen).toEqual(["connecting", "online"]);
+    expect(store.hub(TOKYO).state.conversations).toBe(shown);
+    expect(posts(TOKYO)).toBe(0);
+    expect(await write()).toBe(1);
+    await pass(10 * 60_000);
+    expect(counts()).toEqual({ reads: 2, sockets: 1 });
+  });
+
+  it.each(["before", "after"])("does not write to a computer that restarted after the first snapshot, when it says so %s the check answers", async (order) => {
+    await boot({ open: false });
+    const first = socketsOf(TOKYO)[0]!;
+    first.open();
+    await flush();
+    expect(await write()).toBe(0);
+    if (order === "before") first.push({ type: "resync" });
+    await flush();
+    expect([await write(), counts()]).toEqual([0, { reads: 2, sockets: 1 }]);
+    await lastCheck().reply(200, restarted(3, 7));
+    if (order === "after") first.push({ type: "resync" });
+    const next = socketsOf(TOKYO)[1]!;
+    expect(next.since).toBe(`${OTHER_BOOT_ID}:3`);
+    next.open();
+    await flush();
+    expect([await write(), texts()]).toEqual([0, ["m7"]]);
+    await lastCheck().reply(200, restarted(3, 7));
+    expect(await write()).toBe(1);
+    expect(statusOf(TOKYO)).toBe("online");
+    await pass(10 * 60_000);
+    expect(counts()).toEqual({ reads: 3, sockets: 2 });
+  });
+
+  it("checks a replaced connection too, when the computer restarts once more", async () => {
+    await boot({ open: false });
+    socketsOf(TOKYO)[0]!.open();
+    await flush();
+    await lastCheck().reply(200, restarted(3, 7));
+    socketsOf(TOKYO)[1]!.open();
+    await flush();
+    expect(await write()).toBe(0);
+    await lastCheck().reply(200, restarted(2, 8, "5b7d3c10-2f4e-4a6b-8c9d-1e2f3a4b5c6d"));
+    expect(await write()).toBe(0);
+    socketsOf(TOKYO)[2]!.open();
+    await flush();
+    expect(await write()).toBe(0);
+    await lastCheck().reply(200, restarted(2, 8, "5b7d3c10-2f4e-4a6b-8c9d-1e2f3a4b5c6d"));
+    expect([await write(), texts(), counts()]).toEqual([1, ["m8"], { reads: 4, sockets: 3 }]);
+  });
+
+  // An older entry cannot say when it got through, so what it was asked before the first frame proves nothing.
+  it.each([[true, 2], [false, 3]])("keeps a first frame that carries a change (entry reports reaching it: %s, snapshot reads: %i)", async (proxyConfirms, reads) => {
+    await boot({ proxyConfirms, open: false });
+    const socket = socketsOf(TOKYO)[0]!;
+    socket.accept();
+    await flush();
+    socket.push(created(11, 3));
+    if (proxyConfirms) socket.push(WS_UPSTREAM_OPEN_TEXT);
+    socket.push(created(12, 4));
+    await flush();
+    expect([await write(), counts()]).toEqual([0, { reads, sockets: 1 }]);
+    if (!proxyConfirms) await statesOf(TOKYO)[1]!.reply(200, snapshot(10));
+    expect(await write()).toBe(0);
+    await lastCheck().reply(200, snapshot(11, [2, 3]));
+    expect([await write(), texts(), counts()]).toEqual([1, ["m2", "m3", "m4"], { reads, sockets: 1 }]);
+  });
+
+  it("finishes one check however much a busy computer sends meanwhile", async () => {
+    await boot({ open: false });
+    const socket = socketsOf(TOKYO)[0]!;
+    socket.open();
+    await flush();
+    socket.push({ ...live, streamSeq: 1, mode: "reset", delta: "a" });
+    for (let i = 2; i <= 2 * CHANGE_BUFFER_SIZE + 1; i++) socket.push({ ...live, streamSeq: i, mode: "append", delta: "a" });
+    socket.push(healthChange(11, makeHealth()));
+    expect(await write()).toBe(0);
+    await lastCheck().reply(200, snapshot(11));
+    expect([await write(), counts()]).toEqual([1, { reads: 2, sockets: 1 }]);
+    expect(store.hub(TOKYO).streams.getSnapshot(1).text).toHaveLength(2 * CHANGE_BUFFER_SIZE + 1);
+  });
+
+  it("starts over once when the check overtakes live text, then opens", async () => {
+    await boot({ open: false });
+    socketsOf(TOKYO)[0]!.open();
+    socketsOf(TOKYO)[0]!.push({ ...live, streamSeq: 1, mode: "reset", delta: "Hel" });
+    await flush();
+    await lastCheck().reply(200, snapshot(12, [2, 3]));
+    const next = socketsOf(TOKYO)[1]!;
+    next.open();
+    next.push({ ...live, streamSeq: 2, mode: "reset", delta: "Hello" });
+    await flush();
+    expect(await write()).toBe(0);
+    await lastCheck().reply(200, snapshot(12, [2, 3]));
+    expect([await write(), texts(), counts()]).toEqual([1, ["m2", "m3"], { reads: 3, sockets: 2 }]);
+    expect(store.hub(TOKYO).streams.getSnapshot(1).text).toBe("Hello");
+  });
+
+  it("stays locked while the check fails, and asks again every 3 seconds", async () => {
+    await boot({ open: false });
+    socketsOf(TOKYO)[0]!.open();
+    await flush();
+    await lastCheck().reply(502, OFFLINE);
+    expect(await write()).toBe(0);
+    await pass(3_000);
+    expect([await write(), counts()]).toEqual([0, { reads: 3, sockets: 1 }]);
+    await lastCheck().reply(200, snapshot(10));
+    expect([await write(), statusOf(TOKYO)]).toEqual([1, "online"]);
+  });
+
+  it("checks again when live text forces an open connection to start over", async () => {
+    await boot();
+    const socket = socketsOf(TOKYO)[0]!;
+    socket.push({ ...live, streamSeq: 1, mode: "reset", delta: "Hel" });
+    socket.push(messageChange(11, "message.created", makeMessage({ id: 9, conversationId: 9 })));
+    await flush();
+    await lastCheck().reply(200, snapshot(11));
+    socketsOf(TOKYO)[1]!.open();
+    await flush();
+    expect(await write()).toBe(0);
+    await lastCheck().reply(200, snapshot(11));
+    expect([await write(), counts()]).toEqual([1, { reads: 3, sockets: 2 }]);
   });
 });
 
@@ -251,6 +406,8 @@ describe("a remote computer that comes back", () => {
     expect(statusOf(TOKYO)).not.toBe("online");
     expect(socketsOf(TOKYO).at(-1)!.since).toBe(`${OTHER_BOOT_ID}:3`);
     socketsOf(TOKYO).at(-1)!.open();
+    await flush();
+    await lastCheck().reply(200, snapshot(3, [7], { bootId: OTHER_BOOT_ID }));
     expect(statusOf(TOKYO)).toBe("online");
     expect(texts()).toEqual(["m7"]);
   });
@@ -319,8 +476,6 @@ describe("an entry that does not report reaching the computer", () => {
 });
 
 describe("writing to a remote computer", () => {
-  const posts = (device: string | null) => callsTo(device, "POST").length;
-
   it("sends while it is online, refuses before leaving the page while it is not, and never resends by itself", async () => {
     await boot();
     const hub = store.hub(TOKYO);
@@ -362,7 +517,7 @@ describe("writing to a remote computer", () => {
     store.hub(OSAKA).send(1, "osaka");
     store.hub(LOCAL_DEVICE).send(1, "local");
     await expect(createClient(TOKYO).postStop(1)).rejects.toMatchObject({ status: 0, code: "device_offline" });
-    expect([posts(OSAKA), posts(null), posts(TOKYO)]).toEqual([1, 1, 0]);
+    expect([posts(OSAKA), posts(LOCAL_DEVICE), posts(TOKYO)]).toEqual([1, 1, 0]);
   });
 
   it("does not park an offline write and send it later", async () => {
@@ -378,18 +533,10 @@ describe("writing to a remote computer", () => {
 });
 
 describe("writing while the computer is being checked on a connection that still looks open", () => {
-  const posts = (device: string) => callsTo(device || null, "POST").length;
-  const write = async (device = TOKYO) => {
-    const before = posts(device);
-    store.hub(device).send(1, "probe");
-    await flush();
-    return posts(device) - before;
-  };
   const read = async (status: number, body: unknown = OFFLINE) => {
     void createClient(TOKYO).fetchConversationsLookup({ ids: [5], workerIds: [] }).catch(() => {});
     await callsTo(TOKYO).at(-1)!.reply(status, body);
   };
-  const lastCheck = () => statesOf(TOKYO).at(-1)!;
   const settled = async () => {
     await boot();
     await pass(DEVICE_VERIFY_SPACING_MS);
@@ -452,6 +599,27 @@ describe("writing while the computer is being checked on a connection that still
     expect(statesOf(TOKYO)).toHaveLength(3);
     await lastCheck().reply(200, snapshot(10));
     expect(await write()).toBe(1);
+  });
+
+  it("holds a Router command for that computer too, though this computer would take it", async () => {
+    await settled();
+    const { result, unmount } = renderHook(() => useRouterCommands([], undefined));
+    const command = async (deviceId: string) => {
+      const before = posts(LOCAL_DEVICE);
+      act(() => void result.current.send({ text: "probe", target: { deviceId, pmId: 1 } }));
+      await flush();
+      return posts(LOCAL_DEVICE) - before;
+    };
+    expect([await command(TOKYO), await command(OSAKA)]).toEqual([1, 1]);
+    socketsOf(TOKYO)[0]!.push({ type: "resync" });
+    await flush();
+    expect([await command(TOKYO), await command(OSAKA)]).toEqual([0, 1]);
+    const sent = posts(LOCAL_DEVICE);
+    await lastCheck().reply(200, snapshot(10));
+    await pass(60_000);
+    expect(posts(LOCAL_DEVICE)).toBe(sent);
+    expect([await command(TOKYO), await command(OSAKA)]).toEqual([1, 1]);
+    unmount();
   });
 
   it("carries an unanswered hint across a reconnect and still ends up writable", async () => {

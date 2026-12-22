@@ -447,7 +447,7 @@ export class DeviceHub {
     this.link.lastOnlineAt = Date.now();
     this.recovery = null;
     if (plan.kind === "resume") {
-      if (this.replay(buffered ?? [])) return this.markOpen();
+      if (this.replay(buffered ?? []) !== null) return this.markOpen();
       plan = planSnapshotRecovery(connection, cursor, buffered);
     }
     const changes = plan.kind === "apply" && !this.streams.hasActiveDeltaStream() ? plan.changes : null;
@@ -458,15 +458,15 @@ export class DeviceHub {
     this.markOpen();
   }
 
-  /** Applies frames in the order they arrived. Returns false at a change that only a full snapshot can place. */
-  private replay(frames: readonly RecoveryFrame[]): boolean {
+  /** Applies frames in the order they arrived and returns the sequence reached, or null at a change that only a full snapshot can place. */
+  private replay = (frames: readonly RecoveryFrame[]): number | null => {
     for (const frame of frames) {
       if (frame.type === "session.stream") this.streams.applyStreamEvent(frame);
-      else if (referencesUnknownConversation(this.state, frame)) return false;
+      else if (referencesUnknownConversation(this.state, frame)) return null;
       else this.applyChange(frame);
     }
-    return true;
-  }
+    return this.cursor!.seq;
+  };
 
   private receive(message: WsServerMessage, connection: ChangeStreamConnection): void {
     this.link.lastOnlineAt = Date.now();
@@ -485,7 +485,7 @@ export class DeviceHub {
         refreshDeviceModels(this.qc, this.client);
       }
     } else if (message.type === "session.stream") {
-      if (recovery !== null && recovery.replayFrom !== null) return holdFrame(recovery, message);
+      if (recovery !== null && recovery.replayFrom !== null) return holdFrame(recovery, message, this.replay);
       // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
       if (recovery !== null) recovery.buffered = null;
       this.streams.applyStreamEvent(message);
@@ -498,7 +498,7 @@ export class DeviceHub {
       }
       void this.resync(connection);
     } else if (recovery !== null) {
-      holdFrame(recovery, message);
+      holdFrame(recovery, message, this.replay);
     } else if (referencesUnknownConversation(this.state, message)) {
       void this.resync(connection, { buffered: [message], replayFrom: null });
     } else {
@@ -546,8 +546,8 @@ export class DeviceHub {
     this.connection = connection;
     this.recovery = null;
     this.link.lastOnlineAt = Date.now();
-    // A remote device stays locked until its own snapshot proves that everything missed has been applied.
-    if (this.remote && (connection.resumed || snapshot !== undefined)) void this.resync(connection, { buffered: [], replayFrom: this.cursor!.seq, snapshot });
+    // Reaching a remote device says nothing about the state on screen, which may predate a restart. Only its own snapshot settles that.
+    if (this.remote) void this.resync(connection, { buffered: [], replayFrom: this.cursor!.seq, snapshot });
     else this.markOpen();
   }
 

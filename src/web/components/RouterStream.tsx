@@ -13,7 +13,7 @@ import {
   ROUTER_STREAM_MAX_PAGES,
   ROUTER_STREAM_PAGE_SIZE,
   type ConversationId,
-  type RouterCommandId,
+  type RouterCommandRecord,
   type RouterItemsPage,
   type RouterReportItem,
   type RouterReportLink,
@@ -391,7 +391,7 @@ export const RouterStream = memo(function RouterStream({
   clientForDevice: (deviceKey: string) => HubClient;
   storeForDevice: DeviceStoreLookup;
   retries: RouterRetries;
-  onRetryCommand: (commandId: RouterCommandId, fromRetryId: string | null) => void;
+  onRetryCommand: (command: RouterCommandRecord) => void;
   onRetryUnsent: (clientId: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
   onOpenWorker: (deviceKey: string, conversationId: ConversationId) => void;

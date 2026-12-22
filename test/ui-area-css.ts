@@ -43,10 +43,11 @@ function valueIssue(value: string): string | null {
   return null;
 }
 
-/** Allows only layout: every selector starts at the root of its own area and ends at that area's classes. */
-export function areaCssIssues(area: keyof typeof UI_AREAS, source: string): { issues: CssIssue[]; classes: Set<string> } {
+/** Allows only layout: every selector starts at the root of its own area and ends at that area's classes. `hidden` lists the classes that display: none reaches. */
+export function areaCssIssues(area: keyof typeof UI_AREAS, source: string): { issues: CssIssue[]; classes: Set<string>; hidden: Set<string> } {
   const issues: CssIssue[] = [];
   const classes = new Set<string>();
+  const hidden = new Set<string>();
   const css = source.replace(/\/\*[\s\S]*?\*\//g, (text) => text.replace(/[^\n]/g, " "));
   const own = `(?:\\.${UI_AREAS[area].prefix}[a-z0-9]+(?:-[a-z0-9]+)*)+`;
   const selector = new RegExp(`^\\[data-look="new"\\]\\[data-area="${area}"\\](?:\\s+(?:>\\s*)?${own})+$`);
@@ -84,9 +85,11 @@ export function areaCssIssues(area: keyof typeof UI_AREAS, source: string): { is
         if (nested || !/^@(?:media|container)\s+[\w\s().:<>=-]+$/.test(header)) add(offset, "css-selector", header);
         else rules(open + 1, close - 1, true);
       } else {
+        const hides = /(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/.test(body);
         for (const part of header.split(",")) {
           if (!selector.test(part.trim())) add(offset, "css-selector", part);
           else for (const [, name] of part.matchAll(/\.([\w-]+)/g)) classes.add(name!);
+          if (hides) for (const [, name] of part.trim().split(/[\s>]+/).at(-1)!.matchAll(/\.([\w-]+)/g)) hidden.add(name!);
         }
         if (body.includes("{")) add(open + 1, "css-selector", `nested rule in ${header}`);
         else declarations(open + 1, close - 1);
@@ -96,5 +99,5 @@ export function areaCssIssues(area: keyof typeof UI_AREAS, source: string): { is
   };
 
   rules(0, css.length, false);
-  return { issues, classes };
+  return { issues, classes, hidden };
 }

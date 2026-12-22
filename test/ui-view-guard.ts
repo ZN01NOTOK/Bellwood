@@ -7,8 +7,8 @@ import {
   type Origin, type UiGraph, type UiModule,
 } from "./ui-graph.ts";
 import { namesTaken, originsOf } from "./ui-module-uses.ts";
-import { contentOf, settingsRowIssue, shown, writtenProp } from "./ui-settings-row-guard.ts";
-import { branchesOf, propsOf, staticScope, stringsOf, type StaticProp, type StaticScope } from "./ui-static-value.ts";
+import { contentOf, settingsRowIssue, shown } from "./ui-settings-row-guard.ts";
+import { branchesOf, finalValues, functionOf, propsOf, staticScope, stringsOf, type StaticProp, type StaticScope } from "./ui-static-value.ts";
 
 export const VIEW_RULES = [
   "file", "registry", "alias", "import", "area", "entry", "test-code", "outgoing", "part", "look", "loader", "dom", "tag", "event", "attribute",
@@ -76,6 +76,8 @@ const LAYOUT_CLASS = new RegExp(
 interface Screens {
   readonly list: readonly UiScreen[];
   readonly classes: ReadonlySet<string>;
+  /** Classes that layout.css takes off the screen. */
+  readonly hidden: ReadonlySet<string>;
 }
 
 interface Tag {
@@ -121,13 +123,6 @@ function contains(node: AstNode, matches: (item: AstNode) => boolean): boolean {
 }
 
 const hasJsx = (node: AstNode): boolean => contains(node, ({ type }) => type === "JSXElement" || type === "JSXFragment");
-
-/** The function behind a declaration, through memo(). */
-function functionOf(decl: AstNode): AstNode | null {
-  let node: AstNode | undefined = decl.type === "VariableDeclarator" ? unwrapExpression(decl.init) : decl;
-  if (node?.type === "CallExpression" && unwrapExpression(node.callee)?.name === "memo") node = unwrapExpression((node.arguments as unknown[])[0]);
-  return node && /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node.type) ? node : null;
-}
 
 function readScreens(graph: UiGraph, area: Area, report: Report): UiScreen[] {
   const module = graph.modules.get(`${UI_AREAS[area].dir}/screens.ts`);
@@ -356,7 +351,7 @@ function checkElement(view: View, element: AstNode): void {
   if (tag.status === "shared" && /Trigger$/.test(tag.name)) {
     const children = shown(element.children);
     const states = children.length === 1 ? branchesOf(view.scope, contentOf(children[0])) : null;
-    if (!states?.every((node) => takesPress(view, node)) || !writtenProp(opening, "asChild") || !props.every(([name, value]) => name !== "asChild" || isTrue(value))) {
+    if (!states?.every((node) => takesPress(view, node)) || !finalValues(view.scope, opening, "asChild")?.every(isTrue)) {
       report(opening, "trigger", `${tag.name} has no look of its own: add asChild and put one target part that takes a press in it`);
     }
   }
@@ -374,7 +369,7 @@ function checkElement(view: View, element: AstNode): void {
       const shown = resolveTag(view, name);
       return shown?.kind === "layout" || shown?.kind === "provider" || (shown?.kind === "part" && PASSIVE_PARTS.has(shown.part!));
     };
-    const issue = settingsRowIssue({ scope: view.scope, program: view.module.program, partOf, isPassive }, element, props);
+    const issue = settingsRowIssue({ graph, scope: view.scope, module: view.module, hiddenClasses: (view.area && view.screens.get(view.area)?.hidden) ?? new Set(), partOf, isPassive }, element, props);
     if (issue) report(opening, "settings-row", issue);
   }
 }
@@ -525,7 +520,7 @@ export function checkUiViews(files: ReadonlyMap<string, string>, owners?: UiGrap
     const css = `${dir}/layout.css`;
     const layout = areaCssIssues(area, files.get(css) ?? "");
     for (const { offset, rule, detail } of layout.issues) reportIn(css)(offset, rule, detail);
-    screens.set(area, { list: readScreens(graph, area, reportIn(`${dir}/screens.ts`)), classes: layout.classes });
+    screens.set(area, { list: readScreens(graph, area, reportIn(`${dir}/screens.ts`)), classes: layout.classes, hidden: layout.hidden });
     const index = graph.modules.get(`${dir}/index.tsx`);
     if (files.has(css) && !index?.module.staticImports.some((item) => resolveFrom(index.file, item.moduleRequest.value) === css)) reportIn(css)(0, "file", "index.tsx of this area must import it");
   }

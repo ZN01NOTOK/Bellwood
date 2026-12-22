@@ -57,6 +57,13 @@ export function staticScope(module: UiModule, isClassHelper: StaticScope["isClas
   return { consts, functions, bindings, isClassHelper };
 }
 
+/** The function behind a declaration or a value, through memo(). */
+export function functionOf(decl: AstNode): AstNode | null {
+  let node = unwrapExpression(decl.type === "VariableDeclarator" ? decl.init : decl);
+  if (node?.type === "CallExpression" && unwrapExpression(node.callee)?.name === "memo") node = unwrapExpression((node.arguments as unknown[])[0]);
+  return node && /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node.type) ? node : null;
+}
+
 /** Every tag that a value puts on screen, with the constants and functions of the file followed. Event handlers draw nothing in place. */
 export function tagsIn(scope: StaticScope, value: unknown): AstNode[] {
   const tags: AstNode[] = [];
@@ -110,7 +117,8 @@ export function branchesOf(scope: StaticScope, value: unknown, depth = 0): AstNo
   return [node];
 }
 
-const isEmpty = (node: AstNode): boolean =>
+/** Nothing at all, or a boolean, which React does not show. */
+export const isEmpty = (node: AstNode): boolean =>
   (node.type === "Identifier" && node.name === "undefined") || (node.type === "Literal" && (node.value === null || typeof node.value === "boolean"));
 
 /** Every string a value can be. An absent value counts as an empty string. */
@@ -179,4 +187,28 @@ export function propsOf(scope: StaticScope, value: unknown, depth = 0): StaticPr
     }
   }
   return out;
+}
+
+/** Every value an attribute can end up with, where the last one written wins. Undefined stands for no attribute, null for a spread that cannot be read. */
+export function finalValues(scope: StaticScope, opening: AstNode, name: string): (AstNode | undefined)[] | null {
+  type Values = (AstNode | undefined)[] | null;
+  const apply = (before: Values, parts: readonly AstNode[], depth: number): Values => {
+    let values = before;
+    for (const part of parts) {
+      if (part.type === "JSXSpreadAttribute" || part.type === "SpreadElement") {
+        const states = (branchesOf(scope, part.argument, depth) ?? [null]).map((node): Values => (node && isEmpty(node) ? values : node?.type === "ObjectExpression" ? apply(values, node.properties as AstNode[], depth + 1) : null));
+        values = states.includes(null) ? null : [...new Set((states as (AstNode | undefined)[][]).flat())];
+        continue;
+      }
+      const isAttribute = part.type === "JSXAttribute";
+      const key = isAttribute ? (part.name as AstNode).name : objectPropertyKeyName(part);
+      if (key === null) values = null;
+      if (key !== name) continue;
+      const value = isAttribute && !part.value ? { type: "Literal", value: true, start: part.start, end: part.end } : (part.value as AstNode);
+      const written = value.type === "JSXExpressionContainer" ? (value.expression as AstNode) : value;
+      values = branchesOf(scope, written) ?? [written];
+    }
+    return values;
+  };
+  return apply([undefined], opening.attributes as AstNode[], 0);
 }

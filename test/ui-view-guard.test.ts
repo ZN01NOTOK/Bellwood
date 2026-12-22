@@ -474,6 +474,112 @@ describe("the end of a settings row", () => {
   ])("stops columns with %s", (_name, props, around) => {
     expect(row(props, "", around)).toEqual(["settings-row"]);
   });
+
+  const who = '<span id="who">Who</span>';
+  it.each([
+    ["a sibling that hides", `<header hidden>Other</header><header>${who}</header>`],
+    ["hidden={false}", `<header hidden={false} aria-hidden="false">${who}</header>`],
+    ["a false spread", `<header {...{ hidden: false }}>${who}</header>`],
+    ["hidden turned off by a later spread", `<header hidden {...{ hidden: undefined }}>${who}</header>`],
+    ["hidden={false} on itself", '<span id="who" hidden={false}>Who</span>'],
+    ["an id that is spread", '<span {...{ id: "who" }}>Who</span>'],
+    ["hidden text beside visible text", '<span id="who"><span hidden>Other</span>Who</span>'],
+    ["the same heading in both states", `{busy ? <header>${who}</header> : <footer>${who}</footer>}`],
+    ["a wrapper that changes its layout", `<header className={busy ? "flex" : "grid"}>${who}</header>`],
+  ])("sees a heading with %s", (_name, around) => {
+    expect(row(columns("who"), "", around)).toEqual([]);
+  });
+
+  it.each([
+    ["under a hidden ancestor", `<header hidden>${who}</header>`],
+    ["two levels under a hidden ancestor", `<div hidden><header>${who}</header></div>`],
+    ["under an ancestor hidden from assistive technology", `<header aria-hidden="true">${who}</header>`],
+    ["under an ancestor hidden by a spread", `<div {...{ hidden: true }}><header>${who}</header></div>`],
+    ["under an ancestor that a spread hides in one state", `<header {...(busy ? { hidden: true } : {})}>${who}</header>`],
+    ["under an ancestor that hides in one state", `<header hidden={busy}>${who}</header>`],
+    ["under a class that hides", `<header className="sr-only">${who}</header>`],
+    ["under a class that hides on small screens", `<header className={busy ? "max-md:hidden" : "flex"}>${who}</header>`],
+    ["hidden by a spread on itself", '<span {...{ hidden: true }} id="who">Who</span>'],
+    ["with an id that a spread replaces", '<span id="who" {...(busy ? { id: "what" } : {})}>Who</span>'],
+    ["with another id in one state", '<span id={busy ? "who" : "what"}>Who</span>'],
+    ["whose only text is hidden", '<header id="who"><span hidden>Who</span></header>'],
+    ["whose only text is hidden in one state", '<header id="who"><span hidden={busy}>Who</span></header>'],
+    ["whose text is a blank constant", '<header id="who">{" "}{``}</header>'],
+    ["whose hidden state swaps places", `{busy ? <header hidden>${who}</header> : <header>${who}</header>}`],
+    ["that is written twice", `${who}${who}`],
+    ["inside a part that may keep it closed", `<TargetButton>${who}</TargetButton>`],
+  ])("does not count a heading %s", (_name, around) => {
+    expect(row(columns("who"), "", around)).toEqual(["settings-row"]);
+  });
+
+  /** A view with other components of the same file, each registered as a screen. */
+  const screen = (jsx: string, before = "", css = "", extra: Record<string, string> = {}) =>
+    check({
+      [`${CHAT}/screens.ts`]: SCREENS([...(before + "function View(").matchAll(/function ([A-Z]\w*)\(/g)].map(([, name]) => `{ file: "View.tsx", name: "${name}" }`).join(", ")),
+      [`${CHAT}/View.tsx`]: `import { useMemo } from "react"; import { TargetSettingsRow } from "../../components/SettingsList.tsx"; import { TargetSelect } from "../../ui/select.tsx";
+        ${before.replaceAll(/function (?=[A-Z])/g, "export function ")} export function View({ rows, busy, open }) { ${jsx} }`,
+      [`${CHAT}/layout.css`]: css,
+      [`${CHAT}/index.tsx`]: 'import "./layout.css"; export { View } from "./View.tsx";',
+      ...extra,
+    });
+  const line = `<TargetSettingsRow label="a" ${columns("who")} />`;
+  const list = `rows.map((r) => <TargetSettingsRow key={r} label="a" ${columns("who")} />)`;
+  const Line = `function Line() { return ${line}; }`;
+  const Group = "function Group({ children }) { return <section>" + who + "<div>{children}</div></section>; }";
+
+  it.each([
+    ["one ancestor that hides both", `return <section hidden={!open}>${who}${line}</section>;`, ""],
+    ["a list in a constant", `const list = ${list}; return <section>${who}{list.length > 0 && list}</section>;`, ""],
+    ["a remembered list", `const list = useMemo(() => ${list}, [rows]); const all = useMemo(() => list, [list]); return <section>${who}{all}</section>;`, ""],
+    ["a function that draws the row", `const draw = () => ${line}; return <section>${who}{draw()}</section>;`, ""],
+    ["a row component", `return <section>${who}{rows.map((r) => <Line key={r} />)}</section>;`, Line],
+    ["a heading component", `return <section><Head />${line}</section>;`, `function Head() { return <header>${who}</header>; }`],
+    ["a heading constant", `const head = <header>${who}</header>; return <section>{head}${line}</section>;`, ""],
+    ["a component that puts the heading around its children", `return <Group>${line}</Group>;`, Group],
+    ["a heading handed to a component", `return <section><Box>${who}</Box>${line}</section>;`, "function Box({ children }) { return <header>{children}</header>; }"],
+    ["a list that is also counted elsewhere", `const list = ${list}; const count = useMemo(() => list.length, [list]); return busy ? <p>{count}{list.length}</p> : <section>${who}{list}</section>;`, ""],
+    ["two states that both have it", `return busy ? <section>${who}${line}</section> : <section>${who}{${list}}</section>;`, ""],
+  ])("finds the heading beside %s", (_name, jsx, before) => {
+    expect(screen(jsx, before)).toEqual([]);
+  });
+
+  it.each([
+    ["a constant that nothing shows", `const head = ${who}; return <section>${line}</section>;`, ""],
+    ["a second one after the row", `return <section>${who}${line}<footer>${who}</footer></section>;`, ""],
+    ["a component that nothing shows with the row", `return <section>${line}</section>;`, `function Head() { return ${who}; }`],
+    ["the other state", `return busy ? <section>${line}</section> : <section>${who}</section>;`, ""],
+    ["one of the two uses of a row component", `return busy ? <section>${who}<Line /></section> : <section><Line /></section>;`, Line],
+    ["a hidden use of a heading component", `return <section><div hidden><Head /></div>${line}</section>;`, `function Head() { return ${who}; }`],
+    ["a heading component that returns early", `return <section><Head open={open} />${line}</section>;`, `function Head({ open }) { if (!open) return null; return ${who}; }`],
+    ["a component that hides its children", `return <section><Box>${who}</Box>${line}</section>;`, "function Box({ children }) { return <header hidden>{children}</header>; }"],
+    ["a component that hides its heading", `return <Group>${line}</Group>;`, Group.replace("<span", "<span hidden")],
+    ["a component whose children are hidden text", `return <section><span id="who"><Box><p hidden>Who</p></Box></span>${line}</section>;`, "function Box({ children }) { return <span>{children}</span>; }"],
+  ])("does not take the heading from %s", (_name, jsx, before) => {
+    expect(screen(jsx, before)).toEqual(["settings-row"]);
+  });
+
+  it("asks for the heading in every file that takes the row component", () => {
+    const jsx = `return <section>${who}<Line /></section>;`;
+    const Other = { [`${CHAT}/Other.tsx`]: 'import { Line } from "./View.tsx"; export const useLine = () => Line;' };
+    expect(screen(jsx, Line)).toEqual([]);
+    expect(screen(jsx, Line, "", Other)).toContain("settings-row");
+  });
+
+  it("does not count a heading that the area's own layout.css takes off the screen", () => {
+    const css = (value: string) => `[data-look="new"][data-area="chat"] .nc-list .nc-head { gap: 0.625rem; display: ${value}; }`;
+    const jsx = `return <section className="nc-list"><header className="nc-head">${who}</header>${line}</section>;`;
+    expect(screen(jsx, "", css("grid"))).toEqual([]);
+    expect(screen(jsx, "", css("none"))).toEqual(["settings-row"]);
+  });
+
+  it.each([
+    ["a written trigger", '<Menu trigger={<TargetButton>Go</TargetButton>} />', []],
+    ["a trigger that is always spread", '<Menu {...{ trigger: <TargetButton>Go</TargetButton> }} />', []],
+    ["a trigger that a spread takes away", '<Menu trigger={<TargetButton>Go</TargetButton>} {...(busy ? { trigger: null } : {})} />', ["settings-row"]],
+    ["a trigger spread in one state", '<Menu {...(busy ? { trigger: <TargetButton>Go</TargetButton> } : {})} />', ["settings-row"]],
+  ])("reads the final value of an attribute for %s", (_name, control, expected) => {
+    expect(row(`control={${control}}`).filter((rule) => rule === "settings-row")).toEqual(expected);
+  });
 });
 
 describe("areas and their lists", () => {

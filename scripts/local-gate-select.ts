@@ -62,6 +62,7 @@ const UI_MIGRATION_SOURCES = [
   "test/ast-guard.ts",
   "test/ui-area-css.ts",
   "test/ui-graph.ts",
+  "test/ui-heading-guard.ts",
   "test/ui-legacy-guard.ts",
   "test/ui-module-uses.ts",
   "test/ui-settings-row-guard.ts",

@@ -548,7 +548,7 @@ process.exit(code);
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = [...trackedTestFiles(), "test/ui-view-guard.test.ts", "scripts/ui-debt-check.test.ts"];
     const select = (source: string) => selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS }).testFiles;
-    for (const source of ["src/shared/ui-target.ts", "test/ui-view-guard.ts", "test/ui-graph.ts", "test/ui-module-uses.ts", "test/ui-area-css.ts", "test/ui-static-value.ts", "test/ui-settings-row-guard.ts", "test/ui-legacy-guard.ts"]) {
+    for (const source of ["src/shared/ui-target.ts", "test/ui-view-guard.ts", "test/ui-graph.ts", "test/ui-module-uses.ts", "test/ui-area-css.ts", "test/ui-static-value.ts", "test/ui-heading-guard.ts", "test/ui-settings-row-guard.ts", "test/ui-legacy-guard.ts"]) {
       expect(select(source), source).toEqual(expect.arrayContaining(["src/web/ui-contract.test.ts", "src/web/web-guard.test.ts", "test/ui-view-guard.test.ts", "scripts/ui-debt-check.test.ts"]));
     }
   });

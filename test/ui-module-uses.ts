@@ -20,7 +20,8 @@ interface Reader extends Index {
 
 const indexes = new WeakMap<UiModule, Index>();
 
-function indexOf(module: UiModule): Index {
+/** The parents and the uses of names in one file, read once. */
+export function indexOf(module: UiModule): Index {
   const known = indexes.get(module);
   if (known) return known;
   const parents = new Map<AstNode, AstNode>();

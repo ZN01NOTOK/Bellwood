@@ -1457,7 +1457,7 @@ describe("CompletedTab", () => {
     expect(screen.getByText("1")).toBeInTheDocument();
   });
 
-  it("shows the PR label as a link and the finish time", () => {
+  it("shows the PR label as a link without the finish time", () => {
     const items: CompletedWorkItem[] = [
       {
         kind: "worker",
@@ -1475,7 +1475,7 @@ describe("CompletedTab", () => {
 
     const link = screen.getByRole("link", { name: "#438" });
     expect(link).toHaveAttribute("href", "https://github.com/org/repo/pull/438");
-    expect(screen.getByText("13:40")).toBeInTheDocument();
+    expect(screen.queryByText("13:40")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Daily review, done" }));
     expect(onOpenWorker).toHaveBeenCalledWith(10);

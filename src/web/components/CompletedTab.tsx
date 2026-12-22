@@ -89,7 +89,6 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   onOpenWorker,
   onActivateStep,
   nested = false,
-  dayTime = false,
 }: {
   item: CompletedWorkItem;
   desktop: boolean;
@@ -100,8 +99,6 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   onActivateStep: (graph: TaskGraph, stepKey: TaskNodeKey) => void;
   /** Indents a member row under its group. */
   nested?: boolean;
-  /** Shows the day instead of the clock time for items from earlier days. */
-  dayTime?: boolean;
 }) {
   const key = completedKeyOf(item);
   const status = completedWorkStatusOf(item);
@@ -114,7 +111,6 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   const title = <span className={cn(statusText ? "type-work-title" : "type-row", "min-w-0 flex-1 truncate text-left",
     cancelled ? "work-completed-title-cancelled" : "work-completed-title")} title={item.title}>{displayTitle}</span>;
   const prLabel = prLabelOf(item.prUrl);
-  const clockTime = formatClockTime(item.finishedAt);
   const expandedFlow = useMemo(
     () => (item.kind === "graph" && isExpanded ? completedFlowOf(item) : null),
     [item, isExpanded],
@@ -178,9 +174,6 @@ export const CompletedItemRow = memo(function CompletedItemRow({
             {prLabel}
           </a>
         )}
-        <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
-          {dayTime ? <FinishedLabel finishedAt={item.finishedAt} /> : clockTime}
-        </time>
         {item.kind === "graph" ? (
           <ChevronDown
             data-completed-disclosure

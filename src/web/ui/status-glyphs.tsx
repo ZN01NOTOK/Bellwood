@@ -100,3 +100,43 @@ export function WorkStatusGlyph({ status, className, ...props }: React.SVGProps<
 export function BusyIcon({ className, ...props }: React.SVGProps<SVGSVGElement>) {
   return <WorkStatusGlyph status="running" {...props} className={cn("size-4 shrink-0", className)} />;
 }
+
+/** The states of the target look. Three dots show work and waiting, and only work moves. */
+export type TargetState = "working" | "needsYou" | "waiting" | "error" | "notDone" | "done";
+
+const TARGET_STATE_LABELS: Readonly<Record<TargetState, string>> = {
+  working: "Working",
+  needsYou: "Needs you",
+  waiting: "Waiting",
+  error: "Error",
+  notDone: "Not done",
+  done: "Done",
+};
+const TARGET_DOT = 1.9;
+const WORKING_DOTS = [["0s", "0px, 0px"], ["-0.8s", "7.4px, 7.4px"], ["-1.6s", "0px, 7.4px"]] as const;
+
+function TargetStateShape({ state }: { state: TargetState }): React.ReactElement {
+  switch (state) {
+    case "working":
+      return <>{WORKING_DOTS.map(([delay, rest]) => (
+        <circle key={delay} className="t-mark-dot" cx={4.3} cy={4.3} r={TARGET_DOT} style={{ animationDelay: delay, "--t-dot-rest": rest } as React.CSSProperties} />
+      ))}</>;
+    case "needsYou":
+    case "waiting":
+      return <>{[2.3, 8, 13.7].map((x) => <circle key={x} cx={x} cy={8} r={TARGET_DOT} />)}</>;
+    case "error":
+      return <><rect x={6.1} y={1.2} width={3.8} height={8.3} rx={TARGET_DOT} /><circle cx={8} cy={13} r={TARGET_DOT} /></>;
+    case "notDone":
+      return <circle cx={8} cy={8} r={6.25} fill="none" stroke="currentColor" strokeWidth={1.5} />;
+    case "done":
+      return <><circle cx={8} cy={8} r={7} /><path className="t-mark-check" d="m5 8.3 2.1 2.1L11.1 6" fill="none" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" /></>;
+  }
+}
+
+export function StateMark({ state, label = TARGET_STATE_LABELS[state], className }: { state: TargetState; label?: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" role="img" aria-label={label} data-mark={state} className={cn("t-mark", className)}>
+      <TargetStateShape state={state} />
+    </svg>
+  );
+}

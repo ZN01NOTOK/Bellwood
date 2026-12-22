@@ -1,0 +1,31 @@
+@import "../../../src/web/styles.css";
+@source "../../../src/web";
+
+html, body { height: auto; overflow: visible; }
+body { background: var(--t-base); color: var(--t-ink); font: var(--t-type-paragraph); }
+#root { height: auto; }
+.live { display: grid; grid-template-columns: var(--t-columns-left) minmax(0, 1fr); min-height: 100vh; }
+.live-side { position: sticky; top: 0; height: 100vh; padding: 1.5rem 0.5rem; overflow-y: auto; background: var(--t-side); }
+.live-side-top { display: flex; align-items: center; gap: 0.75rem; padding: 0 0.75rem 0.75rem; }
+.live-side-top > span { flex: 1; }
+.live-main { padding: 2rem 2.5rem 8rem; }
+.live-part { max-width: 72rem; padding-bottom: 4rem; scroll-margin-top: 2rem; }
+.live-part > h2 { font: var(--t-type-title); }
+.live-part > p { margin: 0.25rem 0 1.25rem; }
+.live-cases { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2rem 2.5rem; }
+.live-case { min-width: 0; max-width: 100%; }
+.live-case > h3 { margin-bottom: 0.625rem; color: var(--t-soft); font: var(--t-type-text); }
+.live-rail { padding: 0.5rem; border-radius: var(--t-radius-card); background: var(--t-side); }
+.live-box { overflow: hidden; border-radius: var(--t-radius-message-box); background: var(--t-base); box-shadow: 0 0 0 1px var(--t-rim), var(--t-shadow-message-box); }
+.live-box textarea { display: block; width: 100%; height: 5.875rem; padding: 1rem 0.75rem 0.75rem 1.25rem; resize: none; background: transparent; color: var(--t-ink); font: var(--t-type-paragraph); outline: none; }
+.live-box textarea::placeholder { color: var(--t-soft); }
+.live-view { position: relative; overflow: hidden; border-radius: var(--t-radius-card); box-shadow: inset 0 0 0 1px var(--t-hairline); }
+.live-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.live-icons { display: flex; max-width: 44rem; flex-wrap: wrap; gap: 1.25rem; }
+.live-phone { background: var(--t-base); width: 390px; height: 780px; border: 0; box-shadow: 0 0 0 1px var(--t-rim); }
+@media (max-width: 760px) {
+  .live { display: block; }
+  .live-side { display: none; }
+  .live-main { padding: 1.5rem 0.75rem 6rem; }
+}
+.live-menu-240 { width: 15rem; }

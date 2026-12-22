@@ -2,6 +2,7 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
+import { ChevronDown } from "./target-icons.ts";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -34,5 +35,24 @@ export function PopoverContent({
         {...props}
       />
     </PopoverPrimitive.Portal>
+  );
+}
+
+/** Target look: a floating window without padding of its own. */
+export function TargetPopoverContent({ className, sideOffset = 8, collisionPadding = 12, ...props }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+  return (
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Content data-slot="popover-content" sideOffset={sideOffset} collisionPadding={collisionPadding} className={cn("t-float", className)} {...props} />
+    </PopoverPrimitive.Portal>
+  );
+}
+
+/** Target look: the name at the top of a floating window, which opens a list in its place. */
+export function TargetFloatTitle({ expanded, children, ...props }: Omit<React.ComponentProps<"button">, "type"> & { expanded: boolean }) {
+  return (
+    <button aria-haspopup="menu" aria-expanded={expanded} className="t-float-title" {...props} type="button">
+      <span className="t-button-text">{children}</span>
+      <span className="t-float-turn"><ChevronDown /></span>
+    </button>
   );
 }

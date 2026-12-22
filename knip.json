@@ -13,11 +13,13 @@
     "test/eval/fakes/{gh,record}.ts",
     "vitest.eval.config.ts",
     "test/fake-devices/main.ts",
-    "test/fake-claude/late-wakeup.ts"
+    "test/fake-claude/late-wakeup.ts",
+    "design/ui-target/live/{main.tsx,vite.config.ts,compare.ts}"
   ],
   "ignore": [
     ".agents/**",
     "experiments/**",
+    "design/ui-target/{screens,source,states,earlier,parts}/**",
     "apps/windows/crates/fusa-desktop/ui/**"
   ],
   "ignoreDependencies": [

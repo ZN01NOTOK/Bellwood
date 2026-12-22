@@ -102,3 +102,8 @@ export const LIGHTBOX_PAN_STEP_PX = 48;
 export const WORK_SEARCH_DELAY_MS = 200;
 export const WORK_PAGE_EDGE_PX = 160;
 export const WORK_GROUP_PREVIEW = 3;
+// A question or a permission takes no click until it has stood still this long.
+export const SETTLE_MS = 500;
+// How long a question that was answered elsewhere keeps saying so.
+export const ANSWERED_NOTICE_MS = 2_000;
+export const TOAST_MS = 4_000;

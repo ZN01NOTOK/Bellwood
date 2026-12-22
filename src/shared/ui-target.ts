@@ -119,40 +119,41 @@ export const UI_TARGET = {
 
 export const UI_PARTS = {
   icon: "src/web/ui/icons.ts",
+  // The icons of the target look, with the names of icons.ts. It becomes icon with the last screen that moves.
+  targetIcon: "src/web/ui/target-icons.ts",
   vendorMark: "src/web/ui/vendor-marks.tsx",
   status: "src/web/ui/status-glyphs.tsx",
+  loader: "src/web/ui/loader.tsx",
   button: "src/web/ui/button.tsx",
   switch: "src/web/ui/switch.tsx",
   field: "src/web/ui/input.tsx",
   select: "src/web/ui/select.tsx",
+  chip: "src/web/ui/chip.tsx",
+  badge: "src/web/ui/badge.tsx",
   tabs: "src/web/ui/tabs.tsx",
   collapsible: "src/web/ui/collapsible.tsx",
   resizable: "src/web/ui/resizable.tsx",
   popover: "src/web/ui/popover.tsx",
+  menu: "src/web/ui/menu.tsx",
   panel: "src/web/ui/panel.tsx",
   dialog: "src/web/ui/dialog.tsx",
+  confirm: "src/web/ui/confirm.tsx",
+  form: "src/web/ui/form-dialog.tsx",
   drawer: "src/web/ui/drawer.tsx",
+  row: "src/web/ui/row.tsx",
+  strip: "src/web/ui/strip.tsx",
+  toast: "src/web/ui/toast.tsx",
+  question: "src/web/ui/question.tsx",
+  empty: "src/web/ui/empty.tsx",
   settingsRow: "src/web/components/SettingsList.tsx",
+  modelPicker: "src/web/components/ModelPicker.tsx",
   messageBox: "src/web/components/Composer.tsx",
   codeBlock: "src/web/components/CodeBlock.tsx",
   taskGraph: "src/web/components/GraphCanvas.tsx",
 } as const;
 
 // Parts that several screens still draw for themselves. The change that builds one moves it to UI_PARTS.
-export const UI_PARTS_TO_BUILD = {
-  loader: "src/web/ui/loader.tsx",
-  row: "src/web/ui/row.tsx",
-  menu: "src/web/ui/menu.tsx",
-  chip: "src/web/ui/chip.tsx",
-  badge: "src/web/ui/badge.tsx",
-  strip: "src/web/ui/strip.tsx",
-  toast: "src/web/ui/toast.tsx",
-  question: "src/web/ui/question.tsx",
-  confirm: "src/web/ui/confirm.tsx",
-  form: "src/web/ui/form-dialog.tsx",
-  empty: "src/web/ui/empty.tsx",
-  modelPicker: "src/web/components/ModelPicker.tsx",
-} as const;
+export const UI_PARTS_TO_BUILD: Readonly<Record<string, string>> = {};
 
 export const TARGET_ERROR_PLACES = [
   { about: "The conversation or a message", place: "On the top edge of the message box" },

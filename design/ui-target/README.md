@@ -17,6 +17,7 @@ PR #814 把新外观的规则写进了 `src/shared/ui-target.ts`。这个文件�
 | `screens/` | 198 张整屏，每张一页，共用的样式在 `screens.css` | 双击打开，点按钮会跳到对应的那张 |
 | `shots/` | 198 张整屏的图，浅色。`dark/` 是其中 29 张的深色，`focus/` 是键盘焦点框，`earlier/` 是上一稿 | 直接打开 |
 | `earlier/` | 上一稿里的 7 页，样子已经作废。留着是因为有些内容最后这版没画，见[上一稿](#上一稿) | 双击打开 |
+| `live/` | 样品页：用正式组件摆出 12 个零件的每种情况，能点。还有和原件叠图比对的工具 | 见[样品页](#样品页) |
 | `source/canvas/` | 组件、主界面和全部整屏的源码 | 见下一节 |
 | `source/c2/` | 设置页的源码 | 见下一节 |
 | `source/pictures/` | 把组件页翻成英文、截四张图的脚本 | 见下一节 |
@@ -24,6 +25,15 @@ PR #814 把新外观的规则写进了 `src/shared/ui-target.ts`。这个文件�
 想看深色，把 `screens/` 里那一页 `<body>` 上的 `lt` 改成 `dk`。
 
 `icons/`、`states/`、`screens/`、`shots/` 是从源码导出来的，没有重画。`screens/` 的 198 张在深浅两色下都和画布上的原页逐张比过，看不出差别。
+
+### 样品页
+
+```sh
+pnpm exec vite build -c design/ui-target/live/vite.config.ts   # 打成一个文件：design/ui-target/live/dist/index.html
+node design/ui-target/live/compare.ts <输出文件夹>             # 和 parts/ 里的原件叠着比，写出每例的对照图和 table.md
+```
+
+成品不联网，双击就能开。零件的代码在 `src/web/ui/` 和 `src/web/components/ModelPicker.tsx`，正式界面还没有用它们。
 
 ### 从源码重新生成
 

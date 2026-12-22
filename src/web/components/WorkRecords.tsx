@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { GroupMember, GroupReport, WorkerFailure, HistoryItem } from "../../shared/task-groups.ts";
+import type { GroupMember, GroupReport, WorkerFailure, HistoryItem, TaskGroup } from "../../shared/task-groups.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import { COMPLETED_WORK_MAX_PAGES, RECENT_WORK_ROWS } from "../limits.ts";
 import { workersByWorkerId } from "../selectors.ts";
@@ -59,8 +59,8 @@ function outcomeLabel(status: WorkStatus | null, report?: GroupReport | null, fa
   return reportLabel(report, failure);
 }
 
-function WorkerRecord({ worker, props, prUrl, nested }: {
-  worker: GroupMember | Extract<HistoryItem, { kind: "worker" }>; props: DesktopProps;
+function WorkerRecord({ worker, props, group, prUrl, nested }: {
+  worker: GroupMember | Extract<HistoryItem, { kind: "worker" }>; props: DesktopProps; group?: TaskGroup;
   prUrl?: string | null; nested?: boolean;
 }) {
   const report = worker.latestReport;
@@ -69,11 +69,16 @@ function WorkerRecord({ worker, props, prUrl, nested }: {
   const status = active?.status ?? reportStatus(report, worker.failure, "outcome" in worker ? worker.outcome : "ended");
   const sub = active?.label ?? outcomeLabel(status, report, worker.failure);
   const label = prLabelOf(prUrl ?? null);
+  const groupShortcut = active !== null ? group : undefined;
   return <div data-work-row={"worker:" + worker.workerId} className={nested ? "pl-6" : undefined}>
     <RecordRow title={"#" + worker.workerId + " " + cleanWorkerTitle(worker.title)} sub={sub}
       status={active?.activityUnknown ? null : status} live={active !== null}
       action={() => props.onOpenWorker(worker.conversationId)}
-      extra={label && prUrl ? <a className="work-completed-pr type-meta shrink-0" href={prUrl} target="_blank" rel="noopener noreferrer">{label}</a> : null} />
+      extra={groupShortcut || (label && prUrl) ? <>
+        {groupShortcut && <Button data-control="group" title={groupShortcut.name} size="sm" variant="ghost" className="shrink-0 tabular-nums"
+          onClick={() => props.access.open({ view: "group", groupId: groupShortcut.id })}>G{groupShortcut.id}</Button>}
+        {label && prUrl && <a className="work-completed-pr type-meta shrink-0" href={prUrl} target="_blank" rel="noopener noreferrer">{label}</a>}
+      </> : null} />
   </div>;
 }
 
@@ -84,7 +89,7 @@ export function Members({ props, list, label }: { props: DesktopProps; list: Wor
     <WorkPaging list={list} before />
     <div className="work-item-list">
       {list.pages.map(page => page.kind === "workers" || page.kind === "members" ? page.items.map(worker =>
-        <WorkerRecord key={worker.workerId} worker={worker} props={props} />) : null)}
+        <WorkerRecord key={worker.workerId} worker={worker} props={props} group={"taskGroup" in worker ? worker.taskGroup : undefined} />) : null)}
     </div>
     <WorkPaging list={list} />
   </PanelSection>;

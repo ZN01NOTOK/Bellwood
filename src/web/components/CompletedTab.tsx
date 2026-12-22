@@ -174,6 +174,11 @@ export const CompletedItemRow = memo(function CompletedItemRow({
             {prLabel}
           </a>
         )}
+        {!desktop && (
+          <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
+            {formatClockTime(item.finishedAt)}
+          </time>
+        )}
         {item.kind === "graph" ? (
           <ChevronDown
             data-completed-disclosure

@@ -1481,6 +1481,18 @@ describe("CompletedTab", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(10);
   });
 
+  it("keeps the finish time on phone rows for Workers and side chats", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
+    const items: CompletedWorkItem[] = [
+      { kind: "worker", conversationId: 10, workerId: 10, title: "Daily review", outcome: "done", finishedAt: localTs(2026, 11, 25, 13, 40), prUrl: null },
+      { kind: "worker", conversationId: 11, workerId: 11, workerKind: "side_chat", title: "Check deploy", outcome: "done", finishedAt: localTs(2026, 11, 25, 9, 5), prUrl: null },
+    ];
+    const days = completedDaysOf([{ items, total: 2, next: null }]);
+    render(<CompletedTab query={makeQuery({ days, total: 2 })} onOpenWorker={vi.fn()} />);
+    expect(screen.getByText("13:40")).toBeInTheDocument();
+    expect(screen.getByText("09:05")).toBeInTheDocument();
+  });
+
   it("expands a completed graph row into a read-only Overview mineral bar with hover tooltips and zero live cards", () => {
     const items: CompletedWorkItem[] = [
       {

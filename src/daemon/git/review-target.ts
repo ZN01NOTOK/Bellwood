@@ -74,7 +74,10 @@ async function pinnedBranchHead(repo: string, url: string, branch: string, signa
   const index = Number(process.env.GIT_CONFIG_COUNT || 0);
   const extraEnv = { GIT_CONFIG_COUNT: String(index + 1), [`GIT_CONFIG_KEY_${index}`]: `url.${url}.insteadOf`, [`GIT_CONFIG_VALUE_${index}`]: placeholder };
   const ref = `refs/heads/${branch}`;
-  const run = await runGitBackground(repo, ["ls-remote", placeholder, ref], { timeoutMs: GIT_TIMEOUT_MS, extraEnv, signal }).catch(() => null);
+  const run = await runGitBackground(repo, ["ls-remote", placeholder, ref], { timeoutMs: GIT_TIMEOUT_MS, extraEnv, signal }).catch(error => {
+    if (signal?.aborted && error === signal.reason) throw error;
+    return null;
+  });
   if (run?.code !== 0) return undefined;
   return run.stdout.split(/\r?\n/).find(line => line.endsWith("\t" + ref))?.split("\t")[0] ?? null;
 }
@@ -118,7 +121,8 @@ export async function resolveReviewTarget(repo: string, input: unknown, signal?:
   try {
     const request = await parseRequest(repo, input, signal);
     return request ? await checkTarget(repo, request, signal) : { state: "invalid", reason: "request" };
-  } catch {
+  } catch (error) {
+    if (signal?.aborted && error === signal.reason) throw error;
     return { state: "unavailable", reason: "git" };
   }
 }
@@ -165,7 +169,8 @@ export async function verifyReviewTarget(repo: string, worktree: string, before:
     const head = await resolveCommit(worktree, "HEAD", options);
     if (head !== before.sha) return { state: "invalid", reason: "checkout", observedSha: head };
     return check;
-  } catch {
+  } catch (error) {
+    if (signal?.aborted && error === signal.reason) throw error;
     return { state: "unavailable", reason: "checkout" };
   }
 }

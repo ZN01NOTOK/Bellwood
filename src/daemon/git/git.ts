@@ -102,7 +102,7 @@ export function runGit(
   launch?: BoundLaunch,
 ): Promise<GitRun> {
   return new Promise((resolvePromise, reject) => {
-    if (signal?.aborted) return reject(new DOMException("Git operation aborted", "AbortError"));
+    if (signal?.aborted) return reject(signal.reason);
     const prefixArgs =
       process.platform === "win32"
         ? ["-c", "core.longpaths=true", "-C", folder]
@@ -137,8 +137,9 @@ export function runGit(
         const err = error as NodeJS.ErrnoException & { killed?: boolean };
         if (err.name === "AbortError") {
           // A cancelled checkout may still be writing when execFile reports the abort.
-          if (isolated && child.pid && child.exitCode === null && child.signalCode === null) child.once("close", () => reject(err));
-          else reject(err);
+          const reason = signal?.aborted && err.code === "ABORT_ERR" ? signal.reason : err;
+          if (isolated && child.pid && child.exitCode === null && child.signalCode === null) child.once("close", () => reject(reason));
+          else reject(reason);
           return;
         }
         if (err.killed) return reject(new GitError("timeout", `git 超过 ${Math.round(timeoutMs / 1000)} 秒没有结束，已中止（git ${args.join(" ")}）。`));

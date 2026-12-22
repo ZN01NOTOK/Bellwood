@@ -418,7 +418,8 @@ it("rejects even a resolvable 40-digit abbreviation in a SHA-256 repository", as
 });
 
 it("stops preflight on cancellation, including an in-flight PR lookup", async () => {
-  expect((await resolveReviewTarget(repo, target(), AbortSignal.abort())).state).toBe("unavailable");
+  const stopped = AbortSignal.abort();
+  await expect(resolveReviewTarget(repo, target(), stopped)).rejects.toBe(stopped.reason);
   fakePr();
   writeExecutableNodeScript(join(root, "gh"), `
     require("node:fs").writeFileSync(process.env.PROBE_STARTED, "yes");
@@ -434,6 +435,6 @@ it("stops preflight on cancellation, including an in-flight PR lookup", async ()
   } finally {
     controller.abort();
   }
-  await expect(pending).resolves.toEqual({ state: "unavailable", reason: "pr" });
+  await expect(pending).rejects.toBe(controller.signal.reason);
   await expect(probe.mock.results[0]!.value).resolves.toMatchObject({ code: "ABORT_ERR" });
 }, 10000);

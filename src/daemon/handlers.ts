@@ -1,5 +1,6 @@
 import {
   DriverError,
+  DriverShutdownError,
   QUEUED_RECHECK_MS,
   RATE_LIMIT_RECHECK_MAX_MS,
   RATE_LIMIT_RECHECK_PAD_MS,
@@ -76,16 +77,18 @@ export interface HandlerDeps {
 
 const isSessionEnded = (error: unknown): error is DriverError => error instanceof DriverError && error.code === "session_ended";
 
-export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "workerExit"> & { ledger?: Pick<HandlerDeps["ledger"], "queueWaitingSession"> }): ActionHandler<"session.start"> {
+export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "workerExit" | "shutdownSignal"> & { ledger?: Pick<HandlerDeps["ledger"], "queueWaitingSession"> }): ActionHandler<"session.start"> {
   return async (action) => {
     const { sessionId } = action.params;
     try {
       if (deps.workerExit?.canStartBrief(action.params) === false) return { kind: "done", skipped: true };
       if (deps.ledger?.queueWaitingSession?.(sessionId) === true) return { kind: "done", skipped: true };
+      if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
       if (action.params.executionId) await deps.driver.start(sessionId, action.params.executionId);
       else await deps.driver.start(sessionId);
     } catch (error) {
       if (isSessionEnded(error)) return { kind: "done", skipped: true };
+      if (deps.shutdownSignal?.aborted && error instanceof DriverShutdownError) return SHUTTING_DOWN_RESULT;
       throw error;
     }
     return { kind: "done" };
@@ -285,7 +288,13 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     }
     const workspace = deps.ledger.reviewWorkspaceFor?.(sessionId);
     if (workspace) {
-      await assertReviewWorkspace(workspace, workspace.path, deps.shutdownSignal);
+      try {
+        await assertReviewWorkspace(workspace, workspace.path, deps.shutdownSignal);
+      } catch (error) {
+        if (!deps.shutdownSignal?.aborted || error !== deps.shutdownSignal.reason) throw error;
+        if (stale() || !canSendTo(deps.ledger.getMessage(messageId), sessionId)) return { kind: "done", skipped: true };
+        return SHUTTING_DOWN_RESULT;
+      }
       const checked = recheckAfterAwait(deps, sessionId, messageId);
       if (!checked.ok) return checked.result;
       message = checked.message;
@@ -318,6 +327,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       });
     } catch (error) {
       if (stale()) return { kind: "done", skipped: true };
+      if (deps.shutdownSignal?.aborted && error instanceof DriverShutdownError) return SHUTTING_DOWN_RESULT;
       if (!isSessionEnded(error)) throw error;
       const now = deps.ledger.getMessage(messageId);
       if (now === null || now.sessionId !== sessionId) return { kind: "done", skipped: true };
@@ -542,8 +552,12 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
     } catch (error) {
       if (stale()) return { kind: "done", skipped: true };
       threw = true;
-      if (initialTask?.checkout.kind === "review" && initialTask.checkout.independent &&
-          error instanceof GitError && error.kind === "path_taken" && action.lastError) throw new Error(action.lastError);
+      if (initialTask?.checkout.kind === "review" && initialTask.checkout.independent) {
+        if (deps.shutdownSignal?.aborted && error === deps.shutdownSignal.reason) {
+          return deps.ledger.getWorktreeTask(workerId)?.status === "open" ? SHUTTING_DOWN_RESULT : { kind: "done", skipped: true };
+        }
+        if (error instanceof GitError && error.kind === "path_taken" && action.lastError) throw new Error(action.lastError);
+      }
       throw error;
     } finally {
       if (notifyOnExit) {

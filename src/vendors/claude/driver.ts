@@ -336,10 +336,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
           if (outcome.kind === "closed") {
             if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`);
             if (outcome.reason === "interrupt") return;
-            throw new DriverError(
-              "spawn_failed",
-              this.shuttingDown ? "driver is shutting down" : `closed before system/init (${outcome.reason})`,
-            );
+            throw DriverError.closedBefore("system/init", outcome.reason);
           }
           proc = null;
           if (outcome.conflict && attempt === 0 && !outcome.timedOut) {

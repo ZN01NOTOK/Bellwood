@@ -306,7 +306,7 @@ it("forwards shutdown to the opening probe and stops before add even when a matc
     return matched;
   });
   try {
-    await expect(checkout(id, add, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(checkout(id, add, controller.signal)).resolves.toMatchObject({ kind: "later", reason: "shutting_down" });
     expect(add).not.toHaveBeenCalled();
     const retry = new AbortController();
     await checkout(id, add, retry.signal);

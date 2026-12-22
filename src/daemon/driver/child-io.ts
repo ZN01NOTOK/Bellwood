@@ -3,6 +3,7 @@ import type { DriverChild, Target } from "../platform/owned-execution.ts";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   DriverError,
+  DriverShutdownError,
   KILL_WAIT_MS,
   STDERR_TAIL_CHARS,
   STDIO_DRAIN_MS,
@@ -70,6 +71,7 @@ export async function spawnDetachedChild(input: SpawnDetachedChildInput): Promis
     });
   } catch (error) {
     input.onCleanup?.();
+    if (error instanceof DriverShutdownError) throw error;
     if (input.launch && (error as NodeJS.ErrnoException).code === "ENOENT") {
       throw new DriverError(notFoundCode(input.vendor), `${input.binaryPath}: ${errorMessage(error)}`, input.vendor);
     }

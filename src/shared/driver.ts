@@ -293,6 +293,10 @@ export const RETRYABLE_DRIVER_ERRORS: readonly DriverErrorCode[] = [
 ];
 
 export class DriverError extends Error {
+  static closedBefore(phase: string, reason: string, vendor?: AgentVendor): DriverError {
+    return reason === "shutdown" ? new DriverShutdownError(vendor) : new DriverError("spawn_failed", `closed before ${phase} (${reason})`, vendor);
+  }
+
   readonly code: DriverErrorCode;
   readonly retryable: boolean;
   readonly vendor?: AgentVendor;
@@ -302,6 +306,12 @@ export class DriverError extends Error {
     this.code = code;
     this.retryable = RETRYABLE_DRIVER_ERRORS.includes(code);
     if (vendor !== undefined) this.vendor = vendor;
+  }
+}
+
+export class DriverShutdownError extends DriverError {
+  constructor(vendor?: AgentVendor) {
+    super("spawn_failed", "driver is shutting down", vendor);
   }
 }
 

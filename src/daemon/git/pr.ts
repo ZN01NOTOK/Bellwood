@@ -67,6 +67,7 @@ export async function probeReviewPr(cwd: string, url: string, timeoutMs = WORKER
   if (reviewPrNumber(url) === null) return null;
   const args = ["pr", "view", url, "--json", Object.keys(reviewPr.shape).join(",")];
   const result = await execGh(cwd, args, { timeoutMs, signal });
+  if (result.kind === "failed" && result.code === "ABORT_ERR") signal?.throwIfAborted();
   if (result.kind !== "ok") return null;
   const parsed = reviewPr.safeParse(parseJson(result.stdout));
   return parsed.success ? parsed.data : null;

@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import {
   BACKGROUND_TASKS_HOLD_MAX_MS,
   CAPABILITY_RELAUNCH_NOTE,
-  DriverError,
+  DriverError, DriverShutdownError,
   IDLE_CLOSE_MS,
   INTERRUPT_GRACE_MS,
   INTERRUPT_POST_ACK_GRACE_MS,
@@ -989,7 +989,7 @@ export abstract class BaseSessionDriver<
   }
 
   protected assertRunning(): void {
-    if (this.shuttingDown) throw new DriverError("spawn_failed", "driver is shutting down", this.vendor);
+    if (this.shuttingDown) throw new DriverShutdownError(this.vendor);
   }
 
   protected assertNotEnded(st: TState): void {

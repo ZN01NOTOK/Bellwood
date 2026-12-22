@@ -361,10 +361,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
     const outcome = await proc.ready;
     if (outcome.kind === "ok") return proc;
     if (outcome.kind === "closed") {
-      throw new DriverError(
-        "spawn_failed",
-        this.shuttingDown ? "driver is shutting down" : `closed before get_state (${outcome.reason})`,
-      );
+      throw DriverError.closedBefore("get_state", outcome.reason);
     }
     throw startupError(outcome, this.opts.startTimeoutMs);
   }
@@ -399,10 +396,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
         if (outcome.kind === "closed") {
           if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`);
           if (outcome.reason === "interrupt") return;
-          throw new DriverError(
-            "spawn_failed",
-            this.shuttingDown ? "driver is shutting down" : `closed before get_state (${outcome.reason})`,
-          );
+          throw DriverError.closedBefore("get_state", outcome.reason);
         }
         throw startupError(outcome, this.opts.startTimeoutMs);
       } catch (error) {

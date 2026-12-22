@@ -33,8 +33,8 @@ export async function openReviewCheckout(
   const signal = deps.shutdownSignal;
   signal?.throwIfAborted();
   const initial = await verifyReviewRefs(repo, preflight, signal);
-  signal?.throwIfAborted();
   requireReviewMatch(initial);
+  signal?.throwIfAborted();
   let identity = review.identity;
   if (!identity) {
     const result = await deps.addWorktree({

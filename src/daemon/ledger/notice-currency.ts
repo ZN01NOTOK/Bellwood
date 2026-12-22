@@ -84,12 +84,16 @@ function isTimeoutCurrent(db: Db, notice: NoticeRow, now: number): boolean {
 }
 
 function isWorkerNoticeCurrent(db: Db, messageId: MessageId): boolean {
-  const notice = db.get<{ worker_id: number; status: string; event: string | null; completed: number }>(
-    `SELECT w.id AS worker_id, w.status, json_extract(m.meta, '$.event') AS event, coalesce(json_extract(m.meta, '$.completedStep'), 0) AS completed
+  const notice = db.get<{ worker_id: number; status: string; event: string | null; completed: number; review: string | null }>(
+    `SELECT w.id AS worker_id, w.status, json_extract(m.meta, '$.event') AS event, coalesce(json_extract(m.meta, '$.completedStep'), 0) AS completed,
+       json_extract(m.meta,'$.reviewFact.verification') review
        FROM messages m JOIN workers w ON w.id = m.worker_id AND w.pm_conversation_id = m.conversation_id
       WHERE m.id = ? AND m.sender = 'system'`, messageId,
   );
   if (notice === undefined || notice.event === "side_chat_returned") return true;
+  if (notice.event === "report" && notice.review) {
+    return !db.get("SELECT 1 FROM worker_review_results WHERE worker_id=? AND pm_message_id>? LIMIT 1", notice.worker_id, messageId);
+  }
   const didNotStart = notice.event === "worktree_failed" ||
     (notice.event === "ended" && db.get(
       "SELECT 1 FROM worker_sandbox_approvals WHERE worker_id = ? AND status = 'rejected'", notice.worker_id,

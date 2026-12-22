@@ -145,8 +145,12 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
     const report = args.report === undefined ? null : reportText(worker, args.report);
+    const result = workerRecord.review?.independent ? reviewEvidence(db, worker.id, report?.id) : undefined;
+    const observed = context.currentReview;
     const review = workerRecord.review?.independent ? {
-      ...reviewStart(db, worker.id), result: reviewEvidence(db, worker.id, report?.id), current: context.currentReview,
+      ...reviewStart(db, worker.id), result, current: observed,
+      currentVerdict: observed?.state === "matched" && result?.verification === "verified" && result.sha === observed.snapshot.sha
+        ? result.reportedVerdict : null,
     } : undefined;
     const data = { worker: workerRecord, ...(review ? { review } : {}) };
     if (args.task === true) return { text: worker.task, data };

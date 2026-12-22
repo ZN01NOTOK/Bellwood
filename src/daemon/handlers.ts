@@ -602,6 +602,7 @@ export function createWorktreeSyncHandler(deps: WorktreeSyncHandlerDeps): Action
 }
 
 export interface ReviewVerifyHandlerDeps {
+  shutdownSignal?: AbortSignal;
   ledger: Pick<Ledger, "getReviewVerifyTask" | "onReviewVerified">;
   observeReview: ObserveReview;
 }
@@ -611,7 +612,9 @@ export function createReviewVerifyHandler(deps: ReviewVerifyHandlerDeps): Action
     const task = deps.ledger.getReviewVerifyTask(action.params.workerId, action.params);
     if (task === null) return { kind: "done" };
     if (task.independent) {
-      const check = await checkReviewCheckout(task.repo, task.independent);
+      if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
+      const check = await checkReviewCheckout(task.repo, task.independent, deps.shutdownSignal);
+      if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
       deps.ledger.onReviewVerified(action.params, { problems: [], check });
       return { kind: "done" };
     }

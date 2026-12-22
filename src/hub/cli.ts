@@ -13,7 +13,7 @@ import { TIMEOUT_REASON, readAllStdin, parseHubEndpoint, post, type HubEndpointT
 import { parseCommand } from "./parse.ts";
 import { commandNotice } from "./parse-core.ts";
 import { missingProtections, workerProtections, type Protection } from "../shared/worker-protection.ts";
-import type { WorkCapabilities } from "../shared/task-groups.ts";
+import { WORK_CAPABILITIES, type WorkCapabilities } from "../shared/task-groups.ts";
 
 export { HUB_COMMAND_SPECS, HUB_USAGE, commandUsageFor, type HubCommandSpec } from "./usage.ts";
 export { parseHubEndpoint, parseLoopbackTcpEndpoint, type HubEndpointTarget } from "./transport.ts";
@@ -79,7 +79,7 @@ function capabilityRefusal(required: Protection[], capabilities: WorkCapabilitie
   const missing = missingProtections(required, capabilities);
   return missing.length
     ? `目标设备不支持所需保护（${missing.join("、")}），请升级后重试。未发送操作请求。\n`
-    : "当前客户端不支持所需保护，请升级后重试。未发送操作请求。\n";
+    : missingProtections(required, WORK_CAPABILITIES).length ? "当前客户端不支持所需保护，请升级后重试。未发送操作请求。\n" : null;
 }
 
 export async function runHub(io: HubIo): Promise<number> {

@@ -54,13 +54,15 @@ export async function openReviewCheckout(
   deps.ledger.onWorktreeCreated(workerId, snapshot.sha, undefined, undefined, { sessionId: task.sessionId, generation: review.generation, snapshot });
 }
 
-export async function checkReviewCheckout(repo: string, target: { path: string; identity: string; version: ReviewVersion }): Promise<ReviewCheck> {
+export async function checkReviewCheckout(
+  repo: string, target: { path: string; identity: string; version: ReviewVersion }, signal?: AbortSignal,
+): Promise<ReviewCheck> {
   const { path, identity, version } = target;
   if (reviewCheckoutIdentity(path) !== identity) return { state: "invalid", reason: "checkout" };
-  const check = await verifyReviewTarget(repo, path, version);
+  const check = await verifyReviewTarget(repo, path, version, signal);
   if (check.state !== "matched") return check;
   try {
-    await assertReviewWorkspace({ path, repo, identity, sha: version.sha }, path);
+    await assertReviewWorkspace({ path, repo, identity, sha: version.sha }, path, signal);
   } catch {
     return { state: "invalid", reason: "checkout" };
   }

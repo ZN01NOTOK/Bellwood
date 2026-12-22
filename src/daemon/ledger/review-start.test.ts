@@ -1,13 +1,24 @@
+import { Readable } from "node:stream";
+import { runHub } from "../../hub/cli.ts";
+import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT } from "../../shared/hub.ts";
+import { resolveHubPaths } from "../../shared/paths.ts";
+import { createSessionTokens } from "../agent-api/tokens.ts";
+import { startAgentApi } from "../agent-api/server.ts";
+import { createLedger } from "./ledger.ts";
+import { createActionExecutor } from "../actions/executor.ts";
+import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import { spawnDetachedChild } from "../driver/child-io.ts";
 import type { ActionRow } from "../../shared/actions.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { addWorktree } from "../git/git.ts";
 import * as reviewTarget from "../git/review-target.ts";
-import { createReviewVerifyHandler, createWorktreeCreateHandler } from "../handlers.ts";
+import { createReviewVerifyHandler, createSessionSendHandler, createWorktreeCreateHandler } from "../handlers.ts";
+import { listActions } from "../actions/index.ts";
+import { createSessionStore } from "../store/index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 vi.mock("../../shared/task-groups.ts", async importOriginal => {
@@ -345,9 +356,11 @@ it("R1/R2/R4 opens once, checks a PASS against H1, rejects it for H2 and retains
   expect(result(id)).toMatchObject({ verification: "pending", reportedVerdict: "PASS" });
   await verify();
   expect(result(id)).toMatchObject({ verification: "verified", reportedVerdict: "PASS", reportedCommit: sha });
+  expect((await api("worker.show", { workerId: id })).json().data.review.currentVerdict).toBe("PASS");
   const h2 = commit();
   const shown = (await api("worker.show", { workerId: id })).json();
   expect(shown.data.review.current).toMatchObject({ state: "invalid", observedSha: h2 });
+  expect(shown.data.review.currentVerdict).toBeNull();
   f.hub("worker.end", { workerId: id });
   const next = await start({ requestId: "new", review: { ...target(), expectedCommit: h2 } });
   await checkout(next);
@@ -356,6 +369,7 @@ it("R1/R2/R4 opens once, checks a PASS against H1, rejects it for H2 and retains
   expect(f.ledger.isWorkerCleanable(next)).toBe(false);
   await verify();
   expect(result(next)).toMatchObject({ verification: "verified", reportedVerdict: "FAIL", reportedCommit: h2 });
+  expect(f.ledger.isSystemMessageCurrent?.(result(next)!.pmMessageId)).toBe(true);
   expect(f.hub("worker.show", { workerId: next }).data.worker.status).toBe("ended");
   expect(f.db.all("SELECT id FROM workers")).toHaveLength(2);
 });
@@ -374,4 +388,263 @@ it("R3 preserves the original report but never verifies invalid or incomplete cl
     expect(result(id, n)).toMatchObject({ verification: "invalid" });
   }
   expect(f.db.all("SELECT id FROM actions WHERE type='review.verify'")).toEqual([]);
+});
+
+it.each(["branch", "remote", "checkout"] as const)("R4 invalidates the report when %s changes before verification", async kind => {
+  if (kind === "remote") {
+    const path = join(f.root, "up.git");
+    git("init", "--bare", "-b", "main", path);
+    git("remote", "add", "up", path);
+    git("push", "up", "main");
+  }
+  const id = await start();
+  await checkout(id);
+  const h2 = commit();
+  if (kind === "remote") git("push", "up", "main");
+  if (kind === "checkout") {
+    git("update-ref", "refs/heads/main", sha);
+    writeFileSync(join(f.ledger.getLaunchContext(f.sessionOf(id)).reviewWorkspace!.path, "extra"), "changed");
+  }
+  report(id);
+  await verify();
+  expect(result(id)).toMatchObject({
+    reportedCommit: sha, verification: "invalid", check: { reason: kind, ...(kind === "checkout" ? {} : { observedSha: h2 }) },
+  });
+  expect(f.hub("worker.show", { workerId: id, report: 1 }).text).toContain("核验无效");
+});
+
+it.each(["head", "identity", "unavailable", "denied"] as const)("R6/R7 requires the original open PR at report time (%s)", async kind => {
+  const bare = join(f.root, "pr.git");
+  git("init", "--bare", "-b", "main", bare);
+  git("remote", "add", "up", bare);
+  git("push", "up", "main");
+  git("remote", "set-url", "up", "git@forge.invalid:org/repo.git");
+  vi.stubEnv("GIT_ALLOW_PROTOCOL", "file:ssh");
+  vi.stubEnv("GIT_SSH_VARIANT", "ssh");
+  vi.stubEnv("FAKE_REMOTE", bare.replaceAll("\\", "/"));
+  vi.stubEnv("GIT_SSH_COMMAND", 'git upload-pack "$FAKE_REMOTE" #');
+  writeExecutableNodeScript(join(f.root, "gh"), 'if (process.env.FAKE_PR === "denied") process.exit(1); console.log(process.env.FAKE_PR)');
+  vi.stubEnv("PATH", f.root + delimiter + process.env.PATH);
+  const prUrl = "https://forge.invalid/org/repo/pull/1";
+  const pr = {
+    url: prUrl, id: "PR1", number: 1, state: "OPEN", headRefName: "main", headRefOid: sha, baseRefName: "release",
+    headRepository: { id: "repo1", name: "repo" }, headRepositoryOwner: { login: "org" },
+  };
+  vi.stubEnv("FAKE_PR", JSON.stringify(pr));
+  const id = await start({ review: { ...target(), scope: "remote", remote: "up", prUrl } });
+  await checkout(id);
+  report(id);
+  if (kind === "head") pr.headRefOid = "1".repeat(40);
+  if (kind === "identity") pr.id = "PR2";
+  vi.stubEnv("FAKE_PR", kind === "unavailable" || kind === "denied" ? kind : JSON.stringify(pr));
+  await verify();
+  expect(result(id)).toMatchObject({ reportedVerdict: "PASS", verification: kind === "head" || kind === "identity" ? "invalid" : "unavailable", reason: "pr" });
+});
+
+it.each(["user", "pm", "session"] as const)("R9 supersedes a held verification after %s changes", async kind => {
+  const id = await start();
+  await checkout(id);
+  report(id);
+  let release!: () => void;
+  const original = f.ledger.onReviewVerified;
+  const spy = vi.spyOn(f.ledger, "onReviewVerified").mockImplementationOnce((params, check) => {
+    release = () => original(params, check);
+  });
+  await verify();
+  spy.mockRestore();
+  if (kind === "user") {
+    const conversationId = f.hub("worker.show", { workerId: id }).data.worker.workerConversationId;
+    f.ledger.postUserMessage({ conversationId, clientId: "user-1", text: "more checks" });
+  } else if (kind === "pm") {
+    f.hub("worker.send", { workerId: id, text: "Review again" });
+    report(id, "FAIL");
+    await verify();
+  } else f.db.run("UPDATE agent_sessions SET generation=generation+1 WHERE id=?", f.sessionOf(id));
+  release();
+  expect(result(id, 1)?.verification).toBe("superseded");
+  if (kind === "pm") expect(result(id)).toMatchObject({ verification: "verified", reportedVerdict: "FAIL" });
+});
+
+it.each(["before", "probed", "written"] as const)("R10 recovers one report and one notification after restart (%s)", async phase => {
+  const id = await start();
+  await checkout(id);
+  report(id);
+  const action = verification();
+  const pmMessageId = result(id)!.pmMessageId;
+  const notices = () => f.db.all("SELECT id FROM actions WHERE type='session.send' AND json_extract(params,'$.messageId')=?", pmMessageId);
+  expect(notices()).toHaveLength(0);
+  if (phase === "probed") {
+    const spy = vi.spyOn(f.ledger, "onReviewVerified").mockImplementationOnce(() => { throw new Error("crash"); });
+    await expect(verify(action)).rejects.toThrow("crash");
+    spy.mockRestore();
+    commit();
+  }
+  if (phase === "written") await verify(action);
+  f.db.run("UPDATE actions SET status='running' WHERE id=?", action.id);
+  f.ledger.close();
+  const ledger = createLedger(f.db, { pmHomeRoot: join(f.root, "state", "pm-home"), dataHome: join(f.root, "state"), osSandboxed: () => true, now: f.now });
+  try {
+    ledger.recoverAfterRestart();
+    const handler = createReviewVerifyHandler({ ledger, observeReview: vi.fn() });
+    f.db.run("UPDATE actions SET status='done' WHERE type!='review.verify' AND status='pending' AND json_extract(params,'$.messageId') IS NOT ?", pmMessageId);
+    const executor = createActionExecutor(f.db, ledger, { now: f.now });
+    executor.register("review.verify", handler);
+    executor.register("session.send", () => ({ kind: "done" }));
+    executor.start();
+    try {
+      await vi.waitFor(() => expect(f.db.get("SELECT status FROM actions WHERE id=?", action.id)).toEqual({ status: "done" }), { timeout: 10000 });
+    } finally {
+      await executor.stop();
+    }
+    await handler(action);
+    expect(ledger.hubCall(f.pm.sessionId, "worker.show", { workerId: id }).data.review?.result)
+      .toMatchObject({ verification: phase === "probed" ? "invalid" : "verified", pmMessageId });
+    expect(f.db.all("SELECT pm_message_id FROM worker_review_results")).toHaveLength(1);
+    expect(notices()).toHaveLength(1);
+    expect(ledger.isSystemMessageCurrent?.(pmMessageId)).toBe(true);
+  } finally {
+    ledger.close();
+  }
+});
+
+it("keeps report and verification groups separate across a move, even after normal close", async () => {
+  const id = await start({ newGroup: "First" });
+  await checkout(id);
+  const first = f.hub("worker.show", { workerId: id }).data.worker.taskGroup!.id;
+  report(id);
+  const second = f.hub("worker.start", { title: "Other", task: "Other", noWorktree: true, newGroup: "Second", requestId: "other" }).data.worker.taskGroup!.id;
+  f.hub("group.set", { groupId: second, add: [id], fromGroupId: first });
+  await verify();
+  f.hub("worker.end", { workerId: id });
+  const evidence = result(id)!;
+  expect(evidence).toMatchObject({ groupAtReport: first, groupAtVerification: second, verification: "verified" });
+  expect(f.ledger.getMessage(evidence.pmMessageId)?.status).toBe("queued");
+  expect(f.hub("group.show", { groupId: second, workerId: id }).data.items).toMatchObject([{
+    source: { group: { id: first } }, reviewFact: { sha, verification: "verified" }, reportedVerdict: "PASS",
+  }]);
+});
+
+it("runs dispatch, idempotent retry, stale PASS and normal FAIL close through the local CLI", async () => {
+  const tokens = createSessionTokens();
+  const server = await startAgentApi({ ledger: f.ledger, tokens, runDir: join(f.root, "run"),
+    hubSock: process.platform === "win32" ? resolveHubPaths({}, f.root).hubSock : join(f.root, "run", "r.sock") });
+  const env = { [ENV_HUB_TOKEN]: tokens.issue(f.pm.sessionId), [ENV_HUB_SOCK]: server.socketPath };
+  const cli = async (...args: string[]) => {
+    let text = "";
+    const stream = { write: (s: string) => { text += s; } };
+    const code = await runHub({ argv: ["worker", ...args], env, cwd: f.folder, stdin: () => Readable.from(["Inspect"]),
+      stdout: stream, stderr: stream });
+    expect(code, text).toBe(HUB_EXIT.ok);
+    return text;
+  };
+  const dispatch = (commit: string) => cli("start", "--title", "Audit", "--review-branch", "main",
+    "--expect-commit", commit, "--request-id", commit, "--stdin");
+  try {
+    await dispatch(sha);
+    await dispatch(sha);
+    const ids = () => f.db.all<{ id: number }>("SELECT id FROM workers ORDER BY id");
+    expect(ids()).toHaveLength(1);
+    const id = ids()[0]!.id;
+    await checkout(id);
+    report(id);
+    await verify();
+    expect(await cli("show", String(id))).toContain("核验成功");
+    const h2 = commit();
+    expect(await cli("show", String(id))).toContain("旧结论不适用");
+    await cli("end", String(id));
+    await dispatch(h2);
+    const next = ids()[1]!.id;
+    await checkout(next);
+    report(next, "FAIL", h2);
+    await verify();
+    await cli("end", String(next));
+    expect(await cli("show", String(next), "--report")).toContain("原报告结论 FAIL");
+    expect(ids()).toHaveLength(2);
+    expect(f.hub("worker.show", { workerId: next }).data.worker.status).toBe("ended");
+  } finally {
+    await server.close();
+  }
+});
+
+it("R5/R9 never accepts review evidence after failed registration or cancellation before a report", async () => {
+  const config = join(f.root, "linked");
+  git("config", "--file", config, "filter.demo.smudge", "cat");
+  const key = "includeIf.gitdir:" + join(f.folder, ".git", "worktrees").replaceAll("\\", "/") + "/**.path";
+  git("config", key, config.replaceAll("\\", "/"));
+  const id = await start();
+  const path = f.ledger.getWorktreeTask(id)!.worktreePath;
+  let failure = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    failure = await Promise.resolve(checkout(id, addWorktree, undefined, failure || null)).then(() => "", error => (error as Error).message);
+    expect(failure).toContain("filter");
+    expect(existsSync(path)).toBe(false);
+  }
+  f.ledger.onActionFailed({ id: 1, type: "worktree.create", dedupeKey: String(id), params: { workerId: id },
+    status: "failed", attempts: 3, nextAttemptAt: 1, lastError: failure, createdAt: 1, updatedAt: 1 }, failure);
+  expect(await start()).toBe(id);
+  expect(f.hub("worker.show", { workerId: id }).data).toMatchObject({
+    worker: { status: "ended" }, review: { snapshot: null, failure, currentVerdict: null },
+  });
+  git("config", "--unset", key);
+  const next = await start({ requestId: "reopen" });
+  await checkout(next);
+  const turn = f.begin(next);
+  f.hub("worker.end", { workerId: next });
+  f.emit(next, { type: "agent.text", uuid: "late-" + turn, text: `=== 汇报 ===\n状态: 做完了\n摘要: Late\n结论: PASS\n验证提交: ${sha}\n=== 汇报结束 ===`, at: f.now() });
+  f.end(next);
+  expect(result(id)).toBeUndefined();
+  expect(result(next)).toBeUndefined();
+  expect(f.db.all("SELECT id FROM actions WHERE type='review.verify'")).toEqual([]);
+});
+
+it("R10 leaves an aborted verification pending and checks the latest target on retry", async () => {
+  const id = await start();
+  await checkout(id);
+  report(id);
+  const action = verification();
+  const controller = new AbortController();
+  const original = reviewTarget.verifyReviewTarget;
+  const probe = vi.spyOn(reviewTarget, "verifyReviewTarget").mockImplementationOnce(async (...args) => {
+    const check = await original(...args);
+    controller.abort();
+    return check;
+  });
+  const handler = createReviewVerifyHandler({ ledger: f.ledger, observeReview: vi.fn(), shutdownSignal: controller.signal });
+  try {
+    expect(await handler(action)).toMatchObject({ kind: "later", reason: "shutting_down" });
+    expect(probe.mock.calls[0]?.[3]).toBe(controller.signal);
+    expect(result(id)?.verification).toBe("pending");
+    expect(f.ledger.getMessage(result(id)!.pmMessageId)?.status).toBeNull();
+  } finally {
+    probe.mockRestore();
+  }
+  const h2 = commit();
+  await verify(action);
+  expect(result(id)).toMatchObject({ verification: "invalid", check: { observedSha: h2 } });
+});
+
+it("R11 checks the live checkout before delivering a queued follow-up to the same process", async () => {
+  const id = await start();
+  await checkout(id);
+  const sessionId = f.sessionOf(id);
+  const send = vi.fn(async () => ({ kind: "written" as const }));
+  const handler = createSessionSendHandler({
+    ledger: f.ledger, driver: { send, start: vi.fn(), end: vi.fn() }, sessions: createSessionStore(f.db),
+    tokens: { revoke: vi.fn() }, now: f.now,
+  });
+  const deliver = async (messageId: number) => {
+    const action = listActions(f.db).find(a => a.type === "session.send" && a.params.messageId === messageId);
+    if (action?.type !== "session.send") throw new Error("Missing send action");
+    await handler(action);
+  };
+  await deliver(f.messageOf(id));
+  expect(send).toHaveBeenCalledOnce();
+  report(id);
+  const next = f.hub("worker.send", { workerId: id, text: "Recheck" }).data.messageId;
+  const path = f.ledger.getLaunchContext(sessionId).reviewWorkspace!.path;
+  writeFileSync(join(path, "foreign"), "changed");
+  await expect(deliver(next)).rejects.toThrow(/改动/);
+  expect(send).toHaveBeenCalledOnce();
+  await verify();
+  expect(result(id)?.verification).toBe("superseded");
 });

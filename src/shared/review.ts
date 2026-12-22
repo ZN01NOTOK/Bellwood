@@ -50,6 +50,7 @@ export interface ReviewStart {
   failure: string | null;
   result?: ReviewEvidence;
   current?: ReviewCheck;
+  currentVerdict?: ReviewVerdict | null;
 }
 
 export type ReviewCheck =
@@ -80,7 +81,8 @@ export interface ReviewEvidence extends ReviewFact {
 export function reviewFactText(fact: ReviewFact, verdict: ReviewVerdict | null | undefined) {
   const state = { pending: "待核验", invalid: "核验无效", unavailable: "无法核验", superseded: "已被后续输入或会话替代", verified: "核验成功" }[fact.verification];
   const time = fact.checkedAt === null ? "" : `（${new Date(fact.checkedAt).toISOString()}）`;
-  return `审查仅针对 ${fact.sha}，${state}${time}，原报告结论 ${verdict ?? "缺失或无效"}${fact.reason ? "，" + fact.reason : ""}`;
+  const reason = new Map([["branch", "本地分支"], ["remote", "指定远端"], ["pr", "指定 PR"], ["git", "仓库或提交"], ["checkout", "审查目录"]]).get(fact.reason ?? "") ?? fact.reason;
+  return `审查仅针对 ${fact.sha}，${state}${time}，原报告结论 ${verdict ?? "缺失或无效"}${reason ? "，" + reason : ""}`;
 }
 
 export interface ReviewObservation {

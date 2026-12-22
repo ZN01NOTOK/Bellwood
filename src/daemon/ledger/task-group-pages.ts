@@ -90,6 +90,7 @@ export function reference(row: ReportRow, prior?: number | null): GroupReport {
     source: group ? { kind: "group", group } : { kind: group === null ? "ungrouped" : "unknown" },
     status: m.status ?? null, summary: m.summary?.slice(0, WORKER_LINE_SUMMARY_CHARS) ?? null,
     reportedCommit: m.reportedCommit ?? null, reportedVerdict: m.reportedVerdict ?? null,
+    ...(m.reviewFact ? { reviewFact: m.reviewFact } : {}),
     sourceMessageId: m.sourceMessageId, turnMessageId: m.turnMessageId,
     ...(prior !== undefined ? { beforeJoin: row.id <= (prior ?? 0) } : {}),
   };

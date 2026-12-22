@@ -43,6 +43,7 @@ export function insertReviewReportIn(w: WorkersCtx, p: Pending, worker: WorkerDb
 }) {
   const { db } = w;
   const { source, turnMessageId, status, summary, parsed, body, prUrl } = input;
+  if (source !== null && db.get("SELECT 1 FROM worker_review_results WHERE worker_id=? AND report_message_id=?", worker.id, source)) return;
   const session = workerSession(w, worker);
   const turn = sourceTurn(db, session, source);
   const revision = inputRevision(db, worker);
@@ -113,7 +114,9 @@ function publishReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, id: num
   if (!row) return;
   const meta = JSON.parse(row.meta!) as WorkerMessageMeta;
   const header = workerReportHeader(worker.id, meta.title);
-  const text = header + "\n\n" + reviewFactText(fact, meta.reportedVerdict) + row.text.slice(row.text.indexOf("\n\n", header.length + 2));
+  const prefix = header + "\n\n" + reviewFactText(meta.reviewFact!, meta.reportedVerdict);
+  if (!row.text.startsWith(prefix)) throw new Error("待核验的原报告已变化");
+  const text = header + "\n\n" + reviewFactText(fact, meta.reportedVerdict) + row.text.slice(prefix.length);
   const session = fact.verification === "superseded" ? null : w.sessions.currentSession(worker.pm_conversation_id);
   const updated = w.db.get<MessageDbRow>(
     `UPDATE messages SET text=?,meta=?,session_id=?,status=?,updated_at=? WHERE id=? AND status IS NULL RETURNING *`,

@@ -156,7 +156,7 @@ describe("请求超时（连接静默断了，请求挂在死连接上）", () =
     stubRequestTimeouts();
     hangingApi();
     installFakeWebSocket();
-    const close = openChangeStream({ url: (cursor) => `ws://x/api/ws${encodeChangeStreamQuery(cursor)}`, getCursor: () => ({ bootId: TEST_BOOT_ID, seq: 0 }), onMessage: () => {}, onStatus: () => {} });
+    const { close } = openChangeStream({ url: (cursor) => `ws://x/api/ws${encodeChangeStreamQuery(cursor)}`, getCursor: () => ({ bootId: TEST_BOOT_ID, seq: 0 }), onMessage: () => {}, onStatus: () => {} });
     FakeWebSocket.last.open();
     await vi.advanceTimersByTimeAsync(WS_CHECK_SILENCE_MS - API_REQUEST_TIMEOUT_MS + 1);
     const pending = caught(createClient(null).fetchPersona(1));

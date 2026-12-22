@@ -337,12 +337,7 @@ describe("layout switch acceptance", () => {
   it("keeps the Resources computer selection on the same control", async () => {
     const { resize } = boot("#/settings/resources", {}, withComputers);
     const user = userEvent.setup();
-    const socket = await waitFor(() => {
-      const remote = FakeWebSocket.instances.find((ws) => ws.url.includes(REMOTE.id));
-      expect(remote).toBeDefined();
-      return remote!;
-    });
-    act(() => socket.open());
+    await openRemote();
     const choice = await screen.findByRole("combobox", { name: "Computer" });
     await user.click(choice);
     await user.click(await screen.findByRole("option", { name: REMOTE.name }));
@@ -671,6 +666,7 @@ describe("layout switch acceptance", () => {
       resize(ONE_COLUMN_PX);
       await user.click(await screen.findByRole("button", { name: "Scan…" }));
     } else {
+      await openRemote();
       await user.click(await screen.findByRole("combobox", { name: "Computer" }));
       await user.click(await screen.findByRole("option", { name: REMOTE.name }));
       await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
@@ -741,6 +737,16 @@ describe("layout switch acceptance", () => {
     expect(screen.queryByLabelText("Relay URL")).toBeNull();
   });
 });
+
+/** 等远端的连接建起来，再让它真正连通；没连通前页面不会往远端写。 */
+async function openRemote() {
+  const socket = await waitFor(() => {
+    const remote = FakeWebSocket.instances.find((ws) => ws.url.includes(REMOTE.id));
+    expect(remote).toBeDefined();
+    return remote!;
+  });
+  act(() => socket.open());
+}
 
 function withComputers(api: FakeApi) {
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

@@ -471,8 +471,10 @@ export const RouterStream = memo(function RouterStream({
         }
       }
       for (const dev of stream.devices) {
-        if (!dev.online) {
-          if (failedReadRef.current.delete(dev.key)) sentUnreadSigRef.current.delete(dev.key);
+        if (!dev.writable) {
+          // Its state is checked again before it reopens, so whatever is still unread then was never recorded.
+          sentUnreadSigRef.current.delete(dev.key);
+          failedReadRef.current.delete(dev.key);
           continue;
         }
         const unreadIds: number[] = [];

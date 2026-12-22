@@ -8,6 +8,7 @@ import {
   QUOTA_REFRESH_PARAM,
   SLOW_API_REQUEST_TIMEOUT_MS,
   UPLOAD_TOO_LARGE_MESSAGE,
+  DEVICE_PROXY_PREFIX,
   devicePath,
   type AgentVendor,
   type ArchiveAllReportsResponse,
@@ -138,7 +139,7 @@ import {
 } from "../shared/index.ts";
 import type { FeishuBindCodeResponse, FeishuChatPolicyRequest, FeishuChatView, FeishuCredentialsRequest, FeishuStatusView } from "../shared/feishu.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
-import { GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
+import { API_ERRORS, GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
 import type { TurnReplyView } from "../shared/turn-reply.ts";
 import { checkConnections } from "./connection.ts";
 
@@ -163,6 +164,25 @@ const unauthorizedListeners = new Set<() => void>();
 export function onUnauthorized(listener: () => void): () => void {
   unauthorizedListeners.add(listener);
   return () => unauthorizedListeners.delete(listener);
+}
+
+/** What this page knows about one remote computer. Requests ask before writing to it and report when it may be lost. */
+export interface DeviceLink {
+  writable(): boolean;
+  suspect(): void;
+}
+
+const deviceLinks = new Map<DeviceId, DeviceLink>();
+export function registerDeviceLink(device: DeviceId, link: DeviceLink): () => void {
+  deviceLinks.set(device, link);
+  return () => {
+    if (deviceLinks.get(device) === link) deviceLinks.delete(device);
+  };
+}
+
+function deviceLinkOf(path: string): DeviceLink | undefined {
+  const [, prefix, device] = path.split("/", 3);
+  return device !== undefined && `/${prefix}` === DEVICE_PROXY_PREFIX ? deviceLinks.get(device) : undefined;
 }
 
 function networkError(err: unknown): ApiError {
@@ -191,6 +211,18 @@ async function failure(res: Response): Promise<ApiError> {
 }
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs: number | null = API_REQUEST_TIMEOUT_MS): Promise<T> {
+  const link = deviceLinkOf(path);
+  // Status 0 with this code means the write never left the page.
+  if (init?.method !== undefined && link?.writable() === false) throw new ApiError(0, { code: "device_offline", ...API_ERRORS.device_offline, raw: "" });
+  try {
+    return await send<T>(path, init, timeoutMs);
+  } catch (err) {
+    if (err instanceof ApiError && (err.code === "device_offline" || err.code === "timeout")) link?.suspect();
+    throw err;
+  }
+}
+
+async function send<T>(path: string, init: RequestInit | undefined, timeoutMs: number | null): Promise<T> {
   const timeout = timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs);
   const signal = init?.signal && timeout ? AbortSignal.any([init.signal, timeout]) : timeout ?? init?.signal;
   let res: Response;

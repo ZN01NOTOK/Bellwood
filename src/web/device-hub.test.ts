@@ -68,9 +68,10 @@ function scriptedClient(device: string | null) {
 const socketsFor = (device: string | null) =>
   FakeWebSocket.instances.filter((ws) => new URL(ws.url).pathname.startsWith("/d/") === (device !== null));
 
-async function readyHub(device: string | null, snapshot: StateSnapshot, qc?: QueryClient) {
+async function readyHub(device: string | null, snapshot: StateSnapshot, qc?: QueryClient, confirms = true) {
   const scripted = scriptedClient(device);
   const hub = new DeviceHub(device ?? LOCAL_DEVICE, scripted.client, () => {}, qc);
+  hub.proxyConfirms = () => confirms;
   hub.start();
   scripted.requests[0]!.resolve(snapshot);
   await vi.waitFor(() => expect(hub.state.phase).toBe("ready"));

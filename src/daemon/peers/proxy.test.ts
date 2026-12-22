@@ -5,7 +5,7 @@ import { request, type IncomingHttpHeaders, type ServerResponse } from "node:htt
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { API_PATHS, DEVICE_OFFLINE_REASON, DEVICE_OFFLINE_WS_CLOSE_CODE, WS_HEARTBEAT_TEXT, type DeviceId, type WsServerMessage } from "../../shared/index.ts";
+import { API_PATHS, DEVICE_OFFLINE_REASON, DEVICE_OFFLINE_WS_CLOSE_CODE, WS_HEARTBEAT_TEXT, WS_UPSTREAM_OPEN_TEXT, type DeviceId, type StateSnapshot, type WsServerMessage } from "../../shared/index.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../../shared/change-stream.ts";
 import { MESH_HTTP_HOST } from "../mesh/agent-fetch.ts";
 import { approveNode, loginNode, startTestMeshNode, startTestRelay, waitFor, type TestMeshNode } from "../mesh/test-helpers.ts";
@@ -289,6 +289,7 @@ describe("WebSocket 转发", () => {
       ws.socket.send(JSON.stringify({ type: "input", data: "\r" }));
       await expect.poll(() => ws.messages).toContainEqual({ type: "output", data: "ready" });
       expect(paths).toEqual([path]);
+      expect(ws.frames).not.toContain(WS_UPSTREAM_OPEN_TEXT);
     } finally {
       ws.socket.close();
     }
@@ -341,7 +342,12 @@ describe("WebSocket 转发", () => {
   function open(a: TestDevice, path: string, origin = a.url) {
     const socket = new WebSocket(`ws://127.0.0.1:${a.port}${path}`, { headers: { cookie: a.cookie, origin } });
     const messages: WsServerMessage[] = [];
-    socket.on("message", (data) => messages.push(JSON.parse(String(data)) as WsServerMessage));
+    const frames: string[] = [];
+    socket.on("message", (data) => {
+      const text = String(data);
+      frames.push(text);
+      if (text !== WS_UPSTREAM_OPEN_TEXT) messages.push(JSON.parse(text) as WsServerMessage);
+    });
     const closed = new Promise<{ code: number; reason: string }>((resolve) => socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
     const opened = new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
@@ -351,7 +357,7 @@ describe("WebSocket 转发", () => {
         reject(new Error(`HTTP ${res.statusCode}`));
       });
     });
-    return { socket, messages, closed, opened };
+    return { socket, messages, frames, closed, opened };
   }
 
   it("带 since 转发：先补齐，再收新变化；浏览器关了，对方那条也关", async () => {
@@ -410,6 +416,7 @@ describe("WebSocket 转发", () => {
     await waitFor(() => !a.mesh.isOnline(b.id));
     const ws = open(a, `/d/${b.id}${API_PATHS.ws}`);
     expect(await ws.closed).toEqual({ code: DEVICE_OFFLINE_WS_CLOSE_CODE, reason: DEVICE_OFFLINE_REASON });
+    expect(ws.frames).toEqual([]);
   });
 
   it("对方不回心跳（断网、睡着）：4502 device_offline", async () => {
@@ -429,14 +436,39 @@ describe("WebSocket 转发", () => {
     return { a, peer: up };
   }
 
+  it("confirms only after the device accepts the stream, once and ahead of its first frame", async () => {
+    const { a, up } = await entryAndUpstream(undefined, { serverOptions: { peerProxy: { heartbeatMs: 20 } } });
+    const change = { seq: 1, type: "health.updated", data: { health: { key: "x", problem: null } } };
+    const wss = new WebSocketServer({ noServer: true });
+    let accept: (() => void) | undefined;
+    up.http.on("upgrade", (req, socket, head) => {
+      accept = () => wss.handleUpgrade(req, socket, head, (ws) => ws.send(JSON.stringify(change)));
+    });
+    const ws = open(a, `/d/${up.id}${API_PATHS.ws}`);
+    try {
+      await ws.opened;
+      await expect.poll(() => accept !== undefined && ws.frames.length >= 3).toBe(true);
+      expect(new Set(ws.frames)).toEqual(new Set([WS_HEARTBEAT_TEXT]));
+      accept!();
+      await expect.poll(() => ws.frames).toContain(JSON.stringify(change));
+      await sleep(50);
+      expect(ws.frames.filter((f) => f !== WS_HEARTBEAT_TEXT)).toEqual([WS_UPSTREAM_OPEN_TEXT, JSON.stringify(change)]);
+    } finally {
+      ws.socket.close();
+    }
+  });
+
+  it("announces in its own snapshot that it confirms devices", async () => {
+    const [entry] = await paired();
+    expect(((await (await entry.browser(API_PATHS.state)).json()) as StateSnapshot).server.confirmsUpstream).toBe(true);
+  });
+
   it("入口自己给浏览器那条发心跳：对方什么都不发（老版本、没变化）也一样", async () => {
     const { a, peer } = await silentUpstream({ serverOptions: { peerProxy: { heartbeatMs: 40 } } });
-    const frames: string[] = [];
     const ws = open(a, `/d/${peer.id}${API_PATHS.ws}`);
-    ws.socket.on("message", (data) => frames.push(String(data)));
     await ws.opened;
-    await expect.poll(() => frames.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(frames)).toEqual(new Set([WS_HEARTBEAT_TEXT]));
+    await expect.poll(() => ws.messages.length).toBeGreaterThanOrEqual(2);
+    expect(ws.frames.filter((f) => f !== WS_HEARTBEAT_TEXT)).toEqual([WS_UPSTREAM_OPEN_TEXT]);
     ws.socket.close();
   });
 
@@ -446,13 +478,11 @@ describe("WebSocket 转发", () => {
       socket.send(WS_HEARTBEAT_TEXT);
       socket.send(JSON.stringify(change));
     });
-    const frames: string[] = [];
     const ws = open(a, `/d/${peer.id}${API_PATHS.ws}`);
-    ws.socket.on("message", (data) => frames.push(String(data)));
     await ws.opened;
-    await expect.poll(() => frames.length).toBe(1);
+    await expect.poll(() => ws.frames.length).toBe(2);
     await sleep(50);
-    expect(frames).toEqual([JSON.stringify(change)]);
+    expect(ws.frames).toEqual([WS_UPSTREAM_OPEN_TEXT, JSON.stringify(change)]);
     ws.socket.close();
   });
 

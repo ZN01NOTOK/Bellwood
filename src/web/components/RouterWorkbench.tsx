@@ -29,7 +29,7 @@ import {
   setDecisionDraft,
   useDecisionDraft,
 } from "../decision-drafts.ts";
-import { LOCAL_DEVICE, isReadOnly, type DeviceView } from "../devices.ts";
+import { LOCAL_DEVICE, isDeviceWritable, isReadOnly, type DeviceView } from "../devices.ts";
 import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useRouterCommands } from "../router-commands.ts";
@@ -571,6 +571,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       name: d.info.name,
       self: d.key === LOCAL_DEVICE,
       online: d.key === LOCAL_DEVICE || !isReadOnly(d.status),
+      writable: d.key === LOCAL_DEVICE || isDeviceWritable(d.status, d.state),
       state: d.state,
     }));
     return fleetRouterStream(inputs, resolvedSelfId, activeHost.key);

@@ -656,6 +656,13 @@ export interface HeartbeatMessage {
 
 export const WS_HEARTBEAT_TEXT = JSON.stringify({ type: "heartbeat" } satisfies HeartbeatMessage);
 
+/** Sent by the entry computer's own proxy once a change stream has reached the other computer. */
+export interface UpstreamOpenMessage {
+  type: "upstream.open";
+}
+
+export const WS_UPSTREAM_OPEN_TEXT = JSON.stringify({ type: "upstream.open" } satisfies UpstreamOpenMessage);
+
 export interface PresenceMessage {
   type: "presence";
   visible: boolean;

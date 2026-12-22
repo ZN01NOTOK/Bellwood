@@ -17,6 +17,7 @@ import {
   isQuietMessage,
   parseMemoryOwnerKey,
   serverInfoFor,
+  WS_UPSTREAM_OPEN_TEXT,
   vendorLabel,
   vendorSupportsCapabilityIsolation,
   workerReportHeader,
@@ -374,7 +375,7 @@ export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     triggers: [],
     router: emptyRouterSlice(),
     activeTaskGraphs: [],
-    server: serverInfoFor("darwin"),
+    server: { ...serverInfoFor("darwin"), confirmsUpstream: true },
     ...over,
   };
 }
@@ -1412,10 +1413,16 @@ export class FakeWebSocket {
     FakeWebSocket.instances.push(this);
   }
 
-  /** 服务端接受连接。 */
-  open(): void {
+  /** 本机入口接受连接。远端设备这时还没确认连通。 */
+  accept(): void {
     this.readyState = 1;
     this.onopen?.();
+  }
+
+  /** 连到了这条连接要找的设备。远端设备由入口的代理补发一条确认。 */
+  open(): void {
+    this.accept();
+    if (new URL(this.url).pathname.startsWith("/d/")) this.push(WS_UPSTREAM_OPEN_TEXT);
   }
 
   /** 服务端推一条。 */

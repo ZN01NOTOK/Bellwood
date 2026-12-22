@@ -18,6 +18,7 @@ import {
   emptyRouterSlice,
   formatSandboxApprovalCardText,
   modelShortLabel,
+  WS_UPSTREAM_OPEN_TEXT,
   type DeviceInfo,
   type ModelCatalog,
   type RouterCommandRecord,
@@ -1733,8 +1734,9 @@ describe("时间流：简报、已读、贴底和历史", () => {
     const fileLabel = within(briefings()[1]!).getByText("回归报告");
     expect(fileLabel.closest("a, button")).toBeNull();
 
-    // 看到就算已读：每台有未读简报的在线设备各调一次 archive-all
+    // 看到就算已读：每台有未读简报的设备各调一次 archive-all
     await waitFor(() => expect(archiveCalls(localApi)).toHaveLength(1));
+    act(openSockets);
     await waitFor(() => expect(archiveCalls(tokyoApi!)).toHaveLength(1));
     // New 分隔线在最早一条未读上面
     const dividers = () => [...timeline().querySelectorAll("[data-new-divider]")];
@@ -2174,6 +2176,37 @@ describe("时间流：简报、已读、贴底和历史", () => {
     // 来了新简报：未读集合变了，照常发
     act(() => localSocket().push(changeOf(13, "router.item.created", { item: makeReportItem({ id: 231, summary: "又一条", links: [], createdAt: now }) })));
     await waitFor(() => expect(archiveCalls()).toHaveLength(3));
+  });
+
+  it("远端简报的已读上报随断线丢了：没恢复前不发，补齐后正好再报一次，本机不重报", async () => {
+    const report = (id: number) => makeReportItem({ id, summary: `未读 ${id}`, links: [], createdAt: Date.now() - 30_000 });
+    const snap = () => makeSnapshot({ router: { ...emptyRouterSlice(), items: [report(240)] } });
+    const { localApi, tokyoApi } = installFleet({ local: snap(), tokyo: snap() });
+    const lost: Array<() => void> = [];
+    tokyoApi!.archiveAllRouterReports = () => new Promise((resolve) => lost.push(() => resolve({ status: 502, body: { error: "offline", code: "device_offline" } })));
+    const tokyoReports = () => tokyoApi!.callsTo("POST", /^\/api\/router\/reports\/archive-all$/);
+    const tokyoSocket = () => FakeWebSocket.instances.findLast((ws) => ws.url.includes(`/d/${TOKYO_ID}/`));
+    await openRouter();
+    await waitFor(() => expect(tokyoSocket()).toBeDefined());
+    act(openSockets);
+    await waitFor(() => expect(tokyoReports()).toHaveLength(1));
+
+    const first = tokyoSocket()!;
+    act(() => first.drop());
+    await act(async () => lost[0]!());
+    await waitFor(() => expect(tokyoSocket()).not.toBe(first), { timeout: 3_000 });
+    act(() => tokyoSocket()!.accept());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(tokyoReports()).toHaveLength(1);
+    act(() => tokyoSocket()!.push(WS_UPSTREAM_OPEN_TEXT));
+    await waitFor(() => expect(tokyoReports()).toHaveLength(2));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(tokyoReports()).toHaveLength(2);
+    expect(localApi.callsTo("POST", /^\/api\/router\/reports\/archive-all$/)).toHaveLength(1);
   });
 
   it("渲染次数守卫（第 5.3 节）：100 次无关的流式更新期间时间流 0 次重画；更新一条指令时只有那一个回合重画一次", async () => {

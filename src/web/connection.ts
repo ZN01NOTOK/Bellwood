@@ -3,11 +3,14 @@ import {
   WS_CHECK_SILENCE_MS,
   WS_HEARTBEAT_TEXT,
   WS_STALE_MS,
+  WS_UPSTREAM_OPEN_TEXT,
   type Change,
+  type SessionStreamDeltaMessage,
   type WsClientMessage,
   type WsServerMessage,
 } from "../shared/index.ts";
 import { isChangeSequence, type ChangeCursor } from "../shared/change-stream.ts";
+import { REMOTE_FAST_RETRY, WAKE_COALESCE_MS } from "./limits.ts";
 import { startPresence } from "./presence.ts";
 
 export type ConnectionStatus = "connecting" | "open" | "reconnecting";
@@ -16,33 +19,56 @@ export type ConnectionStatus = "connecting" | "open" | "reconnecting";
 export interface ChangeStreamConnection {
   readonly requestedCursor: ChangeCursor;
   readonly signal: AbortSignal;
+  /** True when an earlier socket of this stream was lost, so the shown state may have fallen behind. */
+  readonly resumed: boolean;
+  /** Records proof that this socket reaches its device. Returns true only for the first proof on a live socket. */
+  confirm(): boolean;
 }
+
+export type RecoveryFrame = Change | SessionStreamDeltaMessage;
 
 export type SnapshotRecovery =
   | { kind: "ignore" }
   | { kind: "reconnect" }
+  | { kind: "resume" }
   | { kind: "apply"; changes: readonly Change[] };
+
+const isStreamFrame = (frame: RecoveryFrame): frame is SessionStreamDeltaMessage => frame.type === "session.stream";
 
 /**
  * Takes a snapshot cursor and the ordered buffer from the connection that requested it. Null means the buffer overflowed.
  * Ignores retired connections, requires a new connection for a different boot or a lost buffer, and otherwise returns changes after the snapshot.
+ * A buffer known to hold every change after replayFrom resumes without replacing state once it reaches the snapshot.
  */
 export function planSnapshotRecovery(
-  connection: ChangeStreamConnection,
+  connection: Pick<ChangeStreamConnection, "requestedCursor" | "signal">,
   snapshot: ChangeCursor,
-  buffered: readonly Change[] | null,
+  buffered: readonly RecoveryFrame[] | null,
+  replayFrom: number | null = null,
 ): SnapshotRecovery {
   if (connection.signal.aborted) return { kind: "ignore" };
   if (snapshot.bootId !== connection.requestedCursor.bootId || buffered === null) return { kind: "reconnect" };
-  return { kind: "apply", changes: buffered.filter((change) => change.seq > snapshot.seq) };
+  const changes = buffered.filter((frame): frame is Change => !isStreamFrame(frame));
+  if (replayFrom !== null && (changes.at(-1)?.seq ?? replayFrom) >= snapshot.seq) return { kind: "resume" };
+  if (changes.length !== buffered.length) return { kind: "reconnect" };
+  return { kind: "apply", changes: changes.filter((change) => change.seq > snapshot.seq) };
 }
 
 export interface ChangeStreamHandlers {
   url(cursor: ChangeCursor): string;
   getCursor(): ChangeCursor;
   onMessage(message: WsServerMessage, connection: ChangeStreamConnection): void;
+  /** "open" means the device itself is confirmed, which for a remote device is later than the socket opening. */
   onStatus(status: ConnectionStatus, connection: ChangeStreamConnection | null): void;
+  /** Set for a remote device, whose socket opens at this computer's proxy before the device is reached. */
+  onUnconfirmed?: (connection: ChangeStreamConnection) => void;
   reportPresence?: boolean;
+}
+
+export interface ChangeStream {
+  close(): void;
+  /** Reconnects now unless the device is already confirmed. */
+  retryNow(): void;
 }
 
 const BASE_DELAY_MS = 1_000;
@@ -85,20 +111,32 @@ export function checkConnections(): void {
   for (const check of checks) check();
 }
 
-export function openChangeStream(handlers: ChangeStreamHandlers): () => void {
+export function openChangeStream(handlers: ChangeStreamHandlers): ChangeStream {
+  const { onUnconfirmed } = handlers;
   let socket: WebSocket | null = null;
   let scope: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let lastSeenAt = 0;
+  let lostAt = Date.now();
+  let wokeAt = Number.NEGATIVE_INFINITY;
   let attempt = 0;
+  let resumed = false;
+  let confirmed = false;
   let closed = false;
   let stopPresence: (() => void) | undefined;
+
+  const nextDelay = () => {
+    const n = attempt++;
+    const fast = onUnconfirmed !== undefined && document.visibilityState === "visible" && Date.now() - lostAt < REMOTE_FAST_RETRY.windowMs;
+    if (!fast) return reconnectDelay(n);
+    return n === 0 ? REMOTE_FAST_RETRY.firstMs : REMOTE_FAST_RETRY.nextMs;
+  };
 
   const armWatchdog = (delay: number) => {
     watchdog = setTimeout(() => {
       const idle = Date.now() - lastSeenAt;
-      if (idle >= WS_STALE_MS) reconnect(reconnectDelay(attempt++));
+      if (idle >= WS_STALE_MS) reconnect();
       else armWatchdog(WS_STALE_MS - idle);
     }, delay);
   };
@@ -108,6 +146,8 @@ export function openChangeStream(handlers: ChangeStreamHandlers): () => void {
     clearTimeout(watchdog);
     stopPresence?.();
     stopPresence = undefined;
+    if (confirmed) lostAt = Date.now();
+    confirmed = false;
     const ws = socket;
     socket = null;
     scope?.abort();
@@ -119,11 +159,11 @@ export function openChangeStream(handlers: ChangeStreamHandlers): () => void {
     return ws !== null;
   };
 
-  const reconnect = (delay: number) => {
+  const reconnect = (now = false) => {
     if (retire()) handlers.onStatus("reconnecting", null);
     if (closed) return;
-    if (delay === 0) connect();
-    else timer = setTimeout(connect, delay);
+    if (now) connect();
+    else timer = setTimeout(connect, nextDelay());
   };
 
   const connect = () => {
@@ -131,13 +171,24 @@ export function openChangeStream(handlers: ChangeStreamHandlers): () => void {
     const requestedCursor = handlers.getCursor();
     const ws = new WebSocket(handlers.url(requestedCursor));
     scope = new AbortController();
-    const connection = { requestedCursor, signal: scope.signal };
+    const { signal } = scope;
+    const connection: ChangeStreamConnection = {
+      requestedCursor,
+      signal,
+      resumed,
+      confirm: () => {
+        if (signal.aborted || confirmed) return false;
+        confirmed = true;
+        attempt = 0;
+        return true;
+      },
+    };
+    resumed = true;
     socket = ws;
     lastSeenAt = Date.now();
     armWatchdog(WS_STALE_MS);
     ws.onopen = () => {
-      if (connection.signal.aborted) return;
-      attempt = 0;
+      if (signal.aborted) return;
       lastSeenAt = Date.now();
       if (handlers.reportPresence) {
         stopPresence?.();
@@ -145,43 +196,55 @@ export function openChangeStream(handlers: ChangeStreamHandlers): () => void {
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message satisfies WsClientMessage));
         });
       }
-      handlers.onStatus("open", connection);
+      if (onUnconfirmed) onUnconfirmed(connection);
+      else if (connection.confirm()) handlers.onStatus("open", connection);
     };
     ws.onmessage = (ev) => {
-      if (connection.signal.aborted) return;
+      if (signal.aborted) return;
+      const proof = ev.data === WS_UPSTREAM_OPEN_TEXT;
+      const message = proof || ev.data === WS_HEARTBEAT_TEXT ? null : parseServerMessage(ev.data);
+      // The proxy sends its own heartbeats while the device is still unreached, so they must not prolong an unconfirmed socket.
+      if (!confirmed && !proof && message === null) return;
       lastSeenAt = Date.now();
-      if (ev.data === WS_HEARTBEAT_TEXT) return;
-      const message = parseServerMessage(ev.data);
+      if (connection.confirm()) handlers.onStatus("open", connection);
       if (message) handlers.onMessage(message, connection);
     };
     ws.onclose = () => {
       if (closed || socket !== ws) return;
-      reconnect(reconnectDelay(attempt++));
+      reconnect();
     };
   };
 
+  const wake = () => {
+    if (closed || (socket !== null && Math.abs(Date.now() - wokeAt) < WAKE_COALESCE_MS)) return;
+    wokeAt = Date.now();
+    reconnect(true);
+  };
   const check = () => {
-    if (closed) return;
-    if (socket === null || Date.now() - lastSeenAt > WS_CHECK_SILENCE_MS) reconnect(0);
+    if (socket === null || Date.now() - lastSeenAt > WS_CHECK_SILENCE_MS) wake();
   };
   const onVisible = () => {
     if (document.visibilityState === "visible") check();
   };
-  const onOnline = () => {
-    if (!closed) reconnect(0);
-  };
   checks.add(check);
   document.addEventListener("visibilitychange", onVisible);
-  window.addEventListener("online", onOnline);
+  window.addEventListener("pageshow", onVisible);
+  window.addEventListener("online", wake);
 
   handlers.onStatus("connecting", null);
   connect();
 
-  return () => {
-    closed = true;
-    checks.delete(check);
-    document.removeEventListener("visibilitychange", onVisible);
-    window.removeEventListener("online", onOnline);
-    retire();
+  return {
+    close() {
+      closed = true;
+      checks.delete(check);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onVisible);
+      window.removeEventListener("online", wake);
+      retire();
+    },
+    retryNow() {
+      if (!confirmed) wake();
+    },
   };
 }

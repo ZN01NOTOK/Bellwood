@@ -13,6 +13,8 @@ export interface ServerInfo {
   fileActions: boolean;
   repoDir?: string;
   currentQuota?: true;
+  /** This computer's proxy sends `upstream.open`, so an unconfirmed remote stream needs no separate probe. */
+  confirmsUpstream?: true;
   readonlySandbox?: ReadonlySandboxFallbackInfo;
 }
 

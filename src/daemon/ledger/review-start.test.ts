@@ -21,11 +21,6 @@ import { listActions } from "../actions/index.ts";
 import { createSessionStore } from "../store/index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
-vi.mock("../../shared/task-groups.ts", async original => {
-  const shared = await original<typeof import("../../shared/task-groups.ts")>();
-  return { ...shared, WORK_CAPABILITIES: { ...shared.WORK_CAPABILITIES, review: true } };
-});
-
 let f: ReturnType<typeof workerOpsFixture>;
 let api: ReturnType<typeof f.api>;
 let sha: string;

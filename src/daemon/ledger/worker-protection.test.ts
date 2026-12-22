@@ -15,10 +15,10 @@ const job = { title: "Review", task: "Check", noWorktree: true };
 const grouped = { ...job, newGroup: "Export", requestId: "one" };
 const review = { branch: "main", expectedCommit: "1".repeat(40), scope: "local" };
 const takeover = { fromWorkerId: 1, workspaceRevision: 4 };
-const unavailable = { review: false, takeover: false, resourceClaims: false };
+const protections = { review: true, takeover: false, resourceClaims: false };
 
 it("advertises only implemented work capabilities on both surfaces", () => {
-  const capabilities = { version: 1, groups: true, taskGraphs: "full", workerQueue: true, ...unavailable };
+  const capabilities = { version: 1, groups: true, taskGraphs: "full", workerQueue: true, ...protections };
   expect(f.hub("status", {}).data).toMatchObject({ workCapabilities: capabilities });
   expect(f.ledger.snapshot().workCapabilities).toEqual({ ...capabilities, windows: true });
 });
@@ -44,7 +44,7 @@ it("rejects protected and malformed wire requests before probes or writes", asyn
   const counts = () => ["workers", "agent_sessions", "messages", "actions", "worker_endings", "worker_turn_timeouts",
     "task_groups", "task_group_events", "task_group_requests"].map(t => f.db.get("SELECT count(*) n FROM " + t));
   const before = counts();
-  for (const extra of [{ review }, { takeover }, { slot: "lab" }, { takeover, slot: "lab" }]) {
+  for (const extra of [{ takeover }, { slot: "lab" }, { takeover, slot: "lab" }]) {
     expect((await call("worker.start", { ...args, requestId: "next", ...extra })).json()).toMatchObject({ ok: false, message: expect.stringContaining("不支持") });
   }
   for (const extra of [{ review: { ...review, typo: true } }, { takeover: { ...takeover, workspaceRevision: 0 } },

@@ -619,9 +619,12 @@ PR: https://example.org/pull/1
 });
 
 describe("offGraphDoneTail", () => {
-  it("is one short sentence naming worker end and the graph commands for the given Worker", () => {
+  it("is one line naming worker end, both independent review inputs and the graph commands", () => {
     const tail = offGraphDoneTail(9);
     expect(tail).toContain("hub worker end 9");
+    expect(tail).toContain("hub worker start");
+    expect(tail).toContain("--review-branch");
+    expect(tail).toContain("--expect-commit");
     expect(tail).toContain("hub graph create");
     expect(tail).toContain("hub worker start --node");
     expect(tail).not.toContain("\n");
@@ -633,5 +636,8 @@ describe("offGraphDoneTail", () => {
     expect(unwrapWorkerReportText({ id: 9, title: "小活" }, text)).toBe(body);
     expect(unwrapWorkerReportText({ id: 9, title: "小活" }, `${body}\n\n${offGraphDoneTail(9)}`)).toBe(body);
     expect(unwrapWorkerReportText({ id: 90, title: "小活" }, `${body}\n\n${offGraphDoneTail(9)}`)).toContain(offGraphDoneTail(9));
+    const old = "【系统】Worker #9 这轮做完了：不再需要就 hub worker end 9 收工；后面还要接审查、合并等有依赖的步骤，用任务图接上（hub graph create，或 hub worker start --node 补进已有图）。";
+    expect(unwrapWorkerReportText({ id: 9, title: "小活" }, `${body}\n\n${old}`)).toBe(body);
+    expect(unwrapWorkerReportText({ id: 90, title: "小活" }, `${body}\n\n${old}`)).toContain(old);
   });
 });

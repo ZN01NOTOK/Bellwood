@@ -13,11 +13,6 @@ import * as checkoutGuard from "../git/review-checkout.ts";
 import { createReviewVerifyHandler, createSessionSendHandler, createSessionStartHandler, createWorktreeCreateHandler } from "../handlers.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
-vi.mock("../../shared/task-groups.ts", async original => {
-  const shared = await original<typeof import("../../shared/task-groups.ts")>();
-  return { ...shared, WORK_CAPABILITIES: { ...shared.WORK_CAPABILITIES, review: true } };
-});
-
 const block = vi.hoisted(() => ({ command: "", ready: () => {} }));
 vi.mock("node:child_process", async original => {
   const cp = await original<typeof import("node:child_process")>();

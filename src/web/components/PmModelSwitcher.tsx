@@ -49,7 +49,7 @@ function PmModelEditorBody({
   };
 
   return (
-    <div className="composer-model-editor grid grid-cols-1 p-4">
+    <div className="composer-model-editor composer-pm-model-editor grid grid-cols-1 p-4">
       <AgentRows
         value={agent.draft}
         onChange={agent.change}

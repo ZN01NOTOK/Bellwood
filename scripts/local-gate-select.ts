@@ -102,6 +102,11 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   {
     testFile: "src/web/ui-contract.test.ts",
     include: [
+      "AGENTS.md",
+      "docs/ui-standard.md",
+      "vite.config.ts",
+      "test/ui-legacy-guard.ts",
+      "test/ui-legacy-baseline.json",
       "src/web/**",
       "src/shared/ui-tokens.ts",
       "src/shared/ui-rules.ts",

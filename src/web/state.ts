@@ -56,6 +56,8 @@ import { updateWorkerGroups, withWorkerGroup, workerGroupField, type WithWorkerG
 export interface PendingMessage {
   clientId: string;
   conversationId: ConversationId;
+  /** Its project, noted when it was written, since later nothing may list the conversation. undefined: was not known. */
+  pmId: PmId | null | undefined;
   text: string;
   attachments: Attachment[];
   workerPick?: WorkerPick;

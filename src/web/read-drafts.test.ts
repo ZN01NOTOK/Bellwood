@@ -1,8 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { askDecisionDraftKey, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
-import { LOCAL_DEVICE, conversationKey } from "./devices.ts";
-import { bindSelfDevice, revokeReadScope } from "./read-scope.ts";
+import { LOCAL_DEVICE, conversationKey, type DeviceView } from "./devices.ts";
+import { bindSelfDevice, revokeReadScope, type ReadScope } from "./read-scope.ts";
 import { usePruneStaleDrafts } from "./shell-actions.ts";
 import { projectScopeOf } from "./state-removal.ts";
 import { initialState } from "./state.ts";
@@ -67,6 +67,45 @@ describe("composer drafts", () => {
     expect(sessionStorage.getItem(DRAFTS_STORAGE_KEY)).not.toContain(tokyo);
     expect(takeRestoredDraft(tokyo)).toBeNull();
     expect(takeRestoredDraft(osaka)?.text).toBe(`text for ${osaka}`);
+  });
+});
+
+describe("composer drafts carried over a page reload", () => {
+  const gone: ReadScope = { kind: "project", device: TOKYO, pmId: 1, projectIds: [1], conversationIds: [] };
+  const tokyo = (id: number) => conversationKey(TOKYO, id);
+  const keys = [tokyo(1), tokyo(2), conversationKey(OSAKA, 1), ROUTER];
+  const views = (...conversations: ReturnType<typeof makeConversation>[]) =>
+    [{ key: TOKYO, state: { ...initialState, phase: "ready", conversations: Object.fromEntries(conversations.map((conversation) => [conversation.id, { conversation, messages: [], hasMore: false }])) } }] as unknown as DeviceView[];
+  /** Loads the page anew, so that nothing but the browser's storage is left of the earlier one. */
+  const page = async (devices: DeviceView[]) => {
+    vi.resetModules();
+    const [reload, { revokeReadScope: revoke }, { usePruneStaleDrafts: prune }, upload] = await Promise.all([import("./auto-reload.ts"), import("./read-scope.ts"), import("./shell-actions.ts"), import("./upload.ts")]);
+    const { result, unmount } = renderHook(() => {
+      const drafts = upload.useDraftStore<string>();
+      prune(devices, false, null, drafts, ROUTER);
+      return drafts;
+    });
+    return { ...reload, revoke, drafts: result.current, unmount };
+  };
+
+  it("go with their project even when this page never saw the conversation listed", async () => {
+    const before = await page(views(makeConversation({ id: 1, pmId: 1 }), makeConversation({ id: 2, pmId: 2 })));
+    act(() => keys.forEach((key) => before.drafts.of(key).set(`text for ${key}`)));
+    before.saveDrafts();
+    before.unmount();
+
+    const after = await page(views());
+    act(() => after.revoke(gone));
+    expect(sessionStorage.getItem(after.DRAFTS_STORAGE_KEY)).not.toContain(`text for ${tokyo(1)}"`);
+    expect(keys.map((key) => after.takeRestoredDraft(key)?.text)).toEqual([undefined, ...keys.slice(1).map((key) => `text for ${key}`)]);
+  });
+
+  it("stored without a project go with any project of that computer, unless this page knows better", async () => {
+    const stored = keys.map((key) => ({ key, text: "typed", pick: null, target: null, savedAt: Date.now() }));
+    sessionStorage.setItem("agent-hub:drafts:v1", JSON.stringify({ drafts: stored }));
+    const after = await page(views(makeConversation({ id: 2, pmId: 2 })));
+    act(() => after.revoke(gone));
+    expect(keys.map((key) => after.takeRestoredDraft(key)?.text)).toEqual([undefined, "typed", "typed", "typed"]);
   });
 });
 

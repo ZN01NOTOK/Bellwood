@@ -16,7 +16,6 @@ import {
   isWorkerEndLine,
   normalizeHealthVendor,
   workerEventOf,
-  type Attachment,
   type Change,
   type ConversationId,
   type HealthEntry,
@@ -46,12 +45,14 @@ import { holdRead, onReadScopeRemoved, revokeReadScope, revokeReadScopes, scopeC
 import { withReadTimes } from "./read-times.ts";
 import { conversationPmOf, conversationScopeOf, projectScopeOf, scopesCleanedUp, scopesEndedBy } from "./state-removal.ts";
 import { uploadFiles } from "./upload.ts";
-import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState } from "./state.ts";
+import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState, type PendingMessage } from "./state.ts";
 
 const RESYNC_RETRY_MS = 3_000;
 
-function messageBody(clientId: string, text: string, attachmentIds: string[], workerPick: WorkerPick | null): PostMessageRequest {
-  return { clientId, text, ...(attachmentIds.length > 0 && { attachmentIds }), ...(workerPick !== null && { workerPick }) };
+type UnsentMessage = Omit<PendingMessage, "phase">;
+
+function messageBody({ clientId, text, attachments, workerPick }: UnsentMessage): PostMessageRequest {
+  return { clientId, text, ...(attachments.length > 0 && { attachmentIds: attachments.map(({ id }) => id) }), ...(workerPick !== undefined && { workerPick }) };
 }
 
 type Action = Parameters<typeof reducer>[1];
@@ -566,19 +567,30 @@ export class DeviceHub {
   }
 
   /** False once this hub, its computer or the conversation's project stops being ours, even if the same ids come back. */
-  private hold(conversationId: ConversationId): () => boolean {
-    const held = holdRead({ device: this.key, conversationId, pmId: conversationPmOf(this.state, conversationId) ?? null });
+  private hold({ conversationId, pmId }: Pick<PendingMessage, "conversationId" | "pmId">): () => boolean {
+    const held = holdRead({ device: this.key, conversationId, pmId: pmId ?? null });
     return () => this.alive && held();
   }
 
-  private async submit(conversationId: ConversationId, clientId: string, text: string, attachmentIds: string[], workerPick: WorkerPick | null): Promise<void> {
+  /** Notes the owner at once: when an upload ends or a retry starts, nothing may list the conversation any more. */
+  private unsent(conversationId: ConversationId, text: string, workerPick: WorkerPick | null): UnsentMessage {
+    return { clientId: newClientId(), conversationId, pmId: conversationPmOf(this.state, conversationId), text, attachments: [], ...(workerPick !== null && { workerPick }), createdAt: Date.now() };
+  }
+
+  /** Takes a message back once a stop under way is done, unless the conversation is no longer ours by then. */
+  private rewindAfter(stopped: Promise<unknown>, conversationId: ConversationId, held: () => boolean): void {
+    void stopped.then(() => (held() ? this.client.postRewind(conversationId) : undefined)).catch(() => {});
+  }
+
+  private async submit(message: UnsentMessage): Promise<void> {
+    const { clientId, conversationId } = message;
     const flight = { conversationId, after: "none" as "none" | "stop" | "rewind" };
     this.inFlightPosts.set(clientId, flight);
-    const held = this.hold(conversationId);
+    const held = this.hold(message);
     try {
-      await this.client.postMessage(conversationId, messageBody(clientId, text, attachmentIds, workerPick));
+      await this.client.postMessage(conversationId, messageBody(message));
       if (held()) {
-        if (flight.after === "rewind") void this.stop(conversationId).then(() => this.client.postRewind(conversationId)).catch(() => {});
+        if (flight.after === "rewind") this.rewindAfter(this.stop(conversationId), conversationId, held);
         else if (flight.after === "stop") void this.client.postStop(conversationId).catch(() => {});
       }
     } catch (err) {
@@ -599,48 +611,45 @@ export class DeviceHub {
     }
   }
 
-  private post(conversationId: ConversationId, text: string, attachments: Attachment[], workerPick: WorkerPick | null): void {
-    const clientId = newClientId();
-    this.dispatch({
-      type: "pendingAdd",
-      pending: { clientId, conversationId, text, attachments, ...(workerPick !== null && { workerPick }), phase: "sending", createdAt: Date.now() },
-    });
-    void this.submit(conversationId, clientId, text, attachments.map((a) => a.id), workerPick);
+  private post(message: UnsentMessage): void {
+    this.dispatch({ type: "pendingAdd", pending: { ...message, phase: "sending" } });
+    void this.submit(message);
   }
 
-  send = (conversationId: ConversationId, text: string, workerPick: WorkerPick | null = null): void => this.post(conversationId, text, [], workerPick);
+  send = (conversationId: ConversationId, text: string, workerPick: WorkerPick | null = null): void => this.post(this.unsent(conversationId, text, workerPick));
 
   sendChecked = async (conversationId: ConversationId, text: string, workerPick: WorkerPick | null = null): Promise<void> => {
-    const clientId = newClientId();
-    const pending = { clientId, conversationId, text, attachments: [], ...(workerPick !== null && { workerPick }), createdAt: Date.now() };
-    const held = this.hold(conversationId);
+    const message = this.unsent(conversationId, text, workerPick);
+    const held = this.hold(message);
     try {
-      await this.client.postMessage(conversationId, messageBody(clientId, text, [], workerPick));
+      await this.client.postMessage(conversationId, messageBody(message));
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) throw new ErrorNotice(errorText(err));
-      if (held()) this.dispatch({ type: "pendingAdd", pending: { ...pending, phase: "failed" } });
+      if (held()) this.dispatch({ type: "pendingAdd", pending: { ...message, phase: "failed" } });
       return;
     }
-    const key = userMessageDedupeKey(conversationId, clientId);
+    const key = userMessageDedupeKey(conversationId, message.clientId);
     const arrived = this.state.conversations[conversationId]?.messages.some((m) => m.sender === "user" && m.dedupeKey === key);
-    if (held() && !arrived) this.dispatch({ type: "pendingAdd", pending: { ...pending, phase: "sending" } });
+    if (held() && !arrived) this.dispatch({ type: "pendingAdd", pending: { ...message, phase: "sending" } });
   };
 
   sendWithFiles = async (conversationId: ConversationId, text: string, files: File[], workerPick: WorkerPick | null = null): Promise<void> => {
-    const held = this.hold(conversationId);
+    const message = this.unsent(conversationId, text, workerPick);
+    const held = this.hold(message);
     const attachments = await uploadFiles(files, this.client);
-    if (held()) this.post(conversationId, text, attachments, workerPick);
+    if (held()) this.post({ ...message, attachments, createdAt: Date.now() });
   };
 
   retrySend = (clientId: string): void => {
     const pending = this.state.pending.find((p) => p.clientId === clientId);
     if (!pending) return;
     this.dispatch({ type: "pendingPhase", clientId, phase: "sending" });
-    void this.submit(pending.conversationId, clientId, pending.text, pending.attachments.map((a) => a.id), pending.workerPick ?? null);
+    void this.submit(pending);
   };
 
   retryMessage = async (messageId: MessageId, vendor?: AgentVendor): Promise<void> => {
-    const held = holdRead({ device: this.key });
+    const at = Object.values(this.state.conversations).find(({ messages }) => messages.some((message) => message.id === messageId))?.conversation;
+    const held = at ? this.hold({ conversationId: at.id, pmId: at.pmId }) : holdRead({ device: this.key });
     this.dispatch({ type: "retryStart", messageId });
     try {
       await this.client.postRetryMessage(messageId, vendor === undefined ? undefined : { vendor });
@@ -666,10 +675,8 @@ export class DeviceHub {
       const merged = draftText.trim() === "" || draftText === text ? text : `${text}\n${draftText}`;
       return byteLength(merged) <= MAX_MESSAGE_BYTES;
     };
-    const persist = () => {
-      const stopped = this.stopRequests.get(conversationId) ?? Promise.resolve();
-      void stopped.then(() => this.client.postRewind(conversationId)).catch(() => {});
-    };
+    const held = this.hold({ conversationId, pmId: conversationPmOf(this.state, conversationId) });
+    const persist = () => this.rewindAfter(this.stopRequests.get(conversationId) ?? Promise.resolve(), conversationId, held);
     const pending = this.state.pending.findLast((p) => p.conversationId === conversationId);
     if (pending !== undefined) {
       if (!stopping || pending.phase !== "sending" || (pending.text === "" && pending.workerPick === undefined)) return null;
@@ -763,7 +770,7 @@ export class DeviceHub {
     const view = this.state.conversations[conversationId];
     if (!view?.hasMore || this.olderInFlight.has(conversationId)) return;
     const before = oldestMessageId(view) ?? Number.MAX_SAFE_INTEGER;
-    const held = this.hold(conversationId);
+    const held = this.hold({ conversationId, pmId: view.conversation.pmId });
     this.olderInFlight.add(conversationId);
     this.dispatch({ type: "olderStart", conversationId });
     try {

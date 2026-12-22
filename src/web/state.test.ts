@@ -71,7 +71,7 @@ describe("applyChange", () => {
     let s = loaded({ seq: 10 });
     s = reducer(s, {
       type: "pendingAdd",
-      pending: { clientId: "abc", conversationId: 1, text: "hi", attachments: [], phase: "sending", createdAt: 1 },
+      pending: { clientId: "abc", conversationId: 1, pmId: 1, text: "hi", attachments: [], phase: "sending", createdAt: 1 },
     });
     s = applyChange(s, messageChange(11, "message.created", makeUserMessage({ id: 7, dedupeKey: "client:1:abc" })));
     expect(s.pending).toEqual([]);
@@ -153,7 +153,7 @@ describe("loaded", () => {
     for (const clientId of ["a", "b"]) {
       s = reducer(s, {
         type: "pendingAdd",
-        pending: { clientId, conversationId: 1, text: clientId, attachments: [], phase: "failed", createdAt: 1 },
+        pending: { clientId, conversationId: 1, pmId: 1, text: clientId, attachments: [], phase: "failed", createdAt: 1 },
       });
     }
     s = reducer(s, {
@@ -719,7 +719,7 @@ describe("selectors", () => {
 
     const afterPending = reducer(base, {
       type: "pendingAdd",
-      pending: { clientId: "c1", conversationId: 1, text: "继续", attachments: [], phase: "sending", createdAt: 100 },
+      pending: { clientId: "c1", conversationId: 1, pmId: 1, text: "继续", attachments: [], phase: "sending", createdAt: 100 },
     });
     expect(sessionOf(afterPending, 1)?.rateLimit).toEqual(cleared);
 
@@ -753,7 +753,7 @@ describe("selectors", () => {
     const normal = loaded({ seq: 10, sessions: [makeSession({ sessionId: 2, conversationId: 1 })] });
     const normalAfterPending = reducer(normal, {
       type: "pendingAdd",
-      pending: { clientId: "c2", conversationId: 1, text: "你好", attachments: [], phase: "sending", createdAt: 100 },
+      pending: { clientId: "c2", conversationId: 1, pmId: 1, text: "你好", attachments: [], phase: "sending", createdAt: 100 },
     });
     expect(normalAfterPending.sessions).toBe(normal.sessions);
   });

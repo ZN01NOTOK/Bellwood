@@ -167,6 +167,7 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
           pending={{
             clientId: "c-1",
             conversationId: 1,
+            pmId: 1,
             text: "发送中气泡",
             attachments: [],
             phase: "sending",

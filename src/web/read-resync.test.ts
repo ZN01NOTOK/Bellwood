@@ -20,7 +20,7 @@ const listed = (seq: number, conversations = [conversation(1), conversation(2), 
   secretSnapshot("plan", { seq, pms: pmIds.map((id) => makePm({ id })), projects: pmIds.map((id) => makeProject({ id, pmId: id })), conversations });
 const purged = (seq: number) => listed(seq, [conversation(1, { purgedAt: 100 }), conversation(2), conversation(3, { pmId: 2 })]);
 const omitted = (seq: number, pmIds = [1, 2]) => listed(seq, [conversation(2), conversation(3, { pmId: 2 })].filter(({ conversation: { pmId } }) => pmIds.includes(pmId!)), pmIds);
-const history = (device: string, id: number, pmId?: number) => ["ask-history", device, id, ...(pmId === undefined ? [] : [pmId])] as const;
+const history = (device: string, id: number, pmId: number) => ["ask-history", device, id, pmId] as const;
 
 /**
  * Conversation 1 of project 1 on Tokyo has a composer text with a file, an unsent message, answers typed into two of its
@@ -52,7 +52,7 @@ async function opened() {
       page.result.current.staging.of(conversationKey(device, id)).add([new File(["x"], "plan.txt")]);
       setDecisionDraft(askDecisionDraftKey(device, id * 100), "typed", { pmId, conversationId: id });
       setDecisionDraft(gateDecisionDraftKey(device, id * 100, "ship", null), "typed", { pmId });
-      r.qc.setQueryData(history(device, id), ["old answer"]);
+      r.qc.setQueryData(history(device, id, pmId), ["old answer"]);
       r.store.hub(device).send(id, "unsent");
     }
   });
@@ -69,14 +69,14 @@ async function opened() {
     await settle();
   };
   const held = (name: keyof typeof owned) => {
-    const { device, id } = owned[name];
+    const { device, id, pmId } = owned[name];
     return {
       composer: page.result.current.drafts.of(conversationKey(device, id)).get(),
       files: page.result.current.staging.of(conversationKey(device, id)).files.length,
       card: getDecisionDraft(askDecisionDraftKey(device, id * 100)),
       gate: getDecisionDraft(gateDecisionDraftKey(device, id * 100, "ship", null)),
       unsent: r.store.hub(device).state.pending.filter((message) => message.conversationId === id).length,
-      history: r.qc.getQueryData(history(device, id)),
+      history: r.qc.getQueryData(history(device, id, pmId)),
     };
   };
   return { ...r, hub, scopes, resync, settle, held };

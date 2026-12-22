@@ -2,7 +2,7 @@ import type { ConversationId, ConversationSnapshot, PmId, StateSnapshot } from "
 import type { DeviceKey } from "./devices.ts";
 import { UNLISTED_CONVERSATIONS_MAX } from "./limits.ts";
 import type { ReadScope } from "./read-scope.ts";
-import type { HubState } from "./state.ts";
+import type { HubState, PendingMessage } from "./state.ts";
 
 function without<T>(items: T[], drop: (item: T) => boolean): T[] {
   return items.some(drop) ? items.filter((item) => !drop(item)) : items;
@@ -65,6 +65,10 @@ export function withoutPm(state: HubState, pmId: PmId): HubState {
   const projects = new Set(state.projects.filter(samePm).map((project) => project.id));
   const ofPm = (id: number) => id === pmId;
   const ofConversation = (id: number) => owned.has(id);
+  const unsentInPm = (message: PendingMessage) => {
+    const owner = message.pmId === undefined ? conversationPmOf(state, message.conversationId) : message.pmId;
+    return owner === undefined || owner === pmId;
+  };
   const items = without(state.router.items, samePm);
   return {
     ...state,
@@ -77,7 +81,7 @@ export function withoutPm(state: HubState, pmId: PmId): HubState {
     triggers: without(state.triggers, samePm),
     router: items === state.router.items ? state.router : { ...state.router, items },
     activeTaskGraphs: without(state.activeTaskGraphs, samePm),
-    pending: without(state.pending, inPm),
+    pending: without(state.pending, unsentInPm),
     ...(state.pendingAppCards ? { pendingAppCards: without([...state.pendingAppCards], inPm) } : {}),
     ...(state.pendingSandboxCards ? { pendingSandboxCards: without([...state.pendingSandboxCards], inPm) } : {}),
     personaRev: omit(state.personaRev, ofPm),

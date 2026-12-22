@@ -148,7 +148,7 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
     const quota = quotaUsage(state, 0);
     const after = reducer(reducer(state, { type: "connection", status: "reconnecting" }), {
       type: "pendingAdd",
-      pending: { clientId: "c1", conversationId: PM_CONVERSATION, text: "hi", attachments: [], phase: "sending", createdAt: 1 },
+      pending: { clientId: "c1", conversationId: PM_CONVERSATION, pmId: 1, text: "hi", attachments: [], phase: "sending", createdAt: 1 },
     });
     expect(workersOf(after, 1)).toBe(workers);
     expect(listConversations(after)).toBe(entries);
@@ -455,7 +455,7 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
     for (let i = 0; i < MAX_REWOUND_PENDING_KEYS + 10; i++) {
       state = reducer(state, {
         type: "pendingAdd",
-        pending: { clientId: `p${i}`, conversationId: PM_CONVERSATION, text: `草稿 ${i}`, attachments: [], phase: "sending", createdAt: i },
+        pending: { clientId: `p${i}`, conversationId: PM_CONVERSATION, pmId: 1, text: `草稿 ${i}`, attachments: [], phase: "sending", createdAt: i },
       });
       state = reducer(state, { type: "pendingRewind", clientId: `p${i}` });
     }
@@ -1574,7 +1574,7 @@ it("shares fleet rows through streaming, separates pending by device and drops r
   expect(moved.groups[0]).toBe(first.groups[0]);
   expect(moved.groups[1]?.pinned.find(r => r.entry.pm?.id === 1)?.pinLocked).toBe(true);
   expect(sidebarOf([local, remote], updates)).toBe(moved);
-  const pending = { clientId: "c1", conversationId: PM_CONVERSATION, text: "hi", attachments: [], phase: "sending", createdAt: 1 } as const;
+  const pending = { clientId: "c1", conversationId: PM_CONVERSATION, pmId: 1, text: "hi", attachments: [], phase: "sending", createdAt: 1 } as const;
   const next = sidebarOf([local, { ...remote, state: { ...local.state, pending: [{ ...pending, attachments: [] }] } }]);
   expect(next.groups[0]).toBe(first.groups[0]);
   expect(next.groups[1]?.active.some(r => r.working)).toBe(true);

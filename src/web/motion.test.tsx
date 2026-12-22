@@ -72,7 +72,7 @@ describe("新消息淡入", () => {
 
   it("自己发的：待发的那条播；服务端确认、换成真消息时不再播", () => {
     const view = render(list(history));
-    const pending: PendingMessage = { clientId: "c99", conversationId: 1, text: "刚发的", attachments: [], phase: "sending", createdAt: 0 };
+    const pending: PendingMessage = { clientId: "c99", conversationId: 1, pmId: 1, text: "刚发的", attachments: [], phase: "sending", createdAt: 0 };
     view.rerender(list(history, { pending: [pending] }));
     expect(entering().map((el) => el.textContent)).toEqual(["刚发的"]);
     view.rerender(list([...history, makeUserMessage({ id: 41, text: "刚发的", dedupeKey: "client:1:c99" })]));

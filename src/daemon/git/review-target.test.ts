@@ -9,6 +9,7 @@ import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import { diffReviewSnapshot } from "../../shared/review.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { resolveBranchTip } from "./branch-tip.ts";
+import * as gh from "./gh.ts";
 import { addWorktree } from "./git.ts";
 import { probePrByUrl } from "./pr.ts";
 import { resolveReviewTarget, verifyReviewTarget } from "./review-target.ts";
@@ -415,3 +416,25 @@ it("rejects even a resolvable 40-digit abbreviation in a SHA-256 repository", as
   expect((await resolveReviewTarget(path, { ...target(), expectedCommit: sha })).state).toBe("matched");
   expect((await resolveReviewTarget(path, { ...target(), expectedCommit: sha.slice(0, 40) })).state).toBe("invalid");
 });
+
+it("stops preflight on cancellation, including an in-flight PR lookup", async () => {
+  const stopped = AbortSignal.abort();
+  await expect(resolveReviewTarget(repo, target(), stopped)).rejects.toBe(stopped.reason);
+  fakePr();
+  writeExecutableNodeScript(join(root, "gh"), `
+    require("node:fs").writeFileSync(process.env.PROBE_STARTED, "yes");
+    setInterval(() => {}, 1000);
+  `);
+  const marker = join(root, "started");
+  vi.stubEnv("PROBE_STARTED", marker);
+  const controller = new AbortController();
+  const probe = vi.spyOn(gh, "execGh");
+  const pending = resolveReviewTarget(repo, { ...remote(), prUrl }, controller.signal);
+  try {
+    await vi.waitFor(() => expect(readFileSync(marker, "utf8")).toBe("yes"), { timeout: 4000 });
+  } finally {
+    controller.abort();
+  }
+  await expect(pending).rejects.toBe(controller.signal.reason);
+  await expect(probe.mock.results[0]!.value).resolves.toMatchObject({ code: "ABORT_ERR" });
+}, 10000);

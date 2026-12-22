@@ -397,11 +397,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       });
       if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       if (outcome.reason === "interrupt") return;
-      throw new DriverError(
-        "spawn_failed",
-        this.shuttingDown ? "driver is shutting down" : `closed before init (${outcome.reason})`,
-        this.vendor,
-      );
+      throw DriverError.closedBefore("init", outcome.reason, this.vendor);
     }
     if (outcome.kind === "failed") {
       this.dropBatch(st, batch, { clearSteerNote: st.stopRequested || st.ended });
@@ -512,11 +508,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     if (outcome.kind === "ok") return proc;
     if (outcome.kind === "closed") {
       if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
-      throw new DriverError(
-        "spawn_failed",
-        this.shuttingDown ? "driver is shutting down" : `closed before init (${outcome.reason})`,
-        this.vendor,
-      );
+      throw DriverError.closedBefore("init", outcome.reason, this.vendor);
     }
     await proc.exited;
     if (outcome.timedOut) {

@@ -1,4 +1,5 @@
 import { checkWorkerInput, groupIds, groupTarget, nameField, taskField, workerIdField, workerSchemas } from "../worker-input.ts";
+import { requireReviewMatch, resolveReviewTarget } from "../git/review-target.ts";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -528,6 +529,14 @@ async function prepareWorkerStart(
     context.capabilityInventory = await capabilityInventory.get({ projectDir: folder });
   }
   if (!signal.aborted && stillAuthorized() && body.noWorktree !== true && folder !== null) {
+    if (body.review !== undefined) {
+      try {
+        context.reviewPreflight = requireReviewMatch(await resolveReviewTarget(folder, body.review, signal));
+      } catch (error) {
+        throw new LedgerRequestError("invalid", `不能开审：${(error as Error).message}`);
+      }
+      return context;
+    }
     context.workspace = opts.workerExit?.enroll
       ? await defaultProbeWorkspace(folder, { metadataOnly: true, signal }) : await probeWorkspace(folder);
   }

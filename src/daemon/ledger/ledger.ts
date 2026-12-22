@@ -858,17 +858,9 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
 
     getLaunchContext: launch.getLaunchContext,
     personaUpdate: persona.personaUpdate,
-    getWorktreeTask: workers.getWorktreeTask,
-    onSetupStarted: workers.onSetupStarted,
+    ...workers.worktree,
     waitsForTurnCompletion: completions.blocksSend,
     waitsForFirstTurn: workers.waitsForFirstTurn, waitsForStop: (id) => sessions.liveOf(id).activity === "stopping", queueWaitingSession: workers.queueWaitingSession,
-    onWorktreeCreated: workers.onWorktreeCreated,
-    recordReviewSnapshot: workers.recordReviewSnapshot,
-    noteWorkspaceCheckout: workers.noteWorkspaceCheckout,
-    getWorktreeSyncTask: workers.getWorktreeSyncTask,
-    onWorktreeSynced: workers.onWorktreeSynced,
-    getReviewVerifyTask: workers.getReviewVerifyTask,
-    onReviewVerified: workers.onReviewVerified,
 
     syncPersonaFiles: persona.syncPersonaFiles,
     ...workers.cleanup,

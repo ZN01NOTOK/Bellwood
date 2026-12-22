@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { diffReviewSnapshot, type AgentSessionRow, type ReviewSnapshot } from "../../shared/index.ts";
 import { createReviewObserver } from "../handlers.ts";
 import { createLaunchPreparer } from "../launch.ts";
+import { reviewCheckoutIdentity } from "./review-checkout.ts";
 import { workerContext } from "../test-helpers.ts";
 import { addWorktree, remoteBranchHead, resolveCommit } from "./index.ts";
 
@@ -36,7 +37,7 @@ describe("审查目录与禁推（真 git）", () => {
   });
 
   /** 审查 Worker 启动时拿到的环境变量：走真正的 createLaunchPreparer。 */
-  const reviewLaunchEnv = async (): Promise<Record<string, string>> => {
+  const reviewLaunchEnv = async (independent = false): Promise<Record<string, string>> => {
     const dataDir = join(root, "data");
     const launchDir = join(dataDir, "state", "launch");
     mkdirSync(launchDir, { recursive: true });
@@ -49,7 +50,10 @@ describe("审查目录与禁推（真 git）", () => {
       stateDir: join(dataDir, "state"),
       osSandboxed: true,
       worktreesDir: join(dataDir, "worktrees"),
-      getLaunchContext: () => workerContext({ worktreePath: reviewDir, branch: null, review: { branch: IMPL, snapshot } }),
+      getLaunchContext: () => ({ ...workerContext({
+        worktreePath: reviewDir, branch: null, readonly: independent,
+        review: { branch: IMPL, snapshot, ...(independent ? { independent: true } : {}) },
+      }), reviewWorkspace: independent ? { path: reviewDir, repo, sha: snapshot.sha, identity: reviewCheckoutIdentity(reviewDir)! } : undefined }),
       tokens: { issue: () => "t" },
       hubSock: join(dataDir, "run", "hub.sock"),
       hubBinDir: join(dataDir, "run", "bin"),
@@ -107,8 +111,9 @@ describe("审查目录与禁推（真 git）", () => {
     expect(diffReviewSnapshot(IMPL, snapshot, await observe(repo, IMPL, snapshot))).toEqual([]);
   });
 
-  it("带审查 Worker 的启动环境推送：pre-push 拒绝，远端不变", async () => {
-    const env = await reviewLaunchEnv();
+  it.each(process.platform === "win32" ? [false] : [false, true])("rejects push in the review launch environment (independent=%s)", async independent => {
+    const env = await reviewLaunchEnv(independent);
+    if (independent) expect(env.GIT_NO_REPLACE_OBJECTS).toBe("1");
     const hook = join(env.GIT_CONFIG_VALUE_0!, "pre-push");
     expect(env).toMatchObject({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath" });
     if (process.platform !== "win32") expect(statSync(hook).mode & 0o111).not.toBe(0);

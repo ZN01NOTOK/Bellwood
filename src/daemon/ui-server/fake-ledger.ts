@@ -880,6 +880,7 @@ export class FakeLedger {
       waitsForTurnCompletion: unused("waitsForTurnCompletion"),
       waitsForFirstTurn: unused("waitsForFirstTurn"),
       onWorktreeCreated: unused("onWorktreeCreated"),
+      recordReviewCheckout: unused("recordReviewCheckout"),
       recordReviewSnapshot: unused("recordReviewSnapshot"),
       noteWorkspaceCheckout: unused("noteWorkspaceCheckout"),
       getWorktreeSyncTask: unused("getWorktreeSyncTask"),

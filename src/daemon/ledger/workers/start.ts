@@ -56,6 +56,7 @@ import { WORKTREE_DIRTY_NOTE, describeWorkspace, newReviewJson, notStarted, vali
 import { requireSandboxRequest } from "./sandbox.ts";
 import { admitQueueHeadIn, enqueueWorkerIn, queueStartRefusal } from "./queue.ts";
 import { queueStateOf, queueStateText } from "./queue-state.ts";
+import { registerReviewIn } from "./review-start.ts";
 import { workerQueueConflict } from "../../../shared/worker-queue.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
@@ -152,7 +153,7 @@ function resolveStartAgent(w: WorkersCtx, caller: PmCaller, args: StartArgs, bin
     effort: typeof givenEffort === "string" ? givenEffort.trim() || undefined : givenEffort,
     defaults: vendor === caller.vendor ? { model: caller.model, effort: caller.effort } : null,
   });
-  const readonly = args.readonly !== undefined ? args.readonly === true : (bindTarget?.readonly ?? false);
+  const readonly = !!args.review || (args.readonly !== undefined ? args.readonly === true : (bindTarget?.readonly ?? false));
   return { vendor, setting, readonly, capabilities: resolveStartCapabilities(args, bindTarget) };
 }
 
@@ -179,7 +180,8 @@ function resolveStartWorkspace(
   takeover: Takeover | null,
   useDetachedReadonly: boolean,
 ): StartWorkspace {
-  const reviewPlan = bindTarget?.workspacePlan.kind === "review" ? bindTarget.workspacePlan : null;
+  const reviewPlan: ReviewPlan | null = args.review ? { kind: "review", branch: args.review.branch }
+    : bindTarget?.workspacePlan.kind === "review" ? bindTarget.workspacePlan : null;
   if (reviewPlan !== null && args.noWorktree === true) {
     throw fail("invalid", `审查步骤只能在 detached 检出被审分支 ${reviewPlan.branch} 的独立审查目录里干活，不能用 --no-worktree`);
   }
@@ -359,7 +361,8 @@ function startReceipt(
   notes.push(capabilitiesReceiptNote(agent.capabilities, readPmCapabilityPolicy(w.db, worker.pm_id), agent.vendor, inventory));
   notes.push(`。你交办的一轮结束后，汇报会自动发给你；打回用 ${HUB_COMMAND} worker send ${id} --stdin，收工用 ${HUB_COMMAND} worker end ${id}。`);
   if (freshWorktree(space)) {
-    if (project.setup_command !== null) notes.push(SETUP_RECEIPT_NOTE);
+    if (args.review) notes.push(`只读审查 ${args.review.expectedCommit}，不会执行项目准备命令。`);
+    else if (project.setup_command !== null) notes.push(SETUP_RECEIPT_NOTE);
     if (space.probe.hasUncommittedChanges) notes.push(WORKTREE_DIRTY_NOTE);
   }
   return notes.join("");
@@ -444,6 +447,7 @@ function dispatchIn(
       });
       if (!check.ok) throw fail("invalid", check.message);
       useDetachedReadonly = check.enforcement === "win32_fusa_fallback";
+      if (args.review && useDetachedReadonly) throw fail("invalid", "Windows 上独立审查需要完整的系统只读沙箱");
     } else if (!w.ctx.osSandboxed()) {
       throw fail("invalid", WORKER_NEEDS_OS_SANDBOX_MESSAGE);
     }
@@ -472,9 +476,11 @@ function dispatchIn(
       inherit: space.effectiveInherit,
       review: space.reviewPlan !== null,
       detachedReadonly: space.detachedReadonly,
-      reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
+      reviewJson: args.review ? JSON.stringify({ branch: args.review.branch, independent: true, snapshot: null })
+        : space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
       role: resolvedRole,
     });
+    if (args.review) registerReviewIn(w, worker.id, args.review, context);
     const dispatch = dispatchPlan?.attach(worker.id);
     const session = insertWorkerSessionIn(
       w,

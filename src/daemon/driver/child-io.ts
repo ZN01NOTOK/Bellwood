@@ -3,6 +3,7 @@ import type { DriverChild, Target } from "../platform/owned-execution.ts";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   DriverError,
+  DriverShutdownError,
   KILL_WAIT_MS,
   STDERR_TAIL_CHARS,
   STDIO_DRAIN_MS,
@@ -25,8 +26,10 @@ import {
   waitForExit,
 } from "./process.ts";
 import { buildChildEnv } from "./protocol.ts";
+import { assertReviewWorkspace } from "../git/review-checkout.ts";
 
 interface SpawnDetachedChildInput {
+  reviewWorkspace?: import("../../shared/review.ts").ReviewWorkspace;
   launch?: import("../worker-exit.ts").BoundLaunch;
   valid?: () => boolean;
   verifyCredentials?: () => Promise<boolean>;
@@ -45,6 +48,11 @@ interface SpawnDetachedChildInput {
 export async function spawnDetachedChild(input: SpawnDetachedChildInput): Promise<DriverChild> {
   let spawned: { child: ChildProcessWithoutNullStreams; detached: boolean };
   try {
+    if (input.reviewWorkspace) {
+      await assertReviewWorkspace(input.reviewWorkspace, input.cwd);
+      input.assertRunning();
+      if (input.valid?.() === false) throw new Error("审查会话在启动前已失效");
+    }
     const resolvedDriverEnv = typeof input.driverEnv === "function" ? input.driverEnv() : input.driverEnv;
     const env = withChecklistEnv(vendorSpec(input.vendor), buildChildEnv(process.env, { ...resolvedDriverEnv, ...input.extraEnv }));
     if (input.launch) {
@@ -63,6 +71,7 @@ export async function spawnDetachedChild(input: SpawnDetachedChildInput): Promis
     });
   } catch (error) {
     input.onCleanup?.();
+    if (error instanceof DriverShutdownError) throw error;
     if (input.launch && (error as NodeJS.ErrnoException).code === "ENOENT") {
       throw new DriverError(notFoundCode(input.vendor), `${input.binaryPath}: ${errorMessage(error)}`, input.vendor);
     }

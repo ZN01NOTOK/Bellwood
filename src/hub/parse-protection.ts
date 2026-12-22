@@ -18,8 +18,9 @@ export function protectionFields(v: Options): Record<string, unknown> & { reques
   if (v["review-branch"] !== undefined || v["expect-commit"] !== undefined || v["review-local"] ||
       v["review-remote"] !== undefined || v["review-pr"] !== undefined) {
     fields.review = {
-      branch: v["review-branch"], expectedCommit: v["expect-commit"], scope: v["review-local"] ? "local" : "remote",
-      ...(v["review-local"] && v["review-remote"] === undefined ? {} : { remote: v["review-remote"] ?? "origin" }),
+      branch: v["review-branch"], expectedCommit: v["expect-commit"],
+      ...(v["review-local"] ? { scope: "local" } : v["review-remote"] === undefined ? {} : { scope: "remote" }),
+      ...(v["review-remote"] === undefined ? {} : { remote: v["review-remote"] }),
       ...(v["review-pr"] === undefined ? {} : { prUrl: v["review-pr"] }),
     };
   }

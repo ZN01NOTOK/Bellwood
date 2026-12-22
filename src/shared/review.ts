@@ -1,4 +1,5 @@
 import type { WorkerPr, WorkerPrProbeResult } from "./hub.ts";
+import type { ReviewPr } from "./worker-protection.ts";
 
 export const REVIEW_VERDICTS = ["PASS", "FAIL"] as const;
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
@@ -19,6 +20,34 @@ export interface ReviewSnapshot {
 export interface ReviewTarget {
   branch: string;
   snapshot: ReviewSnapshot | null;
+  independent?: true;
+}
+
+export interface ReviewVersion extends ReviewSnapshot {
+  branch: string;
+  local: string | null;
+  remote: { name: string; identity: string; sha: string } | null;
+  pr: ReviewPr | null;
+  observedAt: number;
+}
+
+export interface ReviewCheckout {
+  sessionId: number;
+  generation: number;
+  snapshot: ReviewVersion;
+}
+
+export interface ReviewWorkspace {
+  repo: string;
+  path: string;
+  identity: string;
+  sha: string;
+}
+
+export interface ReviewStart {
+  preflight: ReviewVersion;
+  snapshot: ReviewVersion | null;
+  failure: string | null;
 }
 
 export interface ReviewObservation {
@@ -34,7 +63,7 @@ export interface ReviewVerifyResult {
 export function parseReviewTarget(json: string | null): ReviewTarget | null {
   if (json === null) return null;
   const raw = JSON.parse(json) as ReviewTarget;
-  return { branch: raw.branch, snapshot: raw.snapshot ?? null };
+  return { branch: raw.branch, snapshot: raw.snapshot ?? null, ...(raw.independent ? { independent: true } : {}) };
 }
 
 const stripEdgeMarks = (raw: string): string => raw.trim().replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, "");
@@ -129,11 +158,13 @@ export function reviewTakeoverWorkspaceNote(worktreePath: string, branch: string
   return `你在新开的审查目录 ${worktreePath} 里，detached 在被审分支 ${branch} 上；前任的审查目录不接手，它的结论和复现看下面的记录。`;
 }
 
-export const REVIEW_CHECKLIST = [
+export const reviewChecklist = (independent: boolean) => [
   "这一步是独立审查：只查不修，你不是作者。",
   "- 对照上面的目标、代码改动和项目自身的说明或规矩找真实缺陷；发现问题不修，写清复现方式、文件和行号，由项目经理另派 Worker 处理。",
   "- 复审（第 2 轮起）聚焦上一轮未决的问题与增量改动，不从头重审无关文件；先把上一轮记为不阻塞的每条问题重新判一次（仍不阻塞、升为阻塞、已不适用），各写一行理由。",
   "- 按项目自身情况验证，不硬要求已有云端 CI 的项目在本机重跑全量测试。",
-  `- 汇报在“摘要”下面多写两栏：\`${REVIEW_VERDICT_FIELD}: ${REVIEW_VERDICTS.join(" | ")}\` 和 \`${REVIEW_SHA_FIELD}: <你验证的完整提交号>\`。PASS 表示可以通过，FAIL 表示有阻塞问题、步骤停下等项目经理处理。审查正常完成判 FAIL 时，\`状态\` 一律写 \`做完了\`（仅当分支脏、提交对不上或环境损坏等导致无法完成审查时，才写 \`状态: 有问题\` 且可省略 \`${REVIEW_VERDICT_FIELD}\`）。`,
+  `- 汇报在“摘要”下面多写两栏：\`${REVIEW_VERDICT_FIELD}: ${REVIEW_VERDICTS.join(" | ")}\` 和 \`${REVIEW_SHA_FIELD}: <你验证的完整提交号>\`。PASS 表示可以通过，FAIL 表示有阻塞问题${independent ? "" : "、步骤停下等项目经理处理"}。审查正常完成判 FAIL 时，\`状态\` 一律写 \`做完了\`（仅当分支脏、提交对不上或环境损坏等导致无法完成审查时，才写 \`状态: 有问题\` 且可省略 \`${REVIEW_VERDICT_FIELD}\`）。`,
   "- 在 `=== 汇报 ===` 前的正文里写清核查范围、发现与结论（直接转交下游或项目经理）；有审查报告或截图文件写进“文件”栏。",
 ].join("\n");
+
+export const REVIEW_CHECKLIST = reviewChecklist(false);

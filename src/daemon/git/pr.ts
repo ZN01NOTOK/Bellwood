@@ -1,7 +1,6 @@
-import { z } from "zod";
 import type { WorkerPr, WorkerPrProbeResult } from "../../shared/hub.ts";
 import { WORKER_PR_PROBE_TIMEOUT_MS } from "../../shared/limits.ts";
-import { reviewTarget } from "../../shared/worker-protection.ts";
+import { reviewPr, type ReviewPr } from "../../shared/worker-protection.ts";
 import { execGh, type GhRunResult } from "./gh.ts";
 
 const PR_FIELDS = "number,state,url";
@@ -58,23 +57,17 @@ export function probePrByUrl(cwd: string, url: string, timeoutMs: number = WORKE
   return runGhPr(cwd, ["pr", "view", url, "--json", PR_FIELDS], parsePrView, timeoutMs);
 }
 
-const repoPart = z.string().regex(/^[\w.-]+$/);
-const reviewPr = z.object({
-  number: z.int().positive(), state: z.enum(["OPEN", "CLOSED", "MERGED"]), url: z.string(), id: z.string().min(1),
-  headRefOid: reviewTarget.shape.expectedCommit, headRefName: reviewTarget.shape.branch, baseRefName: reviewTarget.shape.branch,
-  headRepositoryOwner: z.object({ login: repoPart }), headRepository: z.object({ name: repoPart, id: z.string().min(1) }),
-});
-export type ReviewPr = z.infer<typeof reviewPr>;
-
 export function reviewPrNumber(url: string): number | null {
   const match = /^https?:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/pull\/([1-9]\d*)$/u.exec(url);
   return match && Number.isSafeInteger(Number(match[1])) && URL.parse(url)?.href === url ? Number(match[1]) : null;
 }
 
-export async function probeReviewPr(cwd: string, url: string, timeoutMs = WORKER_PR_PROBE_TIMEOUT_MS): Promise<ReviewPr | null> {
+export async function probeReviewPr(cwd: string, url: string, timeoutMs = WORKER_PR_PROBE_TIMEOUT_MS, signal?: AbortSignal): Promise<ReviewPr | null> {
+  signal?.throwIfAborted();
   if (reviewPrNumber(url) === null) return null;
   const args = ["pr", "view", url, "--json", Object.keys(reviewPr.shape).join(",")];
-  const result = await execGh(cwd, args, { timeoutMs });
+  const result = await execGh(cwd, args, { timeoutMs, signal });
+  if (result.kind === "failed" && result.code === "ABORT_ERR") signal?.throwIfAborted();
   if (result.kind !== "ok") return null;
   const parsed = reviewPr.safeParse(parseJson(result.stdout));
   return parsed.success ? parsed.data : null;

@@ -22,29 +22,29 @@ const LC = { LC_ALL: "C" };
 
 const lines = (stdout: string): string[] => stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
 
-async function configValue(repo: string, key: string): Promise<string | null> {
-  const run = await runGit(repo, ["config", "--get", key], GIT_PROBE_TIMEOUT_MS, LC);
+async function configValue(repo: string, key: string, signal?: AbortSignal): Promise<string | null> {
+  const run = await runGit(repo, ["config", "--get", key], GIT_PROBE_TIMEOUT_MS, LC, undefined, signal);
   return run.code === 0 && run.stdout.trim() !== "" ? run.stdout.trim() : null;
 }
 
-export async function isValidBranchName(repo: string, branch: string): Promise<boolean> {
+export async function isValidBranchName(repo: string, branch: string, signal?: AbortSignal): Promise<boolean> {
   if (branch === "" || branch.startsWith("-")) return false;
-  return (await runGit(repo, ["check-ref-format", `refs/heads/${branch}`], GIT_PROBE_TIMEOUT_MS, LC)).code === 0;
+  return (await runGit(repo, ["check-ref-format", `refs/heads/${branch}`], GIT_PROBE_TIMEOUT_MS, LC, undefined, signal)).code === 0;
 }
 
 /** Picks the remote that holds the branch without assuming a remote name: push config first, then upstream config, then the only remote or the only remote tracking it. */
-export async function branchRemote(repo: string, branch: string): Promise<RemotePick> {
-  const listed = await runGit(repo, ["remote"], GIT_PROBE_TIMEOUT_MS, LC);
+export async function branchRemote(repo: string, branch: string, signal?: AbortSignal): Promise<RemotePick> {
+  const listed = await runGit(repo, ["remote"], GIT_PROBE_TIMEOUT_MS, LC, undefined, signal);
   if (listed.code !== 0) throw failedGit("git remote", listed);
   const names = lines(listed.stdout);
   if (names.length === 0) return { kind: "none", finding: { kind: "no_remote" } };
   for (const key of [`branch.${branch}.pushRemote`, "remote.pushDefault", `branch.${branch}.remote`]) {
-    const value = await configValue(repo, key);
+    const value = await configValue(repo, key, signal);
     if (value !== null && names.includes(value)) return { kind: "remote", name: value };
   }
   if (names.length === 1) return { kind: "remote", name: names[0]! };
   const refs = names.map((n) => `refs/remotes/${n}/${branch}`);
-  const tracking = await runGit(repo, ["for-each-ref", "--format=%(refname)", ...refs], GIT_PROBE_TIMEOUT_MS, LC);
+  const tracking = await runGit(repo, ["for-each-ref", "--format=%(refname)", ...refs], GIT_PROBE_TIMEOUT_MS, LC, undefined, signal);
   const found = tracking.code !== 0 ? [] : lines(tracking.stdout);
   const holders = names.filter((n) => found.includes(`refs/remotes/${n}/${branch}`));
   if (holders.length === 1) return { kind: "remote", name: holders[0]! };

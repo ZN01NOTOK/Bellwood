@@ -28,6 +28,7 @@ import {
 import { launchContextFor, list, status, workerPrTarget, workerStartFolder, workerTranscriptTarget } from "./workers/queries.ts";
 import { noticeUnresentShutdownTurnsIn } from "./workers/restart-recovery.ts";
 import { startIn } from "./workers/start.ts";
+import { recordReviewCheckout, reviewWorkspaceFor } from "./workers/review-start.ts";
 import { clearAllMaxTime, clearMaxTime, recoverTurnTimeouts, turnMaxTimeOf } from "./workers/timers.ts";
 import type { LedgerWorkersOptions, WorkersCtx } from "./workers/types.ts";
 import { queueWaiting } from "./workers/queue-state.ts";
@@ -116,20 +117,24 @@ export function createLedgerWorkers(
     settleTurn: bind(settleTurn),
     turnFactsOf: bind(turnFactsOf),
     backgroundWaits: w.backgroundWaits,
-    getWorktreeTask: bind(getWorktreeTask),
-    onSetupStarted: bind(onSetupStarted),
     waitsForFirstTurn: bind(waitsForFirstTurn),
     queueWaitingSession: (sessionId: number) => {
       const workerId = w.db.get<{ worker_id: number | null }>("SELECT worker_id FROM agent_sessions WHERE id = ?", sessionId)?.worker_id;
       return workerId !== undefined && workerId !== null && queueWaiting(w.db, workerId);
     },
-    onWorktreeCreated: bind(onWorktreeCreated),
-    recordReviewSnapshot: bind(recordReviewSnapshot),
-    noteWorkspaceCheckout: bind(noteWorkspaceCheckout),
-    getWorktreeSyncTask: bind(getWorktreeSyncTask),
-    onWorktreeSynced: bind(onWorktreeSynced),
-    getReviewVerifyTask: bind(getReviewVerifyTask),
-    onReviewVerified: bind(onReviewVerified),
+    worktree: {
+      getWorktreeTask: bind(getWorktreeTask),
+      onSetupStarted: bind(onSetupStarted),
+      onWorktreeCreated: bind(onWorktreeCreated),
+      recordReviewSnapshot: bind(recordReviewSnapshot),
+      recordReviewCheckout: bind(recordReviewCheckout),
+      reviewWorkspaceFor: bind(reviewWorkspaceFor),
+      noteWorkspaceCheckout: bind(noteWorkspaceCheckout),
+      getWorktreeSyncTask: bind(getWorktreeSyncTask),
+      onWorktreeSynced: bind(onWorktreeSynced),
+      getReviewVerifyTask: bind(getReviewVerifyTask),
+      onReviewVerified: bind(onReviewVerified),
+    },
     noticeUnresentShutdownTurnsIn: bind(noticeUnresentShutdownTurnsIn),
     actionFailedIn: bind(actionFailedIn),
     workerStartFolder: bind(workerStartFolder),

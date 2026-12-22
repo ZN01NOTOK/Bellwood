@@ -60,7 +60,7 @@ import type { HandoverId, LedgerHandoverWork } from "./handover.ts";
 import type { HubArgs, HubCommand, HubResult, HubVendorQuota, ProjectCard, WorkerPr, WorkerPrProbeResult } from "./hub.ts";
 import type { CapabilitiesPatch, CapabilityPolicy, CapabilityScope, PmCapabilitiesStart, ScopeCapabilities, WorkerCapabilities } from "./pm-capabilities.ts";
 import type { PmLookSetting, SlimeLook } from "./slimes.ts";
-import type { ReviewSnapshot, ReviewVerifyResult } from "./review.ts";
+import type { ReviewCheckout, ReviewSnapshot, ReviewVerifyResult, ReviewVersion } from "./review.ts";
 import type {
   DecideSandboxApprovalRequest,
   DecideSandboxApprovalResponse,
@@ -202,6 +202,7 @@ export interface SyncPersonaFilesResult {
 }
 
 export interface LaunchContext {
+  reviewWorkspace?: import("./review.ts").ReviewWorkspace;
   sessionId: SessionId;
   role: AgentRole;
   conversationId: ConversationId;
@@ -227,7 +228,7 @@ export interface WorktreeTask {
   worktreePath: string;
   checkout:
     | { kind: "branch"; branch: string; base?: string; expected?: string }
-    | { kind: "review"; branch: string; expected?: string }
+    | { kind: "review"; branch: string; expected?: string; independent?: { preflight: ReviewVersion; identity: string | null; generation: number } }
     | { kind: "detached"; base?: string; expected?: string };
   status: WorkerStatus;
   setupCommand: string | null;
@@ -288,6 +289,7 @@ export type TerminalHubOutcome =
   | { readonly ok: false; readonly code: LedgerErrorCode; readonly message: string };
 
 export interface HubCallContext {
+  reviewPreflight?: ReviewVersion;
   dispatchScope?: { pmId: number; projectId: number; folder: string; updatedAt: number; replayOnly: boolean };
   routerDeliveryId?: string;
   capabilityInventory?: import("./pm-capabilities.ts").CapabilityInventory;
@@ -463,6 +465,7 @@ export interface Ledger extends LedgerHandoverWork {
     },
   ): void;
   getLaunchContext(sessionId: SessionId): LaunchContext;
+  reviewWorkspaceFor?(sessionId: SessionId): import("./review.ts").ReviewWorkspace | null;
   personaUpdate(sessionId: SessionId, sinceRevision: number): PersonaUpdate | null;
 
   getWorktreeTask(workerId: WorkerId): WorktreeTask | null;
@@ -471,7 +474,8 @@ export interface Ledger extends LedgerHandoverWork {
   waitsForFirstTurn(sessionId: SessionId, messageId: MessageId): boolean;
   waitsForStop?(sessionId: SessionId): boolean;
   queueWaitingSession?(sessionId: SessionId): boolean;
-  onWorktreeCreated(workerId: WorkerId, baseCommit: string, setup?: SetupOutcome, executionId?: string): void;
+  recordReviewCheckout(workerId: WorkerId, path: string, identity: string): boolean;
+  onWorktreeCreated(workerId: WorkerId, baseCommit: string, setup?: SetupOutcome, executionId?: string, review?: ReviewCheckout): void;
   recordReviewSnapshot(workerId: WorkerId, snapshot: ReviewSnapshot): void;
   noteWorkspaceCheckout(workerId: WorkerId, note: WorkspaceCheckoutNote): void;
   getWorktreeSyncTask(workerId: WorkerId): WorktreeSyncTask | null;

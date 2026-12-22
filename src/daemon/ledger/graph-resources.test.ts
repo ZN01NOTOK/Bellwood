@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { probeWorkspace } from "../git/git.ts";
-import { DEFAULT_MIGRATIONS_DIR, openStore } from "../store/index.ts";
+import { DEFAULT_MIGRATIONS_DIR, loadMigrations, openStore } from "../store/index.ts";
 import { openTestDb, writeMigrationManifest } from "../store/test-helpers.ts";
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
 import { createLedger } from "./ledger.ts";
@@ -360,8 +360,8 @@ it.each(["active", "detached", "purged"])("upgrades a legacy %s owner before rep
   writeFileSync(file, JSON.stringify({ entries: [{ pid: 987654, startTime: "old-start", purpose: "redacted", ownsGroup: false }] }));
   for (const boot of [1, 2]) {
     const { db, migration } = openStore(paths);
-    // The legacy store stops at 80, so the first boot replays every later migration: 81 resource owners, 82 worker queue.
-    expect(migration.applied).toEqual(boot === 1 ? [81, 82] : []);
+    const later = loadMigrations(DEFAULT_MIGRATIONS_DIR).map(m => m.version).filter(version => version > 80);
+    expect(migration.applied).toEqual(boot === 1 ? later : []);
     const runtime = prepareResources(db, createWorkerExit(db, () => { throw Error("no launch"); }), file)!;
     const ledger = createLedger(db, { workerExit: runtime, dataHome: join(f.root, "state"), userHome: f.root, pmHomeRoot: join(f.root, "pm"), osSandboxed: () => true });
     const check = () => {

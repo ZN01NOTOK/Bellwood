@@ -83,6 +83,8 @@ import type {
   WorktreeTask,
   ReviewVerifyParams,
   SetupOutcome,
+  ReviewVersion,
+  ReviewCheckout,
 } from "./index.ts";
 import {
   ASK_MAX_OPTION_CHARS,
@@ -853,7 +855,7 @@ describe("M3：动作", () => {
       worktreePath: string;
       checkout:
         | { kind: "branch"; branch: string; base?: string; expected?: string }
-        | { kind: "review"; branch: string; expected?: string }
+        | { kind: "review"; branch: string; expected?: string; independent?: { preflight: ReviewVersion; identity: string | null; generation: number } }
         | { kind: "detached"; base?: string; expected?: string };
       status: "open" | "ended";
       setupCommand: string | null;
@@ -863,7 +865,7 @@ describe("M3：动作", () => {
     expectTypeOf<Ledger["waitsForFirstTurn"]>().toEqualTypeOf<(sessionId: number, messageId: number) => boolean>();
     expectTypeOf<Ledger["renewSession"]>().toEqualTypeOf<(pmId: number) => { handoverId: number }>();
     expectTypeOf<Ledger["waitsForHandover"]>().toEqualTypeOf<(messageId: number) => boolean>();
-    expectTypeOf<Ledger["onWorktreeCreated"]>().toEqualTypeOf<(workerId: number, baseCommit: string, setup?: SetupOutcome, executionId?: string) => void>();
+    expectTypeOf<Ledger["onWorktreeCreated"]>().toEqualTypeOf<(workerId: number, baseCommit: string, setup?: SetupOutcome, executionId?: string, review?: ReviewCheckout) => void>();
   });
 });
 

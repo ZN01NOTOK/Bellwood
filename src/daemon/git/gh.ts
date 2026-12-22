@@ -9,6 +9,7 @@ export type GhRunResult =
   | { kind: "failed"; code: string | number | null; stderr: string; timedOut: boolean; missing: boolean };
 
 export interface GhRunOptions {
+  signal?: AbortSignal;
   timeoutMs: number;
   /** Extra variables merged over the daemon's environment, such as GH_TOKEN for a chosen account. */
   env?: Readonly<Record<string, string>>;
@@ -53,6 +54,7 @@ export function execGh(cwd: string, args: readonly string[], options: GhRunOptio
         [...spawn.args],
         {
           cwd,
+          signal: options.signal,
           timeout: options.timeoutMs,
           maxBuffer: GH_MAX_BUFFER_BYTES,
           env,

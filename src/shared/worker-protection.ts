@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_STEP_BASE_CHARS, STEP_SLOT_NAME_MAX_CHARS } from "./limits.ts";
+import { MAX_STEP_BASE_CHARS, REVIEW_PR_ID_MAX_CHARS, REVIEW_PR_URL_MAX_CHARS, STEP_SLOT_NAME_MAX_CHARS } from "./limits.ts";
 import { requestId } from "./task-group-input.ts";
 import type { WorkCapabilities } from "./task-groups.ts";
 
@@ -9,12 +9,20 @@ const branch = z.string().max(MAX_STEP_BASE_CHARS).regex(BRANCH_NAME_RE);
 export const reviewTarget = z.strictObject({ branch, expectedCommit: z.string().regex(/^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/) });
 export const reviewRequest = z.discriminatedUnion("scope", [
   reviewTarget.extend({ scope: z.literal("local") }),
-  reviewTarget.extend({ scope: z.literal("remote"), remote: branch, prUrl: z.url().optional() }),
+  reviewTarget.extend({ scope: z.literal("remote"), remote: branch, prUrl: z.url().max(REVIEW_PR_URL_MAX_CHARS).optional() }),
 ]);
+const repoPart = z.string().max(REVIEW_PR_ID_MAX_CHARS).regex(/^[\w.-]+$/);
+const forgeId = z.string().min(1).max(REVIEW_PR_ID_MAX_CHARS);
+export const reviewPr = z.object({
+  number: z.int().positive(), state: z.enum(["OPEN", "CLOSED", "MERGED"]), url: z.string().max(REVIEW_PR_URL_MAX_CHARS), id: forgeId,
+  headRefOid: reviewTarget.shape.expectedCommit, headRefName: branch, baseRefName: branch,
+  headRepositoryOwner: z.object({ login: repoPart }), headRepository: z.object({ name: repoPart, id: forgeId }),
+});
+export type ReviewPr = z.infer<typeof reviewPr>;
 const id = z.number().int().positive();
 const takeover = z.strictObject({ fromWorkerId: id, workspaceRevision: id });
 export type StartProtection = {
-  review?: z.infer<typeof reviewRequest>;
+  review?: z.infer<typeof reviewRequest> | z.infer<typeof reviewTarget>;
   takeover?: z.infer<typeof takeover>;
   slot?: string;
 };
@@ -40,7 +48,8 @@ export function workerProtections(command: string, body: Record<string, unknown>
   if ((has("review") || has("takeover")) && (body.noWorktree || body.noOuterSandbox)) return "审查和接手需要独立工作目录和外层沙箱";
   const required: Protection[] = [];
   if (has("review")) {
-    if (!reviewRequest.safeParse(body.review).success) return "请核对审查分支、完整提交号和核验范围";
+    if (body.readonly === false) return "独立审查只能使用只读 Worker";
+    if (!reviewRequest.safeParse(body.review).success && !reviewTarget.safeParse(body.review).success) return "请核对审查分支、完整提交号和核验范围";
     required.push("review");
   }
   if (has("takeover")) {

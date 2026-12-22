@@ -490,6 +490,14 @@ function writePushGuardHook(dir: string, script: string): Record<string, string>
   return reviewPushGuardEnv(hooksDir, process.env);
 }
 
+function assertReviewLaunch(ctx: LaunchContext, osSandboxed: boolean, platform: NodeJS.Platform, kernelReadonly: boolean) {
+  const worker = ctx.worker;
+  if (!worker?.review?.independent) return;
+  if (!worker.readonly || !worker.review.snapshot || !ctx.reviewWorkspace || ctx.outerSandboxApproval || !osSandboxed || (platform === "win32" && !kernelReadonly)) {
+    throw new DriverError("spawn_failed", "缺少独立审查的检出记录或只读沙箱");
+  }
+}
+
 function launchMemoryListing(
   seat: ReturnType<typeof agentSeatOf>,
   isolatedDir: string | undefined,
@@ -564,6 +572,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
     const readonlyKernelSandboxed = readonly ? kernelReadonlySandboxAvailable(platform, { available: osSandboxed }) : false;
+    assertReviewLaunch(ctx, osSandboxed, platform, readonlyKernelSandboxed);
     if (readonly && platform === "win32" && osSandboxed && !readonlyKernelSandboxed) {
       options.onWin32FusaFallback?.(getWin32MxcSupportStatus());
     }
@@ -714,6 +723,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
         : hash(Object.entries(ownerPrivateEnv).sort(([a], [b]) => a.localeCompare(b)));
     return {
       promptFile,
+      ...(ctx.reviewWorkspace ? { reviewWorkspace: ctx.reviewWorkspace } : {}),
       memoryListing,
       ...(settingsFile === undefined ? {} : { settingsFile }),
       ...(skillsDir === undefined ? {} : { skillsDir }),
@@ -728,6 +738,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
         ...(tmpDir === undefined ? {} : { TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir }),
         ...vendorFiles?.env,
         ...reviewEnv,
+        ...(ctx.worker?.review?.independent ? { GIT_NO_REPLACE_OBJECTS: "1" } : {}),
       },
       fingerprint: launchFingerprint({
         prompt: buildFingerprintPrompt(seat, promptVendor, promptEnv),

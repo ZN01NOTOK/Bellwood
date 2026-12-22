@@ -13,6 +13,7 @@ import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { agentSettingOf } from "../worker-view.ts";
 import { isWorktreeCleaned } from "./cleanup.ts";
+import { reviewWorkspaceFor } from "./review-start.ts";
 import { mainFolderOf, projectRow, SELECT_WORKER_WITH_ROLE, workerRow, workerSession } from "./ctx.ts";
 import { describeWorkspace, notStarted, worktreeLabel } from "./text.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
@@ -231,6 +232,7 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
     pm: { id: pm.id, name: pm.name, persona: pm.persona ?? "" },
     project: worker.project_id === null ? null : w.projects.projectCard(projectRow(w, worker.project_id)),
     worker: workerRole === null ? baseWorker : { ...baseWorker, roleName: workerRole.name },
+    ...(baseWorker.review?.independent ? { reviewWorkspace: reviewWorkspaceFor(w, session.id)! } : {}),
     ...(workerRole === null ? {} : { workerRole }),
     ...(approval === null ? {} : { outerSandboxApproval: approval }),
     ...workerCapabilitiesOfRow(w, worker.id),

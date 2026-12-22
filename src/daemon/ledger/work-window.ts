@@ -5,7 +5,7 @@ import type { Db, SqlValue } from "../store/db.ts";
 import { FEED_CTE, feedItems, type FeedRow } from "./completed-work.ts";
 import { fail } from "./context.ts";
 import { history, member, pagination, reference, REPORT, reportColumns, reports, type ReportRow } from "./task-group-pages.ts";
-import { currentGroup, groupRevision, requireGroup } from "./task-groups.ts";
+import { currentGroup, graphWorkerSql, groupRevision, requireGroup } from "./task-groups.ts";
 import type { WorkersCtx } from "./workers/types.ts";
 
 const id = z.number().int().positive().safe();
@@ -28,8 +28,7 @@ function source(db: Db, pm: number, q: Query): [string, string, SqlValue[]] {
     case "completed": case "recent": {
       const project = db.get<{ id: number }>("SELECT id FROM projects WHERE pm_id=?", pm)?.id ?? -1;
       return [`${FEED_CTE} SELECT *,kind||':'||id anchor FROM feed WHERE
-        (kind='graph' OR (NOT EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=feed.id)
-         AND NOT EXISTS(SELECT 1 FROM workers WHERE id=feed.id AND review_json IS NOT NULL)))
+        (kind='graph' OR NOT EXISTS(SELECT 1 FROM workers WHERE id=feed.id AND ${graphWorkerSql("workers")}))
         ${q.window === "recent" ? "AND raw_status!='side_chat'" : ""}`,
         "finished_at DESC,kind DESC,id DESC", [project, project, project, pm]];
     }
@@ -50,8 +49,7 @@ function source(db: Db, pm: number, q: Query): [string, string, SqlValue[]] {
         FROM workers w LEFT JOIN worker_endings we ON we.worker_id=w.id
         LEFT JOIN worker_group_labels l ON l.worker_id=w.id
         LEFT JOIN task_group_events e ON e.worker_id=w.id AND e.kind='joined' AND e.left_id IS NULL
-        WHERE w.pm_id=? AND w.kind='task' AND w.review_json IS NULL
-          AND NOT EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=w.id)
+        WHERE w.pm_id=? AND w.kind='task' AND NOT ${graphWorkerSql("w")}
           AND ${exact ? "w.id=?" : "(instr(casefold(w.title),?) OR instr(casefold(coalesce(l.worker_group,'')),?))"}`,
         "workerId DESC", [pm, ...exact ? [Number(term!.slice(1))] : [term!, term!]]];
     }

@@ -1,3 +1,4 @@
+import { registerReview } from "./review-registration.ts";
 import { observedGit } from "./observed-git.ts";
 import type { BoundLaunch } from "../worker-exit.ts";
 import { execFile } from "node:child_process";
@@ -20,6 +21,7 @@ export interface GitOptions {
 }
 
 export interface AddWorktreeOptions extends GitOptions {
+  freshReview?: boolean;
   launch?: BoundLaunch;
   repoFolder: string;
   worktreePath: string;
@@ -31,6 +33,7 @@ export interface AddWorktreeOptions extends GitOptions {
 export interface AddWorktreeResult {
   created: boolean;
   baseCommit: string;
+  reviewIdentity?: string;
 }
 
 export type GitErrorKind =
@@ -99,7 +102,7 @@ export function runGit(
   launch?: BoundLaunch,
 ): Promise<GitRun> {
   return new Promise((resolvePromise, reject) => {
-    if (signal?.aborted) return reject(new DOMException("Git operation aborted", "AbortError"));
+    if (signal?.aborted) return reject(signal.reason);
     const prefixArgs =
       process.platform === "win32"
         ? ["-c", "core.longpaths=true", "-C", folder]
@@ -132,7 +135,13 @@ export function runGit(
       (error, stdout, stderr) => {
         if (!error) return resolvePromise({ code: 0, stdout, stderr });
         const err = error as NodeJS.ErrnoException & { killed?: boolean };
-        if (err.name === "AbortError") return reject(err);
+        if (err.name === "AbortError") {
+          // A cancelled checkout may still be writing when execFile reports the abort.
+          const reason = signal?.aborted && err.code === "ABORT_ERR" ? signal.reason : err;
+          if (isolated && child.pid && child.exitCode === null && child.signalCode === null) child.once("close", () => reject(reason));
+          else reject(reason);
+          return;
+        }
         if (err.killed) return reject(new GitError("timeout", `git 超过 ${Math.round(timeoutMs / 1000)} 秒没有结束，已中止（git ${args.join(" ")}）。`));
         if (err.code === "ENOENT") return reject(new GitError("git_missing", "找不到 git 程序，请先安装 git，并确认它在 PATH 里。"));
         if (typeof err.code === "number") return resolvePromise({ code: err.code, stdout, stderr });
@@ -219,11 +228,18 @@ export async function probeWorkspace(folder: string, options: GitOptions & { met
 /** git locks a worktree with this reason during add (builtin/worktree.c); if it is still locked, a previous add was killed and left a partial checkout. add runs with LC_ALL=C so the text is not translated. */
 const INITIALIZING_LOCK = "initializing";
 
+export async function rejectReviewFilters(folder: string, signal?: AbortSignal) {
+  const run = await runGitBackground(folder, ["config", "--name-only", "--get-regexp", "^filter\\..*\\.(smudge|process|clean)$"],
+    { isolated: true, timeoutMs: GIT_PROBE_TIMEOUT_MS, signal });
+  if (run.code === 1 && !run.stdout && !run.stderr) return;
+  throw new GitError("git_failed", "独立审查无法安全运行仓库配置的 Git filter（包括本地 LFS 过滤器），已停止检出或核对");
+}
+
 export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorktreeResult> {
   const { repoFolder, worktreePath, branch, base = "HEAD" } = options;
   const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   const git = (args: string[], env?: Record<string, string>) =>
-    runGit(repoFolder, args, timeoutMs, env, undefined, options.launch ? options.signal : undefined, false, options.launch);
+    runGit(repoFolder, args, timeoutMs, env, undefined, options.launch || options.freshReview ? options.signal : undefined, !!options.freshReview, options.launch);
 
   const baseRun = await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
   if (baseRun.code !== 0) throw new GitError("git_failed", `${repoFolder} 里找不到基准“${base}”（要是仓库里的一个提交）。`);
@@ -232,6 +248,17 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   const listRun = await git(["-c", "core.quotePath=false", "worktree", "list", "--porcelain"]);
   if (listRun.code !== 0) throw failed("git worktree list", listRun);
   let existing = findWorktree(parseWorktreeList(listRun.stdout), worktreePath);
+  if (options.freshReview && (existing || lstatSync(worktreePath, { throwIfNoEntry: false }))) {
+    throw new GitError("path_taken", "审查目录已存在，无法确认归属");
+  }
+  if (options.freshReview) {
+    return registerReview(options, baseCommit, async (cwd, args, signal) => {
+      const run = await runGit(cwd, [...GIT_READONLY_ARGS, "-c", `core.hooksPath=${devNull}`, ...args],
+        timeoutMs, { LC_ALL: "C" }, undefined, signal, true);
+      if (run.code !== 0) throw failed("git " + args[0], run);
+      return run.stdout;
+    }, rejectReviewFilters);
+  }
   if (existing && options.launch) throw new GitError("path_taken", "无法确认原工作树已停稳。");
   if (existing?.locked === INITIALIZING_LOCK) {
     // A locked worktree needs two -f flags to be removed.

@@ -1,5 +1,6 @@
 import {
   DriverError,
+  DriverShutdownError,
   QUEUED_RECHECK_MS,
   RATE_LIMIT_RECHECK_MAX_MS,
   RATE_LIMIT_RECHECK_PAD_MS,
@@ -30,6 +31,8 @@ import {
 } from "../shared/index.ts";
 import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, GitOptions, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
+import { assertReviewWorkspace, openReviewCheckout } from "./git/review-checkout.ts";
+import { GitError } from "./git/git.ts";
 import { activeQuotaObservation, type ActiveQuotaReader } from "./quota/vendor-health.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import type { SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -51,6 +54,7 @@ export interface HandlerDeps {
     | "waitsForTurnCompletion"
     | "waitsForFirstTurn"
     | "queueWaitingSession"
+    | "reviewWorkspaceFor"
     | "waitsForHandover"
     | "waitsForStop"
     | "fallbackOnHold"
@@ -73,16 +77,18 @@ export interface HandlerDeps {
 
 const isSessionEnded = (error: unknown): error is DriverError => error instanceof DriverError && error.code === "session_ended";
 
-export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "workerExit"> & { ledger?: Pick<HandlerDeps["ledger"], "queueWaitingSession"> }): ActionHandler<"session.start"> {
+export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver" | "workerExit" | "shutdownSignal"> & { ledger?: Pick<HandlerDeps["ledger"], "queueWaitingSession"> }): ActionHandler<"session.start"> {
   return async (action) => {
     const { sessionId } = action.params;
     try {
       if (deps.workerExit?.canStartBrief(action.params) === false) return { kind: "done", skipped: true };
       if (deps.ledger?.queueWaitingSession?.(sessionId) === true) return { kind: "done", skipped: true };
+      if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
       if (action.params.executionId) await deps.driver.start(sessionId, action.params.executionId);
       else await deps.driver.start(sessionId);
     } catch (error) {
       if (isSessionEnded(error)) return { kind: "done", skipped: true };
+      if (deps.shutdownSignal?.aborted && error instanceof DriverShutdownError) return SHUTTING_DOWN_RESULT;
       throw error;
     }
     return { kind: "done" };
@@ -280,6 +286,19 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       if (!checked.ok) return checked.result;
       message = checked.message;
     }
+    const workspace = deps.ledger.reviewWorkspaceFor?.(sessionId);
+    if (workspace) {
+      try {
+        await assertReviewWorkspace(workspace, workspace.path, deps.shutdownSignal);
+      } catch (error) {
+        if (!deps.shutdownSignal?.aborted || error !== deps.shutdownSignal.reason) throw error;
+        if (stale() || !canSendTo(deps.ledger.getMessage(messageId), sessionId)) return { kind: "done", skipped: true };
+        return SHUTTING_DOWN_RESULT;
+      }
+      const checked = recheckAfterAwait(deps, sessionId, messageId);
+      if (!checked.ok) return checked.result;
+      message = checked.message;
+    }
     const navChecked = await maybeEnrichWorkerHandoffNav(deps, sessionId, messageId, message, stale);
     if (stale()) return { kind: "done", skipped: true };
     if (!navChecked.ok) return navChecked.result;
@@ -308,6 +327,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       });
     } catch (error) {
       if (stale()) return { kind: "done", skipped: true };
+      if (deps.shutdownSignal?.aborted && error instanceof DriverShutdownError) return SHUTTING_DOWN_RESULT;
       if (!isSessionEnded(error)) throw error;
       const now = deps.ledger.getMessage(messageId);
       if (now === null || now.sessionId !== sessionId) return { kind: "done", skipped: true };
@@ -394,7 +414,7 @@ export function createReviewObserver(deps: {
 export interface WorktreeHandlerDeps {
   workerExit?: import("./worker-exit.ts").WorkerExit;
   shutdownSignal?: AbortSignal;
-  ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeTask" | "onSetupStarted" | "onWorktreeCreated" | "recordReviewSnapshot" | "noteWorkspaceCheckout"> & Partial<Pick<Ledger, "onActionFailed">>;
+  ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeTask" | "onSetupStarted" | "onWorktreeCreated" | "recordReviewSnapshot" | "noteWorkspaceCheckout"> & Partial<Pick<Ledger, "onActionFailed" | "recordReviewCheckout">>;
   resolveTip: ResolveBranchTip;
   probePr: (cwd: string, branch: string) => Promise<WorkerPrProbeResult>;
   addWorktree: (options: AddWorktreeOptions) => Promise<AddWorktreeResult>;
@@ -472,6 +492,10 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       const effectiveWorktreePath = placement.worktreePath;
       const { checkout } = task;
       if (launch && (checkout.kind !== "branch" || checkout.base)) throw new Error("Unsupported protected checkout");
+      if (checkout.kind === "review" && checkout.independent) {
+        await openReviewCheckout(deps, task, checkout.independent, placement);
+        return { kind: "done" };
+      }
       const start = await startingTip(deps, task.repo, checkout);
       if (stale() || (launch && !launch.valid())) return { kind: "done", skipped: true };
       const { baseCommit } = await deps.addWorktree({
@@ -528,6 +552,12 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
     } catch (error) {
       if (stale()) return { kind: "done", skipped: true };
       threw = true;
+      if (initialTask?.checkout.kind === "review" && initialTask.checkout.independent) {
+        if (deps.shutdownSignal?.aborted && error === deps.shutdownSignal.reason) {
+          return deps.ledger.getWorktreeTask(workerId)?.status === "open" ? SHUTTING_DOWN_RESULT : { kind: "done", skipped: true };
+        }
+        if (error instanceof GitError && error.kind === "path_taken" && action.lastError) throw new Error(action.lastError);
+      }
       throw error;
     } finally {
       if (notifyOnExit) {

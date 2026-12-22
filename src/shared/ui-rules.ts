@@ -231,7 +231,7 @@ export const UI_RULES = [
   {
     id: "ui:semantic-type-roles",
     category: "foundations",
-    rule: "Shell text binds to TYPE_ROLES (@utility type-*). The document body supplies --text-body to chat, Router and portals. Desktop user messages, assistant prose, lists, reports and drafts read at 0.9375rem with regular weight, message code at 0.875rem and secondary text at --text-minor or --text-xs. Desktop Work lists use body for titles, nav for sections and label for times and states. Phone type-prose retains --text-minor. Never override --text-body.",
+    rule: "Shell text binds to TYPE_ROLES (@utility type-*). The document body supplies --text-body to chat, Router and portals. Desktop user messages, assistant prose, lists, reports and drafts read at 0.9375rem with regular weight, message code at 0.875rem and secondary text at --text-minor or --text-xs. Desktop chat Worked for and execution status lines use type-prose at body size in secondary color; other secondary text stays at --text-minor or --text-xs. Desktop Work lists use body for titles, nav for sections and label for times and states. Phone type-prose retains --text-minor. Never override --text-body.",
     whenToUse: ["Every page title, panel title, prose block, control, list row, section label, meta caption, and code surface."],
     neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Hard-coding text-body on chat or Settings text that should inherit the reading size", "Section actions larger than their sectionLabel", "Vertically centering sibling texts of different type roles in one row instead of aligning their baselines"],
     enforcedBy: [

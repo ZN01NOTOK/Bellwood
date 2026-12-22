@@ -63,6 +63,7 @@ describe("草稿存进 sessionStorage、刷新后认领回来", () => {
       JSON.stringify({ drafts: [{ key: "local:9", text: "没打开过的对话", pick: null, savedAt: Date.now() }, { key: "local:3", text: "旧", pick: null, savedAt: Date.now() }] }),
     );
     resetAutoReloadForTests();
+    expect(takeRestoredDraft("local:3")?.text).toBe("旧");
     source({ "local:3": { text: "", pick: null, target: null } });
     saveDrafts();
     expect(stored()?.drafts.map((d) => d.key)).toEqual(["local:9"]);

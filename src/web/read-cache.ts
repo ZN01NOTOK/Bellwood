@@ -128,7 +128,7 @@ function createOffscreen(qc: QueryClient) {
 }
 
 const accountHash = hashKey(ACCOUNT_QUERY_KEY);
-const accountIdOf = (status: AccountStatusView | undefined) => (status?.state === "signed_in" ? status.accountId : null);
+export const accountIdOf = (status: AccountStatusView | undefined) => (status?.state === "signed_in" ? status.accountId : null);
 
 /** Keeps this client's cache inside its budget and empties whatever stops being readable, until the returned function runs. */
 export function manageReads(qc: QueryClient): () => void {

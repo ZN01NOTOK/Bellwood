@@ -90,6 +90,7 @@ function makeDraftSlot(): DraftSlot {
   const store = createStore<string>(() => "");
   const pick = createStore<WorkerPick | null>(() => null);
   const target = createStore<string | null>(() => null);
+  const heldTarget = createStore(() => null);
   const focusRev = createStore<number>(() => 0);
   return {
     store,
@@ -111,6 +112,7 @@ function makeDraftSlot(): DraftSlot {
     clearTargetIfMatch: (sent) => {
       if (target.getState() === sent) target.setState(null);
     },
+    heldTarget,
     focusRev,
     restore: (text, workerPick) => {
       store.setState(text);

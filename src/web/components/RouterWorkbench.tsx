@@ -326,7 +326,7 @@ function TargetChip({
   );
 }
 
-/** A draft kept across a reload can name a project whose computer has not loaded yet. */
+/** A draft kept across a reload can name a project that is not loaded, or not known to be the same one, yet. */
 function unloadedTarget(targetKey: string, devices: readonly DeviceView[]) {
   const device = devices.find((d) => targetKey.startsWith(`${d.key || "local"}:`));
   return { label: "Selected project", deviceName: device?.info.name ?? null, self: device?.key === LOCAL_DEVICE };
@@ -571,6 +571,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   const sandboxCards = useFleetApprovalCards(devices, view.multiDevice);
 
   const selectedTargetKey = useStore(draft.target);
+  const targetHeld = useStore(draft.heldTarget) !== null;
 
   const stream = useMemo<FleetRouterStream>(() => {
     const inputs: RouterStreamDeviceInput[] = devices.map((d) => ({
@@ -591,8 +592,8 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     (forbiddenHostKey === activeHost.key || commands.pendingTurns.some((t) => isForbiddenPeerError(t.unsentError)));
 
   const selectedTarget = useMemo<RouterTargetCandidate | null>(
-    () => (selectedTargetKey === null ? null : (view.targets.find((t) => t.key === selectedTargetKey) ?? null)),
-    [selectedTargetKey, view.targets],
+    () => (selectedTargetKey === null || targetHeld ? null : (view.targets.find((t) => t.key === selectedTargetKey) ?? null)),
+    [selectedTargetKey, targetHeld, view.targets],
   );
 
   const composerSource = useMemo<ComposerSource>(

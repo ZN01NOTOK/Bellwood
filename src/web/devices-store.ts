@@ -6,7 +6,7 @@ import { createAutoReloader, installAutoReloadListeners, type AutoReloadEnv, typ
 import { ApiError, createClient, fetchDevices, localClient, type HubClient } from "./client.ts";
 import { reconnectDelay } from "./connection.ts";
 import { DeviceHub } from "./device-hub.ts";
-import { LOCAL_DEVICE, deviceStatus, isDeviceWritable, placeholderSelf, sameDeviceInfo, type DeviceKey, type DeviceRead, type DeviceView } from "./devices.ts";
+import { LOCAL_DEVICE, deviceStatus, isDeviceWritable, placeholderSelf, sameDeviceInfo, sameFingerprint, type DeviceKey, type DeviceRead, type DeviceView } from "./devices.ts";
 import { queryClient, useHubQueryClient } from "./query-client.ts";
 import { manageReads } from "./read-cache.ts";
 import { bindSelfDevice, onReadScopeRemoved, revokeReadScopes } from "./read-scope.ts";
@@ -219,11 +219,7 @@ export class DevicesStore {
     bindSelfDevice(infos.find((d) => d.self)?.id ?? null);
     const prevById = new Map((this.infos ?? []).map((d) => [d.id, d]));
     const listed = new Map(infos.filter((d) => !d.self).map((d) => [d.id, d.fingerprint]));
-    const gone = [...this.hubs.keys()].filter((key) => {
-      const known = this.fingerprints.get(key) ?? null;
-      const next = listed.get(key) ?? null;
-      return key !== LOCAL_DEVICE && !(listed.has(key) && (known === null || next === null || known === next));
-    });
+    const gone = [...this.hubs.keys()].filter((key) => key !== LOCAL_DEVICE && !(listed.has(key) && sameFingerprint(this.fingerprints.get(key), listed.get(key))));
     const added = new Set<DeviceHub>();
     revokeReadScopes(gone.map((device) => ({ kind: "device", device })), () => {
       this.infos = infos.map((next) => {

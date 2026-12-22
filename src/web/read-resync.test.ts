@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { StateSnapshot } from "../shared/index.ts";
 import { askDecisionDraftKey, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
 import { conversationKey, takesWrites } from "./devices.ts";
+import { draftOwners } from "./draft-owners.ts";
 import { UNLISTED_CONVERSATIONS_MAX } from "./limits.ts";
 import { onReadScopeRemoved, type ReadScope } from "./read-scope.ts";
 import { usePruneStaleDrafts } from "./shell-actions.ts";
@@ -35,9 +36,11 @@ async function opened() {
   const scopes: ReadScope[] = [];
   onTestFinished(onReadScopeRemoved((scope) => scopes.push(scope)));
   const page = renderHook(() => {
-    const drafts = useDraftStore<string>();
+    const { devices } = r.store.getSnapshot();
+    const owners = draftOwners(devices, true, null);
+    const drafts = useDraftStore<string>(true, owners);
     const staging = useStagingStore<string>();
-    usePruneStaleDrafts(r.store.getSnapshot().devices, true, null, drafts, "router", staging);
+    usePruneStaleDrafts(devices, true, null, drafts, "router", owners, staging);
     return { drafts, staging };
   });
   const owned = {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createStore, type StoreApi } from "zustand";
 import {
   ATTACHMENTS_TOO_MANY_MESSAGE,
@@ -9,8 +9,9 @@ import {
   type Attachment,
   type WorkerPick,
 } from "../shared/index.ts";
-import { registerDraftSource, takeRestoredDraft, trackUpload } from "./auto-reload.ts";
+import { dropRestoredDrafts, joinDrafts, registerDraftSource, rewriteStoredDrafts, takeRestoredDraft, trackUpload, type OwnedDraft } from "./auto-reload.ts";
 import { localClient, type HubClient } from "./client.ts";
+import type { DraftOwner, DraftOwners } from "./draft-owners.ts";
 import { createStagedPreviewPool, isStagedImageFile } from "./staged-preview.ts";
 import { STAGED_SLOTS_MAX } from "./limits.ts";
 import { ErrorNotice, errorText, newClientId, type ErrorLike } from "./format.ts";
@@ -312,12 +313,23 @@ export interface DraftSlot {
   getTarget: () => string | null;
   setTarget: (key: string | null) => void;
   clearTargetIfMatch: (sent: string | null) => void;
+  /** Whom a target kept across a reload was picked for, until it is known to lead there still. Null: it can be used. */
+  heldTarget: StoreApi<DraftOwner | null>;
   focusRev: StoreApi<number>;
   restore: (text: string, workerPick: WorkerPick | null) => void;
 }
 
-export function useDraftStore<K extends string | number>(persist = true) {
-  const slotsRef = useRef(new Map<K, { slot: DraftSlot; gc: () => void }>());
+interface DraftEntry {
+  slot: DraftSlot;
+  gc: () => void;
+  /** Takes in an earlier draft, above what was typed meanwhile. */
+  claim: (earlier: OwnedDraft) => void;
+}
+
+export function useDraftStore<K extends string | number>(persist = true, owners?: DraftOwners) {
+  const slotsRef = useRef(new Map<K, DraftEntry>());
+  const ownersRef = useRef(owners);
+  ownersRef.current = owners;
 
   const of = useCallback((key: K): DraftSlot => {
     const existing = slotsRef.current.get(key);
@@ -325,10 +337,11 @@ export function useDraftStore<K extends string | number>(persist = true) {
     for (const [k, prev] of slotsRef.current) {
       if (k !== key) prev.gc();
     }
-    const restored = persist ? takeRestoredDraft(String(key)) : null;
+    const restored = persist ? takeRestoredDraft(String(key), ownersRef.current) : null;
     const store = createStore<string>(() => restored?.text ?? "");
     const pick = createStore<WorkerPick | null>(() => restored?.pick ?? null);
     const target = createStore<string | null>(() => restored?.target ?? null);
+    const heldTarget = createStore<DraftOwner | null>(() => restored?.targetOwner ?? null);
     const focusRev = createStore<number>(() => 0);
     let subs = 0;
     const gc = () => {
@@ -350,6 +363,7 @@ export function useDraftStore<K extends string | number>(persist = true) {
     store.subscribe = trackSub(store.subscribe);
     pick.subscribe = trackSub(pick.subscribe);
     target.subscribe = trackSub(target.subscribe);
+    heldTarget.subscribe = trackSub(heldTarget.subscribe);
     focusRev.subscribe = trackSub(focusRev.subscribe);
     const keepIf = (held: boolean) => {
       if (held) slotsRef.current.set(key, entry);
@@ -363,9 +377,16 @@ export function useDraftStore<K extends string | number>(persist = true) {
       if (pick.getState() !== next) pick.setState(next, true);
       keepIf(next !== null);
     };
-    const setTarget = (next: string | null) => {
+    const setTarget = (next: string | null, heldFor: DraftOwner | null = null) => {
+      if (heldTarget.getState() !== heldFor) heldTarget.setState(heldFor, true);
       if (target.getState() !== next) target.setState(next, true);
       keepIf(next !== null);
+    };
+    const claim = (earlier: OwnedDraft) => {
+      const joined = joinDrafts(earlier, { text: store.getState(), pick: pick.getState(), target: target.getState() });
+      set(joined.text);
+      setPick(joined.pick);
+      if (target.getState() === null) setTarget(joined.target, joined.targetOwner);
     };
     const slot: DraftSlot = {
       store,
@@ -383,37 +404,55 @@ export function useDraftStore<K extends string | number>(persist = true) {
       },
       target,
       getTarget: () => target.getState(),
-      setTarget,
+      setTarget: (next) => setTarget(next),
       clearTargetIfMatch: (sent) => {
         if (sent !== null && target.getState() === sent) setTarget(null);
       },
+      heldTarget,
       focusRev,
       restore: (text, workerPick) => {
-        if (text !== "") {
-          const current = store.getState();
-          set(current.trim() === "" || current === text ? text : `${text}\n${current}`);
-        }
-        if (workerPick !== null && pick.getState() === null) setPick(workerPick);
+        claim({ text, pick: workerPick, target: null });
         focusRev.setState(focusRev.getState() + 1, true);
       },
     };
-    const entry = { slot, gc };
+    const entry: DraftEntry = { slot, gc, claim };
     slotsRef.current.set(key, entry);
     return slot;
   }, [persist]);
 
-  useEffect(
+  useLayoutEffect(
     () => persist ?
       registerDraftSource(() =>
-        [...slotsRef.current].map(
-          ([key, { slot }]) => [String(key), { text: slot.get(), pick: slot.getPick(), target: slot.getTarget() }] as const,
-        ),
+        [...slotsRef.current].map(([key, { slot }]) => {
+          const target = slot.getTarget();
+          const ownerOf = (of: string) => ownersRef.current?.of(of);
+          return [String(key), { text: slot.get(), pick: slot.getPick(), target, owner: ownerOf(String(key)), targetOwner: slot.heldTarget.getState() ?? (target === null ? undefined : ownerOf(target)) }] as const;
+        }),
       ) : undefined,
     [persist],
   );
 
-  const retain = useCallback((keep: (key: K) => boolean) => {
+  // Before the browser paints, so nothing that turns out to have ended is seen.
+  useLayoutEffect(() => {
+    if (!persist || owners === undefined) return;
+    let dropped = dropRestoredDrafts(owners.check);
+    for (const [key, { slot, claim }] of [...slotsRef.current]) {
+      const waited = takeRestoredDraft(String(key), owners);
+      if (waited !== null) claim(waited);
+      const target = slot.getTarget();
+      const heldFor = slot.heldTarget.getState();
+      if (target === null || heldFor === null) continue;
+      const stays = owners.check(target, heldFor);
+      if (stays !== undefined) slot.setTarget(stays ? target : null);
+      dropped ||= stays === false;
+    }
+    if (dropped) rewriteStoredDrafts();
+  }, [owners, persist]);
+
+  const retain = useCallback((keep: (key: K) => boolean, keepTarget: (key: string, heldFor: DraftOwner | null) => boolean = () => true) => {
     for (const [key, { slot }] of [...slotsRef.current]) {
+      const target = slot.getTarget();
+      if (target !== null && !keepTarget(target, slot.heldTarget.getState())) slot.setTarget(null);
       if (keep(key)) continue;
       // An open composer still holds this slot, so emptying it is what clears the screen.
       slot.set("");

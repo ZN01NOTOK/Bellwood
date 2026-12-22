@@ -2,21 +2,23 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { askDecisionDraftKey, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
 import { LOCAL_DEVICE, conversationKey, type DeviceView } from "./devices.ts";
+import { draftOwners } from "./draft-owners.ts";
 import { bindSelfDevice, revokeReadScope, type ReadScope } from "./read-scope.ts";
 import { usePruneStaleDrafts } from "./shell-actions.ts";
 import { projectScopeOf } from "./state-removal.ts";
 import { initialState } from "./state.ts";
-import { OSAKA, SELF, TOKYO } from "./test-reads.ts";
-import { makeConversation, makeProject } from "./test-utils.ts";
+import { OSAKA, SELF, TOKYO, device } from "./test-reads.ts";
+import { makeConversation, makePm, makeProject } from "./test-utils.ts";
 import { useDraftStore, useStagingStore } from "./upload.ts";
 
 const ROUTER = "router";
 
 function composers() {
+  const owners = draftOwners([], false, undefined);
   return renderHook(() => {
-    const drafts = useDraftStore<string>();
+    const drafts = useDraftStore<string>(true, owners);
     const staging = useStagingStore<string>();
-    usePruneStaleDrafts([], false, null, drafts, ROUTER, staging);
+    usePruneStaleDrafts([], false, null, drafts, ROUTER, owners, staging);
     return { drafts, staging };
   }).result;
 }
@@ -61,9 +63,10 @@ describe("composer drafts", () => {
   it("does not hand back a draft that a page reload had stored for a revoked computer", async () => {
     vi.resetModules();
     const entry = (key: string) => ({ key, text: `text for ${key}`, pick: null, target: null, savedAt: Date.now() });
-    const { DRAFTS_STORAGE_KEY, dropRestoredDrafts, takeRestoredDraft } = await import("./auto-reload.ts");
+    const { DRAFTS_STORAGE_KEY, dropRestoredDrafts, rewriteStoredDrafts, takeRestoredDraft } = await import("./auto-reload.ts");
     sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts: [entry(tokyo), entry(osaka)] }));
-    dropRestoredDrafts((key) => key !== tokyo);
+    expect([dropRestoredDrafts((key) => key !== tokyo), dropRestoredDrafts((key) => key !== tokyo)]).toEqual([true, false]);
+    rewriteStoredDrafts();
     expect(sessionStorage.getItem(DRAFTS_STORAGE_KEY)).not.toContain(tokyo);
     expect(takeRestoredDraft(tokyo)).toBeNull();
     expect(takeRestoredDraft(osaka)?.text).toBe(`text for ${osaka}`);
@@ -75,14 +78,15 @@ describe("composer drafts carried over a page reload", () => {
   const tokyo = (id: number) => conversationKey(TOKYO, id);
   const keys = [tokyo(1), tokyo(2), conversationKey(OSAKA, 1), ROUTER];
   const views = (...conversations: ReturnType<typeof makeConversation>[]) =>
-    [{ key: TOKYO, state: { ...initialState, phase: "ready", conversations: Object.fromEntries(conversations.map((conversation) => [conversation.id, { conversation, messages: [], hasMore: false }])) } }] as unknown as DeviceView[];
+    [{ key: TOKYO, info: device(TOKYO), state: { ...initialState, phase: "ready", pms: [makePm({ id: 1 }), makePm({ id: 2 })], conversations: Object.fromEntries(conversations.map((conversation) => [conversation.id, { conversation, messages: [], hasMore: false }])) } }] as unknown as DeviceView[];
   /** Loads the page anew, so that nothing but the browser's storage is left of the earlier one. */
   const page = async (devices: DeviceView[]) => {
     vi.resetModules();
-    const [reload, { revokeReadScope: revoke }, { usePruneStaleDrafts: prune }, upload] = await Promise.all([import("./auto-reload.ts"), import("./read-scope.ts"), import("./shell-actions.ts"), import("./upload.ts")]);
+    const [reload, { revokeReadScope: revoke }, { usePruneStaleDrafts: prune }, upload, ownership] = await Promise.all([import("./auto-reload.ts"), import("./read-scope.ts"), import("./shell-actions.ts"), import("./upload.ts"), import("./draft-owners.ts")]);
+    const owners = ownership.draftOwners(devices, false, undefined);
     const { result, unmount } = renderHook(() => {
-      const drafts = upload.useDraftStore<string>();
-      prune(devices, false, null, drafts, ROUTER);
+      const drafts = upload.useDraftStore<string>(true, owners);
+      prune(devices, false, null, drafts, ROUTER, owners);
       return drafts;
     });
     return { ...reload, revoke, drafts: result.current, unmount };

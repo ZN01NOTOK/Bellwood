@@ -116,6 +116,11 @@ export function sameDeviceInfo(a: DeviceInfo, b: DeviceInfo): boolean {
   );
 }
 
+/** A computer reinstalled under the same id is another one. No fingerprint says nothing either way. */
+export function sameFingerprint(a: string | null | undefined, b: string | null | undefined): boolean {
+  return a == null || b == null || a === b;
+}
+
 export interface OfflineNotice {
   name: string;
   lastOnlineAt: number | null;

@@ -4,9 +4,9 @@ import {
   AUTO_RELOAD_MAX_DRAFTS,
   AUTO_RELOAD_RECHECK_MS,
   isAgentVendor,
-  type PmId,
   type WorkerPick,
 } from "../shared/index.ts";
+import { storedOwner, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { byteLength } from "./format.ts";
 
 export const DRAFTS_STORAGE_KEY = "agent-hub:drafts:v1";
@@ -19,15 +19,18 @@ export interface DraftValue {
   target: string | null;
 }
 
-interface StoredDraft extends DraftValue {
-  key: string;
-  savedAt: number;
-  /** Its project, since the next page may never see the conversation listed. Absent: not known. */
-  pmId?: PmId | null;
+/** A draft with whom it was written for. The target can belong to another project than the composer does. */
+export interface OwnedDraft extends DraftValue {
+  owner?: DraftOwner;
+  targetOwner?: DraftOwner;
 }
 
-export type DraftSource = () => Iterable<readonly [string, DraftValue]>;
-type DraftOwners = (key: string) => PmId | null | undefined;
+interface StoredDraft extends OwnedDraft {
+  key: string;
+  savedAt: number;
+}
+
+export type DraftSource = () => Iterable<readonly [string, OwnedDraft]>;
 
 let pendingUploads = 0;
 let composing = false;
@@ -41,7 +44,6 @@ export function trackUpload(result: Promise<unknown>): void {
 }
 
 const sources = new Set<DraftSource>();
-let ownerOf: DraftOwners | null = null;
 let restored: Map<string, StoredDraft> | null = null;
 
 function storage(): Storage | null {
@@ -82,7 +84,7 @@ function loadRestored(now: number): Map<string, StoredDraft> {
       if (typeof key !== "string" || typeof text !== "string" || typeof savedAt !== "number" || pick === undefined) continue;
       if (target !== null && typeof target !== "string") continue;
       if (now - savedAt > AUTO_RELOAD_DRAFT_TTL_MS || isEmptyDraft({ text, pick, target })) continue;
-      const draft: StoredDraft = { key, text, pick, target, savedAt, ...(item.pmId === null || typeof item.pmId === "number" ? { pmId: item.pmId } : {}) };
+      const draft: StoredDraft = { key, text, pick, target, savedAt, owner: storedOwner(item.owner), targetOwner: storedOwner(item.targetOwner) };
       const size = byteLength(JSON.stringify(draft));
       if (bytes + size > AUTO_RELOAD_MAX_DRAFT_BYTES) continue;
       bytes += size;
@@ -106,20 +108,43 @@ function writeDrafts(store: Storage, drafts: StoredDraft[]): void {
   else store.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts }));
 }
 
-export function takeRestoredDraft(key: string): DraftValue | null {
+/** Hands a draft over once it is known to belong here; until then it waits. `targetOwner` is set while its target still has to. */
+export function takeRestoredDraft(key: string, owners?: DraftOwners): OwnedDraft | null {
   const map = restoredMap();
   const found = map.get(key);
-  if (found === undefined) return null;
+  if (found === undefined || (owners !== undefined && owners.check(key, found.owner ?? {}) !== true)) return null;
   map.delete(key);
   if (Date.now() - found.savedAt > AUTO_RELOAD_DRAFT_TTL_MS) return null;
-  return { text: found.text, pick: found.pick, target: found.target };
+  const { text, pick, target, targetOwner = {} } = found;
+  const sure = target === null || owners === undefined || owners.check(target, targetOwner) === true;
+  return { text, pick, target, ...(sure ? {} : { targetOwner }) };
 }
 
-/** Also rewrites what is stored, which still holds drafts that were already taken back into a composer. */
-export function dropRestoredDrafts(keep: (key: string, pmId: PmId | null | undefined) => boolean): void {
+/** Drops waiting drafts, and targets of waiting drafts, that `stays` rules out. Returns whether there were any. */
+export function dropRestoredDrafts(stays: (key: string, owner: DraftOwner) => boolean | undefined): boolean {
   const map = restoredMap();
-  for (const [key, { pmId }] of [...map]) if (!keep(key, pmId)) map.delete(key);
+  let dropped = false;
+  for (const [key, draft] of [...map]) {
+    const { owner = {}, target, targetOwner = {} } = draft;
+    const left = target !== null && stays(target, targetOwner) === false ? { ...draft, target: null, targetOwner: {} } : draft;
+    const gone = stays(key, owner) === false || isEmptyDraft(left);
+    if (gone) map.delete(key);
+    else map.set(key, left);
+    dropped ||= gone || left !== draft;
+  }
+  return dropped;
+}
+
+/** What is stored still holds drafts that a composer took back or that were dropped since. */
+export function rewriteStoredDrafts(): void {
   if (storage()?.getItem(DRAFTS_STORAGE_KEY) != null) saveDrafts();
+}
+
+/** What was typed before a draft came back stays below it. */
+export function joinDrafts(earlier: OwnedDraft, current: OwnedDraft): OwnedDraft {
+  const text = earlier.text === "" || current.text === earlier.text ? current.text : current.text.trim() === "" ? earlier.text : `${earlier.text}\n${current.text}`;
+  const { target, targetOwner } = current.target === null ? earlier : current;
+  return { text, pick: current.pick ?? earlier.pick, target, owner: { ...earlier.owner, ...current.owner }, targetOwner };
 }
 
 export function registerDraftSource(source: DraftSource): () => void {
@@ -127,26 +152,16 @@ export function registerDraftSource(source: DraftSource): () => void {
   return () => sources.delete(source);
 }
 
-/** Says whose each draft is when it is stored, while the page still knows. */
-export function registerDraftOwners(owners: DraftOwners): () => void {
-  ownerOf = owners;
-  return () => {
-    if (ownerOf === owners) ownerOf = null;
-  };
-}
-
 export function saveDrafts(now = Date.now()): void {
   const store = storage();
   if (store === null) return;
-  const byKey = new Map<string, StoredDraft>();
-  for (const [key, old] of restoredMap(now)) {
-    if (now - old.savedAt <= AUTO_RELOAD_DRAFT_TTL_MS) byKey.set(key, old);
-  }
+  const waiting = new Map([...restoredMap(now)].filter(([, old]) => now - old.savedAt <= AUTO_RELOAD_DRAFT_TTL_MS));
+  const byKey = new Map(waiting);
   for (const source of sources) {
     for (const [key, value] of source()) {
-      const pmId = ownerOf?.(key);
-      if (isEmptyDraft(value)) byKey.delete(key);
-      else byKey.set(key, { key, text: value.text, pick: value.pick, target: value.target, savedAt: now, ...(pmId === undefined ? {} : { pmId }) });
+      if (isEmptyDraft(value)) continue;
+      const earlier = waiting.get(key);
+      byKey.set(key, { key, ...(earlier === undefined ? value : joinDrafts(earlier, value)), savedAt: now });
     }
   }
   const kept: StoredDraft[] = [];
@@ -237,6 +252,5 @@ export function resetAutoReloadForTests(): void {
   pendingUploads = 0;
   composing = false;
   sources.clear();
-  ownerOf = null;
   restored = null;
 }

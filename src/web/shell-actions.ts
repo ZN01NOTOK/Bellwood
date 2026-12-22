@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Pm, PmId } from "../shared/index.ts";
-import { dropRestoredDrafts, registerDraftOwners } from "./auto-reload.ts";
+import { dropRestoredDrafts, rewriteStoredDrafts } from "./auto-reload.ts";
 import type { NewPmDevice } from "./components/NewPmDialog.tsx";
 import type { HubClient } from "./client.ts";
 import { LOCAL_DEVICE, conversationKey, projectDeviceLabel, type DeviceKey, type DeviceView } from "./devices.ts";
+import { draftTargetOf, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import type { ConversationRef } from "./notify.ts";
 import type { RailComputerInput } from "./rail-model.ts";
-import { cardTarget, onReadScopeRemoved, readDevice, scopeCovers, type ReadTarget } from "./read-scope.ts";
+import { cardTarget, onReadScopeRemoved, scopeCovers } from "./read-scope.ts";
 import type { SettingsComputer } from "./settings-device-target.ts";
 import type { DeviceSettings } from "./settings-model.ts";
-import { conversationPmOf } from "./state-removal.ts";
 import type { useDraftStore } from "./upload.ts";
 
 const DRAG_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"], [data-no-drag]';
@@ -34,43 +34,33 @@ interface RetainDeps {
   pendingCreated: ConversationRef | null;
 }
 
-/** Reads a conversationKey back; the Router's own key belongs to this computer and to no conversation. */
-function draftTargetOf(key: string): ReadTarget & { readonly device: DeviceKey } {
-  const slash = key.indexOf("/");
-  const id = Number(key.slice(slash + 1));
-  return { device: slash < 0 ? LOCAL_DEVICE : readDevice(key.slice(0, slash)), ...(Number.isInteger(id) ? { conversationId: id } : {}) };
-}
-
 export function usePruneStaleDrafts(
   devices: readonly DeviceView[],
   listed: boolean,
   pendingCreated: ConversationRef | null,
   drafts: ReturnType<typeof useDraftStore<string>>,
   routerDraftKey: string,
+  owners: DraftOwners,
   staging?: Pick<typeof drafts, "retain">,
 ): void {
   const prevRef = useRef<RetainDeps | null>(null);
-  const devicesRef = useRef(devices);
-  devicesRef.current = devices;
-  const ownerOf = useCallback((key: string) => {
-    const { device, conversationId } = draftTargetOf(key);
-    const state = devicesRef.current.find((d) => d.key === device)?.state;
-    return state === undefined || conversationId === undefined ? undefined : conversationPmOf(state, conversationId);
-  }, []);
-  useEffect(() => registerDraftOwners(ownerOf), [ownerOf]);
+  const ownersRef = useRef(owners);
+  ownersRef.current = owners;
   useEffect(
     () =>
       onReadScopeRemoved((scope) => {
         const keep = (key: string) => !scopeCovers(scope, draftTargetOf(key));
-        drafts.retain(keep);
-        staging?.retain(keep);
         // Stored by an earlier page, so this one may never have seen the conversation. The draft names its project itself.
-        dropRestoredDrafts((key, pmId = ownerOf(key)) => {
+        const keepStored = (key: string, { pmId = ownersRef.current.of(key).pmId }: DraftOwner) => {
           const { device, conversationId } = draftTargetOf(key);
           return !scopeCovers(scope, conversationId === undefined ? { device } : cardTarget(device, { pmId, conversationId }));
-        });
+        };
+        drafts.retain(keep, (target, heldFor) => heldFor === null ? keep(target) : keepStored(target, heldFor));
+        staging?.retain(keep);
+        dropRestoredDrafts(keepStored);
+        rewriteStoredDrafts();
       }),
-    [drafts, staging, ownerOf],
+    [drafts, staging],
   );
   useEffect(() => {
     const convs = devices.flatMap<unknown>((d) => (d.state.phase === "ready" ? [d.state.conversations, d.state.unlisted] : d.state.phase));

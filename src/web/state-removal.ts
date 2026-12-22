@@ -1,4 +1,4 @@
-import type { ConversationId, ConversationSnapshot, PmId, StateSnapshot } from "../shared/index.ts";
+import type { ConversationId, ConversationSnapshot, Pm, PmId, StateSnapshot } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
 import { UNLISTED_CONVERSATIONS_MAX } from "./limits.ts";
 import type { ReadScope } from "./read-scope.ts";
@@ -94,10 +94,14 @@ export function withoutPm(state: HubState, pmId: PmId): HubState {
   };
 }
 
+/** Numbers are used again, so only the creation time tells a project from a later one. Without it the number has to do. */
+export function listsPm(pms: readonly Pm[], id: PmId, createdAt: number | undefined): boolean {
+  return pms.some((pm) => pm.id === id && (createdAt === undefined || pm.createdAt === createdAt));
+}
+
 /** Projects a complete snapshot no longer lists, or lists as a different project under the same number. */
 export function replacedPmIds(state: HubState, snapshot: StateSnapshot): PmId[] {
-  const next = new Map(snapshot.pms.map((pm) => [pm.id, pm.createdAt]));
-  return state.pms.filter((pm) => next.get(pm.id) !== pm.createdAt).map((pm) => pm.id);
+  return state.pms.filter((pm) => !listsPm(snapshot.pms, pm.id, pm.createdAt)).map((pm) => pm.id);
 }
 
 /** What ended while its events were missed. A snapshot may leave a conversation out, so only one it marks as cleaned up counts. */

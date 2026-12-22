@@ -545,29 +545,31 @@ export function checkButtonIconInvariant(buttonSource: string, allWebFiles: read
 const PART_ELEMENTS = ["button", "input", "select", "textarea", "dialog", "svg"] as const;
 type OwnPart = (typeof PART_ELEMENTS)[number] | "alert";
 
-function attributeValue(attr: AstNode): unknown {
-  return isAstNode(attr.value) && attr.value.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
+// A null name is a spread or a computed key, which can set any prop.
+interface WrittenProp {
+  name: string | null;
+  value: unknown;
 }
 
-function jsxAttributes(attributes: readonly unknown[]): { name: unknown; value: unknown }[] {
-  return attributes.flatMap((attr) =>
-    isAstNode(attr) && attr.type === "JSXAttribute" && isAstNode(attr.name) ? [{ name: attr.name.name, value: attributeValue(attr) }] : [],
-  );
+function jsxProps(attributes: readonly unknown[]): WrittenProp[] {
+  return attributes.map((attr) => {
+    if (!isAstNode(attr) || attr.type !== "JSXAttribute" || !isAstNode(attr.name)) return { name: null, value: null };
+    const value = isAstNode(attr.value) && attr.value.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
+    return { name: typeof attr.name.name === "string" ? attr.name.name : null, value: value ?? true };
+  });
 }
 
-function possibleStrings(node: unknown): string[] {
-  const values: { value: string; start: number }[] = [];
-  collectBranchStrings(node, values);
-  return values.map((item) => item.value);
+function objectProps(node: unknown): WrittenProp[] {
+  const object = unwrapExpression(node);
+  if (object?.type !== "ObjectExpression") return [{ name: null, value: null }];
+  return (object.properties as AstNode[]).map((prop) => ({ name: objectPropertyKeyName(prop), value: prop.value }));
 }
 
-// Only attributes after the last spread are fixed, and the last one of a name wins.
-function isHiddenFileInput(attributes: readonly unknown[]): boolean {
-  const lastSpread = attributes.findLastIndex((attr) => isAstNode(attr) && attr.type === "JSXSpreadAttribute");
-  const fixed = new Map(jsxAttributes(attributes.slice(lastSpread + 1)).map((attr) => [attr.name, attr.value]));
-  if (staticStringValue(fixed.get("type")) !== "file" || !fixed.has("hidden")) return false;
+// Only props after the last unknown one are fixed, and the last one of a name wins.
+function isHiddenFileInput(props: readonly WrittenProp[]): boolean {
+  const fixed = new Map(props.slice(props.findLastIndex((prop) => prop.name === null) + 1).map((prop) => [prop.name, prop.value]));
   const hidden = fixed.get("hidden");
-  return hidden === null || unwrapExpression(hidden)?.value === true;
+  return staticStringValue(fixed.get("type")) === "file" && (hidden === true || unwrapExpression(hidden)?.value === true);
 }
 
 // Shared parts draw for every screen, but only select.tsx may render a native select.
@@ -575,12 +577,8 @@ function mayDraw(file: string, part: OwnPart): boolean {
   return part === "select" ? file === "src/web/ui/select.tsx" : file.startsWith("src/web/ui/");
 }
 
-function ownPartsOfJsx(node: AstNode): OwnPart[] {
-  const attributes = node.attributes as unknown[];
-  const element = isAstNode(node.name) && node.name.type === "JSXIdentifier" ? node.name.name : null;
-  const parts: OwnPart[] = PART_ELEMENTS.filter((part) => part === element && !(part === "input" && isHiddenFileInput(attributes)));
-  const alert = jsxAttributes(attributes).some((attr) => attr.name === "role" && possibleStrings(attr.value).includes("alert"));
-  return alert ? [...parts, "alert"] : parts;
+function ownElements(names: readonly unknown[], props: readonly WrittenProp[]): OwnPart[] {
+  return PART_ELEMENTS.filter((part) => names.includes(part) && !(part === "input" && isHiddenFileInput(props)));
 }
 
 function ownPartsOfCall(node: AstNode): OwnPart[] {
@@ -589,13 +587,24 @@ function ownPartsOfCall(node: AstNode): OwnPart[] {
   const name = callee?.type === "Identifier" ? callee.name : memberPropertyName(callee);
   if (name !== "createElement" || object?.name === "document") return [];
   const [type, props] = node.arguments as unknown[];
-  const elements = possibleStrings(type);
-  const parts: OwnPart[] = PART_ELEMENTS.filter((part) => elements.includes(part));
-  const role = findObjectProperty(unwrapExpression(props), "role");
-  return possibleStrings(role?.value).includes("alert") ? [...parts, "alert"] : parts;
+  const names: { value: string; start: number }[] = [];
+  collectBranchStrings(type, names);
+  return ownElements(names.map((item) => item.value), objectProps(props));
 }
 
-/** Controls, drawings and alerts that a file renders itself instead of taking the shared part. */
+function ownPartsOf(node: AstNode): OwnPart[] {
+  if (staticStringValue(node) === "alert") return ["alert"];
+  if (node.type === "CallExpression") return ownPartsOfCall(node);
+  if (node.type !== "JSXOpeningElement" || !isAstNode(node.name) || node.name.type !== "JSXIdentifier") return [];
+  return ownElements([node.name.name], jsxProps(node.attributes as unknown[]));
+}
+
+/**
+ * Counts what a file renders itself instead of taking the shared part, for a baseline that only goes down.
+ * An alert is any "alert" string, however it reaches the role. A control or drawing is a tag written in JSX or in `createElement`.
+ * Not a full lock: it misses a tag held in a variable, a renamed `createElement` or `jsx()`, tags in an HTML string,
+ * and another element that acts as a control (`role="button"`, `contentEditable`).
+ */
 export function findTsxOwnParts(file: string, source: string): HigGuardHit[] {
   const normalized = file.replaceAll("\\", "/");
   const { program, errors } = parseSync(file, source);
@@ -608,16 +617,18 @@ export function findTsxOwnParts(file: string, source: string): HigGuardHit[] {
       return;
     }
     if (!isAstNode(raw)) return;
-    const parts = raw.type === "JSXOpeningElement" ? ownPartsOfJsx(raw) : raw.type === "CallExpression" ? ownPartsOfCall(raw) : [];
+    const parts = ownPartsOf(raw);
     for (const part of parts) {
       if (mayDraw(normalized, part)) continue;
       hits.push({
         file: normalized,
         check: `tsx-own-${part}`,
         line: lineNumberAt(source, raw.start),
-        detail: part === "alert" ? 'role="alert"' : `<${part}>`,
+        detail: part === "alert" ? '"alert"' : `<${part}>`,
       });
     }
+    // The pieces of one static string are still one alert.
+    if (parts.includes("alert")) return;
     for (const [k, v] of Object.entries(raw)) {
       if (k !== "type" && k !== "start" && k !== "end") visit(v);
     }

@@ -1667,14 +1667,14 @@ describe("web-guard：src/web 代码守卫", () => {
       );
     `;
     expect(findTsxOwnParts("src/web/Own.tsx", own).map((hit) => hit.detail)).toEqual([
-      'role="alert"',
+      '"alert"',
       "<button>",
       "<input>",
       "<select>",
       "<textarea>",
       "<dialog>",
       "<svg>",
-      'role="alert"',
+      '"alert"',
     ]);
     expect(findTsxOwnParts("src/web/ui/own.tsx", own).map((hit) => hit.detail)).toEqual(["<select>"]);
     expect(findTsxOwnParts("src/web/ui/select.tsx", own)).toEqual([]);
@@ -1697,40 +1697,73 @@ describe("web-guard：src/web 代码守卫", () => {
     }
   });
 
-  it("lets a file input pass only when it is fixed as a hidden file input", () => {
-    const scan = (jsx: string) => findTsxOwnParts("src/web/Own.tsx", `export const Own = () => ${jsx};`).map((hit) => hit.detail);
-    for (const hidden of [
-      '<input type="file" hidden />',
-      '<input ref={picker} hidden={true} type={"file"} multiple onChange={pick} />',
-      '<input {...rest} type="file" hidden />',
-    ]) {
-      expect(scan(hidden), hidden).toEqual([]);
+  it("lets a file input pass only when it is fixed as a hidden file input, in JSX and in createElement alike", () => {
+    const scan = (code: string) => findTsxOwnParts("src/web/Own.tsx", `export const Own = () => ${code};`).map((hit) => hit.detail);
+    for (const [jsx, props] of [
+      ['type="file" hidden', '{ type: "file", hidden: true }'],
+      ['ref={picker} hidden={true} type={"file"} multiple onChange={pick}', '{ ref: picker, "hidden": true, ["type"]: "file", multiple: true, onChange: pick }'],
+      ['{...rest} type="file" hidden', '{ ...rest, type: "file", hidden: true }'],
+    ] as const) {
+      expect(scan(`<input ${jsx} />`), jsx).toEqual([]);
+      expect(scan(`React.createElement("input", ${props})`), props).toEqual([]);
     }
-    for (const shown of [
-      '<input type="file" />',
-      '<input type="file" hidden={false} />',
-      '<input type="file" hidden={closed} />',
-      '<input type="file" hidden="" />',
-      '<input type="file" hidden="until-found" />',
-      '<input type="file" className="hidden" />',
-      '<input type={disabled ? "file" : "text"} hidden />',
-      '<input type={kind} hidden />',
-      '<input type="file" hidden {...rest} />',
-      '<input type="file" {...rest} hidden />',
-      '<input type="file" hidden type="text" />',
-      '<input type="file" hidden hidden={false} />',
-    ]) {
-      expect(scan(shown), shown).toEqual(["<input>"]);
+    for (const [jsx, props] of [
+      ['type="file"', '{ type: "file" }'],
+      ['type="file" hidden={false}', '{ type: "file", hidden: false }'],
+      ['type="file" hidden={closed}', '{ type: "file", hidden: closed }'],
+      ['type="file" hidden=""', '{ type: "file", hidden: "" }'],
+      ['type="file" hidden="until-found"', '{ type: "file", hidden: "until-found" }'],
+      ['type="file" className="hidden"', '{ type: "file", className: "hidden" }'],
+      ['type={disabled ? "file" : "text"} hidden', '{ type: disabled ? "file" : "text", hidden: true }'],
+      ['type={kind} hidden', '{ type: kind, hidden: true }'],
+      ['type="file" hidden {...rest}', '{ type: "file", hidden: true, ...rest }'],
+      ['type="file" {...rest} hidden', '{ type: "file", ...rest, hidden: true }'],
+      ['type="file" hidden type="text"', '{ type: "file", hidden: true, type: "text" }'],
+      ['type="file" hidden hidden={false}', '{ type: "file", hidden: true, hidden: false }'],
+    ] as const) {
+      expect(scan(`<input ${jsx} />`), jsx).toEqual(["<input>"]);
+      expect(scan(`React.createElement("input", ${props})`), props).toEqual(["<input>"]);
+    }
+    for (const props of ["null", "props", 'open ? { type: "file", hidden: true } : null', '{ type: "file", hidden: true, [key]: value }']) {
+      expect(scan(`createElement("input", ${props})`), props).toEqual(["<input>"]);
     }
     expect(scan('<button type="file" hidden />')).toEqual(["<button>"]);
+    expect(scan('createElement("button", { type: "file", hidden: true })')).toEqual(["<button>"]);
   });
 
-  it("counts own parts made with createElement and alerts on any component", () => {
+  it("counts own parts made with createElement", () => {
     const scan = (code: string) => findTsxOwnParts("src/web/Own.tsx", code).map((hit) => hit.detail);
     expect(scan('createElement("select", null);')).toEqual(["<select>"]);
-    expect(scan('React.createElement(open ? "button" : "div", { role: "alert" });')).toEqual(["<button>", 'role="alert"']);
-    expect(scan('export const Own = () => <Panel.Body role="alert" />;')).toEqual(['role="alert"']);
+    expect(scan('React.createElement(open ? "button" : "div", { role: "alert" });')).toEqual(["<button>", '"alert"']);
     expect(scan('document.createElement("textarea"); createElement(Button, { role: "status" });')).toEqual([]);
+  });
+
+  it.each([
+    ["attribute on any component", '<Panel.Body role="alert" />'],
+    ["conditional attribute", '<p role={failed ? "alert" : undefined} />'],
+    ["template literal", "<p role={`alert`} />"],
+    ["createElement", 'createElement("p", { role: "alert" })'],
+    ["conditional spread", '<div {...(failed ? { role: "alert" } : {})} />'],
+    ["logical spread", '<div {...(failed && { role: "alert" })} />'],
+    ["object spread", '<div {...{ role: "alert" }} />'],
+    ["props in a variable", '<div {...props} />; const props = { role: "alert" }'],
+    ["role in a variable", '<p role={ROLE} />; const ROLE = "alert" as const'],
+    ["cloneElement", 'cloneElement(child, { role: "alert" })'],
+    ["helper that returns props", '<p {...errorProps()} />; const errorProps = () => ({ role: "alert" })'],
+  ])("counts an alert by its word: %s", (_form, code) => {
+    const source = `export const Own = () => ${code};`;
+    expect(findTsxOwnParts("src/web/Own.tsx", source).map((hit) => hit.check)).toEqual(["tsx-own-alert"]);
+    expect(findTsxOwnParts("src/web/ui/own.tsx", source)).toEqual([]);
+  });
+
+  it.each([
+    ["another role", '<p role="status" />'],
+    ["alertdialog", '<div role="alertdialog" />'],
+    ["the word in copy", '<p title="Turn on alerts" className="alert-row">alert</p>'],
+    ["a name", "<Alert alert={alert} />"],
+    ["a comment", '<p /* role="alert" */ />'],
+  ])("does not take %s for an alert", (_form, code) => {
+    expect(findTsxOwnParts("src/web/Own.tsx", `export const Own = () => ${code};`)).toEqual([]);
   });
 
   it("底色 bg-<名字> 只用 styles.css 定义了 --color-<名字> 的颜色（或 Tailwind 自带的色板），没定义的会渲染成透明", () => {

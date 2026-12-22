@@ -29,6 +29,21 @@ it("opens its page from the whole row, and only from the name when the row has a
   expect(document.querySelector("button button")).toBeNull();
 });
 
+it("points onward only when the row opens a page or unfolds, not when it acts in place", async () => {
+  const out = vi.fn();
+  const arrows = (label: RegExp) => screen.getByRole("button", { name: label }).querySelectorAll("svg").length;
+  render(
+    <>
+      <TargetSettingsRow label="Switch account" onOpen={() => {}} />
+      <TargetSettingsRow label="Skills" expanded onOpen={() => {}} />
+      <TargetSettingsRow label="Sign out" acts onOpen={out} />
+    </>,
+  );
+  expect([arrows(/Switch account/), arrows(/Skills/), arrows(/Sign out/)]).toEqual([1, 1, 0]);
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(out).toHaveBeenCalledTimes(1);
+});
+
 it("shows a check only after a copy that worked", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const copy = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -82,7 +97,7 @@ function SignOut({ onOut, onClose }: { onOut: () => void; onClose: () => void })
   const [asks, setAsks] = useState(false);
   return (
     <TargetWindow open label="Settings" width="settings" onClose={onClose}>
-      <TargetSettingsRow label="Sign out" onOpen={() => setAsks(true)} question={asks ? { text: "Sign out of Codex?", verb: "Sign out", onConfirm: onOut, onCancel: () => setAsks(false) } : null} />
+      <TargetSettingsRow label="Sign out" acts onOpen={() => setAsks(true)} question={asks ? { text: "Sign out of Codex?", verb: "Sign out", onConfirm: onOut, onCancel: () => setAsks(false) } : null} />
     </TargetWindow>
   );
 }

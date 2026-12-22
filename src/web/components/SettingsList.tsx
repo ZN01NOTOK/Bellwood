@@ -245,6 +245,8 @@ type TargetSettingsRowProps = TargetRowName & (
       control?: ReactNode;
       /** Opens the page of this row. The whole row does it unless the row has another control. */
       onOpen?: () => void;
+      /** The row does or asks something right here instead of opening a page, such as Sign out or Archive, so it has no arrow. */
+      acts?: boolean;
       /** The row unfolds what is under it instead of opening a page. */
       expanded?: boolean;
       busy?: boolean;
@@ -259,6 +261,7 @@ type TargetSettingsRowProps = TargetRowName & (
       inlineAction?: undefined;
       control?: undefined;
       onOpen?: undefined;
+      acts?: undefined;
       expanded?: undefined;
       busy?: undefined;
       question?: undefined;
@@ -294,7 +297,7 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
 }
 
 /** Target look: a name on the left and at most one value and one control on the right. */
-export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, expanded, busy = false, question, columns, error }: TargetSettingsRowProps) {
+export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, columns, error }: TargetSettingsRowProps) {
   const name = useId();
   const note = useId();
   const row = useRef<HTMLDivElement>(null);
@@ -310,11 +313,12 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
   const valueText = hasValue && <span className="t-set-value" title={typeof value === "string" ? value : undefined}>{value}</span>;
   const loader = <span className="t-set-busy"><TargetLoader size="button" /></span>;
   const opens = onOpen !== undefined;
+  const turns = opens && !acts;
   const main = (
     <>
       {busy && !hasValue && loader}
       {nameText}
-      {(opens || !hasControl) && (hasValue || opens) && <span className="t-set-end">{busy && hasValue && loader}{valueText}{opens && <span className="t-set-turn"><Turn /></span>}</span>}
+      {(opens || !hasControl) && (hasValue || turns) && <span className="t-set-end">{busy && hasValue && loader}{valueText}{turns && <span className="t-set-turn"><Turn /></span>}</span>}
     </>
   );
   if (asks) {

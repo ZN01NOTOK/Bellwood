@@ -1,7 +1,6 @@
 import { LRUCache } from "lru-cache";
-import { createContext } from "react";
 import { createStore, useStore } from "zustand";
-import type { MessageId, PendingDecision, PmId, TaskGraphId, TaskNodeKey } from "../shared/index.ts";
+import type { MessageId, PendingDecision, TaskGraphId, TaskNodeKey } from "../shared/index.ts";
 import { DECISION_DRAFTS_MAX } from "./limits.ts";
 import { cardTarget, onReadScopeRemoved, readDevice, scopeCovers, type CardOwner, type ReadScope } from "./read-scope.ts";
 
@@ -13,9 +12,6 @@ interface Draft {
   readonly text: string;
   readonly owner: CardOwner;
 }
-
-/** The project whose conversation is on screen, for the cards in it. */
-export const CardProject = createContext<PmId | null | undefined>(undefined);
 
 const cache = new LRUCache<string, Draft>({ max: DECISION_DRAFTS_MAX });
 const store = createStore<DecisionDraftsState>(() => ({ drafts: {} }));

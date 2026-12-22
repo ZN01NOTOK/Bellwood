@@ -1,7 +1,8 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { PmId, ServerInfo } from "../shared/index.ts";
 import { defaultLookOf, type SlimeLook } from "../shared/slimes.ts";
 import { localClient, type HubClient } from "./client.ts";
+import type { CardOwner } from "./read-scope.ts";
 import { ServerInfoProvider } from "./server-info.tsx";
 
 const ClientContext = createContext<HubClient>(localClient);
@@ -17,6 +18,16 @@ export function DeviceScope({ client, server, children }: { client: HubClient; s
 export function useClient(): HubClient {
   return useContext(ClientContext);
 }
+
+const OwnerContext = createContext<CardOwner>({});
+
+/** Whose content is inside. What is typed into it or opened from it ends with this owner. */
+export function ContentOwner({ pmId, conversationId, children }: CardOwner & { children: ReactNode }) {
+  const owner = useMemo(() => ({ pmId, conversationId }), [pmId, conversationId]);
+  return <OwnerContext.Provider value={owner}>{children}</OwnerContext.Provider>;
+}
+
+export const useContentOwner = (): CardOwner => useContext(OwnerContext);
 
 export type DeviceScopeLookup = (deviceKey: string) => { client: HubClient; server: ServerInfo } | null;
 

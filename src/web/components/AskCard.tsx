@@ -1,5 +1,5 @@
 import { PencilLine } from "../ui/icons.ts";
-import { memo, useContext, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import {
   CONFIRM_REJECT_OPTION,
   sentFilesOf,
@@ -9,8 +9,8 @@ import {
   type ExtractedAskCard,
   type MessageId,
 } from "../../shared/index.ts";
-import { CardProject, askDecisionDraftKey, cardAnswerKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
-import { useClient } from "../device-scope.tsx";
+import { askDecisionDraftKey, cardAnswerKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
+import { useClient, useContentOwner } from "../device-scope.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 import { errorLine, errorText, errorTitle, newClientId, type ErrorLike } from "../format.ts";
 import { useReadMutation } from "../data-view.ts";
@@ -42,7 +42,7 @@ export const AskCard = memo(function AskCard({
   const gateRef = card.gateRef;
   const draftKey = askDecisionDraftKey(client.device, messageId);
   const draft = useDecisionDraft(draftKey);
-  const owner = { pmId: useContext(CardProject), conversationId };
+  const owner = { pmId: useContentOwner().pmId, conversationId };
   const hasOptions = card.options.length > 0;
   const [submitted, setSubmitted] = useState<{ chosenOption?: string; note?: string } | null>(null);
   const [err, setErr] = useState<ErrorLike | null>(null);

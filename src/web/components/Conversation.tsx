@@ -10,8 +10,7 @@ import { Button } from "../ui/button.tsx";
 import { ChevronDown } from "../ui/icons.ts";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
-import { CardProject } from "../decision-drafts.ts";
-import { useClient } from "../device-scope.tsx";
+import { ContentOwner, useClient } from "../device-scope.tsx";
 import { readDevice } from "../read-scope.ts";
 import { useAskHistory } from "../useAskHistory.ts";
 import { useMobileDraftMove, type SideChatSend } from "../use-side-chat.ts";
@@ -284,7 +283,7 @@ export const Conversation = memo(function Conversation({
       {top}
       {notices}
       {error && <div role="alert" className="px-5 py-2 text-minor text-danger">{error}</div>}
-      <div className="relative min-h-0 flex-1"><CardProject value={view.conversation.pmId}>
+      <div className="relative min-h-0 flex-1"><ContentOwner pmId={view.conversation.pmId} conversationId={view.conversation.id}>
         <MessageList
           key={jump.anchor}
           messages={messages}
@@ -309,7 +308,7 @@ export const Conversation = memo(function Conversation({
           streamSource={streamSource}
           streamingText={detached ? null : session?.streamingText ?? null}
         />
-      </CardProject></div>
+      </ContentOwner></div>
       <div className="chat-column pointer-events-none relative z-10 -mt-6.5 w-full shrink-0 composer-dock *:pointer-events-auto">
         {entry.pm?.archivedAt != null ? (
           <ArchivedBanner key={entry.pm.id} pmId={entry.pm.id} archivedAt={entry.pm.archivedAt} />

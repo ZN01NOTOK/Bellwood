@@ -116,15 +116,18 @@ function markRemoved(epoch: Epoch, entity: string): void {
   epoch.forgotten = at;
 }
 
-/** Captures the authorization a request starts under; the result turns false for good once that access ends. */
-export function holdRead({ device, pmId, projectId, conversationId }: ReadTarget): () => boolean {
+/** Captures the authorization a request or an open file starts under; the result turns false for good once that access ends. */
+export function holdRead({ device, pmId, projectId, conversationId, unattributed }: ReadTarget): () => boolean {
   const key = device ?? THIS_COMPUTER;
   epochOf(key);
   const started = clock;
   const entities = [...(pmId == null ? [] : [`pm:${pmId}`]), ...(projectId === undefined ? [] : [`project:${projectId}`]), ...(conversationId === undefined ? [] : [`conversation:${conversationId}`])];
   return () => {
     const { since, removed, forgotten } = epochOf(key);
-    return since <= started && entities.every((entity) => (removed.get(entity) ?? forgotten) <= started);
+    if (since > started || entities.some((entity) => (removed.get(entity) ?? forgotten) > started)) return false;
+    if (!unattributed) return true;
+    // As in coverageOf: with no project known, the end of any may be the end of this.
+    return forgotten <= started && ![...removed].some(([entity, at]) => at > started && (conversationId === undefined || entity.startsWith("pm:")));
   };
 }
 

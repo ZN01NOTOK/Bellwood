@@ -21,8 +21,7 @@ import { workerStatusOf } from "../worker-status.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { conversationSource } from "../composer-suggest.ts";
-import { CardProject } from "../decision-drafts.ts";
-import { useClient } from "../device-scope.tsx";
+import { ContentOwner, useClient } from "../device-scope.tsx";
 import { CircleX, Info } from "../ui/icons.ts";
 import { PanelState } from "../ui/panel.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
@@ -222,7 +221,7 @@ export const WorkerConversation = memo(function WorkerConversation({
               </div>
             )
           ) : (
-            <div className="relative min-h-0 flex-1"><CardProject value={view.conversation.pmId}>
+            <div className="relative min-h-0 flex-1"><ContentOwner pmId={view.conversation.pmId} conversationId={view.conversation.id}>
               <MessageList
                 intro={view.workerKind === "side_chat" ? <SideChatIntroMessage pmName={pm.name} /> : undefined}
                 messages={view.messages}
@@ -243,7 +242,7 @@ export const WorkerConversation = memo(function WorkerConversation({
                 footer={failureFooter}
                 leanReports
               />
-            </CardProject></div>
+            </ContentOwner></div>
           )}
           <div className="chat-column pointer-events-none relative z-10 -mt-6 w-full shrink-0 composer-dock *:pointer-events-auto empty:hidden">
             {facts !== undefined && <WorkerEvidence worker={facts} draft={draft} staging={staging} ended={phase === "ended"} />}

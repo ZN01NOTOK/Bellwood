@@ -1,8 +1,12 @@
 import { renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { serverInfoFor } from "../shared/index.ts";
+import { localClient } from "./client.ts";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
+import type { WorkPanelPreview } from "./file-preview-host.tsx";
 import { PROJECT_FILES_VISITS_MAX } from "./limits.ts";
 import { usePanelVisits } from "./panel-visits.ts";
+import { holdRead, revokeReadScope } from "./read-scope.ts";
 import { initialState, reducer } from "./state.ts";
 import { makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
@@ -18,13 +22,13 @@ function fixture(key = "local", removed = false, archived = false) {
   return { state, key, status: "online" };
 }
 
-function useVisit({ id, current }: { id: string; current: ReturnType<typeof fixture> }) {
+function useVisit({ id, current, preview = null }: { id: string; current: ReturnType<typeof fixture>; preview?: WorkPanelPreview | null }) {
   const model = {
-    current, routedDevice: current, fleet: { devices: [current] },
+    current, routedDevice: current, fleet: { devices: [current] }, hub: { client: localClient },
     navigation: { nav: { filesVisit: id, pageId: id } }, route: { view: "files", pmId: 1 },
   } as unknown as ShellModel;
-  const content = { active: { pm: current.state.pms[0] }, workTab: "active" } as ShellContent;
-  return usePanelVisits(model, content, host, null);
+  const content = { active: { pm: current.state.pms[0] }, workTab: "active", view: { messages: [{ id: 7 }] } } as unknown as ShellContent;
+  return usePanelVisits(model, content, { ...host, activePreview: preview }, null);
 }
 
 it("evicts old visits without reusing a different search", () => {
@@ -50,3 +54,30 @@ it.each([fixture("remote"), fixture("local", true), fixture("local", false, true
     expect(result.current.files?.initial).toBeUndefined();
   },
 );
+
+it.each([[1, undefined], [2, location]])("forgets the folder, search and file left open in a project only with that project %#", (pmId, kept) => {
+  const current = fixture();
+  const { result, rerender } = renderHook(useVisit, { initialProps: { id: "source", current } });
+  result.current.remember(location);
+  rerender({ id: "away", current });
+  // The next project already has the number, so the list of projects alone does not tell.
+  revokeReadScope({ kind: "project", device: "local", pmId, projectIds: [pmId], conversationIds: [] });
+  rerender({ id: "source", current });
+  expect(result.current.files?.initial).toEqual(kept);
+});
+
+const cleanedUp = (conversationId: number) => ({ kind: "conversation", device: "local", pmId: 1, conversationId }) as const;
+
+it.each([[cleanedUp(5), false], [cleanedUp(6), true]] as const)("brings back a file left open only if its own conversation is still there %#", (ended, back) => {
+  const current = fixture();
+  const preview: WorkPanelPreview = {
+    origin: "conversation", returnLabel: null, held: holdRead({ device: "local", pmId: 1, conversationId: 5 }), scope: { client: localClient, server: serverInfoFor("linux") },
+    file: { name: "note.md", mime: "text/markdown", size: 1, url: "/note.md", target: { kind: "sent", messageId: 7, index: 0 } },
+  };
+  const { rerender } = renderHook(useVisit, { initialProps: { id: "read", current, preview } as Parameters<typeof useVisit>[0] });
+  rerender({ id: "away", current });
+  host.openPreview.mockClear();
+  revokeReadScope(ended);
+  rerender({ id: "read", current });
+  expect(host.openPreview.mock.calls).toEqual(back ? [[preview]] : []);
+});

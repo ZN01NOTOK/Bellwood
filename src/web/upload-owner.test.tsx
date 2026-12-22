@@ -1,12 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { resetAutoReloadForTests } from "./auto-reload.ts";
 import { queryClient, resetQueryClient } from "./query-client.ts";
-import { FIRST, OTHER, REPLACED, fleet, paired, serve, type World } from "./test-fleet.ts";
+import { FIRST, OTHER, REPLACED, fleet, hear, paired, serve, settle, type World } from "./test-fleet.ts";
 import { OSAKA, SELF, TOKYO, device } from "./test-reads.ts";
-import { FakeWebSocket, installFakeWebSocket, makeAttachment, type Reply } from "./test-utils.ts";
+import { installFakeWebSocket, makeAttachment, type Reply } from "./test-utils.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 
 const TEXT = "read these";
@@ -31,10 +31,6 @@ function serveSlowly(world: World) {
     return answer(input, init);
   });
 }
-const settle = () => act(async () => {
-  for (const ws of FakeWebSocket.instances) if (ws.readyState === 0) ws.open();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-});
 async function answerUploads(reply?: Reply) {
   while (waiting.length > 0) {
     waiting.splice(0).forEach((finish) => finish(reply));
@@ -59,15 +55,9 @@ async function open(world: World, hash: string) {
   await waitFor(() => expect(main()).toBeEnabled());
   await settle();
 }
-/** The open page hears of a change the way it does in use. */
 async function change(world: World) {
   serveSlowly(world);
-  act(() => FakeWebSocket.instances.filter((ws) => ws.readyState === 1).forEach((ws) => ws.push({ type: "resync" })));
-  if (world.account !== undefined) await act(() => queryClient.invalidateQueries({ queryKey: ["account"] }));
-  // The list of computers is read again whenever the connection to this one returns.
-  if (world.devices !== undefined) act(() => FakeWebSocket.instances.filter((ws) => ws.readyState === 1 && !ws.url.includes("/d/")).forEach((ws) => ws.drop()));
-  await settle();
-  await settle();
+  await hear(world);
 }
 async function compose(count: number) {
   fireEvent.change(main(), { target: { value: main().value + TEXT } });

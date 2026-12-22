@@ -1,6 +1,7 @@
 import { memo, useRef, useState } from "react";
 import type { PmId, TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
+import { ContentOwner } from "../device-scope.tsx";
 import { cardAnswerKey, clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
 import { useReadMutation } from "../data-view.ts";
@@ -87,13 +88,15 @@ export const GateDecisionCard = memo(function GateDecisionCard({
       className="overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2 [contain:layout_style]"
     >
       {showQuestion && <p className="type-panel-title mb-1 wrap-anywhere text-foreground">{node.gateQuestion}</p>}
-      <CardBody
-        text={node.gateSummaryMd ?? ""}
-        titleText={node.gateQuestion ?? ""}
-        deliverables={node.artifact?.deliverables}
-        className="mb-3"
-        textClassName="type-prose text-foreground"
-      />
+      <ContentOwner pmId={pmId}>
+        <CardBody
+          text={node.gateSummaryMd ?? ""}
+          titleText={node.gateQuestion ?? ""}
+          deliverables={node.artifact?.deliverables}
+          className="mb-3"
+          textClassName="type-prose text-foreground"
+        />
+      </ContentOwner>
       {hasOptions && (
         <div className={OPTION_LIST}>
           {node.gateOptions.map((opt, idx) => {

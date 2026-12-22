@@ -11,9 +11,10 @@ import { ChevronRight, X } from "../ui/icons.ts";
 import { PanelBody, PanelRow, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import type { ActiveWork } from "../work-panel-model.ts";
-import { workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
+import { workerWorkStatusOf, WORK_STATUS_LABEL, WORK_STATUS_META } from "../work-status.ts";
+import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 import { GraphCard, useGraphStepActivation } from "./GraphCard.tsx";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export interface ActiveTabProps {
   work: ActiveWork;
@@ -44,6 +45,7 @@ function WorkerListSection({
   onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
   closingSideChatIds?: ReadonlySet<ConversationId>;
 }): React.ReactElement | null {
+  const wordShown = useStatusWordShown();
   if (entries.length === 0) return null;
   return (
     <PanelSection density="lg" aria-label={label}>
@@ -72,6 +74,7 @@ function WorkerListSection({
                 <span className="min-w-0 flex-1 truncate text-left" title={worker.title}>
                   {title}
                 </span>
+                {wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, worker.workerId, "row")}>{WORK_STATUS_META[status].detailLabel}</span>}
                 <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
               </PanelRow>
               {closable && (

@@ -15,7 +15,7 @@ import { useNow } from "../useNow.ts";
 import { WORK_STATUS_LABEL, WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 
@@ -185,7 +185,7 @@ export function WorkerDetailHeader({
           <h1 title={title} className="type-panel-title min-w-0 truncate text-foreground">
             {title}
           </h1>
-          <span className={showLabel ? "type-work-meta max-w-[50%] shrink-0 truncate text-muted-foreground" : "sr-only"} title={label}>
+          <span className={showLabel ? "type-work-meta max-w-[50%] shrink-0 truncate text-muted-foreground" : "sr-only"} title={label} {...(display !== null && glyphlessStatusData(display, workerId, "header"))}>
             {showLabel || outcome || status === null ? label : WORK_STATUS_LABEL[status]}
           </span>
         </div>

@@ -482,12 +482,13 @@ describe("ActiveTab", () => {
       if (index < 2) expect(card).not.toHaveTextContent(label);
       else expect(card).toHaveTextContent(label);
       expect(within(card).getByRole("button", { name: new RegExp(label) })).toHaveAttribute("title", expect.stringContaining(label));
-      expect(card.querySelector(".work-status-icon")).not.toBeNull();
+      expect(card.querySelector(".work-status-icon") !== null).toBe(label !== "Flagged");
     }
     expect(liveCards[0]!.querySelector("svg[data-status=done]")).toHaveAttribute("stroke", "var(--graph-done-ink)");
     expect(liveCards[1]!.querySelector("svg[data-status=running].loading-ring path")).not.toBeNull();
     expect(liveCards[2]!.querySelector("svg[data-status=flagged]")).toBeNull();
-    expect(liveCards[2]!.querySelector("[data-status=flagged]")).not.toBeNull();
+    expect(liveCards[2]).toHaveAttribute("data-status", "flagged");
+    expect(liveCards[2]).toHaveTextContent("Flagged");
     expect(liveCards[3]!.querySelector(".work-live-card-main svg[data-status=failed]")).toHaveAttribute("stroke", "var(--graph-failed-ink)");
     expect(liveCards[4]!.querySelector("svg[data-status=pending]")).toHaveAttribute("stroke", "var(--muted-foreground)");
     expect(container.querySelector('[data-live-step="a"] .work-live-card-main')).toBeDisabled();
@@ -554,7 +555,7 @@ describe("ActiveTab", () => {
     }
   });
 
-  it("draws the eight status glyphs with the shared ink on phone, and gives flagged its word alone", () => {
+  it("draws the eight status glyphs with the shared ink on phone and renders nothing for flagged", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(
@@ -568,8 +569,7 @@ describe("ActiveTab", () => {
       expect(svg.getAttribute("fill"), status).toBe("none");
       expect(svg.getAttribute("stroke-width"), status).toBe("1.25");
     }
-    expect(container.querySelector('svg[data-status="flagged"]')).toBeNull();
-    expect(container.querySelector('[data-status="flagged"]')).not.toBeNull();
+    expect(container.querySelector('[data-status="flagged"]')).toBeNull();
     expect(container.querySelector('svg[data-status="failed"]')).toHaveAttribute("stroke", "var(--graph-failed-ink)");
     expect(container.querySelector('svg[data-status="waiting_pm"]')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
     expect(container.querySelector('svg[data-status="pending"]')).toHaveAttribute("stroke", "var(--muted-foreground)");

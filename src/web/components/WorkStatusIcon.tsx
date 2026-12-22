@@ -16,6 +16,11 @@ export function workStatusData(status: WorkStatus, workerId?: WorkerId | null, s
   };
 }
 
+// A status without a mark has no icon to carry its attributes, so its word carries them instead.
+export function glyphlessStatusData(status: WorkStatus, workerId?: WorkerId | null, source?: WorkStatusSource) {
+  return WORK_STATUS_GLYPHS[status].shape === null ? workStatusData(status, workerId, source) : {};
+}
+
 export function WorkStatusIcon({
   status,
   textOnly = false,
@@ -28,13 +33,14 @@ export function WorkStatusIcon({
   workerId?: WorkerId | null | undefined;
   statusSource?: WorkStatusSource | undefined;
   className?: string;
-}): React.ReactElement {
+}): React.ReactElement | null {
   const mobile = useMobileShell();
   const props = {
     "aria-hidden": true,
     ...workStatusData(status, workerId, statusSource),
     className: cn("work-status-icon", className),
   } as const;
-  if (WORK_STATUS_GLYPHS[status].shape === null || (!mobile && textOnly)) return <span {...props} />;
+  if (WORK_STATUS_GLYPHS[status].shape === null) return null;
+  if (!mobile && textOnly) return <span {...props} />;
   return <WorkStatusGlyph status={status} {...props} />;
 }

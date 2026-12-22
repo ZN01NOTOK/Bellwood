@@ -100,3 +100,40 @@ describe("status word visibility is decided once", () => {
     expect(violations).toEqual([]);
   });
 });
+
+// Every file that renders a status glyph must decide its status word through useStatusWordShown,
+// or be listed here with the reason its icon cannot show a status without its word.
+const GLYPH_RENDER = /<WorkStatusIcon\b|<WorkStatusGlyph\b|\bWORK_STATUS_GLYPHS\b/;
+const WORD_POLICY = /\buseStatusWordShown\(/;
+const WORD_ALLOWLIST: ReadonlyArray<{ file: string; reason: string }> = [
+  { file: "src/web/components/WorkStatusIcon.tsx", reason: "Defines the status icon that surfaces render; each surface's word decision is checked at its own call site." },
+  { file: "src/web/components/Sidebar.tsx", reason: "Renders only the running glyph for the Router working indicator; running has no status word on any shell." },
+  { file: "src/web/components/ProjectList.tsx", reason: "Renders only the running glyph beside a working project; running has no status word, and flagged cannot reach this row." },
+  { file: "src/web/components/WorkOverviewRows.tsx", reason: "The row label span shows the status word for every non-running status on both shells, so flagged shows its word through that label." },
+  { file: "src/web/components/WorkRecords.tsx", reason: "RecordRow always prints a status sub line (the active label or outcomeLabel), so flagged shows its label on both shells." },
+  { file: "src/web/components/WorkerRolesRow.tsx", reason: "recentWorkerStatusView yields only failed, waiting_pm, running or done, so flagged cannot reach the icon; the stateText beside it always renders." },
+  { file: "src/web/components/TurnProgress.tsx", reason: "Checklist items map only to done, running, pending or cancelled (CHECKLIST_WORK_STATUS), so flagged cannot reach the icon." },
+  { file: "src/web/components/GraphActions.tsx", reason: "The user-action row always renders a fixed waiting icon; flagged cannot reach it." },
+  { file: "src/web/components/GraphDeliveryRow.tsx", reason: "The delivery row always renders a fixed waiting_pm icon; flagged cannot reach it." },
+  { file: "src/web/components/GraphSlotQueueRows.tsx", reason: "The slot queue row always renders a fixed pending icon; flagged cannot reach it." },
+  { file: "src/web/components/ThreadCard.tsx", reason: "The thread card renders only a fixed done icon; flagged cannot reach it." },
+  { file: "src/web/components/UserBlockerCard.tsx", reason: "The blocker card renders only done or waiting icons; flagged cannot reach it." },
+];
+
+describe("every status glyph call site decides its word", () => {
+  const renderers = sources.filter((file) => file !== GLYPH_SOURCE && GLYPH_RENDER.test(codes.get(file)!));
+
+  it("gives each glyph-rendering file a word policy or a reasoned allowlist entry", () => {
+    const listed = new Set(WORD_ALLOWLIST.map((entry) => entry.file));
+    const violations = renderers.filter((file) => !WORD_POLICY.test(codes.get(file)!) && !listed.has(file));
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps every allowlist entry real, reasoned and free of a word policy it does not need", () => {
+    for (const entry of WORD_ALLOWLIST) {
+      expect(renderers, entry.file).toContain(entry.file);
+      expect(entry.reason.trim().length, entry.file).toBeGreaterThanOrEqual(40);
+      expect(WORD_POLICY.test(codes.get(entry.file)!), entry.file).toBe(false);
+    }
+  });
+});

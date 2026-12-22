@@ -45,13 +45,9 @@ describe("WorkStatusIcon", () => {
     }
   });
 
-  it("draws no mark for flagged and keeps its status on the word", () => {
+  it("renders nothing for flagged, leaving the status word to its surface", () => {
     const { container } = render(<WorkStatusIcon status="flagged" workerId={23} statusSource="card" />);
-    expect(container.querySelector("svg")).toBeNull();
-    const span = container.firstElementChild!;
-    expect(span).toHaveAttribute("data-work-status", "flagged");
-    expect(span).toHaveAttribute("data-status", "flagged");
-    expect(span).toHaveAttribute("aria-hidden", "true");
+    expect(container.innerHTML).toBe("");
   });
 
   it("spins the running arc over a light track and dashes the pending ring", () => {

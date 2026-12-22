@@ -17,7 +17,7 @@ import { CompletedGroupRow, CompletedItemRow, DayLabel } from "./CompletedTab.ts
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import type { WorkOverviewProps } from "./WorkOverview.tsx";
-import { workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export type DesktopProps = WorkOverviewProps & { access: WorkAccess };
 
@@ -37,7 +37,8 @@ export function RecordRow({ title, sub, action, icon, status, live, statusInTitl
   status?: WorkStatus | null; live?: boolean; statusInTitle?: boolean;
 }) {
   const textOnly = !live && status !== "done";
-  const data = status && textOnly ? workStatusData(status) : undefined;
+  // The word carries the status whenever no glyph is drawn beside it (text-only, or a mark-less status).
+  const data = status ? (textOnly ? workStatusData(status) : glyphlessStatusData(status)) : undefined;
   const lead = status === undefined ? icon : status && !textOnly && <WorkStatusIcon status={status} />;
   const text = <span className="work-record-text flex min-w-0 flex-1 flex-col text-left">
     <span className="type-work-title truncate" title={title} {...(statusInTitle && data)}>{title}</span>

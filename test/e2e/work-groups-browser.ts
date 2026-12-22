@@ -174,6 +174,7 @@ export function registerGroupTests(browser: () => Browser, root: string) {
     void it("desktop Work distinguishes live flags from history in " + theme, t => flags(t, browser(), join(root, theme), theme));
   }
   void it("phone Work shows failed, cancelled, waiting and PM-waiting words", { timeout: 30000 }, async t => phoneStatuses(t, browser(), join(root, "phone-statuses")));
+  void it("phone Work shows the flagged word on a standalone flagged Worker", { timeout: 30000 }, async t => phoneFlagged(t, browser(), join(root, "phone-flagged")));
   void it("desktop Work shows distinct waits, neutral groups and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
   void it("desktop group coexists with graphs and user decisions", async t => coexist(t, browser(), join(root, "coexist")));
   void it("desktop group retained evidence and empty roster", async t => retained(t, browser(), join(root, "retained")));
@@ -267,7 +268,7 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
   const header = panel(page).locator("header");
-  assert.equal(await header.locator('[data-status="flagged"] svg').count(), 0);
+  assert.equal(await header.locator('svg[data-status="flagged"], [data-status="flagged"]').count(), 1);
   assert.match(await header.innerText(), /Flagged for PM/);
   await back(page);
   await live.and(page.locator(":focus")).waitFor();
@@ -559,6 +560,34 @@ async function phoneStatuses(t: TestContext, browser: Browser, dir: string) {
     await shownText(header.locator("span").last(), text);
     await panelOf.getByRole("button", { name: /^Back/ }).first().click();
   }
+}
+
+async function phoneFlagged(t: TestContext, browser: Browser, dir: string) {
+  const home = join(dir, "home");
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
+    const pm = s.pm("primary", "Browser trials", s.repo("primary"));
+    s.ids.session = pm.sessionId;
+    const issue = workerReport("有问题", "Needs a test profile", { question: "Which profile?" });
+    const worker = s.worker(pm, undefined, "Standalone trial", "Check the browser", issue);
+    s.ids.live = worker.id;
+    s.ids.conversation = worker.workerConversationId;
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, serviceWorkers: "block", reducedMotion: "reduce" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(4500);
+  await page.goto(server.loginUrl);
+  await page.goto(server.origin + "/#/c/" + ids["c.primary"]);
+  await page.getByRole("button", { name: /^Show work panel/ }).click();
+  // The phone Active tab lists workers as named buttons without a data-work-row key.
+  const live = page.locator(".work-panel:visible").getByRole("button", { name: /^Standalone trial,/ });
+  await live.waitFor();
+  const word = live.getByText("Flagged for PM", { exact: true });
+  await word.waitFor();
+  const box = await word.boundingBox();
+  assert.ok(box && box.width > 4 && box.height > 4, "flagged word visible on phone");
+  assert.equal(await live.locator("svg:not(.work-row-chevron)").count(), 0);
 }
 
 async function listStates(t: TestContext, browser: Browser, dir: string) {

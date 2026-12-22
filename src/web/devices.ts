@@ -55,6 +55,14 @@ export function isDeviceWritable(status: DeviceStatus | undefined, state: Pick<H
   return status === "online" && state.phase === "ready" && state.connection === "open";
 }
 
+/** What a screen may show and do with one computer. Unlike isDeviceWritable, `writable` needs proof that the link reaches the computer. */
+export interface DeviceRead {
+  readonly status: DeviceStatus;
+  /** While online this stays at the moment it came online, so live updates do not re-render its readers. */
+  readonly lastOnlineAt: number | null;
+  readonly writable: boolean;
+}
+
 export function isReadOnly(status: DeviceStatus): boolean {
   return status === "offline" || status === "unreachable";
 }

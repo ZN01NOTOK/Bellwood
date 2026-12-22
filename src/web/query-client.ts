@@ -21,6 +21,8 @@ function createHubQueryClient(): QueryClient {
       },
       mutations: {
         retry: false,
+        // Variables can hold keys and file text, so a finished write is not kept after its form closes.
+        gcTime: 0,
       },
     },
   });
@@ -39,7 +41,7 @@ export function onResetQueryClient(fn: () => void): void {
 
 export function resetQueryClient(): void {
   queryClient.clear();
-  generations.delete(queryClient);
+  generations.get(queryClient)?.clear();
   for (const fn of resetListeners) fn();
 }
 
@@ -56,6 +58,7 @@ export interface QueryGeneration {
 }
 
 const generations = new WeakMap<QueryClient, LRUCache<string, QueryGeneration>>();
+let highestDropped = 0;
 
 export function releaseQueryGeneration(qc: QueryClient, id: string): void {
   generations.get(qc)?.delete(id);
@@ -65,12 +68,18 @@ export function releaseQueryGeneration(qc: QueryClient, id: string): void {
 export function queryGenerationOf(qc: QueryClient, id: string): QueryGeneration {
   let byId = generations.get(qc);
   if (byId === undefined) {
-    byId = new LRUCache({ max: QUERY_GENERATIONS_MAX });
+    byId = new LRUCache({
+      max: QUERY_GENERATIONS_MAX,
+      dispose: ({ gen, latest }) => {
+        highestDropped = Math.max(highestDropped, gen, latest);
+      },
+    });
     generations.set(qc, byId);
   }
   let state = byId.get(id);
   if (state === undefined) {
-    state = { gen: 0, latest: 0 };
+    // Starting above every dropped number keeps a ticket from an evicted entry from matching a new one.
+    state = { gen: highestDropped + 1, latest: highestDropped + 1 };
     byId.set(id, state);
   }
   return state;
@@ -124,22 +133,11 @@ export function invalidateAccount(qc: QueryClient): Promise<void> {
   return qc.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY });
 }
 
-// Re-fetches inside the active promise when an invalidation arrives before the first response lands (data === undefined).
 export function accountQueryFn(qc: QueryClient, fetcher: (signal?: AbortSignal) => Promise<AccountStatusView>) {
-  return async ({ signal }: { signal?: AbortSignal } = {}): Promise<AccountStatusView> => {
-    const state = queryGenerationOf(qc, ACCOUNT_GENERATION_ID);
-    for (;;) {
-      const genAtStart = state.gen;
-      const fetched = await fetcher(signal);
-      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-      if (genAtStart === state.gen) return fetched;
-      const cached = qc.getQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY);
-      if (cached !== undefined) return cached;
-    }
-  };
+  return guardedQueryFn(qc, ACCOUNT_GENERATION_ID, ACCOUNT_QUERY_KEY, fetcher);
 }
 
-// An automatic GET that overlapped a newer write yields to the cached value instead of replacing it.
+/** A GET that overlapped a newer write yields to the cached value, or reads again when nothing is cached. */
 export function guardedQueryFn<T>(
   qc: QueryClient,
   id: string,
@@ -147,9 +145,13 @@ export function guardedQueryFn<T>(
   fetcher: (signal?: AbortSignal) => Promise<T>,
 ): (context?: { signal?: AbortSignal }) => Promise<T> {
   return async ({ signal } = {}) => {
-    const state = queryGenerationOf(qc, id);
-    const genAtStart = state.gen;
-    const fetched = await fetcher(signal);
-    return genAtStart === state.gen ? fetched : (qc.getQueryData<T>(queryKey) ?? fetched);
+    for (;;) {
+      const genAtStart = queryGenerationOf(qc, id).gen;
+      const fetched = await fetcher(signal);
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      if (genAtStart === queryGenerationOf(qc, id).gen) return fetched;
+      const cached = qc.getQueryData<T>(queryKey);
+      if (cached !== undefined) return cached;
+    }
   };
 }

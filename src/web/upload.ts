@@ -413,8 +413,13 @@ export function useDraftStore<K extends string | number>(persist = true) {
   );
 
   const retain = useCallback((keep: (key: K) => boolean) => {
-    for (const key of slotsRef.current.keys()) {
-      if (!keep(key)) slotsRef.current.delete(key);
+    for (const [key, { slot }] of [...slotsRef.current]) {
+      if (keep(key)) continue;
+      // An open composer still holds this slot, so emptying it is what clears the screen.
+      slot.set("");
+      slot.setPick(null);
+      slot.setTarget(null);
+      slotsRef.current.delete(key);
     }
   }, []);
 

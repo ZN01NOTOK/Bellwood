@@ -3,8 +3,7 @@ import { modelsQueryKey, refreshDeviceModels } from "./models.tsx";
 import { invalidateProjectTerminal, projectTerminalKey } from "./terminal-model.ts";
 import { invalidateProjectFiles } from "./useProjectFiles.ts";
 import type { QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
-import { createStore, useStore, type StoreApi } from "zustand";
+import { createStore, type StoreApi } from "zustand";
 import {
   ATTACHMENTS_MISSING_MESSAGE,
   CHANGE_BUFFER_SIZE,
@@ -20,7 +19,6 @@ import {
   type Attachment,
   type Change,
   type ConversationId,
-  type DeviceInfo,
   type HealthEntry,
   type AgentVendor,
   type MessageId,
@@ -37,14 +35,16 @@ import {
   workerPickOf,
 } from "../shared/index.ts";
 import { changeCursorFromSnapshot, type ChangeCursor } from "../shared/change-stream.ts";
-import { createAutoReloader, installAutoReloadListeners, type AutoReloadEnv, type AutoReloader } from "./auto-reload.ts";
 import { byteLength } from "./format.ts";
-import { ApiError, createClient, fetchDevices, localClient, onUnauthorized, type HubClient } from "./client.ts";
+import { ApiError, type HubClient } from "./client.ts";
 import { openChangeStream, planSnapshotRecovery, reconnectDelay, type ChangeStreamConnection } from "./connection.ts";
-import { LOCAL_DEVICE, OFFLINE_AFTER_MS, deviceStatus, placeholderSelf, sameDeviceInfo, type DeviceKey, type DeviceView, type LinkHistory } from "./devices.ts";
+import { LOCAL_DEVICE, OFFLINE_AFTER_MS, type DeviceKey, type LinkHistory } from "./devices.ts";
 import { ErrorNotice, errorText, newClientId } from "./format.ts";
-import { advanceQueryGeneration, completedWorkKey, invalidateAccount, queryClient, useHubQueryClient } from "./query-client.ts";
-import { parseRoute } from "./route.ts";
+import { advanceQueryGeneration, completedWorkKey, invalidateAccount, queryClient } from "./query-client.ts";
+import { rereadActiveWork, resumeEmptyReads } from "./read-cache.ts";
+import { holdRead, onReadScopeRemoved, revokeReadScope, scopeCovers, type ReadScope } from "./read-scope.ts";
+import { withReadTimes } from "./read-times.ts";
+import { conversationScopeOf, projectScopeOf, replacedPmIds } from "./state-removal.ts";
 import { uploadFiles } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState } from "./state.ts";
 
@@ -55,6 +55,13 @@ function messageBody(clientId: string, text: string, attachmentIds: string[], wo
 }
 
 type Action = Parameters<typeof reducer>[1];
+
+/** Whether this computer can take a write right now; the link and recovery code are its only writers. */
+export interface DeviceAccess {
+  /** The current connection has proved that it reaches the computer itself, not only a proxy in front of it. */
+  readonly confirmed: boolean;
+  readonly recovering: boolean;
+}
 
 interface StreamRecovery {
   connection: ChangeStreamConnection;
@@ -87,6 +94,7 @@ function isDocumentHidden(): boolean {
 
 export class DeviceHub {
   readonly store: StoreApi<HubState> = createStore<HubState>(() => initialState);
+  readonly access: StoreApi<DeviceAccess> = createStore<DeviceAccess>(() => ({ confirmed: false, recovering: false }));
   readonly streams = createLiveStreamStore();
   readonly link: LinkHistory = { lastOnlineAt: null, disconnectedAt: null };
   private cursor: ChangeCursor | null = null;
@@ -95,7 +103,7 @@ export class DeviceHub {
   private loading: AbortController | null = null;
   private readonly olderInFlight = new Set<ConversationId>();
   private lookupGeneration = 0;
-  private readonly lastGroupChange = new Map<PmId, number>();
+  private readonly lastProjectChange = new Map<PmId, number>();
   private readonly requestedWorkers = new Set<WorkerId>();
   private readonly inFlightWorkerLookups = new Map<WorkerId, Promise<void>>();
   private readonly inFlightPosts = new Map<string, { conversationId: ConversationId; after: "none" | "stop" | "rewind" }>();
@@ -111,7 +119,7 @@ export class DeviceHub {
   private frameRenderMs = 0;
   private closeStream: (() => void) | null = null;
   private loadAttempt = 0;
-  private offUnauthorized: (() => void) | null = null;
+  private offReadScope: (() => void) | null = null;
   private offVisibility: (() => void) | null = null;
 
   readonly key: DeviceKey;
@@ -157,12 +165,12 @@ export class DeviceHub {
   private dispatch(action: Action): void {
     if (action.type === "loaded") {
       this.lookupGeneration++;
-      this.lastGroupChange.clear();
+      this.lastProjectChange.clear();
       this.requestedWorkers.clear();
       this.inFlightWorkerLookups.clear();
     }
     const before = this.state;
-    this.state = reducer(this.state, action);
+    this.state = withReadTimes(before, reducer(before, action), action, Date.now());
     if (this.state.phase !== "ready" && before.phase === "ready") this.stopStream();
     for (const id of this.rewindBarriers.keys()) {
       if (!this.state.conversations[id] || this.state.conversations[id]?.conversation.purgedAt !== undefined) this.rewindBarriers.delete(id);
@@ -260,20 +268,30 @@ export class DeviceHub {
       document.addEventListener("visibilitychange", this.handleVisibilityChange);
       this.offVisibility = () => document.removeEventListener("visibilitychange", this.handleVisibilityChange);
     }
-    if (!this.remote) {
-      this.offUnauthorized = onUnauthorized(() => {
-        if (!this.alive) return;
-        this.loading?.abort();
-        this.dispatch({ type: "loadFailed", unauthorized: true });
-      });
-    }
+    this.offReadScope?.();
+    this.offReadScope = onReadScopeRemoved((scope) => {
+      if (!scopeCovers(scope, { device: this.key })) return;
+      this.release();
+      this.cursor = null;
+      this.link.lastOnlineAt = null;
+      this.link.disconnectedAt = null;
+      this.dispatch({ type: "loadFailed", unauthorized: true });
+    });
     void this.load();
   }
 
   dispose(): void {
     this.alive = false;
+    this.offReadScope?.();
+    this.offReadScope = null;
+    this.offVisibility?.();
+    this.offVisibility = null;
+    this.release();
+  }
+
+  private release(): void {
     this.lookupGeneration++;
-    this.lastGroupChange.clear();
+    this.lastProjectChange.clear();
     this.streams.clearAll();
     this.loading?.abort();
     this.loading = null;
@@ -281,10 +299,7 @@ export class DeviceHub {
     this.stopRequests.clear();
     this.dismissingHealth.clear();
     this.rewindBarriers.clear();
-    this.offUnauthorized?.();
-    this.offUnauthorized = null;
-    this.offVisibility?.();
-    this.offVisibility = null;
+    this.olderInFlight.clear();
     clearTimeout(this.timer);
     clearTimeout(this.offlineTimer);
     this.offlineTimer = undefined;
@@ -296,9 +311,12 @@ export class DeviceHub {
     if (!this.cursor || change.seq <= this.cursor.seq) return;
     this.cursor = { bootId: this.cursor.bootId, seq: change.seq };
     if (change.type === "project.updated" && change.data.taskGroupsChanged) {
-      this.lastGroupChange.set(change.data.project.pmId, change.seq);
+      this.lastProjectChange.set(change.data.project.pmId, change.seq);
     }
-    if (change.type === "pm.removed") this.lastGroupChange.delete(change.data.pmId);
+    if (change.type === "pm.removed") this.lastProjectChange.set(change.data.pmId, change.seq);
+    let ended: ReadScope | null = null;
+    if (change.type === "pm.removed") ended = projectScopeOf(this.state, this.key, change.data.pmId);
+    if (change.type === "conversation.purged") ended = conversationScopeOf(this.state, this.key, change.data.conversationId);
     const pmId = this.completedWorkPmOf(change);
     if (change.type === "message.created") {
       const message = change.data.message;
@@ -309,6 +327,7 @@ export class DeviceHub {
     if (change.type === "session.status") this.streams.applyLegacySessionStatus(change.data.session);
     if (change.type === "worker.ended") this.streams.clearConversation(change.data.conversationId);
     this.dispatch({ type: "change", change });
+    if (ended !== null) revokeReadScope(ended);
     if (change.type === "folders.updated") {
       const projectId = change.data.projectId;
       const project = this.state.projects.find(p => p.id === projectId);
@@ -319,6 +338,7 @@ export class DeviceHub {
         void invalidateProjectTerminal(this.qc, this.client.device, project.pmId);
       }
     }
+    if (change.type === "pm.updated" && change.data.pm.archivedAt != null) rereadActiveWork(this.qc, this.key, change.data.pm.id);
     if (change.type === "pm.updated" && change.data.pm.archivedAt != null &&
         this.qc.getQueryCache().find({ queryKey: projectTerminalKey(this.client.device, change.data.pm.id), exact: true })) {
       void invalidateProjectTerminal(this.qc, this.client.device, change.data.pm.id);
@@ -359,8 +379,11 @@ export class DeviceHub {
     this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
+    const ended = replacedPmIds(this.state, snapshot).map((pmId) => projectScopeOf(this.state, this.key, pmId));
     this.dispatch({ type: "loaded", snapshot });
-    if (replacing) {
+    for (const scope of ended) revokeReadScope(scope);
+    if (!replacing) resumeEmptyReads(this.qc, this.key);
+    else {
       const queryKey = ["completed-work", this.key];
       void this.qc.cancelQueries({ queryKey });
       void this.qc.invalidateQueries({ queryKey });
@@ -374,6 +397,7 @@ export class DeviceHub {
     clearTimeout(this.timer);
     this.loading?.abort();
     const request = new AbortController();
+    const held = holdRead({ device: this.key });
     this.loading = request;
     this.stopStream();
     if (!this.remote || this.state.phase === "loading") this.dispatch({ type: "loading" });
@@ -386,12 +410,27 @@ export class DeviceHub {
       this.openStream();
     } catch (err) {
       if (request.signal.aborted) return;
-      const unauthorized = err instanceof ApiError && err.status === 401;
-      if (!this.remote || this.state.phase === "loading") this.dispatch({ type: "loadFailed", unauthorized, error: errorText(err) });
-      if (this.remote && !unauthorized) this.timer = setTimeout(() => void this.load(), reconnectDelay(this.loadAttempt++));
+      if (err instanceof ApiError && err.status === 401) return this.refused(held, err);
+      if (!this.remote || this.state.phase === "loading") this.dispatch({ type: "loadFailed", unauthorized: false, error: errorText(err) });
+      if (this.remote) this.timer = setTimeout(() => void this.load(), reconnectDelay(this.loadAttempt++));
     } finally {
       if (this.loading === request) this.loading = null;
     }
+  }
+
+  private refused(held: () => boolean, refusal: Error): void {
+    if (held()) revokeReadScope(this.remote ? { kind: "device", device: this.key, refusal } : { kind: "session" });
+  }
+
+  private setRecovery(recovery: StreamRecovery | null): void {
+    this.recovery = recovery;
+    this.setAccess({ recovering: recovery !== null });
+  }
+
+  private setAccess(next: Partial<DeviceAccess>): void {
+    const access = { ...this.access.getState(), ...next };
+    const now = this.access.getState();
+    if (access.confirmed !== now.confirmed || access.recovering !== now.recovering) this.access.setState(access, true);
   }
 
   reload = (): Promise<void> => this.connection ? this.resync(this.connection) : this.load();
@@ -403,13 +442,14 @@ export class DeviceHub {
       buffered: first === undefined ? [] : [first],
       done: Promise.resolve().then(() => this.recoverSnapshot(recovery)),
     };
-    this.recovery = recovery;
+    this.setRecovery(recovery);
     this.onResync?.();
     return recovery.done;
   }
 
   private async recoverSnapshot(recovery: StreamRecovery): Promise<void> {
     const { connection } = recovery;
+    const held = holdRead({ device: this.key });
     while (!connection.signal.aborted) {
       try {
         const snapshot = await this.client.fetchState(connection.signal);
@@ -426,11 +466,12 @@ export class DeviceHub {
           for (const change of plan.changes) this.applyChange(change);
           this.dispatch({ type: "connection", status: "open" });
         }
+        this.setAccess({ recovering: false });
         return;
       } catch (err) {
         if (connection.signal.aborted) return;
         if (err instanceof ApiError && err.status === 401) {
-          this.dispatch({ type: "loadFailed", unauthorized: true });
+          this.refused(held, err);
           return;
         }
         this.dispatch({ type: "connection", status: "reconnecting" });
@@ -485,7 +526,8 @@ export class DeviceHub {
         const reconnected = status === "open" && this.state.phase === "ready" && this.state.connection === "reconnecting";
         if (status === "reconnecting") this.streams.clearAll();
         this.connection = connection;
-        this.recovery = null;
+        this.setRecovery(null);
+        this.setAccess({ confirmed: !this.remote && status === "open" });
         this.dispatch({ type: "connection", status });
         if (reconnected) {
           if (!this.remote) {
@@ -518,16 +560,24 @@ export class DeviceHub {
     const close = this.closeStream;
     this.closeStream = null;
     this.connection = null;
-    this.recovery = null;
+    this.setRecovery(null);
+    this.setAccess({ confirmed: false });
     close?.();
+  }
+
+  /** False once this hub, its computer or the conversation's project stops being ours, even if the same ids come back. */
+  private hold(conversationId: ConversationId): () => boolean {
+    const held = holdRead({ device: this.key, conversationId, pmId: this.state.conversations[conversationId]?.conversation.pmId ?? null });
+    return () => this.alive && held();
   }
 
   private async submit(conversationId: ConversationId, clientId: string, text: string, attachmentIds: string[], workerPick: WorkerPick | null): Promise<void> {
     const flight = { conversationId, after: "none" as "none" | "stop" | "rewind" };
     this.inFlightPosts.set(clientId, flight);
+    const held = this.hold(conversationId);
     try {
       await this.client.postMessage(conversationId, messageBody(clientId, text, attachmentIds, workerPick));
-      if (this.alive) {
+      if (held()) {
         if (flight.after === "rewind") void this.stop(conversationId).then(() => this.client.postRewind(conversationId)).catch(() => {});
         else if (flight.after === "stop") void this.client.postStop(conversationId).catch(() => {});
       }
@@ -536,7 +586,7 @@ export class DeviceHub {
       const rejected = err instanceof ApiError && err.status === 400;
       const reason = errorText(err);
       const missing = rejected && reason.text === ATTACHMENTS_MISSING_MESSAGE;
-      if (this.alive && flight.after !== "rewind") {
+      if (held() && flight.after !== "rewind") {
         this.dispatch({
           type: "pendingPhase",
           clientId,
@@ -563,21 +613,23 @@ export class DeviceHub {
   sendChecked = async (conversationId: ConversationId, text: string, workerPick: WorkerPick | null = null): Promise<void> => {
     const clientId = newClientId();
     const pending = { clientId, conversationId, text, attachments: [], ...(workerPick !== null && { workerPick }), createdAt: Date.now() };
+    const held = this.hold(conversationId);
     try {
       await this.client.postMessage(conversationId, messageBody(clientId, text, [], workerPick));
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) throw new ErrorNotice(errorText(err));
-      if (this.alive) this.dispatch({ type: "pendingAdd", pending: { ...pending, phase: "failed" } });
+      if (held()) this.dispatch({ type: "pendingAdd", pending: { ...pending, phase: "failed" } });
       return;
     }
     const key = userMessageDedupeKey(conversationId, clientId);
     const arrived = this.state.conversations[conversationId]?.messages.some((m) => m.sender === "user" && m.dedupeKey === key);
-    if (this.alive && !arrived) this.dispatch({ type: "pendingAdd", pending: { ...pending, phase: "sending" } });
+    if (held() && !arrived) this.dispatch({ type: "pendingAdd", pending: { ...pending, phase: "sending" } });
   };
 
   sendWithFiles = async (conversationId: ConversationId, text: string, files: File[], workerPick: WorkerPick | null = null): Promise<void> => {
+    const held = this.hold(conversationId);
     const attachments = await uploadFiles(files, this.client);
-    if (this.alive) this.post(conversationId, text, attachments, workerPick);
+    if (held()) this.post(conversationId, text, attachments, workerPick);
   };
 
   retrySend = (clientId: string): void => {
@@ -588,11 +640,12 @@ export class DeviceHub {
   };
 
   retryMessage = async (messageId: MessageId, vendor?: AgentVendor): Promise<void> => {
+    const held = holdRead({ device: this.key });
     this.dispatch({ type: "retryStart", messageId });
     try {
       await this.client.postRetryMessage(messageId, vendor === undefined ? undefined : { vendor });
     } catch {
-      if (this.alive) this.dispatch({ type: "retryFailed", messageId });
+      if (this.alive && held()) this.dispatch({ type: "retryFailed", messageId });
     }
   };
 
@@ -694,7 +747,7 @@ export class DeviceHub {
         if (!current()) return;
         // A group change can affect a Worker that wasn't loaded when the event arrived.
         if (lookup.conversations.some(({ conversation }) =>
-          conversation.pmId != null && (this.lastGroupChange.get(conversation.pmId) ?? 0) > since)) continue;
+          conversation.pmId != null && (this.lastProjectChange.get(conversation.pmId) ?? 0) > since)) continue;
         this.dispatch({ type: "lookupDone", ids, lookup });
         return;
       }
@@ -709,13 +762,14 @@ export class DeviceHub {
     const view = this.state.conversations[conversationId];
     if (!view?.hasMore || this.olderInFlight.has(conversationId)) return;
     const before = oldestMessageId(view) ?? Number.MAX_SAFE_INTEGER;
+    const held = this.hold(conversationId);
     this.olderInFlight.add(conversationId);
     this.dispatch({ type: "olderStart", conversationId });
     try {
       const page = await this.client.fetchOlderMessages(conversationId, before);
-      if (this.alive) this.dispatch({ type: "olderDone", conversationId, messages: page.messages, hasMore: page.hasMore, turns: page.turns });
+      if (held()) this.dispatch({ type: "olderDone", conversationId, messages: page.messages, hasMore: page.hasMore, turns: page.turns });
     } catch {
-      if (this.alive) this.dispatch({ type: "olderFailed", conversationId });
+      if (held()) this.dispatch({ type: "olderFailed", conversationId });
     } finally {
       this.olderInFlight.delete(conversationId);
     }
@@ -734,194 +788,4 @@ export class DeviceHub {
     this.dismissingHealth.set(key, req);
     return req;
   };
-}
-
-export interface DevicesSnapshot {
-  devices: readonly DeviceView[];
-  selfId: string | null;
-  managed: boolean;
-  listed: boolean;
-  listFailed: boolean;
-}
-
-export class DevicesStore {
-  private readonly hubs = new Map<DeviceKey, DeviceHub>();
-  private infos: readonly DeviceInfo[] | null = null;
-  private prevDevices: readonly DeviceView[] = [];
-  private managed = false;
-  readonly store: StoreApi<DevicesSnapshot>;
-  private running = false;
-  private listTimer: ReturnType<typeof setTimeout> | undefined;
-  private listAttempt = 0;
-  private listGen = 0;
-  private listController: AbortController | null = null;
-
-  private readonly clientFor: (key: DeviceKey) => HubClient;
-  private readonly autoReload: AutoReloader;
-  private readonly qc: QueryClient;
-
-  constructor(clientFor: (key: DeviceKey) => HubClient = defaultClientFor, routed?: DeviceKey, autoReloadEnv?: Partial<AutoReloadEnv>, qc: QueryClient = queryClient) {
-    this.clientFor = clientFor;
-    this.qc = qc;
-    this.autoReload = createAutoReloader({
-      isStreaming: () => [...this.hubs.values()].some((hub) => hub.streams.hasActiveDeltaStream() || hub.state.sessions.some((s) => s.streamingText != null)),
-      ...autoReloadEnv,
-    });
-    const refreshIfRunning = () => {
-      if (this.running) void this.refresh();
-    };
-    this.hubs.set(
-      LOCAL_DEVICE,
-      new DeviceHub(
-        LOCAL_DEVICE,
-        this.clientFor(LOCAL_DEVICE),
-        this.changed,
-        qc,
-        refreshIfRunning,
-        (bootId) => this.autoReload.observeBoot(bootId),
-        refreshIfRunning,
-      ),
-    );
-    if (routed !== undefined && routed !== LOCAL_DEVICE) {
-      this.hubs.set(routed, new DeviceHub(routed, this.clientFor(routed), this.changed, qc));
-    }
-    this.store = createStore<DevicesSnapshot>(() => this.build());
-  }
-
-  subscribe = (listener: (state: DevicesSnapshot, prevState: DevicesSnapshot) => void): (() => void) => this.store.subscribe(listener);
-
-  getSnapshot = (): DevicesSnapshot => this.store.getState();
-
-  private changed = (): void => {
-    this.store.setState(this.build(), true);
-  };
-
-  private build(): DevicesSnapshot {
-    const now = Date.now();
-    const local = this.hubs.get(LOCAL_DEVICE)!;
-    const selfInfo = this.infos?.find((d) => d.self) ?? placeholderSelf(local.state.server.platform);
-    const others = (this.infos ?? []).filter((d) => !d.self);
-    const prevByKey = new Map(this.prevDevices.map((d) => [d.key, d]));
-    const view = (key: DeviceKey, info: DeviceInfo): DeviceView[] => {
-      const hub = this.hubs.get(key);
-      if (!hub) return [];
-      const status = deviceStatus(hub.state, hub.link, now);
-      const lastOnlineAt = hub.link.lastOnlineAt;
-      const prev = prevByKey.get(key);
-      if (prev !== undefined && prev.info === info && prev.state === hub.state && prev.status === status && prev.lastOnlineAt === lastOnlineAt) {
-        return [prev];
-      }
-      return [{ key, info, state: hub.state, status, lastOnlineAt }];
-    };
-    const nextDevices = [...view(LOCAL_DEVICE, selfInfo), ...others.flatMap((info) => view(info.id, info))];
-    const devices =
-      nextDevices.length === this.prevDevices.length && nextDevices.every((d, i) => d === this.prevDevices[i])
-        ? this.prevDevices
-        : nextDevices;
-    this.prevDevices = devices;
-    return {
-      devices,
-      selfId: this.infos?.find((d) => d.self)?.id ?? null,
-      managed: this.managed,
-      listed: this.infos !== null,
-      listFailed: this.infos === null && this.listAttempt > 0,
-    };
-  }
-
-  hub(key: DeviceKey): DeviceHub {
-    return this.hubs.get(key) ?? this.hubs.get(LOCAL_DEVICE)!;
-  }
-
-  start(): void {
-    this.running = true;
-    installAutoReloadListeners();
-    for (const hub of this.hubs.values()) hub.start();
-    void this.refresh();
-  }
-
-  dispose(): void {
-    this.running = false;
-    this.listGen++;
-    this.listController?.abort();
-    this.listController = null;
-    clearTimeout(this.listTimer);
-    this.autoReload.dispose();
-    for (const hub of this.hubs.values()) hub.dispose();
-  }
-
-  refresh = async (): Promise<void> => {
-    if (!this.running) return;
-    clearTimeout(this.listTimer);
-    this.listController?.abort();
-    const controller = new AbortController();
-    this.listController = controller;
-    const gen = ++this.listGen;
-    let infos: readonly DeviceInfo[];
-    try {
-      infos = (await fetchDevices(controller.signal)).devices;
-    } catch (err) {
-      if (!this.running || gen !== this.listGen) return;
-      if (err instanceof ApiError && err.status === 404) {
-        this.listAttempt = 0;
-        this.managed = false;
-        this.setDevices([]);
-        return;
-      }
-      this.listTimer = setTimeout(() => void this.refresh(), reconnectDelay(this.listAttempt++));
-      this.changed();
-      return;
-    } finally {
-      if (this.listController === controller) this.listController = null;
-    }
-    if (!this.running || gen !== this.listGen) return;
-    this.listAttempt = 0;
-    this.managed = true;
-    this.setDevices(infos);
-  };
-
-  setDevices(infos: readonly DeviceInfo[]): void {
-    const prevById = new Map((this.infos ?? []).map((d) => [d.id, d]));
-    this.infos = infos.map((next) => {
-      const prev = prevById.get(next.id);
-      return prev !== undefined && sameDeviceInfo(prev, next) ? prev : next;
-    });
-    const wanted = new Set(infos.filter((d) => !d.self).map((d) => d.id));
-    for (const [key, hub] of this.hubs) {
-      if (key !== LOCAL_DEVICE && !wanted.has(key)) {
-        hub.dispose();
-        this.hubs.delete(key);
-      }
-    }
-    for (const info of infos) {
-      if (info.self) continue;
-      const existing = this.hubs.get(info.id);
-      if (existing !== undefined) {
-        if (!prevById.get(info.id)?.online && info.online && existing.state.phase === "error" && this.running) {
-          void existing.reload();
-        }
-        continue;
-      }
-      const hub = new DeviceHub(info.id, this.clientFor(info.id), this.changed, this.qc);
-      this.hubs.set(info.id, hub);
-      if (this.running) hub.start();
-    }
-    this.changed();
-  }
-}
-
-function defaultClientFor(key: DeviceKey): HubClient {
-  return key === LOCAL_DEVICE ? localClient : createClient(key);
-}
-
-export function useDevices() {
-  const qc = useHubQueryClient();
-  const [store] = useState(() => new DevicesStore(defaultClientFor, parseRoute(window.location.hash)?.device, undefined, qc));
-  useEffect(() => {
-    store.start();
-    return () => store.dispose();
-  }, [store]);
-  const snapshot = useStore(store.store);
-  // Stable reference so downstream useCallback consumers keep their memo.
-  const hub = useCallback((key: DeviceKey) => store.hub(key), [store]);
-  return { ...snapshot, hub, refresh: store.refresh };
 }

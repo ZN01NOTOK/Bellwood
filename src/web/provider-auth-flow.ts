@@ -11,6 +11,7 @@ import type {
 import type { DeviceKey } from "./devices.ts";
 import { PROVIDER_AUTH_FLOW_TRACK_MAX } from "./limits.ts";
 import { advanceQueryGeneration, guardedQueryFn, onResetQueryClient, queryClient } from "./query-client.ts";
+import { readDevice, scopeCovers, type ReadScope } from "./read-scope.ts";
 
 export function isProviderAuthFlowActive(phase: ProviderAuthFlowPhase): boolean {
   return (
@@ -103,6 +104,14 @@ function trackerOf(qc: QueryClient): ProviderAuthFlowTracker {
     trackers.set(qc, tracker);
   }
   return tracker;
+}
+
+export function forgetAuthFlows(qc: QueryClient, scope: ReadScope): void {
+  const tracker = trackers.get(qc);
+  if (tracker === undefined) return;
+  for (const flows of [tracker.cancelled, tracker.autoOpened, tracker.cleaning, tracker.starts]) {
+    for (const key of [...flows.keys()]) if (scopeCovers(scope, { device: readDevice(key.slice(0, key.indexOf("\0"))) })) flows.delete(key);
+  }
 }
 
 export interface AuthStartOwner {

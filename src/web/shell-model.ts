@@ -11,7 +11,7 @@ import {
   type WorkerId,
 } from "../shared/index.ts";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
-import { useDevices } from "./device-hub.ts";
+import { useDevices } from "./devices-store.ts";
 import { useDesktopPins } from "./desktop-pins.ts";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
 import { LOCAL_DEVICE, conversationKey, deviceKeyOf, deviceNotices, isDeviceWritable, isReadOnly, routeDeviceOf, type DeviceKey } from "./devices.ts";

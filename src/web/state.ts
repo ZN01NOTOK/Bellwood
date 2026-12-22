@@ -1,3 +1,5 @@
+import type { ReadTimes } from "./read-times.ts";
+import { replacedPmIds, withoutPm } from "./state-removal.ts";
 import type { TurnSummary } from "../shared/turn.ts";
 import {
   MAX_CONVERSATION_LOOKUP_STATES,
@@ -106,6 +108,8 @@ export interface HubState {
   folders: ProjectFolder[];
   personaRev: Record<PmId, number | undefined>;
   snapshotRev: number;
+  /** When this computer's content was last received; absent until the first snapshot. */
+  readAt?: ReadTimes;
   pendingCardsRev: Record<PmId, number | undefined>;
   settledCards: { id: MessageId; seq: number }[];
   conversations: Record<ConversationId, ConversationView>;
@@ -502,29 +506,8 @@ export function applyChange(state: HubState, change: Change): HubState {
         personaRev: { ...state.personaRev, [pm.id]: (state.personaRev[pm.id] ?? 0) + 1 },
       };
     }
-    case "pm.removed": {
-      const { pmId } = change.data;
-      const { [pmId]: _removed, ...pendingCardsRev } = state.pendingCardsRev;
-      const { [pmId]: _work, ...workRevision } = state.workRevision ?? {};
-      const removedProjectIds = new Set(state.projects.filter((p) => p.pmId === pmId).map((p) => p.id));
-      const conversations = Object.fromEntries(
-        Object.entries(state.conversations).filter(([, view]) => view.conversation.pmId !== pmId),
-      );
-      const routerItems = state.router.items.filter((i) => i.pmId !== pmId);
-      const router = routerItems.length === state.router.items.length ? state.router : { ...state.router, items: routerItems };
-      const activeTaskGraphs = state.activeTaskGraphs.filter((g) => g.pmId !== pmId);
-      return {
-        ...next,
-        pms: state.pms.filter((p) => p.id !== pmId),
-        pendingCardsRev, workRevision,
-        projects: state.projects.filter((p) => p.pmId !== pmId),
-        folders: state.folders.filter((f) => !removedProjectIds.has(f.projectId)),
-        conversations,
-        triggers: state.triggers.filter((s) => s.pmId !== pmId),
-        router,
-        activeTaskGraphs: activeTaskGraphs.length === state.activeTaskGraphs.length ? state.activeTaskGraphs : activeTaskGraphs,
-      };
-    }
+    case "pm.removed":
+      return withoutPm(next, change.data.pmId);
     case "project.created":
     case "project.updated":
       if (change.type === "project.updated") next.conversations = updateWorkerGroups(state.conversations, change.data);
@@ -865,10 +848,11 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "loading":
       return { ...state, phase: "loading" };
     case "loaded":
-      return fromSnapshot(state, action.snapshot);
+      return fromSnapshot(replacedPmIds(state, action.snapshot).reduce(withoutPm, state), action.snapshot);
     case "loadFailed": {
+      if (action.unauthorized) return { ...initialState, phase: "unauthorized", server: state.server, snapshotRev: state.snapshotRev + 1 };
       const { loadError: _old, ...rest } = state;
-      const phase = action.unauthorized ? "unauthorized" : state.phase === "ready" ? "ready" : "error";
+      const phase = state.phase === "ready" ? "ready" : "error";
       return { ...rest, phase, ...(phase === "error" && action.error ? { loadError: action.error } : {}) };
     }
     case "change":

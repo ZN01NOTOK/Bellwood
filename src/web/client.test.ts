@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_REQUEST_TIMEOUT_MS, SLOW_API_REQUEST_TIMEOUT_MS, WS_CHECK_SILENCE_MS } from "../shared/index.ts";
-import { ApiError, createClient, fetchState, onUnauthorized, postMessage, postUpload } from "./client.ts";
+import { ApiError, createClient, fetchState, postMessage, postUpload } from "./client.ts";
+import { onReadScopeRemoved } from "./read-scope.ts";
 import { encodeChangeStreamQuery } from "../shared/change-stream.ts";
 import { openChangeStream } from "./connection.ts";
 import { errorText } from "./format.ts";
@@ -65,7 +66,7 @@ describe("接口出错：四种应答分别显示成什么（docs/user-facing-er
 
   it("没登录（401）：通知登录界面，错误本身还是抛出去", async () => {
     const seen = vi.fn();
-    const off = onUnauthorized(seen);
+    const off = onReadScopeRemoved(seen);
     stubFetch(new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 }));
     expect((await caught(postMessage(1, { clientId: "c", text: "x" }))).status).toBe(401);
     expect(seen).toHaveBeenCalledTimes(1);
@@ -77,7 +78,7 @@ describe("接口出错：四种应答分别显示成什么（docs/user-facing-er
 
   it("设备没配对（401 peer_unauthorized）不是网页登录过期：照常显示，不切登录界面", async () => {
     const seen = vi.fn();
-    const off = onUnauthorized(seen);
+    const off = onReadScopeRemoved(seen);
     stubFetch(new Response(JSON.stringify({ code: "peer_unauthorized", error: "这台设备没有配对或已被移除" }), { status: 401 }));
     expect(errorText(await caught(fetchState())).hint).toBe("到设备页重新配对");
     expect(seen).not.toHaveBeenCalled();

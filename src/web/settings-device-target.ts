@@ -43,7 +43,7 @@ export function selectableSettingsComputers(devices: readonly SettingsComputer[]
 }
 
 /** Shares the open Settings sheet's Computer selection when inside SettingsDeviceTargetProvider, or holds local state standalone. */
-export function useSettingsDeviceTarget(devices: readonly SettingsComputer[] | null | undefined, initialDeviceKey: DeviceKey = LOCAL_DEVICE): SettingsDeviceTarget {
+export function useSettingsDeviceTarget(devices: readonly SettingsComputer[] | null | undefined, initialDeviceKey: DeviceKey = LOCAL_DEVICE, { hold = false }: { hold?: boolean } = {}): SettingsDeviceTarget {
   const shared = useContext(SettingsDeviceTargetContext);
   const selectableComputers = selectableSettingsComputers(devices);
   const [picked, setPicked] = useState<DeviceKey>(initialDeviceKey);
@@ -52,7 +52,8 @@ export function useSettingsDeviceTarget(devices: readonly SettingsComputer[] | n
     setSeed(initialDeviceKey);
     setPicked(initialDeviceKey);
   }
-  const deviceKey = selectableComputers.some((d) => d.key === picked) ? picked : LOCAL_DEVICE;
+  // Holding keeps an offline computer's page open for reading; only its removal sends the page back to this computer.
+  const deviceKey = (hold ? devices : selectableComputers)?.some((d) => d.key === picked) ? picked : LOCAL_DEVICE;
   const device = devices?.find((d) => d.key === deviceKey) ?? null;
   const client = useMemo(() => settingsClientOf(deviceKey), [deviceKey]);
   const localTarget = useMemo(

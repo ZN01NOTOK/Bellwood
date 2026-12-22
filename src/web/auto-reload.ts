@@ -109,6 +109,13 @@ export function takeRestoredDraft(key: string): DraftValue | null {
   return { text: found.text, pick: found.pick, target: found.target };
 }
 
+/** Also rewrites what is stored, which still holds drafts that were already taken back into a composer. */
+export function dropRestoredDrafts(keep: (key: string) => boolean): void {
+  const map = restoredMap();
+  for (const key of [...map.keys()]) if (!keep(key)) map.delete(key);
+  if (storage()?.getItem(DRAFTS_STORAGE_KEY) != null) saveDrafts();
+}
+
 export function registerDraftSource(source: DraftSource): () => void {
   sources.add(source);
   return () => sources.delete(source);

@@ -8,11 +8,13 @@ import {
   isAstNode,
   memberPropertyName,
   objectPropertyKeyName as objectPatternPropKey,
+  staticStringValue,
   unwrapExpression as unwrap,
   type AstNode,
 } from "../../test/ast-guard.ts";
 import type { AccountStatusView } from "../shared/index.ts";
 import { QUERY_GENERATIONS_MAX } from "./limits.ts";
+import { READ_FAMILIES, readFamilyOf } from "./read-families.ts";
 import { ACCOUNT_QUERY_KEY, advanceQueryGenerationsWithPrefix, claimAccountTicket, claimQueryTicket, commitAccountStatus, commitQueryTicket, invalidateAccount, queryClient, queryGenerationOf, resetQueryClient } from "./query-client.ts";
 
 const WEB_DIR = resolve(import.meta.dirname);
@@ -769,6 +771,50 @@ function checkUnguardedCacheWriters(
   }
   return problems;
 }
+
+/** First parts of the array literals a file uses as query or mutation keys, wherever they are built. */
+function keyFamiliesOf(file: string, source: string): Set<string> {
+  const families = new Set<string>();
+  const visit = (value: unknown, isKey: boolean): void => {
+    if (Array.isArray(value)) return value.forEach((item) => visit(item, isKey));
+    if (!isAstNode(value)) return;
+    if (isKey && value.type === "ArrayExpression") {
+      const family = staticStringValue((value.elements as unknown[])[0]);
+      if (family !== null) families.add(family);
+      return;
+    }
+    let inKey = isKey;
+    if (value.type === "VariableDeclarator") inKey = isAstNode(value.id) && value.id.type === "Identifier" && /(?:^key|Key|_KEY)$/u.test(value.id.name as string);
+    if (value.type === "Property") inKey = /^(?:queryKey|mutationKey)$/u.test(objectPatternPropKey(value) ?? "");
+    for (const [name, child] of Object.entries(value)) if (name !== "type" && name !== "typeAnnotation") visit(child, inKey);
+  };
+  visit(parseSync(file, source).program, false);
+  return families;
+}
+
+describe("every query and mutation says whose content it holds", () => {
+  const sources = productionSources(WEB_DIR).map((file) => [relative(WEB_DIR, file).split("\\").join("/"), readFileSync(file, "utf8")] as const);
+
+  it("registers each key family in READ_FAMILIES and keeps no unused one", () => {
+    const used = new Set(sources.flatMap(([file, source]) => [...keyFamiliesOf(file, source)]));
+    expect([...used].filter((family) => readFamilyOf([family]) === null), "add these to src/web/read-families.ts, or revoked content stays readable").toEqual([]);
+    expect(Object.keys(READ_FAMILIES).filter((family) => !used.has(family)), "delete these from src/web/read-families.ts").toEqual([]);
+  });
+
+  it("finds keys in constants, factories, memos and inline options, and ignores other arrays", () => {
+    const source = `
+      export const A_KEY = ["a"] as const;
+      const bKey = (device: string) => ["b", device] as const;
+      function C() {
+        const queryKey = useMemo(() => ["c", pm] as const, [pm]);
+        useQuery({ queryKey: ["d", id], queryFn: () => ["not-a-key"] });
+        useMutation({ mutationKey: ["e"] });
+        for (const pane of ["list", "panel"]) use(pane);
+        return { queryKey: [...bKey("x"), "f"], tabs: ["g"] };
+      }`;
+    expect([...keyFamiliesOf("x.tsx", source)].sort()).toEqual(["a", "b", "c", "d", "e"]);
+  });
+});
 
 describe("query cache writes share one generation per query", () => {
   const sources = new Map(productionSources(WEB_DIR).map((file) => [relative(WEB_DIR, file).split("\\").join("/"), readFileSync(file, "utf8")]));

@@ -2,6 +2,7 @@ import { LRUCache } from "lru-cache";
 import { createStore, useStore } from "zustand";
 import type { MessageId, PendingDecision, TaskGraphId, TaskNodeKey } from "../shared/index.ts";
 import { DECISION_DRAFTS_MAX } from "./limits.ts";
+import { onReadScopeRemoved, readDevice, scopeCovers, type ReadScope } from "./read-scope.ts";
 
 interface DecisionDraftsState {
   drafts: Readonly<Record<string, string>>;
@@ -76,3 +77,18 @@ export function resetDecisionDrafts(): void {
   cache.clear();
   store.setState({ drafts: {} });
 }
+
+function ownsDraft(scope: ReadScope, key: string): boolean {
+  if (scope.kind === "session") return true;
+  const parts = /^(ask|gate|item):([^:]*):(\d+)/.exec(key);
+  if (parts === null) return false;
+  const device = readDevice(parts[2] === "local" ? null : parts[2]);
+  if (scope.kind === "account" || scope.kind === "device") return scopeCovers(scope, { device });
+  return scope.device === device && scope.cards.includes(`${parts[1]}:${parts[3]}`);
+}
+
+onReadScopeRemoved((scope) => {
+  const before = cache.size;
+  for (const key of [...cache.keys()]) if (ownsDraft(scope, key)) cache.delete(key);
+  if (cache.size !== before) store.setState({ drafts: snapshotCache() });
+});

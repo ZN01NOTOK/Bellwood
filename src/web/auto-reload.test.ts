@@ -13,7 +13,8 @@ import {
   type DraftValue,
 } from "./auto-reload.ts";
 import type { HubClient } from "./client.ts";
-import { DeviceHub, DevicesStore } from "./device-hub.ts";
+import { DeviceHub } from "./device-hub.ts";
+import { DevicesStore } from "./devices-store.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
 import { FakeWebSocket, OTHER_BOOT_ID, TEST_BOOT_ID, installFakeWebSocket, makeSession, makeSnapshot } from "./test-utils.ts";

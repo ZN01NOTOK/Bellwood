@@ -258,11 +258,7 @@ export function createVendorSyncService(options: VendorSyncServiceOptions): Vend
 
           let status: VendorSyncItemVendorStatus;
           if (existing) {
-            status = isVendorMcpUpToDate(existing, canonical, adapter.supportsSseMcp)
-              ? needsBridge
-                ? "mcp_remote"
-                : "present"
-              : "kept";
+            status = isVendorMcpUpToDate(existing, canonical, adapter.supportsSseMcp) ? "present" : "kept";
           } else if (occupiedByPrivate) {
             status = "kept";
           } else {

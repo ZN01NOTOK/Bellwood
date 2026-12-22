@@ -231,7 +231,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(memoryGroup.textContent).not.toContain("·");
   });
 
-  it("does not re-prompt when a confirmed Discard action invokes a nested guard", async () => {
+  it.each([undefined, "new"] as const)("does not re-prompt after Discard invokes a nested guard (look=%s)", async (look) => {
     const user = userEvent.setup();
     const committed = vi.fn();
 
@@ -253,7 +253,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     }
 
     render(
-      <UnsavedGuardProvider>
+      <UnsavedGuardProvider look={look}>
         <NestedGuardedAction />
       </UnsavedGuardProvider>,
     );

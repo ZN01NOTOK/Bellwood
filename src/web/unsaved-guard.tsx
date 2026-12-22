@@ -44,7 +44,13 @@ export function DiscardConfirmDialog({
   );
 }
 
-export function UnsavedGuardProvider({ children }: { children: React.ReactNode }): React.ReactElement {
+export function UnsavedGuardProvider({
+  children,
+  look = "legacy",
+}: {
+  children: React.ReactNode;
+  look?: "legacy" | "new";
+}): React.ReactElement {
   const mobile = useMobileShell();
   const checkersRef = useRef(new Set<() => boolean>());
   // Re-entrant guard calls inside an already-confirmed discard transition must not prompt a second time.
@@ -89,7 +95,7 @@ export function UnsavedGuardProvider({ children }: { children: React.ReactNode }
     <UnsavedGuardContext.Provider value={value}>
       {children}
       {/* Unmount with the desktop navigation so the destination's layout effect sees focus released. */}
-      {(pendingAction !== null || mobile) && (
+      {(pendingAction !== null || (look === "legacy" && mobile)) && (
         <DiscardConfirmDialog
           open={pendingAction !== null}
           onKeep={keepEditing}

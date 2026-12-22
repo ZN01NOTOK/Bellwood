@@ -309,7 +309,6 @@ function RecentSection({
                 onToggleGraph={toggle}
                 onOpenWorker={onOpenWorker}
                 onActivateStep={activateStep}
-                dayTime
               />
             );
           }
@@ -328,7 +327,6 @@ function RecentSection({
                   onOpenWorker={onOpenWorker}
                   onActivateStep={activateStep}
                   nested
-                  dayTime
                 />
               ))}
             </div>

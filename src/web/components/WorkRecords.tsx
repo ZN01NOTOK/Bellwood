@@ -13,7 +13,7 @@ import { completedEntriesOf, recentEntriesOf } from "../work-overview-model.ts";
 import type { WorkAccess } from "../work-visit.ts";
 import type { WorkStatus } from "../work-status.ts";
 import { activityFact, reportLabel, reportStatus } from "../worker-facts.ts";
-import { CompletedGroupRow, CompletedItemRow, DayLabel, FinishedLabel, formatClockTime } from "./CompletedTab.tsx";
+import { CompletedGroupRow, CompletedItemRow, DayLabel } from "./CompletedTab.tsx";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import type { WorkOverviewProps } from "./WorkOverview.tsx";
@@ -59,9 +59,9 @@ function outcomeLabel(status: WorkStatus | null, report?: GroupReport | null, fa
   return reportLabel(report, failure);
 }
 
-function WorkerRecord({ worker, props, time, group, prUrl, nested }: {
-  worker: GroupMember | Extract<HistoryItem, { kind: "worker" }>; props: DesktopProps; time?: React.ReactNode;
-  group?: TaskGroup; prUrl?: string | null; nested?: boolean;
+function WorkerRecord({ worker, props, group, prUrl, nested }: {
+  worker: GroupMember | Extract<HistoryItem, { kind: "worker" }>; props: DesktopProps; group?: TaskGroup;
+  prUrl?: string | null; nested?: boolean;
 }) {
   const report = worker.latestReport;
   const active = "status" in worker && worker.status !== "ended"
@@ -69,13 +69,14 @@ function WorkerRecord({ worker, props, time, group, prUrl, nested }: {
   const status = active?.status ?? reportStatus(report, worker.failure, "outcome" in worker ? worker.outcome : "ended");
   const sub = active?.label ?? outcomeLabel(status, report, worker.failure);
   const label = prLabelOf(prUrl ?? null);
+  const groupShortcut = active !== null ? group : undefined;
   return <div data-work-row={"worker:" + worker.workerId} className={nested ? "pl-6" : undefined}>
-    <RecordRow title={"#" + worker.workerId + " " + cleanWorkerTitle(worker.title)} time={time} sub={sub}
+    <RecordRow title={"#" + worker.workerId + " " + cleanWorkerTitle(worker.title)} sub={sub}
       status={active?.activityUnknown ? null : status} live={active !== null}
       action={() => props.onOpenWorker(worker.conversationId)}
-      extra={group || label ? <>
-        {group && <Button data-control="group" title={group.name} size="sm" variant="ghost" className="shrink-0 tabular-nums"
-          onClick={() => props.access.open({ view: "group", groupId: group.id })}>G{group.id}</Button>}
+      extra={groupShortcut || (label && prUrl) ? <>
+        {groupShortcut && <Button data-control="group" title={groupShortcut.name} size="sm" variant="ghost" className="shrink-0 tabular-nums"
+          onClick={() => props.access.open({ view: "group", groupId: groupShortcut.id })}>G{groupShortcut.id}</Button>}
         {label && prUrl && <a className="work-completed-pr type-meta shrink-0" href={prUrl} target="_blank" rel="noopener noreferrer">{label}</a>}
       </> : null} />
   </div>;
@@ -88,8 +89,7 @@ export function Members({ props, list, label }: { props: DesktopProps; list: Wor
     <WorkPaging list={list} before />
     <div className="work-item-list">
       {list.pages.map(page => page.kind === "workers" || page.kind === "members" ? page.items.map(worker =>
-        <WorkerRecord key={worker.workerId} worker={worker} props={props} group={"taskGroup" in worker ? worker.taskGroup : undefined}
-          time={worker.endedAt != null ? <FinishedLabel finishedAt={worker.endedAt} /> : undefined} />) : null)}
+        <WorkerRecord key={worker.workerId} worker={worker} props={props} group={"taskGroup" in worker ? worker.taskGroup : undefined} />) : null)}
     </div>
     <WorkPaging list={list} />
   </PanelSection>;
@@ -115,11 +115,10 @@ export function CompletedRecords({ props, list, recent }: { props: DesktopProps;
   function record(item: HistoryItem, nested = false) {
     const key = item.kind === "graph" ? "graph:" + item.graphId : "worker:" + item.workerId;
     if (item.kind === "worker" && item.workerKind !== "side_chat") {
-      return <WorkerRecord key={key} worker={item} group={item.taskGroup} props={props} prUrl={item.prUrl} nested={nested}
-        time={recent ? <FinishedLabel finishedAt={item.finishedAt} /> : formatClockTime(item.finishedAt)} />;
+      return <WorkerRecord key={key} worker={item} props={props} prUrl={item.prUrl} nested={nested} />;
     }
     return <div key={key} data-work-row={key}>
-      <CompletedItemRow desktop nested={nested} dayTime={!!recent} item={item} isExpanded={expanded === key} workerByKey={workerByKey}
+      <CompletedItemRow desktop nested={nested} item={item} isExpanded={expanded === key} workerByKey={workerByKey}
         onOpenWorker={props.onOpenWorker} onToggleGraph={() => {
           toggle(key);
           if (item.kind === "graph" && visit.expanded) void props.onNeedWorkers(item.steps.flatMap(s => s.workerIds ?? []));

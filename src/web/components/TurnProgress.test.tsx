@@ -7,6 +7,7 @@ import { defaultLookOf } from "../../shared/slimes.ts";
 import { SECOND_TICK_MS } from "../limits.ts";
 import { makeMessage, makeSession, makeToolMessage, makeWorkerLine } from "../test-utils.ts";
 import { turnProgress } from "../turn-progress.ts";
+import { MOBILE_SHELL_QUERY } from "../useMediaQuery.ts";
 import { AgentStatus } from "./AgentStatus.tsx";
 import { TurnView, type MessageActions } from "./Messages.tsx";
 import { ActionElapsed, ChecklistStatusIcon, TurnProgress } from "./TurnProgress.tsx";
@@ -37,6 +38,7 @@ function sampleTurn() {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("TurnProgress", () => {
@@ -175,6 +177,29 @@ describe("TurnProgress", () => {
     const reply = screen.getByText("下面是最终答复。");
     expect(worked.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(reply.compareDocumentPosition(worked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([["desktop", false], ["mobile", true]])("%s moves a finished step up once and keeps the rest in creation order, also after a remount", (_, mobile) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: mobile && query === MOBILE_SHELL_QUERY, media: query, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    }));
+    const list = (id: number, a: ChecklistStatus, b: ChecklistStatus, c: ChecklistStatus) =>
+      snap(id, [item("A", a, "A"), item("B", b, "B"), item("C", c, "C")]);
+    const view = (...checklists: Message[]) => (
+      <TurnProgress progress={turnProgress([], checklists)} status={<span>Working...</span>} stepStartedAt={null} workedForMs={0} onOpenWorker={() => {}} />
+    );
+    const shown = (container: HTMLElement) => [...container.querySelectorAll("[data-checklist-item]")]
+      .map((row) => `${row.getAttribute("data-checklist-item")}:${row.getAttribute("data-status")}`);
+    const first = list(1, "in_progress", "in_progress", "pending");
+    const second = list(2, "in_progress", "in_progress", "completed");
+    const { container, rerender, unmount } = render(view(first));
+    expect(shown(container)).toEqual(["A:in_progress", "B:in_progress", "C:pending"]);
+    rerender(view(first, second));
+    expect(shown(container)).toEqual(["C:completed", "A:in_progress", "B:in_progress"]);
+    unmount();
+    const again = render(view(structuredClone(first), structuredClone(second), list(3, "in_progress", "completed", "completed")));
+    expect(shown(again.container)).toEqual(["B:completed", "C:completed", "A:in_progress"]);
   });
 
   it("ended checklist keeps unfinished steps at their last reported status, including in_progress", async () => {

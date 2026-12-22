@@ -7,7 +7,7 @@ export interface ChecklistStepView {
 }
 
 export interface TurnProgressModel {
-  /** The newest checklist snapshot, or null when the turn has no checklist. */
+  /** The newest checklist snapshot in display order (completed first, creation order within each group), or null when the turn has no checklist. */
   steps: readonly ChecklistStepView[] | null;
   unassigned: readonly Message[];
 }
@@ -71,7 +71,8 @@ function buildProgress(work: readonly Message[], checklists: readonly Message[])
     }
     owner.process.push(row);
   }
-  return { steps, unassigned: [] };
+  const done = (step: ChecklistStepView) => step.item.status === "completed";
+  return { steps: [...steps.filter(done), ...steps.filter((step) => !done(step))], unassigned: [] };
 }
 
 /** Attribute activity by message order while keeping the latest statuses and titles. */

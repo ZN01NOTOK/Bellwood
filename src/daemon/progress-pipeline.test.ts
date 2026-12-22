@@ -209,6 +209,36 @@ describe("progress pipeline across two turns", () => {
     expect(steps(page.messages.slice(start))).toEqual(["Check symbol", "Confirm symbol", "Report symbol"].map((title) => [title, "completed"]));
   }, 10_000);
 
+  it("claude: parallel creates keep call order in the ledger when a later one is confirmed first", async () => {
+    const recorded = progressFrames<{ type: string }>("claude-task-tools.live.jsonl");
+    const call = (id: string, name: string, input: object) => ({
+      type: "assistant", uuid: `use-${id}`, parent_tool_use_id: null, message: { content: [{ type: "tool_use", id, name, input }] },
+    });
+    const confirm = (id: string, taskId: string) => ({
+      type: "user", uuid: `result-${id}`, parent_tool_use_id: null, tool_use_result: { task: { id: taskId } },
+      message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+    });
+    const ended = recorded.filter((frame) => frame.type === "result");
+    const frames = [
+      ...["A", "B", "C"].map((subject) => call(subject, "TaskCreate", { subject })),
+      confirm("B", "2"),
+      call("start-B", "TaskUpdate", { taskId: "2", status: "in_progress" }),
+      confirm("A", "1"),
+      confirm("C", "3"),
+      ...ended,
+    ];
+    const next = [call("done-C", "TaskUpdate", { taskId: "3", status: "completed" }), ...ended];
+    const { page } = await replayVendor("claude", { ...cases.claude, frames }, next);
+    const snapshots = page.messages.map(checklistOf).filter((items) => items !== null);
+    expect(snapshots.map((items) => items.map(({ title, status }) => `${title}:${status}`))).toEqual([
+      ["A:pending"],
+      ["A:pending", "B:pending"],
+      ["A:pending", "B:in_progress"],
+      ["A:pending", "B:in_progress", "C:pending"],
+      ["A:pending", "B:in_progress", "C:completed"],
+    ]);
+  }, 10_000);
+
   it("codex: a repeated checklist title remains visible after completion", async () => {
     const frames = progressFrames<unknown>("codex-repeat-1.live.jsonl");
     const next = progressFrames<unknown>("codex-repeat-2.live.jsonl");

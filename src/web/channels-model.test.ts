@@ -153,17 +153,17 @@ describe("Feishu status queries and writes", () => {
     try {
       second.unmount();
       vi.advanceTimersByTime(5 * 60_000 - 1);
-      expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeDefined();
+      expect(qc.getQueryCache().find({ queryKey: feishuStatusKey(LOCAL_DEVICE), exact: false })).toBeDefined();
       vi.advanceTimersByTime(1);
-      expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeUndefined();
+      expect(qc.getQueryCache().find({ queryKey: feishuStatusKey(LOCAL_DEVICE), exact: false })).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("retains groups without treating an offline computer as ready, including after reopening", async () => {
-    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
-    const remoteRead = vi.fn(async () => Response.json(status()));
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status({ hosting: false }));
+    const remoteRead = vi.fn(async () => Response.json(status({ hosting: true })));
     vi.stubGlobal("fetch", remoteRead);
     const { qc, wrapper } = retainedQueries();
     const local = computer(MAC, "Mac", "online");
@@ -172,6 +172,7 @@ describe("Feishu status queries and writes", () => {
     const first = open(computer(TOKYO, "Tokyo", "online"));
     await waitFor(() => expect(first.result.current.view.nodes[1]?.phase).toBe("ready"));
     first.rerender(offline);
+    expect(first.result.current.view.bot?.hostKey).toBeNull();
     const cached = { phase: "offline", status: null, sync: "unknown", groups: [{ chatId: "oc_a" }] };
     expect(first.result.current.view.nodes[1]).toMatchObject(cached);
     first.unmount();
@@ -179,9 +180,147 @@ describe("Feishu status queries and writes", () => {
     expect(second.result.current.view.nodes[1]).toMatchObject(cached);
     expect(remoteRead).toHaveBeenCalledTimes(1);
     second.rerender(computer(TOKYO, "Tokyo", "online"));
-    await waitFor(() => expect(remoteRead).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(second.result.current.view.bot?.hostKey).toBe(TOKYO));
     expect(second.result.current.view.nodes[1]?.phase).toBe("ready");
     second.unmount();
+    qc.clear();
+  });
+
+  it.each([
+    ["device_offline", 502, "offline"],
+    ["forbidden_peer", 403, "needs_update"],
+    ["unavailable", 503, "unavailable"],
+    ["internal", 500, "error"],
+    ["peer_unauthorized", 401, "error"],
+  ] as const)("keeps only display data after a cached host returns %s until retry succeeds", async (code, http, phase) => {
+    const { qc, wrapper } = retainedQueries();
+    const fleet = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+    const local = status({ hosting: false, botName: "Local" });
+    const remote = status({ hosting: true, state: "awaiting_owner", botName: "Remote" });
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(local);
+    const writes: string[] = [];
+    const refresh = deferred<Response>();
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method && init.method !== "GET") {
+        writes.push(url);
+        if (url.endsWith("/resync")) return Response.json(remote);
+        if (url.endsWith("/policy")) return Response.json(remote.chats[0]);
+        return Response.json({ code: "123456", expiresAt: 123 });
+      }
+      reads++;
+      if (reads === 2) return refresh.promise;
+      return Response.json(reads === 1 ? remote : { ...remote, botName: "Recovered" });
+    }));
+    const open = () => renderHook(() => useFeishuChannels(fleet, null, { keep: true }), { wrapper });
+    const first = open();
+    await waitFor(() => expect(first.result.current.view.bot?.hostKey).toBe(TOKYO));
+    first.unmount();
+    const second = open();
+    const { result } = second;
+    expect(result.current.view.nodes[1]?.groups).toHaveLength(1);
+    expect(result.current.view.nodes[1]?.phase).toBe("loading");
+    refresh.resolve(Response.json({ code }, { status: http }));
+    await waitFor(() => expect(result.current.view.nodes[1]?.phase).toBe(phase));
+    expect(result.current.view.nodes[1]).toMatchObject({ status: null, isHub: false, sync: "unknown" });
+    expect(result.current.view.nodes[1]?.groups).toHaveLength(http === 401 ? 0 : 1);
+    expect(result.current.view.bot).toMatchObject({ hostKey: null, status: { botName: "Local" } });
+    await act(async () => {
+      await result.current.actions.issueBindCode(TOKYO);
+      result.current.actions.setPolicy(TOKYO, { pmId: 1, triggerMode: "auto" });
+      result.current.actions.resync([TOKYO]);
+    });
+    expect(writes).toEqual([]);
+    expect(reads).toBe(2);
+    act(() => result.current.actions.retryNode(TOKYO));
+    await waitFor(() => expect(result.current.view.bot?.status.botName).toBe("Recovered"));
+    expect(result.current.view.bot?.hostKey).toBe(TOKYO);
+    await act(async () => { await result.current.actions.issueBindCode(TOKYO); });
+    act(() => result.current.actions.setPolicy(TOKYO, { pmId: 1, triggerMode: "auto" }));
+    await waitFor(() => expect(reads).toBe(4));
+    act(() => result.current.actions.resync([TOKYO]));
+    await waitFor(() => expect(reads).toBe(5));
+    expect(writes).toEqual(["bind-code", "chats/1/policy", "resync"].map((path) => `/d/${TOKYO}/api/feishu/${path}`));
+    second.unmount();
+    qc.clear();
+  });
+
+  it("does not extend a legacy query's lifetime when keep is used for the same computer", async () => {
+    const { qc, wrapper } = retainedQueries();
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
+    const kept = renderHook(() => useFeishuChannels(null, null, { keep: true }), { wrapper });
+    await waitFor(() => expect(kept.result.current.view.local.phase).toBe("ready"));
+    const legacy = renderHook(() => useFeishuChannels(null, null), { wrapper });
+    await waitFor(() => expect(legacy.result.current.view.local.phase).toBe("ready"));
+    expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeDefined();
+    legacy.unmount();
+    await waitFor(() => expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeUndefined());
+    expect(kept.result.current.view.local.groups).toHaveLength(1);
+    kept.unmount();
+    qc.clear();
+  });
+
+  it("does not treat lost access during owner binding as a completed setup or retain the groups after closing", async () => {
+    const { qc, wrapper } = retainedQueries();
+    const read = vi.spyOn(localClient, "fetchFeishuStatus")
+      .mockResolvedValueOnce(status({ state: "awaiting_owner", hosting: true }))
+      .mockRejectedValue(failed("peer_unauthorized", 401).error);
+    const hook = renderHook(() => useFeishuChannels(null, null, { keep: true }), { wrapper });
+    await waitFor(() => expect(hook.result.current.view.local.groups).toHaveLength(1));
+    act(() => hook.result.current.actions.retryNode(LOCAL_DEVICE));
+    await waitFor(() => expect(hook.result.current.view.local.phase).toBe("error"));
+    expect(hook.result.current.view.local.groups).toHaveLength(0);
+    expect(hook.result.current.view.bot).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+    hook.unmount();
+    expect(qc.getQueriesData({ queryKey: feishuStatusKey(LOCAL_DEVICE) })).toHaveLength(0);
+  });
+
+  it("keeps an authoritative holder in the order but drops its binding authority when it disconnects", async () => {
+    const { qc, wrapper } = retainedQueries();
+    const account = signedIn([TOKYO, MAC], TOKYO);
+    const local = computer(MAC, "Mac", "online");
+    const delayed = deferred<Response>();
+    const bind = vi.fn(() => delayed.promise);
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status({ hosting: true }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/bind-code") ? bind() : Response.json(status({ state: "awaiting_owner" }))));
+    const hook = renderHook((remote) => useFeishuChannels([local, remote], account, { keep: true }), {
+      wrapper, initialProps: computer(TOKYO, "Tokyo", "online"),
+    });
+    await waitFor(() => expect(hook.result.current.view.bot?.hostKey).toBe(TOKYO));
+    const actions = hook.result.current.actions;
+    let issued!: ReturnType<typeof actions.issueBindCode>;
+    act(() => { issued = actions.issueBindCode(TOKYO); });
+    expect(bind).toHaveBeenCalledTimes(1);
+    hook.rerender(computer(TOKYO, "Tokyo", "offline"));
+    expect(hook.result.current.view.hubOrder?.[0]?.isHub).toBe(true);
+    expect(hook.result.current.view.bot?.hostKey).toBeNull();
+    await act(async () => {
+      delayed.resolve(Response.json({ code: "123456", expiresAt: 123 }));
+      expect(await issued).toBeNull();
+      expect(await actions.issueBindCode(TOKYO)).toBeNull();
+    });
+    expect(bind).toHaveBeenCalledTimes(1);
+    hook.unmount();
+    qc.clear();
+  });
+
+  it("drops retained groups when a device is removed or the account changes", async () => {
+    const { qc, wrapper } = retainedQueries();
+    const fleet = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+    const account = signedIn([MAC, TOKYO], null);
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(status())));
+    const hook = renderHook(({ devices, session }) => useFeishuChannels(devices, session, { keep: true }), {
+      wrapper, initialProps: { devices: fleet, session: account },
+    });
+    await waitFor(() => expect(hook.result.current.view.nodes.every((n) => n.phase === "ready")).toBe(true));
+    hook.rerender({ devices: fleet.slice(0, 1), session: account });
+    expect(qc.getQueriesData({ queryKey: feishuStatusKey(TOKYO) })).toHaveLength(0);
+    hook.rerender({ devices: fleet.slice(0, 1), session: { state: "signed_out", lastError: null } });
+    expect(hook.result.current.view.local.groups).toHaveLength(0);
+    expect(qc.getQueriesData({ queryKey: feishuStatusKey(LOCAL_DEVICE) })).toHaveLength(1);
+    hook.unmount();
     qc.clear();
   });
 

@@ -1,4 +1,4 @@
-import { useQueries, type QueryClient } from "@tanstack/react-query";
+import { hashKey, useQueries, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   FeishuBindCodeResponse,
@@ -63,6 +63,7 @@ export interface FeishuChannelsView {
 export interface NodeResult {
   readonly data: FeishuStatusView | undefined;
   readonly error: unknown;
+  readonly retained?: boolean;
 }
 
 const PENDING_STATES: ReadonlySet<FeishuConnectionState> = new Set(["registering", "connecting", "awaiting_owner"]);
@@ -89,12 +90,16 @@ function projectGroupsOf(status: FeishuStatusView | null): readonly FeishuChatVi
   return result;
 }
 
+function accessLost(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || (error.status === 403 && error.code !== "forbidden_peer") || error.code === "device_not_found");
+}
+
 function phaseOf(device: SettingsComputer, result: NodeResult, keep: boolean): FeishuNodePhase {
-  if (device.key !== LOCAL_DEVICE && device.status !== "online" && (keep || result.data === undefined)) {
+  if (!keep && result.data !== undefined) return "ready";
+  if (device.key !== LOCAL_DEVICE && device.status !== "online") {
     return device.status === "connecting" ? "loading" : "offline";
   }
-  if (result.data !== undefined) return "ready";
-  if (result.error === null || result.error === undefined) return "loading";
+  if (result.error === null || result.error === undefined) return result.data === undefined || result.retained ? "loading" : "ready";
   if (!(result.error instanceof ApiError)) return "error";
   if (result.error.code === "device_offline") return "offline";
   if (result.error.code === "forbidden_peer") return "needs_update";
@@ -120,12 +125,11 @@ function primaryOf(ready: readonly ReadyNode[], hostKey: DeviceKey | null): Feis
   return ready.find((n) => n.status?.appId)?.status ?? local ?? ready[0]?.status ?? null;
 }
 
-function hostKeyOf(computers: readonly SettingsComputer[], results: readonly NodeResult[], holder: DeviceId | null | undefined): DeviceKey | null {
+function hostKeyOf(computers: readonly SettingsComputer[], ready: readonly ReadyNode[], holder: DeviceId | null | undefined): DeviceKey | null {
   if (holder) return computers.find((c) => c.info.id === holder)?.key ?? null;
-  const hosting = computers.findIndex((_, i) => results[i]?.data?.hosting === true);
-  if (hosting !== -1) return computers[hosting]!.key;
-  const localIndex = computers.findIndex((c) => c.key === LOCAL_DEVICE);
-  const local = localIndex === -1 ? undefined : results[localIndex]?.data;
+  const hosting = ready.find((node) => node.status.hosting);
+  if (hosting) return hosting.key;
+  const local = ready.find((node) => node.self)?.status;
   return local !== undefined && local.hosting === undefined ? LOCAL_DEVICE : null;
 }
 
@@ -146,19 +150,20 @@ function routerCenterHostKey(
 
 export function channelsViewOf(computers: readonly SettingsComputer[], results: readonly NodeResult[], account: AccountStatusView | null, keep = false): FeishuChannelsView {
   const signedIn = account?.state === "signed_in" ? account : null;
-  const feishuHostKey = hostKeyOf(computers, results, signedIn?.feishuHolder);
   const draft = computers.map((device, i) => {
     const result = results[i] ?? { data: undefined, error: null };
     const phase = phaseOf(device, result, keep);
     const status = phase === "ready" ? result.data! : null;
-    return { device, phase, status, groups: projectGroupsOf(result.data ?? null) };
+    const groups = keep && accessLost(result.error) ? NO_GROUPS : projectGroupsOf(result.data ?? null);
+    return { device, phase, status, groups };
   });
   const ready = draft.flatMap((d) => (d.status === null ? [] : [{ key: d.device.key, self: d.device.key === LOCAL_DEVICE, status: d.status }]));
+  const feishuHostKey = hostKeyOf(computers, ready, signedIn?.feishuHolder);
   const primary = primaryOf(ready, feishuHostKey);
   const hostKey =
     feishuHostKey !== null
       ? feishuHostKey
-      : signedIn !== null && primary?.appId === null
+      : signedIn !== null && !(keep && signedIn.feishuHolder) && primary?.appId === null
         ? routerCenterHostKey(computers, draft, signedIn)
         : null;
   const nodes: FeishuNode[] = draft.map(({ device, phase, status, groups }) => ({
@@ -180,7 +185,7 @@ export function channelsViewOf(computers: readonly SettingsComputer[], results: 
       ? null
       : {
           status: primary,
-          hostKey,
+          hostKey: !keep || ready.some((node) => node.key === hostKey) ? hostKey : null,
           missing,
           canSetUp: primary.state === "unconfigured" || primary.state === "auth_failed",
           canManageGroups: MANAGED_STATES.has(primary.state),
@@ -228,11 +233,13 @@ function invalidateStatus(qc: QueryClient, key: DeviceKey): void {
 }
 
 /** Sends a write that answers with the computer's status, keeping the response only if no newer write or refresh started meanwhile. */
-async function writeStatus(qc: QueryClient, key: DeviceKey, send: () => Promise<FeishuStatusView>): Promise<FeishuStatusView> {
+async function writeStatus(qc: QueryClient, key: DeviceKey, send: () => Promise<FeishuStatusView>, keep: boolean): Promise<FeishuStatusView> {
   const ticket = claimQueryTicket(qc, generationId(key));
   const status = await send();
-  if (commitQueryTicket(qc, generationId(key), ticket)) qc.setQueryData(feishuStatusKey(key), status);
-  else void qc.invalidateQueries({ queryKey: feishuStatusKey(key) });
+  if (commitQueryTicket(qc, generationId(key), ticket) && !keep) {
+    qc.setQueriesData({ queryKey: feishuStatusKey(key), exact: true }, status);
+    void qc.invalidateQueries({ queryKey: [...feishuStatusKey(key), "keep"] });
+  } else void qc.invalidateQueries({ queryKey: feishuStatusKey(key) });
   return status;
 }
 
@@ -263,7 +270,10 @@ function withoutScopes(errors: ChannelsActions["errors"], scopes: readonly Chann
   return Object.fromEntries(Object.entries(errors).filter(([scope]) => !scopes.includes(scope as ChannelsScope)));
 }
 
-function useChannelsActions(qc: QueryClient): ChannelsActions {
+function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, identity: string | null): ChannelsActions {
+  const latest = useRef({ view, identity });
+  latest.current = { view, identity };
+  const keep = identity !== null;
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<ChannelsActions["errors"]>({});
   const mounted = useRef(true);
@@ -285,16 +295,22 @@ function useChannelsActions(qc: QueryClient): ChannelsActions {
       if (mounted.current) setBusy((cur) => (cur === busyKey ? null : cur));
     }
   }, []);
+  const writable = useCallback((key: DeviceKey) => {
+    if (latest.current.identity !== identity) return false;
+    return !keep || (mounted.current && latest.current.view.nodes.some((node) => node.key === key && node.phase === "ready"));
+  }, [identity, keep]);
   const local = useCallback(
-    (busyKey: string, op: () => Promise<FeishuStatusView>) =>
-      run(busyKey, "bot", async () => {
+    async (busyKey: string, op: () => Promise<FeishuStatusView>) => {
+      if (!writable(LOCAL_DEVICE)) return null;
+      return run(busyKey, "bot", async () => {
         try {
-          return await writeStatus(qc, LOCAL_DEVICE, op);
+          return await writeStatus(qc, LOCAL_DEVICE, op, keep);
         } finally {
           refreshAll(qc);
         }
-      }),
-    [qc, run],
+      });
+    },
+    [keep, qc, run, writable],
   );
   return useMemo<ChannelsActions>(
     () => ({
@@ -306,12 +322,22 @@ function useChannelsActions(qc: QueryClient): ChannelsActions {
       cancelRegistration: () => void local("cancel", () => localClient.deleteFeishuRegistration()),
       connect: (input) => void local("connect", () => localClient.putFeishuCredentials(input)),
       disconnect: async (dissolveChats) => (await local("disconnect", () => localClient.postFeishuDisconnect(dissolveChats))) !== null,
-      issueBindCode: (hostKey) => run("bind", "bot", () => settingsClientOf(hostKey).postFeishuBindCode()),
-      resync: (keys) => {
+      issueBindCode: async (hostKey) => {
+        const canBind = () => {
+          const bot = latest.current.view.bot;
+          return writable(hostKey) && (!keep || (bot?.hostKey === hostKey && bot.status.state === "awaiting_owner"));
+        };
+        if (!canBind()) return null;
+        const code = await run("bind", "bot", () => settingsClientOf(hostKey).postFeishuBindCode());
+        return canBind() ? code : null;
+      },
+      resync: (targets) => {
+        const keys = targets.filter(writable);
+        if (!keys.length) return;
         const busyKey = keys.length === 1 ? `resync:${keys[0]}` : "resync:all";
         void run(busyKey, "bot", async () => {
           const settled = await Promise.allSettled(
-            keys.map((key) => writeStatus(qc, key, () => settingsClientOf(key).postFeishuResync())),
+            keys.map((key) => writeStatus(qc, key, () => settingsClientOf(key).postFeishuResync(), keep)),
           );
           void invalidateAccount(qc);
           if (!mounted.current) return;
@@ -319,27 +345,34 @@ function useChannelsActions(qc: QueryClient): ChannelsActions {
           setErrors((prev) => ({ ...withoutScopes(prev, keys.map((key) => `node:${key}` as const)), ...Object.fromEntries(failed) }));
         });
       },
-      setPolicy: (key, policy) =>
+      setPolicy: (key, policy) => {
+        if (!writable(key)) return;
         void run(`policy:${key}:${policy.pmId}`, `node:${key}`, async () => {
           try {
             await settingsClientOf(key).putFeishuChatPolicy(policy);
           } finally {
             invalidateStatus(qc, key);
           }
-        }),
+        });
+      },
     }),
-    [busy, errors, local, qc, run],
+    [busy, errors, keep, local, qc, run, writable],
   );
 }
 
-type QueryLike = { data: FeishuStatusView | undefined; error: unknown; isFetching: boolean };
+type QueryLike = { data: FeishuStatusView | undefined; error: unknown; isFetching: boolean; isFetchedAfterMount: boolean; isEnabled: boolean };
 
 /** Reuses the previous array while every computer's data and error are unchanged, so the view only rebuilds on real changes. */
 function createCombine() {
   let previous: readonly NodeResult[] = [];
   return (queries: readonly QueryLike[]) => {
-    const same = previous.length === queries.length && queries.every((q, i) => q.data === previous[i]!.data && q.error === previous[i]!.error);
-    if (!same) previous = queries.map(({ data, error }) => ({ data, error }));
+    const next = queries.map((q, i) => {
+      const last = previous[i];
+      const retained = !q.isEnabled || !q.isFetchedAfterMount || (q.isFetching && last?.retained === true);
+      if (last && last.data === q.data && last.error === q.error && last.retained === retained) return last;
+      return { data: q.data, error: q.error, retained };
+    });
+    if (previous.length !== next.length || next.some((item, i) => item !== previous[i])) previous = next;
     return { results: previous, fetching: queries.some((q) => q.isFetching) };
   };
 }
@@ -347,11 +380,17 @@ function createCombine() {
 export function useFeishuChannels(devices: readonly SettingsComputer[] | null, account: AccountStatusView | null, { keep = false }: { keep?: boolean } = {}) {
   const qc = useHubQueryClient();
   const computers = devices === null || devices.length === 0 ? LOCAL_ONLY : devices;
+  const accountKey = account?.state === "signed_in" ? account.accountId : account?.state ?? null;
+  const queryKeys = useMemo(() => computers.map((device) => {
+    const base = feishuStatusKey(device.key);
+    return keep ? [...base, "keep", accountKey, device.info.id, device.info.fingerprint] : base;
+  }), [computers, keep, accountKey]);
+  const identity = useMemo(() => keep ? hashKey(queryKeys) : null, [keep, queryKeys]);
   const [combine] = useState(createCombine);
   const { results, fetching } = useQueries(
     {
-      queries: computers.map((device) => {
-        const queryKey = feishuStatusKey(device.key);
+      queries: computers.map((device, i) => {
+        const queryKey = queryKeys[i]!;
         return {
           queryKey,
           queryFn: guardedQueryFn(qc, generationId(device.key), queryKey, (signal) => settingsClientOf(device.key).fetchFeishuStatus(signal)),
@@ -366,12 +405,26 @@ export function useFeishuChannels(devices: readonly SettingsComputer[] | null, a
     },
     qc,
   );
-  const pending = results.some((r) => feishuPending(r.data));
-  const wasPending = useRef(pending);
   useEffect(() => {
-    if (wasPending.current && !pending) refreshAll(qc);
-    wasPending.current = pending;
-  }, [pending, qc]);
+    if (!keep) return;
+    const active = new Set(queryKeys.map(hashKey));
+    qc.removeQueries({
+      queryKey: ["feishu-status"],
+      predicate: (q) => q.queryKey[2] === "keep" && !q.getObserversCount() && !active.has(q.queryHash),
+    });
+    return () => qc.removeQueries({
+      queryKey: ["feishu-status"],
+      predicate: (q) => active.has(q.queryHash) && !q.getObserversCount() && accessLost(q.state.error),
+    });
+  }, [keep, qc, queryKeys]);
   const view = useMemo(() => channelsViewOf(computers, results, account, keep), [computers, results, account, keep]);
-  return { view, fetching, actions: useChannelsActions(qc) };
+  const previous = useRef(view.nodes);
+  useEffect(() => {
+    const pending = (node: FeishuNode) => feishuPending(node.status ?? undefined);
+    if (!view.nodes.some(pending) && previous.current.some((old) =>
+      pending(old) && (!keep || view.nodes.some((node) => node.key === old.key && node.phase === "ready"))
+    )) refreshAll(qc);
+    previous.current = view.nodes;
+  }, [view.nodes, keep, qc]);
+  return { view, fetching, actions: useChannelsActions(qc, view, identity) };
 }

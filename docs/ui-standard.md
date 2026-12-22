@@ -12,7 +12,7 @@ Bellwood's UI standard is a typed, machine-checked contract in TypeScript coveri
 
 [`../src/shared/ui-target.ts`](../src/shared/ui-target.ts) holds the look for new parts and for screens as they move. `UI_TARGET` has the text styles, colors, rhythm, corners and motion. `UI_PARTS` names the one file behind each part, and `TARGET_ERROR_PLACES` says where each error sits. `TARGET_RULES` has the rules and names the current rules that each one retires. Four pictures show every part in light and dark: [basics](ui-polish/target/basics.webp), [controls](ui-polish/target/controls.webp), [message box](ui-polish/target/message-box.webp) and [windows](ui-polish/target/windows.webp). When a picture and the code disagree, the code wins.
 
-Move a screen as a whole. The same change deletes the tokens, rules and styles that only this screen used. Until then, a fix keeps the current look of the screen, which "Desktop workbench" and "Themes and activity" describe. Take every control, icon and alert from its file in `UI_PARTS`. [`../src/web/web-guard.test.ts`](../src/web/web-guard.test.ts) counts what each screen still draws for itself, and the count only goes down.
+Move a screen as a whole. The same change deletes the tokens, rules and styles that only this screen used. Until then, a fix keeps the current look of the screen, which "Desktop workbench" and "Themes and activity" describe. Take every control, icon and alert from its file in `UI_PARTS`. [`../src/web/web-guard.test.ts`](../src/web/web-guard.test.ts) counts what each screen still draws for itself, one count for each kind of part, and no count goes up.
 
 ## Desktop workbench
 

@@ -333,6 +333,11 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
   return errors;
 }
 
+// contrastRatio misreads anything but #rrggbb, so such a color never counts as readable.
+function meetsContrast(ink: string, ground: string, minRatio: number): boolean {
+  return [ink, ground].every((color) => /^#[0-9a-f]{6}$/i.test(color)) && contrastRatio(ink, ground) >= minRatio;
+}
+
 function checkContrastPairs(
   tokens: Readonly<Record<SolidColorToken, string>>,
   pairs: readonly ContrastPair[],
@@ -342,11 +347,10 @@ function checkContrastPairs(
   for (const pair of pairs) {
     const fgHex = tokens[pair.fg];
     const bgHex = tokens[pair.bg];
-    const ratio = contrastRatio(fgHex, bgHex);
     const minimum = dark ? pair.darkMinRatio ?? pair.minRatio : pair.minRatio;
-    if (ratio < minimum) {
+    if (!meetsContrast(fgHex, bgHex, minimum)) {
       errors.push(
-        `${pair.fg} (${fgHex}) on ${pair.bg} (${bgHex}) [${pair.scope}]: contrast ${ratio.toFixed(2)}:1 < required ${minimum}:1`,
+        `${pair.fg} (${fgHex}) on ${pair.bg} (${bgHex}) [${pair.scope}]: contrast ${contrastRatio(fgHex, bgHex).toFixed(2)}:1, required ${minimum}:1 between #rrggbb colors`,
       );
     }
   }
@@ -1058,7 +1062,9 @@ const TARGET_CONTRAST: readonly { ink: TargetColor; on: readonly TargetColor[]; 
 
 function checkTargetContrast(palette: Readonly<Record<TargetColor, string>>): string[] {
   return TARGET_CONTRAST.flatMap(({ ink, on, minRatio }) =>
-    on.filter((ground) => contrastRatio(palette[ink], palette[ground]) < minRatio).map((ground) => `${ink} on ${ground} is below ${minRatio}:1`),
+    on
+      .filter((ground) => !meetsContrast(palette[ink], palette[ground], minRatio))
+      .map((ground) => `${ink} on ${ground} is below ${minRatio}:1 or not a #rrggbb color`),
   );
 }
 
@@ -1239,7 +1245,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     });
 
     it("ui-target.ts negative controls: catches unreadable text, a missing part, a part that is already built and an unlisted part", () => {
-      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: "#9a9a9a" })).toContain("soft on base is below 4.5:1");
+      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: "#9a9a9a" })).toContain("soft on base is below 4.5:1 or not a #rrggbb color");
       const files = new Set(["src/web/ui/button.tsx", "src/web/ui/toast.tsx", "src/web/ui/extra.tsx"]);
       expect(
         checkPartFiles({
@@ -1253,6 +1259,13 @@ describe("UI TypeScript contract and enforcement guards", () => {
         "src/web/ui/toast.tsx exists, so move it to UI_PARTS",
         "src/web/ui/extra.tsx is missing from UI_PARTS",
       ]);
+    });
+
+    it.each(["#aaa", "#9a9a9", "#69696980", "rgb(105 105 105)", "gray", ""])("contrast negative control: reports %j, which cannot be measured", (color) => {
+      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: color })).toContain("soft on base is below 4.5:1 or not a #rrggbb color");
+      const pair: ContrastPair = { fg: "--foreground", bg: "--background", minRatio: 4.5, scope: "text" };
+      expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, "--foreground": color }, [pair])).toHaveLength(1);
+      expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, "--background": color }, [pair])).toHaveLength(1);
     });
 
     it("Check 2 negative control: catches a contrast pair below its required WCAG threshold", () => {

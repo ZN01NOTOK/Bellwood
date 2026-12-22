@@ -1682,6 +1682,57 @@ describe("web-guard：src/web 代码守卫", () => {
     expect(findTsxOwnParts("src/web/Shared.tsx", shared)).toEqual([]);
   });
 
+  it("counts each kind of own part apart, so one kind never pays for another", () => {
+    const parts = { button: "<button />", svg: "<svg />", textarea: "<textarea />", select: "<select />", alert: '<p role="alert" />' };
+    const scan = (jsx: string) => findTsxOwnParts("src/web/Own.tsx", `export const Own = () => <div>${jsx}</div>;`);
+    for (const [from, before] of Object.entries(parts)) {
+      const baseline = Object.fromEntries(scan(before).map((hit) => [`${hit.file}#${hit.check}`, 1]));
+      expect(evaluateTightBaseline(scan(before), baseline)).toEqual([]);
+      for (const [to, after] of Object.entries(parts)) {
+        if (to === from) continue;
+        expect(evaluateTightBaseline(scan(after), baseline), `${from} -> ${to}`).toContainEqual(
+          expect.stringContaining(`src/web/Own.tsx#tsx-own-${to}: found 1 > baseline 0`),
+        );
+      }
+    }
+  });
+
+  it("lets a file input pass only when it is fixed as a hidden file input", () => {
+    const scan = (jsx: string) => findTsxOwnParts("src/web/Own.tsx", `export const Own = () => ${jsx};`).map((hit) => hit.detail);
+    for (const hidden of [
+      '<input type="file" hidden />',
+      '<input ref={picker} hidden={true} type={"file"} multiple onChange={pick} />',
+      '<input {...rest} type="file" hidden />',
+    ]) {
+      expect(scan(hidden), hidden).toEqual([]);
+    }
+    for (const shown of [
+      '<input type="file" />',
+      '<input type="file" hidden={false} />',
+      '<input type="file" hidden={closed} />',
+      '<input type="file" hidden="" />',
+      '<input type="file" hidden="until-found" />',
+      '<input type="file" className="hidden" />',
+      '<input type={disabled ? "file" : "text"} hidden />',
+      '<input type={kind} hidden />',
+      '<input type="file" hidden {...rest} />',
+      '<input type="file" {...rest} hidden />',
+      '<input type="file" hidden type="text" />',
+      '<input type="file" hidden hidden={false} />',
+    ]) {
+      expect(scan(shown), shown).toEqual(["<input>"]);
+    }
+    expect(scan('<button type="file" hidden />')).toEqual(["<button>"]);
+  });
+
+  it("counts own parts made with createElement and alerts on any component", () => {
+    const scan = (code: string) => findTsxOwnParts("src/web/Own.tsx", code).map((hit) => hit.detail);
+    expect(scan('createElement("select", null);')).toEqual(["<select>"]);
+    expect(scan('React.createElement(open ? "button" : "div", { role: "alert" });')).toEqual(["<button>", 'role="alert"']);
+    expect(scan('export const Own = () => <Panel.Body role="alert" />;')).toEqual(['role="alert"']);
+    expect(scan('document.createElement("textarea"); createElement(Button, { role: "status" });')).toEqual([]);
+  });
+
   it("底色 bg-<名字> 只用 styles.css 定义了 --color-<名字> 的颜色（或 Tailwind 自带的色板），没定义的会渲染成透明", () => {
     const defined = new Set([...readFileSync(join(WEB_DIR, "styles.css"), "utf8").matchAll(/--color-([a-z0-9-]+)\s*:/g)].map((m) => m[1]!));
     const builtin = /^(?:transparent|current|inherit|black|white|(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d{2,3})$/;

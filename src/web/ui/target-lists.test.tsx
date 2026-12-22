@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -102,12 +102,6 @@ it("does not turn a busy switch", async () => {
   expect(change).toHaveBeenCalledTimes(1);
 });
 
-async function key(name: string) {
-  await userEvent.keyboard(name);
-  // Radix moves the focus in a timer of its own.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-}
-
 it("walks a menu with the keyboard and gives the focus back", async () => {
   const pick = vi.fn();
   render(
@@ -120,21 +114,21 @@ it("walks a menu with the keyboard and gives the focus back", async () => {
   );
   const chip = screen.getByRole("button", { name: "agent-hub" });
   chip.focus();
-  await key("{Enter}");
+  await userEvent.keyboard("{Enter}");
   expect(screen.getByRole("menuitem", { name: "Copy link" })).toHaveFocus();
   expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveAttribute("aria-checked", "true");
-  await key("{ArrowDown}");
+  await userEvent.keyboard("{ArrowDown}");
   expect(screen.getByRole("menuitemradio", { name: "Low" })).toHaveFocus();
-  await key("{End}");
-  await key("{ArrowDown}");
+  await userEvent.keyboard("{End}");
+  await userEvent.keyboard("{ArrowDown}");
   expect(screen.getByRole("menuitem", { name: "Copy link" })).toHaveFocus();
-  await key("{Escape}");
+  await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   expect(chip).toHaveFocus();
   expect(pick).not.toHaveBeenCalled();
-  await key("{Enter}");
-  await key("{End}");
-  await key("{Enter}");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{End}");
+  await userEvent.keyboard("{Enter}");
   expect(pick).toHaveBeenCalledExactlyOnceWith("high");
   expect(chip).toHaveFocus();
 });

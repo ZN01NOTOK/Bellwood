@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
+import { usePopupNavigation } from "../use-popup-navigation.ts";
 import { useAreaMark } from "./area.tsx";
 import type { Icon } from "./icons.ts";
 import { Check } from "./target-icons.ts";
@@ -18,11 +19,12 @@ export function Menu({ trigger, children, side = "bottom", align = "start", open
   className?: string;
 }) {
   const mark = useAreaMark();
+  const navigation = usePopupNavigation("menu");
   return (
     <MenuPrimitive.Root {...(open === undefined ? {} : { open })} {...(onOpenChange === undefined ? {} : { onOpenChange })}>
       <MenuPrimitive.Trigger asChild>{trigger}</MenuPrimitive.Trigger>
       <MenuPrimitive.Portal>
-        <MenuPrimitive.Content {...mark} side={side} align={align} sideOffset={8} collisionPadding={12} loop className={cn("t-float t-menu", className)}>
+        <MenuPrimitive.Content {...mark} {...navigation} side={side} align={align} sideOffset={8} collisionPadding={12} loop className={cn("t-float t-menu", className)}>
           {children}
         </MenuPrimitive.Content>
       </MenuPrimitive.Portal>

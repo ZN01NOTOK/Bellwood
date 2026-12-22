@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
@@ -6,10 +6,90 @@ import { AreaRoot } from "./area.tsx";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { Confirm } from "./confirm.tsx";
 import { TargetWindow } from "./dialog.tsx";
-import { Menu, MenuItem } from "./menu.tsx";
+import { Menu, MenuChoice, MenuItem } from "./menu.tsx";
 import { Popover, PopoverTrigger, TargetPopoverContent } from "./popover.tsx";
 import { TargetSelect } from "./select.tsx";
 import { MoreHorizontal } from "./target-icons.ts";
+
+function queued(...keys: string[]) {
+  for (const key of keys) {
+    fireEvent.keyDown(document.activeElement!, { key });
+    fireEvent.keyUp(document.activeElement!, { key });
+  }
+}
+
+it("cycles by initial, searches a phrase and clears the search when the menu closes", async () => {
+  const pick = vi.fn();
+  render(
+    <Menu trigger={<TargetButton>More</TargetButton>}>
+      {["Rename", "Move here", "Move there", "Mute"].map((name) => (
+        <MenuItem key={name} name={name} disabled={name === "Mute"} onSelect={() => pick(name)} />
+      ))}
+    </Menu>,
+  );
+  const trigger = screen.getByRole("button", { name: "More" });
+  trigger.focus();
+  await userEvent.keyboard("{Enter}");
+  queued("m", "o", "v", "e", " ", "t");
+  expect(screen.getByRole("menuitem", { name: "Move there" })).toHaveFocus();
+  expect(pick).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  queued("m", "m");
+  expect(screen.getByRole("menuitem", { name: "Move there" })).toHaveFocus();
+  queued("m");
+  expect(screen.getByRole("menuitem", { name: "Move here" })).toHaveFocus();
+  await userEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+  expect(pick).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+  expect(pick).toHaveBeenCalledExactlyOnceWith("Rename");
+});
+
+it.each([
+  { keys: ["ArrowUp", "Enter"], expected: "Move" },
+  { keys: ["ArrowUp", " "], expected: "Move" },
+  { keys: ["m", "Enter"], expected: "Move" },
+  { keys: ["ArrowDown", "Enter"], expected: "Rename" },
+  { keys: ["Home", "ArrowDown", "ArrowUp", "Enter"], expected: "Rename" },
+  { keys: ["PageUp", "PageDown", "ArrowUp", "Enter"], expected: "Move" },
+])("routes queued $keys to the intended menu row and its callback", async ({ keys, expected }) => {
+  const pick = vi.fn();
+  const click = vi.fn();
+  render(
+    <Menu trigger={<TargetButton>More</TargetButton>}>
+      <MenuItem name="Rename" onSelect={() => pick("Rename")} />
+      <MenuChoice name="Move" checked={false} onSelect={() => pick("Move")} />
+      <MenuItem name="Mute" disabled onSelect={() => pick("Mute")} />
+      <MenuItem name="Disconnect" onSelect={() => pick("Disconnect")} />
+    </Menu>,
+  );
+  const trigger = screen.getByRole("button", { name: "More" });
+  trigger.focus();
+  await userEvent.keyboard("{Enter}");
+  const last = screen.getByRole("menuitem", { name: "Disconnect" });
+  last.focus();
+  screen.getByRole("menu").addEventListener("click", (event) => click(event.target), true);
+  const target = screen.getByRole(expected === "Move" ? "menuitemradio" : "menuitem", { name: expected });
+  queued(...keys);
+  expect(click).toHaveBeenCalledExactlyOnceWith(target);
+  expect(pick).toHaveBeenCalledExactlyOnceWith(expected);
+});
+
+it.each([
+  { keys: ["ArrowUp", "Enter"], expected: "Blue" },
+  { keys: ["b", "Enter"], expected: "Blue" },
+  { keys: ["ArrowDown", "Enter"], expected: "Dark" },
+  { keys: ["Home", "ArrowDown", " "], expected: "Blue" },
+])("routes queued $keys to the intended select value without wrapping", async ({ keys, expected }) => {
+  const pick = vi.fn();
+  const options = ["Auto", "Blue", "Brick", "Dark"].map((label) => ({ label, value: label, disabled: label === "Brick" }));
+  render(<TargetSelect label="Theme" value="Auto" options={options} onValueChange={pick} />);
+  await userEvent.click(screen.getByRole("combobox"));
+  screen.getByRole("option", { name: "Dark" }).focus();
+  queued(...keys);
+  expect(pick).toHaveBeenCalledExactlyOnceWith(expected);
+});
 
 function Popups() {
   return (

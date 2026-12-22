@@ -2,6 +2,7 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
+import { usePopupNavigation } from "../use-popup-navigation.ts";
 import { useAreaMark } from "./area.tsx";
 import { Check, ChevronDown, ChevronUp } from "./icons.ts";
 import { Check as TargetCheck, ChevronDown as TargetChevronDown } from "./target-icons.ts";
@@ -185,6 +186,7 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
   disabled?: boolean;
 }) {
   const mark = useAreaMark();
+  const navigation = usePopupNavigation("listbox");
   const shown = options.find((option) => option.value === value)?.label ?? value;
   return (
     <SelectPrimitive.Root value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
@@ -193,7 +195,7 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
         <TargetChevronDown />
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
-        <SelectPrimitive.Content {...mark} position="popper" align="end" alignOffset={-4} sideOffset={8} collisionPadding={12} className="t-float t-menu" data-fit="">
+        <SelectPrimitive.Content {...mark} {...navigation} position="popper" align="end" alignOffset={-4} sideOffset={8} collisionPadding={12} className="t-float t-menu" data-fit="">
           <SelectPrimitive.Viewport>
             {options.map((option) => (
               <SelectPrimitive.Item key={option.value} value={encodeValue(option.value) ?? ""} disabled={option.disabled ?? false} className="t-menu-row">

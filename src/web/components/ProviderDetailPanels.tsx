@@ -1,4 +1,5 @@
-import { ChevronRight, Loader2 } from "../ui/icons.ts";
+import { ChevronRight } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   isSelectable,
@@ -268,7 +269,7 @@ function FlowButton({
 }) {
   return (
     <Button type={type} size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : "ml-auto shrink-0"} disabled={disabled} onClick={onClick}>
-      {submitting && <Loader2 aria-hidden="true" />}
+      {submitting && <BusyIcon aria-hidden="true" />}
       {children}
     </Button>
   );
@@ -731,7 +732,7 @@ function AccountActions({
                 Cancel
               </InfoAction>
               <InfoAction danger disabled={busy} onClick={onSignOut}>
-                {busyAction === "signout" && <Loader2 className="size-3.5" aria-hidden="true" />}
+                {busyAction === "signout" && <BusyIcon className="size-3.5" aria-hidden="true" />}
                 Sign out
               </InfoAction>
             </span>
@@ -891,7 +892,7 @@ export function ProviderAccountBody({
                   )}
                   {item.canUpdate && (
                     <InfoAction className="shrink-0" disabled={busyAction !== null} onClick={() => void handleUpdate()}>
-                      {busyAction === "update" && <Loader2 className="size-3.5" aria-hidden="true" />}
+                      {busyAction === "update" && <BusyIcon className="size-3.5" aria-hidden="true" />}
                       Update
                     </InfoAction>
                   )}
@@ -941,7 +942,7 @@ export function ProviderAccountBody({
                       disabled={busyAction !== null}
                       onClick={() => void handleRemoveTarget(t.id)}
                     >
-                      {busyAction === `remove:${t.id}` && <Loader2 className="size-3.5" aria-hidden="true" />}
+                      {busyAction === `remove:${t.id}` && <BusyIcon className="size-3.5" aria-hidden="true" />}
                       Remove
                     </InfoAction>
                     <InfoAction disabled={busyAction !== null} onClick={() => setConfirmRemoveId(null)}>

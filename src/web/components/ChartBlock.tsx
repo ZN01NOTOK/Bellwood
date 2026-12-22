@@ -1,4 +1,5 @@
-import { AlertCircle, ChartNetwork, Code, Loader2, Maximize2 } from "../ui/icons.ts";
+import { AlertCircle, ChartNetwork, Code, Maximize2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { chartCache, chartCacheKey, type ChartCacheEntry } from "../charts/cache.ts";
 import {
@@ -150,7 +151,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
           <div key={key} ref={host} data-chart-host />
           {loading && (
             <div data-chart-loading className="absolute inset-0 flex items-center justify-center text-muted-foreground">
-              <Loader2 className="size-5" aria-hidden="true" />
+              <BusyIcon className="size-5" aria-hidden="true" />
             </div>
           )}
         </div>

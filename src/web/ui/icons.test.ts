@@ -12,7 +12,6 @@ describe("图标出口", () => {
     expect(entries.length).toBeGreaterThanOrEqual(65);
 
     for (const [name, Icon] of entries) {
-      if (Icon === icons.Loader2) continue;
       const { container } = render(createElement(Icon));
       const svg = container.querySelector("svg");
       expect(svg, name).not.toBeNull();
@@ -33,13 +32,6 @@ describe("图标出口", () => {
     expect(svg).not.toHaveAttribute("aria-hidden");
     expect(svg).toHaveClass("size-4", "text-primary");
     expect(svg).toHaveAttribute("stroke-width", "1.5");
-  });
-
-  it("renders an animated vector ring unless reduced motion is enabled", () => {
-    const loader = render(createElement(icons.Loader2, { className: "size-4" })).container.querySelector("svg")!;
-    expect(loader).toHaveClass("motion-safe:animate-spin", "size-4");
-    expect(loader.querySelectorAll("circle")).toHaveLength(2);
-    expect(loader.querySelector("image")).toBeNull();
   });
 
   it("provides the solid pin, the usage hourglass, the send arrow, more and user, and five device icons", () => {

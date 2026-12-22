@@ -15,7 +15,8 @@ import { useNow } from "../useNow.ts";
 import { WORK_STATUS_LABEL, WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
-import { desktopWorkMark, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { statusWordShown } from "../ui/status-glyphs.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 
 const menuRow = "flex h-8 min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
@@ -158,7 +159,7 @@ export function WorkerDetailHeader({
   const label = outcome ? sideChat ? "Side chat ended" : reportLabel(worker?.latestReport, worker?.failure)
     : status === null ? "Active" : WORK_STATUS_META[status].detailLabel;
   const textOnly = ended && display !== "done";
-  const showLabel = !mobile && (!desktopWorkMark(display, textOnly) || display === "flagged" || display === "pending");
+  const showLabel = !mobile && (textOnly || statusWordShown(display));
   const menu = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (access?.visit.focusAction === "menu" && access.visible && menu.current) {

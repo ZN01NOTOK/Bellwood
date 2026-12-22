@@ -9,7 +9,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { boundWorkerIdsOfNode, isStepSkippable, showStepUserCard } from "../work-panel-model.ts";
 import { stepStatusDetailLabelOf, triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
 import { WorkGraphText } from "./WorkGraphText.tsx";
-import { desktopWorkMark, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { statusWordShown } from "../ui/status-glyphs.tsx";
 
 function EarlierWorkersPopover({
   workerIds,
@@ -61,7 +62,7 @@ function EarlierWorkersPopover({
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
             const detail = status !== null ? WORK_STATUS_META[status].detailLabel : null;
             const statusText = mobile ? detail : entry?.ended ? "Ended" : detail ?? "Unknown";
-            const showStatus = !mobile && (entry?.ended || !desktopWorkMark(status) || status === "flagged");
+            const showStatus = !mobile && (entry?.ended || statusWordShown(status));
             const showTitle = title.length > 0 && title !== "Worker";
             const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
             const content = (
@@ -173,7 +174,7 @@ export function GraphStepRow({
   const distinctTitle = summary !== undefined && step.title !== summary.title;
   const statusLabel = !mobile && node && step.status === "failed"
     ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[step.status].detailLabel;
-  const showStatus = !mobile && (!desktopWorkMark(step.status) || step.status === "pending" || step.status === "flagged");
+  const showStatus = !mobile && statusWordShown(step.status);
   const cardAria = summary === undefined ? `${step.title} ${statusLabel}`
     : [summary.title, distinctTitle ? step.title : null, statusLabel, triggerLabel].filter(Boolean).join(", ");
   const wait = triggerLabel === null ? null : (
@@ -195,7 +196,7 @@ export function GraphStepRow({
         onActivateStep(step.key);
       }}
     >
-      <WorkStatusIcon tone="graph" status={step.status} workerId={currentWorkerId} statusSource="card" />
+      <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource="card" />
       <span className="work-live-card-body">
         <span className="work-live-card-title" data-work-ellipsis={summary !== undefined || undefined} title={cardAria}>
           {summary?.title ?? step.title}

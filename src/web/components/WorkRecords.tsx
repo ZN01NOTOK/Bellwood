@@ -17,7 +17,7 @@ import { CompletedGroupRow, CompletedItemRow, DayLabel } from "./CompletedTab.ts
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import type { WorkOverviewProps } from "./WorkOverview.tsx";
-import { desktopWorkMark, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export type DesktopProps = WorkOverviewProps & { access: WorkAccess };
 
@@ -36,8 +36,9 @@ export function RecordRow({ title, sub, action, icon, status, live, statusInTitl
   title: string; sub?: string; action?: () => void; icon?: React.ReactNode; time?: React.ReactNode; extra?: React.ReactNode;
   status?: WorkStatus | null; live?: boolean; statusInTitle?: boolean;
 }) {
-  const data = status && !desktopWorkMark(status, !live && status !== "done") ? workStatusData(status) : undefined;
-  const lead = status === undefined ? icon : status && !data && <WorkStatusIcon status={status} />;
+  const textOnly = !live && status !== "done";
+  const data = status && textOnly ? workStatusData(status) : undefined;
+  const lead = status === undefined ? icon : status && !textOnly && <WorkStatusIcon status={status} />;
   const text = <span className="work-record-text flex min-w-0 flex-1 flex-col text-left">
     <span className="type-work-title truncate" title={title} {...(statusInTitle && data)}>{title}</span>
     {sub && <span className="type-work-meta truncate text-muted-foreground" title={sub} {...(!statusInTitle && data)}>{sub}</span>}

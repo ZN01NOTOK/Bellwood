@@ -12,7 +12,7 @@ import type { DecisionItem, GraphWorkItem, GroupWorkItem } from "../work-overvie
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
 import { GraphBody, type OpenStepCard } from "./GraphCard.tsx";
-import { desktopWorkMark, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNode; fullTitle?: string }) {
   return (
@@ -26,8 +26,7 @@ function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNo
 function StatusLead({ status, worker }: { status: WorkStatus | null; worker?: WorkerEntry }) {
   return (
     <span className="work-item-lead">
-      {status && desktopWorkMark(status) && <WorkStatusIcon status={status} workerId={worker?.workerId}
-        tone={worker ? "overview-worker" : "mineral"} statusSource="row" />}
+      {status && <WorkStatusIcon status={status} workerId={worker?.workerId} statusSource="row" />}
     </span>
   );
 }
@@ -101,7 +100,7 @@ export const WorkerRow = memo(function WorkerRow({
         <StatusLead status={activityUnknown ? null : status} worker={worker} />
         <span className="work-item-title min-w-0 flex-1 truncate text-left" title={worker.title}>{title}</span>
         {(activityUnknown || status !== "running") && <span className="work-item-meta type-meta shrink-0"
-          {...(!desktopWorkMark(status) && workStatusData(status, worker.workerId, "row"))}>{label}</span>}
+          {...(activityUnknown && workStatusData(status, worker.workerId, "row"))}>{label}</span>}
         <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
       </PanelRow>
     </li>
@@ -172,7 +171,7 @@ export const GraphRow = memo(function GraphRow({
   const { graph, focus } = item;
   const sub = focus === null ? WORK_STATUS_META[item.status].detailLabel : (
     <>
-      <span {...(!desktopWorkMark(item.status) && workStatusData(item.status))}>
+      <span>
         {focus.label === WORK_STATUS_META.waiting_pm.detailLabel ? "Waiting for PM" : focus.label}
       </span>
       {focus.title !== "" && <span className="work-item-sub-step">{focus.title}</span>}

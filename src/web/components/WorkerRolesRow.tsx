@@ -42,7 +42,8 @@ import {
   type RoleTarget,
 } from "../worker-roles-model.ts";
 import { Button } from "../ui/button.tsx";
-import { ArrowLeft, Check, ChevronRight, Loader2 } from "../ui/icons.ts";
+import { ArrowLeft, Check, ChevronRight } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
 import { PanelState } from "../ui/panel.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
@@ -227,7 +228,7 @@ function CreateRoleForm({
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={!canCreate || submitting}>
-          {submitting && <Loader2 aria-hidden="true" />}
+          {submitting && <BusyIcon aria-hidden="true" />}
           Create role
         </Button>
       </div>
@@ -486,7 +487,7 @@ function RoleIdentitySection({
               })
             }
           >
-            {saving && <Loader2 aria-hidden="true" />}
+            {saving && <BusyIcon aria-hidden="true" />}
             Save
           </Button>
         </div>
@@ -668,7 +669,7 @@ function RoleDetailView({
                     disabled={readOnly || restoring}
                     onClick={() => restoreMutation.mutate({ device: client.device, projectId, pmId, roleId })}
                   >
-                    {restoring && <Loader2 aria-hidden="true" />}
+                    {restoring && <BusyIcon aria-hidden="true" />}
                     Restore role
                   </Button>
                 )}

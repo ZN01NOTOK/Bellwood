@@ -484,11 +484,11 @@ describe("ActiveTab", () => {
       expect(within(card).getByRole("button", { name: new RegExp(label) })).toHaveAttribute("title", expect.stringContaining(label));
       expect(card.querySelector(".work-status-icon")).not.toBeNull();
     }
-    expect(liveCards[0]!.querySelector("svg[data-status=done] path")).toHaveAttribute("stroke", "#2a6a50");
-    expect(liveCards[1]!.querySelector(".loading-ring circle[stroke-dasharray]")).not.toBeNull();
-    expect(liveCards[2]!.querySelector("svg[data-status=flagged] path")).toHaveAttribute("stroke", "var(--graph-pm-ink)");
-    expect(liveCards[3]!.querySelector(".work-live-card-main svg")).toBeNull();
-    expect(liveCards[4]!.querySelector("svg[data-status=pending] path")).toHaveAttribute("stroke", "var(--muted-foreground)");
+    expect(liveCards[0]!.querySelector("svg[data-status=done]")).toHaveAttribute("stroke", "var(--graph-done-ink)");
+    expect(liveCards[1]!.querySelector("svg[data-status=running].loading-ring path")).not.toBeNull();
+    expect(liveCards[2]!.querySelector("svg[data-status=flagged]")).toHaveAttribute("stroke", "var(--graph-pm-ink)");
+    expect(liveCards[3]!.querySelector(".work-live-card-main svg[data-status=failed]")).toHaveAttribute("stroke", "var(--graph-failed-ink)");
+    expect(liveCards[4]!.querySelector("svg[data-status=pending]")).toHaveAttribute("stroke", "var(--muted-foreground)");
     expect(container.querySelector('[data-live-step="a"] .work-live-card-main')).toBeDisabled();
     expect(container.querySelector('[data-live-step="e"] .work-live-card-main')).toBeDisabled();
   });
@@ -525,7 +525,7 @@ describe("ActiveTab", () => {
     const triggerEl = container.querySelector<HTMLElement>('[data-frontier-trigger="19"]')!;
     expect(triggerEl).not.toBeNull();
     expect(triggerEl).toHaveTextContent("Waiting for trigger #19: PR #592 cloud checks");
-    expect(container.querySelector('svg[data-status="waiting_pm"] path')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
+    expect(container.querySelector('svg[data-status="waiting_pm"]')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
     expect(screen.getByRole("button", { name: "Wait CI Waiting on PM" })).toBeInTheDocument();
     expect(container.querySelector('[data-live-step="s1"] .work-live-card-main')).toBeDisabled();
     expect(container.querySelector('[data-live-step="s3"] .work-live-card-main')).toBeDisabled();
@@ -539,60 +539,37 @@ describe("ActiveTab", () => {
     expect(onOpenAsk).not.toHaveBeenCalled();
   });
 
-  it("switches all nine phone status marks in dark mode and restores the light rings", () => {
+  it("keeps the same status glyph markup in dark mode because inks come from theme tokens", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(<>{statuses.map(status => <WorkStatusIcon key={status} status={status} />)}</>);
+    const light = container.innerHTML;
     try {
       act(() => useResolvedTheme.setState("dark"));
-      const marks = [...container.querySelectorAll("svg > g")];
-      expect(marks).toHaveLength(statuses.length);
-      expect(new Set(marks.map(mark => mark.innerHTML)).size).toBe(statuses.length);
-      expect(container.querySelector('[data-status="pending"] circle')).toHaveAttribute("stroke-dasharray");
-      expect(container.querySelector('[data-status="running"] path')).toHaveAttribute("fill", "none");
-      expect(container.querySelector('[data-status="flagged"] circle')).toBeNull();
+      expect(container.innerHTML).toBe(light);
+      expect(container.querySelector("svg > g")).toBeNull();
     } finally {
       act(() => useResolvedTheme.setState("light"));
     }
-    expect(container.querySelector("svg > g")).toBeNull();
   });
 
-  it("preserves the nine phone rings, dotted PM wait, flag and single-chevron skip", () => {
+  it("draws the nine status glyphs with the shared ink on phone and passes the status word through", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(
       <div>
         {statuses.map((status) => <WorkStatusIcon key={status} status={status} />)}
-        <WorkStatusIcon status="waiting" tone="accent" className="chat-accent" />
       </div>,
     );
     for (const status of statuses) {
-      const svg = container.querySelector<SVGSVGElement>(`svg[data-status="${status}"]:not(.chat-accent)`)!;
+      const svg = container.querySelector<SVGSVGElement>(`svg[data-status="${status}"]`)!;
       expect(svg.getAttribute("viewBox"), status).toBe("0 0 16 16");
-      const ring = svg.querySelector("circle")!;
-      expect(ring.getAttribute("r"), status).toBe("6.2");
-      expect(ring.getAttribute("stroke-width"), status).toBe("1.35");
-      expect(ring.getAttribute("stroke-dasharray"), status).toBeNull();
-      expect(ring.getAttribute("fill"), status).toMatch(/^#[0-9a-f]{6}$/);
+      expect(svg.getAttribute("fill"), status).toBe("none");
+      expect(svg.getAttribute("stroke-width"), status).toBe("1.25");
     }
-    const ring = (status: string) => container.querySelector(`svg[data-status="${status}"]:not(.chat-accent) circle`)!;
-    expect(ring("done")).toHaveAttribute("stroke", "#34785c");
-    expect(ring("running")).toHaveAttribute("stroke", "#2e629e");
-    expect(ring("running")).toHaveAttribute("fill", "#eaf4fc");
-    expect(ring("flagged")).toHaveAttribute("stroke", "#5e3d86");
-    expect(ring("waiting_pm")).toHaveAttribute("fill", "#f1ecf7");
-    expect(ring("failed")).toHaveAttribute("stroke", "#9c3b2e");
-    expect(ring("waiting")).toHaveAttribute("fill", "#fff4e0");
-    expect(container.querySelector('[data-status="waiting"].chat-accent circle')).toHaveAttribute("fill", "var(--send)");
-    expect(container.querySelector('[data-status="waiting"].chat-accent circle')).toHaveAttribute("stroke", "var(--send-ink)");
-    expect(container.querySelectorAll('[data-status="waiting_pm"] circle')).toHaveLength(3);
-    expect(container.querySelectorAll('[data-status="waiting_pm"] path')).toHaveLength(0);
-    expect(container.querySelectorAll('[data-status="flagged"] path')).toHaveLength(2);
-    expect(container.querySelectorAll('[data-status="skipped"] path')).toHaveLength(1);
-    expect(container.querySelectorAll('[data-status="running"] path')).toHaveLength(0);
-    expect(container.querySelectorAll('[data-status="pending"] path')).toHaveLength(0);
-    expect(container.innerHTML.toLowerCase()).not.toContain("#d92d20");
-    expect(container.innerHTML).not.toContain("opacity");
+    expect(container.querySelector('svg[data-status="failed"]')).toHaveAttribute("stroke", "var(--graph-failed-ink)");
+    expect(container.querySelector('svg[data-status="waiting_pm"]')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
+    expect(container.querySelector('svg[data-status="pending"]')).toHaveAttribute("stroke", "var(--muted-foreground)");
   });
 
   it("hides the white card list when all steps are done and awaiting delivery, leaving only Overview and delivery row", () => {
@@ -654,7 +631,7 @@ describe("ActiveTab", () => {
     expect(container.querySelector('[data-overview-step="a"]')).toHaveAttribute("aria-label", "Done step, done");
     expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("aria-label", "User gate, waiting on you");
     expect([...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep)).toEqual(["a", "b", "c"]);
-    expect(container.querySelector('svg[data-status="waiting"] path')).toHaveAttribute("stroke", "var(--attention)");
+    expect(container.querySelector('svg[data-status="waiting"]')).toHaveAttribute("stroke", "var(--attention)");
     expect(screen.getByRole("button", { name: "User gate Waiting on you" })).toBeInTheDocument();
   });
 

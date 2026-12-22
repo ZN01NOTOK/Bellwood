@@ -10,7 +10,7 @@ import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight, WorkGroupIcon } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
@@ -21,7 +21,7 @@ import { completedWorkStatusOf } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphStepRow } from "./GraphStepRow.tsx";
-import { workStatusData, WorkGroupIcon, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: readonly WorkerEntry[] = [];
 

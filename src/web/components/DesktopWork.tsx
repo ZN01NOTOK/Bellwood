@@ -3,7 +3,7 @@ import { MAX_WORKER_TITLE_CHARS } from "../../shared/limits.ts";
 import type { GroupEvent, GroupReport } from "../../shared/task-groups.ts";
 import { WORK_GROUP_PREVIEW, WORK_SEARCH_DELAY_MS } from "../limits.ts";
 import { Button } from "../ui/button.tsx";
-import { Clock } from "../ui/icons.ts";
+import { Clock, WorkGroupIcon } from "../ui/icons.ts";
 import { PanelBody, PanelHeader, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { useWorkAnchor } from "../useWorkAnchor.ts";
 import { useWorkPage, type WorkResult } from "../useWorkPage.ts";
@@ -11,7 +11,6 @@ import { reportLabel, reportStatus, sourceLabel } from "../worker-facts.ts";
 import { FinishedLabel } from "./CompletedTab.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { WorkPanel } from "./WorkPanel.tsx";
-import { WorkGroupIcon } from "./WorkStatusIcon.tsx";
 import { CompletedRecords, Members, RecordRow, WorkPaging, type DesktopProps } from "./WorkRecords.tsx";
 
 export function DesktopWork(props: DesktopProps & { children: React.ReactNode }) {

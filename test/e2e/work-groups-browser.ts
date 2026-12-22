@@ -328,7 +328,7 @@ async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
   const worker = (id: number) => row(page, "worker:" + id);
   const status = (id: number, value: string) => worker(id).locator('[data-status="' + value + '"]').waitFor();
   await status(single, "waiting");
-  assert.equal(await worker(single).locator(".lucide-clock-3").count(), 1);
+  assert.equal(await worker(single).locator('svg[data-status="waiting"]').count(), 1);
   assert.match(await worker(single).innerText(), /Waiting on you/);
   assert.match(await worker(single).ariaSnapshot(), /waiting on you/);
   await status(ids.single!, "failed");
@@ -535,24 +535,24 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     const wait = panel(page).getByRole("button", { name: /Translate column names/ });
     const pm = wait.locator('[data-status="waiting_pm"]');
     assert.match(await wait.innerText(), /Waiting for PM/);
-    assert.equal(await ask.locator("path").getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
-    assert.equal(await pm.locator("path").getAttribute("d"), "M12 6v6h4");
-    assert.equal(await pm.getAttribute("stroke-width"), "1.7");
+    assert.equal(await ask.locator("path").getAttribute("d"), "M8 4.7v3.5l2.3 1.4");
+    assert.equal(await pm.locator("path").first().getAttribute("d"), "M8 4.7v3.5l2.3 1.4");
+    assert.equal(await pm.getAttribute("stroke-width"), "1.25");
     const ink = (el: typeof ask) => el.locator("circle").evaluate(c => c.ownerDocument.defaultView.getComputedStyle(c).stroke);
     const colors = [await ink(ask), await ink(pm)];
-    assert.deepEqual(colors, theme === "light" ? ["rgb(40, 104, 166)", "rgb(117, 64, 175)"] : ["rgb(112, 175, 255)", "rgb(198, 161, 254)"]);
-    const spinner = row(page, "worker:" + single).locator(".lucide-loader-circle");
-    assert.equal(await spinner.getAttribute("stroke-width"), "1.7");
+    assert.deepEqual(colors, theme === "light" ? ["rgb(40, 104, 166)", "rgb(94, 61, 134)"] : ["rgb(112, 175, 255)", "rgb(200, 173, 255)"]);
+    const spinner = row(page, "worker:" + single).locator('svg[data-status="running"].loading-ring');
+    assert.equal(await spinner.getAttribute("stroke-width"), "1.25");
     assert.equal(await spinner.evaluate(el => el.getAnimations().length), 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.waitForFunction('document.querySelector(".work-panel .lucide-loader-circle")?.getAnimations().some(a => Number(a.currentTime) > 0)');
+    await page.waitForFunction('document.querySelector(".work-panel svg[data-status="running"].loading-ring")?.getAnimations().some(a => Number(a.currentTime) > 0)');
     const animation = await spinner.evaluate(el => {
       const css = el.ownerDocument.defaultView.getComputedStyle(el);
       return [css.animationName, css.animationDuration, css.animationTimingFunction, css.animationIterationCount, css.width];
     });
     assert.deepEqual(animation, ["spin", "1s", "linear", "infinite", scale === "md" ? "16px" : "19px"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.waitForFunction('document.querySelector(".work-panel .lucide-loader-circle")?.getAnimations().length === 0');
+    await page.waitForFunction('document.querySelector(".work-panel svg[data-status="running"].loading-ring")?.getAnimations().length === 0');
     const check = row(page, "worker:" + ids.a).locator('svg[data-status="done"] path');
     assert.equal(await check.getAttribute("d"), theme === "light" ? "M5.3 8.2 7.2 10 10.7 6.2" : "m4.9 8.1 2.05 2.1 4.25-4.4");
     assert.equal(await check.evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
@@ -574,8 +574,8 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     if (touch) await group.tap();
     else await group.click();
     const member = row(page, "worker:" + running);
-    await member.locator(".lucide-loader-circle").waitFor();
-    await row(page, "worker:" + ids.b).locator(".lucide-clock-3").waitFor();
+    await member.locator('svg[data-status="running"].loading-ring').waitFor();
+    await row(page, "worker:" + ids.b).locator('svg[data-status="waiting"]').waitFor();
     await scan(page, "expanded-" + name);
     const entry = details(page, ids.group!);
     if (touch) await entry.tap();

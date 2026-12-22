@@ -1,4 +1,4 @@
-import { Loader2 } from "../../ui/icons.ts";
+import { BusyIcon } from "../../ui/status-glyphs.tsx";
 import { useState, type ReactNode } from "react";
 import { PlatformIcon, StatusDot, StatusText } from "../../components/DeviceBadges.tsx";
 import { RowError, SettingsGroup } from "../../components/SettingsList.tsx";
@@ -60,7 +60,7 @@ function RenameForm({ device, onChanged, onDone, onCancel, draft }: { draft: { n
       </div>
       <div className="grid grid-cols-1 gap-2">
         <Button type="submit" className={DRAWER_BUTTON} disabled={clean === null || busy}>
-          {busy && <Loader2 aria-hidden="true" />}
+          {busy && <BusyIcon aria-hidden="true" />}
           Save
         </Button>
         <Button type="button" variant="outline" className={DRAWER_BUTTON} disabled={busy} onClick={onCancel}>

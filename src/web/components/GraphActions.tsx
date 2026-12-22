@@ -8,7 +8,8 @@ import { HEADER_ICON } from "../limits.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
-import { Loader2, MoreHorizontal } from "../ui/icons.ts";
+import { MoreHorizontal } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { GateDecisionCard } from "./GateDecisionCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
@@ -66,7 +67,7 @@ function CancelGraphDialog({
             </Button>
           </DialogClose>
           <Button variant="destructive" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
-            {cancel.isPending && <Loader2 aria-hidden="true" />}
+            {cancel.isPending && <BusyIcon aria-hidden="true" />}
             Cancel graph
           </Button>
         </DialogFooter>
@@ -120,7 +121,7 @@ export function StepUserActionCard({ graph, node }: { graph: TaskGraph; node: Ta
       className="mt-2 grid scroll-mt-2 grid-cols-1 gap-2 focus-visible:outline-2 focus-visible:outline-border-focus"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <WorkStatusIcon tone="graph" status="waiting" workerId={boundWorkerId} statusSource="user-action" />
+        <WorkStatusIcon status="waiting" workerId={boundWorkerId} statusSource="user-action" />
         <span className="type-row min-w-0 truncate text-foreground" title={node.title}>
           {node.title}
         </span>

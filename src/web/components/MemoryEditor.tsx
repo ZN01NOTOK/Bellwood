@@ -42,7 +42,8 @@ import { DiscardConfirmDialog, useRegisterUnsaved } from "../unsaved-guard.tsx";
 import { useNow } from "../useNow.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
-import { Check, ChevronDown, Loader2, TriangleAlert } from "../ui/icons.ts";
+import { Check, ChevronDown, TriangleAlert } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Textarea } from "../ui/input.tsx";
 import { MemoryFileTree, NewMemoryFileForm, RoleSharedFilesSection } from "./MemoryFileTree.tsx";
 import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
@@ -277,7 +278,7 @@ const ResidentMemoryActions = memo(function ResidentMemoryActions({
             Cancel
           </Button>
           <Button type="button" size="sm" disabled={saving} onClick={onConfirmSave}>
-            {saving && <Loader2 aria-hidden="true" />}
+            {saving && <BusyIcon aria-hidden="true" />}
             Save anyway
           </Button>
         </div>
@@ -291,7 +292,7 @@ const ResidentMemoryActions = memo(function ResidentMemoryActions({
           Discard
         </Button>
         <Button type="button" size="sm" disabled={tooLong || saving} onClick={onSaveClick}>
-          {saving && <Loader2 aria-hidden="true" />}
+          {saving && <BusyIcon aria-hidden="true" />}
           Save
         </Button>
       </div>

@@ -45,7 +45,7 @@ describe("ThreadCard", () => {
 
     rerender(<ThreadCard line={{ ...line, completedStep: true }} open={false} onOpen={vi.fn()} />);
     expect(screen.getByRole("button")).toHaveAccessibleName("Build, Done, ok");
-    expect(container.querySelector('svg[data-status="done"] path')).toHaveAttribute("stroke", "#2a6a50");
+    expect(container.querySelector('svg[data-status="done"]')).toHaveAttribute("stroke", "var(--graph-done-ink)");
     expect(screen.queryByText("Reported")).toBeNull();
     rerender(<ThreadCard line={{ ...line, completedStep: true, reportedVerdict: "FAIL" }} open={false} onOpen={vi.fn()} />);
     expect(container.querySelector(".work-status-icon")).toBeNull();

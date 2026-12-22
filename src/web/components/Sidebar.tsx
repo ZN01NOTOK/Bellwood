@@ -4,7 +4,8 @@ import { cn } from "../lib/utils.ts";
 import type { ConversationRef } from "../notify.ts";
 import type { SidebarRow } from "../sidebar.ts";
 import { useSidebarPin } from "../sidebar-pin.ts";
-import { Bell, ChevronDown, ChevronRight, Loader2, Monitor, Pin, Plus, X } from "../ui/icons.ts";
+import { Bell, ChevronDown, ChevronRight, Monitor, Pin, Plus, X } from "../ui/icons.ts";
+import { WorkStatusGlyph } from "../ui/status-glyphs.tsx";
 import { ProjectRow } from "./ProjectList.tsx";
 import { SearchField } from "./SearchField.tsx";
 import type { ShellContent, ShellModel } from "./WorkPanelShell.tsx";
@@ -55,7 +56,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
         className={cn("flex h-9 min-w-0 flex-1 items-center gap-2 rounded-pill px-3 text-minor hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus", router.active && "row-selected")} onClick={onRouter}>
         <Bell className="size-4" />Router
         {router.pendingCount > 0 && <span aria-hidden="true" className="ml-auto size-2 rounded-full bg-attention" />}
-        {router.working && <Loader2 className="size-4" />}
+        {router.working && <WorkStatusGlyph status="running" className="size-4" />}
         {router.pendingCount > 0 && <span data-testid="rail-router-badge" className="min-w-4 text-center text-minor tabular-nums">{router.pendingCount}</span>}
       </button>
       {onClose && <button aria-label="Close" onClick={onClose}><X className="size-4" /></button>}

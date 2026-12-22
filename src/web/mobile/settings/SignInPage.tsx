@@ -1,4 +1,5 @@
-import { Loader2, QrCode as QrCodeIcon } from "../../ui/icons.ts";
+import { QrCode as QrCodeIcon } from "../../ui/icons.ts";
+import { BusyIcon } from "../../ui/status-glyphs.tsx";
 import { formatCountdown } from "../../browser-sessions.ts";
 import { QrCode } from "../../components/QrCode.tsx";
 import { RowError, SettingsGroup } from "../../components/SettingsList.tsx";
@@ -23,7 +24,7 @@ export function SignInPage() {
           <QrCodeIcon className="size-11 stroke-[1.5] text-muted-foreground" aria-hidden="true" />
           <div className="grid w-full grid-cols-1 gap-2">
             <Button className={DRAWER_BUTTON} disabled={signIn.busy} onClick={signIn.generate}>
-              {signIn.busy && <Loader2 aria-hidden="true" />}
+              {signIn.busy && <BusyIcon aria-hidden="true" />}
               Create sign-in link
             </Button>
             {signIn.error && <RowError error={signIn.error} />}
@@ -33,7 +34,7 @@ export function SignInPage() {
         <div className="flex flex-col items-center gap-4 pt-8 pb-4">
           <p className="text-minor text-muted-foreground">Expired</p>
           <Button className={DRAWER_BUTTON} disabled={signIn.busy} onClick={signIn.generate}>
-            {signIn.busy && <Loader2 aria-hidden="true" />}
+            {signIn.busy && <BusyIcon aria-hidden="true" />}
             Regenerate
           </Button>
           {signIn.error && <RowError error={signIn.error} />}

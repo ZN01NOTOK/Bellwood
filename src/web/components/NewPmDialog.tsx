@@ -1,5 +1,6 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { Loader2, TriangleAlert } from "../ui/icons.ts";
+import { TriangleAlert } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   MAX_PERSONA_BYTES,
@@ -185,7 +186,7 @@ function NewPmForm({
                   />
                   {canPick && (
                     <InfoAction className="shrink-0" disabled={!writable || picking || locked} onClick={() => void pickFolder()}>
-                      {picking && <Loader2 className="size-3.5" aria-hidden="true" />}
+                      {picking && <BusyIcon className="size-3.5" aria-hidden="true" />}
                       Choose…
                     </InfoAction>
                   )}

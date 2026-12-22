@@ -2,7 +2,8 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { vendorLabel, type PersonaView, type Pm, type WorkerPick } from "../../shared/index.ts";
 import { useAgentEditor, useAliveRef, usePersona } from "../pm-persona.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, Loader2 } from "../ui/icons.ts";
+import { ChevronDown } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Popover, PopoverTrigger } from "../ui/popover.tsx";
 import { AgentRows } from "./AgentRows.tsx";
 import { ComposerPopoverContent, composerFieldMenu } from "./ComposerPopoverParts.tsx";
@@ -64,7 +65,7 @@ function PmModelEditorBody({
       {(agent.canSave || agent.saving) && (
         <div className="composer-model-fields mt-4">
           <Button type="button" size="sm" className="col-start-2" disabled={!agent.canSave} aria-busy={agent.saving || undefined} onClick={() => void handleSave()}>
-            {agent.saving && <Loader2 aria-hidden="true" />}
+            {agent.saving && <BusyIcon aria-hidden="true" />}
             Save
           </Button>
         </div>
@@ -152,7 +153,7 @@ export const PmModelSwitcher = memo(function PmModelSwitcher({
         >
           <span key={fullLabel} className="model-feedback flex min-w-0"><AgentPickLabel labels={labels} pick={pick} title={null} /></span>
           {switchingToVendor !== null ? (
-            <Loader2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <BusyIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           ) : (
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           )}

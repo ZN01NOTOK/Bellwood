@@ -50,7 +50,7 @@ export function UserBlockerCard({
     >
       {showStatus && (
         <div className="mb-2 flex items-center gap-2">
-          <WorkStatusIcon status={answered ? "done" : "waiting"} tone="accent" />
+          <WorkStatusIcon status={answered ? "done" : "waiting"} />
           <span className={cn("type-meta font-medium", answered ? "text-muted-foreground" : "text-foreground")}>
             {answered ? "Done" : "Waiting on you"}
           </span>

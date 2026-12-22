@@ -36,6 +36,7 @@ export const ALWAYS_RUN_TESTS = [
   "src/user-docs-consistency.test.ts",
   "src/vendors/contract.test.ts",
   "src/wall-clock-guard.test.ts",
+  "src/web/components/status-icon-guard.test.ts",
   "src/web/query-write-guard.test.ts",
   "src/web/web-guard.test.ts",
   "test/ast-guard.test.ts",

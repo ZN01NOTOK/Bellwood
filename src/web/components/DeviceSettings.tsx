@@ -1,4 +1,4 @@
-import { Loader2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useState, type ReactNode } from "react";
 import { LINK_LABELS, platformLabel, type DeviceView } from "../devices.ts";
 import { useDeviceRemove, useDeviceRename, type DeviceSettings } from "../settings-model.ts";
@@ -43,7 +43,7 @@ function RenameRow({ device, draft, onDone }: { device: DeviceView; draft: { nam
             Cancel
           </Button>
           <Button type="submit" size="sm" className="h-7.5" disabled={clean === null || busy}>
-            {busy && <Loader2 aria-hidden="true" />}
+            {busy && <BusyIcon aria-hidden="true" />}
             Save
           </Button>
         </div>
@@ -107,7 +107,7 @@ function DeviceRow({ device, onChanged, rename }: { device: DeviceView; onChange
                     })
                   }
                 >
-                  {busy && <Loader2 className="size-3.5" aria-hidden="true" />}
+                  {busy && <BusyIcon className="size-3.5" aria-hidden="true" />}
                   Remove
                 </InfoAction>
                 <InfoAction disabled={busy} onClick={() => setConfirming(false)}>

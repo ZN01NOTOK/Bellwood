@@ -155,10 +155,11 @@ it("separates live group disclosure, Worker navigation and group details", () =>
   fireEvent.click(toggle.querySelector(".work-item-lead svg")!);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(container.querySelectorAll("[data-nested]")).toHaveLength(3);
-  expect(container.querySelector('[data-status="waiting_pm"]')).toHaveClass("lucide-clock-3");
-  expect(container.querySelector('[data-status="failed"]')).toHaveTextContent("Failed");
+  expect(container.querySelector('svg[data-status="waiting_pm"]')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
+  expect(container.querySelector('svg[data-status="failed"]')).toHaveAttribute("stroke", "var(--graph-failed-ink)");
+  expect(container).toHaveTextContent("Failed");
   rerender(view({ ...item, workers: item.workers.map(w => w.activityUnknown ? w : { ...w, activity: "working" }) }));
-  expect(container.querySelectorAll(".lucide-loader-circle")).toHaveLength(2);
+  expect(container.querySelectorAll('svg[data-status="running"].loading-ring')).toHaveLength(2);
   expect(container.querySelector('[data-worker-id="5"] .work-status-icon')).toBeNull();
   fireEvent.click(container.querySelector('[data-nested] button')!);
   expect(openWorker).toHaveBeenCalledWith(item.workers[0]!.conversationId);

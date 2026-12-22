@@ -1,4 +1,5 @@
-import { ChevronDown, Loader2, Plus, Trash2 } from "../ui/icons.ts";
+import { ChevronDown, Plus, Trash2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useId, useState } from "react";
 import {
   MAX_TASK_BYTES,
@@ -103,7 +104,7 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
                 Cancel
               </InfoAction>
               <InfoAction danger disabled={locked} onClick={() => void run(() => client.deleteTrigger(trigger.id))}>
-                {busy && <Loader2 className="size-4" aria-hidden="true" />}
+                {busy && <BusyIcon className="size-4" aria-hidden="true" />}
                 Delete
               </InfoAction>
             </span>
@@ -234,7 +235,7 @@ function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }
             Cancel
           </Button>
           <Button size="sm" disabled={!canSave} onClick={() => void save()}>
-            {busy && <Loader2 aria-hidden="true" />}
+            {busy && <BusyIcon aria-hidden="true" />}
             Save
           </Button>
         </div>

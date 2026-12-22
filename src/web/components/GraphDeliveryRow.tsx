@@ -27,7 +27,7 @@ export const GraphDeliveryRow = memo(function GraphDeliveryRow({
         detail ? "rounded-panel border border-border bg-background px-4 py-3" : compact ? "min-h-8" : "mt-2 min-h-8",
       )}
     >
-      <WorkStatusIcon tone="graph" status="waiting_pm" />
+      <WorkStatusIcon status="waiting_pm" />
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
         <span className="font-medium">Delivery</span>
         <span className="type-meta min-w-0 flex-1 truncate text-muted-foreground" data-work-ellipsis={compact || undefined} title={wait}>

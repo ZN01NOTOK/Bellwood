@@ -452,8 +452,6 @@ export const SOLID_COLOR_TOKENS = {
   "--control-positive-border": "#d4d4d4",
   "--tag-plum-surface": "#f1ecf7",
   "--tag-plum-ink": "#5e3d86",
-  "--work-worker-running": "#207050",
-  "--work-worker-waiting": "#7540af",
   "--work-pr-surface": "#f1ecf7",
   "--work-pr-ink": "#5e3d86",
   "--switch-off": "#d8d8d8",
@@ -599,8 +597,6 @@ export const DARK_COLORS = {
   "--control-positive-border": "#444444",
   "--tag-plum-surface": "#302442",
   "--tag-plum-ink": "#debaff",
-  "--work-worker-running": "#89d0af",
-  "--work-worker-waiting": "#c6a1fe",
   "--work-pr-surface": "#b99bea",
   "--work-pr-ink": "#341951",
   "--switch-off": "#3a3a3a",
@@ -738,8 +734,6 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--control-positive-hover", bg: "--control-positive-surface", minRatio: 4.5, scope: "status-pill" },
   { fg: "--tag-plum-ink", bg: "--tag-plum-surface", minRatio: 4.5, scope: "status-pill" },
   { fg: "--work-pr-ink", bg: "--work-pr-surface", minRatio: 4.5, scope: "status-pill" },
-  { fg: "--work-worker-running", bg: "--hover-strong", minRatio: 3, scope: "non-text" },
-  { fg: "--work-worker-waiting", bg: "--hover-strong", minRatio: 3, scope: "non-text" },
   { fg: "--control-positive", bg: "--background", minRatio: 4.5, scope: "non-text" },
   { fg: "--lightbox-control-ink", bg: "--lightbox-control", minRatio: 7.0, scope: "text" },
   { fg: "--lightbox-control-ink", bg: "--lightbox-control-hover", minRatio: 7.0, scope: "text" },
@@ -747,53 +741,6 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--lightbox-control-ink-soft", bg: "--lightbox-control", minRatio: 4.5, scope: "text" },
   { fg: "--lightbox-control-disabled-ink", bg: "--lightbox-control", minRatio: 4.5, scope: "text" },
 ];
-
-export const WORK_STATUS_ICON_COLORS = {
-  done: {
-    fill: SOLID_COLOR_TOKENS["--graph-done-bg"],
-    stroke: "#34785c",
-    mark: SOLID_COLOR_TOKENS["--graph-done-ink"],
-  },
-  skipped: {
-    fill: "#f2f2f2",
-    stroke: "#b3b3b3",
-    mark: "#6b6b6b",
-  },
-  running: {
-    fill: SOLID_COLOR_TOKENS["--graph-running-bg"],
-    stroke: "#2e629e",
-    mark: "#2e629e",
-  },
-  waiting: {
-    fill: SOLID_COLOR_TOKENS["--graph-waiting-bg"],
-    stroke: "#c4861f",
-    mark: SOLID_COLOR_TOKENS["--graph-waiting-ink"],
-  },
-  flagged: {
-    fill: SOLID_COLOR_TOKENS["--graph-flagged-bg"],
-    stroke: SOLID_COLOR_TOKENS["--graph-flagged-ink"],
-    mark: SOLID_COLOR_TOKENS["--graph-flagged-ink"],
-  },
-  waiting_pm: {
-    fill: SOLID_COLOR_TOKENS["--graph-pm-bg"],
-    stroke: "#9b86bd",
-    mark: SOLID_COLOR_TOKENS["--graph-pm-ink"],
-  },
-  failed: {
-    fill: SOLID_COLOR_TOKENS["--graph-failed-bg"],
-    stroke: SOLID_COLOR_TOKENS["--danger"],
-    mark: SOLID_COLOR_TOKENS["--danger"],
-  },
-  pending: {
-    fill: "#ffffff",
-    stroke: "#b8b8b8",
-  },
-  cancelled: {
-    fill: "#ffffff",
-    stroke: "#b8b8b8",
-    mark: "#8c8c8c",
-  },
-} as const;
 
 export const FORBIDDEN_SCARLET_HEXES = [
   "d92d20",

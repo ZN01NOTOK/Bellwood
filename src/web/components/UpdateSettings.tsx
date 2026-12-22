@@ -3,7 +3,8 @@ import { PRODUCT_NAME, type UpdateAvailable } from "../../shared/index.ts";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
-import { Download, ExternalLink, Loader2 } from "../ui/icons.ts";
+import { Download, ExternalLink } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import {
   INSTALLER_PLATFORM_LABELS,
   dismissUpdate,
@@ -95,7 +96,7 @@ export function UpdateSettings({ titled = true }: { titled?: boolean }) {
       <div className="pt-1 pb-1">
         <Details>
           <InfoAction disabled={checking} onClick={() => check.mutate()}>
-            {checking && <Loader2 className="size-4" aria-hidden="true" />}
+            {checking && <BusyIcon className="size-4" aria-hidden="true" />}
             Check for updates
           </InfoAction>
           {notes !== undefined && <ReleaseNotes href={notes} />}
@@ -135,7 +136,7 @@ export function AboutSettings() {
         </div>
         <Details>
           <InfoAction disabled={checking} onClick={() => check.mutate()}>
-            {checking && <Loader2 className="size-4" aria-hidden="true" />}
+            {checking && <BusyIcon className="size-4" aria-hidden="true" />}
             Check for updates
           </InfoAction>
         </Details>

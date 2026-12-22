@@ -27,7 +27,8 @@ import {
   type EnvTarget,
 } from "../worker-roles-model.ts";
 import { Button } from "../ui/button.tsx";
-import { Check, Eye, EyeOff, Loader2, Trash2 } from "../ui/icons.ts";
+import { Check, Eye, EyeOff, Trash2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Input } from "../ui/input.tsx";
 import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 
@@ -368,7 +369,7 @@ export function MemoryEnvEditor({
                   saveMutation.mutate({ device: client.device, owner, ownerKey, entries: normalizedDraft })
                 }
               >
-                {saving && <Loader2 aria-hidden="true" />}
+                {saving && <BusyIcon aria-hidden="true" />}
                 Save
               </Button>
             </div>

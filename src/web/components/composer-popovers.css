@@ -84,6 +84,16 @@
 .composer-model-editor [data-slot="settings-row"]:has([data-slot="input"]) {
   grid-template-columns: minmax(0, 1fr);
 }
+/* Desktop only: a tight label column lets the field fill the row; the phone sheet keeps the wide label column. */
+@media (pointer: fine), (min-width: 600px) and (min-height: 600px) {
+  .composer-model-editor {
+    --composer-field-columns: 4rem minmax(0, 1fr);
+  }
+  .composer-model-fields,
+  .composer-model-editor [data-slot="settings-row"] {
+    column-gap: 0.5rem;
+  }
+}
 .composer-popover .composer-model-field,
 .composer-model-editor [data-slot="select-trigger"] {
   width: 100%;

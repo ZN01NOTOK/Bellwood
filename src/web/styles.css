@@ -3923,6 +3923,22 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   width: 16rem;
   max-width: 100%;
 }
+/* Desktop only: one label column keeps Main folder and the Provider, Model and Effort fields on the same left edge. */
+@media (pointer: fine), (min-width: 600px) and (min-height: 600px) {
+  .new-pm [data-slot="settings-row"] > :first-child {
+    flex: none;
+    width: 6rem;
+    min-width: 0;
+  }
+  .new-pm [data-slot="settings-row"] > :nth-child(2) {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+  .new-pm :is(.new-pm-field, .info-select, .collapsible-content input) {
+    width: 100%;
+  }
+}
 .new-pm :is(.info-select, button.info-action) {
   height: 2rem;
   padding-inline: 0.75rem;

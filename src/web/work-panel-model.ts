@@ -52,7 +52,8 @@ const completedDaysCache = new WeakMap<readonly CompletedWorkPage[], readonly Co
 const completedGraphCache = new WeakMap<Extract<CompletedWorkItem, { kind: "graph" }>, TaskGraph>();
 
 function isRunningWorker(worker: WorkerEntry): boolean {
-  return !worker.ended && !IDLE_ACTIVITIES.has(worker.activity);
+  // Unknown activity (no session) is not a running Worker; it makes no status claim either way.
+  return !worker.ended && worker.activity !== undefined && !IDLE_ACTIVITIES.has(worker.activity);
 }
 
 export function activeWorkOf(graphs: readonly TaskGraph[], workers: readonly WorkerEntry[]): ActiveWork {

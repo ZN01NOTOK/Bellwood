@@ -65,7 +65,7 @@ function WorkerListSection({
               <PanelRow
                 density="standard"
                 bleed={closable ? "none" : "flow"}
-                aria-label={`${title}, ${WORK_STATUS_LABEL[status]}`}
+                aria-label={status === null ? title : `${title}, ${WORK_STATUS_LABEL[status]}`}
                 title={worker.title}
                 onClick={() => onOpenWorker(worker.conversationId)}
                 className="min-w-0 flex-1"
@@ -74,7 +74,7 @@ function WorkerListSection({
                 <span className="min-w-0 flex-1 truncate text-left" title={worker.title}>
                   {title}
                 </span>
-                {wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, worker.workerId, "row")}>{WORK_STATUS_META[status].detailLabel}</span>}
+                {status !== null && wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, worker.workerId, "row")}>{WORK_STATUS_META[status].detailLabel}</span>}
                 <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
               </PanelRow>
               {closable && (

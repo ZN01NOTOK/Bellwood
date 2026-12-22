@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { boundWorkerIdsOfNode, isStepSkippable, showStepUserCard } from "../work-panel-model.ts";
 import { stepStatusDetailLabelOf, triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
 import { WorkGraphText } from "./WorkGraphText.tsx";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 
 function EarlierWorkersPopover({
@@ -62,7 +62,7 @@ function EarlierWorkersPopover({
             const status = entry !== undefined ? workerWorkStatusOf(entry) : null;
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
             const detail = status !== null ? WORK_STATUS_META[status].detailLabel : null;
-            const statusText = mobile ? detail : entry?.ended ? "Ended" : detail ?? "Unknown";
+            const statusText = mobile ? detail : entry?.ended ? "Ended" : detail;
             const showStatus = wordShown(status, entry?.ended === true);
             const showTitle = title.length > 0 && title !== "Worker";
             const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
@@ -75,7 +75,7 @@ function EarlierWorkersPopover({
                     {title}
                   </span>
                 ) : null}
-                {(!showTitle || showStatus) && statusText !== null && <span className={mobile ? "min-w-0 flex-1 truncate text-muted-foreground" : "shrink-0 text-muted-foreground"}>{statusText}</span>}
+                {(!showTitle || showStatus) && statusText !== null && <span className={mobile ? "min-w-0 flex-1 truncate text-muted-foreground" : "shrink-0 text-muted-foreground"} {...(status !== null && glyphlessStatusData(status, wid, "popover"))}>{statusText}</span>}
               </>
             );
             return onOpenWorkerById !== undefined ? (

@@ -47,7 +47,8 @@ it.each(["standalone", "legacy", "stable"] as const)("counts and ranks live %s W
   const workers = workersOf(waiting, 1);
   expect(groupSummary(workers)).toEqual(["1 waiting on you", "1 failed", "1 active"]);
   expect(workItemsOf([], workers)).toMatchObject(group === "standalone" ?
-    [{ key: "worker:40", status: "waiting" }, { key: "worker:30", status: "failed" }, { key: "worker:50", status: "running" }] :
+    // worker:50 has no session, so its activity is unknown: it counts as active but makes no status claim.
+    [{ key: "worker:40", status: "waiting" }, { key: "worker:30", status: "failed" }, { key: "worker:50", status: null }] :
     [{ key: group === "stable" ? "task:12" : "group:Review", status: "waiting" }]);
   const resolved = applyChange(waiting, changeOf(waiting.seq + 1, "message.updated", { message: { ...ask, meta: { ...ask.meta, answered: true } } }));
   expect(groupSummary(workersOf(resolved, 1))).toEqual(["1 failed", "1 waiting for PM", "1 active"]);

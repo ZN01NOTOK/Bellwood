@@ -60,23 +60,26 @@ export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat, 
       <PopoverContent variant="menu" align="end" className="w-64" aria-label="Side chats"
         onCloseAutoFocus={event => { if (document.activeElement instanceof HTMLTextAreaElement) event.preventDefault(); }}>
         <ul aria-label="Open side chats">
-          {openChats.map((chat) => (
-            <li key={chat.conversationId}>
-              <button
-                type="button"
-                className="side-chat-menu-row"
-                title={chat.title}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenChat(chat.conversationId);
-                }}
-              >
-                <WorkStatusIcon status={workerWorkStatusOf(chat)} statusSource="popover" />
-                <span className="min-w-0 flex-1 truncate">{cleanWorkerTitle(chat.title)}</span>
-                {wordShown(workerWorkStatusOf(chat)) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(workerWorkStatusOf(chat), undefined, "popover")}>{WORK_STATUS_META[workerWorkStatusOf(chat)].detailLabel}</span>}
-              </button>
-            </li>
-          ))}
+          {openChats.map((chat) => {
+            const chatStatus = workerWorkStatusOf(chat);
+            return (
+              <li key={chat.conversationId}>
+                <button
+                  type="button"
+                  className="side-chat-menu-row"
+                  title={chat.title}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenChat(chat.conversationId);
+                  }}
+                >
+                  <WorkStatusIcon status={chatStatus} statusSource="popover" />
+                  <span className="min-w-0 flex-1 truncate">{cleanWorkerTitle(chat.title)}</span>
+                  {chatStatus !== null && wordShown(chatStatus) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(chatStatus, undefined, "popover")}>{WORK_STATUS_META[chatStatus].detailLabel}</span>}
+                </button>
+              </li>
+            );
+          })}
         </ul>
         {mobile && <div className="side-chat-menu-sep" />}
         <button

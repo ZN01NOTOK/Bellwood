@@ -93,13 +93,13 @@ export const WorkerRow = memo(function WorkerRow({
         density="standard"
         bleed="none"
         className="work-item-row"
-        aria-label={`${title}, ${activityUnknown || status === "waiting_pm" ? label : WORK_STATUS_META[status].ariaLabel}`}
+        aria-label={`${title}, ${status === null || activityUnknown || status === "waiting_pm" ? label : WORK_STATUS_META[status].ariaLabel}`}
         title={worker.title}
         onClick={() => onOpenWorker(worker.conversationId)}
       >
         <StatusLead status={activityUnknown ? null : status} worker={worker} />
         <span className="work-item-title min-w-0 flex-1 truncate text-left" title={worker.title}>{title}</span>
-        {(activityUnknown || status !== "running") && <span className="work-item-meta type-meta shrink-0" {...(!activityUnknown && glyphlessStatusData(status, worker.workerId, "row"))}>{label}</span>}
+        {(activityUnknown || status !== "running") && <span className="work-item-meta type-meta shrink-0" {...(status !== null && !activityUnknown && glyphlessStatusData(status, worker.workerId, "row"))}>{label}</span>}
         <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
       </PanelRow>
     </li>

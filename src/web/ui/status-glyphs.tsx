@@ -47,7 +47,7 @@ export type StatusWordPolicy = (status: WorkStatus | null, textOnly?: boolean) =
 export function useStatusWordShown(): StatusWordPolicy {
   const mobile = useMobileShell();
   return useMemo<StatusWordPolicy>(() => (status, textOnly = false) => {
-    if (status === null) return !mobile;
+    if (status === null) return false;
     const spec = WORK_STATUS_GLYPHS[status];
     return mobile ? spec.phoneLabel : textOnly || spec.label;
   }, [mobile]);

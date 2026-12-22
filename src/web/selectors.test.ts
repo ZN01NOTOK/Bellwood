@@ -223,11 +223,25 @@ describe("workerOutcomesOf: PM-retained reports and failures", () => {
   });
 
   it("maps standalone Workers reporting problem to non-red flagged tone and status (never failed)", () => {
+    // A Worker that reports a problem is live and idle: it has a session, so its activity is known.
+    const state = {
+      ...stateWith([
+        makeWorkerLine({ id: 2, conversationId: 1, line: { workerId: 3, workerConversationId: 30, event: "report", status: "problem", summary: "Need PM choice" } }),
+      ]),
+      sessions: [makeSession({ sessionId: 3, conversationId: 30, pmId: 1, activity: "idle" })],
+    };
+    const [entry] = workersOf(state, 1);
+    expect(entry).toMatchObject({ conversationId: 30, ended: false, activity: "idle", tone: "flagged" });
+    expect(workerWorkStatusOf(entry!)).toBe("flagged");
+  });
+
+  it("keeps a Worker without a session at unknown activity instead of idle", () => {
     const state = stateWith([
       makeWorkerLine({ id: 2, conversationId: 1, line: { workerId: 3, workerConversationId: 30, event: "report", status: "problem", summary: "Need PM choice" } }),
     ]);
     const [entry] = workersOf(state, 1);
-    expect(entry).toMatchObject({ conversationId: 30, ended: false, activity: "idle", tone: "flagged" });
-    expect(workerWorkStatusOf(entry!)).toBe("flagged");
+    expect(entry).toMatchObject({ conversationId: 30, activityUnknown: true });
+    expect(entry?.activity).toBeUndefined();
+    expect(workerWorkStatusOf(entry!)).toBeNull();
   });
 });

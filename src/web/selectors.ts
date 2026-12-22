@@ -531,7 +531,8 @@ export interface WorkerEntry {
   conversationId: ConversationId;
   workerId?: WorkerId;
   title: string;
-  activity: string;
+  /** Absent when the Worker has no session: its activity is unknown, not idle. */
+  activity?: string;
   ended: boolean;
   vendor?: string;
   model?: string | null;
@@ -669,7 +670,7 @@ function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
         ...(workerGroup !== undefined && workerKind !== "side_chat" ? { workerGroup } : {}),
         ...(workerId !== undefined ? { workerId } : {}),
         title: conversation.title,
-        activity: session?.activity ?? "idle",
+        ...(session ? { activity: session.activity } : {}),
         ended: phase === "ended",
         vendor: session?.vendor,
         model: session?.model,

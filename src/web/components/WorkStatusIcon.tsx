@@ -28,19 +28,19 @@ export function WorkStatusIcon({
   statusSource,
   className,
 }: {
-  status: WorkStatus;
+  status: WorkStatus | null;
   textOnly?: boolean;
   workerId?: WorkerId | null | undefined;
   statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement | null {
   const mobile = useMobileShell();
+  if (status === null || WORK_STATUS_GLYPHS[status].shape === null) return null;
   const props = {
     "aria-hidden": true,
     ...workStatusData(status, workerId, statusSource),
     className: cn("work-status-icon", className),
   } as const;
-  if (WORK_STATUS_GLYPHS[status].shape === null) return null;
   if (!mobile && textOnly) return <span {...props} />;
   return <WorkStatusGlyph status={status} {...props} />;
 }

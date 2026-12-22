@@ -11,7 +11,7 @@ import {
 } from "../shared/index.ts";
 import { dropRestoredDrafts, joinDrafts, registerDraftSource, rewriteStoredDrafts, takeRestoredDraft, trackUpload, type OwnedDraft } from "./auto-reload.ts";
 import { localClient, type HubClient } from "./client.ts";
-import type { DraftOwner, DraftOwners } from "./draft-owners.ts";
+import { ENDED_TARGET, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { createStagedPreviewPool, isStagedImageFile } from "./staged-preview.ts";
 import { STAGED_SLOTS_MAX } from "./limits.ts";
 import { ErrorNotice, errorText, newClientId, type ErrorLike } from "./format.ts";
@@ -308,7 +308,7 @@ export interface DraftSlot {
   getPick: () => WorkerPick | null;
   setPick: (pick: WorkerPick | null) => void;
   clearPickIfMatch: (sent: WorkerPick | null) => void;
-  /** Key of the project Router's draft is addressed to, picked with @. */
+  /** Key of the project Router's draft is addressed to, picked with @, or `ENDED_TARGET`. */
   target: StoreApi<string | null>;
   getTarget: () => string | null;
   setTarget: (key: string | null) => void;
@@ -443,7 +443,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
       const heldFor = slot.heldTarget.getState();
       if (target === null || heldFor === null) continue;
       const stays = owners.check(target, heldFor);
-      if (stays !== undefined) slot.setTarget(stays ? target : null);
+      if (stays !== undefined) slot.setTarget(stays ? target : ENDED_TARGET);
       dropped ||= stays === false;
     }
     if (dropped) rewriteStoredDrafts();
@@ -452,7 +452,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
   const retain = useCallback((keep: (key: K) => boolean, keepTarget: (key: string, heldFor: DraftOwner | null) => boolean = () => true) => {
     for (const [key, { slot }] of [...slotsRef.current]) {
       const target = slot.getTarget();
-      if (target !== null && !keepTarget(target, slot.heldTarget.getState())) slot.setTarget(null);
+      if (target !== null && !keepTarget(target, slot.heldTarget.getState())) slot.setTarget(ENDED_TARGET);
       if (keep(key)) continue;
       // An open composer still holds this slot, so emptying it is what clears the screen.
       slot.set("");

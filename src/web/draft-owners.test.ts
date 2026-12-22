@@ -1,9 +1,9 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTO_RELOAD_DRAFT_TTL_MS } from "../shared/index.ts";
+import { AUTO_RELOAD_DRAFT_TTL_MS, AUTO_RELOAD_MAX_DRAFT_BYTES } from "../shared/index.ts";
 import { DRAFTS_STORAGE_KEY, joinDrafts, resetAutoReloadForTests, saveDrafts, type OwnedDraft } from "./auto-reload.ts";
 import type { DeviceView } from "./devices.ts";
-import { draftOwners, draftTargetOf, storedOwner, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
+import { ENDED_TARGET, draftOwners, draftTargetOf, storedOwner, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { bindSelfDevice, revokeReadScope, type ReadScope } from "./read-scope.ts";
 import { usePruneStaleDrafts } from "./shell-actions.ts";
 import { initialState, type HubState } from "./state.ts";
@@ -80,6 +80,11 @@ describe("whether a key still leads to the stored owner", () => {
     const owners = draftOwners(views(), false, undefined);
     expect([owners.check("1", owners.of("1")), owners.check("router", {})]).toEqual([true, true]);
   });
+
+  it("never lets an ended target lead anywhere again, and holds nothing about whom it was for", () => {
+    const owners = draftOwners(views(), true, "acct_a");
+    expect([owners.of(ENDED_TARGET), owners.check(ENDED_TARGET, {})]).toEqual([{}, true]);
+  });
 });
 
 it("does not let a waiting draft live longer because a page stores it again", () => {
@@ -96,7 +101,7 @@ it("does not let a waiting draft live longer because a page stores it again", ()
   expect(sessionStorage.getItem(DRAFTS_STORAGE_KEY)).toBeNull();
 });
 
-it("stores a Router message with whom its target was picked for, and drops a target that ended before Router is opened", () => {
+it("stores a Router message with whom its target was picked for, and forgets whom once that ended before Router is opened", () => {
   const storedDrafts = () => JSON.parse(sessionStorage.getItem(DRAFTS_STORAGE_KEY)!).drafts;
   const first = renderHook(() => useDraftStore<string>(true, draftOwners(views(), true, "acct_a")));
   act(() => {
@@ -109,7 +114,85 @@ it("stores a Router message with whom its target was picked for, and drops a tar
 
   resetAutoReloadForTests();
   renderHook(() => useDraftStore<string>(true, draftOwners(views(state({ pms: [makePm({ id: 1, createdAt: 20 })] })), true, "acct_a")));
-  expect(storedDrafts()).toMatchObject([{ key: "router", text: "deploy this", target: null }]);
+  expect(storedDrafts()).toEqual([{ key: "router", text: "deploy this", pick: null, target: ENDED_TARGET, savedAt: expect.any(Number), owner: {}, targetOwner: {} }]);
+});
+
+describe("what is typed while an earlier draft waits", () => {
+  const PICK = { vendor: "claude", model: null, effort: null } as const;
+  const UNSURE = { pmId: 1, pmCreatedAt: 10, conversationCreatedAt: 10, fingerprint: print("b")! };
+  const storedDrafts = () => JSON.parse(sessionStorage.getItem(DRAFTS_STORAGE_KEY) ?? '{"drafts":[]}').drafts;
+  const load = (account?: string) => {
+    cleanup();
+    resetAutoReloadForTests();
+    const page = renderHook(({ known }) => useDraftStore<string>(true, draftOwners(views(), true, known)), { initialProps: { known: account } });
+    const slot = page.result.current.of(KEY);
+    return { slot, type: (text: string) => act(() => slot.set(text)), know: (known: string) => page.rerender({ known }), leave: () => saveDrafts() };
+  };
+  const waiting = (over: object = {}) =>
+    sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts: [{ key: KEY, text: "earlier", pick: PICK, target: null, savedAt: Date.now() - 1_000, owner: MINE, ...over }] }));
+
+  it("is stored apart from it, each with its own owner and age", () => {
+    waiting();
+    const { savedAt } = storedDrafts()[0];
+    const page = load();
+    page.type("since");
+    page.leave();
+    page.leave();
+    expect(storedDrafts()).toMatchObject([{ text: "since", pick: null, owner: UNSURE }, { text: "earlier", pick: PICK, owner: MINE, savedAt }]);
+    expect(storedDrafts()[0].owner).toEqual(UNSURE);
+  });
+
+  it.each<[string, string, string, typeof PICK | null]>([
+    ["comes back below it", "acct_a", "earlier\nsince", PICK],
+    ["comes back alone when that one was for another account", "acct_b", "since", null],
+  ])("%s on a page that can tell at once", (_what, account, text, pick) => {
+    waiting();
+    const page = load();
+    page.type("since");
+    page.leave();
+    const { slot } = load(account);
+    expect([slot.get(), slot.getPick()]).toEqual([text, pick]);
+  });
+
+  it.each<[string, string, string, typeof PICK | null]>([
+    ["the same account", "acct_a", "earlier\nsince\nlater", PICK],
+    ["another account", "acct_b", "since\nlater", null],
+  ])("is still there after more reloads, and %s gets back only what belongs to it", (_who, account, text, pick) => {
+    waiting();
+    const second = load();
+    second.type("since");
+    second.leave();
+    const third = load();
+    expect([third.slot.get(), third.slot.getPick()]).toEqual(["since", null]);
+    third.type("since\nlater");
+    third.leave();
+    const last = load();
+    last.know(account);
+    expect([last.slot.get(), last.slot.getPick()]).toEqual([text, pick]);
+    last.leave();
+    expect(storedDrafts()).toMatchObject([{ text, pick, owner: { ...UNSURE, account } }]);
+  });
+
+  it("does not let the earlier one live longer", () => {
+    vi.useFakeTimers();
+    waiting({ savedAt: Date.now() });
+    const page = load();
+    page.type("since");
+    vi.advanceTimersByTime(AUTO_RELOAD_DRAFT_TTL_MS / 2);
+    page.leave();
+    vi.advanceTimersByTime(AUTO_RELOAD_DRAFT_TTL_MS / 2 + 1);
+    const next = load("acct_a");
+    expect(next.slot.get()).toBe("since");
+  });
+
+  it("is what stays when both do not fit", () => {
+    const half = "x".repeat(AUTO_RELOAD_MAX_DRAFT_BYTES * 0.6);
+    waiting({ text: half });
+    const page = load();
+    page.type(half.replaceAll("x", "y"));
+    page.leave();
+    expect(storedDrafts().map((draft: OwnedDraft) => draft.text[0])).toEqual(["y"]);
+  });
 });
 
 it("keeps what a composer already took back in storage while it removes somebody else's draft", () => {
@@ -150,14 +233,23 @@ describe("the project a Router message is addressed to, on an open page", () => 
   const project = (device: string): ReadScope => ({ kind: "project", device, pmId: 1, projectIds: [1], conversationIds: [1] });
 
   it.each<[string, ReadScope, string | null]>([
-    ["its project goes", project(TOKYO), null],
-    ["its computer is unpaired", { kind: "device", device: TOKYO }, null],
-    ["the account changes", { kind: "account" }, null],
+    ["its project goes", project(TOKYO), ENDED_TARGET],
+    ["its computer is unpaired", { kind: "device", device: TOKYO }, ENDED_TARGET],
+    ["the account changes", { kind: "account" }, ENDED_TARGET],
     ["a project with the same number goes on another computer", project(OSAKA), `${TOKYO}:1`],
     ["a project with the same number goes on this computer", project(""), `${TOKYO}:1`],
-  ])("when %s, the text stays and a target that ended goes", (_what, scope, left) => {
+  ])("when %s, the text stays and a target that ended leads nowhere", (_what, scope, left) => {
     const held = open({ router: `${TOKYO}:1` });
     act(() => revokeReadScope(scope));
     expect(held()).toEqual([["deploy this", left]]);
+    act(() => revokeReadScope(project("")));
+    expect(held()).toEqual([["deploy this", left]]);
+  });
+
+  it("goes with the whole message when this computer's session ends", () => {
+    const held = open({ router: `${TOKYO}:1` });
+    act(() => revokeReadScope({ kind: "account" }));
+    act(() => revokeReadScope({ kind: "session" }));
+    expect(held()).toEqual([["", null]]);
   });
 });

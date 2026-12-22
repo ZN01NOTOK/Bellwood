@@ -33,8 +33,9 @@ import {
 import { LOCAL_DEVICE, isDeviceWritable, isReadOnly, type DeviceView } from "../devices.ts";
 import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
-import { useRouterCommands } from "../router-commands.ts";
+import { targetUnavailable, useRouterCommands } from "../router-commands.ts";
 import { routerHostStateOf, type RouterHost } from "../router-host.ts";
+import { holdRead } from "../read-scope.ts";
 import { fleetRouterStream, type FleetRouterStream, type RouterStreamDeviceInput } from "../router-stream.ts";
 import type {
   FleetDecisionEntry,
@@ -642,11 +643,11 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       const submitClient = clientForDevice(submitHostKey);
       const targetKey = selectedTargetKey;
       const targetSnap = selectedTarget;
-      if (targetKey !== null && targetSnap === null) {
-        return Promise.reject(new Error("The selected project isn't available right now. Wait for it or pick another one."));
-      }
+      if (targetKey !== null && targetSnap === null) return Promise.reject(targetUnavailable());
       let targetPayload: PostRouterCommandTarget | undefined;
+      let targetStays: (() => boolean) | undefined;
       if (targetSnap !== null) {
+        targetStays = holdRead({ device: targetSnap.deviceKey, pmId: targetSnap.pmId, conversationId: targetSnap.conversationId });
         targetPayload = {
           ...(isDeviceId(targetSnap.deviceId) ? { deviceId: targetSnap.deviceId } : {}),
           pmId: targetSnap.pmId,
@@ -655,7 +656,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       }
 
       const dispatchCommand = (uploaded: Attachment[]) => {
-        sendCommand({ text: trimmed, attachments: uploaded, ...(targetPayload !== undefined ? { target: targetPayload } : {}) });
+        sendCommand({ text: trimmed, attachments: uploaded, ...(targetPayload !== undefined ? { target: targetPayload } : {}), ...(targetStays !== undefined ? { targetStays } : {}) });
       };
 
       if (files.length === 0) {
@@ -670,6 +671,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
         if (!mountedRef.current || activeHostRef.current.key !== submitHostKey) {
           throw new Error("Router host changed while uploading files. Send again to retry.");
         }
+        if (targetStays?.() === false) throw targetUnavailable();
         draft.clearIfMatch(trimmed);
         draft.clearTargetIfMatch(targetKey);
         staging.removeSent(files);

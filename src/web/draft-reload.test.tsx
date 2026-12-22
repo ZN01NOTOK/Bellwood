@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { DeviceInfo } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { DRAFTS_STORAGE_KEY, resetAutoReloadForTests, saveDrafts } from "./auto-reload.ts";
+import { ENDED_TARGET } from "./draft-owners.ts";
 import { queryClient, resetQueryClient } from "./query-client.ts";
 import { OSAKA, SELF, TOKYO, device, print } from "./test-reads.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "./test-utils.ts";
@@ -180,7 +181,7 @@ it("keeps a draft out of sight while the account cannot be read, and puts it abo
   let answer = (_letter: string) => {};
   await open(fleet({ account: new Promise((resolve) => (answer = resolve)) }), ON_TOKYO);
   fireEvent.change(box(), { target: { value: "typed after it" } });
-  expect(JSON.parse(storedAgain()).drafts).toMatchObject([{ text: `${TEXT}\ntyped after it` }]);
+  expect(JSON.parse(storedAgain()).drafts).toMatchObject([{ text: "typed after it" }, { text: TEXT }]);
   await act(async () => answer("a"));
   await waitFor(() => expect(box()).toHaveValue(`${TEXT}\ntyped after it`));
 });
@@ -200,11 +201,21 @@ it("does not send a restored draft to another computer before that computer has 
   await waitFor(() => expect(posts()).toEqual([`/d/${TOKYO}/api/conversations/1/messages`]));
 });
 
-it("does not take what was typed since along when the late account turns out to be another one", async () => {
+it.each([
+  ["on the same page", false],
+  ["after one more reload", true],
+])("does not take what was typed since along when the account turns out to be another one %s", async (_when, again) => {
   await typeAndLeave(fleet(), ON_TOKYO);
   let answer = (_letter: string) => {};
-  await open(fleet({ account: new Promise((resolve) => (answer = resolve)) }), ON_TOKYO);
+  const unknown = () => open(fleet({ account: new Promise((resolve) => (answer = resolve)) }), ON_TOKYO);
+  await unknown();
   fireEvent.change(box(), { target: { value: "typed after it" } });
+  if (again) {
+    saveDrafts();
+    await unknown();
+    expect(box()).toHaveValue("typed after it");
+  }
+  expect([...shown].join()).not.toContain(TEXT);
   await act(async () => answer("b"));
   await waitFor(() => expect(stored()).not.toContain(TEXT));
   expect(box()).toHaveValue("typed after it");
@@ -214,22 +225,38 @@ it("does not take what was typed since along when the late account turns out to 
 const toRouter = (target: string, targetOwner?: object) =>
   sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts: [{ key: "router", text: TEXT, pick: null, target, savedAt: Date.now(), targetOwner }] }));
 const FOR_FIRST = { pmId: 1, pmCreatedAt: 10, conversationCreatedAt: 10 };
+const NEUTRAL = "Remove target Selected project";
+const commands = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === "POST" && String(url).endsWith("/api/router/commands")).map(([, init]) => JSON.parse(String(init!.body)));
 
-it.each<[string, World, string, string | null]>([
+it.each<[string, World, string, string]>([
   ["stays when it is the same project", { local: [FIRST] }, "local:1", "Remove target First"],
-  ["goes, and the text stays, when the project was replaced", { local: [REPLACED] }, "local:1", null],
-  ["goes, and the text stays, when its number belongs to another project", { local: [TOOK_NUMBER] }, "local:1", null],
+  ["leads nowhere, and the text stays, when the project is gone", { local: [OTHER] }, "local:1", NEUTRAL],
+  ["leads nowhere, and the text stays, when the project was replaced", { local: [REPLACED] }, "local:1", NEUTRAL],
+  ["leads nowhere, and the text stays, when its number belongs to another project", { local: [TOOK_NUMBER] }, "local:1", NEUTRAL],
   ["stays when it is the same project on another computer", fleet(), `${TOKYO}:1`, "Remove target First"],
-  ["goes, and the text stays, when that computer is no longer paired", fleet({ devices: [device(SELF), device(OSAKA)] }), `${TOKYO}:1`, null],
+  ["leads nowhere, and the text stays, when that computer is no longer paired", fleet({ devices: [device(SELF), device(OSAKA)] }), `${TOKYO}:1`, NEUTRAL],
 ])("the project a Router message was addressed to %s", async (_what, world, target, label) => {
   toRouter(target, FOR_FIRST);
   await open(world, "#/router");
-  await waitFor(() => expect(chip()).toBe(label));
+  const ended = label === NEUTRAL;
+  await waitFor(() => expect([chip(), stored().includes(ENDED_TARGET)]).toEqual([label, ended]));
   expect(box()).toHaveValue(TEXT);
   // Only another computer, which answers later than this one, leaves a moment in which the target cannot be told.
-  const allowed = [label, ...(world.devices === undefined ? [] : ["Remove target Selected project"])];
+  const allowed = [label, ...(world.devices === undefined ? [] : [NEUTRAL])];
   expect([...shown].filter((text) => text.startsWith("Remove target") && !allowed.includes(text))).toEqual([]);
-  expect(JSON.parse(storedAgain()).drafts).toMatchObject([{ key: "router", text: TEXT, target: label === null ? null : target }]);
+  expect(JSON.parse(storedAgain()).drafts).toMatchObject([{ key: "router", text: TEXT, target: ended ? ENDED_TARGET : target }]);
+  if (!ended) return;
+
+  await open(world, "#/router");
+  expect(stored()).not.toMatch(/"(pmId|fingerprint|account)"|First|:1"/);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+  expect([chip(), box().value, commands()]).toEqual([NEUTRAL, TEXT, []]);
+  fireEvent.click(screen.getByRole("button", { name: NEUTRAL }));
+  await online();
+  expect([chip(), commands()]).toEqual([null, []]);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(commands()).toEqual([{ clientId: expect.any(String), text: TEXT }]));
 });
 
 it("names no project and sends nothing while the account behind a Router target is not known", async () => {
@@ -244,8 +271,11 @@ it("names no project and sends nothing while the account behind a Router target 
   await open(fleet({ account: new Promise((resolve) => (answer = resolve)) }), "#/router");
   expect(chip()).toBe("Remove target Selected project");
   await act(async () => answer("b"));
-  await waitFor(() => expect(chip()).toBeNull());
-  expect(box()).toHaveValue(TEXT);
+  await waitFor(() => expect(stored()).toContain(ENDED_TARGET));
+  expect([chip(), box().value]).toEqual(["Remove target Selected project", TEXT]);
   expect([...shown].join()).not.toContain("First");
-  expect(JSON.parse(stored()).drafts).toMatchObject([{ text: TEXT, target: null }]);
+  expect(JSON.parse(stored()).drafts).toEqual([expect.objectContaining({ text: TEXT, target: ENDED_TARGET, owner: {}, targetOwner: {} })]);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+  expect(commands()).toEqual([]);
 });

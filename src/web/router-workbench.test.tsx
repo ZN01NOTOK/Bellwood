@@ -1657,6 +1657,97 @@ describe("a Router message for a project on another computer", () => {
     await waitFor(() => expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)).toHaveLength(1));
     expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)[0]!.body).not.toHaveProperty("target");
   });
+
+  describe("once that project ended", () => {
+    const replaced = () => makeSnapshot({ ...tokyoSnap(), pms: [makePm({ id: 2, name: "Newcomer", createdAt: 9_999 })], projects: [makeProject({ id: 20, name: "newcomer-core", pmId: 2, conversationId: 2 })] });
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    /** The number of the project now belongs to another one, and the open page hears of it. */
+    async function replaceProject(tokyoApi: FakeApi) {
+      tokyoApi.state = () => ({ status: 200, body: replaced() });
+      act(() => FakeWebSocket.instances.findLast((ws) => ws.url.includes(TOKYO_ID))!.push({ type: "resync" }));
+      await waitFor(() => expect(document.body).toHaveTextContent("Newcomer"));
+    }
+    async function openWithTarget() {
+      const fleet = installFleet({ tokyo: tokyoSnap() });
+      const user = userEvent.setup();
+      await openRouter();
+      await user.type(input(), "@tokyo");
+      await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
+      return { ...fleet, tokyoApi: fleet.tokyoApi!, user, commands: () => fleet.localApi.callsTo("POST", /^\/api\/router\/commands$/).map(({ body }) => body) };
+    }
+
+    it("sends nothing to a new one or to Router until the user removes it", async () => {
+      const { tokyoApi, user, commands } = await openWithTarget();
+      await user.type(input(), "deploy this");
+      await replaceProject(tokyoApi);
+      expect(chip()).toHaveAccessibleName("Remove target Selected project");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+      expect([input(), chip()]).toEqual([expect.objectContaining({ value: "deploy this" }), expect.anything()]);
+      await user.click(chip()!);
+      await settle();
+      expect(commands()).toEqual([]);
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(commands()).toEqual([{ clientId: expect.any(String), text: "deploy this" }]));
+    });
+
+    it("sends to the project the user picks instead", async () => {
+      const { tokyoApi, user, commands } = await openWithTarget();
+      await user.type(input(), "deploy this");
+      await replaceProject(tokyoApi);
+      await user.type(input(), " @hub");
+      await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
+      await settle();
+      expect(commands()).toEqual([]);
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(commands()).toMatchObject([{ text: "deploy this", target: { pmId: 1, projectId: 10 } }]));
+    });
+
+    it("keeps the text and the file of a message whose upload was still running", async () => {
+      const { localApi, tokyoApi, user, commands } = await openWithTarget();
+      const finishUpload = hold(localApi, "POST", "/api/uploads");
+      await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["demo"], "spec.txt", { type: "text/plain" }));
+      await user.type(input(), "deploy this");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await replaceProject(tokyoApi);
+      await act(async () => finishUpload());
+      expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+      expect(input()).toHaveValue("deploy this");
+      expect(screen.getByRole("button", { name: "Remove spec.txt" })).toBeInTheDocument();
+      expect(chip()).toHaveAccessibleName("Remove target Selected project");
+      expect(commands()).toEqual([]);
+    });
+
+    it("does not resend an unsent message to the new one, and keeps its text", async () => {
+      const { localApi, tokyoApi, user, commands } = await openWithTarget();
+      localApi.postRouterCommand = () => ({ status: 503, body: { error: "busy" } });
+      await user.type(input(), "deploy this{Enter}");
+      await unsent("deploy this");
+      expect(commands()).toMatchObject([{ target }]);
+      await user.click(await unsent("deploy this"));
+      await waitFor(() => expect(commands()).toHaveLength(2));
+      await replaceProject(tokyoApi);
+      await user.click(await unsent("deploy this"));
+      await settle();
+      expect(await unsent("deploy this")).toHaveAttribute("title", expect.stringContaining("isn't available right now"));
+      expect(commands()).toHaveLength(2);
+    });
+  });
+
+  it.each([["had failed", true], ["was still being sent", false]])("keeps an unsent message for Router when a project on its computer ends after it %s", async (_when, failedFirst) => {
+    const { localApi } = installFleet({ tokyo: tokyoSnap() });
+    localApi.postRouterCommand = () => ({ status: 503, body: { error: "busy" } });
+    const finish = failedFirst ? () => {} : hold(localApi, "POST", "/api/router/commands");
+    const user = userEvent.setup();
+    await openRouter();
+    await user.type(input(), "how is it going{Enter}");
+    if (failedFirst) await unsent("how is it going");
+    act(() => localSocket().push(changeOf(11, "pm.removed", { pmId: 1 })));
+    await act(async () => finish());
+    localApi.postRouterCommand = (body) => ({ status: 200, body: { command: makeCommandRecord({ id: 9, clientId: body.clientId, inputText: body.text }) } });
+    await user.click(await unsent("how is it going"));
+    await waitFor(() => expect(turnOf("how is it going").querySelector("[data-unsent]")).toBeNull());
+  });
 });
 
 describe("时间流：转交回复", () => {

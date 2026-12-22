@@ -8,6 +8,8 @@ export interface ReadFamily {
   readonly target: (key: Key, variables?: unknown) => ReadTarget;
   /** Keys, tokens and passwords leave memory as soon as nothing on screen shows them. */
   readonly secret?: true;
+  /** What was typed and could not be sent belongs to the user, so it stays when only a part of the rest is gone. */
+  readonly keepsUnsent?: true;
 }
 
 const deviceAt = (key: Key, index: number) => readDevice(key[index] as string | null | undefined);
@@ -59,7 +61,7 @@ export const READ_FAMILIES = {
   providers: ofDevice,
   quota: ofDevice,
   resources: ofMixedDevice,
-  "router-command": ofRouterHost,
+  "router-command": { ...ofRouterHost, keepsUnsent: true },
   "router-command-retry": ofRouterHost,
   "router-forward-reply": ofMixedDevice,
   "router-stream": { target: (key) => ({ device: deviceAt(key, 2), mixed: true }) },

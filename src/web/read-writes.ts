@@ -48,6 +48,9 @@ function targetOf({ queryKey, projectId }: ReadRef, variables?: unknown): ReadTa
   return { ...rest, projectId };
 }
 
+const isKeptUnsent = ({ state }: AnyMutation, ref: ReadRef | null) =>
+  state.status === "error" && ref !== null && readFamilyOf(ref.queryKey)?.keepsUnsent === true;
+
 function forget(qc: QueryClient, mutation: AnyMutation, observers: Iterable<{ reset: () => void }>): void {
   // The form's own observer keeps the variables too, and only it can let go of them.
   for (const observer of [...observers]) observer.reset();
@@ -63,7 +66,7 @@ function endWrites(qc: QueryClient, coverage: (ref: ReadRef, variables?: unknown
     const end = all ? "owned" : entry.ref === null ? "none" : coverage(entry.ref, mutation.state.variables);
     if (end === "none") continue;
     if (end === "mixed" && mutation.state.status === "pending") entry.stale = true;
-    else forget(qc, mutation, entry.observers);
+    else if (end === "owned" || !isKeptUnsent(mutation, entry.ref)) forget(qc, mutation, entry.observers);
   }
 }
 
@@ -108,7 +111,7 @@ export function trackMutations(qc: QueryClient): () => void {
     else if (event.type === "updated") {
       // Read when it is sent: a form that moves on to another target swaps the options of a write still out.
       if (event.action.type === "pending") entry.ref ??= refOf(mutation);
-      else if (entry.stale && (event.action.type === "success" || event.action.type === "error")) forget(qc, mutation, entry.observers);
+      else if (entry.stale && (event.action.type === "success" || (event.action.type === "error" && !isKeptUnsent(mutation, entry.ref)))) forget(qc, mutation, entry.observers);
     }
     if (entry.removed && entry.observers.size === 0) entries.delete(mutation);
   });

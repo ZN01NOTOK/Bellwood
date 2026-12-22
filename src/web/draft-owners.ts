@@ -12,6 +12,9 @@ export interface DraftOwner {
   readonly account?: string;
 }
 
+/** Stands in for a target that ended. It matches no project, so nothing is sent until the user removes it or picks another. */
+export const ENDED_TARGET = "ended";
+
 export interface DraftOwners {
   of(key: string): DraftOwner;
   /** Whether the key still leads to that owner. undefined: this page cannot tell yet. */

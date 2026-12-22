@@ -6,6 +6,7 @@ import {
   DEFAULT_AGENT_VENDOR,
   ROUTER_STREAM_LIVE_MAX,
   type PostRouterCommandResponse,
+  type PostRouterCommandTarget,
   type RetryRouterCommandRequest,
   type RouterAgentPlan,
   type RouterCommandRecord,
@@ -25,7 +26,9 @@ import {
   type RouterRetryVariables,
 } from "./router-commands.ts";
 import { turnEntryOfCommand, type RouterTurnEntry } from "./router-stream.ts";
-import { FakeApi, makeSnapshot } from "./test-utils.ts";
+import { API_ERRORS } from "../shared/errors.ts";
+import { createClient, localClient, registerDeviceLink } from "./client.ts";
+import { FakeApi, makeAttachment, makeSnapshot } from "./test-utils.ts";
 
 function command(over: Partial<RouterCommandRecord> = {}): RouterCommandRecord {
   return {
@@ -186,7 +189,7 @@ describe("pruneRouterRetryMutations", () => {
       failureReason: null,
       isPaused: false,
       status,
-      variables: { commandId, retryId: `next-${commandId}`, fromRetryId },
+      variables: { commandId, via: [], retryId: `next-${commandId}`, fromRetryId },
       submittedAt: 1,
     };
     return qc.getMutationCache().build(qc, { mutationKey: ROUTER_RETRY_MUTATION_KEY }, state);
@@ -281,6 +284,86 @@ describe("useRouterCommands", () => {
     ]);
   });
 
+  describe("a command for another computer", () => {
+    const TOKYO = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    const OSAKA = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
+    const SELF = "00000000-0000-4000-8000-000000000001";
+    const offline = { status: 0, code: "device_offline" };
+    let paused: Set<string>;
+    let unlink: Array<() => void>;
+    const posts = () => api.calls.filter((c) => c.method === "POST");
+    const start = (hostKey = "", live: RouterTurnEntry[] = []) =>
+      renderHook(() => useRouterCommands(live, SELF, hostKey, (key) => (key === "" ? localClient : createClient(key))), { wrapper }).result;
+    const failedAt = (plan: Partial<RouterAgentPlan>) => command({ id: 7, status: "failed", error: "down", plan: { ...runOf("r1"), ...plan } });
+    const idle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    beforeEach(() => {
+      paused = new Set([TOKYO]);
+      unlink = [TOKYO, OSAKA].map((id) => registerDeviceLink(id, { writable: () => !paused.has(id), suspect: () => {} }));
+    });
+    afterEach(() => unlink.forEach((off) => off()));
+
+    it("stays on the page while that computer is not ready, keeps everything for a manual retry, and never sends by itself", async () => {
+      const file = makeAttachment({ name: "spec.txt" });
+      const target = { deviceId: TOKYO, pmId: 2, projectId: 20 };
+      const result = start();
+      let clientId = "";
+      act(() => {
+        clientId = result.current.send({ text: "deploy", attachments: [file], target });
+      });
+      await waitFor(() => expect(result.current.pendingTurns[0]).toMatchObject({ status: "send_failed", inputText: "deploy", attachments: [file], unsentError: offline }));
+      act(() => result.current.retryUnsent(clientId));
+      await idle();
+      expect(result.current.pendingTurns.map((t) => t.status)).toEqual(["send_failed"]);
+      expect(posts()).toEqual([]);
+
+      paused.clear();
+      await idle();
+      expect(posts()).toEqual([]);
+      act(() => result.current.retryUnsent(clientId));
+      await waitFor(() => expect(posts().map((c) => c.body)).toEqual([{ clientId, text: "deploy", attachmentIds: [file.id], target }]));
+    });
+
+    it.each<[string, PostRouterCommandTarget | undefined]>([
+      ["another computer", { deviceId: OSAKA, pmId: 1 }],
+      ["this computer", { deviceId: SELF, pmId: 1 }],
+      ["Router itself", undefined],
+    ])("still sends to %s", async (_case, target) => {
+      const result = start();
+      act(() => void result.current.send({ text: "go", ...(target && { target }) }));
+      await waitFor(() => expect(posts()).toHaveLength(1));
+      expect((posts()[0]!.body as { target?: unknown }).target).toEqual(target);
+    });
+
+    it.each([["Router's computer", OSAKA], ["the target", TOKYO]])("needs both ready when Router runs on another computer: %s is not", async (_case, id) => {
+      api.fetch.mockImplementation(async (_input, init) => Response.json({}, { status: init?.method === "POST" ? 503 : 200 }));
+      paused = new Set([id]);
+      const result = start(OSAKA);
+      act(() => void result.current.send({ text: "go", target: { deviceId: TOKYO, pmId: 1 } }));
+      await waitFor(() => expect(result.current.pendingTurns[0]).toMatchObject({ status: "send_failed", unsentError: offline }));
+      expect(api.fetch).not.toHaveBeenCalled();
+      paused.clear();
+      act(() => result.current.retryUnsent(result.current.pendingTurns[0]!.clientId!));
+      await waitFor(() => expect(api.fetch.mock.calls.map(([path]) => path)).toEqual([`/d/${OSAKA}/api/router/commands`]));
+    });
+
+    it.each<[string, Partial<RouterAgentPlan>, number]>([
+      ["its explicit target is not ready", { target: { deviceId: TOKYO, pmId: 1 } }, 0],
+      ["one of its unfinished deliveries is not ready", { retryOps: [{ deviceId: OSAKA, op: {} }, { deviceId: TOKYO, op: {} }] }, 0],
+      ["this page no longer follows its target", { target: { deviceId: "11111111-2222-4333-8444-555555555555", pmId: 1 } }, 0],
+      ["its target is ready", { target: { deviceId: OSAKA, pmId: 1 } }, 1],
+      ["its target is this computer", { target: { deviceId: SELF, pmId: 1 }, retryOps: [{ deviceId: "self", op: {} }] }, 1],
+      ["it names no computer", {}, 1],
+    ])("retries a failed command only when possible: %s", async (_case, plan, sent) => {
+      const failed = failedAt(plan);
+      const result = start("", [turnEntryOfCommand(failed, SELF, true)]);
+      act(() => result.current.retryCommand(failed));
+      await idle();
+      expect(posts()).toHaveLength(sent);
+      if (sent === 0) expect(result.current.retries[7]?.error).toMatchObject({ text: API_ERRORS.device_offline.text });
+    });
+  });
+
   const turnAt = (id: number, over: Partial<RouterCommandRecord> = {}) =>
     turnEntryOfCommand(command({ id, clientId: `c${id}`, status: "failed", error: "down", updatedAt: 70_000, ...over }), undefined, true);
   const retryCalls = (id: number) => api.callsTo("POST", new RegExp(`^/api/router/commands/${id}/retry$`));
@@ -304,7 +387,7 @@ describe("useRouterCommands", () => {
   it("posts a fresh retryId with the run it retries, and settles once that retry's own run shows, whatever its updatedAt", async () => {
     const failed = turnAt(7);
     const { result, rerender } = renderHook(({ live }) => useRouterCommands(live, undefined), { wrapper, initialProps: { live: [failed] } });
-    act(() => result.current.retryCommand(7, null));
+    act(() => result.current.retryCommand(turnAt(7).command!));
     await waitFor(() => expect(retriesIn("success")).toHaveLength(1));
     expect(retryBody(7)).toEqual({ retryId: expect.any(String), fromRetryId: null });
     expect(result.current.retries).toEqual({ 7: { fromRetryId: null } });
@@ -318,7 +401,7 @@ describe("useRouterCommands", () => {
     api.retryRouterCommand = () => ({ status: 409, body: { error: "busy" } });
     const failed = turnAt(8);
     const { result, rerender } = renderHook(({ live }) => useRouterCommands(live, undefined), { wrapper, initialProps: { live: [failed] } });
-    act(() => result.current.retryCommand(8, null));
+    act(() => result.current.retryCommand(turnAt(8).command!));
     await waitFor(() => expect(result.current.retries[8]?.error).toMatchObject({ raw: "busy" }));
     expect(retryStateOf(failed, result.current.retries)).toEqual({ retryPending: false, retryError: expect.objectContaining({ raw: "busy" }) });
     const other = renderHook(() => useRouterCommands([failed], undefined), { wrapper });
@@ -330,16 +413,16 @@ describe("useRouterCommands", () => {
   it("settles a retry as soon as its own run shows, before its HTTP reply, and starts the next retry from that run", async () => {
     const release = holdRetries();
     const { result, rerender } = renderHook(({ live }) => useRouterCommands(live, undefined), { wrapper, initialProps: { live: [turnAt(10)] } });
-    act(() => result.current.retryCommand(10, null));
+    act(() => result.current.retryCommand(turnAt(10).command!));
     await waitFor(() => expect(retryCalls(10)).toHaveLength(1));
-    act(() => result.current.retryCommand(10, null));
+    act(() => result.current.retryCommand(turnAt(10).command!));
     expect(retryCalls(10)).toHaveLength(1);
 
     const { retryId } = retryBody(10);
     const failedAgain = turnAt(10, { plan: runOf(retryId) });
     rerender({ live: [failedAgain] });
     expect(retryStateOf(failedAgain, result.current.retries).retryPending).toBe(false);
-    act(() => result.current.retryCommand(10, retryId));
+    act(() => result.current.retryCommand(failedAgain.command!));
     await waitFor(() => expect(retryCalls(10)).toHaveLength(2));
     expect(retryBody(10, 1)).toEqual({ retryId: expect.any(String), fromRetryId: retryId });
     expect(retryBody(10, 1).retryId).not.toBe(retryId);
@@ -353,18 +436,18 @@ describe("useRouterCommands", () => {
     const release = holdRetries();
     const failed = turnAt(9);
     const quick = renderHook(({ live }) => useRouterCommands(live, undefined), { wrapper, initialProps: { live: [failed] } });
-    act(() => quick.result.current.retryCommand(9, null));
-    act(() => quick.result.current.retryCommand(9, null));
+    act(() => quick.result.current.retryCommand(turnAt(9).command!));
+    act(() => quick.result.current.retryCommand(turnAt(9).command!));
     await waitFor(() => expect(retryCalls(9)).toHaveLength(1));
     quick.unmount();
 
     const page = renderHook(({ live }) => useRouterCommands(live, undefined), { wrapper, initialProps: { live: [failed] } });
     expect(retryStateOf(failed, page.result.current.retries)).toEqual({ retryPending: true, retryError: undefined });
-    act(() => page.result.current.retryCommand(9, null));
+    act(() => page.result.current.retryCommand(turnAt(9).command!));
     await act(async () => release());
     await waitFor(() => expect(retriesIn("success")).toHaveLength(1));
     expect(page.result.current.retries).toEqual({ 9: { fromRetryId: null } });
-    act(() => page.result.current.retryCommand(9, null));
+    act(() => page.result.current.retryCommand(turnAt(9).command!));
     expect(retryCalls(9)).toHaveLength(1);
 
     page.rerender({ live: [turnAt(9, { status: "planning", error: null, plan: runOf(retryBody(9).retryId) })] });

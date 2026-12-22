@@ -8,6 +8,7 @@ import {
   QUOTA_REFRESH_PARAM,
   SLOW_API_REQUEST_TIMEOUT_MS,
   UPLOAD_TOO_LARGE_MESSAGE,
+  DEVICE_PROXY_PREFIX,
   devicePath,
   type AgentVendor,
   type ArchiveAllReportsResponse,
@@ -138,7 +139,7 @@ import {
 } from "../shared/index.ts";
 import type { FeishuBindCodeResponse, FeishuChatPolicyRequest, FeishuChatView, FeishuCredentialsRequest, FeishuStatusView } from "../shared/feishu.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
-import { GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
+import { API_ERRORS, GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
 import type { TurnReplyView } from "../shared/turn-reply.ts";
 import { checkConnections } from "./connection.ts";
 
@@ -163,6 +164,36 @@ const unauthorizedListeners = new Set<() => void>();
 export function onUnauthorized(listener: () => void): () => void {
   unauthorizedListeners.add(listener);
   return () => unauthorizedListeners.delete(listener);
+}
+
+/** What this page knows about one remote computer. Requests ask before writing to it and report when it may be lost. */
+export interface DeviceLink {
+  writable(): boolean;
+  suspect(): void;
+}
+
+const deviceLinks = new Map<DeviceId, DeviceLink>();
+export function registerDeviceLink(device: DeviceId, link: DeviceLink): () => void {
+  deviceLinks.set(device, link);
+  return () => {
+    if (deviceLinks.get(device) === link) deviceLinks.delete(device);
+  };
+}
+
+// Nothing here can tell whether a computer this page does not follow is still there or still paired.
+const UNFOLLOWED: DeviceLink = { writable: () => false, suspect: () => {} };
+
+const linkOf = (device: DeviceId): DeviceLink => deviceLinks.get(device) ?? UNFOLLOWED;
+
+/** Null for this computer. */
+function deviceOf(path: string): DeviceId | null {
+  const [, prefix, device] = path.split("/", 3);
+  return device !== undefined && `/${prefix}` === DEVICE_PROXY_PREFIX ? device : null;
+}
+
+/** Status 0 with this code means the write never left the page. */
+function requireWritable(device: DeviceId): void {
+  if (!linkOf(device).writable()) throw new ApiError(0, { code: "device_offline", ...API_ERRORS.device_offline, raw: "" });
 }
 
 function networkError(err: unknown): ApiError {
@@ -191,6 +222,22 @@ async function failure(res: Response): Promise<ApiError> {
 }
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs: number | null = API_REQUEST_TIMEOUT_MS): Promise<T> {
+  const device = deviceOf(path);
+  if (init?.method !== undefined && device !== null) requireWritable(device);
+  return watched(path, () => send<T>(path, init, timeoutMs));
+}
+
+async function watched<T>(path: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    const device = deviceOf(path);
+    if (device !== null && err instanceof ApiError && (err.code === "device_offline" || err.code === "timeout")) linkOf(device).suspect();
+    throw err;
+  }
+}
+
+async function send<T>(path: string, init: RequestInit | undefined, timeoutMs: number | null): Promise<T> {
   const timeout = timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs);
   const signal = init?.signal && timeout ? AbortSignal.any([init.signal, timeout]) : timeout ?? init?.signal;
   let res: Response;
@@ -451,10 +498,15 @@ export function createClient(device: DeviceId | null) {
     postArchiveAllRouterReports: () => postJson<ArchiveAllReportsResponse>(at(API_PATHS.routerReportsArchiveAll), {}),
     putRouterSettings: (body: UpdateRouterSettingsRequest) =>
       putJson<UpdateRouterSettingsResponse>(at(API_PATHS.routerSettings), body),
-    postRouterCommand: (body: PostRouterCommandRequest) =>
-      postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommands), body),
-    postRetryRouterCommand: (id: RouterCommandId, body: RetryRouterCommandRequest) =>
-      postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommandRetry(id)), body),
+    /** Router passes the write on to the other computers in `via`, so each of them must take writes too. */
+    postRouterCommand: async (body: PostRouterCommandRequest, via: readonly DeviceId[]) => {
+      via.forEach(requireWritable);
+      return postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommands), body);
+    },
+    postRetryRouterCommand: async (id: RouterCommandId, body: RetryRouterCommandRequest, via: readonly DeviceId[]) => {
+      via.forEach(requireWritable);
+      return postJson<PostRouterCommandResponse>(at(API_PATHS.routerCommandRetry(id)), body);
+    },
     postTaskGraphDecide: (graphId: TaskGraphId, nodeKey: TaskNodeKey, body: DecideTaskNodeRequest) =>
       postJson<DecideTaskNodeResponse>(at(API_PATHS.taskGraphDecide(graphId, nodeKey)), body),
     postTaskGraphSkip: (graphId: TaskGraphId, nodeKey: TaskNodeKey, body: SkipTaskNodeRequest = {}) =>
@@ -513,7 +565,11 @@ export type FileActionTarget =
   | { kind: "upload"; id: string }
   | ({ kind: "project"; pmId: PmId } & ProjectFileActionRequest);
 
-export async function fetchFileBytes(url: string, maxBytes: number | null, signal?: AbortSignal) {
+export const readJson = <T>(url: string, signal: AbortSignal): Promise<T> => request<T>(url, { signal }, SLOW_API_REQUEST_TIMEOUT_MS);
+
+export const fetchFileBytes = (url: string, maxBytes: number | null, signal?: AbortSignal) => watched(url, () => readFileBytes(url, maxBytes, signal));
+
+async function readFileBytes(url: string, maxBytes: number | null, signal?: AbortSignal) {
   let res: Response;
   try {
     res = await fetch(url, { credentials: "same-origin", signal, ...(maxBytes === null ? {} : { headers: { range: `bytes=0-${maxBytes - 1}` } }) });

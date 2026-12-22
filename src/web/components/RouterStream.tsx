@@ -13,7 +13,7 @@ import {
   ROUTER_STREAM_MAX_PAGES,
   ROUTER_STREAM_PAGE_SIZE,
   type ConversationId,
-  type RouterCommandId,
+  type RouterCommandRecord,
   type RouterItemsPage,
   type RouterReportItem,
   type RouterReportLink,
@@ -391,7 +391,7 @@ export const RouterStream = memo(function RouterStream({
   clientForDevice: (deviceKey: string) => HubClient;
   storeForDevice: DeviceStoreLookup;
   retries: RouterRetries;
-  onRetryCommand: (commandId: RouterCommandId, fromRetryId: string | null) => void;
+  onRetryCommand: (command: RouterCommandRecord) => void;
   onRetryUnsent: (clientId: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
   onOpenWorker: (deviceKey: string, conversationId: ConversationId) => void;
@@ -471,10 +471,12 @@ export const RouterStream = memo(function RouterStream({
         }
       }
       for (const dev of stream.devices) {
-        if (!dev.online) {
-          if (failedReadRef.current.delete(dev.key)) sentUnreadSigRef.current.delete(dev.key);
-          continue;
+        if (dev.link === "lost") {
+          // Its state is checked again before it reopens, so whatever is still unread then was never recorded.
+          sentUnreadSigRef.current.delete(dev.key);
+          failedReadRef.current.delete(dev.key);
         }
+        if (dev.link !== "writable") continue;
         const unreadIds: number[] = [];
         const unreadKeys: string[] = [];
         for (const b of dev.briefings) {

@@ -7,7 +7,6 @@ import { useCallback, useEffect, useState } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
 import {
   ATTACHMENTS_MISSING_MESSAGE,
-  CHANGE_BUFFER_SIZE,
   CONVERSATION_LOOKUP_MAX_IDS,
   MAX_CONVERSATION_LOOKUP_STATES,
   MAX_MESSAGE_BYTES,
@@ -20,6 +19,7 @@ import {
   type Attachment,
   type Change,
   type ConversationId,
+  type DeviceId,
   type DeviceInfo,
   type HealthEntry,
   type AgentVendor,
@@ -36,50 +36,24 @@ import {
   userMessageDedupeKey,
   workerPickOf,
 } from "../shared/index.ts";
-import { changeCursorFromSnapshot, type ChangeCursor } from "../shared/change-stream.ts";
+import type { ChangeCursor } from "../shared/change-stream.ts";
 import { createAutoReloader, installAutoReloadListeners, type AutoReloadEnv, type AutoReloader } from "./auto-reload.ts";
 import { byteLength } from "./format.ts";
-import { ApiError, createClient, fetchDevices, localClient, onUnauthorized, type HubClient } from "./client.ts";
-import { openChangeStream, planSnapshotRecovery, reconnectDelay, type ChangeStreamConnection } from "./connection.ts";
-import { LOCAL_DEVICE, OFFLINE_AFTER_MS, deviceStatus, placeholderSelf, sameDeviceInfo, type DeviceKey, type DeviceView, type LinkHistory } from "./devices.ts";
+import { ApiError, createClient, fetchDevices, localClient, onUnauthorized, registerDeviceLink, type HubClient } from "./client.ts";
+import { openChangeStream, planSnapshotRecovery, reconnectDelay, type ChangeStream, type ChangeStreamConnection, type RecoveryFrame } from "./connection.ts";
+import { LOCAL_DEVICE, OFFLINE_AFTER_MS, deviceStatus, placeholderSelf, sameDeviceInfo, takesWrites, type DeviceKey, type DeviceView, type LinkHistory } from "./devices.ts";
 import { ErrorNotice, errorText, newClientId } from "./format.ts";
 import { advanceQueryGeneration, completedWorkKey, invalidateAccount, queryClient, useHubQueryClient } from "./query-client.ts";
 import { parseRoute } from "./route.ts";
+import { LossHints, holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
 import { uploadFiles } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState } from "./state.ts";
-
-const RESYNC_RETRY_MS = 3_000;
 
 function messageBody(clientId: string, text: string, attachmentIds: string[], workerPick: WorkerPick | null): PostMessageRequest {
   return { clientId, text, ...(attachmentIds.length > 0 && { attachmentIds }), ...(workerPick !== null && { workerPick }) };
 }
 
 type Action = Parameters<typeof reducer>[1];
-
-interface StreamRecovery {
-  connection: ChangeStreamConnection;
-  buffered: Change[] | null;
-  done: Promise<void>;
-}
-
-function requireCursor(snapshot: StateSnapshot): ChangeCursor {
-  const cursor = changeCursorFromSnapshot(snapshot);
-  if (cursor === null) throw new Error("Invalid state snapshot cursor");
-  return cursor;
-}
-
-function waitForRecoveryRetry(signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve();
-    const finish = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, RESYNC_RETRY_MS);
-    signal.addEventListener("abort", finish, { once: true });
-  });
-}
 
 function isDocumentHidden(): boolean {
   return typeof document === "object" && document.visibilityState === "hidden";
@@ -109,8 +83,12 @@ export class DeviceHub {
   private frameResetRaf: number | undefined;
   private frameChangeCount = 0;
   private frameRenderMs = 0;
-  private closeStream: (() => void) | null = null;
+  private stream: ChangeStream | null = null;
   private loadAttempt = 0;
+  private readonly hints = new LossHints();
+  /** Whether this computer's proxy reports reaching a remote device. Read from the local snapshot, never from the remote one. */
+  proxyConfirms: () => boolean = () => false;
+  private offLink: (() => void) | null = null;
   private offUnauthorized: (() => void) | null = null;
   private offVisibility: (() => void) | null = null;
 
@@ -204,7 +182,9 @@ export class DeviceHub {
 
   private handleVisibilityChange = (): void => {
     const hadPending = this.flushPendingNotify();
-    if (hadPending && (this.alive || this.cursor !== null)) this.onChange();
+    // A suspended page's timers did not run, so the time since the drop has to be read again.
+    const lost = this.link.disconnectedAt !== null && !isDocumentHidden();
+    if ((hadPending || lost) && (this.alive || this.cursor !== null)) this.onChange();
   };
 
   private scheduleChangeNotify(): void {
@@ -235,7 +215,6 @@ export class DeviceHub {
   private trackLink(): void {
     const online = this.state.phase === "ready" && this.state.connection === "open";
     if (online) {
-      this.link.lastOnlineAt = Date.now();
       this.link.disconnectedAt = null;
       if (this.offlineTimer !== undefined) {
         clearTimeout(this.offlineTimer);
@@ -266,9 +245,33 @@ export class DeviceHub {
         this.loading?.abort();
         this.dispatch({ type: "loadFailed", unauthorized: true });
       });
+    } else {
+      this.offLink = registerDeviceLink(this.key, { writable: () => takesWrites(this.state), suspect: this.suspect });
     }
     void this.load();
   }
+
+  /** Something suggests this computer is reachable again, so retry without waiting for the current delay. */
+  wake(): void {
+    if (this.state.phase === "error") void this.load();
+    else this.stream?.retryNow();
+  }
+
+  /** A failed request does not make this computer offline, but writes wait until it has answered a later one. */
+  private suspect = (): void => {
+    this.hints.add();
+    this.settle();
+  };
+
+  private settle(): void {
+    const recovering = this.remote && (this.recovery !== null || this.hints.open);
+    if (recovering !== this.state.recovering) this.dispatch({ type: "recovering", recovering });
+    if (this.hints.open) this.hints.schedule(this.verify);
+  }
+
+  private verify = (): void => {
+    if (this.hints.open && this.connection && this.cursor && !this.recovery) void this.resync(this.connection, { buffered: [], replayFrom: this.cursor.seq });
+  };
 
   dispose(): void {
     this.alive = false;
@@ -283,11 +286,14 @@ export class DeviceHub {
     this.rewindBarriers.clear();
     this.offUnauthorized?.();
     this.offUnauthorized = null;
+    this.offLink?.();
+    this.offLink = null;
     this.offVisibility?.();
     this.offVisibility = null;
     clearTimeout(this.timer);
     clearTimeout(this.offlineTimer);
     this.offlineTimer = undefined;
+    this.hints.dispose();
     this.flushPendingNotify();
     this.stopStream();
   }
@@ -378,10 +384,13 @@ export class DeviceHub {
     this.stopStream();
     if (!this.remote || this.state.phase === "loading") this.dispatch({ type: "loading" });
     try {
+      const answered = this.hints.ask();
       const snapshot = await this.client.fetchState(request.signal);
       if (request.signal.aborted) return;
+      answered();
       const cursor = requireCursor(snapshot);
       this.loadAttempt = 0;
+      this.link.lastOnlineAt = Date.now();
       this.installSnapshot(snapshot, cursor);
       this.openStream();
     } catch (err) {
@@ -396,14 +405,15 @@ export class DeviceHub {
 
   reload = (): Promise<void> => this.connection ? this.resync(this.connection) : this.load();
 
-  private resync(connection: ChangeStreamConnection, first?: Change): Promise<void> {
+  private resync(connection: ChangeStreamConnection, start: RecoveryStart = { buffered: [], replayFrom: null }): Promise<void> {
     if (this.recovery?.connection === connection) return this.recovery.done;
     const recovery: StreamRecovery = {
+      ...start,
       connection,
-      buffered: first === undefined ? [] : [first],
       done: Promise.resolve().then(() => this.recoverSnapshot(recovery)),
     };
     this.recovery = recovery;
+    this.settle();
     this.onResync?.();
     return recovery.done;
   }
@@ -412,34 +422,55 @@ export class DeviceHub {
     const { connection } = recovery;
     while (!connection.signal.aborted) {
       try {
-        const snapshot = await this.client.fetchState(connection.signal);
-        if (connection.signal.aborted) return;
-        const cursor = requireCursor(snapshot);
-        const plan = planSnapshotRecovery(connection, cursor, recovery.buffered);
-        if (plan.kind === "ignore") return;
-        const reconnect = plan.kind === "reconnect" || this.streams.hasActiveDeltaStream();
-        if (reconnect) this.stopStream();
-        this.recovery = null;
-        this.installSnapshot(snapshot, cursor);
-        if (reconnect) this.openStream();
-        else {
-          for (const change of plan.changes) this.applyChange(change);
-          this.dispatch({ type: "connection", status: "open" });
+        let { snapshot } = recovery;
+        if (snapshot === undefined) {
+          const answered = this.hints.ask();
+          snapshot = await this.client.fetchState(connection.signal);
+          if (connection.signal.aborted) return;
+          answered();
         }
-        return;
+        recovery.snapshot = undefined;
+        return this.finishRecovery(recovery, snapshot);
       } catch (err) {
         if (connection.signal.aborted) return;
-        if (err instanceof ApiError && err.status === 401) {
-          this.dispatch({ type: "loadFailed", unauthorized: true });
-          return;
-        }
+        if (err instanceof ApiError && err.status === 401) return this.dispatch({ type: "loadFailed", unauthorized: true });
         this.dispatch({ type: "connection", status: "reconnecting" });
         await waitForRecoveryRetry(connection.signal);
       }
     }
   }
 
+  private finishRecovery({ connection, buffered, replayFrom }: StreamRecovery, snapshot: StateSnapshot): void {
+    const cursor = requireCursor(snapshot);
+    let plan = planSnapshotRecovery(connection, cursor, buffered, replayFrom);
+    if (plan.kind === "ignore") return;
+    this.link.lastOnlineAt = Date.now();
+    this.recovery = null;
+    if (plan.kind === "resume") {
+      if (this.replay(buffered ?? []) !== null) return this.markOpen();
+      plan = planSnapshotRecovery(connection, cursor, buffered);
+    }
+    const changes = plan.kind === "apply" && !this.streams.hasActiveDeltaStream() ? plan.changes : null;
+    if (changes === null) this.stopStream();
+    this.installSnapshot(snapshot, cursor);
+    if (changes === null) return this.openStream();
+    for (const change of changes) this.applyChange(change);
+    this.markOpen();
+  }
+
+  /** Applies frames in the order they arrived and returns the sequence reached, or null at a change that only a full snapshot can place. */
+  private replay = (frames: readonly RecoveryFrame[]): number | null => {
+    for (const frame of frames) {
+      if (frame.type === "session.stream") this.streams.applyStreamEvent(frame);
+      else if (referencesUnknownConversation(this.state, frame)) return null;
+      else this.applyChange(frame);
+    }
+    return this.cursor!.seq;
+  };
+
   private receive(message: WsServerMessage, connection: ChangeStreamConnection): void {
+    this.link.lastOnlineAt = Date.now();
+    const recovery = this.recovery?.connection === connection ? this.recovery : null;
     if (message.type === "account.updated") {
       if (!this.remote) {
         void invalidateAccount(this.qc);
@@ -454,50 +485,84 @@ export class DeviceHub {
         refreshDeviceModels(this.qc, this.client);
       }
     } else if (message.type === "session.stream") {
+      if (recovery !== null && recovery.replayFrom !== null) return holdFrame(recovery, message, this.replay);
       // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
-      if (this.recovery?.connection === connection) this.recovery.buffered = null;
+      if (recovery !== null) recovery.buffered = null;
       this.streams.applyStreamEvent(message);
     } else if (message.type === "resync") {
+      if (recovery !== null) recovery.replayFrom = null;
       if (!this.remote) void invalidateAccount(this.qc);
       this.invalidateCachedTerminals();
       if (this.qc.getQueryCache().find({ queryKey: modelsQueryKey(this.client.device ?? ""), exact: true })) {
         refreshDeviceModels(this.qc, this.client);
       }
       void this.resync(connection);
-    } else if (this.recovery?.connection === connection) {
-      const buffered = this.recovery.buffered;
-      if (buffered?.length === CHANGE_BUFFER_SIZE) this.recovery.buffered = null;
-      else buffered?.push(message);
+    } else if (recovery !== null) {
+      holdFrame(recovery, message, this.replay);
     } else if (referencesUnknownConversation(this.state, message)) {
-      void this.resync(connection, message);
+      void this.resync(connection, { buffered: [message], replayFrom: null });
     } else {
       this.applyChange(message);
     }
   }
 
   private openStream(): void {
-    if (this.closeStream || !this.alive || !this.cursor || this.state.phase !== "ready") return;
-    this.closeStream = openChangeStream({
+    if (this.stream || !this.alive || !this.cursor || this.state.phase !== "ready") return;
+    this.stream = openChangeStream({
       url: this.client.changeStreamUrl,
       reportPresence: !this.remote,
       getCursor: () => this.cursor!,
       onStatus: (status, connection) => {
-        const reconnected = status === "open" && this.state.phase === "ready" && this.state.connection === "reconnecting";
+        if (connection !== null) return this.confirmed(connection);
         if (status === "reconnecting") this.streams.clearAll();
-        this.connection = connection;
+        this.connection = null;
         this.recovery = null;
         this.dispatch({ type: "connection", status });
-        if (reconnected) {
-          if (!this.remote) {
-            void invalidateAccount(this.qc);
-            this.onAccountUpdated?.();
-          }
-          this.invalidateCachedTerminals();
-          this.invalidateCachedRouterCapabilities();
-        }
       },
+      ...(this.remote && { onUnconfirmed: (connection) => {
+        if (!this.proxyConfirms()) void this.probe(connection);
+      } }),
       onMessage: (message, connection) => this.receive(message, connection),
     });
+  }
+
+  /** A proxy that never reports reaching the device leaves a quiet stream unproven, so ask the device itself. */
+  private async probe(connection: ChangeStreamConnection): Promise<void> {
+    while (!connection.signal.aborted && this.connection !== connection) {
+      try {
+        const answered = this.hints.ask();
+        const snapshot = await this.client.fetchState(connection.signal);
+        if (!connection.confirm()) return;
+        answered();
+        return this.confirmed(connection, snapshot);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401 && !connection.signal.aborted) return this.dispatch({ type: "loadFailed", unauthorized: true });
+        await waitForRecoveryRetry(connection.signal);
+      }
+    }
+  }
+
+  private confirmed(connection: ChangeStreamConnection, snapshot?: StateSnapshot): void {
+    this.connection = connection;
+    this.recovery = null;
+    this.link.lastOnlineAt = Date.now();
+    // Reaching a remote device says nothing about the state on screen, which may predate a restart. Only its own snapshot settles that.
+    if (this.remote) void this.resync(connection, { buffered: [], replayFrom: this.cursor!.seq, snapshot });
+    else this.markOpen();
+  }
+
+  private markOpen(): void {
+    this.settle();
+    if (this.state.connection === "open") return;
+    const returned = this.link.disconnectedAt !== null;
+    this.dispatch({ type: "connection", status: "open" });
+    if (!returned) return;
+    if (!this.remote) {
+      void invalidateAccount(this.qc);
+      this.onAccountUpdated?.();
+    }
+    this.invalidateCachedTerminals();
+    this.invalidateCachedRouterCapabilities();
   }
 
   private invalidateCachedRouterCapabilities(): void {
@@ -515,11 +580,11 @@ export class DeviceHub {
   }
 
   private stopStream(): void {
-    const close = this.closeStream;
-    this.closeStream = null;
+    const { stream } = this;
+    this.stream = null;
     this.connection = null;
     this.recovery = null;
-    close?.();
+    stream?.close();
   }
 
   private async submit(conversationId: ConversationId, clientId: string, text: string, attachmentIds: string[], workerPick: WorkerPick | null): Promise<void> {
@@ -782,10 +847,15 @@ export class DevicesStore {
         refreshIfRunning,
       ),
     );
-    if (routed !== undefined && routed !== LOCAL_DEVICE) {
-      this.hubs.set(routed, new DeviceHub(routed, this.clientFor(routed), this.changed, qc));
-    }
+    if (routed !== undefined && routed !== LOCAL_DEVICE) this.addRemote(routed);
     this.store = createStore<DevicesSnapshot>(() => this.build());
+  }
+
+  private addRemote(key: DeviceId): DeviceHub {
+    const hub = new DeviceHub(key, this.clientFor(key), this.changed, this.qc);
+    hub.proxyConfirms = () => this.hub(LOCAL_DEVICE).state.server.confirmsUpstream === true;
+    this.hubs.set(key, hub);
+    return hub;
   }
 
   subscribe = (listener: (state: DevicesSnapshot, prevState: DevicesSnapshot) => void): (() => void) => this.store.subscribe(listener);
@@ -808,9 +878,9 @@ export class DevicesStore {
       const status = deviceStatus(hub.state, hub.link, now);
       const lastOnlineAt = hub.link.lastOnlineAt;
       const prev = prevByKey.get(key);
-      if (prev !== undefined && prev.info === info && prev.state === hub.state && prev.status === status && prev.lastOnlineAt === lastOnlineAt) {
-        return [prev];
-      }
+      // Every upstream frame moves lastOnlineAt, which nothing reads while the device is online.
+      const sameContact = status === "online" || prev?.lastOnlineAt === lastOnlineAt;
+      if (prev !== undefined && prev.info === info && prev.state === hub.state && prev.status === status && sameContact) return [prev];
       return [{ key, info, state: hub.state, status, lastOnlineAt }];
     };
     const nextDevices = [...view(LOCAL_DEVICE, selfInfo), ...others.flatMap((info) => view(info.id, info))];
@@ -896,13 +966,11 @@ export class DevicesStore {
       if (info.self) continue;
       const existing = this.hubs.get(info.id);
       if (existing !== undefined) {
-        if (!prevById.get(info.id)?.online && info.online && existing.state.phase === "error" && this.running) {
-          void existing.reload();
-        }
+        const wasOnline = prevById.get(info.id)?.online ?? existing.state.phase !== "error";
+        if (!wasOnline && info.online && this.running) existing.wake();
         continue;
       }
-      const hub = new DeviceHub(info.id, this.clientFor(info.id), this.changed, this.qc);
-      this.hubs.set(info.id, hub);
+      const hub = this.addRemote(info.id);
       if (this.running) hub.start();
     }
     this.changed();

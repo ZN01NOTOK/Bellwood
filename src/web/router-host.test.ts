@@ -227,14 +227,14 @@ describe("useRouterCommands cross-host isolation", () => {
     const tokyoHook = renderHook(() => useRouterCommands([tokyoTurn], LOCAL_ID, TOKYO_ID, clientFor), { wrapper });
 
     act(() => {
-      localHook.result.current.retryCommand(1, null);
+      localHook.result.current.retryCommand(localTurn.command!);
     });
     // Retry on LOCAL_DEVICE marks commandId=1 on local only; Tokyo's commandId=1 is unaffected and can independently retry.
     await vi.waitFor(() => expect(localHook.result.current.retries[1]).toBeDefined());
     expect(tokyoHook.result.current.retries[1]).toBeUndefined();
 
     act(() => {
-      tokyoHook.result.current.retryCommand(1, null);
+      tokyoHook.result.current.retryCommand(tokyoTurn.command!);
     });
     await vi.waitFor(() => expect(tokyoHook.result.current.retries[1]).toBeDefined());
     expect(calls).toEqual([

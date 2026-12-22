@@ -21,6 +21,8 @@ function createHubQueryClient(): QueryClient {
       },
       mutations: {
         retry: false,
+        // The default mode parks a write made offline and sends it by itself once the page is back.
+        networkMode: "always",
       },
     },
   });

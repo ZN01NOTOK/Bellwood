@@ -1,6 +1,6 @@
 // Runners for mesh flows. They reach the remote computer only through the local instance's /d/<deviceId>/ proxy.
 import WebSocket from "ws";
-import { API_PATHS, WS_HEARTBEAT_TEXT, type AccountStatusView } from "../../../src/shared/index.ts";
+import { API_PATHS, WS_HEARTBEAT_TEXT, WS_UPSTREAM_OPEN_TEXT, type AccountStatusView } from "../../../src/shared/index.ts";
 import { ReplyTimeoutError, TurnFailedError } from "../instance-client.ts";
 import type { RemoteInstanceConfig } from "../bench.ts";
 import type { FlowContext, FlowRunner } from "../types.ts";
@@ -116,7 +116,7 @@ async function watchStream(ctx: FlowContext): Promise<StreamWatch> {
   const frames: string[] = [];
   socket.on("message", (data) => {
     const text = String(data);
-    if (text !== WS_HEARTBEAT_TEXT) frames.push(text);
+    if (text !== WS_HEARTBEAT_TEXT && text !== WS_UPSTREAM_OPEN_TEXT) frames.push(text);
   });
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);

@@ -15,6 +15,7 @@ import {
   PEER_WS_CONNECT_TIMEOUT_MS,
   PEER_WS_PING_MS,
   WS_HEARTBEAT_TEXT,
+  WS_UPSTREAM_OPEN_TEXT,
   type ApiErrorBody,
 } from "../../shared/index.ts";
 import { MESH_HTTP_HOST, agentFetch } from "../mesh/agent-fetch.ts";
@@ -277,6 +278,7 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
   });
 
   upstream.once("open", () => {
+    if (!terminal && downstream.readyState === WebSocket.OPEN) downstream.send(WS_UPSTREAM_OPEN_TEXT);
     for (const m of pending.splice(0)) upstream.send(m.data, { binary: m.binary });
     heartbeat = setInterval(() => {
       if (!alive) {

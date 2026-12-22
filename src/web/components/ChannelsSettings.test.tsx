@@ -10,6 +10,7 @@ import { defaultLookOf, slimeLookOf } from "../../shared/slimes.ts";
 import { DeviceScope, FleetLooks, type FleetLookOf } from "../device-scope.tsx";
 import { serverInfoFor } from "../../shared/server-info.ts";
 import { FEISHU_SETUP_POLL_MS } from "../limits.ts";
+import { followComputers } from "../test-utils.ts";
 import { ChannelsSettings } from "./ChannelsSettings.tsx";
 import type { FeishuStatusView } from "../../shared/feishu.ts";
 
@@ -264,6 +265,7 @@ it("hides connection error banner when connected while keeping connecting and au
 const MAC = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
 const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
 const OLD = "33333333-3333-4333-8333-333333333333";
+followComputers(TOKYO);
 const FP = "a".repeat(64) as DeviceFingerprint;
 
 function computer(id: string, name: string, platform: string, status: DeviceView["status"]): DeviceView {

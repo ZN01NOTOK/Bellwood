@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { MOBILE_ASK_SETTLE_MS } from "../limits.ts";
+import { SETTLE_MS } from "../limits.ts";
 
 function trackPosition(card: HTMLElement, sample: () => void) {
   let frame = 0;
@@ -62,7 +62,7 @@ export function useAskPress(enabled: boolean, messageId: number, optionCount: nu
       if (!button) return;
       sample();
       const position = positions.get(button);
-      if (!position || press?.button !== button || press.at - position.movedAt < MOBILE_ASK_SETTLE_MS) {
+      if (!position || press?.button !== button || press.at - position.movedAt < SETTLE_MS) {
         event.preventDefault();
         event.stopPropagation();
       }

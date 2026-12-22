@@ -1,7 +1,7 @@
-import DOMPurify from "dompurify";
 import mermaid from "mermaid";
 import { mermaidConfig } from "./mermaid-theme.ts";
 import { CHART_MAX_SOURCE_CHARS, type ChartRendered, type ChartTheme } from "./registry.ts";
+import { sanitizeSvg } from "./sanitize-svg.ts";
 
 let initializedWith: string | undefined;
 let counter = 0;
@@ -10,11 +10,6 @@ function initialize(theme: ChartTheme): void {
   if (theme.version === initializedWith) return;
   mermaid.initialize(mermaidConfig(theme));
   initializedWith = theme.version;
-}
-
-export function sanitizeSvg(svg: string): string {
-  const clean = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } });
-  return clean.replace(/@import\b[^;{}]*;?/gi, "").replace(/url\(\s*(?!["']?#)[^)]*\)/gi, "none");
 }
 
 function tidyError(error: unknown): Error {

@@ -1,0 +1,147 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import remarkGfm from "remark-gfm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { remarkChartBlocks } from "../charts/remark-chart-blocks.ts";
+import { TargetCodeBlock, TargetCommandLine } from "../components/CodeBlock.tsx";
+import { TargetMessageBox, TargetSendButton } from "../components/Composer.tsx";
+import { TargetTextarea } from "./input.tsx";
+import { TargetChart } from "./chart.tsx";
+import { TargetImage } from "./image.tsx";
+import { TargetProse, type ProseFence } from "./prose.tsx";
+
+const PLUGINS = [remarkGfm, remarkChartBlocks];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("prose", () => {
+  it("keeps the structure of a document", () => {
+    render(<TargetProse remarkPlugins={PLUGINS} text={"# Plan\n\n## Why\n\n- one\n- two\n\n| Case | Before |\n| --- | --- |\n| Twice | 2 |\n\n```ts\nconst a = 1;\n```"} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Plan" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Why" })).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader")).toHaveLength(2);
+    expect(document.querySelector("pre > code")).toHaveTextContent("const a = 1;");
+  });
+
+  it("opens an address in a new tab, an owned link in the app, and leaves only the words of an unsafe one", async () => {
+    const open = vi.fn();
+    render(<TargetProse text={"[Docs](https://example.com) [plan.md](/files/plan.md) [bad](javascript:alert(1))"} opens={({ url }) => (url.startsWith("/files/") ? open : undefined)} />);
+    expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute("target", "_blank");
+    await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("link", { name: "bad" })).not.toBeInTheDocument();
+    expect(screen.getByText(/bad/)).toBeInTheDocument();
+  });
+
+  it("puts no HTML from the text into the page", () => {
+    const { container } = render(<TargetProse text={'<img src=x onerror="alert(1)"> <b>hi</b>'} />);
+    expect(container.querySelector("img, b")).toBeNull();
+  });
+
+  it("hands over a fenced block once it is closed, and keeps what was drawn while the text grows", () => {
+    const seen: ProseFence[] = [];
+    const fence = (block: ProseFence) => {
+      seen.push(block);
+      return block.closed ? <output>{block.language}</output> : null;
+    };
+    const { rerender } = render(<TargetProse remarkPlugins={PLUGINS} fence={fence} text={"```mermaid\nflowchart TD"} />);
+    expect(seen.at(-1)).toEqual({ language: "mermaid", code: "flowchart TD", closed: false });
+    expect(document.querySelector("pre")).toHaveTextContent("flowchart TD");
+    rerender(<TargetProse remarkPlugins={PLUGINS} fence={fence} text={"```mermaid\nflowchart TD\n```"} />);
+    const drawn = screen.getByText("mermaid");
+    rerender(<TargetProse remarkPlugins={PLUGINS} fence={fence} text={"```mermaid\nflowchart TD\n```\n\nMore"} />);
+    expect(screen.getByText("mermaid")).toBe(drawn);
+  });
+});
+
+it("says that a picture cannot be opened, and tries again when its address changes", () => {
+  const open = vi.fn();
+  const { rerender } = render(<TargetImage src="/a.png" alt="refund.png" onOpen={open} />);
+  fireEvent.error(screen.getByRole("img", { name: "refund.png" }));
+  expect(screen.getByText("Can’t open refund.png")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  rerender(<TargetImage src="/b.png" alt="refund.png" onOpen={open} />);
+  fireEvent.click(screen.getByRole("button", { name: "refund.png" }));
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+describe("a chart", () => {
+  const SVG = '<svg viewBox="0 0 700 200" onload="alert(1)"><script>alert(1)</script><style>@import url(https://evil.test/a.css);</style><rect width="9" height="9" fill="url(https://evil.test/b)"/></svg>';
+  const chart = (props: Partial<React.ComponentProps<typeof TargetChart>> = {}) => <TargetChart id="a" title="Requests" state="ready" svg={SVG} fontSize={14} onSource={() => {}} {...props} />;
+
+  it("cleans every drawing before it goes into the page", () => {
+    render(chart());
+    const host = document.querySelector(".t-chart-host")!;
+    expect(host.querySelector("rect")).not.toBeNull();
+    expect(host.innerHTML).not.toMatch(/script|onload|evil\.test/);
+  });
+
+  it("leaves what an engine drew itself, and starts empty for another drawing", () => {
+    let host: HTMLDivElement | null = null;
+    const ref = (element: HTMLDivElement | null) => {
+      if (element) host = element;
+    };
+    const { rerender } = render(chart({ state: "loading", svg: null, hostRef: ref }));
+    const first = host!;
+    first.innerHTML = "<svg><text>live</text></svg>";
+    rerender(chart({ hostRef: ref }));
+    expect(first).toHaveTextContent("live");
+    rerender(chart({ id: "b", hostRef: ref }));
+    expect(host).not.toBe(first);
+    expect(document.querySelector(".t-chart-host rect")).not.toBeNull();
+  });
+
+  it("says in one sentence that it could not draw, with a way to the source", async () => {
+    const source = vi.fn();
+    render(chart({ state: "failed", onSource: source, onZoom: () => {} }));
+    expect(screen.getByText("Couldn’t draw this chart")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Zoom in" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "View source" }));
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("copies code as it is, and says so when it could not", async () => {
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText");
+  render(<TargetCodeBlock code={"a\n  b"} name="retry.ts" language="ts" />);
+  expect(screen.getByText("retry.ts")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(write).toHaveBeenCalledExactlyOnceWith("a\n  b");
+  expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+});
+
+it("says that a command was not copied", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  document.execCommand = () => false;
+  render(<TargetCommandLine command="codex login" />);
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t copy");
+});
+
+it("sends once, keeps the focus while it changes, and stops the work with the same button", async () => {
+  const run = vi.fn();
+  const box = (props: Partial<React.ComponentProps<typeof TargetSendButton>>) => (
+    <TargetMessageBox editor={<TargetTextarea aria-label="Message" />} actions={<TargetSendButton onClick={run} {...props} />} />
+  );
+  const { rerender } = render(box({ disabled: true }));
+  const send = screen.getByRole("button", { name: "Send" });
+  await userEvent.click(send);
+  expect(run).not.toHaveBeenCalled();
+  rerender(box({}));
+  await userEvent.click(send);
+  rerender(box({ busy: true }));
+  await userEvent.click(send);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(send).toHaveFocus();
+  expect(send).toHaveAccessibleName("Sending");
+  await act(async () => rerender(box({ mode: "stop" })));
+  await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(send).toHaveFocus();
+});

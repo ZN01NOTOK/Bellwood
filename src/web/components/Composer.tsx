@@ -3,7 +3,8 @@ import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
 import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
-import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { ArrowUp as TargetArrowUp, ChevronDown as TargetChevronDown } from "../ui/target-icons.ts";
+import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
 import { type ComposerSource, useComposerSuggest } from "../composer-suggest.ts";
@@ -15,6 +16,7 @@ import { COMPOSER_MAX_HEIGHT_PX } from "../limits.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { formatBytes, readDropped, useNoticeAutoHide, type ComposerNotice, type DraftSlot, type StagedFiles } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
+import { Loader as TargetLoader } from "../ui/loader.tsx";
 import type { StopControl } from "../useStop.ts";
 import { ComposerCommandMirror } from "./ComposerCommandMirror.tsx";
 import { ComposerMenu, optionId } from "./ComposerMenu.tsx";
@@ -656,3 +658,48 @@ export const DraftComposer = memo(function DraftComposer({
   const focusRev = useStore(draft.focusRev);
   return <Composer value={value} onChange={draft.set} workerPick={workerPick} onWorkerPick={draft.setPick} focusRev={focusRev} {...rest} />;
 });
+
+type TargetBoxEdge = { question?: ReactNode; notice?: undefined } | { question?: undefined; notice?: ReactNode };
+
+/** Target look: the one box that everything is written in. A question or a notice sits on its top edge, one at a time. */
+export function TargetMessageBox({ question, notice, attachments, editor, actions }: TargetBoxEdge & {
+  /** File cards and pictures on their way in, above the text. */
+  attachments?: ReactNode;
+  /** The text field. */
+  editor: ReactNode;
+  /** Add files at the start, then the model and Send at the end. */
+  actions: ReactNode;
+}) {
+  return (
+    <div className="t-box">
+      {question ?? notice}
+      <div className="t-box-body" data-files={attachments ? "" : undefined}>
+        {attachments && <div className="t-box-files">{attachments}</div>}
+        {editor}
+        <div className="t-box-actions">{actions}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Target look: gray with nothing to send, blue with something, and an ink square that stops the work. It keeps the focus when it changes. */
+export function TargetSendButton({ mode = "send", disabled = false, busy = false, onClick }: {
+  mode?: "send" | "stop";
+  /** Nothing to send. */
+  disabled?: boolean;
+  busy?: boolean;
+  onClick: () => void;
+}) {
+  const still = disabled || busy;
+  const label = busy ? (mode === "stop" ? "Stopping" : "Sending") : mode === "stop" ? "Stop" : "Send";
+  return (
+    <button type="button" className="t-send" data-mode={mode} data-still={still || undefined} aria-label={label} title={label} aria-busy={busy || undefined} aria-disabled={still || undefined} onClick={() => { if (!still) onClick(); }}>
+      {busy ? <TargetLoader size="button" aria-hidden="true" /> : mode === "stop" ? <span className="t-send-stop" /> : <TargetArrowUp />}
+    </button>
+  );
+}
+
+/** Target look: the model and the effort in gray, which open the model picker. */
+export function TargetModelButton({ children, ...props }: Omit<ComponentProps<"button">, "type" | "className">) {
+  return <button {...props} type="button" className="t-select"><span className="t-button-text">{children}</span><TargetChevronDown /></button>;
+}

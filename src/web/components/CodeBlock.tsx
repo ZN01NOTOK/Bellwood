@@ -1,6 +1,8 @@
 import { planCodeHighlightRefresh } from "../streaming-markdown.ts";
 import { STREAM_CODE_HIGHLIGHT_THROTTLE_MS } from "../limits.ts";
+import { TargetIconButton } from "../ui/button.tsx";
 import { Check, Copy } from "../ui/icons.ts";
+import { Check as TargetCheck, Copy as TargetCopy } from "../ui/target-icons.ts";
 import { memo, Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
@@ -123,4 +125,36 @@ export function CodeView({ code, language }: { code: string; language: string })
 export function CodeBlock(props: ComponentProps<"pre">) {
   const child = codeElementOf(props);
   return <CodeView code={codeSource(child?.props.children ?? props.children)} language={languageOf(child?.props.className)} />;
+}
+
+/** Target look: code in a card with its name or its language and Copy. Long lines scroll inside. */
+export function TargetCodeBlock({ code, language = "", name }: {
+  code: string;
+  language?: string;
+  /** The file it comes from. It stands in for the language. */
+  name?: string;
+}) {
+  const { copied, failed, copy } = useCopyFeedback();
+  return (
+    <div className="t-code">
+      <div className="t-code-head">
+        <span className="t-code-name" title={name}>{name ?? language}</span>
+        {failed && <span role="alert">Couldn’t copy</span>}
+        <TargetIconButton quiet aria-label={copied ? "Copied" : "Copy"} onClick={() => copy(code)}>{copied ? <TargetCheck /> : <TargetCopy />}</TargetIconButton>
+      </div>
+      <pre className="t-code-body"><code>{code}</code></pre>
+    </div>
+  );
+}
+
+/** Target look: one command in a card of its own, with Copy. */
+export function TargetCommandLine({ command }: { command: string }) {
+  const { copied, failed, copy } = useCopyFeedback();
+  return (
+    <div className="t-code" data-line="">
+      <pre className="t-code-body"><code>{command}</code></pre>
+      {failed && <span role="alert">Couldn’t copy</span>}
+      <TargetIconButton quiet aria-label={copied ? "Copied" : "Copy"} onClick={() => copy(command)}>{copied ? <TargetCheck /> : <TargetCopy />}</TargetIconButton>
+    </div>
+  );
 }

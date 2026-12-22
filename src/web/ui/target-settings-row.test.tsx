@@ -1,0 +1,114 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import { TargetSettingsRow } from "../components/SettingsList.tsx";
+import { COPIED_RESET_MS, SETTLE_MS } from "../limits.ts";
+import { TargetButton, TargetIconButton } from "./button.tsx";
+import { TargetWindow } from "./dialog.tsx";
+import { GroupTitle } from "./row.tsx";
+import { TargetSelect } from "./select.tsx";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const select = (label: string, value: string) => <TargetSelect label={label} value={value} options={[{ value, label: value }]} onValueChange={() => {}} />;
+
+it("opens its page from the whole row, and only from the name when the row has a control", async () => {
+  const open = vi.fn();
+  const more = vi.fn();
+  const { rerender } = render(<TargetSettingsRow label="Codex" value="Signed out" onOpen={open} />);
+  const row = screen.getByRole("button", { name: /Codex/ });
+  expect(row).toHaveTextContent("Signed out");
+  await userEvent.click(row);
+  expect(open).toHaveBeenCalledTimes(1);
+  rerender(<TargetSettingsRow label="Codex" value="Signed out" onOpen={open} control={<TargetIconButton aria-label="More for Codex" onClick={more} />} />);
+  await userEvent.click(screen.getByRole("button", { name: "More for Codex" }));
+  expect([open.mock.calls.length, more.mock.calls.length]).toEqual([1, 1]);
+  expect(document.querySelector("button button")).toBeNull();
+});
+
+it("shows a check only after a copy that worked", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const copy = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  render(<TargetSettingsRow label="Key" value="sk-1" inlineAction={{ kind: "copy", label: "Copy key", onClick: copy }} />);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy key" })));
+  expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy key" })));
+  expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  act(() => {
+    vi.advanceTimersByTime(COPIED_RESET_MS);
+  });
+  expect(screen.getByRole("button", { name: "Copy key" })).toBeInTheDocument();
+});
+
+it("resets without touching the control beside it", async () => {
+  const reset = vi.fn();
+  const go = vi.fn();
+  render(<TargetSettingsRow label="Web search" inlineAction={{ kind: "reset", label: "Reset Web search", onClick: reset }} control={<TargetButton onClick={go}>Go</TargetButton>} />);
+  await userEvent.click(screen.getByRole("button", { name: "Reset Web search" }));
+  expect([reset.mock.calls.length, go.mock.calls.length]).toEqual([1, 0]);
+});
+
+it("names each control of a table with its row and its visible heading", () => {
+  render(
+    <>
+      <GroupTitle name="Project groups" columns={[{ id: "replies", label: "Replies" }, { id: "guests", label: "Guests can" }]} />
+      <TargetSettingsRow label="Payments" columns={[{ headerId: "replies", control: select("Replies in Payments", "Mentions only") }, { headerId: "guests", control: select("Guests in Payments", "Ask") }]} />
+    </>,
+  );
+  expect(screen.getByText("Guests can")).toBeVisible();
+  const cell = screen.getByRole("group", { name: "Payments Guests can" });
+  expect(within(cell).getAllByRole("combobox")).toHaveLength(1);
+  expect(within(screen.getByRole("group", { name: "Payments Replies" })).getByRole("combobox")).toHaveTextContent("Mentions only");
+});
+
+it("says what is wrong under the row and ties it to the row", () => {
+  render(<TargetSettingsRow label="Workspace" error="Couldn’t save the folder" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t save the folder");
+  expect(screen.getByRole("group", { name: "Workspace" })).toHaveAccessibleDescription("Couldn’t save the folder");
+});
+
+it("does not open twice while it is busy, and waits with the loader before the name", async () => {
+  const open = vi.fn();
+  render(<TargetSettingsRow label="Switch account" busy onOpen={open} />);
+  await userEvent.click(screen.getByRole("button", { name: /Switch account/ }));
+  expect(open).not.toHaveBeenCalled();
+  expect(screen.getByRole("img", { name: "Loading" })).toBeInTheDocument();
+});
+
+function SignOut({ onOut, onClose }: { onOut: () => void; onClose: () => void }) {
+  const [asks, setAsks] = useState(false);
+  return (
+    <TargetWindow open label="Settings" width="settings" onClose={onClose}>
+      <TargetSettingsRow label="Sign out" onOpen={() => setAsks(true)} question={asks ? { text: "Sign out of Codex?", verb: "Sign out", onConfirm: onOut, onCancel: () => setAsks(false) } : null} />
+    </TargetWindow>
+  );
+}
+
+it("asks in the place of the row, starts on Cancel, and Escape goes back to the row and not out of the window", async () => {
+  const out = vi.fn();
+  const close = vi.fn();
+  render(<SignOut onOut={out} onClose={close} />);
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  const question = screen.getByRole("group", { name: "Sign out of Codex?" });
+  expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  fireEvent.click(within(question).getByRole("button", { name: "Sign out" }));
+  expect(out).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("group", { name: "Sign out of Codex?" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sign out" })).toHaveFocus();
+  expect(close).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+it("runs the verb once the question has stood still", () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const out = vi.fn();
+  render(<TargetSettingsRow label="Sign out" question={{ text: "Sign out of Codex?", verb: "Sign out", onConfirm: out, onCancel: () => {} }} />);
+  vi.advanceTimersByTime(SETTLE_MS);
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(out).toHaveBeenCalledTimes(1);
+});

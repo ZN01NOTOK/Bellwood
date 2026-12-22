@@ -7,7 +7,11 @@ export const IMAGE_PROBE_TIMEOUT_MS = 4500;
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
 export const ASK_HISTORY_MAX_PAGES = 32;
-export const MOBILE_ASK_SETTLE_MS = 500;
+// A question, a permission or a strip takes no press that began before it had stood still this long.
+export const SETTLE_MS = 500;
+// How long a question that was answered elsewhere keeps saying so.
+export const ANSWERED_NOTICE_MS = 2_000;
+export const TOAST_MS = 4_000;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
 export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;

@@ -2,7 +2,9 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
+import { useAreaMark } from "./area.tsx";
 import { Check, ChevronDown, ChevronUp } from "./icons.ts";
+import { Check as TargetCheck, ChevronDown as TargetChevronDown } from "./target-icons.ts";
 
 // Radix Select treats value="" as cleared/placeholder, so map empty option values transparently.
 const EMPTY_VALUE = "__bellwood_empty_select__";
@@ -162,5 +164,47 @@ export function SelectItem({ className, children, value, detail, title, ...props
         </span>
       )}
     </SelectPrimitive.Item>
+  );
+}
+
+export interface TargetSelectOption {
+  value: string;
+  label: string;
+  /** Why it cannot be picked now, such as Offline. */
+  end?: string;
+  disabled?: boolean;
+}
+
+/** Target look: the value in gray with a chevron, which opens a list with the current one checked. */
+export function TargetSelect({ label, value, options, onValueChange, disabled = false }: {
+  /** What is being chosen, for a screen reader. In a table it names the row and the column. */
+  label: string;
+  value: string;
+  options: readonly TargetSelectOption[];
+  onValueChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const mark = useAreaMark();
+  const shown = options.find((option) => option.value === value)?.label ?? value;
+  return (
+    <SelectPrimitive.Root value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
+      <SelectPrimitive.Trigger aria-label={label} title={shown} className="t-select">
+        <span className="t-button-text"><SelectPrimitive.Value>{shown}</SelectPrimitive.Value></span>
+        <TargetChevronDown />
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Content {...mark} position="popper" align="end" alignOffset={-4} sideOffset={8} collisionPadding={12} className="t-float t-menu" data-fit="">
+          <SelectPrimitive.Viewport>
+            {options.map((option) => (
+              <SelectPrimitive.Item key={option.value} value={encodeValue(option.value) ?? ""} disabled={option.disabled ?? false} className="t-menu-row">
+                <span className="t-menu-name" title={option.label}><SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText></span>
+                {option.end && <span className="t-menu-end">{option.end}</span>}
+                <SelectPrimitive.ItemIndicator><TargetCheck /></SelectPrimitive.ItemIndicator>
+              </SelectPrimitive.Item>
+            ))}
+          </SelectPrimitive.Viewport>
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
   );
 }

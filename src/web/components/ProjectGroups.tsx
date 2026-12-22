@@ -1,6 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { MAX_SETUP_COMMAND_BYTES, utf8Bytes, type Project } from "../../shared/index.ts";
+import { MAX_SETUP_COMMAND_BYTES, utf8Bytes, type Project, type ProjectId } from "../../shared/index.ts";
+import { useReadMutation } from "../data-view.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText } from "../format.ts";
 import { cn } from "../lib/utils.ts";
@@ -23,14 +23,17 @@ function newerProject(live: Project, confirmed: Project | null): Project {
   return confirmed !== null && confirmed.id === live.id && confirmed.updatedAt >= live.updatedAt ? confirmed : live;
 }
 
+const setupCommandKey = (device: string | null, projectId: ProjectId) => ["project-command", device ?? "", projectId] as const;
+
 function useSetupCommandEditor(project: Project) {
   const client = useClient();
   const qc = useHubQueryClient();
   const [confirmed, setConfirmed] = useState<Project | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const mutation = useMutation(
+  const mutation = useReadMutation(
     {
-      mutationFn: async (command: string | null) => (await client.putProjectSetupCommand(project.id, command)).project,
+      reads: () => setupCommandKey(client.device, project.id),
+      send: async (command: string | null) => (await client.putProjectSetupCommand(project.id, command)).project,
       onSuccess: (next: Project, command: string | null) => {
         setConfirmed(next);
         setDraft((current) => (current !== null && commandOf(current) === command ? null : current));

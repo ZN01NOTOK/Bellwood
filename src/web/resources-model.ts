@@ -1,5 +1,5 @@
 // Invariant: resource selectors cache per input object via WeakMap so memoized UI rows keep stable references, and manual refresh or mutation writes guard the React Query cache with a monotonic generation counter.
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import {
   RESOURCES_INSPECT_TTL_MS,
@@ -9,6 +9,7 @@ import {
   type ResourceDecisionResponse,
   type ResourcesSnapshot,
 } from "../shared/index.ts";
+import { useReadMutation } from "./data-view.ts";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, type ErrorLike } from "./format.ts";
 import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
@@ -28,6 +29,9 @@ export interface PartitionedHeldResources {
   readonly kept: readonly HeldResourceItem[];
 }
 
+/** Counts only: the response also carries a snapshot, which may name projects that are removed later. */
+export type CleanupSummary = Omit<ResourceCleanupResponse, "snapshot">;
+
 export interface UseResourcesModelResult {
   readonly snapshot: ResourcesSnapshot | null;
   readonly partitioned: PartitionedHeldResources;
@@ -40,7 +44,7 @@ export interface UseResourcesModelResult {
   readonly refresh: () => void;
   readonly runCleanup: () => void;
   readonly decide: (req: ResourceDecisionRequest) => Promise<ResourceDecisionResponse | null>;
-  readonly lastCleanup: ResourceCleanupResponse | null;
+  readonly lastCleanup: CleanupSummary | null;
 }
 
 const EMPTY_SUMMARY: ResourcesSummary = { summary: undefined, attention: false, heldCount: 0 };
@@ -151,7 +155,7 @@ export function useResourcesModel({ deviceKey, enabled = true }: {
 
   const [actionError, setActionError] = useState<ErrorLike | null>(null);
   const [decidingKey, setDecidingKey] = useState<string | null>(null);
-  const [lastCleanup, setLastCleanup] = useState<ResourceCleanupResponse | null>(null);
+  const [lastCleanup, setLastCleanup] = useState<CleanupSummary | null>(null);
 
   const query = useQuery(
     {
@@ -180,16 +184,19 @@ export function useResourcesModel({ deviceKey, enabled = true }: {
     [qc, genId, queryKey],
   );
 
-  const refreshMutation = useMutation(
+  const reads = () => queryKey;
+  const storeSnapshot = <T,>(snapshotOf: (answer: T) => ResourcesSnapshot) => () => {
+    const ticket = claimGeneration();
+    return (answer: T) => commitSnapshot(snapshotOf(answer), ticket);
+  };
+
+  const refreshMutation = useReadMutation(
     {
-      mutationFn: () => client.fetchResources({ refresh: true }),
-      onMutate: () => {
-        setActionError(null);
-        return claimGeneration();
-      },
-      onSuccess: (snapshot, _vars, ticket) => {
-        commitSnapshot(snapshot, ticket);
-      },
+      reads,
+      rereads: true,
+      send: () => client.fetchResources({ refresh: true }),
+      store: storeSnapshot((snapshot) => snapshot),
+      onMutate: () => setActionError(null),
       onError: (err) => {
         setActionError(errorText(err));
       },
@@ -197,17 +204,13 @@ export function useResourcesModel({ deviceKey, enabled = true }: {
     qc,
   );
 
-  const cleanupMutation = useMutation(
+  const cleanupMutation = useReadMutation(
     {
-      mutationFn: () => client.postResourceCleanup(),
-      onMutate: () => {
-        setActionError(null);
-        return claimGeneration();
-      },
-      onSuccess: (res, _vars, ticket) => {
-        setLastCleanup(res);
-        commitSnapshot(res.snapshot, ticket);
-      },
+      reads,
+      send: () => client.postResourceCleanup(),
+      store: storeSnapshot((res) => res.snapshot),
+      onMutate: () => setActionError(null),
+      onSuccess: ({ snapshot: _snapshot, ...summary }) => setLastCleanup(summary),
       onError: (err) => {
         setActionError(errorText(err));
       },
@@ -215,16 +218,14 @@ export function useResourcesModel({ deviceKey, enabled = true }: {
     qc,
   );
 
-  const decideMutation = useMutation(
+  const decideMutation = useReadMutation(
     {
-      mutationFn: (req: ResourceDecisionRequest) => client.postResourceDecision(req),
+      reads,
+      send: (req: ResourceDecisionRequest) => client.postResourceDecision(req),
+      store: storeSnapshot((res) => res.snapshot),
       onMutate: (req) => {
         setActionError(null);
         setDecidingKey(`${req.kind}:${req.targetKey}`);
-        return claimGeneration();
-      },
-      onSuccess: (res, _vars, ticket) => {
-        commitSnapshot(res.snapshot, ticket);
       },
       onError: (err) => {
         setActionError(errorText(err));

@@ -1,4 +1,4 @@
-import { hashKey, type Query, type QueryClient } from "@tanstack/react-query";
+import { hashKey, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { LRUCache } from "lru-cache";
 import type { AccountStatusView, PmId } from "../shared/index.ts";
 import { ApiError, accessRevoked } from "./client.ts";
@@ -6,13 +6,13 @@ import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { byteLength } from "./format.ts";
 import { EMPTY_READ_RETRY_MS, OFFSCREEN_READS_MAX, OFFSCREEN_READS_MAX_BYTES, OFFSCREEN_READ_TTL_MS } from "./limits.ts";
 import { forgetAuthFlows } from "./provider-auth-flow.ts";
-import { ACCOUNT_QUERY_KEY, advanceQueryGeneration, advanceQueryGenerationsWithPrefix } from "./query-client.ts";
+import { ACCOUNT_QUERY_KEY, advanceQueryGenerationsWithPrefix } from "./query-client.ts";
 import { readFamilyOf } from "./read-families.ts";
 import { coverageOf, onReadScopeRemoved, revokeReadScope, type Coverage, type ReadScope } from "./read-scope.ts";
+import { endWritesIn, endWritesTo, trackMutations } from "./read-writes.ts";
 
 interface Retention {
   readonly isEmpty: (data: unknown) => boolean;
-  readonly generation: string | null;
 }
 
 interface Parked {
@@ -23,8 +23,8 @@ interface Parked {
 const isEmptyList = (data: unknown) => data === null || (Array.isArray(data) && data.length === 0);
 
 /** Options for a read that stays readable after its screen closes, and is checked again when the screen returns. */
-export function retainedRead<T>({ isEmpty, generation = null }: { isEmpty?: (data: T) => boolean; generation?: string | null } = {}) {
-  const retention: Retention = { isEmpty: (isEmpty as Retention["isEmpty"] | undefined) ?? isEmptyList, generation };
+export function retainedRead<T>({ isEmpty }: { isEmpty?: (data: T) => boolean } = {}) {
+  const retention: Retention = { isEmpty: (isEmpty as Retention["isEmpty"] | undefined) ?? isEmptyList };
   return { staleTime: 0, gcTime: OFFSCREEN_READ_TTL_MS, meta: { retention } };
 }
 
@@ -56,15 +56,30 @@ function drop(qc: QueryClient, query: Query): void {
   query.setState({ ...query.state, dataUpdateCount, errorUpdateCount });
 }
 
-/** Applies a refusal to the content itself, so a later ordinary failure has nothing to fall back to. */
+/** Puts an open page's read in the state of a failed one, so it says why it is empty instead of waiting for an answer. */
+function fail(query: Query, error: Error): void {
+  if (query.getObserversCount() === 0) return;
+  query.setState({ ...query.state, status: "error", error, errorUpdatedAt: Date.now(), errorUpdateCount: query.state.errorUpdateCount + 1 });
+}
+
+/** Applies a refusal to the content itself, so neither a later ordinary failure nor a write still out can bring it back. */
 function refuse(qc: QueryClient, query: Query): void {
-  const generation = retentionOf(query)?.generation ?? null;
-  if (generation !== null) advanceQueryGeneration(qc, generation);
+  endWritesTo(qc, query.queryKey);
   if (query.state.data !== undefined) query.setState({ ...query.state, data: undefined, dataUpdatedAt: 0 });
+}
+
+/** The same for a refusal that did not reach the query itself, such as that of a manual refresh. */
+export function refuseRead(qc: QueryClient, queryKey: QueryKey, error: Error): void {
+  endWritesTo(qc, queryKey);
+  const query = qc.getQueryCache().find({ queryKey, exact: true });
+  if (query === undefined) return;
+  drop(qc, query);
+  fail(query, error);
 }
 
 function purge(qc: QueryClient, scope: ReadScope): void {
   if (scope.kind === "session" || scope.kind === "account") advanceQueryGenerationsWithPrefix(qc, "");
+  endWritesIn(qc, scope);
   const error = (scope.kind === "device" && scope.refusal) || accessRevoked();
   const shared: Query[] = [];
   for (const query of qc.getQueryCache().getAll()) {
@@ -75,17 +90,7 @@ function purge(qc: QueryClient, scope: ReadScope): void {
     drop(qc, query);
     // This computer stays readable under the next account, so what it holds for an account is asked for again.
     if (coverage === "mixed" || (scope.kind === "account" && target?.device === LOCAL_DEVICE)) shared.push(query);
-    // The reset also detached the refused request, so without this an open page would wait for an answer that never comes.
-    else if (query.getObserversCount() > 0) {
-      query.setState({ ...query.state, status: "error", error, errorUpdatedAt: Date.now(), errorUpdateCount: query.state.errorUpdateCount + 1 });
-    }
-  }
-  const mutations = qc.getMutationCache();
-  for (const mutation of mutations.getAll()) {
-    const family = readFamilyOf(mutation.options.mutationKey ?? []);
-    if (scope.kind === "session" || (family !== null && coverageOf(scope, family.target(mutation.options.mutationKey!, mutation.state.variables)) === "owned")) {
-      mutations.remove(mutation);
-    }
+    else fail(query, error);
   }
   if (shared.length > 0) void qc.refetchQueries({ type: "active", predicate: (query) => shared.includes(query) });
 }
@@ -128,6 +133,7 @@ const accountIdOf = (status: AccountStatusView | undefined) => (status?.state ==
 /** Keeps this client's cache inside its budget and empties whatever stops being readable, until the returned function runs. */
 export function manageReads(qc: QueryClient): () => void {
   const offscreen = createOffscreen(qc);
+  const offMutations = trackMutations(qc);
   let account = accountIdOf(qc.getQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY));
   const offScope = onReadScopeRemoved((scope) => {
     purge(qc, scope);
@@ -154,6 +160,7 @@ export function manageReads(qc: QueryClient): () => void {
   return () => {
     offScope();
     offCache();
+    offMutations();
     offscreen.clear();
   };
 }

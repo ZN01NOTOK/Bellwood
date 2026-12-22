@@ -44,7 +44,7 @@ import { advanceQueryGeneration, completedWorkKey, invalidateAccount, queryClien
 import { rereadActiveWork, resumeEmptyReads } from "./read-cache.ts";
 import { holdRead, onReadScopeRemoved, revokeReadScope, scopeCovers, type ReadScope } from "./read-scope.ts";
 import { withReadTimes } from "./read-times.ts";
-import { conversationScopeOf, projectScopeOf, replacedPmIds } from "./state-removal.ts";
+import { conversationScopeOf, projectScopeOf, scopesEndedBy } from "./state-removal.ts";
 import { uploadFiles } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState } from "./state.ts";
 
@@ -379,7 +379,7 @@ export class DeviceHub {
     this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
-    const ended = replacedPmIds(this.state, snapshot).map((pmId) => projectScopeOf(this.state, this.key, pmId));
+    const ended = scopesEndedBy(snapshot, this.state, this.key);
     this.dispatch({ type: "loaded", snapshot });
     for (const scope of ended) revokeReadScope(scope);
     if (!replacing) resumeEmptyReads(this.qc, this.key);
@@ -422,9 +422,10 @@ export class DeviceHub {
     if (held()) revokeReadScope(this.remote ? { kind: "device", device: this.key, refusal } : { kind: "session" });
   }
 
-  private setRecovery(recovery: StreamRecovery | null): void {
+  private setRecovery(recovery: StreamRecovery | null, confirmed = this.access.getState().confirmed): void {
     this.recovery = recovery;
-    this.setAccess({ recovering: recovery !== null });
+    // Both in one step: ending a recovery before the link is taken back would report the computer as writable in between.
+    this.setAccess({ confirmed, recovering: recovery !== null });
   }
 
   private setAccess(next: Partial<DeviceAccess>): void {
@@ -526,8 +527,7 @@ export class DeviceHub {
         const reconnected = status === "open" && this.state.phase === "ready" && this.state.connection === "reconnecting";
         if (status === "reconnecting") this.streams.clearAll();
         this.connection = connection;
-        this.setRecovery(null);
-        this.setAccess({ confirmed: !this.remote && status === "open" });
+        this.setRecovery(null, !this.remote && status === "open");
         this.dispatch({ type: "connection", status });
         if (reconnected) {
           if (!this.remote) {
@@ -560,8 +560,7 @@ export class DeviceHub {
     const close = this.closeStream;
     this.closeStream = null;
     this.connection = null;
-    this.setRecovery(null);
-    this.setAccess({ confirmed: false });
+    this.setRecovery(null, false);
     close?.();
   }
 

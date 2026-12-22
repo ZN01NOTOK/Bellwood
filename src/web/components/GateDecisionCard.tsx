@@ -1,9 +1,9 @@
-import { useMutation } from "@tanstack/react-query";
 import { memo, useRef, useState } from "react";
 import type { TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
-import { clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
+import { cardAnswerKey, clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
+import { useReadMutation } from "../data-view.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
@@ -42,9 +42,10 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   const clientIdRef = useRef<string | null>(null);
   const inFlightRef = useRef(false);
 
-  const decideMutation = useMutation(
+  const decideMutation = useReadMutation(
     {
-      mutationFn: async (vars: { choice: string | null; note: string | null }) => {
+      reads: () => cardAnswerKey(draftKey),
+      send: async (vars: { choice: string | null; note: string | null }) => {
         clientIdRef.current ??= makeClientId();
         return client.postTaskGraphDecide(graphId, node.key, {
           clientId: clientIdRef.current,

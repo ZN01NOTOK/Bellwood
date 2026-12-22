@@ -78,13 +78,15 @@ export function resetDecisionDrafts(): void {
   store.setState({ drafts: {} });
 }
 
+/** Names the card a draft answers, as the owner of what is sent for it. */
+export const cardAnswerKey = (draftKey: string) => {
+  const [, kind, device = "local", id] = /^(ask|gate|item):([^:]*):(\d+)/.exec(draftKey) ?? [];
+  return ["card-answer", device === "local" ? "" : device, id === undefined ? null : `${kind}:${id}`] as const;
+};
+
 function ownsDraft(scope: ReadScope, key: string): boolean {
-  if (scope.kind === "session") return true;
-  const parts = /^(ask|gate|item):([^:]*):(\d+)/.exec(key);
-  if (parts === null) return false;
-  const device = readDevice(parts[2] === "local" ? null : parts[2]);
-  if (scope.kind === "account" || scope.kind === "device") return scopeCovers(scope, { device });
-  return scope.device === device && scope.cards.includes(`${parts[1]}:${parts[3]}`);
+  const [, device, card] = cardAnswerKey(key);
+  return scope.kind === "session" || (card !== null && scopeCovers(scope, { device: readDevice(device), card }));
 }
 
 onReadScopeRemoved((scope) => {

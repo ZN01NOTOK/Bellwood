@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { PencilLine } from "../ui/icons.ts";
 import { memo, useMemo, useRef, useState } from "react";
 import {
@@ -9,10 +8,11 @@ import {
   type ExtractedAskCard,
   type MessageId,
 } from "../../shared/index.ts";
-import { askDecisionDraftKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
+import { askDecisionDraftKey, cardAnswerKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { useClient } from "../device-scope.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 import { errorLine, errorText, errorTitle, newClientId, type ErrorLike } from "../format.ts";
+import { useReadMutation } from "../data-view.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { CardBody, CardNoteForm, UnsentDraftBanner } from "./Deliverables.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -45,9 +45,10 @@ export const AskCard = memo(function AskCard({
   const clientIdRef = useRef<string | null>(null);
   const inFlightRef = useRef(false);
 
-  const decideMutation = useMutation(
+  const decideMutation = useReadMutation(
     {
-      mutationFn: async (vars: { choice: string | null; note: string | null }) => {
+      reads: () => cardAnswerKey(draftKey),
+      send: async (vars: { choice: string | null; note: string | null }) => {
         clientIdRef.current ??= newClientId();
         const body = { clientId: clientIdRef.current, choice: vars.choice, ...(vars.note !== null ? { note: vars.note } : {}) };
         if (gateRef === undefined) return onAnswerAsk?.(messageId, body);

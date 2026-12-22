@@ -1,5 +1,5 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
@@ -8,6 +8,7 @@ import {
   type MemoryEnvEntry,
   type MemoryOwner,
 } from "../../shared/index.ts";
+import { useReadEnded, useReadMutation } from "../data-view.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorLine, type ErrorLike } from "../format.ts";
 import { useAliveRef } from "../pm-persona.ts";
@@ -218,15 +219,16 @@ export function MemoryEnvEditor({
     }
   }, [rows]);
 
-  const saveMutation = useMutation(
+  const saveMutation = useReadMutation(
     {
-      mutationFn: async (vars: SaveEnvVars) => (await client.putMemoryEnv(vars.owner, { entries: vars.entries })).entries,
+      reads: (vars: SaveEnvVars) => memoryEnvQueryKey(vars.device, vars.owner),
+      send: async (vars) => (await client.putMemoryEnv(vars.owner, { entries: vars.entries })).entries,
+      store: (vars) => (nextEntries) => {
+        if (aliveRef.current && sameEnvTarget(activeTargetRef.current, vars)) commitMemoryEnv(qc, vars.device, vars.owner, nextEntries);
+        else void invalidateMemoryEnv(qc, vars.device, vars.owner);
+      },
       onSuccess: (nextEntries, vars) => {
-        if (!aliveRef.current || !sameEnvTarget(activeTargetRef.current, vars)) {
-          void invalidateMemoryEnv(qc, vars.device, vars.owner);
-          return;
-        }
-        commitMemoryEnv(qc, vars.device, vars.owner, nextEntries);
+        if (!aliveRef.current || !sameEnvTarget(activeTargetRef.current, vars)) return;
         setDraftRows(null);
         setRevealedIds(new Set());
         setSaveError(null);
@@ -266,6 +268,9 @@ export function MemoryEnvEditor({
     setSaveError(null);
     setSavedFeedback(false);
   }, []);
+
+  // A draft starts from every saved value, so it may not outlive the right to read them.
+  useReadEnded(qc, queryKey, handleDiscard);
 
   const toggleReveal = useCallback((id: string) => {
     setRevealedIds((prev) => {

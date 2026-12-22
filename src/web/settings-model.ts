@@ -40,6 +40,7 @@ import {
   type HubClient,
 } from "./client.ts";
 import { useCopyFeedback } from "./copy-feedback.tsx";
+import { sendForRead, useReadEnded, useReadMutation } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "./devices.ts";
 import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts";
@@ -572,13 +573,16 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
   const checkedSkills = current?.checkedSkills ?? EMPTY_STRING_SET;
   const lastSummary = view.device === targetDevice ? view.summary : null;
 
-  const applyMutation = useMutation(
+  const previewKey = useMemo(() => VENDOR_SYNC_MUTATION_KEY("scan", targetDevice), [targetDevice]);
+  useReadEnded(qc, previewKey, () => setView({ device: targetDevice, session: null, summary: null }));
+  const applyMutation = useReadMutation(
     {
       mutationKey: VENDOR_SYNC_MUTATION_KEY("apply", targetDevice),
+      reads: () => previewKey,
       onMutate: (vars: VendorSyncApplyVars) => {
         if (vars.session) advanceQueryGenerationsWithPrefix(qc, `capabilities:${vars.device}:`);
       },
-      mutationFn: (vars: VendorSyncApplyVars) => {
+      send: async (vars: VendorSyncApplyVars) => {
         if (!vars.session) throw new Error("No preview loaded");
         return vars.client.postVendorSyncApply(buildApplyRequest(vars.session));
       },
@@ -591,10 +595,12 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     qc,
   );
 
-  const scanMutation = useMutation(
+  const scanMutation = useReadMutation(
     {
-      mutationKey: VENDOR_SYNC_MUTATION_KEY("scan", targetDevice),
-      mutationFn: (vars: VendorSyncScope & { readonly client: HubClient; readonly gen: number }) => vars.client.fetchVendorSyncPreview(),
+      mutationKey: previewKey,
+      reads: () => previewKey,
+      rereads: true,
+      send: (vars: VendorSyncScope & { readonly client: HubClient; readonly gen: number }) => vars.client.fetchVendorSyncPreview(),
     },
     qc,
   );
@@ -902,7 +908,11 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], de
       guard.setBusy(start, token);
       clearVendorError(start, vendor);
       try {
-        const item = upsertItem(await fn(), options.mergeItem);
+        const stored: { item: ProviderStatusItem | null } = { item: null };
+        await sendForRead(qc, { queryKey }, fn, (answer) => {
+          stored.item = upsertItem(answer, options.mergeItem);
+        });
+        const { item } = stored;
         if (item && (options.syncModelsImmediately || item.authFlow?.phase === "succeeded")) refreshProviderData(qc, targetClient);
         return item;
       } catch (err) {
@@ -918,7 +928,7 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], de
         guard.clearBusy(start, token);
       }
     },
-    [clearVendorError, guard, qc, setRowErrorState, targetClient, upsertItem],
+    [clearVendorError, guard, qc, queryKey, setRowErrorState, targetClient, upsertItem],
   );
 
   return { rowErrors, run };
@@ -977,37 +987,40 @@ function useVendorActions(
 function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], deviceKey: DeviceKey, targetClient: HubClient, guard: ProviderActionGuard) {
   const [gitError, setGitErrorState] = useScopedTargetState<ErrorLike | null>(guard.current, null);
 
+  const store = useCallback(
+    (next: ProvidersStatusResponse) => {
+      advanceQueryGeneration(qc, providerGenerationId(deviceKey));
+      qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
+    },
+    [deviceKey, qc, queryKey],
+  );
+
   const refresh = useCallback(async (): Promise<void> => {
     const start = guard.current;
     guard.setBusy(start, "refresh");
     try {
-      const next = await providerStatusQuery(qc, deviceKey, () => targetClient.fetchProviders({ refresh: true }))();
-      advanceQueryGeneration(qc, providerGenerationId(deviceKey));
-      qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
+      await sendForRead(qc, { queryKey }, providerStatusQuery(qc, deviceKey, () => targetClient.fetchProviders({ refresh: true })), store, { rereads: true });
       refreshProviderData(qc, targetClient);
     } catch {
-      // A failed manual refresh keeps the last status.
+      // A failed manual refresh keeps the last status, unless it was refused.
     } finally {
       guard.clearBusy(start, "refresh");
     }
-  }, [deviceKey, guard, qc, queryKey, targetClient]);
+  }, [deviceKey, guard, qc, queryKey, store, targetClient]);
 
   const installGit = useCallback(async (): Promise<ProvidersStatusResponse | null> => {
     const start = guard.current;
     guard.setBusy(start, "git");
     setGitErrorState(null);
     try {
-      const next = await providerStatusQuery(qc, deviceKey, targetClient.postProviderGitInstall)();
-      advanceQueryGeneration(qc, providerGenerationId(deviceKey));
-      qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
-      return next;
+      return await sendForRead(qc, { queryKey }, providerStatusQuery(qc, deviceKey, targetClient.postProviderGitInstall), store);
     } catch (err) {
       if (guard.isCurrent(start)) setGitErrorState({ ...start, value: webErrorText(err) });
       return null;
     } finally {
       guard.clearBusy(start, "git");
     }
-  }, [deviceKey, guard, qc, queryKey, setGitErrorState, targetClient]);
+  }, [deviceKey, guard, qc, queryKey, setGitErrorState, store, targetClient]);
 
   return { gitError, refresh, installGit };
 }

@@ -1,15 +1,16 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 // Invariant: discard actions always open a confirmation dialog before removing user-owned files, and routine quota denominators stay hidden below RESOURCES_WARN_RATIO.
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   type HeldResourceItem,
   type HeldResourceReason,
-  type ResourceCleanupResponse,
   type ResourcesSnapshot,
 } from "../../shared/index.ts";
+import { useReadEnded } from "../data-view.ts";
 import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { shortPath } from "../format.ts";
-import { useResourcesModel } from "../resources-model.ts";
+import { useHubQueryClient } from "../query-client.ts";
+import { RESOURCES_QUERY_KEY, useResourcesModel, type CleanupSummary } from "../resources-model.ts";
 import { useSettingsDeviceTarget, type SettingsComputer } from "../settings-device-target.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "../ui/dialog.tsx";
@@ -81,7 +82,7 @@ function resourceTarget(item: HeldResourceItem, compact: boolean): string {
   return `PID ${item.pid} ${item.command}`.trim();
 }
 
-function summarizeCleanup(res: ResourceCleanupResponse): string {
+function summarizeCleanup(res: CleanupSummary): string {
   const parts: string[] = [];
   if (res.purgedDbRows > 0) parts.push(`${res.purgedDbRows} old records`);
   if (res.removedFiles > 0) parts.push(`${res.removedFiles} files`);
@@ -190,7 +191,7 @@ function OverviewGroup({
   snapshot: ResourcesSnapshot;
   refreshing: boolean;
   cleaning: boolean;
-  lastCleanup: ResourceCleanupResponse | null;
+  lastCleanup: CleanupSummary | null;
   onRefresh: () => void;
   onRunCleanup: () => void;
 }) {
@@ -429,6 +430,8 @@ export function ResourcesSettings({
   const target = useSettingsDeviceTarget(devices, defaultDeviceKey);
   const model = useResourcesModel({ deviceKey: target.deviceKey, enabled: active });
   const [pendingDiscard, setPendingDiscard] = useState<HeldResourceItem | null>(null);
+  const resourcesKey = useMemo(() => RESOURCES_QUERY_KEY(target.deviceKey), [target.deviceKey]);
+  useReadEnded(useHubQueryClient(), resourcesKey, () => setPendingDiscard(null), { partly: true });
   // A confirmation names an item on one computer, so it closes when the page falls back to another computer.
   const [discardDevice, setDiscardDevice] = useState(target.deviceKey);
   if (discardDevice !== target.deviceKey) {

@@ -28,6 +28,8 @@ export interface ReadTarget {
   readonly pmId?: PmId | null;
   readonly projectId?: ProjectId;
   readonly conversationId?: ConversationId;
+  /** The card it answers, named as in a scope's `cards`. */
+  readonly card?: string;
   /** Holds content of projects the key does not name. */
   readonly mixed?: true;
   /** Local content that also depends on the signed-in account. */
@@ -58,11 +60,12 @@ export function coverageOf(scope: ReadScope, target: ReadTarget): Coverage {
   if (target.device !== scope.device) return "none";
   if (scope.kind === "device") return "owned";
   const named =
-    scope.kind === "conversation"
+    (target.card !== undefined && scope.cards.includes(target.card)) ||
+    (scope.kind === "conversation"
       ? target.conversationId === scope.conversationId
       : (target.pmId != null && target.pmId === scope.pmId) ||
         (target.projectId !== undefined && scope.projectIds.includes(target.projectId)) ||
-        (target.conversationId !== undefined && scope.conversationIds.includes(target.conversationId));
+        (target.conversationId !== undefined && scope.conversationIds.includes(target.conversationId)));
   if (named) return "owned";
   return target.mixed && scope.kind === "project" ? "mixed" : "none";
 }

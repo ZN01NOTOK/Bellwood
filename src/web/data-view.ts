@@ -1,6 +1,7 @@
 // The one entrance screens read shared data through; they do not import the modules behind it.
 export { type DeviceRead, type DeviceStatus } from "./devices.ts";
 export { retainedRead } from "./read-cache.ts";
+export { ReadProject, sendForRead, useReadEnded, useReadMutation } from "./read-mutation.ts";
 export { onReadScopeRemoved, scopeCovers, type ReadScope, type ReadTarget } from "./read-scope.ts";
 export {
   DeviceReadsProvider,

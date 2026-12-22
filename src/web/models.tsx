@@ -13,6 +13,7 @@ import {
   type ModelsResponse,
 } from "../shared/index.ts";
 import type { HubClient } from "./client.ts";
+import { sendForRead } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { MODEL_CATALOG_PROBING_POLL_MS } from "./limits.ts";
 import { useHubQueryClient } from "./query-client.ts";
@@ -58,11 +59,14 @@ function refreshUnusableCatalogs(qc: QueryClient, client: HubClient): void {
   void qc
     .fetchQuery({
       queryKey: refreshUnusableQueryKey(key),
-      queryFn: async () => {
-        const list = parseCatalogs(await client.fetchModels({ refresh: REFRESH_UNUSABLE }));
-        qc.setQueryData(modelsQueryKey(key), list);
-        return list;
-      },
+      queryFn: () =>
+        sendForRead(
+          qc,
+          { queryKey: modelsQueryKey(key) },
+          async () => parseCatalogs(await client.fetchModels({ refresh: REFRESH_UNUSABLE })),
+          (list) => qc.setQueryData(modelsQueryKey(key), list),
+          { rereads: true },
+        ),
       staleTime: 0,
     })
     .catch(() => {});

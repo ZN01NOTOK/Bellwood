@@ -7,7 +7,7 @@ import { commitMemoryFileWrite, memoryFileQueryKey } from "./memory-model.ts";
 import { personaQueryKey } from "./pm-persona.ts";
 import { PROVIDERS_QUERY_KEY } from "./provider-auth-flow.ts";
 import { ACCOUNT_QUERY_KEY, claimQueryTicket, commitQueryTicket, completedWorkKey, guardedQueryFn, releaseQueryGeneration } from "./query-client.ts";
-import { retainedRead } from "./data-view.ts";
+import { retainedRead, sendForRead } from "./data-view.ts";
 import { OSAKA, SELF, TOKYO, device, print, rig, secretSnapshot, signedIn } from "./test-reads.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePersonaView, makeWorkerConversation } from "./test-utils.ts";
 
@@ -172,7 +172,7 @@ describe("a confirmed refusal sticks", () => {
     const options = {
       queryKey: key,
       queryFn: guardedQueryFn(r.qc, generation, key, () => createClient(TOKYO).fetchPersona(1)),
-      ...retainedRead<PersonaView>({ generation }),
+      ...retainedRead<PersonaView>(),
     };
     const open = () => {
       const observer = new QueryObserver(r.qc, options);
@@ -196,8 +196,7 @@ describe("a confirmed refusal sticks", () => {
   ])("when %s, no later failure, reopening or late answer brings it back; only a new successful read does", async (_case, status, code) => {
     const { qc, store, answer, hold, take, open, page, osaka } = await opened();
     hold(path);
-    const ticket = claimQueryTicket(qc, generation);
-    const late = createClient(TOKYO).fetchPersona(1).then((view) => commitQueryTicket(qc, generation, ticket) && qc.setQueryData(key, view), (err: unknown) => err);
+    const late = sendForRead(qc, { queryKey: key }, () => createClient(TOKYO).fetchPersona(1), (view) => qc.setQueryData(key, view)).catch((err: unknown) => err);
     const lateAnswer = await take(path);
 
     answer(path, { code, error: "no" }, status);
@@ -213,7 +212,7 @@ describe("a confirmed refusal sticks", () => {
     await vi.waitFor(() => expect(again.observer.getCurrentResult().fetchStatus).toBe("idle"));
 
     lateAnswer.reply(makePersonaView({ text: "tokyo secret" }));
-    await late;
+    expect(await late).toMatchObject({ code: "access_revoked" });
     expect(qc.getQueryData(key)).toBeUndefined();
     expect(again.seen.some((data) => data !== undefined)).toBe(false);
 

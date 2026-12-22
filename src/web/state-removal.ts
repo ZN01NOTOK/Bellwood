@@ -51,6 +51,16 @@ export function replacedPmIds(state: HubState, snapshot: StateSnapshot): PmId[] 
   return state.pms.filter((pm) => next.get(pm.id) !== pm.createdAt).map((pm) => pm.id);
 }
 
+/** What ended while its events were missed. A snapshot lists only some conversations, so just those it marks as cleaned up count. */
+export function scopesEndedBy(snapshot: StateSnapshot, state: HubState, device: DeviceKey): ReadScope[] {
+  const pmIds = replacedPmIds(state, snapshot);
+  const cleaned = snapshot.conversations.filter(({ conversation: { id, purgedAt } }) => {
+    const known = state.conversations[id]?.conversation;
+    return purgedAt !== undefined && known !== undefined && known.purgedAt === undefined && !pmIds.some((pmId) => pmId === known.pmId);
+  });
+  return [...pmIds.map((pmId) => projectScopeOf(state, device, pmId)), ...cleaned.map(({ conversation }) => conversationScopeOf(state, device, conversation.id))];
+}
+
 const askCards = (view: HubState["conversations"][number] | undefined) =>
   (view?.messages ?? []).filter((message) => askOf(message) !== null).map((message) => `ask:${message.id}`);
 

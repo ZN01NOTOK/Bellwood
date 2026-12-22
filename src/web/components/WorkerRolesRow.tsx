@@ -1,4 +1,4 @@
-import { useMutation, useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
@@ -17,6 +17,7 @@ import {
   type WorkerRoleRecentWorker,
   type WorkerRoleView,
 } from "../../shared/index.ts";
+import { ReadProject, useReadMutation } from "../data-view.ts";
 import { useClient } from "../device-scope.tsx";
 import { ACTOR_LABELS, errorLine, formatTime, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
@@ -31,6 +32,7 @@ import {
   partitionWorkerRoles,
   recentWorkerStatusView,
   roleApiError,
+  roleKeyOf,
   roleMetaSummary,
   sameProjectTarget,
   sameRoleTarget,
@@ -80,7 +82,8 @@ export interface WorkerRolesRowProps {
   onRolesChanged?: () => void;
 }
 
-function invalidatePmMemory(qc: QueryClient, device: string | null, pmId: PmId): void {
+function rereadAfterRoleWrite(qc: QueryClient, { device, projectId, pmId }: ProjectTarget): void {
+  void invalidateWorkerRoles(qc, device, projectId);
   void invalidatePersona(qc, device, pmId);
   void invalidateMemoryTree(qc, device, { kind: "pm", pmId });
 }
@@ -119,18 +122,18 @@ function CreateRoleForm({
 
   useRegisterUnsaved(dirty);
 
-  const createMutation = useMutation(
+  const createMutation = useReadMutation(
     {
-      mutationFn: async (vars: CreateRoleVars) =>
+      reads: (vars: CreateRoleVars) => workerRolesQueryKey(vars.device, vars.projectId),
+      send: (vars) =>
         client.postWorkerRole(vars.projectId, {
           name: vars.name,
           summary: vars.summary,
           ...(vars.text !== undefined ? { text: vars.text } : {}),
         }),
+      store: (vars) => (res) => commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role),
       onSuccess: (res, vars) => {
-        commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
-        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        invalidatePmMemory(qc, vars.device, vars.pmId);
+        rereadAfterRoleWrite(qc, vars);
         if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
         onRolesChanged?.();
         onCreated(res.role);
@@ -379,17 +382,17 @@ function RoleIdentitySection({
 
   useRegisterUnsaved(dirty);
 
-  const saveMutation = useMutation(
+  const saveMutation = useReadMutation(
     {
-      mutationFn: async (vars: SaveIdentityVars) =>
+      reads: (vars: SaveIdentityVars) => roleKeyOf(vars),
+      send: (vars) =>
         client.putWorkerRole(vars.projectId, vars.roleId, {
           ...(vars.name !== undefined ? { name: vars.name } : {}),
           ...(vars.summary !== undefined ? { summary: vars.summary } : {}),
         }),
-      onSuccess: (res, vars) => {
-        commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
-        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        invalidatePmMemory(qc, vars.device, vars.pmId);
+      store: (vars) => (res) => commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role),
+      onSuccess: (_res, vars) => {
+        rereadAfterRoleWrite(qc, vars);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setSaveError(null);
         setSavedFlash(true);
@@ -559,13 +562,13 @@ function RoleDetailView({
     setLifecycleError(null);
   }
 
-  const memoryMutation = useMutation(
+  const memoryMutation = useReadMutation(
     {
-      mutationFn: async (vars: SaveRoleMemoryVars) => client.putWorkerRole(vars.projectId, vars.roleId, { text: vars.text }),
-      onSuccess: (res, vars) => {
-        commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
-        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        invalidatePmMemory(qc, vars.device, vars.pmId);
+      reads: (vars: SaveRoleMemoryVars) => roleKeyOf(vars),
+      send: (vars) => client.putWorkerRole(vars.projectId, vars.roleId, { text: vars.text }),
+      store: (vars) => (res) => commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role),
+      onSuccess: (_res, vars) => {
+        rereadAfterRoleWrite(qc, vars);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setMemorySyncSeq((n) => n + 1);
         onRolesChanged?.();
@@ -578,13 +581,13 @@ function RoleDetailView({
   const memorySaving = memoryMutation.isPending && memoryMatchesTarget;
   const memoryError = memoryMutation.error && memoryMatchesTarget ? roleApiError(memoryMutation.error) : undefined;
 
-  const archiveMutation = useMutation(
+  const archiveMutation = useReadMutation(
     {
-      mutationFn: async (vars: RoleTarget) => client.deleteWorkerRole(vars.projectId, vars.roleId),
+      reads: roleKeyOf,
+      send: (vars: RoleTarget) => client.deleteWorkerRole(vars.projectId, vars.roleId),
       onSuccess: (_res, vars) => {
-        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
+        rereadAfterRoleWrite(qc, vars);
         void invalidateWorkerRoleDetail(qc, vars.device, vars.projectId, vars.roleId);
-        invalidatePmMemory(qc, vars.device, vars.pmId);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setConfirmArchive(false);
         setLifecycleError(null);
@@ -603,13 +606,13 @@ function RoleDetailView({
     archiveMutation.variables !== undefined &&
     sameRoleTarget(activeTargetRef.current, archiveMutation.variables);
 
-  const restoreMutation = useMutation(
+  const restoreMutation = useReadMutation(
     {
-      mutationFn: async (vars: RoleTarget) => client.postRestoreWorkerRole(vars.projectId, vars.roleId),
-      onSuccess: (restored, vars) => {
-        commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored);
-        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        invalidatePmMemory(qc, vars.device, vars.pmId);
+      reads: roleKeyOf,
+      send: (vars: RoleTarget) => client.postRestoreWorkerRole(vars.projectId, vars.roleId),
+      store: (vars) => (restored) => commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored),
+      onSuccess: (_restored, vars) => {
+        rereadAfterRoleWrite(qc, vars);
         if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setLifecycleError(null);
         onRolesChanged?.();
@@ -820,13 +823,13 @@ export function WorkerRolesRow({
     }
   }, [rev, qc, client.device, projectId]);
 
-  const restoreMutation = useMutation(
+  const restoreMutation = useReadMutation(
     {
-      mutationFn: async (vars: RoleTarget) => client.postRestoreWorkerRole(vars.projectId, vars.roleId),
-      onSuccess: (restored, vars) => {
-        commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored);
-        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
-        invalidatePmMemory(qc, vars.device, vars.pmId);
+      reads: roleKeyOf,
+      send: (vars: RoleTarget) => client.postRestoreWorkerRole(vars.projectId, vars.roleId),
+      store: (vars) => (restored) => commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored),
+      onSuccess: (_restored, vars) => {
+        rereadAfterRoleWrite(qc, vars);
         if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
         setRestoreError(null);
         onRolesChanged?.();
@@ -845,16 +848,18 @@ export function WorkerRolesRow({
 
   if (selectedRoleId !== null) {
     return (
-      <RoleDetailView
-        projectId={projectId}
-        pmId={pmId}
-        roleId={selectedRoleId}
-        rev={rev}
-        readOnly={readOnly}
-        onBack={() => guard(() => setSelectedRoleId(null))}
-        {...(onOpenWorker !== undefined ? { onOpenWorker } : {})}
-        {...(onRolesChanged !== undefined ? { onRolesChanged } : {})}
-      />
+      <ReadProject value={projectId}>
+        <RoleDetailView
+          projectId={projectId}
+          pmId={pmId}
+          roleId={selectedRoleId}
+          rev={rev}
+          readOnly={readOnly}
+          onBack={() => guard(() => setSelectedRoleId(null))}
+          {...(onOpenWorker !== undefined ? { onOpenWorker } : {})}
+          {...(onRolesChanged !== undefined ? { onRolesChanged } : {})}
+        />
+      </ReadProject>
     );
   }
 

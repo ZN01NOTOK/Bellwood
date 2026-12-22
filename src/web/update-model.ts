@@ -1,8 +1,9 @@
-import { useMutation, useQuery, type Query, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type Query, type QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { UPDATE_CHECK_RETRY_MS, UPDATE_CHECK_TTL_MS, type InstallerTarget, type UpdateAvailable, type UpdateStatus } from "../shared/index.ts";
 import { fetchUpdate, postUpdateCheck } from "./client.ts";
-import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
+import { useReadMutation } from "./data-view.ts";
+import { claimQueryTicket, commitQueryTicket, guardedQueryFn, useHubQueryClient } from "./query-client.ts";
 
 export const UPDATE_QUERY_KEY = ["update"] as const;
 export const UPDATE_DISMISSED_KEY = "agent-hub.update.dismissed";
@@ -36,20 +37,15 @@ export function useCachedUpdateStatus(): UpdateStatus | undefined {
 
 export function useCheckForUpdates() {
   const qc = useHubQueryClient();
-  return useMutation(
+  return useReadMutation(
     {
-      mutationFn: postUpdateCheck,
-      onMutate: () => {
-        const state = queryGenerationOf(qc, UPDATE_GENERATION_ID);
-        state.gen += 1;
-        state.latest = state.gen;
-        return state.latest;
-      },
-      onSuccess: (status, _vars, checkId) => {
-        const state = queryGenerationOf(qc, UPDATE_GENERATION_ID);
-        if (checkId !== state.latest) return;
-        state.gen += 1;
-        qc.setQueryData<UpdateStatus>(UPDATE_QUERY_KEY, status);
+      reads: () => UPDATE_QUERY_KEY,
+      send: postUpdateCheck,
+      store: () => {
+        const ticket = claimQueryTicket(qc, UPDATE_GENERATION_ID);
+        return (status) => {
+          if (commitQueryTicket(qc, UPDATE_GENERATION_ID, ticket)) qc.setQueryData<UpdateStatus>(UPDATE_QUERY_KEY, status);
+        };
       },
     },
     qc,

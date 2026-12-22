@@ -26,6 +26,16 @@ const LEGACY_UNGUARDED_WRITERS: Readonly<Record<string, number>> = {
   "settings-model.ts": 1,
 };
 
+// Raw mutations whose variables and answer hold no shared content: ids, a decision, or this browser's own sign-ins. Everything else goes through useReadMutation.
+const CONTENT_FREE_MUTATIONS: Readonly<Record<string, number>> = {
+  "components/GraphActions.tsx": 1,
+  "components/SandboxApprovalCard.tsx": 1,
+  "components/UserBlockerCard.tsx": 1,
+  "components/WorkPanel.tsx": 1,
+  "components/WorkPanelShell.tsx": 1,
+  "settings-model.ts": 3,
+};
+
 const CACHE_WRITE_METHODS = new Set(["setQueryData", "setQueriesData"]);
 // query-client.ts helpers that advance the generation themselves, so callers need no QueryGeneration argument.
 const SHARED_ADVANCERS = new Set(["advanceQueryGeneration", "commitQueryTicket"]);
@@ -785,11 +795,29 @@ function keyFamiliesOf(file: string, source: string): Set<string> {
     }
     let inKey = isKey;
     if (value.type === "VariableDeclarator") inKey = isAstNode(value.id) && value.id.type === "Identifier" && /(?:^key|Key|_KEY)$/u.test(value.id.name as string);
-    if (value.type === "Property") inKey = /^(?:queryKey|mutationKey)$/u.test(objectPatternPropKey(value) ?? "");
+    if (value.type === "Property") inKey = /^(?:queryKey|mutationKey|reads)$/u.test(objectPatternPropKey(value) ?? "");
     for (const [name, child] of Object.entries(value)) if (name !== "type" && name !== "typeAnnotation") visit(child, inKey);
   };
   visit(parseSync(file, source).program, false);
   return families;
+}
+
+/** Mutations that name no owner, so a refusal could neither drop their variables nor stop their answer. */
+function ownerlessMutationsIn(file: string, source: string): number {
+  let count = 0;
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!isAstNode(value)) return;
+    const callee = value.type === "CallExpression" ? unwrap(value.callee) : undefined;
+    if (callee?.type === "Identifier" && callee.name === "useMutation") {
+      const options = unwrap((value.arguments as unknown[])[0]);
+      const named = options?.type === "ObjectExpression" && (options.properties as unknown[]).some((prop) => isAstNode(prop) && objectPatternPropKey(prop) === "mutationKey");
+      if (!named) count += 1;
+    }
+    for (const [name, child] of Object.entries(value)) if (name !== "type") visit(child);
+  };
+  visit(parseSync(file, source).program);
+  return count;
 }
 
 describe("every query and mutation says whose content it holds", () => {
@@ -809,10 +837,25 @@ describe("every query and mutation says whose content it holds", () => {
         const queryKey = useMemo(() => ["c", pm] as const, [pm]);
         useQuery({ queryKey: ["d", id], queryFn: () => ["not-a-key"] });
         useMutation({ mutationKey: ["e"] });
+        useReadMutation({ reads: () => ["h", id], send });
         for (const pane of ["list", "panel"]) use(pane);
         return { queryKey: [...bKey("x"), "f"], tabs: ["g"] };
       }`;
-    expect([...keyFamiliesOf("x.tsx", source)].sort()).toEqual(["a", "b", "c", "d", "e"]);
+    expect([...keyFamiliesOf("x.tsx", source)].sort()).toEqual(["a", "b", "c", "d", "e", "h"]);
+  });
+
+  it("sends every write that carries shared content through useReadMutation", () => {
+    const found = sources.map(([file, source]) => [file, ownerlessMutationsIn(file, source)] as const).filter(([file, count]) => count > 0 && file !== "read-mutation.ts");
+    expect(Object.fromEntries(found), "use useReadMutation, or lower the count when one is gone").toEqual(CONTENT_FREE_MUTATIONS);
+  });
+
+  it("counts mutations without an owner", () => {
+    const source = `
+      useMutation({ mutationFn: save }, qc);
+      useMutation<A, B>(options, qc);
+      useMutation({ mutationKey: KEY, mutationFn: save }, qc);
+      useReadMutation({ reads: () => KEY, send }, qc);`;
+    expect(ownerlessMutationsIn("x.tsx", source)).toBe(2);
   });
 });
 

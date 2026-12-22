@@ -1,4 +1,4 @@
-import { useMutation, useQuery, type Query, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type Query, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import {
   AGENT_VENDORS,
@@ -27,6 +27,7 @@ import {
 } from "../shared/index.ts";
 import { resolvePmLook, type SlimeLook } from "../shared/slimes.ts";
 import type { HubClient } from "./client.ts";
+import { sendForRead, useReadMutation } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, type ErrorInfo } from "./format.ts";
@@ -476,21 +477,24 @@ export function useCapabilityEditor(scope: CapabilityScope, explicitClient?: Hub
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const state = queryGenerationOf(qc, generationId(deviceKey, scopeKey));
-  const { mutate } = useMutation(
+  const { mutate } = useReadMutation(
     {
+      reads: () => queryKey,
       mutationKey: queryKey,
       // One queue per scope keeps edits ordered, so the last response carries every toggle.
       scope: { id: queryKey.join(":") },
-      mutationFn: (edit: CapabilityEdit) => sendEdit(client, scope, edit),
+      send: (edit: CapabilityEdit) => sendEdit(client, scope, edit),
+      store: () => (view) => {
+        state.gen++;
+        if (qc.isMutating({ mutationKey: queryKey }) <= 1) qc.setQueryData(queryKey, view);
+      },
       onMutate: async (edit: CapabilityEdit) => {
         state.gen++;
         setError(null);
         await qc.cancelQueries({ queryKey });
         qc.setQueryData<CapabilitiesView>(queryKey, (view) => view && (edit.kind === "patch" ? patchedView(view, edit.patch) : resetView(view)));
       },
-      onSuccess: (view: CapabilitiesView) => {
-        state.gen++;
-        if (qc.isMutating({ mutationKey: queryKey }) <= 1) qc.setQueryData(queryKey, view);
+      onSuccess: () => {
         if (scope.kind === "default") invalidateOtherViews(qc, deviceKey, scopeKey, true);
         if (scope.kind === "pm") void qc.invalidateQueries({ queryKey: customizedCapabilitiesQueryKey(deviceKey) });
       },
@@ -510,14 +514,16 @@ export function useCapabilityEditor(scope: CapabilityScope, explicitClient?: Hub
     setRefreshing(true);
     setError(null);
     try {
-      const view = await client.fetchCapabilities(scope, { refresh: true });
-      // A newer rescan owns the write; a toggle made meanwhile is newer than this response, so refetch instead of writing it.
-      if (state.latest !== refreshId) return;
-      if (state.gen === refreshId && qc.isMutating({ mutationKey: queryKey }) === 0) {
-        state.gen++;
-        qc.setQueryData(queryKey, view);
-      } else void qc.invalidateQueries({ queryKey });
-      invalidateOtherViews(qc, deviceKey, scopeKey, false);
+      const store = (view: CapabilitiesView) => {
+        // A newer rescan owns the write; a toggle made meanwhile is newer than this response, so refetch instead of writing it.
+        if (state.latest !== refreshId) return;
+        if (state.gen === refreshId && qc.isMutating({ mutationKey: queryKey }) === 0) {
+          state.gen++;
+          qc.setQueryData(queryKey, view);
+        } else void qc.invalidateQueries({ queryKey });
+        invalidateOtherViews(qc, deviceKey, scopeKey, false);
+      };
+      await sendForRead(qc, { queryKey }, () => client.fetchCapabilities(scope, { refresh: true }), store, { rereads: true });
     } catch (err) {
       setError(errorText(err));
     } finally {

@@ -15,10 +15,12 @@ import {
 } from "../../test/ast-guard.ts";
 import { lineNumberAt, splitCssBlocksAndDeclarations, stripCssComments, type CssBlockSegment } from "../../test/css-guard.ts";
 import {
+  OWN_PART_BASELINE,
   TRANSITIONAL_TSX_SPACING_BASELINE,
   checkButtonIconInvariant,
   evaluateTightBaseline,
   findTsxOffGridSpacing,
+  findTsxOwnParts,
 } from "../../test/ui-hig-guard.ts";
 import { ALLOWED_TAILWIND_RADII, FORBIDDEN_SCARLET_HEXES } from "../shared/ui-tokens.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
@@ -1651,18 +1653,119 @@ describe("web-guard：src/web 代码守卫", () => {
     }
   });
 
-  it("禁止在 src/web/ui/select.tsx 之外直接写原生 <select>", () => {
-    const hits: string[] = [];
-    const rawSelect = /<select(?![A-Za-z0-9_-])/;
-    for (const file of files) {
-      if (relative(WEB_DIR, file).replaceAll("\\", "/") === "ui/select.tsx") continue;
-      const lines = stripComments(readFileSync(file, "utf8")).split("\n");
-      lines.forEach((line, index) => {
-        if (rawSelect.test(line)) hits.push(`${relative(WEB_DIR, file)}:${index + 1}: ${line.trim()}`);
-      });
-    }
-    expect(hits).toEqual([]);
+  it("takes controls, drawings and alerts from src/web/ui: what a screen still draws for itself only goes down", () => {
+    const hits = files.flatMap((file) =>
+      findTsxOwnParts(`src/web/${relative(WEB_DIR, file).replaceAll("\\", "/")}`, readFileSync(file, "utf8")),
+    );
+    expect(evaluateTightBaseline(hits, OWN_PART_BASELINE)).toEqual([]);
+
+    const own = `
+      export const Own = ({ failed }: { failed: boolean }) => (
+        <form role={failed ? "alert" : undefined}>
+          <button type="button" /><input type="text" /><select /><textarea /><dialog /><svg /><p role="alert" />
+        </form>
+      );
+    `;
+    expect(findTsxOwnParts("src/web/Own.tsx", own).map((hit) => hit.detail)).toEqual([
+      '"alert"',
+      "<button>",
+      "<input>",
+      "<select>",
+      "<textarea>",
+      "<dialog>",
+      "<svg>",
+      '"alert"',
+    ]);
+    expect(findTsxOwnParts("src/web/ui/own.tsx", own).map((hit) => hit.detail)).toEqual(["<select>"]);
+    expect(findTsxOwnParts("src/web/ui/select.tsx", own)).toEqual([]);
+    const shared = `export const Shared = () => <form role="status"><Button /><Input /><input type="file" hidden /></form>;`;
+    expect(findTsxOwnParts("src/web/Shared.tsx", shared)).toEqual([]);
   });
+
+  it("counts each kind of own part apart, so one kind never pays for another", () => {
+    const parts = { button: "<button />", svg: "<svg />", textarea: "<textarea />", select: "<select />", alert: '<p role="alert" />' };
+    const scan = (jsx: string) => findTsxOwnParts("src/web/Own.tsx", `export const Own = () => <div>${jsx}</div>;`);
+    for (const [from, before] of Object.entries(parts)) {
+      const baseline = Object.fromEntries(scan(before).map((hit) => [`${hit.file}#${hit.check}`, 1]));
+      expect(evaluateTightBaseline(scan(before), baseline)).toEqual([]);
+      for (const [to, after] of Object.entries(parts)) {
+        if (to === from) continue;
+        expect(evaluateTightBaseline(scan(after), baseline), `${from} -> ${to}`).toContainEqual(
+          expect.stringContaining(`src/web/Own.tsx#tsx-own-${to}: found 1 > baseline 0`),
+        );
+      }
+    }
+  });
+
+  it("lets a file input pass only when it is fixed as a hidden file input, in JSX and in createElement alike", () => {
+    const scan = (code: string) => findTsxOwnParts("src/web/Own.tsx", `export const Own = () => ${code};`).map((hit) => hit.detail);
+    for (const [jsx, props] of [
+      ['type="file" hidden', '{ type: "file", hidden: true }'],
+      ['ref={picker} hidden={true} type={"file"} multiple onChange={pick}', '{ ref: picker, "hidden": true, ["type"]: "file", multiple: true, onChange: pick }'],
+      ['{...rest} type="file" hidden', '{ ...rest, type: "file", hidden: true }'],
+    ] as const) {
+      expect(scan(`<input ${jsx} />`), jsx).toEqual([]);
+      expect(scan(`React.createElement("input", ${props})`), props).toEqual([]);
+    }
+    for (const [jsx, props] of [
+      ['type="file"', '{ type: "file" }'],
+      ['type="file" hidden={false}', '{ type: "file", hidden: false }'],
+      ['type="file" hidden={closed}', '{ type: "file", hidden: closed }'],
+      ['type="file" hidden=""', '{ type: "file", hidden: "" }'],
+      ['type="file" hidden="until-found"', '{ type: "file", hidden: "until-found" }'],
+      ['type="file" className="hidden"', '{ type: "file", className: "hidden" }'],
+      ['type={disabled ? "file" : "text"} hidden', '{ type: disabled ? "file" : "text", hidden: true }'],
+      ['type={kind} hidden', '{ type: kind, hidden: true }'],
+      ['type="file" hidden {...rest}', '{ type: "file", hidden: true, ...rest }'],
+      ['type="file" {...rest} hidden', '{ type: "file", ...rest, hidden: true }'],
+      ['type="file" hidden type="text"', '{ type: "file", hidden: true, type: "text" }'],
+      ['type="file" hidden hidden={false}', '{ type: "file", hidden: true, hidden: false }'],
+    ] as const) {
+      expect(scan(`<input ${jsx} />`), jsx).toEqual(["<input>"]);
+      expect(scan(`React.createElement("input", ${props})`), props).toEqual(["<input>"]);
+    }
+    for (const props of ["null", "props", 'open ? { type: "file", hidden: true } : null', '{ type: "file", hidden: true, [key]: value }']) {
+      expect(scan(`createElement("input", ${props})`), props).toEqual(["<input>"]);
+    }
+    expect(scan('<button type="file" hidden />')).toEqual(["<button>"]);
+    expect(scan('createElement("button", { type: "file", hidden: true })')).toEqual(["<button>"]);
+  });
+
+  it("counts own parts made with createElement", () => {
+    const scan = (code: string) => findTsxOwnParts("src/web/Own.tsx", code).map((hit) => hit.detail);
+    expect(scan('createElement("select", null);')).toEqual(["<select>"]);
+    expect(scan('React.createElement(open ? "button" : "div", { role: "alert" });')).toEqual(["<button>", '"alert"']);
+    expect(scan('document.createElement("textarea"); createElement(Button, { role: "status" });')).toEqual([]);
+  });
+
+  it.each([
+    ["attribute on any component", '<Panel.Body role="alert" />'],
+    ["conditional attribute", '<p role={failed ? "alert" : undefined} />'],
+    ["template literal", "<p role={`alert`} />"],
+    ["createElement", 'createElement("p", { role: "alert" })'],
+    ["conditional spread", '<div {...(failed ? { role: "alert" } : {})} />'],
+    ["logical spread", '<div {...(failed && { role: "alert" })} />'],
+    ["object spread", '<div {...{ role: "alert" }} />'],
+    ["props in a variable", '<div {...props} />; const props = { role: "alert" }'],
+    ["role in a variable", '<p role={ROLE} />; const ROLE = "alert" as const'],
+    ["cloneElement", 'cloneElement(child, { role: "alert" })'],
+    ["helper that returns props", '<p {...errorProps()} />; const errorProps = () => ({ role: "alert" })'],
+  ])("counts an alert by its word: %s", (_form, code) => {
+    const source = `export const Own = () => ${code};`;
+    expect(findTsxOwnParts("src/web/Own.tsx", source).map((hit) => hit.check)).toEqual(["tsx-own-alert"]);
+    expect(findTsxOwnParts("src/web/ui/own.tsx", source)).toEqual([]);
+  });
+
+  it.each([
+    ["another role", '<p role="status" />'],
+    ["alertdialog", '<div role="alertdialog" />'],
+    ["the word in copy", '<p title="Turn on alerts" className="alert-row">alert</p>'],
+    ["a name", "<Alert alert={alert} />"],
+    ["a comment", '<p /* role="alert" */ />'],
+  ])("does not take %s for an alert", (_form, code) => {
+    expect(findTsxOwnParts("src/web/Own.tsx", `export const Own = () => ${code};`)).toEqual([]);
+  });
+
   it("底色 bg-<名字> 只用 styles.css 定义了 --color-<名字> 的颜色（或 Tailwind 自带的色板），没定义的会渲染成透明", () => {
     const defined = new Set([...readFileSync(join(WEB_DIR, "styles.css"), "utf8").matchAll(/--color-([a-z0-9-]+)\s*:/g)].map((m) => m[1]!));
     const builtin = /^(?:transparent|current|inherit|black|white|(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d{2,3})$/;

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
@@ -47,6 +47,7 @@ import {
   UI_RULES,
   type UiRule,
 } from "../shared/ui-rules.ts";
+import { TARGET_ERROR_PLACES, TARGET_RULES, UI_PARTS, UI_PARTS_TO_BUILD, UI_TARGET, type TargetColor } from "../shared/ui-target.ts";
 import {
   AST_EXPRESSION_WRAPPERS,
   isAstNode,
@@ -332,6 +333,11 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
   return errors;
 }
 
+// contrastRatio misreads anything but #rrggbb, so such a color never counts as readable.
+function meetsContrast(ink: string, ground: string, minRatio: number): boolean {
+  return [ink, ground].every((color) => /^#[0-9a-f]{6}$/i.test(color)) && contrastRatio(ink, ground) >= minRatio;
+}
+
 function checkContrastPairs(
   tokens: Readonly<Record<SolidColorToken, string>>,
   pairs: readonly ContrastPair[],
@@ -341,11 +347,10 @@ function checkContrastPairs(
   for (const pair of pairs) {
     const fgHex = tokens[pair.fg];
     const bgHex = tokens[pair.bg];
-    const ratio = contrastRatio(fgHex, bgHex);
     const minimum = dark ? pair.darkMinRatio ?? pair.minRatio : pair.minRatio;
-    if (ratio < minimum) {
+    if (!meetsContrast(fgHex, bgHex, minimum)) {
       errors.push(
-        `${pair.fg} (${fgHex}) on ${pair.bg} (${bgHex}) [${pair.scope}]: contrast ${ratio.toFixed(2)}:1 < required ${minimum}:1`,
+        `${pair.fg} (${fgHex}) on ${pair.bg} (${bgHex}) [${pair.scope}]: contrast ${contrastRatio(fgHex, bgHex).toFixed(2)}:1, required ${minimum}:1 between #rrggbb colors`,
       );
     }
   }
@@ -1045,6 +1050,38 @@ function evaluateZeroTolerance(hits: readonly ContractHit[]): string[] {
     });
 }
 
+const TARGET_CONTRAST: readonly { ink: TargetColor; on: readonly TargetColor[]; minRatio: number }[] = [
+  { ink: "ink", on: ["base", "side", "own", "hover", "selected", "selectedRow"], minRatio: 7 },
+  { ink: "soft", on: ["base", "side", "own", "hover"], minRatio: 4.5 },
+  { ink: "disabled", on: ["base", "side"], minRatio: 3 },
+  { ink: "needsYou", on: ["base", "side", "hover", "selected"], minRatio: 3 },
+  { ink: "onNeedsYou", on: ["needsYou"], minRatio: 4.5 },
+  { ink: "onAction", on: ["action", "actionHover"], minRatio: 4.5 },
+  { ink: "action", on: ["base"], minRatio: 3 },
+];
+
+function checkTargetContrast(palette: Readonly<Record<TargetColor, string>>): string[] {
+  return TARGET_CONTRAST.flatMap(({ ink, on, minRatio }) =>
+    on
+      .filter((ground) => !meetsContrast(palette[ink], palette[ground], minRatio))
+      .map((ground) => `${ink} on ${ground} is below ${minRatio}:1 or not a #rrggbb color`),
+  );
+}
+
+function checkPartFiles(input: {
+  parts: Readonly<Record<string, string>>;
+  toBuild: Readonly<Record<string, string>>;
+  uiFiles: readonly string[];
+  exists: (path: string) => boolean;
+}): string[] {
+  const parts = Object.values(input.parts);
+  return [
+    ...parts.filter((path) => !input.exists(path)).map((path) => `${path} is in UI_PARTS but does not exist`),
+    ...Object.values(input.toBuild).filter(input.exists).map((path) => `${path} exists, so move it to UI_PARTS`),
+    ...input.uiFiles.filter((path) => !parts.includes(path)).map((path) => `${path} is missing from UI_PARTS`),
+  ];
+}
+
 describe("UI TypeScript contract and enforcement guards", () => {
   const stylesCss = readFileSync(join(WEB_DIR, "styles.css"), "utf8");
   const limitsSource = readFileSync(join(WEB_DIR, "limits.ts"), "utf8");
@@ -1111,6 +1148,19 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(ACTION_HIERARCHY.length).toBe(6);
     expect(INTERACTION_STATES.length).toBe(8);
     expect(CONFIRMATION_TIERS.map((t) => t.tier)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("keeps ui-target.ts readable, on the 2px grid and in step with the part files", () => {
+    for (const palette of Object.values(UI_TARGET.colors)) expect(checkTargetContrast(palette)).toEqual([]);
+    for (const [part, sizes] of Object.entries(UI_TARGET.rhythmRem)) {
+      for (const [name, value] of Object.entries(sizes)) expect(Number.isInteger(value * 8), `${part}.${name}`).toBe(true);
+    }
+    expect(new Set(TARGET_RULES.map((rule) => rule.id)).size).toBe(TARGET_RULES.length);
+    expect(new Set(TARGET_ERROR_PLACES.map((entry) => entry.about)).size).toBe(TARGET_ERROR_PLACES.length);
+
+    const uiFiles = webFiles.map((path) => relative(REPO_ROOT, path).replaceAll("\\", "/")).filter((path) => path.startsWith("src/web/ui/"));
+    const exists = (path: string) => existsSync(join(REPO_ROOT, path));
+    expect(checkPartFiles({ parts: UI_PARTS, toBuild: UI_PARTS_TO_BUILD, uiFiles, exists })).toEqual([]);
   });
 
   it("Check 1: styles.css :root, @theme, scale percentages, limits.ts, and MainWindowController.swift match ui-tokens.ts bidirectionally", () => {
@@ -1192,6 +1242,30 @@ describe("UI TypeScript contract and enforcement guards", () => {
           expect.stringContaining("webTopBarHeight"),
         ]),
       );
+    });
+
+    it("ui-target.ts negative controls: catches unreadable text, a missing part, a part that is already built and an unlisted part", () => {
+      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: "#9a9a9a" })).toContain("soft on base is below 4.5:1 or not a #rrggbb color");
+      const files = new Set(["src/web/ui/button.tsx", "src/web/ui/toast.tsx", "src/web/ui/extra.tsx"]);
+      expect(
+        checkPartFiles({
+          parts: { button: "src/web/ui/button.tsx", icon: "src/web/ui/icons.ts" },
+          toBuild: { toast: "src/web/ui/toast.tsx" },
+          uiFiles: ["src/web/ui/button.tsx", "src/web/ui/extra.tsx"],
+          exists: (path) => files.has(path),
+        }),
+      ).toEqual([
+        "src/web/ui/icons.ts is in UI_PARTS but does not exist",
+        "src/web/ui/toast.tsx exists, so move it to UI_PARTS",
+        "src/web/ui/extra.tsx is missing from UI_PARTS",
+      ]);
+    });
+
+    it.each(["#aaa", "#9a9a9", "#69696980", "rgb(105 105 105)", "gray", ""])("contrast negative control: reports %j, which cannot be measured", (color) => {
+      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: color })).toContain("soft on base is below 4.5:1 or not a #rrggbb color");
+      const pair: ContrastPair = { fg: "--foreground", bg: "--background", minRatio: 4.5, scope: "text" };
+      expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, "--foreground": color }, [pair])).toHaveLength(1);
+      expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, "--background": color }, [pair])).toHaveLength(1);
     });
 
     it("Check 2 negative control: catches a contrast pair below its required WCAG threshold", () => {

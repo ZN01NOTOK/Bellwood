@@ -49,7 +49,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - Built on Radix primitives with `shadcn/ui` styling conventions. The repository has **no `components.json` and no `@/` path alias**, so `shadcn add` cannot run directly.
 - Installed primitives: `button` (`@radix-ui/react-slot` and `class-variance-authority`), `input`, `select` (`@radix-ui/react-select`), `resizable` (`react-resizable-panels`), `dialog` (`@radix-ui/react-dialog`), `drawer` (`vaul`, wrapped only in `src/web/ui/drawer.tsx`), `popover` (`@radix-ui/react-popover`), `tabs` (`@radix-ui/react-tabs`), `collapsible` (`@radix-ui/react-collapsible`), and `switch`. `ChoiceRows.tsx`, `RouterModelPicker.tsx`, and `CapabilityScopeSwitch.tsx` use `@radix-ui/react-radio-group` directly.
 - Not installed: `Sheet`, `Textarea`, `Tooltip`, `DropdownMenu`, `ScrollArea`, and `Sonner`.
-- To add a primitive: inspect upstream source with `pnpm dlx shadcn@latest view <name>`, copy it into `src/web/ui/<name>.tsx` with relative imports (`../lib/utils.ts`), install any runtime package with `pnpm add`, and align styles with `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, and `docs/ui-standard.md`.
+- To add a primitive: inspect upstream source with `pnpm dlx shadcn@latest view <name>`, copy it into `src/web/ui/<name>.tsx` with relative imports (`../lib/utils.ts`), install any runtime package with `pnpm add`, list the file in `UI_PARTS`, and align styles with `src/shared/ui-target.ts` and `docs/ui-standard.md`.
 
 ### Desktop shells (`apps/desktop`, `apps/macos`, `apps/windows`)
 

@@ -105,6 +105,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "src/web/**",
       "src/shared/ui-tokens.ts",
       "src/shared/ui-rules.ts",
+      "src/shared/ui-target.ts",
       "test/css-guard.ts",
       "test/ui-hig-guard.ts",
       "apps/macos/MainWindowController.swift",

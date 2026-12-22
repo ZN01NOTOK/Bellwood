@@ -530,7 +530,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     afterUserStop: (p, session) => { workers.settleStoppedSteeredPmTurnIn(p, session); }, abortHandoverOnStop: (p, id) => handover.stopExclusiveIn(p, id),
     nextStopId: stopSettlement.nextStopId,
     stopTakenInput: (p, id, source) => turns.stopInputIn(p, id, source),
-    onChecklistStored: (p, session) => turns.recordChecklistOutputIn(p, session),
+    turns: () => turns,
     onHubChecklist: (p, session, event) => reminders.observe(p, session, event),
   });
   const steps = createLedgerSteps(ctx);

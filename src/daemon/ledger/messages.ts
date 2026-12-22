@@ -4,7 +4,7 @@ import { isAgentVendor } from "../../shared/vendors.ts";
 import { APP_APPROVAL_SETTLED_LABELS } from "../../shared/app-approval.ts";
 import { isVisibleSystemInput } from "../../shared/taken-input.ts";
 import { enqueueSystemWakeupIn, type SystemWakeupInput } from "./system-wakeups.ts";
-import { createLedgerChecklist } from "./checklist.ts";
+import { createLedgerChecklist, type ChecklistTurns } from "./checklist.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import type { TurnEndedEvent } from "./turn-completions.ts";
 import { randomUUID } from "node:crypto";
@@ -146,7 +146,7 @@ export interface LedgerMessagesOptions {
   requestTurnStop?: (p: Pending, id: SessionId, source: StopSource) => void;
   afterUserStop?: (p: Pending, session: AgentSessionRow) => void;
   nextStopId?: () => StopId;
-  onChecklistStored?: (p: Pending, session: AgentSessionRow) => void;
+  turns: () => ChecklistTurns;
   onHubChecklist?: (p: Pending, session: AgentSessionRow, event: AgentChecklistEvent) => void;
 }
 
@@ -285,7 +285,7 @@ function stopSessionIn(
 export function createLedgerMessages(
   ctx: LedgerContext,
   sessions: LedgerSessions,
-  options: LedgerMessagesOptions = {},
+  options: LedgerMessagesOptions,
 ) {
   const assertUserCanPost = options.assertUserCanPost ?? (() => {});
   const afterUserPost = options.afterUserPost ?? (() => {});
@@ -409,11 +409,7 @@ export function createLedgerMessages(
     event: { supersededBySteer?: true; interruptedTools?: readonly string[]; messageIds: readonly MessageId[] },
   ): void => recordSteerInterruptedIn(ctx, p, session, event);
 
-  const checklist = createLedgerChecklist(ctx, (p, session, fields) => {
-    const inserted = insertAgentMessage(ctx, p, session, fields);
-    if (inserted) options.onChecklistStored?.(p, session);
-    return inserted;
-  });
+  const checklist = createLedgerChecklist(ctx, (p, session, fields) => insertAgentMessage(ctx, p, session, fields), options.turns);
   const checklistFromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest) => {
     const event = checklist.fromHub(p, session, request);
     options.onHubChecklist?.(p, session, event);

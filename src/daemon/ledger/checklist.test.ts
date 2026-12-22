@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checklistOf, MIN_TOOL_STEP_VISIBLE_MS, PM_ARCHIVE_RETENTION_MS, PM_TOOL_MESSAGE_RETENTION_MS, PM_TOOL_MESSAGES_MAX_PER_CONV, type ChecklistUpdate, type Change, type DriverEvent } from "../../shared/index.ts";
+import { CHECKLIST_PENDING_CALLS_MAX, checklistOf, MIN_TOOL_STEP_VISIBLE_MS, PM_ARCHIVE_RETENTION_MS, PM_TOOL_MESSAGE_RETENTION_MS, PM_TOOL_MESSAGES_MAX_PER_CONV, type ChecklistUpdate, type Change, type DriverEvent } from "../../shared/index.ts";
+import { replyIdOf } from "../../shared/turn-reply.ts";
 import { claudeChecklistFromToolUse, claudeChecklistOutcome } from "../../vendors/claude/checklist.ts";
 import { createAgentApi } from "../agent-api/server.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
@@ -286,6 +287,104 @@ describe("ledger checklists", () => {
       .toEqual({ status: "ended", first: row!.id, last: row!.id });
     answer("A", { task: { id: "1" } });
     expect(checklistRows()).toHaveLength(1);
+  });
+
+  describe("who was answered when a turn ends with unlisted steps", () => {
+    const question = () => {
+      const { messageId } = ledger.postUserMessage({ conversationId: pm.conversation.id, clientId: `question-${now++}`, text: "Question" });
+      emit({ type: "message.delivered", messageIds: [messageId], at: now });
+      emit({ type: "message.processing", messageIds: [messageId], at: now });
+      return messageId;
+    };
+    const say = (text: string) => emit({ type: "agent.text", uuid: text, text, at: now });
+    const update = (key: string, status: string) => call(`${key}-${now++}`, "TaskUpdate", { taskId: "2", status });
+    const set = () => ledger.hubCall(pm.sessionId, "checklist", { kind: "set", titles: ["New"] });
+    const end = (result: { ok?: boolean; interrupted?: boolean } = {}) =>
+      emit({ type: "turn.ended", messageIds: [], at: now, ok: false, interrupted: false, durationMs: 1, ...result });
+    const pageOf = () => ledger.messagesBefore(pm.conversation.id, Number.MAX_SAFE_INTEGER);
+    const outcomeOf = (id: number) => {
+      const message = ledger.getMessage(id)!;
+      return [message.status, pageOf().messages.find((m) => m.id === replyIdOf(message))?.text ?? null];
+    };
+    const steps: Record<string, () => void> = {
+      "confirm A": () => answer("A", { task: { id: "1" } }),
+      "confirm B": () => answer("B", { task: { id: "2" } }),
+      "A fails": () => answer("A", "Error: denied"),
+      "start B": () => update("start", "in_progress"),
+      "delete B": () => update("drop", "deleted"),
+      "fill the call limit": () => {
+        for (let n = 1; n < CHECKLIST_PENDING_CALLS_MAX; n++) call(`filler-${n}`, "TaskCreate", { subject: `Filler ${n}` });
+      },
+      tool: () => call("read", "Read", {}),
+      set,
+      first: () => say("first"),
+      second: () => say("second"),
+    };
+
+    it.each([
+      { after: ["confirm B", "first"], expected: [["replied", "first"]] },
+      { after: ["confirm B", "first", "A fails"], expected: [["replied", "first"]] },
+      { after: ["confirm B", "first", "fill the call limit"], expected: [["replied", "first"]] },
+      { after: ["confirm B", "first", "ask"], expected: [["replied", "first"], ["failed", null]] },
+      { after: ["confirm B", "first", "A fails", "ask"], expected: [["replied", "first"], ["failed", null]] },
+      { after: ["confirm B", "first", "ask", "A fails"], expected: [["replied", "first"], ["failed", null]] },
+      { after: ["confirm B", "first", "ask", "second"], expected: [["replied", "second"], ["replied", "second"]] },
+      { after: ["first", "confirm B", "second"], expected: [["replied", "second"]] },
+      { after: ["confirm B", "start B", "first", "start B"], expected: [["replied", "first"]] },
+      { after: ["confirm B", "first", "start B", "second"], expected: [["replied", "second"]] },
+      { after: ["confirm B"], expected: [["failed", null]] },
+      { after: ["first", "confirm B"], expected: [["failed", null]] },
+      { after: ["confirm B", "first", "confirm A"], expected: [["failed", null]] },
+      { after: ["confirm B", "first", "start B"], expected: [["failed", null]] },
+      { after: ["confirm B", "first", "delete B"], expected: [["failed", null]] },
+      { after: ["confirm B", "first", "tool"], expected: [["failed", null]] },
+      { after: ["confirm B", "first", "A fails", "tool"], expected: [["failed", null]] },
+      { after: ["confirm B", "first", "set"], expected: [["failed", null]] },
+      { before: set, after: ["confirm B", "first", "set"], expected: [["failed", null]] },
+    ])("a failed turn after $after settles its questions as $expected", ({ before, after, expected }) => {
+      const asked = [question()];
+      before?.();
+      for (const id of ["A", "B"]) call(id, "TaskCreate", { subject: id });
+      for (const step of after) {
+        if (step === "ask") asked.push(question());
+        else steps[step]!();
+      }
+      end();
+      expect(asked.map(outcomeOf)).toEqual(expected);
+      const { messages, turns } = pageOf();
+      expect(turns?.at(-1)?.lastOutputId).toBe(messages.findLast((message) => message.sender === "agent")?.id);
+    });
+
+    it.each([
+      { result: { ok: true }, expected: ["replied", "first"] },
+      { result: { interrupted: true }, expected: ["stopped", null] },
+    ])("keeps the usual outcome for $result", ({ result, expected }) => {
+      const id = question();
+      for (const key of ["A", "B"]) call(key, "TaskCreate", { subject: key });
+      steps["confirm B"]!();
+      say("first");
+      end(result);
+      expect(outcomeOf(id)).toEqual(expected);
+      expect(checklistOf(pageOf().messages.at(-1)!)?.map(({ title }) => title)).toEqual(["B"]);
+    });
+
+    it("keeps the steps and the reply when the first attempt to settle the turn is rolled back", () => {
+      const id = question();
+      for (const key of ["A", "B"]) call(key, "TaskCreate", { subject: key });
+      steps["confirm B"]!();
+      say("first");
+      db.exec("CREATE TRIGGER fail_reply BEFORE UPDATE OF status ON messages WHEN NEW.status = 'replied' BEGIN SELECT RAISE(ABORT, 'injected'); END");
+      const report = vi.spyOn(console, "error").mockImplementation(() => {});
+      end();
+      expect(checklistRows()).toEqual([]);
+      expect(ledger.getMessage(id)?.status).toBe("processing");
+      expect(report).toHaveBeenCalled();
+      report.mockRestore();
+      db.exec("DROP TRIGGER fail_reply");
+      advance(60_000);
+      expect(outcomeOf(id)).toEqual(["replied", "first"]);
+      expect(checklistRows().map((row) => checklistOf(row)?.map(({ title }) => title))).toEqual([["B"]]);
+    });
   });
 
   it.each(["age", "count"])("applies a status-only update after PM history is pruned by %s", (limit) => {

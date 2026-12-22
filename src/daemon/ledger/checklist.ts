@@ -4,9 +4,10 @@ import type { AgentSessionRow, SessionId } from "../../shared/domain.ts";
 import type { AgentChecklistEvent, AgentToolResultEvent } from "../../shared/driver.ts";
 import { hubChecklistUpdate, type HubChecklistRequest } from "../../shared/hub-checklist.ts";
 import { toolAction } from "../../shared/step-labels.ts";
-import { noteTool, releaseAllCalls, requestCall, routeUpdate, settleCalls, type ChecklistCalls, type ListedChange } from "./checklist-calls.ts";
+import { heldChanges, noteTool, releaseAllCalls, requestCall, routeUpdate, settleCalls, type ChecklistCalls, type ListedChange } from "./checklist-calls.ts";
 import { fail, type LedgerContext, type Pending } from "./context.ts";
 import { parseMessageMeta } from "./rows.ts";
+import type { LedgerTurns } from "./turns.ts";
 
 export const PROCESS_MESSAGE_KINDS_SQL = `('tool', '${CHECKLIST_MESSAGE_KIND}')`;
 
@@ -18,8 +19,9 @@ interface ChecklistMessageFields {
 }
 
 type InsertChecklist = (p: Pending, session: AgentSessionRow, fields: ChecklistMessageFields) => boolean;
+export type ChecklistTurns = Pick<LedgerTurns, "recordChecklistOutputIn" | "lastWorkOf" | "noteWorkIn">;
 
-export function createLedgerChecklist({ db, now }: LedgerContext, insert: InsertChecklist) {
+export function createLedgerChecklist({ db, now }: LedgerContext, insert: InsertChecklist, turns: () => ChecklistTurns) {
   /** Forgotten when a turn or session ends; a daemon crash loses only steps that were not listed yet. */
   const pending = new Map<SessionId, ChecklistCalls>();
   const isOpen = (session: AgentSessionRow) => session.conversationId !== null && session.status !== "ended";
@@ -40,6 +42,7 @@ export function createLedgerChecklist({ db, now }: LedgerContext, insert: Insert
       dedupeKey: `checklist:${session.id}:${uuid}`,
     });
     if (inserted) {
+      turns().recordChecklistOutputIn(p, session);
       db.run(
         `INSERT INTO session_checklists (session_id, snapshot) VALUES (?, ?)
          ON CONFLICT (session_id) DO UPDATE SET snapshot = excluded.snapshot`,
@@ -52,16 +55,23 @@ export function createLedgerChecklist({ db, now }: LedgerContext, insert: Insert
     }
   };
 
+  /** The list as if every confirmed step were listed. Work changes it; listing held steps later does not. */
+  const listWithHeld = (sessionId: SessionId, calls: ChecklistCalls) =>
+    heldChanges(calls).reduce((list, { update }) => applyChecklistUpdate(list, update), current(sessionId));
+
   // The copy replaces the pending calls only after the commit, so a rolled-back write leaves them unchanged.
   const change = (p: Pending, session: AgentSessionRow, run: (calls: ChecklistCalls) => ListedChange[]) => {
     if (!isOpen(session)) return;
     const calls = structuredClone(pending.get(session.id) ?? new Map()) as ChecklistCalls;
+    const work = turns().lastWorkOf(session.id);
+    const before = listWithHeld(session.id, calls);
     const changes = run(calls);
     p.after.push(() => {
       if (calls.size === 0) pending.delete(session.id);
       else pending.set(session.id, calls);
     });
     for (const listed of changes) store(p, session, listed);
+    turns().noteWorkIn(p, session, sameChecklist(before, listWithHeld(session.id, calls)) ? work : null);
   };
   const changePending = (p: Pending, session: AgentSessionRow, run: (calls: ChecklistCalls) => ListedChange[]) => {
     if (pending.has(session.id)) change(p, session, run);

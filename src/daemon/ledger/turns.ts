@@ -90,6 +90,12 @@ export interface LedgerTurns {
   requestStopIn(p: Pending, sessionId: SessionId, source: StopSource): void;
   recordOutputIn(p: Pending, session: AgentSessionRow, event: DriverEvent): void;
   recordChecklistOutputIn(p: Pending, session: AgentSessionRow): void;
+  /**
+   * The last message in which the running turn did new work, or null when that work has no message yet. It differs from
+   * `lastOutputId` when a checklist message only lists earlier work, so a failed turn still counts as ending with its reply.
+   */
+  lastWorkOf(sessionId: SessionId): MessageId | null;
+  noteWorkIn(p: Pending, session: AgentSessionRow, work: MessageId | null): void;
   recordFailedStartIn(p: Pending, session: AgentSessionRow, messageId: MessageId, reason: string): void;
   ownsInput(messageId: MessageId): boolean;
   stopInputIn(p: Pending, messageId: MessageId, source: StopSource | null): boolean;
@@ -129,7 +135,7 @@ interface TakeableInput {
 type End =
   | { outcome: "ok" | "empty_recovery"; at: number }
   | { outcome: "interrupted"; at: number; source: StopSource; stopRequested?: boolean }
-  | { outcome: "failed"; at: number; reason: string; source?: StopSource; finishedWithText?: MessageId };
+  | { outcome: "failed"; at: number; reason: string; source?: StopSource; finishedWithText?: MessageId | null };
 
 function summariesFor(db: LedgerContext["db"], conversationId: ConversationId, messages: readonly Message[]): TurnSummary[] {
   const first = messages[0]?.id ?? null;
@@ -189,9 +195,9 @@ function publishTurnSummary(db: LedgerContext["db"], p: Pending, turnId: TurnId)
   else p.changes[index] = change;
 }
 
-function recordTurnOutput(db: LedgerContext["db"], p: Pending, session: AgentSessionRow, at: number, replies: boolean): void {
+function recordTurnOutput(db: LedgerContext["db"], p: Pending, session: AgentSessionRow, at: number, replies: boolean): boolean {
   const change = p.changes.findLast((c) => c.type === "message.created" && c.data.message.sessionId === session.id && c.data.message.sender === "agent");
-  if (change?.type !== "message.created") return;
+  if (change?.type !== "message.created") return false;
   const msg = change.data.message;
   const reply = replies && msg.meta?.["handover"] !== true ? msg.id : null;
   const updated = db.get<{ id: TurnId }>(
@@ -200,6 +206,7 @@ function recordTurnOutput(db: LedgerContext["db"], p: Pending, session: AgentSes
      WHERE session_id = ? AND status = 'running' RETURNING id`, msg.id, msg.id, reply, at, session.id,
   );
   if (updated !== undefined) publishTurnSummary(db, p, updated.id);
+  return true;
 }
 
 function turnOwnsInput(db: LedgerContext["db"], id: MessageId): boolean {
@@ -256,6 +263,22 @@ function attachFailedDeliveries(
   return turn ?? db.get<TurnRecord>(`SELECT ${TURN_COLUMNS} FROM turns t WHERE t.id = ?`, turnId) ?? null;
 }
 
+function textMessageOf(db: LedgerContext["db"], id: MessageId | null): MessageId | null {
+  return id === null ? null : db.get<{ id: MessageId }>("SELECT id FROM messages WHERE id = ? AND kind = 'text'", id)?.id ?? null;
+}
+
+/** Overrides `lastOutputId` only while that id cannot tell the last work; cleared by the next text or tool and by the turn's end. */
+function trackLastWork(runningTurnOf: (id: SessionId) => TurnRecord | null) {
+  const noted = new Map<SessionId, MessageId | null>();
+  return {
+    clear: (p: Pending, id: SessionId) => { p.after.push(() => noted.delete(id)); },
+    lastWorkOf: (id: SessionId) => noted.has(id) ? noted.get(id) ?? null : runningTurnOf(id)?.lastOutputId ?? null,
+    noteWorkIn: (p: Pending, session: AgentSessionRow, work: MessageId | null) => {
+      if (runningTurnOf(session.id) !== null) p.after.push(() => noted.set(session.id, work));
+    },
+  };
+}
+
 export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTurns {
   const { db, now } = ctx;
   const recoveryBootId = randomUUID();
@@ -263,6 +286,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
   const runningTurnOf = (id: SessionId) => db.get<TurnRecord>(
     `SELECT ${TURN_COLUMNS} FROM turns t WHERE t.session_id = ? AND t.status = 'running'`, id,
   ) ?? null;
+  const { lastWorkOf, noteWorkIn, clear: clearLastWork } = trackLastWork(runningTurnOf);
   const lastEndedTurnOf = (id: SessionId) => db.get<TurnRecord>(
     `SELECT ${TURN_COLUMNS} FROM turns t WHERE t.session_id = ? AND t.status = 'ended' ORDER BY t.id DESC LIMIT 1`, id,
   ) ?? null;
@@ -274,9 +298,10 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
 
   const publishTurnIn = (p: Pending, turnId: TurnId) => publishTurnSummary(db, p, turnId);
   const recordOutputIn = (p: Pending, session: AgentSessionRow, event: DriverEvent) => {
-    if (event.type === "agent.text" || event.type === "agent.tool") recordTurnOutput(db, p, session, event.at, event.type === "agent.text" && event.parentToolUseId === undefined);
+    if (event.type !== "agent.text" && event.type !== "agent.tool") return;
+    if (recordTurnOutput(db, p, session, event.at, event.type === "agent.text" && event.parentToolUseId === undefined)) clearLastWork(p, session.id);
   };
-  const recordChecklistOutputIn = (p: Pending, session: AgentSessionRow) => recordTurnOutput(db, p, session, now(), false);
+  const recordChecklistOutputIn = (p: Pending, session: AgentSessionRow) => { recordTurnOutput(db, p, session, now(), false); };
   const open = (session: AgentSessionRow, cause: TurnCause, at: number, parent: TurnId | null) =>
     openTurn(db, session, cause, at, parent, deps.pendingStopSource(session.id));
 
@@ -328,6 +353,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
       end.outcome, stopSource, reason, endedAt, endedAt - turn.startedAt, reply, endedAt, turn.id,
     );
     deps.closeTurnActivity(session, turn.id, endedAt);
+    clearLastWork(p, session.id);
     const rows = db.all<TurnInputRecord & { ownerId: SessionId | null; sender: Message["sender"]; triggerRun: number }>(
       `SELECT ${INPUT_COLUMNS}, m.session_id AS ownerId, m.sender, (CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.event') IS 'trigger.fire' ELSE 0 END) AS triggerRun
        FROM turn_inputs i JOIN messages m ON m.id = i.message_id WHERE i.turn_id = ? ORDER BY i.message_id`, turn.id,
@@ -356,6 +382,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
   }
 
   function settle(p: Pending, session: AgentSessionRow, event: TurnEndedEvent, previousRun: boolean, storedFacts?: LegacyTurnReplyFacts): SettledTurn | null {
+    const work = lastWorkOf(session.id);
     if (!previousRun) deps.releaseChecklist(p, session);
     let legacy: LegacyTurnReplyFacts | undefined;
     if (previousRun && runningTurnOf(session.id) === null) {
@@ -376,9 +403,8 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
     const failure = deps.failureReasonOfTurn?.(session, event) ?? null;
     if (failure !== null) return finish(p, session, turn, { outcome: "failed", at: event.at, reason: failure });
     if (!event.ok) {
-      const text = turn.lastOutputId !== null && db.get("SELECT 1 FROM messages WHERE id = ? AND kind = 'text'", turn.lastOutputId);
       return finish(p, session, turn, { outcome: "failed", at: event.at,
-        reason: event.error ? turnFailureReason(event.error) : "turn_failed", ...(text ? { finishedWithText: turn.lastOutputId } : {}) }, legacy);
+        reason: event.error ? turnFailureReason(event.error) : "turn_failed", finishedWithText: textMessageOf(db, work) }, legacy);
     }
     return finish(p, session, turn, { outcome: turn.cause === "recovery" && turn.firstOutputId === null ? "empty_recovery" : "ok", at: event.at }, legacy);
   }
@@ -487,7 +513,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
           source: "crash", stopRequested: turn.stopSource !== null });
       } else recordOutputIn(p, session, event);
     },
-    settle, settleExit, recordOutputIn, recordChecklistOutputIn, recordFailedStartIn, runningTurnOf, lastEndedTurnOf, turnOf, turnTakingInput, summariesFor: (id, messages) => summariesFor(db, id, messages), recoverAfterRestartIn,
+    settle, settleExit, recordOutputIn, recordChecklistOutputIn, lastWorkOf, noteWorkIn, recordFailedStartIn, runningTurnOf, lastEndedTurnOf, turnOf, turnTakingInput, summariesFor: (id, messages) => summariesFor(db, id, messages), recoverAfterRestartIn,
     publishTurnIn,
     sessionTurns: (id) => db.all<TurnRecord>(
       `SELECT ${TURN_COLUMNS} FROM turns t WHERE t.session_id = ? ORDER BY t.id DESC LIMIT ?`, id, TURN_HISTORY_MAX_PER_CONV,

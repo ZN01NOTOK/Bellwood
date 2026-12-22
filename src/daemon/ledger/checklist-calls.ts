@@ -52,6 +52,9 @@ function release(calls: ChecklistCalls, all = false): ListedChange[] {
 
 export const releaseAllCalls = (calls: ChecklistCalls): ListedChange[] => release(calls, true);
 
+/** What `releaseAllCalls` would list, without releasing it. */
+export const heldChanges = (calls: ChecklistCalls): ListedChange[] => release(new Map(calls), true);
+
 function dropOldest(map: Map<string, unknown>): void {
   const oldest = map.keys().next().value;
   if (oldest !== undefined) map.delete(oldest);

@@ -7,13 +7,14 @@ import { openStore } from "../../src/daemon/store/index.ts";
 import { API_PATHS, ENV_HOME } from "../../src/shared/index.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
 import { BLIND_PLAN_FILE, type BlindPlan } from "./blind.ts";
-import { diffManifests, type CaptureManifest, type CapturedShot } from "./capture.ts";
+import { diffManifests, overrideViewport, type CaptureManifest, type CapturedShot } from "./capture.ts";
 import { MACHINE_CHECKS } from "./checks.ts";
 import { main } from "./cli.ts";
 import { MUTATIONS, applyMutation } from "./mutations.ts";
 import { applyPatch, blockWrites } from "./patches.ts";
 import { DIMENSIONS } from "./rubric.ts";
 import { seedScenario } from "./seed.ts";
+import { SCREEN_INVENTORY, expandShots } from "./screens.ts";
 
 const shot = (key: string, sha256: string, focusSha256?: string): CapturedShot => ({
   key,
@@ -53,6 +54,18 @@ describe("diffManifests", () => {
 
   it("局部图的 sha256 不同也算", () => {
     expect(diffManifests(manifest(shot("a@desktop", "1", "f1")), manifest(shot("a@desktop", "1", "f2")))).toEqual(["a@desktop"]);
+  });
+});
+
+describe("overrideViewport 视口覆盖", () => {
+  const shotsOf = (only: string[]) => expandShots(SCREEN_INVENTORY, only);
+
+  it("同类视口的界面改到覆盖视口，每个界面只留一张", () => {
+    expect(overrideViewport(shotsOf(["new-pm.default"]), "floor").map((s) => s.key)).toEqual(["new-pm.default@floor"]);
+  });
+
+  it("窄窗口分类夹具不能改到桌面视口，并点名界面，不启动浏览器", () => {
+    expect(() => overrideViewport(shotsOf(["settings.tabs-top"]), "desktop")).toThrow(/settings\.tabs-top/);
   });
 });
 

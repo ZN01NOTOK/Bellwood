@@ -101,9 +101,7 @@ export async function captureAll(options: CaptureOptions): Promise<CaptureManife
   assertIsolated(options.outDir);
   assertIsolated(workDir);
   const expanded = expandShots(SCREEN_INVENTORY, options.only);
-  const shots = options.viewport === undefined
-    ? expanded
-    : [...new Map(expanded.map((shot) => [shot.screen.id, { ...shot, viewport: options.viewport!, key: `${shot.screen.id}@${options.viewport}` }])).values()];
+  const shots = options.viewport === undefined ? expanded : overrideViewport(expanded, options.viewport);
   const mutate = options.mutate ?? {};
   const jobs: Array<{ shot: Shot; mutation?: string }> = shots.flatMap((shot) => [
     { shot },
@@ -215,6 +213,23 @@ export async function signIn(browser: Browser, daemon: IsolatedDaemon): Promise<
   } finally {
     await context.close();
   }
+}
+
+/** A fixture is built for one viewport kind; its steps (e.g. the 700px settings layout) do not hold in another kind. */
+const VIEWPORT_KIND: Record<ViewportName, "desktop" | "slim" | "mobile"> = {
+  desktop: "desktop", narrow: "desktop", floor: "desktop", floorXl: "desktop", slim: "slim", mobile: "mobile",
+};
+
+/** Re-keys every shot to `viewport` (one per screen), or throws before any browser starts if a screen was built for another kind. */
+export function overrideViewport(shots: readonly Shot[], viewport: ViewportName): Shot[] {
+  const kind = VIEWPORT_KIND[viewport];
+  const incompatible = [...new Set(shots.filter((shot) => !shot.screen.viewports.some((own) => VIEWPORT_KIND[own] === kind)).map((shot) => shot.screen.id))];
+  if (incompatible.length > 0) {
+    throw new RangeError(`--viewport ${viewport} 不能用于这些界面，它们的步骤是按别的视口设计的：${incompatible.join("、")}`);
+  }
+  const byScreen = new Map<string, Shot>();
+  for (const shot of shots) byScreen.set(shot.screen.id, { ...shot, viewport, key: `${shot.screen.id}@${viewport}` });
+  return [...byScreen.values()];
 }
 
 async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutation: string | undefined, outDir: string, appearance: Appearance): Promise<CapturedShot> {

@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
 import fastifyCompress from "@fastify/compress";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import type { FastifyInstance } from "fastify";
+import { createMeshHttpServer } from "../mesh/http-server.ts";
 import type { MeshConnection } from "../mesh/index.ts";
 import { isCompressibleType } from "../peers/index.ts";
 import { createUiCtx } from "./context.ts";
@@ -90,25 +90,24 @@ export async function startUiServer(opts: UiServerOptions & { port: number }): P
   await app.listen({ host: "127.0.0.1", port: opts.port });
   const addr = app.server.address();
   if (addr === null || typeof addr !== "object") throw new Error("ui-server is not listening on a TCP port");
-  const meshServer: Server = createServer((req, res) => {
+  const meshServer = createMeshHttpServer((req, res) => {
     listenerOf.set(req, "mesh");
     app.routing(req, res);
-  });
-  meshServer.on("upgrade", (req: IncomingMessage, socket, head) => {
+  }, (req, socket, head) => {
     listenerOf.set(req, "mesh");
     app.server.emit("upgrade", req, socket, head);
   });
   const close = async () => {
     // Close Fastify first to drop WebSockets, then the remaining mesh connections.
     await app.close();
-    meshServer.closeAllConnections();
+    meshServer.close();
   };
   return {
     app,
     port: addr.port,
     acceptMeshConnection(connection) {
       meshPeerOf.set(connection.socket, connection.peer.id);
-      meshServer.emit("connection", connection.socket);
+      meshServer.accept(connection);
     },
     close,
   };

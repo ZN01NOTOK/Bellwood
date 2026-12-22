@@ -2668,8 +2668,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
       expect(body.router.commandsHasMore).toBe(true);
       expect(body.router.briefingsHasMore).toBe(true);
     } finally {
-      await meshBridge.close();
-      await peerUi.close();
+      await Promise.all([meshBridge.close(), peerUi.close()]);
     }
   });
 
@@ -2857,8 +2856,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
       expect(((await targetOpRes.json()) as { result: unknown }).result).toMatchObject({ kind: "pm.forward", pmId: 1, messageId: 77 });
       expect(targetOps).toHaveLength(1);
     } finally {
-      await meshBridge.close();
-      await customUi.close();
+      await Promise.all([meshBridge.close(), customUi.close()]);
     }
   });
   it("Router 发令与重试：慢规划不占着请求，立即回 planning 记录（规划多久都不会撞上网页的请求超时）", async () => {

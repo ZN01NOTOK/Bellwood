@@ -108,7 +108,9 @@ export function createPeers(opts: PeersOptions): Peers {
     list,
     target(id) {
       const device = isDeviceId(id) && id !== selfId ? mesh.trust.get(id) : undefined;
-      return device === undefined ? null : { name: device.name, agent: mesh.dialer.agentFor(device.id) };
+      if (device === undefined) return null;
+      const agent = mesh.dialer.agentFor(device.id);
+      return { name: device.name, agent, invalidateIdle: agent.invalidateIdle };
     },
     renameSelf,
     receiveRenamed(from, body) {

@@ -115,13 +115,17 @@ describe("Feishu status queries and writes", () => {
     return { promise, resolve };
   }
 
+  function legacyQuery(qc: QueryClient, key: string) {
+    return qc.getQueryCache().find<FeishuStatusView>({ queryKey: feishuStatusKey(key), exact: false, predicate: (q) => q.queryKey.at(-1) === "legacy" });
+  }
+
   function mount(initial: FeishuStatusView) {
     let server = initial;
     vi.spyOn(localClient, "fetchFeishuStatus").mockImplementation(async () => server);
     const qc = new QueryClient();
     const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
     const hook = renderHook(() => useFeishuChannels(null, null), { wrapper });
-    const cached = () => qc.getQueryData<FeishuStatusView>(feishuStatusKey(LOCAL_DEVICE));
+    const cached = () => legacyQuery(qc, LOCAL_DEVICE)?.state.data;
     return { ...hook, cached, setServer: (next: FeishuStatusView) => (server = next) };
   }
 
@@ -252,11 +256,162 @@ describe("Feishu status queries and writes", () => {
     await waitFor(() => expect(kept.result.current.view.local.phase).toBe("ready"));
     const legacy = renderHook(() => useFeishuChannels(null, null), { wrapper });
     await waitFor(() => expect(legacy.result.current.view.local.phase).toBe("ready"));
-    expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeDefined();
+    expect(legacyQuery(qc, LOCAL_DEVICE)?.state.data).toBeDefined();
     legacy.unmount();
-    await waitFor(() => expect(qc.getQueryData(feishuStatusKey(LOCAL_DEVICE))).toBeUndefined());
+    await waitFor(() => expect(legacyQuery(qc, LOCAL_DEVICE)?.state.data).toBeUndefined());
     expect(kept.result.current.view.local.groups).toHaveLength(1);
     kept.unmount();
+    qc.clear();
+  });
+
+  it("forgets dormant groups when the legacy reader sees removal and the same device ID returns", async () => {
+    const { qc, wrapper } = retainedQueries();
+    const fleet = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+    const account = signedIn([MAC, TOKYO], null);
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
+    const read = vi.fn<() => Promise<Response>>().mockImplementation(async () => Response.json(status()));
+    vi.stubGlobal("fetch", read);
+    const open = (keep: boolean) => renderHook((devices) => useFeishuChannels(devices, account, { keep }), { wrapper, initialProps: fleet });
+    const retained = open(true);
+    await waitFor(() => expect(retained.result.current.view.nodes[1]?.groups).toHaveLength(1));
+    retained.unmount();
+    const legacy = open(false);
+    await waitFor(() => expect(legacy.result.current.view.nodes[1]?.groups).toHaveLength(1));
+    legacy.rerender(fleet.slice(0, 1));
+    legacy.unmount();
+    read.mockImplementation(async () => Response.json({ code: "unavailable" }, { status: 503 }));
+    const again = open(true);
+    await waitFor(() => expect(again.result.current.view.nodes[1]?.phase).toBe("unavailable"));
+    expect(again.result.current.view.nodes[1]?.groups).toHaveLength(0);
+    expect(again.result.current.view.local.groups).toHaveLength(1);
+    again.unmount();
+    qc.clear();
+  });
+
+  it("revokes the retained sibling when a legacy write is denied after its query was collected", async () => {
+    const { qc, wrapper } = retainedQueries();
+    const host = status({ hosting: true, state: "awaiting_owner" });
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValueOnce(host).mockResolvedValueOnce(host)
+      .mockRejectedValue(failed("unavailable", 503).error);
+    const write = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(() => write.promise));
+    const open = (keep: boolean) => renderHook(() => useFeishuChannels(null, null, { keep }), { wrapper });
+    const retained = open(true);
+    await waitFor(() => expect(retained.result.current.view.local.groups).toHaveLength(1));
+    retained.unmount();
+    const legacy = open(false);
+    await waitFor(() => expect(legacy.result.current.view.local.groups).toHaveLength(1));
+    let issued!: ReturnType<typeof legacy.result.current.actions.issueBindCode>;
+    act(() => { issued = legacy.result.current.actions.issueBindCode(LOCAL_DEVICE); });
+    legacy.unmount();
+    await waitFor(() => expect(legacyQuery(qc, LOCAL_DEVICE)).toBeUndefined());
+    write.resolve(Response.json({ code: "peer_unauthorized" }, { status: 401 }));
+    expect(await issued).toBeNull();
+    const again = open(true);
+    await waitFor(() => expect(again.result.current.view.local.phase).toBe("unavailable"));
+    expect(again.result.current.view.local.groups).toHaveLength(0);
+    again.unmount();
+    qc.clear();
+  });
+
+  it.each([
+    [false, 401, "peer_unauthorized", 0],
+    [true, 401, "peer_unauthorized", 0],
+    [false, 403, "forbidden_peer", 0],
+    [false, 404, "device_not_found", 0],
+    [false, 503, "unavailable", 1],
+    [true, 503, "unavailable", 1],
+    [true, 502, "device_offline", 1],
+  ] as const)("shares access but not lifetime across readers (concurrent=%s, HTTP %s)", async (concurrent, http, code, count) => {
+    const { qc, wrapper } = retainedQueries();
+    const fleet = [computer(MAC, "Mac", "online"), computer(TOKYO, "Tokyo", "online")];
+    const account = signedIn([MAC, TOKYO], null);
+    const next = deferred<Response>();
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
+    const read = vi.fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json(status({ hosting: true })))
+      .mockResolvedValueOnce(Response.json({ code }, { status: http }))
+      .mockReturnValue(next.promise);
+    vi.stubGlobal("fetch", read);
+    const open = (keep: boolean) => renderHook(() => useFeishuChannels(fleet, account, { keep }), { wrapper });
+    const first = open(true);
+    await waitFor(() => expect(first.result.current.view.nodes[1]?.groups).toHaveLength(1));
+    const groups = first.result.current.view.local.groups;
+    if (!concurrent) first.unmount();
+    const legacy = open(false);
+    await waitFor(() => expect(legacy.result.current.fetching).toBe(false));
+    expect(read).toHaveBeenCalledTimes(2);
+    if (concurrent) {
+      expect(first.result.current.view.nodes[1]?.groups).toHaveLength(count);
+      expect(first.result.current.view.local.groups).toBe(groups);
+      first.unmount();
+    }
+    legacy.unmount();
+    const again = open(true);
+    const sizes = () => again.result.current.view.nodes.map((node) => node.groups.length);
+    expect(sizes()).toEqual([1, count]);
+    next.resolve(Response.json({ code: "unavailable" }, { status: 503 }));
+    await waitFor(() => expect(again.result.current.fetching).toBe(false));
+    expect(sizes()).toEqual([1, count]);
+    again.unmount();
+    qc.clear();
+  });
+
+  it.each([true, false])("rejects a sibling reader's old GET and binding after recovery (first keep=%s)", async (keep) => {
+    const { qc, wrapper } = retainedQueries();
+    const host = status({ hosting: true, state: "awaiting_owner" });
+    const old = deferred<FeishuStatusView>();
+    const bind = deferred<{ code: string; expiresAt: number }>();
+    const read = vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValueOnce(host).mockReturnValueOnce(old.promise)
+      .mockRejectedValueOnce(failed("peer_unauthorized", 401).error).mockResolvedValue({ ...host, botName: "Recovered", chats: [] });
+    vi.spyOn(localClient, "postFeishuBindCode").mockReturnValue(bind.promise);
+    const open = (mode: boolean) => renderHook(() => useFeishuChannels(null, null, { keep: mode }), { wrapper });
+    const first = open(keep);
+    const current = () => first.result.current;
+    await waitFor(() => expect(current().view.local.groups).toHaveLength(1));
+    let issued!: ReturnType<typeof first.result.current.actions.issueBindCode>;
+    act(() => { issued = current().actions.issueBindCode(LOCAL_DEVICE); });
+    act(() => current().actions.retryNode(LOCAL_DEVICE));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const second = open(!keep);
+    await waitFor(() => expect(second.result.current.view.local.phase).toBe("error"));
+    expect(current().view.local.groups).toHaveLength(0);
+    expect(current().view.bot).toBeNull();
+    second.unmount();
+    act(() => current().actions.retryNode(LOCAL_DEVICE));
+    await waitFor(() => expect(current().view.bot?.status.botName).toBe("Recovered"));
+    await act(async () => {
+      old.resolve(host);
+      bind.resolve({ code: "123456", expiresAt: 123 });
+      expect(await issued).toBeNull();
+    });
+    expect(current().view.local.groups).toHaveLength(0);
+    expect(current().view.bot?.status.botName).toBe("Recovered");
+    first.unmount();
+    qc.clear();
+  });
+
+  it.each(["account", "fingerprint"])("isolates a delayed denial after changing %s", async (change) => {
+    const { qc, wrapper } = retainedQueries();
+    const account = signedIn([MAC, TOKYO], null);
+    if (account.state !== "signed_in") throw new Error("Expected a signed-in fixture");
+    const local = computer(MAC, "Mac", "online");
+    const peer = computer(TOKYO, "Tokyo", "online");
+    const replacement = change === "fingerprint" ? { ...peer, info: { ...peer.info, fingerprint: FP } } : peer;
+    const session = change === "account" ? { ...account, accountId: "acct_22222222222222222222222222" as AccountId } : account;
+    const denial = deferred<Response>();
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
+    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(denial.promise).mockResolvedValueOnce(Response.json(status())));
+    const prior = renderHook(() => useFeishuChannels([local, peer], account), { wrapper });
+    const fresh = renderHook(() => useFeishuChannels([local, replacement], session, { keep: true }), { wrapper });
+    await waitFor(() => expect(fresh.result.current.view.nodes[1]?.phase).toBe("ready"));
+    const groups = fresh.result.current.view.nodes[1]?.groups;
+    denial.resolve(Response.json({ code: "peer_unauthorized" }, { status: 401 }));
+    await waitFor(() => expect(prior.result.current.view.nodes[1]?.phase).toBe("error"));
+    expect(fresh.result.current.view.nodes[1]?.groups).toBe(groups);
+    expect(fresh.result.current.view.nodes[1]?.phase).toBe("ready");
+    prior.unmount();
+    fresh.unmount();
     qc.clear();
   });
 
@@ -524,7 +679,7 @@ describe("Feishu status queries and writes", () => {
 
     act(() => first.result.current.actions.resync([TOKYO]));
     first.unmount();
-    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: feishuStatusKey(TOKYO), exact: true })).toBeUndefined());
+    await waitFor(() => expect(legacyQuery(qc, TOKYO)).toBeUndefined());
 
     tokyoReply = () => Response.json({ code: "internal" }, { status: 500 });
     const second = renderHook(() => useFeishuChannels(fleet, null), { wrapper });
@@ -538,7 +693,7 @@ describe("Feishu status queries and writes", () => {
       staleResync.resolve(Response.json(status({ hosting: true })));
       await staleResync.promise;
     });
-    expect(qc.getQueryData<FeishuStatusView>(feishuStatusKey(TOKYO))?.state).toBe("unconfigured");
+    expect(legacyQuery(qc, TOKYO)?.state.data?.state).toBe("unconfigured");
     expect(second.result.current.view.nodes[1]?.status?.state).toBe("unconfigured");
   });
 
@@ -568,7 +723,7 @@ describe("Feishu status queries and writes", () => {
     });
     // Closing Channels drops the unobserved gcTime: 0 remote entry from QueryCache before disconnect finishes.
     first.unmount();
-    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: feishuStatusKey(TOKYO), exact: true })).toBeUndefined());
+    await waitFor(() => expect(legacyQuery(qc, TOKYO)).toBeUndefined());
 
     connected = false;
     pendingDisconnect.resolve(Response.json(unconfigured));
@@ -578,7 +733,7 @@ describe("Feishu status queries and writes", () => {
     staleResync.resolve(Response.json(status({ hosting: true })));
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ACCOUNT_QUERY_KEY }));
 
-    expect(qc.getQueryData<FeishuStatusView>(feishuStatusKey(TOKYO))).toBeUndefined();
+    expect(legacyQuery(qc, TOKYO)?.state.data).toBeUndefined();
     const reopened = renderHook(() => useFeishuChannels(fleet, null), { wrapper });
     await waitFor(() => expect(reopened.result.current.view.nodes[1]?.phase).toBe("ready"));
     expect(reopened.result.current.view.bot?.status.state).toBe("unconfigured");

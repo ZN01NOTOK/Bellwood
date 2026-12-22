@@ -12,7 +12,7 @@ import { isDeviceId, pickCenter, type AccountStatusView, type DeviceId } from ".
 import { ApiError, localClient } from "./client.ts";
 import { LOCAL_DEVICE, placeholderSelf, type DeviceKey } from "./devices.ts";
 import { FEISHU_SETUP_POLL_MS } from "./limits.ts";
-import { advanceQueryGeneration, advanceQueryGenerationsWithPrefix, claimQueryTicket, commitQueryTicket, guardedQueryFn, invalidateAccount, queryGenerationOf, releaseQueryGeneration, useHubQueryClient } from "./query-client.ts";
+import { advanceQueryGeneration, claimQueryTicket, commitQueryTicket, guardedQueryFn, invalidateAccount, queryGenerationOf, releaseQueryGeneration, useHubQueryClient } from "./query-client.ts";
 import { settingsClientOf, type SettingsComputer } from "./settings-device-target.ts";
 
 export type FeishuNodePhase = "loading" | "ready" | "offline" | "needs_update" | "unavailable" | "error";
@@ -74,7 +74,15 @@ const groupsCache = new WeakMap<FeishuStatusView, readonly FeishuChatView[]>();
 
 export const feishuStatusKey = (key: DeviceKey) => ["feishu-status", key] as const;
 const FEISHU_GENERATION_PREFIX = "feishu:";
-const generationId = (key: DeviceKey) => `${FEISHU_GENERATION_PREFIX}${key}`;
+
+function statusTarget(device: SettingsComputer, account: string | null, keep: boolean) {
+  const scope = [...feishuStatusKey(device.key), account, device.info.id, device.info.fingerprint] as const;
+  const owner = hashKey(scope);
+  const queryKey = [...scope, keep ? "keep" : "legacy"] as const;
+  return { key: device.key, scope, owner, generation: FEISHU_GENERATION_PREFIX + owner, queryKey, keep };
+}
+
+type StatusTarget = ReturnType<typeof statusTarget>;
 
 export function feishuPending(status: FeishuStatusView | null | undefined): boolean {
   return status !== undefined && status !== null && PENDING_STATES.has(status.state);
@@ -90,24 +98,27 @@ function projectGroupsOf(status: FeishuStatusView | null): readonly FeishuChatVi
   return result;
 }
 
-function revokeStatus(qc: QueryClient, key: DeviceKey, queryKey: readonly unknown[]): void {
-  releaseQueryGeneration(qc, hashKey(queryKey));
-  advanceQueryGeneration(qc, generationId(key));
-  // A failed refetch keeps its previous payload. Clear it even if the next attempt fails differently.
-  qc.setQueriesData<FeishuStatusView | null>({ queryKey, exact: true }, null);
+function revokeStatus(qc: QueryClient, target: StatusTarget, source: "read" | "write" | "removed"): void {
+  releaseQueryGeneration(qc, target.owner);
+  advanceQueryGeneration(qc, target.generation);
+  // Let the denying read report its own error, but stop every sibling read before clearing both lifetimes.
+  const sourceHash = source === "read" ? hashKey(target.queryKey) : null;
+  void qc.cancelQueries({ queryKey: target.scope, predicate: (query) => query.queryHash !== sourceHash });
+  qc.setQueriesData<FeishuStatusView | null>({ queryKey: target.scope }, null);
+  if (source === "removed") qc.removeQueries({ queryKey: target.scope, predicate: (q) => !q.getObserversCount() });
 }
 
 function accessLost(error: ApiError): boolean {
   return error.status === 401 || (error.status === 404 && error.code === "device_not_found");
 }
 
-function statusQuery(qc: QueryClient, key: DeviceKey, queryKey: readonly unknown[], keep: boolean) {
-  return guardedQueryFn<FeishuStatusView | null>(qc, generationId(key), queryKey, async (signal) => {
+function statusQuery(qc: QueryClient, target: StatusTarget) {
+  return guardedQueryFn<FeishuStatusView | null>(qc, target.generation, target.queryKey, async (signal) => {
     try {
-      return await settingsClientOf(key).fetchFeishuStatus(signal);
+      return await settingsClientOf(target.key).fetchFeishuStatus(signal);
     } catch (error) {
-      if (keep && !signal?.aborted && error instanceof ApiError && (accessLost(error) || error.status === 403)) {
-        revokeStatus(qc, key, queryKey);
+      if (!signal?.aborted && error instanceof ApiError && (accessLost(error) || error.status === 403)) {
+        revokeStatus(qc, target, "read");
       }
       throw error;
     }
@@ -247,26 +258,25 @@ function unorderedRowsOf(nodes: readonly FeishuNode[]): readonly HubOrderRow[] {
 
 const LOCAL_ONLY: readonly SettingsComputer[] = [{ key: LOCAL_DEVICE, info: placeholderSelf(""), status: "online" }];
 
-function invalidateStatus(qc: QueryClient, key: DeviceKey): void {
-  advanceQueryGeneration(qc, generationId(key));
-  void qc.invalidateQueries({ queryKey: feishuStatusKey(key) });
+function invalidateStatus(qc: QueryClient, target: StatusTarget): void {
+  advanceQueryGeneration(qc, target.generation);
+  void qc.invalidateQueries({ queryKey: target.scope });
 }
 
 /** Sends a write that answers with the computer's status, keeping the response only if no newer write or refresh started meanwhile. */
-async function writeStatus(qc: QueryClient, key: DeviceKey, send: () => Promise<FeishuStatusView | null>, keep: boolean): Promise<FeishuStatusView | null> {
-  const ticket = claimQueryTicket(qc, generationId(key));
+async function writeStatus(qc: QueryClient, target: StatusTarget, send: () => Promise<FeishuStatusView | null>): Promise<FeishuStatusView | null> {
+  const ticket = claimQueryTicket(qc, target.generation);
   const status = await send();
   if (status === null) return null;
-  if (commitQueryTicket(qc, generationId(key), ticket) && !keep) {
-    qc.setQueriesData({ queryKey: feishuStatusKey(key), exact: true }, status);
-    void qc.invalidateQueries({ queryKey: [...feishuStatusKey(key), "keep"] });
-  } else void qc.invalidateQueries({ queryKey: feishuStatusKey(key) });
+  if (commitQueryTicket(qc, target.generation, ticket) && !target.keep) {
+    qc.setQueriesData({ queryKey: target.queryKey, exact: true }, status);
+    void qc.invalidateQueries({ queryKey: [...target.scope, "keep"] });
+  } else void qc.invalidateQueries({ queryKey: target.scope });
   return status;
 }
 
-function refreshAll(qc: QueryClient): void {
-  advanceQueryGenerationsWithPrefix(qc, FEISHU_GENERATION_PREFIX);
-  void qc.invalidateQueries({ queryKey: ["feishu-status"] });
+function refreshAll(qc: QueryClient, targets: readonly StatusTarget[]): void {
+  for (const target of targets) invalidateStatus(qc, target);
   void invalidateAccount(qc);
 }
 
@@ -291,10 +301,12 @@ function withoutScopes(errors: ChannelsActions["errors"], scopes: readonly Chann
   return Object.fromEntries(Object.entries(errors).filter(([scope]) => !scopes.includes(scope as ChannelsScope)));
 }
 
-function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, identity: string | null, queryKeys: readonly (readonly unknown[])[]): ChannelsActions {
-  const latest = useRef({ view, identity, queryKeys });
-  latest.current = { view, identity, queryKeys };
-  const keep = identity !== null;
+function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, targets: readonly StatusTarget[]): ChannelsActions {
+  const identity = useMemo(() => hashKey(targets.map((target) => target.queryKey)), [targets]);
+  const latest = useRef({ view, identity });
+  latest.current = { view, identity };
+  const keep = targets[0]!.keep;
+  const targetFor = useCallback((key: DeviceKey) => targets.find((target) => target.key === key), [targets]);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<ChannelsActions["errors"]>({});
   const mounted = useRef(true);
@@ -320,50 +332,50 @@ function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, identity:
     if (latest.current.identity !== identity) return false;
     return !keep || (mounted.current && latest.current.view.nodes.some((node) => node.key === key && node.phase === "ready"));
   }, [identity, keep]);
-  const send = useCallback(async <T,>(key: DeviceKey, op: () => Promise<T>, refresh: "caller" | "on-denial"): Promise<T | null> => {
-    if (!keep) return op();
-    const queryKey = latest.current.queryKeys.find((entry) => entry[1] === key);
-    if (!queryKey || !writable(key)) return null;
-    const filter = { queryKey, exact: true };
-    const query = qc.getQueryCache().find(filter);
-    if (!query?.state.data || query.state.error) return null;
+  const send = useCallback(async <T,>(target: StatusTarget, op: () => Promise<T>, refresh: "caller" | "on-denial"): Promise<T | null> => {
+    if (!writable(target.key)) return null;
+    const cache = qc.getQueryCache();
+    const query = cache.find({ queryKey: target.queryKey });
+    if (!query?.state.data || (target.keep && query.state.error)) return null;
     // The same key can be authorized again before an earlier operation completes.
-    const owner = queryGenerationOf(qc, query.queryHash);
-    const current = () => qc.getQueryCache().find(filter) === query && queryGenerationOf(qc, query.queryHash) === owner;
+    const owner = queryGenerationOf(qc, target.owner);
+    const readers = cache.findAll({ queryKey: target.scope });
+    const current = () => queryGenerationOf(qc, target.owner) === owner;
     try {
       const value = await op();
-      return current() ? value : null;
+      return current() && cache.get(query.queryHash) === query ? value : null;
     } catch (error) {
-      if (!current()) return null;
+      if (!current() || !readers.some((reader) => cache.get(reader.queryHash) === reader)) return null;
       if (error instanceof ApiError && (accessLost(error) || error.status === 403)) {
-        if (accessLost(error)) {
-          void qc.cancelQueries(filter);
-          revokeStatus(qc, key, queryKey);
-        }
-        if (refresh === "on-denial") invalidateStatus(qc, key);
+        if (accessLost(error)) revokeStatus(qc, target, "write");
+        if (refresh === "on-denial") invalidateStatus(qc, target);
       }
       throw error;
     }
-  }, [keep, qc, writable]);
+  }, [qc, writable]);
   const local = useCallback(
     async (busyKey: string, op: () => Promise<FeishuStatusView>) => {
-      if (!writable(LOCAL_DEVICE)) return null;
+      const target = targetFor(LOCAL_DEVICE);
+      if (!target || !writable(LOCAL_DEVICE)) return null;
       return run(busyKey, "bot", async () => {
         try {
-          return await writeStatus(qc, LOCAL_DEVICE, () => send(LOCAL_DEVICE, op, "caller"), keep);
+          return await writeStatus(qc, target, () => send(target, op, "caller"));
         } finally {
-          refreshAll(qc);
+          refreshAll(qc, targets);
         }
       });
     },
-    [keep, qc, run, send, writable],
+    [qc, run, send, targetFor, targets, writable],
   );
   return useMemo<ChannelsActions>(
     () => ({
       busy,
       errors,
-      refresh: () => refreshAll(qc),
-      retryNode: (key) => invalidateStatus(qc, key),
+      refresh: () => refreshAll(qc, targets),
+      retryNode: (key) => {
+        const target = targetFor(key);
+        if (target) invalidateStatus(qc, target);
+      },
       startRegistration: () => void local("register", () => localClient.postFeishuRegistration()),
       cancelRegistration: () => void local("cancel", () => localClient.deleteFeishuRegistration()),
       connect: (input) => void local("connect", () => localClient.putFeishuCredentials(input)),
@@ -373,17 +385,19 @@ function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, identity:
           const bot = latest.current.view.bot;
           return writable(hostKey) && (!keep || (bot?.hostKey === hostKey && bot.status.state === "awaiting_owner"));
         };
-        if (!canBind()) return null;
-        const code = await run("bind", "bot", () => send(hostKey, () => settingsClientOf(hostKey).postFeishuBindCode(), "on-denial"));
+        const target = targetFor(hostKey);
+        if (!target || !canBind()) return null;
+        const code = await run("bind", "bot", () => send(target, () => settingsClientOf(hostKey).postFeishuBindCode(), "on-denial"));
         return canBind() ? code : null;
       },
-      resync: (targets) => {
-        const keys = targets.filter(writable);
+      resync: (requested) => {
+        const selected = targets.filter((target) => requested.includes(target.key) && writable(target.key));
+        const keys = selected.map((target) => target.key);
         if (!keys.length) return;
         const busyKey = keys.length === 1 ? `resync:${keys[0]}` : "resync:all";
         void run(busyKey, "bot", async () => {
           const settled = await Promise.allSettled(
-            keys.map((key) => writeStatus(qc, key, () => send(key, () => settingsClientOf(key).postFeishuResync(), "on-denial"), keep)),
+            selected.map((target) => writeStatus(qc, target, () => send(target, () => settingsClientOf(target.key).postFeishuResync(), "on-denial"))),
           );
           void invalidateAccount(qc);
           if (!mounted.current) return;
@@ -392,17 +406,18 @@ function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, identity:
         });
       },
       setPolicy: (key, policy) => {
-        if (!writable(key)) return;
+        const target = targetFor(key);
+        if (!target || !writable(key)) return;
         void run(`policy:${key}:${policy.pmId}`, `node:${key}`, async () => {
           try {
-            await send(key, () => settingsClientOf(key).putFeishuChatPolicy(policy), "caller");
+            await send(target, () => settingsClientOf(key).putFeishuChatPolicy(policy), "caller");
           } finally {
-            invalidateStatus(qc, key);
+            invalidateStatus(qc, target);
           }
         });
       },
     }),
-    [busy, errors, keep, local, qc, run, send, writable],
+    [busy, errors, keep, local, qc, run, send, targetFor, targets, writable],
   );
 }
 
@@ -411,13 +426,15 @@ type QueryLike = { data: FeishuStatusView | null | undefined; error: unknown; is
 /** Reuses the previous array while every computer's data and error are unchanged, so the view only rebuilds on real changes. */
 function createCombine() {
   let previous: readonly NodeResult[] = [];
+  const revoked = new Error("Channel access revoked");
   return (queries: readonly QueryLike[]) => {
     const next = queries.map((q, i) => {
       const last = previous[i];
       const retained = !q.isEnabled || !q.isFetchedAfterMount || (q.isFetching && last?.retained === true);
       const data = q.data ?? undefined;
-      if (last && last.data === data && last.error === q.error && last.retained === retained) return last;
-      return { data, error: q.error, retained };
+      const error = q.error ?? (q.data === null ? revoked : null);
+      if (last && last.data === data && last.error === error && last.retained === retained) return last;
+      return { data, error, retained };
     });
     if (previous.length !== next.length || next.some((item, i) => item !== previous[i])) previous = next;
     return { results: previous, fetching: queries.some((q) => q.isFetching) };
@@ -428,19 +445,15 @@ export function useFeishuChannels(devices: readonly SettingsComputer[] | null, a
   const qc = useHubQueryClient();
   const computers = devices === null || devices.length === 0 ? LOCAL_ONLY : devices;
   const accountKey = account?.state === "signed_in" ? account.accountId : account?.state ?? null;
-  const queryKeys = useMemo(() => computers.map((device) => {
-    const base = feishuStatusKey(device.key);
-    return keep ? [...base, "keep", accountKey, device.info.id, device.info.fingerprint] : base;
-  }), [computers, keep, accountKey]);
-  const identity = useMemo(() => keep ? hashKey(queryKeys) : null, [keep, queryKeys]);
+  const targets = useMemo(() => computers.map((device) => statusTarget(device, accountKey, keep)), [computers, keep, accountKey]);
   const [combine] = useState(createCombine);
   const { results, fetching } = useQueries(
     {
       queries: computers.map((device, i) => {
-        const queryKey = queryKeys[i]!;
+        const target = targets[i]!;
         return {
-          queryKey,
-          queryFn: statusQuery(qc, device.key, queryKey, keep),
+          queryKey: target.queryKey,
+          queryFn: statusQuery(qc, target),
           enabled: device.key === LOCAL_DEVICE || device.status === "online",
           retry: false,
           ...(keep ? { staleTime: 0 } : { gcTime: 0 }),
@@ -452,26 +465,28 @@ export function useFeishuChannels(devices: readonly SettingsComputer[] | null, a
     },
     qc,
   );
+  const previousTargets = useRef(targets);
   useEffect(() => {
+    const active = new Set(targets.map((target) => target.owner));
+    for (const old of previousTargets.current) {
+      if (!active.has(old.owner)) revokeStatus(qc, old, "removed");
+    }
+    previousTargets.current = targets;
     if (!keep) return;
-    const active = new Set(queryKeys.map(hashKey));
-    qc.removeQueries({
-      queryKey: ["feishu-status"],
-      predicate: (q) => q.queryKey[2] === "keep" && !q.getObserversCount() && !active.has(q.queryHash),
-    });
-    return () => qc.removeQueries({
-      queryKey: ["feishu-status"],
-      predicate: (q) => active.has(q.queryHash) && !q.getObserversCount() && q.state.data === null,
-    });
-  }, [keep, qc, queryKeys]);
+    return () => {
+      for (const target of targets) {
+        qc.removeQueries({ queryKey: target.queryKey, exact: true, predicate: (q) => !q.getObserversCount() && q.state.data === null });
+      }
+    };
+  }, [keep, qc, targets]);
   const view = useMemo(() => channelsViewOf(computers, results, account, keep), [computers, results, account, keep]);
   const previous = useRef(view.nodes);
   useEffect(() => {
     const pending = (node: FeishuNode) => feishuPending(node.status ?? undefined);
     if (!view.nodes.some(pending) && previous.current.some((old) =>
-      pending(old) && (!keep || view.nodes.some((node) => node.key === old.key && node.phase === "ready"))
-    )) refreshAll(qc);
+      pending(old) && view.nodes.some((node) => node.key === old.key && node.phase === "ready")
+    )) refreshAll(qc, targets);
     previous.current = view.nodes;
-  }, [view.nodes, keep, qc]);
-  return { view, fetching, actions: useChannelsActions(qc, view, identity, queryKeys) };
+  }, [view.nodes, qc, targets]);
+  return { view, fetching, actions: useChannelsActions(qc, view, targets) };
 }

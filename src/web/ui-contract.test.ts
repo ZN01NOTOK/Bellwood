@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import { readUiFiles } from "../../test/ui-graph.ts";
 import { legacyFindings } from "../../test/ui-legacy-guard.ts";
 import {
   ALLOWED_LINE_HEIGHTS,
@@ -1225,10 +1226,11 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
   it("matches legacy appearance and escape routes by file, reachability, kind and snippet", () => {
     const baseline = JSON.parse(readFileSync(join(REPO_ROOT, "test/ui-legacy-baseline.json"), "utf8")) as Record<string, number>;
-    const files = [...webFiles, join(REPO_ROOT, "vite.config.ts")];
-    const hits = legacyFindings(files.map((path) => [relative(REPO_ROOT, path).replaceAll("\\", "/"), readFileSync(path, "utf8")]));
-    expect(evaluateTightBaseline(hits, baseline)).toEqual([]);
+    const files = [...readUiFiles(REPO_ROOT)].filter(([path]) => /\.tsx?$/.test(path));
+    expect(evaluateTightBaseline(legacyFindings(files), baseline)).toEqual([]);
   });
+
+  const lookFindings = (...args: Parameters<typeof legacyFindings>) => legacyFindings(...args).filter(({ check }) => check !== "legacy-renders");
 
   it("charges the original TargetButton only until its implementation is activated in the registered file", () => {
     const file = UI_PARTS.button;
@@ -1262,7 +1264,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     const pending = { ...UI_PART_EXPORTS, button: { legacy: ["Button"], pending: ["TargetButton"] } };
     const promoted: typeof UI_PART_EXPORTS = { ...UI_PART_EXPORTS, button: { legacy: ["Button"], target: ["TargetButton"] } };
     const scan = (code: string, path: string = file, owners = promoted) =>
-      legacyFindings([[path, code]], owners).map(({ detail }) => detail);
+      lookFindings([[path, code]], owners).map(({ detail }) => detail);
     const previous = scan(button);
     const additions = scan(reference, file, pending);
     expect(previous).toHaveLength(2);
@@ -1288,9 +1290,9 @@ describe("UI TypeScript contract and enforcement guards", () => {
     const app: [string, string] = ["src/web/App.tsx", 'import "./components/SettingsDialog.tsx";'];
     const dialog: [string, string] = [desktop, 'export const D = <div className="bg-white" />;'];
     const entries = [read("vite.config.ts"), read(manifest), app, dialog];
-    const checks = (extra: [string, string][] = []) => legacyFindings([...entries, ...extra]).map(({ check }) => check);
+    const checks = (extra: [string, string][] = []) => lookFindings([...entries, ...extra]).map(({ check }) => check);
     expect(checks()).toEqual(['legacy-mobile:appearance:"#ffffff"', 'legacy-desktop:appearance:"bg-white"']);
-    expect(legacyFindings([dialog])[0]?.check).toMatch(/^legacy-unknown:/);
+    expect(lookFindings([dialog])[0]?.check).toMatch(/^legacy-unknown:/);
     expect(checks([["src/web/main.tsx", "import(path)"]])).toContain('legacy-unknown:appearance:"bg-white"');
     expect(checks([["src/web/main.tsx", 'export type { D } from "./components/SettingsDialog.tsx";']]))
       .toContain('legacy-desktop:appearance:"bg-white"');
@@ -1306,9 +1308,31 @@ describe("UI TypeScript contract and enforcement guards", () => {
     }
   });
 
+  it("counts a new icon file as target code, and its old siblings in a mixed file as debt", () => {
+    const icons = 'import { createElement } from "react"; const draw = () => createElement("svg"); export const Check = draw();';
+    const scan = (path: string, owner: (typeof UI_PART_EXPORTS)["icon"], key: "loader" | "button") =>
+      lookFindings([[path, icons]], { ...UI_PART_EXPORTS, [key]: owner }).map(({ detail }) => detail);
+    const debt = ['factory:createElement("svg")'];
+    expect(scan(UI_PARTS.button, { target: ["Check"] }, "button")).toEqual([]);
+    expect(scan(UI_PARTS.button, { target: ["Check"], legacy: ["Button"] }, "button")).toEqual(debt);
+    expect(scan(UI_PARTS.button, { pending: ["Check"] }, "button")).toEqual(debt);
+    expect(scan("src/web/other.ts", { target: ["Check"] }, "button")).toEqual(debt);
+  });
+
+  it("charges renamed factories, raw HTML and every new file that draws, but not data, hooks or providers", () => {
+    const scan = (file: string, code: string) => legacyFindings([[file, code]]).map(({ check }) => check);
+    expect(scan("src/web/a.ts", 'import { createElement as h } from "react"; export const A = () => h("p");'))
+      .toEqual(["legacy-renders", 'legacy-unknown:factory:h("p")']);
+    expect(scan("src/web/a.ts", 'export const put = (el: Element) => { el.innerHTML = "x"; };')).toEqual(["legacy-unknown:html:el.innerHTML"]);
+    expect(scan("src/web/a.tsx", "export const A = () => <p>Hi</p>;")).toEqual(["legacy-renders"]);
+    expect(scan("src/web/a.tsx", 'import { createContext } from "react"; const C = createContext(0); export const P = ({ children }) => <C.Provider value={1}>{children}</C.Provider>; export const useC = () => 1;'))
+      .toEqual([]);
+    expect(scan("src/web/next/chat/A.tsx", 'export const A = () => <p className="bg-red-500">Hi</p>;')).toEqual([]);
+  });
+
   it("never trades legacy hits across paths, kinds, snippets or mobile reachability", () => {
     const style = '<div className="bg-red-500" role="button" />';
-    const scan = (jsx: string, file = "a", type = "") => legacyFindings([
+    const scan = (jsx: string, file = "a", type = "") => lookFindings([
       ["src/web/App.tsx", `import ${type} { A } from "./${file}.tsx";`],
       [`src/web/${file}.tsx`, `export const A = <>${jsx}</>;`],
     ]);

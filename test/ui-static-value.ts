@@ -1,0 +1,163 @@
+import { objectPropertyKeyName, templateElementText, isAstNode, memberPropertyName, unwrapExpression, type AstNode } from "./ast-guard.ts";
+import { patternNames, walkRuntime, type UiModule } from "./ui-graph.ts";
+
+const MAX_BRANCHES = 256;
+
+/** What a file's names stand for. A name that is declared twice, reassigned or written to stays unknown. */
+export interface StaticScope {
+  readonly consts: ReadonlyMap<string, AstNode>;
+  /** How many times each name is bound in the file, imports included. */
+  readonly bindings: ReadonlyMap<string, number>;
+  /** True for a call whose arguments are class names. */
+  readonly isClassHelper: (callee: AstNode) => boolean;
+}
+
+export type StaticProp = readonly [name: string, value: unknown];
+
+export function staticScope(module: UiModule, isClassHelper: StaticScope["isClassHelper"]): StaticScope {
+  const consts = new Map<string, AstNode>();
+  const bindings = new Map<string, number>([...module.imports.keys()].map((name) => [name, 1]));
+  const written = new Set<string>();
+  const bind = (pattern: unknown): void => {
+    for (const name of patternNames(pattern)) bindings.set(name, (bindings.get(name) ?? 0) + 1);
+  };
+  const write = (target: unknown): void => {
+    let node = unwrapExpression(target);
+    while (node?.type === "MemberExpression") node = unwrapExpression(node.object);
+    if (node?.type === "Identifier") written.add(node.name as string);
+  };
+  walkRuntime(module.program, (node) => {
+    if (node.type === "VariableDeclaration") {
+      for (const { id, init } of node.declarations as unknown as { id: AstNode; init: unknown }[]) {
+        bind(id);
+        if (node.kind === "const" && id.type === "Identifier" && isAstNode(init)) consts.set(id.name as string, init);
+      }
+    } else if (/Function/.test(node.type)) {
+      bind(node.id);
+      (node.params as unknown[]).forEach(bind);
+    } else if (/^Class/.test(node.type)) bind(node.id);
+    else if (node.type === "CatchClause") bind(node.param);
+    else if (node.type === "AssignmentExpression") write(node.left);
+    else if (node.type === "UpdateExpression" || (node.type === "UnaryExpression" && node.operator === "delete")) write(node.argument);
+    else if (node.type === "CallExpression" && unwrapExpression(node.callee)?.type === "MemberExpression") {
+      const callee = unwrapExpression(node.callee)!;
+      if ((callee.object as AstNode).name === "Object") write((node.arguments as unknown[])[0]);
+      else if (/^(?:push|unshift|splice|fill|copyWithin|sort|reverse)$/.test(memberPropertyName(callee) ?? "")) write(callee.object);
+    }
+  });
+  for (const name of written) {
+    const init = unwrapExpression(consts.get(name));
+    if (init?.type === "Identifier") written.add(init.name as string);
+  }
+  for (const name of [...consts.keys()]) if (written.has(name) || bindings.get(name) !== 1) consts.delete(name);
+  return { consts, bindings, isClassHelper };
+}
+
+/** Every expression a value can be, with constants followed. Null means it cannot be told from the source. */
+export function branchesOf(scope: StaticScope, value: unknown, depth = 0): AstNode[] | null {
+  const node = unwrapExpression(value);
+  if (!node || depth > 20) return null;
+  const all = (...parts: unknown[]): AstNode[] | null => {
+    const lists = parts.map((part) => branchesOf(scope, part, depth + 1));
+    return lists.includes(null) ? null : (lists as AstNode[][]).flat();
+  };
+  if (node.type === "ConditionalExpression") return all(node.consequent, node.alternate);
+  if (node.type === "LogicalExpression") {
+    const right = all(node.right);
+    if (node.operator === "&&") return right && [{ type: "Literal", value: false, start: node.start, end: node.end }, ...right];
+    return right && all(node.left, node.right);
+  }
+  if (node.type === "Identifier") {
+    if (node.name === "undefined") return [node];
+    const init = scope.consts.get(node.name as string);
+    return init ? branchesOf(scope, init, depth + 1) : null;
+  }
+  if (node.type === "MemberExpression") {
+    const key = memberPropertyName(node);
+    const values: AstNode[] = [];
+    for (const object of branchesOf(scope, node.object, depth + 1) ?? [null]) {
+      if (object?.type !== "ObjectExpression") return null;
+      const props = propsOf(scope, object, depth + 1);
+      const picked = props?.filter(([name]) => key === null || name === key);
+      if (!picked || (key !== null && picked.length === 0)) return null;
+      for (const [, item] of picked) {
+        const found = branchesOf(scope, item, depth + 1);
+        if (!found) return null;
+        values.push(...found);
+      }
+    }
+    return values;
+  }
+  return [node];
+}
+
+const isEmpty = (node: AstNode): boolean =>
+  (node.type === "Identifier" && node.name === "undefined") || (node.type === "Literal" && (node.value === null || typeof node.value === "boolean"));
+
+/** Every string a value can be. An absent value counts as an empty string. */
+export function stringsOf(scope: StaticScope, value: unknown, depth = 0): string[] | null {
+  const nodes = branchesOf(scope, value, depth);
+  if (!nodes) return null;
+  const join = (left: string[], right: string[] | null): string[] | null =>
+    right && left.length * right.length <= MAX_BRANCHES ? left.flatMap((a) => right.map((b) => a + b)) : null;
+  const out: string[] = [];
+  for (const node of nodes) {
+    let found: string[] | null = null;
+    if (isEmpty(node)) found = [""];
+    else if (node.type === "Literal" && (typeof node.value === "string" || typeof node.value === "number")) found = [String(node.value)];
+    else if (node.type === "TemplateLiteral") {
+      found = [""];
+      (node.quasis as unknown[]).forEach((quasi, i) => {
+        found = found && join(found, [templateElementText(quasi) ?? ""]);
+        const part = (node.expressions as unknown[])[i];
+        if (part && found) found = join(found, stringsOf(scope, part, depth + 1));
+      });
+    } else if (node.type === "BinaryExpression" && node.operator === "+") {
+      const left = stringsOf(scope, node.left, depth + 1);
+      found = left && join(left, stringsOf(scope, node.right, depth + 1));
+    } else if (node.type === "CallExpression" && scope.isClassHelper(node.callee as AstNode)) {
+      found = classArguments(scope, node.arguments as unknown[], depth + 1);
+    }
+    if (!found) return null;
+    out.push(...found);
+  }
+  return out;
+}
+
+function classArguments(scope: StaticScope, args: readonly unknown[], depth: number): string[] | null {
+  const out: string[] = [];
+  for (const arg of args) {
+    for (const node of branchesOf(scope, arg, depth) ?? [null]) {
+      const props = node?.type === "ObjectExpression" ? propsOf(scope, node, depth) : undefined;
+      const found =
+        node === null ? null
+        : props !== undefined ? props && props.map(([name]) => name)
+        : node.type === "ArrayExpression" ? classArguments(scope, node.elements as unknown[], depth + 1)
+        : stringsOf(scope, node, depth + 1);
+      if (!found) return null;
+      out.push(...found);
+    }
+  }
+  return out;
+}
+
+/** Every property an object can have, with spreads and conditions opened. Null when one of them is unknown. */
+export function propsOf(scope: StaticScope, value: unknown, depth = 0): StaticProp[] | null {
+  const out: StaticProp[] = [];
+  for (const node of branchesOf(scope, value, depth) ?? [null]) {
+    if (node && isEmpty(node)) continue;
+    if (node?.type !== "ObjectExpression") return null;
+    for (const prop of node.properties as AstNode[]) {
+      if (prop.type === "SpreadElement") {
+        const nested = propsOf(scope, prop.argument, depth + 1);
+        if (!nested) return null;
+        out.push(...nested);
+        continue;
+      }
+      const name = objectPropertyKeyName(prop);
+      if (name === null || prop.kind !== "init") return null;
+      out.push([name, prop.value]);
+    }
+  }
+  return out;
+}

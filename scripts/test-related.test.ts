@@ -520,7 +520,10 @@ process.exit(code);
       "docs/ui-standard.md",
       "vite.config.ts",
       "test/ui-legacy-guard.ts",
+      "test/ui-graph.ts",
       "test/ui-legacy-baseline.json",
+      "src/web/next/chat/screens.ts",
+      "src/web/next/chat/layout.css",
       "src/web/components/NewPmDialog.tsx",
       "src/shared/ui-tokens.ts",
       "src/shared/ui-rules.ts",
@@ -539,6 +542,15 @@ process.exit(code);
     });
     expect(backendPlan.testFiles).not.toContain("src/web/ui-contract.test.ts");
     expect(ALWAYS_RUN_TESTS).not.toContain("src/web/ui-contract.test.ts");
+  });
+
+  it("selects the desktop migration tests when a check or the part registry changes", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = [...trackedTestFiles(), "test/ui-view-guard.test.ts", "scripts/ui-debt-check.test.ts"];
+    const select = (source: string) => selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS }).testFiles;
+    for (const source of ["src/shared/ui-target.ts", "test/ui-view-guard.ts", "test/ui-graph.ts", "test/ui-area-css.ts", "test/ui-static-value.ts", "test/ui-settings-row-guard.ts", "test/ui-legacy-guard.ts"]) {
+      expect(select(source), source).toEqual(expect.arrayContaining(["src/web/ui-contract.test.ts", "src/web/web-guard.test.ts", "test/ui-view-guard.test.ts", "scripts/ui-debt-check.test.ts"]));
+    }
   });
 
   it("selects src/web/settings-model.test.ts when src/web/ui/button.tsx changes without widening to unrelated primitives", async () => {

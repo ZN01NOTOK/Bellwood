@@ -8,6 +8,7 @@
     "src/vendors/*/{daemon,paths}.ts",
     "scripts/*.ts",
     "src/web/bench/*.tsx",
+    "src/web/next/*/screens.ts",
     "test/smoke/{main,auto-renew,multi-vendor,skill-carryover}.ts",
     "test/eval/{cli,run.eval}.ts",
     "test/eval/fakes/{gh,record}.ts",

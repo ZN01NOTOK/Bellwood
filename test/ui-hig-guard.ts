@@ -25,6 +25,7 @@ export interface HigGuardHit {
     | "tsx-off-grid-spacing"
     | "tsx-button-icon"
     | `legacy-${"mobile" | "desktop" | "unknown"}:${string}`
+    | "legacy-renders"
     | `tsx-own-${OwnPart}`;
   readonly line: number;
   readonly detail: string;

@@ -22,6 +22,8 @@ import {
   findTsxOffGridSpacing,
   findTsxOwnParts,
 } from "../../test/ui-hig-guard.ts";
+import { readUiFiles } from "../../test/ui-graph.ts";
+import { checkUiViews, formatViewIssue } from "../../test/ui-view-guard.ts";
 import { ALLOWED_TAILWIND_RADII, FORBIDDEN_SCARLET_HEXES } from "../shared/ui-tokens.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
 import { buttonVariants } from "./ui/button.tsx";
@@ -1651,6 +1653,10 @@ describe("web-guard：src/web 代码守卫", () => {
     for (const [label, tsxSnippet] of badTsxCases) {
       expect(findAccentSideBars("bad.tsx", tsxSnippet, false), label).toHaveLength(1);
     }
+  });
+
+  it("keeps new desktop views on registered parts, and the outgoing code and mobile apart from them", () => {
+    expect(checkUiViews(readUiFiles(resolve("."))).map(formatViewIssue)).toEqual([]);
   });
 
   it("takes controls, drawings and alerts from src/web/ui: what a screen still draws for itself only goes down", () => {

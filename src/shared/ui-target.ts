@@ -364,3 +364,17 @@ export const TARGET_RULES = [
     retires: [],
   },
 ] as const satisfies readonly TargetRule[];
+
+/** The desktop is moved in four areas. Each one owns its folder, its views and the layout classes with its prefix. */
+export const UI_AREAS = {
+  settings: { dir: "src/web/next/settings", prefix: "ns-" },
+  profile: { dir: "src/web/next/profile", prefix: "np-" },
+  chat: { dir: "src/web/next/chat", prefix: "nc-" },
+  workbench: { dir: "src/web/next/workbench", prefix: "nw-" },
+} as const;
+
+/** One view in the screens.ts of its area. `file` is relative to the area folder and `name` is a named export of that file. */
+export interface UiScreen {
+  readonly file: string;
+  readonly name: string;
+}

@@ -37,6 +37,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          # HEAD^1 is the base commit this change is merged into.
+          fetch-depth: 2
 
       - uses: pnpm/action-setup@v4
 
@@ -67,6 +70,10 @@ jobs:
       - name: Lint
         if: matrix.shard == '1/4'
         run: pnpm lint
+
+      - name: Compare old UI with the base
+        if: matrix.shard == '1/4'
+        run: node scripts/ui-debt-check.ts --base HEAD^1
 
       - name: Install sandbox apt packages
         uses: ./.github/actions/apt-install

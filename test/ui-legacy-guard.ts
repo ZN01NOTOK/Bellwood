@@ -1,8 +1,9 @@
 import { posix } from "node:path";
-import { parseSync, Visitor, type Node } from "oxc-parser";
+import { Visitor, type Node, type parseSync } from "oxc-parser";
 import { UI_PART_EXPORTS, UI_PARTS } from "../src/shared/ui-target.ts";
-import { staticStringValue } from "./ast-guard.ts";
+import { memberPropertyName, staticStringValue } from "./ast-guard.ts";
 import { lineNumberAt } from "./css-guard.ts";
+import { buildUiGraph, drawsItself, isPartFile, NEXT_DIR, REACT_FACTORIES } from "./ui-graph.ts";
 import type { HigGuardHit } from "./ui-hig-guard.ts";
 
 const APP = "src/web/App.tsx";
@@ -44,6 +45,8 @@ function targetImplementations(file: string, program: Program, owners: typeof UI
   const key = (Object.keys(UI_PARTS) as (keyof typeof UI_PARTS)[]).find((part) => UI_PARTS[part] === file);
   const active = key && owners[key].target;
   if (!active?.length) return [];
+  // A file without old exports holds nothing of the outgoing look, so its helpers belong to its target exports.
+  if (!owners[key!].legacy?.length) return [program as unknown as Node];
   const implementations: Node[] = [];
   for (const statement of program.body) {
     if (statement.type !== "ExportNamedDeclaration") continue;
@@ -60,9 +63,12 @@ function targetImplementations(file: string, program: Program, owners: typeof UI
 const appearance = /(?:^|[\s:])(?:bg-|text-|font-|leading-|tracking-|border(?:-|\b)|rounded|ring-|shadow|outline-|opacity-|fill-|stroke-|decoration-|animate-|transition-|duration-|ease-)|#[\da-f]{6}\b|var\(--/i;
 const interactive = /^(?:on(?:Click|DoubleClick|Key|Pointer|Mouse|Touch|Drag|Drop|Focus|Blur|Submit|Change|Input)|contentEditable|tabIndex)/;
 
-function findings(file: string, source: string, program: Program, owners: typeof UI_PART_EXPORTS, imports: Set<string>) {
+function findings(file: string, source: string, program: Program, module: ReturnType<typeof parseSync>["module"], owners: typeof UI_PART_EXPORTS, imports: Set<string>) {
   const hits: Omit<HigGuardHit, "check">[] = [];
   const targets = targetImplementations(file, program, owners);
+  const factories = new Set(module.staticImports.flatMap(({ entries, moduleRequest }) =>
+    /^react(?:\/|$)/.test(moduleRequest.value) ? entries.filter((e) => REACT_FACTORIES.has(e.importName.name ?? "")).map((e) => e.localName.value) : [],
+  ));
   let unresolvedImport = false;
   let coveredUntil = 0;
   function record(kind: string, node: Node) {
@@ -99,7 +105,10 @@ function findings(file: string, source: string, program: Program, owners: typeof
     },
     CallExpression(node) {
       const callee = source.slice(node.callee.start, node.callee.end);
-      if (/(?:^|\.)(?:createElement|cloneElement|jsx|jsxs|jsxDEV)$/.test(callee)) record("factory", node);
+      if (factories.has(callee) || /(?:^|\.)(?:createElement|cloneElement|jsx|jsxs|jsxDEV)$/.test(callee)) record("factory", node);
+    },
+    MemberExpression(node) {
+      if (/^(?:innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe)$/.test(memberPropertyName(node) ?? "")) record("html", node);
     },
     ImportExpression(node) {
       const path = staticStringValue(node.source);
@@ -117,21 +126,26 @@ export function legacyFindings(sources: Iterable<[string, string]>, owners = UI_
   const mobile = new Set([APP, "src/web/main.tsx", "src/web/sw.ts", "vite.config.ts"]);
   const unresolved = new Set<string>();
   const hits: Omit<HigGuardHit, "check">[] = [];
-  for (const [file, source] of sources) {
-    const parsed = parseSync(file, source);
-    if (parsed.errors.length) throw new Error(`${file}: ${parsed.errors[0]!.message}`);
+  const renderers: HigGuardHit[] = [];
+  const graph = buildUiGraph(new Map(sources), owners);
+  for (const parsed of graph.modules.values()) {
+    const { file, source } = parsed;
     if (file.startsWith("src/web/mobile/")) mobile.add(file);
     const dependencies = runtimeImports(file, parsed.module, desktop);
     edges.set(file, dependencies);
-    const found = findings(file, source, parsed.program, owners, dependencies);
+    const found = findings(file, source, parsed.program as unknown as Program, parsed.module, owners, dependencies);
     if (found.unresolvedImport) unresolved.add(file);
-    if (file.startsWith("src/web/")) hits.push(...found.hits);
+    if (!file.startsWith("src/web/") || file.startsWith(NEXT_DIR)) continue;
+    hits.push(...found.hits);
+    // A new file that draws has to be a registered part or a view under next/.
+    const drawing = isPartFile(file) ? null : drawsItself(graph, parsed);
+    if (drawing) renderers.push({ file, check: "legacy-renders", line: lineNumberAt(source, drawing.start), detail: "draws outside UI_PARTS and next/" });
   }
   followImports(mobile, edges);
   if ([...unresolved].some((file) => mobile.has(file))) desktop.clear();
   else followImports(desktop, edges);
-  return hits.map((hit) => {
+  return [...renderers, ...hits.map((hit): HigGuardHit => {
     const scope = mobile.has(hit.file) ? "mobile" : desktop.has(hit.file) ? "desktop" : "unknown";
     return { ...hit, check: `legacy-${scope}:${hit.detail}` };
-  });
+  })];
 }

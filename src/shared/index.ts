@@ -62,5 +62,6 @@ export * from "./worker-role-name.ts";
 export * from "./worker-roles.ts";
 export * from "../vendors/registry.ts";
 export * from "./vendors.ts";
+export * from "./waiting-cards.ts";
 export * from "./win32-mxc.ts";
 export * from "./write-scope.ts";

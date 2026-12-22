@@ -538,7 +538,7 @@ describe("peer HTTP recovery", () => {
       expect(await (await request("state")).text()).toBe("{}");
       seen.length = 0;
     };
-    for (const path of ["state", "pms/1/pending-cards", "pms/2/task-groups", "pms/1/completed", "conversations/3/messages?before=5"]) {
+    for (const path of ["state", "pms/1/pending-cards", "pms/1/pending-cards?view=waiting&cursor=1.0.5.50.mac", "pms/2/task-groups", "pms/1/completed", "conversations/3/messages?before=5"]) {
       await warm();
       resets = 1;
       expect((await request(path)).status, path).toBe(200);

@@ -13,9 +13,11 @@ import {
   type FileAction,
   type FileActionResponse,
   type FilesResponse,
+  type PendingCard,
   type PostMessageResponse,
   type RewindMessageResponse,
   type StopConversationResponse,
+  type WaitingCardsPage,
 } from "../../shared/index.ts";
 import {
   FILE_ACTIONS_UNAVAILABLE_MESSAGE,
@@ -105,7 +107,15 @@ export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): v
     return ledger.lookupConversations({ ids: parseIdList(ids, "ids"), workerIds: parseIdList(workerIds, "workerIds") });
   });
 
-  routes.get("/api/pms/:id/pending-cards", async (req) => ledger.pendingCards(idParam(req.params, "pm id")));
+  routes.get("/api/pms/:id/pending-cards", async (req): Promise<PendingCard[] | WaitingCardsPage> => {
+    const pmId = idParam(req.params, "pm id");
+    const { view, cursor } = req.query as { view?: unknown; cursor?: unknown };
+    if (view === undefined) return ledger.pendingCards(pmId);
+    if (view !== "waiting" || (cursor !== undefined && typeof cursor !== "string")) {
+      throw new LedgerRequestError("invalid", "view must be waiting and cursor must be a string");
+    }
+    return ledger.waitingCards(pmId, cursor ?? null);
+  });
 
   routes.get("/api/pms/:id/task-groups", async (req) => {
     const query = { ...(req.query as Record<string, unknown>) };

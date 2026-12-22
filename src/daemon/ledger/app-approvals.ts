@@ -65,8 +65,8 @@ export interface AppApprovalStore {
 
   getById(id: AppApprovalId): AppApprovalRecord | null;
 
-  /** Postcondition: returns up to PENDING_APP_APPROVALS_SNAPSHOT_MAX pending rows for open Workers, newest first. */
-  listPendingSummaries(): AppApprovalSummary[];
+  /** Postcondition: returns up to limit pending rows for open Workers, newest first. */
+  listPendingSummaries(limit?: number): AppApprovalSummary[];
 
   /**
    * Precondition: called only from the authenticated ui-server route.
@@ -120,7 +120,7 @@ function eligibleWorker(db: Db, request: AppApprovalRequest): RequestWorker | un
   return configured.mode === "custom" && configured.allow.includes(request.capability) ? worker : undefined;
 }
 
-function summaryOf(row: AppApprovalRecord): AppApprovalSummary {
+export function appApprovalSummary(row: AppApprovalRecord): AppApprovalSummary {
   const { id, workerId, workerTitle, pmId, conversationId, messageId, vendor, appId, appName, riskLevel, warning, status, createdAt, expiresAt } = row;
   return { id, workerId, workerTitle, pmId, conversationId, messageId, vendor, appId, appName, riskLevel, warning, status, createdAt, expiresAt };
 }
@@ -222,9 +222,9 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         return { kind: "pending", approvalId, expiresAt };
       });
     },
-    listPendingSummaries() {
+    listPendingSummaries(limit = PENDING_APP_APPROVALS_SNAPSHOT_MAX) {
       return db.all<ApprovalRow>(`${SELECT} WHERE a.status = 'pending' AND w.status = 'open' AND a.expires_at > ?
-        ORDER BY a.id DESC LIMIT ?`, now(), PENDING_APP_APPROVALS_SNAPSHOT_MAX).map(summaryOf);
+        ORDER BY a.id DESC LIMIT ?`, now(), limit).map(appApprovalSummary);
     },
     decide(id, input) {
       return write((p) => {

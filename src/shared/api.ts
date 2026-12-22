@@ -49,6 +49,7 @@ import type { AgentVendor, ModelCatalog, QuotaWindowKey } from "./vendors.ts";
 import type { FileAction } from "./preview.ts";
 import type { ServerInfo } from "./server-info.ts";
 import type { DeviceFingerprint, MeshLinkKind } from "./mesh.ts";
+import type { WaitingCoverage } from "./waiting-cards.ts";
 import type { WorkerPick } from "./worker.ts";
 import type { TurnId, TurnSummary } from "./turn.ts";
 import {
@@ -77,6 +78,8 @@ export const API_PATHS = {
   renameConversation: (conversationId: ConversationId) => `/api/conversations/${conversationId}/title`,
   pms: "/api/pms",
   pendingCards: (pmId: PmId) => `/api/pms/${pmId}/pending-cards`,
+  waitingCards: (pmId: PmId, cursor: string | null = null) =>
+    `/api/pms/${pmId}/pending-cards?${new URLSearchParams({ view: "waiting", ...(cursor !== null && { cursor }) })}`,
   taskGroups: (pmId: PmId, query: WorkQuery = {}) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
@@ -220,15 +223,6 @@ export const API_PATHS = {
   providerAuthLogout: (vendor: string) => `/api/providers/${encodeURIComponent(vendor)}/auth/logout`,
 } as const;
 
-export interface PendingCard {
-  askMessageId: MessageId;
-  question: string;
-  createdAt: number;
-  sandboxApprovalId?: number;
-  blockerId?: number;
-  expiresAt?: number;
-}
-
 export interface StopConversationResponse {
   stopId: StopId | null;
 }
@@ -267,6 +261,8 @@ export interface StateSnapshot {
   activeTaskGraphs: TaskGraph[];
   pendingSandboxApprovals?: SandboxApprovalSummary[];
   pendingAppApprovals?: AppApprovalSummary[];
+  /** Absent on a computer that cannot page its waiting cards. */
+  waitingCoverage?: WaitingCoverage;
   server: ServerInfo;
   bootId?: string;
 }

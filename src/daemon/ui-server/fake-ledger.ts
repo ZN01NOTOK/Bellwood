@@ -711,6 +711,7 @@ export class FakeLedger {
       messagesAfter: unused("messagesAfter"),
       lookupConversations: (q) => this.lookupConversations(q),
       pendingCards: () => [],
+      waitingCards: unused("waitingCards"),
       taskGroupPage: unused("taskGroupPage"),
       completedWork: (p, c, l) => this.completedWork(p, c, l),
       currentChangeSeq: () => this.currentSeq,

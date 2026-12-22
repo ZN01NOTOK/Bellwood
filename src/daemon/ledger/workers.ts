@@ -2,8 +2,8 @@ import { createBranchOwners } from "./branch-owners.ts";
 import { workWindow } from "./work-window.ts";
 import { taskGroupPage } from "./task-group-pages.ts";
 import { setGroupIn } from "./task-groups.ts";
-import type { PmId } from "../../shared/index.ts";
-import { pendingCardsOfPm } from "./pending-cards.ts";
+import { PENDING_APP_APPROVALS_SNAPSHOT_MAX, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX, type PmId, type RouterSlice, type WaitingCoverage } from "../../shared/index.ts";
+import { createWaitingCards, pendingCardsOfPm } from "./pending-cards.ts";
 import { createSideChatOperations } from "./workers/side-chat.ts";
 import type { LedgerContext } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
@@ -71,10 +71,19 @@ export function createLedgerWorkers(
     appApprovals: w.appApprovals.broker,
     decideAppApproval: w.appApprovals.store.decide,
     pendingCards: (pmId: PmId) => pendingCardsOfPm(ctx, pmId),
-    approvalSnapshot() {
-      const pendingSandboxApprovals = w.sandboxApprovals.listPendingSummaries();
-      const pendingAppApprovals = w.appApprovals.store.listPendingSummaries();
+    waitingCards: createWaitingCards(ctx, { sandbox: w.sandboxApprovals, app: w.appApprovals.store }),
+    waitingSnapshot({ router, decisionsTruncated }: { router: RouterSlice; decisionsTruncated: boolean }) {
+      const sandbox = w.sandboxApprovals.listPendingSummaries(PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX + 1);
+      const app = w.appApprovals.store.listPendingSummaries(PENDING_APP_APPROVALS_SNAPSHOT_MAX + 1);
+      const pendingSandboxApprovals = sandbox.slice(0, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX);
+      const pendingAppApprovals = app.slice(0, PENDING_APP_APPROVALS_SNAPSHOT_MAX);
+      const waitingCoverage: WaitingCoverage = {
+        version: 1, decisionsTruncated,
+        sandboxTruncated: sandbox.length > pendingSandboxApprovals.length, appTruncated: app.length > pendingAppApprovals.length,
+        serverNow: ctx.now(),
+      };
       return {
+        router, waitingCoverage,
         ...(pendingSandboxApprovals.length > 0 ? { pendingSandboxApprovals } : {}),
         ...(pendingAppApprovals.length > 0 ? { pendingAppApprovals } : {}),
       };

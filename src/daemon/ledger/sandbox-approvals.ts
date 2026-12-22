@@ -82,9 +82,9 @@ export interface SandboxApprovalStore {
 
   /**
    * Precondition: called for snapshot assembly.
-   * Postcondition: returns up to PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX pending approvals for open Workers, newest first.
+   * Postcondition: returns up to limit pending approvals for open Workers, newest first.
    */
-  listPendingSummaries(): SandboxApprovalSummary[];
+  listPendingSummaries(limit?: number): SandboxApprovalSummary[];
 
   /**
    * Precondition: workerId is a valid WorkerId.
@@ -127,6 +127,11 @@ function toApproval({ capabilitiesJson, workerStatus: _workerStatus, ...row }: A
   return { ...row, capabilities: capabilitiesSchema.parse(JSON.parse(capabilitiesJson)) };
 }
 
+export function sandboxApprovalSummary(record: SandboxApprovalRecord): SandboxApprovalSummary {
+  const { decidedBy: _by, decisionClientId: _client, decidedAt: _decided, revokedAt: _revoked, updatedAt: _updated, stepId: _step, ...summary } = record;
+  return summary;
+}
+
 const APPROVED_LABEL = "Approved";
 const REJECTED_LABEL = "Rejected";
 
@@ -156,13 +161,9 @@ export function createSandboxApprovalStore(deps: SandboxApprovalsDeps): SandboxA
     },
     getByWorkerId: (id) => read(byWorker(id)),
     getById,
-    listPendingSummaries() {
+    listPendingSummaries(limit = PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX) {
       return db.all<ApprovalRow>(`${APPROVAL_SELECT} WHERE a.status = 'pending' AND w.status = 'open'
-        ORDER BY a.id DESC LIMIT ?`, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX)
-        .map((row) => {
-          const { decidedBy: _by, decisionClientId: _client, decidedAt: _decided, revokedAt: _revoked, updatedAt: _updated, stepId: _step, ...summary } = toApproval(row);
-          return summary;
-        });
+        ORDER BY a.id DESC LIMIT ?`, limit).map((row) => sandboxApprovalSummary(toApproval(row)));
     },
     isPendingForWorker: (id) => sandboxApprovalPending(db, id),
     isPendingForStep: (id) => sandboxApprovalPendingForStep(db, id),

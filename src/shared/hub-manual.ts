@@ -37,7 +37,6 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     seats: ["pm"],
     usage: () => `
   - \`${HUB} worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`${HUB} help worker\`
-  - 独立审查在派工时加 \`--review-branch <分支> --expect-commit <完整提交号>\`，可选本地或指定远端及 PR。只读检出，不跑准备命令。用 \`${HUB} worker show <编号>\` 核对目标、核验状态和原报告结论。仅核验成功的结论适用于对应提交，收工不代表通过。
   - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`end <编号>\`：收工；\`max-time <编号> <时长>\`：重计时
   - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\`：查状态、原文和步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）`,
     what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",
@@ -58,7 +57,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     seats: ["pm"],
     usage: graphUsage,
     what: "把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。",
-    when: "活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。只审指定版本时直接派独立审查 Worker。",
+    when: "活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。",
     visible: "工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 `graph finish` 收尾，摘要自动同步给总助。",
   },
   {

@@ -132,7 +132,7 @@ export function insertReport(
   if (review?.independent) {
     return insertReviewReportIn(w, p, worker, {
       ...report, prUrl, source: reportMessage?.id ?? null, parsed, body: note ? `${note}\n\n${body}` : body,
-      incomplete: !!note || !!opts?.hasPendingFollowup,
+      incomplete: !!note,
     });
   }
   const graphHandling = w.options.taskGraphs?.onWorkerTurnReportIn(

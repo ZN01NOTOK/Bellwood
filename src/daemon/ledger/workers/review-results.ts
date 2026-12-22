@@ -26,6 +26,17 @@ function sourceTurn(db: Db, session: AgentSessionRow, source: number | null) {
     "SELECT id,outcome FROM turns WHERE session_id=? AND reply_message_id=? ORDER BY id DESC LIMIT 1", session.id, source);
 }
 
+/** A queued input can be read after a report with a higher id, so only its recorded place in the turn proves the report covers it. */
+function hasUncoveredInput(db: Db, worker: WorkerDbRow, turnId: number, source: number | null): boolean {
+  return db.get(
+    `SELECT 1 FROM turn_inputs i JOIN messages m ON m.id=i.message_id
+      WHERE i.turn_id=? AND m.sender IN ('pm','user') AND coalesce(i.after_message_id>=?,1)
+     UNION ALL
+     SELECT 1 FROM messages WHERE conversation_id=? AND sender IN ('pm','user') AND status IN ('queued','delivered','processing') LIMIT 1`,
+    turnId, source, worker.worker_conversation_id,
+  ) !== undefined;
+}
+
 function invalidReason(parsed: ParsedWorkerReport, sha: string, incomplete: boolean) {
   if (incomplete) return "本轮中断、已被替代或仍有待处理输入";
   if (parsed.kind !== "ok") return "汇报格式无效";
@@ -47,7 +58,8 @@ export function insertReviewReportIn(w: WorkersCtx, p: Pending, worker: WorkerDb
   const revision = inputRevision(db, worker);
   const group = currentGroup(db, worker.id) ?? null;
   const sha = worker.base_commit!;
-  const reason = invalidReason(parsed, sha, input.incomplete || turn?.outcome !== "ok" || revision > turnMessageId);
+  const incomplete = input.incomplete || turn?.outcome !== "ok" || revision > turnMessageId || hasUncoveredInput(db, worker, turn.id, source);
+  const reason = invalidReason(parsed, sha, incomplete);
   const fact: ReviewFact = { sha, verification: reason ? "invalid" : "pending", reason, checkedAt: null };
   const verdict = parsed.kind === "ok" ? parsed.report.verdict : null;
   const commit = parsed.kind === "ok" ? parsed.report.verifiedCommit : null;

@@ -1,6 +1,6 @@
 import { UI_ROW_CONTROLS } from "../src/shared/ui-target.ts";
 import { isAstNode, objectPropertyKeyName, unwrapExpression, type AstNode } from "./ast-guard.ts";
-import { visibleHeadings, type HeadingContext } from "./ui-heading-guard.ts";
+import { mayHide, visibleHeadings, type HeadingContext } from "./ui-heading-guard.ts";
 import { branchesOf, finalValues, isEmpty, propsOf, stringsOf, tagsIn, type StaticProp } from "./ui-static-value.ts";
 
 export interface RowContext extends HeadingContext {
@@ -34,14 +34,16 @@ const elementOf = (node: AstNode): AstNode | null => (node.type === "JSXElement"
 function controlIssue(context: RowContext, value: unknown, { required = false, trigger = false } = {}): string | null {
   const nodes = branchesOf(context.scope, value);
   if (!nodes) return UNREADABLE;
+  const missing = trigger ? "a menu or a popover shows its button in every state" : "each column shows one control in every state";
   for (const node of nodes) {
     if (isEmpty(node)) {
       if (!required) continue;
-      return trigger ? "a menu or a popover shows its button in every state" : "each column has one control in every state";
+      return missing;
     }
     const opening = elementOf(node);
     const kind = opening && KIND_OF.get(context.partOf(opening.name as AstNode)?.name ?? "");
     if (!kind) return NOT_A_CONTROL;
+    if (required && mayHide(context, opening!)) return missing;
     if (trigger && kind !== "button") return `a menu or a popover opens from ${UI_ROW_CONTROLS.button.join(" or ")}`;
     if (kind === "opener") {
       const triggers = triggersOf(context, node);
@@ -66,7 +68,8 @@ function triggersOf(context: RowContext, element: AstNode): unknown[] | null {
     if (names.length > 0 && names.every((name) => name === "PopoverTrigger")) found.push(states);
     else if (names.length === 0 || !names.every((name) => name === "" || name === "TargetPopoverContent")) return null;
   }
-  const buttons = found.length === 1 ? found[0]!.map((node) => shown(node.children)) : [];
+  const isShown = found.flat().every((node) => !mayHide(context, elementOf(node)!));
+  const buttons = found.length === 1 && isShown ? found[0]!.map((node) => shown(node.children)) : [];
   return buttons.length > 0 && buttons.every((children) => children.length === 1) ? buttons.map(([button]) => contentOf(button)) : null;
 }
 

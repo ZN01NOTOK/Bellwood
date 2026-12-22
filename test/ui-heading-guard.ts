@@ -1,7 +1,7 @@
 import { memberPropertyName, unwrapExpression, type AstNode } from "./ast-guard.ts";
 import { originOf, walkRuntime, type UiGraph, type UiModule } from "./ui-graph.ts";
 import { indexOf } from "./ui-module-uses.ts";
-import { branchesOf, finalValues, functionOf, isEmpty, stringsOf, type StaticScope } from "./ui-static-value.ts";
+import { branchesOf, drawsNothing, finalValues, functionOf, isEmpty, stringsOf, type StaticScope } from "./ui-static-value.ts";
 
 export interface HeadingContext {
   readonly graph: UiGraph;
@@ -51,9 +51,9 @@ function localFunction({ scope }: HeadingContext, name: AstNode | undefined): As
   return decl ? functionOf(decl) : null;
 }
 
-/** The one place that decides whether an element takes itself and everything in it off the screen in some state. */
-function mayHide({ scope, hiddenClasses }: HeadingContext, opening: AstNode): boolean {
-  const some = (name: string, hides: (value: AstNode) => boolean): boolean => finalValues(scope, opening, name)?.some((value) => value !== undefined && hides(value)) ?? true;
+/** The one place that decides whether an element takes itself and everything in it off the screen in some state. A spread that cannot be read has its own report. */
+export function mayHide({ scope, hiddenClasses }: HeadingContext, opening: AstNode): boolean {
+  const some = (name: string, hides: (value: AstNode) => boolean): boolean => finalValues(scope, opening, name)?.some((value) => value !== undefined && hides(value)) ?? false;
   const isOn = (value: AstNode): boolean => !isEmpty(value) || value.value === true;
   return (
     some("hidden", isOn) ||
@@ -65,7 +65,7 @@ function mayHide({ scope, hiddenClasses }: HeadingContext, opening: AstNode): bo
 /** Reads code from the outside in. `slot` is what a component of this file got as its children. */
 function look(context: HeadingContext, wanted: readonly string[], value: unknown, slot: Seen = UNKNOWN, depth = 0): Seen {
   const node = unwrapExpression(value);
-  if (!node) return NOTHING;
+  if (!node || drawsNothing(context.scope, node)) return NOTHING;
   if (depth > MAX_DEPTH) return UNKNOWN;
   const next = (item: unknown, inner = slot): Seen => look(context, wanted, item, inner, depth + 1);
   const { scope } = context;
@@ -101,7 +101,7 @@ function look(context: HeadingContext, wanted: readonly string[], value: unknown
     }
     case "Identifier": {
       const init = scope.consts.get(node.name as string);
-      return isEmpty(node) ? NOTHING : init ? next(init) : node.name === "children" ? slot : UNKNOWN;
+      return init ? next(init) : node.name === "children" ? slot : UNKNOWN;
     }
     case "MemberExpression": {
       if (memberPropertyName(node) === "children") return slot;
@@ -109,7 +109,7 @@ function look(context: HeadingContext, wanted: readonly string[], value: unknown
       return states ? eachState(states.map((item) => next(item))) : UNKNOWN;
     }
     default:
-      return isEmpty(node) || stringsOf(scope, node)?.some((text) => text.trim() === "") ? NOTHING : UNKNOWN;
+      return stringsOf(scope, node)?.some((text) => text.trim() === "") ? NOTHING : UNKNOWN;
   }
 }
 

@@ -121,6 +121,18 @@ export function branchesOf(scope: StaticScope, value: unknown, depth = 0): AstNo
 export const isEmpty = (node: AstNode): boolean =>
   (node.type === "Identifier" && node.name === "undefined") || (node.type === "Literal" && (node.value === null || typeof node.value === "boolean"));
 
+const BOOLEAN_OPERATORS = new Set(["===", "!==", "==", "!=", "<", "<=", ">", ">=", "in", "instanceof"]);
+const BOOLEAN_METHODS = /^(?:some|every|includes|startsWith|endsWith|isArray)$/;
+
+/** True when the source alone tells that a value is a boolean, a function or nothing, which React does not show. What a prop or a state holds is unknown. */
+export function drawsNothing(scope: StaticScope, node: AstNode): boolean {
+  if (isEmpty(node) || functionOf(node)) return true;
+  if (node.type === "UnaryExpression") return node.operator === "!" || node.operator === "void";
+  if (node.type === "BinaryExpression") return BOOLEAN_OPERATORS.has(node.operator as string);
+  const callee = node.type === "CallExpression" ? unwrapExpression(node.callee) : undefined;
+  return callee?.type === "Identifier" ? callee.name === "Boolean" && !scope.bindings.has("Boolean") : BOOLEAN_METHODS.test((callee && memberPropertyName(callee)) ?? "");
+}
+
 /** Every string a value can be. An absent value counts as an empty string. */
 export function stringsOf(scope: StaticScope, value: unknown, depth = 0): string[] | null {
   const nodes = branchesOf(scope, value, depth);

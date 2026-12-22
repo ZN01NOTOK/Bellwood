@@ -289,7 +289,7 @@ describe("the end of a settings row", () => {
     import { TargetSelect } from "../../ui/select.tsx";
     import { Loader } from "../../ui/loader.tsx";
     import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
-    import { Menu, MenuItem } from "../../ui/menu.tsx";
+    import { Menu, MenuItem, commandListProps } from "../../ui/menu.tsx";
     import { Row } from "../../ui/row.tsx";
     import { TargetSwitch } from "../../ui/switch.tsx";
     import { Chip } from "../../ui/chip.tsx";
@@ -510,6 +510,52 @@ describe("the end of a settings row", () => {
     ["inside a part that may keep it closed", `<TargetButton>${who}</TargetButton>`],
   ])("does not count a heading %s", (_name, around) => {
     expect(row(columns("who"), "", around)).toEqual(["settings-row"]);
+  });
+
+  const title = (text: string, before = "") => row(columns("who"), before, `<span id="who">{${text}}</span>`);
+  it.each(["name", '"Who"', 'name ?? "Who"', 'busy ? "Who" : name', "String(!busy)", "`${rows.length > 0}`", "rows.length", "0", "-1", "typeof name", "Number(busy)", "name.trim()", "<>{!busy}Who</>", "[busy === true, name]"])("takes %s for text in a heading", (text) => {
+    expect(title(text)).toEqual([]);
+  });
+
+  it.each([
+    "!busy", "!!name", "busy === true", "rows.length > 0", '"a" in rows', "Boolean(busy)", "rows?.includes(name)", "void 0", '() => "Who"',
+    'busy ? "Who" : !busy', 'busy ? "Who" : undefined', '!name || "Who"', 'rows.length > 0 && "Who"', "[!busy, null]", "<>{!busy}</>", "(!busy as boolean)",
+  ])("does not take %s for text, since React shows no boolean, function or nothing", (text) => {
+    expect(title(text)).toEqual(["settings-row"]);
+  });
+
+  it("follows a name to a boolean, and leaves a value it cannot know alone", () => {
+    expect(title("isBusy", "const isBusy = 1 > 0;")).toEqual(["settings-row"]);
+    expect(title("state.on", "const state = { on: !globalThis.name };")).toEqual(["settings-row"]);
+    expect(title("Boolean(name)", 'const Boolean = (text) => text + "!";')).toEqual([]);
+    expect(title("busy")).toEqual([]);
+  });
+
+  const inColumn = (control: string) => row(`columns={[{ headerId: "who", control: ${control} }]}`, "", who);
+  const inPopover = (trigger: string, attributes = "asChild") => `<Popover><PopoverTrigger ${attributes}>${trigger}</PopoverTrigger><TargetPopoverContent>Hi</TargetPopoverContent></Popover>`;
+  const SHOWN = "<TargetButton>Go</TargetButton>";
+  it.each([
+    "hidden", "hidden={true}", "hidden={busy}", "{...{ hidden: true }}", "{...(busy ? { hidden: true } : {})}", "hidden={false} {...{ hidden: true }}", 'aria-hidden="true"',
+  ])("counts a control with %s as missing where the row needs one", (attributes) => {
+    const button = `<TargetButton ${attributes}>Go</TargetButton>`;
+    for (const control of [button, `<TargetIconButton ${attributes} aria-label="Go" />`, `<TargetSelect ${attributes} label="Mode" />`, `<TargetSwitch ${attributes} />`, `busy ? ${SHOWN} : ${button}`]) {
+      expect(inColumn(control), control).toEqual(["settings-row"]);
+    }
+    for (const opener of [`<Menu trigger={${button}} />`, `<ModelPicker trigger={${button}} />`, inPopover(button), inPopover(SHOWN, `asChild ${attributes}`)]) {
+      expect(inColumn(opener), opener).toEqual(["settings-row"]);
+      expect(row(`control={${opener}}`), opener).toEqual(["settings-row"]);
+    }
+    expect(row(`control={${button}}`)).toEqual([]);
+  });
+
+  it.each(["hidden={false}", "hidden={undefined}", "hidden {...{ hidden: false }}", "{...{ hidden: true }} hidden={false}", 'aria-hidden="false"', "disabled={busy}", "busy={busy}", '{...commandListProps("list")}'])("keeps a control with %s", (attributes) => {
+    const button = `<TargetButton ${attributes}>Go</TargetButton>`;
+    for (const control of [button, `<Menu trigger={${button}} />`, inPopover(button)]) expect(inColumn(control), control).toEqual([]);
+  });
+
+  it("still refuses a hidden part that is no control", () => {
+    expect(row("control={<Loader hidden />}")).toEqual(["settings-row"]);
+    expect(row("value={<Loader />} control={<TargetButton hidden={!busy}>Cancel</TargetButton>}")).toEqual([]);
   });
 
   /** A view with other components of the same file, each registered as a screen. */

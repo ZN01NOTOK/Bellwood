@@ -4,13 +4,14 @@ import { cn } from "../lib/utils.ts";
 import type { ConversationRef } from "../notify.ts";
 import type { SidebarRow } from "../sidebar.ts";
 import { useSidebarPin } from "../sidebar-pin.ts";
-import { Bell, ChevronDown, ChevronRight, Loader2, Plus, X } from "../ui/icons.ts";
+import { Bell, ChevronDown, ChevronRight, Loader2, Monitor, Pin, Plus, X } from "../ui/icons.ts";
 import { ProjectRow } from "./ProjectList.tsx";
 import { SearchField } from "./SearchField.tsx";
 import type { ShellContent, ShellModel } from "./WorkPanelShell.tsx";
 
 const heading = "mt-3 flex h-8 gap-2 min-w-0 items-center pl-3 pr-1 text-xs font-medium text-list-ink-soft";
 const toggle = "flex min-w-0 flex-1 items-center gap-1 hover:text-list-ink";
+const headingIcon = "size-3 shrink-0 text-muted-foreground";
 
 export function Sidebar({ model, content: c, onSelect, onRouter, onClose, children }: {
   model: ShellModel;
@@ -61,7 +62,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
     </div>
     <SearchField label="Search conversations" tone="list" className="mt-2 h-9 flex-none border-0" value={query} onChange={setQuery} />
     <div className="sidebar-list page-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
-      {pinned.some(matches) && <section aria-label="Pinned"><h2 className={cn(heading, "font-semibold text-muted-foreground")}>Pinned</h2>{pinned.filter(matches).map(row)}</section>}
+      {pinned.some(matches) && <section aria-label="Pinned"><h2 className={cn(heading, "font-semibold text-muted-foreground")}><Pin className={headingIcon} aria-hidden="true" />Pinned</h2>{pinned.filter(matches).map(row)}</section>}
       <section aria-label="Project managers">
         {groups.map(g => {
           const offline = isReadOnly(g.status);
@@ -74,8 +75,9 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
             <header className={heading}>
               <button data-device-toggle={g.key} className={toggle} aria-label={label} title={label} aria-expanded={open && g.snapshot} disabled={!g.snapshot || !!needle}
                 onClick={() => setExpanded(prev => new Map(prev).set(g.key, !open))}>
-                <span className="min-w-0 truncate font-semibold text-list-ink" title={g.name}>{g.name}</span>
+                <Monitor className={headingIcon} aria-hidden="true" />
                 {g.snapshot && <Chevron className="size-3 shrink-0" />}
+                <span className="min-w-0 truncate font-semibold text-list-ink" title={g.name}>{g.name}</span>
               </button>
               {g.writable ? <button className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-list-hover" aria-label="New project manager" title={`New project manager on ${g.name}`} onClick={() => c.openNewPm(g.key)}><Plus className="size-4" /></button>
                 : <span className="text-xs">{status}</span>}

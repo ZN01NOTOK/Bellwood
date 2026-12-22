@@ -89,7 +89,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
       {needle && ![...pinned, ...archived, ...groups.flatMap(g => g.active)].some(matches) && <p className="p-3 text-minor text-list-ink-soft">No matching conversations</p>}
       {archived.some(matches) && <section aria-label="Archived">
         <div className={heading}><button className={cn(toggle, "group")} aria-expanded={showArchive} disabled={!!needle} onClick={() => setArchiveOpen(!archiveOpen)}>
-          <span className="font-semibold text-muted-foreground group-hover:text-list-ink">Archived</span>
+          <span className="font-medium text-muted-foreground group-hover:text-list-ink">Archived</span>
           {showArchive ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         </button></div>
         {archived.filter(item => matches(item) && (showArchive || isActive(item))).map(row)}

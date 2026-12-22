@@ -1,0 +1,30 @@
+# ================= how icons are used =================
+_nm={'message':'侧聊','bot':'Worker','calendar':'触发器','layers':'任务组','clock':'时间','plug':'能力','blocks':'服务商','sliders':'Router 能力','glass':'额度','expand':'看大图','right':'进入','external':'到外面打开','minus':'缩小','play':'播放','check':'已选中','foldersearch':'Finder'}
+NAMES=[(k,_nm.get(k,z)) for k,z in NAMES if k!='error']+[('history','动态'),('hash','Channels'),('eraser','清空')]
+assert len({k for k,_ in NAMES})==len(NAMES)==64,len(NAMES)
+i2=sec3(f'界面图标 {len(NAMES)} 个','<div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 32px 8px">'+''.join(f'<div style="display: flex; flex-direction: column; align-items: center; gap: 12px"><span style="display: flex; align-items: center; gap: 12px">{IK.ui(k,32)}{IK.ui(k,16)}</span>{small(z)}</div>' for k,z in NAMES)+'</div>','左边放大一倍方便看，右边是实际大小。')
+icon=lambda h: bd('图标',[i0,i1,i2,i3()],h)
+GP=[('入口',[('bell','Router'),('search','搜索'),('pin','置顶'),('pinfill','已置顶'),('message','侧聊'),('terminal','终端'),('folder','项目文件'),('panel','右栏'),('panelleft','左栏'),('user','账号'),('glass','额度')]),
+('点了会怎样',[('right','进入'),('left','上一个'),('down','展开'),('up_','收起'),('external','到外面打开'),('foldersearch','在 Finder 中显示'),('check','已选中')]),
+('操作',[('plus','新建、添加、放大'),('minus','缩小'),('edit','编辑'),('copy','复制'),('trash','删除'),('eraser','清空终端'),('archive','归档'),('refresh','刷新、重试'),('download','下载、更新'),('up','发送'),('stop','停止'),('play','播放'),('expand','看大图'),('eye','显示密钥'),('eyeoff','隐藏密钥'),('back','返回'),('x','关闭、移除'),('more','更多操作')]),
+('设置分类',[('gear','设置、General'),('blocks','Providers'),('hash','Channels'),('plug','Capabilities'),('drive','Resources'),('monitor','Computers、电脑'),('shield','Security & Access'),('sliders','Router 能力')]),
+('提醒和时间',[('info','说明'),('alert','提醒'),('wifioff','断开连接'),('imageoff','图片失效'),('clock','剩余时间、PM 提醒'),('history','任务组动态'),('calendar','触发器')]),
+('内容',[('file','文件'),('code','代码'),('chart','图表'),('video','视频'),('pr','合并请求'),('layers','任务组'),('bot','Worker'),('folderplus','加文件夹'),('folderminus','移除文件夹'),('useredit','改资料'),('qr','扫码'),('phone','手机'),('tablet','平板')])]
+_all=[k for _,L in GP for k,_ in L]
+assert sorted(_all)==sorted(k for k,_ in NAMES),set(_all)^{k for k,_ in NAMES}
+gl=lambda i: f'<section style="display: flex; flex-direction: column"><h3 style="margin: 0; height: 32px; font-size: 12px; font-weight: 500; line-height: 32px; color: {n["soft"]}">{GP[i][0]}</h3>'+''.join(f'<div style="height: 32px; display: flex; align-items: center; gap: 8px">{IK.ui(k)}<span>{z}</span></div>' for k,z in GP[i][1])+'</section>'
+gc=lambda *I: f'<div style="display: flex; flex-direction: column; gap: 16px">{"".join(gl(i) for i in I)}</div>'
+k1=sec3('一个意思只用一个图标',cols(4,[gc(0,1),gc(2),gc(3,4),gc(5)],24),'新功能先从这里挑，挑不到再画新的。')
+def two_(f): return f'<div style="display: flex; flex-direction: column; gap: 12px">'+''.join(f'<div style="padding: 12px 8px; border-radius: 16px; background: {t["side"]}; color: {t["ink"]}; display: flex; flex-direction: column; gap: 4px">{f(t)}</div>' for t in(A,B))+'</div>'
+def kc(l,why,f): return f'<div style="display: flex; flex-direction: column; gap: 12px">{two_(f)}<div style="display: flex; flex-direction: column; gap: 4px"><h3 style="margin: 0; font-size: 14px; font-weight: 600; line-height: 20px">{l}</h3><span style="color: {n["soft"]}">{why}</span></div></div>'
+k2=sec3('颜色只有三种用法',cols(3,[
+ kc('黑：能点的，或这一行是什么','按钮、行首的图标',lambda t: f'<div style="padding: 0 4px; display: flex; gap: 4px">{icb("message","Side chat",t)}{icb("terminal","Terminal",t)}{icb("folder","Browse project files",t)}{icb("panel","Hide work panel",t,bg=t["sel"])}</div>'+r('Router',t,lead=IK.ui('bell'))+r('限流方案.md',t,lead=IK.ui('file'))),
+ kc('灰：陪衬的','分组标题、搜索框、行尾的箭头',lambda t: sh_('MacBook Pro','',t,icon_=IK.ui('monitor'))+f'<div style="height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 8px; color: {t["soft"]}">{IK.ui("search")}Search files</div>'+r('论文排版模板',t,chev='right')),
+ kc('彩色：只有 4 个状态图标','其他图标都不上色，服务商标志除外',lambda t: r('家庭影音库',t,lead=g('you',t),w=500)+r('排查探活超时',t,lead=g('fail',t))+r('按厂商拆分额度窗口',t,lead=g('done',t)))],24))
+Z=3
+lab3=lambda x,w: f'<div style="width: {w*Z}px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px"><span style="width: 100%; height: 6px; box-sizing: border-box; border: 1px solid {F["blue"]}; border-top: 0"></span><span style="font-size: 12px; line-height: 16px; color: {T["blue"]}; white-space: nowrap">{x}</span></div>'
+k3=sec3('大小和位置都固定',f'<div style="padding: 32px 40px 24px; border-radius: 16px; background: {n["side"]}; display: flex; flex-direction: column; align-items: center; gap: 12px"><div style="width: {300*Z}px; height: {32*Z}px; border-radius: 9999px; background: {n["sel"]}; box-sizing: border-box; padding: 0 {12*Z}px; display: flex; align-items: center; gap: {8*Z}px">{IK.ui("file",16*Z)}<span style="flex: 1; font-size: {14*Z}px; line-height: {20*Z}px">限流方案.md</span><span style="color: {n["soft"]}">{IK.ui("external",16*Z)}</span></div><div style="width: {300*Z}px; display: flex">{lab3("12",12)}{lab3("行首 16",16)}{lab3("8",8)}{lab3("标题",228)}{lab3("8",8)}{lab3("行尾 16",16)}{lab3("12",12)}</div></div>','图标一律 16，不缩放。行首最多一个，说这是什么或什么状态；行尾最多一个，说点了会怎样。')
+ibx=lambda l,x: f'<div style="display: flex; flex-direction: column; gap: 12px"><span style="font-weight: 500">{l}</span><div style="height: 80px; box-sizing: border-box; padding: 0 24px; border-radius: 16px; box-shadow: inset 0 0 0 1px {n["sel"]}; display: flex; align-items: center; gap: 8px">{x}</div></div>'
+wi=lambda k,x,bg,c: f'<button type="button" style="{BASE} height: 32px; padding: 0 12px; border-radius: 9999px; background: {bg}; color: {c}; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; line-height: 20px">{IK.ui(k)}{x}</button>'
+k4=sec3('文字说得清，就不加图标',cols(2,[ibx('这样',pri('Create')+sec('Check for updates')+txtb('Retry')),ibx('不要',wi('plus','Create',F['blue'],'#ffffff')+wi('refresh','Check for updates',n['sel'],n['ink'])+wi('refresh','Retry','transparent',n['ink']))],24),'只有图标的按钮，悬停时要显示名字。')
+iconuse=lambda h: bd('图标怎么用',[k1,k2,k3,k4],h)

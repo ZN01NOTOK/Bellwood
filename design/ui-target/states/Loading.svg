@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" class="ld" role="img" aria-label="Loading"><style>
+@keyframes ldh{0%{transform:translateX(0)}50%,100%{transform:translateX(11.4px)}}
+@keyframes ldt{0%,50%{transform:translateX(0)}100%{transform:translateX(11.4px)}}
+@keyframes ldb{0%{transform:translateX(0) scaleX(0)}50%{transform:translateX(0) scaleX(1)}100%{transform:translateX(11.4px) scaleX(0)}}
+.ld *{animation:ldh .75s cubic-bezier(.6,0,.3,1) infinite alternate}
+.ld .t{animation-name:ldt}
+.ld .b{animation-name:ldb;transform-box:fill-box;transform-origin:left center}
+@media (prefers-reduced-motion: reduce){.wk circle,.ld *{animation:none!important}*{transition:none!important}}
+</style><circle class="h" cx="2.3" cy="8" r="1.9" fill="#171717" style="transform: translateX(11.4px)"></circle><circle class="t" cx="2.3" cy="8" r="1.9" fill="#171717"></circle><rect class="b" x="2.3" y="6.1" width="11.4" height="3.8" fill="#171717"></rect></svg>

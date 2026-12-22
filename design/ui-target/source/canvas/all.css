@@ -1,0 +1,16 @@
+.lt{__LT__;color-scheme:light}
+.dk{__DK__;color-scheme:dark}
+.b{margin:0;border:0;padding:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;box-sizing:border-box}
+input::placeholder,textarea::placeholder{color:var(--ph,var(--soft));opacity:1}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+main:focus{outline:none}
+.nv:hover{background:var(--hv)}
+.cell:hover .cap{color:var(--ink)}
+.cell:hover .fr{box-shadow:0 0 0 1px var(--edge),0 8px 28px rgb(0 0 0 / 0.12)}
+.fr{transition:box-shadow 160ms}
+.win .ib:hover,.win .qt:hover,.win .row:hover,.win .ln:hover{background-color:var(--ctl)}
+.win .mi:hover,.win .chip:hover,.win .card:hover{background-color:var(--hover)}
+.scr{scrollbar-width:none}
+.scr::-webkit-scrollbar,.sc::-webkit-scrollbar{display:none}
+.sc{scrollbar-width:none}
+@media (max-width: 860px){.root{flex-direction:column}.side{width:auto!important;padding:12px 12px 0!important}.side .ttl,.side .sub{display:none!important}.side .lst{flex-direction:row!important;overflow-x:auto!important}.side .nv{width:auto!important;flex:none}.side .cnt{display:none}.side .thm{position:absolute;right:12px;top:auto;display:none!important}}

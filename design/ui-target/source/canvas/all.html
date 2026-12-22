@@ -1,0 +1,30 @@
+<main ref="{{ root }}" tabindex="-1" onKeyDown="{{ onKey }}" class="{{ theme }} root" style="height: 100vh; min-height: 420px; display: flex; overflow: hidden; background: var(--stage); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Noto Sans CJK SC', system-ui, sans-serif; font-size: 15px; line-height: 22px">
+<nav aria-label="全部情况" class="side" style="width: 228px; flex: none; box-sizing: border-box; padding: 20px 8px 16px 12px; display: flex; flex-direction: column">
+<h1 class="ttl" style="margin: 0; padding: 4px 12px 16px; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em">全部情况</h1>
+<div class="lst scr" ref="{{ list }}" style="flex: 1; min-height: 0; margin: -4px -4px 0; padding: 4px; overflow: hidden auto; display: flex; flex-direction: column">
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="9">
+<button type="button" class="b nv" aria-current="{{ g.cur }}" onClick="{{ g.pick }}" style="width: 100%; height: 36px; flex: none; padding: 0 12px; border-radius: 9999px; display: flex; align-items: center; gap: 10px; background: {{ g.bg }}; box-shadow: {{ g.sh }}"><span style="flex: 1; white-space: nowrap">{{ g.n }}</span><span class="cnt" style="color: var(--soft); font-variant-numeric: tabular-nums">{{ g.c }}</span></button>
+<sc-if value="{{ g.open }}" hint-placeholder-val="{{ false }}"><div class="sub" style="padding: 2px 0 10px 12px; display: flex; flex-direction: column"><sc-for list="{{ g.items }}" as="x" hint-placeholder-count="8"><button type="button" class="b nv" aria-current="{{ x.cur }}" onClick="{{ x.pick }}" ref="{{ x.ref }}" style="width: 100%; height: 34px; flex: none; padding: 0 12px; border-radius: 9999px; color: {{ x.c }}; background: {{ x.bg }}; box-shadow: {{ x.sh }}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ x.n }}</button></sc-for></div></sc-if>
+</sc-for>
+</div>
+<div class="thm" role="group" aria-label="颜色" style="flex: none; margin: 12px 0 0; padding: 3px; border-radius: 9999px; background: var(--trk); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))"><button type="button" class="b" aria-pressed="{{ th.l }}" onClick="{{ th.pl }}" style="height: 32px; border-radius: 9999px; text-align: center; background: {{ th.bl }}; box-shadow: {{ th.sl }}">浅色</button><button type="button" class="b" aria-pressed="{{ th.d }}" onClick="{{ th.pd }}" style="height: 32px; border-radius: 9999px; text-align: center; background: {{ th.bd }}; box-shadow: {{ th.sd }}">深色</button></div>
+</nav>
+<div style="flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column">
+<sc-if value="{{ one }}" hint-placeholder-val="{{ false }}"><header style="height: 60px; flex: none; box-sizing: border-box; padding: 0 28px 0 20px; display: flex; align-items: center; gap: 4px"><button type="button" class="b nv" aria-label="回到全部" onClick="{{ back }}" style="width: 36px; height: 36px; border-radius: 9999px; display: grid; place-items: center"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width: 16px; height: 16px; flex: none; display: block"><path d="M13.250 8H2.750M7 3.750 2.750 8 7 12.250"></path></svg></button><h2 style="margin: 0; flex: 1; min-width: 0; font-size: 15px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ now }}</h2><button type="button" class="b nv" aria-label="上一个" onClick="{{ prev }}" style="width: 36px; height: 36px; border-radius: 9999px; display: grid; place-items: center"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width: 16px; height: 16px; flex: none; display: block"><path d="m9.500 5-3 3 3 3"></path></svg></button><span style="min-width: 72px; text-align: center; color: var(--soft); font-variant-numeric: tabular-nums">{{ pos }}</span><button type="button" class="b nv" aria-label="下一个" onClick="{{ next }}" style="width: 36px; height: 36px; border-radius: 9999px; display: grid; place-items: center"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width: 16px; height: 16px; flex: none; display: block"><path d="m6.500 5 3 3-3 3"></path></svg></button></header></sc-if>
+<div ref="{{ area }}" onScroll="{{ spy }}" class="scr" style="flex: 1; min-height: 0; overflow: hidden auto; padding: {{ pad }}">
+<sc-for list="{{ secs }}" as="s" hint-placeholder-count="2">
+<section ref="{{ s.ref }}" style="margin-bottom: {{ s.mb }}">
+<sc-if value="{{ s.head }}" hint-placeholder-val="{{ true }}"><h2 style="margin: 0; padding: 20px 4px 16px; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em">{{ s.n }}</h2></sc-if>
+<div style="display: flex; flex-wrap: wrap; gap: 24px 20px; justify-content: {{ s.just }}">
+<sc-for list="{{ s.views }}" as="v" hint-placeholder-count="6">
+<div class="cell" style="position: relative; width: {{ v.fw }}">
+<div class="{{ v.fc }}" style="position: relative; height: {{ v.fh }}; border-radius: {{ v.fr }}; overflow: hidden; background: var(--base); box-shadow: {{ v.fs }}">__WIN__</div>
+<sc-if value="{{ v.thumb }}" hint-placeholder-val="{{ true }}"><span class="cap" style="display: block; padding: 10px 4px 0; color: var(--ink)">{{ v.n }}</span><button type="button" class="b" aria-label="{{ v.n }}" onClick="{{ v.open }}" style="position: absolute; inset: 0; border-radius: 16px"></button></sc-if>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-for>
+</div>
+</div>
+</main>

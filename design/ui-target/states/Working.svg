@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" class="wk" role="img" aria-label="Working"><style>
+@keyframes wk{0%{transform:translate(0,0)}13%,25%{transform:translate(7.4px,0)}38%,50%{transform:translate(7.4px,7.4px)}63%,75%{transform:translate(0,7.4px)}88%,100%{transform:translate(0,0)}}
+.wk circle{animation:wk 2.4s cubic-bezier(.5,0,.2,1) infinite}
+@media (prefers-reduced-motion: reduce){.wk circle,.ld *{animation:none!important}*{transition:none!important}}
+</style><circle cx="4.3" cy="4.3" r="1.9" fill="#171717" style="transform: translate(0, 0); animation-delay: 0s"></circle><circle cx="4.3" cy="4.3" r="1.9" fill="#171717" style="transform: translate(7.4px, 7.4px); animation-delay: -0.8s"></circle><circle cx="4.3" cy="4.3" r="1.9" fill="#171717" style="transform: translate(0, 7.4px); animation-delay: -1.6s"></circle></svg>

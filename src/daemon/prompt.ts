@@ -11,6 +11,8 @@ import {
   MEMORY_LISTING_MAX_BYTES,
   ORCHESTRATION_SKILL_NAME,
   reviewWorkspaceLines,
+  reviewChecklist,
+  type ReviewVersion,
   PRODUCT_NAME,
   SANDBOX_PLATFORMS,
   SETUP_TIMEOUT_MS,
@@ -681,6 +683,15 @@ export function buildWorkerFirstMessage(input: {
     }),
     `# 你的任务\n\n${input.task.trim()}`,
   ].join("\n\n");
+}
+
+export function independentReviewBrief(version: ReviewVersion): string {
+  const scope = version.remote ? `远端 ${version.remote.name}${version.pr ? "，PR " + version.pr.url : ""}` : "本地";
+  return [
+    `只读审查范围：${scope}，分支 ${version.branch}，检出提交 ${version.sha}。`,
+    "未执行项目准备命令。核对实际检出版本，无法只读完成的检查请写明限制，不要计为通过。",
+    reviewChecklist(true),
+  ].join("\n");
 }
 
 export const SETUP_RECEIPT_NOTE =

@@ -1,9 +1,11 @@
 import type { AnyActionRow, ReviewVerifyParams } from "../../../shared/actions.ts";
 import type { MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { SetupOutcome, WorkspaceCheckoutNote, WorktreeSyncTask, WorktreeTask } from "../../../shared/ledger.ts";
-import { DEFAULT_WORKER_MAX_TIME_MS } from "../../../shared/limits.ts";
+import { DEFAULT_WORKER_MAX_TIME_MS, GIT_REASON_MAX_CHARS } from "../../../shared/limits.ts";
+import type { ReviewCheckout } from "../../../shared/review.ts";
+import { commitReviewIn, reviewRequestOf } from "./review-start.ts";
 import { parseReviewTarget, reviewTakeoverWorkspaceNote, reviewVerifyErrorProblem, reviewWorkspaceLines, type ReviewSnapshot, type ReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
-import { setupNote, workspaceCheckoutNote, workspaceSyncFailedNote } from "../../prompt.ts";
+import { independentReviewBrief, setupNote, workspaceCheckoutNote, workspaceSyncFailedNote } from "../../prompt.ts";
 import type { Pending } from "../context.ts";
 import { recordWorkerEnded } from "../completed-work.ts";
 import { pushWorkerEndedIn } from "./lifecycle.ts";
@@ -56,6 +58,15 @@ export function getWorktreeTask(w: WorkersCtx, workerId: WorkerId): WorktreeTask
   const worker = workerRow(w, workerId);
   if (worker === null || worker.workspace !== "worktree" || w.sandboxApprovals.isPendingForWorker(workerId) || queueWaiting(w.db, workerId)) return null;
   const review = parseReviewTarget(worker.review_json);
+  if (review?.independent) {
+    if (worker.base_commit && worker.status !== "ended") return null;
+    const session = workerSession(w, worker);
+    return {
+      workerId, sessionId: session.id, repo: mainFolderOf(w, requireWorkerProjectId(worker)),
+      worktreePath: worker.worktree_path!, status: worker.status as WorktreeTask["status"], setupCommand: null,
+      checkout: { kind: "review", branch: review.branch, independent: { ...reviewRequestOf(w, workerId), generation: session.generation } },
+    };
+  }
   const plan = worker.status !== "ended" && (review === null || review.snapshot === null)
     ? w.options.taskGraphs?.workerGraphWorkspacePlan(workerId)
     : undefined;
@@ -202,16 +213,21 @@ export function waitsForFirstTurn(w: WorkersCtx, sessionId: SessionId, messageId
 }
 
 /** Commit the checkout and settle its queued brief in one transaction. */
-export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit: string, setup?: SetupOutcome, executionId?: string): void {
+export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit: string, setup?: SetupOutcome, executionId?: string, review?: ReviewCheckout): void {
   w.write((p) => {
     const worker = workerRow(w, workerId);
     if (worker === null || worker.workspace !== "worktree" || worker.base_commit !== null) return;
-    const sessionId = workerSession(w, workerId).id;
+    const { id: sessionId, generation } = workerSession(w, worker);
+    if (review && (review.sessionId !== sessionId || review.generation !== generation)) throw new Error("审查会话已更换，请重新核对检出");
     const activity = w.sessions.liveOf(sessionId).activity;
     const launch = w.ctx.workerExit?.bind(sessionId, "checkout", executionId);
     if (launch && !launch.matches()) return;
     if (activity === "preparing" || activity === "stopping") w.sessions.updateLive(p, sessionId, idle);
     if (worker.status === "ended") return;
+    if (parseReviewTarget(worker.review_json)?.independent) {
+      const snapshot = commitReviewIn(w, worker, baseCommit, review?.snapshot);
+      appendTaskNoteIn(w, p, workerId, independentReviewBrief(snapshot));
+    }
     w.db.run("UPDATE workers SET base_commit = ?, updated_at = ? WHERE id = ?", baseCommit, w.now(), workerId);
     if (setup !== undefined) {
       appendTaskNoteIn(w, p, workerId, setupNote(setup));
@@ -242,7 +258,7 @@ export const recordReviewSnapshot = (w: WorkersCtx, workerId: WorkerId, snapshot
   w.write(() => {
     const worker = workerRow(w, workerId);
     const review = worker === null ? null : parseReviewTarget(worker.review_json);
-    if (review === null) return;
+    if (review === null || review.independent) return;
     w.db.run(
       "UPDATE workers SET review_json = ?, updated_at = ? WHERE id = ?",
       JSON.stringify({ branch: review.branch, snapshot } satisfies ReviewTarget),
@@ -254,7 +270,7 @@ export const recordReviewSnapshot = (w: WorkersCtx, workerId: WorkerId, snapshot
 export function getReviewVerifyTask(w: WorkersCtx, workerId: WorkerId): { repo: string; branch: string; snapshot: ReviewSnapshot } | null {
   const worker = workerRow(w, workerId);
   const review = worker === null || worker.status === "ended" ? null : parseReviewTarget(worker.review_json);
-  if (review === null || review.snapshot === null) return null;
+  if (review === null || review.independent || review.snapshot === null) return null;
   return { repo: mainFolderOf(w, requireWorkerProjectId(worker!)), branch: review.branch, snapshot: review.snapshot };
 }
 
@@ -284,6 +300,10 @@ export const onReviewVerified = (w: WorkersCtx, params: ReviewVerifyParams, resu
 function worktreeCreateFailedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, error: string): void {
   const worker = workerRow(w, workerId);
   if (worker === null || worker.status === "ended") return;
+  if (parseReviewTarget(worker.review_json)?.independent) {
+    if (worker.base_commit !== null) return;
+    w.db.run("UPDATE worker_review_requests SET failure_reason=? WHERE worker_id=?", error.slice(0, GIT_REASON_MAX_CHARS), workerId);
+  }
   clearMaxTime(w, worker.worker_conversation_id);
   const t = w.now();
   w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);

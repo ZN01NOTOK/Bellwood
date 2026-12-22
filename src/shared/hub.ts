@@ -589,7 +589,7 @@ interface HubDataMap {
   "worker.max-time": { worker: WorkerRecord; maxTimeMs: number };
   "worker.end": { worker: WorkerRecord };
   "worker.list": { workers: WorkerRecord[] };
-  "worker.show": { worker: WorkerRecord; queue?: WorkerQueueState };
+  "worker.show": { worker: WorkerRecord; queue?: WorkerQueueState; review?: import("./review.ts").ReviewStart };
   "worker.log": { worker: WorkerRecord; steps: WorkerLogStep[] };
   models: { vendors: HubVendorModels[] };
   caps: HubCapsData;

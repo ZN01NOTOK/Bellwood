@@ -20,6 +20,7 @@ export interface GitOptions {
 }
 
 export interface AddWorktreeOptions extends GitOptions {
+  freshReview?: boolean;
   launch?: BoundLaunch;
   repoFolder: string;
   worktreePath: string;
@@ -223,7 +224,7 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   const { repoFolder, worktreePath, branch, base = "HEAD" } = options;
   const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   const git = (args: string[], env?: Record<string, string>) =>
-    runGit(repoFolder, args, timeoutMs, env, undefined, options.launch ? options.signal : undefined, false, options.launch);
+    runGit(repoFolder, args, timeoutMs, env, undefined, options.launch ? options.signal : undefined, !!options.freshReview, options.launch);
 
   const baseRun = await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
   if (baseRun.code !== 0) throw new GitError("git_failed", `${repoFolder} 里找不到基准“${base}”（要是仓库里的一个提交）。`);
@@ -232,6 +233,9 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   const listRun = await git(["-c", "core.quotePath=false", "worktree", "list", "--porcelain"]);
   if (listRun.code !== 0) throw failed("git worktree list", listRun);
   let existing = findWorktree(parseWorktreeList(listRun.stdout), worktreePath);
+  if (options.freshReview && (existing || lstatSync(worktreePath, { throwIfNoEntry: false }))) {
+    throw new GitError("path_taken", "审查目录已存在，无法确认归属");
+  }
   if (existing && options.launch) throw new GitError("path_taken", "无法确认原工作树已停稳。");
   if (existing?.locked === INITIALIZING_LOCK) {
     // A locked worktree needs two -f flags to be removed.
@@ -266,7 +270,8 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   await options.prepareDir?.(worktreePath);
 
   const checkout = branch === null ? ["--detach", worktreePath, baseCommit] : ["-b", branch, worktreePath, baseCommit];
-  const addRun = await git(["worktree", "add", ...checkout], { LC_ALL: "C" });
+  const config = options.freshReview ? [...GIT_READONLY_ARGS, "-c", `core.hooksPath=${devNull}`] : [];
+  const addRun = await git([...config, "worktree", "add", ...checkout], { LC_ALL: "C" });
   if (addRun.code !== 0) throw failed("git worktree add", addRun);
   return { created: true, baseCommit };
 }

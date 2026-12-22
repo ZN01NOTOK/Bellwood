@@ -74,9 +74,13 @@ function join(db: Db, group: TaskGroup, workerId: number, at: number, from?: num
   db.run("DELETE FROM worker_group_labels WHERE worker_id=?", workerId);
 }
 
+export const graphWorkerSql = (alias: "w" | "workers") =>
+  `(EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=${alias}.id)
+    OR (${alias}.review_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM worker_review_requests WHERE worker_id=${alias}.id)))`;
+
 function requireMember(db: Db, project: ProjectDbRow, id: number, endedOnly: boolean) {
   const worker = db.get<{ kind: string; status: string; graph: number }>(
-    `SELECT kind,status,(review_json IS NOT NULL OR EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=w.id)) graph
+    `SELECT kind,status,${graphWorkerSql("w")} graph
      FROM workers w WHERE id=? AND pm_id=? AND project_id=?`, id, project.pm_id, project.id);
   if (!worker) throw fail("not_found", `当前项目找不到 Worker #${id}`);
   if (worker.kind !== "task" || worker.graph) throw fail("conflict", `#${id} 是侧聊或有任务图记录，不能归组`);
@@ -171,7 +175,7 @@ export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRo
 function parseWorkStart(args: HubArgs<"worker.start">) {
   const legacyLabel = args.group !== undefined && (isGroupStart(args) || args.queue === undefined);
   if (args.node !== undefined || args.graphId !== undefined || legacyLabel) throw fail("invalid", "任务组不能与 --group、--node 或 --graph 同用");
-  if (!isGroupStart(args) && (args.slot !== undefined || args.queue !== undefined) && requestId.safeParse(args.requestId).success) {
+  if (!isGroupStart(args) && (args.slot !== undefined || args.queue !== undefined || args.review !== undefined) && requestId.safeParse(args.requestId).success) {
     return { requestId: args.requestId! };
   }
   const parsed = groupStartSchema.safeParse(args);

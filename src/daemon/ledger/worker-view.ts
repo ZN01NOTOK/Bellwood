@@ -7,6 +7,7 @@ import type { HubCallContext } from "../../shared/ledger.ts";
 import { WORKER_LOG_DEFAULT_STEPS, WORKER_RETENTION_DAYS, WORKER_RETENTION_MAX_ENDED, WORKER_STALL_HINT_MS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { parseReviewTarget } from "../../shared/review.ts";
+import { reviewStart } from "./workers/review-start.ts";
 import { unwrapWorkerReportText } from "../../shared/worker.ts";
 import { formatDurationShort } from "../../shared/schedule.ts";
 import { formatDuration } from "../../shared/step-labels.ts";
@@ -141,9 +142,11 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const group = showGroups ? currentGroup(db, worker.id) : undefined;
     if (group) baseRecord.taskGroup = group;
     const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
+    const review = workerRecord.review?.independent ? reviewStart(db, worker.id) : undefined;
+    const data = { worker: workerRecord, ...(review ? { review } : {}) };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
-    if (args.task === true) return { text: worker.task, data: { worker: workerRecord } };
-    if (args.report !== undefined) return { text: reportText(worker, args.report), data: { worker: workerRecord } };
+    if (args.task === true) return { text: worker.task, data };
+    if (args.report !== undefined) return { text: reportText(worker, args.report), data };
     const session = workerSession(worker);
     const live = liveOf(session.id);
     const purged = purgedNote(worker);
@@ -220,12 +223,18 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
           ? "未绑定项目文件夹（只读侧聊隔离目录）"
           : "在项目主文件夹里干活（没有单独的分支和 worktree）",
     );
+    if (review) {
+      const { preflight, snapshot, failure } = review;
+      const scope = preflight.remote ? `远端 ${preflight.remote.name}` : "本地";
+      lines.push(`审查目标：${scope} ${preflight.branch} ${preflight.sha}${preflight.pr ? " " + preflight.pr.url : ""}`);
+      lines.push(snapshot ? `已检出：${snapshot.sha}（${new Date(snapshot.observedAt).toISOString()}）` : failure ?? "尚未确认检出");
+    }
     if (context.pr !== undefined && context.pr !== null) lines.push(prLine(context.pr));
     else if (context.prError) lines.push(`PR 查不了（${context.prError}）`);
     lines.push(`原始记录：${context.transcript ?? "找不到"}`);
     if (purged !== null) lines.push(purged);
 
-    return { text: lines.join("\n"), data: { worker: workerRecord, ...(showGroups && queue ? { queue } : {}) } };
+    return { text: lines.join("\n"), data: { ...data, ...(showGroups && queue ? { queue } : {}) } };
   };
 
   const stats = (worker: WorkerDbRow, args: HubArgs<"worker.log">): HubResult<"worker.log"> => {

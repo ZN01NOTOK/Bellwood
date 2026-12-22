@@ -9,6 +9,9 @@ import { workerRow } from "./ctx.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import type { EndedWorktreeCandidate, WorkersCtx } from "./types.ts";
 import { QUEUE_WAITING_SQL } from "./queue-state.ts";
+import { parseReviewTarget } from "../../../shared/review.ts";
+import { reviewCheckoutIdentity } from "../../git/review-checkout.ts";
+import { reviewRequestOf } from "./review-start.ts";
 
 export function isWorktreeCleaned(w: WorkersCtx, worker: WorkerDbRow): boolean {
   if (worker.workspace !== "worktree" || worker.status !== "ended" || worker.base_commit === null || worker.worktree_path === null) {
@@ -113,6 +116,10 @@ export function isWorkerCleanable(w: WorkersCtx, workerId: WorkerId): boolean {
     return s !== null && (s.pid !== null || w.sessions.liveOf(s.id).activity === "stopping");
   });
   if (busy) return false;
+  if (parseReviewTarget(worker.review_json)?.independent) {
+    const { identity } = reviewRequestOf(w, worker.id);
+    if (!identity || identity !== reviewCheckoutIdentity(worker.worktree_path)) return false;
+  }
   const sharingIds = sharing.map((x) => x.id);
   if (isPreparingWorktree(w, sharingIds)) return false;
   // Review directories are single-use, so they do not wait for the task graph to finish.

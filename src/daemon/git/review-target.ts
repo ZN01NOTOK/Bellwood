@@ -1,21 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS } from "../../shared/limits.ts";
-import type { ReviewSnapshot } from "../../shared/review.ts";
-import { reviewRequest, reviewTarget, type StartProtection } from "../../shared/worker-protection.ts";
+import type { ReviewVersion } from "../../shared/review.ts";
+import { reviewRequest, reviewTarget, type ReviewPr } from "../../shared/worker-protection.ts";
 import { branchRemote, isValidBranchName } from "./branch-tip.ts";
 import { gitCommonDir, resolveCommit, runGitBackground } from "./git.ts";
-import { probeReviewPr, reviewPrNumber, type ReviewPr } from "./pr.ts";
+import { probeReviewPr, reviewPrNumber } from "./pr.ts";
 
-export interface ReviewVersion extends ReviewSnapshot {
-  branch: string;
-  local: string | null;
-  remote: { name: string; identity: string; sha: string } | null;
-  pr: ReviewPr | null;
-  observedAt: number;
-}
-
-type ReviewRequest = NonNullable<StartProtection["review"]>;
+type ReviewRequest = ReturnType<typeof reviewRequest.parse>;
 type ReviewCheck =
   | { state: "matched"; snapshot: ReviewVersion }
   | { state: "invalid"; reason: "request" | "branch" | "commit" | "remote" | "pr" | "checkout"; observedSha?: string | null }
@@ -131,7 +123,26 @@ export async function resolveReviewTarget(repo: string, input: unknown): Promise
   }
 }
 
-export async function verifyReviewTarget(repo: string, worktree: string, before: ReviewVersion): Promise<ReviewCheck> {
+export function requireReviewMatch(check: ReviewCheck): ReviewVersion {
+  if (check.state === "matched") return check.snapshot;
+  if (check.state === "unavailable") {
+    throw new Error({
+      git: "无法读取 Git 仓库，请检查 Git 是否可用、项目是否为仓库、目标提交是否已在本地",
+      remote: "无法核对指定远端，请检查远端名称、连接、权限和传输配置",
+      pr: "无法核对指定 PR，请检查 PR 地址、查询工具的安装和登录状态以及访问权限",
+      checkout: "无法读取审查目录或确认其所属仓库",
+    }[check.reason]);
+  }
+  const what = {
+    remote: "指定远端的地址及分支", pr: "指定 PR 的身份、状态及提交",
+    branch: "本地分支", commit: "完整提交号和对象类型", checkout: "审查目录的独立检出",
+    request: "审查目标，请明确选择本地或指定远端",
+  }[check.reason];
+  const observed = "observedSha" in check ? `，实际提交：${check.observedSha ?? "不存在"}` : "";
+  throw new Error(`无法确认${what}（与要求不符${observed}）`);
+}
+
+export async function verifyReviewRefs(repo: string, before: ReviewVersion): Promise<ReviewCheck> {
   const scope = before.remote ? { scope: "remote", remote: before.remote.name, prUrl: before.pr?.url } : { scope: "local" };
   const check = await resolveReviewTarget(repo, { branch: before.branch, expectedCommit: before.sha, ...scope });
   if (check.state !== "matched") return check;
@@ -139,6 +150,12 @@ export async function verifyReviewTarget(repo: string, worktree: string, before:
   if (now.local !== before.local) return { state: "invalid", reason: "branch", observedSha: now.local };
   if (!isDeepStrictEqual(now.remote, before.remote)) return { state: "invalid", reason: "remote" };
   if (!isDeepStrictEqual(now.pr, before.pr)) return { state: "invalid", reason: "pr" };
+  return check;
+}
+
+export async function verifyReviewTarget(repo: string, worktree: string, before: ReviewVersion): Promise<ReviewCheck> {
+  const check = await verifyReviewRefs(repo, before);
+  if (check.state !== "matched") return check;
   try {
     const symbolic = await runGitBackground(worktree, ["symbolic-ref", "-q", "HEAD"], probe);
     if (symbolic.code === 0) return { state: "invalid", reason: "checkout" };

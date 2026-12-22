@@ -30,6 +30,7 @@ import {
 } from "../shared/index.ts";
 import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, GitOptions, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
+import { openReviewCheckout } from "./git/review-checkout.ts";
 import { activeQuotaObservation, type ActiveQuotaReader } from "./quota/vendor-health.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import type { SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -394,7 +395,7 @@ export function createReviewObserver(deps: {
 export interface WorktreeHandlerDeps {
   workerExit?: import("./worker-exit.ts").WorkerExit;
   shutdownSignal?: AbortSignal;
-  ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeTask" | "onSetupStarted" | "onWorktreeCreated" | "recordReviewSnapshot" | "noteWorkspaceCheckout"> & Partial<Pick<Ledger, "onActionFailed">>;
+  ledger: Pick<Ledger, "reconcileWorkerGraph" | "getWorktreeTask" | "onSetupStarted" | "onWorktreeCreated" | "recordReviewSnapshot" | "noteWorkspaceCheckout"> & Partial<Pick<Ledger, "onActionFailed" | "recordReviewCheckout">>;
   resolveTip: ResolveBranchTip;
   probePr: (cwd: string, branch: string) => Promise<WorkerPrProbeResult>;
   addWorktree: (options: AddWorktreeOptions) => Promise<AddWorktreeResult>;
@@ -472,6 +473,10 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       const effectiveWorktreePath = placement.worktreePath;
       const { checkout } = task;
       if (launch && (checkout.kind !== "branch" || checkout.base)) throw new Error("Unsupported protected checkout");
+      if (checkout.kind === "review" && checkout.independent) {
+        await openReviewCheckout(deps, task, checkout.independent, placement);
+        return { kind: "done" };
+      }
       const start = await startingTip(deps, task.repo, checkout);
       if (stale() || (launch && !launch.valid())) return { kind: "done", skipped: true };
       const { baseCommit } = await deps.addWorktree({

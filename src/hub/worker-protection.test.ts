@@ -10,7 +10,18 @@ import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, hubPath } from "../shared/hub.ts
 import { ROUTER_DISPATCH_AGENT_PATH } from "../shared/router.ts";
 import { resolveHubPaths } from "../shared/paths.ts";
 import { runHub } from "./cli.ts";
+import { parseCommand } from "./parse.ts";
 import { parseHubEndpoint, post } from "./transport.ts";
+
+it("leaves remote selection to the project unless the PM chooses a scope", () => {
+  const target = { branch: "main", expectedCommit: "a".repeat(40) };
+  const args = ["worker", "start", "--title", "Check", "--stdin", "--review-branch", target.branch, "--expect-commit", target.expectedCommit];
+  const parse = (...flags: string[]) => parseCommand([...args, ...flags], {}, process.cwd()).body;
+  expect(parse().review).toEqual(target);
+  expect(parse("--review-local").review).toEqual({ ...target, scope: "local" });
+  expect(parse("--review-remote", "up").review).toEqual({ ...target, scope: "remote", remote: "up" });
+  expect(() => parse("--queue", "q")).toThrow(/--queue/);
+});
 
 it("uses this endpoint's PM capabilities without downgrading a combined request on old or newer peers", async () => {
   const paths: string[] = [];

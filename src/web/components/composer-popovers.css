@@ -84,6 +84,15 @@
 .composer-model-editor [data-slot="settings-row"]:has([data-slot="input"]) {
   grid-template-columns: minmax(0, 1fr);
 }
+/* Desktop PM model editor only: Router's model editor shares these classes and keeps its capped field. */
+@media (pointer: fine), (min-width: 600px) and (min-height: 600px) {
+  .composer-pm-model-editor {
+    --composer-field-columns: 4rem minmax(0, 1fr);
+  }
+  .composer-pm-model-editor :is(.composer-model-fields, [data-slot="settings-row"]) {
+    column-gap: 0.5rem;
+  }
+}
 .composer-popover .composer-model-field,
 .composer-model-editor [data-slot="select-trigger"] {
   width: 100%;

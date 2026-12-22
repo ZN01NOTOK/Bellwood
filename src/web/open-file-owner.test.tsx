@@ -203,16 +203,16 @@ describe("a file opened from", () => {
   const turn: RouterTurnEntry = { kind: "turn", key: "t", clientId: "c", createdAt: 1, inputText: "", attachments, status: "sending", command: null, destinations: [], live: true };
   const none = () => {};
 
-  it.each<[string, ReactElement, ReadScope[], ReadScope | null]>([
-    ["a step of a task graph", <StepUserActionCard graph={graph} node={graph.nodes[0]!} />, [project(2)], project(1)],
-    ["a question in Router", <RouterDecisionCard entry={{ decision, deviceKey: "", deviceId: "", deviceName: "", self: true, online: true, look: {} as never }} desktop multiDevice={false} busy={false} error={null} onNoteFocus={none} onNoteChange={none} onSubmit={none} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
-    ["a reply shown in Router", <ForwardReply dest={{ key: "d", deviceKey: "", deviceName: "", self: true, worker: false, conversationId: 1, name: "First", projectName: null, pmId: 1, opLabel: null, forwardMessageId: 10 }} stores={() => store} client={localClient} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
-    ["what the user sent to Router", <RouterTurnRow entry={turn} multiDevice={false} clientForDevice={() => localClient} storeForDevice={() => store} retryPending={false} retryError={undefined} onRetryCommand={none} onRetryUnsent={none} onOpenConversation={none} onOpenWorker={none} />, [project(1), project(2), conversation(1)], { kind: "session" }],
-    ["a place that does not say whose it is", <AttachmentList attachments={attachments} />, [{ kind: "account" }], project(2)],
-    ["a conversation", <ContentOwner pmId={1} conversationId={1}><AttachmentList attachments={attachments} /></ContentOwner>, [project(2), conversation(2)], conversation(1)],
+  it.each<[string, () => ReactElement, ReadScope[], ReadScope | null]>([
+    ["a step of a task graph", () => <StepUserActionCard graph={graph} node={graph.nodes[0]!} />, [project(2)], project(1)],
+    ["a question in Router", () => <RouterDecisionCard entry={{ decision, deviceKey: "", deviceId: "", deviceName: "", self: true, online: true, look: {} as never }} desktop multiDevice={false} busy={false} error={null} onNoteFocus={none} onNoteChange={none} onSubmit={none} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
+    ["a reply shown in Router", () => <ForwardReply dest={{ key: "d", deviceKey: "", deviceName: "", self: true, worker: false, conversationId: 1, name: "First", projectName: null, pmId: 1, opLabel: null, forwardMessageId: 10 }} stores={() => store} client={localClient} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
+    ["what the user sent to Router", () => <RouterTurnRow entry={turn} multiDevice={false} clientForDevice={() => localClient} storeForDevice={() => store} retryPending={false} retryError={undefined} onRetryCommand={none} onRetryUnsent={none} onOpenConversation={none} onOpenWorker={none} />, [project(1), project(2), conversation(1)], { kind: "session" }],
+    ["a place that does not say whose it is", () => <AttachmentList attachments={attachments} />, [{ kind: "account" }], project(2)],
+    ["a conversation", () => <ContentOwner pmId={1} conversationId={1}><AttachmentList attachments={attachments} /></ContentOwner>, [project(2), conversation(2)], conversation(1)],
   ])("%s stays until its own owner ends", async (_where, content, others, own) => {
     vi.stubGlobal("fetch", () => new Promise(() => {}));
-    render(<QueryClientProvider client={queryClient}>{content}</QueryClientProvider>);
+    render(<QueryClientProvider client={queryClient}>{content()}</QueryClientProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /the file/ }));
     for (const scope of others) act(() => revokeReadScope(scope));
     expect(screen.queryAllByRole("dialog")).toHaveLength(1);

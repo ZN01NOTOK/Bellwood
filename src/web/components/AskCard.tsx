@@ -18,6 +18,7 @@ import { CardBody, CardNoteForm, UnsentDraftBanner } from "./Deliverables.tsx";
 import { Markdown } from "./Markdown.tsx";
 import type { MessageActions } from "./Messages.tsx";
 import { OPTION_LIST, OptionRow } from "./OptionRow.tsx";
+import { useAskPress } from "./useAskPress.ts";
 
 export const AskCard = memo(function AskCard({
   card,
@@ -81,6 +82,7 @@ export const AskCard = memo(function AskCard({
   const answerNote = card.answerNote ?? submitted?.note;
   const answered = card.answered || submitted !== null;
   const disabled = answered || (gateRef === undefined && !onAnswerAsk) || decideMutation.isPending;
+  const pressRef = useAskPress(mobile && !disabled, messageId, card.options.length);
   const { title: cardTitle, body: cardBody } = useMemo(() => splitCardTitle(card.question), [card.question]);
   const showUnsentDraft =
     answered &&
@@ -92,6 +94,7 @@ export const AskCard = memo(function AskCard({
   return (
     <div
       className="w-full min-w-0 overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2"
+      ref={pressRef}
       data-ask-card
       data-unanswered={!answered ? "true" : undefined}
     >

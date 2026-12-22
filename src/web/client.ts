@@ -374,7 +374,9 @@ export function createClient(device: DeviceId | null) {
       request<CompletedWorkPage>(at(API_PATHS.completedWork(pmId, cursor)), signal ? { signal } : undefined),
     fetchTurnReply: (messageId: MessageId) => request<TurnReplyView>(at(API_PATHS.messageTurnReply(messageId))),
     postMessage: (conversationId: ConversationId, body: PostMessageRequest) => postJson<PostMessageResponse>(at(API_PATHS.messages(conversationId)), body),
-    postUpload: async (file: Blob, name: string): Promise<Attachment> => {
+    /** The address names only the computer, so `held` says whether whoever the file is for is still there. */
+    postUpload: async (file: Blob, name: string, held: () => boolean): Promise<Attachment> => {
+      if (!held()) throw accessRevoked();
       try {
         return await request<Attachment>(
           `${at(API_PATHS.uploads)}?name=${encodeURIComponent(name)}`,

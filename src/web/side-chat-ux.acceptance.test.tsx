@@ -162,6 +162,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     expect(activeSideChatDraftFor(draftA, { deviceKey: TOKYO_DEVICE, pmId: 1, pmConversationId: 10 })).toBeNull();
     expect(activeSideChatDraftFor(null, { deviceKey: "", pmId: 1, pmConversationId: 10 })).toBeNull();
 
+    const postUpload = vi.fn();
     const startSideChat = vi.fn(
       async (_pmId: number, _body: StartSideChatRequest): Promise<StartSideChatResponse> => ({
         workerId: 77,
@@ -177,8 +178,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
         files: [],
         clientId: "blank-1",
         openSideChatCount: 0,
-        upload: async () => [],
-        startSideChat,
+        client: { postUpload, startSideChat },
       }),
     ).rejects.toThrow();
     expect(startSideChat).not.toHaveBeenCalled();
@@ -190,8 +190,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
         files: [],
         clientId: "cap-1",
         openSideChatCount: MAX_OPEN_SIDE_CHATS_PER_PM,
-        upload: async () => [],
-        startSideChat,
+        client: { postUpload, startSideChat },
       }),
     ).rejects.toThrow(/End an open side chat/i);
     expect(startSideChat).not.toHaveBeenCalled();
@@ -202,8 +201,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
       files: [],
       clientId: "first-real-msg",
       openSideChatCount: 0,
-      upload: async () => [],
-      startSideChat,
+      client: { postUpload, startSideChat },
     });
     expect(created.conversationId).toBe(770);
     expect(startSideChat).toHaveBeenCalledWith(1, {

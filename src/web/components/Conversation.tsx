@@ -12,6 +12,7 @@ import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { CardProject } from "../decision-drafts.ts";
 import { useClient } from "../device-scope.tsx";
+import { readDevice } from "../read-scope.ts";
 import { useAskHistory } from "../useAskHistory.ts";
 import { useMobileDraftMove, type SideChatSend } from "../use-side-chat.ts";
 import { SideChatHeaderButton, type OpenSideChat } from "./SideChatTriggers.tsx";
@@ -214,7 +215,7 @@ export const Conversation = memo(function Conversation({
       ) : null,
     [mobile, isPm, archived, readOnly, entry.pm, personaRev, onManageProviders],
   );
-  const { move, busy, error } = useMobileDraftMove(onMobileMove, draft, staging);
+  const { move, busy, error } = useMobileDraftMove(onMobileMove, { device: readDevice(client.device), pmId: view.conversation.pmId, conversationId: id }, draft, staging);
   const composerSideChat = useMemo(() => !move || sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats.length, move },
     [move, sideChatPm, stop.busy, openSideChats.length]);
   const turnsRef = useRef(view.turns);

@@ -1,47 +1,57 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
 import { useWorkPanelPreview, type FilePreviewHostApi } from "./file-preview-host.tsx";
 import { errorText, newClientId } from "./format.ts";
-import { activeSideChatDraftFor, sideChatDraftKey, submitSideChatDraft } from "./side-chat-draft.ts";
+import { holdRead, onReadScopeRemoved, scopeCovers, type ReadScope, type ReadTarget } from "./read-scope.ts";
+import { activeSideChatDraftFor, sideChatDraftKey, sideChatOwner, submitSideChatDraft } from "./side-chat-draft.ts";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { captureSideChatReturnTarget, workPanelOf, type SideChatDraftView } from "./side-panel.ts";
 import { useUnsavedGuard } from "./unsaved-guard.tsx";
-import { uploadFiles, useStagingStore, type DraftSlot, type StagedFiles } from "./upload.ts";
+import { useStagingStore, type DraftSlot, type StagedFiles } from "./upload.ts";
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
 
-export function useSideChatSend(send: SideChatSend | undefined) {
-  const pending = useRef(false);
-  const retry = useRef<{ text: string; files: File[]; id: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const submit = useCallback(async (text: string, files: File[]) => {
-    if (!send || pending.current) return false;
-    const previous = retry.current;
-    const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i])
-      ? previous.id : newClientId();
-    retry.current = { text, files, id };
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await send(text, files, id);
-      retry.current = null;
-      return true;
-    } catch (cause) {
-      setError(errorText(cause).text);
-      return false;
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }, [send]);
-  return { submit, busy, error };
+interface Attempt {
+  readonly text: string;
+  readonly files: File[];
+  readonly id: string;
+  /** False once its project ended. The next one can have the same number and so keep this screen, but none of this. */
+  readonly held: () => boolean;
+  readonly error?: string;
 }
 
-export function useMobileDraftMove(send: SideChatSend | undefined, draft: DraftSlot, staging: StagedFiles) {
+export function useSideChatSend(send: SideChatSend | undefined, { device, pmId, conversationId }: ReadTarget) {
+  const latest = useRef<Attempt | null>(null);
+  const [shown, setShown] = useState<Attempt | null>(null);
+  const submit = useCallback(async (text: string, files: File[]) => {
+    const previous = latest.current?.held() ? latest.current : null;
+    if (!send || (previous && previous.error === undefined)) return false;
+    const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i])
+      ? previous.id : newClientId();
+    const own: Attempt = { text, files, id, held: holdRead({ device, pmId, conversationId }) };
+    const settle = (attempt: Attempt | null) => {
+      if (latest.current !== own) return;
+      latest.current = attempt;
+      setShown(attempt);
+    };
+    latest.current = own;
+    setShown(own);
+    try {
+      await send(text, files, id);
+      settle(null);
+      return true;
+    } catch (cause) {
+      settle(own.held() ? { ...own, error: errorText(cause).text } : null);
+      return false;
+    }
+  }, [send, device, pmId, conversationId]);
+  const current = shown?.held() ? shown : null;
+  return { submit, busy: current !== null && current.error === undefined, error: current?.error ?? "" };
+}
+
+export function useMobileDraftMove(send: SideChatSend | undefined, owner: ReadTarget, draft: DraftSlot, staging: StagedFiles) {
   const { guard } = useUnsavedGuard();
-  const { submit, busy, error } = useSideChatSend(send);
+  const { submit, busy, error } = useSideChatSend(send, owner);
   const move = useMemo(() => {
     if (!send) return undefined;
     const transfer = async () => {
@@ -93,6 +103,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     closeReader();
     setEntry(null);
   }, [closeReader]);
+  const handleEnd = useEffectEvent((ended: ReadScope) => { if (scope && scopeCovers(ended, sideChatOwner(scope))) discard(); });
+  useEffect(() => onReadScopeRemoved((ended) => handleEnd(ended)), []);
   const openExisting = useCallback((id: number) => {
     if (draft) discard();
     if (backToPreview) closePreview();
@@ -113,8 +125,7 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   const create = useCallback(async (view: SideChatDraftView, text: string, files: File[], clientId: string) => {
     if (!isCurrent()) throw new Error("Select an active project manager");
     return submitSideChatDraft({
-      draft: view, text, files, clientId, openSideChatCount: count,
-      upload: incoming => uploadFiles([...incoming], hub.client), startSideChat: hub.client.startSideChat,
+      draft: view, text, files, clientId, openSideChatCount: count, client: hub.client,
     });
   }, [count, hub.client, isCurrent]);
   const move = useCallback<SideChatSend>(async (...args) => {

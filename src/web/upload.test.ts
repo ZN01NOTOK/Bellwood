@@ -1,10 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ATTACHMENTS_TOO_MANY_MESSAGE, MAX_ATTACHMENTS_PER_MESSAGE, MAX_UPLOAD_BYTES, UPLOAD_CLIENT_CONCURRENCY } from "../shared/index.ts";
+import { localClient } from "./client.ts";
 import { fakeDropData, fakeFileEntry, fakeFolderEntry } from "./test-utils.ts";
-import { formatBytes, readDropped, stageFiles, uploadFiles, useDraftStore, type DroppedData } from "./upload.ts";
+import { formatBytes, readDropped, stageFiles, uploadThenSend, useDraftStore, type DroppedData } from "./upload.ts";
 
 afterEach(() => vi.unstubAllGlobals());
+
+const upload = (files: File[]) => uploadThenSend(files, { client: localClient, held: () => true }, (attachments) => attachments);
 
 const file = (name: string, content = "x") => new File([content], name);
 const sized = (name: string, size: number) => Object.defineProperty(file(name), "size", { value: size }) as File;
@@ -129,9 +132,9 @@ describe("发送时上传", () => {
         return new Response(JSON.stringify({ id: `id${++n}`, name, path: `/p/${name}`, size: 1, mime: "x" }), { status: 200 });
       }),
     );
-    const ok = await uploadFiles([file("甲.txt"), file("乙.txt")]);
+    const ok = await upload([file("甲.txt"), file("乙.txt")]);
     expect(ok.map((a) => a.name)).toEqual(["甲.txt", "乙.txt"]);
-    await expect(uploadFiles([file("甲.txt"), file("坏.txt")])).rejects.toThrow("\"坏.txt\" failed to upload: 守护进程出了意外的错，已记进日志，重试一次；还不行看日志");
+    await expect(upload([file("甲.txt"), file("坏.txt")])).rejects.toThrow("\"坏.txt\" failed to upload: 守护进程出了意外的错，已记进日志，重试一次；还不行看日志");
   });
 });
 
@@ -151,7 +154,7 @@ describe("上传并发", () => {
       }),
     );
     const names = Array.from({ length: 10 }, (_, i) => `f${i}.txt`);
-    const result = await uploadFiles(names.map((n) => file(n)));
+    const result = await upload(names.map((n) => file(n)));
     expect(result.map((a) => a.name)).toEqual(names);
     expect(peak).toBe(UPLOAD_CLIENT_CONCURRENCY);
   });
@@ -168,9 +171,57 @@ describe("上传并发", () => {
         return new Response(JSON.stringify({ id: name, name, path: name, size: 1, mime: "x" }), { status: 200 });
       }),
     );
-    await expect(uploadFiles(Array.from({ length: 10 }, (_, i) => file(`f${i}.txt`)))).rejects.toThrow("f0.txt");
+    await expect(upload(Array.from({ length: 10 }, (_, i) => file(`f${i}.txt`)))).rejects.toThrow("f0.txt");
     await new Promise((r) => setTimeout(r, 50));
     expect(started.length).toBeLessThan(10);
+  });
+});
+
+describe("whoever the files are for ends while they upload", () => {
+  /** Answers one upload at a time, in the order they started. */
+  function begin(count: number, options: { ended?: () => Error } = {}) {
+    let here = true;
+    const started: string[] = [];
+    const waiting: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      started.push(new URL(url, "http://x").searchParams.get("name")!);
+      return new Promise<Response>((resolve) => waiting.push(resolve));
+    }));
+    const send = vi.fn((attachments: { name: string }[]) => attachments.map(({ name }) => name));
+    const result = uploadThenSend(Array.from({ length: count }, (_, i) => file(String(i))), { client: localClient, held: () => here, ...options }, send);
+    result.catch(() => {});
+    const answer = async (reply = (i: number) => Response.json({ name: String(i) })) => {
+      waiting.shift()!(reply(started.length - waiting.length - 1));
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+    return { started, send, result, answer, end: () => (here = false) };
+  }
+
+  it("asks again before each upload, and lets those already out finish", async () => {
+    const { started, send, result, answer, end } = begin(6);
+    await answer();
+    expect(started).toEqual(["0", "1", "2", "3"]);
+    end();
+    for (let left = 3; left > 0; left--) await answer();
+    await expect(result).rejects.toMatchObject({ code: "access_revoked" });
+    expect(started).toEqual(["0", "1", "2", "3"]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([["finishes", undefined], ["fails", () => Response.json({ error: "x" }, { status: 503 })]])("sends nothing after the last upload when that one %s, and says that it ended", async (_how, reply) => {
+    const { send, result, answer, end } = begin(1, { ended: () => new Error("it ended") });
+    end();
+    await answer(reply);
+    await expect(result).rejects.toThrow("it ended");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing for one that has ended already", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const send = vi.fn();
+    await expect(uploadThenSend([file("a")], { client: localClient, held: () => false }, send)).rejects.toMatchObject({ code: "access_revoked" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 });
 

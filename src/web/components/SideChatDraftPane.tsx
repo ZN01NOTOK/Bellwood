@@ -1,4 +1,4 @@
-import { sideChatDraftKey } from "../side-chat-draft.ts";
+import { sideChatDraftKey, sideChatOwner } from "../side-chat-draft.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import type { SideChatDraftView } from "../side-panel.ts";
 import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
@@ -76,7 +76,7 @@ export function SideChatDraftPanel({ view, send, backToPreview, ...props }: Omit
 }) {
   const drafts = useDraftStore<string>(false);
   const key = sideChatDraftKey(view.deviceKey, view.pmId);
-  const { busy, error, submit } = useSideChatSend(send);
+  const { busy, error, submit } = useSideChatSend(send, sideChatOwner(view));
   const { guard } = useUnsavedGuard();
   const target = view.returnTarget;
   const backLabel = backToPreview ? "Back to preview" : target.kind === "worker" ? "Back to Worker" :

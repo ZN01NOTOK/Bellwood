@@ -7,6 +7,8 @@ import { openChangeStream } from "./connection.ts";
 import { errorText } from "./format.ts";
 import { FakeApi, FakeWebSocket, followComputers, installFakeWebSocket, makeSnapshot, stubRequestTimeouts, TEST_BOOT_ID } from "./test-utils.ts";
 
+const ours = () => true;
+
 const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
 followComputers(TOKYO);
 
@@ -109,7 +111,7 @@ describe("上传文件", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(attachment), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const file = new File(["abc"], "笔记 1.txt", { type: "application/json" });
-    expect(await postUpload(file, file.name)).toEqual(attachment);
+    expect(await postUpload(file, file.name, ours)).toEqual(attachment);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`/api/uploads?name=${encodeURIComponent("笔记 1.txt")}`);
     expect(init.method).toBe("POST");
@@ -119,16 +121,16 @@ describe("上传文件", () => {
 
   it("413：说的是上传的上限（100 MB），不是普通请求的 1 MB", async () => {
     stubFetch(new Response(JSON.stringify({ error: "文件太大，单个文件最多 100 MB" }), { status: 413 }));
-    const err = await caught(postUpload(new File(["x"], "a.bin"), "a.bin"));
+    const err = await caught(postUpload(new File(["x"], "a.bin"), "a.bin", ours));
     expect(err.status).toBe(413);
     expect(errorText(err).text).toBe("文件太大，单个文件最多 100 MB");
   });
 
   it("400 带中文原因：原样给用户；连不上：说连不上", async () => {
     stubFetch(new Response(JSON.stringify({ error: "文件是空的，没有内容可发", code: "invalid" }), { status: 400 }));
-    expect(errorText(await caught(postUpload(new File(["x"], "a"), "a"))).text).toBe("文件是空的，没有内容可发");
+    expect(errorText(await caught(postUpload(new File(["x"], "a"), "a", ours))).text).toBe("文件是空的，没有内容可发");
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
-    const err = await caught(postUpload(new File(["x"], "a"), "a"));
+    const err = await caught(postUpload(new File(["x"], "a"), "a", ours));
     expect(err.status).toBe(0);
     expect(errorText(err).text).toBe("连不上守护进程");
   });
@@ -181,7 +183,7 @@ describe("请求超时（连接静默断了，请求挂在死连接上）", () =
     await client.fetchQuota().catch(() => {});
     await client.fetchModels().catch(() => {});
     expect(timeouts.delays.slice(1)).toEqual([SLOW_API_REQUEST_TIMEOUT_MS, SLOW_API_REQUEST_TIMEOUT_MS, SLOW_API_REQUEST_TIMEOUT_MS]);
-    await client.postUpload(new File(["x"], "a.txt"), "a.txt");
+    await client.postUpload(new File(["x"], "a.txt"), "a.txt", ours);
     await client.postPickFolder({});
     expect(timeouts.delays).toHaveLength(4);
     for (const [, init] of api.fetch.mock.calls.slice(-2)) expect(init?.signal).toBeUndefined();

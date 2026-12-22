@@ -44,7 +44,7 @@ import type {
 } from "../selectors.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
-import { uploadFiles, type DraftSlot, type StagedFiles } from "../upload.ts";
+import { uploadThenSend, type DraftSlot, type StagedFiles } from "../upload.ts";
 import { DraftComposer } from "./Composer.tsx";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
@@ -63,6 +63,7 @@ const CHIP_REMOVE_CLASS =
 
 const NO_APPROVAL_CARDS: readonly ReactNode[] = [];
 const DEFAULT_ROUTER_SETTINGS = defaultRouterSettings();
+const routerHostChanged = () => new Error("Router host changed while uploading files. Send again to retry.");
 
 function fallbackRouterHostOf(devices: readonly DeviceView[], selfId: string | null): RouterHost {
   const local = devices.find((d) => d.key === LOCAL_DEVICE) ?? devices[0]!;
@@ -666,12 +667,12 @@ export const RouterWorkbench = memo(function RouterWorkbench({
         return;
       }
 
-      return uploadFiles(files, submitClient).then((uploaded) => {
+      const hostStays = holdRead({ device: submitHostKey });
+      const held = () => hostStays() && targetStays?.() !== false;
+      const ended = () => (hostStays() ? targetUnavailable() : routerHostChanged());
+      return uploadThenSend(files, { client: submitClient, held, ended }, (uploaded) => {
         // Never drop draft/staging or send old-host attachmentIds if the Router Host switched mid-upload.
-        if (!mountedRef.current || activeHostRef.current.key !== submitHostKey) {
-          throw new Error("Router host changed while uploading files. Send again to retry.");
-        }
-        if (targetStays?.() === false) throw targetUnavailable();
+        if (!mountedRef.current || activeHostRef.current.key !== submitHostKey) throw routerHostChanged();
         draft.clearIfMatch(trimmed);
         draft.clearTargetIfMatch(targetKey);
         staging.removeSent(files);

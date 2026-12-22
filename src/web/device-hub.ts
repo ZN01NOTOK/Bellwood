@@ -44,7 +44,7 @@ import { holdRead, onReadScopeRemoved, revokeReadScope, revokeReadScopes, scopeC
 import { withReadTimes } from "./read-times.ts";
 import { conversationPmOf, conversationScopeOf, projectScopeOf, scopesCleanedUp, scopesEndedBy } from "./state-removal.ts";
 import { LossHints, holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
-import { uploadFiles } from "./upload.ts";
+import { uploadThenSend } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState, type PendingMessage } from "./state.ts";
 
 type UnsentMessage = Omit<PendingMessage, "phase">;
@@ -679,9 +679,7 @@ export class DeviceHub {
 
   sendWithFiles = async (conversationId: ConversationId, text: string, files: File[], workerPick: WorkerPick | null = null): Promise<void> => {
     const message = this.unsent(conversationId, text, workerPick);
-    const held = this.hold(message);
-    const attachments = await uploadFiles(files, this.client);
-    if (held()) this.post({ ...message, attachments, createdAt: Date.now() });
+    await uploadThenSend(files, { client: this.client, held: this.hold(message) }, (attachments) => this.post({ ...message, attachments, createdAt: Date.now() }));
   };
 
   retrySend = (clientId: string): void => {

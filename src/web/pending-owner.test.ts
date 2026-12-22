@@ -174,16 +174,28 @@ describe("what was still on its way when the project went", () => {
     expect(unsent(1)).toEqual([]);
   });
 
-  it("sends no message once its file finishes uploading", async () => {
-    const { hub, crowdOut, removeProject, take, calls, unsent } = await opened();
-    const sent = hub.sendWithFiles(1, "with a file", [new File(["x"], "plan.txt")]);
-    const upload = await take(`/d/${TOKYO}/api/uploads?name=plan.txt`);
+  it.each<[string, string[], (page: Page) => unknown]>([
+    ["its project goes", ["a", "b", "c"], ({ removeProject }) => removeProject()],
+    ["its conversation is cleaned up", ["a", "b", "c"], ({ push }) => push(purge)],
+    ["another project goes", ["a", "b", "c", "d", "e"], ({ removeProject }) => removeProject(2)],
+  ])("uploads and sends no more than it may once %s, also when its conversation was forgotten", async (_what, uploads, end) => {
+    const page = await opened();
+    const { hub, crowdOut, take, calls, quiet, unsent } = page;
+    const upload = (name: string) => `/d/${TOKYO}/api/uploads?name=${name}`;
+    const sent = hub.sendWithFiles(1, "with files", ["a", "b", "c", "d", "e"].map((name) => new File(["x"], name)));
+    sent.catch(() => {});
+    const out = await Promise.all(["a", "b", "c"].map((name) => take(upload(name))));
     await crowdOut();
-    removeProject();
-    upload.reply(makeAttachment());
-    await sent;
-    expect(calls(path(1, "messages"))).toBe(0);
-    expect(unsent(1)).toEqual([]);
+    await end(page);
+    for (const name of ["d", "e"]) page.answer(upload(name), makeAttachment({ id: name }));
+    out.forEach((request, i) => request.reply(makeAttachment({ id: "abc"[i]! })));
+    await quiet();
+    expect(["a", "b", "c", "d", "e"].filter((name) => calls(upload(name)) > 0)).toEqual(uploads);
+    const all = uploads.length === 5;
+    expect(calls(path(1, "messages"))).toBe(all ? 1 : 0);
+    expect(unsent(1)).toEqual(all ? [{ text: "with files", phase: "sending", files: 5 }] : []);
+    if (all) await sent;
+    else await expect(sent).rejects.toMatchObject({ code: "access_revoked" });
   });
 
   it.each([[true, {}], [false, { 21: "error" }]] as const)("marks a failed retry of a delivered message only while it is ours (removed: %s)", async (removed, marks) => {

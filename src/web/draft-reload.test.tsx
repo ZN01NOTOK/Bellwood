@@ -1,60 +1,17 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import type { DeviceInfo } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { DRAFTS_STORAGE_KEY, resetAutoReloadForTests, saveDrafts } from "./auto-reload.ts";
 import { ENDED_TARGET } from "./draft-owners.ts";
 import { queryClient, resetQueryClient } from "./query-client.ts";
-import { OSAKA, SELF, TOKYO, device, print } from "./test-reads.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "./test-utils.ts";
+import { FIRST, OTHER, REPLACED, WORKER, fleet, paired, serve, type Project, type World } from "./test-fleet.ts";
+import { OSAKA, SELF, TOKYO, device } from "./test-reads.ts";
+import { FakeWebSocket, installFakeWebSocket } from "./test-utils.ts";
 
 const TEXT = "typed before the reload";
 
-interface Project { id: number; createdAt: number; name: string; conversation: number }
-interface World {
-  local: Project[];
-  tokyo?: Project[] | "offline";
-  osaka?: Project[];
-  devices?: DeviceInfo[];
-  /** Null: the account cannot be read. A promise answers late. */
-  account?: string | null | Promise<string>;
-}
-
-const FIRST: Project = { id: 1, createdAt: 10, name: "First", conversation: 1 };
-const REPLACED: Project = { ...FIRST, createdAt: 20, name: "Replacement" };
 const TOOK_NUMBER: Project = { id: 2, createdAt: 20, name: "Replacement", conversation: 1 };
-const OTHER: Project = { id: 3, createdAt: 11, name: "Other", conversation: 3 };
-const WORKER = 50;
-
-/** Every project has its own conversation, and its own Worker 50 above that number. */
-const snapshotOf = (projects: Project[]) => makeSnapshot({
-  pms: projects.map(({ id, name, createdAt }) => makePm({ id, name, createdAt })),
-  projects: projects.map(({ id, name, conversation }) => makeProject({ id, name, pmId: id, conversationId: conversation })),
-  conversations: projects.flatMap(({ id, name, conversation, createdAt }) => [
-    makeConvSnapshot([makeMessage({ id: conversation, conversationId: conversation, text: `Welcome to ${name}` })], { conversation: { id: conversation, pmId: id, title: name, createdAt } }),
-    makeConvSnapshot([], { conversation: makeWorkerConversation({ id: conversation + WORKER, pmId: id, projectId: id, title: `Job of ${name}`, createdAt }), workerId: conversation }),
-  ]),
-});
-const paired = (tokyo = "b") => [device(SELF), device(TOKYO, { fingerprint: print(tokyo) }), device(OSAKA, { fingerprint: print("c") })];
-const fleet = (over: Partial<World> = {}): World => ({ local: [OTHER], tokyo: [FIRST], osaka: [FIRST], devices: paired(), account: "a", ...over });
-const accountView = (letter: string) => ({
-  state: "signed_in", login: { provider: "github", userId: "1", login: "alice" }, accountId: `acct_${letter.repeat(26)}`, relayUrl: "https://relay.example",
-  relay: "connected", devices: [], approvals: [], centerPriority: [], feishuHolder: null,
-});
-
-function serve({ local, tokyo = "offline", osaka = [], devices, account = "a" }: World) {
-  const here = new FakeApi(snapshotOf(local));
-  const remotes = new Map([[TOKYO, tokyo], [OSAKA, osaka]].map(([id, projects]) => [id, projects === "offline" ? null : new FakeApi(snapshotOf(projects as Project[]))]));
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const { pathname, search } = new URL(String(input), "http://localhost");
-    if (pathname === "/api/devices") return devices === undefined ? Response.json({ error: "not found" }, { status: 404 }) : Response.json({ devices });
-    if (pathname === "/api/account") return account === null ? Response.json({ error: "busy" }, { status: 503 }) : Response.json(accountView(await account));
-    const [, id, path] = /^\/d\/([^/]+)(\/.*)$/.exec(pathname) ?? [];
-    if (id === undefined) return here.fetch(input, init);
-    return remotes.get(id)?.fetch(path + search, init) ?? Response.json({ error: "offline", code: "device_offline" }, { status: 502 });
-  }));
-}
 
 const boxes = () => screen.queryAllByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const box = () => boxes().at(-1)!;

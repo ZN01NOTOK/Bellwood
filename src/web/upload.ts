@@ -10,7 +10,7 @@ import {
   type WorkerPick,
 } from "../shared/index.ts";
 import { dropRestoredDrafts, joinDrafts, registerDraftSource, rewriteStoredDrafts, takeRestoredDraft, trackUpload, type OwnedDraft } from "./auto-reload.ts";
-import { localClient, type HubClient } from "./client.ts";
+import { accessRevoked, type HubClient } from "./client.ts";
 import { ENDED_TARGET, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { createStagedPreviewPool, isStagedImageFile } from "./staged-preview.ts";
 import { STAGED_SLOTS_MAX } from "./limits.ts";
@@ -142,7 +142,19 @@ function uploadFailure(name: string, err: unknown): ErrorNotice {
   return new ErrorNotice({ ...reason, text: `"${name}" failed to upload: ${reason.text}` });
 }
 
-export async function uploadFiles(files: File[], client: HubClient = localClient): Promise<Attachment[]> {
+export interface UploadOwner {
+  readonly client: Pick<HubClient, "postUpload">;
+  /** From `holdRead` when Send was pressed. */
+  readonly held: () => boolean;
+  /** What to report once `held` is false. */
+  readonly ended?: () => Error;
+}
+
+/**
+ * Uploads a few files at a time, then hands them to `send` in their order. The owner is asked again before each of these
+ * steps, so nothing starts for one that ended. Requests already out may finish.
+ */
+export async function uploadThenSend<T>(files: readonly File[], { client, held, ended = accessRevoked }: UploadOwner, send: (attachments: Attachment[]) => T | Promise<T>): Promise<T> {
   const results: Attachment[] = new Array(files.length);
   let next = 0;
   let failure: Error | null = null;
@@ -151,15 +163,16 @@ export async function uploadFiles(files: File[], client: HubClient = localClient
       const index = next++;
       const file = files[index]!;
       try {
-        results[index] = await client.postUpload(file, file.name);
+        results[index] = await client.postUpload(file, file.name, held);
       } catch (err) {
         failure ??= uploadFailure(file.name, err);
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(UPLOAD_CLIENT_CONCURRENCY, files.length) }, worker));
+  if (!held()) throw ended();
   if (failure !== null) throw failure;
-  return results;
+  return send(results);
 }
 
 export interface ComposerNotice {

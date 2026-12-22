@@ -106,7 +106,13 @@ export interface AppApprovalRecord {
 export type AppApprovalSummary = Pick<
   AppApprovalRecord,
   "id" | "workerId" | "workerTitle" | "pmId" | "conversationId" | "messageId" | "vendor" | "appId" | "appName" | "riskLevel" | "warning" | "status" | "createdAt" | "expiresAt"
->;
+> & {
+  /**
+   * Decisions a client may offer; older daemons omit it. Only "deny" when the card has no valid chat message: the receipt of a
+   * grant is stored on that message, so "allow" is refused whenever a native request waits, and one can start waiting after this read.
+   */
+  decisions?: readonly AppApprovalDecision[];
+};
 
 export interface DecideAppApprovalRequest {
   decision: AppApprovalDecision;

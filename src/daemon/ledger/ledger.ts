@@ -719,7 +719,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
            WHERE f.removed_at IS NULL AND p.status = 'active' ORDER BY f.id`,
         ).map(toProjectFolder),
         conversations, sessions, health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
-        triggers: triggers.all(), schedules: [], router: router.snapshotSlice(), fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.approvalSnapshot(),
+        triggers: triggers.all(), schedules: [], fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.waitingSnapshot(router.snapshotSlice()),
       };
     },
 
@@ -729,7 +729,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
     messagesAfter: messages.messagesAfter,
     lookupConversations: snapshotQueries.lookupConversations,
-    pendingCards: workers.pendingCards, taskGroupPage: (id, q) => q.window === undefined ? workers.taskGroupPage(id, q) : workers.workWindow(id, q),
+    pendingCards: workers.pendingCards, waitingCards: workers.waitingCards, taskGroupPage: (id, q) => q.window === undefined ? workers.taskGroupPage(id, q) : workers.workWindow(id, q),
     completedWork: (pmId, cursor, limit) => completedWorkPage(db, pmId, cursor, limit),
     currentChangeSeq: () => log.seq,
     changesSince: (seq) => log.since(seq),

@@ -480,7 +480,11 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
       const zhouCards = blockerCards(zhou.conversationId);
       expect(zhouCards).toHaveLength(1);
       expect(askOf(zhouCards[0]!)?.blockerRef).toEqual({ blockerId });
-      const pendingIds = (pmId: number) => ledger.pendingCards(pmId).map(card => card.askMessageId);
+      const pendingIds = (pmId: number) => {
+        const ids = ledger.pendingCards(pmId).map(card => card.askMessageId);
+        expect(ledger.waitingCards(pmId, null).cards).toEqual(ids.map(askMessageId => expect.objectContaining({ origin: "blocker", askMessageId, blockerId })));
+        return ids;
+      };
       expect(pendingIds(zhou.pmId)).toEqual([zhouCards[0]!.id]);
       expect(pendingIds(lin.pmId)).toEqual([blockerCards(lin.conversationId)[0]!.id]);
       expect(blockerCards(lin.conversationId)).toHaveLength(1);

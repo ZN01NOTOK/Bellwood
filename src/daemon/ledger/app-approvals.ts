@@ -1,7 +1,7 @@
 // Invariant: only allow/deny from decide() (reached solely through the ui-server route) sets decided_by = 'user';
 // agent-api, hub commands, Task Graph decisions, and Feishu never transition a row out of pending except to expire or revoke it.
 import {
-  APP_APPROVAL_CARDS_PER_WORKER_MAX, APP_APPROVAL_PENDING_PER_WORKER_MAX, APP_APPROVAL_SETTLED_LABELS,
+  APP_APPROVAL_CARDS_PER_WORKER_MAX, APP_APPROVAL_DECISIONS, APP_APPROVAL_PENDING_PER_WORKER_MAX, APP_APPROVAL_SETTLED_LABELS,
   APP_APPROVAL_WAIT_MAX_MS, APP_APPROVALS_RETENTION_MS, APP_APPROVALS_TERMINAL_MAX_ROWS, PENDING_APP_APPROVALS_SNAPSHOT_MAX,
   appIdAlwaysDenied, formatAppApprovalCardText, vendorSpec,
 } from "../../shared/index.ts";
@@ -26,6 +26,7 @@ import type {
   WorkerStatus,
 } from "../../shared/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
+import { waitingCardsChangedIn } from "./projects.ts";
 
 export type GrantRecipients = "none" | "ineligible" | "waiting";
 export type GrantCompletion = (outcome: AppGrantOutcome) => void;
@@ -65,8 +66,11 @@ export interface AppApprovalStore {
 
   getById(id: AppApprovalId): AppApprovalRecord | null;
 
-  /** Postcondition: returns up to PENDING_APP_APPROVALS_SNAPSHOT_MAX pending rows for open Workers, newest first. */
-  listPendingSummaries(): AppApprovalSummary[];
+  /** Postcondition: returns up to limit pending rows for open Workers, newest first. */
+  listPendingSummaries(limit?: number): AppApprovalSummary[];
+
+  /** Precondition: id names a stored row. Same summary as the snapshot list. */
+  summary(id: AppApprovalId): AppApprovalSummary;
 
   /**
    * Precondition: called only from the authenticated ui-server route.
@@ -120,9 +124,15 @@ function eligibleWorker(db: Db, request: AppApprovalRequest): RequestWorker | un
   return configured.mode === "custom" && configured.allow.includes(request.capability) ? worker : undefined;
 }
 
-function summaryOf(row: AppApprovalRecord): AppApprovalSummary {
+const CARD_MESSAGE = "id=? AND conversation_id=? AND json_valid(meta) AND json_extract(meta,'$.appApprovalRef.approvalId')=?";
+
+function summaryOf(db: Db, row: AppApprovalRecord): AppApprovalSummary {
   const { id, workerId, workerTitle, pmId, conversationId, messageId, vendor, appId, appName, riskLevel, warning, status, createdAt, expiresAt } = row;
-  return { id, workerId, workerTitle, pmId, conversationId, messageId, vendor, appId, appName, riskLevel, warning, status, createdAt, expiresAt };
+  const recordable = db.get(`SELECT 1 FROM messages WHERE ${CARD_MESSAGE}`, messageId, conversationId, id) !== undefined;
+  return {
+    id, workerId, workerTitle, pmId, conversationId, messageId, vendor, appId, appName, riskLevel, warning, status, createdAt, expiresAt,
+    decisions: recordable ? APP_APPROVAL_DECISIONS : ["deny"],
+  };
 }
 
 function recordOf(row: ApprovalRow): AppApprovalRecord {
@@ -157,7 +167,7 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
       // Commit the marker before native I/O so a lost receipt can never cause an automatic resend.
       const marked = db.run(
         `UPDATE messages SET meta=json_set(meta,'$.unconfirmedAppGrant',?)
-         WHERE id=? AND conversation_id=? AND json_extract(meta,'$.appApprovalRef.approvalId')=?`,
+         WHERE ${CARD_MESSAGE}`,
         id, row.messageId, row.conversationId, id,
       );
       if (!marked.changes) throw fail("conflict", "App approval card not found");
@@ -176,6 +186,7 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
       db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = COALESCE(decided_by, 'system'),
               ended_at = ?, updated_at = ? WHERE id = ?`, status, at, at, row.id);
       if (row.messageId !== null) deps.settleCardMessageIn(p, row.messageId, { by: "close" });
+      else if (row.status === "pending") waitingCardsChangedIn(db, p, row.workerId);
       p.after.push(() => deps.onRowChanged?.(row.id));
       if (deps.ctx.workerExit) p.after.push(() => deps.ctx.workerExit?.recheck(row.sessionId));
     }
@@ -219,13 +230,15 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         const ref = { approvalId, workerId, appId, appName, riskLevel, warning, workerTitle: worker.workerTitle, expiresAt };
         const messageId = deps.insertCardMessageIn(p, { pmId, conversationId, ref, text: formatAppApprovalCardText({ ...worker, ...ref }) });
         if (messageId !== null) db.run("UPDATE worker_app_approvals SET message_id = ? WHERE id = ?", messageId, approvalId);
+        else waitingCardsChangedIn(db, p, workerId);
         return { kind: "pending", approvalId, expiresAt };
       });
     },
-    listPendingSummaries() {
+    listPendingSummaries(limit = PENDING_APP_APPROVALS_SNAPSHOT_MAX) {
       return db.all<ApprovalRow>(`${SELECT} WHERE a.status = 'pending' AND w.status = 'open' AND a.expires_at > ?
-        ORDER BY a.id DESC LIMIT ?`, now(), PENDING_APP_APPROVALS_SNAPSHOT_MAX).map(summaryOf);
+        ORDER BY a.id DESC LIMIT ?`, now(), limit).map(row => summaryOf(db, row));
     },
+    summary: id => summaryOf(db, byId(id)!),
     decide(id, input) {
       return write((p) => {
         const row = byId(id);
@@ -243,6 +256,7 @@ export function createAppApprovalStore(deps: AppApprovalsDeps): AppApprovalStore
         db.run(`UPDATE worker_app_approvals SET status = ?, decided_by = 'user', decision_client_id = ?,
           decided_at = ?, updated_at = ? WHERE id = ?`, status, input.clientId, at, at, id);
         if (row.messageId !== null) deps.settleCardMessageIn(p, row.messageId, { by: "answer", chosenOption: APP_APPROVAL_SETTLED_LABELS[status] });
+        else waitingCardsChangedIn(db, p, row.workerId);
         const decided = byId(id)!;
         if (status === "allowed") routeGrantIn(p, decided);
         else p.after.push(() => deps.onRowChanged?.(id));

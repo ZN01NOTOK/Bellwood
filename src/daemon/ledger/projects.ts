@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { normalizeName } from "../../shared/domain.ts";
-import type { AgentSessionRow, PmId, Project, ProjectFolder, ProjectId } from "../../shared/domain.ts";
+import type { AgentSessionRow, PmId, Project, ProjectFolder, ProjectId, WorkerId } from "../../shared/domain.ts";
 import type { HubArgs, HubResult, ProjectCard } from "../../shared/hub.ts";
 import { MAX_NAME_CHARS } from "../../shared/limits.ts";
 import { projectWorktreesDir } from "../../shared/paths.ts";
@@ -48,6 +48,13 @@ function writeSetupCommandIn(ctx: LedgerContext, p: Pending, projectId: ProjectI
   const row = ctx.db.get<ProjectDbRow>("SELECT * FROM projects WHERE id = ?", projectId)!;
   p.changes.push({ type: "project.updated", data: { project: toProject(row) } });
   return row;
+}
+
+/** For approvals without a chat message. An ended Worker is skipped because worker.ended already names its project. */
+export function waitingCardsChangedIn(db: LedgerContext["db"], p: Pending, workerId: WorkerId): void {
+  const row = db.get<ProjectDbRow & { worker_pm_id: PmId }>(`SELECT p.*, w.pm_id AS worker_pm_id FROM workers w JOIN projects p ON p.id = w.project_id
+    WHERE w.id = ? AND w.status = 'open' AND p.status = 'active'`, workerId);
+  if (row) p.changes.push({ type: "project.updated", data: { project: toProject(row), waitingCardsChanged: { pmId: row.worker_pm_id } } });
 }
 
 export function createLedgerProjects(

@@ -121,7 +121,7 @@ const sliceChars = (s: string, max: number): string => {
 const PAGE_ENVELOPE_BYTES = 128;
 
 /** Always keep at least one row; each row's fields have their own caps. */
-function takeWithinBytes<T>(items: readonly T[], maxBytes: number): T[] {
+export function takeWithinBytes<T>(items: readonly T[], maxBytes: number): T[] {
   let used = 2;
   for (let i = 0; i < items.length; i++) {
     const bytes = Buffer.byteLength(JSON.stringify(items[i])) + (i > 0 ? 1 : 0);
@@ -676,15 +676,16 @@ export function createLedgerRouter(
   const applyRemoteConfig = (remote: RouterConfigSyncPayload) =>
     applyRemoteRouterConfigSnapshot(ctx, remote, (actor, action, detail) => appendAuditIn(actor, action, null, null, detail));
 
-  const snapshotSlice = (): RouterSlice => {
+  const snapshotSlice = (): { router: RouterSlice; decisionsTruncated: boolean } => {
     const settings = getSettings();
     const pendingRows = db.all<RouterItemDbRow>(
       `${ITEM_SELECT}
         WHERE status IN ('pending', 'unread') AND status = 'pending'
         ORDER BY created_at DESC, id DESC
         LIMIT ?`,
-      ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX,
+      ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX + 1,
     );
+    const decisionsTruncated = pendingRows.length > ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX;
     const briefingRows = db.all<RouterItemDbRow>(
       `${ITEM_SELECT}
         WHERE kind = 'report'
@@ -698,7 +699,7 @@ export function createLedgerRouter(
       ROUTER_BRIEFINGS_SNAPSHOT_MAX_BYTES,
       toRouterItem,
     );
-    const items = [...pendingRows.map(toRouterItem), ...briefings].sort(
+    const items = [...pendingRows.slice(0, ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX).map(toRouterItem), ...briefings].sort(
       (a, b) => b.createdAt - a.createdAt || b.id - a.id,
     );
     const commandRows = db.all<RouterCommandDbRow>(
@@ -713,13 +714,7 @@ export function createLedgerRouter(
       ROUTER_COMMANDS_SNAPSHOT_MAX_BYTES,
       toRouterCommand,
     );
-    return {
-      settings,
-      items,
-      briefingsHasMore,
-      commands,
-      commandsHasMore,
-    };
+    return { router: { settings, items, briefingsHasMore, commands, commandsHasMore }, decisionsTruncated };
   };
 
   const digestActiveWorkers = (

@@ -11,7 +11,6 @@ import type {
   DecideTaskNodeResponse,
   CompletedCursor,
   CompletedWorkPage,
-  PendingCard,
   LedgerSnapshot,
   MemoryTreeResponse,
   MessagesPage,
@@ -24,6 +23,7 @@ import type {
 } from "./api.ts";
 import type { StartSideChatRequest, StartSideChatResponse, DraftSideChatSummaryResponse, ReturnSideChatRequest, ReturnSideChatResponse, RenameSideChatResponse } from "./side-chat.ts";
 import type { Attachment } from "./attachments.ts";
+import type { PendingCard, WaitingCardsPage } from "./waiting-cards.ts";
 import type { FeishuMessageOrigin } from "./feishu.ts";
 import type { DeliverySuffix, DriverEvent, SessionPreambleOptions } from "./driver.ts";
 import type { UpstreamGitNav } from "./handoff-nav.ts";
@@ -354,6 +354,8 @@ export interface Ledger extends LedgerHandoverWork {
   messagesBefore(conversationId: ConversationId, before: MessageId): MessagesPage;
   lookupConversations(query: { ids: readonly ConversationId[]; workerIds: readonly WorkerId[] }): ConversationsLookup;
   pendingCards(pmId: PmId): PendingCard[];
+  /** Postcondition: one page of everything waiting on the user in this project, including cards whose message is gone. */
+  waitingCards(pmId: PmId, cursor: string | null): WaitingCardsPage;
   taskGroupPage(pmId: PmId, query: WorkQuery): WorkPage;
   completedWork(pmId: PmId, cursor: CompletedCursor | null, limit: number): CompletedWorkPage;
   currentChangeSeq(): number;

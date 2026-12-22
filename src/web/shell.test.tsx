@@ -154,10 +154,9 @@ describe("ProjectList", () => {
     snapshot.pms[2]!.archivedAt = Date.now();
     await boot(snapshot);
     const sidebar = within(screen.getByRole("navigation", { name: "Workspace" }));
-    for (const label of ["Pinned", "Archived"]) {
-      expect(sidebar.getByText(label)).toHaveClass("font-semibold", "text-muted-foreground");
-    }
-    expect(nav().querySelector("header span[title]")).toHaveClass("font-semibold", "text-list-ink", "truncate");
+    expect(sidebar.getByText("Pinned")).toHaveClass("font-medium", "text-muted-foreground");
+    expect(sidebar.getByText("Archived")).toHaveClass("font-medium", "text-muted-foreground");
+    expect(nav().querySelector("header span[title]")).toHaveClass("font-medium", "text-muted-foreground", "truncate");
     await userEvent.click(sidebar.getByRole("button", { name: "Archived" }));
     for (const name of ["小林", "老马", "新来的"]) {
       expect(sidebar.getByText(name)).toHaveClass("ml-2", "text-minor", "truncate");

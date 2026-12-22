@@ -11,19 +11,41 @@ import {
 } from "../../shared/limits.ts";
 import type { MeshConnection } from "./dialer.ts";
 
-export function park(idle: Set<Socket>, socket: Socket): void {
+function destroyIdle(idle: Set<Socket>, socket: Socket): void {
+  idle.delete(socket);
+  socket.destroy();
+}
+
+function discard(idle: Set<Socket>, socket: Socket): void {
+  destroyIdle(idle, socket);
+  // Node's LIFO checkout can reach a destroyed socket before its asynchronous close.
+  socket.emit("agentRemove");
+}
+
+export function park(idle: Set<Socket>, socket: Socket, evict = destroyIdle): void {
   idle.add(socket);
   for (const oldest of idle) {
     if (idle.size <= MESH_HTTP_IDLE_TOTAL) break;
-    idle.delete(oldest);
-    oldest.destroy();
+    evict(idle, oldest);
   }
+}
+
+function peerIdleMs(hint: string | string[] | undefined): number {
+  if (hint === undefined) return MESH_HTTP_SHORT_IDLE_MS - MESH_HTTP_IDLE_BUFFER_MS;
+  let timeout = Infinity;
+  for (const parameter of (Array.isArray(hint) ? hint.join(",") : hint).split(",")) {
+    if (!/^\s*timeout\b/i.test(parameter)) continue;
+    const match = /^\s*timeout\s*=\s*(\d+)\s*$/i.exec(parameter);
+    if (!match) return 0;
+    timeout = Math.min(timeout, Number(match[1]) * 1000);
+  }
+  return (Number.isFinite(timeout) ? timeout : MESH_HTTP_SHORT_IDLE_MS) - MESH_HTTP_IDLE_BUFFER_MS;
 }
 
 interface SocketState {
   invalidate: () => void;
   lan: boolean;
-  hinted: boolean;
+  idleMs: number;
 }
 
 export class MeshAgent extends Agent {
@@ -49,14 +71,19 @@ export class MeshAgent extends Agent {
     return this.#invalidate;
   }
 
+  pruneIdle(): void {
+    for (const socket of this.#idle) {
+      if (socket.destroyed || !socket.writable || !socket.readable) discard(this.#idle, socket);
+    }
+  }
+
   #generation(): () => void {
     const invalidate = () => {
       if (this.#invalidate !== invalidate) return;
       this.#invalidate = this.#generation();
       for (const socket of this.#idle) {
         if (!this.#state.has(socket)) continue;
-        this.#idle.delete(socket);
-        socket.destroy();
+        discard(this.#idle, socket);
       }
     };
     return invalidate;
@@ -78,10 +105,12 @@ export class MeshAgent extends Agent {
         fail(new Error("Mesh agent closed"));
         return;
       }
-      this.#state.set(socket, { invalidate, lan: link === "lan", hinted: false });
+      this.#state.set(socket, { invalidate, lan: link === "lan", idleMs: peerIdleMs(undefined) });
       socket.once("close", () => this.#idle.delete(socket));
       // Upgrades leave Node's Agent, but must still close when trust is revoked.
       socket.once("agentRemove", () => {
+        this.#idle.delete(socket);
+        if (socket.destroyed) return;
         const retire = () => socket.destroy();
         signal.addEventListener("abort", retire, { once: true });
         socket.once("close", () => signal.removeEventListener("abort", retire));
@@ -92,33 +121,30 @@ export class MeshAgent extends Agent {
 
   recordHint(socket: Socket, hint: string | string[] | undefined): void {
     const state = this.#state.get(socket);
-    if (state) state.hinted = typeof hint === "string" && /^timeout=\d+(?:\s*,|$)/.test(hint);
+    if (state) state.idleMs = peerIdleMs(hint);
   }
 
   override keepSocketAlive(socket: Socket): boolean {
     const state = this.#state.get(socket);
-    if (this.#lifetime.signal.aborted || !state || state.invalidate !== this.#invalidate) return false;
+    if (!socket.readable || this.#lifetime.signal.aborted || !state || state.invalidate !== this.#invalidate || state.idleMs <= 0) return false;
     // Node applies the peer's timeout buffer here, but the type declaration omits its boolean result.
     if ((super.keepSocketAlive(socket) as unknown) === false) return false;
-    if (!state.lan || !state.hinted) {
-      socket.setTimeout(Math.min(socket.timeout ?? Infinity, MESH_HTTP_SHORT_IDLE_MS - MESH_HTTP_IDLE_BUFFER_MS));
-    }
+    const cap = (state.lan ? MESH_HTTP_LAN_IDLE_MS : MESH_HTTP_SHORT_IDLE_MS) - MESH_HTTP_IDLE_BUFFER_MS;
+    socket.setTimeout(Math.min(socket.timeout ?? Infinity, state.idleMs, cap));
+    this.pruneIdle();
     // A direct dial can win while relay requests to the same peer are still in flight.
     const mine = [...this.#idle].filter((other) => this.#state.has(other));
     const relayed = state.lan ? [] : mine.filter((other) => !this.#state.get(other)?.lan);
     const oldest = relayed.length >= MESH_HTTP_IDLE_RELAY_PER_PEER ? relayed[0] : mine.length >= MESH_HTTP_IDLE_PER_PEER ? mine[0] : undefined;
-    if (oldest) {
-      this.#idle.delete(oldest);
-      oldest.destroy();
-    }
-    park(this.#idle, socket);
+    if (oldest) discard(this.#idle, oldest);
+    park(this.#idle, socket, discard);
     return true;
   }
 
   override reuseSocket(socket: Socket, req: ClientRequest): void {
     this.#idle.delete(socket);
     const state = this.#state.get(socket);
-    if (state) state.hinted = false;
+    if (state) state.idleMs = peerIdleMs(undefined);
     socket.setTimeout(0);
     super.reuseSocket(socket, req);
   }

@@ -15,6 +15,7 @@ export type AgentFetchInit = Omit<RequestInit, "body"> & {
   body?: RequestInit["body"] | Readable;
   onSocket?: () => void;
   onStaleSocket?: () => void;
+  peerSnapshot?: boolean;
 };
 
 export function agentFetch(agent: Agent, path: string, init: AgentFetchInit = {}): Promise<Response> {
@@ -24,7 +25,8 @@ export function agentFetch(agent: Agent, path: string, init: AgentFetchInit = {}
   if (signal?.aborted) return Promise.reject(signal.reason);
   const mesh = agent instanceof MeshAgent ? agent : undefined;
   const invalidate = mesh?.invalidateIdle;
-  if (mesh && (method !== "GET" || init.body != null)) agent = mesh.fresh;
+  if (mesh && !init.peerSnapshot && (method !== "GET" || init.body != null)) agent = mesh.fresh;
+  else mesh?.pruneIdle();
   return new Promise<Response>((resolve, reject) => {
     let settled = false;
     let req: ClientRequest | undefined;

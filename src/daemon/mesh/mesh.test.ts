@@ -107,6 +107,40 @@ async function startRevealCutProxy(relayPort: () => number) {
 }
 
 describe("createMesh", () => {
+  it("shares a relay channel for snapshot sync but sends an inbound action fresh and never replays a lost reply", async () => {
+    const relay = await startTestRelay();
+    const a = await startTestMeshNode(relay, DEVICE_A, { lan: false });
+    const seen: Socket[] = [];
+    let lost = false;
+    const b = await startTestMeshNode(relay, DEVICE_B, {
+      lan: false,
+      handler(req, res) {
+        req.resume();
+        req.once("end", () => {
+          seen.push(req.socket);
+          if (lost) req.socket.destroy();
+          else res.writeHead(204).end();
+        });
+      },
+    });
+    await loginNode(a);
+    await loginNode(b);
+    await approveNode(a, b);
+    const send = (path: string, method = "PUT") => a.mesh.request(DEVICE_B, path, { method, body: "{}" });
+    await send(API_PATHS.peerFeishuInboundState);
+    await send(API_PATHS.peerFeishuChats, "POST");
+    await send(API_PATHS.peerFeishuApp);
+    await send(API_PATHS.peerRouterConfig);
+    expect(a.mesh.dialer.linkOf(DEVICE_B)).toBe("relay");
+    expect(new Set(seen).size).toBe(1);
+    lost = true;
+    await expect(send(API_PATHS.peerFeishuInbound, "POST")).rejects.toThrow();
+    await expect(send(API_PATHS.peerFeishuInboundState)).rejects.toThrow();
+    expect(seen).toHaveLength(6);
+    expect(seen[4]).not.toBe(seen[0]);
+    expect(seen[5]).toBe(seen[0]);
+  });
+
   it("没登录时能建，status 是 signed_out，dial 失败，没有租约", async () => {
     const relay = await startTestRelay();
     const node = await startTestMeshNode(relay, DEVICE_A);

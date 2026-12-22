@@ -157,6 +157,12 @@ function approvalView(peer: RelayDeviceView, ceremony: ApprovalCeremony | undefi
   };
 }
 
+// Repeated background snapshots would otherwise consume two relay upgrades per update.
+function isPeerSnapshot(method: string | undefined, path: string): boolean {
+  if (method === "POST") return path === API_PATHS.peerFeishuChats;
+  return method === "PUT" && (path === API_PATHS.peerFeishuInboundState || path === API_PATHS.peerFeishuApp || path === API_PATHS.peerRouterConfig);
+}
+
 function createMeshRequest(selfId: DeviceId, trust: MeshTrust, dialer: MeshDialer): Mesh["request"] {
   return async (id, path, init = {}) => {
     if (id === selfId || trust.get(id) === undefined) throw new Error("不是这个账号里的可信设备");
@@ -165,6 +171,7 @@ function createMeshRequest(selfId: DeviceId, trust: MeshTrust, dialer: MeshDiale
     const timeout = AbortSignal.timeout(init.timeoutMs ?? MESH_REQUEST_TIMEOUT_MS);
     return agentFetch(dialer.agentFor(id), path, {
       method: init.method ?? "GET",
+      peerSnapshot: isPeerSnapshot(init.method, path),
       headers,
       ...(init.body !== undefined ? { body: init.body } : {}),
       signal: init.signal === undefined ? timeout : AbortSignal.any([timeout, init.signal]),

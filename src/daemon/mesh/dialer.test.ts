@@ -427,7 +427,21 @@ describe("mesh HTTP idle budgets", () => {
     expect(b.connections.filter((c) => c.link === "relay")).toHaveLength(3);
   });
 
-  it("keeps direct sockets when two delayed relay replies race a direct connection", async () => {
+  it("honors reordered and mixed-case short Keep-Alive hints", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    for (const hint of ["max=100, timeout=2", "Timeout=2, max=100", "MAX=100, TIMEOUT = 2"]) {
+      b.serve = (_req, res) => res.setHeader("Keep-Alive", hint).end();
+      await read(agent);
+      expect(idleSockets(agent)[0]?.timeout, hint).toBe(1000);
+    }
+    b.serve = (_req, res) => res.setHeader("Keep-Alive", "max=100, Timeout=1").end();
+    await read(agent);
+    expect(idleSockets(agent)).toHaveLength(0);
+  });
+
+  it("checks out two healthy sockets before an evicted relay emits close", async () => {
     const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
     const [a, b] = nodes as [Node, Node];
     const agent = a.dialer.agentFor(DEVICE_B);
@@ -437,13 +451,48 @@ describe("mesh HTTP idle budgets", () => {
     const replies = Promise.all([read(agent), read(agent)]);
     await waitFor(() => delayed.length === 2);
     a.candidates = null;
-    b.serve = (_req, res) => res.end();
+    const hits: string[] = [];
+    b.serve = (req, res) => {
+      hits.push(req.url!);
+      res.end(req.url);
+    };
     await read(agent);
     const [direct] = idleSockets(agent);
-    for (const res of delayed) res.end();
-    await replies;
+    const first = once(agent, "free");
+    delayed[0]!.end();
+    const [evicted] = await first;
+    let closed = false;
+    evicted.once("close", () => { closed = true; });
+    const next = once(agent, "free");
+    delayed[1]!.end();
+    await next;
+    expect(evicted.destroyed).toBe(true);
+    expect(closed).toBe(false);
     expect(direct?.destroyed).toBe(false);
-    expect(idleSockets(agent).map((socket) => socket.timeout)).toEqual([119000, 4000]);
+    const paths = ["/api/files/a", "/api/files/b"];
+    const reads = await Promise.all(paths.map(async (path) => (await agentFetch(agent, path)).text()));
+    expect(reads).toEqual(paths);
+    expect(hits.slice(1).sort()).toEqual(paths);
+    expect(b.connections).toHaveLength(3);
+    await replies;
+    expect(idleSockets(agent)).toHaveLength(2);
+    expect(idleSockets(agent).map((socket) => socket.timeout)).toEqual(expect.arrayContaining([4000, 119000]));
+  });
+
+  it("skips a destroyed tail before close and dials again after invalidation", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    await Promise.all([read(agent), read(agent)]);
+    const [first, last] = idleSockets(agent);
+    last!.destroy();
+    const check = async () => (await agentFetch(agent, "/api/files/only-once")).text();
+    expect(await check()).toContain("only-once");
+    expect(b.connections).toHaveLength(2);
+    agent.invalidateIdle();
+    expect(first!.destroyed).toBe(true);
+    expect(await check()).toContain("only-once");
+    expect(b.connections).toHaveLength(3);
   });
 
   it("keeps an old viewer working with a new server", async () => {
@@ -525,6 +574,49 @@ describe("mesh HTTP idle budgets", () => {
     await fill(d, b, 4);
     await waitFor(() => count(b) === 0);
     expect(b.connections.filter(({ socket }) => !socket.destroyed)).toHaveLength(8);
+  });
+
+  it.each(["idle", "streaming", "same packet"])("protects fragmented headers under inbound pressure (%s)", async (phase) => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    let previous!: ServerResponse;
+    const paths: string[] = [];
+    b.serve = (req, res) => {
+      paths.push(req.url!);
+      if (req.url === "/first") {
+        previous = res;
+        res.write("started");
+        if (phase === "idle") res.end("finished");
+      } else res.end(req.url);
+    };
+    const get = (path: string) => "GET /" + path + " HTTP/1.1\r\nHost: mesh\r\n\r\n";
+    const partial = get("second").slice(0, -2);
+    const { socket } = await a.dialer.dial(DEVICE_B);
+    let received = "";
+    socket.on("data", (chunk) => { received += chunk; });
+    socket.write(get("first") + (phase === "same packet" ? partial : ""));
+    await waitFor(() => received.includes("started"));
+    const peer = b.connections[0]!.socket;
+    if (phase !== "same packet") {
+      const data = once(peer, "data");
+      socket.write(partial);
+      await data;
+    }
+    if (phase !== "idle") previous.end("finished");
+    await waitFor(() => received.includes("finished"));
+    expect(paths).toEqual(["/first"]);
+    for (let i = 0; i < 9; i++) {
+      const idle = await a.dialer.dial(DEVICE_B);
+      const response = once(idle.socket, "data");
+      idle.socket.write(get("idle"));
+      await response;
+    }
+    expect(b.connections[1]!.socket.destroyed).toBe(true);
+    expect(peer.destroyed).toBe(false);
+    socket.write("\r\n");
+    await waitFor(() => received.includes("/second"));
+    expect(paths.filter((path) => path === "/second")).toHaveLength(1);
+    socket.destroy();
   });
 
   it("does not evict a pipeline, partial upload or streaming response under inbound pressure", async () => {

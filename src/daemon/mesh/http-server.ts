@@ -7,6 +7,18 @@ import { park } from "./http-pool.ts";
 
 type Upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
 
+type RequestParser = {
+  constructor: { kOnMessageBegin?: number };
+  [key: number]: (() => void) | null;
+};
+
+// Node can parse a complete request and part of the next header in a single read.
+function onMessageBegin(socket: Socket, begin: () => void): void {
+  const parser = (socket as Socket & { parser?: RequestParser }).parser;
+  const slot = parser?.constructor.kOnMessageBegin;
+  if (parser && slot !== undefined && parser[slot] === null) parser[slot] = begin;
+}
+
 export function createMeshHttpServer(route: RequestListener, upgrade: Upgrade) {
   const idle = new Set<Socket>();
   const active = new WeakMap<Socket, number>();
@@ -14,9 +26,8 @@ export function createMeshHttpServer(route: RequestListener, upgrade: Upgrade) {
   const create = (keepAliveTimeout: number) => {
     const server = createServer({ keepAliveTimeout }, (req, res) => {
       const socket = req.socket;
-      idle.delete(socket);
-      // A pipelined request or unfinished upload can still own this connection after a response finishes.
-      active.set(socket, (active.get(socket) ?? 0) + 2);
+      // Disable reuse if this runtime cannot signal the start of a message.
+      if (!active.has(socket)) res.shouldKeepAlive = false;
       const done = () => {
         const count = active.get(socket);
         if (!count || socket.destroyed) return;
@@ -46,6 +57,11 @@ export function createMeshHttpServer(route: RequestListener, upgrade: Upgrade) {
       }
       socket.once("close", () => idle.delete(socket));
       (link === "lan" ? lan : relay).emit("connection", socket);
+      onMessageBegin(socket, () => {
+        idle.delete(socket);
+        // Both the upload and response must finish for every pipelined request.
+        active.set(socket, (active.get(socket) ?? 0) + 2);
+      });
     },
     close() {
       // Injected connections skip Node's listening event and its closeAllConnections registry.

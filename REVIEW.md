@@ -56,6 +56,7 @@ See [verdict reuse](docs/review-and-merge.md#independent-verdict) and [per-head 
 - Ledger storage and schema: `src/daemon/store/**`, `migrations/**`
 - Device trust, relay, and Feishu: `src/daemon/mesh/**`, `src/relay/**`, `src/daemon/feishu/**`, `src/daemon/proxy.ts`
 - Review mechanism and its gate: `src/shared/review.ts`, `REVIEW.md`, `.github/**`, `scripts/review-stamp-gate.ts`, `scripts/post-review-stamp.ts`, `scripts/pr-body-sync.ts`, `scripts/migration-claims.ts`, `scripts/wait-checks.ts`
+- Desktop UI migration limits: `scripts/ui-debt-check.ts`, `src/shared/ui-target.ts`, `test/ui-*-guard.ts`, `test/ast-guard.ts`, `test/css-guard.ts`, `test/ui-area-css.ts`, `test/ui-graph.ts`, `test/ui-module-uses.ts`, `test/ui-static-value.ts`, `test/ui-legacy-baseline.json`
 - Release and packaging: `scripts/stage-*.ts`, `scripts/build-*.sh`, `scripts/release*.ts`
 
 ## Rules

@@ -223,6 +223,16 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   chart: { pending: ["TargetChart"] },
 };
 
+/**
+ * The only parts that count as the control of a settings row, as the approved Settings and Profile screens use them.
+ * An opener shows one of the buttons. Any other part shows something or belongs to another place, whether it is registered or not.
+ */
+export const UI_ROW_CONTROLS = {
+  button: ["TargetButton", "TargetIconButton"],
+  choice: ["TargetSelect", "TargetSwitch"],
+  opener: ["Menu", "ModelPicker", "Popover"],
+} as const;
+
 export const TARGET_ERROR_PLACES = [
   { about: "The conversation or a message", place: "On the top edge of the message box" },
   { about: "A panel or a Settings page", place: "Under its header" },
@@ -364,3 +374,17 @@ export const TARGET_RULES = [
     retires: [],
   },
 ] as const satisfies readonly TargetRule[];
+
+/** The desktop is moved in four areas. Each one owns its folder, its views and the layout classes with its prefix. */
+export const UI_AREAS = {
+  settings: { dir: "src/web/next/settings", prefix: "ns-" },
+  profile: { dir: "src/web/next/profile", prefix: "np-" },
+  chat: { dir: "src/web/next/chat", prefix: "nc-" },
+  workbench: { dir: "src/web/next/workbench", prefix: "nw-" },
+} as const;
+
+/** One view in the screens.ts of its area. `file` is relative to the area folder and `name` is a named export of that file. */
+export interface UiScreen {
+  readonly file: string;
+  readonly name: string;
+}

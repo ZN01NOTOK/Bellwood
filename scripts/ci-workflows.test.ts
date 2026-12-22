@@ -408,6 +408,16 @@ describe(".github/workflows", () => {
     }
   });
 
+  it("compare the old UI with the base commit in check.yml, with limits that a PR cannot loosen without a review stamp", () => {
+    const steps = workflow("check.yml").jobs.check!.steps ?? [];
+    const step = steps.find(({ run }) => run?.includes("ui-debt-check"));
+    expect(step).toEqual({ name: "Compare old UI with the base", if: "matrix.shard == '1/4'", run: "node scripts/ui-debt-check.ts --base HEAD^1" });
+    expect(steps.find(({ uses }) => uses?.startsWith("actions/checkout@"))?.with).toEqual({ "fetch-depth": 2 });
+    const globs = parseStampPaths(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"));
+    const files = ["test/ui-legacy-baseline.json", "src/shared/ui-target.ts", ...runtimeImportClosure(["scripts/ui-debt-check.ts", "test/ui-legacy-guard.ts", "test/ui-view-guard.ts"])];
+    expect(files.filter((file) => /^(?:scripts|test)\/|ui-target/.test(file) && matchStampPaths([file], globs).length === 0)).toEqual([]);
+  });
+
   it("run TypeScript lint in check.yml and Rust fmt + clippy across the workspace in windows.yml", () => {
     const checkSteps = workflow("check.yml").jobs.check!.steps ?? [];
     expect(checkSteps.some((step) => step.run === "pnpm lint")).toBe(true);

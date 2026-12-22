@@ -56,7 +56,23 @@ const SANDBOX_POLICY_SUITES = [
   "src/vendors/pi/driver.test.ts",
 ];
 
+// The desktop migration checks and the registry they read.
+const UI_MIGRATION_SOURCES = [
+  "src/shared/ui-target.ts",
+  "test/ast-guard.ts",
+  "test/ui-area-css.ts",
+  "test/ui-graph.ts",
+  "test/ui-heading-guard.ts",
+  "test/ui-legacy-guard.ts",
+  "test/ui-module-uses.ts",
+  "test/ui-settings-row-guard.ts",
+  "test/ui-static-value.ts",
+  "test/ui-view-guard.ts",
+];
+
 export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
+  { testFile: "test/ui-view-guard.test.ts", include: UI_MIGRATION_SOURCES },
+  { testFile: "scripts/ui-debt-check.test.ts", include: [...UI_MIGRATION_SOURCES, "test/ui-hig-guard.ts", "test/css-guard.ts"] },
   ...SANDBOX_POLICY_SUITES.map((testFile) => ({ testFile, include: SANDBOX_POLICY_SOURCES, exclude: ["**/*.test.ts"] })),
   { testFile: "src/daemon/driver/write-scope.test.ts", include: ["src/daemon/driver/data-dir-deny.ts"] },
   {
@@ -105,12 +121,11 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "AGENTS.md",
       "docs/ui-standard.md",
       "vite.config.ts",
-      "test/ui-legacy-guard.ts",
+      ...UI_MIGRATION_SOURCES,
       "test/ui-legacy-baseline.json",
       "src/web/**",
       "src/shared/ui-tokens.ts",
       "src/shared/ui-rules.ts",
-      "src/shared/ui-target.ts",
       "test/css-guard.ts",
       "test/ui-hig-guard.ts",
       "apps/macos/MainWindowController.swift",

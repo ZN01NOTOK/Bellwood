@@ -130,7 +130,9 @@ export function resolveWorkerHeaderStatus(input: {
   }
   if (input.worker !== undefined) return workerWorkStatusOf(input.worker);
   if (input.ended) return "done";
-  return input.session?.activity === "idle" ? "waiting_pm" : "running";
+  // No session means the activity is unknown, so the header makes no status claim.
+  if (!input.session) return null;
+  return input.session.activity === "idle" ? "waiting_pm" : "running";
 }
 
 export function findBoundTaskNode(

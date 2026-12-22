@@ -1906,6 +1906,26 @@ describe("WorkerDetailHeader", () => {
     expect(screen.queryByRole("button", { name: "End" })).toBeNull();
   });
 
+  it.each([false, true])("shows the ended word visibly on desktop when the Worker ended without a reportable result (side chat: %s)", (sideChat) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    render(
+      <WorkerDetailHeader
+        title="Finished without a report"
+        status="done"
+        sideChat={sideChat}
+        endedWithoutStep
+        facts={{ model: null, duration: null, branch: null }}
+        onStop={null}
+        onEnd={null}
+        onBack={vi.fn()}
+        backLabel="Back"
+        onClose={vi.fn()}
+      />,
+    );
+    const word = screen.getByText(sideChat ? "Side chat ended" : "Worker ended");
+    expect(word.className).not.toContain("sr-only");
+  });
+
   it("shows honest borderless solid pill and Isolation popover row only on Windows fallback, with zero change on macOS/Linux/Win+MXC", async () => {
     const user = userEvent.setup();
     const fallback = {

@@ -210,7 +210,7 @@ export function GraphStepRow({
           </span>
         )}
       </span>
-      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel}>{statusLabel}</span>}
+      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel} {...glyphlessStatusData(step.status, currentWorkerId, "card")}>{statusLabel}</span>}
     </button>
   );
 

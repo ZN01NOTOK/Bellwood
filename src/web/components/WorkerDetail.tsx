@@ -156,10 +156,11 @@ export function WorkerDetailHeader({
   const ended = !mobile && (endedWithoutStep === true || worker?.status === "ended" || (worker === null && status === "done"));
   const result = reportStatus(worker?.latestReport, worker?.failure, ended ? "ended" : undefined);
   const outcome = ended || (status === "waiting_pm" && result !== null);
-  const display = outcome ? result : status;
+  // An ended Worker with no reportable result shows the plain done word; null stays "no status claim".
+  const display = outcome ? (result ?? "done") : status;
   const label = outcome ? sideChat ? "Side chat ended" : reportLabel(worker?.latestReport, worker?.failure)
     : status === null ? "Active" : WORK_STATUS_META[status].detailLabel;
-  const textOnly = ended && display !== "done";
+  const textOnly = ended && (result === null || display !== "done");
   const showLabel = wordShown(display, textOnly);
   const menu = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {

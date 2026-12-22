@@ -163,6 +163,7 @@ export async function verifyReviewTarget(repo: string, worktree: string, before:
     if (symbolic.code !== 1) return { state: "unavailable", reason: "checkout" };
     if (await gitCommonDir(repo, options) !== await gitCommonDir(worktree, options)) return { state: "invalid", reason: "checkout" };
     const head = await resolveCommit(worktree, "HEAD", options);
+    if (head === null) return { state: "unavailable", reason: "checkout" };
     if (head !== before.sha) return { state: "invalid", reason: "checkout", observedSha: head };
     return check;
   } catch (error) {

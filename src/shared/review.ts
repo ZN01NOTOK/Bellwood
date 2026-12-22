@@ -63,6 +63,8 @@ export interface ReviewFact {
   verification: "pending" | "verified" | "invalid" | "unavailable" | "superseded";
   reason: string | null;
   checkedAt: number | null;
+  /** Added when read: something later replaced this verified result, so its verdict is history rather than current. */
+  replaced?: true;
 }
 
 export interface ReviewEvidence extends ReviewFact {
@@ -82,7 +84,7 @@ export function reviewFactText(fact: ReviewFact, verdict: ReviewVerdict | null |
   const state = { pending: "待核验", invalid: "核验无效", unavailable: "无法核验", superseded: "已被后续输入或会话替代", verified: "核验成功" }[fact.verification];
   const time = fact.checkedAt === null ? "" : `（${new Date(fact.checkedAt).toISOString()}）`;
   const reason = new Map([["branch", "本地分支"], ["remote", "指定远端"], ["pr", "指定 PR"], ["git", "仓库或提交"], ["checkout", "审查目录"]]).get(fact.reason ?? "") ?? fact.reason;
-  return `审查仅针对 ${fact.sha}，${state}${time}，原报告结论 ${verdict ?? "缺失或无效"}${reason ? "，" + reason : ""}`;
+  return `审查仅针对 ${fact.sha}，${state}${time}，原报告结论 ${verdict ?? "缺失或无效"}${reason ? "，" + reason : ""}${fact.replaced ? "，之后又有新的输入、会话或报告，不再是当前结论" : ""}`;
 }
 
 export interface ReviewObservation {

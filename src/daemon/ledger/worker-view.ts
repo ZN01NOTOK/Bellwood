@@ -149,7 +149,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const observed = context.currentReview;
     const review = workerRecord.review?.independent ? {
       ...reviewStart(db, worker.id), result, current: observed,
-      currentVerdict: observed?.state === "matched" && result?.verification === "verified" && result.sha === observed.snapshot.sha
+      currentVerdict: observed?.state === "matched" && result?.verification === "verified" && !result.replaced && result.sha === observed.snapshot.sha
         ? result.reportedVerdict : null,
     } : undefined;
     const data = { worker: workerRecord, ...(review ? { review } : {}) };
@@ -237,7 +237,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
       lines.push(`审查目标：${scope} ${preflight.branch} ${preflight.sha}${preflight.pr ? " " + preflight.pr.url : ""}`);
       lines.push(snapshot ? `已检出：${snapshot.sha}（${new Date(snapshot.observedAt).toISOString()}）` : failure ?? "尚未确认检出");
       if (review.result) lines.push(reviewFactText(review.result, review.result.reportedVerdict));
-      if (review.current?.state === "matched") lines.push(`当前目标仍匹配，核对时间 ${new Date(review.current.snapshot.observedAt).toISOString()}`);
+      if (review.current?.state === "matched" && !review.result?.replaced) lines.push(`当前目标仍匹配，核对时间 ${new Date(review.current.snapshot.observedAt).toISOString()}`);
       if (review.current?.state === "invalid") lines.push(`目标已变化，旧结论不适用。当前提交：${review.current.observedSha ?? "未知"}`);
       if (review.current?.state === "unavailable") lines.push("无法核对当前目标，历史结论不能用于当前版本。");
     }

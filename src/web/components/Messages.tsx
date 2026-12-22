@@ -470,6 +470,7 @@ function TriggerFire({ text, name }: { text: string; name: string }) {
 
 function wakeupTag({ source, subject, ref }: Extract<SystemMessageMeta, { event: "pm.wakeup" }>): string {
   if (source === "router") return "Router";
+  if (source === "worker_review") return "Review";
   // Notices written before watches became triggers stay in the chat history.
   if (ref.startsWith("watch-settled:")) return "Watch";
   if (subject?.kind === "pm.agenda" && subject.trigger === "overdue") return "Reminder";

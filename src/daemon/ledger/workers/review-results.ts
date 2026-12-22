@@ -5,6 +5,7 @@ import { reviewFactText, type ReviewCheck, type ReviewEvidence, type ReviewFact 
 import { workerReportHeader, type ParsedWorkerReport } from "../../../shared/worker.ts";
 import type { Db } from "../../store/index.ts";
 import type { Pending } from "../context.ts";
+import { currentReviewFact, reviewMovedOn, reviewReplaced } from "../review-currency.ts";
 import { toMessage, type MessageDbRow, type WorkerDbRow } from "../rows.ts";
 import { currentGroup } from "../task-groups.ts";
 import { mainFolderOf, workerSession } from "./ctx.ts";
@@ -12,10 +13,7 @@ import { insertLine } from "./lines.ts";
 import { reviewRequestOf, reviewStart } from "./review-start.ts";
 import type { WorkersCtx } from "./types.ts";
 
-type ResultRow = {
-  pm_message_id: number; report_message_id: number; turn_id: number;
-  session_id: number; generation: number; input_revision: number; evidence_json: string;
-};
+type ResultRow = { pm_message_id: number; evidence_json: string };
 
 function inputRevision(db: Db, worker: WorkerDbRow) {
   return db.get<{ id: number }>(
@@ -76,7 +74,9 @@ export function reviewEvidence(db: Db, id: number, pmMessageId?: number) {
   const row = db.get<{ evidence_json: string }>(
     `SELECT evidence_json FROM worker_review_results WHERE worker_id=? AND (? IS NULL OR pm_message_id=?) ORDER BY pm_message_id DESC LIMIT 1`,
     id, pmMessageId ?? null, pmMessageId ?? null);
-  return row ? JSON.parse(row.evidence_json) as ReviewEvidence : undefined;
+  if (!row) return undefined;
+  const evidence = JSON.parse(row.evidence_json) as ReviewEvidence;
+  return currentReviewFact(db, evidence, evidence.pmMessageId);
 }
 
 const pending = "json_extract(evidence_json,'$.verification')='pending'";
@@ -86,7 +86,7 @@ export function pendingVerification(db: Db, id: number) {
 
 function findPending(db: Db, params: ReviewVerifyParams) {
   return db.get<ResultRow>(
-    `SELECT * FROM worker_review_results WHERE worker_id=? AND report_message_id=? AND turn_message_id=? AND ${pending}`,
+    `SELECT pm_message_id,evidence_json FROM worker_review_results WHERE worker_id=? AND report_message_id=? AND turn_message_id=? AND ${pending}`,
     params.workerId, params.reportMessageId, params.turnMessageId);
 }
 
@@ -99,21 +99,6 @@ export function independentVerifyTask(w: WorkersCtx, worker: WorkerDbRow, params
     repo: mainFolderOf(w, worker.project_id), branch: snapshot.branch, snapshot,
     independent: { path: worker.worktree_path, identity, version: snapshot },
   };
-}
-
-function replaced(w: WorkersCtx, worker: WorkerDbRow, row: ResultRow) {
-  const session = w.sessions.currentSession(worker.worker_conversation_id);
-  if (session?.id !== row.session_id || session.generation !== row.generation || inputRevision(w.db, worker) !== row.input_revision) return true;
-  return !!w.db.get(`SELECT 1 FROM turns WHERE conversation_id=? AND id>?
-    UNION ALL SELECT 1 FROM worker_review_results WHERE worker_id=? AND pm_message_id>? LIMIT 1`,
-    worker.worker_conversation_id, row.turn_id, worker.id, row.pm_message_id);
-}
-
-/** Only a later report or PM message may leave a replaced report silent; otherwise the PM would keep waiting for it. */
-function pmMovedOn(w: WorkersCtx, worker: WorkerDbRow, row: ResultRow) {
-  return !!w.db.get(`SELECT 1 FROM messages WHERE conversation_id=? AND sender='pm' AND id>?
-    UNION ALL SELECT 1 FROM worker_review_results WHERE worker_id=? AND pm_message_id>? LIMIT 1`,
-    worker.worker_conversation_id, row.input_revision, worker.id, row.pm_message_id);
 }
 
 function publishReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, id: number, fact: ReviewFact, wake: boolean) {
@@ -137,7 +122,7 @@ export function settleReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, p
   const row = findPending(w.db, params);
   if (!row) return;
   const evidence = JSON.parse(row.evidence_json) as ReviewEvidence;
-  const stale = replaced(w, worker, row);
+  const stale = reviewReplaced(w.db, row.pm_message_id);
   const matched = check?.state === "matched" && check.snapshot.sha === evidence.sha;
   const fact: ReviewFact = {
     sha: evidence.sha, checkedAt: w.now(),
@@ -147,5 +132,5 @@ export function settleReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, p
   const result: ReviewEvidence = { ...evidence, ...fact, check, groupAtVerification: currentGroup(w.db, worker.id)?.id ?? null };
   const changed = w.db.run(`UPDATE worker_review_results SET evidence_json=? WHERE pm_message_id=? AND ${pending}`,
     JSON.stringify(result), row.pm_message_id);
-  if (changed.changes) publishReviewIn(w, p, worker, row.pm_message_id, fact, !stale || !pmMovedOn(w, worker, row));
+  if (changed.changes) publishReviewIn(w, p, worker, row.pm_message_id, fact, !stale || !reviewMovedOn(w.db, row.pm_message_id));
 }

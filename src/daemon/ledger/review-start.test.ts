@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { runHub } from "../../hub/cli.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT } from "../../shared/hub.ts";
+import { WORKER_RETENTION_MS } from "../../shared/limits.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { startAgentApi } from "../agent-api/server.ts";
@@ -10,7 +11,7 @@ import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import { spawnDetachedChild } from "../driver/child-io.ts";
 import type { ActionRow } from "../../shared/actions.ts";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -461,7 +462,144 @@ it.each(["user", "pm", "session"] as const)("R9 supersedes a held verification a
   if (kind === "pm") expect(result(id)).toMatchObject({ verification: "verified", reportedVerdict: "FAIL" });
   expect(f.db.all("SELECT id FROM actions WHERE type='session.send' AND json_extract(params,'$.messageId')=?", first.pmMessageId))
     .toHaveLength(kind === "pm" ? 0 : 1);
-  if (kind !== "pm") expect(f.ledger.getMessage(first.pmMessageId)?.text).toContain("已被后续输入或会话替代");
+  if (kind === "pm") return;
+  expect(f.ledger.getMessage(first.pmMessageId)?.text).toContain("已被后续输入或会话替代");
+  expect(f.ledger.isSystemMessageCurrent?.(first.pmMessageId)).toBe(true);
+});
+
+async function verifiedReview(requestId = "check-1", verdict = "PASS") {
+  const id = await start({ requestId });
+  await checkout(id);
+  report(id, verdict);
+  await verify();
+  return { id, notice: result(id)!.pmMessageId };
+}
+const reviewOf = async (workerId: number) => (await api("worker.show", { workerId })).json().data.review;
+const isCurrent = (notice: number) => f.ledger.isSystemMessageCurrent?.(notice);
+const conversationOf = (workerId: number) => f.hub("worker.show", { workerId }).data.worker.workerConversationId;
+const chat = (workerId: number) =>
+  f.ledger.postUserMessage({ conversationId: conversationOf(workerId), clientId: "chat-" + workerId, text: "more checks" }).messageId;
+const wakeups = () => f.db.all<{ id: number; ref: string; text: string; status: string }>(
+  "SELECT id,json_extract(meta,'$.ref') ref,text,status FROM messages WHERE json_extract(meta,'$.source')='worker_review' ORDER BY id");
+
+function deliver(messageId: number) {
+  const send = vi.fn(async () => ({ kind: "written" as const }));
+  const handler = createSessionSendHandler({
+    ledger: f.ledger, driver: { send, start: vi.fn(), end: vi.fn() }, sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: f.now,
+  });
+  const action = listActions(f.db).find(a => a.type === "session.send" && a.params.messageId === messageId);
+  if (action?.type !== "session.send") throw new Error("Missing send action");
+  return Promise.resolve(handler(action)).then(() => send.mock.calls.length);
+}
+
+function answerChat(id: number, input: number, text: string) {
+  const at = f.now();
+  f.emit(id, { type: "message.delivered", messageIds: [input], at });
+  f.emit(id, { type: "message.processing", messageIds: [input], at });
+  f.emit(id, { type: "agent.text", uuid: "chat-" + input, text, at });
+  f.end(id, { messageIds: [input] });
+}
+
+it.each(["none", "user", "pm", "session", "end"] as const)("stops calling a verified PASS current once %s follows it", async kind => {
+  const other = await verifiedReview("other");
+  const { id, notice } = await verifiedReview();
+  if (kind === "user") chat(id);
+  if (kind === "pm") f.hub("worker.send", { workerId: id, text: "more checks" });
+  if (kind === "session") f.db.run("UPDATE agent_sessions SET generation=generation+1 WHERE id=?", f.sessionOf(id));
+  if (kind === "end") f.hub("worker.end", { workerId: id });
+  const applies = kind === "none" || kind === "end";
+  expect(isCurrent(notice)).toBe(applies);
+  const review = await reviewOf(id);
+  expect(review.current).toMatchObject({ state: "matched" });
+  expect(review.currentVerdict).toBe(applies ? "PASS" : null);
+  expect(review.result).toMatchObject({ verification: "verified", reportedVerdict: "PASS" });
+  expect(review.result.replaced).toBe(applies ? undefined : true);
+  const shown = (await api("worker.show", { workerId: id })).json().text;
+  expect(shown).toContain("核验成功");
+  expect(shown.includes("不再是当前结论")).toBe(!applies);
+  expect(shown.includes("当前目标仍匹配")).toBe(applies);
+  expect(f.ledger.getMessage(notice)?.text).toContain("核验成功");
+  expect(f.db.get("SELECT json_extract(evidence_json,'$.verification') state FROM worker_review_results WHERE pm_message_id=?", notice)).toEqual({ state: "verified" });
+  expect(isCurrent(other.notice)).toBe(true);
+  expect((await reviewOf(other.id)).currentVerdict).toBe("PASS");
+});
+
+it("tells the PM once that a direct chat overtook a verified result it had not received", async () => {
+  const { id, notice } = await verifiedReview();
+  const input = chat(id);
+  expect(await deliver(notice)).toBe(0);
+  expect(await deliver(notice)).toBe(0);
+  expect(f.ledger.getMessage(notice)).toMatchObject({ status: "stopped", text: expect.stringContaining("核验成功") });
+  const [wakeup, ...rest] = wakeups();
+  expect(rest).toEqual([]);
+  expect(wakeup).toMatchObject({ ref: String(notice), status: "queued", text: expect.stringContaining(`#${id}`) });
+  expect(wakeup!.text).toContain(sha);
+  expect(isCurrent(wakeup!.id)).toBe(true);
+  answerChat(id, input, "Nothing new");
+  expect(isCurrent(wakeup!.id)).toBe(true);
+  f.hub("worker.send", { workerId: id, text: "Report again" });
+  expect(isCurrent(wakeup!.id)).toBe(false);
+  expect(await deliver(wakeup!.id)).toBe(0);
+  expect(wakeups()).toHaveLength(1);
+});
+
+it("lets a later report replace both the verified result and its wake-up", async () => {
+  const { id, notice } = await verifiedReview();
+  const input = chat(id);
+  await deliver(notice);
+  answerChat(id, input, `Found one\n=== 汇报 ===\n状态: 做完了\n摘要: Rechecked\n结论: FAIL\n验证提交: ${sha}\n=== 汇报结束 ===`);
+  await verify();
+  const next = result(id)!;
+  expect(next).toMatchObject({ verification: "verified", reportedVerdict: "FAIL" });
+  expect(isCurrent(wakeups()[0]!.id)).toBe(false);
+  expect(isCurrent(notice)).toBe(false);
+  expect(isCurrent(next.pmMessageId)).toBe(true);
+  expect(await deliver(next.pmMessageId)).toBe(1);
+  expect((await reviewOf(id)).currentVerdict).toBe("FAIL");
+  expect((await api("worker.show", { workerId: id, report: 1 })).json().data.review)
+    .toMatchObject({ currentVerdict: null, result: { verification: "verified", reportedVerdict: "PASS", replaced: true } });
+});
+
+it("does not wake a PM whose own message replaced the result, unless that cut short a turn already handling it", async () => {
+  const quiet = await verifiedReview();
+  f.hub("worker.send", { workerId: quiet.id, text: "Check again" });
+  expect(f.ledger.getMessage(quiet.notice)?.status).toBe("stopped");
+  expect(wakeups()).toEqual([]);
+  const taken = await verifiedReview("taken");
+  const at = f.now();
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [taken.notice], at });
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.processing", messageIds: [taken.notice], at });
+  f.hub("worker.send", { workerId: taken.id, text: "Check again" });
+  f.ledger.recoverAfterRestart();
+  expect(await deliver(taken.notice)).toBe(0);
+  expect(wakeups()).toMatchObject([{ ref: String(taken.notice) }]);
+  expect(await deliver(wakeups()[0]!.id)).toBe(1);
+});
+
+it.each([true, false])("keeps the same answer after a restart and after the conversation is purged (chatted: %s)", async chatted => {
+  const { id, notice } = await verifiedReview();
+  if (chatted) chat(id);
+  f.hub("worker.end", { workerId: id });
+  f.db.run("UPDATE agent_sessions SET status='ended',pid=NULL WHERE worker_id=?", id);
+  f.db.run("UPDATE actions SET status='done'");
+  f.ledger.close();
+  const ledger = createLedger(f.db, { pmHomeRoot: join(f.root, "state", "pm-home"), dataHome: join(f.root, "state"), osSandboxed: () => true, now: f.now });
+  try {
+    ledger.recoverAfterRestart();
+    const review = () => ledger.hubCall(f.pm.sessionId, "worker.show", { workerId: id }).data.review!.result;
+    const check = () => {
+      expect(ledger.isSystemMessageCurrent?.(notice)).toBe(!chatted);
+      expect(review()).toMatchObject({ verification: "verified", reportedVerdict: "PASS" });
+      expect(review()!.replaced).toBe(chatted ? true : undefined);
+    };
+    check();
+    f.db.run("UPDATE actions SET status='done'");
+    while (ledger.purgeExpiredWorkerConversations(f.now() + WORKER_RETENTION_MS, 1).more);
+    expect(f.db.get("SELECT count(*) n FROM messages WHERE conversation_id=(SELECT worker_conversation_id FROM workers WHERE id=?)", id)).toEqual({ n: 0 });
+    check();
+  } finally {
+    ledger.close();
+  }
 });
 
 it("settles the evidence without waking a PM archived during verification", async () => {
@@ -512,13 +650,40 @@ it("counts only verified conclusions in the reviewer's record", async () => {
   expect(rate()).toEqual({ count: 1, total: 1 });
 });
 
-it("calls a checkout it cannot inspect unavailable rather than changed", async () => {
+const locks = process.platform !== "win32" && process.getuid?.() !== 0;
+it.each([
+  ["nothing", "verified"], ["extra file", "invalid"], ["other commit", "invalid"], ["attached branch", "invalid"], ["replaced directory", "invalid"], ["missing directory", "invalid"],
+  ["filter", "unavailable"], ["damaged index", "unavailable"], ["damaged HEAD", "unavailable"], ["missing commit", "unavailable"], ["missing registration", "unavailable"],
+  ...(locks ? [["unreadable folder", "unavailable"], ["unreadable directory", "unavailable"]] as const : []),
+] as const)("tells a changed checkout from one it cannot inspect (%s is %s)", async (kind, verification) => {
   const id = await start();
   await checkout(id);
   report(id);
-  git("config", "filter.demo.clean", "cat");
-  await verify();
-  expect(result(id)).toMatchObject({ verification: "unavailable", reason: "checkout", reportedVerdict: "PASS" });
+  const path = f.hub("worker.show", { workerId: id }).data.worker.worktreePath!;
+  const admin = git("-C", path, "rev-parse", "--absolute-git-dir");
+  const locked = kind === "unreadable folder" ? join(path, "private") : path;
+  if (kind === "extra file") writeFileSync(join(path, "extra.txt"), "dirty");
+  if (kind === "other commit") writeFileSync(join(admin, "HEAD"), git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit-tree", sha + "^{tree}", "-m", "other", "-p", sha) + "\n");
+  if (kind === "attached branch") writeFileSync(join(admin, "HEAD"), "ref: refs/heads/main\n");
+  if (kind === "replaced directory") {
+    renameSync(path, path + "-old");
+    cpSync(path + "-old", path, { recursive: true });
+  }
+  if (kind === "missing directory") renameSync(path, path + "-old");
+  if (kind === "filter") git("config", "filter.demo.clean", "cat");
+  if (kind === "damaged index") writeFileSync(join(admin, "index"), "damaged");
+  if (kind === "damaged HEAD") writeFileSync(join(admin, "HEAD"), "damaged\n");
+  if (kind === "missing commit") writeFileSync(join(admin, "HEAD"), "1".repeat(40) + "\n");
+  if (kind === "missing registration") renameSync(admin, admin + "-old");
+  if (kind === "unreadable folder") mkdirSync(locked);
+  if (kind.startsWith("unreadable")) chmodSync(locked, 0);
+  try {
+    await verify();
+  } finally {
+    if (kind.startsWith("unreadable")) chmodSync(locked, 0o755);
+  }
+  expect(result(id)).toMatchObject({ verification, reason: verification === "verified" ? null : "checkout", reportedVerdict: "PASS" });
+  expect((await reviewOf(id)).currentVerdict).toBe(verification === "verified" ? "PASS" : null);
 });
 
 it.each(["before", "probed", "written"] as const)("R10 recovers one report and one notification after restart (%s)", async phase => {
@@ -578,6 +743,21 @@ it("keeps report and verification groups separate across a move, even after norm
   expect(f.hub("group.show", { groupId: second, workerId: id }).data.items).toMatchObject([{
     source: { group: { id: first } }, reviewFact: { sha, verification: "verified" }, reportedVerdict: "PASS",
   }]);
+});
+
+it("marks a replaced verified result as history in every group view", async () => {
+  const id = await start({ newGroup: "Audit" });
+  await checkout(id);
+  report(id);
+  await verify();
+  const groupId = f.hub("worker.show", { workerId: id }).data.worker.taskGroup!.id;
+  const views = () => [{ workerId: id }, { section: "active" as const }, { history: true }]
+    .map(view => f.hub("group.show", { groupId, ...view }));
+  const flagged = () => views().map(({ text, data }) => [text.includes("不再是当前结论"), JSON.stringify(data).includes('"replaced":true')]);
+  expect(flagged()).toEqual([[false, false], [false, false], [false, false]]);
+  chat(id);
+  expect(flagged()).toEqual([[true, true], [true, true], [true, true]]);
+  for (const { text } of views()) expect(text).toContain("核验成功");
 });
 
 it("runs dispatch, idempotent retry, stale PASS and normal FAIL close through the local CLI", async () => {

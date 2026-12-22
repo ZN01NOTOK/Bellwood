@@ -1,6 +1,6 @@
 import type { GroupMember, GroupReport, WorkerFailure } from "../shared/task-groups.ts";
 import type { WorkerEntry } from "./selectors.ts";
-import { reviewLabel } from "./worker-status.ts";
+import { reviewLabel, reviewSuperseded } from "./worker-status.ts";
 import { WORK_STATUS_META, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
 
 export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure) {
@@ -15,7 +15,7 @@ export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure
 }
 
 export function reportStatus(report?: GroupReport | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {
-  if (!failure && report?.reviewFact?.verification === "superseded") return null;
+  if (!failure && reviewSuperseded(report?.reviewFact)) return null;
   if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
   if (report?.status === "problem") return "flagged";
   if (completion === "cancelled") return "cancelled";

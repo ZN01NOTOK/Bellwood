@@ -4,6 +4,7 @@ import { isAgentVendor } from "../../shared/vendors.ts";
 import { APP_APPROVAL_SETTLED_LABELS } from "../../shared/app-approval.ts";
 import { isVisibleSystemInput } from "../../shared/taken-input.ts";
 import { enqueueSystemWakeupIn, type SystemWakeupInput } from "./system-wakeups.ts";
+import { wakeForReplacedReviewIn } from "./review-currency.ts";
 import { createLedgerChecklist } from "./checklist.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import type { TurnEndedEvent } from "./turn-completions.ts";
@@ -781,8 +782,8 @@ export function createLedgerMessages(
   const retireStaleSystemMessage = (id: MessageId): void => {
     const message = getMessage(id);
     if (message?.sender === "system") write((p) => {
-      if (message.status === "processing" && options.stopTakenInput?.(p, id, null)) return;
-      transition(p, id, "stopped");
+      wakeForReplacedReviewIn(ctx, p, currentSession, message);
+      if (message.status !== "processing" || !options.stopTakenInput?.(p, id, null)) transition(p, id, "stopped");
     });
   };
 

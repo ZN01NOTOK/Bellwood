@@ -93,17 +93,17 @@ function assertHeaderGeometry(label: string, m: HeaderMeasurement, switchable: b
     m.label.scrollWidth > m.label.clientWidth + 1,
     `${label}: long computer name did not truncate (scrollWidth=${m.label.scrollWidth}, clientWidth=${m.label.clientWidth})`,
   );
-  if (switchable || m.chevron) {
-    assert.ok(m.chevron !== null, `${label}: switchable header missing ChevronDown`);
-    assert.ok(m.chevron.width >= 10 && m.chevron.height >= 10, `${label}: ChevronDown collapsed (${m.chevron.width}x${m.chevron.height})`);
-    if (switchable) {
-      assert.ok(m.chevron.left >= m.label.right - 0.5, `${label}: ChevronDown overlaps computer name text`);
-    } else {
-      assert.ok(m.chevron.right <= m.label.left + 0.5, `${label}: ChevronDown overlaps computer name text`);
-    }
-    assert.ok(m.chevron.right <= m.trigger.right + 0.5, `${label}: ChevronDown overflows trigger (${m.chevron.right} > ${m.trigger.right})`);
-    assert.ok(m.chevron.right < m.plus.left, `${label}: ChevronDown overlaps New PM button`);
+  // Fail closed: a missing chevron means the locator hook is gone, not that the check can be skipped.
+  const chevron = m.chevron;
+  assert.ok(chevron !== null, `${label}: ChevronDown not found (desktop headers must carry data-device-chevron)`);
+  assert.ok(chevron.width >= 10 && chevron.height >= 10, `${label}: ChevronDown collapsed (${chevron.width}x${chevron.height})`);
+  if (switchable) {
+    assert.ok(chevron.left >= m.label.right - 0.5, `${label}: ChevronDown overlaps computer name text`);
+  } else {
+    assert.ok(chevron.right <= m.label.left + 0.5, `${label}: ChevronDown overlaps computer name text`);
   }
+  assert.ok(chevron.right <= m.trigger.right + 0.5, `${label}: ChevronDown overflows trigger (${chevron.right} > ${m.trigger.right})`);
+  assert.ok(chevron.right < m.plus.left, `${label}: ChevronDown overlaps New PM button`);
 }
 
 async function installMockDevices(

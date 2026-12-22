@@ -158,7 +158,14 @@ async function newPm(p: Probe) {
   await page.keyboard.press("Tab");
   const folder = textbox(dialog, "Main folder");
   await inspect("Main folder", folder, { ...pill, ...focus(true), focused: true, height: spec.target });
-  const column = await inspect("Folder column", folder.locator(".."), { width: 16 * spec.root });
+  const column = await inspect("Folder column", folder.locator(".."), {});
+  const row = await folder.evaluate(el => {
+    const rowEl = el.closest('[data-slot="settings-row"]');
+    if (!rowEl) return null;
+    const style = el.ownerDocument.defaultView.getComputedStyle(rowEl);
+    const inset = parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth);
+    return { lead: rowEl.firstElementChild?.getBoundingClientRect().width ?? -1, contentRight: rowEl.getBoundingClientRect().right - inset };
+  });
   await page.keyboard.press("Shift+Tab");
   await inspect("Name", name, { ...focus(true), focused: true, fill: spec.focusFill });
   start("click and type");
@@ -177,10 +184,21 @@ async function newPm(p: Probe) {
   await inspect("Create", button(dialog, "Create"), { ...pill, disabled: false });
   const body = dialog.locator('[data-slot="dialog-body"]');
   await check("Form", "horizontal overflow", await body.evaluate(el => el.scrollWidth - el.clientWidth), 0);
+  // Desktop fields share the label-column edge and stay inside the row; the width flexes with the dialog, so only a floor is fixed.
+  if (row && column) {
+    await check("Main folder row", "label column", row.lead, 6 * spec.root);
+    await check("Main folder row", "control fills row", column.left + column.width, row.contentRight);
+  } else {
+    await check("Main folder row", "coverage", row ? "missing column" : "missing row", "visible");
+  }
   for (const label of ["Provider", "Model", "Effort"]) {
     const select = dialog.getByRole("combobox", { name: label, exact: true });
-    const box = await inspect(label, select, { ...pill, height: spec.target, width: 16 * spec.root }, true);
-    if (box && column) await check(label, "left", box.left, column.left);
+    const box = await inspect(label, select, { ...pill, height: spec.target }, true);
+    if (box && column && row) {
+      await check(label, "left", box.left, column.left);
+      await check(label, "inside row", box.left + box.width <= row.contentRight + 0.02, true);
+      await check(label, "field width floor", box.width >= 12 * spec.root, true);
+    }
   }
   await memory(p, dialog, true);
   await customModel(p, dialog);

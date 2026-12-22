@@ -1,7 +1,7 @@
 import { memberPropertyName, unwrapExpression, type AstNode } from "./ast-guard.ts";
-import { originOf, walkRuntime, type UiGraph, type UiModule } from "./ui-graph.ts";
+import { originOf, type UiGraph, type UiModule } from "./ui-graph.ts";
 import { indexOf } from "./ui-module-uses.ts";
-import { branchesOf, drawsNothing, finalValues, functionOf, isEmpty, stringsOf, type StaticScope } from "./ui-static-value.ts";
+import { drawsNothing, finalValues, functionOf, isEmpty, isFunction, resultsOf, statesOf, stringsOf, textsOf, type Path, type StaticScope } from "./ui-static-value.ts";
 
 export interface HeadingContext {
   readonly graph: UiGraph;
@@ -24,34 +24,19 @@ interface Seen {
 
 const NOTHING: Seen = { ids: [], text: false };
 const UNKNOWN: Seen = { ids: [], text: true };
-const MAX_DEPTH = 40;
 
 const joinIds = (parts: readonly Ids[]): Ids => (parts.includes(null) ? null : (parts as string[][]).flat());
 const sameIds = (states: readonly Ids[]): Ids => (states.every((ids) => ids?.join("\n") === states[0]?.join("\n")) ? (states[0] ?? null) : null);
 const together = (parts: readonly Seen[]): Seen => ({ ids: joinIds(parts.map(({ ids }) => ids)), text: parts.some(({ text }) => text) });
 const eachState = (states: readonly Seen[]): Seen => (states.length === 0 ? NOTHING : { ids: sameIds(states.map(({ ids }) => ids)), text: states.every(({ text }) => text) });
 
-const isFunction = (node: AstNode): boolean => /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node.type);
-
-function resultsOf(fn: AstNode): unknown[] {
-  const body = fn.body as AstNode;
-  if (body.type !== "BlockStatement") return [body];
-  const results: unknown[] = [];
-  walkRuntime(body, (node) => {
-    if (isFunction(node)) return false;
-    if (node.type === "ReturnStatement") results.push(node.argument);
-  });
-  return results;
-}
-
-/** A function or a component that this file declares once. */
-function localFunction({ scope }: HeadingContext, name: AstNode | undefined): AstNode | null {
-  if (name?.type !== "Identifier" && name?.type !== "JSXIdentifier") return null;
-  const decl = scope.functions.get(name.name as string) ?? scope.consts.get(name.name as string);
+/** A component that this file declares once. */
+function localComponent({ scope }: HeadingContext, tag: AstNode): AstNode | null {
+  const decl = tag.type === "JSXIdentifier" ? scope.consts.get(tag.name as string) : undefined;
   return decl ? functionOf(decl) : null;
 }
 
-/** The one place that decides whether an element takes itself and everything in it off the screen in some state. A spread that cannot be read has its own report. */
+/** The one place that decides whether an element takes itself and everything in it off the screen in some state. A spread that cannot be read is reported where it stands. */
 export function mayHide({ scope, hiddenClasses }: HeadingContext, opening: AstNode): boolean {
   const some = (name: string, hides: (value: AstNode) => boolean): boolean => finalValues(scope, opening, name)?.some((value) => value !== undefined && hides(value)) ?? false;
   const isOn = (value: AstNode): boolean => !isEmpty(value) || value.value === true;
@@ -62,13 +47,16 @@ export function mayHide({ scope, hiddenClasses }: HeadingContext, opening: AstNo
   );
 }
 
-/** Reads code from the outside in. `slot` is what a component of this file got as its children. */
-function look(context: HeadingContext, wanted: readonly string[], value: unknown, slot: Seen = UNKNOWN, depth = 0): Seen {
-  const node = unwrapExpression(value);
-  if (!node || drawsNothing(context.scope, node)) return NOTHING;
-  if (depth > MAX_DEPTH) return UNKNOWN;
-  const next = (item: unknown, inner = slot): Seen => look(context, wanted, item, inner, depth + 1);
+/** Reads code from the outside in, state by state. `slot` is what a component of this file got as its children. */
+function look(context: HeadingContext, wanted: readonly string[], value: unknown, slot: Seen = UNKNOWN, path: Path = []): Seen {
+  if (!unwrapExpression(value)) return NOTHING;
+  return eachState(statesOf(context.scope, value, path, true).map((state) => lookAt(context, wanted, state, slot, [...path, state])));
+}
+
+function lookAt(context: HeadingContext, wanted: readonly string[], node: AstNode, slot: Seen, path: Path): Seen {
   const { scope } = context;
+  if (drawsNothing(scope, node)) return NOTHING;
+  const next = (item: unknown, inner = slot): Seen => look(context, wanted, item, inner, path);
   switch (node.type) {
     case "JSXText":
       return (node.value as string).trim() === "" ? NOTHING : UNKNOWN;
@@ -84,32 +72,19 @@ function look(context: HeadingContext, wanted: readonly string[], value: unknown
       const opening = node.openingElement as AstNode;
       if (mayHide(context, opening)) return NOTHING;
       const children = together((node.children as unknown[]).map((child) => next(child)));
-      const component = localFunction(context, opening.name as AstNode);
+      const component = localComponent(context, opening.name as AstNode);
       if (component) return eachState(resultsOf(component).map((result) => next(result, children)));
       if (!context.isPassive(opening.name as AstNode)) return NOTHING;
       const names = (finalValues(scope, opening, "id") ?? []).flatMap((id) => (id && stringsOf(scope, id)) ?? [""]);
       const own = sameIds((names.length > 0 ? names : [""]).map((id) => wanted.filter((item) => item === id).slice(0, 1)));
       return { ids: joinIds([children.text ? own : [], children.ids]), text: children.text };
     }
-    case "ConditionalExpression":
-      return eachState([next(node.consequent), next(node.alternate)]);
-    case "LogicalExpression":
-      return eachState([node.operator === "&&" ? NOTHING : next(node.left), next(node.right)]);
-    case "CallExpression": {
-      const called = localFunction(context, unwrapExpression(node.callee));
-      return called ? eachState(resultsOf(called).map((result) => next(result))) : UNKNOWN;
-    }
-    case "Identifier": {
-      const init = scope.consts.get(node.name as string);
-      return init ? next(init) : node.name === "children" ? slot : UNKNOWN;
-    }
-    case "MemberExpression": {
-      if (memberPropertyName(node) === "children") return slot;
-      const states = branchesOf(scope, node);
-      return states ? eachState(states.map((item) => next(item))) : UNKNOWN;
-    }
+    case "Identifier":
+      return node.name === "children" ? slot : UNKNOWN;
+    case "MemberExpression":
+      return memberPropertyName(node) === "children" ? slot : UNKNOWN;
     default:
-      return stringsOf(scope, node)?.some((text) => text.trim() === "") ? NOTHING : UNKNOWN;
+      return textsOf(scope, node).some((text) => text?.trim() === "") ? NOTHING : UNKNOWN;
   }
 }
 
@@ -164,7 +139,7 @@ export function visibleHeadings(context: HeadingContext, row: AstNode, wanted: r
       const at = items.indexOf(node);
       if (at === -1) continue;
       ids = joinIds([beside(items.slice(0, at)), ids, beside(items.slice(at + 1))]);
-      const component = parent.type === "JSXElement" ? localFunction(context, (parent.openingElement as AstNode).name as AstNode) : null;
+      const component = parent.type === "JSXElement" ? localComponent(context, (parent.openingElement as AstNode).name as AstNode) : null;
       if (component) ids = throughSlot(component, ids);
     }
     return ids;

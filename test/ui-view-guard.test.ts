@@ -37,7 +37,7 @@ const PARTS: Record<string, string> = {
   "src/web/ui/switch.tsx": "export const Switch = () => <button />; export const TargetSwitch = () => <button />;",
   "src/web/ui/chip.tsx": "export const Chip = () => <button />;",
   "src/web/components/ModelPicker.tsx": "export const ModelPicker = () => <div />;",
-  "src/web/ui/menu.tsx": 'export const Menu = () => <div />; export const MenuItem = () => <div />; export const commandListProps = (id) => ({ role: "combobox", "aria-controls": id });',
+  "src/web/ui/menu.tsx": 'export const Menu = () => <div />; export const MenuItem = () => <div />; export function commandListProps(id, active) { return { role: "combobox", "aria-controls": id, ...(active === null ? {} : { "aria-activedescendant": id + active }) }; }',
   "src/web/components/SettingsList.tsx": "export const SettingsRow = () => <div />; export const TargetSettingsRow = () => <div />;",
   "src/web/lib/utils.ts": 'import { clsx } from "clsx"; export const cn = (...inputs) => clsx(inputs);',
   "src/web/data.ts": `
@@ -283,7 +283,7 @@ describe("what a view may write", () => {
 });
 
 describe("the end of a settings row", () => {
-  const row = (props: string, before = "", around = "") => view(`
+  const row = (props: string, before = "", around = "", extra: Record<string, string> = {}) => view(`
     import { TargetSettingsRow } from "../../components/SettingsList.tsx";
     import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
     import { TargetSelect } from "../../ui/select.tsx";
@@ -297,7 +297,7 @@ describe("the end of a settings row", () => {
     import { ModelPicker } from "../../components/ModelPicker.tsx";
     import { Plus } from "../../ui/target-icons.ts";
     ${before}
-    export const View = ({ name, busy, copy, control, end, rows }) => <section>${around}<TargetSettingsRow label="Name" ${props} /></section>;`);
+    export const View = ({ name, busy, copy, control, end, rows }) => <section>${around}<TargetSettingsRow label="Name" ${props} /></section>;`, extra);
   const select = '<TargetSelect label="Mode" />';
 
   it.each([
@@ -519,7 +519,7 @@ describe("the end of a settings row", () => {
 
   it.each([
     "!busy", "!!name", "busy === true", "rows.length > 0", '"a" in rows', "Boolean(busy)", "rows?.includes(name)", "void 0", '() => "Who"',
-    'busy ? "Who" : !busy', 'busy ? "Who" : undefined', '!name || "Who"', 'rows.length > 0 && "Who"', "[!busy, null]", "<>{!busy}</>", "(!busy as boolean)",
+    'busy ? "Who" : !busy', 'busy ? "Who" : undefined', '!name || "Who"', 'true || "Who"', 'false ?? "Who"', 'rows.length > 0 && "Who"', "[!busy, null]", "<>{!busy}</>", "(!busy as boolean)",
   ])("does not take %s for text, since React shows no boolean, function or nothing", (text) => {
     expect(title(text)).toEqual(["settings-row"]);
   });
@@ -529,6 +529,78 @@ describe("the end of a settings row", () => {
     expect(title("state.on", "const state = { on: !globalThis.name };")).toEqual(["settings-row"]);
     expect(title("Boolean(name)", 'const Boolean = (text) => text + "!";')).toEqual([]);
     expect(title("busy")).toEqual([]);
+    expect(title("TEXT.test(name)", "const TEXT = /a/;")).toEqual(["settings-row"]);
+  });
+
+  const PARTLY = 'function label(on) { if (on) return "Who"; }';
+  it.each([
+    ["an if", PARTLY],
+    ["an else if", 'function label(on) { if (on === 1) return "Who"; else if (on) return "Name"; }'],
+    ["a bare return", 'function label(on) { if (on) return "Who"; return; }'],
+    ["an if in an arrow function", 'const label = (on) => { if (on) return "Who"; };'],
+    ["a switch without a default", 'function label(on) { switch (on) { case 1: return "Who"; case 2: return "Name"; } }'],
+    ["a case that breaks", 'function label(on) { switch (on) { case 1: if (on) break; default: return "Who"; } }'],
+    ["a last case that goes on", 'function label(on) { switch (on) { default: return "Who"; case 1: on.go(); } }'],
+    ["a catch", 'function label(on) { try { return on.name; } catch { on.go(); } }'],
+    ["a try whose block goes on", 'function label(on) { try { on.go(); } catch { return "Who"; } finally { on.go(); } }'],
+    ["a finally that breaks", 'function label(on) { switch (on) { default: try { return "Who"; } finally { if (on) break; } } }'],
+    ["a loop", 'function label(on) { for (const item of on) return "Who"; }'],
+    ["no return at all", "function label() {}"],
+    ["a return that belongs to a nested function", 'function label(on) { const pick = () => { return "Who"; }; if (on) return pick(); }'],
+    ["another function that ends without a return", 'function part(on) { if (on) return "Who"; } function label(on) { return part(on); }'],
+    ["a call of itself", 'function label(on) { if (on > 1) return label(on - 1); if (on) return label(on - 2); }'],
+  ])("does not take a function for text when it can end without one after %s", (_name, before) => {
+    expect(title("label(busy)", before)).toEqual(["settings-row"]);
+  });
+
+  it.each([
+    ["an if and an else", 'function label(on) { if (on) { return "Who"; } else { return "Name"; } }'],
+    ["a return after the if", 'function label(on) { if (on) return "Who"; return "Name"; }'],
+    ["a throw", 'function label(on) { if (on) return "Who"; throw new Error("no"); }'],
+    ["a switch with a default", 'function label(on) { switch (on) { case 1: case 2: { return "Who"; } default: return "Name"; } }'],
+    ["a return after a switch", 'function label(on) { switch (on) { case 1: return "Who"; case 2: break; } return "Name"; }'],
+    ["a try and a catch", 'function label(on) { try { return on.name; } catch { return "Who"; } }'],
+    ["a finally", 'function label(on) { try { on.go(); } finally { return "Who"; } }'],
+    ["a return after a loop", 'function label(on) { for (const item of on) if (item) return "Name"; return "Who"; }'],
+    ["a nested function that returns in one state", 'function label(on) { const isOn = (item) => { if (item) return true; }; return on.some(isOn) ? "Who" : "Name"; }'],
+    ["a value it cannot know", "function label(on) { return on; }"],
+    ["calls of itself", 'function label(on) { if (on > 1) return label(on - 1); if (on) return label(on - 2); return "Who"; }'],
+  ])("takes a function for text when every way through it ends in one, with %s", (_name, before) => {
+    expect(title("label(busy)", before)).toEqual([]);
+  });
+
+  const LABELS = `import { useCallback, useMemo } from "react"; ${PARTLY} const whole = (on) => on ? "Who" : "Name";
+    const alias = label; const labels = { who: label, name: whole }; const kept = useCallback((on) => { if (on) return "Who"; }, []);
+    const once = useMemo(() => label(name), []); const always = useMemo(() => whole(name), []);`;
+  it.each([
+    "alias(busy)", "labels.who(busy)", "labels[name](busy)", "(busy ? label : whole)(name)", "(busy ? label : control)(name)", "kept(busy)", "once", "[label(busy)]", "<>{label(busy)}</>",
+    'busy ? "Who" : label(name)', 'label(busy) && "Who"', "label(busy) ?? undefined", '(() => { if (busy) return "Who"; })()', "label", "{ who: label(busy), name }[copy]", '`${busy ? "" : name}`',
+  ])("follows %s to the state without text", (text) => {
+    expect(title(text.startsWith("{") ? `(${text})` : text, LABELS)).toEqual(["settings-row"]);
+  });
+
+  it.each(["whole(busy)", "labels.name(busy)", "(busy ? whole : control)(name)", "always", 'label(busy) ?? "Name"', 'label(busy) || "Name"', '"" || "Who"', "control.label(busy)", "(() => name)()"])("keeps %s, which has text or may have it in every state", (text) => {
+    expect(title(text, LABELS)).toEqual([]);
+  });
+
+  it("takes useMemo and useCallback for what they are only when they come from React", () => {
+    const partly = '{useMemo(() => { if (busy) return "Who"; }, [])}';
+    const from = (file: string) => row(columns("who"), `import { useMemo } from "${file}";`, `<span id="who">${partly}</span>`, { "src/web/data.ts": 'export const useMemo = () => "Who";' });
+    expect(from("react")).toEqual(["settings-row"]);
+    expect(from("../../data.ts")).toEqual([]);
+    expect(title("draw(name)", 'import { useMemo } from "react"; const draw = (useMemo) => useMemo(() => { if (globalThis.name) return "Who"; });')).toEqual([]);
+  });
+
+  it("does not follow a function anywhere but in a heading", () => {
+    expect(row("control={draw()}", `const draw = () => ${select};`)).toEqual(["registry", "settings-row"]);
+    expect(row(`columns={[{ headerId: "who", control: draw() }]}`, `const draw = () => ${select};`, '<span id="who">Who</span>')).toEqual(["registry", "settings-row"]);
+    expect(row("control={<TargetButton {...draw()}>Go</TargetButton>}", "const draw = () => ({ disabled: true });")).toEqual(["spread"]);
+  });
+
+  it("knows that a regex literal only answers yes or no, and says nothing about other methods with that name", () => {
+    for (const text of ["/a/.test(name)", "!/a/.test(name)", "(busy ? /a/ : /b/i).test(name)", 'busy ? "Who" : /a/.test(name)']) expect(title(text), text).toEqual(["settings-row"]);
+    for (const text of ["name.test(busy)", "control.test(name)", "(busy ? /a/ : control).test(name)", "/a/.exec(name)", "String(/a/.test(name))", "/a/.test(name) ? name : copy"]) expect(title(text), text).toEqual([]);
+    expect(title("reader.test(name)", "const reader = { test: (text) => text };")).toEqual([]);
   });
 
   const inColumn = (control: string) => row(`columns={[{ headerId: "who", control: ${control} }]}`, "", who);
@@ -551,6 +623,60 @@ describe("the end of a settings row", () => {
   it.each(["hidden={false}", "hidden={undefined}", "hidden {...{ hidden: false }}", "{...{ hidden: true }} hidden={false}", 'aria-hidden="false"', "disabled={busy}", "busy={busy}", '{...commandListProps("list")}'])("keeps a control with %s", (attributes) => {
     const button = `<TargetButton ${attributes}>Go</TargetButton>`;
     for (const control of [button, `<Menu trigger={${button}} />`, inPopover(button)]) expect(inColumn(control), control).toEqual([]);
+  });
+
+  const H = 'commandListProps("people", null)';
+  it.each([
+    `hidden {...${H}}`, `{...${H}} hidden`, `aria-hidden="true" {...${H}}`, `hidden {...(busy ? ${H} : {})}`, `hidden {...(busy ? ${H} : { hidden: false })}`, `hidden {...(busy && ${H})}`,
+    `hidden {...${H}} {...${H}}`, `hidden {...{ hidden: false }} {...(busy ? { hidden: true } : ${H})}`, "hidden {...listed}", `{...{ hidden: true }} {...${H}}`,
+  ])("still counts a control with %s as missing, since the helper of a part writes no such attribute", (attributes) => {
+    const button = `<TargetButton ${attributes}>Go</TargetButton>`;
+    const listed = `const listed = ${H};`;
+    const within = (control: string) => row(`columns={[{ headerId: "who", control: ${control} }]}`, listed, who);
+    for (const control of [button, `<Menu trigger={${button}} />`, inPopover(button), inPopover(SHOWN, `asChild ${attributes}`)]) expect(within(control), control).toEqual(["settings-row"]);
+    expect(row(`control={${button}}`, listed)).toEqual([]);
+  });
+
+  it.each([`hidden {...${H}} {...{ hidden: false }}`, `hidden {...{ hidden: false }} {...${H}}`, `{...${H}} hidden={false}`, `disabled {...${H}}`, `{...(busy ? ${H} : {})}`])("keeps a control with %s, where a later value or nothing hides it", (attributes) => {
+    const button = `<TargetButton ${attributes}>Go</TargetButton>`;
+    for (const control of [button, `<Menu trigger={${button}} />`, inPopover(button), inPopover(SHOWN, `asChild ${attributes}`)]) expect(inColumn(control), control).toEqual([]);
+  });
+
+  it("keeps the trigger and the columns that a view writes before the helper of a part", () => {
+    expect(inColumn(`<Menu trigger={${SHOWN}} {...${H}} />`)).toEqual([]);
+    expect(inColumn(`<Menu trigger={null} {...${H}} />`)).toEqual(["settings-row", "trigger"]);
+    expect(row(`${columns("who")} {...${H}}`, "", who)).toEqual([]);
+    expect(row(`${columns("what")} {...${H}}`, "", who)).toEqual(["settings-row"]);
+  });
+
+  /** Lets the helper of the menu part give back something else. */
+  const helped = (result: string, control: string, more = "") =>
+    row(`columns={[{ headerId: "who", control: ${control} }]}`, "const isOff = false;", who, { "src/web/ui/menu.tsx": `export const Menu = () => <div />; export const MenuItem = () => <div />; ${more} export function commandListProps(id, active) { ${result} }` });
+  it.each<[string, string, string[], string?]>([
+    ["turns hidden off", "return { hidden: false };", []],
+    ["turns hidden off through a constant of its own", "return { hidden: isOff };", [], "const isOff = undefined;"],
+    ["turns hidden off in one state", "return { ...(active ? { hidden: false } : {}) };", ["settings-row"]],
+    ["turns hidden off before one of two returns", "if (active) return { hidden: false }; return { role: id };", ["settings-row"]],
+    ["turns hidden off after one of two returns", "if (active) return { role: id }; return { hidden: false };", ["settings-row"]],
+    ["can end without a result", "if (active) return { hidden: false };", ["settings-row"]],
+    ["passes a value on", "return { hidden: active };", ["settings-row"]],
+    ["reads a name that the view also has", "return { hidden: isOff };", ["settings-row"], "const isOff = true;"],
+  ])("reads the helper where it is declared when it %s", (_name, result, expected, more) => {
+    expect(helped(result, `<TargetButton hidden {...${H}}>Go</TargetButton>`, more)).toEqual(expected);
+  });
+
+  it("refuses the helper of a part whose attributes cannot be read, and one that hides or fills the control", () => {
+    for (const result of ["return id;", "return { ...id };", "return { [id]: true };", "if (active) return id; return {};"]) expect(helped(result, `<TargetButton {...${H}}>Go</TargetButton>`), result).toEqual(["spread"]);
+    for (const result of ["return { hidden: true };", 'return { "aria-hidden": "true" };', 'return { className: "hidden" };', "let isOff = id; return { className: isOff };"]) expect(helped(result, `<TargetButton {...${H}}>Go</TargetButton>`), result).toEqual(["settings-row"]);
+    const others = { "src/web/ui/menu.tsx": "export const Menu = () => <div />; export const MenuItem = (id) => ({ role: id }); export const looseProps = (id) => ({ role: id }); export const commandListProps = (id) => ({ role: id });" };
+    const spread = (call: string, before = "") => row(`control={<TargetButton {...${call}}>Go</TargetButton>}`, before, "", others);
+    expect(spread("commandListProps(name)")).toEqual([]);
+    expect(spread("MenuItem(name)")).toEqual(["spread"]);
+    expect(spread("looseProps(name)", 'import { looseProps } from "../../ui/menu.tsx";')).toEqual(["import", "spread"]);
+    expect(spread("commandListProps(name)", "export const useList = (commandListProps) => commandListProps;")).toEqual(["spread"]);
+    const onRow = (result: string) => row(`{...${H}}`, "", "", { "src/web/ui/menu.tsx": `export const Menu = () => <div />; export const MenuItem = () => <div />; export const commandListProps = (id) => (${result});` });
+    expect(onRow("{ role: id }")).toEqual([]);
+    for (const result of ["{ control: id }", "{ columns: id }", "{ children: id }", "{ inlineAction: id }"]) expect(onRow(result), result).toEqual(["settings-row"]);
   });
 
   it("still refuses a hidden part that is no control", () => {
@@ -581,6 +707,7 @@ describe("the end of a settings row", () => {
     ["a row component", `return <section>${who}{rows.map((r) => <Line key={r} />)}</section>;`, Line],
     ["a heading component", `return <section><Head />${line}</section>;`, `function Head() { return <header>${who}</header>; }`],
     ["a heading constant", `const head = <header>${who}</header>; return <section>{head}${line}</section>;`, ""],
+    ["a heading component with two returns", `return <section><Head open={open} />${line}</section>;`, `function Head({ open }) { if (open) { return <header>${who}</header>; } else return ${who}; }`],
     ["a component that puts the heading around its children", `return <Group>${line}</Group>;`, Group],
     ["a heading handed to a component", `return <section><Box>${who}</Box>${line}</section>;`, "function Box({ children }) { return <header>{children}</header>; }"],
     ["a list that is also counted elsewhere", `const list = ${list}; const count = useMemo(() => list.length, [list]); return busy ? <p>{count}{list.length}</p> : <section>${who}{list}</section>;`, ""],
@@ -597,6 +724,8 @@ describe("the end of a settings row", () => {
     ["one of the two uses of a row component", `return busy ? <section>${who}<Line /></section> : <section><Line /></section>;`, Line],
     ["a hidden use of a heading component", `return <section><div hidden><Head /></div>${line}</section>;`, `function Head() { return ${who}; }`],
     ["a heading component that returns early", `return <section><Head open={open} />${line}</section>;`, `function Head({ open }) { if (!open) return null; return ${who}; }`],
+    ["a heading component that ends without one", `return <section><Head open={open} />${line}</section>;`, `function Head({ open }) { if (open) return ${who}; }`],
+    ["a component that ends without its children", `return <section><Box open={open}>${who}</Box>${line}</section>;`, "function Box({ open, children }) { if (open) return <header>{children}</header>; }"],
     ["a component that hides its children", `return <section><Box>${who}</Box>${line}</section>;`, "function Box({ children }) { return <header hidden>{children}</header>; }"],
     ["a component that hides its heading", `return <Group>${line}</Group>;`, Group.replace("<span", "<span hidden")],
     ["a component whose children are hidden text", `return <section><span id="who"><Box><p hidden>Who</p></Box></span>${line}</section>;`, "function Box({ children }) { return <span>{children}</span>; }"],

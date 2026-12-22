@@ -8,7 +8,7 @@ import {
 } from "./ui-graph.ts";
 import { namesTaken, originsOf } from "./ui-module-uses.ts";
 import { contentOf, settingsRowIssue, shown } from "./ui-settings-row-guard.ts";
-import { branchesOf, finalValues, functionOf, propsOf, staticScope, stringsOf, type StaticProp, type StaticScope } from "./ui-static-value.ts";
+import { branchesOf, finalValues, functionOf, propsOf, resultsOf, staticScope, stringsOf, UNREAD, type SpreadHelper, type StaticProp, type StaticScope } from "./ui-static-value.ts";
 
 export const VIEW_RULES = [
   "file", "registry", "alias", "import", "area", "entry", "test-code", "outgoing", "part", "look", "loader", "dom", "tag", "event", "attribute",
@@ -291,14 +291,26 @@ function checkProp(view: View, tag: Tag, at: AstNode, name: string, value: unkno
   } else if (tag.status === "shared" && RAW_EVENT.test(name)) view.report(at, "event", `${name} on ${tag.name}, which has no look of its own`);
 }
 
-/** True for a part's own helper whose result may be spread, such as commandListProps(). */
-function isPartHelper(view: View, value: unknown): boolean {
-  const call = unwrapExpression(value);
-  const callee = call?.type === "CallExpression" ? unwrapExpression(call.callee) : undefined;
-  const binding = callee?.type === "Identifier" && view.scope.bindings.get(callee.name as string) === 1 ? view.module.imports.get(callee.name as string) : undefined;
-  const origin = binding && originOf(view.graph, binding);
-  if (!origin || origin.external || !isPartFile(origin.file)) return false;
-  return partStatus(view.graph, origin) === "target" && /Props$/.test(origin.name) && drawnBy(view.graph, origin) === null;
+/** A part's own helper whose result may be spread, such as commandListProps(), read where it is declared. Null for any other call, and when a result cannot be read. */
+function partHelper(graph: UiGraph, module: UiModule, scope: StaticScope, call: AstNode): SpreadHelper | null {
+  const callee = call.type === "CallExpression" ? unwrapExpression(call.callee) : undefined;
+  const binding = callee?.type === "Identifier" && scope.bindings.get(callee.name as string) === 1 ? module.imports.get(callee.name as string) : undefined;
+  const origin = binding && originOf(graph, binding);
+  if (!origin || origin.external || !isPartFile(origin.file)) return null;
+  if (partStatus(graph, origin) !== "target" || !/Props$/.test(origin.name) || drawnBy(graph, origin) !== null) return null;
+  const home = graph.modules.get(origin.file)!;
+  const fn = functionOf(home.decls.get(origin.name)!);
+  if (!fn) return null;
+  const helper = { scope: staticScope(home), results: resultsOf(fn) };
+  return helper.results.every((result) => propsOf(helper.scope, result)) ? helper : null;
+}
+
+/** What one state of spread props writes, or null when it cannot be read. The part answers for what its helper writes, so there only the names count. */
+function spreadProps(view: View, tag: Tag, node: AstNode | null): { readonly props: readonly StaticProp[]; readonly isOwn: boolean } | null {
+  const helper = node && tag.kind === "part" ? view.scope.helperOf(node) : null;
+  if (helper) return { props: helper.results.flatMap((result) => propsOf(helper.scope, result)!.map(([name]): StaticProp => [name, UNREAD])), isOwn: false };
+  const props = node && propsOf(view.scope, node);
+  return props && { props, isOwn: true };
 }
 
 function readProps(view: View, opening: AstNode, tag: Tag): StaticProp[] {
@@ -306,11 +318,11 @@ function readProps(view: View, opening: AstNode, tag: Tag): StaticProp[] {
   for (const attr of opening.attributes as AstNode[]) {
     if (attr.type === "JSXSpreadAttribute") {
       const branches = tag.name === "input" ? null : branchesOf(view.scope, attr.argument);
-      const spreads = (branches ?? [null]).map((node) => (node && tag.kind === "part" && isPartHelper(view, node) ? [] : node && propsOf(view.scope, node)));
+      const spreads = (branches ?? [null]).map((node) => spreadProps(view, tag, node));
       if (spreads.includes(null)) view.report(attr, "spread", `props spread into ${tag.name} cannot be read from the source`);
-      for (const [name, value] of spreads.flatMap((spread) => spread ?? [])) {
-        props.push([name, value]);
-        checkProp(view, tag, attr, name, value);
+      for (const spread of spreads) {
+        props.push(...(spread?.props ?? []));
+        if (spread?.isOwn) for (const [name, value] of spread.props) checkProp(view, tag, attr, name, value);
       }
       continue;
     }
@@ -542,7 +554,8 @@ export function checkUiViews(files: ReadonlyMap<string, string>, owners?: UiGrap
       return binding?.from === CLASS_HELPER && binding.name === "cn";
     };
     if (area && file === `${UI_AREAS[area].dir}/screens.ts`) continue;
-    checkViewFile({ graph, module, area, screens, scope: staticScope(module, isClassHelper), report });
+    const scope: StaticScope = staticScope(module, { isClassHelper, helperOf: (call) => partHelper(graph, module, scope, call) });
+    checkViewFile({ graph, module, area, screens, scope, report });
   }
   checkParts(graph, reportIn);
   return issues;

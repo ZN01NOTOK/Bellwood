@@ -21,23 +21,27 @@ export interface WorkStatusGlyphSpec {
   readonly shape: GlyphShape;
   /** Whether the status word sits beside the glyph on desktop. */
   readonly label: boolean;
+  /** Whether the status word sits beside the glyph on phone; set where the shared glyph alone cannot tell statuses apart. */
+  readonly phoneLabel: boolean;
   readonly spin?: boolean;
 }
 
 export const WORK_STATUS_GLYPHS: Readonly<Record<WorkStatus, WorkStatusGlyphSpec>> = {
-  done: { ink: GREEN, shape: "check", label: false },
-  running: { ink: GREEN, shape: "arc", label: false, spin: true },
-  waiting: { ink: BLUE, shape: "clock", label: false },
-  waiting_pm: { ink: PURPLE, shape: "clock", label: false },
-  flagged: { ink: PURPLE, shape: "flag", label: true },
-  pending: { ink: GREY, shape: "dashed", label: true },
-  skipped: { ink: GREY, shape: "skip", label: true },
-  failed: { ink: RED, shape: "slash", label: true },
-  cancelled: { ink: RED, shape: "slash", label: true },
+  done: { ink: GREEN, shape: "check", label: false, phoneLabel: false },
+  running: { ink: GREEN, shape: "arc", label: false, phoneLabel: false, spin: true },
+  waiting: { ink: BLUE, shape: "clock", label: false, phoneLabel: false },
+  waiting_pm: { ink: PURPLE, shape: "clock", label: false, phoneLabel: false },
+  flagged: { ink: PURPLE, shape: "flag", label: true, phoneLabel: false },
+  pending: { ink: GREY, shape: "dashed", label: true, phoneLabel: false },
+  skipped: { ink: GREY, shape: "skip", label: true, phoneLabel: false },
+  failed: { ink: RED, shape: "slash", label: true, phoneLabel: true },
+  cancelled: { ink: RED, shape: "slash", label: true, phoneLabel: true },
 };
 
-export function statusWordShown(status: WorkStatus | null): boolean {
-  return status === null || WORK_STATUS_GLYPHS[status].label;
+export function statusWordShown(status: WorkStatus | null, mobile: boolean): boolean {
+  if (status === null) return true;
+  const spec = WORK_STATUS_GLYPHS[status];
+  return mobile ? spec.phoneLabel : spec.label;
 }
 
 function ShapeMarks({ shape }: { shape: GlyphShape }): React.ReactElement {
@@ -61,9 +65,11 @@ function ShapeMarks({ shape }: { shape: GlyphShape }): React.ReactElement {
 }
 
 function GlyphSvg({ shape, ink, className, ...props }: React.SVGProps<SVGSVGElement> & { shape: GlyphShape; ink: string }) {
+  const labeled = props["aria-label"] !== undefined;
   return (
     <svg
-      aria-hidden="true"
+      aria-hidden={labeled ? undefined : "true"}
+      role={labeled ? "img" : undefined}
       viewBox="0 0 16 16"
       fill="none"
       stroke={ink}

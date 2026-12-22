@@ -252,22 +252,23 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
     const css = el.ownerDocument.defaultView.getComputedStyle(el);
     return [css.backgroundColor, css.color, css.padding, css.borderRadius];
   }), [...(theme === "dark" ? ["rgb(185, 155, 234)", "rgb(52, 25, 81)"] : ["rgb(241, 236, 247)", "rgb(94, 61, 134)"]), "0px 6px", "4px"]);
-  assert.equal(await review.locator("svg:not(.work-row-chevron)").count(), 0);
+  assert.equal(await review.locator('svg[data-status="failed"]').count(), 1);
+  assert.equal(await review.locator("svg:not(.work-row-chevron)").count(), 1);
   assert.equal(await live.getAttribute("aria-label"), title + ", flagged for PM");
   assert.match(await live.innerText(), /Flagged for PM/);
   const checkFlag = async () => {
     const icon = live.locator('svg[data-work-status="flagged"][data-status="flagged"]');
-    assert.equal(await icon.locator("path").getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
+    assert.equal(await icon.locator("path").first().getAttribute("d"), "M6.2 4.9v6.2");
     const ink = theme === "dark" ? "rgb(200, 173, 255)" : "rgb(94, 61, 134)";
     assert.deepEqual(await icon.locator("circle, path").evaluateAll(nodes =>
-      nodes.map(n => n.ownerDocument.defaultView.getComputedStyle(n).stroke)), [ink, ink]);
+      nodes.map(n => n.ownerDocument.defaultView.getComputedStyle(n).stroke)), [ink, ink, ink]);
     await checkTextStatus(prior, "flagged", "Flagged for PM");
   };
   await checkFlag();
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
   const header = panel(page).locator("header");
-  assert.equal(await header.locator('[data-status="flagged"] path').getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
+  assert.equal(await header.locator('[data-status="flagged"] path').first().getAttribute("d"), "M6.2 4.9v6.2");
   await back(page);
   await live.and(page.locator(":focus")).waitFor();
   const group = server.ledger.hubCall(ids.session!, "group.set", {
@@ -545,20 +546,20 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     assert.equal(await spinner.getAttribute("stroke-width"), "1.25");
     assert.equal(await spinner.evaluate(el => el.getAnimations().length), 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.waitForFunction('document.querySelector(".work-panel svg[data-status="running"].loading-ring")?.getAnimations().some(a => Number(a.currentTime) > 0)');
+    await page.waitForFunction(`document.querySelector('.work-panel svg[data-status="running"].loading-ring')?.getAnimations().some(a => Number(a.currentTime) > 0)`);
     const animation = await spinner.evaluate(el => {
       const css = el.ownerDocument.defaultView.getComputedStyle(el);
       return [css.animationName, css.animationDuration, css.animationTimingFunction, css.animationIterationCount, css.width];
     });
     assert.deepEqual(animation, ["spin", "1s", "linear", "infinite", scale === "md" ? "16px" : "19px"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.waitForFunction('document.querySelector(".work-panel svg[data-status="running"].loading-ring")?.getAnimations().length === 0');
+    await page.waitForFunction(`document.querySelector('.work-panel svg[data-status="running"].loading-ring')?.getAnimations().length === 0`);
     const check = row(page, "worker:" + ids.a).locator('svg[data-status="done"] path');
-    assert.equal(await check.getAttribute("d"), theme === "light" ? "M5.3 8.2 7.2 10 10.7 6.2" : "m4.9 8.1 2.05 2.1 4.25-4.4");
+    assert.equal(await check.getAttribute("d"), "M5.3 8.2 7.2 10l3.5-3.8");
     assert.equal(await check.evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
       theme === "light" ? "rgb(42, 106, 80)" : "rgb(121, 217, 177)");
     assert.equal(await spinner.locator("path").evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
-      theme === "light" ? "rgb(32, 112, 80)" : "rgb(137, 208, 175)");
+      theme === "light" ? "rgb(42, 106, 80)" : "rgb(121, 217, 177)");
     await checkTextStatus(row(page, "worker:" + cancelled.id), "cancelled", "Cancelled");
     await checkTextStatus(row(page, "worker:" + ids.c), "failed", "Reported review failure");
     const sizes = await group.evaluate(el => {
@@ -575,7 +576,7 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     else await group.click();
     const member = row(page, "worker:" + running);
     await member.locator('svg[data-status="running"].loading-ring').waitFor();
-    await row(page, "worker:" + ids.b).locator('svg[data-status="waiting"]').waitFor();
+    await row(page, "worker:" + ids.b).locator('svg[data-status="waiting_pm"]').waitFor();
     await scan(page, "expanded-" + name);
     const entry = details(page, ids.group!);
     if (touch) await entry.tap();

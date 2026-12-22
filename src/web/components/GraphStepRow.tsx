@@ -62,7 +62,7 @@ function EarlierWorkersPopover({
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
             const detail = status !== null ? WORK_STATUS_META[status].detailLabel : null;
             const statusText = mobile ? detail : entry?.ended ? "Ended" : detail ?? "Unknown";
-            const showStatus = !mobile && (entry?.ended || statusWordShown(status));
+            const showStatus = !mobile && (entry?.ended || statusWordShown(status, false));
             const showTitle = title.length > 0 && title !== "Worker";
             const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
             const content = (
@@ -174,7 +174,7 @@ export function GraphStepRow({
   const distinctTitle = summary !== undefined && step.title !== summary.title;
   const statusLabel = !mobile && node && step.status === "failed"
     ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[step.status].detailLabel;
-  const showStatus = !mobile && statusWordShown(step.status);
+  const showStatus = statusWordShown(step.status, mobile);
   const cardAria = summary === undefined ? `${step.title} ${statusLabel}`
     : [summary.title, distinctTitle ? step.title : null, statusLabel, triggerLabel].filter(Boolean).join(", ");
   const wait = triggerLabel === null ? null : (

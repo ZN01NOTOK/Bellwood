@@ -159,7 +159,7 @@ export function WorkerDetailHeader({
   const label = outcome ? sideChat ? "Side chat ended" : reportLabel(worker?.latestReport, worker?.failure)
     : status === null ? "Active" : WORK_STATUS_META[status].detailLabel;
   const textOnly = ended && display !== "done";
-  const showLabel = !mobile && (textOnly || statusWordShown(display));
+  const showLabel = !mobile && (textOnly || statusWordShown(display, false));
   const menu = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (access?.visit.focusAction === "menu" && access.visible && menu.current) {

@@ -12,6 +12,7 @@ import { QUEUE_WAITING_SQL } from "./queue-state.ts";
 import { parseReviewTarget } from "../../../shared/review.ts";
 import { reviewCheckoutIdentity } from "../../git/review-checkout.ts";
 import { reviewRequestOf } from "./review-start.ts";
+import { pendingVerification } from "./review-results.ts";
 
 export function isWorktreeCleaned(w: WorkersCtx, worker: WorkerDbRow): boolean {
   if (worker.workspace !== "worktree" || worker.status !== "ended" || worker.base_commit === null || worker.worktree_path === null) {
@@ -117,6 +118,7 @@ export function isWorkerCleanable(w: WorkersCtx, workerId: WorkerId): boolean {
   });
   if (busy) return false;
   if (parseReviewTarget(worker.review_json)?.independent) {
+    if (pendingVerification(w.db, worker.id)) return false;
     const { identity } = reviewRequestOf(w, worker.id);
     if (!identity || identity !== reviewCheckoutIdentity(worker.worktree_path)) return false;
   }

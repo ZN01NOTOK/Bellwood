@@ -836,6 +836,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     sessionRole: (sessionId) => sessionRoleOf(db, sessionId),
     workerStartFolder: (sessionId) => workers.workerStartFolder(getAgentSession(db, sessionId)),
     workerPrTarget: (sessionId, workerId) => workers.workerPrTarget(getAgentSession(db, sessionId), workerId),
+    reviewForShow: (sessionId, workerId) => workers.reviewForShow(getAgentSession(db, sessionId), workerId),
     workerTranscriptTarget: (sessionId, workerId) => workers.workerTranscriptTarget(getAgentSession(db, sessionId), workerId),
     ...branches,
     isSystemMessageCurrent: (id) => isSystemMessageCurrent(db, id, ctx.now(), workers.isWorkerInFlight, workers.backgroundWaits.isReminderCurrent),

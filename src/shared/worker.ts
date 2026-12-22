@@ -105,7 +105,7 @@ function lastBlock(text: string): { start: number; end: number; content: string 
   return null;
 }
 
-export function parseWorkerReport(text: string): ParsedWorkerReport {
+export function parseWorkerReport(text: string, strictReview = false): ParsedWorkerReport {
   const normalized = text.replaceAll("\r\n", "\n");
   const block = lastBlock(normalized);
   const unformatted = (): ParsedWorkerReport => ({ kind: "unformatted", summary: firstLineSummary(normalized) });
@@ -158,6 +158,7 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
         }
         const rawKey = match[2]!;
         current = (rawKey.toUpperCase() === "PR" ? "PR" : rawKey) as FieldKey;
+        if (strictReview && current !== "文件" && values[current] !== undefined) return unformatted();
         values[current] = match[3]!;
       }
     } else if (current !== null) {
@@ -207,8 +208,8 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
       deviation,
       files: isReportFieldNone(filesRaw) ? "" : filesRaw,
       questions: isReportFieldNone(questionsRaw) ? "" : questionsRaw,
-      verdict: parseReviewVerdict(field("结论")),
-      verifiedCommit: parseReviewCommit(field("验证提交")),
+      verdict: strictReview && !/^(PASS|FAIL)$/.test(field("结论")) ? null : parseReviewVerdict(field("结论")),
+      verifiedCommit: strictReview ? field("验证提交").toLowerCase() || null : parseReviewCommit(field("验证提交")),
       legacyCommit,
     },
   };

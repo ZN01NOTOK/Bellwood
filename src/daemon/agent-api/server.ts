@@ -1,5 +1,5 @@
 import { checkWorkerInput, groupIds, groupTarget, nameField, taskField, workerIdField, workerSchemas } from "../worker-input.ts";
-import { requireReviewMatch, resolveReviewTarget } from "../git/review-target.ts";
+import { requireReviewMatch, resolveReviewTarget, verifyReviewRefs } from "../git/review-target.ts";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -66,6 +66,7 @@ export interface AgentApiOptions {
     | "inspectDispatch"
     | "workerStartFolder"
     | "workerPrTarget"
+    | "reviewForShow"
     | "graphPrTargets"
     | "graphNeedsCapabilityInventory"
     | "graphAutoDispatchVendors"
@@ -597,6 +598,8 @@ function createPreparation(opts: AgentApiOptions) {
       return signal.aborted ? {} : { capabilityInventory };
     }
     if (command === "worker.show") {
+      const review = body.task || body.report ? null : ledger.reviewForShow?.(sessionId, body.workerId as number);
+      if (review) return { currentReview: await verifyReviewRefs(review.repo, review.snapshot) };
       const target = ledger.workerPrTarget(sessionId, body.workerId as number);
       const pr = target === null ? null : await probePr(target.cwd, target.branch);
       if (signal.aborted) return {};

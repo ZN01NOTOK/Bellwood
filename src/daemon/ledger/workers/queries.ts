@@ -13,7 +13,8 @@ import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { agentSettingOf } from "../worker-view.ts";
 import { isWorktreeCleaned } from "./cleanup.ts";
-import { reviewWorkspaceFor } from "./review-start.ts";
+import { reviewStart, reviewWorkspaceFor } from "./review-start.ts";
+import { parseReviewTarget } from "../../../shared/review.ts";
 import { mainFolderOf, projectRow, SELECT_WORKER_WITH_ROLE, workerRow, workerSession } from "./ctx.ts";
 import { describeWorkspace, notStarted, worktreeLabel } from "./text.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
@@ -168,6 +169,13 @@ function inspectionOwner(w: WorkersCtx, session: AgentSessionRow | null): number
   if (session?.role === "pm") return session.pmId;
   if (session?.role !== "worker" || session.workerId === null) return null;
   return w.db.get<{ pm_id: number }>("SELECT pm_id FROM worker_side_chats WHERE worker_id = ?", session.workerId)?.pm_id ?? null;
+}
+
+export function reviewForShow(w: WorkersCtx, session: AgentSessionRow | null, workerId: WorkerId) {
+  const worker = workerRow(w, workerId);
+  if (!worker?.project_id || session?.role !== "pm" || worker.pm_id !== session.pmId || !parseReviewTarget(worker.review_json)?.independent) return null;
+  const { snapshot } = reviewStart(w.db, workerId);
+  return snapshot ? { repo: mainFolderOf(w, worker.project_id), snapshot } : null;
 }
 
 export function workerPrTarget(w: WorkersCtx, session: AgentSessionRow | null, workerId: WorkerId): { cwd: string; branch: string } | null {

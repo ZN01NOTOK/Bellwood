@@ -17,6 +17,7 @@ import { workerRow, workerSession } from "./ctx.ts";
 import { shouldDeliverDirectChatReport } from "./direct-chat.ts";
 import { endWorkerIn } from "./lifecycle.ts";
 import { insertLine } from "./lines.ts";
+import { insertReviewReportIn } from "./review-results.ts";
 import { NO_REPLY_TEXT, TURN_STOPPED, backgroundKilledNote, toReportMessage } from "./text.ts";
 import { clearMaxTimeIn } from "./timers.ts";
 import type { ReportMessage, ReportMessageRow, WorkersCtx } from "./types.ts";
@@ -120,14 +121,20 @@ export function insertReport(
   opts?: { hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; infoNote?: string },
 ): void {
   const text = reportMessage?.text ?? "";
-  const parsed = parseWorkerReport(text);
+  const review = parseReviewTarget(worker.review_json);
+  const parsed = parseWorkerReport(text, review?.independent);
   const reply = text.trim() === "" ? NO_REPLY_TEXT : text;
   const body = opts?.infoNote === undefined ? reply : `${opts.infoNote}\n\n${reply}`;
   const status: WorkerLineStatus = parsed.kind === "ok" ? parsed.report.status : "unformatted";
   const summary = parsed.kind === "ok" ? parsed.report.summary : parsed.summary;
   const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
   const report = { event: "report" as const, status, summary, turnMessageId, ...(prUrl !== null ? { prUrl } : {}) };
-  const review = parseReviewTarget(worker.review_json);
+  if (review?.independent) {
+    return insertReviewReportIn(w, p, worker, {
+      ...report, prUrl, source: reportMessage?.id ?? null, parsed, body: note ? `${note}\n\n${body}` : body,
+      incomplete: !!note || !!opts?.hasPendingFollowup,
+    });
+  }
   const graphHandling = w.options.taskGraphs?.onWorkerTurnReportIn(
     p,
     { id: worker.id, branch: worker.branch, review },

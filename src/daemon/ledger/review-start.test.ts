@@ -1,4 +1,5 @@
 import { spawnDetachedChild } from "../driver/child-io.ts";
+import type { ActionRow } from "../../shared/actions.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
@@ -6,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { addWorktree } from "../git/git.ts";
 import * as reviewTarget from "../git/review-target.ts";
-import { createWorktreeCreateHandler } from "../handlers.ts";
+import { createReviewVerifyHandler, createWorktreeCreateHandler } from "../handlers.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 vi.mock("../../shared/task-groups.ts", async importOriginal => {
@@ -314,4 +315,63 @@ it("forwards shutdown to the opening probe and stops before add even when a matc
   } finally {
     spy.mockRestore();
   }
+});
+
+function report(id: number, verdict = "PASS", commit = sha, status = "做完了", extra = "") {
+  const turn = f.begin(id);
+  const text = `Evidence\n=== 汇报 ===\n状态: ${status}\n摘要: Checked\n结论: ${verdict}\n验证提交: ${commit}\n${extra}=== 汇报结束 ===`;
+  f.emit(id, { type: "agent.text", uuid: "reply-" + turn, text, at: f.now() });
+  f.end(id);
+  return text;
+}
+
+function verification() {
+  const row = f.db.get<{ id: number; params: string }>("SELECT id,params FROM actions WHERE type='review.verify' ORDER BY id DESC LIMIT 1")!;
+  return { id: row.id, params: JSON.parse(row.params), type: "review.verify", dedupeKey: String(row.id),
+    status: "running", attempts: 1, nextAttemptAt: 1, lastError: null, createdAt: 1, updatedAt: 1 } as ActionRow<"review.verify">;
+}
+
+const verify = (action = verification()) => createReviewVerifyHandler({
+  ledger: f.ledger, observeReview: async () => { throw new Error("Unexpected graph probe"); },
+})(action);
+
+const result = (workerId: number, n?: number) => f.hub("worker.show", { workerId, report: n }).data.review?.result;
+
+it("R1/R2/R4 opens once, checks a PASS against H1, rejects it for H2 and retains a verified FAIL after close", async () => {
+  const id = await start();
+  expect(await start()).toBe(id);
+  await checkout(id);
+  report(id);
+  expect(result(id)).toMatchObject({ verification: "pending", reportedVerdict: "PASS" });
+  await verify();
+  expect(result(id)).toMatchObject({ verification: "verified", reportedVerdict: "PASS", reportedCommit: sha });
+  const h2 = commit();
+  const shown = (await api("worker.show", { workerId: id })).json();
+  expect(shown.data.review.current).toMatchObject({ state: "invalid", observedSha: h2 });
+  f.hub("worker.end", { workerId: id });
+  const next = await start({ requestId: "new", review: { ...target(), expectedCommit: h2 } });
+  await checkout(next);
+  report(next, "FAIL", h2);
+  f.hub("worker.end", { workerId: next });
+  expect(f.ledger.isWorkerCleanable(next)).toBe(false);
+  await verify();
+  expect(result(next)).toMatchObject({ verification: "verified", reportedVerdict: "FAIL", reportedCommit: h2 });
+  expect(f.hub("worker.show", { workerId: next }).data.worker.status).toBe("ended");
+  expect(f.db.all("SELECT id FROM workers")).toHaveLength(2);
+});
+
+it("R3 preserves the original report but never verifies invalid or incomplete claims", async () => {
+  const id = await start();
+  await checkout(id);
+  let n = 0;
+  for (const [verdict, commit, status, extra] of [
+    ["", sha], ["PASS", sha.slice(0, 10)], ["PASS", "a".repeat(40)], ["PASS", sha + "^"], ["PASS+NOTES", sha],
+    ["PASS", sha, "有问题"], ["PASS", sha, "放弃了"], ["PASS", sha, "做完了", "偏离: skipped work\n"],
+  ] as const) {
+    if (n++) f.hub("worker.send", { workerId: id, text: "Again" });
+    const text = report(id, verdict, commit, status, extra);
+    expect(f.hub("worker.show", { workerId: id, report: n }).text).toContain(text);
+    expect(result(id, n)).toMatchObject({ verification: "invalid" });
+  }
+  expect(f.db.all("SELECT id FROM actions WHERE type='review.verify'")).toEqual([]);
 });

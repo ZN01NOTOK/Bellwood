@@ -48,6 +48,39 @@ export interface ReviewStart {
   preflight: ReviewVersion;
   snapshot: ReviewVersion | null;
   failure: string | null;
+  result?: ReviewEvidence;
+  current?: ReviewCheck;
+}
+
+export type ReviewCheck =
+  | { state: "matched"; snapshot: ReviewVersion }
+  | { state: "invalid"; reason: "request" | "branch" | "commit" | "remote" | "pr" | "checkout"; observedSha?: string | null }
+  | { state: "unavailable"; reason: "git" | "remote" | "pr" | "checkout" };
+
+export interface ReviewFact {
+  sha: string;
+  verification: "pending" | "verified" | "invalid" | "unavailable" | "superseded";
+  reason: string | null;
+  checkedAt: number | null;
+}
+
+export interface ReviewEvidence extends ReviewFact {
+  reportedVerdict: ReviewVerdict | null;
+  reportedCommit: string | null;
+  reportedStatus: import("./domain.ts").WorkerLineStatus;
+  reportedAt: number;
+  sourceMessageId: number | null;
+  pmMessageId: number;
+  turnId: number | null;
+  groupAtReport: number | null;
+  groupAtVerification?: number | null;
+  check?: ReviewCheck;
+}
+
+export function reviewFactText(fact: ReviewFact, verdict: ReviewVerdict | null | undefined) {
+  const state = { pending: "待核验", invalid: "核验无效", unavailable: "无法核验", superseded: "已被后续输入或会话替代", verified: "核验成功" }[fact.verification];
+  const time = fact.checkedAt === null ? "" : `（${new Date(fact.checkedAt).toISOString()}）`;
+  return `审查仅针对 ${fact.sha}，${state}${time}，原报告结论 ${verdict ?? "缺失或无效"}${fact.reason ? "，" + fact.reason : ""}`;
 }
 
 export interface ReviewObservation {
@@ -58,6 +91,7 @@ export interface ReviewObservation {
 
 export interface ReviewVerifyResult {
   problems: string[];
+  check?: ReviewCheck;
 }
 
 export function parseReviewTarget(json: string | null): ReviewTarget | null {

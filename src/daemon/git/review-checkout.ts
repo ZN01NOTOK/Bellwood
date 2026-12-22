@@ -1,6 +1,6 @@
 import { reviewCheckoutIdentity } from "./review-registration.ts";
 import type { WorktreeTask } from "../../shared/ledger.ts";
-import type { ReviewWorkspace } from "../../shared/review.ts";
+import type { ReviewWorkspace, ReviewCheck, ReviewVersion } from "../../shared/review.ts";
 import { GIT_PROBE_TIMEOUT_MS } from "../../shared/limits.ts";
 import type { WorktreeHandlerDeps } from "../handlers.ts";
 import { gitCommonDir, rejectReviewFilters, resolveCommit, runGitBackground } from "./git.ts";
@@ -52,4 +52,17 @@ export async function openReviewCheckout(
   await assertReviewWorkspace({ repo, path: worktreePath, sha: snapshot.sha, identity }, worktreePath, signal);
   signal?.throwIfAborted();
   deps.ledger.onWorktreeCreated(workerId, snapshot.sha, undefined, undefined, { sessionId: task.sessionId, generation: review.generation, snapshot });
+}
+
+export async function checkReviewCheckout(repo: string, target: { path: string; identity: string; version: ReviewVersion }): Promise<ReviewCheck> {
+  const { path, identity, version } = target;
+  if (reviewCheckoutIdentity(path) !== identity) return { state: "invalid", reason: "checkout" };
+  const check = await verifyReviewTarget(repo, path, version);
+  if (check.state !== "matched") return check;
+  try {
+    await assertReviewWorkspace({ path, repo, identity, sha: version.sha }, path);
+  } catch {
+    return { state: "invalid", reason: "checkout" };
+  }
+  return check;
 }

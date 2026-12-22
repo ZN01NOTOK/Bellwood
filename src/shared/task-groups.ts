@@ -51,6 +51,7 @@ export interface GroupReceipt {
   requestId?: string;
 }
 export type GroupReportMeta = {
+  reviewFact?: import("./review.ts").ReviewFact;
   taskGroupAtReport?: TaskGroup | null;
   turnMessageId?: number | null;
   sourceMessageId?: number | null;

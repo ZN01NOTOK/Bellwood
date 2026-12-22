@@ -290,6 +290,7 @@ export type TerminalHubOutcome =
 
 export interface HubCallContext {
   reviewPreflight?: ReviewVersion;
+  currentReview?: import("./review.ts").ReviewCheck;
   dispatchScope?: { pmId: number; projectId: number; folder: string; updatedAt: number; replayOnly: boolean };
   routerDeliveryId?: string;
   capabilityInventory?: import("./pm-capabilities.ts").CapabilityInventory;
@@ -432,6 +433,7 @@ export interface Ledger extends LedgerHandoverWork {
   inspectDispatch?(sessionId: SessionId, args: HubArgs<"worker.start">): HubCallContext["dispatchScope"];
   workerStartFolder(sessionId: SessionId): string | null;
   workerPrTarget(sessionId: SessionId, workerId: WorkerId): { cwd: string; branch: string } | null;
+  reviewForShow?(sessionId: SessionId, workerId: WorkerId): { repo: string; snapshot: ReviewVersion } | null;
   workerTranscriptTarget(sessionId: SessionId, workerId: WorkerId): { vendor: string; vendorSessionId: string; cwd: string } | null;
   listWorktreeBranchTargets?(scope?: { pmId?: PmId; workerId?: WorkerId; graphId?: TaskGraphId }): Array<{ worktreePath: string; branch: string | null }>;
   syncWorktreeBranch?(worktreePath: string, branch: string): { updatedWorkerIds: WorkerId[]; updatedGraphIds: TaskGraphId[] };
@@ -481,7 +483,10 @@ export interface Ledger extends LedgerHandoverWork {
   getWorktreeSyncTask(workerId: WorkerId): WorktreeSyncTask | null;
   onWorktreeSynced(workerId: WorkerId, note: WorkspaceCheckoutNote | { branch: string; error: string } | null): void;
 
-  getReviewVerifyTask(workerId: WorkerId): { repo: string; branch: string; snapshot: ReviewSnapshot } | null;
+  getReviewVerifyTask(workerId: WorkerId, params?: ReviewVerifyParams): {
+    repo: string; branch: string; snapshot: ReviewSnapshot;
+    independent?: { path: string; identity: string; version: ReviewVersion };
+  } | null;
   onReviewVerified(params: ReviewVerifyParams, result: ReviewVerifyResult): void;
 
   syncPersonaFiles(): SyncPersonaFilesResult;

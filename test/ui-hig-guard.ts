@@ -22,7 +22,8 @@ export interface HigGuardHit {
     | "css-no-text-body-hijack"
     | "css-motion-token"
     | "tsx-off-grid-spacing"
-    | "tsx-button-icon";
+    | "tsx-button-icon"
+    | "tsx-own-part";
   readonly line: number;
   readonly detail: string;
 }
@@ -540,6 +541,55 @@ export function checkButtonIconInvariant(buttonSource: string, allWebFiles: read
   return hits;
 }
 
+const PART_ELEMENTS = new Set(["button", "input", "select", "textarea", "dialog", "svg"]);
+
+function jsxAttributeStrings(attributes: readonly unknown[], name: string): string[] {
+  const values: { value: string; start: number }[] = [];
+  for (const attr of attributes) {
+    if (!isAstNode(attr) || attr.type !== "JSXAttribute" || !isAstNode(attr.name) || attr.name.name !== name) continue;
+    collectBranchStrings(isAstNode(attr.value) && attr.value.type === "JSXExpressionContainer" ? attr.value.expression : attr.value, values);
+  }
+  return values.map((item) => item.value);
+}
+
+// Shared parts may render bare elements, except a native select, which only select.tsx may render.
+function mayRenderBare(file: string, element: string): boolean {
+  return file.startsWith("src/web/ui/") && (element !== "select" || file === "src/web/ui/select.tsx");
+}
+
+/** Controls, drawings and alerts that a file renders itself instead of taking the shared part. */
+export function findTsxOwnParts(file: string, source: string): HigGuardHit[] {
+  const normalized = file.replaceAll("\\", "/");
+  const { program, errors } = parseSync(file, source);
+  if (errors.length > 0) throw new Error(`${file} parse failed: ${errors[0]!.message}`);
+  const hits: HigGuardHit[] = [];
+
+  const visit = (raw: unknown): void => {
+    if (Array.isArray(raw)) {
+      for (const item of raw) visit(item);
+      return;
+    }
+    if (!isAstNode(raw)) return;
+    if (raw.type === "JSXOpeningElement" && isAstNode(raw.name) && raw.name.type === "JSXIdentifier") {
+      const element = String(raw.name.name);
+      if (!mayRenderBare(normalized, element)) {
+        const attributes = raw.attributes as unknown[];
+        const line = lineNumberAt(source, raw.start);
+        const report = (detail: string) => hits.push({ file: normalized, check: "tsx-own-part", line, detail });
+        // A file input is a hidden system picker, so there is nothing to draw.
+        if (PART_ELEMENTS.has(element) && !jsxAttributeStrings(attributes, "type").includes("file")) report(`<${element}>`);
+        if (jsxAttributeStrings(attributes, "role").includes("alert")) report('role="alert"');
+      }
+    }
+    for (const [k, v] of Object.entries(raw)) {
+      if (k !== "type" && k !== "start" && k !== "end") visit(v);
+    }
+  };
+
+  visit(program);
+  return hits;
+}
+
 /**
  * Zero-slack monotonic baseline evaluator for Stage 2 -> Stage 4 transition.
  * Fails if actual count exceeds baseline (regression) OR drops below baseline (stale slack — must ratchet down).
@@ -620,4 +670,73 @@ export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>>
   "src/web/mobile/settings/MobileSettings.tsx#tsx-off-grid-spacing": 4,
   "src/web/mobile/settings/SettingsNavRow.tsx#tsx-off-grid-spacing": 3,
   "src/web/mobile/settings/SettingsPage.tsx#tsx-off-grid-spacing": 2,
+};
+
+// What screens that have not moved to ui-target.ts still draw for themselves.
+export const OWN_PART_BASELINE: Readonly<Record<string, number>> = {
+  "src/web/components/AppApprovalCard.tsx#tsx-own-part": 1,
+  "src/web/components/AskCard.tsx#tsx-own-part": 1,
+  "src/web/components/Attachments.tsx#tsx-own-part": 1,
+  "src/web/components/CodeBlock.tsx#tsx-own-part": 1,
+  "src/web/components/CompletedTab.tsx#tsx-own-part": 3,
+  "src/web/components/Composer.tsx#tsx-own-part": 8,
+  "src/web/components/ComputerSwitcher.tsx#tsx-own-part": 1,
+  "src/web/components/ConnectingTerminalInput.tsx#tsx-own-part": 1,
+  "src/web/components/Conversation.tsx#tsx-own-part": 2,
+  "src/web/components/ConversationTerminal.tsx#tsx-own-part": 3,
+  "src/web/components/Deliverables.tsx#tsx-own-part": 4,
+  "src/web/components/FileViewerBody.tsx#tsx-own-part": 1,
+  "src/web/components/GateDecisionCard.tsx#tsx-own-part": 1,
+  "src/web/components/GraphActions.tsx#tsx-own-part": 2,
+  "src/web/components/GraphCanvas.tsx#tsx-own-part": 2,
+  "src/web/components/GraphStepRow.tsx#tsx-own-part": 4,
+  "src/web/components/InfoTab.tsx#tsx-own-part": 3,
+  "src/web/components/ManagedImage.tsx#tsx-own-part": 1,
+  "src/web/components/Markdown.tsx#tsx-own-part": 2,
+  "src/web/components/MemoryEditor.tsx#tsx-own-part": 2,
+  "src/web/components/MemoryEnvEditor.tsx#tsx-own-part": 1,
+  "src/web/components/MemoryFileTree.tsx#tsx-own-part": 1,
+  "src/web/components/MessageList.tsx#tsx-own-part": 1,
+  "src/web/components/Messages.tsx#tsx-own-part": 6,
+  "src/web/components/NewPmDialog.tsx#tsx-own-part": 1,
+  "src/web/components/Notices.tsx#tsx-own-part": 5,
+  "src/web/components/OptionRow.tsx#tsx-own-part": 1,
+  "src/web/components/ProjectFilesPanel.tsx#tsx-own-part": 2,
+  "src/web/components/ProjectList.tsx#tsx-own-part": 4,
+  "src/web/components/ProjectTerminalPane.tsx#tsx-own-part": 1,
+  "src/web/components/ProviderDetailPanels.tsx#tsx-own-part": 2,
+  "src/web/components/ProvidersSettings.tsx#tsx-own-part": 1,
+  "src/web/components/QrCode.tsx#tsx-own-part": 1,
+  "src/web/components/QuotaHourglass.tsx#tsx-own-part": 1,
+  "src/web/components/RetryMenu.tsx#tsx-own-part": 3,
+  "src/web/components/RouterDecisionCard.tsx#tsx-own-part": 2,
+  "src/web/components/RouterModelPicker.tsx#tsx-own-part": 1,
+  "src/web/components/RouterStream.tsx#tsx-own-part": 3,
+  "src/web/components/RouterTurnRow.tsx#tsx-own-part": 2,
+  "src/web/components/RouterWorkbench.tsx#tsx-own-part": 3,
+  "src/web/components/SandboxApprovalCard.tsx#tsx-own-part": 1,
+  "src/web/components/SettingsList.tsx#tsx-own-part": 2,
+  "src/web/components/SideChatActionBar.tsx#tsx-own-part": 2,
+  "src/web/components/SideChatDraftPane.tsx#tsx-own-part": 1,
+  "src/web/components/SideChatRenameForm.tsx#tsx-own-part": 1,
+  "src/web/components/SideChatTriggers.tsx#tsx-own-part": 2,
+  "src/web/components/Sidebar.tsx#tsx-own-part": 5,
+  "src/web/components/SidebarFooter.tsx#tsx-own-part": 5,
+  "src/web/components/ThreadCard.tsx#tsx-own-part": 1,
+  "src/web/components/TriggerGroup.tsx#tsx-own-part": 2,
+  "src/web/components/TurnProgress.tsx#tsx-own-part": 1,
+  "src/web/components/UpdateSettings.tsx#tsx-own-part": 1,
+  "src/web/components/UserBlockerCard.tsx#tsx-own-part": 1,
+  "src/web/components/VendorSyncSettings.tsx#tsx-own-part": 1,
+  "src/web/components/WorkOverview.tsx#tsx-own-part": 3,
+  "src/web/components/WorkPanel.tsx#tsx-own-part": 1,
+  "src/web/components/WorkPanelShell.tsx#tsx-own-part": 2,
+  "src/web/components/WorkRecords.tsx#tsx-own-part": 1,
+  "src/web/components/WorkerConversation.tsx#tsx-own-part": 1,
+  "src/web/components/WorkerDetail.tsx#tsx-own-part": 4,
+  "src/web/components/WorkerReportText.tsx#tsx-own-part": 1,
+  "src/web/components/WorkerRolesRow.tsx#tsx-own-part": 4,
+  "src/web/copy-feedback.tsx#tsx-own-part": 1,
+  "src/web/mobile/TabBar.tsx#tsx-own-part": 3,
+  "src/web/mobile/settings/SettingsNavRow.tsx#tsx-own-part": 1,
 };

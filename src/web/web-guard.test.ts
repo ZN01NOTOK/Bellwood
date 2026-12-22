@@ -15,10 +15,12 @@ import {
 } from "../../test/ast-guard.ts";
 import { lineNumberAt, splitCssBlocksAndDeclarations, stripCssComments, type CssBlockSegment } from "../../test/css-guard.ts";
 import {
+  OWN_PART_BASELINE,
   TRANSITIONAL_TSX_SPACING_BASELINE,
   checkButtonIconInvariant,
   evaluateTightBaseline,
   findTsxOffGridSpacing,
+  findTsxOwnParts,
 } from "../../test/ui-hig-guard.ts";
 import { ALLOWED_TAILWIND_RADII, FORBIDDEN_SCARLET_HEXES } from "../shared/ui-tokens.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
@@ -1651,18 +1653,35 @@ describe("web-guard：src/web 代码守卫", () => {
     }
   });
 
-  it("禁止在 src/web/ui/select.tsx 之外直接写原生 <select>", () => {
-    const hits: string[] = [];
-    const rawSelect = /<select(?![A-Za-z0-9_-])/;
-    for (const file of files) {
-      if (relative(WEB_DIR, file).replaceAll("\\", "/") === "ui/select.tsx") continue;
-      const lines = stripComments(readFileSync(file, "utf8")).split("\n");
-      lines.forEach((line, index) => {
-        if (rawSelect.test(line)) hits.push(`${relative(WEB_DIR, file)}:${index + 1}: ${line.trim()}`);
-      });
-    }
-    expect(hits).toEqual([]);
+  it("takes controls, drawings and alerts from src/web/ui: what a screen still draws for itself only goes down", () => {
+    const hits = files.flatMap((file) =>
+      findTsxOwnParts(`src/web/${relative(WEB_DIR, file).replaceAll("\\", "/")}`, readFileSync(file, "utf8")),
+    );
+    expect(evaluateTightBaseline(hits, OWN_PART_BASELINE)).toEqual([]);
+
+    const own = `
+      export const Own = ({ failed }: { failed: boolean }) => (
+        <form role={failed ? "alert" : undefined}>
+          <button type="button" /><input type="text" /><select /><textarea /><dialog /><svg /><p role="alert" />
+        </form>
+      );
+    `;
+    expect(findTsxOwnParts("src/web/Own.tsx", own).map((hit) => hit.detail)).toEqual([
+      'role="alert"',
+      "<button>",
+      "<input>",
+      "<select>",
+      "<textarea>",
+      "<dialog>",
+      "<svg>",
+      'role="alert"',
+    ]);
+    expect(findTsxOwnParts("src/web/ui/own.tsx", own).map((hit) => hit.detail)).toEqual(["<select>"]);
+    expect(findTsxOwnParts("src/web/ui/select.tsx", own)).toEqual([]);
+    const shared = `export const Shared = () => <form role="status"><Button /><Input /><input type="file" hidden /></form>;`;
+    expect(findTsxOwnParts("src/web/Shared.tsx", shared)).toEqual([]);
   });
+
   it("底色 bg-<名字> 只用 styles.css 定义了 --color-<名字> 的颜色（或 Tailwind 自带的色板），没定义的会渲染成透明", () => {
     const defined = new Set([...readFileSync(join(WEB_DIR, "styles.css"), "utf8").matchAll(/--color-([a-z0-9-]+)\s*:/g)].map((m) => m[1]!));
     const builtin = /^(?:transparent|current|inherit|black|white|(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d{2,3})$/;

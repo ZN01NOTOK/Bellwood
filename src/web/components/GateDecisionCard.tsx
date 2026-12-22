@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from "react";
-import type { TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
+import type { PmId, TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import { cardAnswerKey, clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
@@ -27,10 +27,12 @@ export function resolveBoundWorker(
 
 export const GateDecisionCard = memo(function GateDecisionCard({
   graphId,
+  pmId,
   node,
   client,
 }: {
   graphId: TaskGraphId;
+  pmId: PmId;
   node: TaskNode;
   client: HubClient;
 }) {
@@ -44,7 +46,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
 
   const decideMutation = useReadMutation(
     {
-      reads: () => cardAnswerKey(draftKey),
+      reads: () => cardAnswerKey(client.device, { pmId }),
       send: async (vars: { choice: string | null; note: string | null }) => {
         clientIdRef.current ??= makeClientId();
         return client.postTaskGraphDecide(graphId, node.key, {
@@ -120,7 +122,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
         key={draftKey}
         variant="row"
         value={draft}
-        onChange={(next) => setDecisionDraft(draftKey, next)}
+        onChange={(next) => setDecisionDraft(draftKey, next, { pmId })}
         disabled={decideMutation.isPending}
         pending={decideMutation.isPending}
         onSubmitNote={(raw) => submit(null, raw)}

@@ -38,8 +38,11 @@ export interface ReadSource<T> {
   readonly refetch?: () => unknown;
 }
 
+/** Readable only: the devices store derives it together with its list. */
+export type ReadsStore = Pick<StoreApi<ReadonlyMap<DeviceKey, DeviceRead>>, "getState" | "getInitialState" | "subscribe">;
+
 const UNKNOWN_DEVICE: DeviceRead = { status: "unreachable", lastOnlineAt: null, writable: false };
-const NO_DEVICES: StoreApi<ReadonlyMap<DeviceKey, DeviceRead>> = createStore(() => new Map());
+const NO_DEVICES: ReadsStore = createStore(() => new Map<DeviceKey, DeviceRead>());
 
 const DeviceReadsContext = createContext(NO_DEVICES);
 export const DeviceReadsProvider = DeviceReadsContext.Provider;

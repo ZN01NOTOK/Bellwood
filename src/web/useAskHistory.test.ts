@@ -1,7 +1,11 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { MESSAGE_PAGE_SIZE, type MessagesPage } from "../shared/index.ts";
 import { localClient } from "./client.ts";
+import { LOCAL_DEVICE } from "./devices.ts";
+import { queryClient } from "./query-client.ts";
+import { manageReads } from "./read-cache.ts";
+import { revokeReadScope } from "./read-scope.ts";
 import { makeConvSnapshot, makeMessage } from "./test-utils.ts";
 import { followingPage, useAskHistory } from "./useAskHistory.ts";
 
@@ -43,6 +47,23 @@ it("jumps directly, pages both ways and joins the live tail once", async () => {
   }
   expect(ids()).toEqual(range(first, 3001 - first));
   expect(result.current.history?.messages.at(-1)?.text).toBe("Live");
+});
+
+it("drops its pages with their project, also when the removal does not list the conversation", async () => {
+  onTestFinished(manageReads(queryClient));
+  let resolve!: (page: MessagesPage) => void;
+  const fetch = vi.spyOn(localClient, "fetchOlderMessages").mockImplementation(() => new Promise<MessagesPage>(done => { resolve = done; }));
+  const view = makeConvSnapshot([makeMessage({ id: 3000 })], { hasMore: true, conversation: { id: 1, pmId: 7 } });
+  const { result, rerender } = renderHook((id: number | null) => useAskHistory(view, id ? { id, n: 1 } : null, true, vi.fn()), { initialProps: 2800 as number | null });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  rerender(null);
+  const removed = (pmId: number) => act(() => revokeReadScope({ kind: "project", device: LOCAL_DEVICE, pmId, projectIds: [], conversationIds: [] }));
+  removed(8);
+  expect(result.current.waiting).toBe(true);
+  removed(7);
+  await act(async () => resolve(await readFrom(range(2700, 200))(2850)));
+  expect(result.current.history).toBeNull();
+  expect(queryClient.getQueryCache().findAll({ queryKey: ["ask-history"] }).filter(query => query.state.data !== undefined)).toEqual([]);
 });
 
 it("ignores a late history response after another decision or a return to the live chat", async () => {

@@ -60,7 +60,7 @@ export function usePruneStaleDrafts(
     [drafts, staging],
   );
   useEffect(() => {
-    const convs = devices.map((d) => (d.state.phase === "ready" ? d.state.conversations : d.state.phase));
+    const convs = devices.flatMap<unknown>((d) => (d.state.phase === "ready" ? [d.state.conversations, d.state.unlisted] : d.state.phase));
     const prev = prevRef.current;
     if (
       prev !== null &&
@@ -77,7 +77,7 @@ export function usePruneStaleDrafts(
     let keepLocalAll = false;
     for (const d of devices) {
       if (d.state.phase === "ready") {
-        for (const id of Object.keys(d.state.conversations)) valid.add(conversationKey(d.key, Number(id)));
+        for (const known of [d.state.conversations, d.state.unlisted ?? {}]) for (const id of Object.keys(known)) valid.add(conversationKey(d.key, Number(id)));
       } else if (d.key === LOCAL_DEVICE) {
         keepLocalAll = true;
       } else {

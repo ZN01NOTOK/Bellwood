@@ -2,11 +2,11 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiError } from "./client.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
-import { EMPTY_READ_RETRY_MS, OFFSCREEN_READS_MAX, OFFSCREEN_READS_MAX_BYTES, OFFSCREEN_READ_TTL_MS } from "./limits.ts";
+import { EMPTY_READ_RETRY_MS, OFFSCREEN_READS_MAX, OFFSCREEN_READS_MAX_BYTES, OFFSCREEN_READ_TTL_MS, READ_REMOVALS_MAX } from "./limits.ts";
 import { memoryEnvQueryKey } from "./worker-roles-model.ts";
 import { onReadScopeRemoved, retainedRead, scopeCovers, type ReadScope } from "./data-view.ts";
 import { endsAccess, manageReads, rereadActiveWork } from "./read-cache.ts";
-import { revokeReadScope } from "./read-scope.ts";
+import { holdRead, revokeReadScope } from "./read-scope.ts";
 import { OSAKA, TOKYO } from "./test-reads.ts";
 
 /** lru-cache purges one millisecond after an entry's time is up. */
@@ -138,7 +138,7 @@ describe("what counts as losing access", () => {
 });
 
 describe("project and account scopes", () => {
-  const project = (pmId: number): ReadScope => ({ kind: "project", device: TOKYO, pmId, projectIds: [pmId], conversationIds: [pmId * 10], cards: [] });
+  const project = (pmId: number): ReadScope => ({ kind: "project", device: TOKYO, pmId, projectIds: [pmId], conversationIds: [pmId * 10] });
 
   it("empties a removed project on screen in the same tick, without asking for it again", async () => {
     const { qc, keyOf, visit, settle } = managed();
@@ -201,13 +201,27 @@ it("tells a screen whether what it holds itself is covered by a lost scope", () 
     { kind: "account" },
     { kind: "device", device: TOKYO },
     { kind: "device", device: OSAKA },
-    { kind: "project", device: TOKYO, pmId: 1, projectIds: [], conversationIds: [], cards: [] },
-    { kind: "project", device: TOKYO, pmId: 2, projectIds: [], conversationIds: [], cards: [] },
-    { kind: "conversation", device: TOKYO, pmId: 1, conversationId: 10, cards: [] },
-    { kind: "conversation", device: TOKYO, pmId: 1, conversationId: 11, cards: [] },
+    { kind: "project", device: TOKYO, pmId: 1, projectIds: [], conversationIds: [] },
+    { kind: "project", device: TOKYO, pmId: 2, projectIds: [], conversationIds: [] },
+    { kind: "conversation", device: TOKYO, pmId: 1, conversationId: 10 },
+    { kind: "conversation", device: TOKYO, pmId: 1, conversationId: 11 },
   ];
   expect(lost.map((scope) => scopeCovers(scope, mine))).toEqual([true, true, true, false, true, false, true, false]);
   expect(lost.map((scope) => scopeCovers(scope, { device: LOCAL_DEVICE, pmId: 1 }))).toEqual([true, false, false, false, false, false, false, false]);
+});
+
+it("ends a request with its conversation, also when more were cleaned up since than are remembered", () => {
+  const purge = (conversationId: number) => revokeReadScope({ kind: "conversation", device: TOKYO, pmId: 1, conversationId });
+  const inConversation = (conversationId: number) => holdRead({ device: TOKYO, conversationId });
+  const [first, other, wholeComputer] = [inConversation(1), inConversation(2), holdRead({ device: TOKYO })];
+  purge(1);
+  expect([first(), other(), wholeComputer()]).toEqual([false, true, true]);
+  for (let id = 10; id < 10 + READ_REMOVALS_MAX; id++) purge(id);
+  expect(first()).toBe(false);
+  expect(wholeComputer()).toBe(true);
+  const [again, unrelated] = [inConversation(1), inConversation(3)];
+  purge(5);
+  expect([again(), unrelated()]).toEqual([true, true]);
 });
 
 it("drops the empty record of a refused read as soon as its page closes", async () => {

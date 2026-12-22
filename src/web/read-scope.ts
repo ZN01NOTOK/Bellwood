@@ -1,5 +1,6 @@
 import { DEVICE_PROXY_PREFIX, type ConversationId, type DeviceId, type PmId, type ProjectId } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import { READ_REMOVALS_MAX } from "./limits.ts";
 
 /** What stopped being readable. Losing the connection is not one of these. */
 export type ReadScope =
@@ -16,11 +17,10 @@ export type ReadScope =
       readonly device: DeviceKey;
       readonly pmId: PmId;
       readonly projectIds: readonly ProjectId[];
+      /** As many as are known. Content that may outlast this list names its project itself. */
       readonly conversationIds: readonly ConversationId[];
-      /** Cards that go with it: `ask:<message>`, `gate:<graph>` and `item:<router item>`. */
-      readonly cards: readonly string[];
     }
-  | { readonly kind: "conversation"; readonly device: DeviceKey; readonly pmId: PmId | null; readonly conversationId: ConversationId; readonly cards: readonly string[] };
+  | { readonly kind: "conversation"; readonly device: DeviceKey; readonly pmId: PmId | null; readonly conversationId: ConversationId };
 
 export interface ReadTarget {
   /** null for reads that belong to this browser rather than to a computer. */
@@ -28,14 +28,23 @@ export interface ReadTarget {
   readonly pmId?: PmId | null;
   readonly projectId?: ProjectId;
   readonly conversationId?: ConversationId;
-  /** The card it answers, named as in a scope's `cards`. */
-  readonly card?: string;
   /** Holds content of projects the key does not name. */
   readonly mixed?: true;
   /** Local content that also depends on the signed-in account. */
   readonly account?: true;
-  /** Cannot be tied to a computer, so every loss of access covers it. */
+  /** Cannot be tied to a computer, or to a project of the named one, so every loss that may cover it does. */
   readonly unattributed?: true;
+}
+
+/** Whose card it is, from whoever shows it. No project given means unknown, null means that it has none. */
+export interface CardOwner {
+  readonly pmId?: PmId | null | undefined;
+  readonly conversationId?: ConversationId | undefined;
+}
+
+/** What is typed into a card goes with its owner, which has to be known here: later the card may be listed nowhere. */
+export function cardTarget(device: DeviceKey, { pmId, conversationId }: CardOwner): ReadTarget {
+  return { device, ...(pmId === undefined ? { unattributed: true } : { pmId }), ...(conversationId === undefined ? {} : { conversationId }) };
 }
 
 export type Coverage = "owned" | "mixed" | "none";
@@ -54,18 +63,20 @@ export function readDevice(raw: string | null | undefined): DeviceKey {
 
 export function coverageOf(scope: ReadScope, target: ReadTarget): Coverage {
   if (scope.kind === "session") return "owned";
-  if (target.unattributed) return scope.kind === "account" || scope.kind === "device" ? "owned" : scope.kind === "project" ? "mixed" : "none";
-  if (target.device === null) return "none";
+  if (target.device === null) {
+    if (!target.unattributed) return "none";
+    return scope.kind === "account" || scope.kind === "device" ? "owned" : scope.kind === "project" ? "mixed" : "none";
+  }
   if (scope.kind === "account") return target.account || target.device !== THIS_COMPUTER ? "owned" : "none";
   if (target.device !== scope.device) return "none";
   if (scope.kind === "device") return "owned";
+  if (target.unattributed && (scope.kind === "project" || target.conversationId === undefined)) return "owned";
   const named =
-    (target.card !== undefined && scope.cards.includes(target.card)) ||
-    (scope.kind === "conversation"
+    scope.kind === "conversation"
       ? target.conversationId === scope.conversationId
       : (target.pmId != null && target.pmId === scope.pmId) ||
         (target.projectId !== undefined && scope.projectIds.includes(target.projectId)) ||
-        (target.conversationId !== undefined && scope.conversationIds.includes(target.conversationId)));
+        (target.conversationId !== undefined && scope.conversationIds.includes(target.conversationId));
   if (named) return "owned";
   return target.mixed && scope.kind === "project" ? "mixed" : "none";
 }
@@ -75,9 +86,11 @@ export function scopeCovers(scope: ReadScope, target: ReadTarget): boolean {
 }
 
 interface Epoch {
-  readonly id: number;
-  /** When each project or conversation of this computer last stopped being readable. */
+  readonly since: number;
+  /** When each project or conversation of this computer last stopped being readable, the latest at the end. */
   readonly removed: Map<string, number>;
+  /** The latest removal no longer listed in `removed`. */
+  forgotten: number;
 }
 
 let clock = 0;
@@ -87,22 +100,32 @@ const listeners = new Set<(scope: ReadScope) => void>();
 function epochOf(device: DeviceKey): Epoch {
   let epoch = epochs.get(device);
   if (epoch === undefined) {
-    epoch = { id: ++clock, removed: new Map() };
+    epoch = { since: ++clock, removed: new Map(), forgotten: 0 };
     epochs.set(device, epoch);
   }
   return epoch;
 }
 
-/** Names the current authorization of a target. A value is never reused, even when the same ids come back. */
-export function readOwnerId({ device, pmId, projectId, conversationId }: ReadTarget): string {
-  const { id, removed } = epochOf(device ?? THIS_COMPUTER);
-  return [id, removed.get(`pm:${pmId}`) ?? 0, removed.get(`project:${projectId}`) ?? 0, removed.get(`conversation:${conversationId}`) ?? 0].join(".");
+function markRemoved(epoch: Epoch, entity: string): void {
+  const { removed } = epoch;
+  removed.delete(entity);
+  removed.set(entity, clock);
+  if (removed.size <= READ_REMOVALS_MAX) return;
+  const [oldest, at] = removed.entries().next().value!;
+  removed.delete(oldest);
+  epoch.forgotten = at;
 }
 
 /** Captures the authorization a request starts under; the result turns false for good once that access ends. */
-export function holdRead(target: ReadTarget): () => boolean {
-  const started = readOwnerId(target);
-  return () => readOwnerId(target) === started;
+export function holdRead({ device, pmId, projectId, conversationId }: ReadTarget): () => boolean {
+  const key = device ?? THIS_COMPUTER;
+  epochOf(key);
+  const started = clock;
+  const entities = [...(pmId == null ? [] : [`pm:${pmId}`]), ...(projectId === undefined ? [] : [`project:${projectId}`]), ...(conversationId === undefined ? [] : [`conversation:${conversationId}`])];
+  return () => {
+    const { since, removed, forgotten } = epochOf(key);
+    return since <= started && entities.every((entity) => (removed.get(entity) ?? forgotten) <= started);
+  };
 }
 
 const DEVICE_PATH = new RegExp(`^${DEVICE_PROXY_PREFIX}/([^/]+)(?=/)`);
@@ -124,21 +147,50 @@ export function onReadScopeRemoved(listener: (scope: ReadScope) => void): () => 
   return () => listeners.delete(listener);
 }
 
-/** Ends an authorization first and tells the owners of its content second, so nothing they start can pass as the old one. */
-export function revokeReadScope(scope: ReadScope): void {
+function endEpoch(scope: ReadScope): void {
   clock++;
   if (scope.kind === "session") epochs.clear();
   else if (scope.kind === "account") {
     for (const device of epochs.keys()) if (device !== THIS_COMPUTER) epochs.delete(device);
   } else if (scope.kind === "device") epochs.delete(scope.device);
   else {
-    const { removed } = epochOf(scope.device);
-    if (scope.kind === "conversation") removed.set(`conversation:${scope.conversationId}`, clock);
+    const epoch = epochOf(scope.device);
+    if (scope.kind === "conversation") markRemoved(epoch, `conversation:${scope.conversationId}`);
     else {
-      removed.set(`pm:${scope.pmId}`, clock);
-      for (const id of scope.projectIds) removed.set(`project:${id}`, clock);
-      for (const id of scope.conversationIds) removed.set(`conversation:${id}`, clock);
+      markRemoved(epoch, `pm:${scope.pmId}`);
+      for (const id of scope.projectIds) markRemoved(epoch, `project:${id}`);
+      for (const id of scope.conversationIds) markRemoved(epoch, `conversation:${id}`);
     }
   }
-  for (const listener of [...listeners]) listener(scope);
+}
+
+function tell(scope: ReadScope): void {
+  for (const listener of [...listeners]) {
+    if (!listeners.has(listener)) continue;
+    try {
+      listener(scope);
+    } catch (err) {
+      // Content left behind because another owner failed would stay readable, so the failure is reported on its own.
+      queueMicrotask(() => {
+        throw err;
+      });
+    }
+  }
+}
+
+/**
+ * Applies one change that ends these authorizations. All of them end first, so nothing started from here on can pass as
+ * an old one. `apply` then puts the whole change in place, and only after that the owners of the content are told.
+ */
+export function revokeReadScopes(scopes: readonly ReadScope[], apply?: () => void): void {
+  scopes.forEach(endEpoch);
+  try {
+    apply?.();
+  } finally {
+    scopes.forEach(tell);
+  }
+}
+
+export function revokeReadScope(scope: ReadScope): void {
+  revokeReadScopes([scope]);
 }

@@ -9,7 +9,8 @@ import { DeviceHub } from "./device-hub.ts";
 import { LOCAL_DEVICE, deviceStatus, isDeviceWritable, placeholderSelf, sameDeviceInfo, type DeviceKey, type DeviceRead, type DeviceView } from "./devices.ts";
 import { queryClient, useHubQueryClient } from "./query-client.ts";
 import { manageReads } from "./read-cache.ts";
-import { bindSelfDevice, onReadScopeRemoved, revokeReadScope } from "./read-scope.ts";
+import { bindSelfDevice, onReadScopeRemoved, revokeReadScopes } from "./read-scope.ts";
+import type { ReadsStore } from "./read-view.ts";
 import { parseRoute } from "./route.ts";
 
 export interface DevicesSnapshot {
@@ -18,15 +19,25 @@ export interface DevicesSnapshot {
   managed: boolean;
   listed: boolean;
   listFailed: boolean;
+  /** What each listed computer allows right now, always of the same moment as `devices`. */
+  reads: ReadonlyMap<DeviceKey, DeviceRead>;
 }
 
 export class DevicesStore {
   private readonly hubs = new Map<DeviceKey, DeviceHub>();
+  private readonly offAccess = new Map<DeviceHub, () => void>();
   private infos: readonly DeviceInfo[] | null = null;
   private prevDevices: readonly DeviceView[] = [];
+  private prevReads: ReadonlyMap<DeviceKey, DeviceRead> = new Map();
   private managed = false;
   readonly store: StoreApi<DevicesSnapshot>;
-  readonly reads: StoreApi<ReadonlyMap<DeviceKey, DeviceRead>> = createStore(() => new Map());
+  readonly reads: ReadsStore = {
+    getState: () => this.store.getState().reads,
+    getInitialState: () => this.store.getInitialState().reads,
+    subscribe: (listener) => this.store.subscribe((next, prev) => {
+      if (next.reads !== prev.reads) listener(next.reads, prev.reads);
+    }),
+  };
   private running = false;
   private listTimer: ReturnType<typeof setTimeout> | undefined;
   private listAttempt = 0;
@@ -64,36 +75,48 @@ export class DevicesStore {
       this.add(new DeviceHub(routed, this.clientFor(routed), this.changed, qc));
     }
     this.store = createStore<DevicesSnapshot>(() => this.build());
-    this.updateReads();
   }
 
   private add(hub: DeviceHub): DeviceHub {
     this.hubs.set(hub.key, hub);
-    hub.access.subscribe(this.updateReads);
+    this.offAccess.set(hub, hub.access.subscribe(this.changed));
     return hub;
   }
 
-  private updateReads = (): void => {
-    const before = this.reads.getState();
+  /** Takes computers out in one step. They stop reporting first, so nobody sees a list with only some of them gone. */
+  private remove(keys: readonly DeviceKey[]): void {
+    const gone = keys.map((key) => this.hubs.get(key)!);
+    for (const key of keys) {
+      this.hubs.delete(key);
+      this.fingerprints.delete(key);
+    }
+    for (const hub of gone) {
+      this.offAccess.get(hub)?.();
+      this.offAccess.delete(hub);
+      hub.dispose();
+    }
+  }
+
+  private readsOf(devices: readonly DeviceView[]): ReadonlyMap<DeviceKey, DeviceRead> {
+    const before = this.prevReads;
     const next = new Map<DeviceKey, DeviceRead>();
-    for (const { key, status, state, lastOnlineAt } of this.prevDevices) {
+    for (const { key, status, state, lastOnlineAt } of devices) {
       const { confirmed, recovering } = this.hubs.get(key)!.access.getState();
       const writable = isDeviceWritable(status, state) && confirmed && !recovering;
       const old = before.get(key);
       const same = old?.status === status && old.writable === writable && (status === "online" || old.lastOnlineAt === lastOnlineAt);
       next.set(key, same ? old : { status, lastOnlineAt, writable });
     }
-    if (next.size !== before.size || [...next].some(([key, read]) => before.get(key) !== read)) this.reads.setState(next, true);
-  };
+    if (next.size !== before.size || [...next].some(([key, read]) => before.get(key) !== read)) this.prevReads = next;
+    return this.prevReads;
+  }
 
   subscribe = (listener: (state: DevicesSnapshot, prevState: DevicesSnapshot) => void): (() => void) => this.store.subscribe(listener);
 
   getSnapshot = (): DevicesSnapshot => this.store.getState();
 
   private changed = (): void => {
-    const next = this.build();
-    this.updateReads();
-    this.store.setState(next, true);
+    this.store.setState(this.build(), true);
   };
 
   private build(): DevicesSnapshot {
@@ -125,6 +148,7 @@ export class DevicesStore {
       managed: this.managed,
       listed: this.infos !== null,
       listFailed: this.infos === null && this.listAttempt > 0,
+      reads: this.readsOf(devices),
     };
   }
 
@@ -138,10 +162,10 @@ export class DevicesStore {
     const offCache = manageReads(this.qc);
     const offScope = onReadScopeRemoved((scope) => {
       if (scope.kind !== "session" && scope.kind !== "account") return;
-      for (const key of [...this.hubs.keys()]) if (key !== LOCAL_DEVICE) this.drop(key);
+      this.remove([...this.hubs.keys()].filter((key) => key !== LOCAL_DEVICE));
       this.infos = this.infos?.filter((info) => info.self) ?? null;
-      if (scope.kind === "account") void this.refresh();
       this.changed();
+      if (scope.kind === "account") void this.refresh();
     });
     this.offReads = () => {
       offScope();
@@ -194,43 +218,36 @@ export class DevicesStore {
     this.setDevices(infos);
   };
 
-  private drop(key: DeviceKey): void {
-    this.hubs.get(key)?.dispose();
-    this.hubs.delete(key);
-    this.fingerprints.delete(key);
-  }
-
   setDevices(infos: readonly DeviceInfo[]): void {
     bindSelfDevice(infos.find((d) => d.self)?.id ?? null);
     const prevById = new Map((this.infos ?? []).map((d) => [d.id, d]));
-    this.infos = infos.map((next) => {
-      const prev = prevById.get(next.id);
-      return prev !== undefined && sameDeviceInfo(prev, next) ? prev : next;
-    });
     const listed = new Map(infos.filter((d) => !d.self).map((d) => [d.id, d.fingerprint]));
-    for (const key of [...this.hubs.keys()]) {
+    const gone = [...this.hubs.keys()].filter((key) => {
       const known = this.fingerprints.get(key) ?? null;
       const next = listed.get(key) ?? null;
-      if (key === LOCAL_DEVICE || (listed.has(key) && (known === null || next === null || known === next))) continue;
-      this.drop(key);
-      revokeReadScope({ kind: "device", device: key });
+      return key !== LOCAL_DEVICE && !(listed.has(key) && (known === null || next === null || known === next));
+    });
+    const added = new Set<DeviceHub>();
+    revokeReadScopes(gone.map((device) => ({ kind: "device", device })), () => {
+      this.infos = infos.map((next) => {
+        const prev = prevById.get(next.id);
+        return prev !== undefined && sameDeviceInfo(prev, next) ? prev : next;
+      });
+      this.remove(gone);
+      for (const [key, fingerprint] of listed) if (fingerprint !== null) this.fingerprints.set(key, fingerprint);
+      for (const key of listed.keys()) if (!this.hubs.has(key)) added.add(this.add(new DeviceHub(key, this.clientFor(key), this.changed, this.qc)));
+      this.changed();
+    });
+    if (!this.running) return;
+    // Only now: a computer paired again under the same id must not take the end of its earlier pairing for its own.
+    for (const hub of added) hub.start();
+    for (const { id, self, online } of infos) {
+      const hub = this.hubs.get(id);
+      if (self || hub === undefined || added.has(hub) || !online) continue;
+      const { phase } = hub.state;
+      // A listed computer that refused us is asked once per list, since the list is where a new pairing shows up.
+      if (phase === "unauthorized" || (phase === "error" && !prevById.get(id)?.online)) void hub.reload();
     }
-    for (const [key, fingerprint] of listed) if (fingerprint !== null) this.fingerprints.set(key, fingerprint);
-    for (const info of infos) {
-      if (info.self) continue;
-      const existing = this.hubs.get(info.id);
-      if (existing !== undefined) {
-        const { phase } = existing.state;
-        // A listed computer that refused us is asked once per list, since the list is where a new pairing shows up.
-        if (this.running && info.online && (phase === "unauthorized" || (phase === "error" && !prevById.get(info.id)?.online))) {
-          void existing.reload();
-        }
-        continue;
-      }
-      const hub = this.add(new DeviceHub(info.id, this.clientFor(info.id), this.changed, this.qc));
-      if (this.running) hub.start();
-    }
-    this.changed();
   }
 }
 

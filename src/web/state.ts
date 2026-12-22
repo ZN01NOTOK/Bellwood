@@ -1,5 +1,5 @@
 import type { ReadTimes } from "./read-times.ts";
-import { replacedPmIds, withoutPm } from "./state-removal.ts";
+import { conversationPmOf, replacedPmIds, unlistedBy, withoutCleanedUp, withoutConversation, withoutPm } from "./state-removal.ts";
 import type { TurnSummary } from "../shared/turn.ts";
 import {
   MAX_CONVERSATION_LOOKUP_STATES,
@@ -113,6 +113,8 @@ export interface HubState {
   pendingCardsRev: Record<PmId, number | undefined>;
   settledCards: { id: MessageId; seq: number }[];
   conversations: Record<ConversationId, ConversationView>;
+  /** Projects of the conversations the latest snapshot left out, which is not the same as cleaning them up. */
+  unlisted?: Record<ConversationId, PmId | null>;
   sessions: SessionState[];
   health: HealthEntry[];
   triggers: TriggerRecord[];
@@ -460,7 +462,7 @@ function workChangePm(state: HubState, change: Change) {
     case "worker.ended": return change.data.pmId;
     case "conversation.created": return change.data.conversation.pmId;
     case "task_graph.updated": return change.data.graph.pmId;
-    case "conversation.purged": return state.conversations[change.data.conversationId]?.conversation.pmId;
+    case "conversation.purged": return conversationPmOf(state, change.data.conversationId);
     case "message.updated":
     case "message.created": return change.data.message.kind === "worker" || askOf(change.data.message)?.sandboxApprovalRef ?
       state.conversations[change.data.message.conversationId]?.conversation.pmId : null;
@@ -556,20 +558,8 @@ export function applyChange(state: HubState, change: Change): HubState {
         conversations: { ...state.conversations, [conversation.id]: { conversation, messages: [], hasMore: false, ...extra } },
       };
     }
-    case "conversation.purged": {
-      const { conversationId, purgedAt } = change.data;
-      const view = state.conversations[conversationId];
-      if (!view) return next;
-      const { [conversationId]: _older, ...older } = state.older;
-      return {
-        ...next,
-        conversations: {
-          ...state.conversations,
-          [conversationId]: { ...view, conversation: { ...view.conversation, purgedAt }, messages: [], hasMore: false, turns: undefined },
-        },
-        ...(state.older[conversationId] !== undefined ? { older } : {}),
-      };
-    }
+    case "conversation.purged":
+      return withoutConversation(next, change.data.conversationId, change.data.purgedAt);
     case "session.created":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "router.settings.updated":
@@ -822,6 +812,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     projects: snapshot.projects,
     folders: snapshot.folders,
     conversations,
+    unlisted: unlistedBy(snapshot, state),
     sessions: snapshot.sessions,
     health: snapshot.health,
     triggers: snapshot.triggers ?? [],
@@ -848,7 +839,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "loading":
       return { ...state, phase: "loading" };
     case "loaded":
-      return fromSnapshot(replacedPmIds(state, action.snapshot).reduce(withoutPm, state), action.snapshot);
+      return fromSnapshot(withoutCleanedUp(replacedPmIds(state, action.snapshot).reduce(withoutPm, state), action.snapshot.conversations), action.snapshot);
     case "loadFailed": {
       if (action.unauthorized) return { ...initialState, phase: "unauthorized", server: state.server, snapshotRev: state.snapshotRev + 1 };
       const { loadError: _old, ...rest } = state;
@@ -892,10 +883,11 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "lookupFailed":
       return { ...state, lookups: withLookups(state.lookups, action.ids, "error") };
     case "lookupDone": {
-      const merged = mergeLoaded(state, action.lookup);
+      const known = withoutCleanedUp(state, action.lookup.conversations);
+      const merged = mergeLoaded(known, action.lookup);
       const found = action.ids.filter((id) => merged.conversations[id] !== undefined);
       const missing = action.ids.filter((id) => merged.conversations[id] === undefined);
-      return { ...state, ...merged, lookups: withLookups(withLookups(state.lookups, found, undefined), missing, "missing") };
+      return { ...known, ...merged, lookups: withLookups(withLookups(state.lookups, found, undefined), missing, "missing") };
     }
     case "pendingAdd":
       return {

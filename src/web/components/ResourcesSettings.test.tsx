@@ -317,7 +317,7 @@ describe("ResourcesSettings", () => {
 
     status = 200;
     held = [];
-    act(() => revokeReadScope({ kind: "project", device: LOCAL_DEVICE, pmId: 1, projectIds: [1], conversationIds: [], cards: [] }));
+    act(() => revokeReadScope({ kind: "project", device: LOCAL_DEVICE, pmId: 1, projectIds: [1], conversationIds: [] }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.body.textContent).not.toContain("Fix auth flow");
   });

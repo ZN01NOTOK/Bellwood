@@ -26,7 +26,7 @@ type Reply = { status: number; body?: unknown };
 
 const DENIED: Reply = { status: 403, body: { code: "denied", error: "no" } };
 const PM: MemoryOwner = { kind: "pm", pmId: 1 };
-const project = (id: number): ReadScope => ({ kind: "project", device: LOCAL_DEVICE, pmId: id, projectIds: [id], conversationIds: [], cards: [] });
+const project = (id: number): ReadScope => ({ kind: "project", device: LOCAL_DEVICE, pmId: id, projectIds: [id], conversationIds: [] });
 
 let api: FakeApi;
 let qc: QueryClient;

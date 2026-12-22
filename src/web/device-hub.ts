@@ -42,9 +42,9 @@ import { LOCAL_DEVICE, OFFLINE_AFTER_MS, type DeviceKey, type LinkHistory } from
 import { ErrorNotice, errorText, newClientId } from "./format.ts";
 import { advanceQueryGeneration, completedWorkKey, invalidateAccount, queryClient } from "./query-client.ts";
 import { rereadActiveWork, resumeEmptyReads } from "./read-cache.ts";
-import { holdRead, onReadScopeRemoved, revokeReadScope, scopeCovers, type ReadScope } from "./read-scope.ts";
+import { holdRead, onReadScopeRemoved, revokeReadScope, revokeReadScopes, scopeCovers, type ReadScope } from "./read-scope.ts";
 import { withReadTimes } from "./read-times.ts";
-import { conversationScopeOf, projectScopeOf, scopesEndedBy } from "./state-removal.ts";
+import { conversationPmOf, conversationScopeOf, projectScopeOf, scopesCleanedUp, scopesEndedBy } from "./state-removal.ts";
 import { uploadFiles } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState } from "./state.ts";
 
@@ -104,6 +104,7 @@ export class DeviceHub {
   private readonly olderInFlight = new Set<ConversationId>();
   private lookupGeneration = 0;
   private readonly lastProjectChange = new Map<PmId, number>();
+  private lastPurge = 0;
   private readonly requestedWorkers = new Set<WorkerId>();
   private readonly inFlightWorkerLookups = new Map<WorkerId, Promise<void>>();
   private readonly inFlightPosts = new Map<string, { conversationId: ConversationId; after: "none" | "stop" | "rewind" }>();
@@ -314,9 +315,12 @@ export class DeviceHub {
       this.lastProjectChange.set(change.data.project.pmId, change.seq);
     }
     if (change.type === "pm.removed") this.lastProjectChange.set(change.data.pmId, change.seq);
-    let ended: ReadScope | null = null;
-    if (change.type === "pm.removed") ended = projectScopeOf(this.state, this.key, change.data.pmId);
-    if (change.type === "conversation.purged") ended = conversationScopeOf(this.state, this.key, change.data.conversationId);
+    const ended: ReadScope[] = [];
+    if (change.type === "pm.removed") ended.push(projectScopeOf(this.state, this.key, change.data.pmId));
+    if (change.type === "conversation.purged") {
+      this.lastPurge = change.seq;
+      ended.push(conversationScopeOf(this.state, this.key, change.data.conversationId));
+    }
     const pmId = this.completedWorkPmOf(change);
     if (change.type === "message.created") {
       const message = change.data.message;
@@ -326,8 +330,7 @@ export class DeviceHub {
     }
     if (change.type === "session.status") this.streams.applyLegacySessionStatus(change.data.session);
     if (change.type === "worker.ended") this.streams.clearConversation(change.data.conversationId);
-    this.dispatch({ type: "change", change });
-    if (ended !== null) revokeReadScope(ended);
+    revokeReadScopes(ended, () => this.dispatch({ type: "change", change }));
     if (change.type === "folders.updated") {
       const projectId = change.data.projectId;
       const project = this.state.projects.find(p => p.id === projectId);
@@ -379,9 +382,7 @@ export class DeviceHub {
     this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
-    const ended = scopesEndedBy(snapshot, this.state, this.key);
-    this.dispatch({ type: "loaded", snapshot });
-    for (const scope of ended) revokeReadScope(scope);
+    revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }));
     if (!replacing) resumeEmptyReads(this.qc, this.key);
     else {
       const queryKey = ["completed-work", this.key];
@@ -566,7 +567,7 @@ export class DeviceHub {
 
   /** False once this hub, its computer or the conversation's project stops being ours, even if the same ids come back. */
   private hold(conversationId: ConversationId): () => boolean {
-    const held = holdRead({ device: this.key, conversationId, pmId: this.state.conversations[conversationId]?.conversation.pmId ?? null });
+    const held = holdRead({ device: this.key, conversationId, pmId: conversationPmOf(this.state, conversationId) ?? null });
     return () => this.alive && held();
   }
 
@@ -744,10 +745,11 @@ export class DeviceHub {
         const since = this.state.seq;
         const lookup = await this.client.fetchConversationsLookup({ ids, workerIds });
         if (!current()) return;
-        // A group change can affect a Worker that wasn't loaded when the event arrived.
-        if (lookup.conversations.some(({ conversation }) =>
+        // A group change or a clean-up can affect a Worker that wasn't loaded when the event arrived.
+        if (this.lastPurge > since || lookup.conversations.some(({ conversation }) =>
           conversation.pmId != null && (this.lastProjectChange.get(conversation.pmId) ?? 0) > since)) continue;
-        this.dispatch({ type: "lookupDone", ids, lookup });
+        // A lookup can be the first to say that a conversation no snapshot lists was cleaned up.
+        revokeReadScopes(scopesCleanedUp(this.state, lookup.conversations, this.key), () => this.dispatch({ type: "lookupDone", ids, lookup }));
         return;
       }
     } catch {

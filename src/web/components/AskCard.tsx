@@ -1,14 +1,15 @@
 import { PencilLine } from "../ui/icons.ts";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useContext, useMemo, useRef, useState } from "react";
 import {
   CONFIRM_REJECT_OPTION,
   sentFilesOf,
   splitCardTitle,
+  type ConversationId,
   type Deliverable,
   type ExtractedAskCard,
   type MessageId,
 } from "../../shared/index.ts";
-import { askDecisionDraftKey, cardAnswerKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
+import { CardProject, askDecisionDraftKey, cardAnswerKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { useClient } from "../device-scope.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 import { errorLine, errorText, errorTitle, newClientId, type ErrorLike } from "../format.ts";
@@ -25,12 +26,14 @@ export const AskCard = memo(function AskCard({
   files,
   deliverables,
   messageId,
+  conversationId,
   onAnswerAsk,
 }: {
   card: ExtractedAskCard;
   files: ReturnType<typeof sentFilesOf>;
   deliverables: readonly Deliverable[];
   messageId: MessageId;
+  conversationId: ConversationId;
   onAnswerAsk?: MessageActions["onAnswerAsk"];
 }) {
   const client = useClient();
@@ -39,6 +42,7 @@ export const AskCard = memo(function AskCard({
   const gateRef = card.gateRef;
   const draftKey = askDecisionDraftKey(client.device, messageId);
   const draft = useDecisionDraft(draftKey);
+  const owner = { pmId: useContext(CardProject), conversationId };
   const hasOptions = card.options.length > 0;
   const [submitted, setSubmitted] = useState<{ chosenOption?: string; note?: string } | null>(null);
   const [err, setErr] = useState<ErrorLike | null>(null);
@@ -47,7 +51,7 @@ export const AskCard = memo(function AskCard({
 
   const decideMutation = useReadMutation(
     {
-      reads: () => cardAnswerKey(draftKey),
+      reads: () => cardAnswerKey(client.device, owner),
       send: async (vars: { choice: string | null; note: string | null }) => {
         clientIdRef.current ??= newClientId();
         const body = { clientId: clientIdRef.current, choice: vars.choice, ...(vars.note !== null ? { note: vars.note } : {}) };
@@ -155,7 +159,7 @@ export const AskCard = memo(function AskCard({
         <CardNoteForm
           variant="row"
           value={draft}
-          onChange={(next) => setDecisionDraft(draftKey, next)}
+          onChange={(next) => setDecisionDraft(draftKey, next, owner)}
           disabled={disabled}
           pending={decideMutation.isPending}
           onSubmitNote={(raw) => submit(null, raw)}

@@ -1,6 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { TaskGraph } from "../shared/index.ts";
 import { askDecisionDraftKey, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
 import { LOCAL_DEVICE, conversationKey } from "./devices.ts";
 import { bindSelfDevice, revokeReadScope } from "./read-scope.ts";
@@ -86,18 +85,21 @@ describe("answers typed into cards", () => {
   });
 
   it("go with their project, and stay for another project on the same computer", () => {
-    const graph = (id: number, pmId: number, gateAskMessageId: number | null) => ({ id, pmId, nodes: [{ gateAskMessageId }] }) as unknown as TaskGraph;
     const state = {
       ...initialState,
       projects: [makeProject({ id: 1, pmId: 1 }), makeProject({ id: 2, pmId: 2 })],
       conversations: { 1: { conversation: makeConversation({ id: 1, pmId: 1 }), messages: [] } } as unknown as typeof initialState.conversations,
-      activeTaskGraphs: [graph(7, 1, null), graph(8, 1, 40), graph(9, 2, null)],
     };
     const gone = [gateDecisionDraftKey(TOKYO, 7, "ship", null), gateDecisionDraftKey(TOKYO, 8, "ship", 40)];
     const kept = [gateDecisionDraftKey(TOKYO, 9, "ship", null), gateDecisionDraftKey(OSAKA, 7, "ship", null), askDecisionDraftKey(TOKYO, 41)];
-    for (const key of [...gone, ...kept]) setDecisionDraft(key, "typed");
+    const noProject = askDecisionDraftKey(TOKYO, 42);
+    for (const key of gone) setDecisionDraft(key, "typed", { pmId: 1 });
+    setDecisionDraft(kept[0]!, "typed", { pmId: 2 });
+    setDecisionDraft(kept[1]!, "typed", { pmId: 1 });
+    setDecisionDraft(kept[2]!, "typed", { pmId: 2, conversationId: 2 });
+    setDecisionDraft(noProject, "typed", { pmId: null, conversationId: 3 });
     revokeReadScope(projectScopeOf(state, TOKYO, 1));
     expect(gone.map(getDecisionDraft)).toEqual(["", ""]);
-    expect(kept.map(getDecisionDraft)).toEqual(["typed", "typed", "typed"]);
+    expect([...kept, noProject].map(getDecisionDraft)).toEqual(["typed", "typed", "typed", "typed"]);
   });
 });

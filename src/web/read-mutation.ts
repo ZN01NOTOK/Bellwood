@@ -29,7 +29,11 @@ export async function sendForRead<T>(
     else store?.(answer);
     return answer;
   } catch (err) {
-    if (rereads && !ends.has("owned") && endsAccess(err)) refuseRead(qc, ref.queryKey, err as Error);
+    if (rereads && !ends.has("owned") && endsAccess(err)) {
+      // Sent before a part ended, it says nothing about the rest, which was read again since. Asking once more settles it.
+      if (ends.has("mixed")) void qc.invalidateQueries({ queryKey: ref.queryKey });
+      else refuseRead(qc, ref.queryKey, err as Error);
+    }
     throw err;
   } finally {
     unfollow();

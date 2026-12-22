@@ -1,5 +1,6 @@
-import { askOf, type ConversationId, type PmId, type StateSnapshot } from "../shared/index.ts";
+import type { ConversationId, ConversationSnapshot, PmId, StateSnapshot } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import { UNLISTED_CONVERSATIONS_MAX } from "./limits.ts";
 import type { ReadScope } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
 
@@ -12,12 +13,55 @@ function omit<T>(record: Record<number, T>, drop: (id: number) => boolean): Reco
   return ids.some((id) => drop(Number(id))) ? (Object.fromEntries(Object.entries(record).filter(([id]) => !drop(Number(id)))) as Record<number, T>) : record;
 }
 
+/** Whose conversation it is, also while no snapshot lists it. undefined: not known on this computer. */
+export function conversationPmOf(state: HubState, id: ConversationId): PmId | null | undefined {
+  const view = state.conversations[id];
+  return view === undefined ? state.unlisted?.[id] : view.conversation.pmId;
+}
+
+/** Conversations a bounded snapshot leaves out are still there, so what is written in them stays and keeps its owner. */
+export function unlistedBy(snapshot: StateSnapshot, state: HubState): Record<ConversationId, PmId | null> {
+  const left = { ...state.unlisted };
+  for (const { conversation } of Object.values(state.conversations)) if (conversation.purgedAt === undefined) left[conversation.id] = conversation.pmId;
+  for (const { conversation } of snapshot.conversations) delete left[conversation.id];
+  // Numeric keys are in ascending order, so this keeps the newest conversations.
+  return Object.fromEntries(Object.entries(left).slice(-UNLISTED_CONVERSATIONS_MAX)) as Record<ConversationId, PmId | null>;
+}
+
+const conversationIdsOf = (state: HubState, pmId: PmId): ConversationId[] =>
+  [...new Set([...Object.keys(state.conversations), ...Object.keys(state.unlisted ?? {})].map(Number))].filter((id) => conversationPmOf(state, id) === pmId);
+
+/** Empties a conversation that was cleaned up, whether or not this state lists it. */
+export function withoutConversation(state: HubState, id: ConversationId, purgedAt: number): HubState {
+  const view = state.conversations[id];
+  const same = (other: number) => other === id;
+  return {
+    ...state,
+    ...(view ? { conversations: { ...state.conversations, [id]: { ...view, conversation: { ...view.conversation, purgedAt }, messages: [], hasMore: false, turns: undefined } } } : {}),
+    ...(state.unlisted ? { unlisted: omit(state.unlisted, same) } : {}),
+    pending: without(state.pending, (message) => same(message.conversationId)),
+    older: omit(state.older, same),
+  };
+}
+
+/** Listed as cleaned up, which this state does not know yet. It may not list the conversation, or never have seen it. */
+const newlyCleanedUp = (state: HubState, listed: readonly ConversationSnapshot[]) =>
+  listed.map(({ conversation }) => conversation).filter(({ id, purgedAt }) => purgedAt !== undefined && state.conversations[id]?.conversation.purgedAt === undefined);
+
+export function withoutCleanedUp(state: HubState, listed: readonly ConversationSnapshot[]): HubState {
+  return newlyCleanedUp(state, listed).reduce((next, { id, purgedAt }) => withoutConversation(next, id, purgedAt!), state);
+}
+
+export function scopesCleanedUp(state: HubState, listed: readonly ConversationSnapshot[], device: DeviceKey): ReadScope[] {
+  return newlyCleanedUp(state, listed).map(({ id, pmId }) => ({ kind: "conversation", device, pmId, conversationId: id }));
+}
+
 /** Removes everything this computer's state holds about one project, and keeps the reference of each part it does not touch. */
 export function withoutPm(state: HubState, pmId: PmId): HubState {
   const samePm = (item: { pmId?: PmId | null }) => item.pmId === pmId;
-  const owned = new Set(Object.values(state.conversations).filter((view) => view.conversation.pmId === pmId).map((view) => view.conversation.id));
+  const owned = new Set(conversationIdsOf(state, pmId));
   const inPm = (item: { conversationId: number | null }) => item.conversationId !== null && owned.has(item.conversationId);
-  const messages = new Set([...owned].flatMap((id) => state.conversations[id]!.messages.map((message) => message.id)));
+  const messages = new Set([...owned].flatMap((id) => (state.conversations[id]?.messages ?? []).map((message) => message.id)));
   const projects = new Set(state.projects.filter(samePm).map((project) => project.id));
   const ofPm = (id: number) => id === pmId;
   const ofConversation = (id: number) => owned.has(id);
@@ -28,6 +72,7 @@ export function withoutPm(state: HubState, pmId: PmId): HubState {
     projects: without(state.projects, samePm),
     folders: without(state.folders, (folder) => projects.has(folder.projectId)),
     conversations: omit(state.conversations, ofConversation),
+    ...(state.unlisted ? { unlisted: omit(state.unlisted, ofConversation) } : {}),
     sessions: without(state.sessions, (session) => samePm(session) || inPm(session)),
     triggers: without(state.triggers, samePm),
     router: items === state.router.items ? state.router : { ...state.router, items },
@@ -51,41 +96,23 @@ export function replacedPmIds(state: HubState, snapshot: StateSnapshot): PmId[] 
   return state.pms.filter((pm) => next.get(pm.id) !== pm.createdAt).map((pm) => pm.id);
 }
 
-/** What ended while its events were missed. A snapshot lists only some conversations, so just those it marks as cleaned up count. */
+/** What ended while its events were missed. A snapshot may leave a conversation out, so only one it marks as cleaned up counts. */
 export function scopesEndedBy(snapshot: StateSnapshot, state: HubState, device: DeviceKey): ReadScope[] {
   const pmIds = replacedPmIds(state, snapshot);
-  const cleaned = snapshot.conversations.filter(({ conversation: { id, purgedAt } }) => {
-    const known = state.conversations[id]?.conversation;
-    return purgedAt !== undefined && known !== undefined && known.purgedAt === undefined && !pmIds.some((pmId) => pmId === known.pmId);
-  });
-  return [...pmIds.map((pmId) => projectScopeOf(state, device, pmId)), ...cleaned.map(({ conversation }) => conversationScopeOf(state, device, conversation.id))];
+  const rest = snapshot.conversations.filter(({ conversation }) => !pmIds.some((pmId) => pmId === conversationPmOf(state, conversation.id)));
+  return [...pmIds.map((pmId) => projectScopeOf(state, device, pmId)), ...scopesCleanedUp(state, rest, device)];
 }
 
-const askCards = (view: HubState["conversations"][number] | undefined) =>
-  (view?.messages ?? []).filter((message) => askOf(message) !== null).map((message) => `ask:${message.id}`);
-
 export function conversationScopeOf(state: HubState, device: DeviceKey, conversationId: ConversationId): ReadScope {
-  const view = state.conversations[conversationId];
-  return { kind: "conversation", device, pmId: view?.conversation.pmId ?? null, conversationId, cards: askCards(view) };
+  return { kind: "conversation", device, pmId: conversationPmOf(state, conversationId) ?? null, conversationId };
 }
 
 export function projectScopeOf(state: HubState, device: DeviceKey, pmId: PmId): ReadScope {
-  const views = Object.values(state.conversations).filter((view) => view.conversation.pmId === pmId);
-  const graphs = state.activeTaskGraphs.filter((graph) => graph.pmId === pmId);
   return {
     kind: "project",
     device,
     pmId,
     projectIds: state.projects.filter((project) => project.pmId === pmId).map((project) => project.id),
-    conversationIds: views.map((view) => view.conversation.id),
-    cards: [
-      ...views.flatMap(askCards),
-      ...state.router.items.flatMap((item) => {
-        if (item.pmId !== pmId || item.kind !== "decision") return [];
-        return item.askMessageId === null ? `item:${item.id}` : `ask:${item.askMessageId}`;
-      }),
-      ...graphs.map((graph) => `gate:${graph.id}`),
-      ...graphs.flatMap((graph) => graph.nodes.flatMap(({ gateAskMessageId }) => (gateAskMessageId === null ? [] : [`ask:${gateAskMessageId}`]))),
-    ],
+    conversationIds: conversationIdsOf(state, pmId),
   };
 }

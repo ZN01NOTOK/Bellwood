@@ -146,7 +146,7 @@ export const AgentText = memo(function AgentText({
           className="w-full max-w-[min(100%,36rem)]"
         />
       ) : askCard ? (
-        <AskCard card={askCard} files={files} deliverables={deliverables} messageId={message.id} onAnswerAsk={onAnswerAsk} />
+        <AskCard card={askCard} files={files} deliverables={deliverables} messageId={message.id} conversationId={message.conversationId} onAnswerAsk={onAnswerAsk} />
       ) : leanReport !== null ? (
         <WorkerReportText report={leanReport} message={message} />
       ) : (

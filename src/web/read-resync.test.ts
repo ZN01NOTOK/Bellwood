@@ -1,73 +1,189 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { StateSnapshot } from "../shared/index.ts";
-import { askDecisionDraftKey, getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
+import { askDecisionDraftKey, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
 import { conversationKey } from "./devices.ts";
+import { UNLISTED_CONVERSATIONS_MAX } from "./limits.ts";
 import { onReadScopeRemoved, type ReadScope } from "./read-scope.ts";
 import { usePruneStaleDrafts } from "./shell-actions.ts";
+import { initialState, reducer } from "./state.ts";
 import { OSAKA, TOKYO, rig, secretSnapshot } from "./test-reads.ts";
-import { FakeWebSocket, makeConvSnapshot, makeMessage } from "./test-utils.ts";
+import { FakeWebSocket, changeOf, makeConvSnapshot, makeMessage, makePm, makeProject } from "./test-utils.ts";
 import { useDraftStore, useStagingStore } from "./upload.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const HISTORY = ["ask-history", TOKYO, 1] as const;
-const ask = makeMessage({ id: 5, meta: { needsUser: true } });
-const listed = (seq: number, purgedAt?: number): StateSnapshot =>
-  secretSnapshot("plan", {
-    seq,
-    conversations: [
-      makeConvSnapshot(purgedAt === undefined ? [makeMessage({ id: 1 }), ask] : [], { conversation: { id: 1, pmId: 1, ...(purgedAt === undefined ? {} : { purgedAt }) } }),
-      makeConvSnapshot([makeMessage({ id: 2, conversationId: 2 })], { conversation: { id: 2, pmId: 1 } }),
-    ],
+const PURGED_1: ReadScope = { kind: "conversation", device: TOKYO, pmId: 1, conversationId: 1 };
+const conversation = (id: number, { pmId = 1, purgedAt }: { pmId?: number; purgedAt?: number } = {}) =>
+  makeConvSnapshot(purgedAt === undefined ? [makeMessage({ id, conversationId: id })] : [], { conversation: { id, pmId, ...(purgedAt === undefined ? {} : { purgedAt }) } });
+const listed = (seq: number, conversations = [conversation(1), conversation(2), conversation(3, { pmId: 2 })], pmIds = [1, 2]): StateSnapshot =>
+  secretSnapshot("plan", { seq, pms: pmIds.map((id) => makePm({ id })), projects: pmIds.map((id) => makeProject({ id, pmId: id })), conversations });
+const purged = (seq: number) => listed(seq, [conversation(1, { purgedAt: 100 }), conversation(2), conversation(3, { pmId: 2 })]);
+const omitted = (seq: number, pmIds = [1, 2]) => listed(seq, [conversation(2), conversation(3, { pmId: 2 })].filter(({ conversation: { pmId } }) => pmIds.includes(pmId!)), pmIds);
+const history = (device: string, id: number, pmId?: number) => ["ask-history", device, id, ...(pmId === undefined ? [] : [pmId])] as const;
+
+/**
+ * Conversation 1 of project 1 on Tokyo has a composer text with a file, an unsent message, answers typed into two of its
+ * cards and pages of its history. Neither card is in any snapshot: one is on an older page, the other in a closed graph.
+ * Conversations 2 (same project) and 3 (project 2), and conversation 1 on Osaka, hold the same.
+ */
+async function opened() {
+  const r = rig();
+  r.answer(`/d/${TOKYO}/api/state`, listed(10));
+  await r.start();
+  const hub = r.store.hub(TOKYO);
+  const scopes: ReadScope[] = [];
+  onTestFinished(onReadScopeRemoved((scope) => scopes.push(scope)));
+  const page = renderHook(() => {
+    const drafts = useDraftStore<string>();
+    const staging = useStagingStore<string>();
+    usePruneStaleDrafts(r.store.getSnapshot().devices, true, null, drafts, "router", staging);
+    return { drafts, staging };
   });
-
-describe("a conversation cleaned up while the live link was down", () => {
-  async function opened() {
-    const r = rig();
-    r.answer(`/d/${TOKYO}/api/state`, listed(10));
-    await r.start();
-    const scopes: ReadScope[] = [];
-    onTestFinished(onReadScopeRemoved((scope) => scopes.push(scope)));
-    const keys = [conversationKey(TOKYO, 1), conversationKey(TOKYO, 2), conversationKey(OSAKA, 1)];
-    const drafts = renderHook(() => {
-      const store = useDraftStore<string>();
-      usePruneStaleDrafts(r.store.getSnapshot().devices, true, null, store, "router", useStagingStore<string>());
-      return store;
-    }).result;
-    act(() => keys.forEach((key) => drafts.current.of(key).set("typed")));
-    for (const device of [TOKYO, OSAKA]) setDecisionDraft(askDecisionDraftKey(device, 5), "typed");
-    r.qc.setQueryData(HISTORY, ["old answer"]);
-    const resync = async (snapshot: StateSnapshot) => {
-      r.answer(`/d/${TOKYO}/api/state`, snapshot);
-      r.socketOf(TOKYO).open();
-      act(() => r.socketOf(TOKYO).push({ type: "resync" }));
-      await vi.waitFor(() => expect(r.store.hub(TOKYO).state.conversations[2]!.messages[0]).toBeDefined());
-      await vi.waitFor(() => expect(Object.keys(r.store.hub(TOKYO).state.conversations)).toHaveLength(snapshot.conversations.length));
-      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  const owned = {
+    first: { device: TOKYO, id: 1, pmId: 1 },
+    second: { device: TOKYO, id: 2, pmId: 1 },
+    third: { device: TOKYO, id: 3, pmId: 2 },
+    osaka: { device: OSAKA, id: 1, pmId: 1 },
+  };
+  act(() => {
+    for (const { device, id, pmId } of Object.values(owned)) {
+      page.result.current.drafts.of(conversationKey(device, id)).set("typed");
+      page.result.current.staging.of(conversationKey(device, id)).add([new File(["x"], "plan.txt")]);
+      setDecisionDraft(askDecisionDraftKey(device, id * 100), "typed", { pmId, conversationId: id });
+      setDecisionDraft(gateDecisionDraftKey(device, id * 100, "ship", null), "typed", { pmId });
+      r.qc.setQueryData(history(device, id), ["old answer"]);
+      r.store.hub(device).send(id, "unsent");
+    }
+  });
+  const settle = async () => {
+    page.rerender();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    page.rerender();
+  };
+  const resync = async (snapshot: StateSnapshot) => {
+    r.answer(`/d/${TOKYO}/api/state`, snapshot);
+    r.socketOf(TOKYO).open();
+    act(() => r.socketOf(TOKYO).push({ type: "resync" }));
+    await vi.waitFor(() => expect(hub.state.seq).toBe(snapshot.seq));
+    await settle();
+  };
+  const held = (name: keyof typeof owned) => {
+    const { device, id } = owned[name];
+    return {
+      composer: page.result.current.drafts.of(conversationKey(device, id)).get(),
+      files: page.result.current.staging.of(conversationKey(device, id)).files.length,
+      card: getDecisionDraft(askDecisionDraftKey(device, id * 100)),
+      gate: getDecisionDraft(gateDecisionDraftKey(device, id * 100, "ship", null)),
+      unsent: r.store.hub(device).state.pending.filter((message) => message.conversationId === id).length,
+      history: r.qc.getQueryData(history(device, id)),
     };
-    return { ...r, scopes, resync, texts: () => keys.map((key) => drafts.current.of(key).get()), card: (device: string) => getDecisionDraft(askDecisionDraftKey(device, 5)) };
-  }
+  };
+  return { ...r, hub, scopes, resync, settle, held };
+}
 
-  it("is cleared once from the next full snapshot, with its drafts and nothing else", async () => {
-    const { qc, scopes, resync, texts, card } = await opened();
-    await resync(listed(13, 100));
-    expect(scopes).toEqual([{ kind: "conversation", device: TOKYO, pmId: 1, conversationId: 1, cards: ["ask:5"] }]);
-    expect(texts()).toEqual(["", "typed", "typed"]);
-    expect([card(TOKYO), card(OSAKA)]).toEqual(["", "typed"]);
-    expect(qc.getQueryData(HISTORY)).toBeUndefined();
-    await resync(listed(14, 100));
+const ALL = { composer: "typed", files: 1, card: "typed", gate: "typed", unsent: 1, history: ["old answer"] };
+const NOTHING = { composer: "", files: 0, card: "", gate: "", unsent: 0, history: undefined };
+/** The gate belongs to the project, which is still there. */
+const CONVERSATION_GONE = { ...NOTHING, gate: "typed" };
+
+describe("a conversation that was cleaned up while the live link was down", () => {
+  it("goes once with everything written in it, and nothing else does", async () => {
+    const { scopes, resync, held } = await opened();
+    await resync(purged(13));
+    expect(scopes).toEqual([PURGED_1]);
+    expect(held("first")).toEqual(CONVERSATION_GONE);
+    for (const other of ["second", "third", "osaka"] as const) expect(held(other)).toEqual(ALL);
+    await resync(purged(14));
+    expect(scopes).toHaveLength(1);
+  });
+});
+
+describe("a conversation a bounded snapshot leaves out", () => {
+  it("keeps what was written in it, until a later snapshot says it was cleaned up", async () => {
+    const { scopes, resync, held } = await opened();
+    await resync(omitted(13));
+    await resync(omitted(14));
+    expect(scopes).toEqual([]);
+    expect(held("first")).toEqual(ALL);
+
+    await resync(purged(15));
+    expect(scopes).toEqual([PURGED_1]);
+    expect(held("first")).toEqual(CONVERSATION_GONE);
+    for (const other of ["second", "third", "osaka"] as const) expect(held(other)).toEqual(ALL);
+    await resync(purged(16));
     expect(scopes).toHaveLength(1);
   });
 
-  it("is not taken as cleaned up just because a bounded snapshot leaves it out", async () => {
-    const { qc, scopes, resync, card } = await opened();
-    const full = listed(13);
-    await resync({ ...full, conversations: full.conversations.slice(1) });
-    expect(scopes).toEqual([]);
-    expect(card(TOKYO)).toBe("typed");
-    expect(qc.getQueryData(HISTORY)).toEqual(["old answer"]);
+  it("goes when the clean-up arrives as a live event", async () => {
+    const { scopes, resync, settle, held, socketOf } = await opened();
+    await resync(omitted(13));
+    act(() => socketOf(TOKYO).push(changeOf(14, "conversation.purged", { conversationId: 1, purgedAt: 100 })));
+    await settle();
+    expect(scopes).toEqual([PURGED_1]);
+    expect(held("first")).toEqual(CONVERSATION_GONE);
+    expect(held("second")).toEqual(ALL);
   });
+
+  it("goes when opening it is what tells that it was cleaned up", async () => {
+    const { scopes, resync, settle, held, hub, answer } = await opened();
+    await resync(omitted(13));
+    answer(`/d/${TOKYO}/api/conversations/lookup?ids=1&workerIds=`, { conversations: [conversation(1, { purgedAt: 100 })], sessions: [] });
+    act(() => hub.ensureConversation(1));
+    await vi.waitFor(() => expect(hub.state.conversations[1]).toBeDefined());
+    await settle();
+    expect(scopes).toEqual([PURGED_1]);
+    expect(held("first")).toEqual(CONVERSATION_GONE);
+    expect(held("second")).toEqual(ALL);
+  });
+
+  it("does not come back through a lookup that was on its way when it was cleaned up", async () => {
+    const { resync, settle, hub, take, socketOf } = await opened();
+    await resync(omitted(13));
+    const path = `/d/${TOKYO}/api/conversations/lookup?ids=1&workerIds=`;
+    act(() => hub.ensureConversation(1));
+    const late = await take(path);
+    act(() => socketOf(TOKYO).push(changeOf(14, "conversation.purged", { conversationId: 1, purgedAt: 100 })));
+    late.reply({ conversations: [conversation(1)], sessions: [] });
+    (await take(path)).reply({ conversations: [conversation(1, { purgedAt: 100 })], sessions: [] });
+    await vi.waitFor(() => expect(hub.state.conversations[1]).toBeDefined());
+    await settle();
+    expect(hub.state.conversations[1]).toMatchObject({ conversation: { purgedAt: 100 }, messages: [] });
+  });
+
+  it.each([
+    ["the next snapshot", async ({ resync }: Awaited<ReturnType<typeof opened>>) => resync(omitted(14, [2]))],
+    ["a live event", async ({ socketOf, settle }: Awaited<ReturnType<typeof opened>>) => {
+      act(() => socketOf(TOKYO).push(changeOf(14, "pm.removed", { pmId: 1 })));
+      await settle();
+    }],
+  ])("goes with its project when %s removes that", async (_how, remove) => {
+    const page = await opened();
+    await page.resync(omitted(13));
+    await remove(page);
+    expect(page.scopes).toMatchObject([{ kind: "project", device: TOKYO, pmId: 1, projectIds: [1] }]);
+    expect(page.held("first")).toEqual(NOTHING);
+    expect(page.held("second")).toEqual(NOTHING);
+    for (const other of ["third", "osaka"] as const) expect(page.held(other)).toEqual(ALL);
+  });
+
+  it("is remembered for a limited number of conversations, the newest of them", () => {
+    const load = (state: typeof initialState, ids: number[]) => reducer(state, { type: "loaded", snapshot: listed(1, ids.map((id) => conversation(id))) });
+    const ids = Array.from({ length: UNLISTED_CONVERSATIONS_MAX + 5 }, (_, i) => i + 1);
+    const left = load(load(initialState, ids), []).unlisted ?? {};
+    expect(Object.keys(left).map(Number)).toEqual(ids.slice(5));
+    expect(load({ ...initialState, unlisted: left }, ids).unlisted ?? {}).toEqual({});
+  });
+});
+
+it("clears a card answer whose owner is unknown with any loss that may cover it, on that computer only", async () => {
+  const { resync } = await opened();
+  for (const device of [TOKYO, OSAKA]) setDecisionDraft(askDecisionDraftKey(device, 5), "typed");
+  await resync(omitted(13));
+  expect(getDecisionDraft(askDecisionDraftKey(TOKYO, 5))).toBe("typed");
+  await resync(purged(14));
+  expect(getDecisionDraft(askDecisionDraftKey(TOKYO, 5))).toBe("");
+  expect(getDecisionDraft(askDecisionDraftKey(OSAKA, 5))).toBe("typed");
 });
 
 it("never reports a computer as writable while its link drops in the middle of catching up", async () => {

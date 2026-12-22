@@ -1,7 +1,7 @@
 import { memo, useMemo, type Ref } from "react";
 import { ChevronRight } from "../ui/icons.ts";
 import { cn } from "../lib/utils.ts";
-import type { ConversationId } from "../../shared/index.ts";
+import type { ConversationId, PendingDecision } from "../../shared/index.ts";
 import { cleanOptionLabel, recommendedIndexOf } from "../decision-actions.ts";
 import { getDecisionDraft, routerDecisionDraftKey, useDecisionDraft } from "../decision-drafts.ts";
 import { formatTime, type ErrorLike } from "../format.ts";
@@ -21,7 +21,7 @@ export interface RouterDecisionCardProps {
   busy: boolean;
   error: ErrorLike | null;
   onNoteFocus: (decisionKey: string) => void;
-  onNoteChange: (decisionKey: string, draftKey: string, value: string) => void;
+  onNoteChange: (decision: PendingDecision, draftKey: string, value: string) => void;
   onSubmit: (entry: FleetDecisionEntry, optionIndex: number | null, note: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
 }
@@ -131,7 +131,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
         variant="row"
         value={note}
         onFocus={() => onNoteFocus(decision.key)}
-        onChange={(next) => onNoteChange(decision.key, draftKey, next)}
+        onChange={(next) => onNoteChange(decision, draftKey, next)}
         disabled={disabled}
         pending={busy}
         onSubmitNote={(raw) => onSubmit(entry, null, raw)}

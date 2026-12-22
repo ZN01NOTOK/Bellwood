@@ -16,6 +16,7 @@ import {
   isDeviceId,
   type Attachment,
   type ConversationId,
+  type PendingDecision,
   type PostRouterCommandTarget,
 } from "../../shared/index.ts";
 import { ApiError, type HubClient } from "../client.ts";
@@ -185,7 +186,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   multiDevice: boolean;
   decisionErrors: Readonly<Record<string, ErrorLike>>;
   onNoteFocus: (decisionKey: string) => void;
-  onNoteChange: (decisionKey: string, draftKey: string, value: string) => void;
+  onNoteChange: (decision: PendingDecision, draftKey: string, value: string) => void;
   onDismissClosedDraft: () => void;
   onSubmit: (entry: FleetDecisionEntry, optionIndex: number | null, note: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
@@ -409,9 +410,9 @@ function useRouterDecisions(
   );
 
   const handleNoteChange = useCallback(
-    (decisionKey: string, draftKey: string, value: string) => {
+    ({ key: decisionKey, pmId, conversationId }: PendingDecision, draftKey: string, value: string) => {
       setSelectedDecisionKey(decisionKey);
-      setDecisionDraft(draftKey, value);
+      setDecisionDraft(draftKey, value, { pmId, conversationId });
       setDecisionErrors((prev) => {
         if (prev[decisionKey] === undefined) return prev;
         const { [decisionKey]: _removed, ...rest } = prev;

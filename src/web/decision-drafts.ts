@@ -1,20 +1,29 @@
 import { LRUCache } from "lru-cache";
+import { createContext } from "react";
 import { createStore, useStore } from "zustand";
-import type { MessageId, PendingDecision, TaskGraphId, TaskNodeKey } from "../shared/index.ts";
+import type { MessageId, PendingDecision, PmId, TaskGraphId, TaskNodeKey } from "../shared/index.ts";
 import { DECISION_DRAFTS_MAX } from "./limits.ts";
-import { onReadScopeRemoved, readDevice, scopeCovers, type ReadScope } from "./read-scope.ts";
+import { cardTarget, onReadScopeRemoved, readDevice, scopeCovers, type CardOwner, type ReadScope } from "./read-scope.ts";
 
 interface DecisionDraftsState {
   drafts: Readonly<Record<string, string>>;
 }
 
-const cache = new LRUCache<string, string>({ max: DECISION_DRAFTS_MAX });
+interface Draft {
+  readonly text: string;
+  readonly owner: CardOwner;
+}
+
+/** The project whose conversation is on screen, for the cards in it. */
+export const CardProject = createContext<PmId | null | undefined>(undefined);
+
+const cache = new LRUCache<string, Draft>({ max: DECISION_DRAFTS_MAX });
 const store = createStore<DecisionDraftsState>(() => ({ drafts: {} }));
 
 function snapshotCache(): Readonly<Record<string, string>> {
   const next: Record<string, string> = {};
-  for (const [key, value] of cache.entries()) {
-    next[key] = value;
+  for (const [key, { text }] of cache.entries()) {
+    next[key] = text;
   }
   return next;
 }
@@ -49,17 +58,18 @@ export function routerDecisionDraftKey(
 }
 
 export function getDecisionDraft(key: string): string {
-  return cache.get(key) ?? "";
+  return cache.get(key)?.text ?? "";
 }
 
-export function setDecisionDraft(key: string, value: string): void {
+/** An unknown `owner` clears the text with any loss on that computer that may cover it. */
+export function setDecisionDraft(key: string, value: string, owner: CardOwner = {}): void {
   const prev = cache.peek(key);
   if (value === "") {
     if (prev === undefined) return;
     cache.delete(key);
   } else {
-    if (prev === value) return;
-    cache.set(key, value);
+    if (prev?.text === value) return;
+    cache.set(key, { text: value, owner });
   }
   store.setState({ drafts: snapshotCache() });
 }
@@ -78,19 +88,17 @@ export function resetDecisionDrafts(): void {
   store.setState({ drafts: {} });
 }
 
-/** Names the card a draft answers, as the owner of what is sent for it. */
-export const cardAnswerKey = (draftKey: string) => {
-  const [, kind, device = "local", id] = /^(ask|gate|item):([^:]*):(\d+)/.exec(draftKey) ?? [];
-  return ["card-answer", device === "local" ? "" : device, id === undefined ? null : `${kind}:${id}`] as const;
-};
+/** Names what is sent for a card by the owner of the card. */
+export const cardAnswerKey = (device: string | null, owner: CardOwner) => ["card-answer", device, owner] as const;
 
-function ownsDraft(scope: ReadScope, key: string): boolean {
-  const [, device, card] = cardAnswerKey(key);
-  return scope.kind === "session" || (card !== null && scopeCovers(scope, { device: readDevice(device), card }));
+function ownsDraft(scope: ReadScope, key: string, { owner }: Draft): boolean {
+  if (scope.kind === "session") return true;
+  const device = /^(?:ask|gate|item):([^:]*):/.exec(key)?.[1];
+  return device !== undefined && scopeCovers(scope, cardTarget(readDevice(device === "local" ? "" : device), owner));
 }
 
 onReadScopeRemoved((scope) => {
-  const before = cache.size;
-  for (const key of [...cache.keys()]) if (ownsDraft(scope, key)) cache.delete(key);
-  if (cache.size !== before) store.setState({ drafts: snapshotCache() });
+  const gone = [...cache.entries()].filter(([key, draft]) => ownsDraft(scope, key, draft));
+  for (const [key] of gone) cache.delete(key);
+  if (gone.length > 0) store.setState({ drafts: snapshotCache() });
 });

@@ -486,7 +486,8 @@ describe("ActiveTab", () => {
     }
     expect(liveCards[0]!.querySelector("svg[data-status=done]")).toHaveAttribute("stroke", "var(--graph-done-ink)");
     expect(liveCards[1]!.querySelector("svg[data-status=running].loading-ring path")).not.toBeNull();
-    expect(liveCards[2]!.querySelector("svg[data-status=flagged]")).toHaveAttribute("stroke", "var(--graph-pm-ink)");
+    expect(liveCards[2]!.querySelector("svg[data-status=flagged]")).toBeNull();
+    expect(liveCards[2]!.querySelector("[data-status=flagged]")).not.toBeNull();
     expect(liveCards[3]!.querySelector(".work-live-card-main svg[data-status=failed]")).toHaveAttribute("stroke", "var(--graph-failed-ink)");
     expect(liveCards[4]!.querySelector("svg[data-status=pending]")).toHaveAttribute("stroke", "var(--muted-foreground)");
     expect(container.querySelector('[data-live-step="a"] .work-live-card-main')).toBeDisabled();
@@ -553,7 +554,7 @@ describe("ActiveTab", () => {
     }
   });
 
-  it("draws the nine status glyphs with the shared ink on phone and passes the status word through", () => {
+  it("draws the eight status glyphs with the shared ink on phone, and gives flagged its word alone", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
     const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(
@@ -561,12 +562,14 @@ describe("ActiveTab", () => {
         {statuses.map((status) => <WorkStatusIcon key={status} status={status} />)}
       </div>,
     );
-    for (const status of statuses) {
+    for (const status of statuses.filter((status) => status !== "flagged")) {
       const svg = container.querySelector<SVGSVGElement>(`svg[data-status="${status}"]`)!;
       expect(svg.getAttribute("viewBox"), status).toBe("0 0 16 16");
       expect(svg.getAttribute("fill"), status).toBe("none");
       expect(svg.getAttribute("stroke-width"), status).toBe("1.25");
     }
+    expect(container.querySelector('svg[data-status="flagged"]')).toBeNull();
+    expect(container.querySelector('[data-status="flagged"]')).not.toBeNull();
     expect(container.querySelector('svg[data-status="failed"]')).toHaveAttribute("stroke", "var(--graph-failed-ink)");
     expect(container.querySelector('svg[data-status="waiting_pm"]')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
     expect(container.querySelector('svg[data-status="pending"]')).toHaveAttribute("stroke", "var(--muted-foreground)");

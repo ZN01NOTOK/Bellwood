@@ -258,18 +258,17 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   assert.equal(await live.getAttribute("aria-label"), title + ", flagged for PM");
   assert.match(await live.innerText(), /Flagged for PM/);
   const checkFlag = async () => {
-    const icon = live.locator('svg[data-work-status="flagged"][data-status="flagged"]');
-    assert.equal(await icon.locator("path").first().getAttribute("d"), "M6.2 4.9v6.2");
-    const ink = theme === "dark" ? "rgb(200, 173, 255)" : "rgb(94, 61, 134)";
-    assert.deepEqual(await icon.locator("circle, path").evaluateAll(nodes =>
-      nodes.map(n => n.ownerDocument.defaultView.getComputedStyle(n).stroke)), [ink, ink, ink]);
+    assert.equal(await live.locator('[data-work-status="flagged"][data-status="flagged"]').count(), 1);
+    assert.equal(await live.locator("svg:not(.work-row-chevron)").count(), 0);
+    assert.match(await live.innerText(), /Flagged for PM/);
     await checkTextStatus(prior, "flagged", "Flagged for PM");
   };
   await checkFlag();
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
   const header = panel(page).locator("header");
-  assert.equal(await header.locator('[data-status="flagged"] path').first().getAttribute("d"), "M6.2 4.9v6.2");
+  assert.equal(await header.locator('[data-status="flagged"] svg').count(), 0);
+  assert.match(await header.innerText(), /Flagged for PM/);
   await back(page);
   await live.and(page.locator(":focus")).waitFor();
   const group = server.ledger.hubCall(ids.session!, "group.set", {

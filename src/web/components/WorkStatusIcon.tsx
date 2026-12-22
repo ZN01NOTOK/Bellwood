@@ -2,7 +2,7 @@ import type * as React from "react";
 import type { WorkerId } from "../../shared/index.ts";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
-import { WorkStatusGlyph } from "../ui/status-glyphs.tsx";
+import { WORK_STATUS_GLYPHS, WorkStatusGlyph } from "../ui/status-glyphs.tsx";
 import type { WorkStatus } from "../work-status.ts";
 
 export type WorkStatusSource = "header" | "card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
@@ -35,6 +35,6 @@ export function WorkStatusIcon({
     ...workStatusData(status, workerId, statusSource),
     className: cn("work-status-icon", className),
   } as const;
-  if (!mobile && textOnly) return <span {...props} />;
+  if (WORK_STATUS_GLYPHS[status].shape === null || (!mobile && textOnly)) return <span {...props} />;
   return <WorkStatusGlyph status={status} {...props} />;
 }

@@ -16,11 +16,12 @@ const PURPLE = "var(--graph-pm-ink)";
 const RED = "var(--graph-failed-ink)";
 const GREY = "var(--muted-foreground)";
 
-type GlyphShape = "clock" | "flag" | "arc" | "check" | "dashed" | "skip" | "slash";
+type GlyphShape = "clock" | "arc" | "check" | "dashed" | "skip" | "slash";
 
 export interface WorkStatusGlyphSpec {
   readonly ink: string;
-  readonly shape: GlyphShape;
+  /** Null for a status shown by its word alone. */
+  readonly shape: GlyphShape | null;
   /** Whether the status word sits beside the glyph on desktop. */
   readonly label: boolean;
   /** Whether the status word sits beside the glyph on phone; set where the shared glyph alone cannot tell statuses apart. */
@@ -33,7 +34,7 @@ export const WORK_STATUS_GLYPHS: Readonly<Record<WorkStatus, WorkStatusGlyphSpec
   running: { ink: GREEN, shape: "arc", label: false, phoneLabel: false, spin: true },
   waiting: { ink: BLUE, shape: "clock", label: false, phoneLabel: true },
   waiting_pm: { ink: PURPLE, shape: "clock", label: false, phoneLabel: true },
-  flagged: { ink: PURPLE, shape: "flag", label: true, phoneLabel: false },
+  flagged: { ink: PURPLE, shape: null, label: true, phoneLabel: true },
   pending: { ink: GREY, shape: "dashed", label: true, phoneLabel: false },
   skipped: { ink: GREY, shape: "skip", label: true, phoneLabel: false },
   failed: { ink: RED, shape: "slash", label: true, phoneLabel: true },
@@ -57,8 +58,6 @@ function ShapeMarks({ shape }: { shape: GlyphShape }): React.ReactElement {
   switch (shape) {
     case "clock":
       return <>{ring}<path d="M8 4.7v3.5l2.3 1.4" /></>;
-    case "flag":
-      return <>{ring}<path d="M6.2 4.9v6.2" /><path d="M6.2 5.1 10.2 6.5 6.2 7.9" /></>;
     case "arc":
       return <><circle cx={CENTER} cy={CENTER} r={RADIUS} stroke={TRACK} /><path d="M8 1.5A6.5 6.5 0 0 1 14.5 8" /></>;
     case "check":
@@ -94,6 +93,7 @@ function GlyphSvg({ shape, ink, className, ...props }: React.SVGProps<SVGSVGElem
 
 export function WorkStatusGlyph({ status, className, ...props }: React.SVGProps<SVGSVGElement> & { status: WorkStatus }) {
   const spec = WORK_STATUS_GLYPHS[status];
+  if (spec.shape === null) return null;
   return <GlyphSvg shape={spec.shape} ink={spec.ink} {...props} className={cn(spec.spin && "loading-ring motion-safe:animate-spin", className)} />;
 }
 

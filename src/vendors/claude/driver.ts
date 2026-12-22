@@ -1,7 +1,7 @@
 import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import { untakenReleaseCause } from "../../daemon/driver/stop-untaken.ts";
 import { armPostAckInterruptEscalation } from "../../daemon/driver/stop-coordination.ts";
-import { claudeChecklistFromToolResult, claudeChecklistFromToolUse, createClaudeChecklistState, endClaudeChecklistTurn } from "./checklist.ts";
+import { claudeChecklistFromToolUse, claudeChecklistOutcome } from "./checklist.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -425,7 +425,6 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         : null,
       capabilities: new Set(),
       toolPreviews: new StreamingToolPreviewTracker(),
-      checklist: createClaudeChecklistState(),
     };
     this.attachChildProcess(st, proc, resolveExited, () => {
       proc.readonlyGate?.dispose();
@@ -466,14 +465,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         } else {
           const result = parseToolResults(obj, at);
           if (result) {
-            if (result.parentToolUseId === undefined) {
-              const output = result.toolUseIds.length === 1 ? obj.tool_use_result : undefined;
-              const uuid = lineUuid(obj, line);
-              for (const toolUseId of result.toolUseIds) {
-                this.#emitAll(st, claudeChecklistFromToolResult(proc.checklist, { uuid, toolUseId, output, at }));
-              }
-            }
-            this.emit(st, result);
+            const checklist = result.parentToolUseId === undefined && result.toolUseIds.length === 1 ? claudeChecklistOutcome(obj.tool_use_result) : null;
+            this.emit(st, checklist === null ? result : { ...result, checklist });
           }
         }
         return;
@@ -489,7 +482,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         if (live) this.pushUsage(st, live);
         for (const ev of parseAssistant(obj, line, at)) {
           if (ev.type === "agent.tool" && ev.parentToolUseId === undefined) {
-            this.#emitAll(st, claudeChecklistFromToolUse(proc.checklist, ev));
+            for (const change of claudeChecklistFromToolUse(ev)) this.emit(st, change);
           }
           this.emit(st, ev);
         }
@@ -539,14 +532,9 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         return;
       }
       case "result":
-        this.#emitAll(st, endClaudeChecklistTurn(proc.checklist));
         this.#onResult(st, proc, obj, at);
         return;
     }
-  }
-
-  #emitAll(st: SessionState, events: readonly DriverEvent[]): void {
-    for (const event of events) this.emit(st, event);
   }
 
   #onCommandsChanged(st: SessionState, obj: Record<string, unknown>, at: number): void {
@@ -697,7 +685,6 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
   ): void {
     try {
       const at = this.beginProcessClose(st, proc);
-      this.#emitAll(st, endClaudeChecklistTurn(proc.checklist));
       if (!proc.initSeen) {
         if (proc.closing === null) {
           const conflict = detectArgsConflict(proc.stderr);

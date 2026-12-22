@@ -40,6 +40,16 @@ export type ChecklistUpdate =
   | { kind: "merge"; items: ChecklistItemPatch[] }
   | { kind: "remove"; ids: string[] };
 
+/** A running tool call that will list a step, or a whole list when `step` is null. Steps are listed in request order. */
+export interface ChecklistRequest {
+  kind: "request";
+  callId: string;
+  step: Pick<ChecklistItem, "title" | "activeTitle"> | null;
+}
+
+/** What a requested call produced: the id of its step, or the whole list. */
+export type ChecklistOutcome = { id: string } | { update: ChecklistUpdate };
+
 export function normalizeChecklistStatus(raw: unknown): ChecklistStatus | null {
   if (typeof raw !== "string") return null;
   switch (raw.trim().toLowerCase().replace(/^todo_status_/u, "")) {

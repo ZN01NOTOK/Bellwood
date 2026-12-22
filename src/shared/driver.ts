@@ -1,7 +1,7 @@
 import type { AgendaFooter } from "./pm-agenda.ts";
 import type { MemoryOwnerKey, WorkerRoleId } from "./memory.ts";
 import type { ComposerCommand } from "./api.ts";
-import type { ChecklistActivity, ChecklistUpdate } from "./checklist.ts";
+import type { ChecklistOutcome, ChecklistRequest, ChecklistUpdate } from "./checklist.ts";
 import {
   truncateChars,
   type AgentSessionRow,
@@ -188,6 +188,8 @@ export interface AgentToolResultEvent extends DriverEventBase, SubtaskField {
   type: "agent.tool_result";
   toolUseIds: string[];
   outputs?: Readonly<Record<string, string>>;
+  /** Set when the result settles a `ChecklistRequest` of the same call. */
+  checklist?: ChecklistOutcome;
 }
 
 export interface AgentToolEvent extends DriverEventBase, SubtaskField {
@@ -213,9 +215,7 @@ export interface AgentToolRunningEvent extends DriverEventBase, SubtaskField {
 export interface AgentChecklistEvent extends DriverEventBase, SubtaskField {
   type: "agent.checklist";
   uuid: string;
-  update: ChecklistUpdate;
-  /** Work already done for steps that this change lists for the first time. */
-  activity?: ChecklistActivity[];
+  update: ChecklistUpdate | ChecklistRequest;
 }
 
 export interface AgentToolPreviewEvent extends DriverEventBase, SubtaskField {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checklistOf, MIN_TOOL_STEP_VISIBLE_MS, PM_ARCHIVE_RETENTION_MS, PM_TOOL_MESSAGE_RETENTION_MS, PM_TOOL_MESSAGES_MAX_PER_CONV, type ChecklistUpdate, type Change, type DriverEvent } from "../../shared/index.ts";
-import { claudeChecklistFromToolResult, claudeChecklistFromToolUse, createClaudeChecklistState } from "../../vendors/claude/checklist.ts";
+import { claudeChecklistFromToolUse, claudeChecklistOutcome } from "../../vendors/claude/checklist.ts";
 import { createAgentApi } from "../agent-api/server.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createSessionStore, type Db } from "../store/index.ts";
@@ -47,6 +47,14 @@ const checklistRows = () => ledger.messagesBefore(pm.conversation.id, Number.MAX
 const live = () => ledger.snapshot().sessions.find((row) => row.sessionId === pm.sessionId);
 const tool = (toolUseId: string, timing: { pending?: true; startedAt?: number } = {}, name = "Read") =>
   ({ type: "agent.tool", at: now, uuid: toolUseId, name, toolUseId, input: {}, ...timing }) satisfies DriverEvent;
+
+/** Feeds one Claude tool call or result through the adapter in the order the driver uses. */
+const call = (toolUseId: string, name: string, input: object) =>
+  [...claudeChecklistFromToolUse({ uuid: `use-${toolUseId}`, toolUseId, name, input, at: now }), tool(toolUseId, {}, name)].forEach(emit);
+const answer = (toolUseId: string, output: unknown) => {
+  const checklist = claudeChecklistOutcome(output);
+  emit({ type: "agent.tool_result", toolUseIds: [toolUseId], at: now, ...(checklist && { checklist }) });
+};
 
 const first: ChecklistUpdate = {
   kind: "replace",
@@ -141,20 +149,14 @@ describe("ledger checklists", () => {
     { outcome: "is confirmed", output: { task: { id: "1" } }, listed: ["A:pending", "B:in_progress"], done: ["A:completed", "B:in_progress"] },
     { outcome: "fails", output: "Error: denied", listed: ["B:in_progress"], done: ["B:completed"] },
   ])("never lends a held step's place to a numbered command before the earlier create $outcome", ({ output, listed, done }) => {
-    const claude = createClaudeChecklistState();
-    const use = (toolUseId: string, name: string, input: object) =>
-      claudeChecklistFromToolUse(claude, { uuid: `use-${toolUseId}`, toolUseId, name, input, at: now }).forEach(emit);
-    const answer = (toolUseId: string, result: unknown) =>
-      claudeChecklistFromToolResult(claude, { uuid: `result-${toolUseId}`, toolUseId, output: result, at: now }).forEach(emit);
     const finishFirst = () => ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 1 });
     const steps = () => checklistRows().map((row) => checklistOf(row)?.map(({ title, status }) => `${title}:${status}`));
 
-    use("A", "TaskCreate", { subject: "A" });
-    use("B", "TaskCreate", { subject: "B" });
+    call("A", "TaskCreate", { subject: "A" });
+    call("B", "TaskCreate", { subject: "B" });
     answer("B", { task: { id: "2" } });
-    use("start", "TaskUpdate", { taskId: "2", status: "in_progress" });
-    use("work", "Read", {});
-    emit(tool("work"));
+    call("start", "TaskUpdate", { taskId: "2", status: "in_progress" });
+    call("work", "Read", {});
     expect(finishFirst).toThrow("编号 1 不在清单里");
     expect(steps()).toEqual([]);
 
@@ -166,23 +168,130 @@ describe("ledger checklists", () => {
   });
 
   it("answers numbered commands for listed steps while a later create is held", () => {
-    const claude = createClaudeChecklistState();
     const steps = () => checklistOf(checklistRows().at(-1)!)?.map(({ title, status }) => `${title}:${status}`);
     ledger.hubCall(pm.sessionId, "checklist", { kind: "set", titles: ["Old"] });
-    for (const id of ["A", "B"]) claudeChecklistFromToolUse(claude, { uuid: id, toolUseId: id, name: "TaskCreate", input: { subject: id }, at: now }).forEach(emit);
-    claudeChecklistFromToolResult(claude, { uuid: "b", toolUseId: "B", output: { task: { id: "2" } }, at: now }).forEach(emit);
+    for (const id of ["A", "B"]) call(id, "TaskCreate", { subject: id });
+    answer("B", { task: { id: "2" } });
     expect(() => ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 2 })).toThrow("编号 2 不在清单里");
     ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 1 });
     expect(steps()).toEqual(["Old:completed"]);
-    claudeChecklistFromToolResult(claude, { uuid: "a", toolUseId: "A", output: { task: { id: "1" } }, at: now }).forEach(emit);
+    answer("A", { task: { id: "1" } });
     expect(steps()).toEqual(["Old:completed", "A:pending", "B:pending"]);
+  });
+
+  describe("a list replaced while creates are unanswered", () => {
+    const list = () => checklistOf(checklistRows().at(-1)!)?.map(({ title, status }) => `${title}:${status}`);
+    const set = (...titles: string[]) => ledger.hubCall(pm.sessionId, "checklist", { kind: "set", titles });
+    const requestTwo = () => {
+      for (const id of ["A", "B"]) call(id, "TaskCreate", { subject: id });
+      answer("B", { task: { id: "2" } });
+      call("start", "TaskUpdate", { taskId: "2", status: "in_progress" });
+      call("work", "Read", {});
+    };
+    const confirmFirst = () => answer("A", { task: { id: "1" } });
+    const exit = () => emit({ type: "session.exited", reason: "crash", exitCode: 1, signal: null, hadResult: false, messageIds: [], at: now });
+    const end = () => emit({ type: "turn.ended", messageIds: [], at: now, ok: true, interrupted: false, durationMs: 1 });
+
+    it.each([
+      { name: "is confirmed", settle: (id: string) => answer(id, { task: { id: id === "A" ? "1" : "3" } }) },
+      { name: "fails", settle: (id: string) => answer(id, "Error: denied") },
+      { name: "is unanswered when the turn ends", settle: end },
+      { name: "is unanswered when the process exits", settle: exit },
+    ])("the new list stays alone and the old one is complete when the earlier create $name", ({ settle }) => {
+      requestTwo();
+      settle("A");
+      expect(list()?.at(-1)).toBe("B:in_progress");
+      set("New");
+      expect(list()).toEqual(["New:in_progress"]);
+
+      for (const id of ["C", "D"]) call(id, "TaskCreate", { subject: id });
+      answer("D", { task: { id: "4" } });
+      set("Newer");
+      settle("C");
+      expect(list()).toEqual(["Newer:in_progress"]);
+      expect(checklistRows().at(-1)?.meta).not.toHaveProperty("activity");
+    });
+
+    it.each([
+      ["another list call", () => call("todos", "TodoWrite", { todos: [{ content: "New", status: "in_progress" }] })],
+      ["a vendor plan", () => setChecklist("plan", { kind: "replace", items: [{ id: null, title: "New", status: "in_progress" }] })],
+    ])("treats %s like a command", (_, replace) => {
+      requestTwo();
+      replace();
+      confirmFirst();
+      expect(list()).toEqual(["New:in_progress"]);
+    });
+
+    it("counts a replacement that changes nothing visible", () => {
+      set("Same");
+      requestTwo();
+      set("Same");
+      confirmFirst();
+      expect(checklistRows().map((row) => checklistOf(row)?.map(({ title }) => title))).toEqual([["Same"]]);
+    });
+
+    it("drops a whole-list result requested before the command", () => {
+      const todos = [{ content: "Old", status: "in_progress" }];
+      call("todos", "TodoWrite", { todos });
+      set("New");
+      answer("todos", { newTodos: todos });
+      expect(list()).toEqual(["New:in_progress"]);
+    });
+
+    it("lists steps requested after the command in order, with their own work only", () => {
+      requestTwo();
+      set("New");
+      ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 1 });
+      for (const id of ["C", "D"]) call(id, "TaskCreate", { subject: id });
+      answer("D", { task: { id: "4" } });
+      call("start-D", "TaskUpdate", { taskId: "4", status: "in_progress" });
+      call("work-D", "Read", {});
+      confirmFirst();
+      expect(list()).toEqual(["New:completed"]);
+      answer("C", { task: { id: "3" } });
+      expect(list()).toEqual(["New:completed", "C:pending", "D:in_progress"]);
+      expect(checklistRows().at(-1)?.meta?.activity).toEqual([{ stepId: "4", from: "work-D", to: null }]);
+    });
+
+    it.each([["start", "in_progress"], ["done", "completed"], ["cancel", "cancelled"]] as const)("keeps held steps after `%s`", (kind, status) => {
+      set("First", "Second");
+      requestTwo();
+      ledger.hubCall(pm.sessionId, "checklist", { kind, position: 2 });
+      confirmFirst();
+      expect(list()?.slice(1)).toEqual([`Second:${status}`, "A:pending", "B:in_progress"]);
+    });
+
+    it("keeps held steps after a command that is rejected or belongs to another session", () => {
+      requestTwo();
+      expect(() => ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 9 })).toThrow("编号 9 不在清单里");
+      const other = ledger.createPm({ name: "Other", persona: "" });
+      ledger.hubCall(other.sessionId, "checklist", { kind: "set", titles: ["New"] });
+      confirmFirst();
+      expect(list()).toEqual(["A:pending", "B:in_progress"]);
+    });
+  });
+
+  it.each([
+    ["the turn ends", (): DriverEvent => ({ type: "turn.ended", messageIds: [], at: now, ok: true, interrupted: false, durationMs: 1 })],
+    ["the process exits", (): DriverEvent => ({ type: "session.exited", reason: "crash", exitCode: 1, signal: null, hadResult: false, messageIds: [], at: now })],
+  ])("lists a confirmed step inside the turn when %s before an earlier create answers", (_, ending) => {
+    emit({ type: "turn.started", at: now });
+    for (const id of ["A", "B"]) call(id, "TaskCreate", { subject: id });
+    answer("B", { task: { id: "2" } });
+    expect(checklistRows()).toEqual([]);
+    emit(ending());
+    const [row] = checklistRows();
+    expect(checklistOf(row!)).toMatchObject([{ id: "2", title: "B", status: "pending" }]);
+    expect(db.get("SELECT status, first_output_id AS first, last_output_id AS last FROM turns WHERE session_id = ?", pm.sessionId))
+      .toEqual({ status: "ended", first: row!.id, last: row!.id });
+    answer("A", { task: { id: "1" } });
+    expect(checklistRows()).toHaveLength(1);
   });
 
   it.each(["age", "count"])("applies a status-only update after PM history is pruned by %s", (limit) => {
     const retention = createDbTableRetention(createLedgerContext(db, { now: () => now }));
-    const claude = createClaudeChecklistState();
-    claudeChecklistFromToolUse(claude, { uuid: "use", toolUseId: "create", name: "TaskCreate", input: { subject: "Read probe" }, at: now });
-    claudeChecklistFromToolResult(claude, { uuid: "result", toolUseId: "create", output: { task: { id: "1" } }, at: now }).forEach(emit);
+    call("create", "TaskCreate", { subject: "Read probe" });
+    answer("create", { task: { id: "1" } });
     expect(checklistRows().map(checklistOf)).toMatchObject([[{ id: "1", title: "Read probe", status: "pending" }]]);
 
     if (limit === "age") {
@@ -193,7 +302,7 @@ describe("ledger checklists", () => {
     expect(retention.purgePmToolMessagesBatch(now, 10)).toEqual({ rows: 1, more: false });
     expect(checklistRows()).toEqual([]);
 
-    claudeChecklistFromToolUse(claude, { uuid: "use", toolUseId: "start", name: "TaskUpdate", input: { taskId: "1", status: "in_progress" }, at: now }).forEach(emit);
+    call("start", "TaskUpdate", { taskId: "1", status: "in_progress" });
     expect(checklistRows().map(checklistOf)).toMatchObject([[{ id: "1", title: "Read probe", status: "in_progress" }]]);
   });
 

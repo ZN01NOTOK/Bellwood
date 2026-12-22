@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { CHECKLIST_MESSAGE_KIND, applyChecklistUpdate, checklistOf, sameChecklist, turnChecklist, type ChecklistItem, type ChecklistMessageMeta } from "../../shared/checklist.ts";
+import { CHECKLIST_MESSAGE_KIND, applyChecklistUpdate, checklistOf, sameChecklist, turnChecklist, type ChecklistMessageMeta } from "../../shared/checklist.ts";
 import type { AgentSessionRow, SessionId } from "../../shared/domain.ts";
-import type { AgentChecklistEvent } from "../../shared/driver.ts";
+import type { AgentChecklistEvent, AgentToolResultEvent } from "../../shared/driver.ts";
 import { hubChecklistUpdate, type HubChecklistRequest } from "../../shared/hub-checklist.ts";
 import { toolAction } from "../../shared/step-labels.ts";
+import { noteTool, releaseAllCalls, requestCall, routeUpdate, settleCalls, type ChecklistCalls, type ListedChange } from "./checklist-calls.ts";
 import { fail, type LedgerContext, type Pending } from "./context.ts";
 import { parseMessageMeta } from "./rows.ts";
 
@@ -19,22 +20,24 @@ interface ChecklistMessageFields {
 type InsertChecklist = (p: Pending, session: AgentSessionRow, fields: ChecklistMessageFields) => boolean;
 
 export function createLedgerChecklist({ db, now }: LedgerContext, insert: InsertChecklist) {
+  /** Forgotten when a turn or session ends; a daemon crash loses only steps that were not listed yet. */
+  const pending = new Map<SessionId, ChecklistCalls>();
+  const isOpen = (session: AgentSessionRow) => session.conversationId !== null && session.status !== "ended";
   const itemsOf = (raw: string | null) => checklistOf({ kind: CHECKLIST_MESSAGE_KIND, meta: parseMessageMeta(CHECKLIST_MESSAGE_KIND, raw) }) ?? [];
   const current = (sessionId: SessionId) =>
     itemsOf(db.get<{ snapshot: string }>("SELECT snapshot FROM session_checklists WHERE session_id = ?", sessionId)?.snapshot ?? null);
 
-  const apply = (p: Pending, session: AgentSessionRow, event: AgentChecklistEvent, existing?: readonly ChecklistItem[]) => {
-    if (session.conversationId === null || session.status === "ended" || event.parentToolUseId !== undefined) return;
-    const prev = existing ?? current(session.id);
-    const checklist = applyChecklistUpdate(prev, event.update);
+  const store = (p: Pending, session: AgentSessionRow, { uuid, update, activity }: ListedChange) => {
+    const prev = current(session.id);
+    const checklist = applyChecklistUpdate(prev, update);
     if (sameChecklist(prev, checklist)) return;
     const baseline = itemsOf(db.get<{ baseline: string }>("SELECT baseline FROM session_checklist_turns WHERE session_id = ?", session.id)?.baseline ?? null);
     const { visible, unchanged } = turnChecklist(baseline, checklist);
     const inserted = insert(p, session, {
       kind: CHECKLIST_MESSAGE_KIND,
       text: "",
-      meta: { checklist: visible, ...(event.activity && { activity: event.activity }) },
-      dedupeKey: `checklist:${session.id}:${event.uuid}`,
+      meta: { checklist: visible, ...(activity && { activity }) },
+      dedupeKey: `checklist:${session.id}:${uuid}`,
     });
     if (inserted) {
       db.run(
@@ -49,13 +52,36 @@ export function createLedgerChecklist({ db, now }: LedgerContext, insert: Insert
     }
   };
 
+  // The copy replaces the pending calls only after the commit, so a rolled-back write leaves them unchanged.
+  const change = (p: Pending, session: AgentSessionRow, run: (calls: ChecklistCalls) => ListedChange[]) => {
+    if (!isOpen(session)) return;
+    const calls = structuredClone(pending.get(session.id) ?? new Map()) as ChecklistCalls;
+    const changes = run(calls);
+    p.after.push(() => {
+      if (calls.size === 0) pending.delete(session.id);
+      else pending.set(session.id, calls);
+    });
+    for (const listed of changes) store(p, session, listed);
+  };
+  const changePending = (p: Pending, session: AgentSessionRow, run: (calls: ChecklistCalls) => ListedChange[]) => {
+    if (pending.has(session.id)) change(p, session, run);
+  };
+
+  const apply = (p: Pending, session: AgentSessionRow, { uuid, update, parentToolUseId }: AgentChecklistEvent) => {
+    if (parentToolUseId !== undefined) return;
+    change(p, session, (calls) => {
+      if (update.kind === "request") return requestCall(calls, update);
+      const listed = routeUpdate(calls, update);
+      return listed === null ? [] : [{ uuid, update: listed }];
+    });
+  };
+
   const fromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest): AgentChecklistEvent => {
-    if (session.conversationId === null || session.status === "ended") throw fail("conflict", "会话已关闭，不能更新进度清单");
-    const prev = current(session.id);
-    const result = hubChecklistUpdate(request, prev);
+    if (!isOpen(session)) throw fail("conflict", "会话已关闭，不能更新进度清单");
+    const result = hubChecklistUpdate(request, current(session.id));
     if (!result.ok) throw fail("invalid", result.error);
     const event: AgentChecklistEvent = { type: "agent.checklist", uuid: randomUUID(), update: result.update, at: now() };
-    apply(p, session, event, prev);
+    apply(p, session, event);
     return event;
   };
 
@@ -68,7 +94,15 @@ export function createLedgerChecklist({ db, now }: LedgerContext, insert: Insert
     );
   };
 
-  return { apply, fromHub, endTurn };
+  return {
+    apply, fromHub, endTurn,
+    noteTool: (p: Pending, session: AgentSessionRow, toolUseId: string) => changePending(p, session, (calls) => { noteTool(calls, toolUseId); return []; }),
+    settle: (p: Pending, session: AgentSessionRow, event: AgentToolResultEvent) =>
+      changePending(p, session, (calls) => settleCalls(calls, event.toolUseIds, event.checklist)),
+    /** Lists every confirmed step and forgets the rest, so a late result cannot reach the next turn. */
+    release: (p: Pending, session: AgentSessionRow) => changePending(p, session, releaseAllCalls),
+    forget: (sessionId: SessionId) => { pending.delete(sessionId); },
+  };
 }
 
 export function isChecklistToolCall(name: string): boolean {

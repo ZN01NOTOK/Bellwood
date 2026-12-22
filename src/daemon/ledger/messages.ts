@@ -146,6 +146,7 @@ export interface LedgerMessagesOptions {
   requestTurnStop?: (p: Pending, id: SessionId, source: StopSource) => void;
   afterUserStop?: (p: Pending, session: AgentSessionRow) => void;
   nextStopId?: () => StopId;
+  onChecklistStored?: (p: Pending, session: AgentSessionRow) => void;
   onHubChecklist?: (p: Pending, session: AgentSessionRow, event: AgentChecklistEvent) => void;
 }
 
@@ -408,7 +409,11 @@ export function createLedgerMessages(
     event: { supersededBySteer?: true; interruptedTools?: readonly string[]; messageIds: readonly MessageId[] },
   ): void => recordSteerInterruptedIn(ctx, p, session, event);
 
-  const checklist = createLedgerChecklist(ctx, (p, session, fields) => insertAgentMessage(ctx, p, session, fields));
+  const checklist = createLedgerChecklist(ctx, (p, session, fields) => {
+    const inserted = insertAgentMessage(ctx, p, session, fields);
+    if (inserted) options.onChecklistStored?.(p, session);
+    return inserted;
+  });
   const checklistFromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest) => {
     const event = checklist.fromHub(p, session, request);
     options.onHubChecklist?.(p, session, event);
@@ -524,6 +529,7 @@ export function createLedgerMessages(
         }
         return;
       case "agent.tool_result":
+        if (event.parentToolUseId === undefined) checklist.settle(p, session, event);
         if (session.status !== "ended" && event.parentToolUseId === undefined) {
           sessions.finishTools(p, sessionId, event.toolUseIds, event.at);
         }
@@ -553,6 +559,7 @@ export function createLedgerMessages(
           meta: { toolUseId: event.toolUseId, name: event.name },
           dedupeKey: agentMessageDedupeKey(sessionId, event.uuid, event.toolUseId),
         });
+        if (inserted && event.parentToolUseId === undefined) checklist.noteTool(p, session, event.toolUseId);
         if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => {
             if (event.parentToolUseId === undefined) {
@@ -794,6 +801,7 @@ export function createLedgerMessages(
     turnReplyOf: (id: MessageId) => findTurnReply(db, id, getMessage, isPmConversation),
     transition,
     applyEvent,
+    checklist,
     checklistFromHub,
     stopChecklistReminderIn,
     settleTurn,

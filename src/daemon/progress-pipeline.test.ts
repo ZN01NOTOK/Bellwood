@@ -28,6 +28,8 @@ interface ReplayCase {
   action: "text" | "tool_use";
   startedAt?: number;
   pending?: true;
+  /** The tool call whose shell command replaces the list through `hub checklist set`. */
+  hubSet?: string;
 }
 
 const probeList = [{ title: "Read probe", status: "in_progress" }, { title: "Confirm marker", status: "pending" }];
@@ -120,6 +122,7 @@ async function replayVendor(vendor: AgentVendor, fixture: ReplayCase, nextFrames
   const unsubscribe = driver.onEvent((id, event) => {
     events.push(event);
     ledger.applyDriverEvent(id, event);
+    if (event.type === "agent.tool" && event.toolUseId === fixture.hubSet) ledger.hubCall(id, "checklist", { kind: "set", titles: ["New"] });
   });
   try {
     const received: WsServerMessage[] = [];
@@ -290,6 +293,23 @@ describe("progress pipeline across two turns", () => {
       const { page } = await replayVendor("claude", { ...cases.claude, frames: [...frames, ...ended] });
       expect(stored(page.messages)).toEqual(ledger);
       expect(shown(page.messages)).toEqual(expected);
+    }, 10_000);
+
+    const beforeSet = [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("old")];
+    it.each([
+      { name: "is confirmed afterwards", frames: [...beforeSet, read("set"), confirm("A", "1"), read("new")], listed: [["New:in_progress"]] },
+      { name: "never answers", frames: [...beforeSet, read("set"), read("new")], listed: [["New:in_progress"]] },
+      {
+        name: "is confirmed after a newer create",
+        frames: [...beforeSet, read("set"), create("C"), create("D"), confirm("D", "4"), confirm("A", "1"), read("new"), confirm("C", "3")],
+        listed: [["New:in_progress"], ["New:in_progress", "C:pending"], ["New:in_progress", "C:pending", "D:pending"]],
+      },
+    ])("a list set by command keeps out steps requested before it when the earlier create $name", async ({ frames, listed }) => {
+      const { page } = await replayVendor("claude", { ...cases.claude, frames: [...frames, ...ended], hubSet: "set" });
+      expect(stored(page.messages)).toEqual(listed);
+      expect(shown(page.messages)?.map(([title, , work]) => [title, work])).toEqual(
+        listed.at(-1)?.map((step) => step.startsWith("New") ? ["New", ["old", "set", "new"]] : [step[0], []]));
+      expect(page.messages.filter((message) => message.meta?.activity !== undefined)).toEqual([]);
     }, 10_000);
 
     it("keeps creation order across turns and ignores a confirmation from an ended turn", async () => {

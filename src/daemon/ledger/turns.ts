@@ -62,6 +62,8 @@ export interface RecoveryResend {
 export interface TurnsDeps {
   failureReasonOfTurn?(session: AgentSessionRow, event: TurnEndedEvent): string | null;
   closeTurnActivity(session: AgentSessionRow, turnId: TurnId, endedAt: number): void;
+  /** Lists steps still held back; runs before the turn ends so that they count as its output. */
+  releaseChecklist(p: Pending, session: AgentSessionRow): void;
   /** The source of a stop requested before the session's turn opened, so the turn it ends is recorded as stopped by it. */
   pendingStopSource(sessionId: SessionId): StopSource | null;
   /** Writes the `messages.status` projection for one input; supplied by the messages module, which owns the column. */
@@ -87,6 +89,7 @@ export interface LedgerTurns {
   /** Records the stop source. Inputs in a running turn stay unsettled until the terminal event. */
   requestStopIn(p: Pending, sessionId: SessionId, source: StopSource): void;
   recordOutputIn(p: Pending, session: AgentSessionRow, event: DriverEvent): void;
+  recordChecklistOutputIn(p: Pending, session: AgentSessionRow): void;
   recordFailedStartIn(p: Pending, session: AgentSessionRow, messageId: MessageId, reason: string): void;
   ownsInput(messageId: MessageId): boolean;
   stopInputIn(p: Pending, messageId: MessageId, source: StopSource | null): boolean;
@@ -186,16 +189,15 @@ function publishTurnSummary(db: LedgerContext["db"], p: Pending, turnId: TurnId)
   else p.changes[index] = change;
 }
 
-function recordTurnOutput(db: LedgerContext["db"], p: Pending, session: AgentSessionRow, event: DriverEvent): void {
-  if (event.type !== "agent.text" && event.type !== "agent.tool" && event.type !== "agent.checklist") return;
+function recordTurnOutput(db: LedgerContext["db"], p: Pending, session: AgentSessionRow, at: number, replies: boolean): void {
   const change = p.changes.findLast((c) => c.type === "message.created" && c.data.message.sessionId === session.id && c.data.message.sender === "agent");
   if (change?.type !== "message.created") return;
   const msg = change.data.message;
-  const reply = event.type === "agent.text" && event.parentToolUseId === undefined && msg.meta?.["handover"] !== true ? msg.id : null;
+  const reply = replies && msg.meta?.["handover"] !== true ? msg.id : null;
   const updated = db.get<{ id: TurnId }>(
     `UPDATE turns SET first_output_id = coalesce(first_output_id, ?), last_output_id = ?,
        reply_message_id = coalesce(?, reply_message_id), updated_at = ?
-     WHERE session_id = ? AND status = 'running' RETURNING id`, msg.id, msg.id, reply, event.at, session.id,
+     WHERE session_id = ? AND status = 'running' RETURNING id`, msg.id, msg.id, reply, at, session.id,
   );
   if (updated !== undefined) publishTurnSummary(db, p, updated.id);
 }
@@ -271,7 +273,10 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
   ) ?? null;
 
   const publishTurnIn = (p: Pending, turnId: TurnId) => publishTurnSummary(db, p, turnId);
-  const recordOutputIn = (p: Pending, session: AgentSessionRow, event: DriverEvent) => recordTurnOutput(db, p, session, event);
+  const recordOutputIn = (p: Pending, session: AgentSessionRow, event: DriverEvent) => {
+    if (event.type === "agent.text" || event.type === "agent.tool") recordTurnOutput(db, p, session, event.at, event.type === "agent.text" && event.parentToolUseId === undefined);
+  };
+  const recordChecklistOutputIn = (p: Pending, session: AgentSessionRow) => recordTurnOutput(db, p, session, now(), false);
   const open = (session: AgentSessionRow, cause: TurnCause, at: number, parent: TurnId | null) =>
     openTurn(db, session, cause, at, parent, deps.pendingStopSource(session.id));
 
@@ -351,6 +356,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
   }
 
   function settle(p: Pending, session: AgentSessionRow, event: TurnEndedEvent, previousRun: boolean, storedFacts?: LegacyTurnReplyFacts): SettledTurn | null {
+    if (!previousRun) deps.releaseChecklist(p, session);
     let legacy: LegacyTurnReplyFacts | undefined;
     if (previousRun && runningTurnOf(session.id) === null) {
       take(p, session, legacyInputsOf(db, session.id, event.messageIds), event.at);
@@ -389,6 +395,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
   }
 
   function settleExit(p: Pending, session: AgentSessionRow, event: Extract<DriverEvent, { type: "session.exited" | "driver.error" }>) {
+    if (event.type === "session.exited") deps.releaseChecklist(p, session);
     const turn = runningTurnOf(session.id);
     if (turn === null) {
       if (event.type === "session.exited" && event.reason === "startup_failed" && event.messageIds[0] !== undefined) {
@@ -480,7 +487,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
           source: "crash", stopRequested: turn.stopSource !== null });
       } else recordOutputIn(p, session, event);
     },
-    settle, settleExit, recordOutputIn, recordFailedStartIn, runningTurnOf, lastEndedTurnOf, turnOf, turnTakingInput, summariesFor: (id, messages) => summariesFor(db, id, messages), recoverAfterRestartIn,
+    settle, settleExit, recordOutputIn, recordChecklistOutputIn, recordFailedStartIn, runningTurnOf, lastEndedTurnOf, turnOf, turnTakingInput, summariesFor: (id, messages) => summariesFor(db, id, messages), recoverAfterRestartIn,
     publishTurnIn,
     sessionTurns: (id) => db.all<TurnRecord>(
       `SELECT ${TURN_COLUMNS} FROM turns t WHERE t.session_id = ? ORDER BY t.id DESC LIMIT ?`, id, TURN_HISTORY_MAX_PER_CONV,

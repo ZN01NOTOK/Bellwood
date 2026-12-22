@@ -104,6 +104,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: [
       "AGENTS.md",
       "docs/ui-standard.md",
+      "vite.config.ts",
       "test/ui-legacy-guard.ts",
       "test/ui-legacy-baseline.json",
       "src/web/**",

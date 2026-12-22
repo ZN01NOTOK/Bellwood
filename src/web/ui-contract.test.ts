@@ -1225,8 +1225,85 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
   it("matches legacy appearance and escape routes by file, reachability, kind and snippet", () => {
     const baseline = JSON.parse(readFileSync(join(REPO_ROOT, "test/ui-legacy-baseline.json"), "utf8")) as Record<string, number>;
-    const hits = legacyFindings(webFiles.map((path) => [relative(REPO_ROOT, path).replaceAll("\\", "/"), readFileSync(path, "utf8")]));
+    const files = [...webFiles, join(REPO_ROOT, "vite.config.ts")];
+    const hits = legacyFindings(files.map((path) => [relative(REPO_ROOT, path).replaceAll("\\", "/"), readFileSync(path, "utf8")]));
     expect(evaluateTightBaseline(hits, baseline)).toEqual([]);
+  });
+
+  it("charges the original TargetButton only until its implementation is activated in the registered file", () => {
+    const file = UI_PARTS.button;
+    const source = readFileSync(join(REPO_ROOT, file), "utf8");
+    const legacy = parseSync(file, source).program.body.find((node) =>
+      node.type === "ExportNamedDeclaration" && node.declaration?.type === "FunctionDeclaration" && node.declaration.id?.name === "Button",
+    )!;
+    const button = source.slice(legacy.start, legacy.end);
+    const reference = `export function TargetButton({ kind = "line", size = "default", busy = false, off = false, className, children, onClick, ...props }: TargetButtonProps) {
+  const still = busy || off;
+  return (
+    <button
+      data-kind={kind}
+      data-size={size}
+      data-off={off || undefined}
+      aria-busy={busy || undefined}
+      aria-disabled={still || undefined}
+      className={cn("t-button", className)}
+      {...props}
+      type="button"
+      onClick={(event) => {
+        if (still) event.preventDefault();
+        else onClick?.(event);
+      }}
+    >
+      <span className="t-button-label"><span className="t-button-text">{children}</span></span>
+      {busy && <span className="t-button-busy" aria-hidden="true"><Loader size="button" /></span>}
+    </button>
+  );
+}`;
+    const pending = { ...UI_PART_EXPORTS, button: { legacy: ["Button"], pending: ["TargetButton"] } };
+    const promoted: typeof UI_PART_EXPORTS = { ...UI_PART_EXPORTS, button: { legacy: ["Button"], target: ["TargetButton"] } };
+    const scan = (code: string, path: string = file, owners = promoted) =>
+      legacyFindings([[path, code]], owners).map(({ detail }) => detail);
+    const previous = scan(button);
+    const additions = scan(reference, file, pending);
+    expect(previous).toHaveLength(2);
+    expect(additions.map((detail) => detail.split(":")[0])).toEqual(["dynamic-class", "spread", "button"]);
+    expect(scan(button + reference)).toEqual(previous);
+    expect(scan(reference, "src/web/ui/other.tsx")).toEqual(additions);
+    expect(scan(reference.replace("export ", ""))).toEqual(additions);
+    expect(scan(reference.replace("TargetButton", "TargetOther"))).toEqual(additions);
+    const helper = reference.replace("export function TargetButton", "function helper");
+    expect(scan(helper + "\nexport function TargetButton() { return helper(); }")).toEqual(additions);
+    expect(scan(helper + "\nexport { helper as TargetButton };")).toEqual(additions);
+    const body = reference.slice(reference.indexOf("return ("), -1);
+    const changed = button.replace("return <Comp", `if (asChild) ${body}return <Comp`);
+    expect(scan(changed + reference)).toEqual([...additions, ...previous]);
+    expect(scan('export const TargetButton = () => <button {...props} />, helper = () => <div {...other} />;'))
+      .toEqual(["spread:{...other}"]);
+  });
+
+  it("follows shared build and runtime entry points and requires a desktop path for desktop ownership", () => {
+    const read = (path: string): [string, string] => [path, readFileSync(join(REPO_ROOT, path), "utf8")];
+    const manifest = "src/web/pwa-manifest.ts";
+    const desktop = "src/web/components/SettingsDialog.tsx";
+    const app: [string, string] = ["src/web/App.tsx", 'import "./components/SettingsDialog.tsx";'];
+    const dialog: [string, string] = [desktop, 'export const D = <div className="bg-white" />;'];
+    const entries = [read("vite.config.ts"), read(manifest), app, dialog];
+    const checks = (extra: [string, string][] = []) => legacyFindings([...entries, ...extra]).map(({ check }) => check);
+    expect(checks()).toEqual(['legacy-mobile:appearance:"#ffffff"', 'legacy-desktop:appearance:"bg-white"']);
+    expect(legacyFindings([dialog])[0]?.check).toMatch(/^legacy-unknown:/);
+    expect(checks([["src/web/main.tsx", "import(path)"]])).toContain('legacy-unknown:appearance:"bg-white"');
+    expect(checks([["src/web/main.tsx", 'export type { D } from "./components/SettingsDialog.tsx";']]))
+      .toContain('legacy-desktop:appearance:"bg-white"');
+    for (const [entry, code] of [
+      ["src/web/main.tsx", 'import("./barrel.ts")'],
+      ["src/web/sw.ts", "import(`./barrel.ts`)"],
+      ["src/web/mobile/m.ts", 'import("../" + "barrel.ts")'],
+    ] as const) {
+      expect(checks([
+        [entry, code],
+        ["src/web/barrel.ts", 'export { D } from "./components/SettingsDialog.tsx";'],
+      ])).toContain('legacy-mobile:appearance:"bg-white"');
+    }
   });
 
   it("never trades legacy hits across paths, kinds, snippets or mobile reachability", () => {

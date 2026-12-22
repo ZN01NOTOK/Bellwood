@@ -518,6 +518,7 @@ process.exit(code);
       "src/web/styles.css",
       "AGENTS.md",
       "docs/ui-standard.md",
+      "vite.config.ts",
       "test/ui-legacy-guard.ts",
       "test/ui-legacy-baseline.json",
       "src/web/components/NewPmDialog.tsx",

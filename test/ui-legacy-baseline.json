@@ -1323,7 +1323,7 @@
   "src/web/mobile/settings/VendorSyncPage.tsx#legacy-mobile:appearance:\"text-minor leading-snug text-muted-foreground\"": 1,
   "src/web/mobile/settings/VendorSyncPage.tsx#legacy-mobile:dynamic-class:className={DRAWER_BUTTON}": 2,
   "src/web/mobile/settings/VendorSyncPage.tsx#legacy-mobile:appearance:\"text-center text-minor text-foreground\"": 1,
-  "src/web/pwa-manifest.ts#legacy-desktop:appearance:\"#ffffff\"": 1,
+  "src/web/pwa-manifest.ts#legacy-mobile:appearance:\"#ffffff\"": 1,
   "src/web/shell-surfaces.tsx#legacy-mobile:factory:document.createElement(\"div\")": 1,
   "src/web/shell-surfaces.tsx#legacy-mobile:dynamic-class:className={className}": 1,
   "src/web/terminal-model.ts#legacy-mobile:appearance:\"#8994a5\"": 1,

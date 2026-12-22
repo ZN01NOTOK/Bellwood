@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 import { parseSync, Visitor, type Node } from "oxc-parser";
+import { UI_PART_EXPORTS, UI_PARTS } from "../src/shared/ui-target.ts";
+import { staticStringValue } from "./ast-guard.ts";
 import { lineNumberAt } from "./css-guard.ts";
 import type { HigGuardHit } from "./ui-hig-guard.ts";
 
@@ -12,35 +14,61 @@ const desktopEdges = new Set([
   "./ui/resizable.tsx",
 ]);
 
-function runtimeImports(file: string, mod: ReturnType<typeof parseSync>["module"]): string[] {
-  const imports = mod.staticImports
-    .filter(({ entries }) => !entries.length || entries.some((entry) => !entry.isType))
-    .map(({ moduleRequest }) => moduleRequest.value);
-  for (const { entries } of mod.staticExports) {
-    for (const entry of entries) if (!entry.isType && entry.moduleRequest) imports.push(entry.moduleRequest.value);
+function runtimeImports(file: string, mod: ReturnType<typeof parseSync>["module"], desktop: Set<string>): Set<string> {
+  const imports = new Set<string>();
+  for (const { entries, moduleRequest: { value } } of mod.staticImports) {
+    if (entries.length && entries.every((entry) => entry.isType)) continue;
+    if (!value.startsWith(".")) continue;
+    const path = posix.join(posix.dirname(file), value);
+    if (file === APP && desktopEdges.has(value)) desktop.add(path);
+    else imports.add(path);
   }
-  return imports
-    .filter((path) => path.startsWith(".") && !(file === APP && desktopEdges.has(path)))
-    .map((path) => posix.join(posix.dirname(file), path));
+  for (const { entries } of mod.staticExports) {
+    for (const entry of entries) {
+      const value = entry.moduleRequest?.value;
+      if (!entry.isType && value?.startsWith(".")) imports.add(posix.join(posix.dirname(file), value));
+    }
+  }
+  return imports;
 }
 
-function mobileFiles(edges: Map<string, string[]>): Set<string> {
-  const reachable = new Set([APP, ...[...edges.keys()].filter((path) => path.startsWith("src/web/mobile/"))]);
-  for (const file of reachable) {
-    for (const next of edges.get(file) ?? []) reachable.add(next);
+function followImports(roots: Set<string>, edges: Map<string, Set<string>>) {
+  for (const file of roots) {
+    for (const next of edges.get(file) ?? []) roots.add(next);
   }
-  return reachable;
+}
+
+type Program = ReturnType<typeof parseSync>["program"];
+
+function targetImplementations(file: string, program: Program, owners: typeof UI_PART_EXPORTS): Node[] {
+  const key = (Object.keys(UI_PARTS) as (keyof typeof UI_PARTS)[]).find((part) => UI_PARTS[part] === file);
+  const active = key && owners[key].target;
+  if (!active?.length) return [];
+  const implementations: Node[] = [];
+  for (const statement of program.body) {
+    if (statement.type !== "ExportNamedDeclaration") continue;
+    const decl = statement.declaration;
+    if (decl?.type === "FunctionDeclaration" && decl.id && active.includes(decl.id.name)) implementations.push(decl);
+    if (decl?.type !== "VariableDeclaration" || decl.kind !== "const") continue;
+    for (const { id, init } of decl.declarations) {
+      if (id.type === "Identifier" && active.includes(id.name) && init) implementations.push(init);
+    }
+  }
+  return implementations;
 }
 
 const appearance = /(?:^|[\s:])(?:bg-|text-|font-|leading-|tracking-|border(?:-|\b)|rounded|ring-|shadow|outline-|opacity-|fill-|stroke-|decoration-|animate-|transition-|duration-|ease-)|#[\da-f]{6}\b|var\(--/i;
 const interactive = /^(?:on(?:Click|DoubleClick|Key|Pointer|Mouse|Touch|Drag|Drop|Focus|Blur|Submit|Change|Input)|contentEditable|tabIndex)/;
 
-function findings(file: string, source: string, program: ReturnType<typeof parseSync>["program"]) {
+function findings(file: string, source: string, program: Program, owners: typeof UI_PART_EXPORTS, imports: Set<string>) {
   const hits: Omit<HigGuardHit, "check">[] = [];
+  const targets = targetImplementations(file, program, owners);
+  let unresolvedImport = false;
   let coveredUntil = 0;
   function record(kind: string, node: Node) {
     if (node.start < coveredUntil) return;
     coveredUntil = node.end;
+    if (targets.some((target) => target.start <= node.start && node.end <= target.end)) return;
     const fragment = source.slice(node.start, node.end).replace(/\s+/g, " ");
     hits.push({ file, line: lineNumberAt(source, node.start), detail: `${kind}:${fragment}` });
   }
@@ -74,26 +102,36 @@ function findings(file: string, source: string, program: ReturnType<typeof parse
       if (/(?:^|\.)(?:createElement|cloneElement|jsx|jsxs|jsxDEV)$/.test(callee)) record("factory", node);
     },
     ImportExpression(node) {
+      const path = staticStringValue(node.source);
+      if (path === null) unresolvedImport = true;
+      if (path?.startsWith(".")) imports.add(posix.join(posix.dirname(file), path));
       if (node.source.type !== "Literal") record("dynamic-import", node);
     },
   }).visit(program);
-  return hits;
+  return { hits, unresolvedImport };
 }
 
-export function legacyFindings(sources: Iterable<[string, string]>): HigGuardHit[] {
-  const edges = new Map<string, string[]>();
+export function legacyFindings(sources: Iterable<[string, string]>, owners = UI_PART_EXPORTS): HigGuardHit[] {
+  const edges = new Map<string, Set<string>>();
+  const desktop = new Set<string>();
+  const mobile = new Set([APP, "src/web/main.tsx", "src/web/sw.ts", "vite.config.ts"]);
+  const unresolved = new Set<string>();
   const hits: Omit<HigGuardHit, "check">[] = [];
   for (const [file, source] of sources) {
     const parsed = parseSync(file, source);
     if (parsed.errors.length) throw new Error(`${file}: ${parsed.errors[0]!.message}`);
-    const dependencies = runtimeImports(file, parsed.module);
-    for (const { moduleRequest } of parsed.module.dynamicImports) {
-      const path = source.slice(moduleRequest.start, moduleRequest.end);
-      if (/^["']\./.test(path)) dependencies.push(posix.join(posix.dirname(file), path.slice(1, -1)));
-    }
+    if (file.startsWith("src/web/mobile/")) mobile.add(file);
+    const dependencies = runtimeImports(file, parsed.module, desktop);
     edges.set(file, dependencies);
-    hits.push(...findings(file, source, parsed.program));
+    const found = findings(file, source, parsed.program, owners, dependencies);
+    if (found.unresolvedImport) unresolved.add(file);
+    if (file.startsWith("src/web/")) hits.push(...found.hits);
   }
-  const mobile = mobileFiles(edges);
-  return hits.map((hit) => ({ ...hit, check: `legacy-${mobile.has(hit.file) ? "mobile" : "desktop"}:${hit.detail}` }));
+  followImports(mobile, edges);
+  if ([...unresolved].some((file) => mobile.has(file))) desktop.clear();
+  else followImports(desktop, edges);
+  return hits.map((hit) => {
+    const scope = mobile.has(hit.file) ? "mobile" : desktop.has(hit.file) ? "desktop" : "unknown";
+    return { ...hit, check: `legacy-${scope}:${hit.detail}` };
+  });
 }

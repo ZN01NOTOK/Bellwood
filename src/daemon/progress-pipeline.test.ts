@@ -6,6 +6,7 @@ import { progressFrame, progressFrames, progressJsonLines } from "../../test/fix
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
 import { API_PATHS, checklistOf, type AgentVendor, type DriverEvent, type MessagesPage, type WsServerMessage } from "../shared/index.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
+import { turnProgress } from "../web/turn-progress.ts";
 import { createLedger } from "./ledger/index.ts";
 import { createSessionStore } from "./store/index.ts";
 import { openTestDb } from "./store/test-helpers.ts";
@@ -27,6 +28,8 @@ interface ReplayCase {
   action: "text" | "tool_use";
   startedAt?: number;
   pending?: true;
+  /** The tool call whose shell command replaces the list through `hub checklist set`. */
+  hubSet?: string;
 }
 
 const probeList = [{ title: "Read probe", status: "in_progress" }, { title: "Confirm marker", status: "pending" }];
@@ -119,6 +122,7 @@ async function replayVendor(vendor: AgentVendor, fixture: ReplayCase, nextFrames
   const unsubscribe = driver.onEvent((id, event) => {
     events.push(event);
     ledger.applyDriverEvent(id, event);
+    if (event.type === "agent.tool" && event.toolUseId === fixture.hubSet) ledger.hubCall(id, "checklist", { kind: "set", titles: ["New"] });
   });
   try {
     const received: WsServerMessage[] = [];
@@ -208,6 +212,119 @@ describe("progress pipeline across two turns", () => {
     expect(steps(page.messages.slice(0, start))).toEqual(["Read marker", "Confirm marker", "Report marker"].map((title) => [title, "completed"]));
     expect(steps(page.messages.slice(start))).toEqual(["Check symbol", "Confirm symbol", "Report symbol"].map((title) => [title, "completed"]));
   }, 10_000);
+
+  describe("claude: parallel creates confirmed out of order", () => {
+    const call = (id: string, name: string, input: object) => ({
+      type: "assistant", uuid: `use-${id}`, parent_tool_use_id: null, message: { content: [{ type: "tool_use", id, name, input }] },
+    });
+    const create = (id: string) => call(id, "TaskCreate", { subject: id });
+    const update = (id: string, taskId: string, status: string) => call(id, "TaskUpdate", { taskId, status });
+    const answer = (id: string, output: unknown) => ({
+      type: "user", uuid: `result-${id}`, parent_tool_use_id: null, tool_use_result: output,
+      message: { content: [{ type: "tool_result", tool_use_id: id, content: "done" }] },
+    });
+    const confirm = (id: string, taskId: string) => answer(id, { task: { id: taskId } });
+    const read = (id: string) => call(id, "Read", { file_path: `${id}.txt` });
+    const ended = progressFrames<{ type: string }>("claude-task-tools.live.jsonl").filter((frame) => frame.type === "result");
+
+    const stored = (messages: MessagesPage["messages"]) =>
+      messages.map(checklistOf).filter((items) => items !== null).map((items) => items.map(({ title, status }) => `${title}:${status}`));
+    const shown = (messages: MessagesPage["messages"]) =>
+      turnProgress(messages.filter(({ kind }) => kind === "tool"), messages.filter(({ kind }) => kind === "checklist"))
+        .steps?.map(({ item, process }) => [item.title, item.status, process.map(({ meta }) => meta?.toolUseId)]);
+
+    it.each([
+      {
+        name: "work done before the earlier confirmation stays with its step",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), confirm("A", "1")],
+        ledger: [["A:pending"], ["A:pending", "B:in_progress"]],
+        page: [["A", "pending", []], ["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "a step that also finished before the earlier confirmation keeps its work",
+        frames: [
+          create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), update("finish", "2", "completed"),
+          confirm("A", "1"), update("next", "1", "in_progress"), read("later"),
+        ],
+        ledger: [["A:pending"], ["A:pending", "B:completed"], ["A:in_progress", "B:completed"]],
+        page: [["B", "completed", ["work"]], ["A", "in_progress", ["later"]]],
+      },
+      {
+        name: "each held step keeps only the work done while it was active",
+        frames: [
+          create("A"), create("B"), create("C"), confirm("C", "3"), confirm("B", "2"),
+          update("start-B", "2", "in_progress"), read("b1"), read("b2"), update("done-B", "2", "completed"),
+          update("start-C", "3", "in_progress"), read("c1"), confirm("A", "1"), read("c2"),
+        ],
+        ledger: [["A:pending"], ["A:pending", "B:completed"], ["A:pending", "B:completed", "C:in_progress"]],
+        page: [["B", "completed", ["b1", "b2"]], ["A", "pending", []], ["C", "in_progress", ["c1", "c2"]]],
+      },
+      {
+        name: "work done before a step's own confirmation belongs to it once it is confirmed",
+        frames: [create("A"), create("B"), confirm("A", "1"), update("start", "2", "in_progress"), read("work"), confirm("B", "2")],
+        ledger: [["A:pending"], ["A:pending", "B:in_progress"]],
+        page: [["A", "pending", []], ["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "an earlier create that fails releases the confirmed step with its work",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), answer("A", "Error: denied")],
+        ledger: [["B:in_progress"]],
+        page: [["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "an earlier create that never answers releases the confirmed step when the turn ends",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work")],
+        ledger: [["B:in_progress"]],
+        page: [["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "deleting an unknown task does not delete one created afterwards",
+        frames: [create("A"), update("stray", "2", "deleted"), create("B"), confirm("B", "2"), confirm("A", "1")],
+        ledger: [["A:pending"], ["A:pending", "B:pending"]],
+        page: [["A", "pending", []], ["B", "pending", []]],
+      },
+      {
+        name: "deleting a held step keeps it out of the list",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("drop", "2", "deleted"), confirm("A", "1")],
+        ledger: [["A:pending"]],
+        page: [["A", "pending", []]],
+      },
+    ])("$name", async ({ frames, ledger, page: expected }) => {
+      const { page } = await replayVendor("claude", { ...cases.claude, frames: [...frames, ...ended] });
+      expect(stored(page.messages)).toEqual(ledger);
+      expect(shown(page.messages)).toEqual(expected);
+    }, 10_000);
+
+    const beforeSet = [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("old")];
+    it.each([
+      { name: "is confirmed afterwards", frames: [...beforeSet, read("set"), confirm("A", "1"), read("new")], listed: [["New:in_progress"]] },
+      { name: "never answers", frames: [...beforeSet, read("set"), read("new")], listed: [["New:in_progress"]] },
+      {
+        name: "is confirmed after a newer create",
+        frames: [...beforeSet, read("set"), create("C"), create("D"), confirm("D", "4"), confirm("A", "1"), read("new"), confirm("C", "3")],
+        listed: [["New:in_progress"], ["New:in_progress", "C:pending"], ["New:in_progress", "C:pending", "D:pending"]],
+      },
+    ])("a list set by command keeps out steps requested before it when the earlier create $name", async ({ frames, listed }) => {
+      const { page } = await replayVendor("claude", { ...cases.claude, frames: [...frames, ...ended], hubSet: "set" });
+      expect(stored(page.messages)).toEqual(listed);
+      expect(shown(page.messages)?.map(([title, , work]) => [title, work])).toEqual(
+        listed.at(-1)?.map((step) => step.startsWith("New") ? ["New", ["old", "set", "new"]] : [step[0], []]));
+      expect(page.messages.filter((message) => message.meta?.activity !== undefined)).toEqual([]);
+    }, 10_000);
+
+    it("keeps creation order across turns and ignores a confirmation from an ended turn", async () => {
+      const frames = [create("A"), create("lost"), create("B"), create("C"), confirm("C", "4"), confirm("B", "3"), confirm("A", "1"), ...ended];
+      const next = [confirm("lost", "2"), update("finish", "4", "completed"), ...ended];
+      const { page } = await replayVendor("claude", { ...cases.claude, frames }, next);
+      expect(stored(page.messages)).toEqual([
+        ["A:pending"],
+        ["A:pending", "B:pending"],
+        ["A:pending", "B:pending", "C:pending"],
+        ["A:pending", "B:pending", "C:completed"],
+      ]);
+      expect(shown(page.messages.slice(page.messages.findLastIndex(({ sender }) => sender === "user")))?.map(([title]) => title)).toEqual(["C", "A", "B"]);
+    }, 10_000);
+  });
 
   it("codex: a repeated checklist title remains visible after completion", async () => {
     const frames = progressFrames<unknown>("codex-repeat-1.live.jsonl");

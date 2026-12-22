@@ -243,6 +243,20 @@ describe("what a view may write", () => {
     expect(body('<Menu trigger={<TargetIconButton aria-label="More"><Plus /></TargetIconButton>} />')).toEqual([]);
     expect(body('<TargetButton {...(open ? commandListProps("x") : {})}>Go</TargetButton>')).toEqual([]);
     expect(body("<Menu trigger={<button>Go</button>} />")).toEqual(["tag"]);
+    expect(body('<Popover><PopoverTrigger asChild {...(open ? { asChild: false } : {})}><TargetButton>Go</TargetButton></PopoverTrigger></Popover>')).toEqual(["trigger"]);
+    expect(body('<Popover><PopoverTrigger {...(open ? { asChild: true } : {})}><TargetButton>Go</TargetButton></PopoverTrigger></Popover>')).toEqual(["trigger"]);
+  });
+
+  it("checks each branch of spread props by itself", () => {
+    const spread = (value: string, before = "") => body(`<TargetButton {...(${value})}>Go</TargetButton>`, before);
+    for (const value of ['open ? commandListProps("x") : { disabled: true }', 'open ? commandListProps("x") : undefined', 'open && commandListProps("x")', 'open ? {} : rows ? commandListProps("x") : commandListProps("y")']) expect(spread(value), value).toEqual([]);
+    expect(spread('open ? commandListProps("x") : { style: { color: "red" } }')).toEqual(["attribute"]);
+    expect(spread('open ? { className: "flex" } : commandListProps("x")')).toEqual(["attribute"]);
+    expect(spread('open ? commandListProps("x") : rows ? {} : { "data-look": "old" }')).toEqual(["attribute"]);
+    expect(spread('open ? commandListProps("x") : plain', 'const plain = { style: {} };')).toEqual(["attribute"]);
+    expect(spread('open ? commandListProps("x") : makeProps()')).toEqual(["spread"]);
+    expect(spread('open ? commandListProps("x") : rest')).toEqual(["spread"]);
+    expect(body('<div {...(open ? commandListProps("x") : {})} />')).toEqual(["spread"]);
   });
 
   it("stops drawing through the DOM", () => {
@@ -264,6 +278,8 @@ describe("the end of a settings row", () => {
     import { TargetSelect } from "../../ui/select.tsx";
     import { Loader } from "../../ui/loader.tsx";
     import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
+    import { Menu, MenuItem } from "../../ui/menu.tsx";
+    import { Plus } from "../../ui/target-icons.ts";
     ${before}
     export const View = ({ name, busy, copy, control, end, rows }) => <section>${around}<TargetSettingsRow label="Name" ${props} /></section>;`);
   const select = '<TargetSelect label="Mode" />';
@@ -285,6 +301,8 @@ describe("the end of a settings row", () => {
     ["another inline action", 'inlineAction={{ kind: "delete", label: "Delete", onClick: copy }}'],
     ["an icon as an inline action", 'inlineAction={<TargetIconButton aria-label="Copy" />}'],
     ["an inline action with more", 'inlineAction={{ kind: "copy", label: "Copy", onClick: copy, icon: name }}'],
+    ["a button in an inline action", 'inlineAction={{ kind: "copy", label: <TargetButton>Copy</TargetButton>, onClick: copy }}'],
+    ["a button hidden in the value", "value={<>{inner}</>}", "const inner = <TargetIconButton />;"],
     ["an inline action from props", "inlineAction={end}"],
     ["an inline kind from props", 'inlineAction={{ kind: name, label: "Copy", onClick: copy }}'],
     ["two controls in a fragment", `control={<>${select}${select}</>}`],
@@ -295,8 +313,45 @@ describe("the end of a settings row", () => {
     ["a control as the value", `value={${select}}`],
     ["controls made from a list as the value", `value={rows.map((r) => ${select})}`],
     ["children", `>${select}</TargetSettingsRow><TargetSettingsRow label="B"`],
-  ])("stops %s", (_name, props) => {
-    expect(row(props)).toEqual(["settings-row"]);
+  ])("stops %s", (_name, props, before = "") => {
+    expect(row(props, before)).toContain("settings-row");
+  });
+
+  const nested = "<TargetButton><TargetButton>Go</TargetButton></TargetButton>";
+  const popover = (trigger: string, rest = "<TargetPopoverContent>a</TargetPopoverContent>") => `<Popover><PopoverTrigger asChild>${trigger}</PopoverTrigger>${rest}</Popover>`;
+  const held: [string, string, string?][] = [
+    ["a button in a button", nested],
+    ["a menu in a button", `<TargetButton><span>${select}</span></TargetButton>`],
+    ["a button in one state", "<TargetButton>{busy ? <TargetIconButton /> : name}</TargetButton>"],
+    ["buttons from a list", "<TargetButton>{rows.map((r) => <TargetIconButton key={r} />)}</TargetButton>"],
+    ["a button in a constant", "<TargetButton>{inner}</TargetButton>", "const inner = <TargetIconButton />;"],
+    ["a button from a function", "<TargetButton>{draw()}</TargetButton>", "const draw = () => <TargetIconButton />;"],
+    ["a button as the children prop", "<TargetButton children={<TargetIconButton />} />"],
+    ["a button in spread children", "<TargetButton {...{ children: <TargetIconButton /> }} />"],
+    ["a button in the button of a menu", `<Menu trigger={${nested}}><MenuItem name="a" /></Menu>`],
+    ["a button in the button of a popover", popover(nested)],
+    ["a button beside a popover", popover("<TargetButton>Go</TargetButton>", "<TargetButton>Go</TargetButton>")],
+    ["a menu on a menu", '<Menu trigger={<Menu trigger={<TargetButton>Go</TargetButton>} />} />'],
+    ["a menu whose button is not in the view", "<Menu trigger={end} />"],
+    ["a menu whose button is spread", "<Menu {...{ trigger: end }} />"],
+  ];
+  const HEAD = '<span id="who">Who</span>';
+  it.each(held)("stops %s, in a row and under a heading", (_name, control, before = "") => {
+    expect(row(`control={${control}}`, before)).toContain("settings-row");
+    expect(row(`columns={[{ headerId: "who", control: ${control} }]}`, before, HEAD)).toContain("settings-row");
+  });
+
+  it.each([
+    ["text and an icon", "<TargetButton><Plus /><span>{name}</span></TargetButton>"],
+    ["a loader in one state", "<TargetButton>{busy ? <Loader /> : name}</TargetButton>"],
+    ["a menu", '<Menu trigger={<TargetIconButton aria-label="More"><Plus /></TargetIconButton>}><MenuItem name="a" /></Menu>'],
+    ["a menu with one of two buttons", "<Menu trigger={busy ? <TargetButton>Go</TargetButton> : <TargetIconButton />} />"],
+    ["a popover with actions of its own", popover("<TargetButton>Go<Plus /></TargetButton>", "<TargetPopoverContent><TargetButton>A</TargetButton><TargetButton>B</TargetButton></TargetPopoverContent>")],
+    ["a popover with content in one state", popover("<TargetButton>Go</TargetButton>", "{busy && <TargetPopoverContent>a</TargetPopoverContent>}")],
+    ["a handler that hands over content", "<TargetButton onClick={() => copy(<TargetButton>Undo</TargetButton>)}>Go</TargetButton>"],
+  ])("allows %s, in a row and under a heading", (_name, control) => {
+    expect(row(`control={${control}}`)).toEqual([]);
+    expect(row(`columns={[{ headerId: "who", control: ${control} }]}`, "", HEAD)).toEqual([]);
   });
 
   const heads = '<header><span id="who">Who</span><span id="what">What</span></header>';
@@ -446,9 +501,63 @@ describe("what connects old and new code", () => {
     expect(check({ "src/web/next/index.tsx": 'export const Desktop = () => <button>a</button>;' })).toEqual(["next/index.tsx tag"]);
   });
 
-  it("keeps target parts out of mobile, and the target look out of old code", () => {
-    expect(check({ "src/web/mobile/Page.tsx": 'import { TargetButton } from "../ui/button.tsx"; export const Page = () => <TargetButton />;' })).toEqual(["mobile/Page.tsx mobile"]);
-    expect(check({ "src/web/mobile/Page.tsx": 'import { Button } from "../ui/button.tsx"; export const Page = () => <Button />;' })).toEqual([]);
+  const outgoing = (dir: string, code: string, extra: Record<string, string> = {}) =>
+    check({ [`src/web/${dir}/RowTest.tsx`]: code, "src/web/App.tsx": `import { RowTest } from "./${dir}/RowTest.tsx"; export const App = () => <RowTest />;`, ...extra });
+  const named = 'import { TargetButton } from "../ui/button.tsx"; export const RowTest = () => <TargetButton />;';
+  const barrel = (code: string) => ({ "src/web/barrel.ts": code });
+
+  it.each<[string, string, Record<string, string>?]>([
+    ["by name", named],
+    ["under another name", 'import { TargetButton as Go } from "../ui/button.tsx"; export const RowTest = () => <Go />;'],
+    ["as a value", 'import { TargetButton } from "../ui/button.tsx"; const parts = { go: TargetButton }; export const RowTest = () => <parts.go />;'],
+    ["through a barrel", 'import { Go } from "../barrel.ts"; export const RowTest = () => <Go />;', barrel('export { TargetButton as Go } from "./ui/button.tsx";')],
+    ["through a star", 'import { TargetButton } from "../barrel.ts"; export const RowTest = () => <TargetButton />;', barrel('export * from "./ui/button.tsx";')],
+    ["from a namespace", 'import * as ui from "../ui/button.tsx"; export const RowTest = () => <ui.TargetButton>Go</ui.TargetButton>;'],
+    ["from a namespace of a barrel", 'import * as ui from "../barrel.ts"; export const RowTest = () => <ui.TargetButton />;', barrel('export * from "./ui/button.tsx";')],
+    ["from an exported namespace", 'import { ui } from "../barrel.ts"; export const RowTest = () => <ui.TargetButton />;', barrel('export * as ui from "./ui/button.tsx";')],
+    ["from a namespace in a namespace", 'import * as all from "../barrel.ts"; export const RowTest = () => <all.ui.TargetButton />;', barrel('import * as ui from "./ui/button.tsx"; export { ui };')],
+    ["taken out of a namespace", 'import * as ui from "../ui/button.tsx"; const { TargetButton: Go } = ui; export const RowTest = () => <Go />;'],
+    ["from a renamed namespace", 'import * as ui from "../ui/button.tsx"; const other = ui; const Go = other["TargetButton"]; export const RowTest = () => <Go />;'],
+    ["from a namespace that is handed on", 'import * as ui from "../ui/button.tsx"; export const RowTest = ({ name }) => { const Go = ui[name]; return <Go />; };'],
+    ["on demand", 'export const RowTest = async () => { const { TargetButton } = await import("../ui/button.tsx"); return <TargetButton />; };'],
+    ["on demand in a callback", 'import { lazy } from "react"; export const RowTest = lazy(() => import("../ui/button.tsx").then((ui) => ({ default: ui.TargetButton })));'],
+    ["while it is pending", 'import { TargetTextarea } from "../ui/input.tsx"; export const RowTest = () => <TargetTextarea />;'],
+  ])("keeps a target part out of the outgoing desktop and mobile when it is taken %s", (_name, code, extra) => {
+    for (const dir of ["mobile", "components"]) expect(outgoing(dir, code, extra), dir).toEqual([`${dir}/RowTest.tsx outgoing`]);
+  });
+
+  it("keeps a target part out of the app itself and of code between old files", () => {
+    expect(check({ "src/web/App.tsx": 'import { TargetButton } from "./ui/button.tsx"; export const App = () => <TargetButton />;' })).toEqual(["App.tsx outgoing"]);
+    expect(outgoing("components", 'import { Inner } from "../inner.tsx"; export const RowTest = () => <Inner />;', { "src/web/inner.tsx": named.replace("../ui", "./ui").replace("RowTest", "Inner") })).toEqual(["inner.tsx outgoing"]);
+  });
+
+  it.each<[string, string, Record<string, string>?]>([
+    ["old parts", 'import { Button } from "../ui/button.tsx"; export const RowTest = () => <Button />;'],
+    ["old parts beside target parts in a namespace", 'import * as ui from "../ui/button.tsx"; const { Button } = ui; export const RowTest = () => <ui.Button><Button /></ui.Button>;'],
+    ["old parts on demand", 'import { lazy } from "react"; export const RowTest = lazy(() => import("../ui/button.tsx").then(({ Button }) => ({ default: Button })));'],
+    ["old parts on demand by member", 'import { lazy } from "react"; export const RowTest = lazy(() => import("../ui/button.tsx").then((ui) => ({ default: ui.Button })));'],
+    ["old parts of a star", 'import { Button } from "../barrel.ts"; export const RowTest = () => <Button />;', barrel('export * from "./ui/button.tsx";')],
+    ["shared parts", 'import { Popover, PopoverTrigger } from "../ui/popover.tsx"; export const RowTest = () => <Popover><PopoverTrigger>a</PopoverTrigger></Popover>;'],
+    ["types", 'import type { TargetButton } from "../ui/button.tsx"; import { type TargetIconButton } from "../ui/button.tsx"; type A = typeof TargetButton | typeof TargetIconButton | import("../ui/button.tsx").Props; export const RowTest = (props: A) => null;'],
+    ["a namespace for its types", 'import * as ui from "../ui/button.tsx"; export const RowTest = (props: typeof ui.TargetButton) => null;'],
+    ["a namespace without target parts", 'import * as data from "../data.ts"; export const RowTest = () => String(data);'],
+  ])("lets the outgoing desktop and mobile use %s", (_name, code, extra) => {
+    for (const dir of ["mobile", "components"]) expect(outgoing(dir, code, extra), dir).toEqual([]);
+  });
+
+  it("stops an old or shared export of a part file that draws a target part", () => {
+    const part = (code: string) => check({ "src/web/ui/popover.tsx": `import { TargetButton } from "./button.tsx"; ${code}` }, { ...owners, popover: { target: ["TargetPopoverContent"], shared: ["Popover"], legacy: ["PopoverContent"] } });
+    expect(part("export const TargetPopoverContent = () => <TargetButton />; export const PopoverContent = () => <div />;")).toEqual([]);
+    expect(part("export const PopoverContent = () => <TargetButton />;")).toEqual(["ui/popover.tsx outgoing"]);
+    expect(part("export const Popover = () => <TargetButton />;")).toEqual(["ui/popover.tsx outgoing"]);
+    expect(part("const Inner = () => <TargetButton />; export const PopoverContent = () => <Inner />;")).toEqual(["ui/popover.tsx outgoing"]);
+    expect(part("export const TargetPopoverContent = () => <div />; export const PopoverContent = TargetPopoverContent;")).toEqual(["ui/popover.tsx outgoing"]);
+    expect(part("const Inner = () => <div />; export { Inner as TargetPopoverContent }; export const PopoverContent = () => <Inner />;")).toEqual(["ui/popover.tsx outgoing"]);
+    expect(part("export { TargetButton as PopoverContent };")).toEqual(["ui/popover.tsx outgoing"]);
+    expect(check({ "src/web/ui/icons.ts": 'export { Plus } from "./target-icons.ts";' })).toEqual(["ui/icons.ts outgoing"]);
+  });
+
+  it("keeps the target look out of old code", () => {
     expect(check({ "src/web/old.tsx": 'export const Old = () => <p className="flex t-button">a</p>;' })).toEqual(["old.tsx look"]);
     expect(check({ "src/web/styles.css": ".old { color: var(--t-ink); }" })).toEqual(["styles.css look"]);
     expect(check({ "src/web/styles.css": ".old { color: var(--ink); }", "src/web/ui/target.css": ":root { --t-ink: red; }" })).toEqual([]);

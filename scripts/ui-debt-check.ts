@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { UI_PART_EXPORTS } from "../src/shared/ui-target.ts";
-import { parseUiModule, readUiFiles } from "../test/ui-graph.ts";
+import { parseUiModule } from "../test/ui-graph.ts";
 import type { HigGuardHit } from "../test/ui-hig-guard.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -12,16 +12,22 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 type Owners = typeof UI_PART_EXPORTS;
 type Paths = Readonly<Record<string, string>>;
 
-/** The old UI at one commit, with the scanner and the registry that commit came with. */
+type Files = ReadonlyMap<string, string>;
+
+/** The old UI at one commit, with the file reader, the scanner and the registry that commit came with. */
 export interface DebtSnapshot {
-  readonly files: ReadonlyMap<string, string>;
+  readonly root: string;
+  /** What this commit reads of its own tree. */
+  readonly files: Files;
+  /** Finds the files of any tree the way this commit does. */
+  readonly read: (root: string) => Files;
   readonly owners: Owners;
   readonly parts: Paths;
   readonly toBuild: Paths;
   readonly legacyParts: Paths;
   /** The hand-kept counts, by name. */
   readonly baselines: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  readonly scan: (files: ReadonlyMap<string, string>, owners: Owners) => HigGuardHit[];
+  readonly scan: (files: Files, owners: Owners) => HigGuardHit[];
 }
 
 function countByKind(hits: readonly HigGuardHit[]): Map<string, number> {
@@ -40,13 +46,12 @@ function debtIncreases(base: DebtSnapshot, head: DebtSnapshot): string[] {
   const known = new Set(Object.values(base.parts));
   const newParts = new Set(Object.values(head.parts).filter((file) => !known.has(file)));
   const problems = new Set<string>();
-  const sources = (snapshot: DebtSnapshot) => new Map([...snapshot.files].filter(([file]) => /\.tsx?$/.test(file)));
-  const [baseSources, headSources] = [sources(base), sources(head)];
-  // The scanner from the base still counts when this change makes the scanner see less.
-  for (const { scan } of [head, base]) {
-    const before = countByKind(scan(baseSources, base.owners));
-    const hits = scan(headSources, head.owners);
-    const after = countByKind(scan === base.scan && scan !== head.scan ? hits.filter(({ file }) => !newParts.has(file)) : hits);
+  const count = ({ read, scan }: DebtSnapshot, tree: DebtSnapshot): HigGuardHit[] => scan(new Map([...read(tree.root)].filter(([file]) => /\.tsx?$/.test(file))), tree.owners);
+  // Each commit finds and scans the files of both trees by itself, so a change that makes its own reader or scanner see less still meets the ones of the base.
+  for (const tools of [head, base]) {
+    const before = countByKind(count(tools, base));
+    const hits = count(tools, head);
+    const after = countByKind(tools === base ? hits.filter(({ file }) => !newParts.has(file)) : hits);
     for (const [key, count] of after) {
       const allowed = before.get(key) ?? 0;
       if (count > allowed) problems.add(`${key}: ${count}, was ${allowed}. Old UI may only shrink, and files or kinds never pay for each other.`);
@@ -63,7 +68,7 @@ function statusOfNames(owners: Owners): Map<string, Status> {
 }
 
 /** The text of a declaration without its name, so a renamed copy still matches. */
-function bodiesOf(files: DebtSnapshot["files"], file: string | undefined): Map<string, string> {
+function bodiesOf(files: Files, file: string | undefined): Map<string, string> {
   const source = file === undefined ? undefined : files.get(file);
   if (source === undefined) return new Map();
   return new Map([...parseUiModule(file!, source).decls].map(([name, { start, end }]) => [name, source.slice(start, end).replace(new RegExp(`\\b${name}\\b`, "g"), "").replace(/\s+/g, " ")]));
@@ -71,11 +76,12 @@ function bodiesOf(files: DebtSnapshot["files"], file: string | undefined): Map<s
 
 function relabelledParts(base: DebtSnapshot, head: DebtSnapshot): string[] {
   const before = statusOfNames(base.owners);
+  const files = base.read(head.root);
   return Object.entries(head.parts).flatMap(([key, file]) => {
     const names = (head.owners[key as keyof Owners]?.target ?? []).filter((name) => before.get(name) !== "target");
     if (names.length === 0) return [];
     const old = bodiesOf(base.files, base.parts[key]);
-    const now = bodiesOf(head.files, file);
+    const now = bodiesOf(files, file);
     return names.flatMap((name) => [...old].filter(([, body]) => body === now.get(name)).map(([was]) => `${name}: old code cannot become target by renaming ${was}.`));
   });
 }
@@ -109,14 +115,35 @@ function registryProblems(base: DebtSnapshot, head: DebtSnapshot): string[] {
 /** Says what grew in the old UI between two commits. Nothing here reads the baseline file that a change can edit. */
 export const compareDebt = (base: DebtSnapshot, head: DebtSnapshot): string[] => [...debtIncreases(base, head), ...registryProblems(base, head), ...relabelledParts(base, head)];
 
+/** Reads the sources of a base from before test/ui-graph.ts, whose own reader sat inside a test. */
+function readEarlierSources(root: string): Files {
+  const files = new Map<string, string>();
+  for (const dir of ["src/web", "src/shared"]) {
+    for (const entry of readdirSync(join(root, dir), { recursive: true, withFileTypes: true })) {
+      const path = relative(root, join(entry.parentPath, entry.name)).split(sep).join("/");
+      if (entry.isFile() && /\.tsx?$/.test(path) && !/\.test\.tsx?$|\/bench\/|\/(?:test|fake)-[^/]*$|fixture[^/]*$/.test(path)) files.set(path, readFileSync(join(root, path), "utf8"));
+    }
+  }
+  return files.set("vite.config.ts", readFileSync(join(root, "vite.config.ts"), "utf8"));
+}
+
 export async function readSnapshot(root: string): Promise<DebtSnapshot> {
   const load = (path: string) => import(pathToFileURL(join(root, path)).href);
   const [target, guard, hig] = await Promise.all([load("src/shared/ui-target.ts"), load("test/ui-legacy-guard.ts"), load("test/ui-hig-guard.ts")]);
-  const required = { owners: target.UI_PART_EXPORTS, parts: target.UI_PARTS, toBuild: target.UI_PARTS_TO_BUILD, legacyParts: target.LEGACY_UI_PARTS, scan: guard.legacyFindings };
+  const read: DebtSnapshot["read"] = existsSync(join(root, "test/ui-graph.ts")) ? (await load("test/ui-graph.ts")).readUiFiles : readEarlierSources;
+  const required = {
+    read,
+    scan: guard.legacyFindings,
+    owners: target.UI_PART_EXPORTS,
+    parts: target.UI_PARTS,
+    toBuild: target.UI_PARTS_TO_BUILD,
+    legacyParts: target.LEGACY_UI_PARTS,
+  };
   for (const [name, value] of Object.entries(required)) if (!value) throw new Error(`${root} has no ${name}`);
   return {
     ...required,
-    files: readUiFiles(root),
+    root,
+    files: read(root),
     baselines: { css: hig.TRANSITIONAL_CSS_BASELINE, spacing: hig.TRANSITIONAL_TSX_SPACING_BASELINE, "own parts": hig.OWN_PART_BASELINE },
   };
 }

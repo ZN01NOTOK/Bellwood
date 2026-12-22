@@ -1,5 +1,5 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,7 +19,9 @@ const files = (extra: Record<string, string> = {}) =>
   }));
 
 const snapshot = (extra: Record<string, string> = {}, changes: Partial<DebtSnapshot> = {}): DebtSnapshot => ({
+  root: JSON.stringify(extra),
   files: files(extra),
+  read: (root) => files(JSON.parse(root) as Record<string, string>),
   owners: UI_PART_EXPORTS,
   parts: UI_PARTS,
   toBuild: UI_PARTS_TO_BUILD,
@@ -54,6 +56,20 @@ describe("what may change in the old UI", () => {
   it("still counts with the scanner of the base when the change blinds its own", () => {
     const extra = { "src/web/extra.tsx": "export const Extra = () => <p>a</p>;" };
     expect(compareDebt(base, snapshot(extra, { scan: () => [] }))).toEqual([expect.stringContaining("src/web/extra.tsx renders: 1, was 0")]);
+  });
+
+  it("still finds files with the reader of the base when the change reads less", () => {
+    const extra = { "src/web/extra/Row.tsx": "export const Row = () => <button>a</button>;" };
+    const read = (root: string) => new Map([...files(JSON.parse(root) as Record<string, string>)].filter(([file]) => !file.includes("/extra/")));
+    const head = snapshot(extra, { read, files: read(JSON.stringify(extra)) });
+    expect(compareDebt(base, head)).toEqual([expect.stringContaining("src/web/extra/Row.tsx renders: 1, was 0")]);
+    expect(compareDebt(snapshot(extra), snapshot({}, { read }))).toEqual([]);
+  });
+
+  it("sees a relabelled part in a file that the change no longer reads", () => {
+    const owner = { target: ["TargetButton"], legacy: ["buttonVariants"], pending: ["TargetIconButton"] };
+    const after = snapshot({ [UI_PARTS.button]: BUTTON.replace("Button", "TargetButton") }, { owners: button(owner), files: new Map(), read: () => new Map() });
+    expect(compareDebt(base, after)).toContain("TargetButton: old code cannot become target by renaming Button.");
   });
 
   it("lets a stricter scanner find more in both commits, and counts what it finds only in the change", () => {
@@ -135,5 +151,57 @@ describe("the command", () => {
       rmSync(repo, { recursive: true, force: true });
       if (dir) rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  const GUARDS = ["scripts/ui-debt-check.ts", "test/ui-graph.ts", "test/ui-legacy-guard.ts", "test/ui-hig-guard.ts", "test/ast-guard.ts", "test/css-guard.ts", "src/shared/ui-target.ts", "src/shared/ui-tokens.ts"];
+  const ROW = { "src/web/extra/Row.tsx": "export const Row = () => <button>a</button>;" };
+  // The scanner of a base from before test/ui-graph.ts.
+  const EARLIER = {
+    "test/ui-graph.ts": null,
+    "test/ui-legacy-guard.ts": 'export const legacyFindings = (sources: Iterable<[string, string]>) => [...sources].flatMap(([file, source]) => [...source.matchAll(/<button/g)].map(() => ({ file, line: 1, check: "legacy-unknown:button", detail: "" })));',
+  };
+  const blindReader = { "test/ui-graph.ts": readFileSync("test/ui-graph.ts", "utf8").replace("      if (entry.isDirectory()) {\n", '      if (entry.name === "extra") continue;\n$&') };
+  type Tree = Record<string, string | null>;
+
+  async function run(before: Tree, after: Tree): Promise<{ code: number; output: string }> {
+    const repo = mkdtempSync(join(tmpdir(), "ui-debt-run-"));
+    const write = (tree: Tree) => {
+      for (const [path, source] of Object.entries(tree)) {
+        mkdirSync(dirname(join(repo, path)), { recursive: true });
+        if (source === null) rmSync(join(repo, path), { force: true });
+        else writeFileSync(join(repo, path), source);
+      }
+    };
+    try {
+      const guards = Object.fromEntries(GUARDS.map((path) => [path, readFileSync(path, "utf8")]));
+      write({ ...Object.fromEntries(files()), ...guards, "vite.config.ts": "", "package.json": '{ "type": "module" }', ...before });
+      git(repo, "init", "-q");
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "base");
+      write({ ...Object.fromEntries(Object.keys(before).map((path) => [path, guards[path] ?? null])), ...after });
+      symlinkSync(resolve("node_modules"), join(repo, "node_modules"), "dir");
+      return await new Promise((done) => {
+        execFile(process.execPath, ["scripts/ui-debt-check.ts", "--base", "HEAD"], { cwd: repo, encoding: "utf8" }, (error, stdout, stderr) => done({ code: error ? Number(error.code) : 0, output: stdout + stderr }));
+      });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  it.each<[string, Tree, Tree, number, string]>([
+    ["passes when nothing changes", {}, {}, 0, "did not grow"],
+    ["passes when old code goes away", ROW, {}, 0, "did not grow"],
+    ["fails on a new old file", {}, ROW, 1, "src/web/extra/Row.tsx renders: 1, was 0"],
+    ["fails on a new old file that the change hides from its own reader", {}, { ...ROW, ...blindReader }, 1, "src/web/extra/Row.tsx renders: 1, was 0"],
+    ["fails when the change removes its reader", {}, { "test/ui-graph.ts": "export {};" }, 1, "SyntaxError"],
+    ["fails when the change deletes its reader", {}, { "test/ui-graph.ts": null }, 1, "ERR_MODULE_NOT_FOUND"],
+    ["passes on a base from before the shared reader", EARLIER, {}, 0, "did not grow"],
+    ["passes when old code goes away since such a base", { ...EARLIER, ...ROW }, {}, 0, "did not grow"],
+    ["fails on hidden growth since such a base", EARLIER, { ...ROW, ...blindReader }, 1, "src/web/extra/Row.tsx button: 1, was 0"],
+  ])("%s", async (_name, before, after, code, output) => {
+    expect(blindReader["test/ui-graph.ts"]).toContain('"extra"');
+    const result = await run(before, after);
+    expect(result.output).toContain(output);
+    expect(result.code).toBe(code);
   });
 });

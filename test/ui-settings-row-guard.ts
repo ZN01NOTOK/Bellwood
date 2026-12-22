@@ -1,21 +1,18 @@
 import { isAstNode, unwrapExpression, type AstNode } from "./ast-guard.ts";
 import { walkRuntime } from "./ui-graph.ts";
-import { branchesOf, propsOf, stringsOf, type StaticProp, type StaticScope } from "./ui-static-value.ts";
+import { branchesOf, propsOf, stringsOf, tagsIn, type StaticProp, type StaticScope } from "./ui-static-value.ts";
 
 export interface RowContext {
   readonly scope: StaticScope;
   readonly program: AstNode;
   /** The target or shared part a tag stands for, or null for anything else. */
   readonly partOf: (tag: AstNode) => { readonly name: string; readonly status: string } | null;
+  /** True for a tag that only shows something: a layout tag, an icon or a mark. */
+  readonly isPassive: (tag: AstNode) => boolean;
 }
 
-const elementsIn = (value: unknown): AstNode[] => {
-  const found: AstNode[] = [];
-  walkRuntime(value, (node) => {
-    if (node.type === "JSXOpeningElement") found.push(node);
-  });
-  return found;
-};
+const NOT_REGISTERED = "a row ends with one registered control";
+const UNREADABLE = "a control must be written in the view so that it can be checked";
 
 const shown = (children: unknown): AstNode[] =>
   (children as AstNode[]).filter((child) =>
@@ -28,28 +25,56 @@ function isEmptyValue(node: AstNode): boolean {
 
 function valueIssue(context: RowContext, value: unknown): string | null {
   for (const node of branchesOf(context.scope, value) ?? [value]) {
-    const elements = elementsIn(node);
+    const elements = tagsIn(context.scope, node);
     if (elements.length > 1 || elements.some((item) => context.partOf(item.name as AstNode)?.name !== "Loader")) return "value takes muted text, or one Loader while something installs";
     if (unwrapExpression(node)?.type === "ArrayExpression") return "value takes one text";
   }
   return null;
 }
 
-function controlIssue(context: RowContext, value: unknown): string | null {
+/** The one button that a control shows in the row. What a menu or a popover opens is not part of the row. */
+function buttonIssue(context: RowContext, value: unknown, opens = true): string | null {
   const nodes = branchesOf(context.scope, value);
-  if (!nodes) return "a control must be written in the view so that it can be checked";
+  if (!nodes) return UNREADABLE;
   for (const node of nodes) {
     if (isEmptyValue(node)) continue;
     const opening = node.type === "JSXElement" ? (node.openingElement as AstNode) : null;
     const part = opening && context.partOf(opening.name as AstNode);
-    if (!part) return "a row ends with one registered control";
-    if (part.status !== "target") {
-      const triggers = shown(node.children).filter((child) => child.type === "JSXElement" && context.partOf((child.openingElement as AstNode).name as AstNode)?.name === "PopoverTrigger");
-      if (part.name !== "Popover" || triggers.length !== 1) return "a row ends with one registered control";
-    }
+    if (!part || (part.status !== "target" && part.name !== "Popover")) return NOT_REGISTERED;
+    const trigger = triggerOf(context, node, part.name);
+    if (trigger === undefined) return NOT_REGISTERED;
+    if (trigger !== null && !opens) return "the button of a menu or a popover opens nothing else";
+    const nested = trigger === null ? tagsIn(context.scope, [opening!.attributes, node.children]).some((tag) => !context.isPassive(tag.name as AstNode)) : false;
+    if (nested) return "a button holds only text and icons, never another action";
+    const issue = trigger === null ? null : buttonIssue(context, trigger, false);
+    if (issue !== null) return issue;
   }
   return null;
 }
+
+/** The button of a menu or a popover, null for a control that is a button itself, or undefined when a popover shows more than its button. */
+function triggerOf(context: RowContext, element: AstNode, part: string): unknown {
+  if (part !== "Popover") {
+    const attributes = (element.openingElement as AstNode).attributes as AstNode[];
+    const spread = attributes.flatMap((attr) => (attr.type === "JSXSpreadAttribute" ? (propsOf(context.scope, attr.argument) ?? []) : []));
+    if (spread.some(([name]) => name === "trigger")) return undefined;
+    const trigger = attributes.find((attr) => attr.type === "JSXAttribute" && (attr.name as AstNode).name === "trigger");
+    return trigger ? contentOf(trigger.value) : null;
+  }
+  const triggers: AstNode[] = [];
+  for (const child of shown(element.children)) {
+    for (const node of branchesOf(context.scope, contentOf(child)) ?? [null]) {
+      if (node && isEmptyValue(node)) continue;
+      const name = node?.type === "JSXElement" ? context.partOf((node.openingElement as AstNode).name as AstNode)?.name : undefined;
+      if (name === "PopoverTrigger") triggers.push(node!);
+      else if (name !== "TargetPopoverContent") return undefined;
+    }
+  }
+  const [button, ...others] = triggers.length === 1 ? shown(triggers[0]!.children) : [];
+  return button && others.length === 0 ? contentOf(button) : undefined;
+}
+
+const contentOf = (node: unknown): unknown => (isAstNode(node) && node.type === "JSXExpressionContainer" ? node.expression : node);
 
 function inlineActionIssue(context: RowContext, value: unknown): string | null {
   const props = propsOf(context.scope, value);
@@ -57,7 +82,7 @@ function inlineActionIssue(context: RowContext, value: unknown): string | null {
   if (!props) return hint;
   if (props.length === 0) return null;
   const names = new Set(props.map(([name]) => name));
-  if (names.size !== 3 || !["kind", "label", "onClick"].every((name) => names.has(name))) return hint;
+  if (names.size !== 3 || !["kind", "label", "onClick"].every((name) => names.has(name)) || props.some(([name, item]) => name !== "onClick" && tagsIn(context.scope, item).length > 0)) return hint;
   return props.every(([name, item]) => name !== "kind" || (stringsOf(context.scope, item) ?? [""]).every((kind) => kind === "copy" || kind === "reset")) ? null : hint;
 }
 
@@ -70,7 +95,7 @@ function headings(context: RowContext): string[] {
     const find = (name: string) => attributes.find((attr) => (attr.name as AstNode).name === name);
     const read = (name: string): string[] | null => {
       const value = find(name)?.value;
-      return stringsOf(context.scope, isAstNode(value) && value.type === "JSXExpressionContainer" ? value.expression : value);
+      return stringsOf(context.scope, contentOf(value));
     };
     const id = read("id");
     if (id?.length !== 1 || find("hidden") || find("aria-hidden")) return;
@@ -93,7 +118,7 @@ function columnsIssue(context: RowContext, value: unknown): string | null {
     const id = stringsOf(context.scope, header[1]);
     if (id?.length !== 1 || id[0] === "") return "each column names its heading with a fixed id";
     ids.push(id[0]!);
-    const issue = controlIssue(context, control[1]);
+    const issue = buttonIssue(context, control[1]);
     if (issue !== null) return issue;
     if (branchesOf(context.scope, control[1])!.every(isEmptyValue)) return "each column has one control";
   }
@@ -106,7 +131,7 @@ export function settingsRowIssue(context: RowContext, props: readonly StaticProp
   if (shown(children).length > 0) return "a settings row takes no children";
   const has = (name: string): boolean => props.some(([key]) => key === name);
   if (has("columns") && (has("value") || has("control") || has("inlineAction"))) return "columns replace value, inlineAction and control";
-  const checks = { value: valueIssue, control: controlIssue, inlineAction: inlineActionIssue, columns: columnsIssue };
+  const checks = { value: valueIssue, control: (from: RowContext, value: unknown) => buttonIssue(from, value), inlineAction: inlineActionIssue, columns: columnsIssue };
   for (const [name, check] of Object.entries(checks)) {
     for (const [key, value] of props) {
       const issue = key === name ? check(context, value) : null;

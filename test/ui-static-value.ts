@@ -6,6 +6,8 @@ const MAX_BRANCHES = 256;
 /** What a file's names stand for. A name that is declared twice, reassigned or written to stays unknown. */
 export interface StaticScope {
   readonly consts: ReadonlyMap<string, AstNode>;
+  /** Functions written as statements, under the same conditions. */
+  readonly functions: ReadonlyMap<string, AstNode>;
   /** How many times each name is bound in the file, imports included. */
   readonly bindings: ReadonlyMap<string, number>;
   /** True for a call whose arguments are class names. */
@@ -16,6 +18,7 @@ export type StaticProp = readonly [name: string, value: unknown];
 
 export function staticScope(module: UiModule, isClassHelper: StaticScope["isClassHelper"]): StaticScope {
   const consts = new Map<string, AstNode>();
+  const functions = new Map<string, AstNode>();
   const bindings = new Map<string, number>([...module.imports.keys()].map((name) => [name, 1]));
   const written = new Set<string>();
   const bind = (pattern: unknown): void => {
@@ -34,6 +37,7 @@ export function staticScope(module: UiModule, isClassHelper: StaticScope["isClas
       }
     } else if (/Function/.test(node.type)) {
       bind(node.id);
+      if (node.type === "FunctionDeclaration" && isAstNode(node.id)) functions.set(node.id.name as string, node);
       (node.params as unknown[]).forEach(bind);
     } else if (/^Class/.test(node.type)) bind(node.id);
     else if (node.type === "CatchClause") bind(node.param);
@@ -49,8 +53,23 @@ export function staticScope(module: UiModule, isClassHelper: StaticScope["isClas
     const init = unwrapExpression(consts.get(name));
     if (init?.type === "Identifier") written.add(init.name as string);
   }
-  for (const name of [...consts.keys()]) if (written.has(name) || bindings.get(name) !== 1) consts.delete(name);
-  return { consts, bindings, isClassHelper };
+  for (const known of [consts, functions]) for (const name of [...known.keys()]) if (written.has(name) || bindings.get(name) !== 1) known.delete(name);
+  return { consts, functions, bindings, isClassHelper };
+}
+
+/** Every tag that a value puts on screen, with the constants and functions of the file followed. Event handlers draw nothing in place. */
+export function tagsIn(scope: StaticScope, value: unknown): AstNode[] {
+  const tags: AstNode[] = [];
+  const seen = new Set<string>();
+  const visit = (node: AstNode): void | false => {
+    if (node.type === "JSXAttribute" && /^on[A-Z]/.test(String((node.name as AstNode).name))) return false;
+    if (node.type === "JSXOpeningElement") tags.push(node);
+    if (node.type !== "Identifier" || seen.has(node.name as string)) return;
+    seen.add(node.name as string);
+    walkRuntime(scope.consts.get(node.name as string) ?? scope.functions.get(node.name as string), visit);
+  };
+  walkRuntime(value, visit);
+  return tags;
 }
 
 /** Every expression a value can be, with constants followed. Null means it cannot be told from the source. */

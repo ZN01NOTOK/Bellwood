@@ -3,14 +3,15 @@ import { UI_AREAS, UI_PARTS, UI_PARTS_TO_BUILD, type UiScreen } from "../src/sha
 import { isAstNode, memberPropertyName, objectPropertyKeyName, staticStringValue, unwrapExpression, type AstNode } from "./ast-guard.ts";
 import { areaCssIssues } from "./ui-area-css.ts";
 import {
-  buildUiGraph, drawnBy, isComponent, isPartFile, NEXT_DIR, originOf, partFileOf, partStatus, patternNames, resolveFrom, walkRuntime,
+  buildUiGraph, drawnBy, isComponent, isPartFile, NEXT_DIR, originOf, partFileOf, partKeyOf, partStatus, patternNames, resolveFrom, walkRuntime,
   type Origin, type UiGraph, type UiModule,
 } from "./ui-graph.ts";
+import { namesTaken, originsOf } from "./ui-module-uses.ts";
 import { settingsRowIssue } from "./ui-settings-row-guard.ts";
 import { branchesOf, propsOf, staticScope, stringsOf, type StaticProp, type StaticScope } from "./ui-static-value.ts";
 
 export const VIEW_RULES = [
-  "file", "registry", "alias", "import", "area", "entry", "test-code", "mobile", "part", "look", "loader", "dom", "tag", "event", "attribute",
+  "file", "registry", "alias", "import", "area", "entry", "test-code", "outgoing", "part", "look", "loader", "dom", "tag", "event", "attribute",
   "class", "spread", "trigger", "settings-row", "css-parse", "css-selector", "css-property", "css-value",
 ] as const;
 type ViewRule = (typeof VIEW_RULES)[number];
@@ -33,6 +34,9 @@ const CLASS_HELPER = "src/web/lib/utils.ts";
 const LOGIC_PACKAGES = /^(?:react|zustand(?:\/.+)?|@tanstack\/react-(?:query|virtual)|lru-cache)$/;
 const REACT_NAMES = /^(?:use(?:[A-Z]\w*)?|memo|Fragment|Suspense|createContext|startTransition)$/;
 const ENTRY_REACT_NAMES = /^(?:lazy|Component)$/;
+
+/** Parts that show something and take no press, so a button may hold them. */
+const PASSIVE_PARTS: ReadonlySet<ReturnType<typeof partKeyOf>> = new Set(["icon", "vendorMark", "status", "loader", "badge"] as const);
 
 const TAGS = new Set([
   "div", "section", "article", "header", "footer", "main", "nav", "aside", "ul", "ol", "li", "dl", "dt", "dd", "p", "span",
@@ -78,6 +82,7 @@ interface Tag {
   readonly kind: "layout" | "part" | "view" | "provider";
   readonly name: string;
   readonly status: "target" | "shared" | null;
+  readonly part?: ReturnType<typeof partKeyOf>;
 }
 
 interface View {
@@ -240,7 +245,7 @@ function resolveTag(view: View, tag: AstNode): Tag | null {
   if (origin.external) return origin.file === "react" && /^(?:Fragment|Suspense)$/.test(origin.name) ? { kind: "provider", name: origin.name, status: null } : null;
   if (isPartFile(origin.file)) {
     const status = partStatus(graph, origin);
-    return status === "target" || status === "shared" ? { kind: "part", name: origin.name, status } : null;
+    return status === "target" || status === "shared" ? { kind: "part", name: origin.name, status, part: partKeyOf(origin.file) } : null;
   }
   if (isRegistered(view, origin)) return { kind: "view", name: origin.name, status: null };
   if (area === null && origin.file.startsWith(NEXT_DIR) && areaOf(origin.file) === null) {
@@ -305,11 +310,10 @@ function readProps(view: View, opening: AstNode, tag: Tag): StaticProp[] {
   const props: StaticProp[] = [];
   for (const attr of opening.attributes as AstNode[]) {
     if (attr.type === "JSXSpreadAttribute") {
-      const helper = (branchesOf(view.scope, attr.argument) ?? []).filter((node) => node.type !== "ObjectExpression");
-      if (tag.kind === "part" && helper.length > 0 && helper.every((node) => isPartHelper(view, node))) continue;
-      const spread = tag.name === "input" ? null : propsOf(view.scope, attr.argument);
-      if (!spread) view.report(attr, "spread", `props spread into ${tag.name} cannot be read from the source`);
-      for (const [name, value] of spread ?? []) {
+      const branches = tag.name === "input" ? null : branchesOf(view.scope, attr.argument);
+      const spreads = (branches ?? [null]).map((node) => (node && tag.kind === "part" && isPartHelper(view, node) ? [] : node && propsOf(view.scope, node)));
+      if (spreads.includes(null)) view.report(attr, "spread", `props spread into ${tag.name} cannot be read from the source`);
+      for (const [name, value] of spreads.flatMap((spread) => spread ?? [])) {
         props.push([name, value]);
         checkProp(view, tag, attr, name, value);
       }
@@ -346,7 +350,8 @@ function checkElement(view: View, element: AstNode): void {
   if (tag.status === "shared" && /Trigger$/.test(tag.name)) {
     const children = (element.children as AstNode[]).filter((child) => child.type !== "JSXText" || (child.value as string).trim() !== "");
     const child = children.length === 1 && children[0]!.type === "JSXElement" ? resolveTag(view, (children[0]!.openingElement as AstNode).name as AstNode) : null;
-    if (child?.status !== "target" || !props.some(([name, value]) => name === "asChild" && isTrue(value))) {
+    const written = (opening.attributes as AstNode[]).some((attr) => attr.type === "JSXAttribute" && (attr.name as AstNode).name === "asChild");
+    if (child?.status !== "target" || !written || !props.every(([name, value]) => name !== "asChild" || isTrue(value))) {
       report(opening, "trigger", `${tag.name} has no look of its own: add asChild and put one target part in it`);
     }
   }
@@ -355,7 +360,11 @@ function checkElement(view: View, element: AstNode): void {
       const part = resolveTag(view, name);
       return part?.kind === "part" ? { name: part.name, status: part.status! } : null;
     };
-    const issue = settingsRowIssue({ scope: view.scope, program: view.module.program, partOf }, props, element.children);
+    const isPassive = (name: AstNode): boolean => {
+      const shown = resolveTag(view, name);
+      return shown?.kind === "layout" || shown?.kind === "provider" || (shown?.kind === "part" && PASSIVE_PARTS.has(shown.part!));
+    };
+    const issue = settingsRowIssue({ scope: view.scope, program: view.module.program, partOf, isPassive }, props, element.children);
     if (issue) report(opening, "settings-row", issue);
   }
 }
@@ -420,6 +429,40 @@ function checkViewFile(view: View): void {
   checkCode(view);
 }
 
+/** The target or pending export behind a declaration, whatever local name it has. */
+function newPartOf(graph: UiGraph, { file, name, external }: Origin): string | null {
+  if (external || !isPartFile(file)) return null;
+  const exports = [...(graph.modules.get(file)?.exports ?? [])].filter(([, item]) => "local" in item && item.local === name).map(([exported]) => exported);
+  return exports.find((exported) => /^(?:target|pending)$/.test(partStatus(graph, { file, name: exported }))) ?? null;
+}
+
+/** The outgoing desktop and mobile share parts with the new desktop only when both sides may use them. Old exports of a part file count as outgoing code too. */
+function checkOutgoing(graph: UiGraph, module: UiModule, report: Report): void {
+  const { file, decls, exports } = module;
+  const stop = (at: AstNode | number, origins: readonly Origin[]): void => {
+    const name = origins.map((origin) => newPartOf(graph, origin)).find((found) => found !== null);
+    if (name) report(at, "outgoing", `${name} belongs to the new desktop; the outgoing desktop and mobile keep their own look`);
+  };
+  const check = (root: AstNode): void => namesTaken(graph, module, root).forEach((use) => stop(use.at, originsOf(graph, use)));
+  if (!isPartFile(file)) return check(module.program);
+  const old = [...exports].filter(([exported]) => !/^(?:target|pending)$/.test(partStatus(graph, { file, name: exported })));
+  const queue = new Set<string>();
+  for (const [, item] of old) {
+    if ("local" in item) queue.add(item.local);
+    else stop(0, originsOf(graph, item));
+  }
+  for (const name of queue) {
+    const decl = decls.get(name);
+    if (!decl) continue;
+    check(decl);
+    walkRuntime(decl, (node) => {
+      if ((node.type !== "Identifier" && node.type !== "JSXIdentifier") || !decls.has(node.name as string) || node.name === name) return;
+      if (newPartOf(graph, { file, name: node.name as string })) stop(node, [{ file, name: node.name as string }]);
+      else queue.add(node.name as string);
+    });
+  }
+}
+
 function checkOutside(graph: UiGraph, module: UiModule, report: Report): void {
   const { file } = module;
   const isPart = isPartFile(file);
@@ -427,14 +470,11 @@ function checkOutside(graph: UiGraph, module: UiModule, report: Report): void {
     if (from.startsWith(NEXT_DIR) && !(dynamic && file === APP && from === DESKTOP_ENTRY)) report(at, "entry", `only ${APP} loads the new desktop, on demand and through ${DESKTOP_ENTRY}`);
     else if (file.startsWith("src/web/") && /\.tsx?$/.test(from) && !graph.modules.has(from)) report(at, "test-code", `${from} is not production code`);
   };
-  for (const { entries, moduleRequest, start } of module.module.staticImports) {
+  checkOutgoing(graph, module, report);
+  for (const { moduleRequest, start } of module.module.staticImports) {
     if (/^import\s+type\b/.test(module.source.slice(start))) continue;
     const from = resolveFrom(file, moduleRequest.value);
     if (moduleRequest.value.startsWith(".")) edge(from, start, false);
-    for (const { importName, isType, localName } of entries) {
-      const origin = !isType && importName.name && file.startsWith("src/web/mobile/") ? originOf(graph, { from, name: importName.name }) : null;
-      if (origin && !origin.external && partStatus(graph, origin) === "target") report(localName.start, "mobile", `${origin.name} belongs to the desktop; mobile keeps its own look`);
-    }
   }
   for (const { entries } of module.module.staticExports) {
     for (const { moduleRequest, isType, start } of entries) if (!isType && moduleRequest?.value.startsWith(".")) edge(resolveFrom(file, moduleRequest.value), start, false);

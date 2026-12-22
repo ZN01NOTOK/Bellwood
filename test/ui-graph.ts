@@ -163,20 +163,22 @@ export function partStatus(graph: UiGraph, { file, name }: Origin): "target" | "
   return (["target", "shared", "legacy", "pending"] as const).find((status) => owner[status]?.includes(name)) ?? "local";
 }
 
+export const partKeyOf = (file: string): PartKey | undefined => PART_FILES.get(file);
+
 /** The part to use instead, for error messages. */
 export function partFileOf(graph: UiGraph, name: string): string | null {
   for (const [file, key] of PART_FILES) if (graph.owners[key].target?.includes(name) || graph.owners[key].pending?.includes(name)) return file;
   return null;
 }
 
-/** Visits runtime code only. Property names and types never count as references. */
-export function walkRuntime(node: unknown, visit: (node: AstNode) => void): void {
+/** Visits runtime code only. Property names and types never count as references. Returning false skips what is inside a node. */
+export function walkRuntime(node: unknown, visit: (node: AstNode) => void | false): void {
   if (Array.isArray(node)) {
     for (const item of node) walkRuntime(item, visit);
     return;
   }
   if (!isAstNode(node) || (node.type.startsWith("TS") && !AST_EXPRESSION_WRAPPERS.has(node.type))) return;
-  visit(node);
+  if (visit(node) === false) return;
   for (const [key, value] of Object.entries(node)) {
     if (key === "typeAnnotation" || key === "typeArguments" || key === "typeParameters" || key === "returnType") continue;
     if (!node.computed && ((key === "property" && node.type === "MemberExpression") || (key === "key" && !node.shorthand))) continue;

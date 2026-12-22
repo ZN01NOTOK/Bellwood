@@ -179,7 +179,8 @@ function createMeshRequest(selfId: DeviceId, trust: MeshTrust, dialer: MeshDiale
       ...(init.body !== undefined ? { body: init.body } : {}),
       signal,
     });
-    return peerSnapshot && dialer.linkOf(id) !== "lan" ? agent.syncSnapshot(signal, send) : send();
+    // Even a peer last reached over LAN can fall back to relay on the next dial.
+    return peerSnapshot ? agent.syncSnapshot(signal, send) : send();
   };
 }
 

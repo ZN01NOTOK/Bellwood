@@ -117,6 +117,7 @@ export async function startTestMeshNode(
     token?: string;
     dir?: string;
     lan?: boolean;
+    advertisePort?: (port: number) => number;
     relayUrl?: string;
     now?: () => number;
     handler?: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, from: DeviceId) => void;
@@ -163,7 +164,7 @@ export async function startTestMeshNode(
     githubClientId: "Iv1.test",
     listenPort: 0,
     listenHost: "127.0.0.1",
-    candidates: options.lan === false ? () => [] : (port) => [{ host: "127.0.0.1", port }],
+    candidates: options.lan === false ? () => [] : (port) => [{ host: "127.0.0.1", port: options.advertisePort?.(port) ?? port }],
     allowLoopback: true,
     onConnection: (connection) => {
       peerOf.set(connection.socket, connection.peer.id);

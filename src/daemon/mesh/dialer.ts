@@ -1,5 +1,4 @@
 // Direct and relayed links run the same mutual TLS 1.3 with ALPN fusa-mesh/1; the peer certificate must pass trust.verifyPeerCert and match the dialed device.
-import { Agent, type AgentOptions } from "node:http";
 import { isIP, type Socket } from "node:net";
 import type { NetworkInterfaceInfo } from "node:os";
 import type { Duplex } from "node:stream";
@@ -8,6 +7,7 @@ import type { DeviceId } from "../../shared/api.ts";
 import { MESH_CANDIDATES_MAX, MESH_DIAL_TIMEOUT_MS, MESH_DIRECT_HEAD_START_MS, MESH_DIRECT_RETRY_MS, MESH_HANDSHAKE_TIMEOUT_MS } from "../../shared/limits.ts";
 import type { MeshCandidate, MeshLinkKind } from "../../shared/mesh.ts";
 import type { MeshIdentity } from "./identity.ts";
+import { MeshAgent } from "./http-pool.ts";
 import type { RelayClient } from "./relay-client.ts";
 import type { MeshTrust, TrustedDevice } from "./trust.ts";
 
@@ -85,8 +85,10 @@ export interface MeshDialerOptions {
 export interface MeshDialer {
   dial(deviceId: DeviceId): Promise<MeshConnection>;
   linkOf(deviceId: DeviceId): MeshLinkKind | null;
-  agentFor(deviceId: DeviceId): Agent;
+  agentFor(deviceId: DeviceId): MeshAgent;
   forget(deviceId: DeviceId): void;
+  forgetAll(): void;
+  retryDirect(): void;
   networkChanged(): void;
   close(): void;
 }
@@ -135,13 +137,38 @@ export function createMeshDialer(options: MeshDialerOptions): MeshDialer {
   const now = options.now ?? Date.now;
   const directFailedAt = new Map<DeviceId, number>();
   const links = new Map<DeviceId, Exclude<MeshLinkKind, "local">>();
-  const agents = new Map<DeviceId, Agent>();
+  const agents = new Map<DeviceId, { agent: MeshAgent; fingerprint: TrustedDevice["fingerprint"] | undefined }>();
+  const idle = new Set<Socket>();
   let closed = false;
 
+  const forget = (id: DeviceId) => {
+    agents.get(id)?.agent.destroy();
+    agents.delete(id);
+    links.delete(id);
+    directFailedAt.delete(id);
+  };
+  const forgetAll = () => {
+    for (const id of agents.keys()) forget(id);
+  };
+  const offTrust = options.trust.onChange(() => {
+    for (const [id, entry] of agents) {
+      if (options.trust.get(id)?.fingerprint !== entry.fingerprint) forget(id);
+    }
+  });
+  const agentFor = (id: DeviceId) => {
+    const existing = agents.get(id);
+    if (existing) return existing.agent;
+    const agent = new MeshAgent(() => dial(id), idle);
+    agents.set(id, { agent, fingerprint: options.trust.get(id)?.fingerprint });
+    return agent;
+  };
   const dial = async (deviceId: DeviceId): Promise<MeshConnection> => {
     if (closed) throw new Error("组网已关闭");
     const trusted = options.trust.get(deviceId);
     if (trusted === undefined || deviceId === options.identity.deviceId) throw new Error("不是这个账号里的可信设备");
+    const owner = agentFor(deviceId);
+    const current = () => !closed && agents.get(deviceId)?.agent === owner;
+    const generation = owner.invalidateIdle;
     const failedAt = directFailedAt.get(deviceId);
     const tryDirect = failedAt === undefined || now() - failedAt >= MESH_DIRECT_RETRY_MS;
     const candidates = tryDirect
@@ -156,7 +183,6 @@ export function createMeshDialer(options: MeshDialerOptions): MeshDialer {
       let directRunning = candidates.length;
       let relayStarted = false;
       const errors: string[] = [];
-      const winners: TLSSocket[] = [];
       const finish = (error?: Error) => {
         if (settled || running > 0 || (!relayStarted && error === undefined)) return;
         settled = true;
@@ -175,18 +201,24 @@ export function createMeshDialer(options: MeshDialerOptions): MeshDialer {
               return;
             }
             settled = true;
-            winners.push(socket);
             clearTimeout(overall);
             clearTimeout(headStart);
-            links.set(deviceId, link);
-            if (link === "lan") directFailedAt.delete(deviceId);
+            if (!current()) {
+              socket.destroy();
+              reject(new Error("Mesh connection retired"));
+              return;
+            }
+            if (owner.invalidateIdle === generation) {
+              links.set(deviceId, link);
+              if (link === "lan") directFailedAt.delete(deviceId);
+            }
             resolve({ socket, link, peer });
           },
           (error: Error) => {
             running--;
             errors.push(error.message);
             if (link === "lan" && --directRunning === 0) {
-              directFailedAt.set(deviceId, now());
+              if (current() && owner.invalidateIdle === generation) directFailedAt.set(deviceId, now());
               startRelay();
             }
             if (link === "relay" || relayStarted) finish();
@@ -214,44 +246,22 @@ export function createMeshDialer(options: MeshDialerOptions): MeshDialer {
   return {
     dial,
     linkOf: (deviceId) => links.get(deviceId) ?? null,
-    agentFor(deviceId) {
-      let agent = agents.get(deviceId);
-      if (agent === undefined) {
-        agent = new MeshAgent(() => dial(deviceId), { keepAlive: true });
-        agents.set(deviceId, agent);
-      }
-      return agent;
-    },
-    forget(deviceId) {
-      agents.get(deviceId)?.destroy();
-      agents.delete(deviceId);
-      links.delete(deviceId);
-      directFailedAt.delete(deviceId);
+    agentFor,
+    forget,
+    forgetAll,
+    retryDirect() {
+      directFailedAt.clear();
     },
     networkChanged() {
       directFailedAt.clear();
+      for (const { agent } of agents.values()) agent.invalidateIdle();
     },
     close() {
       closed = true;
-      for (const agent of agents.values()) agent.destroy();
-      agents.clear();
+      offTrust();
+      forgetAll();
     },
   };
-}
-
-class MeshAgent extends Agent {
-  readonly #dial: () => Promise<MeshConnection>;
-  constructor(dialer: () => Promise<MeshConnection>, agentOptions: AgentOptions) {
-    super(agentOptions);
-    this.#dial = dialer;
-  }
-  override createConnection(_options: unknown, callback?: (error: Error | null, socket: Socket) => void): Socket {
-    this.#dial().then(
-      (connection) => callback?.(null, connection.socket),
-      (error: Error) => callback?.(error, undefined as unknown as Socket),
-    );
-    return undefined as unknown as Socket;
-  }
 }
 
 export interface MeshListenerOptions {

@@ -2,6 +2,7 @@
 import { request as httpRequest, type Agent, type ClientRequest } from "node:http";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { MeshAgent } from "./http-pool.ts";
 
 /** Peers authenticate by TLS certificate and ignore Host. */
 export const MESH_HTTP_HOST = "mesh.fusa";
@@ -13,6 +14,7 @@ function headerRecord(headers: RequestInit["headers"]): Record<string, string> {
 export type AgentFetchInit = Omit<RequestInit, "body"> & {
   body?: RequestInit["body"] | Readable;
   onSocket?: () => void;
+  onStaleSocket?: () => void;
 };
 
 export function agentFetch(agent: Agent, path: string, init: AgentFetchInit = {}): Promise<Response> {
@@ -20,6 +22,9 @@ export function agentFetch(agent: Agent, path: string, init: AgentFetchInit = {}
   const signal = init.signal ?? undefined;
   // An already-aborted signal never fires "abort" again, so without this check the request would still dial and wait for it.
   if (signal?.aborted) return Promise.reject(signal.reason);
+  const mesh = agent instanceof MeshAgent ? agent : undefined;
+  const invalidate = mesh?.invalidateIdle;
+  if (mesh && (method !== "GET" || init.body != null)) agent = mesh.fresh;
   return new Promise<Response>((resolve, reject) => {
     let settled = false;
     let req: ClientRequest | undefined;
@@ -31,11 +36,19 @@ export function agentFetch(agent: Agent, path: string, init: AgentFetchInit = {}
       finish();
     };
     // Node defers a destroyed request's error until the agent supplies a socket, so a slow mesh dial would outlive the caller's timeout.
-    const onAbort = () => settle(() => reject(signal!.reason));
+    const onAbort = () => settle(() => {
+      const reason = signal!.reason;
+      if (req?.reusedSocket && reason instanceof DOMException && reason.name === "TimeoutError") invalidate?.();
+      reject(reason);
+    });
     signal?.addEventListener("abort", onAbort, { once: true });
     req = httpRequest(
       { agent, host: MESH_HTTP_HOST, path, method, headers: headerRecord(init.headers), ...(signal ? { signal } : {}) },
       (res) => {
+        mesh?.recordHint(res.socket, res.headers["keep-alive"]);
+        if (req?.reusedSocket) res.once("aborted", () => {
+          if (!signal?.aborted) invalidate?.();
+        });
         const status = res.statusCode ?? 502;
         const headers = new Headers();
         for (const [key, value] of Object.entries(res.headers)) {
@@ -50,7 +63,13 @@ export function agentFetch(agent: Agent, path: string, init: AgentFetchInit = {}
         }
       },
     );
-    req.on("error", (error) => settle(() => reject(error)));
+    req.on("error", (error: NodeJS.ErrnoException) => settle(() => {
+      if (req.reusedSocket && !signal?.aborted) {
+        invalidate?.();
+        if (error.code === "ECONNRESET" || error.code === "EPIPE") init.onStaleSocket?.();
+      }
+      reject(error);
+    }));
     if (init.onSocket !== undefined) req.once("socket", init.onSocket);
     const body = init.body;
     if (body === undefined || body === null) {

@@ -257,7 +257,7 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
       .slice(1)
       .filter((peer) => isOnline(peer.id) || (relayOffline && (presence.get(peer.id)?.candidates.length ?? 0) > 0));
     if (peers.length === 0) return 0;
-    if (relayOffline) dialer.networkChanged();
+    if (relayOffline) dialer.retryDirect();
     const results = await Promise.allSettled(
       peers.map(async (peer) => {
         const res = await request(peer.id, API_PATHS.peerTrust, {
@@ -466,7 +466,6 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
         inbound.delete(socket);
       }
     }
-    for (const id of [...presence.keys()]) if (trust.get(id) === undefined) dialer.forget(id);
     changed();
   });
 
@@ -523,7 +522,7 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
     }
     for (const socket of inbound.keys()) socket.destroy();
     inbound.clear();
-    for (const id of presence.keys()) dialer.forget(id);
+    dialer.forgetAll();
     presence.clear();
     relayDevices = [];
     priority = [];
@@ -616,7 +615,7 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
   const probePeerLeaseHolder = async (name: MeshLeaseName): Promise<boolean> => {
     const peers = trust.list().slice(1);
     if (peers.length === 0) return false;
-    dialer.networkChanged();
+    dialer.retryDirect();
     const results = await Promise.allSettled(
       peers.map(async (peer) => {
         const res = await request(peer.id, API_PATHS.peerLease, { timeoutMs: MESH_LAN_PROBE_TIMEOUT_MS });

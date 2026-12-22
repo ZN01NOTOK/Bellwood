@@ -547,7 +547,9 @@ async function phoneStatuses(t: TestContext, browser: Browser, dir: string) {
     const card = stepOf(key);
     await card.waitFor();
     await shownText(card.locator(".work-step-state"), text);
-    names.add((await card.locator(".work-live-card-main").getAttribute("aria-label")) ?? "");
+    const name = (await card.locator(".work-live-card-main").getAttribute("aria-label")) ?? "";
+    assert.ok(name.endsWith(" " + text), name);
+    names.add(name);
   }
   assert.equal(names.size, 4, [...names].join(" | "));
   for (const [key, id, text] of [["failed", ids.failed, "Failed"], ["cancelled", ids.cancelled, "Cancelled"]] as const) {

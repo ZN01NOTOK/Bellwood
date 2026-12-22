@@ -12,7 +12,7 @@ import type { DecisionItem, GraphWorkItem, GroupWorkItem } from "../work-overvie
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
 import { GraphBody, type OpenStepCard } from "./GraphCard.tsx";
-import { workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 function RowText({ title, sub, fullTitle }: { title: string; sub?: React.ReactNode; fullTitle?: string }) {
   return (
@@ -99,8 +99,7 @@ export const WorkerRow = memo(function WorkerRow({
       >
         <StatusLead status={activityUnknown ? null : status} worker={worker} />
         <span className="work-item-title min-w-0 flex-1 truncate text-left" title={worker.title}>{title}</span>
-        {(activityUnknown || status !== "running") && <span className="work-item-meta type-meta shrink-0"
-          {...(activityUnknown && workStatusData(status, worker.workerId, "row"))}>{label}</span>}
+        {(activityUnknown || status !== "running") && <span className="work-item-meta type-meta shrink-0">{label}</span>}
         <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
       </PanelRow>
     </li>

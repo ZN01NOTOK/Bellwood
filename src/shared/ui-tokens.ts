@@ -711,6 +711,7 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--foreground", bg: "--preferences-chosen", minRatio: 7, scope: "text" },
   { fg: "--preferences-switch", bg: "--preferences-surface", minRatio: 3, scope: "non-text" },
   { fg: "--preferences-thumb", bg: "--preferences-switch", minRatio: 3, scope: "non-text" },
+  { fg: "--preferences-switch-press", bg: "--preferences-thumb", minRatio: 3, scope: "non-text" },
   { fg: "--preferences-switch-off", bg: "--preferences-surface", minRatio: 3, scope: "non-text" },
   { fg: "--foreground", bg: "--settings-sheet", minRatio: 14, darkMinRatio: 11, scope: "text" },
   { fg: "--foreground", bg: "--settings-hover", minRatio: 14, darkMinRatio: 10, scope: "text" },

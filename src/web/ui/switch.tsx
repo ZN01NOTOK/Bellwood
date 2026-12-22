@@ -33,7 +33,7 @@ export function Switch({
         aria-hidden="true"
         className={cn("pointer-events-none block switch-thumb rounded-pill transition-transform duration-[var(--motion-press)] ease-out motion-reduce:transition-none", position)}
       >
-        {desktop && (props["aria-busy"] === true || props["aria-busy"] === "true") && <BusyIcon className="size-full" />}
+        {desktop && (props["aria-busy"] === true || props["aria-busy"] === "true") && <BusyIcon className="size-full" stroke="var(--preferences-switch-press)" />}
       </span>
     </button>
   );

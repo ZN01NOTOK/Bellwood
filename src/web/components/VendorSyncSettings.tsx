@@ -1,5 +1,6 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { ChevronRight, Loader2 } from "../ui/icons.ts";
+import { ChevronRight } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils.ts";
 import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
@@ -325,7 +326,7 @@ export function VendorSyncConfirmActions({
         Cancel
       </Button>
       <Button type="button" variant="destructive" size={size} className={buttonClass} disabled={applying} onClick={onConfirm}>
-        {applying && <Loader2 aria-hidden="true" />}
+        {applying && <BusyIcon aria-hidden="true" />}
         Remove & sync
       </Button>
     </div>
@@ -358,7 +359,7 @@ export function VendorSyncDetailFooter({
           </div>
         ) : (
           <Button type="button" className={DRAWER_BUTTON} disabled={applying || !hasPendingChanges} onClick={requestSync}>
-            {applying && <Loader2 aria-hidden="true" />}
+            {applying && <BusyIcon aria-hidden="true" />}
             Sync
           </Button>
         )}
@@ -380,7 +381,7 @@ export function VendorSyncDetailFooter({
       ) : (
         <div className="flex items-center justify-end gap-2">
           <Button type="button" size="sm" disabled={applying || !hasPendingChanges} onClick={requestSync}>
-            {applying && <Loader2 aria-hidden="true" />}
+            {applying && <BusyIcon aria-hidden="true" />}
             Sync
           </Button>
         </div>

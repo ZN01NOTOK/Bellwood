@@ -8,7 +8,8 @@ import type { ConversationRef } from "../notify.ts";
 import { filterProjectList, isPinned, type ProjectListComputerSwitcher, projectListOf } from "../project-list.ts";
 import type { ConversationEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight, Loader2, MessageSquare, Pin, PinFilled, Plus } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight, MessageSquare, Pin, PinFilled, Plus } from "../ui/icons.ts";
+import { WorkStatusGlyph } from "../ui/status-glyphs.tsx";
 import { ComputerSwitcher } from "./ComputerSwitcher.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
@@ -100,7 +101,7 @@ export const ProjectRow = memo(function ProjectRow({
           </span>
         </span>{" "}
         {showDevice && <span className="max-w-[45%] truncate type-meta text-list-ink-soft">{deviceName}</span>}
-        {working && !waitsOnYou && <Loader2 className="size-4 shrink-0" />}
+        {working && !waitsOnYou && <WorkStatusGlyph status="running" className="size-4 shrink-0" />}
         {waitsOnYou !== null && (
           <>
             <span

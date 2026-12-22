@@ -10,18 +10,19 @@ import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight, WorkGroupIcon } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { completedDayLabel, completedGraphToTaskGraph, completedKeyOf, prLabelOf, type CompletedDay } from "../work-panel-model.ts";
 import { completedEntriesOf } from "../work-overview-model.ts";
-import { completedWorkStatusOf } from "../work-status.ts";
+import { completedWorkStatusOf, WORK_STATUS_META } from "../work-status.ts";
+import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphStepRow } from "./GraphStepRow.tsx";
-import { workStatusData, WorkGroupIcon, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: readonly WorkerEntry[] = [];
 
@@ -106,6 +107,7 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   const closedChat = desktop && item.kind === "worker" && item.workerKind === "side_chat";
   // Legacy Worker outcomes omit the review verdict, even for a failed review reported as done.
   const reported = desktop && item.kind === "worker" && !closedChat && !cancelled;
+  const wordShown = useStatusWordShown();
   const statusText = closedChat ? "Side chat ended" : reported ? "Reported done" : desktop && cancelled ? "Cancelled" : null;
   const displayTitle = item.kind === "worker" ? cleanWorkerTitle(item.title) : item.title;
   const title = <span className={cn(statusText ? "type-work-title" : "type-row", "min-w-0 flex-1 truncate text-left",
@@ -162,7 +164,7 @@ export const CompletedItemRow = memo(function CompletedItemRow({
           {statusText ? <span className="work-record-text ml-6 flex min-w-0 flex-1 flex-col text-left">
             {title}
             <span className="type-work-meta text-muted-foreground" {...(!closedChat && workStatusData(status, rowWorkerId, "completed-row"))}>{statusText}</span>
-          </span> : title}
+          </span> : <>{title}{wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, rowWorkerId, "completed-row")}>{WORK_STATUS_META[status].detailLabel}</span>}</>}
         </button>
         {prLabel !== null && item.prUrl !== null && (
           <a

@@ -57,7 +57,8 @@ export interface WorkerWorkItem {
   kind: "worker";
   key: string;
   worker: WorkerEntry;
-  status: WorkStatus;
+  /** Null when the Worker makes no status claim (unknown activity, or an idle side chat). */
+  status: WorkStatus | null;
 }
 
 export interface GroupWorkItem {
@@ -66,7 +67,7 @@ export interface GroupWorkItem {
   name: string;
   groupId?: number;
   workers: readonly WorkerEntry[];
-  status: WorkStatus;
+  status: WorkStatus | null;
 }
 
 export type WorkItem = GraphWorkItem | WorkerWorkItem | GroupWorkItem;
@@ -157,11 +158,12 @@ function graphItemOf(graph: TaskGraph): GraphWorkItem {
   };
 }
 
-function groupStatusOf(workers: readonly WorkerEntry[]): WorkStatus {
-  let status: WorkStatus = "waiting_pm";
+// The most urgent status among members that make a claim; null when none does.
+function groupStatusOf(workers: readonly WorkerEntry[]): WorkStatus | null {
+  let status: WorkStatus | null = null;
   for (const worker of workers) {
     const next = activityFact(worker).status;
-    if (STATUS_RANK[next] < STATUS_RANK[status]) status = next;
+    if (next !== null && (status === null || STATUS_RANK[next] < STATUS_RANK[status])) status = next;
   }
   return status;
 }
@@ -201,7 +203,9 @@ export function workItemsOf(graphs: readonly TaskGraph[], workers: readonly Work
     }
   }
   const order = new Map(items.map((item, index) => [item, index]));
-  const result = items.toSorted((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || order.get(a)! - order.get(b)!);
+  // Items that make no status claim sort after every claimed status.
+  const rankOf = (status: WorkStatus | null) => (status === null ? Number.MAX_SAFE_INTEGER : STATUS_RANK[status]);
+  const result = items.toSorted((a, b) => rankOf(a.status) - rankOf(b.status) || order.get(a)! - order.get(b)!);
   byWorkers.set(workers, result);
   return result;
 }

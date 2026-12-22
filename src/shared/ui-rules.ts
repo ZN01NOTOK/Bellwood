@@ -297,11 +297,12 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker headers resolve WorkStatus through resolveWorkerHeaderStatus and nodeWorkStatusOf. User decisions map to waiting and review failures to failed. Preserve static Overview node colors, accessible names and tooltips. Desktop work uses a neutral motion-safe ring for running, clocks for live waits (blue for users, purple for PM including active flags, neutral for queued steps), and green checks for confirmed success. Only in-progress Worker rows in the desktop Work overview use a thin green motion-safe ring for running and a thin purple clock with the wait label for user and PM waits. Keep all other outcomes and historical flags in aligned text. Groups use factual counts with disclosure chevrons in that section and neutral layers elsewhere. Phone marks retain their distinct shapes.",
-    whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
-    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas"],
+    rule: "Every Worker and Task status glyph and the busy spinner come from one module, src/web/ui/status-glyphs.tsx (WORK_STATUS_GLYPHS, WorkStatusGlyph, BusyIcon). Surfaces render them only through WorkStatusIcon, and Task Graph step cards and bound Worker headers resolve WorkStatus through resolveWorkerHeaderStatus and nodeWorkStatusOf. User decisions map to waiting and review failures to failed. Glyphs are thin 16px outlines on one radius and one stroke with no background fill: blue clock for waiting on you, purple clock for waiting on PM, green arc for running (spinning), green check for done, dashed grey ring for not started, grey chevron for skipped, and red ring with slash for failed and cancelled; flagged has no mark and shows its word alone. Desktop and phone share the table; the status word sits beside the glyph only where the table sets its desktop or phone label flag. Flagged shows its word on both shells because it has no glyph, and failed and cancelled, and waiting and waiting on PM, keep their word on phone because the shared glyph cannot tell each pair apart. Clock, CircleX and countdown icons outside Worker status stay lucide.",
+    whenToUse: ["Task Graph step rows, Worker lists, Worker detail headers, and busy indicators."],
+    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status glyphs that escape the 16px canvas", "Lucide status icons, local status SVGs or background-filled status marks outside status-glyphs.tsx"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/work-status.test.ts" },
+      { kind: "unit-guard", guard: "src/web/components/status-icon-guard.test.ts" },
       { kind: "machine-check", checkId: "status-icon-sync" },
       { kind: "visual-rubric", principleId: "U2" },
       { kind: "visual-rubric", principleId: "U6" },

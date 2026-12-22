@@ -1,6 +1,6 @@
 import type { GroupMember, GroupReport, WorkerFailure } from "../shared/task-groups.ts";
 import type { WorkerEntry } from "./selectors.ts";
-import type { WorkStatus } from "./work-status.ts";
+import { WORK_STATUS_META, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
 
 export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure) {
   if (failure === "turn_failed") return "Turn failed";
@@ -19,7 +19,7 @@ export function reportStatus(report?: GroupReport | null, failure?: WorkerFailur
   return completion && report?.status === "done" && !report.reportedVerdict && !report.reportedCommit ? "done" : null;
 }
 
-type WorkerFact = { label: string; status: WorkStatus; activityUnknown?: boolean };
+type WorkerFact = { label: string; status: WorkStatus | null; activityUnknown?: boolean };
 
 export function sourceLabel(report: GroupReport) {
   const source = report.source;
@@ -27,24 +27,35 @@ export function sourceLabel(report: GroupReport) {
     source.kind === "unknown" ? "Group unknown" : "Ungrouped";
 }
 
+// Describes live Workers; ended Workers are described by their outcome instead.
 export function activityFact(worker: WorkerEntry | GroupMember, member?: GroupMember | null): WorkerFact {
   const record = "latestReport" in worker ? worker : member;
-  if (worker.sandboxApprovalPending || record?.sandboxApprovalPending) return { label: "Waiting on you", status: "waiting" };
   const activity = "activityUnknown" in worker && worker.activityUnknown ? record?.activity : worker.activity;
-  if (worker.preparing || (record?.preparing && (!activity || activity === "idle"))) return { label: "Preparing", status: "running" };
-  if (!activity) return { label: "Active", status: "running", activityUnknown: true };
-  if (activity === "idle") {
-    const report = record?.latestReport;
-    const failure = record?.failure;
-    const status = reportStatus(report, failure);
-    if (status) return { label: reportLabel(report, failure), status };
-    if ("tone" in worker && (worker.reviewFailed || worker.tone === "danger")) return { label: "Failed", status: "failed" };
-    if ("tone" in worker && worker.tone === "flagged") return { label: "Flagged for PM", status: "flagged" };
-    return { label: "Waiting for PM", status: "waiting_pm" };
+  const sandbox = Boolean(worker.sandboxApprovalPending || record?.sandboxApprovalPending);
+  const preparing = Boolean(worker.preparing || (record?.preparing && (!activity || activity === "idle")));
+  // Group members carry only reports, so an idle member's report decides first; list Workers use the shared rule alone.
+  const reported = activity === "idle" && !sandbox && !preparing ? reportStatus(record?.latestReport, record?.failure) : null;
+  const status = reported ?? workerWorkStatusOf({
+    activity: activity ?? undefined,
+    preparing: worker.preparing || record?.preparing,
+    sandboxApprovalPending: sandbox,
+    workerKind: "workerKind" in worker ? worker.workerKind : undefined,
+    tone: "tone" in worker ? worker.tone : undefined,
+    reviewFailed: "reviewFailed" in worker ? worker.reviewFailed : undefined,
+  });
+  if (status === null) return { label: "Active", status, activityUnknown: true };
+  if (reported !== null) return { label: reportLabel(record?.latestReport, record?.failure), status };
+  if (status === "waiting") return { label: "Waiting on you", status };
+  if (status === "running") {
+    if (preparing) return { label: "Preparing", status };
+    const label = activity === "background" ? "In background" : activity === "stopping" ? "Stopping" :
+      activity === "preparing" ? "Preparing" : "Working";
+    return { label, status };
   }
-  const label = activity === "background" ? "In background" : activity === "stopping" ? "Stopping" :
-    activity === "preparing" ? "Preparing" : "Working";
-  return { label, status: "running" };
+  if (status === "failed") return { label: "Failed", status };
+  if (status === "flagged") return { label: "Flagged for PM", status };
+  if (status === "waiting_pm") return { label: "Waiting for PM", status };
+  return { label: WORK_STATUS_META[status].detailLabel, status };
 }
 
 export function groupSummary(workers: readonly WorkerEntry[]) {

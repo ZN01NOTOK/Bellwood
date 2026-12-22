@@ -1,6 +1,7 @@
 import { ManagedImage } from "./ManagedImage.tsx";
 import { useConversationFilePreview } from "../file-preview-host.tsx";
-import { ArrowUp, Check, Copy, FileText, Loader2, PencilLine, Play } from "../ui/icons.ts";
+import { ArrowUp, Check, Copy, FileText, PencilLine, Play } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { FILE_EXPIRED_TEXT, groupDeliverables, previewKindOf, sentFilesOfDeliverables, sentFileUrl, type Deliverable, type SentFile } from "../../shared/index.ts";
 import { DELIVERABLE_MEDIA_HEIGHT_REM } from "../deliverable-size.ts";
@@ -254,7 +255,7 @@ export function CardNoteForm({
         }}
       />
       <Button type="button" variant="send" size="icon" aria-label="Send" disabled={!canSend} onClick={() => onSubmitNote(note)} className="shrink-0">
-        {pending ? <Loader2 className="size-4" aria-hidden="true" /> : <ArrowUp className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+        {pending ? <BusyIcon className="size-4" aria-hidden="true" /> : <ArrowUp className="size-4" strokeWidth={1.75} aria-hidden="true" />}
       </Button>
     </div>
   );

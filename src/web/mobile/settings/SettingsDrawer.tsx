@@ -1,4 +1,4 @@
-import { Loader2 } from "../../ui/icons.ts";
+import { BusyIcon } from "../../ui/status-glyphs.tsx";
 import { useCallback, useState, type ComponentProps, type ReactNode } from "react";
 import type { ErrorLike } from "../../format.ts";
 import { RowError } from "../../components/SettingsList.tsx";
@@ -51,7 +51,7 @@ export function ConfirmBody({
       {error && <RowError error={error} />}
       <div className="grid grid-cols-1 gap-2">
         <Button variant="destructive" className={DRAWER_BUTTON} disabled={busy} onClick={onConfirm}>
-          {busy && <Loader2 aria-hidden="true" />}
+          {busy && <BusyIcon aria-hidden="true" />}
           {confirmLabel}
         </Button>
         <Button variant="outline" className={DRAWER_BUTTON} disabled={busy} onClick={onCancel}>

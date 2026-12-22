@@ -9,7 +9,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { boundWorkerIdsOfNode, isStepSkippable, showStepUserCard } from "../work-panel-model.ts";
 import { stepStatusDetailLabelOf, triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
 import { WorkGraphText } from "./WorkGraphText.tsx";
-import { desktopWorkMark, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 
 function EarlierWorkersPopover({
   workerIds,
@@ -24,6 +25,7 @@ function EarlierWorkersPopover({
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const mobile = useMobileShell();
+  const wordShown = useStatusWordShown();
   const count = workerIds.length;
   const plural = count === 1 ? "Worker" : "Workers";
 
@@ -60,8 +62,8 @@ function EarlierWorkersPopover({
             const status = entry !== undefined ? workerWorkStatusOf(entry) : null;
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
             const detail = status !== null ? WORK_STATUS_META[status].detailLabel : null;
-            const statusText = mobile ? detail : entry?.ended ? "Ended" : detail ?? "Unknown";
-            const showStatus = !mobile && (entry?.ended || !desktopWorkMark(status) || status === "flagged");
+            const statusText = mobile ? detail : entry?.ended ? "Ended" : detail;
+            const showStatus = wordShown(status, entry?.ended === true);
             const showTitle = title.length > 0 && title !== "Worker";
             const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
             const content = (
@@ -73,7 +75,7 @@ function EarlierWorkersPopover({
                     {title}
                   </span>
                 ) : null}
-                {(!showTitle || showStatus) && statusText !== null && <span className={mobile ? "min-w-0 flex-1 truncate text-muted-foreground" : "shrink-0 text-muted-foreground"}>{statusText}</span>}
+                {(!showTitle || showStatus) && statusText !== null && <span className={mobile ? "min-w-0 flex-1 truncate text-muted-foreground" : "shrink-0 text-muted-foreground"} {...(status !== null && glyphlessStatusData(status, wid, "popover"))}>{statusText}</span>}
               </>
             );
             return onOpenWorkerById !== undefined ? (
@@ -134,6 +136,7 @@ export function GraphStepRow({
   onSkipStep?: ((key: TaskNodeKey) => void) | undefined;
 }): React.ReactElement {
   const mobile = useMobileShell();
+  const wordShown = useStatusWordShown();
   const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
   const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
   const earlierWorkerIds = workerIds.length > 1 && (summary === undefined || onOpenWorkerById !== undefined) ? workerIds.slice(0, -1).reverse() : [];
@@ -173,7 +176,7 @@ export function GraphStepRow({
   const distinctTitle = summary !== undefined && step.title !== summary.title;
   const statusLabel = !mobile && node && step.status === "failed"
     ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[step.status].detailLabel;
-  const showStatus = !mobile && (!desktopWorkMark(step.status) || step.status === "pending" || step.status === "flagged");
+  const showStatus = wordShown(step.status);
   const cardAria = summary === undefined ? `${step.title} ${statusLabel}`
     : [summary.title, distinctTitle ? step.title : null, statusLabel, triggerLabel].filter(Boolean).join(", ");
   const wait = triggerLabel === null ? null : (
@@ -195,7 +198,7 @@ export function GraphStepRow({
         onActivateStep(step.key);
       }}
     >
-      <WorkStatusIcon tone="graph" status={step.status} workerId={currentWorkerId} statusSource="card" />
+      <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource="card" />
       <span className="work-live-card-body">
         <span className="work-live-card-title" data-work-ellipsis={summary !== undefined || undefined} title={cardAria}>
           {summary?.title ?? step.title}
@@ -207,7 +210,7 @@ export function GraphStepRow({
           </span>
         )}
       </span>
-      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel}>{statusLabel}</span>}
+      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel} {...glyphlessStatusData(step.status, currentWorkerId, "card")}>{statusLabel}</span>}
     </button>
   );
 

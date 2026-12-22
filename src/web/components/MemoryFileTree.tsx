@@ -25,7 +25,8 @@ import {
 } from "../memory-model.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
-import { FileText, Folder, Loader2, Trash2 } from "../ui/icons.ts";
+import { FileText, Folder, Trash2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
@@ -145,7 +146,7 @@ function EditMemoryFileRow({
             disabled={!dirty || contentProblem !== null || save.isPending}
             onClick={() => save.mutate(content)}
           >
-            {save.isPending && <Loader2 aria-hidden="true" />}
+            {save.isPending && <BusyIcon aria-hidden="true" />}
             Save
           </Button>
         )}
@@ -277,7 +278,7 @@ function FileTreeItemRow({
               disabled={remove.isPending}
               onClick={() => remove.mutate()}
             >
-              {remove.isPending && <Loader2 aria-hidden="true" />}
+              {remove.isPending && <BusyIcon aria-hidden="true" />}
               Delete file
             </Button>
           </div>
@@ -497,7 +498,7 @@ export function NewMemoryFileForm({
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={!canSave || create.isPending}>
-          {create.isPending && <Loader2 aria-hidden="true" />}
+          {create.isPending && <BusyIcon aria-hidden="true" />}
           Save
         </Button>
       </div>

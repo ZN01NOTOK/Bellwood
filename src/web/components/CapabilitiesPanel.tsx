@@ -29,7 +29,8 @@ import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
-import { Blocks, ChevronDown, ChevronRight, Info, Loader2 } from "../ui/icons.ts";
+import { Blocks, ChevronDown, ChevronRight, Info } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { PanelState } from "../ui/panel.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { VendorMark } from "../ui/vendor-marks.tsx";
@@ -314,7 +315,7 @@ export function CapabilitiesPanel({
         <>
           <SearchField label="Search capabilities" value={query} onChange={setQuery} />
           <Button type="button" variant="ghost" size="sm" className="info-toolbar-action" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
-            {editor.refreshing && <Loader2 className="size-4" aria-hidden="true" />}
+            {editor.refreshing && <BusyIcon className="size-4" aria-hidden="true" />}
             Refresh
           </Button>
         </>

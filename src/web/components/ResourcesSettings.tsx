@@ -13,7 +13,7 @@ import { useResourcesModel } from "../resources-model.ts";
 import { useSettingsDeviceTarget, type SettingsComputer } from "../settings-device-target.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "../ui/dialog.tsx";
-import { Loader2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { formatBytes } from "../upload.ts";
 import { SettingsComputerRow } from "./SettingsComputerRow.tsx";
@@ -137,7 +137,7 @@ function HeldItemRow({
       {() => (
         <span className="info-actions">
           <InfoAction disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onToggleKeep}>
-            {busy && <Loader2 className="size-3.5" aria-hidden="true" />}
+            {busy && <BusyIcon className="size-3.5" aria-hidden="true" />}
             {kept ? "Allow cleanup" : "Keep"}
           </InfoAction>
           <InfoAction danger disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onDiscardClick}>
@@ -226,11 +226,11 @@ function OverviewGroup({
   const actionBar = (
     <span className="info-actions">
       <InfoAction disabled={refreshing || cleaning} onClick={onRefresh}>
-        {refreshing && <Loader2 className="size-3.5" aria-hidden="true" />}
+        {refreshing && <BusyIcon className="size-3.5" aria-hidden="true" />}
         Refresh
       </InfoAction>
       <InfoAction disabled={cleaning || refreshing} onClick={onRunCleanup}>
-        {cleaning && <Loader2 className="size-3.5" aria-hidden="true" />}
+        {cleaning && <BusyIcon className="size-3.5" aria-hidden="true" />}
         Clean up
       </InfoAction>
     </span>
@@ -372,7 +372,7 @@ function DiscardContents({ item, busy, mobile, cancelRef, onCancel, onConfirm }:
           disabled={busy}
           onClick={() => onConfirm(item.kind === "worktree" && deleteBranch)}
         >
-          {busy && <Loader2 aria-hidden="true" />}
+          {busy && <BusyIcon aria-hidden="true" />}
           {item.kind === "process" ? "Stop process" : "Delete"}
         </Button>
       </DialogFooter>

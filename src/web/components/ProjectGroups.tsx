@@ -6,7 +6,7 @@ import { errorText } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
-import { Loader2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Textarea } from "../ui/input.tsx";
 import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 
@@ -77,7 +77,7 @@ function SetupActions({ setup }: { setup: ReturnType<typeof useSetupCommandEdito
           Cancel
         </Button>
         <Button size="sm" disabled={!setup.canSave} onClick={setup.save}>
-          {setup.saving && <Loader2 aria-hidden="true" />}
+          {setup.saving && <BusyIcon aria-hidden="true" />}
           Save
         </Button>
       </span>

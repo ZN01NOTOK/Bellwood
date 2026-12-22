@@ -1,5 +1,5 @@
 import { StatusShimmer } from "../../components/StatusShimmer.tsx";
-import { Loader2 } from "../../ui/icons.ts";
+import { BusyIcon } from "../../ui/status-glyphs.tsx";
 import { RowError, SettingsGroup } from "../../components/SettingsList.tsx";
 import { VendorSyncConfirmActions, VendorSyncDetailBody, useVendorSyncConfirm } from "../../components/VendorSyncSettings.tsx";
 import type { VendorSyncModel } from "../../settings-model.ts";
@@ -40,7 +40,7 @@ export function VendorSyncFooter({ vendor }: { vendor: VendorSyncModel }) {
         </div>
       ) : (
         <Button type="button" className={DRAWER_BUTTON} disabled={vendor.applying || !vendor.hasPendingChanges} onClick={requestSync}>
-          {vendor.applying && <Loader2 aria-hidden="true" />}
+          {vendor.applying && <BusyIcon aria-hidden="true" />}
           Sync
         </Button>
       )}

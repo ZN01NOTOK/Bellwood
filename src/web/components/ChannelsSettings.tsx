@@ -11,7 +11,8 @@ import type { SettingsComputer } from "../settings-device-target.ts";
 import { promotePriority, useAccount } from "../settings-model.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, FeishuLogo, Loader2 } from "../ui/icons.ts";
+import { ChevronDown, FeishuLogo } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { useNow } from "../useNow.ts";
 import { PlatformIcon } from "./DeviceBadges.tsx";
@@ -312,7 +313,7 @@ function HubRow({
                   disabled={moving}
                   onClick={() => void account.setPriority(promotePriority(priority, row.id), row.id)}
                 >
-                  {promoting && <Loader2 className="size-4" aria-hidden="true" />}
+                  {promoting && <BusyIcon className="size-4" aria-hidden="true" />}
                   Keep as host
                 </InfoAction>
               )}
@@ -325,7 +326,7 @@ function HubRow({
               disabled={moving}
               onClick={() => void account.setPriority(promotePriority(priority, row.id), row.id)}
             >
-              {promoting && <Loader2 className="size-4" aria-hidden="true" />}
+              {promoting && <BusyIcon className="size-4" aria-hidden="true" />}
               Set as host
             </InfoAction>
           ) : null}

@@ -15,7 +15,8 @@ import { useNow } from "../useNow.ts";
 import { WORK_STATUS_LABEL, WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
-import { desktopWorkMark, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 
 const menuRow = "flex h-8 min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
@@ -151,6 +152,7 @@ export function WorkerDetailHeader({
   const access = useWorkAccess();
   const group = worker?.taskGroup;
   const mobile = useMobileShell();
+  const wordShown = useStatusWordShown();
   const ended = !mobile && (endedWithoutStep === true || worker?.status === "ended" || (worker === null && status === "done"));
   const result = reportStatus(worker?.latestReport, worker?.failure, ended ? "ended" : undefined);
   const outcome = ended || (status === "waiting_pm" && result !== null);
@@ -158,7 +160,9 @@ export function WorkerDetailHeader({
   const label = outcome ? sideChat ? "Side chat ended" : reportLabel(worker?.latestReport, worker?.failure)
     : status === null ? "Active" : WORK_STATUS_META[status].detailLabel;
   const textOnly = ended && display !== "done";
-  const showLabel = !mobile && (!desktopWorkMark(display, textOnly) || display === "flagged" || display === "pending");
+  // An ended Worker without a verified result gets its word as plain text: no status, no mark.
+  const plainEndedWord = outcome && result === null;
+  const showLabel = plainEndedWord || wordShown(display, textOnly);
   const menu = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (access?.visit.focusAction === "menu" && access.visible && menu.current) {
@@ -183,7 +187,7 @@ export function WorkerDetailHeader({
           <h1 title={title} className="type-panel-title min-w-0 truncate text-foreground">
             {title}
           </h1>
-          <span className={showLabel ? "type-work-meta max-w-[50%] shrink-0 truncate text-muted-foreground" : "sr-only"} title={label}>
+          <span className={showLabel ? "type-work-meta max-w-[50%] shrink-0 truncate text-muted-foreground" : "sr-only"} title={label} {...(display !== null && glyphlessStatusData(display, workerId, "header"))}>
             {showLabel || outcome || status === null ? label : WORK_STATUS_LABEL[status]}
           </span>
         </div>

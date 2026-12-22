@@ -97,14 +97,20 @@ export function stepStatusDetailLabelOf(
   }
 }
 
-export function workerWorkStatusOf(worker: Pick<WorkerEntry, "ended" | "tone" | "activity">): WorkStatus {
+export type WorkerStatusInput = Partial<Pick<WorkerEntry, "ended" | "tone" | "activity" | "workerKind" | "preparing" | "sandboxApprovalPending" | "reviewFailed">>;
+
+// The one derivation every surface uses. Null means the Worker makes no status claim: its activity is
+// unknown (no session), or it is an idle side chat that no one is waiting on.
+export function workerWorkStatusOf(worker: WorkerStatusInput): WorkStatus | null {
   if (worker.ended) return "done";
-  if (worker.activity === "idle") {
-    if (worker.tone === "danger") return "failed";
-    if (worker.tone === "flagged") return "flagged";
-    return "waiting_pm";
-  }
-  return "running";
+  if (worker.sandboxApprovalPending) return "waiting";
+  const unstarted = worker.activity === undefined || worker.activity === "idle";
+  if (worker.preparing && unstarted) return "running";
+  if (worker.activity === undefined) return null;
+  if (worker.activity !== "idle") return "running";
+  if (worker.reviewFailed || worker.tone === "danger") return "failed";
+  if (worker.tone === "flagged") return "flagged";
+  return worker.workerKind === "side_chat" ? null : "waiting_pm";
 }
 
 export type BoundTaskNode = Pick<TaskNode, "status" | "waitingFor" | "skipped" | "waitReason" | "artifact"> & {
@@ -118,13 +124,15 @@ export function resolveWorkerHeaderStatus(input: {
   graphStatus?: TaskGraph["status"] | undefined;
   session: Pick<SessionState, "activity"> | null;
   ended: boolean;
-}): WorkStatus {
+}): WorkStatus | null {
   if (input.boundNode !== undefined) {
     return nodeWorkStatusOf(input.boundNode, input.graphStatus ?? "active");
   }
   if (input.worker !== undefined) return workerWorkStatusOf(input.worker);
   if (input.ended) return "done";
-  return input.session?.activity === "idle" ? "waiting_pm" : "running";
+  // No session means the activity is unknown, so the header makes no status claim.
+  if (!input.session) return null;
+  return input.session.activity === "idle" ? "waiting_pm" : "running";
 }
 
 export function findBoundTaskNode(

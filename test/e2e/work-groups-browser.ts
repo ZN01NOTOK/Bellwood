@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import { WORKER_RETENTION_MS } from "../../src/shared/limits.ts";
@@ -173,6 +173,8 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   for (const theme of ["dark", "light"] as const) {
     void it("desktop Work distinguishes live flags from history in " + theme, t => flags(t, browser(), join(root, theme), theme));
   }
+  void it("phone Work shows failed, cancelled, waiting and PM-waiting words", { timeout: 30000 }, async t => phoneStatuses(t, browser(), join(root, "phone-statuses")));
+  void it("phone Work shows the flagged word on a standalone flagged Worker", { timeout: 30000 }, async t => phoneFlagged(t, browser(), join(root, "phone-flagged")));
   void it("desktop Work shows distinct waits, neutral groups and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
   void it("desktop group coexists with graphs and user decisions", async t => coexist(t, browser(), join(root, "coexist")));
   void it("desktop group retained evidence and empty roster", async t => retained(t, browser(), join(root, "retained")));
@@ -252,22 +254,22 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
     const css = el.ownerDocument.defaultView.getComputedStyle(el);
     return [css.backgroundColor, css.color, css.padding, css.borderRadius];
   }), [...(theme === "dark" ? ["rgb(185, 155, 234)", "rgb(52, 25, 81)"] : ["rgb(241, 236, 247)", "rgb(94, 61, 134)"]), "0px 6px", "4px"]);
-  assert.equal(await review.locator("svg:not(.work-row-chevron)").count(), 0);
+  assert.equal(await review.locator('svg[data-status="failed"]').count(), 1);
+  assert.equal(await review.locator("svg:not(.work-row-chevron)").count(), 1);
   assert.equal(await live.getAttribute("aria-label"), title + ", flagged for PM");
   assert.match(await live.innerText(), /Flagged for PM/);
   const checkFlag = async () => {
-    const icon = live.locator('svg[data-work-status="flagged"][data-status="flagged"]');
-    assert.equal(await icon.locator("path").getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
-    const ink = theme === "dark" ? "rgb(200, 173, 255)" : "rgb(94, 61, 134)";
-    assert.deepEqual(await icon.locator("circle, path").evaluateAll(nodes =>
-      nodes.map(n => n.ownerDocument.defaultView.getComputedStyle(n).stroke)), [ink, ink]);
+    assert.equal(await live.locator('[data-work-status="flagged"][data-status="flagged"]').count(), 1);
+    assert.equal(await live.locator("svg:not(.work-row-chevron)").count(), 0);
+    assert.match(await live.innerText(), /Flagged for PM/);
     await checkTextStatus(prior, "flagged", "Flagged for PM");
   };
   await checkFlag();
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
   const header = panel(page).locator("header");
-  assert.equal(await header.locator('[data-status="flagged"] path').getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
+  assert.equal(await header.locator('svg[data-status="flagged"], [data-status="flagged"]').count(), 1);
+  assert.match(await header.innerText(), /Flagged for PM/);
   await back(page);
   await live.and(page.locator(":focus")).waitFor();
   const group = server.ledger.hubCall(ids.session!, "group.set", {
@@ -328,7 +330,7 @@ async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
   const worker = (id: number) => row(page, "worker:" + id);
   const status = (id: number, value: string) => worker(id).locator('[data-status="' + value + '"]').waitFor();
   await status(single, "waiting");
-  assert.equal(await worker(single).locator(".lucide-clock-3").count(), 1);
+  assert.equal(await worker(single).locator('svg[data-status="waiting"]').count(), 1);
   assert.match(await worker(single).innerText(), /Waiting on you/);
   assert.match(await worker(single).ariaSnapshot(), /waiting on you/);
   await status(ids.single!, "failed");
@@ -496,6 +498,98 @@ async function readingPosition(t: TestContext, browser: Browser, dir: string) {
   }
 }
 
+async function phoneStatuses(t: TestContext, browser: Browser, dir: string) {
+  const home = join(dir, "home");
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
+    const pm = s.pm("primary", "Data tools", s.repo("primary"));
+    s.ids.session = pm.sessionId;
+    const job = { task: "Check exports", noWorktree: true, title: "Check exports" };
+    const review = "Inspect exports\n=== 汇报 ===\n状态: 做完了\n摘要: Quotes missing\n结论: FAIL\n验证提交: " + "a".repeat(40) + "\n=== 汇报结束 ===";
+    const failed = s.ledger.hubCall(pm.sessionId, "worker.start", job).data.worker;
+    const reply = s.ledger.snapshot().conversations.find(v => v.conversation.id === failed.workerConversationId)!.messages.find(m => m.sender === "pm")!;
+    s.reply({ sessionId: s.sessionOf(failed.workerConversationId) }, reply.id, [review]);
+    s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: failed.id });
+    const cancelled = s.ledger.hubCall(pm.sessionId, "worker.start", job).data.worker;
+    s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: cancelled.id });
+    s.ids.failed = failed.id;
+    s.ids.cancelled = cancelled.id;
+    const steps = ["failed", "cancelled", "user", "pm"].map(key => ({ key, title: "Step " + key }));
+    s.ledger.hubCall(pm.sessionId, "graph.create", { specJson: JSON.stringify({ title: "Phone statuses", steps }) });
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, serviceWorkers: "block", reducedMotion: "reduce" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(4500);
+  const nodes = (key: string): Record<string, unknown> => ({
+    failed: { status: "waiting", waitingFor: "pm", waitReason: "review_failed", skipped: false, workerIds: [ids.failed], activeWorkerId: ids.failed },
+    cancelled: { status: "cancelled", waitingFor: null, skipped: false, workerIds: [ids.cancelled], activeWorkerId: ids.cancelled },
+    user: { status: "waiting", waitingFor: "user", skipped: false },
+    pm: { status: "waiting", waitingFor: "pm", skipped: false },
+  })[key]!;
+  await page.route("**/api/state", async route => {
+    const state = await (await route.fetch()).json();
+    for (const node of state.activeTaskGraphs[0].nodes) Object.assign(node, nodes(node.key));
+    await route.fulfill({ json: state });
+  });
+  await page.goto(server.loginUrl);
+  await page.goto(server.origin + "/#/c/" + ids["c.primary"]);
+  await page.getByRole("button", { name: /^Show work panel/ }).click();
+  const panelOf = page.locator(".work-panel:visible");
+  const stepOf = (key: string) => panelOf.locator('[data-live-step="' + key + '"]');
+  const shownText = async (loc: Locator, text: string) => {
+    assert.equal((await loc.innerText()).trim(), text);
+    const box = await loc.boundingBox();
+    assert.ok(box && box.width > 4 && box.height > 4, "visible " + text);
+  };
+  const names = new Set<string>();
+  for (const [key, text] of [["failed", "Failed"], ["cancelled", "Cancelled"], ["user", "Waiting on you"], ["pm", "Waiting on PM"]] as const) {
+    const card = stepOf(key);
+    await card.waitFor();
+    await shownText(card.locator(".work-step-state"), text);
+    const name = (await card.locator(".work-live-card-main").getAttribute("aria-label")) ?? "";
+    assert.ok(name.endsWith(" " + text), name);
+    names.add(name);
+  }
+  assert.equal(names.size, 4, [...names].join(" | "));
+  for (const [key, id, text] of [["failed", ids.failed, "Failed"], ["cancelled", ids.cancelled, "Cancelled"]] as const) {
+    await stepOf(key).locator(".work-live-card-main").click();
+    const header = page.locator('div[data-worker-status-source="header"]');
+    await header.waitFor();
+    assert.equal(await header.getAttribute("data-worker-id"), String(id));
+    await shownText(header.locator("span").last(), text);
+    await panelOf.getByRole("button", { name: /^Back/ }).first().click();
+  }
+}
+
+async function phoneFlagged(t: TestContext, browser: Browser, dir: string) {
+  const home = join(dir, "home");
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
+    const pm = s.pm("primary", "Browser trials", s.repo("primary"));
+    s.ids.session = pm.sessionId;
+    const issue = workerReport("有问题", "Needs a test profile", { question: "Which profile?" });
+    const worker = s.worker(pm, undefined, "Standalone trial", "Check the browser", issue);
+    s.ids.live = worker.id;
+    s.ids.conversation = worker.workerConversationId;
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, serviceWorkers: "block", reducedMotion: "reduce" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(4500);
+  await page.goto(server.loginUrl);
+  await page.goto(server.origin + "/#/c/" + ids["c.primary"]);
+  await page.getByRole("button", { name: /^Show work panel/ }).click();
+  // The phone Active tab lists workers as named buttons without a data-work-row key.
+  const live = page.locator(".work-panel:visible").getByRole("button", { name: /^Standalone trial,/ });
+  await live.waitFor();
+  const word = live.getByText("Flagged for PM", { exact: true });
+  await word.waitFor();
+  const box = await word.boundingBox();
+  assert.ok(box && box.width > 4 && box.height > 4, "flagged word visible on phone");
+  assert.equal(await live.locator("svg:not(.work-row-chevron)").count(), 0);
+}
+
 async function listStates(t: TestContext, browser: Browser, dir: string) {
   const f = await seed(t, dir);
   const { ids, server: { ledger } } = f;
@@ -535,30 +629,30 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     const wait = panel(page).getByRole("button", { name: /Translate column names/ });
     const pm = wait.locator('[data-status="waiting_pm"]');
     assert.match(await wait.innerText(), /Waiting for PM/);
-    assert.equal(await ask.locator("path").getAttribute("d"), "M8 4.65v3.6l2.4 1.4");
-    assert.equal(await pm.locator("path").getAttribute("d"), "M12 6v6h4");
-    assert.equal(await pm.getAttribute("stroke-width"), "1.7");
+    assert.equal(await ask.locator("path").getAttribute("d"), "M8 4.7v3.5l2.3 1.4");
+    assert.equal(await pm.locator("path").first().getAttribute("d"), "M8 4.7v3.5l2.3 1.4");
+    assert.equal(await pm.getAttribute("stroke-width"), "1.25");
     const ink = (el: typeof ask) => el.locator("circle").evaluate(c => c.ownerDocument.defaultView.getComputedStyle(c).stroke);
     const colors = [await ink(ask), await ink(pm)];
-    assert.deepEqual(colors, theme === "light" ? ["rgb(40, 104, 166)", "rgb(117, 64, 175)"] : ["rgb(112, 175, 255)", "rgb(198, 161, 254)"]);
-    const spinner = row(page, "worker:" + single).locator(".lucide-loader-circle");
-    assert.equal(await spinner.getAttribute("stroke-width"), "1.7");
+    assert.deepEqual(colors, theme === "light" ? ["rgb(40, 104, 166)", "rgb(94, 61, 134)"] : ["rgb(112, 175, 255)", "rgb(200, 173, 255)"]);
+    const spinner = row(page, "worker:" + single).locator('svg[data-status="running"].loading-ring');
+    assert.equal(await spinner.getAttribute("stroke-width"), "1.25");
     assert.equal(await spinner.evaluate(el => el.getAnimations().length), 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.waitForFunction('document.querySelector(".work-panel .lucide-loader-circle")?.getAnimations().some(a => Number(a.currentTime) > 0)');
+    await page.waitForFunction(`document.querySelector('.work-panel svg[data-status="running"].loading-ring')?.getAnimations().some(a => Number(a.currentTime) > 0)`);
     const animation = await spinner.evaluate(el => {
       const css = el.ownerDocument.defaultView.getComputedStyle(el);
       return [css.animationName, css.animationDuration, css.animationTimingFunction, css.animationIterationCount, css.width];
     });
     assert.deepEqual(animation, ["spin", "1s", "linear", "infinite", scale === "md" ? "16px" : "19px"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.waitForFunction('document.querySelector(".work-panel .lucide-loader-circle")?.getAnimations().length === 0');
+    await page.waitForFunction(`document.querySelector('.work-panel svg[data-status="running"].loading-ring')?.getAnimations().length === 0`);
     const check = row(page, "worker:" + ids.a).locator('svg[data-status="done"] path');
-    assert.equal(await check.getAttribute("d"), theme === "light" ? "M5.3 8.2 7.2 10 10.7 6.2" : "m4.9 8.1 2.05 2.1 4.25-4.4");
+    assert.equal(await check.getAttribute("d"), "M5.3 8.2 7.2 10l3.5-3.8");
     assert.equal(await check.evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
       theme === "light" ? "rgb(42, 106, 80)" : "rgb(121, 217, 177)");
     assert.equal(await spinner.locator("path").evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
-      theme === "light" ? "rgb(32, 112, 80)" : "rgb(137, 208, 175)");
+      theme === "light" ? "rgb(42, 106, 80)" : "rgb(121, 217, 177)");
     await checkTextStatus(row(page, "worker:" + cancelled.id), "cancelled", "Cancelled");
     await checkTextStatus(row(page, "worker:" + ids.c), "failed", "Reported review failure");
     const sizes = await group.evaluate(el => {
@@ -574,8 +668,8 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     if (touch) await group.tap();
     else await group.click();
     const member = row(page, "worker:" + running);
-    await member.locator(".lucide-loader-circle").waitFor();
-    await row(page, "worker:" + ids.b).locator(".lucide-clock-3").waitFor();
+    await member.locator('svg[data-status="running"].loading-ring').waitFor();
+    await row(page, "worker:" + ids.b).locator('svg[data-status="waiting_pm"]').waitFor();
     await scan(page, "expanded-" + name);
     const entry = details(page, ids.group!);
     if (touch) await entry.tap();

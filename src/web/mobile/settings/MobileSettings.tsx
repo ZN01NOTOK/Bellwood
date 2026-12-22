@@ -1,5 +1,6 @@
 import { Activity, memo, type ReactNode } from "react";
-import { ArrowLeftRight, Bell, Blocks, Cable, Download, Loader2, MessageSquare, Monitor, QrCode, Server, Smartphone, Type } from "../../ui/icons.ts";
+import { ArrowLeftRight, Bell, Blocks, Cable, Download, MessageSquare, Monitor, QrCode, Server, Smartphone, Type } from "../../ui/icons.ts";
+import { BusyIcon } from "../../ui/status-glyphs.tsx";
 import type { SettingsBodies } from "../../components/SettingsDialog.tsx";
 import type { ComputerRenameApi } from "../../settings-drafts.ts";
 import { SettingsGroup } from "../../components/SettingsList.tsx";
@@ -64,7 +65,7 @@ interface SubpageSpec {
 const withDevices = (ctx: SubpageContext, render: (devices: DeviceSettings) => ReactNode) =>
   ctx.devices === null ? (
     <div className="flex min-h-24 items-center justify-center">
-      <Loader2 className="size-5 text-muted-foreground" aria-label="Loading" />
+      <BusyIcon className="size-5 text-muted-foreground" aria-label="Loading" />
     </div>
   ) : (
     render(ctx.devices)

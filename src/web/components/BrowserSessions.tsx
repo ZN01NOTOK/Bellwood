@@ -1,4 +1,4 @@
-import { Loader2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { describeUserAgent, formatCountdown, userAgentDevice } from "../browser-sessions.ts";
 import { useBrowserSessions, useSignInLink } from "../settings-model.ts";
 import { PlatformIcon } from "./DeviceBadges.tsx";
@@ -36,7 +36,7 @@ export function BrowserSessionsSettings({ onSignedOut }: { onSignedOut?: () => v
               disabled={signIn.busy}
               onClick={() => (signIn.link === null ? signIn.generate() : signIn.hide())}
             >
-              {signIn.busy && <Loader2 className="size-3.5" aria-hidden="true" />}
+              {signIn.busy && <BusyIcon className="size-3.5" aria-hidden="true" />}
               {signIn.link === null ? "Show QR code" : "Hide"}
             </InfoAction>
           )}
@@ -69,14 +69,14 @@ export function BrowserSessionsSettings({ onSignedOut }: { onSignedOut?: () => v
             onClick={() => (confirmingAll ? signOutAll() : setConfirmingAll(true))}
             onBlur={() => setConfirmingAll(false)}
           >
-            {busy === "all" && <Loader2 className="size-4" aria-hidden="true" />}
+            {busy === "all" && <BusyIcon className="size-4" aria-hidden="true" />}
             {confirmingAll ? "Confirm sign out all" : "Sign out all"}
           </InfoAction>
         }
       >
         {sessions === null && loadError === null && (
           <div className="flex h-14 items-center justify-center">
-            <Loader2 className="size-4 text-muted-foreground" aria-label="Loading" />
+            <BusyIcon className="size-4 text-muted-foreground" aria-label="Loading" />
           </div>
         )}
         {loadError !== null && (
@@ -112,7 +112,7 @@ export function BrowserSessionsSettings({ onSignedOut }: { onSignedOut?: () => v
                       Cancel
                     </InfoAction>
                     <InfoAction id={id} danger aria-label="Confirm sign out" disabled={busy !== null} onClick={() => signOut(session)}>
-                      {busy === `exit:${session.id}` && <Loader2 className="size-4" aria-hidden="true" />}Sign out
+                      {busy === `exit:${session.id}` && <BusyIcon className="size-4" aria-hidden="true" />}Sign out
                     </InfoAction>
                   </span>
                 ) : (
@@ -123,7 +123,7 @@ export function BrowserSessionsSettings({ onSignedOut }: { onSignedOut?: () => v
                     disabled={busy !== null}
                     onClick={() => (session.current ? setConfirmingSelf(true) : signOut(session))}
                   >
-                    {busy === `exit:${session.id}` && <Loader2 className="size-4" aria-hidden="true" />}Sign out
+                    {busy === `exit:${session.id}` && <BusyIcon className="size-4" aria-hidden="true" />}Sign out
                   </InfoAction>
                 )
               }

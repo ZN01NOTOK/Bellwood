@@ -37,7 +37,8 @@ import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
-import { ChevronRight, Loader2, Pin, PinFilled } from "../ui/icons.ts";
+import { ChevronRight, Pin, PinFilled } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { PanelBody, PanelRow, PanelState } from "../ui/panel.tsx";
 import { AgentRows } from "./AgentRows.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
@@ -215,7 +216,7 @@ function InfoFooterActions({
           onClick={() => setConfirmArchive(true)}
           className="info-action info-action-danger touch-target"
         >
-          {archiving && <Loader2 className="size-4" aria-hidden="true" />}
+          {archiving && <BusyIcon className="size-4" aria-hidden="true" />}
           Archive
         </button>
       </div>
@@ -475,7 +476,7 @@ function InfoDetailPage({
                 Cancel
               </Button>
               <Button type="button" size="sm" disabled={!agent.canSave || locked} onClick={() => void agent.save()}>
-                {agent.saving && <Loader2 aria-hidden="true" />}
+                {agent.saving && <BusyIcon aria-hidden="true" />}
                 Save
               </Button>
             </div>

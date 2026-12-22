@@ -248,9 +248,10 @@ describe("TurnProgress", () => {
       const mark = iconBox.querySelector(".work-status-icon")!;
       expect(mark).toHaveAttribute("data-status", iconStatus);
       expect(mark).toHaveAttribute("aria-hidden", "true");
-      if (st === "cancelled") expect(iconBox.querySelector("svg")).toBeNull();
-      else if (st === "in_progress") expect(mark.querySelector("circle[stroke-dasharray]")).not.toBeNull();
-      else expect(mark.querySelector("path")).toHaveAttribute("stroke", st === "pending" ? "var(--muted-foreground)" : "#2a6a50");
+      if (st === "cancelled") expect(mark).toHaveAttribute("stroke", "var(--graph-failed-ink)");
+      else if (st === "in_progress") expect(mark).toHaveClass("loading-ring", "motion-safe:animate-spin");
+      else if (st === "pending") expect(mark.querySelector("circle")).toHaveAttribute("stroke-dasharray", "2.3 2.4");
+      else expect(mark).toHaveAttribute("stroke", "var(--graph-done-ink)");
     }
   });
 

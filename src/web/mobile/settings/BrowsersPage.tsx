@@ -1,4 +1,4 @@
-import { Loader2 } from "../../ui/icons.ts";
+import { BusyIcon } from "../../ui/status-glyphs.tsx";
 import { useMemo, useState } from "react";
 import type { BrowserSessionInfo } from "../../../shared/index.ts";
 import { describeUserAgent, userAgentDevice } from "../../browser-sessions.ts";
@@ -30,7 +30,7 @@ export function BrowsersPage({ onSignedOut }: { onSignedOut?: () => void }) {
       <SettingsGroup label="Signed-in browsers">
         {sessions === null && loadError === null && (
           <div className="flex min-h-11 items-center justify-center">
-            <Loader2 className="size-5 text-muted-foreground" aria-label="Loading" />
+            <BusyIcon className="size-5 text-muted-foreground" aria-label="Loading" />
           </div>
         )}
         {loadError !== null && (

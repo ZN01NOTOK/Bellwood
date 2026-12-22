@@ -66,6 +66,11 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   { testFile: "test/eval/fixtures.test.ts", include: ["test/eval/**"] },
   {
+    testFile: "src/web/components/status-icon-guard.test.ts",
+    include: ["src/web/**/*.ts", "src/web/**/*.tsx"],
+    exclude: ["**/*.test.ts", "**/*.test.tsx"],
+  },
+  {
     testFile: "src/web/card-corners.test.tsx",
     include: ["src/web/**/*.ts", "src/web/**/*.tsx"],
     exclude: ["**/*.test.ts", "**/*.test.tsx"],

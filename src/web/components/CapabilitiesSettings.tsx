@@ -7,7 +7,7 @@ import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
 import type { RouterHost } from "../router-host.ts";
 import { settingsClientOf, useSettingsDeviceTarget, type SettingsComputer } from "../settings-device-target.ts";
 import { useVendorSyncSetting } from "../settings-model.ts";
-import { Loader2 } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
 import { CapabilityScopeSwitch, type CapabilityScopeChoice } from "./CapabilityScopeSwitch.tsx";
 import { SettingsComputerRow } from "./SettingsComputerRow.tsx";
@@ -111,7 +111,7 @@ export function CapabilitiesSettings({
             )}
             {routerLoading ? (
               <div role="status" className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-                <Loader2 className="size-4" aria-hidden="true" />
+                <BusyIcon className="size-4" aria-hidden="true" />
                 <span>{routerHostRowLabel(routerHost)}</span>
               </div>
             ) : (

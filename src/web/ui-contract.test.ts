@@ -29,7 +29,6 @@ import {
   UI_SCALE_LABELS,
   UI_SCALE_ROOT_PX,
   UI_SCALES,
-  WORK_STATUS_ICON_COLORS,
   type ContrastPair,
   type OpticalAlphaEntry,
   type SemanticSpacingToken,
@@ -1080,11 +1079,6 @@ describe("UI TypeScript contract and enforcement guards", () => {
     };
     for (const [token, hex] of Object.entries(SOLID_COLOR_TOKENS)) {
       assertValidNonScarletHex(token, hex);
-    }
-    for (const [status, parts] of Object.entries(WORK_STATUS_ICON_COLORS)) {
-      for (const [part, hex] of Object.entries(parts)) {
-        assertValidNonScarletHex(`WORK_STATUS_ICON_COLORS.${status}.${part}`, hex);
-      }
     }
     for (const token of ["--graph-edge", "--graph-edge-context", "--graph-edge-path"] as const) {
       assertValidNonScarletHex(`dark ${token}`, DARK_COLORS[token]);

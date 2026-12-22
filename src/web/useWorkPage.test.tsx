@@ -47,7 +47,8 @@ it.each(["standalone", "legacy", "stable"] as const)("counts and ranks live %s W
   const workers = workersOf(waiting, 1);
   expect(groupSummary(workers)).toEqual(["1 waiting on you", "1 failed", "1 active"]);
   expect(workItemsOf([], workers)).toMatchObject(group === "standalone" ?
-    [{ key: "worker:40", status: "waiting" }, { key: "worker:30", status: "failed" }, { key: "worker:50", status: "running" }] :
+    // worker:50 has no session, so its activity is unknown: it counts as active but makes no status claim.
+    [{ key: "worker:40", status: "waiting" }, { key: "worker:30", status: "failed" }, { key: "worker:50", status: null }] :
     [{ key: group === "stable" ? "task:12" : "group:Review", status: "waiting" }]);
   const resolved = applyChange(waiting, changeOf(waiting.seq + 1, "message.updated", { message: { ...ask, meta: { ...ask.meta, answered: true } } }));
   expect(groupSummary(workersOf(resolved, 1))).toEqual(["1 failed", "1 waiting for PM", "1 active"]);
@@ -155,10 +156,11 @@ it("separates live group disclosure, Worker navigation and group details", () =>
   fireEvent.click(toggle.querySelector(".work-item-lead svg")!);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(container.querySelectorAll("[data-nested]")).toHaveLength(3);
-  expect(container.querySelector('[data-status="waiting_pm"]')).toHaveClass("lucide-clock-3");
-  expect(container.querySelector('[data-status="failed"]')).toHaveTextContent("Failed");
+  expect(container.querySelector('svg[data-status="waiting_pm"]')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
+  expect(container.querySelector('svg[data-status="failed"]')).toHaveAttribute("stroke", "var(--graph-failed-ink)");
+  expect(container).toHaveTextContent("Failed");
   rerender(view({ ...item, workers: item.workers.map(w => w.activityUnknown ? w : { ...w, activity: "working" }) }));
-  expect(container.querySelectorAll(".lucide-loader-circle")).toHaveLength(2);
+  expect(container.querySelectorAll('svg[data-status="running"].loading-ring')).toHaveLength(2);
   expect(container.querySelector('[data-worker-id="5"] .work-status-icon')).toBeNull();
   fireEvent.click(container.querySelector('[data-nested] button')!);
   expect(openWorker).toHaveBeenCalledWith(item.workers[0]!.conversationId);

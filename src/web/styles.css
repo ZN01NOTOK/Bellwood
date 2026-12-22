@@ -366,8 +366,6 @@ html[data-ui-scale="xl"] {
   --control-positive-border: #d4d4d4;
   --tag-plum-surface: #f1ecf7;
   --tag-plum-ink: #5e3d86;
-  --work-worker-running: #207050;
-  --work-worker-waiting: #7540af;
   --work-pr-surface: #f1ecf7;
   --work-pr-ink: #5e3d86;
   --switch-off: #d8d8d8;
@@ -584,8 +582,6 @@ html[data-ui-scale="xl"] {
     --control-positive-border: #444444;
     --tag-plum-surface: #302442;
     --tag-plum-ink: #debaff;
-    --work-worker-running: #89d0af;
-    --work-worker-waiting: #c6a1fe;
     --work-pr-surface: #b99bea;
     --work-pr-ink: #341951;
     --switch-off: #3a3a3a;
@@ -663,8 +659,6 @@ img:is([data-image-phase="pending"], [data-image-phase="slow"]):not([data-image-
 @media (prefers-reduced-motion: no-preference) {
   img[data-image-phase="fade"] { animation: overlay-in var(--motion-surface) ease-out; }
 }
-
-.loading-ring:not([class*="size-"]) { width: 1rem; height: 1rem; }
 
 html,
 body,
@@ -2272,17 +2266,6 @@ html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
   flex-shrink: 0;
   display: inline-block;
 }
-[data-graph-mark][data-status="done"] { color: var(--overview-done); }
-[data-graph-mark][data-status="waiting"] { color: var(--overview-waiting); }
-[data-graph-mark][data-status="waiting_pm"] { color: var(--overview-pm); }
-[data-graph-mark][data-status="pending"] { color: var(--graph-track); }
-[data-graph-mark][data-status="running"] {
-  color: var(--foreground);
-  rotate: -90deg;
-}
-html[data-ui-theme="dark"] [data-graph-mark][data-status="running"] {
-  --border-strong: var(--border-hover);
-}
 .work-graph-paper[data-desktop-graph] {
   --overview-pending: var(--graph-muted-mark);
 }
@@ -2491,9 +2474,6 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   font-size: var(--text-nav);
   font-weight: 500;
   color: var(--foreground);
-}
-[data-single-step] [data-graph-mark][data-status="pending"] {
-  color: var(--graph-muted-mark);
 }
 .work-step-metadata {
   display: flex;

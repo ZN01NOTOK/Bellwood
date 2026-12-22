@@ -1,5 +1,6 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { ExternalLink, Loader2 } from "../ui/icons.ts";
+import { ExternalLink } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useId, useState } from "react";
 import type { MeshApprovalView, RelayConnectionState } from "../../shared/index.ts";
 import { platformLabel } from "../devices.ts";
@@ -70,7 +71,7 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
         sas === null ? (
           joining ? null : (
             <InfoAction disabled={busy} onClick={() => void account.beginApproval(requestId)}>
-              {busy && <Loader2 className="size-3.5" aria-hidden="true" />}
+              {busy && <BusyIcon className="size-3.5" aria-hidden="true" />}
               Verify
             </InfoAction>
           )
@@ -87,7 +88,7 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
                   Doesn't match
                 </InfoAction>
                 <Button size="sm" disabled={busy} onClick={() => void account.answerApproval(requestId, true)}>
-                  {confirming && <Loader2 aria-hidden="true" />}
+                  {confirming && <BusyIcon aria-hidden="true" />}
                   Match
                 </Button>
               </>
@@ -124,7 +125,7 @@ function SignInRow({ account, lastError, draft }: { account: Account; lastError:
       </InfoAction>
       {!custom && (
         <Button type="submit" size="sm" className="h-7" disabled={account.busy !== null}>
-          {account.busy === "login" && <Loader2 aria-hidden="true" />}
+          {account.busy === "login" && <BusyIcon aria-hidden="true" />}
           Sign in with GitHub
         </Button>
       )}
@@ -172,7 +173,7 @@ function SignInRow({ account, lastError, draft }: { account: Account; lastError:
               className="h-7 max-sm:h-11 max-sm:w-full"
               disabled={account.busy !== null}
             >
-              {account.busy === "login" && <Loader2 aria-hidden="true" />}
+              {account.busy === "login" && <BusyIcon aria-hidden="true" />}
               Sign in with GitHub
             </Button>
           </div>
@@ -241,7 +242,7 @@ export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
         <SettingsRow label={status.login.login} detail={<RelayStatus relay={status.relay} />} error={account.error}>
           {() => (
             <InfoAction disabled={account.busy !== null} onClick={() => void account.signOut()}>
-              {account.busy === "logout" && <Loader2 className="size-3.5" aria-hidden="true" />}
+              {account.busy === "logout" && <BusyIcon className="size-3.5" aria-hidden="true" />}
               Sign out
             </InfoAction>
           )}

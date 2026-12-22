@@ -1,4 +1,5 @@
-import { ChevronRight, Loader2 } from "../ui/icons.ts";
+import { ChevronRight } from "../ui/icons.ts";
+import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentVendor, ProviderStatusItem } from "../../shared/index.ts";
 import type { DeviceKey } from "../devices.ts";
@@ -200,7 +201,7 @@ function ProviderItemRow({
                 disabled={!item.canInstall || busyKey === `install:${item.vendor}`}
                 onClick={onInstall}
               >
-                {busyKey === `install:${item.vendor}` && <Loader2 className="size-3.5" aria-hidden="true" />}
+                {busyKey === `install:${item.vendor}` && <BusyIcon className="size-3.5" aria-hidden="true" />}
                 {jobFailed ? "Retry" : "Install"}
               </InfoAction>
             )}
@@ -230,7 +231,7 @@ function ProviderItemRow({
 function ProvidersRefresh({ model }: { model: ProvidersSettingModel }) {
   return (
     <InfoAction disabled={model.loading || model.refreshing} onClick={() => void model.refresh()}>
-      {model.refreshing && <Loader2 className="size-3.5" aria-hidden="true" />}
+      {model.refreshing && <BusyIcon className="size-3.5" aria-hidden="true" />}
       Refresh
     </InfoAction>
   );

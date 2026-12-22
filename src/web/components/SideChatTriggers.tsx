@@ -8,8 +8,9 @@ import { MessageSquare, Plus } from "../ui/icons.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { cn } from "../lib/utils.ts";
 import { HEADER_ICON, HEADER_TOOL_CLASS } from "../limits.ts";
-import { workerWorkStatusOf } from "../work-status.ts";
-import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { workerWorkStatusOf, WORK_STATUS_META } from "../work-status.ts";
+import { useStatusWordShown } from "../ui/status-glyphs.tsx";
+import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export type OpenSideChat = Pick<WorkerEntry, "conversationId" | "title" | "ended" | "tone" | "activity">;
 
@@ -34,6 +35,7 @@ export interface BusyDraftSideChatButtonProps {
 export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat, openChats = NO_OPEN_CHATS, onOpenChat }: SideChatHeaderButtonProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const mobile = useMobileShell();
+  const wordShown = useStatusWordShown();
   const listed = onOpenChat !== undefined && openChats.length > 0;
   const trigger = (
     <Button
@@ -58,22 +60,26 @@ export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat, 
       <PopoverContent variant="menu" align="end" className="w-64" aria-label="Side chats"
         onCloseAutoFocus={event => { if (document.activeElement instanceof HTMLTextAreaElement) event.preventDefault(); }}>
         <ul aria-label="Open side chats">
-          {openChats.map((chat) => (
-            <li key={chat.conversationId}>
-              <button
-                type="button"
-                className="side-chat-menu-row"
-                title={chat.title}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenChat(chat.conversationId);
-                }}
-              >
-                <WorkStatusIcon status={workerWorkStatusOf(chat)} statusSource="popover" />
-                <span className="min-w-0 flex-1 truncate">{cleanWorkerTitle(chat.title)}</span>
-              </button>
-            </li>
-          ))}
+          {openChats.map((chat) => {
+            const chatStatus = workerWorkStatusOf(chat);
+            return (
+              <li key={chat.conversationId}>
+                <button
+                  type="button"
+                  className="side-chat-menu-row"
+                  title={chat.title}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenChat(chat.conversationId);
+                  }}
+                >
+                  <WorkStatusIcon status={chatStatus} statusSource="popover" />
+                  <span className="min-w-0 flex-1 truncate">{cleanWorkerTitle(chat.title)}</span>
+                  {chatStatus !== null && wordShown(chatStatus) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(chatStatus, undefined, "popover")}>{WORK_STATUS_META[chatStatus].detailLabel}</span>}
+                </button>
+              </li>
+            );
+          })}
         </ul>
         {mobile && <div className="side-chat-menu-sep" />}
         <button

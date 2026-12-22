@@ -531,7 +531,7 @@ async function prepareWorkerStart(
   if (!signal.aborted && stillAuthorized() && body.noWorktree !== true && folder !== null) {
     if (body.review !== undefined) {
       try {
-        context.reviewPreflight = requireReviewMatch(await resolveReviewTarget(folder, body.review));
+        context.reviewPreflight = requireReviewMatch(await resolveReviewTarget(folder, body.review, signal));
       } catch (error) {
         throw new LedgerRequestError("invalid", `不能开审：${(error as Error).message}`);
       }

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { diffReviewSnapshot, type AgentSessionRow, type ReviewSnapshot } from "../../shared/index.ts";
 import { createReviewObserver } from "../handlers.ts";
 import { createLaunchPreparer } from "../launch.ts";
+import { reviewCheckoutIdentity } from "./review-checkout.ts";
 import { workerContext } from "../test-helpers.ts";
 import { addWorktree, remoteBranchHead, resolveCommit } from "./index.ts";
 
@@ -49,10 +50,10 @@ describe("审查目录与禁推（真 git）", () => {
       stateDir: join(dataDir, "state"),
       osSandboxed: true,
       worktreesDir: join(dataDir, "worktrees"),
-      getLaunchContext: () => workerContext({
+      getLaunchContext: () => ({ ...workerContext({
         worktreePath: reviewDir, branch: null, readonly: independent,
         review: { branch: IMPL, snapshot, ...(independent ? { independent: true } : {}) },
-      }),
+      }), reviewWorkspace: independent ? { path: reviewDir, repo, sha: snapshot.sha, identity: reviewCheckoutIdentity(reviewDir)! } : undefined }),
       tokens: { issue: () => "t" },
       hubSock: join(dataDir, "run", "hub.sock"),
       hubBinDir: join(dataDir, "run", "bin"),

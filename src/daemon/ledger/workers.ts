@@ -28,7 +28,7 @@ import {
 import { launchContextFor, list, status, workerPrTarget, workerStartFolder, workerTranscriptTarget } from "./workers/queries.ts";
 import { noticeUnresentShutdownTurnsIn } from "./workers/restart-recovery.ts";
 import { startIn } from "./workers/start.ts";
-import { recordReviewCheckout } from "./workers/review-start.ts";
+import { recordReviewCheckout, reviewWorkspaceFor } from "./workers/review-start.ts";
 import { clearAllMaxTime, clearMaxTime, recoverTurnTimeouts, turnMaxTimeOf } from "./workers/timers.ts";
 import type { LedgerWorkersOptions, WorkersCtx } from "./workers/types.ts";
 import { queueWaiting } from "./workers/queue-state.ts";
@@ -128,6 +128,7 @@ export function createLedgerWorkers(
       onWorktreeCreated: bind(onWorktreeCreated),
       recordReviewSnapshot: bind(recordReviewSnapshot),
       recordReviewCheckout: bind(recordReviewCheckout),
+      reviewWorkspaceFor: bind(reviewWorkspaceFor),
       noteWorkspaceCheckout: bind(noteWorkspaceCheckout),
       getWorktreeSyncTask: bind(getWorktreeSyncTask),
       onWorktreeSynced: bind(onWorktreeSynced),

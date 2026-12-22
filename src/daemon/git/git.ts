@@ -220,6 +220,13 @@ export async function probeWorkspace(folder: string, options: GitOptions & { met
 /** git locks a worktree with this reason during add (builtin/worktree.c); if it is still locked, a previous add was killed and left a partial checkout. add runs with LC_ALL=C so the text is not translated. */
 const INITIALIZING_LOCK = "initializing";
 
+export async function rejectReviewFilters(folder: string, signal?: AbortSignal) {
+  const run = await runGitBackground(folder, ["config", "--name-only", "--get-regexp", "^filter\\..*\\.(smudge|process|clean)$"],
+    { isolated: true, timeoutMs: GIT_PROBE_TIMEOUT_MS, signal });
+  if (run.code === 1 && !run.stdout && !run.stderr) return;
+  throw new GitError("git_failed", "独立审查无法安全运行仓库配置的 Git filter（包括本地 LFS 过滤器），已停止检出或核对");
+}
+
 export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorktreeResult> {
   const { repoFolder, worktreePath, branch, base = "HEAD" } = options;
   const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
@@ -267,12 +274,20 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   }
 
   if (options.launch && !options.launch.valid()) throw new GitError("git_failed", "工作树启动已取消。");
+  if (options.freshReview) await rejectReviewFilters(repoFolder, options.signal);
   await options.prepareDir?.(worktreePath);
 
   const checkout = branch === null ? ["--detach", worktreePath, baseCommit] : ["-b", branch, worktreePath, baseCommit];
   const config = options.freshReview ? [...GIT_READONLY_ARGS, "-c", `core.hooksPath=${devNull}`] : [];
-  const addRun = await git([...config, "worktree", "add", ...checkout], { LC_ALL: "C" });
+  const addRun = await git([...config, "worktree", "add", ...(options.freshReview ? ["--no-checkout"] : []), ...checkout], { LC_ALL: "C" });
   if (addRun.code !== 0) throw failed("git worktree add", addRun);
+  if (options.freshReview) {
+    // Conditional includes can select different filters in a linked worktree.
+    await rejectReviewFilters(worktreePath, options.signal);
+    const restore = await runGit(worktreePath, [...config, "read-tree", "-m", "-u", "HEAD"],
+      timeoutMs, { LC_ALL: "C" }, undefined, options.signal, true);
+    if (restore.code !== 0) throw failed("git read-tree", restore);
+  }
   return { created: true, baseCommit };
 }
 

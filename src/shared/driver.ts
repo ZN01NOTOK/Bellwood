@@ -376,6 +376,7 @@ export interface Driver {
 }
 
 interface LaunchFilesBase {
+  reviewWorkspace?: import("./review.ts").ReviewWorkspace;
   promptFile: string;
   memoryListing?: { dir: string; text: string };
   settingsFile?: string;

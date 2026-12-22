@@ -30,7 +30,7 @@ import {
 } from "../shared/index.ts";
 import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, GitOptions, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
-import { openReviewCheckout } from "./git/review-checkout.ts";
+import { assertReviewWorkspace, openReviewCheckout } from "./git/review-checkout.ts";
 import { activeQuotaObservation, type ActiveQuotaReader } from "./quota/vendor-health.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import type { SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -52,6 +52,7 @@ export interface HandlerDeps {
     | "waitsForTurnCompletion"
     | "waitsForFirstTurn"
     | "queueWaitingSession"
+    | "reviewWorkspaceFor"
     | "waitsForHandover"
     | "waitsForStop"
     | "fallbackOnHold"
@@ -277,6 +278,13 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         ...(probedAnyDiff ? { files: [...fileMap.values()] } : {}),
         prs,
       });
+      const checked = recheckAfterAwait(deps, sessionId, messageId);
+      if (!checked.ok) return checked.result;
+      message = checked.message;
+    }
+    const workspace = deps.ledger.reviewWorkspaceFor?.(sessionId);
+    if (workspace) {
+      await assertReviewWorkspace(workspace, workspace.path, deps.shutdownSignal);
       const checked = recheckAfterAwait(deps, sessionId, messageId);
       if (!checked.ok) return checked.result;
       message = checked.message;

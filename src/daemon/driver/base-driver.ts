@@ -77,7 +77,7 @@ export abstract class BaseSessionDriver<
   readonly #health = new Map<SessionId, DriverHealthSnapshot>();
   #authEpoch = 0;
   readonly #pendingLaunchAuth = new Map<SessionId, {
-    authEpoch: number; credentialRevision: string | null; row?: AgentSessionRow;
+    authEpoch: number; credentialRevision: string | null; row?: AgentSessionRow; reviewWorkspace?: LaunchFiles["reviewWorkspace"];
     launch?: import("../worker-exit.ts").BoundLaunch; stopEpoch?: number;
   }>();
   protected shuttingDown = false;
@@ -738,7 +738,7 @@ export abstract class BaseSessionDriver<
     this.assertNotEnded(st);
     if (launch && !launch.valid()) throw new DriverError("session_ended", "Worker launch blocked", this.vendor);
     if (st.executionId) row = { ...row };
-    this.#pendingLaunchAuth.set(st.id, launch ? { authEpoch, credentialRevision, launch, stopEpoch, row } : { authEpoch, credentialRevision });
+    this.#pendingLaunchAuth.set(st.id, { authEpoch, credentialRevision, ...(launch ? { launch, row } : {}), stopEpoch, reviewWorkspace: files.reviewWorkspace });
     return { row, files };
   }
 
@@ -751,7 +751,7 @@ export abstract class BaseSessionDriver<
     extraEnv: Record<string, string>,
     onCleanup?: () => void,
   ): Promise<DriverChild> {
-    const pending = this.opts.workerExit && this.#pendingLaunchAuth.get(row.id);
+    const pending = this.#pendingLaunchAuth.get(row.id);
     if (this.opts.workerExit?.gate.declared(row.id) && pending?.row !== row) {
       onCleanup?.();
       throw new DriverError("session_ended", "Worker launch superseded", this.vendor);
@@ -762,13 +762,14 @@ export abstract class BaseSessionDriver<
       throw new DriverError("spawn_failed", "Protected Workers require the Linux PID sandbox", this.vendor);
     }
     return spawnDetachedChild({
+      reviewWorkspace: pending?.reviewWorkspace,
       verifyCredentials: launch && (async () => pending?.credentialRevision != null &&
         await this.#readCredentialRevision(true) === pending.credentialRevision),
-      launch, valid: launch && (() => {
+      launch, valid: (launch || pending?.reviewWorkspace) && (() => {
         const st = this.state(row.id);
         return !this.shuttingDown && !st.ended && !st.stopRequested && !st.exclusiveHeld && pending?.stopEpoch === st.stopEpoch &&
           pending === this.#pendingLaunchAuth.get(row.id) && pending.authEpoch === this.#authEpoch &&
-          row.generation === launch.execution.generation && row.workerId === launch.execution.workerId;
+          (!launch || (row.generation === launch.execution.generation && row.workerId === launch.execution.workerId));
       }),
       vendor: this.vendor, binaryPath, command, args, cwd, driverEnv: this.opts.env, extraEnv,
       isShuttingDown: () => this.shuttingDown, assertRunning: () => this.assertRunning(),

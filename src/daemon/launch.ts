@@ -493,7 +493,7 @@ function writePushGuardHook(dir: string, script: string): Record<string, string>
 function assertReviewLaunch(ctx: LaunchContext, osSandboxed: boolean, platform: NodeJS.Platform, kernelReadonly: boolean) {
   const worker = ctx.worker;
   if (!worker?.review?.independent) return;
-  if (!worker.readonly || !worker.review.snapshot || ctx.outerSandboxApproval || !osSandboxed || (platform === "win32" && !kernelReadonly)) {
+  if (!worker.readonly || !worker.review.snapshot || !ctx.reviewWorkspace || ctx.outerSandboxApproval || !osSandboxed || (platform === "win32" && !kernelReadonly)) {
     throw new DriverError("spawn_failed", "缺少独立审查的检出记录或只读沙箱");
   }
 }
@@ -723,6 +723,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
         : hash(Object.entries(ownerPrivateEnv).sort(([a], [b]) => a.localeCompare(b)));
     return {
       promptFile,
+      ...(ctx.reviewWorkspace ? { reviewWorkspace: ctx.reviewWorkspace } : {}),
       memoryListing,
       ...(settingsFile === undefined ? {} : { settingsFile }),
       ...(skillsDir === undefined ? {} : { skillsDir }),

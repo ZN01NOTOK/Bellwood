@@ -37,6 +37,13 @@ export interface ReviewCheckout {
   snapshot: ReviewVersion;
 }
 
+export interface ReviewWorkspace {
+  repo: string;
+  path: string;
+  identity: string;
+  sha: string;
+}
+
 export interface ReviewStart {
   preflight: ReviewVersion;
   snapshot: ReviewVersion | null;

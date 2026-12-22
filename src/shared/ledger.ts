@@ -202,6 +202,7 @@ export interface SyncPersonaFilesResult {
 }
 
 export interface LaunchContext {
+  reviewWorkspace?: import("./review.ts").ReviewWorkspace;
   sessionId: SessionId;
   role: AgentRole;
   conversationId: ConversationId;
@@ -464,6 +465,7 @@ export interface Ledger extends LedgerHandoverWork {
     },
   ): void;
   getLaunchContext(sessionId: SessionId): LaunchContext;
+  reviewWorkspaceFor?(sessionId: SessionId): import("./review.ts").ReviewWorkspace | null;
   personaUpdate(sessionId: SessionId, sinceRevision: number): PersonaUpdate | null;
 
   getWorktreeTask(workerId: WorkerId): WorktreeTask | null;

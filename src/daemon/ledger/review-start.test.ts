@@ -1,5 +1,6 @@
+import { spawnDetachedChild } from "../driver/child-io.ts";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -228,4 +229,51 @@ it("does not reopen or launch a review ended during checkout", async () => {
   });
   expect(f.hub("worker.show", { workerId: id }).data).toMatchObject({ worker: { status: "ended" }, review: { snapshot: null } });
   expect(sends()).toHaveLength(0);
+});
+
+it("rejects repository filters before a checkout can execute one", async () => {
+  writeFileSync(join(f.folder, ".gitattributes"), "example filter=demo\n");
+  writeFileSync(join(f.folder, "example"), "tracked\n");
+  git("add", ".");
+  sha = commit();
+  const marker = join(f.root, "filter-ran");
+  vi.stubEnv("FILTER_MARKER", marker.replaceAll("\\", "/"));
+  git("config", "filter.demo.smudge", 'echo ran > "$FILTER_MARKER"; cat');
+  const id = await start();
+  await expect(checkout(id)).rejects.toThrow(/filter/);
+  expect(existsSync(marker)).toBe(false);
+  expect(sends()).toHaveLength(0);
+  await addWorktree({ repoFolder: f.folder, worktreePath: join(f.root, "control"), branch: null, base: sha });
+  expect(existsSync(marker)).toBe(true);
+});
+
+it("checks checkout ownership, detached HEAD and dirt immediately before starting or resuming the reviewer", async () => {
+  writeFileSync(join(f.folder, "tracked"), "one");
+  git("add", ".");
+  sha = commit();
+  const id = await start();
+  await checkout(id);
+  const session = f.sessionOf(id);
+  const reviewWorkspace = f.ledger.getLaunchContext(session).reviewWorkspace!;
+  const cwd = reviewWorkspace.path;
+  const launch = () => spawnDetachedChild({
+    reviewWorkspace, cwd, vendor: "claude", command: process.execPath, binaryPath: process.execPath,
+    args: ["-e", "process.exit(0)"], extraEnv: {}, driverEnv: {}, isShuttingDown: () => false, assertRunning() {},
+  });
+  const child = await launch();
+  if ("main" in child) throw new Error("Unexpected protected process");
+  await new Promise<void>(resolve => child.once("close", () => resolve()));
+  expect(child.exitCode).toBe(0);
+  writeFileSync(join(cwd, "tracked"), "changed");
+  await expect(launch()).rejects.toThrow(/改动/);
+  git("-C", cwd, "restore", "tracked");
+  git("-C", cwd, "switch", "-c", "other");
+  await expect(launch()).rejects.toThrow(/detached HEAD/);
+  git("-C", cwd, "switch", "--detach");
+  const h2 = commit();
+  git("-C", cwd, "switch", "--detach", h2);
+  await expect(launch()).rejects.toThrow(sha);
+  renameSync(cwd, cwd + "-saved");
+  mkdirSync(cwd);
+  await expect(launch()).rejects.toThrow(/替换/);
 });

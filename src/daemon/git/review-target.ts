@@ -15,21 +15,21 @@ type ReviewCheck =
 
 const probe = { timeoutMs: GIT_PROBE_TIMEOUT_MS };
 
-async function parseRequest(repo: string, input: unknown): Promise<ReviewRequest | null> {
+async function parseRequest(repo: string, input: unknown, signal?: AbortSignal): Promise<ReviewRequest | null> {
   // Validate the original argument before URL parsing strips surrounding whitespace.
   if (input && typeof input === "object" && "prUrl" in input && typeof input.prUrl === "string" && reviewPrNumber(input.prUrl) === null) return null;
   const explicit = reviewRequest.safeParse(input);
   if (explicit.success) return explicit.data;
   const target = reviewTarget.safeParse(input);
   if (!target.success) return null;
-  const pick = await branchRemote(repo, target.data.branch);
+  const pick = await branchRemote(repo, target.data.branch, signal);
   if (pick.kind === "remote") return reviewRequest.safeParse({ ...target.data, scope: "remote", remote: pick.name }).data ?? null;
   return pick.finding.kind === "no_remote" ? { ...target.data, scope: "local" } : null;
 }
 
-async function localHead(repo: string, branch: string): Promise<string | null> {
+async function localHead(repo: string, branch: string, signal?: AbortSignal): Promise<string | null> {
   const ref = `refs/heads/${branch}`;
-  const result = await runGitBackground(repo, ["for-each-ref", "--format=%(objectname)%09%(refname)", ref], probe);
+  const result = await runGitBackground(repo, ["for-each-ref", "--format=%(objectname)%09%(refname)", ref], { ...probe, signal });
   if (result.code !== 0 || result.stderr) throw new Error("Cannot read branch");
   return result.stdout.split(/\r?\n/).find(line => line.endsWith("\t" + ref))?.split("\t")[0] ?? null;
 }
@@ -52,8 +52,8 @@ function matchesSource(remote: string, pr: ReviewPr): boolean {
   return sameForge(url, new URL(pr.url)) && url.pathname.replace(/(?:\.git)?\/?$/, "").toLowerCase() === path.toLowerCase();
 }
 
-async function remoteUrl(repo: string, name: string): Promise<string | null> {
-  const run = await runGitBackground(repo, ["remote", "get-url", name], probe);
+async function remoteUrl(repo: string, name: string, signal?: AbortSignal): Promise<string | null> {
+  const run = await runGitBackground(repo, ["remote", "get-url", name], { ...probe, signal });
   const url = run.stdout.replace(/\r?\n$/, "");
   return run.code === 0 && url !== "" && !/\p{Cc}/u.test(url) ? url : null;
 }
@@ -61,29 +61,29 @@ async function remoteUrl(repo: string, name: string): Promise<string | null> {
 // Transport settings git reads by remote name, which listing a pinned address would silently drop.
 const NAMED_TRANSPORT_KEYS = new Set(["proxy", "proxyauthmethod", "uploadpack", "vcs", "serveroption"]);
 
-async function hasNamedTransport(repo: string, name: string): Promise<boolean> {
-  const run = await runGitBackground(repo, ["config", "-z", "--name-only", "--get-regexp", "^remote\\."], probe);
+async function hasNamedTransport(repo: string, name: string, signal?: AbortSignal): Promise<boolean> {
+  const run = await runGitBackground(repo, ["config", "-z", "--name-only", "--get-regexp", "^remote\\."], { ...probe, signal });
   if (run.code === 1 && run.stdout === "") return false;
   const prefix = `remote.${name}.`;
   return run.code !== 0 || run.stdout.split("\0").some(key => key.startsWith(prefix) && NAMED_TRANSPORT_KEYS.has(key.slice(prefix.length)));
 }
 
 // Keeps the URL off argv and pins it: no other rewrite rule can match the unguessable placeholder, and git rewrites a URL at most once.
-async function pinnedBranchHead(repo: string, url: string, branch: string): Promise<string | null | undefined> {
+async function pinnedBranchHead(repo: string, url: string, branch: string, signal?: AbortSignal): Promise<string | null | undefined> {
   const placeholder = `bellwood-pin-${randomUUID()}:`;
   const index = Number(process.env.GIT_CONFIG_COUNT || 0);
   const extraEnv = { GIT_CONFIG_COUNT: String(index + 1), [`GIT_CONFIG_KEY_${index}`]: `url.${url}.insteadOf`, [`GIT_CONFIG_VALUE_${index}`]: placeholder };
   const ref = `refs/heads/${branch}`;
-  const run = await runGitBackground(repo, ["ls-remote", placeholder, ref], { timeoutMs: GIT_TIMEOUT_MS, extraEnv }).catch(() => null);
+  const run = await runGitBackground(repo, ["ls-remote", placeholder, ref], { timeoutMs: GIT_TIMEOUT_MS, extraEnv, signal }).catch(() => null);
   if (run?.code !== 0) return undefined;
   return run.stdout.split(/\r?\n/).find(line => line.endsWith("\t" + ref))?.split("\t")[0] ?? null;
 }
 
-async function checkTarget(repo: string, request: ReviewRequest): Promise<ReviewCheck> {
+async function checkTarget(repo: string, request: ReviewRequest, signal?: AbortSignal): Promise<ReviewCheck> {
   const { branch } = request;
   const sha = request.expectedCommit.toLowerCase();
-  if (!(await isValidBranchName(repo, branch))) return { state: "invalid", reason: "branch" };
-  const format = await runGitBackground(repo, ["rev-parse", "--show-object-format"], probe);
+  if (!(await isValidBranchName(repo, branch, signal))) return { state: "invalid", reason: "branch" };
+  const format = await runGitBackground(repo, ["rev-parse", "--show-object-format"], { ...probe, signal });
   if (format.code !== 0) return { state: "unavailable", reason: "git" };
   if (format.stdout.trim() !== (sha.length === 40 ? "sha1" : "sha256")) return { state: "invalid", reason: "commit" };
 
@@ -91,14 +91,14 @@ async function checkTarget(repo: string, request: ReviewRequest): Promise<Review
   let pr: ReviewPr | null = null;
   if (request.scope === "remote") {
     const name = request.remote;
-    const url = await remoteUrl(repo, name);
-    if (url === null || await hasNamedTransport(repo, name)) return { state: "unavailable", reason: "remote" };
-    const head = await pinnedBranchHead(repo, url, branch);
+    const url = await remoteUrl(repo, name, signal);
+    if (url === null || await hasNamedTransport(repo, name, signal)) return { state: "unavailable", reason: "remote" };
+    const head = await pinnedBranchHead(repo, url, branch, signal);
     if (head === undefined) return { state: "unavailable", reason: "remote" };
     if (head !== sha) return { state: "invalid", reason: "remote", observedSha: head };
     remote = { name, identity: createHash("sha256").update(url).digest("hex"), sha };
     if (request.prUrl !== undefined) {
-      pr = await probeReviewPr(repo, request.prUrl);
+      pr = await probeReviewPr(repo, request.prUrl, undefined, signal);
       if (!pr) return { state: "unavailable", reason: "pr" };
       if (pr.url !== request.prUrl || pr.number !== reviewPrNumber(request.prUrl) || pr.headRefName !== branch ||
           pr.headRefOid !== sha || !matchesSource(url, pr)) {
@@ -106,18 +106,18 @@ async function checkTarget(repo: string, request: ReviewRequest): Promise<Review
       }
     }
   }
-  const local = await localHead(repo, branch);
+  const local = await localHead(repo, branch, signal);
   if (!remote && local !== sha) return { state: "invalid", reason: "branch", observedSha: local };
-  const type = await runGitBackground(repo, ["cat-file", "-t", sha], { ...probe, isolated: true });
+  const type = await runGitBackground(repo, ["cat-file", "-t", sha], { ...probe, signal, isolated: true });
   if (type.code !== 0) return { state: "unavailable", reason: "git" };
   if (type.stdout.trim() !== "commit") return { state: "invalid", reason: "commit" };
   return { state: "matched", snapshot: { branch, sha, local, remote, pr, observedAt: Date.now() } };
 }
 
-export async function resolveReviewTarget(repo: string, input: unknown): Promise<ReviewCheck> {
+export async function resolveReviewTarget(repo: string, input: unknown, signal?: AbortSignal): Promise<ReviewCheck> {
   try {
-    const request = await parseRequest(repo, input);
-    return request ? await checkTarget(repo, request) : { state: "invalid", reason: "request" };
+    const request = await parseRequest(repo, input, signal);
+    return request ? await checkTarget(repo, request, signal) : { state: "invalid", reason: "request" };
   } catch {
     return { state: "unavailable", reason: "git" };
   }

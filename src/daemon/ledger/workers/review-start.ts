@@ -6,6 +6,17 @@ import { reviewCheckoutIdentity } from "../../git/review-checkout.ts";
 import { fail } from "../context.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import type { WorkersCtx } from "./types.ts";
+import { mainFolderOf } from "./ctx.ts";
+
+export function reviewWorkspaceFor(w: WorkersCtx, sessionId: number) {
+  const row = w.db.get<{ project_id: number; worktree_path: string; checkout_identity: string; sha: string; cwd: string; base_commit: string }>(
+    `SELECT w.project_id,w.worktree_path,w.base_commit,s.cwd,r.checkout_identity,json_extract(r.start_snapshot_json,'$.sha') sha
+     FROM agent_sessions s JOIN workers w ON w.id=s.worker_id LEFT JOIN worker_review_requests r ON r.worker_id=w.id
+     WHERE s.id=? AND json_extract(w.review_json,'$.independent')=1`, sessionId);
+  if (!row) return null;
+  if (!row.sha || row.sha !== row.base_commit || !row.checkout_identity || row.worktree_path !== row.cwd) throw new Error("无法确认审查目录或开审提交");
+  return { repo: mainFolderOf(w, row.project_id), path: row.cwd, sha: row.sha, identity: row.checkout_identity };
+}
 
 export function registerReviewIn(w: WorkersCtx, id: number, request: NonNullable<StartProtection["review"]>, context: HubCallContext) {
   const version = context.reviewPreflight;

@@ -147,6 +147,11 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prefixBefore(prompt, WORKSPACE_HEADING)).toContain(renderHubManual("pm", "claude"));
   });
 
+  it("the PM identity tells the PM that an image-size note in a user turn is a tool hint, not an upload", () => {
+    const prompt = buildSystemPrompt(pmSeat(), "claude", { cwd: dir });
+    expect(prefixBefore(prompt, WORKSPACE_HEADING)).toContain("只含 `[Image: original …]` 尺寸说明、没有文字和附件记录的用户轮次是工具提示，不是用户上传；有没有发图以账本附件记录为准。");
+  });
+
   it("a PM with empty memory stays within the 12,000-byte budget across all vendors, splits cleanly within agy's rule file budgets with full memory and role catalog, and requires hub ask for user choices", () => {
     for (const vendor of AGENT_VENDORS) {
       const base = projectContext();

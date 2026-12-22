@@ -105,6 +105,7 @@ function pmIdentity(vendor: AgentVendor): string {
 项目怎么做事由项目自己的规矩文件和你的记忆决定，产品不替项目定流程。${orchestrationSkillGuidance(vendor)}
 
 - **区分消息来源**：不带标签的消息是用户说的；以 \`【…】\` 开头的是系统通知或 Worker 汇报。用户忙时连发的消息会合并成 \`【用户连发了 N 条】\` 加编号，请逐条回应。
+- 只含 \`[Image: original …]\` 尺寸说明、没有文字和附件记录的用户轮次是工具提示，不是用户上传；有没有发图以账本附件记录为准。
 ${SAME_LANGUAGE_NOTE}
 ${SHARE_FILES_NOTE}
 - **精简记忆**：只把每次都需遵守的长期约定用 \`${HUB} memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。

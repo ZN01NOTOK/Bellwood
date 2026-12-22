@@ -1,66 +1,51 @@
 import { describe, expect, it } from "vitest";
 import { progressFrames } from "../../../test/fixtures/progress/load.ts";
-import { applyChecklistUpdate } from "../../shared/checklist.ts";
-import { CHECKLIST_PENDING_CALLS_MAX } from "../../shared/limits.ts";
-import { claudeChecklistFromToolResult, claudeChecklistFromToolUse, createClaudeChecklistState } from "./checklist.ts";
+import { applyChecklistUpdate, type ChecklistUpdate } from "../../shared/checklist.ts";
+import { claudeChecklistFromToolUse, claudeChecklistOutcome } from "./checklist.ts";
 import { parseAssistant, parseToolResults } from "./protocol.ts";
 
 type Frame = Record<string, unknown>;
 
+const updates = (name: string, input: unknown) =>
+  claudeChecklistFromToolUse({ uuid: "use", toolUseId: "call", name, input, at: 5 }).map((event) => event.update);
+
 describe("Claude checklist", () => {
-  it("replays the requested and confirmed TodoWrite lists", () => {
-    const state = createClaudeChecklistState();
+  it("reads the requested and confirmed TodoWrite lists", () => {
     const frames = progressFrames<Frame>("claude-todowrite.live.jsonl");
-    const updates = frames.flatMap((frame) => {
-      if (frame.type === "assistant") {
-        return parseAssistant(frame, "", 0).flatMap((event) => event.type === "agent.tool" ? [claudeChecklistFromToolUse(state, event)] : []);
-      }
-      const result = parseToolResults(frame, 0);
-      return result?.toolUseIds.map((id) => claudeChecklistFromToolResult(state, id, frame.tool_use_result)) ?? [];
-    }).filter((update) => update !== null);
-    expect(updates).toHaveLength(6);
-    expect(updates[0]).toMatchObject({
-      kind: "replace",
+    const requested = frames.filter((frame) => frame.type === "assistant").flatMap((frame) =>
+      parseAssistant(frame, "", 0).flatMap((event) => event.type === "agent.tool" ? claudeChecklistFromToolUse(event) : []));
+    const lists = requested.map((event) => event.update).filter((update) => update.kind === "replace");
+    const requests = requested.map((event) => event.update).filter((update) => update.kind === "request");
+    const confirmed = frames.flatMap((frame) => parseToolResults(frame, 0) === null ? [] : [claudeChecklistOutcome(frame.tool_use_result)])
+      .filter((outcome) => outcome !== null);
+    expect(lists).toHaveLength(3);
+    expect(requests).toEqual(lists.map(() => ({ kind: "request", callId: expect.any(String), step: null })));
+    expect(lists[0]).toMatchObject({
       items: expect.arrayContaining([expect.objectContaining({ title: "Read probe", activeTitle: "Reading probe", status: "in_progress" })]),
     });
-    expect(updates[1]).toEqual(updates[0]);
-    expect(updates[5]).toEqual(updates[4]);
-    expect(claudeChecklistFromToolResult(state, "unknown", { newTodos: [{ content: "Other tool", status: "pending" }] })).toBeNull();
+    expect(confirmed).toEqual(lists.map((update) => ({ update })));
   });
 
-  it("uses the confirmed task id, applies partial changes, and removes deleted tasks", () => {
-    const state = createClaudeChecklistState();
-    const create = { name: "TaskCreate", input: { subject: "Read", activeForm: "Reading" }, toolUseId: "call" };
-    expect(claudeChecklistFromToolUse(state, create)).toBeNull();
-    expect(claudeChecklistFromToolResult(state, "different", { task: { id: "7" } })).toBeNull();
-    expect(claudeChecklistFromToolResult(state, "call", { task: { id: "1" } })).toEqual({
-      kind: "merge", items: [{ id: "1", title: "Read", activeTitle: "Reading", status: "pending" }],
-    });
-    expect(state.pending.size).toBe(0);
-    const update = { name: "TaskUpdate", toolUseId: "update", input: { taskId: "1", status: "in_progress" } };
-    expect(claudeChecklistFromToolUse(state, update)).toEqual({ kind: "merge", items: [{ id: "1", status: "in_progress" }] });
-    expect(claudeChecklistFromToolUse(state, { ...update, input: { ...update.input, status: "deleted" } }))
-      .toEqual({ kind: "remove", ids: ["1"] });
+  it("requests a step for each create and names its task from the result", () => {
+    expect(claudeChecklistFromToolUse({ uuid: "use", toolUseId: "call", name: "TaskCreate", input: { subject: " Read ", activeForm: "Reading" }, at: 5 })).toEqual([
+      { type: "agent.checklist", uuid: "use:call", at: 5, update: { kind: "request", callId: "call", step: { title: "Read", activeTitle: "Reading" } } },
+    ]);
+    expect(updates("TaskCreate", { subject: "  " })).toEqual([]);
+    expect(updates("Read", { subject: "Read" })).toEqual([]);
+    expect(claudeChecklistOutcome({ task: { id: "1" } })).toEqual({ id: "1" });
+    for (const output of ["Error: denied", undefined, { task: { id: "" } }, { file: {} }]) expect(claudeChecklistOutcome(output)).toBeNull();
   });
 
-  it("forgets the oldest unresolved create when the limit is reached", () => {
-    const state = createClaudeChecklistState();
-    for (let i = 0; i <= CHECKLIST_PENDING_CALLS_MAX; i++) {
-      claudeChecklistFromToolUse(state, { name: "TaskCreate", toolUseId: String(i), input: { subject: "Read" } });
-    }
-    expect(state.pending.size).toBe(CHECKLIST_PENDING_CALLS_MAX);
-    expect(claudeChecklistFromToolResult(state, "0", { task: { id: "lost" } })).toBeNull();
+  it("turns task updates into partial changes and removals", () => {
+    expect(updates("TaskUpdate", { taskId: "1", status: "in_progress" })).toEqual([{ kind: "merge", items: [{ id: "1", status: "in_progress" }] }]);
+    expect(updates("TaskUpdate", { taskId: "1", status: "deleted" })).toEqual([{ kind: "remove", ids: ["1"] }]);
+    expect(updates("TaskUpdate", { status: "completed" })).toEqual([]);
   });
 
   it("ignores whitespace-only TaskUpdate subjects and clears activeTitle on explicit null", () => {
-    const state = createClaudeChecklistState();
-    const prev = [{ id: "1", title: "Read", activeTitle: "Reading", status: "in_progress" as const }];
-    const blankSubject = claudeChecklistFromToolUse(state, {
-      name: "TaskUpdate",
-      toolUseId: "u1",
-      input: { taskId: "1", subject: "   ", activeForm: null, status: "completed" },
-    });
-    expect(blankSubject).toEqual({ kind: "merge", items: [{ id: "1", activeTitle: null, status: "completed" }] });
-    expect(applyChecklistUpdate(prev, blankSubject!)).toEqual([{ id: "1", title: "Read", activeTitle: null, status: "completed" }]);
+    const [update] = updates("TaskUpdate", { taskId: "1", subject: "   ", activeForm: null, status: "completed" });
+    expect(update).toEqual({ kind: "merge", items: [{ id: "1", activeTitle: null, status: "completed" }] });
+    expect(applyChecklistUpdate([{ id: "1", title: "Read", activeTitle: "Reading", status: "in_progress" }], update as ChecklistUpdate))
+      .toEqual([{ id: "1", title: "Read", activeTitle: null, status: "completed" }]);
   });
 });

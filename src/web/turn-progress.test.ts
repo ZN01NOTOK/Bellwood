@@ -30,6 +30,48 @@ describe("turnProgress", () => {
       .toEqual([[1, 3], [5, 7, 9], []]);
   });
 
+  it("lists completed steps first and keeps creation order inside both groups", () => {
+    const shown = (...states: ChecklistStatus[]) => {
+      const checklist = ["A", "B", "C", "D"].slice(0, states.length).map((id, i) => item(id, states[i]));
+      const message = snap(1, checklist);
+      const order = turnProgress([], [message]).steps?.map((step) => step.item.id).join("");
+      expect(message.meta).toEqual({ checklist });
+      expect(checklist.map(({ id }) => id).join("")).toBe("ABCD".slice(0, states.length));
+      return order;
+    };
+    expect(shown("in_progress", "in_progress", "completed")).toBe("CAB");
+    expect(shown("pending", "in_progress", "completed")).toBe("CAB");
+    expect(shown("in_progress", "completed", "completed")).toBe("BCA");
+    expect(shown("in_progress", "completed", "in_progress")).toBe("BAC");
+    expect(shown("cancelled", "pending", "completed", "in_progress")).toBe("CABD");
+    const reordered = [item("C"), item("A", "completed"), item("B", "completed")];
+    expect(turnProgress([], [snap(2, reordered)]).steps?.map((step) => step.item.id)).toEqual(["A", "B", "C"]);
+  });
+
+  it("attributes work by step id before completed steps move up", () => {
+    const rows = work(1, 3, 5);
+    const checklists = [
+      snap(2, [item("A", "in_progress"), item("B"), item("C")]),
+      snap(4, [item("A"), item("B"), item("C", "in_progress")]),
+      snap(6, [item("A", "in_progress"), item("B", "in_progress"), item("C", "completed")]),
+    ];
+    expect(turnProgress(rows, checklists).steps?.map((step) => [step.item.id, step.process.map(({ id }) => id)]))
+      .toEqual([["C", [5]], ["A", [1, 3]], ["B", []]]);
+  });
+
+  it("gives a step the work done before it was listed, without taking work from a step already listed as active", () => {
+    const tools = (...ids: number[]): Message[] => work(...ids).map((row) => ({ ...row, meta: { toolUseId: `t${row.id}`, name: "Read" } }));
+    const listing = (id: number, checklist: ChecklistItem[], activity: unknown): Message => ({ ...snap(id, checklist), meta: { checklist, activity } });
+    const owners = (rows: Message[], checklists: Message[]) =>
+      turnProgress(rows, checklists).steps?.map((step) => [step.item.id, step.process.map(({ id }) => id)]);
+    const held = [item("A"), item("B", "completed"), item("C", "in_progress")];
+    const ranges = [{ stepId: "B", from: "t2", to: "t4" }, { stepId: "C", from: "t4", to: null }];
+    expect(owners(tools(1, 2, 3, 4, 5, 7), [listing(6, held, ranges)])).toEqual([["B", [2, 3]], ["A", [1]], ["C", [4, 5, 7]]]);
+    expect(owners(tools(2, 3, 5), [snap(1, [item("A", "in_progress")]), listing(4, [item("A", "in_progress"), item("B", "in_progress")], [{ stepId: "B", from: "t2", to: null }])]))
+      .toEqual([["A", [2, 3, 5]], ["B", []]]);
+    expect(owners(tools(1, 3), [listing(2, held, [{ stepId: 1 }])])).toEqual([["B", []], ["A", [1]], ["C", [3]]]);
+  });
+
   it("keeps the reference when arrays are recreated with the same messages", () => {
     const rows = work(1);
     const checklists = [snap(2, [item("A")])];

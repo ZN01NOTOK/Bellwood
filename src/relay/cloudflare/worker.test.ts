@@ -457,6 +457,13 @@ describe("RelayAccountObject", () => {
     }
   });
 
+  it("closes data channels whose in-memory pairing was lost on hibernation", () => {
+    const channel = makeFakeSocket();
+    channel.serializeAttachment({ kind: "channel" });
+    new workerMod.RelayAccountObject(makeFakeDoState(new Map(), [channel]), { PUBLIC_ORIGIN: "https://relay.test" });
+    expect(channel.closedWith).toEqual({ code: 1001, reason: "hibernated" });
+  });
+
   it("休眠醒来按 attachment 恢复在线、claim 时间和租约持有者", async () => {
     const origin = "https://relay.test";
     const accountId = "acct_abcdefghijklmnopqrstuvwxyz" as AccountId;

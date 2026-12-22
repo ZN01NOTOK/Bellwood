@@ -516,6 +516,11 @@ process.exit(code);
 
     for (const source of [
       "src/web/styles.css",
+      "AGENTS.md",
+      "docs/ui-standard.md",
+      "vite.config.ts",
+      "test/ui-legacy-guard.ts",
+      "test/ui-legacy-baseline.json",
       "src/web/components/NewPmDialog.tsx",
       "src/shared/ui-tokens.ts",
       "src/shared/ui-rules.ts",

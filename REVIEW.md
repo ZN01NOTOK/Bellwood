@@ -142,9 +142,9 @@ Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552,
 
 ### A rewrite keeps what the old code guaranteed
 
-Trigger: `src/web/**`
+Trigger: `src/web/**`, `src/shared/ui-target.ts`, `test/ui-legacy-*`
 
-Check: Trace typing and Back in drawers, expanded dialogs and mobile views through loading, disconnect and recovery, repeat visits to the same URL and direct links to older services. Verify intentional removals in the PR body and compare drafts, documents, loaded report pages, sender identity, read-only and archived states, unknown-value fallbacks and the same Worker's approvals and failures across search, grouped rows and totals.
+Check: Trace typing and Back in drawers, expanded dialogs and mobile views through loading, disconnect and recovery, repeat visits to the same URL and direct links to older services. Verify intentional removals in the PR body and compare drafts, documents, loaded report pages, sender identity, read-only and archived states, unknown-value fallbacks and the same Worker's approvals and failures across search, grouped rows and totals. During migration, verify the final originals and registered exports, a single release gate for desktop and Settings, private preview failure and retry coverage, unchanged mobile behavior, and the rollback deadline in AGENTS.md. Reject mixed presentations and legacy debt increases. Require the removal list and evidence for retained mobile dependencies.
 
 Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752, #757, #771, #773
 

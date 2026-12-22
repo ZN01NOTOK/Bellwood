@@ -1,5 +1,5 @@
 // Invariant: step attribution is a pure function of message order and resolveTurnProgressView is the sole owner of TurnProgress visibility and mode selection.
-import { activeChecklistItemId, checklistOf, type ChecklistItem, type Message } from "../shared/index.ts";
+import { activeChecklistItemId, checklistActivityOf, checklistOf, type ChecklistItem, type Message } from "../shared/index.ts";
 
 export interface ChecklistStepView {
   item: ChecklistItem;
@@ -7,7 +7,7 @@ export interface ChecklistStepView {
 }
 
 export interface TurnProgressModel {
-  /** The newest checklist snapshot, or null when the turn has no checklist. */
+  /** The newest checklist snapshot in display order (completed first, creation order within each group), or null when the turn has no checklist. */
   steps: readonly ChecklistStepView[] | null;
   unassigned: readonly Message[];
 }
@@ -55,23 +55,43 @@ const sameMessages = (a: readonly Message[], b: readonly Message[]) => a === b |
 function buildProgress(work: readonly Message[], checklists: readonly Message[]): TurnProgressModel {
   const snapshots = checklists.flatMap((row) => {
     const items = checklistOf(row);
-    return items === null ? [] : [{ id: row.id, items }];
+    return items === null ? [] : [{ id: row.id, items, activity: checklistActivityOf(row) }];
   });
   const items = snapshots.at(-1)?.items;
   if (!items?.length) return { steps: items ? [] : null, unassigned: work };
 
   const steps = items.map<{ item: ChecklistItem; process: Message[] }>((item) => ({ item, process: [] }));
   const byId = new Map(steps.map((step) => [step.item.id, step]));
+  const starts = new Map<unknown, string[]>();
+  const ends = new Map<unknown, string[]>();
+  for (const { stepId, from, to } of snapshots.flatMap((snap) => snap.activity)) {
+    starts.set(from, [...(starts.get(from) ?? []), stepId]);
+    if (to !== null) ends.set(to, [...(ends.get(to) ?? []), stepId]);
+  }
+  const unlisted = new Set<string>();
+  let listed: string | null = null;
   let cursor = 0;
   let owner = steps[0]!;
+  const settleOwner = () => {
+    const active = listed ?? steps.find((step) => unlisted.has(step.item.id))?.item.id;
+    if (active !== undefined) owner = byId.get(active) ?? owner;
+  };
   for (const row of work) {
     for (let snap = snapshots[cursor]; snap !== undefined && snap.id < row.id; snap = snapshots[++cursor]) {
-      const active = activeChecklistItemId(snap.items);
-      if (active !== null) owner = byId.get(active) ?? owner;
+      listed = activeChecklistItemId(snap.items);
+      for (const { stepId } of snap.activity) unlisted.delete(stepId);
+      settleOwner();
+    }
+    const tool = row.meta?.["toolUseId"];
+    if (starts.has(tool) || ends.has(tool)) {
+      ends.get(tool)?.forEach((id) => unlisted.delete(id));
+      starts.get(tool)?.forEach((id) => unlisted.add(id));
+      settleOwner();
     }
     owner.process.push(row);
   }
-  return { steps, unassigned: [] };
+  const done = (step: ChecklistStepView) => step.item.status === "completed";
+  return { steps: [...steps.filter(done), ...steps.filter((step) => !done(step))], unassigned: [] };
 }
 
 /** Attribute activity by message order while keeping the latest statuses and titles. */

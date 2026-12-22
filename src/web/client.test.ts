@@ -4,7 +4,10 @@ import { ApiError, createClient, fetchState, onUnauthorized, postMessage, postUp
 import { encodeChangeStreamQuery } from "../shared/change-stream.ts";
 import { openChangeStream } from "./connection.ts";
 import { errorText } from "./format.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeSnapshot, stubRequestTimeouts, TEST_BOOT_ID } from "./test-utils.ts";
+import { FakeApi, FakeWebSocket, followComputers, installFakeWebSocket, makeSnapshot, stubRequestTimeouts, TEST_BOOT_ID } from "./test-utils.ts";
+
+const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
+followComputers(TOKYO);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -241,7 +244,7 @@ describe("能力开关与准备命令接口", () => {
     expect(api.callsTo("PUT", /^\/api\/projects\/9\/setup-command$/).map((c) => c.body)).toEqual([{ command: "pnpm i\npnpm build" }, { command: null }]);
     const remote = vi.fn(async () => Response.json({ project: { id: 9 } }));
     vi.stubGlobal("fetch", remote);
-    await createClient("3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f").putProjectSetupCommand(9, "make");
+    await createClient(TOKYO).putProjectSetupCommand(9, "make");
     expect(String((remote.mock.calls[0] as unknown[])[0])).toBe("/d/3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f/api/projects/9/setup-command");
   });
 });

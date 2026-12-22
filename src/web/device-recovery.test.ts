@@ -1,11 +1,12 @@
-// 远端设备的连通判断：只有设备自己回话才算在线，断开后补齐了才放行；用真的 DevicesStore、真的请求层，网络和 WebSocket 是假的。
 import { onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "./client.ts";
+import { createClient, fetchFileBytes } from "./client.ts";
+import { conversationSource } from "./composer-suggest.ts";
 import { DevicesStore } from "./device-hub.ts";
 import { DEVICE_VERIFY_SPACING_MS } from "./limits.ts";
 import { queryClient } from "./query-client.ts";
-import { LOCAL_DEVICE, OFFLINE_AFTER_MS, type DeviceStatus } from "./devices.ts";
+import { sidebarOf } from "./sidebar.ts";
+import { LOCAL_DEVICE, OFFLINE_AFTER_MS, isDeviceWritable, type DeviceStatus } from "./devices.ts";
 import { WS_HEARTBEAT_MS, WS_HEARTBEAT_TEXT, WS_UPSTREAM_OPEN_TEXT, type DeviceInfo, type StateSnapshot } from "../shared/index.ts";
 import {
   FakeWebSocket,
@@ -15,8 +16,10 @@ import {
   makeConvSnapshot,
   makeHealth,
   makeMessage,
+  makeSession,
   makeSnapshot,
   messageChange,
+  sessionChange,
   setForeground,
 } from "./test-utils.ts";
 
@@ -30,6 +33,7 @@ interface Call {
   path: string;
   /** Answers even after the page gave up on the request, as a late response would. */
   reply(status: number, body: unknown): Promise<void>;
+  fail(error: Error): Promise<void>;
 }
 
 let calls: Call[] = [];
@@ -48,7 +52,7 @@ const callsTo = (device: string | null, method = "GET", end = "") => calls.filte
 const statesOf = (device: string | null) => callsTo(device, "GET", "/api/state");
 const socketsOf = (device: string | null) => FakeWebSocket.instances.filter((ws) => new URL(ws.url).pathname.startsWith(prefixOf(device)));
 const viewOf = (key: string) => store.getSnapshot().devices.find((d) => d.key === key)!;
-const statusOf = (key: string) => viewOf(key).status;
+const statusOf = (key: string) => viewOf(key)?.status;
 const texts = () => store.hub(TOKYO).state.conversations[1]?.messages.map((m) => m.text);
 
 const messages = (...ids: number[]) => ids.map((id) => makeMessage({ id, conversationId: 1, text: `m${id}` }));
@@ -64,7 +68,7 @@ function watch(key: string): DeviceStatus[] {
   return log;
 }
 
-/** 三台都连好：本机、东京、大阪。proxyConfirms 为 false 时入口是不会报“连到设备了”的旧版本。 */
+/** Without proxyConfirms the entry is an older version that never reports reaching a computer. */
 async function boot({ proxyConfirms = true, open = true } = {}): Promise<void> {
   store = new DevicesStore(undefined, undefined, undefined, queryClient);
   store.start();
@@ -80,7 +84,7 @@ async function boot({ proxyConfirms = true, open = true } = {}): Promise<void> {
   seen = watch(TOKYO);
 }
 
-/** 断线后第一次重连：入口握手成功，设备也确认了，但还没拿到设备的快照。 */
+/** Reaches the computer again after a drop, with its snapshot still unanswered. */
 async function reconnected(): Promise<FakeWebSocket> {
   socketsOf(TOKYO).at(-1)!.drop();
   await pass(1_000);
@@ -94,16 +98,20 @@ beforeEach(() => {
   vi.useFakeTimers();
   calls = [];
   installFakeWebSocket();
-  // 连着的入口一直照常发自己的心跳。
+  // The entry keeps sending its own heartbeats, or the silence watchdog would close the sockets.
   setInterval(() => {
     for (const ws of FakeWebSocket.instances) if (ws.readyState === 1) ws.push(WS_HEARTBEAT_TEXT);
   }, WS_HEARTBEAT_MS);
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((resolve) => {
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
     calls.push({
       method: init?.method ?? "GET",
       path: String(input),
       reply: async (status, body) => {
         resolve(Response.json(body, { status }));
+        await flush();
+      },
+      fail: async (error) => {
+        reject(error);
         await flush();
       },
     });
@@ -369,28 +377,166 @@ describe("writing to a remote computer", () => {
   });
 });
 
-describe("a request that fails on a connection that still looks open", () => {
-  it("checks once with the computer instead of declaring it lost", async () => {
+describe("writing while the computer is being checked on a connection that still looks open", () => {
+  const posts = (device: string) => callsTo(device || null, "POST").length;
+  const write = async (device = TOKYO) => {
+    const before = posts(device);
+    store.hub(device).send(1, "probe");
+    await flush();
+    return posts(device) - before;
+  };
+  const read = async (status: number, body: unknown = OFFLINE) => {
+    void createClient(TOKYO).fetchConversationsLookup({ ids: [5], workerIds: [] }).catch(() => {});
+    await callsTo(TOKYO).at(-1)!.reply(status, body);
+  };
+  const lastCheck = () => statesOf(TOKYO).at(-1)!;
+  const settled = async () => {
     await boot();
-    const client = createClient(TOKYO);
-    const read = () => client.fetchConversationsLookup({ ids: [5], workerIds: [] }).catch(() => {});
-    const fail = async () => {
-      void read();
-      await callsTo(TOKYO).at(-1)!.reply(502, OFFLINE);
-    };
     await pass(DEVICE_VERIFY_SPACING_MS);
-    await fail();
+  };
+
+  it.each<[string, () => Promise<void>]>([
+    ["the computer asks for a resync", async () => socketsOf(TOKYO)[0]!.push({ type: "resync" })],
+    ["a message belongs to an unknown conversation", async () => socketsOf(TOKYO)[0]!.push(messageChange(11, "message.created", makeMessage({ id: 9, conversationId: 9 })))],
+    ["a request reports it offline", () => read(502)],
+    ["a request times out", async () => {
+      void createClient(TOKYO).fetchConversationsLookup({ ids: [5], workerIds: [] }).catch(() => {});
+      await callsTo(TOKYO).at(-1)!.fail(new DOMException("", "TimeoutError"));
+    }],
+  ])("pauses only its writes when %s, and allows them again without resending", async (_case, trigger) => {
+    await settled();
+    await trigger();
+    await flush();
     expect(statesOf(TOKYO)).toHaveLength(2);
-    expect(statusOf(TOKYO)).toBe("online");
-    await statesOf(TOKYO)[1]!.reply(200, snapshot(10));
-    await fail();
+    expect([await write(), await write(OSAKA), await write(LOCAL_DEVICE)]).toEqual([0, 1, 1]);
+    expect(seen).toEqual(["online"]);
+    await lastCheck().reply(200, snapshot(11, [2, 3]));
+    if (socketsOf(TOKYO).length > 1) socketsOf(TOKYO).at(-1)!.open();
+    await pass(60_000);
+    expect(posts(TOKYO)).toBe(0);
+    expect(await write()).toBe(1);
     expect(statesOf(TOKYO)).toHaveLength(2);
+  });
+
+  it.each([400, 403, 404, 503])("keeps writing when a request only fails with %i", async (status) => {
+    await settled();
+    await read(status, { error: "other", code: "unavailable" });
+    expect(await write()).toBe(1);
+    expect(statesOf(TOKYO)).toHaveLength(1);
+  });
+
+  it("merges hints that arrive close together into one later check, and stays paused until it answers", async () => {
+    await settled();
+    await read(502);
+    await lastCheck().reply(200, snapshot(10));
+    expect(await write()).toBe(1);
+    await read(502);
+    await read(502);
+    expect([await write(), statesOf(TOKYO).length]).toEqual([0, 2]);
     await pass(DEVICE_VERIFY_SPACING_MS);
-    await fail();
+    expect([await write(), statesOf(TOKYO).length]).toEqual([0, 3]);
+    await lastCheck().reply(200, snapshot(10));
+    expect(await write()).toBe(1);
+    await pass(60_000);
     expect(statesOf(TOKYO)).toHaveLength(3);
-    await statesOf(TOKYO)[2]!.reply(502, OFFLINE);
+    expect(seen).toEqual(["online"]);
+  });
+
+  it("does not let a check that started before the latest hint allow writing", async () => {
+    await settled();
+    await read(502);
+    await read(502);
+    await lastCheck().reply(200, snapshot(10));
+    expect(await write()).toBe(0);
+    await pass(DEVICE_VERIFY_SPACING_MS);
+    expect(statesOf(TOKYO)).toHaveLength(3);
+    await lastCheck().reply(200, snapshot(10));
+    expect(await write()).toBe(1);
+  });
+
+  it("carries an unanswered hint across a reconnect and still ends up writable", async () => {
+    await settled();
+    await read(502);
+    await lastCheck().reply(200, snapshot(10));
+    await read(502);
+    await reconnected();
+    await read(502);
+    await lastCheck().reply(200, snapshot(10));
+    expect(await write()).toBe(0);
+    await pass(DEVICE_VERIFY_SPACING_MS);
+    await lastCheck().reply(200, snapshot(10));
+    expect(await write()).toBe(1);
+    expect(seen).toEqual(["online", "reconnecting", "online"]);
+  });
+
+  it("shows Reconnecting when the check itself fails, and recovers by itself", async () => {
+    await settled();
+    await read(502);
+    await lastCheck().reply(502, OFFLINE);
     expect(seen).toEqual(["online", "reconnecting"]);
-    expect([statesOf(OSAKA).length, statesOf(null).length]).toEqual([1, 1]);
+    expect(await write()).toBe(0);
+    await pass(3_000);
+    await lastCheck().reply(200, snapshot(10));
+    expect(seen).toEqual(["online", "reconnecting", "online"]);
+    expect(await write()).toBe(1);
+  });
+
+  it("tells every screen when writing pauses and resumes, though the computer stays online", async () => {
+    await settled();
+    const log = [true];
+    store.subscribe(() => {
+      const { status, state } = viewOf(TOKYO);
+      const writable = isDeviceWritable(status, state);
+      if (writable !== log.at(-1)) log.push(writable);
+    });
+    await read(502);
+    await lastCheck().reply(200, snapshot(10));
+    expect(log).toEqual([true, false, true]);
+    expect(seen).toEqual(["online"]);
+  });
+
+  it("keeps the list looking the same during a check", async () => {
+    await settled();
+    const working = makeSession({ sessionId: 7, conversationId: 1, status: "running", activity: "working" });
+    socketsOf(TOKYO)[0]!.push(sessionChange(11, working));
+    const group = () => sidebarOf(store.getSnapshot().devices).groups.find((g) => g.key === TOKYO)!;
+    const look = () => ({ status: group().status, rows: group().active.map(({ writable: _, ...row }) => row) });
+    const before = look();
+    expect(before.rows.map((row) => row.working)).toEqual([true]);
+    await read(502);
+    expect(look()).toEqual(before);
+    expect(group().active.map((row) => row.writable)).toEqual([false]);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a file preview", () => fetchFileBytes(createClient(TOKYO).url("/api/uploads/a/b.txt"), 10)],
+    ["the message box's file search", () => conversationSource(1, createClient(TOKYO).url).files("a", new AbortController().signal)],
+  ])("also hears about the loss from %s", async (_case, start) => {
+    await settled();
+    void start().catch(() => {});
+    await callsTo(TOKYO).at(-1)!.reply(502, OFFLINE);
+    expect([await write(), statesOf(TOKYO).length]).toEqual([0, 2]);
+  });
+
+  it("does not stay paused when the clock is set back", async () => {
+    await settled();
+    await read(502);
+    await lastCheck().reply(200, snapshot(10));
+    vi.setSystemTime(Date.now() - 3_600_000);
+    await read(502);
+    await pass(DEVICE_VERIFY_SPACING_MS);
+    await lastCheck().reply(200, snapshot(10));
+    expect(await write()).toBe(1);
+  });
+
+  it("refuses a computer this page no longer follows, even through a client it handed out earlier", async () => {
+    await settled();
+    const old = store.hub(TOKYO).client;
+    store.setDevices([info(OSAKA)]);
+    await expect(old.postStop(1)).rejects.toMatchObject({ status: 0, code: "device_offline" });
+    await expect(createClient("never-paired").postStop(1)).rejects.toMatchObject({ status: 0, code: "device_offline" });
+    expect(posts(TOKYO)).toBe(0);
+    expect(await write(OSAKA)).toBe(1);
   });
 });
 

@@ -41,12 +41,11 @@ import { createAutoReloader, installAutoReloadListeners, type AutoReloadEnv, typ
 import { byteLength } from "./format.ts";
 import { ApiError, createClient, fetchDevices, localClient, onUnauthorized, registerDeviceLink, type HubClient } from "./client.ts";
 import { openChangeStream, planSnapshotRecovery, reconnectDelay, type ChangeStream, type ChangeStreamConnection, type RecoveryFrame } from "./connection.ts";
-import { LOCAL_DEVICE, OFFLINE_AFTER_MS, deviceStatus, placeholderSelf, sameDeviceInfo, type DeviceKey, type DeviceView, type LinkHistory } from "./devices.ts";
+import { LOCAL_DEVICE, OFFLINE_AFTER_MS, deviceStatus, placeholderSelf, sameDeviceInfo, takesWrites, type DeviceKey, type DeviceView, type LinkHistory } from "./devices.ts";
 import { ErrorNotice, errorText, newClientId } from "./format.ts";
-import { DEVICE_VERIFY_SPACING_MS } from "./limits.ts";
 import { advanceQueryGeneration, completedWorkKey, invalidateAccount, queryClient, useHubQueryClient } from "./query-client.ts";
 import { parseRoute } from "./route.ts";
-import { holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
+import { LossHints, holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
 import { uploadFiles } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState } from "./state.ts";
 
@@ -86,7 +85,7 @@ export class DeviceHub {
   private frameRenderMs = 0;
   private stream: ChangeStream | null = null;
   private loadAttempt = 0;
-  private verifiedAt = 0;
+  private readonly hints = new LossHints();
   /** Whether this computer's proxy reports reaching a remote device. Read from the local snapshot, never from the remote one. */
   proxyConfirms: () => boolean = () => false;
   private offLink: (() => void) | null = null;
@@ -247,10 +246,7 @@ export class DeviceHub {
         this.dispatch({ type: "loadFailed", unauthorized: true });
       });
     } else {
-      this.offLink = registerDeviceLink(this.key, {
-        writable: () => this.state.phase === "ready" && this.state.connection === "open",
-        suspect: this.verify,
-      });
+      this.offLink = registerDeviceLink(this.key, { writable: () => takesWrites(this.state), suspect: this.suspect });
     }
     void this.load();
   }
@@ -261,11 +257,20 @@ export class DeviceHub {
     else this.stream?.retryNow();
   }
 
-  /** A failed request is only a hint. One snapshot over the current connection decides whether this computer is still there. */
+  /** A failed request does not make this computer offline, but writes wait until it has answered a later one. */
+  private suspect = (): void => {
+    this.hints.add();
+    this.settle();
+  };
+
+  private settle(): void {
+    const recovering = this.remote && (this.recovery !== null || this.hints.open);
+    if (recovering !== this.state.recovering) this.dispatch({ type: "recovering", recovering });
+    if (this.hints.open) this.hints.schedule(this.verify);
+  }
+
   private verify = (): void => {
-    if (!this.connection || !this.cursor || this.recovery || Date.now() - this.verifiedAt < DEVICE_VERIFY_SPACING_MS) return;
-    this.verifiedAt = Date.now();
-    void this.resync(this.connection, { buffered: [], replayFrom: this.cursor.seq });
+    if (this.hints.open && this.connection && this.cursor && !this.recovery) void this.resync(this.connection, { buffered: [], replayFrom: this.cursor.seq });
   };
 
   dispose(): void {
@@ -288,6 +293,7 @@ export class DeviceHub {
     clearTimeout(this.timer);
     clearTimeout(this.offlineTimer);
     this.offlineTimer = undefined;
+    this.hints.dispose();
     this.flushPendingNotify();
     this.stopStream();
   }
@@ -378,8 +384,10 @@ export class DeviceHub {
     this.stopStream();
     if (!this.remote || this.state.phase === "loading") this.dispatch({ type: "loading" });
     try {
+      const answered = this.hints.ask();
       const snapshot = await this.client.fetchState(request.signal);
       if (request.signal.aborted) return;
+      answered();
       const cursor = requireCursor(snapshot);
       this.loadAttempt = 0;
       this.link.lastOnlineAt = Date.now();
@@ -405,6 +413,7 @@ export class DeviceHub {
       done: Promise.resolve().then(() => this.recoverSnapshot(recovery)),
     };
     this.recovery = recovery;
+    this.settle();
     this.onResync?.();
     return recovery.done;
   }
@@ -413,16 +422,18 @@ export class DeviceHub {
     const { connection } = recovery;
     while (!connection.signal.aborted) {
       try {
-        const snapshot = recovery.snapshot ?? (await this.client.fetchState(connection.signal));
+        let { snapshot } = recovery;
+        if (snapshot === undefined) {
+          const answered = this.hints.ask();
+          snapshot = await this.client.fetchState(connection.signal);
+          if (connection.signal.aborted) return;
+          answered();
+        }
         recovery.snapshot = undefined;
-        if (!connection.signal.aborted) this.finishRecovery(recovery, snapshot);
-        return;
+        return this.finishRecovery(recovery, snapshot);
       } catch (err) {
         if (connection.signal.aborted) return;
-        if (err instanceof ApiError && err.status === 401) {
-          this.dispatch({ type: "loadFailed", unauthorized: true });
-          return;
-        }
+        if (err instanceof ApiError && err.status === 401) return this.dispatch({ type: "loadFailed", unauthorized: true });
         this.dispatch({ type: "connection", status: "reconnecting" });
         await waitForRecoveryRetry(connection.signal);
       }
@@ -519,9 +530,11 @@ export class DeviceHub {
   private async probe(connection: ChangeStreamConnection): Promise<void> {
     while (!connection.signal.aborted && this.connection !== connection) {
       try {
+        const answered = this.hints.ask();
         const snapshot = await this.client.fetchState(connection.signal);
-        if (connection.confirm()) this.confirmed(connection, snapshot);
-        return;
+        if (!connection.confirm()) return;
+        answered();
+        return this.confirmed(connection, snapshot);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401 && !connection.signal.aborted) return this.dispatch({ type: "loadFailed", unauthorized: true });
         await waitForRecoveryRetry(connection.signal);
@@ -539,6 +552,7 @@ export class DeviceHub {
   }
 
   private markOpen(): void {
+    this.settle();
     if (this.state.connection === "open") return;
     const returned = this.link.disconnectedAt !== null;
     this.dispatch({ type: "connection", status: "open" });

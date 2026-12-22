@@ -1,5 +1,6 @@
 // 网页测试的假后端：假 fetch（/api/*）和假 WebSocket（/api/ws），不连真服务。
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
+import { registerDeviceLink } from "./client.ts";
 import {
   AGENT_VENDORS,
   askOf,
@@ -1413,13 +1414,13 @@ export class FakeWebSocket {
     FakeWebSocket.instances.push(this);
   }
 
-  /** 本机入口接受连接。远端设备这时还没确认连通。 */
+  /** The local entry accepts the socket. A remote computer is not confirmed yet. */
   accept(): void {
     this.readyState = 1;
     this.onopen?.();
   }
 
-  /** 连到了这条连接要找的设备。远端设备由入口的代理补发一条确认。 */
+  /** Reaches the computer this socket is for. For a remote one the proxy adds its proof. */
   open(): void {
     this.accept();
     if (new URL(this.url).pathname.startsWith("/d/")) this.push(WS_UPSTREAM_OPEN_TEXT);
@@ -1446,6 +1447,13 @@ export class FakeWebSocket {
   }
 
   send(): void {}
+}
+
+/** Stands in for a running DevicesStore in every test of the file. Without one, no remote computer takes writes. */
+export function followComputers(...ids: string[]): void {
+  beforeEach(() => {
+    for (const id of ids) registerDeviceLink(id, { writable: () => true, suspect: () => {} });
+  });
 }
 
 export function installFakeWebSocket(): void {

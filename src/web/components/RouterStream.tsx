@@ -471,12 +471,12 @@ export const RouterStream = memo(function RouterStream({
         }
       }
       for (const dev of stream.devices) {
-        if (!dev.writable) {
+        if (dev.link === "lost") {
           // Its state is checked again before it reopens, so whatever is still unread then was never recorded.
           sentUnreadSigRef.current.delete(dev.key);
           failedReadRef.current.delete(dev.key);
-          continue;
         }
+        if (dev.link !== "writable") continue;
         const unreadIds: number[] = [];
         const unreadKeys: string[] = [];
         for (const b of dev.briefings) {

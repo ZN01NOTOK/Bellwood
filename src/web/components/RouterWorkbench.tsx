@@ -571,7 +571,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       name: d.info.name,
       self: d.key === LOCAL_DEVICE,
       online: d.key === LOCAL_DEVICE || !isReadOnly(d.status),
-      writable: d.key === LOCAL_DEVICE || isDeviceWritable(d.status, d.state),
+      link: d.key === LOCAL_DEVICE || isDeviceWritable(d.status, d.state) ? "writable" : d.status === "online" ? "checking" : "lost",
       state: d.state,
     }));
     return fleetRouterStream(inputs, resolvedSelfId, activeHost.key);

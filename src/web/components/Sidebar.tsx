@@ -71,7 +71,8 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
           const Chevron = open ? ChevronDown : ChevronRight;
           const rows = g.active.filter(matches);
           const status = offline ? "Offline" : g.status === "reconnecting" ? "Reconnecting" : "Connecting";
-          const label = g.writable ? g.name : `${g.name}, ${status.toLowerCase()}`;
+          const online = g.status === "online";
+          const label = online ? g.name : `${g.name}, ${status.toLowerCase()}`;
           return <section key={g.key} aria-label={g.name}>
             <header className={heading}>
               <button data-device-toggle={g.key} className={toggle} aria-label={label} title={label} aria-expanded={open && g.snapshot} disabled={!g.snapshot || !!needle}
@@ -80,7 +81,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
                 {g.snapshot && <Chevron data-device-chevron className="size-3 shrink-0" />}
                 <span className="min-w-0 truncate font-medium text-muted-foreground" title={g.name}>{g.name}</span>
               </button>
-              {g.writable ? <button className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-list-hover" aria-label="New project manager" title={`New project manager on ${g.name}`} onClick={() => c.openNewPm(g.key)}><Plus className="size-4" /></button>
+              {online ? <button className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-list-hover" aria-label="New project manager" title={`New project manager on ${g.name}`} onClick={() => c.openNewPm(g.key)}><Plus className="size-4" /></button>
                 : <span className="text-xs">{status}</span>}
             </header>
             {open && g.snapshot && rows.map(row)}

@@ -26,7 +26,8 @@ function groupOf(device: DeviceView, name: string, pins?: ReadonlyMap<number, Pi
   const ready = state.phase === "ready";
   const entries = ready ? listConversations(state) : NO_ENTRIES;
   const writable = isDeviceWritable(status, state);
-  const busy = writable ? activityOf(device, entries) : null;
+  // A brief check pauses writes but does not make the activity shown out of date.
+  const busy = status === "online" ? activityOf(device, entries) : null;
   const row = (entry: ConversationEntry) => ({
     key, entry, writable, name,
     pinned: entry.pm ? pins?.get(entry.pm.id)?.pinned ?? isPinned(entry) : false,

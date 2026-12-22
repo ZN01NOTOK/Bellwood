@@ -738,7 +738,7 @@ describe("layout switch acceptance", () => {
   });
 });
 
-/** 等远端的连接建起来，再让它真正连通；没连通前页面不会往远端写。 */
+/** Nothing is written to the remote computer until its stream has really reached it. */
 async function openRemote() {
   const socket = await waitFor(() => {
     const remote = FakeWebSocket.instances.find((ws) => ws.url.includes(REMOTE.id));

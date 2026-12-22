@@ -1734,7 +1734,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
     const fileLabel = within(briefings()[1]!).getByText("回归报告");
     expect(fileLabel.closest("a, button")).toBeNull();
 
-    // 看到就算已读：每台有未读简报的设备各调一次 archive-all
+    // 看到就算已读：每台有未读简报的在线设备各调一次 archive-all
     await waitFor(() => expect(archiveCalls(localApi)).toHaveLength(1));
     act(openSockets);
     await waitFor(() => expect(archiveCalls(tokyoApi!)).toHaveLength(1));
@@ -2178,8 +2178,43 @@ describe("时间流：简报、已读、贴底和历史", () => {
     await waitFor(() => expect(archiveCalls()).toHaveLength(3));
   });
 
-  it("远端简报的已读上报随断线丢了：没恢复前不发，补齐后正好再报一次，本机不重报", async () => {
-    const report = (id: number) => makeReportItem({ id, summary: `未读 ${id}`, links: [], createdAt: Date.now() - 30_000 });
+  it("holds a remote read report while that computer is being checked, sends it once afterwards, and never repeats a failed one", async () => {
+    const report = (id: number) => makeReportItem({ id, summary: `unread ${id}`, links: [], createdAt: Date.now() - 30_000 });
+    const snap = (...ids: number[]) => makeSnapshot({ router: { ...emptyRouterSlice(), items: ids.map(report) } });
+    const { localApi, tokyoApi } = installFleet({ local: snap(), tokyo: snap() });
+    const settle = () => act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const reports = (api: FakeApi) => api.callsTo("POST", /^\/api\/router\/reports\/archive-all$/);
+    await openRouter();
+    await waitFor(() => expect(FakeWebSocket.instances.some((ws) => ws.url.includes(`/d/${TOKYO_ID}/`))).toBe(true));
+    act(openSockets);
+    await settle();
+    expect(reports(tokyoApi!)).toHaveLength(0);
+
+    const checks: Array<(reply: { status: number; body: unknown }) => void> = [];
+    tokyoApi!.state = () => new Promise((resolve) => checks.push(resolve));
+    const socket = FakeWebSocket.instances.findLast((ws) => ws.url.includes(`/d/${TOKYO_ID}/`))!;
+    act(() => {
+      socket.push(changeOf(11, "router.item.created", { item: report(241) }));
+      socket.push({ type: "resync" });
+    });
+    await waitFor(() => expect(checks).toHaveLength(1));
+    await settle();
+    expect(reports(tokyoApi!)).toHaveLength(0);
+
+    tokyoApi!.archiveAllRouterReports = () => ({ status: 502, body: { error: "offline", code: "device_offline" } });
+    await act(async () => checks[0]!({ status: 200, body: { ...snap(241), seq: 11 } }));
+    await waitFor(() => expect(reports(tokyoApi!)).toHaveLength(1));
+    await waitFor(() => expect(checks).toHaveLength(2), { timeout: 5_000 });
+    await act(async () => checks[1]!({ status: 200, body: { ...snap(241), seq: 11 } }));
+    await settle();
+    expect(reports(tokyoApi!)).toHaveLength(1);
+    expect(reports(localApi)).toHaveLength(0);
+  });
+
+  it("reports a remote read once more after a disconnect lost it, but not before that computer has caught up", async () => {
+    const report = (id: number) => makeReportItem({ id, summary: `unread ${id}`, links: [], createdAt: Date.now() - 30_000 });
     const snap = () => makeSnapshot({ router: { ...emptyRouterSlice(), items: [report(240)] } });
     const { localApi, tokyoApi } = installFleet({ local: snap(), tokyo: snap() });
     const lost: Array<() => void> = [];

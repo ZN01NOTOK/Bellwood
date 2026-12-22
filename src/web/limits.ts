@@ -67,7 +67,8 @@ export const OVERVIEW_SYNTHETIC_ENTER_WINDOW_MS = 350;
 export const REMOTE_FAST_RETRY = { firstMs: 1_000, nextMs: 2_000, windowMs: 30_000 } as const;
 // Unlock, network change and a device coming back often arrive together and need one new connection.
 export const WAKE_COALESCE_MS = 1_000;
-export const DEVICE_VERIFY_SPACING_MS = 10_000;
+// Writes stay paused until the next check, so hints merge into one check without a long wait.
+export const DEVICE_VERIFY_SPACING_MS = 3_000;
 
 export const FEISHU_SETUP_POLL_MS = 3_000;
 export const ROUTER_HOST_FAILOVER_GRACE_MS = 3_000;

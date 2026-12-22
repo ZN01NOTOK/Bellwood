@@ -59,6 +59,7 @@ import { initialState } from "./state.ts";
 import {
   FakeApi,
   FakeWebSocket,
+  followComputers,
   installFakeWebSocket,
   makeConvSnapshot,
   makePm,
@@ -71,6 +72,7 @@ import { Button } from "./ui/button.tsx";
 
 const MAC_ID = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
 const TOKYO_ID = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
+followComputers(TOKYO_ID, "tokyo");
 const HOME_ID = "7a8b9c0d-1e2f-4a3b-8c5d-6e7f8a9b0c1d";
 
 const macInfo: DeviceInfo = { id: MAC_ID, name: "Mac", platform: "darwin", self: true, online: true, link: "local", fingerprint: null };

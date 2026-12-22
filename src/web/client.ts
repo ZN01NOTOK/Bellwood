@@ -180,9 +180,13 @@ export function registerDeviceLink(device: DeviceId, link: DeviceLink): () => vo
   };
 }
 
-function deviceLinkOf(path: string): DeviceLink | undefined {
+// Nothing here can tell whether a computer this page does not follow is still there or still paired.
+const UNFOLLOWED: DeviceLink = { writable: () => false, suspect: () => {} };
+
+/** Null for this computer. */
+function deviceLinkOf(path: string): DeviceLink | null {
   const [, prefix, device] = path.split("/", 3);
-  return device !== undefined && `/${prefix}` === DEVICE_PROXY_PREFIX ? deviceLinks.get(device) : undefined;
+  return device !== undefined && `/${prefix}` === DEVICE_PROXY_PREFIX ? deviceLinks.get(device) ?? UNFOLLOWED : null;
 }
 
 function networkError(err: unknown): ApiError {
@@ -214,10 +218,14 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs: number | 
   const link = deviceLinkOf(path);
   // Status 0 with this code means the write never left the page.
   if (init?.method !== undefined && link?.writable() === false) throw new ApiError(0, { code: "device_offline", ...API_ERRORS.device_offline, raw: "" });
+  return watched(path, () => send<T>(path, init, timeoutMs));
+}
+
+async function watched<T>(path: string, run: () => Promise<T>): Promise<T> {
   try {
-    return await send<T>(path, init, timeoutMs);
+    return await run();
   } catch (err) {
-    if (err instanceof ApiError && (err.code === "device_offline" || err.code === "timeout")) link?.suspect();
+    if (err instanceof ApiError && (err.code === "device_offline" || err.code === "timeout")) deviceLinkOf(path)?.suspect();
     throw err;
   }
 }
@@ -545,7 +553,11 @@ export type FileActionTarget =
   | { kind: "upload"; id: string }
   | ({ kind: "project"; pmId: PmId } & ProjectFileActionRequest);
 
-export async function fetchFileBytes(url: string, maxBytes: number | null, signal?: AbortSignal) {
+export const readJson = <T>(url: string, signal: AbortSignal): Promise<T> => request<T>(url, { signal }, SLOW_API_REQUEST_TIMEOUT_MS);
+
+export const fetchFileBytes = (url: string, maxBytes: number | null, signal?: AbortSignal) => watched(url, () => readFileBytes(url, maxBytes, signal));
+
+async function readFileBytes(url: string, maxBytes: number | null, signal?: AbortSignal) {
   let res: Response;
   try {
     res = await fetch(url, { credentials: "same-origin", signal, ...(maxBytes === null ? {} : { headers: { range: `bytes=0-${maxBytes - 1}` } }) });

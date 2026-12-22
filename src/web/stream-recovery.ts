@@ -1,6 +1,7 @@
 import { CHANGE_BUFFER_SIZE, type StateSnapshot } from "../shared/index.ts";
 import { changeCursorFromSnapshot, type ChangeCursor } from "../shared/change-stream.ts";
 import type { ChangeStreamConnection, RecoveryFrame } from "./connection.ts";
+import { DEVICE_VERIFY_SPACING_MS } from "./limits.ts";
 
 const RESYNC_RETRY_MS = 3_000;
 
@@ -14,6 +15,47 @@ export interface RecoveryStart {
 export interface StreamRecovery extends RecoveryStart {
   connection: ChangeStreamConnection;
   done: Promise<void>;
+}
+
+/** Hints that a computer may be gone. Only its answer to a request made after the latest hint settles them. */
+export class LossHints {
+  private seen = 0;
+  private settled = 0;
+  private askedAt = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  get open(): boolean {
+    return this.settled < this.seen;
+  }
+
+  add(): void {
+    this.seen++;
+  }
+
+  /** Marks the start of a request. Call the result once the computer has answered it. */
+  ask(): () => void {
+    const { seen } = this;
+    this.askedAt = Date.now();
+    return () => {
+      this.settled = seen;
+    };
+  }
+
+  schedule(check: () => void): void {
+    if (this.timer !== undefined) return;
+    // The upper bound keeps a clock that was set back from postponing the check.
+    const wait = Math.min(this.askedAt + DEVICE_VERIFY_SPACING_MS - Date.now(), DEVICE_VERIFY_SPACING_MS);
+    if (wait <= 0) return check();
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      check();
+    }, wait);
+  }
+
+  dispose(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
 }
 
 export function holdFrame(recovery: StreamRecovery, frame: RecoveryFrame): void {

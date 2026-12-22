@@ -60,12 +60,15 @@ export interface RouterBriefingEntry {
 
 export type RouterStreamEntry = RouterTurnEntry | RouterBriefingEntry;
 
+/** "checking" keeps showing the computer as online while its writes are paused. */
+export type RouterDeviceLink = "writable" | "checking" | "lost";
+
 export interface RouterDeviceBriefings {
   key: string;
   name: string;
   self: boolean;
   online: boolean;
-  writable: boolean;
+  link: RouterDeviceLink;
   briefings: readonly RouterBriefingEntry[];
   oldestCursor: string | null;
   oldestReport: RouterReportItem | null;
@@ -92,7 +95,7 @@ export interface RouterStreamDeviceInput {
   name: string;
   self: boolean;
   online: boolean;
-  writable: boolean;
+  link: RouterDeviceLink;
   state: HubState;
 }
 
@@ -459,7 +462,7 @@ interface ReadyDeviceStreamDep {
   name: string;
   self: boolean;
   online: boolean;
-  writable: boolean;
+  link: RouterDeviceLink;
   slice: DeviceRouterStreamSlice;
 }
 
@@ -505,7 +508,7 @@ export function fleetRouterStream(
       name: d.name,
       self: d.self,
       online: d.online,
-      writable: d.writable,
+      link: d.link,
       slice,
     });
   }
@@ -527,7 +530,7 @@ export function fleetRouterStream(
         prev.name === cur.name &&
         prev.self === cur.self &&
         prev.online === cur.online &&
-        prev.writable === cur.writable &&
+        prev.link === cur.link &&
         prev.slice === cur.slice
       );
     })
@@ -550,7 +553,7 @@ export function fleetRouterStream(
       prev.name === dep.name &&
       prev.self === dep.self &&
       prev.online === dep.online &&
-      prev.writable === dep.writable &&
+      prev.link === dep.link &&
       prev.briefings === briefings &&
       prev.oldestCursor === dep.slice.oldestReportCursor &&
       prev.oldestReport === dep.slice.oldestReport &&
@@ -563,7 +566,7 @@ export function fleetRouterStream(
             name: dep.name,
             self: dep.self,
             online: dep.online,
-            writable: dep.writable,
+            link: dep.link,
             briefings,
             oldestCursor: dep.slice.oldestReportCursor,
             oldestReport: dep.slice.oldestReport,

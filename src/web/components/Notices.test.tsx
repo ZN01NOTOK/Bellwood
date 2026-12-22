@@ -10,6 +10,7 @@ import { LOCAL_DEVICE } from "../devices.ts";
 import {
   FakeApi,
   FakeWebSocket,
+  followComputers,
   healthChange,
   installFakeWebSocket,
   makeConvSnapshot,
@@ -21,6 +22,9 @@ import {
   openFirstConversation,
 } from "../test-utils.ts";
 import { Notices } from "./Notices.tsx";
+
+const remoteId = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
+followComputers(remoteId);
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -197,7 +201,6 @@ describe("DeviceHub.dismissHealth and authoritative health.updated flow", () => 
       localHub.dispose();
     }
 
-    const remoteId = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
     server.dismissHealth = () => ({ status: 204 });
     const remoteHub = new DeviceHub(remoteId, createClient(remoteId), () => {}, new QueryClient());
     await remoteHub.dismissHealth(storeErr);

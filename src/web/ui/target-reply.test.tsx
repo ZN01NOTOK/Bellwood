@@ -115,13 +115,31 @@ it("copies code as it is, and says so when it could not", async () => {
   expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
 });
 
-it("says that a command was not copied", async () => {
+it.each(["code", "command"])("keeps keyboard focus for a retry when copying %s fails", async (kind) => {
   const user = userEvent.setup();
-  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
-  document.execCommand = () => false;
-  render(<TargetCommandLine command="codex login" />);
-  await user.click(screen.getByRole("button", { name: "Copy" }));
-  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t copy");
+  const text = "  run task ".repeat(20);
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+  const fallback = vi.fn(() => {
+    document.querySelector("textarea")!.focus();
+    return false;
+  });
+  Object.defineProperty(document, "execCommand", { configurable: true, value: fallback });
+  try {
+    render(kind === "code" ? <TargetCodeBlock code={text} /> : <TargetCommandLine command={text} />);
+    const button = screen.getByRole("button", { name: "Copy" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(fallback).toHaveBeenCalledExactlyOnceWith("copy");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t copy");
+    expect(button).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenLastCalledWith(text);
+    expect(button).toHaveAccessibleName("Copied");
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    Reflect.deleteProperty(document, "execCommand");
+  }
 });
 
 it("sends once, keeps the focus while it changes, and stops the work with the same button", async () => {

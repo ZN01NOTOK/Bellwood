@@ -127,14 +127,14 @@ export function CodeBlock(props: ComponentProps<"pre">) {
   return <CodeView code={codeSource(child?.props.children ?? props.children)} language={languageOf(child?.props.className)} />;
 }
 
-/** Target look: code in a card with its name or its language and Copy. Long lines scroll inside. */
+/** Target look: code in a card with its name or its language and Copy. Unbreakable text scrolls inside. */
 export function TargetCodeBlock({ code, language = "", name }: {
   code: string;
   language?: string;
   /** The file it comes from. It stands in for the language. */
   name?: string;
 }) {
-  const { copied, failed, copy } = useCopyFeedback();
+  const { copied, failed, copy } = useCopyFeedback(undefined, "fallback-restore-focus");
   return (
     <div className="t-code">
       <div className="t-code-head">
@@ -149,7 +149,7 @@ export function TargetCodeBlock({ code, language = "", name }: {
 
 /** Target look: one command in a card of its own, with Copy. */
 export function TargetCommandLine({ command }: { command: string }) {
-  const { copied, failed, copy } = useCopyFeedback();
+  const { copied, failed, copy } = useCopyFeedback(undefined, "fallback-restore-focus");
   return (
     <div className="t-code" data-line="">
       <pre className="t-code-body"><code>{command}</code></pre>

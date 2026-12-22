@@ -9,6 +9,7 @@ export const LOAD_OLDER_DISTANCE_PX = 40;
 export const ASK_HISTORY_MAX_PAGES = 32;
 // A question, a permission or a strip takes no press that began before it had stood still this long.
 export const SETTLE_MS = 500;
+export const MAX_PENDING_POINTERS = 8;
 // How long a question that was answered elsewhere keeps saying so.
 export const ANSWERED_NOTICE_MS = 2_000;
 export const TOAST_MS = 4_000;

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SETTLE_MS } from "../limits.ts";
+import { TargetSettingsRow } from "../components/SettingsList.tsx";
+import { MAX_PENDING_POINTERS, SETTLE_MS } from "../limits.ts";
 import { Question } from "./question.tsx";
 import { PermissionStrip, Strip } from "./strip.tsx";
 
@@ -12,6 +13,10 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const down = (name: string | RegExp, init: object = {}) => fireEvent.pointerDown(button(name), { button: 0, pointerType: "mouse", isPrimary: true, ...init });
 /** What a mouse or a finger ends with. */
 const up = (name: string | RegExp) => fireEvent.click(button(name), { detail: 1 });
+const mouse = { pointerId: 1, pointerType: "mouse" };
+const pen = { pointerId: 2, pointerType: "pen" };
+const click = (name: string | RegExp, pointer: typeof mouse) =>
+  fireEvent(button(name), new PointerEvent("click", { ...pointer, detail: 1, bubbles: true }));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"], now: 0 });
@@ -20,10 +25,93 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it.each([
+  { name: /One minute/, view: (run: () => void) => <Question id="q" text="How long?" answers={["One minute"]} onAnswer={run} /> },
+  { name: "Allow", view: (run: () => void) => <PermissionStrip id="p" allow={{ label: "Allow", onClick: run }}>Run?</PermissionStrip> },
+  { name: "Dismiss", view: (run: () => void) => <Strip id="s" onDismiss={run}>Failed</Strip> },
+  { name: "Retry", view: (run: () => void) => <Strip id="s" action={{ label: "Retry", onClick: run }}>Failed</Strip> },
+  { name: "Sign out", view: (run: () => void) => <TargetSettingsRow label="Account" question={{ text: "Sign out?", verb: "Sign out", onConfirm: run, onCancel: vi.fn() }} /> },
+])("does not let an early mouse click spend a later pen or Space press on $name", ({ name, view }) => {
+  const run = vi.fn();
+  const { unmount } = render(view(run));
+  down(name, mouse);
+  pass(LONG);
+  down(name, pen);
+  click(name, mouse);
+  expect(run).not.toHaveBeenCalled();
+  click(name, pen);
+  click(name, pen);
+  expect(run).toHaveBeenCalledTimes(1);
+  unmount();
+  render(view(run));
+  down(name, mouse);
+  pass(LONG);
+  fireEvent.keyDown(button(name), { key: " " });
+  click(name, mouse);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(fireEvent.keyUp(button(name), { key: " " })).toBe(true);
+  fireEvent.click(button(name), { detail: 0 });
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
 describe("a question judges a press by where and when it began", () => {
   const answer = vi.fn();
   const ask = (id = "q1", answers = ["One minute", "Ten minutes"]) => <Question id={id} text="How long is it cached?" answers={answers} onAnswer={answer} />;
   beforeEach(() => answer.mockClear());
+
+  it("drops abandoned presses without authorizing an unrelated release", () => {
+    render(ask());
+    pass(LONG);
+    for (let pointerId = 1; pointerId <= MAX_PENDING_POINTERS + 1; pointerId++) down(/One minute/, { pointerId });
+    up(/One minute/);
+    click(/One minute/, mouse);
+    expect(answer).not.toHaveBeenCalled();
+    click(/One minute/, { ...mouse, pointerId: MAX_PENDING_POINTERS + 1 });
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reuse a held Space across questions, even after the new one settles", () => {
+    const { rerender } = render(ask());
+    pass(LONG);
+    fireEvent.keyDown(button(/One minute/), { key: " " });
+    rerender(ask("q2"));
+    pass(LONG);
+    expect(fireEvent.keyDown(button(/One minute/), { key: " ", repeat: true })).toBe(false);
+    fireEvent.keyUp(button(/One minute/), { key: " " });
+    fireEvent.click(button(/One minute/));
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.keyDown(button(/One minute/), { key: " " });
+    fireEvent.keyUp(button(/One minute/), { key: " " });
+    fireEvent.click(button(/One minute/));
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  it("matches the pointer id even within one device type and cancels only that pointer", () => {
+    render(ask());
+    pass(LONG);
+    const touch = { pointerType: "touch", pointerId: 3 };
+    down(/One minute/, touch);
+    click(/One minute/, { ...touch, pointerId: 4 });
+    expect(answer).not.toHaveBeenCalled();
+    down(/Ten minutes/, pen);
+    fireEvent.pointerCancel(button(/One minute/), touch);
+    click(/One minute/, touch);
+    click(/Ten minutes/, pen);
+    expect(answer).toHaveBeenCalledExactlyOnceWith("Ten minutes");
+  });
+
+  it("uses the pointer released for a browser click without a pointer id", () => {
+    render(ask());
+    down(/One minute/, mouse);
+    pass(LONG);
+    down(/One minute/, pen);
+    fireEvent.pointerUp(button(/One minute/), mouse);
+    up(/One minute/);
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.pointerUp(button(/One minute/), pen);
+    up(/One minute/);
+    expect(answer).toHaveBeenCalledExactlyOnceWith("One minute");
+  });
 
   it("takes a press that began after half a second, however long it lasts", () => {
     render(ask());

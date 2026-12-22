@@ -749,8 +749,14 @@ function findAccentSideBarsInCss(file: string, rawCss: string): string[] {
 
   const checkDecls = (header: string, ancestors: readonly string[], decls: readonly { prop: string; value: string; offset: number }[]): void => {
     const allowlisted = header !== "" && isAllowlistedSideBarBlock(header, ancestors);
+    const steps = file.replaceAll("\\", "/") === "ui/target.css" && ancestors.length === 0 && header === ".t-steps";
     for (const decl of decls) {
       if (allowlisted && BLOCKQUOTE_ALLOWED_PROPS.has(decl.prop)) continue;
+      if (steps && decl.prop === "border-left" && decl.value === "1.5px solid var(--t-hairline)") continue;
+      if (steps && (decl.prop.startsWith("border") || decl.prop === "--t-hairline")) {
+        hits.push(`${file}:${lineNumberAt(css, decl.offset)}: ${header} ${decl.prop}: ${decl.value}`);
+        continue;
+      }
       for (const detail of checkCssSideBarDeclaration(decl.prop, decl.value)) {
         hits.push(`${file}:${lineNumberAt(css, decl.offset)}: ${header ? `${header} ` : ""}${detail}`);
       }
@@ -1554,6 +1560,23 @@ describe("web-guard：src/web 代码守卫", () => {
       });
     }
     expect(hits).toEqual([]);
+  });
+
+  it("permits only the approved neutral step line in the target stylesheet", () => {
+    const line = ".t-steps { border-left: 1.5px solid var(--t-hairline); }";
+    const scan = (css: string) => findAccentSideBars("ui/target.css", css, true);
+    expect(scan(line)).toEqual([]);
+    expect(findAccentSideBars("styles.css", line, true)).toHaveLength(1);
+    for (const css of [
+      line.replace("hairline", "action"),
+      line.replace("1.5px", "2px"),
+      line.replace("left", "right"),
+      line.replace(".t-steps", ".t-row"),
+      line.replace(".t-steps", ".t-steps, .t-row"),
+      `.t-row { ${line} }`,
+      line.replace("}", "border-left-color: var(--t-action); }"),
+      line.replace("}", "box-shadow: inset 3px 0 var(--t-action); }"),
+    ]) expect(scan(css), css).toHaveLength(1);
   });
 
   it("bans accent side bars: no card, row, or list marks status with a colored left or right bar (thick side border or inset side shadow)", () => {

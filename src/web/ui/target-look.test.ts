@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
+import { splitCssBlocksAndDeclarations } from "../../../test/css-guard.ts";
 import { UI_PART_EXPORTS, UI_TARGET } from "../../shared/ui-target.ts";
 import * as icons from "./target-icons.ts";
 
@@ -44,6 +45,18 @@ function strayValues(css: string): string[] {
 describe("target look", () => {
   const [head, dark] = CSS.split('&[data-ui-theme="dark"] {');
   const rules = CSS.slice(CSS.indexOf("\n}\n") + 3);
+  const { blocks } = splitCssBlocksAndDeclarations(CSS);
+  const styles = (selector: string) => Object.fromEntries(blocks.filter((block) => block.header === selector)
+    .flatMap((block) => block.declarations.map(({ prop, value }) => [prop, value])));
+
+  it("draws the neutral line beside expanded steps", () => {
+    expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
+  });
+
+  it("wraps code at spaces, scrolls unbreakable runs and keeps commands on one line", () => {
+    expect(styles(".t-code-body")).toMatchObject({ "white-space": "pre-wrap", "overflow-x": "auto" });
+    expect(styles(".t-code[data-line] > .t-code-body")).toMatchObject({ "white-space": "pre" });
+  });
 
   it("keeps target.css and UI_TARGET in step, both ways", () => {
     const want = expected();

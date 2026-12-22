@@ -33,7 +33,7 @@ export function createLedgerChecklist({ db, now }: LedgerContext, insert: Insert
     const inserted = insert(p, session, {
       kind: CHECKLIST_MESSAGE_KIND,
       text: "",
-      meta: { checklist: visible },
+      meta: { checklist: visible, ...(event.activity && { activity: event.activity }) },
       dedupeKey: `checklist:${session.id}:${event.uuid}`,
     });
     if (inserted) {

@@ -234,7 +234,7 @@ describe("progress pipeline across two turns", () => {
       {
         name: "work done before the earlier confirmation stays with its step",
         frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), confirm("A", "1")],
-        ledger: ["A:pending", "B:in_progress"],
+        ledger: [["A:pending"], ["A:pending", "B:in_progress"]],
         page: [["A", "pending", []], ["B", "in_progress", ["work"]]],
       },
       {
@@ -243,24 +243,52 @@ describe("progress pipeline across two turns", () => {
           create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), update("finish", "2", "completed"),
           confirm("A", "1"), update("next", "1", "in_progress"), read("later"),
         ],
-        ledger: ["A:in_progress", "B:completed"],
+        ledger: [["A:pending"], ["A:pending", "B:completed"], ["A:in_progress", "B:completed"]],
         page: [["B", "completed", ["work"]], ["A", "in_progress", ["later"]]],
       },
       {
-        name: "an earlier create that fails leaves the confirmed step and its work alone",
+        name: "each held step keeps only the work done while it was active",
+        frames: [
+          create("A"), create("B"), create("C"), confirm("C", "3"), confirm("B", "2"),
+          update("start-B", "2", "in_progress"), read("b1"), read("b2"), update("done-B", "2", "completed"),
+          update("start-C", "3", "in_progress"), read("c1"), confirm("A", "1"), read("c2"),
+        ],
+        ledger: [["A:pending"], ["A:pending", "B:completed"], ["A:pending", "B:completed", "C:in_progress"]],
+        page: [["B", "completed", ["b1", "b2"]], ["A", "pending", []], ["C", "in_progress", ["c1", "c2"]]],
+      },
+      {
+        name: "work done before a step's own confirmation belongs to it once it is confirmed",
+        frames: [create("A"), create("B"), confirm("A", "1"), update("start", "2", "in_progress"), read("work"), confirm("B", "2")],
+        ledger: [["A:pending"], ["A:pending", "B:in_progress"]],
+        page: [["A", "pending", []], ["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "an earlier create that fails releases the confirmed step with its work",
         frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work"), answer("A", "Error: denied")],
-        ledger: ["B:in_progress"],
+        ledger: [["B:in_progress"]],
+        page: [["B", "in_progress", ["work"]]],
+      },
+      {
+        name: "an earlier create that never answers releases the confirmed step when the turn ends",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("start", "2", "in_progress"), read("work")],
+        ledger: [["B:in_progress"]],
         page: [["B", "in_progress", ["work"]]],
       },
       {
         name: "deleting an unknown task does not delete one created afterwards",
-        frames: [create("A"), update("stray", "2", "deleted"), create("B"), confirm("A", "1"), confirm("B", "2")],
-        ledger: ["A:pending", "B:pending"],
+        frames: [create("A"), update("stray", "2", "deleted"), create("B"), confirm("B", "2"), confirm("A", "1")],
+        ledger: [["A:pending"], ["A:pending", "B:pending"]],
         page: [["A", "pending", []], ["B", "pending", []]],
+      },
+      {
+        name: "deleting a held step keeps it out of the list",
+        frames: [create("A"), create("B"), confirm("B", "2"), update("drop", "2", "deleted"), confirm("A", "1")],
+        ledger: [["A:pending"]],
+        page: [["A", "pending", []]],
       },
     ])("$name", async ({ frames, ledger, page: expected }) => {
       const { page } = await replayVendor("claude", { ...cases.claude, frames: [...frames, ...ended] });
-      expect(stored(page.messages).at(-1)).toEqual(ledger);
+      expect(stored(page.messages)).toEqual(ledger);
       expect(shown(page.messages)).toEqual(expected);
     }, 10_000);
 
@@ -269,8 +297,8 @@ describe("progress pipeline across two turns", () => {
       const next = [confirm("lost", "2"), update("finish", "4", "completed"), ...ended];
       const { page } = await replayVendor("claude", { ...cases.claude, frames }, next);
       expect(stored(page.messages)).toEqual([
-        ["C:pending"],
-        ["B:pending", "C:pending"],
+        ["A:pending"],
+        ["A:pending", "B:pending"],
         ["A:pending", "B:pending", "C:pending"],
         ["A:pending", "B:pending", "C:completed"],
       ]);

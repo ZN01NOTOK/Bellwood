@@ -137,13 +137,52 @@ describe("ledger checklists", () => {
     expect(titles()?.map((row) => row[0])).toEqual(["C", "A", "B"]);
   });
 
+  it.each([
+    { outcome: "is confirmed", output: { task: { id: "1" } }, listed: ["A:pending", "B:in_progress"], done: ["A:completed", "B:in_progress"] },
+    { outcome: "fails", output: "Error: denied", listed: ["B:in_progress"], done: ["B:completed"] },
+  ])("never lends a held step's place to a numbered command before the earlier create $outcome", ({ output, listed, done }) => {
+    const claude = createClaudeChecklistState();
+    const use = (toolUseId: string, name: string, input: object) =>
+      claudeChecklistFromToolUse(claude, { uuid: `use-${toolUseId}`, toolUseId, name, input, at: now }).forEach(emit);
+    const answer = (toolUseId: string, result: unknown) =>
+      claudeChecklistFromToolResult(claude, { uuid: `result-${toolUseId}`, toolUseId, output: result, at: now }).forEach(emit);
+    const finishFirst = () => ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 1 });
+    const steps = () => checklistRows().map((row) => checklistOf(row)?.map(({ title, status }) => `${title}:${status}`));
+
+    use("A", "TaskCreate", { subject: "A" });
+    use("B", "TaskCreate", { subject: "B" });
+    answer("B", { task: { id: "2" } });
+    use("start", "TaskUpdate", { taskId: "2", status: "in_progress" });
+    use("work", "Read", {});
+    emit(tool("work"));
+    expect(finishFirst).toThrow("编号 1 不在清单里");
+    expect(steps()).toEqual([]);
+
+    answer("A", output);
+    expect(steps().at(-1)).toEqual(listed);
+    expect(checklistRows().at(-1)?.meta?.activity).toEqual([{ stepId: "2", from: "work", to: null }]);
+    finishFirst();
+    expect(steps().at(-1)).toEqual(done);
+  });
+
+  it("answers numbered commands for listed steps while a later create is held", () => {
+    const claude = createClaudeChecklistState();
+    const steps = () => checklistOf(checklistRows().at(-1)!)?.map(({ title, status }) => `${title}:${status}`);
+    ledger.hubCall(pm.sessionId, "checklist", { kind: "set", titles: ["Old"] });
+    for (const id of ["A", "B"]) claudeChecklistFromToolUse(claude, { uuid: id, toolUseId: id, name: "TaskCreate", input: { subject: id }, at: now }).forEach(emit);
+    claudeChecklistFromToolResult(claude, { uuid: "b", toolUseId: "B", output: { task: { id: "2" } }, at: now }).forEach(emit);
+    expect(() => ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 2 })).toThrow("编号 2 不在清单里");
+    ledger.hubCall(pm.sessionId, "checklist", { kind: "done", position: 1 });
+    expect(steps()).toEqual(["Old:completed"]);
+    claudeChecklistFromToolResult(claude, { uuid: "a", toolUseId: "A", output: { task: { id: "1" } }, at: now }).forEach(emit);
+    expect(steps()).toEqual(["Old:completed", "A:pending", "B:pending"]);
+  });
+
   it.each(["age", "count"])("applies a status-only update after PM history is pruned by %s", (limit) => {
     const retention = createDbTableRetention(createLedgerContext(db, { now: () => now }));
     const claude = createClaudeChecklistState();
-    claudeChecklistFromToolUse(claude, { toolUseId: "create", name: "TaskCreate", input: { subject: "Read probe" } });
-    const created = claudeChecklistFromToolResult(claude, "create", { task: { id: "1" } });
-    if (created === null) throw new Error("Missing TaskCreate update");
-    setChecklist("create", created);
+    claudeChecklistFromToolUse(claude, { uuid: "use", toolUseId: "create", name: "TaskCreate", input: { subject: "Read probe" }, at: now });
+    claudeChecklistFromToolResult(claude, { uuid: "result", toolUseId: "create", output: { task: { id: "1" } }, at: now }).forEach(emit);
     expect(checklistRows().map(checklistOf)).toMatchObject([[{ id: "1", title: "Read probe", status: "pending" }]]);
 
     if (limit === "age") {
@@ -154,9 +193,7 @@ describe("ledger checklists", () => {
     expect(retention.purgePmToolMessagesBatch(now, 10)).toEqual({ rows: 1, more: false });
     expect(checklistRows()).toEqual([]);
 
-    const started = claudeChecklistFromToolUse(claude, { toolUseId: "start", name: "TaskUpdate", input: { taskId: "1", status: "in_progress" } });
-    if (started === null) throw new Error("Missing TaskUpdate update");
-    setChecklist("start", started);
+    claudeChecklistFromToolUse(claude, { uuid: "use", toolUseId: "start", name: "TaskUpdate", input: { taskId: "1", status: "in_progress" }, at: now }).forEach(emit);
     expect(checklistRows().map(checklistOf)).toMatchObject([[{ id: "1", title: "Read probe", status: "in_progress" }]]);
   });
 

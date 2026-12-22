@@ -28,10 +28,16 @@ export interface ChecklistItemPatch {
   status?: ChecklistStatus;
 }
 
+/** Tools from message `from` up to, not including, `to` ran while the step was in progress but not yet listed. Null `to` lasts until the listing message. */
+export interface ChecklistActivity {
+  stepId: string;
+  from: string;
+  to: string | null;
+}
+
 export type ChecklistUpdate =
   | { kind: "replace"; items: ChecklistItemInput[] }
-  /** Items not in the list yet go ahead of the first `before` id that is, or last without one. */
-  | { kind: "merge"; items: ChecklistItemPatch[]; before?: string[] }
+  | { kind: "merge"; items: ChecklistItemPatch[] }
   | { kind: "remove"; ids: string[] };
 
 export function normalizeChecklistStatus(raw: unknown): ChecklistStatus | null {
@@ -97,13 +103,7 @@ export function applyChecklistUpdate(prev: readonly ChecklistItem[], update: Che
           next.set(patch.id, { id: patch.id, title, status, activeTitle });
         }
       }
-      const items = [...next.values()];
-      const { before } = update;
-      if (before === undefined) return items;
-      const listed = new Set(prev.map((item) => item.id));
-      const kept = items.filter((item) => listed.has(item.id));
-      const at = kept.findIndex((item) => before.includes(item.id));
-      return at === -1 ? items : [...kept.slice(0, at), ...items.filter((item) => !listed.has(item.id)), ...kept.slice(at)];
+      return [...next.values()];
     }
   }
 }
@@ -134,6 +134,7 @@ export function activeChecklistItemId(items: readonly ChecklistItem[]): string |
 }
 
 const titleSchema = z.string().refine((title) => title.trim() !== "" && fits(title, CHECKLIST_TITLE_MAX_CHARS));
+const activitySchema: z.ZodType<ChecklistActivity> = z.object({ stepId: z.string(), from: z.string(), to: z.string().nullable() });
 const checklistMetaSchema = z.object({
   checklist: z.array(z.object({
     id: z.string().refine(validId),
@@ -141,6 +142,7 @@ const checklistMetaSchema = z.object({
     activeTitle: titleSchema.nullable(),
     status: z.enum(CHECKLIST_STATUSES),
   })).max(CHECKLIST_MAX_ITEMS).refine((items) => new Set(items.map((item) => item.id)).size === items.length),
+  activity: z.array(activitySchema).max(CHECKLIST_MAX_ITEMS).optional().catch(undefined),
 });
 
 export type ChecklistMessageMeta = z.infer<typeof checklistMetaSchema>;
@@ -148,4 +150,9 @@ export type ChecklistMessageMeta = z.infer<typeof checklistMetaSchema>;
 export function checklistOf(message: Pick<Message, "kind" | "meta">): ChecklistItem[] | null {
   if (message.kind !== CHECKLIST_MESSAGE_KIND) return null;
   return checklistMetaSchema.safeParse(message.meta).data?.checklist ?? null;
+}
+
+export function checklistActivityOf(message: Pick<Message, "kind" | "meta">): ChecklistActivity[] {
+  if (message.kind !== CHECKLIST_MESSAGE_KIND) return [];
+  return checklistMetaSchema.safeParse(message.meta).data?.activity ?? [];
 }

@@ -59,6 +59,19 @@ describe("turnProgress", () => {
       .toEqual([["C", [5]], ["A", [1, 3]], ["B", []]]);
   });
 
+  it("gives a step the work done before it was listed, without taking work from a step already listed as active", () => {
+    const tools = (...ids: number[]): Message[] => work(...ids).map((row) => ({ ...row, meta: { toolUseId: `t${row.id}`, name: "Read" } }));
+    const listing = (id: number, checklist: ChecklistItem[], activity: unknown): Message => ({ ...snap(id, checklist), meta: { checklist, activity } });
+    const owners = (rows: Message[], checklists: Message[]) =>
+      turnProgress(rows, checklists).steps?.map((step) => [step.item.id, step.process.map(({ id }) => id)]);
+    const held = [item("A"), item("B", "completed"), item("C", "in_progress")];
+    const ranges = [{ stepId: "B", from: "t2", to: "t4" }, { stepId: "C", from: "t4", to: null }];
+    expect(owners(tools(1, 2, 3, 4, 5, 7), [listing(6, held, ranges)])).toEqual([["B", [2, 3]], ["A", [1]], ["C", [4, 5, 7]]]);
+    expect(owners(tools(2, 3, 5), [snap(1, [item("A", "in_progress")]), listing(4, [item("A", "in_progress"), item("B", "in_progress")], [{ stepId: "B", from: "t2", to: null }])]))
+      .toEqual([["A", [2, 3, 5]], ["B", []]]);
+    expect(owners(tools(1, 3), [listing(2, held, [{ stepId: 1 }])])).toEqual([["B", []], ["A", [1]], ["C", [3]]]);
+  });
+
   it("keeps the reference when arrays are recreated with the same messages", () => {
     const rows = work(1);
     const checklists = [snap(2, [item("A")])];

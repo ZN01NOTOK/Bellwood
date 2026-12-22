@@ -1,7 +1,7 @@
 import type { AgendaFooter } from "./pm-agenda.ts";
 import type { MemoryOwnerKey, WorkerRoleId } from "./memory.ts";
 import type { ComposerCommand } from "./api.ts";
-import type { ChecklistUpdate } from "./checklist.ts";
+import type { ChecklistActivity, ChecklistUpdate } from "./checklist.ts";
 import {
   truncateChars,
   type AgentSessionRow,
@@ -214,6 +214,8 @@ export interface AgentChecklistEvent extends DriverEventBase, SubtaskField {
   type: "agent.checklist";
   uuid: string;
   update: ChecklistUpdate;
+  /** Work already done for steps that this change lists for the first time. */
+  activity?: ChecklistActivity[];
 }
 
 export interface AgentToolPreviewEvent extends DriverEventBase, SubtaskField {

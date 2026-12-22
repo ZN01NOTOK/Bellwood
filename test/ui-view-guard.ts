@@ -7,7 +7,7 @@ import {
   type Origin, type UiGraph, type UiModule,
 } from "./ui-graph.ts";
 import { namesTaken, originsOf } from "./ui-module-uses.ts";
-import { settingsRowIssue } from "./ui-settings-row-guard.ts";
+import { contentOf, settingsRowIssue, shown, writtenProp } from "./ui-settings-row-guard.ts";
 import { branchesOf, propsOf, staticScope, stringsOf, type StaticProp, type StaticScope } from "./ui-static-value.ts";
 
 export const VIEW_RULES = [
@@ -330,6 +330,12 @@ function readProps(view: View, opening: AstNode, tag: Tag): StaticProp[] {
 
 const isTrue = (value: unknown): boolean => value === true || unwrapExpression(value)?.value === true;
 
+/** False for icons, marks, layout tags and nothing at all, which cannot open a menu or a popover. */
+function takesPress(view: View, node: AstNode): boolean {
+  const tag = node.type === "JSXElement" ? resolveTag(view, (node.openingElement as AstNode).name as AstNode) : null;
+  return tag?.status === "target" && !PASSIVE_PARTS.has(tag.part);
+}
+
 function checkElement(view: View, element: AstNode): void {
   const { graph, report } = view;
   const opening = element.openingElement as AstNode;
@@ -348,12 +354,16 @@ function checkElement(view: View, element: AstNode): void {
     if (!isFile) report(opening, "tag", `<input>: ${takePart(graph, "TargetInput")}; only a hidden file picker is allowed`);
   }
   if (tag.status === "shared" && /Trigger$/.test(tag.name)) {
-    const children = (element.children as AstNode[]).filter((child) => child.type !== "JSXText" || (child.value as string).trim() !== "");
-    const child = children.length === 1 && children[0]!.type === "JSXElement" ? resolveTag(view, (children[0]!.openingElement as AstNode).name as AstNode) : null;
-    const written = (opening.attributes as AstNode[]).some((attr) => attr.type === "JSXAttribute" && (attr.name as AstNode).name === "asChild");
-    if (child?.status !== "target" || !written || !props.every(([name, value]) => name !== "asChild" || isTrue(value))) {
-      report(opening, "trigger", `${tag.name} has no look of its own: add asChild and put one target part in it`);
+    const children = shown(element.children);
+    const states = children.length === 1 ? branchesOf(view.scope, contentOf(children[0])) : null;
+    if (!states?.every((node) => takesPress(view, node)) || !writtenProp(opening, "asChild") || !props.every(([name, value]) => name !== "asChild" || isTrue(value))) {
+      report(opening, "trigger", `${tag.name} has no look of its own: add asChild and put one target part that takes a press in it`);
     }
+  }
+  for (const [name, value] of tag.kind === "part" ? props : []) {
+    // An unknown tag has its own report.
+    const states = (name === "trigger" && branchesOf(view.scope, value)) || [];
+    if (states.some((node) => !takesPress(view, node) && !(node.type === "JSXElement" && !resolveTag(view, (node.openingElement as AstNode).name as AstNode)))) report(opening, "trigger", `${tag.name} opens from a target part that takes a press, in every state`);
   }
   if (tag.name === "TargetSettingsRow" && tag.kind === "part") {
     const partOf = (name: AstNode) => {
@@ -364,7 +374,7 @@ function checkElement(view: View, element: AstNode): void {
       const shown = resolveTag(view, name);
       return shown?.kind === "layout" || shown?.kind === "provider" || (shown?.kind === "part" && PASSIVE_PARTS.has(shown.part!));
     };
-    const issue = settingsRowIssue({ scope: view.scope, program: view.module.program, partOf, isPassive }, props, element.children);
+    const issue = settingsRowIssue({ scope: view.scope, program: view.module.program, partOf, isPassive }, element, props);
     if (issue) report(opening, "settings-row", issue);
   }
 }

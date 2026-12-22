@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { UI_AREAS, UI_PART_EXPORTS } from "../src/shared/ui-target.ts";
+import { UI_AREAS, UI_PART_EXPORTS, UI_PARTS, UI_PARTS_TO_BUILD, UI_ROW_CONTROLS } from "../src/shared/ui-target.ts";
 import { checkUiViews, formatViewIssue, VIEW_RULES } from "./ui-view-guard.ts";
 
 const owners: typeof UI_PART_EXPORTS = {
@@ -13,6 +13,9 @@ const owners: typeof UI_PART_EXPORTS = {
   icon: { target: ["Plus"] },
   loader: { target: ["Loader"] },
   row: { target: ["Row"] },
+  switch: { target: ["TargetSwitch"], legacy: ["Switch"] },
+  chip: { target: ["Chip"] },
+  modelPicker: { target: ["ModelPicker"] },
   menu: { target: ["Menu", "MenuItem", "commandListProps"] },
 };
 
@@ -31,6 +34,9 @@ const PARTS: Record<string, string> = {
   "src/web/ui/icons.ts": 'export { Plus } from "lucide-react";',
   "src/web/ui/loader.tsx": "export const Loader = () => <svg />;",
   "src/web/ui/row.tsx": "export const Row = () => <div />;",
+  "src/web/ui/switch.tsx": "export const Switch = () => <button />; export const TargetSwitch = () => <button />;",
+  "src/web/ui/chip.tsx": "export const Chip = () => <button />;",
+  "src/web/components/ModelPicker.tsx": "export const ModelPicker = () => <div />;",
   "src/web/ui/menu.tsx": 'export const Menu = () => <div />; export const MenuItem = () => <div />; export const commandListProps = (id) => ({ role: "combobox", "aria-controls": id });',
   "src/web/components/SettingsList.tsx": "export const SettingsRow = () => <div />; export const TargetSettingsRow = () => <div />;",
   "src/web/lib/utils.ts": 'import { clsx } from "clsx"; export const cn = (...inputs) => clsx(inputs);',
@@ -243,6 +249,11 @@ describe("what a view may write", () => {
     expect(body('<Menu trigger={<TargetIconButton aria-label="More"><Plus /></TargetIconButton>} />')).toEqual([]);
     expect(body('<TargetButton {...(open ? commandListProps("x") : {})}>Go</TargetButton>')).toEqual([]);
     expect(body("<Menu trigger={<button>Go</button>} />")).toEqual(["tag"]);
+    for (const trigger of ["<Plus />", "<span>Go</span>", "null", "open ? <TargetButton>Go</TargetButton> : <Plus />"]) {
+      expect(body(`<Menu trigger={${trigger}} />`), trigger).toEqual(["trigger"]);
+      expect(body(`<Popover><PopoverTrigger asChild>{${trigger}}</PopoverTrigger></Popover>`), trigger).toEqual(["trigger"]);
+    }
+    expect(body("<Popover><PopoverTrigger asChild>{open ? <TargetButton>Go</TargetButton> : <TargetIconButton />}</PopoverTrigger></Popover>")).toEqual([]);
     expect(body('<Popover><PopoverTrigger asChild {...(open ? { asChild: false } : {})}><TargetButton>Go</TargetButton></PopoverTrigger></Popover>')).toEqual(["trigger"]);
     expect(body('<Popover><PopoverTrigger {...(open ? { asChild: true } : {})}><TargetButton>Go</TargetButton></PopoverTrigger></Popover>')).toEqual(["trigger"]);
   });
@@ -279,6 +290,11 @@ describe("the end of a settings row", () => {
     import { Loader } from "../../ui/loader.tsx";
     import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
     import { Menu, MenuItem } from "../../ui/menu.tsx";
+    import { Row } from "../../ui/row.tsx";
+    import { TargetSwitch } from "../../ui/switch.tsx";
+    import { Chip } from "../../ui/chip.tsx";
+    import { TargetInput } from "../../ui/input.tsx";
+    import { ModelPicker } from "../../components/ModelPicker.tsx";
     import { Plus } from "../../ui/target-icons.ts";
     ${before}
     export const View = ({ name, busy, copy, control, end, rows }) => <section>${around}<TargetSettingsRow label="Name" ${props} /></section>;`);
@@ -293,6 +309,9 @@ describe("the end of a settings row", () => {
     ["one of two controls", `control={busy ? ${select} : <TargetButton>Go</TargetButton>}`],
     ["a popover", "control={<Popover><PopoverTrigger asChild><TargetButton>Go</TargetButton></PopoverTrigger><TargetPopoverContent>a</TargetPopoverContent></Popover>}"],
     ["a row that opens", "onOpen={copy}"],
+    ["a row that opens, with a value and a control", `onOpen={copy} value={name} control={${select}}`],
+    ["progress before Cancel", 'value={busy ? <Loader /> : "Signed out"} control={busy ? <TargetIconButton aria-label="Cancel"><Plus /></TargetIconButton> : <TargetButton>Install</TargetButton>}'],
+    ["an icon in the name", "label={<><Plus /> Name</>}"],
   ])("allows %s", (_name, props) => {
     expect(row(props)).toEqual([]);
   });
@@ -313,6 +332,9 @@ describe("the end of a settings row", () => {
     ["a control as the value", `value={${select}}`],
     ["controls made from a list as the value", `value={rows.map((r) => ${select})}`],
     ["children", `>${select}</TargetSettingsRow><TargetSettingsRow label="B"`],
+    ["children as a prop", `children={${select}}`],
+    ["a control in the name", `label={<>Name{${select}}</>}`],
+    ["a control in the error", `error={${select}}`],
   ])("stops %s", (_name, props, before = "") => {
     expect(row(props, before)).toContain("settings-row");
   });
@@ -333,6 +355,29 @@ describe("the end of a settings row", () => {
     ["a button beside a popover", popover("<TargetButton>Go</TargetButton>", "<TargetButton>Go</TargetButton>")],
     ["a menu on a menu", '<Menu trigger={<Menu trigger={<TargetButton>Go</TargetButton>} />} />'],
     ["a menu whose button is not in the view", "<Menu trigger={end} />"],
+    ["a menu whose button is replaced by spread props", "<Menu trigger={<TargetButton>Go</TargetButton>} {...{ trigger: end }} />"],
+    ["a menu without a button", '<Menu><MenuItem name="a" /></Menu>'],
+    ["a menu without a button in one state", "<Menu trigger={busy ? null : <TargetButton>Go</TargetButton>} />"],
+    ["a menu that opens from a loader in one state", "<Menu trigger={busy ? <Loader /> : <TargetButton>Go</TargetButton>} />"],
+    ["a menu that opens from an icon", "<Menu trigger={<Plus />} />"],
+    ["a menu that opens from a switch", "<Menu trigger={<TargetSwitch />} />"],
+    ["a menu that opens from a chip", "<Menu trigger={<Chip>Go</Chip>} />"],
+    ["a model picker that opens from an icon", "<ModelPicker trigger={<Plus />} />"],
+    ["a popover that opens from an icon", popover("<Plus />")],
+    ["a popover without a button in one state", popover("{busy && <TargetButton>Go</TargetButton>}")],
+    ["a popover whose trigger goes away in one state", "<Popover>{busy && <PopoverTrigger asChild><TargetButton>Go</TargetButton></PopoverTrigger>}<TargetPopoverContent>a</TargetPopoverContent></Popover>"],
+    ["a popover without a trigger", "<Popover><TargetPopoverContent>a</TargetPopoverContent></Popover>"],
+    ["only a loader", "<Loader />"],
+    ["only an icon", "<Plus />"],
+    ["a row in a row", "<Row />"],
+    ["the content of a popover alone", "<TargetPopoverContent>Read</TargetPopoverContent>"],
+    ["a chip", "<Chip>Go</Chip>"],
+    ["a field", "<TargetInput />"],
+    ["text", '"Read"'],
+    ["a layout tag", "<span>Read</span>"],
+    ["a loader in one state", "busy ? <Loader /> : <TargetButton>Go</TargetButton>"],
+    ["a loader in a constant", "inner", "const inner = <Loader />;"],
+    ["a loader in a nested state", "busy ? <TargetButton>Go</TargetButton> : copy ? <TargetSwitch /> : <Loader />"],
     ["a menu whose button is spread", "<Menu {...{ trigger: end }} />"],
   ];
   const HEAD = '<span id="who">Who</span>';
@@ -349,9 +394,50 @@ describe("the end of a settings row", () => {
     ["a popover with actions of its own", popover("<TargetButton>Go<Plus /></TargetButton>", "<TargetPopoverContent><TargetButton>A</TargetButton><TargetButton>B</TargetButton></TargetPopoverContent>")],
     ["a popover with content in one state", popover("<TargetButton>Go</TargetButton>", "{busy && <TargetPopoverContent>a</TargetPopoverContent>}")],
     ["a handler that hands over content", "<TargetButton onClick={() => copy(<TargetButton>Undo</TargetButton>)}>Go</TargetButton>"],
+    ["a switch", "<TargetSwitch checked={busy} onCheckedChange={copy} />"],
+    ["a busy button", "<TargetButton busy={busy} onClick={copy}>Go</TargetButton>"],
+    ["an icon button", '<TargetIconButton aria-label="Show"><Plus /></TargetIconButton>'],
+    ["a different control in each state", `busy ? <TargetButton>Go</TargetButton> : copy ? <TargetSwitch /> : ${select}`],
+    ["a model picker", '<ModelPicker trigger={<TargetIconButton aria-label="Model"><Plus /></TargetIconButton>} />'],
+    ["a popover with one of two buttons", popover("{busy ? <TargetButton>Go</TargetButton> : <TargetIconButton />}")],
   ])("allows %s, in a row and under a heading", (_name, control) => {
     expect(row(`control={${control}}`)).toEqual([]);
     expect(row(`columns={[{ headerId: "who", control: ${control} }]}`, "", HEAD)).toEqual([]);
+  });
+
+  it("follows a control that the view keeps in a constant", () => {
+    const within = (control: string) => view(`${USE} import { TargetSettingsRow } from "../../components/SettingsList.tsx"; import { Loader } from "../../ui/loader.tsx"; export function View({ open }) { const end = ${control}; return <TargetSettingsRow label="a" control={end} />; }`);
+    expect(within("open ? <TargetButton>Go</TargetButton> : <TargetIconButton />")).toEqual([]);
+    expect(within("open ? <TargetButton>Go</TargetButton> : <Loader />")).toEqual(["settings-row"]);
+  });
+
+  it.each([
+    ["null in one state", "busy ? null : <TargetButton>Go</TargetButton>"],
+    ["undefined in one state", "busy ? <TargetButton>Go</TargetButton> : undefined"],
+    ["a condition", "busy && <TargetButton>Go</TargetButton>"],
+    ["nothing in a nested state", "busy ? <TargetSwitch /> : copy ? false : <TargetButton>Go</TargetButton>"],
+  ])("lets the control of a row go away with %s, but not the control of a column", (_name, control) => {
+    expect(row(`control={${control}}`)).toEqual([]);
+    expect(row(`columns={[{ headerId: "who", control: ${control} }]}`, "", HEAD)).toEqual(["settings-row"]);
+  });
+
+  it("takes every registered part for a control only when UI_ROW_CONTROLS names it", () => {
+    const files = { ...UI_PARTS, ...UI_PARTS_TO_BUILD };
+    const active = Object.fromEntries(Object.entries(UI_PART_EXPORTS).map(([key, { target = [], shared = [], pending = [] }]) => [key, { target: [...target, ...pending], shared }])) as unknown as typeof UI_PART_EXPORTS;
+    const names = Object.entries(active).flatMap(([key, { target = [], shared = [] }]) => [...target, ...shared].map((name) => ({ name, file: files[key as keyof typeof files] })));
+    const sources = Object.fromEntries(Object.values(files).map((file) => [file, names.filter((item) => item.file === file).map(({ name }) => `export const ${name} = () => null;`).join("\n")]));
+    const allowed = Object.values(UI_ROW_CONTROLS).flat() as string[];
+    const write = (name: string): string =>
+      name === "Popover" ? popover("<TargetButton>Go</TargetButton>") : (UI_ROW_CONTROLS.opener as readonly string[]).includes(name) ? `<${name} trigger={<TargetButton>Go</TargetButton>} />` : `<${name} />`;
+    const parts = names.filter(({ name }) => /^[A-Z]/.test(name) && name !== "TargetSettingsRow");
+    const head = names.filter(({ name }) => /^[A-Z]/.test(name)).map(({ name, file }) => `import { ${name} } from "../../../../${file}";`).join(" ");
+    const lines = parts.flatMap(({ name }) => [`<TargetSettingsRow label="a" control={${write(name)}} />`, `<TargetSettingsRow label="a" columns={[{ headerId: "who", control: ${write(name)} }]} />`]);
+    const View = `${head} export const View = () => <section>${HEAD}\n${lines.join("\n")}\n</section>;`;
+    const tree = { ...PARTS, ...sources, [`${CHAT}/screens.ts`]: SCREENS('{ file: "View.tsx", name: "View" }'), [`${CHAT}/View.tsx`]: View };
+    const stopped = new Set(checkUiViews(new Map(Object.entries(tree)), active).filter(({ rule }) => rule === "settings-row").map(({ line }) => line - 2));
+    expect(parts.length).toBeGreaterThan(100);
+    expect(parts.filter((_, i) => !stopped.has(i * 2)).map(({ name }) => name).sort()).toEqual([...allowed].sort());
+    expect(parts.filter((_, i) => !stopped.has(i * 2 + 1)).map(({ name }) => name).sort()).toEqual([...allowed].sort());
   });
 
   const heads = '<header><span id="who">Who</span><span id="what">What</span></header>';
@@ -359,6 +445,10 @@ describe("the end of a settings row", () => {
 
   it("allows one control under each visible heading", () => {
     expect(row(columns("who", "what"), "", heads)).toEqual([]);
+    expect(row(columns("who"), "", '<span id="who"><Plus /> {busy ? "Who" : name}</span>')).toEqual([]);
+    const both = (list: string) => view(`${USE} import { TargetSettingsRow } from "../../components/SettingsList.tsx"; import { TargetSelect } from "../../ui/select.tsx"; export const View = ({ rows }) => <section>${list}</section>;`);
+    expect(both(`{rows && <>${heads}<TargetSettingsRow label="a" ${columns("who", "what")} /></>}`)).toEqual([]);
+    expect(both(`${heads}{rows.map((r) => <TargetSettingsRow key={r} label="a" ${columns("who", "what")} />)}`)).toEqual([]);
   });
 
   it.each([
@@ -369,10 +459,18 @@ describe("the end of a settings row", () => {
     ["an empty heading", columns("who"), '<span id="who"></span>'],
     ["a heading only for screen readers", columns("who"), '<span id="who" className="sr-only">Who</span>'],
     ["a hidden heading", columns("who"), '<span id="who" hidden>Who</span>'],
+    ["a heading in one state", columns("who"), '{busy && <span id="who">Who</span>}'],
+    ["a heading that is empty in one state", columns("who"), '<span id="who">{busy ? "Who" : ""}</span>'],
+    ["a heading with only an icon", columns("who"), '<span id="who"><Plus /></span>'],
     ["a value as well", `value={name} ${columns("who")}`, heads],
     ["two controls in one column", `columns={[{ headerId: "who", control: <>${select}${select}</> }]}`, heads],
     ["an empty column", 'columns={[{ headerId: "who", control: null }]}', heads],
     ["columns from props", "columns={rows}", heads],
+    ["a column that goes away", `columns={[{ headerId: "who", control: ${select} }, busy && { headerId: "what", control: ${select} }]}`, heads],
+    ["a column that turns into nothing", `columns={[busy ? { headerId: "who", control: ${select} } : undefined]}`, heads],
+    ["a control taken away in one state", `columns={[{ headerId: "who", control: ${select}, ...(busy ? { control: null } : {}) }]}`, heads],
+    ["a control spread in one state", `columns={[{ headerId: "who", ...(busy ? { control: ${select} } : {}) }]}`, heads],
+    ["columns that go away", `{...(busy ? { ${columns("who").replace("columns={", "columns: ").slice(0, -1)} } : {})}`, heads],
   ])("stops columns with %s", (_name, props, around) => {
     expect(row(props, "", around)).toEqual(["settings-row"]);
   });

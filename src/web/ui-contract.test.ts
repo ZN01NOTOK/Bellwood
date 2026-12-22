@@ -55,7 +55,7 @@ import {
   TARGET_RULES,
   UI_PART_EXPORTS,
   UI_PARTS,
-  UI_PARTS_TO_BUILD,
+  UI_PARTS_TO_BUILD, UI_ROW_CONTROLS,
   UI_TARGET,
   type TargetColor,
 } from "../shared/ui-target.ts";
@@ -1221,6 +1221,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(UI_PART_EXPORTS.icon.pending).toHaveLength(65);
     expect(UI_PART_EXPORTS.icon.pending).toEqual(expect.arrayContaining(["Maximize2", "Trash2"]));
     expect(UI_PART_EXPORTS.button.legacy).toContain("Button");
+    const available = Object.values(UI_PART_EXPORTS).flatMap(({ target = [], shared = [], pending = [] }) => [...target, ...shared, ...pending]);
+    expect(available).toEqual(expect.arrayContaining(Object.values(UI_ROW_CONTROLS).flat()));
     for (const part of ["prose", "image", "chart"] as const) expect(UI_PARTS_TO_BUILD[part]).toBe(`src/web/ui/${part}.tsx`);
   });
 

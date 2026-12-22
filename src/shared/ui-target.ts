@@ -223,6 +223,16 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   chart: { pending: ["TargetChart"] },
 };
 
+/**
+ * The only parts that count as the control of a settings row, as the approved Settings and Profile screens use them.
+ * An opener shows one of the buttons. Any other part shows something or belongs to another place, whether it is registered or not.
+ */
+export const UI_ROW_CONTROLS = {
+  button: ["TargetButton", "TargetIconButton"],
+  choice: ["TargetSelect", "TargetSwitch"],
+  opener: ["Menu", "ModelPicker", "Popover"],
+} as const;
+
 export const TARGET_ERROR_PLACES = [
   { about: "The conversation or a message", place: "On the top edge of the message box" },
   { about: "A panel or a Settings page", place: "Under its header" },

@@ -74,6 +74,6 @@ export function useConversationFilePreview() {
       if (openPreview && previewKindOfFile(file) !== "image") openPreview({ origin: "conversation", file, held, returnLabel: null, scope: { client, server } });
       else setOpened({ file, held });
     },
-    dialog: opened && <OpenedDialog {...opened} onClose={close} />,
+    dialog: opened && <OpenedDialog file={opened.file} held={opened.held} onClose={close} />,
   };
 }

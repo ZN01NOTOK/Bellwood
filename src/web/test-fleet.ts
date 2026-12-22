@@ -93,10 +93,12 @@ export function serve({ local, tokyo = "offline", osaka = [], devices, account =
 
 const live = () => FakeWebSocket.instances.filter((ws) => ws.readyState === 1);
 
+const ANSWERS_ARRIVE_MS = 20;
+
 /** Lets every waiting connection through and the answers that are not held arrive. */
 export const settle = () => act(async () => {
   for (const ws of FakeWebSocket.instances) if (ws.readyState === 0) ws.open();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => setTimeout(resolve, ANSWERS_ARRIVE_MS));
 });
 
 /** The open page hears of the world served last the way it does in use. */

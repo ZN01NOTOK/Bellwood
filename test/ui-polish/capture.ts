@@ -46,6 +46,18 @@ export interface CaptureOptions {
   mutate?: Readonly<Record<string, readonly string[]>>;
   /** 种子数据和隔离守护进程的数据目录放哪，默认 SHOT_WORK_DIR。每次开头清空。 */
   workDir?: string;
+  /** 主题写进 agent-hub.uiTheme 并设浏览器配色；不给就沿用产品默认（浅色截图）。 */
+  theme?: "light" | "dark";
+  /** 所有界面都用这个视口截（如 floor 即 960×560），每个界面只截一张；不给就用清单里的视口。 */
+  viewport?: ViewportName;
+  /** 界面大小写进 agent-hub.uiScale；不给就沿用产品默认 md。 */
+  uiScale?: "sm" | "md" | "lg" | "xl";
+}
+
+/** Per-run look of the shots: theme and interface scale are written into localStorage before the app loads. */
+export interface Appearance {
+  theme?: "light" | "dark";
+  uiScale?: "sm" | "md" | "lg" | "xl";
 }
 
 export interface CapturedShot {
@@ -88,7 +100,10 @@ export async function captureAll(options: CaptureOptions): Promise<CaptureManife
   const workDir = options.workDir ?? SHOT_WORK_DIR;
   assertIsolated(options.outDir);
   assertIsolated(workDir);
-  const shots = expandShots(SCREEN_INVENTORY, options.only);
+  const expanded = expandShots(SCREEN_INVENTORY, options.only);
+  const shots = options.viewport === undefined
+    ? expanded
+    : [...new Map(expanded.map((shot) => [shot.screen.id, { ...shot, viewport: options.viewport!, key: `${shot.screen.id}@${options.viewport}` }])).values()];
   const mutate = options.mutate ?? {};
   const jobs: Array<{ shot: Shot; mutation?: string }> = shots.flatMap((shot) => [
     { shot },
@@ -121,7 +136,10 @@ export async function captureAll(options: CaptureOptions): Promise<CaptureManife
         const index = next++;
         const job = jobs[index]!;
         try {
-          results[index] = await captureOne(b, backends.get(job.shot.screen.scenario)!, job.shot, job.mutation, options.outDir);
+          results[index] = await captureOne(b, backends.get(job.shot.screen.scenario)!, job.shot, job.mutation, options.outDir, {
+            ...(options.theme === undefined ? {} : { theme: options.theme }),
+            ...(options.uiScale === undefined ? {} : { uiScale: options.uiScale }),
+          });
         } catch (error) {
           const message = error instanceof Error ? error.message.split("\n")[0]! : String(error);
           failures.push(`${job.shot.key}${job.mutation ? `!${job.mutation}` : ""}：${message}`);
@@ -199,7 +217,7 @@ export async function signIn(browser: Browser, daemon: IsolatedDaemon): Promise<
   }
 }
 
-async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutation: string | undefined, outDir: string): Promise<CapturedShot> {
+async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutation: string | undefined, outDir: string, appearance: Appearance): Promise<CapturedShot> {
   const view = VIEWPORTS[shot.viewport];
   const context = await browser.newContext({
     viewport: { width: view.width, height: view.height },
@@ -208,7 +226,7 @@ async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutati
     hasTouch: view.touch,
     locale: SHOT_LOCALE,
     timezoneId: SHOT_TIMEZONE,
-    colorScheme: "light",
+    colorScheme: appearance.theme ?? "light",
     reducedMotion: "reduce",
     // WebKit sends a service worker's fetches past page.route, so the request patches would not apply.
     ...(browser.browserType().name() === "webkit" ? { serviceWorkers: "block" as const } : {}),
@@ -218,7 +236,11 @@ async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutati
     const network = trackRequests(page);
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    const crop = await openScreen(page, backend, shot.screen.id);
+    const overrides: Record<string, string> = {
+      ...(appearance.theme === undefined ? {} : { "agent-hub.uiTheme": appearance.theme }),
+      ...(appearance.uiScale === undefined ? {} : { "agent-hub.uiScale": appearance.uiScale }),
+    };
+    const crop = await openScreen(page, backend, shot.screen.id, overrides);
     if (mutation !== undefined) await applyMutation(page, mutation);
     const key = `${shot.key}${mutation === undefined ? "" : `!${mutation}`}`;
     await network.quiet();

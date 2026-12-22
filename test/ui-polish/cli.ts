@@ -17,7 +17,7 @@ import { CAPTURE_ENGINES, captureAll, diffManifests, type CaptureEngine, type Ca
 import { MACHINE_CHECKS } from "./checks.ts";
 import { assertIsolated } from "./isolation.ts";
 import { judgeBrief } from "./judge-prompt.ts";
-import { CALIBRATION_RUNS, JUDGE_BATCH_CANDIDATES, PASS_SCORE, RECORD_DIR, ROUND_OUTPUT_DIR, SENTINEL_MAX_DRIFT } from "./limits.ts";
+import { CALIBRATION_RUNS, JUDGE_BATCH_CANDIDATES, PASS_SCORE, RECORD_DIR, ROUND_OUTPUT_DIR, SENTINEL_MAX_DRIFT, VIEWPORTS, type ViewportName } from "./limits.ts";
 import { CALIBRATION_BASELINE, CALIBRATION_REAL_SHOTS, MUTATIONS, SENTINEL_MUTATIONS } from "./mutations.ts";
 import { readRoundRecords, reportHtml, writeRoundRecord, type RoundRecord } from "./record.ts";
 import { DIMENSION_TITLES, parseScoreCard, type ScoreCard } from "./rubric.ts";
@@ -40,7 +40,7 @@ const ROUND_PATTERN = /^[A-Z]\d{1,2}(?:-confirm)?$/;
 const USAGE = `用法：pnpm ui:polish <命令>
   inventory
   scan [--only pm,worker,side-chat,router,markdown,stop,new-pm,profile,memory,settings] [--full] [--json]
-  shots [--round R01] [--only <界面或区域>[,<界面或区域>…]]… [--verify] [--engine chromium|webkit]
+  shots [--round R01] [--only <界面或区域>[,<界面或区域>…]]… [--verify] [--engine chromium|webkit] [--theme light|dark] [--viewport <视口名，如 desktop、floor>] [--scale sm|md|lg|xl]
   calibrate-shots [--round C1]
   brief --round <id> --judge <厂商/模型> --batch <n> [--batch-size <n>] [--run <n>]
   check-cards --round <id> --judge <厂商/模型> [--batch <n>] [--batch-size <n>] [--run <n>]
@@ -72,11 +72,18 @@ export async function main(argv: readonly string[]): Promise<number> {
           only: { type: "string", multiple: true },
           verify: { type: "boolean" },
           engine: { type: "string" },
+          theme: { type: "string" },
+          viewport: { type: "string" },
+          scale: { type: "string" },
         });
         const round = values.round ?? "R00";
         const engine = requireEngine(values.engine);
         const dir = engine === "chromium" ? roundDir(round, round) : join(roundDir(round, round), engine);
-        return await shots(round, dir, values.only?.flatMap((v) => v.split(",")), values.verify === true, engine);
+        return await shots(round, dir, values.only?.flatMap((v) => v.split(",")), values.verify === true, engine, {
+          theme: requireTheme(values.theme),
+          viewport: requireViewport(values.viewport),
+          uiScale: requireScale(values.scale),
+        });
       }
       case "calibrate-shots": {
         const { values } = parse(rest, { round: { type: "string" } });
@@ -193,6 +200,24 @@ function requireEngine(engine: string | undefined): CaptureEngine {
   if (engine === undefined) return "chromium";
   if (!Object.hasOwn(CAPTURE_ENGINES, engine)) throw new UsageError(`--engine 只能是 ${Object.keys(CAPTURE_ENGINES).join(" 或 ")}`);
   return engine as CaptureEngine;
+}
+
+function requireTheme(theme: string | undefined): "light" | "dark" | undefined {
+  if (theme === undefined) return undefined;
+  if (theme !== "light" && theme !== "dark") throw new UsageError("--theme 只能是 light 或 dark");
+  return theme;
+}
+
+function requireViewport(viewport: string | undefined): ViewportName | undefined {
+  if (viewport === undefined) return undefined;
+  if (!Object.hasOwn(VIEWPORTS, viewport)) throw new UsageError(`--viewport 只能是 ${Object.keys(VIEWPORTS).join("、")}`);
+  return viewport as ViewportName;
+}
+
+function requireScale(scale: string | undefined): "sm" | "md" | "lg" | "xl" | undefined {
+  if (scale === undefined) return undefined;
+  if (!["sm", "md", "lg", "xl"].includes(scale)) throw new UsageError("--scale 只能是 sm、md、lg 或 xl");
+  return scale as "sm" | "md" | "lg" | "xl";
 }
 
 function requireRound(round: string | undefined): string {
@@ -711,14 +736,30 @@ function runReport(opts: { roundId: string; previousId: string | undefined; repo
   return 0;
 }
 
-async function shots(roundId: string, outDir: string, only: readonly string[] | undefined, verify: boolean, engine: CaptureEngine): Promise<number> {
+async function shots(
+  roundId: string,
+  outDir: string,
+  only: readonly string[] | undefined,
+  verify: boolean,
+  engine: CaptureEngine,
+  look: { theme: "light" | "dark" | undefined; viewport: ViewportName | undefined; uiScale: "sm" | "md" | "lg" | "xl" | undefined },
+): Promise<number> {
   const started = Date.now();
-  const first = await captureAll({ repoRoot: REPO_ROOT, outDir, engine, ...(only === undefined ? {} : { only }) });
+  const captureOptions = {
+    repoRoot: REPO_ROOT,
+    outDir,
+    engine,
+    ...(only === undefined ? {} : { only }),
+    ...(look.theme === undefined ? {} : { theme: look.theme }),
+    ...(look.viewport === undefined ? {} : { viewport: look.viewport }),
+    ...(look.uiScale === undefined ? {} : { uiScale: look.uiScale }),
+  };
+  const first = await captureAll(captureOptions);
   writeBlindPlan(outDir, first, hashSeed(roundId), sentinelSource(roundId, REPO_ROOT, ROUND_OUTPUT_DIR));
   report(first, outDir, started);
   if (!verify) return 0;
   const again = mkdtempSync(join(ROUND_OUTPUT_DIR, ".verify-"));
-  const second = await captureAll({ repoRoot: REPO_ROOT, outDir: again, engine, ...(only === undefined ? {} : { only }) });
+  const second = await captureAll({ ...captureOptions, outDir: again });
   const diff = diffManifests(first, second);
   process.stdout.write(`两遍 ${diff.length} 张不同${diff.length > 0 ? `：${diff.join("、")}` : ""}，两遍共用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒\n`);
   if (diff.length === 0) {

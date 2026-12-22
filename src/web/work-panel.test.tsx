@@ -19,6 +19,7 @@ import { CompletedTab } from "./components/CompletedTab.tsx";
 import { GateDecisionCard } from "./components/GateDecisionCard.tsx";
 import { InfoTab, type InfoTabProps } from "./components/InfoTab.tsx";
 import { WorkerDetailHeader, readonlyFallbackNoticeOf } from "./components/WorkerDetail.tsx";
+import { WorkerFacts } from "./components/WorkerEvidence.tsx";
 import { SideChatDraftPane } from "./components/SideChatDraftPane.tsx";
 import { WorkerReportText } from "./components/WorkerReportText.tsx";
 import { useResolvedTheme } from "./ui-theme.ts";
@@ -1906,9 +1907,9 @@ describe("WorkerDetailHeader", () => {
     expect(screen.queryByRole("button", { name: "End" })).toBeNull();
   });
 
-  it.each([false, true])("shows the ended word visibly on desktop when the Worker ended without a reportable result (side chat: %s)", (sideChat) => {
+  it.each([false, true])("shows the ended word as plain text on desktop when the Worker ended without a reportable result (side chat: %s)", (sideChat) => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
-    render(
+    const { container } = render(
       <WorkerDetailHeader
         title="Finished without a report"
         status="done"
@@ -1922,8 +1923,40 @@ describe("WorkerDetailHeader", () => {
         onClose={vi.fn()}
       />,
     );
+    // (a) the word is visible on desktop
     const word = screen.getByText(sideChat ? "Side chat ended" : "Worker ended");
     expect(word.className).not.toContain("sr-only");
+    // (b) no status marker or done attribute: the word is not a verified completion
+    expect(container.querySelector("[data-work-status]")).toBeNull();
+    expect(container.querySelector('[data-status="done"]')).toBeNull();
+    // (c) no mark span holds the place of an icon
+    expect(container.querySelector(".work-status-icon")).toBeNull();
+  });
+
+  it("draws the done mark only when the Worker has a verified done result", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    const verified = { status: "ended", latestReport: { status: "done", reportedVerdict: null, reportedCommit: null } } as unknown as NonNullable<React.ContextType<typeof WorkerFacts>>;
+    const header = (value: NonNullable<React.ContextType<typeof WorkerFacts>> | null) => (
+      <WorkerFacts.Provider value={value}>
+        <WorkerDetailHeader
+          title="Finished"
+          status="done"
+          endedWithoutStep
+          facts={{ model: null, duration: null, branch: null }}
+          onStop={null}
+          onEnd={null}
+          onBack={vi.fn()}
+          backLabel="Back"
+          onClose={vi.fn()}
+        />
+      </WorkerFacts.Provider>
+    );
+    const withResult = render(header(verified));
+    expect(withResult.container.querySelector('[data-work-status="done"]')).not.toBeNull();
+    withResult.unmount();
+    const withoutResult = render(header(null));
+    expect(withoutResult.container.querySelector("[data-work-status]")).toBeNull();
+    expect(withoutResult.container.querySelector(".work-status-icon")).toBeNull();
   });
 
   it("shows honest borderless solid pill and Isolation popover row only on Windows fallback, with zero change on macOS/Linux/Win+MXC", async () => {

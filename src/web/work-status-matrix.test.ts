@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkerEntry } from "./selectors.ts";
-import { activityFact } from "./worker-facts.ts";
+import { activityFact, reportStatus } from "./worker-facts.ts";
 import { resolveWorkerHeaderStatus, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
 import { workItemsOf } from "./work-overview-model.ts";
 
@@ -90,5 +90,12 @@ describe("header and group surfaces follow the shared rule", () => {
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ kind: "worker", status: "waiting_pm" });
     expect(items[1]).toMatchObject({ kind: "group", name: "G", status: null });
+  });
+
+  // done is a claim about a verified result; an ended Worker without one makes no done claim.
+  it("yields done only from a verified done report", () => {
+    expect(reportStatus(undefined, undefined, "ended")).toBeNull();
+    expect(reportStatus({ status: "done", reportedVerdict: null, reportedCommit: null } as never, undefined, "ended")).toBe("done");
+    expect(reportStatus({ status: "done", reportedVerdict: "PASS", reportedCommit: null } as never, undefined, "ended")).toBeNull();
   });
 });

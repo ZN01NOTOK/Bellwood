@@ -59,7 +59,7 @@ async function measureListHeader(page: Page, computerName: string, switchable: b
       }
       const label = trigger.querySelector("span");
       if (label === null) throw new Error("Missing computer name label");
-      const chevron = trigger.querySelector("svg");
+      const chevron = trigger.querySelector(isSwitchable ? "svg" : "[data-device-chevron]");
       const box = (el: BrowserElement): Box => {
         const r = el.getBoundingClientRect();
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
@@ -96,7 +96,11 @@ function assertHeaderGeometry(label: string, m: HeaderMeasurement, switchable: b
   if (switchable || m.chevron) {
     assert.ok(m.chevron !== null, `${label}: switchable header missing ChevronDown`);
     assert.ok(m.chevron.width >= 10 && m.chevron.height >= 10, `${label}: ChevronDown collapsed (${m.chevron.width}x${m.chevron.height})`);
-    assert.ok(m.chevron.left >= m.label.right - 0.5, `${label}: ChevronDown overlaps computer name text`);
+    if (switchable) {
+      assert.ok(m.chevron.left >= m.label.right - 0.5, `${label}: ChevronDown overlaps computer name text`);
+    } else {
+      assert.ok(m.chevron.right <= m.label.left + 0.5, `${label}: ChevronDown overlaps computer name text`);
+    }
     assert.ok(m.chevron.right <= m.trigger.right + 0.5, `${label}: ChevronDown overflows trigger (${m.chevron.right} > ${m.trigger.right})`);
     assert.ok(m.chevron.right < m.plus.left, `${label}: ChevronDown overlaps New PM button`);
   }

@@ -142,9 +142,9 @@ export function requireReviewMatch(check: ReviewCheck): ReviewVersion {
   throw new Error(`无法确认${what}（与要求不符${observed}）`);
 }
 
-export async function verifyReviewRefs(repo: string, before: ReviewVersion): Promise<ReviewCheck> {
+export async function verifyReviewRefs(repo: string, before: ReviewVersion, signal?: AbortSignal): Promise<ReviewCheck> {
   const scope = before.remote ? { scope: "remote", remote: before.remote.name, prUrl: before.pr?.url } : { scope: "local" };
-  const check = await resolveReviewTarget(repo, { branch: before.branch, expectedCommit: before.sha, ...scope });
+  const check = await resolveReviewTarget(repo, { branch: before.branch, expectedCommit: before.sha, ...scope }, signal);
   if (check.state !== "matched") return check;
   const now = check.snapshot;
   if (now.local !== before.local) return { state: "invalid", reason: "branch", observedSha: now.local };
@@ -153,15 +153,16 @@ export async function verifyReviewRefs(repo: string, before: ReviewVersion): Pro
   return check;
 }
 
-export async function verifyReviewTarget(repo: string, worktree: string, before: ReviewVersion): Promise<ReviewCheck> {
-  const check = await verifyReviewRefs(repo, before);
+export async function verifyReviewTarget(repo: string, worktree: string, before: ReviewVersion, signal?: AbortSignal): Promise<ReviewCheck> {
+  const check = await verifyReviewRefs(repo, before, signal);
   if (check.state !== "matched") return check;
   try {
-    const symbolic = await runGitBackground(worktree, ["symbolic-ref", "-q", "HEAD"], probe);
+    const options = { ...probe, signal };
+    const symbolic = await runGitBackground(worktree, ["symbolic-ref", "-q", "HEAD"], options);
     if (symbolic.code === 0) return { state: "invalid", reason: "checkout" };
     if (symbolic.code !== 1) return { state: "unavailable", reason: "checkout" };
-    if (await gitCommonDir(repo, probe) !== await gitCommonDir(worktree, probe)) return { state: "invalid", reason: "checkout" };
-    const head = await resolveCommit(worktree, "HEAD", probe);
+    if (await gitCommonDir(repo, options) !== await gitCommonDir(worktree, options)) return { state: "invalid", reason: "checkout" };
+    const head = await resolveCommit(worktree, "HEAD", options);
     if (head !== before.sha) return { state: "invalid", reason: "checkout", observedSha: head };
     return check;
   } catch {

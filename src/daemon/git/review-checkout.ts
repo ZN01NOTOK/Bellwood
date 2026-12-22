@@ -1,22 +1,11 @@
-import { lstatSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { reviewCheckoutIdentity } from "./review-registration.ts";
 import type { WorktreeTask } from "../../shared/ledger.ts";
 import type { ReviewWorkspace } from "../../shared/review.ts";
 import { GIT_PROBE_TIMEOUT_MS } from "../../shared/limits.ts";
 import type { WorktreeHandlerDeps } from "../handlers.ts";
 import { gitCommonDir, rejectReviewFilters, resolveCommit, runGitBackground } from "./git.ts";
 import { requireReviewMatch, verifyReviewRefs, verifyReviewTarget } from "./review-target.ts";
-
-export function reviewCheckoutIdentity(path: string): string | null {
-  try {
-    const root = lstatSync(path, { bigint: true });
-    const link = lstatSync(join(path, ".git"), { bigint: true });
-    if (!root.isDirectory() || !link.isFile() || !root.ino || !link.ino) return null;
-    return JSON.stringify([realpathSync.native(path), ...[root, link].map(s => `${s.dev}:${s.ino}:${s.birthtimeNs}`)]);
-  } catch {
-    return null;
-  }
-}
+export { reviewCheckoutIdentity };
 
 type Review = NonNullable<Extract<WorktreeTask["checkout"], { kind: "review" }>["independent"]>;
 
@@ -41,20 +30,26 @@ export async function openReviewCheckout(
   const { workerId, repo } = task;
   const { worktreePath } = placement;
   const { preflight } = review;
-  requireReviewMatch(await verifyReviewRefs(repo, preflight));
+  const signal = deps.shutdownSignal;
+  signal?.throwIfAborted();
+  const initial = await verifyReviewRefs(repo, preflight, signal);
+  signal?.throwIfAborted();
+  requireReviewMatch(initial);
   let identity = review.identity;
   if (!identity) {
     const result = await deps.addWorktree({
-      ...placement, repoFolder: repo, branch: null, base: preflight.sha, freshReview: true,
+      ...placement, repoFolder: repo, branch: null, base: preflight.sha, freshReview: true, signal,
     });
     identity = reviewCheckoutIdentity(worktreePath);
-    if (!result.created || result.baseCommit !== preflight.sha || !identity ||
+    if (!result.created || result.baseCommit !== preflight.sha || !identity || identity !== result.reviewIdentity ||
         !deps.ledger.recordReviewCheckout?.(workerId, worktreePath, identity)) {
       throw new Error("无法确认审查目录归属");
     }
   }
   if (reviewCheckoutIdentity(worktreePath) !== identity) throw new Error("审查目录已被替换");
-  const snapshot = requireReviewMatch(await verifyReviewTarget(repo, worktreePath, preflight));
-  await assertReviewWorkspace({ repo, path: worktreePath, sha: snapshot.sha, identity }, worktreePath, deps.shutdownSignal);
+  signal?.throwIfAborted();
+  const snapshot = requireReviewMatch(await verifyReviewTarget(repo, worktreePath, preflight, signal));
+  await assertReviewWorkspace({ repo, path: worktreePath, sha: snapshot.sha, identity }, worktreePath, signal);
+  signal?.throwIfAborted();
   deps.ledger.onWorktreeCreated(workerId, snapshot.sha, undefined, undefined, { sessionId: task.sessionId, generation: review.generation, snapshot });
 }

@@ -1,3 +1,4 @@
+import { registerReview } from "./review-registration.ts";
 import { observedGit } from "./observed-git.ts";
 import type { BoundLaunch } from "../worker-exit.ts";
 import { execFile } from "node:child_process";
@@ -32,6 +33,7 @@ export interface AddWorktreeOptions extends GitOptions {
 export interface AddWorktreeResult {
   created: boolean;
   baseCommit: string;
+  reviewIdentity?: string;
 }
 
 export type GitErrorKind =
@@ -133,7 +135,12 @@ export function runGit(
       (error, stdout, stderr) => {
         if (!error) return resolvePromise({ code: 0, stdout, stderr });
         const err = error as NodeJS.ErrnoException & { killed?: boolean };
-        if (err.name === "AbortError") return reject(err);
+        if (err.name === "AbortError") {
+          // A cancelled checkout may still be writing when execFile reports the abort.
+          if (isolated && child.pid && child.exitCode === null && child.signalCode === null) child.once("close", () => reject(err));
+          else reject(err);
+          return;
+        }
         if (err.killed) return reject(new GitError("timeout", `git 超过 ${Math.round(timeoutMs / 1000)} 秒没有结束，已中止（git ${args.join(" ")}）。`));
         if (err.code === "ENOENT") return reject(new GitError("git_missing", "找不到 git 程序，请先安装 git，并确认它在 PATH 里。"));
         if (typeof err.code === "number") return resolvePromise({ code: err.code, stdout, stderr });
@@ -231,7 +238,7 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   const { repoFolder, worktreePath, branch, base = "HEAD" } = options;
   const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   const git = (args: string[], env?: Record<string, string>) =>
-    runGit(repoFolder, args, timeoutMs, env, undefined, options.launch ? options.signal : undefined, !!options.freshReview, options.launch);
+    runGit(repoFolder, args, timeoutMs, env, undefined, options.launch || options.freshReview ? options.signal : undefined, !!options.freshReview, options.launch);
 
   const baseRun = await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
   if (baseRun.code !== 0) throw new GitError("git_failed", `${repoFolder} 里找不到基准“${base}”（要是仓库里的一个提交）。`);
@@ -242,6 +249,14 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   let existing = findWorktree(parseWorktreeList(listRun.stdout), worktreePath);
   if (options.freshReview && (existing || lstatSync(worktreePath, { throwIfNoEntry: false }))) {
     throw new GitError("path_taken", "审查目录已存在，无法确认归属");
+  }
+  if (options.freshReview) {
+    return registerReview(options, baseCommit, async (cwd, args, signal) => {
+      const run = await runGit(cwd, [...GIT_READONLY_ARGS, "-c", `core.hooksPath=${devNull}`, ...args],
+        timeoutMs, { LC_ALL: "C" }, undefined, signal, true);
+      if (run.code !== 0) throw failed("git " + args[0], run);
+      return run.stdout;
+    }, rejectReviewFilters);
   }
   if (existing && options.launch) throw new GitError("path_taken", "无法确认原工作树已停稳。");
   if (existing?.locked === INITIALIZING_LOCK) {
@@ -274,20 +289,11 @@ export async function addWorktree(options: AddWorktreeOptions): Promise<AddWorkt
   }
 
   if (options.launch && !options.launch.valid()) throw new GitError("git_failed", "工作树启动已取消。");
-  if (options.freshReview) await rejectReviewFilters(repoFolder, options.signal);
   await options.prepareDir?.(worktreePath);
 
   const checkout = branch === null ? ["--detach", worktreePath, baseCommit] : ["-b", branch, worktreePath, baseCommit];
-  const config = options.freshReview ? [...GIT_READONLY_ARGS, "-c", `core.hooksPath=${devNull}`] : [];
-  const addRun = await git([...config, "worktree", "add", ...(options.freshReview ? ["--no-checkout"] : []), ...checkout], { LC_ALL: "C" });
+  const addRun = await git(["worktree", "add", ...checkout], { LC_ALL: "C" });
   if (addRun.code !== 0) throw failed("git worktree add", addRun);
-  if (options.freshReview) {
-    // Conditional includes can select different filters in a linked worktree.
-    await rejectReviewFilters(worktreePath, options.signal);
-    const restore = await runGit(worktreePath, [...config, "read-tree", "-m", "-u", "HEAD"],
-      timeoutMs, { LC_ALL: "C" }, undefined, options.signal, true);
-    if (restore.code !== 0) throw failed("git read-tree", restore);
-  }
   return { created: true, baseCommit };
 }
 

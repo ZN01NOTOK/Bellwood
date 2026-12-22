@@ -31,6 +31,7 @@ import {
 import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, GitOptions, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
 import { assertReviewWorkspace, openReviewCheckout } from "./git/review-checkout.ts";
+import { GitError } from "./git/git.ts";
 import { activeQuotaObservation, type ActiveQuotaReader } from "./quota/vendor-health.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import type { SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -541,6 +542,8 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
     } catch (error) {
       if (stale()) return { kind: "done", skipped: true };
       threw = true;
+      if (initialTask?.checkout.kind === "review" && initialTask.checkout.independent &&
+          error instanceof GitError && error.kind === "path_taken" && action.lastError) throw new Error(action.lastError);
       throw error;
     } finally {
       if (notifyOnExit) {

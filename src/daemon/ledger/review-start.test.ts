@@ -5,6 +5,7 @@ import { devNull } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { addWorktree } from "../git/git.ts";
+import * as reviewTarget from "../git/review-target.ts";
 import { createWorktreeCreateHandler } from "../handlers.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
@@ -42,13 +43,13 @@ async function start(extra: object = {}) {
   expect(response).toMatchObject({ ok: true, data: { worker: { readonly: true, branch: null } } });
   return response.data.worker.id as number;
 }
-function checkout(workerId: number, add = addWorktree) {
+function checkout(workerId: number, add = addWorktree, shutdownSignal?: AbortSignal, lastError: string | null = null) {
   const unused = () => { throw new Error("Unexpected setup or graph probe"); };
   const handler = createWorktreeCreateHandler({
-    ledger: f.ledger, resolveTip: unused, probePr: unused, addWorktree: add, setup: { start: unused }, setupLogPath: unused,
+    ledger: f.ledger, resolveTip: unused, probePr: unused, addWorktree: add, setup: { start: unused }, setupLogPath: unused, shutdownSignal,
   });
   return handler({ id: 1, type: "worktree.create", dedupeKey: String(workerId), params: { workerId }, status: "running",
-    attempts: 1, nextAttemptAt: 1, lastError: null, createdAt: 1, updatedAt: 1 });
+    attempts: 1, nextAttemptAt: 1, lastError, createdAt: 1, updatedAt: 1 });
 }
 const sends = () => f.db.all("SELECT * FROM actions WHERE type='session.send'");
 
@@ -276,4 +277,41 @@ it("checks checkout ownership, detached HEAD and dirt immediately before startin
   renameSync(cwd, cwd + "-saved");
   mkdirSync(cwd);
   await expect(launch()).rejects.toThrow(/替换/);
+});
+
+it("does not transfer ownership to a replacement between materialization and the ledger write", async () => {
+  const id = await start();
+  const path = f.ledger.getWorktreeTask(id)!.worktreePath;
+  await expect(checkout(id, async options => {
+    const added = await addWorktree(options);
+    renameSync(path, path + "-saved");
+    mkdirSync(path);
+    writeFileSync(join(path, ".git"), "replacement");
+    return added;
+  })).rejects.toThrow(/归属/);
+  expect(f.db.get("SELECT checkout_identity FROM worker_review_requests WHERE worker_id=?", id)).toEqual({ checkout_identity: null });
+  await expect(checkout(id, addWorktree, undefined, "original checkout failure")).rejects.toThrow("original checkout failure");
+  expect(sends()).toHaveLength(0);
+});
+
+it("forwards shutdown to the opening probe and stops before add even when a matched result arrives", async () => {
+  const id = await start();
+  const controller = new AbortController();
+  const add = vi.fn(addWorktree);
+  const original = reviewTarget.verifyReviewRefs;
+  const spy = vi.spyOn(reviewTarget, "verifyReviewRefs").mockImplementationOnce(async (repo, version, signal) => {
+    expect(signal).toBe(controller.signal);
+    const matched = await original(repo, version, signal);
+    controller.abort();
+    return matched;
+  });
+  try {
+    await expect(checkout(id, add, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(add).not.toHaveBeenCalled();
+    const retry = new AbortController();
+    await checkout(id, add, retry.signal);
+    expect(add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ signal: retry.signal }));
+  } finally {
+    spy.mockRestore();
+  }
 });

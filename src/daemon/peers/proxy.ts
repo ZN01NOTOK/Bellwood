@@ -15,9 +15,11 @@ import {
   PEER_WS_CONNECT_TIMEOUT_MS,
   PEER_WS_PING_MS,
   WS_HEARTBEAT_TEXT,
+  WS_UPSTREAM_OPEN_TEXT,
   type ApiErrorBody,
 } from "../../shared/index.ts";
 import { MESH_HTTP_HOST, agentFetch } from "../mesh/agent-fetch.ts";
+import { MeshAgent } from "../mesh/http-pool.ts";
 import { contentSecurityPolicyFor } from "../ui-server/file-stream.ts";
 import { keepAlive } from "../ws-keepalive.ts";
 
@@ -32,6 +34,7 @@ const reasonOf = (reason: Buffer) => reason.subarray(0, 123).toString("utf8");
 export interface ProxyTarget {
   name: string;
   agent: Agent;
+  invalidateIdle?: () => void;
 }
 
 export function splitProxyUrl(rawUrl: string): { device: string; rest: string } | null {
@@ -103,6 +106,24 @@ export function acceptsGzip(header: string | string[] | undefined): boolean {
 const isGzipBuffer = (buf: Buffer | null): boolean =>
   buf !== null && buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 
+const retryableRead = /^\/api\/(?:state|pms\/\d+\/(?:pending-cards|task-groups|completed)|conversations\/\d+\/messages)(?:\?|$)/;
+
+async function fetchPeer(agent: Agent, rest: string, req: FastifyRequest, headers: Record<string, string>, signal: AbortSignal, hasBody: boolean) {
+  const init = { method: req.method, headers, signal, ...(hasBody ? { body: req.raw } : {}) };
+  const length = req.headers["content-length"];
+  const bodyless = (length === undefined || length === "0") && req.headers["transfer-encoding"] === undefined;
+  if (!(agent instanceof MeshAgent) || req.method !== "GET" || !bodyless || headers.range !== undefined || !retryableRead.test(rest)) {
+    return agentFetch(agent, rest, init);
+  }
+  let stale = false;
+  try {
+    return await agentFetch(agent, rest, { ...init, onStaleSocket: () => { stale = true; } });
+  } catch (error) {
+    if (!stale || signal.aborted) throw error;
+    return agentFetch(agent.fresh, rest, init);
+  }
+}
+
 export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target: ProxyTarget, rest: string, ctx: ProxyContext): Promise<FastifyReply> {
   const wantGzip = req.headers.range === undefined && acceptsGzip(req.headers["accept-encoding"]);
   const headers: Record<string, string> = {
@@ -119,7 +140,7 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
   if (hasBody && length !== undefined) headers["content-length"] = length;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PEER_PROXY_HEADERS_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(new DOMException("Peer response timed out", "TimeoutError")), PEER_PROXY_HEADERS_TIMEOUT_MS);
   const onBodyProgress = () => timer.refresh();
   if (hasBody) req.raw.on("data", onBodyProgress);
   const onClientGone = () => {
@@ -128,12 +149,7 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
   reply.raw.once("close", onClientGone);
   let res: Response;
   try {
-    res = await agentFetch(target.agent, rest, {
-      method: req.method,
-      headers,
-      signal: controller.signal,
-      ...(hasBody ? { body: req.raw } : {}),
-    });
+    res = await fetchPeer(target.agent, rest, req, headers, controller.signal, hasBody);
   } catch {
     reply.raw.off("close", onClientGone);
     if (hasBody && !req.raw.complete) reply.header("connection", "close");
@@ -221,7 +237,7 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
     if (downstream.readyState === WebSocket.OPEN || downstream.readyState === WebSocket.CONNECTING) downstream.close(code, reason);
   };
   const upstream = new WebSocket(`ws://${MESH_HTTP_HOST}${rest}`, {
-    agent: target.agent,
+    agent: target.agent instanceof MeshAgent ? target.agent.fresh : target.agent,
     handshakeTimeout: PEER_WS_CONNECT_TIMEOUT_MS,
     perMessageDeflate: false,
     followRedirects: false,
@@ -230,6 +246,9 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
   let pendingBytes = 0;
   let heartbeat: NodeJS.Timeout | undefined;
   let alive = true;
+  const failed = () => {
+    if (!terminal && downstream.readyState === WebSocket.OPEN) target.invalidateIdle?.();
+  };
 
   const stop = () => {
     if (heartbeat !== undefined) clearInterval(heartbeat);
@@ -259,9 +278,11 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
   });
 
   upstream.once("open", () => {
+    if (!terminal && downstream.readyState === WebSocket.OPEN) downstream.send(WS_UPSTREAM_OPEN_TEXT);
     for (const m of pending.splice(0)) upstream.send(m.data, { binary: m.binary });
     heartbeat = setInterval(() => {
       if (!alive) {
+        failed();
         stop();
         upstream.terminate();
         closeDownstream(DEVICE_OFFLINE_WS_CLOSE_CODE, DEVICE_OFFLINE_REASON);
@@ -290,11 +311,15 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
   });
   upstream.on("error", () => {
     stop();
-    if (!rejected) closeDownstream(DEVICE_OFFLINE_WS_CLOSE_CODE, DEVICE_OFFLINE_REASON);
+    if (!rejected) {
+      failed();
+      closeDownstream(DEVICE_OFFLINE_WS_CLOSE_CODE, DEVICE_OFFLINE_REASON);
+    }
   });
   upstream.once("close", (code: number, reason: Buffer) => {
     stop();
     if (rejected) return;
+    if (code !== 1000) failed();
     closeDownstream(code === 1006 ? DEVICE_OFFLINE_WS_CLOSE_CODE : sendableCode(code, 1000), code === 1006 ? DEVICE_OFFLINE_REASON : reasonOf(reason));
   });
 }

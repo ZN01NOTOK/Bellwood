@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StateSnapshot } from "../shared/index.ts";
 import { UNLISTED_CONVERSATIONS_MAX } from "./limits.ts";
 import { OSAKA, TOKYO, rig, secretSnapshot } from "./test-reads.ts";
-import { changeOf, makeAttachment, makeConvSnapshot, makeMessage, makePm, makeProject, makeUserMessage } from "./test-utils.ts";
+import { changeOf, makeAttachment, makeConvSnapshot, makeMessage, makePm, makeProject, makeUserMessage, reachRemote } from "./test-utils.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -25,6 +25,7 @@ async function opened() {
     });
   r.answer(`/d/${TOKYO}/api/state`, listed([1, 2, 3]));
   await r.start();
+  for (const id of [TOKYO, OSAKA]) await reachRemote(r.socketOf(id));
   const hub = r.store.hub(TOKYO);
   const sync = async (ids: readonly number[], over: { pmIds?: number[]; createdAt?: number } = {}) => {
     seq++;

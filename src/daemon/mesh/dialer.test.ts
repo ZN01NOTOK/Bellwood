@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer as createHttpServer, request as httpRequest, type Agent } from "node:http";
+import { Agent, createServer as createHttpServer, request as httpRequest, type RequestListener, type ServerResponse } from "node:http";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 import type { NetworkInterfaceInfo } from "node:os";
 import type { Duplex } from "node:stream";
@@ -11,9 +11,11 @@ import type { MeshCandidate } from "../../shared/mesh.ts";
 import { encodeRelayFrame, parseRelayClientFrame } from "../../relay/protocol.ts";
 import { createMeshDialer, isAllowedDirectHost, localCandidates, MESH_ALPN, startMeshListener, type MeshConnection, type MeshDialer, type MeshListener } from "./dialer.ts";
 import { createDaemonProxy, installDaemonProxy } from "../proxy.ts";
+import { agentFetch } from "./agent-fetch.ts";
+import { createMeshHttpServer } from "./http-server.ts";
 import type { MeshIdentity } from "./identity.ts";
 import { createRelayClient, type RelayClient } from "./relay-client.ts";
-import { DEVICE_A, DEVICE_B, DEVICE_C, makeIdentity, startTestRelay, tempDir, waitFor } from "./test-helpers.ts";
+import { DEVICE_A, DEVICE_B, DEVICE_C, DEVICE_D, makeIdentity, startTestRelay, tempDir, waitFor } from "./test-helpers.ts";
 import { openMeshTrust, type MeshTrust } from "./trust.ts";
 import { join } from "node:path";
 
@@ -94,6 +96,7 @@ describe("localCandidates", () => {
 });
 
 interface Node {
+  serve: RequestListener;
   identity: MeshIdentity;
   trust: MeshTrust;
   relay: RelayClient;
@@ -109,7 +112,7 @@ afterEach(async () => {
 });
 
 /** 起一个中继和几台互相信任、都 active 的设备，每台都开组网入口（只听回环）。 */
-async function mesh(names: DeviceId[], options: { trustAll?: boolean; serveHttp?: boolean } = {}) {
+async function mesh(names: DeviceId[], options: { trustAll?: boolean; serveHttp?: boolean; legacy?: boolean } = {}) {
   const relay = await startTestRelay();
   const identities = await Promise.all(names.map((id) => makeIdentity(id)));
   let accountId = "" as Awaited<ReturnType<typeof relay.register>>["accountId"];
@@ -122,7 +125,10 @@ async function mesh(names: DeviceId[], options: { trustAll?: boolean; serveHttp?
     }
     const relayClient = createRelayClient({ relayUrl: relay.url, accountId, identity, candidates: () => [], log: () => {} });
     const node = { identity, trust, relay: relayClient, connections: [] as MeshConnection[], candidates: null as MeshCandidate[] | null } as Node;
-    const http = createHttpServer((req, res) => res.end(`hello from ${identity.deviceId.slice(0, 4)} ${req.url}`));
+    node.serve = (req, res) => res.end(`hello from ${identity.deviceId.slice(0, 4)} ${req.url}`);
+    const route: RequestListener = (req, res) => node.serve(req, res);
+    const http = createMeshHttpServer(route, (_req, socket) => socket.destroy());
+    const legacy = options.legacy ? createHttpServer(route) : null;
     node.listener = await startMeshListener({
       identity,
       trust,
@@ -131,7 +137,9 @@ async function mesh(names: DeviceId[], options: { trustAll?: boolean; serveHttp?
       host: "127.0.0.1",
       onConnection: (connection) => {
         node.connections.push(connection);
-        if (options.serveHttp !== false) http.emit("connection", connection.socket);
+        if (options.serveHttp === false) return;
+        if (legacy) legacy.emit("connection", connection.socket);
+        else http.accept(connection);
       },
       log: () => {},
     });
@@ -148,6 +156,7 @@ async function mesh(names: DeviceId[], options: { trustAll?: boolean; serveHttp?
       await node.listener.close();
       await relayClient.close();
       http.close();
+      legacy?.close();
     });
     nodes.push(node);
   }
@@ -307,6 +316,20 @@ describe("createMeshDialer + startMeshListener", () => {
     expect(a.dialer.agentFor(DEVICE_B)).not.toBe(agent);
   });
 
+  it("expires idle TLS sockets before old peers and drops them on a network change", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B], { legacy: true });
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    const free = once(agent, "free");
+    await (await agentFetch(agent, "/api/state")).text();
+    const [socket] = await free;
+    expect(socket.timeout).toBe(4000);
+    a.dialer.networkChanged();
+    expect(socket.destroyed).toBe(true);
+    await (await agentFetch(agent, "/api/state")).text();
+    expect(b.connections).toHaveLength(2);
+  });
+
   it("中继上看到的数据帧都是 TLS 记录，没有明文", async () => {
     const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
     const [a] = nodes as [Node, Node];
@@ -368,5 +391,334 @@ describe("createMeshDialer + startMeshListener", () => {
     expect(conn.link).toBe("relay");
     expect(loopbackProbe.hits()).toBe(0);
     conn.socket.destroy();
+  });
+});
+
+const read = async (agent: Agent) => (await agentFetch(agent, "/api/state")).text();
+const idleSockets = (agent: Agent) => Object.values(agent.freeSockets).flatMap((list) => list ?? []).filter((socket) => !socket.destroyed);
+
+describe("mesh HTTP idle budgets", () => {
+  it("uses long hints only on LAN, and caps relay sockets even with a long hint", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    const check = async (hint: string | null, timeout: number) => {
+      const free = once(agent, "free");
+      const res = await agentFetch(agent, "/api/state");
+      expect(res.headers.get("keep-alive")).toBe(hint);
+      await res.text();
+      expect((await free)[0].timeout).toBe(timeout);
+    };
+    await check("timeout=120", 119000);
+    b.serve = (_req, res) => res.setHeader("Keep-Alive", "invalid").end();
+    await check("invalid", 4000);
+    b.serve = (_req, res) => res.setHeader("Connection", "keep-alive").end();
+    await check(null, 4000);
+    expect(b.connections).toHaveLength(1);
+    a.dialer.networkChanged();
+    a.candidates = [];
+    b.serve = (_req, res) => res.end();
+    await check("timeout=5", 4000);
+    expect(a.dialer.linkOf(DEVICE_B)).toBe("relay");
+    b.serve = (_req, res) => res.setHeader("Keep-Alive", "timeout=120").end();
+    await check("timeout=120", 4000);
+    await Promise.all([read(agent), read(agent), read(agent)]);
+    expect(idleSockets(agent)).toHaveLength(1);
+    expect(b.connections.filter((c) => c.link === "relay")).toHaveLength(3);
+  });
+
+  it("honors reordered and mixed-case short Keep-Alive hints", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    for (const hint of ["max=100, timeout=2", "Timeout=2, max=100", "MAX=100, TIMEOUT = 2"]) {
+      b.serve = (_req, res) => res.setHeader("Keep-Alive", hint).end();
+      await read(agent);
+      expect(idleSockets(agent)[0]?.timeout, hint).toBe(1000);
+    }
+    b.serve = (_req, res) => res.setHeader("Keep-Alive", "max=100, Timeout=1").end();
+    await read(agent);
+    expect(idleSockets(agent)).toHaveLength(0);
+  });
+
+  it("checks out two healthy sockets before an evicted relay emits close", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    const delayed: ServerResponse[] = [];
+    b.serve = (_req, res) => { delayed.push(res); };
+    a.candidates = [];
+    const replies = Promise.all([read(agent), read(agent)]);
+    await waitFor(() => delayed.length === 2);
+    a.candidates = null;
+    const hits: string[] = [];
+    b.serve = (req, res) => {
+      hits.push(req.url!);
+      res.end(req.url);
+    };
+    await read(agent);
+    const [direct] = idleSockets(agent);
+    const first = once(agent, "free");
+    delayed[0]!.end();
+    const [evicted] = await first;
+    let closed = false;
+    evicted.once("close", () => { closed = true; });
+    const next = once(agent, "free");
+    delayed[1]!.end();
+    await next;
+    expect(evicted.destroyed).toBe(true);
+    expect(closed).toBe(false);
+    expect(direct?.destroyed).toBe(false);
+    const paths = ["/api/files/a", "/api/files/b"];
+    const reads = await Promise.all(paths.map(async (path) => (await agentFetch(agent, path)).text()));
+    expect(reads).toEqual(paths);
+    expect(hits.slice(1).sort()).toEqual(paths);
+    expect(b.connections).toHaveLength(3);
+    await replies;
+    expect(idleSockets(agent)).toHaveLength(2);
+    expect(idleSockets(agent).map((socket) => socket.timeout)).toEqual(expect.arrayContaining([4000, 119000]));
+  });
+
+  it("skips a destroyed tail before close and dials again after invalidation", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    await Promise.all([read(agent), read(agent)]);
+    const [first, last] = idleSockets(agent);
+    last!.destroy();
+    const check = async () => (await agentFetch(agent, "/api/files/only-once")).text();
+    expect(await check()).toContain("only-once");
+    expect(b.connections).toHaveLength(2);
+    agent.invalidateIdle();
+    expect(first!.destroyed).toBe(true);
+    expect(await check()).toContain("only-once");
+    expect(b.connections).toHaveLength(3);
+  });
+
+  it("keeps an old viewer working with a new server", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const old = new Agent({ keepAlive: true });
+    old.createConnection = a.dialer.agentFor(DEVICE_B).createConnection.bind(a.dialer.agentFor(DEVICE_B));
+    cleanups.push(() => old.destroy());
+    await read(old);
+    await read(old);
+    expect(b.connections).toHaveLength(1);
+    expect(idleSockets(old)[0]?.timeout).toBe(0);
+  });
+
+  it("opens a new relay channel after losing idle data while control remains connected", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    a.candidates = [];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    const open = vi.spyOn(a.relay, "openChannel");
+    await read(agent);
+    const [socket] = idleSockets(agent);
+    expect(socket?.destroyed).toBe(false);
+    (await open.mock.results[0]!.value).destroy();
+    await waitFor(() => socket!.destroyed);
+    expect(a.relay.state()).toBe("connected");
+    expect(b.relay.state()).toBe("connected");
+    expect(await read(agent)).toContain("/api/state");
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(a.dialer.linkOf(DEVICE_B)).toBe("relay");
+  });
+
+  it("retires one generation without cutting a download or clearing another peer", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B, DEVICE_C]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    const other = a.dialer.agentFor(DEVICE_C);
+    await Promise.all([read(agent), read(agent), read(other)]);
+    const [first, reused] = idleSockets(agent);
+    const [unrelated] = idleSockets(other);
+    let download!: ServerResponse;
+    b.serve = (_req, res) => {
+      download = res;
+      res.write("start");
+    };
+    const stream = await agentFetch(agent, "/download");
+    expect(reused?.timeout).toBe(0);
+    const invalidate = agent.invalidateIdle;
+    invalidate();
+    expect(first?.destroyed).toBe(true);
+    expect(reused?.destroyed).toBe(false);
+    b.serve = (_req, res) => res.end("new");
+    expect(await read(agent)).toBe("new");
+    invalidate();
+    download.end("done");
+    expect(await stream.text()).toBe("startdone");
+    await waitFor(() => reused?.destroyed);
+    expect(idleSockets(agent)).toHaveLength(1);
+    expect(unrelated?.destroyed).toBe(false);
+    a.dialer.networkChanged();
+    expect(unrelated?.destroyed).toBe(true);
+    expect(idleSockets(agent)).toHaveLength(0);
+  });
+
+  it("evicts the oldest idle connections per peer and across targets and viewers", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B, DEVICE_C, DEVICE_D]);
+    const [a, b, c, d] = nodes as [Node, Node, Node, Node];
+    const fill = (from: Node, to: Node, n: number) => Promise.all(Array.from({ length: n }, () => read(from.dialer.agentFor(to.identity.deviceId))));
+    const count = (to: Node) => idleSockets(a.dialer.agentFor(to.identity.deviceId)).length;
+    await fill(a, b, 5);
+    expect(count(b)).toBe(4);
+    const oldest = idleSockets(a.dialer.agentFor(DEVICE_B))[0]!;
+    await fill(a, c, 4);
+    expect(oldest.destroyed).toBe(false);
+    await fill(a, d, 1);
+    expect(oldest.destroyed).toBe(true);
+    expect([count(b), count(c), count(d)]).toEqual([3, 4, 1]);
+    await fill(c, b, 4);
+    await fill(d, b, 4);
+    await waitFor(() => count(b) === 0);
+    expect(b.connections.filter(({ socket }) => !socket.destroyed)).toHaveLength(8);
+  });
+
+  it.each(["idle", "streaming", "same packet"])("protects fragmented headers under inbound pressure (%s)", async (phase) => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    let previous!: ServerResponse;
+    const paths: string[] = [];
+    b.serve = (req, res) => {
+      paths.push(req.url!);
+      if (req.url === "/first") {
+        previous = res;
+        res.write("started");
+        if (phase === "idle") res.end("finished");
+      } else res.end(req.url);
+    };
+    const get = (path: string) => "GET /" + path + " HTTP/1.1\r\nHost: mesh\r\n\r\n";
+    const partial = get("second").slice(0, -2);
+    const { socket } = await a.dialer.dial(DEVICE_B);
+    let received = "";
+    socket.on("data", (chunk) => { received += chunk; });
+    socket.write(get("first") + (phase === "same packet" ? partial : ""));
+    await waitFor(() => received.includes("started"));
+    const peer = b.connections[0]!.socket;
+    if (phase !== "same packet") {
+      const data = once(peer, "data");
+      socket.write(partial);
+      await data;
+    }
+    if (phase !== "idle") previous.end("finished");
+    await waitFor(() => received.includes("finished"));
+    expect(paths).toEqual(["/first"]);
+    for (let i = 0; i < 9; i++) {
+      const idle = await a.dialer.dial(DEVICE_B);
+      const response = once(idle.socket, "data");
+      idle.socket.write(get("idle"));
+      await response;
+    }
+    expect(b.connections[1]!.socket.destroyed).toBe(true);
+    expect(peer.destroyed).toBe(false);
+    socket.write("\r\n");
+    await waitFor(() => received.includes("/second"));
+    expect(paths.filter((path) => path === "/second")).toHaveLength(1);
+    socket.destroy();
+  });
+
+  it("does not evict a pipeline, partial upload or streaming response under inbound pressure", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    let download!: ServerResponse;
+    let uploadStarted = false;
+    b.serve = (req, res) => {
+      if (req.url === "/stream") {
+        download = res;
+        res.write("start");
+      } else if (req.url === "/upload") {
+        uploadStarted = true;
+        req.resume();
+        req.on("end", () => res.end("uploaded"));
+      } else res.end("ok");
+    };
+    const send = async (request: string) => {
+      const { socket } = await a.dialer.dial(DEVICE_B);
+      const chunks: Buffer[] = [];
+      socket.on("data", (chunk) => chunks.push(chunk));
+      socket.write(request);
+      return { socket, received: (text: string) => Buffer.concat(chunks).includes(text) };
+    };
+    const get = "GET / HTTP/1.1\r\nHost: mesh\r\n\r\n";
+    const pipeline = await send(get + get.replace("/", "/stream"));
+    const upload = await send("POST /upload HTTP/1.1\r\nHost: mesh\r\nContent-Length: 2\r\n\r\na");
+    await waitFor(() => pipeline.received("start") && uploadStarted);
+    const idle: Awaited<ReturnType<typeof send>>[] = [];
+    for (let i = 0; i < 9; i++) {
+      const client = await send(get);
+      await waitFor(() => client.received("200 OK"));
+      idle.push(client);
+    }
+    await waitFor(() => idle[0]!.socket.destroyed);
+    expect(idle.filter(({ socket }) => !socket.destroyed)).toHaveLength(8);
+    download.end("done");
+    upload.socket.write("b");
+    await waitFor(() => pipeline.received("done") && upload.received("uploaded"));
+    for (const client of [pipeline, upload, ...idle]) client.socket.destroy();
+  });
+
+  it("cancels a silent reused request without replay and closes the peer on revocation", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    await Promise.all([read(agent), read(agent)]);
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    const stale = vi.fn();
+    let hits = 0;
+    b.serve = () => {
+      hits++;
+      controller.abort(reason);
+    };
+    await expect(agentFetch(agent, "/api/state", { signal: controller.signal, onStaleSocket: stale })).rejects.toBe(reason);
+    expect(hits).toBe(1);
+    expect(stale).not.toHaveBeenCalled();
+    const [remaining] = idleSockets(agent);
+    expect(remaining?.destroyed).toBe(false);
+    a.trust.remove(DEVICE_B);
+    expect(remaining?.destroyed).toBe(true);
+    await expect(read(agent)).rejects.toThrow("closed");
+  });
+
+  it("drops sibling idle sockets on a reused read deadline without replay", async () => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a, b] = nodes as [Node, Node];
+    const agent = a.dialer.agentFor(DEVICE_B);
+    await Promise.all([read(agent), read(agent)]);
+    const [sibling] = idleSockets(agent);
+    const controller = new AbortController();
+    const timeout = new DOMException("No response", "TimeoutError");
+    b.serve = () => controller.abort(timeout);
+    const stale = vi.fn();
+    await expect(agentFetch(agent, "/api/state", { signal: controller.signal, onStaleSocket: stale })).rejects.toBe(timeout);
+    expect(sibling?.destroyed).toBe(true);
+    expect(stale).not.toHaveBeenCalled();
+    b.serve = (_req, res) => res.end("awake");
+    expect(await read(agent)).toBe("awake");
+    expect(b.connections).toHaveLength(3);
+  });
+
+  it.each(["forget", "close"] as const)("discards a late relay dial after %s", async (action) => {
+    const { nodes } = await mesh([DEVICE_A, DEVICE_B]);
+    const [a] = nodes as [Node, Node];
+    a.candidates = [];
+    const open = a.relay.openChannel.bind(a.relay);
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const dial = vi.spyOn(a.relay, "openChannel").mockImplementation(async (id) => {
+      await hold;
+      return open(id);
+    });
+    const agent = a.dialer.agentFor(DEVICE_B);
+    const result = read(agent);
+    await waitFor(() => dial.mock.calls.length);
+    a.dialer[action](DEVICE_B);
+    release();
+    await expect(result).rejects.toThrow("retired");
+    expect(a.dialer.linkOf(DEVICE_B)).toBeNull();
+    await expect(read(agent)).rejects.toThrow("closed");
+    expect(dial).toHaveBeenCalledTimes(1);
   });
 });

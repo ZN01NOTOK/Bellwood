@@ -23,6 +23,8 @@ function createHubQueryClient(): QueryClient {
         retry: false,
         // Variables can hold keys and file text, so a finished write is not kept after its form closes.
         gcTime: 0,
+        // The default mode parks a write made offline and sends it by itself once the page is back.
+        networkMode: "always",
       },
     },
   });

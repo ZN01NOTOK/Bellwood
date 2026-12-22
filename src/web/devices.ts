@@ -51,11 +51,18 @@ export function deviceStatus(state: Pick<HubState, "phase" | "connection">, link
   return now - link.disconnectedAt < OFFLINE_AFTER_MS ? "reconnecting" : "offline";
 }
 
-export function isDeviceWritable(status: DeviceStatus | undefined, state: Pick<HubState, "phase" | "connection">): boolean {
-  return status === "online" && state.phase === "ready" && state.connection === "open";
+export type WriteState = Pick<HubState, "phase" | "connection" | "recovering">;
+
+/** The one rule for writing. A computer can be online and still not take writes while it is being checked. */
+export function takesWrites(state: WriteState): boolean {
+  return state.phase === "ready" && state.connection === "open" && !state.recovering;
 }
 
-/** What a screen may show and do with one computer. Unlike isDeviceWritable, `writable` needs proof that the link reaches the computer. */
+export function isDeviceWritable(status: DeviceStatus | undefined, state: WriteState): boolean {
+  return status === "online" && takesWrites(state);
+}
+
+/** What a screen may show and do with one computer. `writable` is isDeviceWritable. */
 export interface DeviceRead {
   readonly status: DeviceStatus;
   /** While online this stays at the moment it came online, so live updates do not re-render its readers. */

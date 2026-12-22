@@ -9,7 +9,7 @@ import { PROVIDERS_QUERY_KEY } from "./provider-auth-flow.ts";
 import { ACCOUNT_QUERY_KEY, claimQueryTicket, commitQueryTicket, completedWorkKey, guardedQueryFn, releaseQueryGeneration } from "./query-client.ts";
 import { retainedRead, sendForRead } from "./data-view.ts";
 import { OSAKA, SELF, TOKYO, device, print, rig, secretSnapshot, signedIn } from "./test-reads.ts";
-import { changeOf, makeConvSnapshot, makeMessage, makePersonaView, makeWorkerConversation } from "./test-utils.ts";
+import { changeOf, makeConvSnapshot, makeMessage, makePersonaView, makeWorkerConversation, reachRemote } from "./test-utils.ts";
 
 const file = (body: string): MemoryFileDetail => ({ path: "index.md", body, bytes: body.length, updatedAt: 1, rev: "1" }) as unknown as MemoryFileDetail;
 const owner = { kind: "pm", pmId: 1 } as const;
@@ -64,8 +64,9 @@ describe("revoked computers", () => {
   });
 
   it("rejects a write that answers after the same computer was removed and paired again", async () => {
-    const { qc, store, take, start } = rig();
+    const { qc, store, take, start, socketOf } = rig();
     await start();
+    await reachRemote(socketOf(TOKYO));
     const client = createClient(TOKYO);
     const save = client.putMemoryFile(owner, "index.md", { body: "old", rev: null } as never).then((res) => {
       commitMemoryFileWrite(qc, TOKYO, owner, file("old owner"), 9);

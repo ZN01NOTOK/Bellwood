@@ -5,7 +5,7 @@ import { request, type IncomingHttpHeaders, type ServerResponse } from "node:htt
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { API_PATHS, DEVICE_OFFLINE_REASON, DEVICE_OFFLINE_WS_CLOSE_CODE, WS_HEARTBEAT_TEXT, type DeviceId, type WsServerMessage } from "../../shared/index.ts";
+import { API_PATHS, DEVICE_OFFLINE_REASON, DEVICE_OFFLINE_WS_CLOSE_CODE, WS_HEARTBEAT_TEXT, WS_UPSTREAM_OPEN_TEXT, type DeviceId, type StateSnapshot, type WsServerMessage } from "../../shared/index.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../../shared/change-stream.ts";
 import { MESH_HTTP_HOST } from "../mesh/agent-fetch.ts";
 import { approveNode, loginNode, startTestMeshNode, startTestRelay, waitFor, type TestMeshNode } from "../mesh/test-helpers.ts";
@@ -289,6 +289,7 @@ describe("WebSocket 转发", () => {
       ws.socket.send(JSON.stringify({ type: "input", data: "\r" }));
       await expect.poll(() => ws.messages).toContainEqual({ type: "output", data: "ready" });
       expect(paths).toEqual([path]);
+      expect(ws.frames).not.toContain(WS_UPSTREAM_OPEN_TEXT);
     } finally {
       ws.socket.close();
     }
@@ -341,7 +342,12 @@ describe("WebSocket 转发", () => {
   function open(a: TestDevice, path: string, origin = a.url) {
     const socket = new WebSocket(`ws://127.0.0.1:${a.port}${path}`, { headers: { cookie: a.cookie, origin } });
     const messages: WsServerMessage[] = [];
-    socket.on("message", (data) => messages.push(JSON.parse(String(data)) as WsServerMessage));
+    const frames: string[] = [];
+    socket.on("message", (data) => {
+      const text = String(data);
+      frames.push(text);
+      if (text !== WS_UPSTREAM_OPEN_TEXT) messages.push(JSON.parse(text) as WsServerMessage);
+    });
     const closed = new Promise<{ code: number; reason: string }>((resolve) => socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
     const opened = new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
@@ -351,7 +357,7 @@ describe("WebSocket 转发", () => {
         reject(new Error(`HTTP ${res.statusCode}`));
       });
     });
-    return { socket, messages, closed, opened };
+    return { socket, messages, frames, closed, opened };
   }
 
   it("带 since 转发：先补齐，再收新变化；浏览器关了，对方那条也关", async () => {
@@ -410,15 +416,58 @@ describe("WebSocket 转发", () => {
     await waitFor(() => !a.mesh.isOnline(b.id));
     const ws = open(a, `/d/${b.id}${API_PATHS.ws}`);
     expect(await ws.closed).toEqual({ code: DEVICE_OFFLINE_WS_CLOSE_CODE, reason: DEVICE_OFFLINE_REASON });
+    expect(ws.frames).toEqual([]);
+  });
+
+  it("only retires the pool for an abnormal upstream change-stream close", async () => {
+    const { a, up } = await entryAndUpstream();
+    const wss = upstreamWebSocket(up);
+    const prefix = `/d/${up.id}`;
+    const agent = a.mesh.dialer.agentFor(up.id);
+    await (await a.browser(`${prefix}/api/state`)).text();
+    const generation = agent.invalidateIdle;
+    for (const path of [API_PATHS.terminalWs(randomUUID()), API_PATHS.ws]) {
+      const ws = open(a, prefix + path);
+      await ws.opened;
+      const client = await waitFor(() => [...wss.clients][0]);
+      if (path === API_PATHS.ws) ws.socket.close();
+      else client.terminate();
+      await ws.closed;
+      await waitFor(() => wss.clients.size === 0);
+      expect(agent.invalidateIdle).toBe(generation);
+    }
+    const ws = open(a, prefix + API_PATHS.ws);
+    await ws.opened;
+    (await waitFor(() => [...wss.clients][0])).terminate();
+    await ws.closed;
+    expect(agent.invalidateIdle).not.toBe(generation);
+    await waitFor(() => Object.keys(agent.freeSockets).length === 0);
+  });
+
+  it("keeps upgraded sockets through idle eviction and closes both when the device is forgotten", async () => {
+    const { a, up } = await entryAndUpstream();
+    const wss = upstreamWebSocket(up);
+    const streams = [API_PATHS.ws, API_PATHS.terminalWs(randomUUID())].map((path) => open(a, `/d/${up.id}${path}`));
+    await Promise.all(streams.map((ws) => ws.opened));
+    await waitFor(() => wss.clients.size === 2);
+    a.mesh.dialer.networkChanged();
+    for (const client of wss.clients) client.send(JSON.stringify({ type: "output", data: "active" }));
+    await waitFor(() => streams.every((ws) => ws.messages.length === 1));
+    a.mesh.dialer.forget(up.id);
+    await Promise.all(streams.map((ws) => ws.closed));
+    await waitFor(() => wss.clients.size === 0);
   });
 
   it("对方不回心跳（断网、睡着）：4502 device_offline", async () => {
     // 假上游：握手成功，但不回 pong
     const { a, up } = await entryAndUpstream(undefined, { serverOptions: { peerProxy: { pingMs: 100 } } });
     const wss = upstreamWebSocket(up, { autoPong: false });
+    const agent = a.mesh.dialer.agentFor(up.id);
+    const generation = agent.invalidateIdle;
     const ws = open(a, `/d/${up.id}${API_PATHS.ws}`);
     await ws.opened;
     expect(await ws.closed).toEqual({ code: DEVICE_OFFLINE_WS_CLOSE_CODE, reason: DEVICE_OFFLINE_REASON });
+    expect(agent.invalidateIdle).not.toBe(generation);
     for (const client of wss.clients) client.terminate();
   });
 
@@ -429,14 +478,39 @@ describe("WebSocket 转发", () => {
     return { a, peer: up };
   }
 
+  it("confirms only after the device accepts the stream, once and ahead of its first frame", async () => {
+    const { a, up } = await entryAndUpstream(undefined, { serverOptions: { peerProxy: { heartbeatMs: 20 } } });
+    const change = { seq: 1, type: "health.updated", data: { health: { key: "x", problem: null } } };
+    const wss = new WebSocketServer({ noServer: true });
+    let accept: (() => void) | undefined;
+    up.http.on("upgrade", (req, socket, head) => {
+      accept = () => wss.handleUpgrade(req, socket, head, (ws) => ws.send(JSON.stringify(change)));
+    });
+    const ws = open(a, `/d/${up.id}${API_PATHS.ws}`);
+    try {
+      await ws.opened;
+      await expect.poll(() => accept !== undefined && ws.frames.length >= 3).toBe(true);
+      expect(new Set(ws.frames)).toEqual(new Set([WS_HEARTBEAT_TEXT]));
+      accept!();
+      await expect.poll(() => ws.frames).toContain(JSON.stringify(change));
+      await sleep(50);
+      expect(ws.frames.filter((f) => f !== WS_HEARTBEAT_TEXT)).toEqual([WS_UPSTREAM_OPEN_TEXT, JSON.stringify(change)]);
+    } finally {
+      ws.socket.close();
+    }
+  });
+
+  it("announces in its own snapshot that it confirms devices", async () => {
+    const [entry] = await paired();
+    expect(((await (await entry.browser(API_PATHS.state)).json()) as StateSnapshot).server.confirmsUpstream).toBe(true);
+  });
+
   it("入口自己给浏览器那条发心跳：对方什么都不发（老版本、没变化）也一样", async () => {
     const { a, peer } = await silentUpstream({ serverOptions: { peerProxy: { heartbeatMs: 40 } } });
-    const frames: string[] = [];
     const ws = open(a, `/d/${peer.id}${API_PATHS.ws}`);
-    ws.socket.on("message", (data) => frames.push(String(data)));
     await ws.opened;
-    await expect.poll(() => frames.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(frames)).toEqual(new Set([WS_HEARTBEAT_TEXT]));
+    await expect.poll(() => ws.messages.length).toBeGreaterThanOrEqual(2);
+    expect(ws.frames.filter((f) => f !== WS_HEARTBEAT_TEXT)).toEqual([WS_UPSTREAM_OPEN_TEXT]);
     ws.socket.close();
   });
 
@@ -446,13 +520,11 @@ describe("WebSocket 转发", () => {
       socket.send(WS_HEARTBEAT_TEXT);
       socket.send(JSON.stringify(change));
     });
-    const frames: string[] = [];
     const ws = open(a, `/d/${peer.id}${API_PATHS.ws}`);
-    ws.socket.on("message", (data) => frames.push(String(data)));
     await ws.opened;
-    await expect.poll(() => frames.length).toBe(1);
+    await expect.poll(() => ws.frames.length).toBe(2);
     await sleep(50);
-    expect(frames).toEqual([JSON.stringify(change)]);
+    expect(ws.frames).toEqual([WS_UPSTREAM_OPEN_TEXT, JSON.stringify(change)]);
     ws.socket.close();
   });
 
@@ -474,5 +546,66 @@ describe("WebSocket 转发", () => {
     await sleep(20);
     expect((await a.browser(API_PATHS.logoutAll, { method: "POST" })).status).toBe(204);
     expect((await ws.closed).code).toBe(1008);
+  });
+});
+
+describe("peer HTTP recovery", () => {
+  it("redials a stale read once before headers and never replays other requests", async () => {
+    let resets = 0;
+    const { a, up, seen } = await entryAndUpstream(({ url }, res) => {
+      if (resets > 0) {
+        resets--;
+        res.socket!.destroy();
+      } else if (url.endsWith("?partial")) {
+        res.writeHead(200, { "content-type": "application/json" }).write("{", () => res.destroy());
+      } else {
+        res.writeHead(url.endsWith("?error") ? 503 : 200).end("{}");
+      }
+    });
+    const request = (path: string, init?: Parameters<typeof a.browser>[1]) => a.browser(`/d/${up.id}/api/${path}`, init);
+    const warm = async () => {
+      resets = 0;
+      expect(await (await request("state")).text()).toBe("{}");
+      seen.length = 0;
+    };
+    for (const path of ["state", "pms/1/pending-cards", "pms/1/pending-cards?view=waiting&cursor=1.0.5.50.mac", "pms/2/task-groups", "pms/1/completed", "conversations/3/messages?before=5"]) {
+      await warm();
+      resets = 1;
+      expect((await request(path)).status, path).toBe(200);
+      expect(seen.map((s) => s.url)).toEqual([`/api/${path}`, `/api/${path}`]);
+    }
+    await warm();
+    resets = 3;
+    expect((await request("state")).status).toBe(502);
+    expect(seen).toHaveLength(2);
+    expect((await request("state")).status).toBe(502);
+    expect(seen).toHaveLength(3);
+
+    for (const path of ["state?partial", "state?error", "providers/test/auth/start", "state/other", "uploads/file", "state"]) {
+      await warm();
+      if (!path.includes("?")) resets = 1;
+      const res = await request(path, path === "state" ? { headers: { range: "bytes=0-3" } } : {});
+      expect(res.status, path).toBe(path === "state?error" ? 503 : 502);
+      expect(seen, path).toHaveLength(1);
+    }
+  });
+
+  it("dials fresh for writes and leaves each lost response for reconciliation", async () => {
+    const sockets: ServerResponse["socket"][] = [];
+    const { a, up, seen } = await entryAndUpstream(({ method }, res) => {
+      sockets.push(res.socket);
+      if (method === "GET") res.end("{}");
+      else res.socket!.destroy();
+    });
+    const prefix = `/d/${up.id}/api`;
+    await (await a.browser(`${prefix}/state`)).text();
+    for (const path of ["conversations/1/messages", "providers/test/auth/submit", "uploads", "state"]) {
+      const res = await a.browser(`${prefix}/${path}`, { method: "POST", body: { id: path } });
+      expect(res.status).toBe(502);
+      expect(seen.filter((s) => s.method === "POST" && s.url === `/api/${path}`)).toHaveLength(1);
+    }
+    expect(new Set(sockets).size).toBe(5);
+    await (await a.browser(`${prefix}/state`)).text();
+    expect(sockets.at(-1)).toBe(sockets[0]);
   });
 });

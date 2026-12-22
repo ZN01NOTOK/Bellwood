@@ -51,6 +51,29 @@ describe("thinking、工具调用、工具结果", () => {
     expect(h.of("driver.error")).toEqual([]);
   });
 
+  const create = (id: string) => ({ raw: JSON.stringify({
+    type: "assistant", uuid: `use-${id}`, parent_tool_use_id: null,
+    message: { content: [{ type: "tool_use", id, name: "TaskCreate", input: { subject: id } }] },
+  }) });
+  const answer = (ids: string[], output: unknown) => ({ raw: JSON.stringify({
+    type: "user", uuid: `result-${ids.join("-")}`, parent_tool_use_id: null, tool_use_result: output,
+    message: { role: "user", content: ids.map((id) => ({ type: "tool_result", tool_use_id: id, content: "" })) },
+  }) });
+
+  it("清单创建：发起时就报给账本，回包带上编号；一条消息带多个结果时没法对应，不带编号", async () => {
+    h = makeHarness({ script: { defaultTurn: { steps: [
+      create("A"), create("B"), create("C"), answer(["C"], { task: { id: "3" } }), answer(["A", "B"], { task: { id: "1" } }), { text: "好了" },
+    ] } } });
+    const s = h.addSession();
+    await h.driver.send(s.id, user(1, "hi"));
+    await h.waitFor("turn.ended");
+    expect(h.of("agent.checklist").map((e) => e.update)).toEqual(["A", "B", "C"].map((id) =>
+      ({ kind: "request", callId: id, step: { title: id, activeTitle: null } })));
+    expect(h.of("agent.tool_result").map((e) => [e.toolUseIds, e.checklist])).toEqual([[["C"], { id: "3" }], [["A", "B"], undefined]]);
+    const types = h.events.map((e) => e.event.type);
+    expect(types.lastIndexOf("agent.checklist")).toBeLessThan(types.indexOf("agent.tool_result"));
+  });
+
   it("子任务里的 assistant、tool_result 带 parentToolUseId", async () => {
     h = makeHarness({
       script: {

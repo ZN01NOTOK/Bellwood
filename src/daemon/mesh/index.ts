@@ -157,18 +157,30 @@ function approvalView(peer: RelayDeviceView, ceremony: ApprovalCeremony | undefi
   };
 }
 
+// Repeated background snapshots would otherwise consume two relay upgrades per update.
+function isPeerSnapshot(method: string | undefined, path: string): boolean {
+  if (method === "POST") return path === API_PATHS.peerFeishuChats;
+  return method === "PUT" && (path === API_PATHS.peerFeishuInboundState || path === API_PATHS.peerFeishuApp || path === API_PATHS.peerRouterConfig);
+}
+
 function createMeshRequest(selfId: DeviceId, trust: MeshTrust, dialer: MeshDialer): Mesh["request"] {
   return async (id, path, init = {}) => {
     if (id === selfId || trust.get(id) === undefined) throw new Error("不是这个账号里的可信设备");
     const headers: Record<string, string> = { ...init.headers };
     if (init.body !== undefined) headers["content-type"] ??= "application/json";
     const timeout = AbortSignal.timeout(init.timeoutMs ?? MESH_REQUEST_TIMEOUT_MS);
-    return agentFetch(dialer.agentFor(id), path, {
+    const signal = init.signal === undefined ? timeout : AbortSignal.any([timeout, init.signal]);
+    const agent = dialer.agentFor(id);
+    const peerSnapshot = isPeerSnapshot(init.method, path);
+    const send = () => agentFetch(agent, path, {
       method: init.method ?? "GET",
+      peerSnapshot,
       headers,
       ...(init.body !== undefined ? { body: init.body } : {}),
-      signal: init.signal === undefined ? timeout : AbortSignal.any([timeout, init.signal]),
+      signal,
     });
+    // Even a peer last reached over LAN can fall back to relay on the next dial.
+    return peerSnapshot ? agent.syncSnapshot(signal, send) : send();
   };
 }
 
@@ -257,7 +269,7 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
       .slice(1)
       .filter((peer) => isOnline(peer.id) || (relayOffline && (presence.get(peer.id)?.candidates.length ?? 0) > 0));
     if (peers.length === 0) return 0;
-    if (relayOffline) dialer.networkChanged();
+    if (relayOffline) dialer.retryDirect();
     const results = await Promise.allSettled(
       peers.map(async (peer) => {
         const res = await request(peer.id, API_PATHS.peerTrust, {
@@ -466,7 +478,6 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
         inbound.delete(socket);
       }
     }
-    for (const id of [...presence.keys()]) if (trust.get(id) === undefined) dialer.forget(id);
     changed();
   });
 
@@ -523,7 +534,7 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
     }
     for (const socket of inbound.keys()) socket.destroy();
     inbound.clear();
-    for (const id of presence.keys()) dialer.forget(id);
+    dialer.forgetAll();
     presence.clear();
     relayDevices = [];
     priority = [];
@@ -616,7 +627,7 @@ export async function createMesh(options: MeshOptions): Promise<Mesh> {
   const probePeerLeaseHolder = async (name: MeshLeaseName): Promise<boolean> => {
     const peers = trust.list().slice(1);
     if (peers.length === 0) return false;
-    dialer.networkChanged();
+    dialer.retryDirect();
     const results = await Promise.allSettled(
       peers.map(async (peer) => {
         const res = await request(peer.id, API_PATHS.peerLease, { timeoutMs: MESH_LAN_PROBE_TIMEOUT_MS });

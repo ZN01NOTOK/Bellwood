@@ -373,7 +373,7 @@ function createSessionStateRefresh(
     const ended = session !== null && (session.status === "ended" || worker?.status === "ended");
     if (ended) {
       messages.stopChecklistReminderIn(p, id);
-      p.after.push(() => { reminders.forget(id); workers.forgetRoleDispatchReminder(id); });
+      p.after.push(() => { reminders.forget(id); messages.checklist.forget(id); workers.forgetRoleDispatchReminder(id); });
       if (session.role === "worker") workers.clearEndedSessionIn(p, session);
       else db.run("DELETE FROM session_background_tasks WHERE session_id = ?", id);
       if (session.status === "ended" && session.pid === null) {
@@ -505,7 +505,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     hasPendingTurnCompletions: (id) => completions.blocksSend(id),
     settleNow: (id, stopId) => settleStoppedSession(ctx, { sessions, messages, turns, workers }, id, stopId),
   });
-  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); stopSettlement.forget(id); workers.forgetRoleDispatchReminder(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
+  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); messages.checklist.forget(id); stopSettlement.forget(id); workers.forgetRoleDispatchReminder(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
   const { sessionState } = sessions;
   const sentFiles = createLedgerSentFiles(db, {
     sentFilesDir: options.sentFilesDir ?? join(dataHome, "sent-files"),
@@ -530,10 +530,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     afterUserStop: (p, session) => { workers.settleStoppedSteeredPmTurnIn(p, session); }, abortHandoverOnStop: (p, id) => handover.stopExclusiveIn(p, id),
     nextStopId: stopSettlement.nextStopId,
     stopTakenInput: (p, id, source) => turns.stopInputIn(p, id, source),
-    onHubChecklist: (p, session, event) => {
-      turns.recordOutputIn(p, session, event);
-      reminders.observe(p, session, event);
-    },
+    turns: () => turns,
+    onHubChecklist: (p, session, event) => reminders.observe(p, session, event),
   });
   const steps = createLedgerSteps(ctx);
   const tools = createLedgerTurnTools(ctx);
@@ -545,7 +543,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (session.role === "worker") steps.trim(session.id);
     },
-    projectInputStatus: messages.projectInputStatus, pendingStopSource: sessions.pendingStopSource,
+    releaseChecklist: messages.checklist.release, projectInputStatus: messages.projectInputStatus, pendingStopSource: sessions.pendingStopSource,
     failureReasonOfTurn: (session, event) => handover.failureReasonOfTurn(session, event),
   });
   const snapshotQueries = createLedgerSnapshotQueries(db, { sessionState, turnsFor: turns.summariesFor });
@@ -721,7 +719,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
            WHERE f.removed_at IS NULL AND p.status = 'active' ORDER BY f.id`,
         ).map(toProjectFolder),
         conversations, sessions, health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
-        triggers: triggers.all(), schedules: [], router: router.snapshotSlice(), fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.approvalSnapshot(),
+        triggers: triggers.all(), schedules: [], fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.waitingSnapshot(router.snapshotSlice()),
       };
     },
 
@@ -731,7 +729,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
     messagesAfter: messages.messagesAfter,
     lookupConversations: snapshotQueries.lookupConversations,
-    pendingCards: workers.pendingCards, taskGroupPage: (id, q) => q.window === undefined ? workers.taskGroupPage(id, q) : workers.workWindow(id, q),
+    pendingCards: workers.pendingCards, waitingCards: workers.waitingCards, taskGroupPage: (id, q) => q.window === undefined ? workers.taskGroupPage(id, q) : workers.workWindow(id, q),
     completedWork: (pmId, cursor, limit) => completedWorkPage(db, pmId, cursor, limit),
     currentChangeSeq: () => log.seq,
     changesSince: (seq) => log.since(seq),

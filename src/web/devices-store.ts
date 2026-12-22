@@ -25,7 +25,6 @@ export interface DevicesSnapshot {
 
 export class DevicesStore {
   private readonly hubs = new Map<DeviceKey, DeviceHub>();
-  private readonly offAccess = new Map<DeviceHub, () => void>();
   private infos: readonly DeviceInfo[] | null = null;
   private prevDevices: readonly DeviceView[] = [];
   private prevReads: ReadonlyMap<DeviceKey, DeviceRead> = new Map();
@@ -71,15 +70,18 @@ export class DevicesStore {
         refreshIfRunning,
       ),
     );
-    if (routed !== undefined && routed !== LOCAL_DEVICE) {
-      this.add(new DeviceHub(routed, this.clientFor(routed), this.changed, qc));
-    }
+    if (routed !== undefined && routed !== LOCAL_DEVICE) this.addRemote(routed);
     this.store = createStore<DevicesSnapshot>(() => this.build());
   }
 
   private add(hub: DeviceHub): DeviceHub {
     this.hubs.set(hub.key, hub);
-    this.offAccess.set(hub, hub.access.subscribe(this.changed));
+    return hub;
+  }
+
+  private addRemote(key: DeviceKey): DeviceHub {
+    const hub = this.add(new DeviceHub(key, this.clientFor(key), this.changed, this.qc));
+    hub.proxyConfirms = () => this.hub(LOCAL_DEVICE).state.server.confirmsUpstream === true;
     return hub;
   }
 
@@ -90,19 +92,14 @@ export class DevicesStore {
       this.hubs.delete(key);
       this.fingerprints.delete(key);
     }
-    for (const hub of gone) {
-      this.offAccess.get(hub)?.();
-      this.offAccess.delete(hub);
-      hub.dispose();
-    }
+    for (const hub of gone) hub.dispose();
   }
 
   private readsOf(devices: readonly DeviceView[]): ReadonlyMap<DeviceKey, DeviceRead> {
     const before = this.prevReads;
     const next = new Map<DeviceKey, DeviceRead>();
     for (const { key, status, state, lastOnlineAt } of devices) {
-      const { confirmed, recovering } = this.hubs.get(key)!.access.getState();
-      const writable = isDeviceWritable(status, state) && confirmed && !recovering;
+      const writable = isDeviceWritable(status, state);
       const old = before.get(key);
       const same = old?.status === status && old.writable === writable && (status === "online" || old.lastOnlineAt === lastOnlineAt);
       next.set(key, same ? old : { status, lastOnlineAt, writable });
@@ -131,9 +128,9 @@ export class DevicesStore {
       const status = deviceStatus(hub.state, hub.link, now);
       const lastOnlineAt = hub.link.lastOnlineAt;
       const prev = prevByKey.get(key);
-      if (prev !== undefined && prev.info === info && prev.state === hub.state && prev.status === status && prev.lastOnlineAt === lastOnlineAt) {
-        return [prev];
-      }
+      // Every upstream frame moves lastOnlineAt, which nothing reads while the device is online.
+      const sameContact = status === "online" || prev?.lastOnlineAt === lastOnlineAt;
+      if (prev !== undefined && prev.info === info && prev.state === hub.state && prev.status === status && sameContact) return [prev];
       return [{ key, info, state: hub.state, status, lastOnlineAt }];
     };
     const nextDevices = [...view(LOCAL_DEVICE, selfInfo), ...others.flatMap((info) => view(info.id, info))];
@@ -235,7 +232,7 @@ export class DevicesStore {
       });
       this.remove(gone);
       for (const [key, fingerprint] of listed) if (fingerprint !== null) this.fingerprints.set(key, fingerprint);
-      for (const key of listed.keys()) if (!this.hubs.has(key)) added.add(this.add(new DeviceHub(key, this.clientFor(key), this.changed, this.qc)));
+      for (const key of listed.keys()) if (!this.hubs.has(key)) added.add(this.addRemote(key));
       this.changed();
     });
     if (!this.running) return;
@@ -246,7 +243,8 @@ export class DevicesStore {
       if (self || hub === undefined || added.has(hub) || !online) continue;
       const { phase } = hub.state;
       // A listed computer that refused us is asked once per list, since the list is where a new pairing shows up.
-      if (phase === "unauthorized" || (phase === "error" && !prevById.get(id)?.online)) void hub.reload();
+      if (phase === "unauthorized") void hub.reload();
+      else if (!(prevById.get(id)?.online ?? phase !== "error")) hub.wake();
     }
   }
 }

@@ -3,7 +3,9 @@ import { useMutation, useMutationState, type Mutation, type QueryClient } from "
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ROUTER_STREAM_LIVE_MAX,
+  isDeviceId,
   type Attachment,
+  type DeviceId,
   type PostRouterCommandResponse,
   type PostRouterCommandTarget,
   type RetryRouterCommandRequest,
@@ -33,6 +35,7 @@ export interface RouterCommandVariables {
 export interface RouterRetryVariables extends RetryRouterCommandRequest {
   hostKey?: DeviceKey;
   commandId: RouterCommandId;
+  via: DeviceId[];
 }
 
 export interface RawRouterRetry {
@@ -71,7 +74,7 @@ export interface RouterCommandsState {
   pendingTurns: readonly RouterTurnEntry[];
   retryUnsent: (clientId: string) => void;
   retries: RouterRetries;
-  retryCommand: (commandId: RouterCommandId, fromRetryId: string | null) => void;
+  retryCommand: (command: RouterCommandRecord) => void;
 }
 
 const NO_PENDING_TURNS: readonly RouterTurnEntry[] = [];
@@ -79,6 +82,11 @@ const NO_ATTACHMENTS: Attachment[] = [];
 const NO_RETRIES: RouterRetries = {};
 const NOT_RETRYING = { retryPending: false, retryError: undefined } as const;
 const defaultClientLookup = (): HubClient => localClient;
+
+/** The other computers a command names. Whatever Router picks by itself is unknown to the page. */
+function namedDevices(selfId: string | undefined, target: PostRouterCommandTarget | undefined, unfinished: readonly { deviceId: string }[] = []): DeviceId[] {
+  return [target?.deviceId, ...unfinished.map((op) => op.deviceId)].filter((id): id is DeviceId => id !== undefined && id !== selfId && isDeviceId(id));
+}
 
 const hostKeyOf = (vars: { hostKey?: DeviceKey } | undefined): DeviceKey => vars?.hostKey ?? LOCAL_DEVICE;
 
@@ -255,6 +263,7 @@ export function pruneRouterRetryMutations(
 function useCommandRetries(
   liveTurns: readonly RouterTurnEntry[],
   qc: QueryClient,
+  selfId: string | undefined,
   hostKey: DeviceKey,
   clientForDeviceRef: { readonly current: (key: DeviceKey) => HubClient },
 ) {
@@ -262,8 +271,8 @@ function useCommandRetries(
     {
       mutationKey: ROUTER_RETRY_MUTATION_KEY,
       gcTime: Infinity,
-      mutationFn: ({ hostKey: targetHost, commandId, retryId, fromRetryId }) =>
-        clientForDeviceRef.current(targetHost ?? LOCAL_DEVICE).postRetryRouterCommand(commandId, { retryId, fromRetryId }),
+      mutationFn: ({ hostKey: targetHost, commandId, via, retryId, fromRetryId }) =>
+        clientForDeviceRef.current(targetHost ?? LOCAL_DEVICE).postRetryRouterCommand(commandId, { retryId, fromRetryId }, via),
     },
     qc,
   );
@@ -290,7 +299,9 @@ function useCommandRetries(
   }, [rawRetries, liveTurns, qc, hostKey]);
 
   const retryCommand = useCallback(
-    (commandId: RouterCommandId, fromRetryId: string | null) => {
+    (command: RouterCommandRecord) => {
+      const { id: commandId, plan } = command;
+      const fromRetryId = runRetryIdOf(command);
       const cache = qc.getMutationCache();
       const earlier = cache.findAll({
         mutationKey: ROUTER_RETRY_MUTATION_KEY,
@@ -302,9 +313,9 @@ function useCommandRetries(
       // The cache is shared by every surface, so a retry of this run on this host blocks a second POST anywhere.
       if (earlier.some((m) => m.state.status !== "error" && retryVarsOf(m)?.fromRetryId === fromRetryId)) return;
       for (const m of earlier) if (m.state.status === "success" || m.state.status === "error") cache.remove(m);
-      mutate({ hostKey, commandId, retryId: newClientId(), fromRetryId });
+      mutate({ hostKey, commandId, via: namedDevices(selfId, plan?.target, plan?.retryOps), retryId: newClientId(), fromRetryId });
     },
-    [qc, mutate, hostKey],
+    [qc, mutate, selfId, hostKey],
   );
 
   return { retries, retryCommand };
@@ -334,7 +345,7 @@ export function useRouterCommands(
           ...(vars.attachmentIds.length > 0 ? { attachmentIds: vars.attachmentIds } : {}),
           ...(vars.target !== undefined ? { target: vars.target } : {}),
           ...(vars.routerOnly === true ? { routerOnly: true } : {}),
-        }),
+        }, namedDevices(selfId, vars.target)),
     },
     qc,
   );
@@ -396,7 +407,7 @@ export function useRouterCommands(
     [qc, mutate, hostKey],
   );
 
-  const { retries, retryCommand } = useCommandRetries(liveTurns, qc, hostKey, clientForDeviceRef);
+  const { retries, retryCommand } = useCommandRetries(liveTurns, qc, selfId, hostKey, clientForDeviceRef);
 
   return useMemo(
     () => ({ send, pendingTurns, retryUnsent, retries, retryCommand }),

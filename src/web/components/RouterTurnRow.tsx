@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import { sanitizeAgentText, type ConversationId, type RouterCommandId } from "../../shared/index.ts";
+import { sanitizeAgentText, type ConversationId, type RouterCommandRecord } from "../../shared/index.ts";
 import { defaultLookOf } from "../../shared/slimes.ts";
 import { ApiError, type HubClient } from "../client.ts";
 import { DeviceScopeOf } from "../device-scope.tsx";
@@ -7,7 +7,7 @@ import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { errorLine, errorText, errorTitle, formatTime, type ErrorLike } from "../format.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { cn } from "../lib/utils.ts";
-import { canRetryCommand, runRetryIdOf, type RouterTurnDestination, type RouterTurnEntry } from "../router-stream.ts";
+import { canRetryCommand, type RouterTurnDestination, type RouterTurnEntry } from "../router-stream.ts";
 import { ChevronRight, CircleAlert } from "../ui/icons.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { ForwardReply } from "./ForwardReply.tsx";
@@ -25,7 +25,7 @@ export interface RouterTurnRowProps {
   storeForDevice: DeviceStoreLookup;
   retryPending: boolean;
   retryError: ErrorLike | undefined;
-  onRetryCommand: (commandId: RouterCommandId, fromRetryId: string | null) => void;
+  onRetryCommand: (command: RouterCommandRecord) => void;
   onRetryUnsent: (clientId: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
   onOpenWorker: (deviceKey: string, conversationId: ConversationId) => void;
@@ -171,7 +171,7 @@ export const RouterTurnRow = memo(function RouterTurnRow({
                       <button
                         type="button"
                         className={cn(TEXT_BUTTON, "px-1 text-minor font-medium text-muted-foreground")}
-                        onClick={() => onRetryCommand(command.id, runRetryIdOf(command))}
+                        onClick={() => onRetryCommand(command)}
                       >
                         Retry
                       </button>

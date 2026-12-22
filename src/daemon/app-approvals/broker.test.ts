@@ -28,7 +28,7 @@ function fixture(lookup: AppApprovalLookup = { kind: "pending", approvalId: 1, e
     getById: () => current,
     endProcess: vi.fn(() => set("expired")),
     expireDue: vi.fn(() => { set("expired"); return [1]; }),
-    listPendingSummaries: vi.fn(), decide: vi.fn(), revokeForWorkerIn: vi.fn(), endAllAtStartup: vi.fn(), pruneTerminal: vi.fn(),
+    listPendingSummaries: vi.fn(), summary: vi.fn(), decide: vi.fn(), revokeForWorkerIn: vi.fn(), endAllAtStartup: vi.fn(), pruneTerminal: vi.fn(),
   } satisfies AppApprovalStore;
   const unsubscribe = vi.fn();
   const broker = createAppApprovalBroker({ store, onRowChanged: (listener) => { changed = listener; return unsubscribe; } });

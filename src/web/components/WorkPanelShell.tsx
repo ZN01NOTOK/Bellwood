@@ -387,7 +387,7 @@ export function WorkerWorkPanel({
   const session = sessionOf(state, workerId);
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
-  const end = useMutation({ mutationFn: () => hub.client.postEndWorker(workerId), networkMode: "always" }, useHubQueryClient());
+  const end = useMutation({ mutationFn: () => hub.client.postEndWorker(workerId) }, useHubQueryClient());
   const sideChat = (c.workerView?.workerKind ?? meta?.workerKind) === "side_chat";
   const access = useWorkAccess();
   const lookup = useWorkPage(access, !mobile && workerEntityId && !sideChat && !bound ?

@@ -884,6 +884,15 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
     expect(reducer(updated, { type: "loaded", snapshot: makeSnapshot({ seq: 14 }) }).pendingCardsRev).toEqual({});
   });
 
+  it("applies a project change marked for waiting cards without disturbing another PM", () => {
+    const start = loaded({ pms: [makePm(), makePm({ id: 2 })], projects: [makeProject()] });
+    const next = applyChange(start, changeOf(12, "project.updated", { project: makeProject(), waitingCardsChanged: { pmId: 1 } }));
+    expect(next.seq).toBe(12);
+    expect(next.projects).toEqual(start.projects);
+    expect(next.conversations).toBe(start.conversations);
+    expect(next.pendingCardsRev[2]).toBeUndefined();
+  });
+
   it("router.* 与 task_graph.* 增删改收起及 pm.removed 级联清理", () => {
     let s = loaded();
     s = applyChange(

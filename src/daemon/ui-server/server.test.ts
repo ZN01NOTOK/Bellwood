@@ -42,6 +42,8 @@ import {
   type QuotaResponse,
   type RetryRouterCommandRequest,
   vendorSpec,
+  type StateSnapshot,
+  type WaitingCardsPage,
   type WsServerMessage,
 } from "../../shared/index.ts";
 import { randomUUID } from "node:crypto";
@@ -637,6 +639,49 @@ describe("GET /api/state 和 /messages?before=", () => {
     expect((await call("GET", path, { cookie: null })).statusCode).toBe(401);
     expect((await call("GET", API_PATHS.pendingCards(0))).statusCode).toBe(400);
     expect((await call("GET", path)).json()).toEqual([]);
+  });
+
+  it("pages waiting cards only when asked, keeps the plain array and checks access and parameters first", async () => {
+    const root = mkdtempSync(join(tmpdir(), "hub-waiting-cards-"));
+    const realDb = openTestDb();
+    const real = createLedger(realDb, { pmHomeRoot: join(root, "pm-home"), dataHome: root });
+    const [pm, other] = ["Lin", "Zhou"].map(name => real.createPm({ name, persona: "" })) as [ReturnType<typeof real.createPm>, ReturnType<typeof real.createPm>];
+    for (const { sessionId } of [pm, other]) for (let i = 0; i < 26; i++) real.hubCall(sessionId, "ask", { text: `Question ${i}?`, options: ["Yes", "No"] });
+    const legacy = realDb.run(`INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, created_at, updated_at)
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+      SELECT ?, ?, 'agent', 'text', 'Legacy', '{"needsUser":true}', 'ask:' || ? || ':old-' || i, i, i FROM n`, pm.conversation.id, pm.sessionId, String(pm.sessionId));
+    expect(legacy.changes).toBe(40);
+    const realApp = createUiServer({ ledger: real, token: TOKEN, staticDir, uploadsDir, sentFilesDir, port: PORT, db });
+    await realApp.ready();
+    try {
+      const get = (url: string, headers: Record<string, string> = {}) => realApp.inject({ method: "GET", url, headers: { host: HOST, cookie: COOKIE, ...headers } });
+      const waiting = API_PATHS.waitingCards(pm.pm.id);
+      expect((await realApp.inject({ method: "GET", url: waiting, headers: { host: HOST } })).statusCode).toBe(401);
+      const state = (await get(API_PATHS.state)).json() as StateSnapshot;
+      expect(state.waitingCoverage).toMatchObject({ version: 1, decisionsTruncated: true });
+      expect((await get(API_PATHS.pendingCards(pm.pm.id))).json()).toHaveLength(66);
+
+      const first = await get(waiting, { "accept-encoding": "gzip" });
+      expect(first.headers["content-encoding"]).toBe("gzip");
+      const page = JSON.parse(gunzipSync(first.rawPayload).toString("utf8")) as WaitingCardsPage;
+      expect(page.cards).toHaveLength(50);
+      const rest = (await get(API_PATHS.waitingCards(pm.pm.id, page.next))).json() as WaitingCardsPage;
+      expect(rest.cards).toHaveLength(16);
+      expect(rest.next).toBeNull();
+      expect((await get(API_PATHS.waitingCards(other.pm.id))).json()).toMatchObject({ next: null });
+
+      expect((await get(API_PATHS.waitingCards(other.pm.id, page.next))).statusCode).toBe(400);
+      expect((await get(API_PATHS.waitingCards(999))).statusCode).toBe(404);
+      expect((await get(API_PATHS.waitingCards(0))).statusCode).toBe(400);
+      for (const query of ["?view=all", "?view=", "?view=waiting&view=waiting", "?view=waiting&cursor=a&cursor=b", "?view=waiting&cursor="]) {
+        expect((await get(`${API_PATHS.pendingCards(pm.pm.id)}${query}`)).statusCode, query).toBe(400);
+      }
+    } finally {
+      await realApp.close();
+      real.close();
+      realDb.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("completed work feed route parses cursor and limit and returns 404 for unknown PM", async () => {
@@ -2668,8 +2713,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
       expect(body.router.commandsHasMore).toBe(true);
       expect(body.router.briefingsHasMore).toBe(true);
     } finally {
-      await meshBridge.close();
-      await peerUi.close();
+      await Promise.all([meshBridge.close(), peerUi.close()]);
     }
   });
 
@@ -2857,8 +2901,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
       expect(((await targetOpRes.json()) as { result: unknown }).result).toMatchObject({ kind: "pm.forward", pmId: 1, messageId: 77 });
       expect(targetOps).toHaveLength(1);
     } finally {
-      await meshBridge.close();
-      await customUi.close();
+      await Promise.all([meshBridge.close(), customUi.close()]);
     }
   });
   it("Router 发令与重试：慢规划不占着请求，立即回 planning 记录（规划多久都不会撞上网页的请求超时）", async () => {

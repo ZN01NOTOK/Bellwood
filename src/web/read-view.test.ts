@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createStore } from "zustand";
 import { ApiError } from "./client.ts";
 import {
@@ -139,16 +139,29 @@ describe("useDeviceRead", () => {
     await vi.waitFor(() => expect(local().writable).toBe(false));
   });
 
-  it("does not take an open proxy socket, or a business frame, as proof that a remote computer can be written to", async () => {
-    const { store, start, socketOf, viewOf } = rig();
+  it("lets a remote computer be written to only once its own snapshot has answered, and not while it is being checked", async () => {
+    const { store, start, socketOf, hold, take } = rig();
     await start();
-    socketOf(TOKYO).open();
+    const tokyo = () => store.reads.getState().get(TOKYO)!;
+    const seen = [tokyo().writable];
+    onTestFinished(store.reads.subscribe((reads) => {
+      const writable = reads.get(TOKYO)?.writable;
+      if (writable !== undefined && writable !== seen.at(-1)) seen.push(writable);
+    }));
+    hold(`/d/${TOKYO}/api/state`);
+    socketOf(TOKYO).accept();
+    expect(tokyo()).toMatchObject({ status: "connecting", writable: false });
     socketOf(TOKYO).push(changeOf(11, "pm.updated", { pm: makePm({ id: 1, name: "renamed" }) }));
-    await vi.waitFor(() => expect(viewOf(TOKYO)?.state.pms[0]?.name).toBe("renamed"));
-    expect(store.reads.getState().get(TOKYO)).toMatchObject({ status: "online", writable: false });
+    const first = await take(`/d/${TOKYO}/api/state`);
+    expect(tokyo().writable).toBe(false);
+    first.reply(secretSnapshot("tokyo secret", { seq: 11 }));
+    await vi.waitFor(() => expect(tokyo()).toMatchObject({ status: "online", writable: true }));
 
-    store.hub(TOKYO).access.setState({ confirmed: true });
-    expect(store.reads.getState().get(TOKYO)!.writable).toBe(true);
+    socketOf(TOKYO).push({ type: "resync" });
+    expect(tokyo()).toMatchObject({ status: "online", writable: false });
+    (await take(`/d/${TOKYO}/api/state`)).reply(secretSnapshot("caught up", { seq: 12 }));
+    await vi.waitFor(() => expect(tokyo().writable).toBe(true));
+    expect(seen).toEqual([false, true, false, true]);
     store.setDevices([]);
     expect(store.reads.getState().has(TOKYO)).toBe(false);
   });

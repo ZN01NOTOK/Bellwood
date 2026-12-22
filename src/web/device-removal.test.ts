@@ -30,7 +30,7 @@ async function opened(catchingUp: readonly string[] = []) {
     r.socketOf(key).open();
     r.socketOf(key).push({ type: "resync" });
     await r.take(`/d/${key}/api/state`);
-    expect(r.store.hub(key).access.getState().recovering).toBe(true);
+    expect(r.store.hub(key).state.recovering).toBe(true);
   }
   const { store, qc } = r;
   // Everyone who listens must find the list and the write permissions of the same moment.

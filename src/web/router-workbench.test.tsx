@@ -18,6 +18,7 @@ import {
   emptyRouterSlice,
   formatSandboxApprovalCardText,
   modelShortLabel,
+  WS_UPSTREAM_OPEN_TEXT,
   type DeviceInfo,
   type ModelCatalog,
   type RouterCommandRecord,
@@ -29,6 +30,7 @@ import {
   type TaskGraph,
 } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { DRAFTS_STORAGE_KEY, resetAutoReloadForTests } from "./auto-reload.ts";
 import { OFFLINE_AFTER_MS } from "./devices.ts";
 import {
   briefingEntryOfReport,
@@ -1558,6 +1560,105 @@ describe("时间流：指令回合", () => {
   });
 });
 
+describe("a Router message for a project on another computer", () => {
+  const tokyoSnap = () =>
+    makeSnapshot({
+      pms: [makePm({ id: 2, name: "Aqing" })],
+      projects: [makeProject({ id: 20, name: "tokyo-core", pmId: 2, conversationId: 2 })],
+      conversations: [makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 20, title: "Aqing" } })],
+    });
+  const target = { deviceId: TOKYO_ID, pmId: 2, projectId: 20 };
+  const input = () => screen.getByPlaceholderText("Tell Router, or type @ to pick a project…");
+  const chip = () => screen.queryByRole("button", { name: /Remove target/ });
+  const unsent = (text: string) => within(turnOf(text)).findByRole("button", { name: "Not sent. Click to resend" });
+
+  /** Starts the page the way a reload does, with the project already picked. */
+  function restoreDraft(): void {
+    const draft = { key: "router", text: "deploy this", pick: null, target: `${TOKYO_ID}:2`, savedAt: Date.now() };
+    window.sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts: [draft] }));
+    resetAutoReloadForTests();
+  }
+
+  /** Holds the matching requests of one computer until the returned release runs. */
+  function hold(api: FakeApi, method: string, path: string): () => void {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const real = api.fetch.getMockImplementation()!;
+    api.fetch.mockImplementation(async (at, init) => {
+      if ((init?.method ?? "GET") === method && new URL(String(at), "http://localhost").pathname === path) await gate;
+      return real(at, init);
+    });
+    return () => release();
+  }
+
+  it("is not sent when that computer needs checking during the upload, and keeps the text, file and project for a manual resend", async () => {
+    const { localApi, tokyoApi } = installFleet({ tokyo: tokyoSnap() });
+    const user = userEvent.setup();
+    await openRouter();
+    const commands = () => localApi.callsTo("POST", /^\/api\/router\/commands$/);
+    const uploads = () => localApi.callsTo("POST", /^\/api\/uploads/);
+    const finishUpload = hold(localApi, "POST", "/api/uploads");
+    await user.type(input(), "@tokyo");
+    await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
+    await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["demo"], "spec.txt", { type: "text/plain" }));
+    await user.type(input(), "deploy this");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    const finishCheck = hold(tokyoApi!, "GET", "/api/state");
+    act(() => FakeWebSocket.instances.findLast((ws) => ws.url.includes(TOKYO_ID))!.push({ type: "resync" }));
+    await act(async () => finishUpload());
+    const resend = await unsent("deploy this");
+    expect(within(turnOf("deploy this")).getByText("spec.txt")).toBeInTheDocument();
+    expect([commands().length, uploads().length]).toEqual([0, 1]);
+    await user.click(resend);
+    await unsent("deploy this");
+    expect(commands()).toHaveLength(0);
+
+    await act(async () => finishCheck());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(commands()).toHaveLength(0);
+    await user.click(await unsent("deploy this"));
+    await waitFor(() => expect(commands()).toHaveLength(1));
+    expect(commands()[0]!.body).toMatchObject({ text: "deploy this", target, attachmentIds: [expect.any(String)] });
+    expect(uploads()).toHaveLength(1);
+  });
+
+  it("is not sent to Router instead when its project is not loaded, and goes to that project once it is", async () => {
+    const { localApi, tokyoApi } = installFleet({ tokyo: tokyoSnap() });
+    const user = userEvent.setup();
+    const finishLoading = hold(tokyoApi!, "GET", "/api/state");
+    restoreDraft();
+    await openRouter();
+    const commands = () => localApi.callsTo("POST", /^\/api\/router\/commands$/);
+    expect(input()).toHaveValue("deploy this");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+    expect(input()).toHaveValue("deploy this");
+    expect([commands().length, chip() !== null]).toEqual([0, true]);
+
+    await act(async () => finishLoading());
+    await waitFor(() => expect(chip()).toHaveAccessibleName("Remove target tokyo-core"));
+    act(openSockets);
+    await waitFor(() => expect(FakeWebSocket.instances.filter((ws) => ws.url.includes(TOKYO_ID))).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(commands()).toHaveLength(1));
+    expect(commands()[0]!.body).toMatchObject({ text: "deploy this", target });
+    expect(chip()).toBeNull();
+  });
+
+  it("lets a project that never loads be removed from the message", async () => {
+    const { localApi, tokyoApi } = installFleet({ tokyo: tokyoSnap() });
+    const user = userEvent.setup();
+    hold(tokyoApi!, "GET", "/api/state");
+    restoreDraft();
+    await openRouter();
+    await user.click(screen.getByRole("button", { name: "Remove target Selected project" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)).toHaveLength(1));
+    expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)[0]!.body).not.toHaveProperty("target");
+  });
+});
+
 describe("时间流：转交回复", () => {
   const forwardTo = (deviceId: string, deviceName: string, pmId: number, pmName: string, conversationId: number, messageId: number) => [
     { deviceId, deviceName, pmId, pmName, projectId: pmId * 10, projectName: pmId === 1 ? "agent-hub" : "tokyo-svc", conversationId, messageId, ok: true, op: "pm.forward" as const },
@@ -1735,6 +1836,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
 
     // 看到就算已读：每台有未读简报的在线设备各调一次 archive-all
     await waitFor(() => expect(archiveCalls(localApi)).toHaveLength(1));
+    act(openSockets);
     await waitFor(() => expect(archiveCalls(tokyoApi!)).toHaveLength(1));
     // New 分隔线在最早一条未读上面
     const dividers = () => [...timeline().querySelectorAll("[data-new-divider]")];
@@ -2174,6 +2276,72 @@ describe("时间流：简报、已读、贴底和历史", () => {
     // 来了新简报：未读集合变了，照常发
     act(() => localSocket().push(changeOf(13, "router.item.created", { item: makeReportItem({ id: 231, summary: "又一条", links: [], createdAt: now }) })));
     await waitFor(() => expect(archiveCalls()).toHaveLength(3));
+  });
+
+  it("holds a remote read report while that computer is being checked, sends it once afterwards, and never repeats a failed one", async () => {
+    const report = (id: number) => makeReportItem({ id, summary: `unread ${id}`, links: [], createdAt: Date.now() - 30_000 });
+    const snap = (...ids: number[]) => makeSnapshot({ router: { ...emptyRouterSlice(), items: ids.map(report) } });
+    const { localApi, tokyoApi } = installFleet({ local: snap(), tokyo: snap() });
+    const settle = () => act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const reports = (api: FakeApi) => api.callsTo("POST", /^\/api\/router\/reports\/archive-all$/);
+    await openRouter();
+    await waitFor(() => expect(FakeWebSocket.instances.some((ws) => ws.url.includes(`/d/${TOKYO_ID}/`))).toBe(true));
+    act(openSockets);
+    await settle();
+    expect(reports(tokyoApi!)).toHaveLength(0);
+
+    const checks: Array<(reply: { status: number; body: unknown }) => void> = [];
+    tokyoApi!.state = () => new Promise((resolve) => checks.push(resolve));
+    const socket = FakeWebSocket.instances.findLast((ws) => ws.url.includes(`/d/${TOKYO_ID}/`))!;
+    act(() => {
+      socket.push(changeOf(11, "router.item.created", { item: report(241) }));
+      socket.push({ type: "resync" });
+    });
+    await waitFor(() => expect(checks).toHaveLength(1));
+    await settle();
+    expect(reports(tokyoApi!)).toHaveLength(0);
+
+    tokyoApi!.archiveAllRouterReports = () => ({ status: 502, body: { error: "offline", code: "device_offline" } });
+    await act(async () => checks[0]!({ status: 200, body: { ...snap(241), seq: 11 } }));
+    await waitFor(() => expect(reports(tokyoApi!)).toHaveLength(1));
+    await waitFor(() => expect(checks).toHaveLength(2), { timeout: 5_000 });
+    await act(async () => checks[1]!({ status: 200, body: { ...snap(241), seq: 11 } }));
+    await settle();
+    expect(reports(tokyoApi!)).toHaveLength(1);
+    expect(reports(localApi)).toHaveLength(0);
+  });
+
+  it("reports a remote read once more after a disconnect lost it, but not before that computer has caught up", async () => {
+    const report = (id: number) => makeReportItem({ id, summary: `unread ${id}`, links: [], createdAt: Date.now() - 30_000 });
+    const snap = () => makeSnapshot({ router: { ...emptyRouterSlice(), items: [report(240)] } });
+    const { localApi, tokyoApi } = installFleet({ local: snap(), tokyo: snap() });
+    const lost: Array<() => void> = [];
+    tokyoApi!.archiveAllRouterReports = () => new Promise((resolve) => lost.push(() => resolve({ status: 502, body: { error: "offline", code: "device_offline" } })));
+    const tokyoReports = () => tokyoApi!.callsTo("POST", /^\/api\/router\/reports\/archive-all$/);
+    const tokyoSocket = () => FakeWebSocket.instances.findLast((ws) => ws.url.includes(`/d/${TOKYO_ID}/`));
+    await openRouter();
+    await waitFor(() => expect(tokyoSocket()).toBeDefined());
+    act(openSockets);
+    await waitFor(() => expect(tokyoReports()).toHaveLength(1));
+
+    const first = tokyoSocket()!;
+    act(() => first.drop());
+    await act(async () => lost[0]!());
+    await waitFor(() => expect(tokyoSocket()).not.toBe(first), { timeout: 3_000 });
+    act(() => tokyoSocket()!.accept());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(tokyoReports()).toHaveLength(1);
+    act(() => tokyoSocket()!.push(WS_UPSTREAM_OPEN_TEXT));
+    await waitFor(() => expect(tokyoReports()).toHaveLength(2));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(tokyoReports()).toHaveLength(2);
+    expect(localApi.callsTo("POST", /^\/api\/router\/reports\/archive-all$/)).toHaveLength(1);
   });
 
   it("渲染次数守卫（第 5.3 节）：100 次无关的流式更新期间时间流 0 次重画；更新一条指令时只有那一个回合重画一次", async () => {

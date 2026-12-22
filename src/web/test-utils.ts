@@ -1,5 +1,6 @@
 // 网页测试的假后端：假 fetch（/api/*）和假 WebSocket（/api/ws），不连真服务。
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
+import { registerDeviceLink } from "./client.ts";
 import {
   AGENT_VENDORS,
   askOf,
@@ -17,6 +18,7 @@ import {
   isQuietMessage,
   parseMemoryOwnerKey,
   serverInfoFor,
+  WS_UPSTREAM_OPEN_TEXT,
   vendorLabel,
   vendorSupportsCapabilityIsolation,
   workerReportHeader,
@@ -374,7 +376,7 @@ export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     triggers: [],
     router: emptyRouterSlice(),
     activeTaskGraphs: [],
-    server: serverInfoFor("darwin"),
+    server: { ...serverInfoFor("darwin"), confirmsUpstream: true },
     ...over,
   };
 }
@@ -1412,10 +1414,16 @@ export class FakeWebSocket {
     FakeWebSocket.instances.push(this);
   }
 
-  /** 服务端接受连接。 */
-  open(): void {
+  /** The local entry accepts the socket. A remote computer is not confirmed yet. */
+  accept(): void {
     this.readyState = 1;
     this.onopen?.();
+  }
+
+  /** Reaches the computer this socket is for. For a remote one the proxy adds its proof. */
+  open(): void {
+    this.accept();
+    if (new URL(this.url).pathname.startsWith("/d/")) this.push(WS_UPSTREAM_OPEN_TEXT);
   }
 
   /** 服务端推一条。 */
@@ -1439,6 +1447,19 @@ export class FakeWebSocket {
   }
 
   send(): void {}
+}
+
+/** Reaches a remote computer and lets it answer the check that comes before the page may write to it. */
+export async function reachRemote(socket: FakeWebSocket): Promise<void> {
+  socket.open();
+  await new Promise((resolve) => setTimeout(resolve));
+}
+
+/** Stands in for a running DevicesStore in every test of the file. Without one, no remote computer takes writes. */
+export function followComputers(...ids: string[]): void {
+  beforeEach(() => {
+    for (const id of ids) registerDeviceLink(id, { writable: () => true, suspect: () => {} });
+  });
 }
 
 export function installFakeWebSocket(): void {

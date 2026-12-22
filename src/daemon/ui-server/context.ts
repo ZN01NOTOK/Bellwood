@@ -54,6 +54,7 @@ export function createUiCtx(opts: UiServerOptions): UiCtx {
   const serverInfo: ServerInfo = {
     ...(opts.serverInfo ?? { ...serverInfoFor(process.platform, { supervised: opts.selfReload !== undefined }), repoDir: ROOT_DIR }),
     ...(opts.quota ? { currentQuota: true } : {}),
+    ...(opts.peers ? { confirmsUpstream: true } : {}),
   };
   const runOpen: RunOpen =
     opts.runOpen ??

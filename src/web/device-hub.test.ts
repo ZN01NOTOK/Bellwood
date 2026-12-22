@@ -69,13 +69,26 @@ function scriptedClient(device: string | null) {
 const socketsFor = (device: string | null) =>
   FakeWebSocket.instances.filter((ws) => new URL(ws.url).pathname.startsWith("/d/") === (device !== null));
 
-async function readyHub(device: string | null, snapshot: StateSnapshot, qc?: QueryClient) {
+async function readyHub(device: string | null, snapshot: StateSnapshot, qc?: QueryClient, confirms = true) {
   const scripted = scriptedClient(device);
   const hub = new DeviceHub(device ?? LOCAL_DEVICE, scripted.client, () => {}, qc);
+  hub.proxyConfirms = () => confirms;
   hub.start();
   scripted.requests[0]!.resolve(snapshot);
   await vi.waitFor(() => expect(hub.state.phase).toBe("ready"));
   return { hub, ...scripted };
+}
+
+/** Reaches a remote device whose own snapshot then confirms the state on screen. */
+async function openRemote({ hub, requests }: { hub: DeviceHub; requests: PendingState[] }, snapshot: StateSnapshot): Promise<FakeWebSocket> {
+  const socket = socketsFor(REMOTE).at(-1)!;
+  const asked = requests.length;
+  socket.open();
+  await vi.waitFor(() => expect(requests).toHaveLength(asked + 1));
+  expect(hub.state.connection).not.toBe("open");
+  requests[asked]!.resolve(snapshot);
+  await vi.waitFor(() => expect(hub.state.connection).toBe("open"));
+  return socket;
 }
 
 const pmIds = (hub: DeviceHub) => hub.state.pms.map((pm) => pm.id);
@@ -88,7 +101,7 @@ describe("DeviceHub change stream recovery", () => {
     expect(socketsFor(null).at(-1)!.since).toBe(`${BOOT_A}:7`);
     expect(socketsFor(REMOTE).at(-1)!.since).toBe(`${BOOT_B}:7`);
     socketsFor(null).at(-1)!.open();
-    socketsFor(REMOTE).at(-1)!.open();
+    await openRemote(remote, makeSnapshot({ seq: 7, bootId: BOOT_B }));
     socketsFor(null).at(-1)!.push(healthChange(8, makeHealth()));
     socketsFor(REMOTE).at(-1)!.push(healthChange(11, makeHealth()));
     window.dispatchEvent(new Event("online"));
@@ -138,21 +151,23 @@ describe("DeviceHub change stream recovery", () => {
 
   it("fetches a full remote snapshot after resync and reconnects with its new boot even when its sequence is lower", async () => {
     installFakeWebSocket();
-    const { hub, requests } = await readyHub(REMOTE, makeSnapshot({ seq: 50, bootId: BOOT_A, pms: [makePm({ id: 1 })] }));
-    socketsFor(REMOTE).at(-1)!.open();
+    const shown = makeSnapshot({ seq: 50, bootId: BOOT_A, pms: [makePm({ id: 1 })] });
+    const remote = await readyHub(REMOTE, shown);
+    const { hub, requests } = remote;
+    await openRemote(remote, shown);
     window.dispatchEvent(new Event("online"));
     const resumed = socketsFor(REMOTE).at(-1)!;
     expect(resumed.since).toBe(`${BOOT_A}:50`);
     resumed.open();
     resumed.push({ type: "resync" });
-    await vi.waitFor(() => expect(requests).toHaveLength(2));
-    requests[1]!.resolve(makeSnapshot({ seq: 3, bootId: BOOT_B, pms: [makePm({ id: 1 }), makePm({ id: 2, name: "missed" })] }));
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    requests[2]!.resolve(makeSnapshot({ seq: 3, bootId: BOOT_B, pms: [makePm({ id: 1 }), makePm({ id: 2, name: "missed" })] }));
     await vi.waitFor(() => expect(pmIds(hub)).toEqual([1, 2]));
     expect(resumed.closedByClient).toBe(true);
     const next = socketsFor(REMOTE).at(-1)!;
     expect(next).not.toBe(resumed);
     expect(next.since).toBe(`${BOOT_B}:3`);
-    next.open();
+    await openRemote(remote, makeSnapshot({ seq: 3, bootId: BOOT_B, pms: [makePm({ id: 1 }), makePm({ id: 2, name: "missed" })] }));
     next.push(healthChange(4, makeHealth()));
     expect(hub.state.seq).toBe(4);
     hub.dispose();
@@ -332,15 +347,15 @@ describe("DeviceHub change stream recovery", () => {
 
   it.each([false, true])("resumes from the fresh snapshot after the recovery buffer fills (live draft: %s)", async (streaming) => {
     installFakeWebSocket();
-    const { hub, requests } = await readyHub(REMOTE, makeSnapshot({ seq: 1, bootId: BOOT_A }));
-    const socket = socketsFor(REMOTE).at(-1)!;
-    socket.open();
+    const remote = await readyHub(REMOTE, makeSnapshot({ seq: 1, bootId: BOOT_A }));
+    const { hub, requests } = remote;
+    const socket = await openRemote(remote, makeSnapshot({ seq: 1, bootId: BOOT_A }));
     if (streaming) socket.push({ type: "session.stream", mode: "reset", conversationId: 1, sessionId: 1, streamSeq: 1, delta: "missed commit" });
     expect(hub.streams.getSnapshot(1).active).toBe(streaming);
     socket.push({ type: "resync" });
     for (let seq = 2; seq <= CHANGE_BUFFER_SIZE + 2; seq++) socket.push(healthChange(seq, makeHealth()));
-    await vi.waitFor(() => expect(requests).toHaveLength(2));
-    requests[1]!.resolve(makeSnapshot({ seq: 600, bootId: BOOT_A }));
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    requests[2]!.resolve(makeSnapshot({ seq: 600, bootId: BOOT_A }));
     await vi.waitFor(() => expect(socketsFor(REMOTE)).toHaveLength(2));
     expect(hub.streams.getSnapshot(1).active).toBe(false);
     expect(socket.closedByClient).toBe(true);
@@ -593,7 +608,7 @@ describe("DevicesStore（zustand store 驱动）", () => {
           },
         },
       });
-      expect(qc.getQueryState(remoteHistory)?.isInvalidated).toBe(true);
+      await vi.waitFor(() => expect(qc.getQueryState(remoteHistory)?.isInvalidated).toBe(true));
       expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
       expect(qc.getQueryState(localHistory)?.isInvalidated).toBe(false);
     } finally {

@@ -103,6 +103,8 @@ export interface HubState {
   phase: Phase;
   loadError?: ErrorInfo;
   connection: ConnectionStatus;
+  /** Writes to a remote computer wait while missed changes or a hint of loss are still being checked. */
+  recovering: boolean;
   seq: number;
   bootId: string | null;
   pms: Pm[];
@@ -139,6 +141,7 @@ export const MAX_LIVE_MESSAGES = 200;
 export const initialState: HubState = {
   phase: "loading",
   connection: "connecting",
+  recovering: false,
   seq: 0,
   bootId: null,
   pms: [],
@@ -167,6 +170,7 @@ export type HubAction =
   | { type: "loadFailed"; unauthorized: boolean; error?: ErrorInfo }
   | { type: "change"; change: Change }
   | { type: "connection"; status: ConnectionStatus }
+  | { type: "recovering"; recovering: boolean }
   | { type: "olderStart"; conversationId: ConversationId }
   | { type: "olderDone"; conversationId: ConversationId; messages: Message[]; hasMore: boolean; turns?: readonly TurnSummary[] }
   | { type: "olderFailed"; conversationId: ConversationId }
@@ -852,6 +856,8 @@ export function reducer(state: HubState, action: HubAction): HubState {
       return applyChange(state, action.change);
     case "connection":
       return { ...state, connection: action.status };
+    case "recovering":
+      return { ...state, recovering: action.recovering };
     case "olderStart":
       return {
         ...state,

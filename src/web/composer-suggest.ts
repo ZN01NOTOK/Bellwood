@@ -1,7 +1,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { API_PATHS, SLOW_API_REQUEST_TIMEOUT_MS, type CommandsResponse, type ComposerCommand, type FileEntry, type FilesResponse, type WorkerPick } from "../shared/index.ts";
+import { API_PATHS, type CommandsResponse, type ComposerCommand, type FileEntry, type FilesResponse, type WorkerPick } from "../shared/index.ts";
 import type { KeyboardEvent } from "react";
+import { readJson } from "./client.ts";
 import { detectComposerTrigger, insertSelection, rankCommands, removeLeadingCommand, splitPath } from "./composer-trigger.ts";
 import { ADD_PROVIDER_LABEL, useModelCatalogs } from "./models.tsx";
 import { useHubQueryClient } from "./query-client.ts";
@@ -29,20 +30,14 @@ function sourceKeyOf(source: ComposerSource | undefined): number {
   return id;
 }
 
-async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
-  const res = await fetch(url, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(SLOW_API_REQUEST_TIMEOUT_MS)]) });
-  if (!res.ok) throw new Error(`Request failed (${res.status})`);
-  return (await res.json()) as T;
-}
-
 export function conversationSource(
   conversationId: number,
   url: (path: string) => string = (path) => path,
   hubCommands?: readonly ComposerCommand[],
 ): ComposerSource {
   return {
-    commands: async (signal) => (await getJson<CommandsResponse>(url(API_PATHS.commands(conversationId)), signal)).commands,
-    files: (query, signal) => getJson<FilesResponse>(url(API_PATHS.files(conversationId, query)), signal),
+    commands: async (signal) => (await readJson<CommandsResponse>(url(API_PATHS.commands(conversationId)), signal)).commands,
+    files: (query, signal) => readJson<FilesResponse>(url(API_PATHS.files(conversationId, query)), signal),
     hubCommands,
   };
 }

@@ -15,6 +15,7 @@ import {
   bundledModelCatalog,
   emptyRouterSlice,
   serverInfoFor,
+  WS_UPSTREAM_OPEN_TEXT,
   type ConversationSnapshot,
   type DeviceInfo,
   type Message,
@@ -84,7 +85,7 @@ function snapshot(platform: string, pms: Pm[], conversations: ConversationSnapsh
     schedules: [],
     router: emptyRouterSlice(),
     activeTaskGraphs: [],
-    server: serverInfoFor(platform),
+    server: { ...serverInfoFor(platform), confirmsUpstream: true },
   };
 }
 
@@ -146,6 +147,7 @@ function routes(prefix: string, state: StateSnapshot, platform: string, isTokyo:
     // 跟真的一样发心跳：不然网页 WS_STALE_MS 收不到消息就当断了重连
     keepAlive(socket);
     if (isTokyo) {
+      socket.send(WS_UPSTREAM_OPEN_TEXT);
       tokyoSockets.add(socket);
       socket.on("close", () => tokyoSockets.delete(socket));
     }

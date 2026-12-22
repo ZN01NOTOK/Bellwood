@@ -633,10 +633,10 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
       router: { ...initialState.router, items: Array.from({ length: 200 }, (_, i) => report(200 - i, 2, 2, 45_000 + (200 - i))) },
     };
     const devices = (l: HubState): RouterStreamDeviceInput[] => [
-      { key: "", name: "Mac", self: true, online: true, state: l },
-      { key: TOKYO_ID, name: "Tokyo", self: false, online: true, state: remote },
+      { key: "", name: "Mac", self: true, online: true, link: "writable", state: l },
+      { key: TOKYO_ID, name: "Tokyo", self: false, online: true, link: "writable", state: remote },
       // 还没连上的设备不许击穿缓存
-      { key: "osaka-id", name: "Osaka", self: false, online: false, state: initialState },
+      { key: "osaka-id", name: "Osaka", self: false, online: false, link: "lost", state: initialState },
     ];
 
     const firstDevice = routerStreamOf(local);

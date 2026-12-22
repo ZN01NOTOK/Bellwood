@@ -15,6 +15,7 @@ import {
   changeOf,
   installFakeNotification,
   installFakeWebSocket,
+  reachRemote,
   makeConvSnapshot,
   makeConversation,
   makeMessage,
@@ -85,7 +86,7 @@ async function boot(fleet: Fleet, { connect = true }: { connect?: boolean } = {}
   act(() => lastSocket("local").open());
   if (connect && !fleet.offline && fleet.devices && fleet.devices.length > 1) {
     await waitFor(() => expect(sockets("tokyo")).toHaveLength(1));
-    act(() => lastSocket("tokyo").open());
+    await act(() => reachRemote(lastSocket("tokyo")));
   }
 }
 
@@ -1170,7 +1171,7 @@ it.each(["Info", "sidebar"])("moves both desktop controls from %s and restores a
   expect(screen.queryByRole("alert")).toBeNull();
   act(() => lastSocket("tokyo").push(changeOf(11, "pm.updated", { pm })));
   expect(button("Unpin project")).toBeEnabled();
-  expect(fleet.remote.callsTo("GET", /\/state$/)).toHaveLength(1);
+  expect(fleet.remote.callsTo("GET", /\/state$/)).toHaveLength(2);
   expect(fleet.local.callsTo("PUT", /\/pin$/)).toHaveLength(0);
 });
 

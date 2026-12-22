@@ -3,7 +3,7 @@ import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from ".
 import {
   MAX_PENDING_CARDS_PER_PM, PENDING_APP_APPROVALS_SNAPSHOT_MAX, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX, ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX,
   WAITING_ASK_QUESTION_CHARS, WAITING_CARDS_CURSOR_MAX, WAITING_CARDS_PAGE_BYTES, WAITING_CARDS_PAGE_SIZE,
-  type LedgerErrorCode, type PmId, type SessionId, type WaitingCardRow, type WaitingCardsPage,
+  askOf, type Change, type LedgerErrorCode, type PmId, type SessionId, type WaitingCardRow, type WaitingCardsPage,
 } from "../../shared/index.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
@@ -158,7 +158,7 @@ describe("waiting card pages", () => {
     expect(cards.every(c => c.question.length > 0 && c.question.length <= WAITING_ASK_QUESTION_CHARS + 1)).toBe(true);
 
     f.ledger.resolveRouterItem(itemId, { optionIndex: 0, clientId: "decision" });
-    f.ledger.decideSandboxApproval!(sandbox.approvalId, { decision: "reject", clientId: "sandbox" });
+    f.ledger.decideSandboxApproval!(sandbox.approvalId, { decision: "approve", clientId: "sandbox" });
     f.ledger.decideAppApproval!(app.id, { decision: "deny", clientId: "app" });
     expect(readAll(f.ledger, f.pm.pm.id).cards).toEqual([]);
   });
@@ -248,5 +248,88 @@ describe("waiting card pages", () => {
     });
     expect(overflow).toBe("conflict");
     expect(got.size).toBe(MAX_PENDING_CARDS_PER_PM);
+  });
+});
+
+/** The project a change can affect, using only what the change and the client's conversation list carry. */
+function waitingPmOf(change: Change): PmId | null {
+  switch (change.type) {
+    case "project.updated": return change.data.waitingCardsChanged?.pmId ?? null;
+    case "worker.ended": return change.data.pmId;
+    case "router.item.created":
+    case "router.item.updated": return change.data.item.kind === "decision" ? change.data.item.pmId : null;
+    case "message.created":
+    case "message.updated": return askOf(change.data.message) === null ? null
+      : f.db.get<{ pm_id: number }>("SELECT pm_id FROM conversations WHERE id = ?", change.data.message.conversationId)!.pm_id;
+    default: return null;
+  }
+}
+
+describe("changes to cards without a chat message", () => {
+  const appCard = () => {
+    const { workerId } = f.sandboxed(true);
+    f.requestApp(workerId, "com.apple.calculator");
+    const { id, messageId } = f.ledger.snapshot().pendingAppApprovals![0]!;
+    return { workerId, id, messageId };
+  };
+  const cases: Record<string, () => { messageId: number | null; settle: () => void }> = {
+    "an answered question": () => {
+      const { itemId, messageId } = f.ask(f.pm.sessionId, "Ship it?");
+      return { messageId, settle: () => f.ledger.resolveRouterItem(itemId, { optionIndex: 0, clientId: "a" }) };
+    },
+    "a closed question": () => {
+      const { itemId, messageId } = f.ask(f.pm.sessionId, "Ship it?");
+      return { messageId, settle: () => f.hub("ask.close", { itemId }) };
+    },
+    "an approved sandbox": () => {
+      const { approvalId } = f.sandboxed(false);
+      return { messageId: f.ledger.snapshot().pendingSandboxApprovals![0]!.messageId, settle: () => f.ledger.decideSandboxApproval!(approvalId, { decision: "approve", clientId: "a" }) };
+    },
+    "a rejected sandbox": () => {
+      const { approvalId } = f.sandboxed(false);
+      return { messageId: f.ledger.snapshot().pendingSandboxApprovals![0]!.messageId, settle: () => f.ledger.decideSandboxApproval!(approvalId, { decision: "reject", clientId: "a" }) };
+    },
+    "a Worker ended before its sandbox decision": () => {
+      const { workerId } = f.sandboxed(false);
+      return { messageId: f.ledger.snapshot().pendingSandboxApprovals![0]!.messageId, settle: () => f.hub("worker.end", { workerId }) };
+    },
+    "an allowed app": () => { const card = appCard(); return { ...card, settle: () => f.ledger.decideAppApproval!(card.id, { decision: "allow", clientId: "a" }) }; },
+    "a denied app": () => { const card = appCard(); return { ...card, settle: () => f.ledger.decideAppApproval!(card.id, { decision: "deny", clientId: "a" }) }; },
+    "an app whose process exited": () => { const card = appCard(); return { ...card, settle: () => f.ledger.appApprovals.processEnded(f.sessionOf(card.workerId), "process") }; },
+    "an app whose Worker ended": () => { const card = appCard(); return { ...card, settle: () => f.hub("worker.end", { workerId: card.workerId }) }; },
+  };
+
+  it.each(Object.keys(cases).flatMap(name => [[name, true], [name, false]] as const))("tells every client which project lost %s (message gone: %s)", (name, gone) => {
+    f.legacy(60);
+    const other = f.ledger.createPm({ name: "Other", persona: "" });
+    const { messageId, settle } = cases[name]!();
+    if (gone) deleteMessage(messageId!);
+    const first = f.ledger.waitingCards(f.pm.pm.id, null);
+    const before = readAll(f.ledger, f.pm.pm.id).cards.length;
+    const seen: Change[][] = [[], []];
+    const stop = seen.map(list => f.ledger.onChange(change => list.push(change)));
+    try { settle(); } finally { for (const off of stop) off(); }
+
+    for (const list of seen) {
+      const scoped = list.filter(change => waitingPmOf(change) !== null);
+      expect(new Set(scoped.map(waitingPmOf))).toEqual(new Set([f.pm.pm.id]));
+      expect(scoped.at(-1)!.seq).toBeGreaterThan(first.seq);
+      expect(list.filter(change => change.type === "project.updated" && change.data.waitingCardsChanged).length).toBeLessThanOrEqual(1);
+    }
+    if (!gone) expect(seen[0]!.some(change => change.type === "project.updated")).toBe(false);
+    expect(first.next === null ? first.seq : f.ledger.waitingCards(f.pm.pm.id, first.next).seq).toBe(first.seq);
+    const after = readAll(f.ledger, f.pm.pm.id);
+    expect(after.cards).toHaveLength(before - 1);
+    expect(after.pages[0]!.seq).toBeGreaterThan(first.seq);
+    expect(f.ledger.waitingCards(other.pm.id, null).cards).toEqual([]);
+  });
+
+  it("does not republish a project while its manager is being archived", () => {
+    deleteMessage(appCard().messageId!);
+    const seen: Change[] = [];
+    const stop = f.ledger.onChange(change => seen.push(change));
+    try { f.ledger.archivePm(f.pm.pm.id); } finally { stop(); }
+    expect(seen.some(change => change.type === "worker.ended")).toBe(true);
+    expect(seen.some(change => change.type === "project.updated")).toBe(false);
   });
 });

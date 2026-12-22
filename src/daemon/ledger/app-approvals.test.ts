@@ -114,6 +114,19 @@ describe("application approval ledger", () => {
       await expect(Promise.all([first, second])).resolves.toEqual(["accept", "accept"]);
     } finally { control.abort(); }
   });
+  it("announces a request without a message to its project when it opens and expires, but not when it is attached to", () => {
+    const store = f.store();
+    const worker = f.start();
+    const scopes: unknown[] = [];
+    f.ctx.subscribe(f.ctx.changeListeners, change => scopes.push(change.type === "project.updated" && change.data.waitingCardsChanged));
+    pendingId(store.openOrAttach(f.request(worker.id)));
+    expect(scopes).toEqual([{ pmId: f.pm.pm.id }]);
+    pendingId(store.openOrAttach(f.request(worker.id, { requestKey: "request-2" })));
+    expect(scopes).toHaveLength(1);
+    f.advance(APP_APPROVAL_WAIT_MAX_MS);
+    expect(store.expireDue(f.now())).toHaveLength(1);
+    expect(scopes).toEqual([{ pmId: f.pm.pm.id }, { pmId: f.pm.pm.id }]);
+  });
   it("stops opening cards past the per-Worker pending and total caps", () => {
     const store = f.store();
     const worker = f.start();

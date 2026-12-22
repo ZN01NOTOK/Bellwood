@@ -396,6 +396,50 @@ it.each(["accept", "decline", "closed"])("tracks the last native permission chec
   else checkNotice(id);
 });
 
+it.each([true, false])("offers only decisions a waiting native request can receive (message present: %s)", async present => {
+  const { state, request, allow, notices } = appFixture();
+  const written: string[] = [];
+  const stdin = new PassThrough();
+  stdin.on("data", line => written.push(JSON.parse(line).result.action));
+  const answer = answerCodexAppApproval({ state, request: request("1"), requestId: 1, gate: f.ledger.appApprovals, stdin });
+  const read = () => f.ledger.waitingCards(f.pm.pm.id, null);
+  const offered = () => read().cards.map(card => card.origin === "app" && card.approval.decisions);
+  expect(offered()).toEqual([["allow", "deny"]]);
+  const card = f.ledger.snapshot().pendingAppApprovals![0]!;
+  if (!present) f.db.run("DELETE FROM messages WHERE id = ?", card.messageId);
+
+  const before = read();
+  const expected = present ? ["allow", "deny"] : ["deny"];
+  expect(offered()).toEqual([expected]);
+  expect(f.ledger.snapshot().pendingAppApprovals![0]!.decisions).toEqual(expected);
+  if (present) {
+    expect(allow(card.id).approval.status).toBe("allowed");
+    allow(card.id);
+  } else {
+    expect(() => allow(card.id)).toThrow(/card not found/);
+    expect(() => allow(card.id)).toThrow(/card not found/);
+    expect(read()).toEqual(before);
+    expect(w.appApprovals.store.getById(card.id)).toMatchObject({ status: "pending", decidedBy: null, decisionClientId: null });
+    expect(written).toEqual([]);
+    f.ledger.decideAppApproval!(card.id, { decision: "deny", clientId: "no" });
+  }
+  await answer;
+  expect(written).toEqual([present ? "accept" : "decline"]);
+  expect(notices()).toEqual([]);
+  expect(read().cards).toEqual([]);
+  expect(read().seq).toBeGreaterThan(before.seq);
+});
+
+it("keeps the offer at deny for a card whose message names another approval", () => {
+  const { ask, allow } = appFixture();
+  void ask("first");
+  const card = f.ledger.snapshot().pendingAppApprovals![0]!;
+  f.db.run("UPDATE messages SET meta = json_set(meta, '$.appApprovalRef.approvalId', 99) WHERE id = ?", card.messageId);
+  expect(f.ledger.snapshot().pendingAppApprovals![0]!.decisions).toEqual(["deny"]);
+  expect(() => allow(card.id)).toThrow(/card not found/);
+  expect(w.appApprovals.store.getById(card.id)!.status).toBe("pending");
+});
+
 function blockedGrant() {
   const { state, e, allow, queued, notices, request } = appFixture();
   let finish!: (error?: Error) => void;

@@ -23,6 +23,7 @@ import {
   formatSandboxApprovalCardText,
 } from "../../shared/index.ts";
 import { fail, type LedgerContext, type Pending } from "./context.ts";
+import { waitingCardsChangedIn } from "./projects.ts";
 
 export interface SandboxApprovalsDeps {
   ctx: LedgerContext;
@@ -186,6 +187,7 @@ export function createSandboxApprovalStore(deps: SandboxApprovalsDeps): SandboxA
         const next = byId(id)!;
         if (approve) deps.onApprovedIn(p, toApproval(next));
         else deps.onRejectedIn(p, toApproval(next));
+        if (row.messageId === null) waitingCardsChangedIn(db, p, row.workerId);
         const final = byId(id)!;
         return { approval: toApproval(final), workerStatus: final.workerStatus };
       });

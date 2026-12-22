@@ -1,6 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { AppApprovalRecord } from "../../shared/app-approval.ts";
-import { formatAppApprovalCardText } from "../../shared/app-approval.ts";
+import { formatAppApprovalCardText, type AppApprovalSummary } from "../../shared/app-approval.ts";
 import type { MessageId, PmId, TaskGraphId, TaskNodeKey } from "../../shared/domain.ts";
 import {
   MAX_PENDING_CARDS_PER_PM, WAITING_ASK_QUESTION_CHARS, WAITING_CARDS_CURSOR_MAX, WAITING_CARDS_PAGE_BYTES, WAITING_CARDS_PAGE_SIZE,
@@ -8,7 +7,6 @@ import {
 import type { RouterDecisionItem } from "../../shared/router.ts";
 import { formatSandboxApprovalCardText, type SandboxApprovalRecord } from "../../shared/sandbox-approval.ts";
 import { WAITING_CARD_ORIGINS, type PendingCard, type WaitingCardRow, type WaitingCardsPage } from "../../shared/waiting-cards.ts";
-import { appApprovalSummary } from "./app-approvals.ts";
 import { fail, type LedgerContext } from "./context.ts";
 import { readRouterItem, takeWithinBytes } from "./router.ts";
 import { sandboxApprovalSummary } from "./sandbox-approvals.ts";
@@ -124,7 +122,7 @@ export function pendingCardsOfPm(ctx: LedgerContext, pmId: PmId): PendingCard[] 
 
 interface ApprovalReaders {
   sandbox: { getById(id: number): SandboxApprovalRecord | null };
-  app: { getById(id: number): AppApprovalRecord | null };
+  app: { summary(id: number): AppApprovalSummary };
 }
 
 interface Position {
@@ -160,10 +158,10 @@ function waitingRow(ctx: LedgerContext, approvals: ApprovalReaders, row: CardRow
       };
     }
     case "app": {
-      const record = approvals.app.getById(id)!;
+      const approval = approvals.app.summary(id);
       return {
-        origin: "app", approvalId: id, askMessageId, expiresAt: record.expiresAt, approval: appApprovalSummary(record),
-        question: row.question ?? clip(formatAppApprovalCardText(record)), createdAt: row.createdAt ?? record.createdAt,
+        origin: "app", approvalId: id, askMessageId, expiresAt: approval.expiresAt, approval,
+        question: row.question ?? clip(formatAppApprovalCardText(approval)), createdAt: row.createdAt ?? approval.createdAt,
       };
     }
   }

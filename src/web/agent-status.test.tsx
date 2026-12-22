@@ -165,9 +165,9 @@ describe("MessageList turn status below reply text", () => {
     expect(statusLine().closest("[data-turn]")).not.toHaveTextContent("旧回复");
   });
 
-  it("uses the desktop Work metadata scale and secondary color for activity", () => {
+  it("uses the body prose type and secondary color for activity", () => {
     list([makeUserMessage({ id: 1, text: "做点事" })]);
-    expect(statusLine()).toHaveClass("type-work-meta", "text-muted-foreground");
+    expect(statusLine()).toHaveClass("type-prose", "text-muted-foreground");
   });
 
   it("renders turn.steer_interrupted as a standalone neutral system notice row in MessageList", () => {

@@ -176,7 +176,7 @@ export const TurnProgress = memo(function TurnProgress({
 }: TurnProgressProps): React.ReactNode {
   const [actionOpen, setActionOpen] = useState(false);
   const [endedOpen, setEndedOpen] = useState(false);
-  const secondary = useMobileShell() ? "text-minor text-muted-foreground" : "type-work-meta text-muted-foreground";
+  const secondary = useMobileShell() ? "text-minor text-muted-foreground" : "type-prose text-muted-foreground";
   const view = resolveTurnProgressView({ progress, running, hasStatus: status !== null, workedForMs, showDuration });
   if (view.kind === "hidden") return null;
   if (view.kind === "running") {

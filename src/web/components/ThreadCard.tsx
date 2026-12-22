@@ -62,7 +62,7 @@ export function ThreadCard({ messageId, highlighted, line, open, createdAt, vend
         aria-label={ariaLabel}
         className={cn(
           "group touch-target flex h-6.5 w-full cursor-pointer items-center gap-2 rounded-pill px-3.5 in-[[data-shell=mobile]]:pl-0 text-left transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 motion-reduce:transition-none pointer-coarse:h-11",
-          mobile ? "text-minor" : "type-work-title",
+          mobile && "text-minor",
           open ? "bg-open" : "hover:bg-hover",
         )}
         onClick={() => onOpen(line.workerConversationId)}
@@ -70,7 +70,7 @@ export function ThreadCard({ messageId, highlighted, line, open, createdAt, vend
         {mobile && tone !== "neutral" && <span data-dot={tone} aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", PHONE_DOT[tone])} />}
         {completed && <WorkStatusIcon status="done" />}
         <div className="flex min-w-0 flex-1 items-baseline gap-2.5 leading-5">
-          <span className="min-w-0 truncate text-foreground" title={cleanTitle}>
+          <span className={cn("min-w-0 truncate text-foreground", !mobile && "type-meta")} title={cleanTitle}>
             {cleanTitle}
           </span>
           {showReport && <span className="ml-auto max-w-[50%] shrink-0 truncate type-work-meta text-muted-foreground" title={report}>{report}</span>}

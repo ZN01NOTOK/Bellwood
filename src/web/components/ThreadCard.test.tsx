@@ -26,13 +26,14 @@ describe("ThreadCard", () => {
     expect(container.querySelector("[data-slot='avatar']")).toBeNull();
   });
 
-  it("uses the Work title and metadata scales and keeps a hairline when joined", () => {
+  it("uses the compact title and Work metadata scales and keeps a hairline when joined", () => {
     const line = { workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "report", status: "done", summary: "ok" } as const;
     const { container, rerender } = render(<ThreadCard line={line} open={false} onOpen={vi.fn()} />);
     const article = container.querySelector("article[data-worker-report]");
     expect(article).toHaveClass("mt-4");
     expect(article).not.toHaveClass("border-t");
-    expect(screen.getByRole("button")).toHaveClass("h-6.5", "type-work-title");
+    expect(screen.getByRole("button")).toHaveClass("h-6.5");
+    expect(screen.getByText("Build")).toHaveClass("type-meta", "text-foreground");
     expect(container.querySelector("[data-slot='avatar']")).toBeNull();
     expect(screen.getByText("Reported")).toHaveClass("type-work-meta", "shrink-0");
     expect(container.querySelector("[data-dot]")).toBeNull();

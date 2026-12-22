@@ -82,7 +82,7 @@ export const AskCard = memo(function AskCard({
   const answerNote = card.answerNote ?? submitted?.note;
   const answered = card.answered || submitted !== null;
   const disabled = answered || (gateRef === undefined && !onAnswerAsk) || decideMutation.isPending;
-  const pressRef = useAskPress(mobile && !disabled, messageId);
+  const pressRef = useAskPress(mobile && !disabled, messageId, card.options.length);
   const { title: cardTitle, body: cardBody } = useMemo(() => splitCardTitle(card.question), [card.question]);
   const showUnsentDraft =
     answered &&

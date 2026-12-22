@@ -22,38 +22,52 @@ function trackPosition(card: HTMLElement, sample: () => void) {
   };
 }
 
-export function useAskPress(enabled: boolean, messageId: number) {
+const ANSWER_BUTTON = "[data-ask-option], [data-card-reply] button";
+
+function trackAnswers(card: HTMLElement) {
+  const buttons = card.querySelectorAll<HTMLButtonElement>(ANSWER_BUTTON);
+  const positions = new Map<Element, { rect: DOMRect; movedAt: number }>();
+  const sample = () => {
+    const now = performance.now();
+    for (const button of buttons) {
+      const rect = button.getBoundingClientRect();
+      const last = positions.get(button)?.rect;
+      if (rect.top !== last?.top || rect.left !== last.left || rect.width !== last.width || rect.height !== last.height) {
+        positions.set(button, { rect, movedAt: now });
+      }
+    }
+  };
+  const stop = trackPosition(card, sample);
+  return { sample, stop, positions };
+}
+
+export function useAskPress(enabled: boolean, messageId: number, optionCount: number) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const card = ref.current;
     if (!card || !enabled) return;
-    let position: DOMRect | undefined;
-    let movedAt = 0;
-    let pressedAt = -Infinity;
-    const sample = () => {
-      const rect = card.getBoundingClientRect();
-      if (rect.top !== position?.top || rect.left !== position.left) {
-        position = rect;
-        movedAt = performance.now();
-      }
-    };
-    const cancel = () => { pressedAt = -Infinity; };
+    const { sample, stop, positions } = trackAnswers(card);
+    let press: { button: Element; at: number } | undefined;
+    const cancel = () => { press = undefined; };
     const down = (event: PointerEvent) => {
       if (event.pointerType === "touch" && !event.isPrimary) return cancel();
+      const button = event.target instanceof Element && event.target.closest(ANSWER_BUTTON);
+      if (!button) return cancel();
       sample();
-      pressedAt = Math.min(event.timeStamp, performance.now());
+      press = { button, at: Math.min(event.timeStamp, performance.now()) };
     };
     const click = (event: MouseEvent) => {
       if (event.detail === 0 || !(event.target instanceof Element)) return;
-      if (!event.target.closest("[data-ask-option], [data-card-reply] button")) return;
+      const button = event.target.closest(ANSWER_BUTTON);
+      if (!button) return;
       sample();
-      if (pressedAt - movedAt < MOBILE_ASK_SETTLE_MS) {
+      const position = positions.get(button);
+      if (!position || press?.button !== button || press.at - position.movedAt < MOBILE_ASK_SETTLE_MS) {
         event.preventDefault();
         event.stopPropagation();
       }
       cancel();
     };
-    const stop = trackPosition(card, sample);
     card.addEventListener("pointerdown", down, true);
     card.addEventListener("pointercancel", cancel, true);
     card.addEventListener("click", click, true);
@@ -63,6 +77,6 @@ export function useAskPress(enabled: boolean, messageId: number) {
       card.removeEventListener("pointercancel", cancel, true);
       card.removeEventListener("click", click, true);
     };
-  }, [enabled, messageId]);
+  }, [enabled, messageId, optionCount]);
   return ref;
 }

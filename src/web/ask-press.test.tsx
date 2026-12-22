@@ -15,9 +15,16 @@ function setup(mobile = true) {
   const card = { question: "Which copies?", options: ["Keep both copies", "Delete one", "Delete both copies"], answered: false };
   render(<AskCard card={card} messageId={1} files={[]} deliverables={[]} onAnswerAsk={answer} />);
   const keep = screen.getByRole("button", { name: /Keep both/ });
+  const second = screen.getByRole("button", { name: /Delete one/ });
   const remove = screen.getByRole("button", { name: /Delete both/ });
-  const rect = vi.spyOn(keep.closest("[data-ask-card]")!, "getBoundingClientRect");
-  const move = (top: number) => rect.mockReturnValue(new DOMRect(0, top, 360, 300));
+  const frame = keep.closest("[data-ask-card]")!;
+  const move = (top: number) => {
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(12, top, 366, 335));
+    for (const [index, button] of [keep, second, remove].entries()) {
+      vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(16, top + 123 + index * 48, 358, 44));
+    }
+  };
+  move(464);
   const advance = (ms: number) => vi.advanceTimersByTime(ms);
   const tap = async (button: HTMLElement, hold = 0) => {
     fireEvent.pointerDown(button);
@@ -25,8 +32,46 @@ function setup(mobile = true) {
     fireEvent.pointerUp(button);
     await act(async () => { fireEvent.click(button, { detail: 1 }); });
   };
-  return { answer, keep, remove, move, advance, tap };
+  return { answer, keep, second, remove, move, advance, tap };
 }
+
+it("blocks the old Keep coordinate when wrapping moves Delete over it without moving the card origin", async () => {
+  const { answer, keep, second, advance, tap } = setup();
+  advance(800);
+  const y = keep.getBoundingClientRect().top + 32;
+  vi.spyOn(keep, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 562, 488, 44));
+  vi.spyOn(second, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 610, 488, 44));
+  expect(y).toBeGreaterThan(second.getBoundingClientRect().top);
+  expect(y).toBeLessThan(second.getBoundingClientRect().bottom);
+  advance(180);
+  await tap(second, 700);
+  expect(answer).not.toHaveBeenCalled();
+  await tap(keep);
+  expect(answer).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ choice: "Keep both copies" }));
+});
+
+it("guards a growing option even when its own top and left stay fixed", async () => {
+  const { answer, keep, advance, tap } = setup();
+  advance(800);
+  vi.spyOn(keep, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 587, 358, 68));
+  await tap(keep);
+  expect(answer).not.toHaveBeenCalled();
+  advance(500);
+  await tap(keep);
+  expect(answer).toHaveBeenCalledOnce();
+});
+
+it("guards a shifted note submit button without delaying a stationary option", async () => {
+  const { answer, keep, advance, tap } = setup();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Keep both" } });
+  const send = screen.getByRole("button", { name: "Send" });
+  advance(800);
+  vi.spyOn(send, "getBoundingClientRect").mockReturnValue(new DOMRect(338, 755, 32, 32));
+  await tap(send);
+  expect(answer).not.toHaveBeenCalled();
+  await tap(keep);
+  expect(answer).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ choice: "Keep both copies", note: "Keep both" }));
+});
 
 it("ignores taps at the old Keep position until 500 ms after the last shift of the same mobile question", async () => {
   const { answer, keep, remove, move, advance, tap } = setup();

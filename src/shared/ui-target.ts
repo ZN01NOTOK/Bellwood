@@ -117,8 +117,12 @@ export const UI_TARGET = {
   motionMs: { working: 2400, loading: 750, turn: 160, tint: 120 },
 } as const;
 
-export const UI_PARTS = {
+export const LEGACY_UI_PARTS = {
   icon: "src/web/ui/icons.ts",
+  taskGraph: "src/web/components/GraphCanvas.tsx",
+} as const;
+
+export const UI_PARTS = {
   vendorMark: "src/web/ui/vendor-marks.tsx",
   status: "src/web/ui/status-glyphs.tsx",
   button: "src/web/ui/button.tsx",
@@ -135,11 +139,14 @@ export const UI_PARTS = {
   settingsRow: "src/web/components/SettingsList.tsx",
   messageBox: "src/web/components/Composer.tsx",
   codeBlock: "src/web/components/CodeBlock.tsx",
-  taskGraph: "src/web/components/GraphCanvas.tsx",
 } as const;
 
 // Parts that several screens still draw for themselves. The change that builds one moves it to UI_PARTS.
 export const UI_PARTS_TO_BUILD = {
+  icon: "src/web/ui/target-icons.ts",
+  prose: "src/web/ui/prose.tsx",
+  image: "src/web/ui/image.tsx",
+  chart: "src/web/ui/chart.tsx",
   loader: "src/web/ui/loader.tsx",
   row: "src/web/ui/row.tsx",
   menu: "src/web/ui/menu.tsx",
@@ -153,6 +160,68 @@ export const UI_PARTS_TO_BUILD = {
   empty: "src/web/ui/empty.tsx",
   modelPicker: "src/web/components/ModelPicker.tsx",
 } as const;
+
+type PartExports = Partial<Record<"target" | "shared" | "legacy" | "pending", readonly string[]>>;
+
+export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PARTS_TO_BUILD, PartExports> = {
+  icon: {
+    pending: [
+      "Archive", "ArrowLeft", "ArrowUp", "Bell", "Blocks", "Bot", "Cable", "CalendarClock", "ChartNetwork",
+      "Check", "ChevronDown", "ChevronLeft", "ChevronRight", "ChevronUp", "CircleAlert", "CircleX", "Clock", "Code",
+      "Copy", "Download", "Eraser", "ExternalLink", "Eye", "EyeOff", "FileText", "Folder", "FolderMinus",
+      "FolderPlus", "FolderSearch", "GitPullRequest", "HardDrive", "Hash", "History", "Hourglass", "ImageOff", "Info",
+      "Maximize2", "MessageSquare", "Minus", "Monitor", "MoreHorizontal", "PanelLeftOpen", "PanelRight", "Pencil", "Pin",
+      "PinFilled", "Play", "Plus", "QrCode", "RefreshCw", "Search", "Settings", "Shield", "SlidersHorizontal",
+      "Smartphone", "Square", "Tablet", "Terminal", "Trash2", "User", "UserPen", "Video", "WifiOff",
+      "WorkGroupIcon", "X",
+    ],
+  },
+  vendorMark: { shared: ["VendorMark"], legacy: ["VENDOR_MARK_URLS"] },
+  status: { pending: ["StateMark"], legacy: ["WORK_STATUS_GLYPHS", "useStatusWordShown", "WorkStatusGlyph", "BusyIcon"] },
+  button: { pending: ["TargetButton", "TargetIconButton"], legacy: ["buttonVariants", "Button"] },
+  switch: { pending: ["TargetSwitch"], legacy: ["Switch"] },
+  field: { pending: ["TargetField", "TargetInput", "TargetTextarea"], legacy: ["Input", "Textarea"] },
+  select: {
+    pending: ["TargetSelect"],
+    legacy: ["Select", "SelectValue", "SelectTrigger", "SelectScrollUpButton", "SelectScrollDownButton", "SelectContent", "SelectSeparator", "SelectItem"],
+  },
+  tabs: { pending: ["TargetTabs"], legacy: ["Tabs", "TabsList", "TabsContent", "TabsTrigger"] },
+  collapsible: { pending: ["TargetCollapsible"], shared: ["Collapsible", "CollapsibleTrigger", "CollapsibleContent"] },
+  resizable: {
+    pending: ["TargetPaneGroup", "TargetPane", "TargetPaneHandle"],
+    shared: ["computePaneLayout"],
+    legacy: ["PaneGroup", "Pane", "PaneHandle"],
+  },
+  popover: { pending: ["TargetPopoverContent", "TargetFloatTitle"], shared: ["Popover", "PopoverTrigger"], legacy: ["PopoverContent"] },
+  panel: { pending: ["TargetPanel"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
+  dialog: { pending: ["TargetWindow"], legacy: ["Dialog", "ZOOM_DIALOG", "DialogClose", "DialogContent", "DialogBody", "DialogForm", "DialogFooter"] },
+  drawer: { pending: ["TargetDrawer"], legacy: ["Drawer", "DrawerTrigger", "DrawerClose", "DrawerTitle", "DrawerContent"] },
+  settingsRow: {
+    pending: ["TargetSettingsRow"],
+    legacy: ["INFO_ROW", "SETTINGS_CLOSE", "SettingsPageHeader", "SettingsGroup", "CollapsibleGroup", "SettingsRow", "InfoAction", "ReadonlyValue", "RowError"],
+  },
+  messageBox: { pending: ["TargetMessageBox", "TargetSendButton"], legacy: ["Composer", "DraftComposer"] },
+  codeBlock: {
+    pending: ["TargetCodeBlock"],
+    shared: ["languageOf", "codeSource"],
+    legacy: ["BarButton", "CopyCodeButton", "codeElementOf", "CodeBody", "CodeView", "CodeBlock"],
+  },
+  loader: { pending: ["Loader"] },
+  row: { pending: ["Row", "GroupTitle", "TargetFileCard"] },
+  menu: { pending: ["Menu", "MenuItem", "MenuChoice", "MenuLine", "ChoiceList", "commandListProps", "moveCommand", "CommandList"] },
+  chip: { pending: ["Chip"] },
+  badge: { pending: ["Badge"] },
+  strip: { pending: ["Strip", "PermissionStrip"] },
+  toast: { pending: ["ToastPlace", "Toast"] },
+  question: { pending: ["Question"] },
+  confirm: { pending: ["Confirm"] },
+  form: { pending: ["FormDialog", "FormLine"] },
+  empty: { pending: ["Empty", "LoadFailed", "EndBar"] },
+  modelPicker: { pending: ["ModelPicker"] },
+  prose: { pending: ["TargetProse"] },
+  image: { pending: ["TargetImage"] },
+  chart: { pending: ["TargetChart"] },
+};
 
 export const TARGET_ERROR_PLACES = [
   { about: "The conversation or a message", place: "On the top edge of the message box" },
@@ -176,13 +245,13 @@ export interface TargetRule {
 export const TARGET_RULES = [
   {
     id: "target:one-file-per-part",
-    rule: "Every part has one file, listed in UI_PARTS. A screen places parts and sets the space between them. It never draws a control, an icon or an error of its own, and never sets a color, a text size, a weight, a corner or a shadow. When a part is missing, build it before a screen uses it. When two screens need different versions, give the part a variant.",
+    rule: "Take only target and shared names in UI_PART_EXPORTS from their UI_PARTS file. Pending and legacy names are unavailable. A screen places parts and sets the space between them. It never draws a control, an icon or an error of its own, and never sets a color, a text size, a weight, a corner or a shadow. Use the approved originals. Record gaps before building a missing part or variant.",
     never: ["A bare button, field or svg in a screen", "A second component for a part that exists", "A value that only one screen uses"],
     retires: [],
   },
   {
     id: "target:move-whole-screens",
-    rule: "A screen moves to this look in one change, which also deletes the tokens, rules and styles that only this screen used. Until then, a fix keeps the current look of the screen. The style is settled: change this file before you change the look.",
+    rule: "The desktop UI migration may keep one rollback path behind a single release gate through the first stable release with the new desktop as default. Switch the entire desktop, including Settings, together. Limit changes to the outgoing desktop to fixes and the temporary migration entry. Only the private progress build may expose completed screens before the full switch. Every available action must pass failure and retry checks. Remove the gate and desktop-only code, styles, tests and rules before the next release, or revert the default and document the blocking failure. Retain only verified mobile dependencies and shared behavior. Mobile keeps its existing presentation. New desktop views must use the registered target exports in ui-target.ts. No view may mix presentations or increase the legacy baseline.",
     never: ["Both looks on one screen"],
     retires: [],
   },
@@ -218,7 +287,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:few-states",
-    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. A checklist step has an empty ring or an ink disc with a check. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. The task graph has solid dots on one rim line: ink for done, the working gray for running, blue for what needs you, ink with an exclamation mark for an error and rim for not started. Only the marks for working and loading move, and they stand still with reduced motion.",
+    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. Keep the supplied checklist order, completed steps first and remaining steps in creation order. A completed step has an ink disc with a check and every unfinished step has an empty ring. Show pending question indicators only on the Router count, left column projects and Work questions. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. Working dots move one at a time into the empty corner. Only the marks for working and loading move, and they stand still with reduced motion.",
     never: ["A new state", "A mark on an idle project", "A see-through dot or line", "A warning about usage"],
     retires: ["ui:single-source-work-status"],
   },
@@ -230,38 +299,44 @@ export const TARGET_RULES = [
   },
   {
     id: "target:buttons",
-    rule: "A button is a pill: blue for the main action, ink to stop or delete, a hairline for the rest, or an icon alone. A button that cannot be pressed has a hairline and lighter text. A busy button shows the loader in place of its label and keeps its width. A row that opens something is pressed as a whole and has no button.",
+    rule: "A button is a pill: blue for the main action, ink to stop or delete, a hairline for the rest, or an icon alone. A button that cannot be pressed has a hairline and lighter text. A busy button shows the loader in place of its label and keeps its width. Press the whole row to open it only when it has no independent control.",
     never: ["A square button", "A label that changes while the button is busy"],
     retires: [],
   },
   {
     id: "target:rows",
-    rule: "A row starts with a slot for a state or an icon, which stays empty when there is none so that names line up. The name follows, then at most one thing at the end. A long name ends with an ellipsis, and buttons that show on hover never move it. Only files, code, pictures, graphs and Router questions sit in a card, which has the background of the page and one hairline. The left column has no search, and a command list shows only names.",
+    rule: "A row starts with a slot for a state or an icon, which stays empty when there is none so that names line up. The name follows. A row may end with one muted value and one control. A small Copy or Reset icon button acting on this row’s content may precede the control. In a table with visible column headings, each column may have one control. A long name ends with an ellipsis, and buttons that show on hover never move it. Only files, code, pictures, charts and Router questions sit in a card, which has the background of the page and one hairline. The left column has no search, and a command list shows only names.",
     never: ["Two lines of text in one row", "A card around a list"],
     retires: [],
   },
   {
     id: "target:settings-rows",
-    rule: "A settings or profile row has its name on the left and one control at the end: a value, a switch, an icon button or a menu. A row that opens a page is pressed as a whole. A question about a row takes the place of that row.",
-    never: ["An explanation under a row", "A box around a group"],
+    rule: "A Settings or Profile row has its name on the left and may end with one muted value and one control. Copy and Reset act only on the row’s content. An installation can show a loader and progress before Cancel. Show CLI config sync status as a muted value beside the control. In Channels, each headed column has one control instead of the ordinary row ending. If the row opens a page, the name and any independent controls are separate actions. Without a separate control, the whole row opens the page. Computers shows This computer locally, Offline for a disconnected computer and no value for an online peer, followed by the menu. A question about a row takes the place of that row.",
+    never: ["An explanation under a row", "A box around a group", "Pending counts in Computers", "Two menus without column headings", "A button inside a button"],
     retires: [],
   },
   {
     id: "target:one-message-box",
-    rule: "One message box serves projects, Workers, Router and side chats. It has add files at the start, and the model and Send at the end. Send is a gray circle with nothing to send, blue with something to send and an ink square while work runs. Files sit above the text. Errors and questions sit on the top edge. A new model applies on Save.",
+    rule: "One message box serves projects, Workers, Router and side chats. It has add files at the start, and the model and Send at the end. Send is a gray circle with nothing to send, blue with something to send and an ink square while work runs. Files sit above the text. Errors and questions share one place on the top edge. For a free place, take the latest failed user action, then the reason work stopped, a permission or the oldest question. Keep the current item until resolved, folded, answered or replaced by a new failed user action. A new model applies on Save.",
     never: ["A second kind of message box", "A model picker of its own on one screen"],
     retires: [],
   },
   {
     id: "target:errors",
-    rule: "An error is one sentence that says what happened, with at most one hairline button and a cross. TARGET_ERROR_PLACES says where it sits. Only one shows at a time. Begin with Couldn’t for what failed, Can’t for what is not possible now, and Not sent or Not saved for what stayed here. The raw message stays behind the line that says the work stopped, with a copy button. Reconnecting is not an error.",
+    rule: "An error is one sentence that says what happened, with at most one hairline button and a cross. TARGET_ERROR_PLACES says where it sits. Only one shows at a time. Begin with Couldn’t for what failed, Can’t for what is not possible now, and Not sent or Not saved for what stayed here. The raw message stays behind the line that says the work stopped, with a copy button. Reconnecting is not an error. Apply the same press protection to strip actions and dismissal as to questions.",
     never: ["Something went wrong", "An error code in the sentence", "An icon, a fill, a blue button or gray text in an error"],
     retires: [],
   },
   {
     id: "target:questions",
-    rule: "A question sits on the top edge of the message box: one sentence, one row for each answer and a cross. You can type an answer instead. The answer you choose becomes your own message. A permission is one sentence with Deny and Allow, and has no cross.",
+    rule: "A question sits on the top edge of the message box: one sentence, one row for each answer and a cross. Extract a single question without options or Markdown markers. Prefer a recognized question, then the last line ending in a question mark, then the first line. Keep the surrounding conversation, pictures and files. Typing sends a normal message. Only a confirmed resolution closes the question. The cross folds it and Work can reopen it. Show a confirmed choice once as your own message using the question metadata, without sending a duplicate. Router uses a card with the project, question and choices. Lock answers during submission and confirmation. Keep Already answered for at least two seconds and until the pointer leaves when answered elsewhere. Ignore presses begun in the first 500ms, changed questions or actions, and repeated Enter or Space for questions and permissions. A permission is one sentence with Deny and Allow, and has no cross.",
     never: ["A card in the conversation that waits for an answer", "A sentence that explains the question"],
+    retires: [],
+  },
+  {
+    id: "target:replies",
+    rule: "Use message text for replies and code text for code. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. Preserve alternative text for unavailable images. Use only sanitized chart output. Keep the report body, questions, links and files.",
+    never: ["A screen injecting HTML", "A chart that widens the conversation"],
     retires: [],
   },
   {
@@ -278,13 +353,13 @@ export const TARGET_RULES = [
   },
   {
     id: "target:phone",
-    rule: "The phone uses the same text size. A window rises from the bottom and its main button takes the full width. A button that does not fit after a sentence moves to the next line.",
+    rule: "Mobile retains its current presentation throughout the desktop migration. The phoneRow measurement and following references are inactive for this migration. The phone uses the same text size. A window rises from the bottom and its main button takes the full width. A button that does not fit after a sentence moves to the next line.",
     never: ["Smaller text to make a line fit"],
     retires: [],
   },
   {
     id: "target:every-case",
-    rule: "Look at how leading apps solve the same case, then build it from our parts. A part is done when it covers rest, hover, press, selection, disabled, busy, error, long text, dark and phone. A view also covers empty, loading and could not load.",
+    rule: "Follow the approved originals and build from registered parts. A part is done when it covers rest, hover, press, selection, disabled, busy, error, long text, dark mode, narrow desktop windows and coarse pointers. A view also covers empty, loading and could not load.",
     never: ["A part that covers only the good case"],
     retires: [],
   },

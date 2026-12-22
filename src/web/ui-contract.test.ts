@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import { legacyFindings } from "../../test/ui-legacy-guard.ts";
 import {
   ALLOWED_LINE_HEIGHTS,
   ALLOWED_TAILWIND_RADII,
@@ -47,7 +48,16 @@ import {
   UI_RULES,
   type UiRule,
 } from "../shared/ui-rules.ts";
-import { TARGET_ERROR_PLACES, TARGET_RULES, UI_PARTS, UI_PARTS_TO_BUILD, UI_TARGET, type TargetColor } from "../shared/ui-target.ts";
+import {
+  LEGACY_UI_PARTS,
+  TARGET_ERROR_PLACES,
+  TARGET_RULES,
+  UI_PART_EXPORTS,
+  UI_PARTS,
+  UI_PARTS_TO_BUILD,
+  UI_TARGET,
+  type TargetColor,
+} from "../shared/ui-target.ts";
 import {
   AST_EXPRESSION_WRAPPERS,
   isAstNode,
@@ -1071,15 +1081,49 @@ function checkTargetContrast(palette: Readonly<Record<TargetColor, string>>): st
 function checkPartFiles(input: {
   parts: Readonly<Record<string, string>>;
   toBuild: Readonly<Record<string, string>>;
+  legacy?: Readonly<Record<string, string>>;
   uiFiles: readonly string[];
   exists: (path: string) => boolean;
 }): string[] {
-  const parts = Object.values(input.parts);
+  const parts = [...Object.values(input.parts), ...Object.values(input.legacy ?? {})];
+  const paths = [...parts, ...Object.values(input.toBuild)];
   return [
+    ...paths.filter((path, i) => paths.indexOf(path) !== i).map((path) => `${path} has multiple owners`),
     ...parts.filter((path) => !input.exists(path)).map((path) => `${path} is in UI_PARTS but does not exist`),
     ...Object.values(input.toBuild).filter(input.exists).map((path) => `${path} exists, so move it to UI_PARTS`),
     ...input.uiFiles.filter((path) => !parts.includes(path)).map((path) => `${path} is missing from UI_PARTS`),
   ];
+}
+
+function checkPartExports(
+  owners: Record<string, (typeof UI_PART_EXPORTS)[keyof typeof UI_PART_EXPORTS]>,
+  sources: Record<string, string | null>,
+): string[] {
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const key of new Set([...Object.keys(owners), ...Object.keys(sources)])) {
+    const owner = owners[key];
+    const source = sources[key];
+    if (!owner || source === undefined) {
+      errors.push(`${key} needs both a path and an export list`);
+      continue;
+    }
+    const current = [...owner.target ?? [], ...owner.shared ?? [], ...owner.legacy ?? []];
+    const planned = [...current, ...owner.pending ?? []];
+    if (!planned.length) errors.push(`${key} has no exports`);
+    for (const name of planned) {
+      if (seen.has(name)) errors.push(`${name} has multiple owners`);
+      seen.add(name);
+    }
+    const parsed = parseSync(`${key}.tsx`, source ?? "");
+    if (parsed.errors.length) throw new Error(`${key}: ${parsed.errors[0]!.message}`);
+    const actual = parsed.module.staticExports.flatMap(({ entries }) =>
+      entries.filter((e) => !e.isType).map((e) => e.exportName.name ?? "*"),
+    );
+    for (const name of current) if (!actual.includes(name)) errors.push(`${key} does not export ${name}`);
+    for (const name of actual) if (!current.includes(name)) errors.push(`${key} has unclassified export ${name}`);
+  }
+  return errors;
 }
 
 describe("UI TypeScript contract and enforcement guards", () => {
@@ -1160,7 +1204,71 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
     const uiFiles = webFiles.map((path) => relative(REPO_ROOT, path).replaceAll("\\", "/")).filter((path) => path.startsWith("src/web/ui/"));
     const exists = (path: string) => existsSync(join(REPO_ROOT, path));
-    expect(checkPartFiles({ parts: UI_PARTS, toBuild: UI_PARTS_TO_BUILD, uiFiles, exists })).toEqual([]);
+    expect(checkPartFiles({ parts: UI_PARTS, legacy: LEGACY_UI_PARTS, toBuild: UI_PARTS_TO_BUILD, uiFiles, exists })).toEqual([]);
+  });
+
+  it("classifies every runtime export once and keeps pending and legacy parts out of the target", () => {
+    const sources = Object.fromEntries([
+      ...Object.entries(UI_PARTS).map(([key, path]) => [key, readFileSync(join(REPO_ROOT, path), "utf8")]),
+      ...Object.keys(UI_PARTS_TO_BUILD).map((key) => [key, null]),
+    ]);
+    expect(checkPartExports(UI_PART_EXPORTS, sources)).toEqual([]);
+    expect(LEGACY_UI_PARTS.icon).toBe("src/web/ui/icons.ts");
+    expect(LEGACY_UI_PARTS.taskGraph).toBe("src/web/components/GraphCanvas.tsx");
+    expect({ ...UI_PARTS, ...UI_PARTS_TO_BUILD }).not.toHaveProperty("taskGraph");
+    expect(UI_PARTS_TO_BUILD.icon).toBe("src/web/ui/target-icons.ts");
+    expect(UI_PART_EXPORTS.icon.pending).toHaveLength(65);
+    expect(UI_PART_EXPORTS.icon.pending).toEqual(expect.arrayContaining(["Maximize2", "Trash2"]));
+    expect(UI_PART_EXPORTS.button.legacy).toContain("Button");
+    for (const part of ["prose", "image", "chart"] as const) expect(UI_PARTS_TO_BUILD[part]).toBe(`src/web/ui/${part}.tsx`);
+  });
+
+  it("matches legacy appearance and escape routes by file, reachability, kind and snippet", () => {
+    const baseline = JSON.parse(readFileSync(join(REPO_ROOT, "test/ui-legacy-baseline.json"), "utf8")) as Record<string, number>;
+    const hits = legacyFindings(webFiles.map((path) => [relative(REPO_ROOT, path).replaceAll("\\", "/"), readFileSync(path, "utf8")]));
+    expect(evaluateTightBaseline(hits, baseline)).toEqual([]);
+  });
+
+  it("never trades legacy hits across paths, kinds, snippets or mobile reachability", () => {
+    const style = '<div className="bg-red-500" role="button" />';
+    const scan = (jsx: string, file = "a", type = "") => legacyFindings([
+      ["src/web/App.tsx", `import ${type} { A } from "./${file}.tsx";`],
+      [`src/web/${file}.tsx`, `export const A = <>${jsx}</>;`],
+    ]);
+    const baseline = {
+      'src/web/a.tsx#legacy-mobile:appearance:"bg-red-500"': 1,
+      'src/web/a.tsx#legacy-mobile:div:role="button"': 1,
+    };
+    expect(evaluateTightBaseline(scan("\n" + style), baseline)).toEqual([]);
+    for (const hits of [
+      scan(style, "b"), scan(style, "a", "type"), scan(style + style), scan(style.replace("red", "blue")),
+      scan(style.replace('role="button"', "onClick={run}")),
+    ]) expect(evaluateTightBaseline(hits, baseline).some((error) => error.includes("new violation"))).toBe(true);
+    expect(evaluateTightBaseline(scan(""), baseline)).toHaveLength(2);
+  });
+
+  it("keeps the migration exception and rule references in sync", () => {
+    const migration = TARGET_RULES.find((r) => r.id === "target:move-whole-screens")!.rule;
+    const manual = readFileSync(join(REPO_ROOT, "docs/ui-standard.md"), "utf8");
+    expect(manual).toContain(migration);
+    expect(readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8")).toContain(migration);
+    for (const id of ["target:rows", "target:settings-rows", "target:buttons", "target:questions", "target:replies"]) {
+      expect(manual).toContain(`\`${id}\``);
+      expect(TARGET_RULES.some((r) => r.id === id)).toBe(true);
+    }
+  });
+
+  it("rejects duplicate ownership, missing names, premature exports and unclassified aliases", () => {
+    const sources = { a: "export type T = string; export const Button = 1; export { Button as Alias };", b: null };
+    expect(checkPartExports({ a: { legacy: ["Button"], shared: ["Alias"] }, b: { pending: ["New"] } }, sources)).toEqual([]);
+    expect(checkPartExports({ a: { target: ["Missing"], pending: ["Button"] }, b: { pending: ["Button"] } }, sources)).toEqual([
+      "a does not export Missing",
+      "a has unclassified export Button",
+      "a has unclassified export Alias",
+      "Button has multiple owners",
+    ]);
+    expect(checkPartFiles({ parts: { a: "same" }, legacy: { b: "same" }, toBuild: {}, uiFiles: [], exists: () => true }))
+      .toEqual(["same has multiple owners"]);
   });
 
   it("Check 1: styles.css :root, @theme, scale percentages, limits.ts, and MainWindowController.swift match ui-tokens.ts bidirectionally", () => {

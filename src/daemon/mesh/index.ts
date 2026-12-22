@@ -169,13 +169,17 @@ function createMeshRequest(selfId: DeviceId, trust: MeshTrust, dialer: MeshDiale
     const headers: Record<string, string> = { ...init.headers };
     if (init.body !== undefined) headers["content-type"] ??= "application/json";
     const timeout = AbortSignal.timeout(init.timeoutMs ?? MESH_REQUEST_TIMEOUT_MS);
-    return agentFetch(dialer.agentFor(id), path, {
+    const signal = init.signal === undefined ? timeout : AbortSignal.any([timeout, init.signal]);
+    const agent = dialer.agentFor(id);
+    const peerSnapshot = isPeerSnapshot(init.method, path);
+    const send = () => agentFetch(agent, path, {
       method: init.method ?? "GET",
-      peerSnapshot: isPeerSnapshot(init.method, path),
+      peerSnapshot,
       headers,
       ...(init.body !== undefined ? { body: init.body } : {}),
-      signal: init.signal === undefined ? timeout : AbortSignal.any([timeout, init.signal]),
+      signal,
     });
+    return peerSnapshot && dialer.linkOf(id) !== "lan" ? agent.syncSnapshot(signal, send) : send();
   };
 }
 

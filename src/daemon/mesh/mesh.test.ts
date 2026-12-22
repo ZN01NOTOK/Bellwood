@@ -119,6 +119,7 @@ describe("createMesh", () => {
         req.once("end", () => {
           seen.push(req.socket);
           if (lost) req.socket.destroy();
+          else if (req.url === API_PATHS.peerRouterConfig) res.end("{}");
           else res.writeHead(204).end();
         });
       },
@@ -127,18 +128,71 @@ describe("createMesh", () => {
     await loginNode(b);
     await approveNode(a, b);
     const send = (path: string, method = "PUT") => a.mesh.request(DEVICE_B, path, { method, body: "{}" });
-    await send(API_PATHS.peerFeishuInboundState);
-    await send(API_PATHS.peerFeishuChats, "POST");
-    await send(API_PATHS.peerFeishuApp);
-    await send(API_PATHS.peerRouterConfig);
+    const sync = () => Promise.all([
+      send(API_PATHS.peerFeishuInboundState),
+      send(API_PATHS.peerFeishuChats, "POST"),
+      send(API_PATHS.peerFeishuApp),
+      send(API_PATHS.peerRouterConfig).then((res) => res.text()),
+    ]);
+    await sync();
+    await sync();
     expect(a.mesh.dialer.linkOf(DEVICE_B)).toBe("relay");
+    expect(seen).toHaveLength(8);
     expect(new Set(seen).size).toBe(1);
     lost = true;
     await expect(send(API_PATHS.peerFeishuInbound, "POST")).rejects.toThrow();
     await expect(send(API_PATHS.peerFeishuInboundState)).rejects.toThrow();
-    expect(seen).toHaveLength(6);
-    expect(seen[4]).not.toBe(seen[0]);
-    expect(seen[5]).toBe(seen[0]);
+    expect(seen).toHaveLength(10);
+    expect(seen[8]).not.toBe(seen[0]);
+    expect(seen[9]).toBe(seen[0]);
+  });
+
+  it("keeps snapshot deadlines and lets a user action pass a stalled relay sync", async () => {
+    const relay = await startTestRelay();
+    const a = await startTestMeshNode(relay, DEVICE_A, { lan: false });
+    const seen: string[] = [];
+    let release: (() => void) | undefined;
+    const b = await startTestMeshNode(relay, DEVICE_B, {
+      lan: false,
+      handler(req, res) {
+        req.resume();
+        seen.push(req.url!);
+        if (req.url === API_PATHS.peerFeishuApp) release = () => res.writeHead(204).end();
+        else res.writeHead(204).end();
+      },
+    });
+    await loginNode(a);
+    await loginNode(b);
+    await approveNode(a, b);
+    const send = (path: string, options: { timeoutMs?: number; signal?: AbortSignal } = {}) =>
+      a.mesh.request(DEVICE_B, path, { method: "PUT", body: "{}", ...options });
+    const held = send(API_PATHS.peerFeishuApp);
+    const finish = await waitFor(() => release);
+    const controller = new AbortController();
+    const cancelled = send(API_PATHS.peerRouterConfig, { signal: controller.signal });
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    const expired = send(API_PATHS.peerRouterConfig, { timeoutMs: 100 });
+    const queued = send(API_PATHS.peerFeishuInboundState);
+    try {
+      await expect(expired).rejects.toMatchObject({ name: "TimeoutError" });
+      const action = await a.mesh.request(DEVICE_B, API_PATHS.peerFeishuInbound, { method: "POST", body: "{}" });
+      expect(action.status).toBe(204);
+      expect(seen).toEqual([API_PATHS.peerFeishuApp, API_PATHS.peerFeishuInbound]);
+    } finally {
+      finish();
+      await Promise.all([held, queued]);
+    }
+    expect(seen).toEqual([API_PATHS.peerFeishuApp, API_PATHS.peerFeishuInbound, API_PATHS.peerFeishuInboundState]);
+
+    release = undefined;
+    const active = send(API_PATHS.peerFeishuApp);
+    await waitFor(() => release);
+    const waiting = send(API_PATHS.peerRouterConfig);
+    a.mesh.dialer.forget(DEVICE_B);
+    const results = await Promise.allSettled([active, waiting]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(seen).not.toContain(API_PATHS.peerRouterConfig);
   });
 
   it("没登录时能建，status 是 signed_out，dial 失败，没有租约", async () => {

@@ -8,6 +8,7 @@ import {
   MESH_HTTP_IDLE_TOTAL,
   MESH_HTTP_LAN_IDLE_MS,
   MESH_HTTP_SHORT_IDLE_MS,
+  MESH_HTTP_SNAPSHOT_WAITERS,
 } from "../../shared/limits.ts";
 import type { MeshConnection } from "./dialer.ts";
 
@@ -54,6 +55,8 @@ export class MeshAgent extends Agent {
   readonly #idle: Set<Socket>;
   readonly #state = new WeakMap<Socket, SocketState>();
   readonly #lifetime = new AbortController();
+  readonly #waiting = new Set<() => void>();
+  #syncing = false;
   #invalidate = this.#generation();
 
   constructor(dial: () => Promise<MeshConnection>, allIdle: Set<Socket>) {
@@ -69,6 +72,36 @@ export class MeshAgent extends Agent {
 
   get invalidateIdle(): () => void {
     return this.#invalidate;
+  }
+
+  // Concurrent syncs would repeatedly dial and discard all but one relay channel.
+  async syncSnapshot(signal: AbortSignal, send: () => Promise<Response>): Promise<Response> {
+    if (this.#syncing) {
+      if (this.#waiting.size >= MESH_HTTP_SNAPSHOT_WAITERS) return send();
+      const waiting = AbortSignal.any([signal, this.#lifetime.signal]);
+      waiting.throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const resume = () => {
+          waiting.removeEventListener("abort", cancel);
+          this.#waiting.delete(resume);
+          resolve();
+        };
+        const cancel = () => {
+          this.#waiting.delete(resume);
+          reject(waiting.reason);
+        };
+        this.#waiting.add(resume);
+        waiting.addEventListener("abort", cancel, { once: true });
+      });
+    }
+    this.#syncing = true;
+    try {
+      return await send();
+    } finally {
+      const next = this.#waiting.values().next().value;
+      if (next) next();
+      else this.#syncing = false;
+    }
   }
 
   pruneIdle(): void {

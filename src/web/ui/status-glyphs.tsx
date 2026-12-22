@@ -1,5 +1,7 @@
+import { useMemo } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
+import { useMobileShell } from "../shell-layout.ts";
 import type { WorkStatus } from "../work-status.ts";
 
 // The only definition of work-status glyphs and the busy spinner; every surface renders through these.
@@ -29,8 +31,8 @@ export interface WorkStatusGlyphSpec {
 export const WORK_STATUS_GLYPHS: Readonly<Record<WorkStatus, WorkStatusGlyphSpec>> = {
   done: { ink: GREEN, shape: "check", label: false, phoneLabel: false },
   running: { ink: GREEN, shape: "arc", label: false, phoneLabel: false, spin: true },
-  waiting: { ink: BLUE, shape: "clock", label: false, phoneLabel: false },
-  waiting_pm: { ink: PURPLE, shape: "clock", label: false, phoneLabel: false },
+  waiting: { ink: BLUE, shape: "clock", label: false, phoneLabel: true },
+  waiting_pm: { ink: PURPLE, shape: "clock", label: false, phoneLabel: true },
   flagged: { ink: PURPLE, shape: "flag", label: true, phoneLabel: false },
   pending: { ink: GREY, shape: "dashed", label: true, phoneLabel: false },
   skipped: { ink: GREY, shape: "skip", label: true, phoneLabel: false },
@@ -38,10 +40,16 @@ export const WORK_STATUS_GLYPHS: Readonly<Record<WorkStatus, WorkStatusGlyphSpec
   cancelled: { ink: RED, shape: "slash", label: true, phoneLabel: true },
 };
 
-export function statusWordShown(status: WorkStatus | null, mobile: boolean): boolean {
-  if (status === null) return true;
-  const spec = WORK_STATUS_GLYPHS[status];
-  return mobile ? spec.phoneLabel : spec.label;
+export type StatusWordPolicy = (status: WorkStatus | null, textOnly?: boolean) => boolean;
+
+/** The one place that decides whether a status word is visible; callers never read the shell themselves. */
+export function useStatusWordShown(): StatusWordPolicy {
+  const mobile = useMobileShell();
+  return useMemo<StatusWordPolicy>(() => (status, textOnly = false) => {
+    if (status === null) return !mobile;
+    const spec = WORK_STATUS_GLYPHS[status];
+    return mobile ? spec.phoneLabel : textOnly || spec.label;
+  }, [mobile]);
 }
 
 function ShapeMarks({ shape }: { shape: GlyphShape }): React.ReactElement {

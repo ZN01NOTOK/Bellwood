@@ -10,7 +10,7 @@ import { boundWorkerIdsOfNode, isStepSkippable, showStepUserCard } from "../work
 import { stepStatusDetailLabelOf, triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
 import { WorkGraphText } from "./WorkGraphText.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
-import { statusWordShown } from "../ui/status-glyphs.tsx";
+import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 
 function EarlierWorkersPopover({
   workerIds,
@@ -25,6 +25,7 @@ function EarlierWorkersPopover({
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const mobile = useMobileShell();
+  const wordShown = useStatusWordShown();
   const count = workerIds.length;
   const plural = count === 1 ? "Worker" : "Workers";
 
@@ -62,7 +63,7 @@ function EarlierWorkersPopover({
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
             const detail = status !== null ? WORK_STATUS_META[status].detailLabel : null;
             const statusText = mobile ? detail : entry?.ended ? "Ended" : detail ?? "Unknown";
-            const showStatus = !mobile && (entry?.ended || statusWordShown(status, false));
+            const showStatus = wordShown(status, entry?.ended === true);
             const showTitle = title.length > 0 && title !== "Worker";
             const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
             const content = (
@@ -135,6 +136,7 @@ export function GraphStepRow({
   onSkipStep?: ((key: TaskNodeKey) => void) | undefined;
 }): React.ReactElement {
   const mobile = useMobileShell();
+  const wordShown = useStatusWordShown();
   const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
   const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
   const earlierWorkerIds = workerIds.length > 1 && (summary === undefined || onOpenWorkerById !== undefined) ? workerIds.slice(0, -1).reverse() : [];
@@ -174,7 +176,7 @@ export function GraphStepRow({
   const distinctTitle = summary !== undefined && step.title !== summary.title;
   const statusLabel = !mobile && node && step.status === "failed"
     ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[step.status].detailLabel;
-  const showStatus = statusWordShown(step.status, mobile);
+  const showStatus = wordShown(step.status);
   const cardAria = summary === undefined ? `${step.title} ${statusLabel}`
     : [summary.title, distinctTitle ? step.title : null, statusLabel, triggerLabel].filter(Boolean).join(", ");
   const wait = triggerLabel === null ? null : (

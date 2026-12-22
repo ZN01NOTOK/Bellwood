@@ -46,6 +46,17 @@ const importsStatusGlyphs = (file: string): boolean => /from\s+["'][^"']*(WorkSt
 const statusFiles = sources.filter((file) => file !== GLYPH_SOURCE && (STATUS_SURFACES.includes(file) || importsStatusGlyphs(file)));
 const nameUseAllowed = (file: string, name: string): boolean => NON_STATUS_NAME_USES.some((use) => use.file === file && use.name === name);
 
+// A call site that decides whether a status word shows from the shell is the drift this rule blocks;
+// the visibility policy lives in useStatusWordShown, which reads the shell itself.
+const SHELL_VISIBILITY = /\b\w*(?:Show|show)\w*\s*=\s*[^;\n]*\bmobile\b/;
+// Real pre-fix writings from PR #812 history; the detector must keep flagging each of them.
+const PRE_FIX_SHELL_WRITINGS = [
+  "  const showLabel = !mobile && (textOnly || statusWordShown(display, false));",
+  "  const showStatus = statusWordShown(step.status, mobile);",
+  "            const showStatus = !mobile && (entry?.ended || statusWordShown(status, false));",
+  "  const showStatus = !mobile && statusWordShown(step.status);",
+];
+
 describe("status icon single source", () => {
   it("never imports or uses lucide status names outside the glyph source and allowlisted non-status uses", () => {
     const violations: string[] = [];
@@ -75,6 +86,17 @@ describe("status icon single source", () => {
   it("never fills a status with a background token outside the glyph source", () => {
     const background = /fill=\{?\s*["'`]var\(--graph-[a-z]+-bg\)|fill:\s*["'`]var\(--graph-[a-z]+-bg\)/;
     const violations = sources.filter((file) => file !== GLYPH_SOURCE && background.test(codes.get(file)!));
+    expect(violations).toEqual([]);
+  });
+});
+
+describe("status word visibility is decided once", () => {
+  it("flags the real pre-fix call-site writings that read the shell", () => {
+    for (const line of PRE_FIX_SHELL_WRITINGS) expect(SHELL_VISIBILITY.test(line), line).toBe(true);
+  });
+
+  it("keeps the shell out of status-word visibility at every status surface", () => {
+    const violations = STATUS_SURFACES.filter((file) => SHELL_VISIBILITY.test(codes.get(file)!));
     expect(violations).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import { WORKER_RETENTION_MS } from "../../src/shared/limits.ts";
@@ -173,6 +173,7 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   for (const theme of ["dark", "light"] as const) {
     void it("desktop Work distinguishes live flags from history in " + theme, t => flags(t, browser(), join(root, theme), theme));
   }
+  void it("phone Work shows failed, cancelled, waiting and PM-waiting words", { timeout: 30000 }, async t => phoneStatuses(t, browser(), join(root, "phone-statuses")));
   void it("desktop Work shows distinct waits, neutral groups and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
   void it("desktop group coexists with graphs and user decisions", async t => coexist(t, browser(), join(root, "coexist")));
   void it("desktop group retained evidence and empty roster", async t => retained(t, browser(), join(root, "retained")));
@@ -494,6 +495,68 @@ async function readingPosition(t: TestContext, browser: Browser, dir: string) {
     await row(page, "worker:" + id).waitFor();
     assert.ok(Math.abs(await offset(page, key) - y) <= 1);
     assert.ok(await group.evaluate(el => el.matches(":focus")));
+  }
+}
+
+async function phoneStatuses(t: TestContext, browser: Browser, dir: string) {
+  const home = join(dir, "home");
+  const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
+    const pm = s.pm("primary", "Data tools", s.repo("primary"));
+    s.ids.session = pm.sessionId;
+    const job = { task: "Check exports", noWorktree: true, title: "Check exports" };
+    const review = "Inspect exports\n=== 汇报 ===\n状态: 做完了\n摘要: Quotes missing\n结论: FAIL\n验证提交: " + "a".repeat(40) + "\n=== 汇报结束 ===";
+    const failed = s.ledger.hubCall(pm.sessionId, "worker.start", job).data.worker;
+    const reply = s.ledger.snapshot().conversations.find(v => v.conversation.id === failed.workerConversationId)!.messages.find(m => m.sender === "pm")!;
+    s.reply({ sessionId: s.sessionOf(failed.workerConversationId) }, reply.id, [review]);
+    s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: failed.id });
+    const cancelled = s.ledger.hubCall(pm.sessionId, "worker.start", job).data.worker;
+    s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: cancelled.id });
+    s.ids.failed = failed.id;
+    s.ids.cancelled = cancelled.id;
+    const steps = ["failed", "cancelled", "user", "pm"].map(key => ({ key, title: "Step " + key }));
+    s.ledger.hubCall(pm.sessionId, "graph.create", { specJson: JSON.stringify({ title: "Phone statuses", steps }) });
+  } });
+  const server = await startSideChatServer(home);
+  t.after(() => server.stop());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, serviceWorkers: "block", reducedMotion: "reduce" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(4500);
+  const nodes = (key: string): Record<string, unknown> => ({
+    failed: { status: "waiting", waitingFor: "pm", waitReason: "review_failed", skipped: false, workerIds: [ids.failed], activeWorkerId: ids.failed },
+    cancelled: { status: "cancelled", waitingFor: null, skipped: false, workerIds: [ids.cancelled], activeWorkerId: ids.cancelled },
+    user: { status: "waiting", waitingFor: "user", skipped: false },
+    pm: { status: "waiting", waitingFor: "pm", skipped: false },
+  })[key]!;
+  await page.route("**/api/state", async route => {
+    const state = await (await route.fetch()).json();
+    for (const node of state.activeTaskGraphs[0].nodes) Object.assign(node, nodes(node.key));
+    await route.fulfill({ json: state });
+  });
+  await page.goto(server.loginUrl);
+  await page.goto(server.origin + "/#/c/" + ids["c.primary"]);
+  await page.getByRole("button", { name: /^Show work panel/ }).click();
+  const panelOf = page.locator(".work-panel:visible");
+  const stepOf = (key: string) => panelOf.locator('[data-live-step="' + key + '"]');
+  const shownText = async (loc: Locator, text: string) => {
+    assert.equal((await loc.innerText()).trim(), text);
+    const box = await loc.boundingBox();
+    assert.ok(box && box.width > 4 && box.height > 4, "visible " + text);
+  };
+  const names = new Set<string>();
+  for (const [key, text] of [["failed", "Failed"], ["cancelled", "Cancelled"], ["user", "Waiting on you"], ["pm", "Waiting on PM"]] as const) {
+    const card = stepOf(key);
+    await card.waitFor();
+    await shownText(card.locator(".work-step-state"), text);
+    names.add((await card.locator(".work-live-card-main").getAttribute("aria-label")) ?? "");
+  }
+  assert.equal(names.size, 4, [...names].join(" | "));
+  for (const [key, id, text] of [["failed", ids.failed, "Failed"], ["cancelled", ids.cancelled, "Cancelled"]] as const) {
+    await stepOf(key).locator(".work-live-card-main").click();
+    const header = page.locator('div[data-worker-status-source="header"]');
+    await header.waitFor();
+    assert.equal(await header.getAttribute("data-worker-id"), String(id));
+    await shownText(header.locator("span").last(), text);
+    await panelOf.getByRole("button", { name: /^Back/ }).first().click();
   }
 }
 

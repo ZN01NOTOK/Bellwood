@@ -62,7 +62,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
     </div>
     <SearchField label="Search conversations" tone="list" className="mt-2 h-9 flex-none border-0" value={query} onChange={setQuery} />
     <div className="sidebar-list page-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
-      {pinned.some(matches) && <section aria-label="Pinned"><h2 className={cn(heading, "font-semibold text-muted-foreground")}><Pin className={headingIcon} aria-hidden="true" />Pinned</h2>{pinned.filter(matches).map(row)}</section>}
+      {pinned.some(matches) && <section aria-label="Pinned"><h2 className={cn(heading, "text-muted-foreground")}><Pin className={headingIcon} aria-hidden="true" />Pinned</h2>{pinned.filter(matches).map(row)}</section>}
       <section aria-label="Project managers">
         {groups.map(g => {
           const offline = isReadOnly(g.status);
@@ -77,7 +77,7 @@ export function Sidebar({ model, content: c, onSelect, onRouter, onClose, childr
                 onClick={() => setExpanded(prev => new Map(prev).set(g.key, !open))}>
                 <Monitor className={headingIcon} aria-hidden="true" />
                 {g.snapshot && <Chevron className="size-3 shrink-0" />}
-                <span className="min-w-0 truncate font-semibold text-list-ink" title={g.name}>{g.name}</span>
+                <span className="min-w-0 truncate font-medium text-muted-foreground" title={g.name}>{g.name}</span>
               </button>
               {g.writable ? <button className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-list-hover" aria-label="New project manager" title={`New project manager on ${g.name}`} onClick={() => c.openNewPm(g.key)}><Plus className="size-4" /></button>
                 : <span className="text-xs">{status}</span>}

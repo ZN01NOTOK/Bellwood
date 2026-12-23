@@ -9,7 +9,7 @@ import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import { endsAccess, retainedRead } from "./read-cache.ts";
 import { useReadView, type ReadView } from "./read-view.ts";
-import { isAnswerTo, misses, workFilterOf, workReader, type PageStart, type WorkWindow } from "./work-read.ts";
+import { isAnswerTo, misses, storeWork, workFilterOf, workReader, type PageStart, type WorkWindow } from "./work-read.ts";
 import { refuseWork } from "./work-refresh.ts";
 import type { WorkAccess } from "./work-visit.ts";
 
@@ -38,7 +38,8 @@ export interface WorkResult {
   readonly previous: () => void;
   readonly retry: () => void;
   readonly restart: () => void;
-  /** For the two halves of a group: this half as it was at that revision, while the other one is behind. */
+  /** The revisions this half of a group can be shown at. samePair chooses the one to show. */
+  readonly revisions: readonly number[];
   readonly at: (revision: number) => WorkResult | null;
 }
 
@@ -59,12 +60,14 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null) {
     if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
     return page;
   }), [access, wanted, client]);
+  const queryKey = ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])];
   const query = useInfiniteQuery({
-    queryKey: ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])],
+    queryKey,
     queryFn: ({ signal, pageParam }) => reader!.pageAt(pageParam, signal),
     initialPageParam: null as PageStart,
     getNextPageParam: (last) => last.next,
     getPreviousPageParam: (first) => first.previous,
+    structuralSharing: (before, next) => storeWork(qc, queryKey, before as WorkWindow | undefined, next as WorkWindow),
     ...retainedRead({ isEmpty }),
     ...(wanted?.messageId && { gcTime: 0 }),
     ...(reader && { persister: reader.persister as never }),
@@ -141,10 +144,19 @@ export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null)
     const result: WorkResult = {
       pages, first: pages[0], view, failure, failed: enabled && failure !== null, status, loading, checking: enabled && isFetching,
       placed, version, more, newer, canPage, next, previous, retry, restart,
+      revisions: [pages, paired].flatMap((kept) => kept?.[0]?.revision ?? []),
       at: (revision) => pages[0]?.revision === revision ? result
         : paired?.[0]?.revision !== revision ? null
         : { ...result, pages: paired, first: paired[0], more: false, newer: false, next: NOOP, previous: NOOP },
     };
     return result;
   }, [pages, view, failure, enabled, status, loading, isFetching, placed, version, more, newer, canPage, next, previous, retry, restart, paired]);
+}
+
+/** Members move between the two halves of a group, so they are only shown as they were at the newest moment both still have. */
+export function samePair(active: WorkResult, history: WorkResult): { active: WorkResult; history: WorkResult } | null {
+  const revisions = active.revisions.filter((revision) => history.revisions.includes(revision));
+  if (revisions.length === 0) return null;
+  const newest = Math.max(...revisions);
+  return { active: active.at(newest)!, history: history.at(newest)! };
 }

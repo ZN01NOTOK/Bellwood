@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorkPage, WorkQuery } from "../shared/task-groups.ts";
 import { ApiError, createClient } from "./client.ts";
-import { useWorkPage, type WorkResult } from "./data-view.ts";
+import { samePair, useWorkPage, type WorkResult } from "./data-view.ts";
 import { DeviceScope } from "./device-scope.tsx";
 import { queryClient } from "./query-client.ts";
 import { manageReads } from "./read-cache.ts";
@@ -201,6 +201,77 @@ it("keeps the old rows until it has read around a place the kept window does not
   expect(result.current.version).toBe(version);
 });
 
+/** Rows from newest to oldest, two to a page, answered the way the server does. */
+function newestFirst(count: number) {
+  const list = { count, revision: 1 };
+  const answer: Answer = ({ cursor, around }) => {
+    const known = around?.split(",").map((key) => list.count - Number(key.split(":")[1])).find((i) => i >= 0 && i < list.count);
+    const from = cursor === undefined ? Math.max(0, (known ?? 0) - 1) : Number(cursor);
+    const ids = [0, 1].map((i) => list.count - from - i).filter((id) => id > 0);
+    return page(ids, { revision: list.revision, next: from + 2 < list.count ? String(from + 2) : null, previous: from > 0 ? String(Math.max(0, from - 2)) : null });
+  };
+  return { answer, finish: (n: number) => { list.count += n; list.revision++; } };
+}
+
+it.each([
+  ["on return", { key: "worker:10", next: "worker:9" }, 9],
+  ["with only a neighbour left in the window", { key: "worker:9", prev: "worker:10" }, 1],
+])("finds the reader's row again when new work pushed it out of a window that was read again, %s", async (_name, anchor, finished) => {
+  const work = newestFirst(10);
+  const { read, open } = computer(work.answer);
+  const visit = new WorkVisit({ view: "history" });
+  const first = open(accessOf(visit));
+  await waitFor(() => expect(rows(first.result.current.pages)).toEqual([10, 9]));
+  visit.remember({ ...anchor, control: "", offset: -4 });
+  first.unmount();
+  work.finish(finished);
+  read.mockClear();
+  const { result } = open(accessOf(visit, { revision: "2" }));
+  expect(rows(result.current.pages)).toEqual([10, 9]);
+  await waitFor(() => expect(result.current.checking).toBe(false));
+  expect(rows(result.current.pages).map((id) => `worker:${id}`)).toContain(anchor.key);
+  expect(result.current.newer).toBe(true);
+  expect(read.mock.calls.map(([, query]) => query.around)).toEqual([undefined, Object.values(anchor).join(","), undefined]);
+  expect(result.current.pages).toHaveLength(2);
+});
+
+it("does not look for a row that left a list it holds completely, nor twice for one that is gone", async () => {
+  const { read, open } = computer(() => page([1, 2]));
+  const visit = new WorkVisit({ view: "history" });
+  const { result } = open(accessOf(visit));
+  await waitFor(() => expect(result.current.first).toBeDefined());
+  visit.remember({ key: "worker:1", control: "", offset: 0 });
+  read.mockImplementation(async () => page([3, 4], { revision: 2 }));
+  act(() => result.current.restart());
+  await waitFor(() => expect(rows(result.current.pages)).toEqual([3, 4]));
+  expect(read).toHaveBeenCalledTimes(2);
+  visit.remember({ key: "worker:3", control: "", offset: 0 });
+  read.mockImplementation(async () => page([5, 6], { revision: 3, next: "2" }));
+  act(() => result.current.restart());
+  await waitFor(() => expect(rows(result.current.pages)).toEqual([5, 6]));
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+it("reads around the row the reader moved on to while their place was looked up, once", async () => {
+  const work = newestFirst(20);
+  const { read, open } = computer(work.answer);
+  const visit = new WorkVisit({ view: "history" });
+  const { result } = open(accessOf(visit));
+  await waitFor(() => expect(result.current.canPage).toBe(true));
+  act(() => result.current.next());
+  await waitFor(() => expect(rows(result.current.pages)).toEqual([20, 19, 18, 17]));
+  visit.remember({ key: "worker:20", next: "worker:19", control: "", offset: 0 });
+  work.finish(15);
+  const around = held();
+  read.mockImplementation((_, query) => (query.around?.startsWith("worker:20") ? around.answer : Promise.resolve(work.answer(query, 1))));
+  act(() => result.current.restart());
+  await waitFor(() => expect(read.mock.lastCall![1].around).toBe("worker:20,worker:19"));
+  visit.remember({ key: "worker:17", prev: "worker:18", control: "", offset: 0 });
+  await act(async () => around.resolve(await work.answer({ window: "completed", around: "worker:20,worker:19" }, 1)));
+  await waitFor(() => expect(rows(result.current.pages)).toContain(17));
+  expect(read.mock.calls.filter(([, query]) => query.around)).toHaveLength(2);
+});
+
 it("runs a page asked for during a check after that check", async () => {
   const { read, open } = computer();
   const { result } = open();
@@ -346,6 +417,57 @@ it("can still pair both halves of a group when one is behind or fails", async ()
   active.unmount();
   read.mockImplementation(() => held().answer);
   expect(rows(open(undefined, MEMBERS("active")).result.current.at(1)!.pages)).toEqual([1]);
+});
+
+it("keeps showing the last common pair of a group while both halves moved on apart, until a newer pair is complete", async () => {
+  const at = { active: 1, history: 1 };
+  const { read, open } = computer(({ section }) => members(section!, [section === "active" ? at.active : 10 + at.history], at[section!]));
+  const visit = new WorkVisit({ view: "group", groupId: 6 });
+  const active = open(accessOf(visit), MEMBERS("active"));
+  const past = open(accessOf(visit), MEMBERS("history"));
+  const shown = () => { const pair = samePair(active.result.current, past.result.current); return pair && [rows(pair.active.pages), rows(pair.history.pages)]; };
+  const move = async (half: typeof active, section: "active" | "history", revision: number) => {
+    at[section] = revision;
+    act(() => half.result.current.restart());
+    await waitFor(() => expect(half.result.current.first?.revision).toBe(revision));
+  };
+  await waitFor(() => expect(shown()).toEqual([[1], [11]]));
+  await move(active, "active", 2);
+  await move(past, "history", 3);
+  expect(shown()).toEqual([[1], [11]]);
+  read.mockRejectedValueOnce(refused(503));
+  act(() => active.result.current.restart());
+  await waitFor(() => expect(active.result.current.failure).toBe("check"));
+  expect(shown()).toEqual([[1], [11]]);
+  for (const [half, section] of [[active, "active"], [past, "history"]] as const) half.rerender({ access: accessOf(visit, { online: false }), filter: MEMBERS(section) });
+  expect(shown()).toEqual([[1], [11]]);
+  for (const [half, section] of [[active, "active"], [past, "history"]] as const) half.rerender({ access: accessOf(visit), filter: MEMBERS(section) });
+  await waitFor(() => expect([active, past].some(({ result }) => result.current.checking)).toBe(false));
+  await move(active, "active", 3);
+  expect(shown()).toEqual([[3], [13]]);
+  await move(past, "history", 4);
+  expect(shown()).toEqual([[3], [13]]);
+  read.mockRejectedValueOnce(refused(403));
+  act(() => active.result.current.restart());
+  await waitFor(() => expect(active.result.current.revisions).toEqual([]));
+  expect(past.result.current.revisions).toEqual([]);
+  expect(shown()).toBeNull();
+});
+
+it("keeps a common pair when both halves of a group answer at the same moment", async () => {
+  const { read, open } = computer(({ section }) => members(section!, [1], 1));
+  const active = open(undefined, MEMBERS("active"));
+  const past = open(undefined, MEMBERS("history"));
+  await waitFor(() => expect([active, past].every(({ result }) => result.current.first && !result.current.checking)).toBe(true));
+  for (const [a, h] of [[2, 3], [5, 4], [5, 6], [8, 7]] as const) {
+    const first = held();
+    const second = held();
+    read.mockImplementation((_, { section }) => (section === "active" ? first.answer : second.answer));
+    act(() => { active.result.current.restart(); past.result.current.restart(); });
+    await act(async () => { first.resolve(members("active", [a], a)); second.resolve(members("history", [h], h)); });
+    await waitFor(() => expect([active.result.current.first?.revision, past.result.current.first?.revision]).toEqual([a, h]));
+    expect(samePair(active.result.current, past.result.current)).not.toBeNull();
+  }
 });
 
 const REPORT: WorkTarget = { view: "original", groupId: 6, workerId: 8, messageId: 77 };

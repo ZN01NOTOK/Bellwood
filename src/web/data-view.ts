@@ -16,5 +16,5 @@ export {
   type ReadView,
 } from "./read-view.ts";
 export { lastHistoryTarget } from "./useAskHistory.ts";
-export { useWorkPage, type WorkResult } from "./useWorkPage.ts";
+export { samePair, useWorkPage, type WorkResult } from "./useWorkPage.ts";
 export { useWorkerNow, type WorkerNow } from "./worker-now.ts";

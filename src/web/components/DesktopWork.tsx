@@ -6,7 +6,7 @@ import { Button } from "../ui/button.tsx";
 import { Clock, WorkGroupIcon } from "../ui/icons.ts";
 import { PanelBody, PanelHeader, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { useWorkAnchor } from "../useWorkAnchor.ts";
-import { useWorkPage, type WorkResult } from "../useWorkPage.ts";
+import { samePair, useWorkPage, type WorkResult } from "../useWorkPage.ts";
 import { reportLabel, reportStatus, sourceLabel } from "../worker-facts.ts";
 import { FinishedLabel } from "./CompletedTab.tsx";
 import { SearchField } from "./SearchField.tsx";
@@ -128,20 +128,10 @@ function Results({ props, search }: { props: DesktopProps; search: string }) {
   </PanelBody>;
 }
 
-/** Members move between the two halves, so they are only ever shown as they were at one moment. */
-function sameRevision(active: WorkResult, history: WorkResult) {
-  for (const revision of [active.first?.revision, history.first?.revision]) {
-    if (revision === undefined) continue;
-    const pair = { active: active.at(revision), history: history.at(revision) };
-    if (pair.active && pair.history) return { active: pair.active, history: pair.history };
-  }
-  return null;
-}
-
 function Roster({ props, active, groupId }: { props: DesktopProps; active: WorkResult; groupId: number }) {
   const history = useWorkPage(props.access, { window: "members", groupId, section: "history" });
-  const shown = sameRevision(active, history);
-  const anchor = useWorkAnchor(props.access, shown !== null, { ...history, version: active.version + "/" + history.version });
+  const shown = samePair(active, history);
+  const anchor = useWorkAnchor(props.access, shown !== null, { ...(shown?.history ?? history), version: active.version + "/" + history.version });
   const behind = !active.first || !history.first || active.first.revision === history.first.revision ? null
     : active.first.revision < history.first.revision ? active : history;
   useEffect(() => {

@@ -75,16 +75,18 @@ export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: 
     // Rows replaced later under a reader who is already here must not take the focus from another field.
     const mayFocus = placed.current !== visit || document.activeElement === null || document.activeElement === document.body;
     if (ready) placed.current = visit;
-    if (list?.more && list.canPage && !list.failed && body.clientHeight > 0 &&
-        body.scrollHeight - body.clientHeight < WORK_PAGE_EDGE_PX) {
+    const rows = anchor ? rowsIn(body, live) : [];
+    const row = anchor && [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
+    const target = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top - anchor.offset : 0;
+    if (row) body.scrollTop = target;
+    const range = body.scrollHeight - body.clientHeight;
+    // Too few rows below to put the reader's row back where it was, so the next page comes first.
+    if (list?.more && list.canPage && !list.failed && body.clientHeight > 0 && (range < WORK_PAGE_EDGE_PX || target > range + 1)) {
       pending.current = "restore";
       list.next();
       return;
     }
     if (!anchor) return;
-    const rows = rowsIn(body, live);
-    const row = [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
-    if (row) body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top - anchor.offset;
     if (focus && anchor.control && mayFocus) focusRow(body, row, anchor.control);
     if (live && !anchor.control && row?.dataset.workRow !== anchor.key) visit.remember(remember(body));
   });

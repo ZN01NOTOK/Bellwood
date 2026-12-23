@@ -4,6 +4,7 @@ import ReactMarkdown, { type Options } from "react-markdown";
 import { CHART_CLOSED_ATTR } from "../charts/remark-chart-blocks.ts";
 import { codeSource, languageOf, TargetCodeBlock } from "../components/CodeBlock.tsx";
 import { cn } from "../lib/utils.ts";
+import { SENT_FILE_ATTR } from "../markdown-files.ts";
 import { TargetImage } from "./image.tsx";
 
 export interface ProseFence {
@@ -15,6 +16,8 @@ export interface ProseFence {
 
 export interface ProseTarget {
   kind: "link" | "image";
+  /** Set by the message plugin only for a file attached to this reply. */
+  sentIndex?: number;
   url: string;
   /** The alternative text of a picture. */
   alt: string;
@@ -37,9 +40,10 @@ function ProseLink({ href = "", children }: React.ComponentProps<"a">) {
   return <a className="t-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 }
 
-function ProseImage({ src, alt = "" }: React.ComponentProps<"img">) {
+function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index }: React.ComponentProps<"img"> & { [SENT_FILE_ATTR]?: string }) {
   const url = typeof src === "string" ? src : "";
-  const open = useContext(ProseContext).opens?.({ kind: "image", url, alt });
+  const sent = typeof index === "string" && /^\d+$/.test(index) ? { sentIndex: Number(index) } : {};
+  const open = useContext(ProseContext).opens?.({ kind: "image", url, alt, ...sent });
   if (url === "") return <>{alt}</>;
   return <TargetImage src={url} alt={alt} {...(open ? { onOpen: open } : {})} />;
 }

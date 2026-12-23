@@ -11,6 +11,7 @@ import { groupMessageRows, isWorkerCard } from "../../system-events.ts";
 import type { DisplayRow } from "../../system-events.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { Empty } from "../../ui/empty.tsx";
+import { TargetLightbox } from "../../ui/lightbox.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { ChevronDown } from "../../ui/target-icons.ts";
 import { useAskHistory } from "../../useAskHistory.ts";
@@ -25,6 +26,7 @@ import { OutgoingMessage } from "./messages/Own.tsx";
 import { useRunningLine } from "./messages/running-line.ts";
 import { Turn } from "./messages/Turn.tsx";
 import type { LiveTurn } from "./messages/Turn.tsx";
+import { useChatPicture } from "./messages/use-chat-picture.ts";
 
 /** Everything that one conversation shows. */
 export interface ChatSource {
@@ -185,10 +187,12 @@ export function ChatVisit({ device, source, place = "main", end, focus: asked = 
   const focus = useMemo<FocusTarget | null>(() => target && { id: target.id, n: target.n, ...(target.n === RETURN_VISIT && kept ? { top: kept.top } : {}) }, [target, kept]);
 
   const [opened] = useState(createOpened);
-  const acts = useMemo<ChatActs>(() => ({ device, opened, onOpenWorker, onOpenFile }), [device, opened, onOpenWorker, onOpenFile]);
+  const { picture, onPicture, close } = useChatPicture(owner, jump.history?.messages ?? source.view.messages, jump.history?.joined === false ? NO_PENDING : source.pending);
+  const acts = useMemo<ChatActs>(() => ({ device, opened, onOpenWorker, onOpenFile, onPicture }), [device, opened, onOpenWorker, onOpenFile, onPicture]);
   return (
     <ChatActsContext.Provider value={acts}>
       <LogRows key={jump.anchor} source={source} place={place} end={end} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
+      {picture && <TargetLightbox file={picture} src={picture.url} owner={owner} onClose={close} />}
     </ChatActsContext.Provider>
   );
 }

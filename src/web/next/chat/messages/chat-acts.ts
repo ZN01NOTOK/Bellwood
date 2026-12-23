@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import type { StoreApi } from "zustand";
-import type { ConversationId } from "../../../../shared/index.ts";
+import type { ConversationId, MessageId } from "../../../../shared/index.ts";
 import { LOCAL_DEVICE } from "../../../devices.ts";
 import type { DeviceKey } from "../../../devices.ts";
 import type { ChatFile } from "./files.ts";
@@ -18,6 +18,7 @@ export const createOpened = (): OpenedStore => createStore(() => ({ keys: new Se
 export interface ChatActs {
   readonly device: DeviceKey;
   readonly opened: OpenedStore;
+  readonly onPicture?: (source: MessageId | string, file: ChatFile) => void;
   /** Left out where a Worker has no place to open. Its row is then only shown. */
   readonly onOpenWorker?: ((id: ConversationId) => void) | undefined;
   /** Left out where the app has no place for files. They then open in a new tab. */

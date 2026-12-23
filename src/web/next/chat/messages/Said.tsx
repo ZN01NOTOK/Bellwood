@@ -1,20 +1,27 @@
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { askOf, isBlankAgentTextMessage, sanitizeAgentText } from "../../../../shared/index.ts";
-import type { Message } from "../../../../shared/index.ts";
+import type { Message, SentFile } from "../../../../shared/index.ts";
 import { useClient } from "../../../device-scope.tsx";
 import { displayText } from "../../../markdown-files.ts";
 import { TargetOwnMessage } from "../../../ui/prose.tsx";
+import type { ProseTarget } from "../../../ui/prose.tsx";
 import { QuietLine } from "../../../ui/row.tsx";
 import { useMessageMark } from "../../../useMessageLog.ts";
 import { fullReportOf, pullRequestName } from "../../../worker-report-view.ts";
 import type { FullReport } from "../../../worker-report-view.ts";
+import { useChatActs } from "./chat-acts.ts";
 import { CopyText } from "./CopyText.tsx";
 import { MessageFiles } from "./Files.tsx";
 import { chatFilesOf, filesOfReply } from "./files.ts";
 import { ReplyText } from "./Reply.tsx";
 
 /** What a Worker says at the end of its work, with where it left the plan and its pull request. */
-export function WorkerReport({ report, copy }: { report: FullReport; copy?: string | undefined }) {
+export function WorkerReport({ report, copy, files, opens }: {
+  report: FullReport;
+  copy?: string | undefined;
+  files?: SentFile[];
+  opens?: (target: ProseTarget) => (() => void) | undefined;
+}) {
   const { summary, body, deviation, question, pr } = report;
   const parts = [
     summary,
@@ -23,7 +30,7 @@ export function WorkerReport({ report, copy }: { report: FullReport; copy?: stri
     question && `Question: ${question}`,
     pr && `[${pullRequestName(pr)}](<${pr}>)`,
   ].filter((part) => part !== null);
-  return <>{parts.map((part, i) => <ReplyText key={i} text={part} copy={i === parts.length - 1 ? copy : undefined} />)}</>;
+  return <>{parts.map((part, i) => <ReplyText key={i} text={part} files={files} opens={opens} copy={i === parts.length - 1 ? copy : undefined} />)}</>;
 }
 
 /** What the reader chose for a question in this message, or that it was closed. Nothing while it waits. */
@@ -41,13 +48,20 @@ export const Said = memo(function Said({ message, hasReports = false, copy }: { 
   const client = useClient();
   const files = useMemo(() => filesOfReply(message), [message]);
   const text = useMemo(() => sanitizeAgentText(message.text), [message.text]);
-  const cards = useMemo(() => chatFilesOf(files, message.id, client.url).filter((file, i) => !file.isImage || !text.includes(files[i]!.href)), [files, message.id, client, text]);
+  const { onPicture } = useChatActs();
+  const attached = useMemo(() => chatFilesOf(files, message.id, client.url), [files, message.id, client]);
+  const cards = useMemo(() => attached.filter((file, i) => !file.isImage || !text.includes(files[i]!.href)), [attached, files, text]);
+  const opens = useCallback(({ kind, url, sentIndex }: ProseTarget) => {
+    if (!onPicture || kind !== "image" || sentIndex === undefined) return;
+    const file = attached[sentIndex];
+    if (file?.isImage && file.url === url) return () => onPicture(message.id, file);
+  }, [attached, message.id, onPicture]);
   const report = hasReports && askOf(message) === null ? fullReportOf(text) : null;
   if (isBlankAgentTextMessage(message)) return null;
   return (
     <div ref={mark} className="nc-parts">
-      {report ? <WorkerReport report={report} copy={copy} /> : <ReplyText text={displayText(text)} files={files} copy={copy} />}
-      <MessageFiles files={cards} />
+      {report ? <WorkerReport report={report} files={files} opens={opens} copy={copy} /> : <ReplyText text={displayText(text)} files={files} opens={opens} copy={copy} />}
+      <MessageFiles source={message.id} files={cards} />
       <AskOutcome message={message} />
     </div>
   );

@@ -31,7 +31,7 @@ export function NewChatInput({ start, dropZone }: { start: SideChatStart; dropZo
   const send = (words: string, files: File[]) => guard(() => staging.track(submit(words, files).then(() => undefined)));
   return (
     <InputEditor
-      source={{ view: null, pending: NO_PENDING, pm: null, personaRev: 0, project: "", computer }}
+      source={{ view: null, draftPmId: pmId, pending: NO_PENDING, pm: null, personaRev: 0, project: "", computer }}
       commands={null}
       onSend={send}
       sendError={error}

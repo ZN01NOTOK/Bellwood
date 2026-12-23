@@ -263,6 +263,31 @@ describe("stopping", () => {
 });
 
 describe("files", () => {
+  it("uses the staged object URL, closes on removal and never sends from preview or retry", async () => {
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test/draft");
+    const release = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const { commands, kept } = show(sourceOf(), { dropZone: zone });
+    drop([new File(["sample"], "draft.png", { type: "image/png" })]);
+    const opener = button("draft.png");
+    fireEvent.click(opener);
+    const image = () => screen.getByRole("dialog").querySelector("img")!;
+    fireEvent.error(image());
+    fireEvent.click(button("Try again"));
+    expect(image()).toHaveAttribute("src", "blob:test/draft");
+    fireEvent.load(image());
+    expect(screen.queryByRole("group", { name: "File actions" })).toBeNull();
+    fireEvent.click(button("Close"));
+    await flush();
+    expect(opener).toHaveFocus();
+    fireEvent.click(opener);
+    const slot = kept.staging.of("1");
+    act(() => slot.remove(slot.files[0]!.key));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith("blob:test/draft");
+    expect(commands.send).not.toHaveBeenCalled();
+  });
+
   const names = () => within(screen.getByRole("list", { name: "Files to send" })).getAllByRole("listitem").map((row) => row.textContent);
 
   it("takes them from the clipboard, from the whole conversation and from the file window", () => {

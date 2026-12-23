@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX, emptyRouterSlice, type AppApprovalSummary, type Message, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot,
+  PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX, emptyRouterSlice, type AppApprovalSummary, type Message, type PendingCard, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot,
   type TaskGraph, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
 import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
+import { WAITING_ENTRIES_PER_DEVICE_MAX } from "./limits.ts";
 import { workersOf } from "./selectors.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, messageChange } from "./test-utils.ts";
@@ -46,6 +47,8 @@ function snapshotOf(over: Partial<StateSnapshot> = {}): StateSnapshot {
 const load = (over: Partial<StateSnapshot> = {}, from: HubState = initialState) => reducer(from, { type: "loaded", snapshot: snapshotOf(over) });
 const read = (state: HubState, rows: readonly WaitingCardRow[], over: Partial<Extract<WaitingAction, { type: "waitingRead" }>> = {}) =>
   reducer(state, { type: "waitingRead", pmId: 1, rows, seq: state.seq, partial: false, serverNow: NOW, ...over });
+const ARCHIVED = makePm({ id: 1, archivedAt: NOW });
+const archive = (state: HubState, seq: number, archivedAt: number | null = NOW) => applyChange(state, changeOf(seq, "pm.updated", { pm: makePm({ id: 1, archivedAt }) }));
 const waiting = (state: HubState, device = "") => deviceWaitingOf(state, device);
 const questions = (state: HubState) => waiting(state).cards.map(({ question }) => question);
 const pmOf = (state: HubState, pmId = 1) => waiting(state).pms.get(pmId)!;
@@ -207,6 +210,11 @@ describe("a project whose list is refused", () => {
     ["a snapshot", (state) => load({ seq: 20, ...everything() }, state)],
     ["asking again", (state) => reducer(state, { type: "waitingRetry", pmId: 1 })],
     ["another failure", (state) => reducer(state, { type: "waitingFailed", pmId: 1, error: new Error("offline"), ended: false })],
+    ["being archived and restored", (state) => archive(archive(state, 11), 12, null)],
+    ["a failed read after being restored", (state) => reducer(archive(archive(state, 11), 12, null), { type: "waitingFailed", pmId: 1, error: new Error("offline"), ended: false })],
+    ["a question asked after being restored", (state) => applyChange(archive(archive(state, 11), 12, null), changeOf(13, "router.item.created", { item: item(7) }))],
+    ["a snapshot while archived", (state) => archive(load({ seq: 20, ...everything(), pms: [ARCHIVED, makePm({ id: 2 })] }, archive(state, 11)), 21, null)],
+    ["being restored while disconnected", (state) => load({ seq: 20, ...everything() }, archive(state, 11))],
   ])("stays hidden through %s until its list is read", (_name, news) => {
     const state = news(refuse(load(everything())));
     expect(pmOf(state)).toMatchObject(nothing);
@@ -223,18 +231,21 @@ describe("a project whose list is refused", () => {
     expect(pmOf(read(reloaded, [row(6)])).cards.map(({ arrived }) => arrived)).toEqual([false]);
   });
 
-  it("does not let the plain list of an older computer stand for the cards without a message it leaves out", () => {
-    const older = { waitingCoverage: undefined, pendingSandboxApprovals: [sandbox(4)] };
-    const plain = (state: HubState) => reducer(state, { type: "waitingRead", pmId: 1, rows: [], seq: state.seq, partial: false });
-    const back = plain(refuse(load(older)));
-    expect([pmOf(back).cards.length, pmOf(back).complete]).toEqual([0, false]);
-    const reloaded = plain(load({ seq: 20, ...older }, refuse(load(older))));
-    expect([pmOf(reloaded).cards.length, pmOf(reloaded).complete]).toEqual([1, true]);
+  it("also holds when the refusal comes while the project is archived", () => {
+    const state = archive(refuse(archive(load(everything()), 11)), 12, null);
+    expect(pmOf(state)).toMatchObject(nothing);
+    expect(pmOf(read(state, [row(6)]))).toMatchObject({ complete: true, cards: [{ kind: "gate" }, { kind: "question" }] });
   });
 
-  it("does not hold a later project with the same number to it", () => {
-    const later = load({ seq: 20, router: router(item(9)), pms: [makePm({ id: 1, createdAt: 77 }), makePm({ id: 2 })] }, refuse(load(everything())));
-    expect(pmOf(later)).toMatchObject({ cards: [{ question: "Question 9" }], complete: true });
+  it.each<[string, (state: HubState) => HubState]>([
+    ["a snapshot", (state) => load({ seq: 20, router: router(item(9)), pms: [makePm({ id: 1, createdAt: 77 }), makePm({ id: 2 })] }, state)],
+    ["events", (state) => {
+      const removed = applyChange(archive(state, 11), changeOf(12, "pm.removed", { pmId: 1 }));
+      expect(Object.keys(removed.waiting.pms)).not.toContain("1");
+      return applyChange(applyChange(removed, changeOf(13, "pm.created", { pm: makePm({ id: 1, createdAt: 77 }) })), changeOf(14, "router.item.created", { item: item(9) }));
+    }],
+  ])("does not hold a later project with the same number to it, after %s", (_name, replace) => {
+    expect(pmOf(replace(refuse(load(everything()))))).toMatchObject({ cards: [{ question: "Question 9" }], complete: true });
   });
 
   it("stops marking its Worker as waiting for the user", () => {
@@ -242,6 +253,82 @@ describe("a project whose list is refused", () => {
     const state = load({ pendingSandboxApprovals: [sandbox(4)], conversations });
     expect(workersOf(state, 1)[0]!.sandboxApprovalPending).toBe(true);
     expect(workersOf(refuse(state), 1)[0]!.sandboxApprovalPending).toBe(false);
+  });
+});
+
+describe("cards that were dropped without an answer", () => {
+  const drops: Record<string, (state: HubState) => HubState> = {
+    "a refusal": (state) => reducer(state, { type: "waitingFailed", pmId: 1, error: new Error("gone"), ended: true }),
+    "archiving and restoring": (state) => archive(archive(state, 11), 12, null),
+  };
+  const unnamed: Record<string, Partial<StateSnapshot>> = {
+    "a sandbox approval": { pendingSandboxApprovals: [sandbox(4)] }, "an app approval": { pendingAppApprovals: [app(4)] }, "a question": { router: router(item(4, { askMessageId: null })) },
+  };
+  const cases = Object.keys(drops).flatMap((drop) => Object.keys(unnamed).map((kind) => [drop, kind] as const));
+  const plain = (state: HubState, ...rows: PendingCard[]) => reducer(state, { type: "waitingRead", pmId: 1, rows, seq: state.seq, partial: false });
+  const seen = (state: HubState) => [pmOf(state).cards.length, pmOf(state).complete];
+
+  it.each(cases)("after %s, no number of plain lists of an older computer makes up for %s without a message, only a snapshot does", (drop, kind) => {
+    const older = { waitingCoverage: undefined, ...unnamed[kind] };
+    let state = drops[drop]!(load(older));
+    expect(seen(state)).toEqual([0, false]);
+    for (let i = 0; i < 3; i++) expect(seen((state = plain(state)))).toEqual([0, false]);
+    expect(pmOf(state, 2).complete).toBe(true);
+    expect(seen(plain(reducer(state, { type: "waitingRetry", pmId: 1 })))).toEqual([0, false]);
+    const reloaded = load({ seq: 20, ...older }, state);
+    expect(seen(reloaded)).toEqual([1, true]);
+    expect(seen(plain(reloaded))).toEqual([1, true]);
+    expect(pmOf(reloaded).cards[0]!.arrived).toBe(false);
+    expect(seen(plain(load({ seq: 20, ...older }, drops[drop]!(load(older)))))).toEqual([1, true]);
+  });
+
+  it("does not call an older computer's list whole after one had no room for a card without a message", () => {
+    const rows = Array.from({ length: WAITING_ENTRIES_PER_DEVICE_MAX }, (_, i) => ({ askMessageId: i + 1, question: `Old ${i}`, createdAt: i }));
+    const full = plain(load({ waitingCoverage: undefined, pendingSandboxApprovals: [sandbox(4, { createdAt: NOW })] }), ...rows);
+    expect(seen(full)).toEqual([0, false]);
+    expect(seen(plain(full))).toEqual([0, false]);
+  });
+
+  it.each(cases)("after %s, one whole list of a current computer brings back %s", (drop, kind) => {
+    const rows: Record<string, WaitingCardRow> = {
+      "a sandbox approval": { origin: "sandbox", approvalId: 4, askMessageId: null, question: "Allow it", createdAt: 4, approval: sandbox(4) },
+      "an app approval": { origin: "app", approvalId: 4, askMessageId: null, question: "Allow it", createdAt: 4, expiresAt: NOW + 600_000, approval: app(4) },
+      "a question": { origin: "decision", itemId: 4, askMessageId: null, question: "Question 4", createdAt: 4, item: item(4, { askMessageId: null }) },
+    };
+    const state = read(drops[drop]!(load(unnamed[kind])), [rows[kind]!]);
+    expect(seen(state)).toEqual([1, true]);
+    expect(pmOf(state).cards[0]!.arrived).toBe(false);
+  });
+
+  it.each(Object.keys(drops))("after %s, a snapshot that is itself cut does not make an older computer's list whole", (drop) => {
+    const many = Array.from({ length: PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX }, (_, i) => sandbox(i + 1));
+    const cut = load({ seq: 20, waitingCoverage: undefined, pendingSandboxApprovals: many }, plain(drops[drop]!(load({ waitingCoverage: undefined }))));
+    expect(seen(plain(plain(cut)))).toEqual([many.length, false]);
+  });
+
+  it.each(Object.keys(drops))("after %s, an older computer's list still ends cards and announces new ones", (drop) => {
+    const back = plain(drops[drop]!(load({ waitingCoverage: undefined })), { askMessageId: 5, question: "Allow it", createdAt: 5, sandboxApprovalId: 5 });
+    expect(pmOf(back).cards).toMatchObject([{ kind: "sandbox", arrived: false }]);
+    const next = plain(back, { askMessageId: 6, question: "Allow that", createdAt: 6, sandboxApprovalId: 6 });
+    expect(pmOf(next)).toMatchObject({ cards: [{ askMessageId: 6, arrived: true }], complete: false });
+  });
+
+  it.each(Object.keys(drops))("after %s, a question the Router still knows comes back with an older computer's list", (drop) => {
+    const back = plain(drops[drop]!(load({ waitingCoverage: undefined, router: router(item(5)) })), { askMessageId: 5, question: "Question 5", createdAt: 5 });
+    expect(pmOf(back)).toMatchObject({ cards: [{ question: "Question 5", ready: true, arrived: false }], complete: false });
+  });
+
+  it("does not take the cards of a project restored while disconnected for new ones", () => {
+    const listed = { router: router(item(5)), pendingSandboxApprovals: [sandbox(4)] };
+    const archived = load({ seq: 20, ...listed, pms: [ARCHIVED, makePm({ id: 2 })] }, archive(load(listed), 11));
+    const state = load({ seq: 30, ...listed, router: router(item(5), item(8, { pmId: 2, conversationId: 2 })) }, archived);
+    expect(waiting(state).cards.map(({ pmId, arrived }) => [pmId, arrived])).toEqual([[2, true], [1, false], [1, false]]);
+  });
+
+  it("leaves the steps of an archived project that was not refused where they were", () => {
+    const state = archive(archive(load({ activeTaskGraphs: [gateGraph(5)] }), 11), 12, null);
+    expect(pmOf(state)).toMatchObject({ cards: [{ kind: "gate" }], complete: false });
+    expect(pmOf(read(state, []))).toMatchObject({ cards: [{ kind: "gate" }], complete: true });
   });
 });
 

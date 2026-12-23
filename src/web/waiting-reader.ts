@@ -5,7 +5,7 @@ import { WAITING_CLOCK_SLACK_MS, WAITING_ENTRIES_MAX, WAITING_ENTRIES_MAX_BYTES,
 import { endsAccess } from "./read-cache.ts";
 import { holdRead } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, expiredIn, nextExpiry, waitingSize, type WaitingAction } from "./waiting-state.ts";
+import { bucketOf, expiredIn, nextExpiry, takesQuestions, waitingSize, type WaitingAction } from "./waiting-state.ts";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -187,8 +187,9 @@ export class WaitingReader {
     } catch (error) {
       if (!current()) return;
       this.pause(pmId, false);
-      // 404 stands for an archived or removed project, whose cards nobody can answer.
-      this.host.apply({ type: "waitingFailed", pmId, error, ended: endsAccess(error) || (error instanceof ApiError && error.status === 404) });
+      // 404 stands for an archived or removed project, whose cards nobody can answer. For one known to be archived it is no news.
+      const gone = error instanceof ApiError && error.status === 404 && takesQuestions(this.host.state, pmId);
+      this.host.apply({ type: "waitingFailed", pmId, error, ended: endsAccess(error) || gone });
     } finally {
       job.signal.removeEventListener("abort", onAbort);
       this.jobs.delete(pmId);

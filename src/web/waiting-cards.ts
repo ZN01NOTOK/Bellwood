@@ -242,7 +242,7 @@ function pmWaitingOf(state: HubState, device: DeviceKey, pm: Pm, bucket: Waiting
   const listed = bucket.read !== null ? !bucket.partial : !(cut.decision || cut.sandbox || cut.app);
   const next: PmWaiting = {
     cards: cards.length === 0 ? NO_CARDS : kept(prev?.cards, cards.sort(oldestFirst)), steps: steps.length === 0 ? NO_STEPS : kept(prev?.steps, steps),
-    complete: listed && !bucket.uncertain && !bucket.refused && bucket.error === undefined && !full, stepsRead: bucket.read !== null, error: bucket.error ?? null,
+    complete: listed && !bucket.uncertain && !bucket.dropped && !bucket.refused && bucket.error === undefined && !full, stepsRead: bucket.read !== null, error: bucket.error ?? null,
   };
   const same = prev !== undefined && prev.cards === next.cards && prev.steps === next.steps && prev.complete === next.complete && prev.stepsRead === next.stepsRead && prev.error === next.error;
   return same ? prev : next;

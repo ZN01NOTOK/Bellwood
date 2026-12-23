@@ -151,6 +151,18 @@ describe("waiting cards", () => {
     expect(FakeNotification.instances.map(({ options }) => options.body)).toEqual(["Question 2"]);
   });
 
+  it.each(["events", "a snapshot"])("does not ring again for the cards of a project restored by %s", (by) => {
+    let state = load(listing(10, card(1), card(2, { askMessageId: 2 })));
+    const s = setup(state);
+    s.update((state = apply(state, { type: "pm.updated", data: { pm: makePm({ archivedAt: T0 }) } })));
+    expect(document.title).toBe(PRODUCT_NAME);
+    if (by === "events") s.update((state = apply(state, { type: "pm.updated", data: { pm: makePm() } })));
+    else s.update((state = reducer(state, { type: "loaded", snapshot: listing(++seq, card(1), card(2, { askMessageId: 2 })) })));
+    s.update((state = reducer(state, { type: "waitingRead", pmId: 1, rows: [{ askMessageId: 2, question: "Question 2", createdAt: T0 + 2 }], seq, partial: false })));
+    expect(document.title).toBe(by === "events" ? `(1) ${PRODUCT_NAME}` : `(2) ${PRODUCT_NAME}`);
+    expect(FakeNotification.instances).toHaveLength(0);
+  });
+
   it("does not ring for older cards that a list adds to a cut snapshot", () => {
     let state = load({ ...listing(10, card(9)), waitingCoverage: { version: 1, decisionsTruncated: true, sandboxTruncated: false, appTruncated: false, serverNow: T0 } });
     const s = setup(state);

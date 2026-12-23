@@ -36,6 +36,7 @@ export interface WaitingEntry {
   readonly arrived?: true;
 }
 
+/** Lasts as long as the project does, also while it is archived and has no cards. */
 export interface WaitingBucket {
   readonly entries: readonly WaitingEntry[];
   /** Change sequence of the last list read under the current snapshot. */
@@ -44,6 +45,8 @@ export interface WaitingBucket {
   readonly partial: boolean;
   /** Something changed that no event describes, so only the list can tell. */
   readonly uncertain: boolean;
+  /** Cards went that nobody answered. A list with every card makes up for them, but an older computer's leaves some out, so there only a snapshot does. */
+  readonly dropped?: true;
   readonly error?: unknown;
   /** The computer refused this list. Whatever still names the project's cards, none is shown until a list was read again. */
   readonly refused?: true;
@@ -74,8 +77,6 @@ const NO_ENTRIES: readonly WaitingEntry[] = [];
 const UNREAD: WaitingBucket = { entries: NO_ENTRIES, read: null, partial: false, uncertain: false };
 export const EMPTY_WAITING: WaitingIndex = { pms: {}, cut: { decision: false, sandbox: false, app: false }, pages: false, skew: 0, settled: [], full: false };
 
-/** What a refusal leaves: older cards are gone, and only a list can tell which of them still wait. */
-const REFUSED: WaitingBucket = { ...UNREAD, partial: true, refused: true };
 export const bucketOf = (index: WaitingIndex, pmId: PmId): WaitingBucket => index.pms[pmId] ?? UNREAD;
 /** The entries of a project that may be shown. */
 export const shownEntries = (bucket: WaitingBucket | undefined): readonly WaitingEntry[] => (bucket === undefined || bucket.refused ? NO_ENTRIES : bucket.entries);
@@ -98,6 +99,12 @@ const inOrder = (a: WaitingEntry, b: WaitingEntry) =>
 
 function withBucket(index: WaitingIndex, pmId: PmId, bucket: WaitingBucket): WaitingIndex {
   return bucket === index.pms[pmId] ? index : { ...index, pms: { ...index.pms, [pmId]: bucket } };
+}
+
+/** Takes a project's cards away although nobody answered them. Whether it may be read is not up to its cards, so a refusal stays. */
+function dropCards(index: WaitingIndex, pmId: PmId, why: Pick<WaitingBucket, "refused" | "error"> = {}): WaitingIndex {
+  const { refused } = bucketOf(index, pmId);
+  return withBucket(index, pmId, { ...UNREAD, partial: true, uncertain: true, dropped: true, ...(refused && { refused }), ...why });
 }
 
 /** Keeps what an earlier source knew better, such as the whole item behind a listed summary. */
@@ -251,15 +258,15 @@ export function waitingAfter(before: HubState, after: HubState, change: Change):
     }
     case "pm.updated": {
       const { pm } = change.data;
-      if (pm.archivedAt != null) return { ...after, waiting: waitingWithoutPm(after.waiting, pm.id) };
       const returned = before.pms.some(({ id, archivedAt }) => id === pm.id && archivedAt != null);
-      return returned ? changed(after, pm.id, withBucket(after.waiting, pm.id, { ...UNREAD, partial: true, uncertain: true })) : after;
+      return pm.archivedAt != null || returned ? changed(after, pm.id, dropCards(after.waiting, pm.id)) : after;
     }
     default:
       return after;
   }
 }
 
+/** For a project that is gone for good. */
 export function waitingWithoutPm(index: WaitingIndex, pmId: PmId): WaitingIndex {
   if (index.pms[pmId] === undefined) return index;
   const { [pmId]: _gone, ...pms } = index.pms;
@@ -320,11 +327,15 @@ export function waitingFromSnapshot(state: HubState, snapshot: StateSnapshot): W
     const open = entry.origin === "blocker" || entry.origin === "legacy" || cut[entry.origin];
     return open && !gone.has(entry.id) && !(entry.workerId !== undefined && ended.has(entry.workerId));
   });
-  // Another snapshot does not lift a refusal. The reader asks for the list again at once, and that answer does.
-  for (const pmId of active) if (bucketOf(state.waiting, pmId).refused) index = withBucket(index, pmId, { ...UNREAD, refused: true });
+  for (const { id, archivedAt } of snapshot.pms) {
+    // Another snapshot does not lift a refusal. The reader asks for the list again as soon as it may, and that answer does.
+    if (bucketOf(state.waiting, id).refused) index = withBucket(index, id, { ...UNREAD, refused: true });
+    if (archivedAt != null) index = dropCards(index, id);
+  }
   const newest = newestKnown(state.waiting);
+  const allKnown = ({ refused, dropped }: WaitingBucket) => !refused && !dropped;
   // A list that ended early gives up its older cards bit by bit, so there only one newer than all known is new.
-  const isNew = ({ origin, createdAt, pmId }: WaitingEntry) => state.phase === "ready" && !bucketOf(state.waiting, pmId).refused && origin !== "legacy" && origin !== "blocker" && (!state.waiting.cut[origin] || createdAt > newest);
+  const isNew = ({ origin, createdAt, pmId }: WaitingEntry) => state.phase === "ready" && allKnown(bucketOf(state.waiting, pmId)) && origin !== "legacy" && origin !== "blocker" && (!state.waiting.cut[origin] || createdAt > newest);
   for (const entry of [...earlier, ...listed]) if (active.has(entry.pmId)) index = put(index, entry, !wasKnown(state.waiting, entry) && isNew(entry));
   return index;
 }
@@ -339,7 +350,7 @@ function rowEntry(row: WaitingCardRow, pmId: PmId, conversationId: ConversationI
   return row.origin === "blocker" ? { ...base, origin: "blocker", blockerId: row.blockerId } : { ...base, origin: "legacy" };
 }
 
-/** An older computer lists only cards with a message and does not say what they are, so known entries and gates have to. */
+/** An older computer lists only cards with a message and does not say what they are, so known entries, gates and Router items have to. */
 function plainEntry(state: HubState, row: PendingCard, pmId: PmId, conversationId: ConversationId): WaitingEntry | "gate" | "unknown" {
   const known = bucketOf(state.waiting, pmId).entries.find((entry) => entry.askMessageId === row.askMessageId);
   const base = { id: messageCardId(row.askMessageId), pmId, conversationId, askMessageId: row.askMessageId, ...clip(row.question), createdAt: row.createdAt };
@@ -347,6 +358,8 @@ function plainEntry(state: HubState, row: PendingCard, pmId: PmId, conversationI
   if (row.blockerId !== undefined) return { ...base, origin: "blocker", blockerId: row.blockerId };
   if (known !== undefined && known.origin !== "legacy") return known;
   if (state.activeTaskGraphs.some((graph) => graph.nodes.some((node) => node.gateAskMessageId === row.askMessageId))) return "gate";
+  const item = state.router.items.find((own): own is RouterDecisionItem => own.kind === "decision" && own.status === "pending" && own.askMessageId === row.askMessageId);
+  if (item !== undefined) return itemEntry(item);
   if (row.expiresAt !== undefined || state.waiting.cut.decision) return "unknown";
   return { ...base, origin: "legacy" };
 }
@@ -356,8 +369,7 @@ function afterRead(state: HubState, action: Extract<WaitingAction, { type: "wait
   const conversationId = Object.values(state.conversations).find(({ conversation }) => conversation.kind === "pm" && conversation.pmId === pmId)?.conversation.id;
   if (!takesQuestions(state, pmId) || conversationId === undefined) return state;
   const old = bucketOf(state.waiting, pmId);
-  // Cards without a message that a refusal dropped are in no plain list.
-  let partial = action.partial || (!state.waiting.pages && old.refused === true && old.partial);
+  let { partial } = action;
   const found = new Map<string, WaitingEntry>();
   for (const row of rows) {
     const entry = state.waiting.pages ? rowEntry(row as WaitingCardRow, pmId, conversationId) : plainEntry(state, row as PendingCard, pmId, conversationId);
@@ -378,7 +390,9 @@ function afterRead(state: HubState, action: Extract<WaitingAction, { type: "wait
   const all = [...found.values()].toSorted(inOrder);
   const entries = all.length === old.entries.length && all.every((entry, i) => entry === old.entries[i]) ? old.entries : all.slice(0, room);
   const unlistable = !pages && (cut.decision || cut.sandbox || cut.app);
-  const bucket: WaitingBucket = { entries, read: seq, partial: partial || unlistable || entries.length < all.length, uncertain: false };
+  const short = entries.length < all.length;
+  const dropped = !pages && (old.dropped === true || short);
+  const bucket: WaitingBucket = { entries, read: seq, partial: partial || unlistable || short, uncertain: false, ...(dropped && { dropped }) };
   return { ...state, waiting: { ...withBucket(state.waiting, pmId, bucket), skew: serverNow === undefined ? skew : skewFrom(serverNow, skew) } };
 }
 
@@ -394,14 +408,18 @@ export function waitingReducer(state: HubState, action: WaitingAction): HubState
     // Not settled: when only this computer's clock was wrong, the list brings the card back.
     return pmIds.length === 0 ? state : { ...state, waiting: pmIds.reduce(doubt, without(state.waiting, ranOut(state.waiting, action.now))) };
   }
-  const old = bucketOf(state.waiting, action.pmId);
-  if (!takesQuestions(state, action.pmId)) return state;
+  const { pmId } = action;
+  const old = bucketOf(state.waiting, pmId);
+  if (action.type === "waitingFailed" && action.ended) {
+    return state.pms.some(({ id }) => id === pmId) ? { ...state, waiting: dropCards(state.waiting, pmId, { refused: true, error: action.error }) } : state;
+  }
+  if (!takesQuestions(state, pmId)) return state;
   if (action.type === "waitingRetry") {
     const { error: _error, ...rest } = old;
     // Taking the failure away must neither make the list complete nor stop it from being read.
-    return { ...state, waiting: withBucket(state.waiting, action.pmId, { ...rest, read: null, uncertain: true }) };
+    return { ...state, waiting: withBucket(state.waiting, pmId, { ...rest, read: null, uncertain: true }) };
   }
-  return { ...state, waiting: withBucket(state.waiting, action.pmId, { ...(action.ended ? REFUSED : old), error: action.error }) };
+  return { ...state, waiting: withBucket(state.waiting, pmId, { ...old, error: action.error }) };
 }
 
 /** When the next approval runs out, on this computer's clock. */

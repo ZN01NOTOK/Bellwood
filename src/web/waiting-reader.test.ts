@@ -202,6 +202,49 @@ it("asks a refusing computer again, and shows the project only once the list is 
   expect([own.ids(), own.complete()]).toEqual([[1], true]);
 });
 
+const archive = (own: ReturnType<typeof computer>, seq: number, archivedAt: number | null) => own.set(applyChange(own.state, changeOf(seq, "pm.updated", { pm: makePm({ id: 1, archivedAt }) })));
+
+it("goes on hiding a refused project that is archived and restored, until its list is read", async () => {
+  const own = computer("a", { pms: 2, cut: true, over: { router: { ...emptyRouterSlice(), items: [asked] } } });
+  await answer(own.calls[1], page([row(2)]));
+  await fail(own.calls[0], refused(403));
+  archive(own, 11, 1);
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.maxMs);
+  expect(own.calls).toHaveLength(2);
+  archive(own, 12, null);
+  own.set(applyChange(own.state, changeOf(13, "router.item.updated", { item: asked })));
+  await fail(own.calls[2], refused(500));
+  expect([own.ids(), own.ids(2), own.complete()]).toEqual([[], [2], false]);
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.maxMs);
+  await answer(own.calls[3], page([row(1)], null, 13));
+  expect([own.ids(), own.complete(), own.calls.length]).toEqual([[1], true, 4]);
+});
+
+it.each([[403, []], [404, [1]]] as const)("takes a list that ended with %i after the project was archived for a refusal only when it is one", async (status, shown) => {
+  const own = computer("a", { cut: true });
+  archive(own, 11, 1);
+  await fail(own.calls[0], refused(status));
+  archive(own, 12, null);
+  own.set(applyChange(own.state, changeOf(13, "router.item.created", { item: asked })));
+  expect(own.ids()).toEqual(shown);
+});
+
+it("never calls an older computer's list whole after it was refused, however often it is read", async () => {
+  const own = computer("a", { old: true });
+  own.reader.watch(1);
+  await fail(own.plain[0], refused(403));
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.firstMs);
+  for (const [i, seq] of [[1, 11], [2, 12], [3, 13]] as const) {
+    await answer(own.plain[i], []);
+    expect([own.plain.length, own.complete()]).toEqual([i + 1, false]);
+    own.change(seq, 1);
+  }
+  own.reload(20);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(own.plain.at(-1), []);
+  expect(own.complete()).toBe(true);
+});
+
 it("reads a failed project again when asked to, although it is not on screen", async () => {
   const own = computer("a");
   const release = own.reader.watch(1);

@@ -1,9 +1,12 @@
-import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { replaceEqualDeep, useQuery, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MESSAGE_PAGE_SIZE, TURN_HISTORY_MAX_PER_CONV, type MessagesPage, type MessageId } from "../shared/index.ts";
+import { ApiError } from "./client.ts";
 import { ASK_HISTORY_MAX_PAGES } from "./limits.ts";
 import { useClient } from "./device-scope.tsx";
-import { useHubQueryClient } from "./query-client.ts";
+import { advanceQueryGeneration, useHubQueryClient } from "./query-client.ts";
+import { endsAccess, retainedRead } from "./read-cache.ts";
+import { holdRead, readDevice } from "./read-scope.ts";
 import type { ConversationView, OlderState } from "./state.ts";
 
 type Focus = { id: MessageId; n: number };
@@ -109,10 +112,40 @@ function jumpTo(target: number | null, rev: string): Reading {
   return { target, rev, history: null, request: target === null ? null : { kind: "jump", before } };
 }
 
+type Owner = readonly [device: string | null, id: number, pmId: number | null];
+
+const windowKey = ([device, id, pmId]: Owner, target: number) => ["ask-history", device, id, pmId, "window", target] as const;
+
+/** Keeps the pages around one message after they leave the screen, inside the same budget as other reads. */
+function keepWindow(qc: QueryClient, owner: Owner, target: number, history: History): void {
+  const queryKey = windowKey(owner, target);
+  // Created first, since a write alone would give it the default lifetime instead of the off-screen one.
+  qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey, ...retainedRead() }));
+  advanceQueryGeneration(qc, queryKey.join("/"));
+  qc.setQueryData<History>(queryKey, history);
+}
+
+/** The message whose surroundings were read last in this conversation and can be shown again at once. */
+export function lastHistoryTarget(qc: QueryClient, ...owner: Owner): MessageId | null {
+  const [device, id, pmId] = owner;
+  const kept = qc.getQueryCache().findAll({ queryKey: ["ask-history", device, id, pmId, "window"] }).filter(({ state }) => state.data !== undefined);
+  return (kept.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.queryKey[5] as MessageId | undefined) ?? null;
+}
+
+/** Opens the pages kept for this message and checks them again, or reads the pages around it. */
+function open(qc: QueryClient, owner: Owner, target: number | null, rev: string, head: number | undefined): Reading {
+  const kept = target === null ? undefined : qc.getQueryData<History>(windowKey(owner, target));
+  if (kept === undefined || head === undefined || !kept.messages.some((m) => m.id === target)) return jumpTo(target, rev);
+  return { target, rev, history: kept, request: refreshRequest(kept, head) };
+}
+
+const isRefusal = (error: unknown) => endsAccess(error) || (error instanceof ApiError && error.status === 404);
+
 export function useAskHistory(view: ConversationView, focus: Focus | null, enabled: boolean, onFocusDone: () => void, snapshotRev = 0) {
   const client = useClient();
   const qc = useHubQueryClient();
   const { id, pmId } = view.conversation;
+  const owner = useMemo<Owner>(() => [client.device, id, pmId], [client.device, id, pmId]);
   const head = view.messages[0]?.id;
   const rev = `${snapshotRev}:${view.outsideRev ?? 0}`;
   const [reading, setReading] = useState(() => jumpTo(null, rev));
@@ -124,12 +157,15 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
     target = head - focus.id >= MESSAGE_PAGE_SIZE ? focus.id : null;
   }
   const evicted = missing && reading.history !== null && target !== null;
-  const current = useMemo(() => target === reading.target && !evicted ? reading : jumpTo(target, rev), [reading, target, rev, evicted]);
+  const current = useMemo(() => {
+    if (evicted) return jumpTo(target, rev);
+    return target === reading.target ? reading : open(qc, owner, target, rev, head);
+  }, [reading, target, rev, evicted, qc, owner, head]);
   const { request } = current;
   const query = useQuery({
     queryKey: ["ask-history", client.device, id, pmId, target, current.rev, request],
     enabled: !!request,
-    retry: request?.kind === "refresh" ? 1 : false,
+    retry: (failures, error) => request?.kind === "refresh" && failures < 1 && !isRefusal(error),
     gcTime: 0,
     queryFn: ({ signal }) => readWindow(request!, before => client.fetchOlderMessages(id, before, signal)),
   }, qc);
@@ -141,6 +177,16 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
     return replaceEqualDeep(current.history, withLive(page, view, follow));
   }, [target, request, query.data, current.history, following, view]);
   const waiting = target !== null && !history;
+  const shown = useRef<History | null>(null);
+  useLayoutEffect(() => {
+    if (target === null) return;
+    const held = holdRead({ device: readDevice(client.device), pmId, conversationId: id });
+    qc.removeQueries({ queryKey: windowKey(owner, target), exact: true });
+    return () => {
+      if (shown.current && held()) keepWindow(qc, owner, target, shown.current);
+    };
+  }, [qc, owner, client, id, pmId, target]);
+  useLayoutEffect(() => { shown.current = history; });
   const reset = useCallback(() => {
     setReading(jumpTo(null, rev));
     setPending(null);
@@ -148,7 +194,9 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
   }, [onFocusDone, rev]);
   useLayoutEffect(() => {
     if (request && (query.data || query.isError)) {
-      if (!history) return reset();
+      const refused = isRefusal(query.error);
+      if (refused) shown.current = null;
+      if (!history || refused) return reset();
       setReading({ target, history, rev: current.rev, request: null, failed: query.isError && request.kind === "older" });
     } else if (!request && history && current.rev !== rev) {
       setReading({ target, history, rev, request: refreshRequest(history, head!) });
@@ -160,7 +208,7 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
       if (pending?.id !== focus.id) setPending(focus);
       onFocusDone();
     } else if (!waiting && pending) setPending(null);
-  }, [target, current, reading, request, history, rev, head, query.data, query.isError, reset, waiting, focus, pending, onFocusDone]);
+  }, [target, current, reading, request, history, rev, head, query.data, query.isError, query.error, reset, waiting, focus, pending, onFocusDone]);
   const loadOlder = useCallback(() => {
     setReading(prev => prev.request || !prev.history?.hasMore ? prev :
       { ...prev, request: { kind: "older", before: prev.history.messages[0]!.id } });

@@ -13,6 +13,8 @@ import { SearchField } from "./SearchField.tsx";
 import { WorkPanel } from "./WorkPanel.tsx";
 import { CompletedRecords, Members, RecordRow, WorkPaging, type DesktopProps } from "./WorkRecords.tsx";
 
+const UNAVAILABLE = <PanelState variant="empty" message="Work history unavailable" />;
+
 export function DesktopWork(props: DesktopProps & { children: React.ReactNode }) {
   const { access } = props;
   const target = access.visit.target;
@@ -41,21 +43,20 @@ export function DesktopWork(props: DesktopProps & { children: React.ReactNode })
       <span className="truncate" title={title}>{title}</span>
       {groupId && <span className="shrink-0 tabular-nums">G{groupId}</span>}
     </h2>}
-    actions={target.view === "group" && access.online ?
+    actions={target.view === "group" && !access.denied ?
       <Button ref={activity} variant="ghost" size="icon" aria-label="Group activity" title="Group activity"
         onClick={() => {
           access.visit.focus("activity");
           access.open({ view: "activity", groupId: target.groupId });
         }}><Clock /></Button> : undefined} />;
   return <WorkPanel layout={props.layout} label="Work panel" header={header}>
-    {!access.online ? <PanelState variant="empty" message="Work history unavailable" />
+    {access.denied ? UNAVAILABLE
       : target.view === "overview" ? props.children
       : target.view === "history" ? <History {...props} />
-      : target.view === "group" ? <Roster props={props} active={active} groupId={target.groupId} />
+      : target.view === "group" ? <Roster key={target.groupId} props={props} active={active} groupId={target.groupId} />
       : <Activity {...props} />}
   </WorkPanel>;
 }
-
 
 function History(props: DesktopProps) {
   const { visit } = props.access;
@@ -103,7 +104,8 @@ function Results({ props, search }: { props: DesktopProps; search: string }) {
   const empty = ready && !list.first?.total && !groups.first?.total;
   return <PanelBody mode="virtual" className="work-list" {...anchor}>
     <div className="px-[var(--row-bleed-x)]">
-      {empty ? <PanelState variant="empty" message={search ? "No matches" : "No work history"} /> :
+      {!ready && !access.online ? UNAVAILABLE :
+        empty ? <PanelState variant="empty" message={search ? "No matches" : "No work history"} /> :
         !search ? <CompletedRecords props={props} list={list} /> : <>
           {groups.first?.total !== 0 && <PanelSection density="lg" aria-label="Groups">
             <PanelSectionHeader label="Groups" count={groups.first?.total} />
@@ -126,22 +128,33 @@ function Results({ props, search }: { props: DesktopProps; search: string }) {
   </PanelBody>;
 }
 
+/** Members move between the two halves, so they are only ever shown as they were at one moment. */
+function sameRevision(active: WorkResult, history: WorkResult) {
+  for (const revision of [active.first?.revision, history.first?.revision]) {
+    if (revision === undefined) continue;
+    const pair = { active: active.at(revision), history: history.at(revision) };
+    if (pair.active && pair.history) return { active: pair.active, history: pair.history };
+  }
+  return null;
+}
+
 function Roster({ props, active, groupId }: { props: DesktopProps; active: WorkResult; groupId: number }) {
   const history = useWorkPage(props.access, { window: "members", groupId, section: "history" });
-  const mismatch = !!active.first && !!history.first && active.first.revision !== history.first.revision;
-  const ready = !!active.first && !!history.first && !mismatch;
-  const anchor = useWorkAnchor(props.access, ready, history);
+  const shown = sameRevision(active, history);
+  const anchor = useWorkAnchor(props.access, shown !== null, { ...history, version: active.version + "/" + history.version });
+  const behind = !active.first || !history.first || active.first.revision === history.first.revision ? null
+    : active.first.revision < history.first.revision ? active : history;
   useEffect(() => {
-    if (mismatch) (active.first!.revision < history.first!.revision ? active : history).restart();
-  }, [mismatch, active, history]);
-  if (!ready) return active.failed || history.failed ?
+    if (behind && !behind.checking && !behind.failed) behind.restart();
+  }, [behind]);
+  if (!shown) return !props.access.online ? UNAVAILABLE : active.failed || history.failed ?
     <PanelState variant="error" message="Couldn’t load members" onRetry={() => { active.retry(); history.retry(); }} /> : <PanelState variant="loading" />;
-  if (!active.first?.total && !history.first?.total) return <PanelBody mode="edge" {...anchor}>
+  if (!shown.active.first?.total && !shown.history.first?.total) return <PanelBody mode="edge" {...anchor}>
     <PanelState variant="empty" message="No current members" />
   </PanelBody>;
   return <PanelBody mode="scroll" className="work-list" {...anchor}>
-    <Members props={props} list={active} label="Active" />
-    <Members props={props} list={history} label="History" />
+    <Members props={props} list={shown.active} label="Active" />
+    <Members props={props} list={shown.history} label="History" />
   </PanelBody>;
 }
 
@@ -174,6 +187,7 @@ function Activity(props: DesktopProps) {
     : target.view === "reports" ? { window: "reports", groupId: target.groupId, workerId: target.workerId }
     : target.view === "original" ? { groupId: target.groupId, messageId: target.messageId } : null);
   const anchor = useWorkAnchor(access, !!list.first, target.view !== "original" ? list : undefined);
+  if (!list.first && !access.online) return UNAVAILABLE;
   if (target.view === "original") return <Original list={list} props={props} anchor={anchor} />;
   return <PanelBody mode="scroll" className="work-list" {...anchor} paddedTop>
     {list.first?.kind === "history" && <p className="type-work-title wrap-anywhere">{list.first.group.name}</p>}

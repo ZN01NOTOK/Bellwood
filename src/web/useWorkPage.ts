@@ -1,67 +1,149 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useLayoutEffect, useMemo, useState } from "react";
-import type { WorkQuery } from "../shared/task-groups.ts";
+import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import type { WorkPage, WorkQuery } from "../shared/task-groups.ts";
 import { ApiError } from "./client.ts";
 import { useClient } from "./device-scope.tsx";
+import { LOCAL_DEVICE } from "./devices.ts";
 import { newClientId } from "./format.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
 import { useHubQueryClient } from "./query-client.ts";
+import { endsAccess, retainedRead } from "./read-cache.ts";
+import { useReadView, type ReadView } from "./read-view.ts";
+import { isAnswerTo, misses, workFilterOf, workReader, type PageStart, type WorkWindow } from "./work-read.ts";
+import { refuseWork } from "./work-refresh.ts";
 import type { WorkAccess } from "./work-visit.ts";
 
-export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null) {
+type Direction = "next" | "previous";
+type Reader = ReturnType<typeof workReader>;
+
+export interface WorkResult {
+  readonly pages: readonly WorkPage[];
+  readonly first: WorkPage | undefined;
+  /** The same content with its age, computer status and last error. */
+  readonly view: ReadView<readonly WorkPage[]>;
+  /** What the last failure was about: nothing to show yet, rows that could not be confirmed, or one more page. */
+  readonly failure: "first" | "check" | Direction | null;
+  readonly failed: boolean;
+  readonly status: number | null;
+  /** The first answer or one more page is on its way. A check behind kept rows is not loading. */
+  readonly loading: boolean;
+  readonly checking: boolean;
+  /** The rows are the ones the reader's place belongs to, or no better ones are coming. */
+  readonly placed: boolean;
+  readonly version: string | undefined;
+  readonly more: boolean;
+  readonly newer: boolean;
+  readonly canPage: boolean;
+  readonly next: () => void;
+  readonly previous: () => void;
+  readonly retry: () => void;
+  readonly restart: () => void;
+  /** For the two halves of a group: this half as it was at that revision, while the other one is behind. */
+  readonly at: (revision: number) => WorkResult | null;
+}
+
+const NO_PAGES: readonly WorkPage[] = [];
+const NOOP = () => {};
+const isEmpty = (data: InfiniteData<WorkPage>) => data.pages[0]?.items.length === 0;
+
+function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null) {
   const qc = useHubQueryClient();
   const client = useClient();
-  const [generation, bump] = useState(0);
-  const enabled = !!access?.online && !!filter;
-  const epoch = useMemo(newClientId, [client, enabled, access?.pageId]);
-  const visit = filter?.messageId ? access?.visit : undefined;
-  const saved = visit?.original;
+  const device = client.device ?? LOCAL_DEVICE;
+  const hash = filter && JSON.stringify(workFilterOf(filter));
+  const wanted = useMemo<WorkQuery | null>(() => (hash === null ? null : JSON.parse(hash)), [hash]);
+  // A report's text is read again on every visit, so only its own page can find what it read.
+  const opened = useMemo(newClientId, [client, access?.pageId]);
+  const reader = useMemo<Reader | null>(() => access && wanted && workReader(wanted, access, async (at, signal) => {
+    const page = await client.fetchWorkPage(access.pmId, { ...wanted, ...at }, signal);
+    if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
+    return page;
+  }), [access, wanted, client]);
   const query = useInfiniteQuery({
-    queryKey: ["work", client.device, access?.pmId, epoch, access?.revision, filter, generation],
-    queryFn: async ({ signal, pageParam }) => {
-      const { pmId, pmConversationId, visit: { anchor, target } } = access!;
-      const around = !pageParam && filter!.window && filter!.window !== "recent" && anchor
-        ? [anchor.key, anchor.next, anchor.prev].filter(Boolean).join(",") : undefined;
-      const page = await client.fetchWorkPage(pmId, { ...filter, around, cursor: pageParam ?? undefined }, signal);
-      if (page.pmId !== pmId || (filter?.groupId && (!("group" in page) || page.group.id !== filter.groupId)) ||
-          (filter?.section && (page.kind !== "members" || page.section !== filter.section)) ||
-          (filter?.workerId && (page.kind !== "reports" || page.workerId !== filter.workerId)) ||
-          (filter?.messageId && (page.kind !== "original" || page.items[0]?.messageId !== filter.messageId ||
-            target.view !== "original" || page.items[0].workerId !== target.workerId ||
-            page.items[0].pmConversationId !== pmConversationId))) {
-        throw new Error("Unexpected work page");
-      }
-      return page;
-    },
-    initialPageParam: saved?.cursor ?? null,
-    getNextPageParam: last => last.next,
-    getPreviousPageParam: first => first.previous,
-    gcTime: 0, staleTime: Infinity, enabled, retry: false, maxPages: COMPLETED_WORK_MAX_PAGES,
+    queryKey: ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])],
+    queryFn: ({ signal, pageParam }) => reader!.pageAt(pageParam, signal),
+    initialPageParam: null as PageStart,
+    getNextPageParam: (last) => last.next,
+    getPreviousPageParam: (first) => first.previous,
+    ...retainedRead({ isEmpty }),
+    ...(wanted?.messageId && { gcTime: 0 }),
+    ...(reader && { persister: reader.persister as never }),
+    enabled: !!access?.online && !!wanted,
+    refetchOnWindowFocus: true,
+    maxPages: COMPLETED_WORK_MAX_PAGES,
   }, qc);
-  const status = query.error instanceof ApiError ? query.error.status : null;
-  const revoked = status === 401 || status === 403 || status === 501;
-  const expired = (status === 400 || status === 409) && (!!query.data || !!saved?.cursor);
-  const { data, isSuccess, isFetching, fetchNextPage, hasNextPage } = query;
-  const restoring = !!saved && hasNextPage && (data?.pages.length ?? 0) < saved.count;
-  useLayoutEffect(() => {
-    if (!enabled) return;
-    if (revoked) access!.revoke(status);
-    else if (expired) {
-      visit?.rememberOriginal();
-      bump(n => n + 1);
-    } else if (visit && isSuccess && !isFetching) {
-      // Re-read only the saved window so each chunk still passes the server's access checks.
-      if (restoring) void fetchNextPage();
-      else visit.rememberOriginal(data.pageParams);
-    }
-  }, [revoked, expired, enabled, access, status, visit, data, isSuccess, isFetching, fetchNextPage, restoring]);
-  const pages = !enabled || revoked || expired || restoring || status === 404 ? [] : data?.pages ?? [];
-  const next = () => { if (hasNextPage && !isFetching) void fetchNextPage(); };
-  const previous = () => { if (query.hasPreviousPage && !isFetching) void query.fetchPreviousPage(); };
-  const restart = () => bump(n => n + 1);
-  const retry = status === 404 ? restart : query.isFetchPreviousPageError ? previous : query.isFetchNextPageError ? next : restart;
-  return { pages, first: pages[0], next, previous, retry, restart,
-    loading: enabled && (isFetching || expired || (restoring && !query.isError)), failed: query.isError && !expired, status,
-    more: hasNextPage, newer: query.hasPreviousPage, version: epoch + "/" + generation + "/" + access?.revision };
+  return { qc, device, wanted, query };
 }
-export type WorkResult = ReturnType<typeof useWorkPage>;
+
+/** A refusal ends every list of the project, and a computer without these lists goes back to the older ones. */
+function useRefusal(access: WorkAccess | null, { qc, device, wanted, query: { error } }: ReturnType<typeof useWorkQuery>) {
+  useLayoutEffect(() => {
+    if (!access?.online || !wanted || !(error instanceof ApiError)) return;
+    if (endsAccess(error) && error.status !== 0) {
+      refuseWork(qc, device, access.pmId, error);
+      access.revoke(error.status);
+    } else if (error.status === 501) access.revoke(501);
+  }, [access, qc, device, wanted, error]);
+}
+
+/** Pages one at a time: a page asked for during a check follows it, since the check may bring new page addresses. */
+function usePaging({ query }: ReturnType<typeof useWorkQuery>, enabled: boolean) {
+  const [asked, setAsked] = useState<{ direction: Direction; from?: WorkWindow } | null>(null);
+  const { isFetching, isError, hasNextPage, hasPreviousPage, fetchNextPage, fetchPreviousPage } = query;
+  const data = query.data as WorkWindow | undefined;
+  const forward = asked?.direction === "next";
+  const possible = enabled && (forward ? hasNextPage : hasPreviousPage);
+  useEffect(() => {
+    if (!asked || isFetching) return;
+    const { direction, from } = asked;
+    // Neither changed nor failed since it was sent: a check took its place, so it is sent again.
+    if (!possible || (from && (from !== data || isError))) return setAsked(null);
+    if (!from) setAsked({ direction, from: data! });
+    void (forward ? fetchNextPage : fetchPreviousPage)({ cancelRefetch: false });
+  }, [asked, isFetching, isError, possible, data, forward, fetchNextPage, fetchPreviousPage]);
+  const ask = useCallback((direction: Direction) => setAsked((prev) => prev ?? { direction }), []);
+  return [asked?.direction ?? null, ask] as const;
+}
+
+export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null): WorkResult {
+  const work = useWorkQuery(access, filter);
+  const { query, wanted, device } = work;
+  const enabled = !!access?.online && !!wanted;
+  const { isFetching, refetch, isFetchNextPageError, isFetchPreviousPageError } = query;
+  useRefusal(access, work);
+  const [asked, ask] = usePaging(work, enabled);
+  const status = query.error instanceof ApiError ? query.error.status : null;
+  const kept = wanted && !access?.denied && status !== 404 && status !== 501 ? query.data as WorkWindow | undefined : undefined;
+  const recheck = useCallback(() => refetch({ cancelRefetch: false }), [refetch]);
+  const view = useReadView<readonly WorkPage[]>({ device, pmId: access?.pmId ?? null }, {
+    data: kept?.pages, dataUpdatedAt: kept?.checkedAt ?? 0, error: query.error, isFetching, refetch: recheck,
+  });
+  const pages = view.data ?? NO_PAGES;
+  const { paired, version } = kept ?? {};
+  const { visit } = access ?? {};
+  useLayoutEffect(() => {
+    if (wanted?.messageId && query.data && enabled) visit?.rememberOriginal(query.data.pageParams);
+  }, [wanted, visit, query.data, enabled]);
+
+  const failure = !query.isError || isFetching ? null : pages.length === 0 ? "first"
+    : isFetchNextPageError ? "next" : isFetchPreviousPageError ? "previous" : "check";
+  const loading = enabled && (asked !== null || (isFetching && (pages.length === 0 || query.isFetchingNextPage || query.isFetchingPreviousPage)));
+  const more = pages.length > 0 && query.hasNextPage;
+  const newer = pages.length > 0 && query.hasPreviousPage;
+  const canPage = enabled && !loading;
+  const placed = !isFetching || !wanted || !visit || !misses(wanted, visit.anchor, pages);
+  const next = useCallback(() => { if (canPage && more) ask("next"); }, [canPage, more, ask]);
+  const previous = useCallback(() => { if (canPage && newer) ask("previous"); }, [canPage, newer, ask]);
+  const restart = useCallback(() => { if (enabled) void recheck(); }, [enabled, recheck]);
+  const retry = failure === "next" ? next : failure === "previous" ? previous : restart;
+  return useMemo(() => {
+    const result: WorkResult = {
+      pages, first: pages[0], view, failure, failed: enabled && failure !== null, status, loading, checking: enabled && isFetching,
+      placed, version, more, newer, canPage, next, previous, retry, restart,
+      at: (revision) => pages[0]?.revision === revision ? result
+        : paired?.[0]?.revision !== revision ? null
+        : { ...result, pages: paired, first: paired[0], more: false, newer: false, next: NOOP, previous: NOOP },
+    };
+    return result;
+  }, [pages, view, failure, enabled, status, loading, isFetching, placed, version, more, newer, canPage, next, previous, retry, restart, paired]);
+}

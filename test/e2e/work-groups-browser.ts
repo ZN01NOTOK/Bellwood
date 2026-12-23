@@ -1191,10 +1191,12 @@ async function devices(t: TestContext, browser: Browser, dir: string) {
   ] } }));
   const reads: string[] = [];
   let old = false;
+  let offline = false;
   await page.route("**" + prefix + "/**", async route => {
     const url = new URL(route.request().url());
     assert.equal(route.request().method(), "GET");
     if (url.pathname.endsWith("/task-groups")) reads.push(url.pathname);
+    if (offline) return route.fulfill({ status: 502, json: {} });
     const response = await peer.request.get(remote.server.origin + url.pathname.slice(prefix.length) + url.search);
     if (old && url.pathname.endsWith("/api/state")) {
       const state = await response.json();
@@ -1204,7 +1206,6 @@ async function devices(t: TestContext, browser: Browser, dir: string) {
     await route.fulfill({ response });
   });
   let disconnect: (() => Promise<void>) | undefined;
-  let offline = false;
   await page.routeWebSocket("**" + prefix + "/api/ws*", async ws => {
     disconnect = () => ws.close({ code: 1000 });
     if (offline) await disconnect();
@@ -1231,8 +1232,12 @@ async function devices(t: TestContext, browser: Browser, dir: string) {
   assert.ok(disconnect);
   offline = true;
   await disconnect();
-  await page.getByText("Work history unavailable").waitFor();
-  assert.equal(await row(page, "worker:" + ids.c).count(), 0);
+  await panel(page).getByRole("button", { name: "Group activity" }).click();
+  await panel(page).getByText("Work history unavailable").waitFor();
+  await shot(page, "offline-unread");
+  await back(page);
+  await row(page, "worker:" + ids.c).waitFor();
+  assert.equal(await panel(page).getByRole("alert").count(), 0);
   await shot(page, "offline");
   offline = false;
   await panel(page).getByText("Remote invoices", { exact: true }).first().waitFor({ timeout: 10000 });

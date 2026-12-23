@@ -119,3 +119,6 @@ export const LIGHTBOX_PAN_STEP_PX = 48;
 export const WORK_SEARCH_DELAY_MS = 200;
 export const WORK_PAGE_EDGE_PX = 160;
 export const WORK_GROUP_PREVIEW = 3;
+// One project event often brings several changes; a list on screen is read once for all of them.
+export const WORK_REREAD_DELAY_MS = 16;
+export const WORK_REREAD_MAX_WAIT_MS = 2_000;

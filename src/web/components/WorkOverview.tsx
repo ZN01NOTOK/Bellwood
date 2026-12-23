@@ -49,11 +49,11 @@ export function WorkOverview(props: WorkOverviewProps): React.ReactElement {
 function Home(props: DesktopProps) {
   const list = useWorkPage(props.access, { window: "recent", limit: RECENT_WORK_ROWS });
   const history = () => props.access.open({ view: "history" });
-  return <OverviewBody {...props} completed={null} onViewHistory={history} ready={!!list.first || list.failed} recentSlot={
+  return <OverviewBody {...props} completed={null} onViewHistory={history} ready={!!list.first || list.failed || !props.access.online} recentSlot={
     <PanelSection density="lg" aria-label="Recent">
       {!!list.first?.items.length && <PanelSectionHeader label="Recent" />}
       <CompletedRecords list={list} props={props} recent />
-      <div data-work-row="history"><Button variant="ghost" size="sm" disabled={!props.access.online} className="work-history-link" onClick={history}>View all history</Button></div>
+      <div data-work-row="history"><Button variant="ghost" size="sm" disabled={props.access.denied} className="work-history-link" onClick={history}>View all history</Button></div>
     </PanelSection>} />;
 }
 

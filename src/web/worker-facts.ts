@@ -12,7 +12,7 @@ export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure
   return report ? "Reported" : "Worker ended";
 }
 
-export function reportStatus(report?: GroupReport | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {
+export function reportStatus(report?: Pick<GroupReport, "status" | "reportedVerdict" | "reportedCommit"> | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {
   if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
   if (report?.status === "problem") return "flagged";
   if (completion === "cancelled") return "cancelled";

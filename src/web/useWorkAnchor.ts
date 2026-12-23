@@ -41,6 +41,7 @@ function liveFocus(target: HTMLElement) {
 export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: WorkResult) {
   const ref = useRef<HTMLDivElement>(null);
   const pending = useRef<"restore" | WorkAnchor | undefined>("restore");
+  const placed = useRef<WorkAccess["visit"]>(undefined);
   const focused = useRef<ReturnType<typeof liveFocus>>(undefined);
   const visit = access?.visit;
   const version = list?.version ?? access?.revision;
@@ -64,14 +65,17 @@ export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: 
   useLayoutEffect(() => {
     const body = ref.current;
     const request = pending.current;
-    if (!body || !visit || !access?.visible || list?.loading || !request) return;
+    if (!body || !visit || !access?.visible || list?.loading || list?.placed === false || !request) return;
     const focus = request === "restore";
     const anchor = focus ? visit.anchor : request;
     const live = liveGroup(anchor);
     // Live rows exist before Recent resolves. Only the final scroll range depends on that response.
     if (!ready && (!live || !focus)) return;
     pending.current = ready ? undefined : anchor;
-    if (list?.more && !list.failed && body.clientHeight > 0 &&
+    // Rows replaced later under a reader who is already here must not take the focus from another field.
+    const mayFocus = placed.current !== visit || document.activeElement === null || document.activeElement === document.body;
+    if (ready) placed.current = visit;
+    if (list?.more && list.canPage && !list.failed && body.clientHeight > 0 &&
         body.scrollHeight - body.clientHeight < WORK_PAGE_EDGE_PX) {
       pending.current = "restore";
       list.next();
@@ -81,12 +85,15 @@ export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: 
     const rows = rowsIn(body, live);
     const row = [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
     if (row) body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top - anchor.offset;
-    if (focus && anchor.control) focusRow(body, row, anchor.control);
+    if (focus && anchor.control && mayFocus) focusRow(body, row, anchor.control);
     if (live && !anchor.control && row?.dataset.workRow !== anchor.key) visit.remember(remember(body));
   });
-  const cancel = () => { pending.current = undefined; };
+  const cancel = () => {
+    pending.current = undefined;
+    placed.current = visit;
+  };
   function load(next: boolean) {
-    if (!list || !ref.current || list.loading || list.failed || !(next ? list.more : list.newer)) return;
+    if (!list?.canPage || !ref.current || list.failed || !(next ? list.more : list.newer)) return;
     pending.current = remember(ref.current);
     if (next) list.next();
     else list.previous();

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
-import type { PmId } from "../shared/index.ts";
-import type { DeviceKey, DeviceRead, DeviceStatus } from "./devices.ts";
+import type { ConversationId, PmId } from "../shared/index.ts";
+import type { DeviceKey, DeviceRead, DeviceStatus, DeviceView } from "./devices.ts";
 import { isReadOnly } from "./devices.ts";
 import { endsAccess } from "./read-cache.ts";
 import { onReadScopeRemoved, readDevice, scopeCovers, type ReadScope, type ReadTarget } from "./read-scope.ts";
@@ -38,8 +38,13 @@ export interface ReadSource<T> {
   readonly refetch?: () => unknown;
 }
 
+type Readable<T> = Pick<StoreApi<T>, "getState" | "getInitialState" | "subscribe">;
+
 /** Readable only: the devices store derives it together with its list. */
-export type ReadsStore = Pick<StoreApi<ReadonlyMap<DeviceKey, DeviceRead>>, "getState" | "getInitialState" | "subscribe">;
+export interface ReadsStore extends Readable<ReadonlyMap<DeviceKey, DeviceRead>> {
+  /** The live content behind those reads, and a way to ask for a conversation that is not in it. */
+  readonly live?: Readable<{ readonly devices: readonly DeviceView[] }> & { readonly ensureConversation: (device: DeviceKey, id: ConversationId) => void };
+}
 
 const UNKNOWN_DEVICE: DeviceRead = { status: "unreachable", lastOnlineAt: null, writable: false };
 const NO_DEVICES: ReadsStore = createStore(() => new Map<DeviceKey, DeviceRead>());
@@ -49,6 +54,19 @@ export const DeviceReadsProvider = DeviceReadsContext.Provider;
 
 export function useDeviceRead(device: string | null): DeviceRead {
   return useStore(useContext(DeviceReadsContext), (reads) => reads.get(readDevice(device)) ?? UNKNOWN_DEVICE);
+}
+
+const NO_LIVE: NonNullable<ReadsStore["live"]> = { ...createStore(() => ({ devices: [] })), ensureConversation: () => {} };
+
+/** Reads one value from a computer's live content. `select` must return the same reference while nothing it reads changed. */
+export function useLiveRead<T>(device: string | null, select: (state: HubState | undefined) => T): T {
+  const { live = NO_LIVE } = useContext(DeviceReadsContext);
+  const key = readDevice(device);
+  return useStore(live, ({ devices }) => select(devices.find((d) => d.key === key)?.state));
+}
+
+export function useEnsureConversation() {
+  return (useContext(DeviceReadsContext).live ?? NO_LIVE).ensureConversation;
 }
 
 export function hubSource<T>(state: Pick<HubState, "phase" | "loadError" | "readAt">, pmId: PmId | null, data: T, refetch?: () => unknown): ReadSource<T> {

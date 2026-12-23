@@ -28,7 +28,7 @@ export function WorkPaging({ list, before = false, label = "Show more" }: { list
     <Button variant="ghost" size="sm" onClick={list.retry}>Retry</Button>
   </div>;
   if (list.loading && !before) return <div role="status" className="type-row py-2"><StatusShimmer text="Loading…" /></div>;
-  return before || list.more ? <Button size="sm" variant="ghost" className="work-history-link" disabled={list.loading}
+  return before || list.more ? <Button size="sm" variant="ghost" className="work-history-link" disabled={!list.canPage}
     onClick={before ? list.previous : list.next}>{before ? "Show newer" : label}</Button> : null;
 }
 
@@ -108,7 +108,7 @@ export function CompletedRecords({ props, list, recent }: { props: DesktopProps;
     : days.map(day => ({ dayStart: day.dayStart, entries: completedEntriesOf(day.items) }));
   const needsMore = recent && (sections[0]?.entries.length ?? 0) < RECENT_WORK_ROWS;
   useEffect(() => {
-    if (needsMore && list.more && !list.failed && !list.loading && list.pages.length < COMPLETED_WORK_MAX_PAGES) list.next();
+    if (needsMore && list.more && !list.failed && list.canPage && list.pages.length < COMPLETED_WORK_MAX_PAGES) list.next();
   }, [needsMore, list]);
   const toggle = (key: string) => {
     visit.expand(expanded === key ? undefined : key);

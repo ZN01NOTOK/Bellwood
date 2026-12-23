@@ -1,0 +1,164 @@
+import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { createStore } from "zustand";
+import type { TurnSummary } from "../shared/turn.ts";
+import type { Message } from "../shared/index.ts";
+import type { DeviceRead, DeviceView } from "./devices.ts";
+import { DeviceReadsProvider, usePmStop, useWorkerNow, type PmStop, type WorkerNow } from "./data-view.ts";
+import { pmStopOf } from "./pm-stop.ts";
+import type { ReadsStore } from "./read-view.ts";
+import { applyChange, initialState, reducer, type HubState } from "./state.ts";
+import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, makeSystemMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
+import { workerNowOf } from "./worker-now.ts";
+
+const QUOTA = "API Error: 429 rate_limit_error: You have hit your limit";
+const WORKER = 30;
+
+const turnOf = (over: Partial<TurnSummary> & Pick<TurnSummary, "id">): TurnSummary => ({
+  sessionId: 1, conversationId: 1, cause: "input", status: "ended", outcome: "failed", stopSource: null, failureReason: QUOTA, parentTurnId: null,
+  startedAt: 10_000, endedAt: 20_000, durationMs: 10_000, firstOutputId: 2, lastOutputId: 3,
+  inputs: [{ messageId: 1, role: "opening", afterMessageId: null }], background: null, ...over,
+});
+
+type Line = NonNullable<Parameters<typeof makeWorkerLine>[0]["line"]>;
+const lineOf = (id: number, line: Line) => makeWorkerLine({ id, conversationId: 1, createdAt: id * 1_000, line: { workerId: 3, workerConversationId: WORKER, ...line } });
+
+function workerState({ lines = [], session = { activity: "idle" }, own = [], turns, kind }: {
+  lines?: Message[]; session?: Partial<Parameters<typeof makeSession>[0]> | null; own?: Message[]; turns?: TurnSummary[]; kind?: "side_chat";
+}): HubState {
+  return reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+    pms: [makePm({ id: 1 })],
+    conversations: [makeConvSnapshot(lines, { conversation: { id: 1, pmId: 1 } }), {
+      ...makeConvSnapshot(own, { workerId: 3, conversation: { kind: "worker", id: WORKER, pmId: 1 } }), ...(turns && { turns }), ...(kind && { workerKind: kind }),
+    }],
+    sessions: session ? [makeSession({ sessionId: 9, conversationId: WORKER, pmId: 1, ...session })] : [],
+  }) });
+}
+
+const task = (id: number, status: Message["status"] = "replied") => makeMessage({ id, conversationId: WORKER, sender: "pm", status, createdAt: id * 1_000 });
+const report = (id: number, line: Line = {}) => lineOf(id, { event: "report", status: "done", ...line });
+const ended = (id: number) => lineOf(id, { event: "ended", status: null });
+
+describe("what a Worker is doing now", () => {
+  it.each([
+    ["working", { session: { activity: "working" as const }, turns: [turnOf({ id: 1, status: "running", outcome: null, startedAt: 70 })] }, { state: "working", at: 70 }],
+    ["stopping", { session: { activity: "stopping" as const } }, { state: "working", at: null }],
+    ["preparing", { session: null, own: [task(4, "queued")] }, { state: "working", at: 4_000 }],
+    ["reported and open", { lines: [report(5)] }, { state: "waiting", waitingFor: "pm", at: 5_000 }],
+    ["flagged", { lines: [report(5, { status: "problem" })] }, { state: "waiting", waitingFor: "pm", at: 5_000 }],
+    ["gave up", { lines: [report(5, { status: "gave_up" })] }, { state: "failed", at: 5_000 }],
+    ["failed turn", { turns: [turnOf({ id: 1 })] }, { state: "failed", at: 20_000 }],
+    ["no session", { session: null }, { state: "unknown", at: null }],
+    ["idle side chat", { kind: "side_chat" as const }, { state: "unknown", at: null }],
+    ["ended without a report", { lines: [ended(6)] }, { state: "ended", at: 6_000 }],
+    ["reported done and ended", { lines: [report(5), ended(6)] }, { state: "done", at: 5_000 }],
+    ["unverified PASS", { lines: [report(5, { reportedVerdict: "PASS" }), ended(6)] }, { state: "ended", at: 6_000 }],
+    ["unverified commit", { lines: [report(5, { reportedCommit: "a".repeat(40) }), ended(6)] }, { state: "ended", at: 6_000 }],
+    ["review FAIL", { lines: [report(5, { reportedVerdict: "FAIL" }), ended(6)] }, { state: "failed", at: 5_000 }],
+  ] satisfies [string, Parameters<typeof workerState>[0], WorkerNow][])("%s", (_name, input, expected) => {
+    expect(workerNowOf(workerState(input), WORKER)).toEqual(expected);
+  });
+
+  it("does not let an earlier result speak for a newer round of work", () => {
+    const fail = report(5, { reportedVerdict: "FAIL" });
+    expect(workerNowOf(workerState({ lines: [fail], own: [task(8)], session: { activity: "working" } }), WORKER).state).toBe("working");
+    expect(workerNowOf(workerState({ lines: [fail], own: [task(8, "queued")] }), WORKER)).toEqual({ state: "working", at: 8_000 });
+    expect(workerNowOf(workerState({ lines: [report(5), ended(9)], own: [task(8)] }), WORKER)).toEqual({ state: "ended", at: 9_000 });
+  });
+
+  it("waits for the user while a sandbox request is open", () => {
+    const ask = makeMessage({ id: 7, conversationId: 1, createdAt: 7_000, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 11, workerId: 3 } } });
+    const state = workerState({ session: { activity: "working" } });
+    expect(workerNowOf(applyChange(state, changeOf(state.seq + 1, "message.created", { message: ask })), WORKER)).toEqual({ state: "waiting", at: 7_000, waitingFor: "you" });
+  });
+});
+
+function pmState(messages: Message[], turns: TurnSummary[], over: { session?: Partial<Parameters<typeof makeSession>[0]>; archivedAt?: number } = {}): HubState {
+  return reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+    pms: [makePm({ id: 1, ...(over.archivedAt && { archivedAt: over.archivedAt }) })],
+    conversations: [{ ...makeConvSnapshot(messages, { conversation: { id: 1, pmId: 1 } }), turns }],
+    sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1, vendor: "claude", activity: "idle", ...over.session })],
+  }) });
+}
+
+const asked = makeUserMessage({ id: 1, status: "replied" });
+const half = makeMessage({ id: 3, text: "Half done" });
+const continued = (id: number, status: Message["status"], failureReason: string | null = null) =>
+  makeSystemMessage({ id, status, failureReason, event: { event: "turn.continued", sessionId: 1, turnId: 7 } });
+const limit = { status: "rejected", resetsAt: 1_900_000_000, windows: {} } as unknown as NonNullable<ReturnType<typeof makeSession>["rateLimit"]>;
+
+describe("why a PM stopped", () => {
+  it("offers to continue the turn that already answered in part", () => {
+    const stop: PmStop | null = pmStopOf(pmState([asked, half], [turnOf({ id: 7 })], { session: { rateLimit: limit } }), 1, true);
+    expect(stop).toMatchObject({ kind: "quota", resumeAt: 1_900_000_000_000, canResume: true, turnId: 7, retryMessageId: null, switchable: true });
+    expect(stop!.text).not.toBe("");
+  });
+
+  it("offers a new try, and another provider, only for an input nothing answered", () => {
+    const failed = makeUserMessage({ id: 1, status: "failed", failureReason: QUOTA });
+    const silent = turnOf({ id: 7, firstOutputId: null, lastOutputId: null });
+    expect(pmStopOf(pmState([failed], [silent]), 1, true)).toMatchObject({ canResume: false, turnId: 7, retryMessageId: 1, switchable: true, resumeAt: null });
+    expect(pmStopOf(pmState([{ ...failed, failureReason: "ECONNRESET" }], [{ ...silent, failureReason: "ECONNRESET" }]), 1, true)).toMatchObject({ kind: "network", switchable: false });
+  });
+
+  it("takes the reason of the latest failed Continue", () => {
+    expect(pmStopOf(pmState([asked, half, continued(4, "failed", "ECONNRESET")], [turnOf({ id: 7 })]), 1, true)).toMatchObject({ kind: "network", turnId: 7, canResume: true });
+  });
+
+  it.each([
+    ["a waiting Continue", pmState([asked, half, continued(4, "queued")], [turnOf({ id: 7 })])],
+    ["a newer question", pmState([asked, half, makeUserMessage({ id: 5, status: "queued" })], [turnOf({ id: 7 })])],
+    ["a later good turn", pmState([asked, half], [turnOf({ id: 7 }), turnOf({ id: 8, outcome: "ok", failureReason: null })])],
+    ["work under way", pmState([asked, half], [turnOf({ id: 7 })], { session: { activity: "working" } })],
+    ["a stop by the user", pmState([asked, half], [turnOf({ id: 7, outcome: "interrupted", failureReason: null })])],
+  ])("is over after %s", (_name, state) => {
+    expect(pmStopOf(state, 1, true)).toBeNull();
+  });
+
+  it("says why but allows nothing while read-only or archived", () => {
+    const messages = [asked, half];
+    for (const stop of [pmStopOf(pmState(messages, [turnOf({ id: 7 })]), 1, false), pmStopOf(pmState(messages, [turnOf({ id: 7 })], { archivedAt: 5 }), 1, true)]) {
+      expect(stop).toMatchObject({ kind: "quota", canResume: false, switchable: false });
+    }
+  });
+});
+
+describe("reading them from a screen", () => {
+  function fleet(states: Record<string, HubState>, writable = true) {
+    const viewsOf = (next: Record<string, HubState>) => ({ devices: Object.entries(next).map(([key, state]) => ({ key, state })) as unknown as DeviceView[] });
+    const live = createStore(() => viewsOf(states));
+    const ensureConversation = vi.fn();
+    const reads = createStore(() => new Map<string, DeviceRead>(Object.keys(states).map((key) => [key, { status: "online", lastOnlineAt: 1, writable }])));
+    const value: ReadsStore = { ...reads, live: { ...live, ensureConversation } };
+    const wrapper = ({ children }: { children: ReactNode }) => <DeviceReadsProvider value={value}>{children}</DeviceReadsProvider>;
+    return { wrapper, ensureConversation, set: (next: Record<string, HubState>) => act(() => live.setState(viewsOf(next))) };
+  }
+
+  it("keeps the same numbers on two computers apart, and the same reference while nothing changed", () => {
+    const busy = workerState({ session: { activity: "working" } });
+    const { wrapper, set } = fleet({ "": busy, remote: workerState({ lines: [report(5)] }) });
+    let renders = 0;
+    const local = renderHook(() => { renders++; return useWorkerNow(null, WORKER); }, { wrapper });
+    const remote = renderHook(() => useWorkerNow("remote", WORKER), { wrapper });
+    expect([local.result.current.state, remote.result.current.state]).toEqual(["working", "waiting"]);
+    const before = local.result.current;
+    set({ "": { ...busy, seq: busy.seq + 1 }, remote: workerState({}) });
+    expect(local.result.current).toBe(before);
+    expect(renders).toBe(1);
+  });
+
+  it("asks once for a Worker it does not know", () => {
+    const { wrapper, ensureConversation, set } = fleet({ "": workerState({}) });
+    const { result } = renderHook(() => useWorkerNow(null, 77), { wrapper });
+    expect(result.current).toEqual({ state: "unknown", at: null });
+    set({ "": workerState({}) });
+    expect(ensureConversation.mock.calls).toEqual([["", 77]]);
+  });
+
+  it("takes permission to continue from the computer", () => {
+    const state = pmState([asked, half], [turnOf({ id: 7 })]);
+    expect(renderHook(() => usePmStop(null, 1), fleet({ "": state })).result.current?.canResume).toBe(true);
+    expect(renderHook(() => usePmStop(null, 1), fleet({ "": state }, false)).result.current?.canResume).toBe(false);
+  });
+});

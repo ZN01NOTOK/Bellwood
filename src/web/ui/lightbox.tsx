@@ -3,7 +3,7 @@ import type { PreviewFile } from "../components/FilePreview.tsx";
 import { useClient, useContentOwner } from "../device-scope.tsx";
 import { downloadFile } from "../download-file.ts";
 import type { Size } from "../image-zoom.ts";
-import { cardTarget, holdRead, onReadScopeRemoved, readDevice } from "../read-scope.ts";
+import { cardTarget, holdRead, onReadScopeRemoved, readDevice, type CardOwner } from "../read-scope.ts";
 import { useDeviceRead } from "../read-view.ts";
 import { useFileActionRun } from "../use-file-actions.ts";
 import { useImageStage } from "../use-image-stage.ts";
@@ -107,7 +107,7 @@ function Picture({ file, src, onClose }: LightboxProps) {
       {image ? (
         <div className="t-lightbox-tools">
           <ZoomControls zoom={zoom} />
-          <FileControls file={file} />
+          {!file.url.startsWith("blob:") && <FileControls file={file} />}
         </div>
       ) : (
         <div className="t-lightbox-state">
@@ -118,9 +118,10 @@ function Picture({ file, src, onClose }: LightboxProps) {
   );
 }
 
-export function TargetLightbox({ file, src, onClose }: LightboxProps) {
+export function TargetLightbox({ file, src, onClose, owner: origin }: LightboxProps & { owner?: CardOwner }) {
   const device = readDevice(useClient().device);
-  const owner = useContentOwner();
+  const context = useContentOwner();
+  const owner = origin ?? context;
   const pmId = file.target?.kind === "project" ? file.target.pmId : owner.pmId;
   const [access] = useState(() => ({
     device, pmId, conversationId: owner.conversationId,

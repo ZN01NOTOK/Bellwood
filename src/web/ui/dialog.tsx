@@ -204,9 +204,13 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
   const phone = useMobileShell();
   const mark = useAreaMark();
   const opener = useRef<HTMLElement | null>(null);
+  const log = useRef<HTMLElement | null>(null);
   const rememberOpener = useCallback((overlay: HTMLDivElement | null) => {
-    if (overlay) opener.current = openerOf(document.activeElement);
-  }, []);
+    if (!overlay) return;
+    opener.current = openerOf(document.activeElement);
+    // The virtual list can unmount the picture while its window is open.
+    log.current = width === "image" ? opener.current?.closest<HTMLElement>('[role="log"]') ?? null : null;
+  }, [width]);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => {
       if (!next && !locked) onClose();
@@ -239,6 +243,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+            else if (log.current?.isConnected) log.current.focus({ preventScroll: true });
           }}
         >
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
